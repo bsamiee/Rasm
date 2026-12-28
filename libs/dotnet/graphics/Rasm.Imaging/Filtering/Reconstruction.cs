@@ -84,6 +84,18 @@ public sealed record Accumulation {
     public bool IsValid => Clip > 0f && Certainty > 0f && Separation > 0f && Turn > Angle.Zero;
 }
 
+public sealed record AccumulationFilter {
+    public static AccumulationFilter Default { get; } = new();
+
+    [Description("Passes that let a pixel borrow light from its own surface, each reaching twice as far as the one before")]
+    public int Rounds { get; init; } = 4;
+
+    [Description("Samples after which a pixel keeps its own light")]
+    public float Settled { get; init; } = 32f;
+
+    public bool IsValid => Rounds is > 0 and < 32 && Settled > 0f;
+}
+
 public closed record UpscaleMethod {
     public sealed record Spatial(UpscaleColorMode ColorMode) : UpscaleMethod;
     public sealed record Temporal(TemporalInputs Inputs) : UpscaleMethod;
@@ -106,6 +118,10 @@ public closed record UpscaleMethod {
         [Description("Unit normal in world space, the sign of the tangent in the fourth channel")]
         public Option<Picture> Normal { get; init; }
         public Accumulation Settings { get; init; } = Accumulation.Default;
+        [Description("Exposure of this picture over that of the one before, 1 for light in scene units")]
+        public float Exposure { get; init; } = 1f;
+        [Description("Smoothing of the shown picture where history is short, which leaves the history itself as gathered")]
+        public Option<AccumulationFilter> Filter { get; init; }
         public bool Reset { get; init; }
     }
 }

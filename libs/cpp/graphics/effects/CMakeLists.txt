@@ -1,72 +1,27 @@
-project(rasm-effects-layouts VERSION 0.1.0 DESCRIPTION "Dual C23/MSL effect layouts, MSL operations, and material kernels" LANGUAGES C)
+project(
+    rasm-effects
+    VERSION 0.1.0
+    DESCRIPTION "Draw skies, clouds, water, particles, glass and light over a view, and carry one picture into the next, with Metal functions and kernels"
+    LANGUAGES C CXX
+)
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
-set(package_dependencies rasm-imaging-shaders rasm-shading)
-file(GLOB_RECURSE kernels CONFIGURE_DEPENDS "*.metal")
+set(package_dependencies
+    rasm-imaging
+    rasm-reconstruction
+    rasm-scheduling
+    rasm-shading
+    rasm-viewport
+)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
-add_library(rasm-effects-layouts INTERFACE)
-target_compile_features(rasm-effects-layouts INTERFACE c_std_23)
-target_compile_options(rasm-effects-layouts INTERFACE "$<$<COMPILE_LANGUAGE:Swift>:SHELL:-Xcc -std=c2y>")
-target_sources(
-    rasm-effects-layouts
-    INTERFACE
-        FILE_SET HEADERS
-            BASE_DIRS ../..
-            FILES
-                background.h
-                blur.h
-                color.h
-                coverage.h
-                environment/stars.h
-                environment/clouds.h
-                environment/fire.h
-                environment/precipitation.h
-                environment/sky.h
-                environment/volumes.h
-                environment/water.h
-                glass.h
-                ground_cover.h
-                illumination.h
-                interface.h
-                light.h
-                material.h
-                media.h
-                particles.h
-                particles/populations.h
-                procedural.h
-                simulation/atmosphere.h
-                simulation/combustion.h
-                simulation/domain.h
-                simulation/fluids.h
-                simulation/neighbor_grid.h
-                simulation/ocean.h
-                simulation/particles.h
-                simulation/compositing.h
-                simulation/potential.h
-                simulation/pressure.h
-                simulation/waves.h
-                transitions.h
-                viewport.h
-                visualization.h
-                warp.h
-        FILE_SET kernels TYPE SOURCES BASE_DIRS ../.. FILES ${kernels}
-        FILE_SET msl_headers
-            TYPE HEADERS
-            BASE_DIRS ../..
-            FILES
-                image_pair.h
-                marks.h
-                transitions/cloth.h
-                transitions/fracture.h
-                transitions/melt.h
-                transitions/motion.h
-                transitions/orders.h
-                transitions/planes.h
-                transitions/sand.h
-                viewport_operations.h
-        FILE_SET clang_module TYPE HEADERS BASE_DIRS ../.. FILES module.modulemap EffectsLayout.apinotes
+file(GLOB_RECURSE plans CONFIGURE_DEPENDS "*.cpp")
+add_library(${PROJECT_NAME} STATIC ${plans})
+set_property(TARGET ${PROJECT_NAME} PROPERTY CXX_VISIBILITY_PRESET default)
+target_interface(${PROJECT_NAME})
+target_link_libraries(
+    ${PROJECT_NAME}
+    PUBLIC rasm-imaging rasm-reconstruction rasm-scheduling-abi rasm-shading rasm-viewport
 )
-target_link_libraries(rasm-effects-layouts INTERFACE ${package_dependencies})

@@ -10,22 +10,13 @@
 # --- [DIFF] -----------------------------------------------------------------------------
 
 *.sh diff=bash
-# C-family patterns restate the `clang-format` glob of `.config/hk.pkl`, as gitattributes reads no other file
 *.c diff=cpp
-*.cc diff=cpp
 *.cpp diff=cpp
 *.cppm diff=cpp
-*.cxx diff=cpp
 *.h diff=cpp
-*.hh diff=cpp
 *.hpp diff=cpp
-*.hxx diff=cpp
-*.inl diff=cpp
-*.ipp diff=cpp
-*.ixx diff=cpp
 *.metal diff=cpp
 *.mm diff=cpp
-*.tpp diff=cpp
 *.cs diff=csharp
 *.css diff=css
 *.html diff=html
@@ -39,10 +30,17 @@
 # --- [LINGUIST] -------------------------------------------------------------------------
 
 **/*.xcodeproj/project.xcproj linguist-language=JSON-with-Comments
+*.apinotes linguist-language=YAML
+*.csproj.template linguist-language=XML
 *.entitlements linguist-language=XML-Property-List
 *.globalconfig linguist-language=EditorConfig
+*.ocio linguist-language=YAML
 *.xcscheme linguist-language=XML
+*.xcstrings linguist-language=JSON
+*.xctestplan linguist-language=JSON
+*.xcworkspacedata linguist-language=XML
 AnalyzerReleases.*.md linguist-generated=true
+docs/**/*.html linguist-generated=true -diff
 
 # --- [LOCK] -----------------------------------------------------------------------------
 

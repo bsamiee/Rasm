@@ -1,0 +1,148 @@
+{
+    "material_cord": {
+        "hawser": {
+            "source": "Three strand manila of 18 mm in a medium lay of 2.8 to 3.5 diameters, exsil.be/en/rope-constructions/cable-laid-twisted. Each strand is twisted against the rope until its yarns run along the rope",
+            "strand": {
+                "fiber": { "diameter": 0.00018, "roughness": 0.45, "ior": 1.55, "disorder": 0.14, "mottle": 0.14, "relief": 0.25, "clumping": 0.85, "tuft": 3.0, "run": 150.0, "roundness": 0.7 },
+                "color": [0.5, 0.35, 0.18],
+                "blend": [0.62, 0.47, 0.28],
+                "blend_share": 0.3,
+                "diameter": 0.0085,
+                "plies": 13,
+                "ply_press": 0.25,
+                "ply_twist": -19.6,
+                "twist": 55.0,
+                "unevenness": 0.03,
+                "reach": 0.05,
+                "drift": 5.3,
+                "looseness": 0.06,
+                "shade": 0.05,
+                "wander": 0.02
+            },
+            "strands": 3,
+            "turn": 0.057,
+            "compression": 0.12
+        },
+        "wire_rope": {
+            "source": "Six strands of 12 outer wires round a core, 6 x 25 filler wire, alpswirerope.com/files/cat/Alps-General-Purpose.pdf. A lay is 6.5 diameters of 12 mm, prysmian.com Wire-Rope-Install-Guide. Regular lay, so the wires run along the rope",
+            "strand": { "fiber": { "diameter": 0.00002, "roughness": 0.28, "ior": 1.5, "mottle": 0.02, "tuft": 1.0, "run": 2000.0, "roundness": 0.05 }, "color": [0.5, 0.5, 0.5], "diameter": 0.004, "plies": 12, "ply_twist": -25.6, "reach": 1.0, "drift": 5.3 },
+            "filling": [0.03, 0.025, 0.02],
+            "strands": 6,
+            "turn": 0.078,
+            "core": 0.004,
+            "wire": 1
+        },
+        "paracord": {
+            "source": "MIL-C-5040H type III: 32 carriers of nylon 210 denier in 3 plies, 26 to 28 picks to the inch, 5 to 7 turns to the inch in the ply and 7 to 9.5 in the yarn, over 7 to 9 core yarns. Measured in use at 4 mm",
+            "strand": { "fiber": { "base": "polyester", "ior": 1.54, "roughness": 0.25 }, "color": [0.05, 0.062, 0.028], "diameter": 0.00035, "plies": 3, "ply_press": 0.35, "ply_twist": -236.0, "twist": 325.0, "unevenness": 0.02, "reach": 0.03, "drift": 5.3, "looseness": 0.02, "shade": 0.03, "wander": 0.02 },
+            "filling": [0.6, 0.6, 0.57],
+            "lay": "braided",
+            "strands": 32,
+            "over": 2,
+            "turn": 0.01505,
+            "core": 0.0031,
+            "compression": 0.585
+        },
+        "tracer_paracord": {
+            "base": "paracord",
+            "strand": { "color": [0.02, 0.02, 0.022] },
+            "dyes": [
+                [0.02, 0.02, 0.022],
+                [0.75, 0.16, 0.01]
+            ],
+            "order": { "dyes": [1, 2, 1], "counts": [15, 2, 15], "runs": 3 }
+        },
+        "danish_cord": {
+            "source": "Three plies of waxed paper, 3.0 mm unlaced and 3.5 mm laced, design-restoration-spares.com/danish-paper-cord-danish-paper-rope and leevalley.com",
+            "strand": {
+                "fiber": { "diameter": 0.0003, "roughness": 0.5, "ior": 1.53, "disorder": 0.05, "mottle": 0.05, "relief": 0.12, "clumping": 0.5, "tuft": 2.0, "run": 200.0, "roundness": 0.4 },
+                "color": [0.55, 0.4, 0.23],
+                "diameter": 0.00145,
+                "twist": -150.0,
+                "unevenness": 0.015,
+                "reach": 0.03,
+                "drift": 5.3,
+                "looseness": 0.02,
+                "shade": 0.03,
+                "wander": 0.02
+            },
+            "strands": 3,
+            "turn": 0.0091,
+            "compression": 0.2
+        },
+        "indigo_twine": { "strand": { "base": "indigo_slub", "diameter": 0.00052, "plies": 0, "ply_twist": 0.0, "twist": 240.0 }, "strands": 3, "turn": -0.0069, "compression": 0.2 },
+        "straw_plait": {
+            "source": "Seven split wheat straws in a plait 6 mm wide, hatplait.co.uk/plaits-and-braids. The ends cross at right angles",
+            "strand": {
+                "fiber": { "diameter": 0.00006, "roughness": 0.24, "ior": 1.55, "disorder": 0.01, "mottle": 0.06, "relief": 0.05, "clumping": 0.4, "tuft": 2.0, "run": 400.0, "roundness": 0.3 },
+                "color": [0.68, 0.5, 0.2],
+                "diameter": 0.0005,
+                "unevenness": 0.04,
+                "reach": 0.03,
+                "drift": 5.3,
+                "shade": 0.1,
+                "wander": 0.03
+            },
+            "lay": "plaited",
+            "strands": 7,
+            "over": 1,
+            "turn": 0.0099,
+            "compression": 0.75
+        },
+        "willow": {
+            "source": "Side weavers of 2.5 to 3 mm over stakes of 5 to 6 mm, homemade.education/wood-natural-craft/willow-herb-trug",
+            "strand": {
+                "fiber": { "diameter": 0.00025, "roughness": 0.35, "ior": 1.53, "disorder": 0.02, "mottle": 0.08, "relief": 0.04, "clumping": 0.6, "tuft": 2.0, "run": 300.0, "roundness": 0.35 },
+                "color": [0.46, 0.27, 0.12],
+                "diameter": 0.0028,
+                "unevenness": 0.08,
+                "reach": 0.08,
+                "drift": 5.3,
+                "shade": 0.16,
+                "wander": 0.03
+            }
+        },
+        "cane": {
+            "source": "Peel of rattan, medium at 3 mm wide, seatweaving.org/chair-caning. The thickness is an estimate",
+            "strand": {
+                "fiber": { "diameter": 0.0001, "roughness": 0.26, "ior": 1.53, "disorder": 0.02, "mottle": 0.05, "relief": 0.03, "clumping": 0.6, "tuft": 2.0, "run": 300.0, "roundness": 0.35 },
+                "color": [0.66, 0.47, 0.22],
+                "diameter": 0.00182,
+                "unevenness": 0.02,
+                "reach": 0.2,
+                "drift": 5.3,
+                "shade": 0.08,
+                "wander": 0.02
+            },
+            "compression": 0.633
+        },
+        "bamboo_strip": {
+            "source": "The section is an estimate",
+            "strand": {
+                "fiber": { "diameter": 0.00025, "roughness": 0.35, "ior": 1.53, "disorder": 0.02, "mottle": 0.08, "relief": 0.04, "clumping": 0.6, "tuft": 2.0, "run": 300.0, "roundness": 0.35 },
+                "color": [0.6, 0.42, 0.21],
+                "diameter": 0.0022,
+                "unevenness": 0.03,
+                "reach": 0.1,
+                "drift": 5.3,
+                "shade": 0.08,
+                "wander": 0.02
+            },
+            "compression": 0.85
+        },
+        "rush": {
+            "source": "Igusa of 1 mm, tatamize.com/tatamiseikatunosusume/tatmiomotenosyurui",
+            "strand": {
+                "fiber": { "diameter": 9e-5, "roughness": 0.42, "ior": 1.53, "disorder": 0.02, "mottle": 0.08, "relief": 0.06, "clumping": 0.6, "tuft": 2.0, "run": 300.0, "roundness": 0.35 },
+                "color": [0.3, 0.26, 0.13],
+                "diameter": 0.001,
+                "unevenness": 0.08,
+                "reach": 0.12,
+                "drift": 5.3,
+                "shade": 0.12,
+                "wander": 0.02
+            },
+            "compression": 0.3
+        }
+    }
+}

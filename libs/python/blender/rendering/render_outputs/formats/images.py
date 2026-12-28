@@ -9,21 +9,21 @@ from typing import Final, Self
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
+from rasm.image_data.color.views import EmulationMode
 
 from rasm.addons.commands.results import answered
 from rasm.addons.settings.presets import Preset
-from rasm.datablocks.ids.blocks import retained
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.edits import assigned, restored, values_of
-from rasm.datablocks.rna.paths import RnaPath, rooted
+from rasm.datablocks.rna.paths import RnaPath
+from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.snapshots.records import Snapshot, SNAPSHOT_DECODER
+from rasm.datablocks.rna.writes import assigned, values_of
+from rasm.datablocks.snapshots.records import Snapshot
 from rasm.editors.layout.presets import Listing
-from rasm.image_data.color.views import EmulationMode
 from rasm.nodes.trees.traversal import nested
 from rasm.rasters.files.buffers import Depth
 from rasm.records.faults import Fault, Outcome, Reason
-from rasm.records.trees import transfer
+from rasm.records.transactions import commit, unwrap
 from rasm.render_jobs.outputs import Output
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -146,7 +146,7 @@ class OutputFormat(Settings, frozen=True, kw_only=True):
     def applied(self, settings: bpy.types.ImageFormatSettings) -> Outcome[None]:
         """Writes the set members onto image format settings."""
         with ExitStack() as rollback:
-            return retained(self._staged(settings, rollback), rollback)
+            return commit(self._staged(settings, rollback), rollback)
 
     def _staged(self, settings: bpy.types.ImageFormatSettings, rollback: ExitStack) -> Outcome[None]:
         scene = settings.id_data
@@ -159,14 +159,14 @@ class OutputFormat(Settings, frozen=True, kw_only=True):
                 prior = values_of(settings, selectors)
 
                 def stage_video(video: Snapshot) -> Outcome[None]:
-                    rollback.callback(lambda: restored(image.apply(settings).outcome))
-                    rollback.callback(lambda: restored(video.apply(ffmpeg).outcome))
-                    rollback.callback(lambda: restored(assigned(settings, prior)))
+                    rollback.callback(lambda: unwrap(image.apply(settings).outcome))
+                    rollback.callback(lambda: unwrap(video.apply(ffmpeg).outcome))
+                    rollback.callback(lambda: unwrap(assigned(settings, prior)))
                     return assigned(settings, members)
 
                 return Snapshot.capture(ffmpeg, inactive=True).bind(stage_video)
 
-            rollback.callback(lambda: restored(image.apply(settings).outcome))
+            rollback.callback(lambda: unwrap(image.apply(settings).outcome))
             return assigned(settings, members)
 
         return _image_snapshot(settings).bind(stage)
@@ -244,16 +244,16 @@ def image_formats(scene: bpy.types.Scene) -> tuple[bpy.types.ImageFormatSettings
 
 def captured_format(context: bpy.types.Context) -> Outcome[Snapshot]:
     """Context scene's output format settings."""
-    return rooted(bpy.types.Scene, context).bind(lambda scene: Snapshot.capture(scene.render.image_settings))
+    return context_member(context, bpy.types.Scene).bind(lambda scene: Snapshot.capture(scene.render.image_settings))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 format_listing: Final = Listing(
-    preset=Preset(key="image_formats", decoder=SNAPSHOT_DECODER),
+    preset=Preset(key="image_formats", decoder=msgspec.json.Decoder(Snapshot)),
     current=captured_format,
-    matches=lambda context, values: captured_format(context).map(lambda held: tuple(not transfer(held.tree, value.tree) for value in values)),
-    applied=lambda context, value: rooted(bpy.types.Scene, context).bind(lambda scene: answered(value.apply(scene.render.image_settings), "Output format holds preset")),
+    matches=lambda context, values: captured_format(context).map(lambda held: tuple(not held.tree.updates_from(value.tree) for value in values)),
+    applied=lambda context, value: context_member(context, bpy.types.Scene).bind(lambda scene: answered(value.apply(scene.render.image_settings), "Output format holds preset")),
 )
 
 # --- [EXPORTS] --------------------------------------------------------------------------

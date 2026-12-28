@@ -1,4 +1,5 @@
 internal import EffectsLayout
+internal import Imaging
 internal import Interface
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
@@ -35,13 +36,13 @@ public import Rendering
         return budget.permitsShaders && !budget.prefersTransitionCrossfade && startTime.isFinite && end.isFinite && end > startTime ? startTime..<end : nil
     }
 
-    internal func animationWindows(in _: CGSize, budget: EffectBudget) -> [Range<Double>]? { lifetime(in: budget).map { [$0] } ?? [] }
+    internal func animationWindows(in frame: EffectFrame) -> [Range<Double>]? { lifetime(in: frame.budget).map { [$0] } ?? [] }
 
     public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] {
         lifetime(in: budget)?.contains(context.time) == true
             ? [
-                .surface(.overlay, pipelines: [Self.pipeline]) { graph, drawable, _, _, live, budget, _ throws(RenderingError) in
-                    try encode(at: live.time, destination: drawable.texture, context: live, budget: budget, into: &graph)
+                .surface(.overlay, pipelines: [Self.pipeline]) { textures, frame, graph throws(RenderingError) in
+                    try encode(at: frame.context.time, destination: textures.destination, context: frame.context, budget: frame.budget, into: &graph)
                 }
             ] : []
     }
@@ -350,7 +351,8 @@ public enum ParticleLayers: Sendable {
         try RenderingError.require(startGuide != nil || !(starts.readsPicture || starts.needsLight), .requiredInput)
         try RenderingError.require(starts.spacing.isFinite && starts.spacing * side >= 1 && starts.size.value.isFinite && starts.size.value > 0, .parameters)
         let request = RenderRequest(
-            .mesh("curl_ribbons"), fragment: "curl_ribbons_ink", attachments: [.init(destination.pixelFormat, blend: .additive)], geometryConstants: [1: .bool(volume)], sampleCount: destination.sampleCount)
+            .mesh("curl_ribbons"), fragment: "curl_ribbons_ink", attachments: [.init(destination.pixelFormat, blend: .additive)], geometryConstants: [1: .bool(volume)],
+            sampleCount: destination.sampleCount)
         let pipeline = try EffectLibrary.pipelineLibrary(on: device).prepared(request)
         let shape = (domain.minimum, domain.extent, count, length, seed)
         let cache: RibbonHistory = try session.resources(of: RibbonHistory.self, for: shape, in: graph) { allocator throws(RenderingError) in

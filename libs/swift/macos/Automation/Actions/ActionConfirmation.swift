@@ -8,6 +8,7 @@ internal import Concurrency
 internal import CoreGraphics
 internal import Encoding
 internal import Foundation
+internal import Imaging
 internal import Processes
 internal import Rendering
 internal import System
@@ -80,7 +81,7 @@ extension ActionStep.Delivery {
     }
 
     private func accessibilityOutcome(_ failure: AutomationError, fallback: ActionStep.StepOutcome.Proof) -> ActionStep.StepOutcome {
-        ActionStep.StepOutcome(proof: failure == .system(.noSuchProcess) ? .exit : fallback, tried: [.init(route: .accessibility, failure: failure)])
+        ActionStep.StepOutcome(proof: failure == .system(.noSuchProcess) ? .exit : fallback, observationFailure: failure)
     }
 
     func confirm(
@@ -108,7 +109,7 @@ extension ActionStep.Delivery {
                     }
                 case .posting, .pixels, .value, .position: nil
                 }
-            let missing = ActionStep.StepOutcome(proof: .unanswered, tried: [ActionStep.StepOutcome.Attempt(route: kind, failure: .noChangeSeen)])
+            let missing = ActionStep.StepOutcome(proof: .unanswered, observationFailure: .noChangeSeen)
             let textChange: ActionStep.StepOutcome.Evidence.Change? =
                 switch (found, textCheck) {
                 case (nil, let before?): await textState()?.change(from: before, ignoringSelection: ignoringFocusAndSelection)
@@ -124,7 +125,7 @@ extension ActionStep.Delivery {
                 }) {
                 case .success(let evidence?): ActionStep.StepOutcome(proof: .change, evidence: evidence)
                 case .success(nil): missing
-                case .failure(let failure): ActionStep.StepOutcome(proof: .unanswered, tried: [ActionStep.StepOutcome.Attempt(route: kind, failure: failure)])
+                case .failure(let failure): ActionStep.StepOutcome(proof: .unanswered, observationFailure: failure)
                 }
             case (nil, nil, nil): missing
             }
@@ -219,6 +220,10 @@ extension ActionStep.Delivery {
 
     private func drawn(_ shot: (source: Capture.Source, first: CGImage, second: CGImage)) async throws(AutomationError) -> ActionStep.StepOutcome.Evidence? {
         let image = try await session.still(shot.source)
+        switch [shot.first, shot.second].allSatisfy({ $0.width == image.width && $0.height == image.height }) {
+        case false: throw .readBack(nil)
+        case true: break
+        }
         return switch try await AutomationError.catching({ try await image.drew(after: shot.first, shot.second) }) {
         case true: ActionStep.StepOutcome.Evidence(ref: await session.number(of: shot.source.element), change: .drawn)
         case false: nil

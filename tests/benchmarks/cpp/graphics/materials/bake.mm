@@ -17,7 +17,7 @@
 #include <string_view>
 
 #include "bench/metric.hpp"
-#include "bench/oracle.hpp"
+#include "bench/results.hpp"
 #include "bench/runner.hpp"
 #include "materials/appearance.hpp"
 #include "materials/bakery.hpp"
@@ -35,12 +35,6 @@ using test::material::Formed;
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr test::material::Region square{.texel = 0x1p-9F, .width = 512U, .height = 512U};
-
-constexpr std::array metrics{
-    Metric{.name = "look_distance", .budget = Budget::ceiling},
-    Metric{.name = "borrowed_channels", .sampling = Sampling::context},
-    Metric{.name = "gpu_peak_bytes", .budget = Budget::ceiling, .unit = Unit::bytes},
-};
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
@@ -68,7 +62,8 @@ auto bake(benchmark::State& state, const Formed& formed, const std::expected<std
                 return reference.and_then([&](const std::optional<Appearance>& held) { return held ? look(bakery, *held) : std::expected<void, std::string>{}; });
             });
         });
-        verify_oracle(state, measured.has_value(), digest(std::string_view{formed.stage}), measured.error_or(""));
+        record_digest(state, digest(std::string_view{formed.stage}));
+        verify(state, measured.has_value(), measured.error_or(""));
     }
 }
 
@@ -79,7 +74,8 @@ auto build(benchmark::State& state, const Formed& formed) -> void {
                 return Bakery::open().and_then([&](const Bakery& bakery) { return bakery.program(std::array{formed}).transform([](const auto&) static {}); }).transform_error(described);
             }
         });
-        verify_oracle(state, made.has_value(), digest(std::string_view{formed.stage}), made.error_or(""));
+        record_digest(state, digest(std::string_view{formed.stage}));
+        verify(state, made.has_value(), made.error_or(""));
     }
 }
 
@@ -90,7 +86,8 @@ auto build(benchmark::State& state, const Formed& formed) -> void {
 auto register_benchmarks() -> void {
     @autoreleasepool {
         record_gpu_context();
-        describe("materials", metrics);
+        describe("materials",
+            {{"look_distance", {.budget = Budget::ceiling}}, {"borrowed_channels", {.sampling = Sampling::context}}, {"gpu_peak_bytes", {.budget = Budget::ceiling, .unit = Unit::bytes}}});
         const auto references = test::appearance::read_references(MATERIAL_REFERENCES);
         const auto opened = Bakery::open();
         const auto stages = opened ? opened->stages() : std::span<const material_stage>{};

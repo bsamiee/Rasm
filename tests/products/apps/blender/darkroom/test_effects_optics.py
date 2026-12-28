@@ -16,13 +16,13 @@ from rasm.compositing.effects.inputs import entered
 from rasm.compositing.effects.records import Entry
 from rasm.compositing.effects.registration import SceneEffects
 from rasm.compositing.operations.emission import Emission
-from rasm.datablocks.rna.edits import assigned
-from rasm.rasters.geometry.frames import Raster, Region
+from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.rna.writes import assigned
+from rasm.rasters.geometry.frames import Raster, Rectangle
 from rasm.rasters.sampling.integration import Population
 from rasm.records.faults import Reason
 from rasm.render_sessions.previews.rig import CameraPose
-from rasm.testing.arrays import uniform_rgba
-from rasm.testing.outcomes import raised, refused, settled
+from rasm.testing.outcomes import refused, settled
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
@@ -38,7 +38,7 @@ def test_spatial_denoise_suppresses_isolated_firefly_and_sharpen_gates_halo_by_l
     denoise_entry = place_effect(camera_scene, detail_mod.spatial_denoise, values={"fireflies": True, "fireflies_threshold": 2.0, "frame_guides": "None"})
     assert camera_scene.path_resolve("cycles.use_denoising") is False
 
-    spiked = uniform_rgba((0.2, 0.2, 0.2), shape=(16, 16))
+    spiked = numpy.full((16, 16, 4), (0.2, 0.2, 0.2, 1.0), dtype=numpy.float32)
     spiked[8, 8, :3] = 50.0
     cleaned = sampler((denoise_entry,), spiked)
     assert float(cleaned[8, 8, 0]) < 1.0
@@ -47,12 +47,12 @@ def test_spatial_denoise_suppresses_isolated_firefly_and_sharpen_gates_halo_by_l
     settled(offered.removed(identity, camera_scene, denoise_entry.name))
     assert camera_scene.path_resolve("cycles.use_denoising") is True
 
-    step = uniform_rgba((0.1, 0.1, 0.1), shape=(12, 12))
+    step = numpy.full((12, 12, 4), (0.1, 0.1, 0.1, 1.0), dtype=numpy.float32)
     step[:, 6:, :3] = 0.9
     sharp_unattenuated = place_effect(camera_scene, detail_mod.sharpen, values={"sharpness": 1.0, exposure_mod.LATER.key: 1.0})
     sharp_gated = place_effect(camera_scene, detail_mod.sharpen, values={"sharpness": 1.0, exposure_mod.LATER.key: 16.0})
 
-    flat = uniform_rgba((0.3, 0.3, 0.3), shape=(12, 12))
+    flat = numpy.full((12, 12, 4), (0.3, 0.3, 0.3, 1.0), dtype=numpy.float32)
     assert_pixels_close(sampler((sharp_unattenuated,), flat), flat, rtol=0.0, atol=1e-4, label="sharpen-flat-identity")
 
     out_open = sampler((sharp_unattenuated,), step)
@@ -73,7 +73,7 @@ def test_star_glare_spreads_highlights_beyond_the_source(installed: Installed, i
     record = installed.symbol(Entry)(effect.record(pupil=pupil))
     entry = settled(offered.placed(identity, camera_scene, effect, record, rasters=Some((raster, raster))))
 
-    plate = uniform_rgba((0.0, 0.0, 0.0), shape=raster.shape)
+    plate = numpy.full((*raster.shape, 4), (0.0, 0.0, 0.0, 1.0), dtype=numpy.float32)
     plate[15, 12, :3] = (0.4, 0.3, 0.2)
     assert_pixels_close(sampler((entry,), plate), plate, atol=1e-4, label="star-glare-below-threshold")
     plate[15, 12, :3] *= 32.0
@@ -86,7 +86,7 @@ def test_aperture_psf_spreads_light_and_separates_chromatic_channels(installed: 
     lens_mod = installed("effects.optics.lens")
     aperture = lens_mod.aperture_psf.record().aperture
     camera_scene.render.resolution_y = camera_scene.render.resolution_x = 16
-    impulse = uniform_rgba((0.0, 0.0, 0.0), shape=(16, 16))
+    impulse = numpy.full((16, 16, 4), (0.0, 0.0, 0.0, 1.0), dtype=numpy.float32)
     impulse[8, 8, :3] = 10.0
 
     psf_achromatic = place_effect(camera_scene, lens_mod.aperture_psf, record=lens_mod.aperture_psf.record(aperture=replace(aperture, blades=6), radius=0.15, chromatic_shift=0.0))
@@ -130,17 +130,17 @@ def test_lens_effects_cover_defocus_camera_iris_distortion_aberration_and_vignet
     assert values["depth_of_field_f_stop"] == pytest.approx(4.0, abs=1e-5)
 
     dof.aperture_fstop = 0.0
-    with pytest.raises(RuntimeError, match=r"f_stop|positive"):
-        raised(call_op(identity, match_iris, {"name": defocus_entry.name}))
+    closed = refused(call_op(identity, match_iris, {"name": defocus_entry.name}), BlenderReason.REFUSED, cause=RuntimeError)
+    assert any(word in str(closed[0].cause) for word in ("f_stop", "positive"))
 
-    grad = uniform_rgba((0.0, 0.0, 0.3), shape=(16, 16))
+    grad = numpy.full((16, 16, 4), (0.0, 0.0, 0.3, 1.0), dtype=numpy.float32)
     grad[..., 0] = numpy.linspace(0.1, 0.9, 16, dtype=numpy.float32)[None, :]
     grad[..., 1] = numpy.linspace(0.2, 0.8, 16, dtype=numpy.float32)[:, None]
 
     dist_zero = place_effect(camera_scene, lens_mod.distortion, values={"distortion": 0.0})
     assert_pixels_close(sampler((dist_zero,), grad)[2:-2, 2:-2], grad[2:-2, 2:-2], rtol=0.0, atol=2e-3, label="distortion-zero-identity")
 
-    uniform = uniform_rgba((0.35, 0.25, 0.15), shape=(12, 12))
+    uniform = numpy.full((12, 12, 4), (0.35, 0.25, 0.15, 1.0), dtype=numpy.float32)
     aberration_entry = place_effect(camera_scene, lens_mod.aberration, values={"dispersion": 0.05, "axial": 0.0})
     assert_pixels_close(sampler((aberration_entry,), uniform), uniform, rtol=0.0, atol=2e-3, label="aberration-constant-field")
 
@@ -156,7 +156,7 @@ def test_lens_effects_cover_defocus_camera_iris_distortion_aberration_and_vignet
     zero_amount = place_effect(camera_scene, lens_mod.vignette, values={"falloff": "Shaped", "shaped_outline": "Ellipse", "shaped_size": (0.4, 0.4), "amount": 0.0})
     assert_pixels_close(sampler((zero_amount,), uniform), uniform, rtol=0.0, atol=1e-4, label="vignette-zero-amount-identity")
 
-    bright = uniform_rgba((2.0, 2.0, 2.0), shape=(12, 12))
+    bright = numpy.full((12, 12, 4), (2.0, 2.0, 2.0, 1.0), dtype=numpy.float32)
     unprotected = place_effect(
         camera_scene, lens_mod.vignette, values={"falloff": "Shaped", "shaped_outline": "Ellipse", "shaped_size": (0.4, 0.4), "shaped_feather": 0.3, "amount": 0.8, "highlights": 0.0}
     )
@@ -175,7 +175,7 @@ def test_transform_refuses_nonconvex_corner_pin_and_orthographic_tilt(
     warps_mod = installed("effects.optics.warps")
     transform_entry = place_effect(camera_scene, warps_mod.transform)
 
-    uniform = uniform_rgba((0.2, 0.4, 0.6), shape=(12, 16))
+    uniform = numpy.full((12, 16, 4), (0.2, 0.4, 0.6, 1.0), dtype=numpy.float32)
     uniform[4:7, 9:11, :3] = (0.7, 0.1, 0.3)
     assert_pixels_close(sampler((transform_entry,), uniform), uniform, rtol=0.0, atol=2e-3, label="transform-identity")
 
@@ -228,7 +228,7 @@ def test_flares_and_media_refuse_invalid_sources_and_cameras_and_emit_nonnegativ
     settled(media_mod.atmosphere.checked(identity, camera_scene, NOTHING))
 
     settled(inputs.entered(identity, flare_entry, {"source_kind": "Frame Position", "source_position": (0.5, 0.5)}))
-    dark_plane = uniform_rgba((0.05, 0.05, 0.05), shape=(16, 16))
+    dark_plane = numpy.full((16, 16, 4), (0.05, 0.05, 0.05, 1.0), dtype=numpy.float32)
     flared = sampler((flare_entry,), dark_plane)
     assert float(flared[8, 8, 0]) > float(dark_plane[8, 8, 0])
     assert float(flared[..., :3].min()) >= float(dark_plane[..., :3].min()) - 1e-4
@@ -250,10 +250,10 @@ def test_particles_cpu_prepared_early_out_and_emissive_energy_conservation(insta
     emission = installed(Emission.__module__)
     linear_rgb = lambda req, tones: emission.spectrum(identity, req, tones, ocio_config)
 
-    base = uniform_rgba((0.1, 0.1, 0.1), shape=(16, 16))
+    base = numpy.full((16, 16, 4), (0.1, 0.1, 0.1, 1.0), dtype=numpy.float32)
     base[2:8, 4:11, 3] = 0.4
     buf = OpenImageIO.ImageBuf(base)
-    bounds = installed.symbol(Region)()
+    bounds = installed.symbol(Rectangle)()
     precision = integration.Precision(power=2, replicates=2)
 
     empty_cases = (

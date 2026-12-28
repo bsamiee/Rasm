@@ -1,4 +1,4 @@
-#include "metal/compute.hpp"
+#include "compute.hpp"
 
 #include <mach-o/getsect.h>
 #include <mach-o/ldsyms.h>
@@ -17,12 +17,19 @@
 #include <utility>
 #include <variant>
 
+#include "data/outcomes/overloaded.hpp"
+#include "data/outcomes/traversal.hpp"
 #include "graphics/imaging/pixel_format.h"
-#include "graphics/shading/grid.h"
+#include "graphics/shading/kernel.h"
 
 namespace test::metal {
 
 namespace {
+
+using data::outcomes::each;
+using data::outcomes::fold;
+using data::outcomes::Overloaded;
+using data::outcomes::traverse;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -74,6 +81,7 @@ struct Render_program {
 
     std::string vertex;
     std::string fragment;
+    std::vector<Function_constant> constants;
     std::vector<Attachment> targets;
 
     auto operator<=>(const Render_program&) const = default;
@@ -462,7 +470,7 @@ auto library_function(id<MTLLibrary> _Nonnull library, std::string_view entry, s
 }
 
 auto linked_functions(id<MTLLibrary> _Nonnull library, const std::set<std::string, std::less<>>& names) -> std::expected<NSArray<MTL4FunctionDescriptor*>*, Compute_error> {
-    return collected(names, [library](const std::string& name) {
+    return traverse(names, [library](const std::string& name) {
         return library_function(library, name);
     }).transform([](const std::vector<MTL4FunctionDescriptor*>& found) -> NSArray<MTL4FunctionDescriptor*>* { return [NSArray arrayWithObjects:found.data() count:found.size()]; });
 }
@@ -479,7 +487,9 @@ auto program_of(const Render_draw& draw, std::span<const MTLPixelFormat> color_f
     auto targets = std::views::indices(color_formats.size()) | std::views::transform([&](std::size_t index) {
         return Render_program::Attachment{.format = color_formats[index], .color = index < draw.targets.size() ? draw.targets[index] : Color_target{}};
     });
-    return Render_program{.vertex = draw.vertex_entry, .fragment = draw.fragment_entry, .targets = targets | std::ranges::to<std::vector>()};
+    Render_program program{.vertex = draw.vertex_entry, .fragment = draw.fragment_entry, .constants = draw.constants, .targets = targets | std::ranges::to<std::vector>()};
+    std::ranges::stable_sort(program.constants, {}, &Function_constant::index);
+    return program;
 }
 
 auto stitching_graph(const Stitched_graph& stitched) -> MTLFunctionStitchingGraph* _Nonnull {
@@ -545,8 +555,8 @@ auto make_descriptor(id<MTLLibrary> _Nonnull library, const Compute_program& pro
 }
 
 auto make_descriptor(id<MTLLibrary> _Nonnull library, const Render_program& program) -> std::expected<MTL4RenderPipelineDescriptor*, Compute_error> {
-    return library_function(library, program.vertex).and_then([&](MTL4FunctionDescriptor* _Nonnull vertex) {
-        return library_function(library, program.fragment).transform([&](MTL4FunctionDescriptor* _Nonnull fragment) {
+    return library_function(library, program.vertex, program.constants).and_then([&](MTL4FunctionDescriptor* _Nonnull vertex) {
+        return library_function(library, program.fragment, program.constants).transform([&](MTL4FunctionDescriptor* _Nonnull fragment) {
             MTL4RenderPipelineDescriptor* const descriptor = [MTL4RenderPipelineDescriptor new];
             descriptor.options = reflected();
             descriptor.vertexFunctionDescriptor = vertex;
@@ -882,7 +892,7 @@ auto Compute_harness::compile(std::span<const Step> steps) const -> std::expecte
             [](const Fill& fill) static -> std::expected<Compiled_command, Compute_error> { return fill; },
             [&](const Render_pass& render) -> std::expected<Compiled_command, Compute_error> {
                 const auto formats = render.colors | std::views::transform([](const Render_attachment& color) static { return color.texture.pixelFormat; }) | std::ranges::to<std::vector>();
-                return collected(render.draws, [&](const Render_draw& draw) {
+                return traverse(render.draws, [&](const Render_draw& draw) {
                     return require(distinct(draw.vertex_buffers) && distinct(draw.vertex_textures) && distinct(draw.fragment_buffers) && distinct(draw.fragment_textures),
                         Compute_failure::binding,
                         std::format("{} + {} bind one slot twice", draw.vertex_entry, draw.fragment_entry))
@@ -897,7 +907,7 @@ auto Compute_harness::compile(std::span<const Step> steps) const -> std::expecte
                 });
             }
         };
-        return collected(steps, [&resolve](const Step& step) { return step.visit(resolve); });
+        return traverse(steps, [&resolve](const Step& step) { return step.visit(resolve); });
     }
 }
 
@@ -960,15 +970,13 @@ auto Compute_harness::commit(std::span<const Compiled_command> cycle,
                     [&] {
                         [command_buffer useResidencySet:residency.membership_->set];
                         [(mode == Commit_mode::unmeasured ? nil : resources.timeline.heap) invalidateCounterRange:NSMakeRange(0U, counters)];
-                        return std::ranges::fold_left(recording_passes(commands, mode), std::expected<void, Compute_error>{}, [&](auto done, const auto& batch) {
-                            return std::move(done).and_then([&] {
-                                const auto& command = batch.front();
-                                return command.visit(Overloaded{
-                                    [&](const Compiled_render& render) {
-                                        return encode_render(command_buffer, held.vertex_table, held.fragment_table, render, command.label(), resources.retained_objects, resources.timeline);
-                                    },
-                                    [&](const auto&) { return encode_compute(command_buffer, held.compute_table, batch, resources.timeline); }
-                                });
+                        return each(recording_passes(commands, mode), [&](const auto& batch) {
+                            const auto& command = batch.front();
+                            return command.visit(Overloaded{
+                                [&](const Compiled_render& render) {
+                                    return encode_render(command_buffer, held.vertex_table, held.fragment_table, render, command.label(), resources.retained_objects, resources.timeline);
+                                },
+                                [&](const auto&) { return encode_compute(command_buffer, held.compute_table, batch, resources.timeline); }
                             });
                         });
                     },
@@ -1004,13 +1012,12 @@ auto Compute_harness::run(std::span<const Step> steps, Commit_mode mode, const s
     };
     return compile(steps).and_then([&](const auto& commands) {
         return residency_scope(std::span{&commands, 1U}).and_then([&](const Residency_scope& residency) {
-            const auto alone = [&](const std::expected<std::optional<Commit_timing>, Compute_error>& before, std::size_t at) {
-                return before.and_then([&](const std::optional<Commit_timing>& held) {
-                    return commit(commands, at, 1U, residency, mode, clock).and_then(&Gpu_commit::wait).transform([&](const Commit_timing& next) { return std::optional{joined(held, next)}; });
-                });
+            const auto alone = [&](const std::optional<Commit_timing>& held, std::size_t at) {
+                return commit(commands, at, 1U, residency, mode, clock).and_then(&Gpu_commit::wait).transform([&](const Commit_timing& next) { return std::optional{joined(held, next)}; });
             };
-            return std::ranges::fold_left(std::views::indices(commands.size()), std::expected<std::optional<Commit_timing>, Compute_error>{}, alone)
-                .and_then([](const std::optional<Commit_timing>& held) { return held ? std::expected<Commit_timing, Compute_error>{*held} : failure(Compute_failure::command, "No step to run"); });
+            return fold(std::views::indices(commands.size()), std::optional<Commit_timing>{}, alone).and_then([](const std::optional<Commit_timing>& held) {
+                return held ? std::expected<Commit_timing, Compute_error>{*held} : failure(Compute_failure::command, "No step to run");
+            });
         });
     });
 }

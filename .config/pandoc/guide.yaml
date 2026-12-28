@@ -1,0 +1,9 @@
+from: gfm
+to: html5
+template: .config/pandoc/guide.html
+filters: [.config/pandoc/guide.lua]
+resource-path: [.config/pandoc]
+embed-resources: true
+section-divs: true
+table-of-contents: true
+wrap: none

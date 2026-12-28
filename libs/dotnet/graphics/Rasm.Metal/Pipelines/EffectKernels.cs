@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
 using Rasm.Imaging;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Media;
@@ -12,34 +13,13 @@ namespace Rasm.Metal.Pipelines;
 
 internal static class EffectKernels {
     private static readonly Picture s_black = Picture.Table([Vector4.UnitW]).ThrowIfFail();
+    private static readonly Picture s_white = Picture.Table([Vector4.One]).ThrowIfFail();
 
     // --- [DRAFTING]
 
     internal static Fin<Work> Encode(Drafting field)
         => field switch {
-            Drafting.SurfaceMarks surface =>
-                from style in Styles(surface.Print)
-                let heading = (float)surface.Print.Angle.Radians
-                from valid in Fault.Unless(surface.Spacing is >= 1f and <= float.MaxValue && float.IsFinite(heading)
-                    && surface.Print is { ProjectionSharpness: >= 0f and < float.PositiveInfinity, ToneGamma: > 0f and < float.PositiveInfinity }
-                    && float.IsFinite(1f / surface.Print.ToneGamma),
-                    ImagingReason.Range, (surface.Spacing, surface.Print.Angle, surface.Print.ProjectionSharpness, surface.Print.ToneGamma))
-                select (Work)Dispatch(new Surface_print {
-                    marks = style.Marks with {
-                        spacing = surface.Spacing,
-                        angle = heading,
-                        paper = surface.Working.Linear(surface.Print.Paper),
-                        ink = surface.Working.Linear(surface.Print.Ink),
-                        projection = new metal_print_projection {
-                            sharpness = surface.Print.ProjectionSharpness,
-                            gamma = surface.Print.ToneGamma,
-                            minimum_aspect = surface.Print.MinimumProjectionAspect.Map(static aspect => (float)aspect).IfNone(style.MinimumAspect),
-                        },
-                    },
-                    mark = style.Mark,
-                    luminance = surface.Working.Luminance,
-                    has_normals = surface.NormalMap.IsSome.Flag,
-                }, [surface.Positions, surface.NormalMap.IfNone(surface.Positions), surface.Light], taps: 12L),
+            Drafting.SurfaceMarks surface => Marked(surface),
             Drafting.Bands bands =>
                 from valid in Fault.Unless(bands.Contours is {
                     Interval: > 0f and < float.PositiveInfinity, IndexEvery: > 0, BandFill: >= 0f and <= 1f,
@@ -57,19 +37,54 @@ internal static class EffectKernels {
                 }, [bands.Scalar, bands.LabelMask.IfNone(Clear)], taps: 7L, tables: [ramp]),
         };
 
-    private static Fin<(metal_surface_mark_code Mark, metal_surface_marks Marks, float MinimumAspect)> Styles(SurfacePrint style)
-        => style switch {
-            SurfacePrint.Hatch {
-                Wobble: >= 0f and <= 0.45f, Width: >= 0f and <= 0.5f,
-                CrossThreshold: >= 0f and <= 1f, CrossSoftness: >= 0f and <= 1f,
-            } hatch =>
-                (metal_surface_mark_code.hatch, new metal_surface_marks {
-                    wobble = hatch.Wobble, width = hatch.Width, cross_threshold = hatch.CrossThreshold, cross_softness = hatch.CrossSoftness,
-                }, 0.25f),
-            SurfacePrint.Dots { Contrast: >= 0f and <= float.MaxValue, Radius: >= 0f and <= 0.707107f } dots =>
-                (metal_surface_mark_code.dots, new metal_surface_marks { contrast = dots.Contrast, radius = dots.Radius }, 0.15f),
-            SurfacePrint.Hatch or SurfacePrint.Dots => Fault.Of(ImagingReason.Range, style),
+    private static Fin<Work> Marked(Drafting.SurfaceMarks surface)
+        => from valid in Fault.Unless(surface.Marks.Count is > 0 and <= (int)InternalMetalTypes.viewport_most_marks
+               && surface.Paper is { Unit: > 0f and < float.PositiveInfinity, Least: >= 0f and < float.PositiveInfinity, Growth: >= 2, Aspect: >= 0f and <= 1f, Sharpness: >= 0f and < float.PositiveInfinity, Softness: >= 0f and < float.PositiveInfinity }
+               && surface.Gamma > 0f && float.IsFinite(1f / surface.Gamma)
+               && surface.Marks.ForAll(static mark => mark.Lines is { Spacing: > 0f, Width: >= 0f and <= 1.414214f, Wander: >= 0f and <= 0.5f, Length: >= 0f and <= 256f }
+                   && float.IsFinite((float)mark.Lines.Angle.Radians) && mark.Lines.Dashes.Count <= (int)ShadingTypes.hatch_most_dashes),
+               ImagingReason.Range, (surface.Marks, surface.Paper, surface.Gamma))
+           select (Work)new Work.Kernel(Parameters.Of(new viewport_marks {
+               camera = surface.Camera.Metric(),
+               frame = new viewport_plane { origin = surface.Paper.Origin, across = Vector3.Normalize(surface.Paper.Across), up = Vector3.Normalize(surface.Paper.Up) },
+               paper = (viewport_paper)surface.Paper.Projection.Key,
+               unit = surface.Paper.Unit,
+               least = surface.Paper.Least,
+               growth = surface.Paper.Growth,
+               aspect = surface.Paper.Aspect,
+               sharpness = surface.Paper.Sharpness,
+               softness = surface.Paper.Softness,
+               weights = surface.Tone.Map(static tone => tone.Weights).IfNone(Vector3.UnitX),
+               tone = surface.Tone.Map(static tone => new Vector2(tone.Range.Low, tone.Range.High)).IfNone(Vector2.UnitY),
+               gamma = surface.Gamma,
+               ground = surface.Ground,
+               outline = surface.Outline.Map(static line => line.Color).IfNone(Vector4.Zero),
+               outline_width = surface.Outline.Map(static line => (uint)int.Clamp(line.Width, 0, 64)).IfNone(0u),
+               reach = surface.Reach.Map(static reach => (float)reach.Meters).IfNone(float.PositiveInfinity),
+               count = (uint)surface.Marks.Count,
+               seed = surface.Seed,
+           }).Called("viewport_marked", 12L * surface.Marks.Count) with {
+               Companion = MemoryMarshal.AsBytes(new ReadOnlySpan<viewport_mark>([.. surface.Marks.Map(Row)])).ToArray(),
+           }, [surface.Positions, surface.Tone.Map(static tone => tone.Picture).IfNone(s_white), .. surface.NormalMap.ToSeq()]);
+
+    private static viewport_mark Row(SurfaceMark mark) {
+        HatchLines lines = mark.Lines;
+        viewport_mark row = new() {
+            family = new hatch_family {
+                angle = (float)lines.Angle.Radians, origin = lines.Origin, spacing = lines.Spacing, shift = lines.Shift, pen = lines.Pen, wander = lines.Wander, wave = lines.Wave,
+                marks = new Stroke_marks {
+                    length = lines.Length, width = lines.Width, onset = lines.Onset, full = lines.Full, breaking = lines.Breaking, jitter = lines.Jitter, shortening = lines.Shortening,
+                    thinning = lines.Thinning, taper = lines.Taper,
+                },
+                dashes = (uint)lines.Dashes.Count,
+            },
+            ink = mark.Ink,
+            material = mark.Material.IfNone((uint)InternalMetalTypes.viewport_every_surface),
+            cut = mark.Cut.IfNone((uint)InternalMetalTypes.viewport_every_surface),
         };
+        lines.Dashes.AsSpan().CopyTo(row.family.lengths);
+        return row;
+    }
 
     // --- [SHADING]
 

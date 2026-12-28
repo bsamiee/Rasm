@@ -4,38 +4,73 @@
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/motion_blur.h"
-#include "graphics/shading/sampling.h"
+#include "graphics/imaging/camera/motion_blur.h"
+#include "graphics/shading/motion.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/reduction.h"
+#include "graphics/shading/textures.h"
+#else
+#include <stddef.h>
+
+#include "graphics/scheduling/plan.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { optical_flow_most_steps = 32 };
+enum { imaging_flow_most_steps = 32, imaging_flow_most_tile = 64 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct Optical_flow {
-    float contrast MEANING("Lightness step per pixel below which a patch takes the motion around it");
-    float outlier MEANING("Lightness error at which a texel loses half its say, as where a surface comes into view");
-    uint32_t steps PARAMETER("1", 1, optical_flow_most_steps, "Refinements of each vector") USUAL(3, 6);
-} Optical_flow;
+typedef enum Imaging_flow_role : uint32_t {
+    imaging_flow_role_first MEANING("The earlier picture, in linear light"),
+    imaging_flow_role_second MEANING("The later picture"),
+    imaging_flow_role_forward MEANING("Pixels from each point of the first picture to its place in the second, with confidence in the third lane, below 0 all over past a cut"),
+    imaging_flow_role_backward MEANING("The same from the second picture to the first"),
+    imaging_flow_role_picture MEANING("The frame between them")
+} Imaging_flow_role;
 
-typedef struct Flow_agreement {
-    float tolerance MEANING("Pixels two directions may disagree by and still be trusted");
-    float relative MEANING("Share of its length a vector may disagree by on top");
-} Flow_agreement;
+typedef struct Imaging_flow {
+    float contrast PARAMETER(parameter_unit_one, 0.0001F, 1.0F, "Lightness step a pixel below which a patch takes the motion around it") USUAL(0.002F, 0.05F);
+    float outlier PARAMETER(parameter_unit_one, 0.0001F, 1.0F, "Lightness error at which a texel loses half its say, as where a surface comes into view") USUAL(0.05F, 0.2F);
+    float reach PARAMETER(parameter_unit_one, 0.0F, 16384.0F, "Pixels a point may move between the pictures") USUAL(16.0F, 512.0F);
+    float tolerance PARAMETER(parameter_unit_one, 0.0001F, 1024.0F, "Pixels the two directions may disagree by and still be trusted") USUAL(0.25F, 2.0F);
+    float relative PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its length a vector may disagree by on top") USUAL(0.0F, 0.2F);
+    float cut PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the textured picture that has to agree for both to be one shot, 0 to find no cut") USUAL(0.1F, 0.5F);
+    uint32_t steps PARAMETER(parameter_unit_one, 1, imaging_flow_most_steps, "Refinements of each vector") USUAL(3, 6);
+} Imaging_flow;
 
-typedef struct Interpolated_frame {
-    float moment MEANING("Share of the way from the first picture to the second");
-    float reach MEANING("Longest motion in pixels between the pictures");
-    uint32_t tile MEANING("Side in pixels of the tiles that hold the fastest motion");
-} Interpolated_frame;
+typedef struct Imaging_frame_between {
+    float moment PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the way from the first picture to the second");
+    uint32_t tile PARAMETER(parameter_unit_one, 1, imaging_flow_most_tile, "Side in pixels of the tiles that hold the fastest motion") USUAL(8, 64);
+} Imaging_frame_between;
 
-static_assert(sizeof(Optical_flow) == 12U && alignof(Optical_flow) == 4U);
-static_assert(sizeof(Flow_agreement) == 8U && alignof(Flow_agreement) == 4U);
-static_assert(sizeof(Interpolated_frame) == 12U && alignof(Interpolated_frame) == 4U);
+static_assert(sizeof(Imaging_flow) == 28U && alignof(Imaging_flow) == 4U);
+static_assert(sizeof(Imaging_frame_between) == 8U && alignof(Imaging_frame_between) == 4U);
 
-#ifdef __METAL_VERSION__
+// --- [VALUES] --------------------------------------------------------------------------
+
+PRESET Imaging_flow imaging_flow_footage = {.contrast = 0.004F, .outlier = 0.12F, .reach = 128.0F, .tolerance = 0.5F, .relative = 0.02F, .cut = 0.25F, .steps = 3U};
+
+#ifndef __METAL_VERSION__
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+size_t imaging_flow_plan(const Imaging_flow* _Nonnull flow,
+    const Imaging_frame_between* _Nullable between,
+    const scheduling_request* _Nonnull request,
+    void* _Nullable storage,
+    size_t size,
+    scheduling_refusal* _Nullable refusal);
+
+#ifdef __cplusplus
+}
+#endif
+
+#else
 namespace flow_matching {
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -46,6 +81,7 @@ constexpr constant int patch_side = 2 * patch_radius + 1;
 constexpr constant int patch_texels = patch_side * patch_side;
 constexpr constant int window_side = patch_side + 2;
 constexpr constant float settled_step = 1.0F / 64.0F;
+constexpr constant float rival_distance = 1.0F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -60,14 +96,10 @@ struct Patch {
 
     static auto tap(const int2 spot) -> uint { return uint((spot.y + patch_radius) * patch_side + spot.x + patch_radius); }
 
-    template <int Stride, typename Value, uint... Tap>
-    static auto mean(const Value value, metal::integer_sequence<uint, Tap...>) {
-        return (... + value(spot(int(Tap) * Stride))) * (1.0F / float(sizeof...(Tap)));
-    }
-
     template <int Stride = 1, typename Value>
     static auto mean(const Value value) {
-        return mean<Stride>(value, metal::make_integer_sequence<uint, uint((patch_texels + Stride - 1) / Stride)>{});
+        return [&]<uint... Tap>(metal::integer_sequence<uint, Tap...>) __attribute__((always_inline)) { return (... + value(spot(int(Tap) * Stride))) * (1.0F / float(sizeof...(Tap))); }(
+                   metal::make_integer_sequence<uint, uint((patch_texels + Stride - 1) / Stride)>{});
     }
 
     auto lightness(const int2 spot) const -> float3 { return float3(window[uint((spot.y + patch_radius + 1) * window_side + spot.x + patch_radius + 1)]); }
@@ -117,7 +149,7 @@ struct Matcher {
     float doubt;
     float noise;
 
-    [[gnu::always_inline]] static auto over(const metal::texture2d<float> target, const thread Patch& patch, const float2 at, const Optical_flow settings) -> Matcher {
+    [[gnu::always_inline]] static auto over(const metal::texture2d<float> target, const thread Patch& patch, const float2 at, const Imaging_flow settings) -> Matcher {
         const float noise = settings.contrast * settings.contrast;
         const Relighting relighting = Relighting::over(patch, noise);
         const Drift across = relighting.drift([&](const int2 spot) { return patch.slope(spot)[0]; });
@@ -130,15 +162,10 @@ struct Matcher {
 
     auto slope(const int2 spot) const -> metal::float2x3 { return patch.slope(spot) - metal::float2x3(relighting.light(across, spot), relighting.light(down, spot)); }
 
-    template <int Stride, uint... Tap>
-    [[gnu::always_inline]] auto differences(const float2 motion, metal::integer_sequence<uint, Tap...>) const -> metal::array<float3, sizeof...(Tap)> {
-        const auto difference = [&](const int2 spot) { return metal::sqrt(metal::max(target.sample(shading::flow_linear, at + float2(spot) + motion).rgb, 0.0F)) - patch.lightness(spot); };
-        return {{(int(Tap) % Stride == 0 ? difference(Patch::spot(int(Tap))) : float3(0.0F))...}};
-    }
-
     template <int Stride>
     [[gnu::always_inline]] auto errors(const float2 motion) const {
-        const auto raw = differences<Stride>(motion, metal::make_integer_sequence<uint, uint(patch_texels)>{});
+        const auto difference = [&](const int2 spot) { return metal::sqrt(metal::max(target.sample(shading::flow_linear, at + float2(spot) + motion).rgb, 0.0F)) - patch.lightness(spot); };
+        const auto raw = collected<uint(patch_texels)>([&](const uint tap) __attribute__((always_inline)) { return int(tap) % Stride == 0 ? difference(Patch::spot(int(tap))) : float3(0.0F); });
         const Drift drift = relighting.drift<Stride>([&](const int2 spot) { return raw[Patch::tap(spot)]; });
         return [=, held = relighting](const int2 spot) __attribute__((always_inline)) { return raw[Patch::tap(spot)] - held.light(drift, spot); };
     }
@@ -165,7 +192,7 @@ struct Matcher {
 
     [[gnu::always_inline]] auto refined(const float2 start, const float2 prior, const uint steps) const -> float3 {
         const float3 motion = fold(
-            Steps<optical_flow_most_steps>(steps),
+            Steps<imaging_flow_most_steps>(steps),
             float3(start, MAXFLOAT),
             [&](const uint, const float3 held) {
                 const metal::float2x3 normal = measured(held.xy);
@@ -185,20 +212,24 @@ struct Matcher {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-template <uint... Tap>
-[[gnu::always_inline]] static inline auto window_of(const metal::texture2d<float> image, const int2 id, metal::integer_sequence<uint, Tap...>) -> metal::array<half3, sizeof...(Tap)> {
-    return {{half3(metal::sqrt(metal::max(image.read(edge_texels, id, int2(int(Tap) % window_side, int(Tap) / window_side) - patch_radius - 1).rgb, 0.0F)))...}};
-}
+static inline auto matched(const metal::texture2d<float> reference, const metal::texture2d<float> target, const metal::texture2d<float> coarse, const Imaging_flow settings, const uint2 id) -> float4 {
+    struct Choice {
+        float2 motion;
+        float cost;
+        float rival;
+    };
 
-static inline auto matched(const metal::texture2d<float> reference, const metal::texture2d<float> target, const metal::texture2d<float> coarse, const Optical_flow settings, const uint2 id) -> float4 {
-    const Patch patch{window_of(reference, int2(id), metal::make_integer_sequence<uint, uint(window_side * window_side)>{})};
+    const Patch patch{collected<uint(window_side * window_side)>([&](const uint tap) __attribute__((always_inline)) {
+        return half3(metal::sqrt(metal::max(reference.read(edge_texels, int2(id), int2(int(tap) % window_side, int(tap) / window_side) - patch_radius - 1).rgb, 0.0F)));
+    })};
     const Matcher matcher = Matcher::over(target, patch, shading::sample_position(id), settings);
     const float guide = metal::dot(patch.lightness(int2(0)), 1.0F / 3.0F);
-    const float2 scale = float2(texture_extent(reference)) / float2(texture_extent(coarse));
+    const bool coarsest = metal::is_null_texture(coarse);
+    const float2 scale = coarsest ? float2(1.0F) : float2(texture_extent(reference)) / float2(texture_extent(coarse));
     const float2 above = matcher.at / scale;
     const auto stored = [&](const int2 step) {
         const int2 texel = int2(above) + step;
-        const float4 held = coarse.read(shading::flow_nearest, texel);
+        const float4 held = coarsest ? float4(0.0F, 0.0F, 0.0F, guide) : coarse.read(shading::flow_nearest, texel);
         const float likeness = (held.w - guide) / settings.outlier;
         return float3(held.xy * scale, metal::exp(-metal::length_squared(float2(texel) + 0.5F - above)) * (held.z + FLT_EPSILON) / (1.0F + likeness * likeness));
     };
@@ -207,25 +238,27 @@ static inline auto matched(const metal::texture2d<float> reference, const metal:
         return held + float3(near.xy, 1.0F) * near.z;
     });
     const float2 prior = mean.xy / metal::max(mean.z, FLT_MIN);
-    const float3 best = fold(Steps<5U>(), float3(prior, matcher.cost(prior)), [&](const uint index, const float3 held) {
-        const int2 heading(int(index == 1U) - int(index == 2U), int(index == 3U) - int(index == 4U));
+    const Choice best = fold(Steps<4U>(), Choice{prior, matcher.cost(prior), INFINITY}, [&](const uint index, const Choice held) {
+        const int2 heading(int(index == 0U) - int(index == 1U), int(index == 2U) - int(index == 3U));
         const float2 candidate = stored(heading * candidate_step).xy;
-        const auto better = [&] {
-            const float cost = matcher.cost(candidate);
-            return cost < held.z ? float3(candidate, cost) : held;
+        const auto compared = [&] {
+            const float cost = matcher.cost(candidate) + matcher.noise * metal::length_squared(candidate - prior);
+            const bool apart = metal::distance(candidate, held.motion) > rival_distance;
+            return cost < held.cost ? Choice{candidate, cost, apart ? held.cost : held.rival} : Choice{held.motion, held.cost, apart ? metal::min(held.rival, cost) : held.rival};
         };
-        return metal::all(candidate == held.xy) ? held : better();
+        return metal::all(candidate == held.motion) ? held : compared();
     });
-    return float4(matcher.refined(best.xy, prior, settings.steps), guide);
+    const float likeness = (best.cost + matcher.noise) / (best.rival + matcher.noise);
+    const float3 refined = matcher.refined(best.motion, prior, settings.steps);
+    return float4(refined.xy, refined.z * (1.0F - likeness * likeness), guide);
 }
 
-static inline auto agreed(const metal::texture2d<float> forward, const metal::texture2d<float> backward, const Flow_agreement settings, const uint2 id) -> float4 {
+static inline auto agreement(const metal::texture2d<float> forward, const metal::texture2d<float> backward, const Imaging_flow settings, const uint2 id) -> float {
     const float2 motion = forward.read(id).xy;
     const float2 landed = shading::sample_position(id) + motion;
     const float2 returned = backward.sample(shading::flow_linear, landed).xy;
     const float limit = metal::max(settings.tolerance + settings.relative * (metal::length(motion) + metal::length(returned)), FLT_MIN);
-    const bool inside = shading::inside_extent(landed, texture_extent(forward));
-    return float4(motion, inside ? 1.0F - metal::smoothstep(limit, 2.0F * limit, metal::length(motion + returned)) : 0.0F, 0.0F);
+    return shading::inside_extent(landed, texture_extent(forward)) ? 1.0F - metal::smoothstep(limit, 2.0F * limit, metal::length(motion + returned)) : 0.0F;
 }
 
 }

@@ -1,12 +1,12 @@
-#include "materials/photograph.hpp"
+#include "photograph.hpp"
 
 #if !__has_feature(objc_arc)
 #error "Reading photographs requires Objective-C ARC"
 #endif
 
-#import <CoreGraphics/CoreGraphics.h>
+#include <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
-#import <ImageIO/ImageIO.h>
+#include <ImageIO/ImageIO.h>
 
 #include <algorithm>
 #include <array>

@@ -1,7 +1,9 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
-#include "noise.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/random/hash.h"
 #include "primitives.h"
 #endif
 

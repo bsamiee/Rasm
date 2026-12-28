@@ -3,16 +3,18 @@
 #include "graphics/effects/illumination.h"
 #include "graphics/effects/material.h"
 #include "graphics/effects/transitions.h"
-#include "graphics/shading/fields.h"
+#include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 enum { overlay_standard_glow_extent = 3, overlay_minimum_segments = 3, overlay_most_taps = 64 };
+
 enum { overlay_proxy_mode_index, overlay_proxy_texture_index };
 
-static inline float overlay_shadow_reach(const float feather) { return sdf_shadow_feather(feather) * shader_shadow_deviations; }
+static inline float overlay_shadow_reach(const float feather) { return shadow_deviation(feather) * shader_shadow_deviations; }
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

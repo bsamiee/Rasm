@@ -13,18 +13,18 @@ from rasm.addons.lifecycle.callbacks import DepsgraphHandler, SceneHandler
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Acquisitions
 from rasm.compositing.effects.records import EffectScale
-from rasm.datablocks.evaluation.depsgraph import SceneSample
-from rasm.datablocks.evaluation.updates import updated
-from rasm.datablocks.ids.references import Handle
-from rasm.datablocks.rna.paths import Struct
+from rasm.datablocks.evaluation.depsgraph import SceneFrame
+from rasm.datablocks.evaluation.updates import when_updated
+from rasm.datablocks.ids.references import IdReference
+from rasm.datablocks.rna.structs import BpyStruct
 from rasm.editors.layout.rows import RowDraw
-from rasm.editors.resources.previews import PreviewKey, PREVIEWS
-from rasm.editors.resources.theme import Metrics
+from rasm.editors.previews import PreviewKey, PREVIEWS
+from rasm.editors.theme import Metrics
 from rasm.rasters.color.viewing import captured_scene_source, converted_image
 from rasm.rasters.files.images import ImageFile
-from rasm.rasters.geometry.frames import Raster, Region
-from rasm.records.faults import Faults, joined, Outcome, Reason
-from rasm.records.stores import ContentHash
+from rasm.rasters.geometry.frames import Raster, Rectangle
+from rasm.records.faults import combined, Faults, Outcome, Reason
+from rasm.records.hashes import ContentHash
 from rasm.render_outputs.framing.overscan import FrameSize
 from rasm.render_sessions.capture.frames import CompletedRender, Consume
 from rasm.render_sessions.capture.results import INTERMEDIATES, ResultRead
@@ -48,17 +48,17 @@ class EffectTiles(TileRenderer, frozen=True, kw_only=True, eq=False):
 
     def proxy_key(self, identity: Identity, scene: bpy.types.Scene, /, *, slot: int | None = None) -> Option[ContentHash]:
         """Identity of the captured source and framing, optionally restricted to its native render slot."""
-        return option.of_optional(self.states[identity].get(Handle.of(scene))).bind(lambda state: state.proxy).filter(lambda held: slot is None or held.slot == slot).map(lambda held: held.key)
+        return option.of_optional(self.states[identity].get(IdReference.of(scene))).bind(lambda state: state.proxy).filter(lambda held: slot is None or held.slot == slot).map(lambda held: held.key)
 
     # --- [PREVIEWS]
 
     def sample(
-        self, identity: Identity, scene: bpy.types.Scene, slot: Hashable, record: Tiled, /, *, side: int, scale: EffectScale = EffectScale.BROAD, crop: Option[Region] = NOTHING
+        self, identity: Identity, scene: bpy.types.Scene, slot: Hashable, record: Tiled, /, *, side: int, scale: EffectScale = EffectScale.BROAD, crop: Option[Rectangle] = NOTHING
     ) -> Option[EffectPreview]:
         """Requests a picture preview (`BROAD` fit or `FINE` 1:1 crop) and returns it when ready; schedules event-driven queue if missing."""
         match side > 0 and self.has_proxy(identity, scene):
             case True:
-                changed, _, found = self.states[identity][Handle.of(scene)].requests.wanting((PreviewPriority.ACTIVE, slot), (record, side, scale, crop))
+                changed, _, found = self.states[identity][IdReference.of(scene)].requests.wanting((PreviewPriority.ACTIVE, slot), (record, side, scale, crop))
                 if changed:
                     PreviewQueue.invalidate(identity, feed=self.jobs)
                 match found:
@@ -75,7 +75,7 @@ class EffectTiles(TileRenderer, frozen=True, kw_only=True, eq=False):
 
     def release_where(self, identity: Identity, scene: bpy.types.Scene, predicate: Callable[[Hashable], bool], /) -> None:
         """Releases matching active picture demands in one queue update."""
-        match self.states[identity].get(Handle.of(scene)):
+        match self.states[identity].get(IdReference.of(scene)):
             case TileState() as state:
                 dropped = tuple(place for place in state.requests.held if place[0] is PreviewPriority.ACTIVE and predicate(place[1]))
                 seq.iter(state.requests.held.__delitem__)(dropped)
@@ -86,7 +86,7 @@ class EffectTiles(TileRenderer, frozen=True, kw_only=True, eq=False):
 
     def icon(self, identity: Identity, scene: bpy.types.Scene, slot: str, record: Tiled, /, side: Option[int] = NOTHING, *, scale: EffectScale = EffectScale.BROAD) -> Option[int]:
         """Records the slot's tile at its side in pixels and returns its published icon, waking the event-driven queue on miss."""
-        source = Handle.of(scene)
+        source = IdReference.of(scene)
         changed, _, shown = self.states[identity][source].requests.wanting((PreviewPriority.SHOWN, slot), (record, side.default_with(lambda: bpy.app.render_preview_size), scale, NOTHING))
         if changed:
             PreviewQueue.invalidate(identity, feed=self.jobs)
@@ -99,7 +99,7 @@ class EffectTiles(TileRenderer, frozen=True, kw_only=True, eq=False):
     def drawn(self, identity: Identity, /) -> Outcome[RowDraw]:
         """Draw the selected entry preview at panel width up to the native icon size."""
 
-        def shown(layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
+        def shown(layout: bpy.types.UILayout, holder: BpyStruct, context: bpy.types.Context) -> None:
             match holder, context.region:
                 case bpy.types.SceneCompositorEffect(id_data=bpy.types.Scene() as scene, name=name), bpy.types.Region(width=width):
                     metrics = Metrics.read()
@@ -120,11 +120,11 @@ class EffectTiles(TileRenderer, frozen=True, kw_only=True, eq=False):
         """Returns tile state, previews, event-driven feed, preview scene, and completed-render proxy capture."""
 
         def captured_cb(scene: bpy.types.Scene, config: PyOpenColorIO.Config) -> Outcome[Consume]:
-            source = Handle.of(scene)
-            time = SceneSample.of(scene)
+            source = IdReference.of(scene)
+            time = SceneFrame.of(scene)
             return FrameSize().bound(identity).bind(lambda frame: frame.rasters(scene)).map(lambda rasters: partial(consumed, source, rasters, time, config))
 
-        def consumed(source: Handle[bpy.types.Scene], rasters: tuple[Raster, Raster], time: SceneSample, config: PyOpenColorIO.Config, completed: CompletedRender) -> Outcome[Option[str]]:
+        def consumed(source: IdReference[bpy.types.Scene], rasters: tuple[Raster, Raster], time: SceneFrame, config: PyOpenColorIO.Config, completed: CompletedRender) -> Outcome[Option[str]]:
             def stored(proxy: Proxy) -> Outcome[Option[str]]:
                 state = self.states[identity][source]
                 prior = state.proxy.map(lambda held: held.key)
@@ -149,7 +149,7 @@ class EffectTiles(TileRenderer, frozen=True, kw_only=True, eq=False):
                     .default_value(Ok(None))
                 )
                 outcome = Ok(NOTHING) if all(fault.reason is Reason.ABSENT for fault in faults) else Error(faults)
-                return joined(lambda _cleared, answer: Ok(answer), cleared, outcome)
+                return combined(cleared, outcome).bind(lambda _cleared, answer: Ok(answer))
 
             def proxy(file: ImageFile) -> Outcome[Proxy]:
                 return captured_scene_source(config, file.colorspace).map(
@@ -166,7 +166,9 @@ class EffectTiles(TileRenderer, frozen=True, kw_only=True, eq=False):
             )
 
         def invalidated(scene: bpy.types.Scene, *_: object) -> Outcome[None]:
-            seq.iter(lambda state: state.invalidated())(option.of_optional(self.states[identity].get(Handle.of(scene))).filter(lambda _: scene.session_uid not in INTERMEDIATES[identity]).to_list())
+            seq.iter(lambda state: state.invalidated())(
+                option.of_optional(self.states[identity].get(IdReference.of(scene))).filter(lambda _: scene.session_uid not in INTERMEDIATES[identity]).to_list()
+            )
             return Ok(None)
 
         return (
@@ -177,7 +179,7 @@ class EffectTiles(TileRenderer, frozen=True, kw_only=True, eq=False):
             self.preview,
             PreviewFeed(feed=self.jobs),
             ResultRead(capture=captured_cb),
-            DepsgraphHandler(handlers=bpy.app.handlers.depsgraph_update_post, body=partial(updated, (bpy.types.ID,), invalidated)),
+            DepsgraphHandler(handlers=bpy.app.handlers.depsgraph_update_post, body=when_updated((bpy.types.ID,), invalidated)),
             SceneHandler(handlers=bpy.app.handlers.frame_change_post, body=invalidated),
         )
 

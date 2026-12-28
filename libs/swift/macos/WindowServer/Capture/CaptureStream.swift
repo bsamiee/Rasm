@@ -134,7 +134,7 @@ final class CaptureStreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, SCR
         finish()
         let wasCapturing = stream.isCapturing
         let stopped = await stop(stream)
-        let began = movie?.isStarted == true || recordingStarted.load(ordering: .acquiring)
+        let began = movie?.isStarted == true || wasCapturing || recordingStarted.load(ordering: .acquiring)
         let isAttached = stopped != nil && stream.isCapturing || !wasCapturing && !began
         let removed = (isAttached ? movie : nil).flatMap { movie in failure { try stream.removeRecordingOutput(movie.output) } }
         let written: WindowServerError? =

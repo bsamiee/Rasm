@@ -10,11 +10,11 @@ website             = "https://github.com/bsamiee/Rasm/tree/main/products/apps/b
 type                = "add-on"
 tags                = ["Compositing", "Render", "Sequencer"]
 blender_version_min = "5.4.0"
-license             = ["SPDX:GPL-3.0-or-later", "SPDX:CC0-1.0", "SPDX:MIT"]
+license             = ["SPDX:GPL-3.0-or-later", "SPDX:MIT"]
 
 # --- [PERMISSIONS] ----------------------------------------------------------------------
 
 [permissions]
-files     = "Writes renders, exports, presets, extension data, OCIO config"
-network   = "Sends optional ntfy render-queue notices"
+files     = "Writes renders, exports, presets and data, runs queued renders"
+network   = "Sends render notices and traces to servers you set"
 clipboard = "Copies and pastes setting values between scenes and files"

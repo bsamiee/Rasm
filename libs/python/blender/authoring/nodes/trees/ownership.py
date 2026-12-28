@@ -9,13 +9,14 @@ import bpy
 from expression import option
 import msgspec
 
-from rasm.datablocks.ids.marks import Key, Mark
+from rasm.datablocks.ids.ownership import OwnershipTag
 from rasm.nodes.graphs.content import Content, ItemContent, SocketMap
 from rasm.nodes.interfaces.keys import InterfaceKeys
 from rasm.nodes.interfaces.sockets import socket_index
 from rasm.nodes.interfaces.zones import is_zone, ZoneItems
 from rasm.nodes.trees.editing import group_tree
 from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.fields import Identifier
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -24,23 +25,23 @@ class OwnedNodes(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Owned nodes and socket lookups scoped to one native topology."""
 
     interface: InterfaceKeys
-    nodes: Mapping[Key, bpy.types.Node]
+    nodes: Mapping[Identifier, bpy.types.Node]
     namespace: str
-    contents: Mapping[Key, Content]
+    contents: Mapping[Identifier, Content]
     excluded: Mapping[bpy.types.NodeTree, frozenset[str]] = MappingProxyType({})
 
     @classmethod
-    def of(cls, tree: bpy.types.NodeTree, namespace: str, contents: Mapping[Key, Content] = MappingProxyType({}), /) -> Self:
+    def of(cls, tree: bpy.types.NodeTree, namespace: str, contents: Mapping[Identifier, Content] = MappingProxyType({}), /) -> Self:
         """Reads `owned` nodes of tree and their direction-split socket identifiers, by item key on Group Input and Output, by the addressing of the content each node holds otherwise."""
         return cls(interface=InterfaceKeys.of(tree, namespace), nodes=owned(tree, namespace), namespace=namespace, contents=contents)
 
     @property
-    def sockets(self) -> Mapping[Key, SocketMap]:
+    def sockets(self) -> Mapping[Identifier, SocketMap]:
         """Socket identifiers of every node by declared address."""
         return {key: self._aliases(key, node) for key, node in self.nodes.items()}
 
     @cached_property
-    def _aliases(self) -> Callable[[Key, bpy.types.Node], SocketMap]:
+    def _aliases(self) -> Callable[[Identifier, bpy.types.Node], SocketMap]:
         interface, nodes, contents, namespace = self.interface, self.nodes, self.contents, self.namespace
         zones = {nodes[key]: content for key, content in contents.items() if key in nodes and isinstance(content, ZoneItems)}
 
@@ -49,7 +50,7 @@ class OwnedNodes(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             return InterfaceKeys.of(tree, namespace).sockets
 
         @cache
-        def addressed(key: Key, node: bpy.types.Node) -> SocketMap:
+        def addressed(key: Identifier, node: bpy.types.Node) -> SocketMap:
             match node, contents.get(key):
                 case bpy.types.NodeGroupInput(), _:
                     return SocketMap(outputs=interface.sockets.inputs)
@@ -66,18 +67,18 @@ class OwnedNodes(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         return addressed
 
-    def node(self, key: Key) -> Outcome[bpy.types.Node]:
+    def node(self, key: Identifier) -> Outcome[bpy.types.Node]:
         """Owned node at key, `absent` fault naming key when no node holds it."""
         return option.of_optional(self.nodes.get(key)).to_result_with(lambda: Fault.of(Reason.ABSENT, self.interface.tree.nodes, member=key))
 
-    def socket(self, key: Key, address: str | int, *, output: bool) -> Outcome[bpy.types.NodeSocket]:
+    def socket(self, key: Identifier, address: str | int, *, output: bool) -> Outcome[bpy.types.NodeSocket]:
         """Live socket of the node at key, addressed by item key, item name, identifier, or enabled position."""
         return self.node(key).bind(lambda live: option.of_optional(self._index((key, live, output)).get(address)).to_result_with(lambda: Fault.of(Reason.ABSENT, live, member=address)))
 
     @cached_property
-    def _index(self) -> Callable[[tuple[Key, bpy.types.Node, bool]], Mapping[str | int, bpy.types.NodeSocket]]:
+    def _index(self) -> Callable[[tuple[Identifier, bpy.types.Node, bool]], Mapping[str | int, bpy.types.NodeSocket]]:
         @cache
-        def indexed(side: tuple[Key, bpy.types.Node, bool], /) -> Mapping[str | int, bpy.types.NodeSocket]:
+        def indexed(side: tuple[Identifier, bpy.types.Node, bool], /) -> Mapping[str | int, bpy.types.NodeSocket]:
             key, node, output = side
             tree = self.interface.tree if isinstance(node, bpy.types.NodeGroupInput | bpy.types.NodeGroupOutput) else group_tree(node).to_optional()
             excluded = self.excluded.get(tree, frozenset()) if tree is not None else frozenset()
@@ -89,9 +90,9 @@ class OwnedNodes(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def owned(tree: bpy.types.NodeTree, namespace: str) -> dict[Key, bpy.types.Node]:
+def owned(tree: bpy.types.NodeTree, namespace: str) -> dict[Identifier, bpy.types.Node]:
     """Marked nodes by key, first in tree order over later user copies."""
-    marked = [(mark.key, node) for node in tree.nodes for mark in Mark.read(namespace, node).to_list()]
+    marked = [(mark.key, node) for node in tree.nodes for mark in OwnershipTag.read(namespace, node).to_list()]
     first = dict(reversed(marked))
     return {key: first[key] for key, _ in marked}
 

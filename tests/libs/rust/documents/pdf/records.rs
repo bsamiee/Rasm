@@ -1,11 +1,11 @@
 use core::panic::Location;
 use std::collections::BTreeMap;
 
-use lopdf::{ObjectId, decode_text_string, dictionary, text_string};
+use lopdf::{Object, ObjectId, decode_text_string, dictionary, text_string};
 use nonempty_collections::nev;
 use pdf_oxide::viewer::{Collection, CollectionValue};
 use rasm_pdf::attachments::portfolio::{self, Column, Field};
-use rasm_pdf::attachments::{self, Association, Embedding};
+use rasm_pdf::attachments::{self, Association, Binding, Embedding, Replacement, Revision};
 use rasm_pdf::editing::assembly::{self, Part};
 use rasm_pdf::prepress::parts::{self, Content, Parts};
 use rasm_pdf::{Document, PdfError, Scope};
@@ -18,6 +18,13 @@ use crate::fixtures::raw_pdf;
 fn backlinks(document: &Document) -> Result<Vec<ObjectId>, Failure> {
     let raw = document.structure()?;
     Ok(raw.page_iter().map(|page| raw.get_dictionary(page)?.get(b"DPart")?.as_reference()).collect::<Result<_, _>>()?)
+}
+
+fn recipients(document: &Document) -> Result<BTreeMap<String, CollectionValue>, Failure> {
+    document.engine()?.collection_items()?.into_iter().map(|item| {
+        let [(_, cell)] = item.values.as_array::<1>().ok_or(Location::caller())?;
+        Ok((item.name, cell.value.clone()))
+    }).collect()
 }
 
 fn statement(recipient: &str, weight: i64, names: &[&str]) -> Result<Document, Failure> {
@@ -118,11 +125,7 @@ fn interleaved_reprints_share_their_own_portfolio_file_and_stock() -> Result<(),
     assert_eq!((files.len(), file("明細 2")?.id), (2, noe.id));
     assert_eq!(lina.files.first().bytes()?.as_ref(), b"recipient\nLina");
     assert_eq!(noe.files.first().bytes()?.as_ref(), "recipient\nNoé".as_bytes());
-    let rows = reprint.engine()?.collection_items()?.into_iter().map(|item| {
-        let [(_, cell)] = item.values.as_array::<1>().ok_or(Location::caller())?;
-        Ok::<_, Failure>((item.name, cell.value.clone()))
-    }).collect::<Result<BTreeMap<_, _>, _>>()?;
-    assert_eq!(rows, BTreeMap::from([
+    assert_eq!(recipients(reprint)?, BTreeMap::from([
         ("明細".into(), CollectionValue::Text("Lina".into())),
         ("明細 2".into(), CollectionValue::Text("Noé".into())),
         ("明細 3".into(), CollectionValue::Text("Noé".into())),
@@ -144,5 +147,63 @@ fn interleaved_reprints_share_their_own_portfolio_file_and_stock() -> Result<(),
     let association = |object| attachments::Location::Associated { object, path: Vec::new(), property: b"AF" };
     assert_eq!(lina.locations, [attachments::Location::Name("明細".into()), association(first), association(restart), association(duplicate)]);
     assert_eq!(noe.locations, [attachments::Location::Name("明細 2".into()), attachments::Location::Name("明細 3".into()), association(second), association(last)]);
+
+    let alias = "明細 3";
+    let (indexed, [root, list, action]) = reprint.rewrite(|structure| {
+        let mut names = structure.catalog()?.get_deref(b"Names", structure)?.as_dict()?.clone();
+        let mut root = names.get_deref(b"EmbeddedFiles", structure)?.as_dict()?.clone();
+        let list = structure.try_add_object(root.get_deref(b"Names", structure)?.clone())?;
+        root.set("Names", list);
+        let root = structure.try_add_object(root)?;
+        names.set("EmbeddedFiles", root);
+        let action = structure.try_add_object(dictionary! {
+            "S" => "GoToE", "D" => vec![Object::Integer(0), Object::from("Fit")], "T" => dictionary! { "R" => "C", "N" => text_string(alias) },
+        })?;
+        let mut collection = structure.catalog()?.get_deref(b"Collection", structure)?.as_dict()?.clone();
+        collection.set("D", text_string(alias));
+        let catalog = structure.catalog_mut()?;
+        catalog.set("Collection", collection);
+        catalog.set("OpenAction", action);
+        catalog.set("Names", names);
+        Ok([root, list, action])
+    })?;
+    let proof = raw_pdf([b"0.25 g"])?;
+    let selected = [attachments::Location::Name(alias.into()), association(last)];
+    let revised = attachments::revise(&indexed, |file| (file.id == noe.id).then(|| Revision {
+        filename: Some("proof.pdf"),
+        bindings: selected.iter().cloned().map(|location| (location, Binding::Revised)).collect(),
+        payload: Some(Replacement { bytes: proof.bytes().to_vec(), media_type: Some(b"application/pdf"), .. }),
+        ..
+    }))?;
+    let settings = revised.engine()?.viewer_settings()?.collection.ok_or(Location::caller())?;
+    assert_eq!(settings.initial_document.as_deref(), Some(alias));
+    let edition = portfolio::write(&revised, &settings, [], [(alias, [("Recipient", CollectionValue::Text("Noé · Proof".into()), None)])])?;
+    let files = attachments::read(&edition)?;
+    let [unchanged, original, private] = files.as_array::<3>().ok_or(Location::caller())?;
+    assert_eq!((unchanged.id, &unchanged.locations), (lina.id, &lina.locations));
+    assert_eq!(original.id, noe.id);
+    assert_eq!(original.locations, [attachments::Location::Name("明細 2".into()), association(second)]);
+    assert_eq!(original.files.first().bytes()?.as_ref(), "recipient\nNoé".as_bytes());
+    assert_eq!(private.locations, selected);
+    assert_eq!(private.files.first().bytes()?.as_ref(), proof.bytes());
+    assert_eq!(recipients(&edition)?, BTreeMap::from([
+        ("明細".into(), CollectionValue::Text("Lina".into())),
+        ("明細 2".into(), CollectionValue::Text("Noé".into())),
+        (alias.into(), CollectionValue::Text("Noé · Proof".into())),
+    ]));
+    let structure = edition.structure()?;
+    let catalog = structure.catalog()?;
+    assert_eq!(catalog.get_deref(b"Names", structure)?.as_dict()?.get(b"EmbeddedFiles")?.as_reference()?, root);
+    assert_eq!(structure.get_dictionary(root)?.get(b"Names")?.as_reference()?, list);
+    assert_eq!(catalog.get(b"OpenAction")?.as_reference()?, action);
+    assert_eq!(structure.get_dictionary(action)?, indexed.structure()?.get_dictionary(action)?);
+    let id = original.id.ok_or(Location::caller())?;
+    let restored = attachments::revise(&edition, |file| (file.id == private.id).then(|| Revision {
+        bindings: file.locations.iter().cloned().map(|location| (location, Binding::Existing(id))).collect(),
+        ..
+    }))?;
+    let files = attachments::read(&restored)?;
+    let [_, restored] = files.as_array::<2>().ok_or(Location::caller())?;
+    assert_eq!((restored.id, &restored.locations), (noe.id, &noe.locations));
     Ok(())
 }

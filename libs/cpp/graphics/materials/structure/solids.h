@@ -1,16 +1,26 @@
 #pragma once
 
+#include "constituents.h"
 #include "fractures.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/primitives.h"
 #include "layering.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/materials/weathering/handling.h"
-#include "graphics/shading/color.h"
-#include "graphics/shading/diffuse.h"
-#include "graphics/shading/optics.h"
-#include "graphics/shading/pigment.h"
+#include "graphics/shading/color/pigment.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/fields/boolean_model.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/light/optics.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/diffuse.h"
+#include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/surfaces/properties.h"
+#include "relief.h"
 #include "strands.h"
 #endif
 
@@ -20,7 +30,6 @@ enum { material_solid_figures = 3, material_solid_inclusions = 2, material_solid
 
 #ifdef __METAL_VERSION__
 constexpr constant float leveled_melt = 2.0F;
-constexpr constant float transport_share = 0.75F;
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -31,19 +40,6 @@ typedef enum material_solid_constituent : uint32_t {
     material_solid_constituent_crack,
     material_solid_constituent_count
 } material_solid_constituent;
-
-typedef struct material_medium {
-    packed_float3 absorption PARAMETER(parameter_unit_per_meter, 0.0F, 1000000.0F, "Light the body absorbs per channel, linear Rec.709") USUAL(0.0F, 200.0F);
-    packed_float3 scattering PARAMETER(parameter_unit_per_meter, 0.0F, 1000000.0F, "Light the body turns aside per channel") USUAL(0.0F, 5000.0F);
-    float asymmetry PARAMETER(parameter_unit_one, -0.99F, 0.99F, "Mean cosine of that turn, 0 for a scattering given as reduced");
-    float ior PARAMETER(parameter_unit_one, 1.0F, 3.0F, "Index of refraction") USUAL(1.3F, 1.8F);
-    float dispersion PARAMETER(parameter_unit_one, 0.0F, 0.2F, "Reciprocal of the Abbe number") USUAL(0.0F, 0.04F);
-#ifdef __METAL_VERSION__
-    auto extinction() const -> float3 { return float3(absorption) + float3(scattering); }
-
-    auto depth() const -> float { return safe_div(1.0F, metal::dot(extinction(), float3(1.0F / 3.0F))); }
-#endif
-} material_medium;
 
 typedef struct material_swell {
     float height PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Height of a wave, or the path it adds inside a body") USUAL(0.0F, 0.002F);
@@ -179,79 +175,17 @@ static inline auto operator>>(const Surface_state held, const Stage (&stages)[Co
 
 // --- [OPTICAL_MEDIA]
 
-static inline auto blended(const material_medium first, const material_medium second, const float share) -> material_medium {
-    const float2 turned(metal::dot(float3(first.scattering), float3(1.0F - share)), metal::dot(float3(second.scattering), float3(share)));
-    return {
-        metal::mix(float3(first.absorption), float3(second.absorption), share),
-        metal::mix(float3(first.scattering), float3(second.scattering), share),
-        safe_div(metal::dot(turned, float2(first.asymmetry, second.asymmetry)), turned.x + turned.y),
-        metal::mix(first.ior, second.ior, share),
-        metal::mix(first.dispersion, second.dispersion, share)
-    };
-}
-
-static inline auto medium_in(const metal_surface_properties surface) -> material_medium {
-    const float3 extinction = safe_div(-metal::log(metal::max(surface.transmission.rgb, FLT_MIN)), float3(surface.transmission_depth));
-    return {extinction * (1.0F - surface.scattering.rgb), extinction * surface.scattering.rgb, surface.scattering.a, surface.ior, surface.dispersion};
-}
-
-static inline auto absorbed(const material_medium medium, const float distance) -> float4 {
-    const float turned = (1.0F - medium.asymmetry) * metal::dot(float3(medium.scattering), float3(1.0F / 3.0F));
-    return metal::exp(-distance * float4(float3(medium.absorption), turned));
-}
-
-static inline auto turning(const float3 color, const float share, const float thickness, const material_medium host) -> material_medium {
-    constexpr float densest = 1.0F - 0x1p-10F;
-    const float turned = metal::min(share, densest);
-    const float3 scattering(turned / ((1.0F - turned) * transport_share * thickness));
-    return {float3(host.absorption) + 0.5F * transport_share * scattering * absorption_ratio(color), scattering, 0.0F, host.ior, host.dispersion};
-}
-
-static inline auto partitioned(const float3 first, const float3 second) -> metal::float2x3 {
-    const float3 minor = safe_div(metal::min(first, second), first + second);
-    const bool3 later = second > first;
-    return metal::float2x3(metal::select(1.0F - minor, minor, later), metal::select(minor, 1.0F - minor, later));
-}
-
-static inline auto filled(const metal_surface_properties surface, const material_medium medium, const float thickness) -> metal_surface_properties {
-    const float3 absorption(medium.absorption);
-    const float3 scattering(medium.scattering);
-    const float3 extinction = medium.extinction();
-    const float3 albedo = partitioned(absorption, scattering)[1];
-    const float depth = medium.depth();
-    const auto transport = partitioned(absorption, (1.0F - medium.asymmetry) * scattering);
-    const float3 similarity = metal::sqrt(transport[0]);
-    const float3 diffused = transport[1] * (1.0F - shading::van_de_hulst_coefficients.x * similarity) / ((1.0F + similarity) * (1.0F + shading::van_de_hulst_coefficients.y * similarity));
-    return with<&metal_surface_properties::transmission,
-        &metal_surface_properties::scattering,
-        &metal_surface_properties::transmission_depth,
-        &metal_surface_properties::subsurface,
-        &metal_surface_properties::subsurface_radius,
-        &metal_surface_properties::ior,
-        &metal_surface_properties::dispersion,
-        &metal_surface_properties::thickness>(surface,
-        float4(metal::exp(-extinction * depth), absorbed(medium, thickness).a),
-        float4(albedo, medium.asymmetry),
-        depth,
-        float4(diffused, 1.0F),
-        float4(safe_div(float3(1.0F), extinction), medium.asymmetry),
-        medium.ior,
-        medium.dispersion,
-        thickness);
-}
-
-static inline auto metallic_beneath(const metal_surface_properties host, const float3 reflectance, const float roughness, const float depth) -> metal_surface_properties {
-    const auto conducting = with<&metal_surface_properties::conductor, &metal_surface_properties::edge, &metal_surface_properties::roughness>(
-        beneath(host, float3(1.0F)), float4(reflectance, 1.0F), float3(1.0F), roughness);
-    return depth > 0.0F ? overlaid(conducting, absorbed(medium_in(host), 2.0F * depth * host.thickness).rgb, host.ior, host.roughness, 0.0F) : conducting;
+static inline auto grown_over(const Surface_state held, const Dual<2> rise) -> Surface_state {
+    const float thickness = held.surface.thickness;
+    return held.with<&Surface_state::surface>(with<&metal_surface_properties::thickness>(held.surface, metal::max(thickness + rise.value, 0.0F) * float(thickness > 0.0F))).raised(rise);
 }
 
 static inline auto apply_inclusion_optics(const Surface_state held, const Inclusion_optics found, const uint kind) -> Surface_state {
     const bool suspended = metal::any(found.absorption + found.scattering > 0.0F);
     const auto changed = [&] {
-        const material_medium host = medium_in(held.surface);
+        const material_medium host = material_medium::of(held.surface);
         const material_medium clouded{float3(host.absorption) + found.absorption, (1.0F - host.asymmetry) * float3(host.scattering) + found.scattering, 0.0F, host.ior, host.dispersion};
-        return filled(held.surface, suspended ? clouded : host, metal::max(held.surface.thickness + found.chord, 0.0F));
+        return (suspended ? clouded : host).filling(held.surface, metal::max(held.surface.thickness + found.chord, 0.0F));
     };
     const auto body = suspended || found.chord != 0.0F ? changed() : held.surface;
     const Surface_state clear = held.with<&Surface_state::surface>(body);
@@ -289,7 +223,7 @@ inline auto material_figure::operator()(const Surface_location at, const uint fi
             const float row = metal::floor(along.value) + ended * (float(index / 3U) - 1.0F);
             const float shift = stagger * (row - 2.0F * metal::floor(0.5F * row));
             const float column = metal::floor(across.value - shift) + float(index % 3U) - 1.0F;
-            const float4 draw = drawn(int4(int(column), int(row), 0, 0), field) - 0.5F;
+            const float4 draw = unit_draws(int4(int(column), int(row), 0, 0), field) - 0.5F;
             const Dual<2> x = across - (column + 0.5F + shift + scatter * draw.x);
             const Dual<2> y = (along - (row + 0.5F + scatter * draw.y)) * ended;
             return joined(held, (spread * draw.z - powr(x * x + y * y, 0.5F * crest) - unmet) * near(x) * near(y) + unmet);
@@ -310,7 +244,7 @@ inline auto material_face::operator()(const Surface_location at, const uint fiel
 
 inline auto material_face::operator()(const Surface_state held) const -> Surface_state {
     const Figure_relief relief = (*this)(held.site, seed);
-    return grown_over(held.with<&Surface_state::surface>(roughened(matte(held.surface, roughness), relief.spread, held.site)), relief.height);
+    return grown_over(held.with<&Surface_state::surface>(roughened(with<&metal_surface_properties::roughness>(held.surface, roughness), relief.spread, held.site)), relief.height);
 }
 
 // --- [INTERNAL_STRUCTURE]
@@ -333,12 +267,12 @@ inline auto material_zoning::dispersed(const Surface_state held, const material_
         return smootherstep(skin, skin + onset, front) * concentration * uneven(flat.position() / float3(1.0F + stretch, 1.0F, 1.0F + stretch), cloud, hurst, clouding, blur, branch(seed, 1U));
     };
     const float mean = fold(Steps<slices>(), 0.0F, [&](const uint index, const float sum) { return sum + load(reach * (float(index) + 0.5F) / float(slices)); }) / float(slices);
-    return blended(first, second, shading::removed_share(share * mean));
+    return mixed(first, second, shading::removed_share(share * mean));
 }
 
 inline auto material_zoning::operator()(const Surface_state held) const -> Surface_state {
     const float thickness = held.surface.thickness;
-    return active(thickness) ? held.with<&Surface_state::surface>(filled(held.surface, dispersed(held, medium_in(held.surface), thickness), thickness)) : held;
+    return active(thickness) ? held.with<&Surface_state::surface>(dispersed(held, material_medium::of(held.surface), thickness).filling(held.surface, thickness)) : held;
 }
 
 inline auto material_inclusions::operator()(const Surface_state held) const -> Surface_state {
@@ -353,7 +287,7 @@ inline auto material_inclusions::operator()(const Surface_state held) const -> S
     const float bounded = 1.0F + farthest_deviation * raggedness;
     const float drawn_out = 1.0F + elongation;
     const auto suspended = [&] {
-        const material_medium host = medium_in(held.surface);
+        const material_medium host = material_medium::of(held.surface);
         const float pixel = at.footprint();
         const float falloff = metal::exp2(spread);
         const float largest = diameter * falloff;
@@ -363,7 +297,7 @@ inline auto material_inclusions::operator()(const Surface_state held) const -> S
         const float trapped = 1.0F - critical * critical;
         const float face = dielectric_fresnel(1.0F, 1.0F, index);
         const float3 turned = metal::mix(float3(trapped + (1.0F - trapped) * 2.0F * face / (1.0F + face)), float3(color), matter);
-        const auto swallowed = [&](const Inclusion_optics over, const Strewn<2> place) {
+        const auto swallowed = [&](const Inclusion_optics over, const Boolean_element<2> place) {
             const auto lying = rotation(-direction - disorder * (2.0F * place.draw.y - 1.0F)) * place.local;
             const float ripe = bounded * metal::rsqrt(metal::max(1.0F - place.draw.x * place.draw.x, FLT_EPSILON));
             const Dual<2> rim = length(lying[0] * ripe + strayed.x, lying[1] * (ripe * drawn_out) + strayed.y);
@@ -372,17 +306,17 @@ inline auto material_inclusions::operator()(const Surface_state held) const -> S
             const float reflected = dielectric_fresnel(cosine, 1.0F, index);
             const float clear = (1.0F - matter) * coverage(rim - critical).value * (1.0F - reflected) / (1.0F + reflected);
             const float chord = 2.0F * place.radius / (ripe * drawn_out) * cosine;
-            const float4 passed = absorbed(host, 2.0F * body * metal::mix(shallowest, deepest, place.draw.z));
+            const float4 passed = host.transmitted(2.0F * body * metal::mix(shallowest, deepest, place.draw.z));
             const float solid = matter * covered;
             const float shadow = metal::max((1.0F - matter) * covered - clear, 0.0F);
             return with<&Inclusion_optics::chord>(over.behind(float3(color) * passed.rgb, solid * passed.a).behind(float3(0.0F), shadow * passed.a), over.chord - clear * chord);
         };
-        const Inclusion_optics found = strewn<2>(Strewing{.share = share, .size = largest * drawn_out * bounded, .ratio = 1.0F / falloff, .falloff = falloff, .levels = grades},
+        const Inclusion_optics found = boolean_fold<2>(Boolean_model{.share = share, .size = largest * drawn_out * bounded, .ratio = 1.0F / falloff, .falloff = falloff, .levels = grades},
             at,
             branch(seed, 4U),
             Inclusion_optics{},
             swallowed,
-            [&](const Inclusion_optics over, const Inclusion_optics drawn_in, const Strewn_level sieve) {
+            [&](const Inclusion_optics over, const Inclusion_optics drawn_in, const Boolean_level sieve) {
                 const float stopped = (1.0F - sieve.seen) * sieve.share * ripened_area / (drawn_out * bounded * bounded * body);
                 return over.within(with<&Inclusion_optics::absorption, &Inclusion_optics::scattering>(drawn_in, stopped * matter * (1.0F - float3(color)), stopped * turned), sieve.seen);
             });
@@ -403,11 +337,11 @@ inline auto material_clefts::over(const Surface_state held, const material_mediu
     const auto cracked = [&] {
         const float ragged = fraying / farthest_deviation;
         const float reach = depth * (1.0F + fraying);
-        const Fracture_frame frame = framed(cracks, held.stock, reach);
+        const Fracture_frame frame = framed(cracks, held, reach);
         const float3 pole = held.stock.normal();
         const Fractured sound{.edge = INFINITY, .stock = held.stock, .gathering = frame.gathering, .gap = frame.gap};
-        const auto veiled = [&](const Fracture at, const float radius, const Veiled before) {
-            const Fractured found = opened(cracks, frame, at, radius, before.face);
+        const auto veiled = [&](const Fracture_approach near, const auto resolved, const float radius, const Veiled before) {
+            const Fractured found = opened(cracks, frame, near, resolved, radius, before.face);
             const Fractured face = before.face.joined(found, radius);
             const float facing = -metal::dot(found.normal, pole);
             const float run = (found.edge.value + found.opening.value) / metal::max(facing, FLT_EPSILON);
@@ -425,7 +359,7 @@ inline auto material_clefts::over(const Surface_state held, const material_mediu
                 const Dual<2> line = coverage(found.edge) * found.presence;
                 const Dual<2> sharp = max(before.cut, line);
                 const Dual<2> cut = radius > 0.0F ? max(sharp, coverage(face.edge) * face.presence) : sharp;
-                const float4 passed = absorbed(host, 2.0F * run);
+                const float4 passed = host.transmitted(2.0F * run);
                 const float share = facing > 0.0F && run < reach ? found.presence.value * sheet() * passed.a : 0.0F;
                 return Veiled{face, before.seen.behind(float3(1.0F), air * (line.value + (cut.value - sharp.value))).behind(passed.rgb, share), cut};
             };
@@ -438,8 +372,8 @@ inline auto material_clefts::over(const Surface_state held, const material_mediu
     const Surface_state body = older(held.with<&Surface_state::stock>(split.face.stock));
     const auto exposed = [&] {
         const auto& filling = cracks.filling;
-        const bool treated = stated(filling.body) || stated(filling.core) || stated(filling.margin) || filling.alteration_strength * filling.alteration_reach > 0.0F
-                             || cracks.motion.curl * cracks.motion.curl_reach > 0.0F;
+        const bool treated = filling.body.stated() || filling.core.stated() || filling.margin.stated() || filling.alteration_strength * filling.alteration_reach > 0.0F
+                             || cracks.motion.curl * cracks.motion.curl_reach != 0.0F;
         const auto sealed = [&] { return mineralized(body, filled(cracks, split.face), uint2(material_solid_constituent_crack)); };
         return grown_over(apply_inclusion_optics(treated ? sealed() : body, split.seen, material_solid_constituent_crack), split.cut * -groove);
     };
@@ -447,7 +381,7 @@ inline auto material_clefts::over(const Surface_state held, const material_mediu
 }
 
 inline auto material_clefts::operator()(const Surface_state held) const -> Surface_state {
-    return over(held, medium_in(held.surface), [](const Surface_state body) { return body; });
+    return over(held, material_medium::of(held.surface), [](const Surface_state body) { return body; });
 }
 
 // --- [LAYERING]
@@ -471,7 +405,7 @@ inline auto material_solid::formed(const Surface_state held, const Dual<2> relie
     const bool distinct = faces[0].roughness != faces[1].roughness || metal::any(front.spread != back.spread);
     const float4 finish = whole > 0.0F && distinct ? through() : float4(front.spread, faces[0].roughness);
     const auto face = roughened(dielectric_surface(float3(1.0F), finish.w), finish.xyz, held.site);
-    return held.raised(relief + front.height).with<&Surface_state::surface, &Surface_state::constituent>(filled(face, medium, whole), uint(material_solid_constituent_matrix)) >> inclusions;
+    return held.raised(relief + front.height).with<&Surface_state::surface, &Surface_state::constituent>(medium.filling(face, whole), uint(material_solid_constituent_matrix)) >> inclusions;
 }
 
 template <uint Count, typename Body>

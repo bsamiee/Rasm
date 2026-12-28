@@ -2,6 +2,7 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/primitives.h"
+#include "iteration.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

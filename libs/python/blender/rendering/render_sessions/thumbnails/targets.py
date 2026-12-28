@@ -11,12 +11,12 @@ import msgspec
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.settings.attachments import Attachment
-from rasm.datablocks.ids.references import Handle
-from rasm.datablocks.rna.paths import struct_at
+from rasm.datablocks.ids.references import IdReference
+from rasm.datablocks.rna.structs import struct_at
 from rasm.nodes.trees.editing import group_tree
 from rasm.nodes.trees.traversal import successors
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
-from rasm.records.trees import reached
+from rasm.records.traversal import reachable
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -61,8 +61,8 @@ SETTING: Final = Attachment(key="node_preview", form=NodeSetting, owner=bpy.type
 class Editor(msgspec.Struct, frozen=True, kw_only=True):
     """Source scene, object, modifier, and group path one geometry node editor previews."""
 
-    item: Handle[bpy.types.Object]
-    scene: Handle[bpy.types.Scene]
+    item: IdReference[bpy.types.Object]
+    scene: IdReference[bpy.types.Scene]
     modifier: str
     groups: tuple[str, ...]
 
@@ -82,7 +82,7 @@ class Editor(msgspec.Struct, frozen=True, kw_only=True):
                     case _:
                         return Error(Fault.of(Reason.UNMET, space, tuple(modifier.name for modifier in using), member="explicit preview modifier"))
                 return enclosing(space).map(
-                    lambda groups: chosen.map(lambda modifier: cls(item=Handle.of(item), scene=Handle.of(scene), modifier=modifier.name, groups=tuple(node.name for node in groups)))
+                    lambda groups: chosen.map(lambda modifier: cls(item=IdReference.of(item), scene=IdReference.of(scene), modifier=modifier.name, groups=tuple(node.name for node in groups)))
                 )
             case _:
                 return Ok(NOTHING)
@@ -121,7 +121,7 @@ def targets(identity: Identity, editor: Editor, tree: bpy.types.NodeTree, settin
     scope = PreviewScope[settings.scope]
     following = successors(tree, accepts=lambda link: link.is_valid and not link.is_muted)
     zones = frozenset(
-        node for start in tree.nodes for end in struct_at(start, ("paired_output",), bpy.types.Node).to_list() for node in reached((start,), lambda held: () if held == end else following[held])
+        node for start in tree.nodes for end in struct_at(start, ("paired_output",), bpy.types.Node).to_list() for node in reachable((start,), lambda held: () if held == end else following[held])
     )
 
     def chosen(node: bpy.types.Node, setting: NodeSetting) -> tuple[bpy.types.NodeSocket, ...]:
@@ -179,4 +179,4 @@ def enclosing(space: bpy.types.SpaceNodeEditor) -> Outcome[tuple[bpy.types.Node,
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["PreviewScope"]
+__all__ = ()

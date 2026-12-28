@@ -2,9 +2,9 @@
 
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/sampling.h"
+#include "graphics/shading/textures.h"
 #ifdef __METAL_VERSION__
-#include "graphics/shading/dual.h"
+#include "graphics/shading/numerics/dual.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -117,13 +117,14 @@ static inline auto relief_slope(const metal::texture2d<float, metal::access::sam
 
 template <typename Texture>
 static inline auto surface_slope(const Texture heights, const Relief_domain domain, const uint2 at) -> float2 {
-    const bool2 one_sided = wraps(domain, metal_wrap_mode_code_clamp) && (at == 0U || at == texture_extent(heights) - 1U);
-    const float2 rise = central_difference([&](const float2 tap) { return texel(heights, int2(tap), domain.across, domain.down).r; }, float2(at), 1.0F);
-    const float2 slope = safe_div(rise, metal::select(float2(2.0F), float2(1.0F), one_sided) * float2(domain.texel_size));
-    return metal::select(float2(0.0F), slope, metal::isfinite(slope));
+    const bool2 ends = wraps(domain, metal_wrap_mode_code_clamp);
+    const auto height = [&](const int2 step) {
+        const int2 near = int2(at) + step;
+        const bool past = metal::any(ends && (near < 0 || near >= int2(texture_extent(heights))));
+        return past ? NAN : texel(heights, near, domain.across, domain.down).r;
+    };
+    return safe_div(height_slope(height), float2(domain.texel_size));
 }
-
-static inline auto slope_normal(const float2 slope) -> float3 { return metal::normalize(float3(-slope, 1.0F)); }
 
 static inline auto raster_up(const float3 vector) -> float3 { return vector * float3(1.0F, -1.0F, 1.0F); }
 

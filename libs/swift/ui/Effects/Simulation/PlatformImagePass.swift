@@ -1,8 +1,9 @@
 internal import Darwin
 internal import EffectsLayout
+public import Imaging
 @unsafe @preconcurrency public import Metal
+public import ReconstructionLayout
 public import Rendering
-internal import ShadingLayout
 public import simd
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -25,28 +26,20 @@ public enum PlatformImagePass: Sendable {
     }
 
     public static func frameInputs(
-        depth: any MTLTexture, objectIDs: any MTLTexture, motion: any MTLTexture, reactive: any MTLTexture, camera: ViewportCamera, previous: ViewportCamera, previousFromCurrent: [simd_float4x4],
-        reactivity: [Float], into graph: inout PassGraph, currentJitterPixels: SIMD2<Float> = .zero
+        depth: any MTLTexture, objectIDs: any MTLTexture, motion: any MTLTexture, reactive: any MTLTexture, camera: ViewportCamera, previous: ViewportCamera, objects: [Object_motion],
+        into graph: inout PassGraph, currentJitterPixels: SIMD2<Float> = .zero
     ) throws(RenderingError) {
-        try motion.requireExtent(of: [depth, objectIDs, reactive])
-        try motion.requireFormat(in: [.rg16Float, .rg32Float])
+        try motion.requireFormat(in: [.rg16Float, .rg32Float, .rgba16Float, .rgba32Float])
         try reactive.requireFormat(in: [.r8Unorm, .r16Float, .r32Float])
-        try RenderingError.require(objectIDs.pixelFormat == .r32Uint, .pixelFormat(objectIDs.pixelFormat))
-        try RenderingError.require(
-            previousFromCurrent.count == reactivity.count && UInt32(exactly: reactivity.count) != nil && currentJitterPixels.x.isFinite && currentJitterPixels.y.isFinite, .parameters)
-        let function = depth.pixelFormat.isDepth ? "frame_inputs_depth" : "frame_inputs"
-        let inputs = EffectLibrary.pass(
-            function, textures: [motion, reactive, depth, objectIDs],
-            buffers: [
-                .value(try camera.view(width: motion.width, height: motion.height, jitter: currentJitterPixels)), .value(try previous.view(of: motion).camera),
-                .array(previousFromCurrent.isEmpty ? [matrix_identity_float4x4] : previousFromCurrent), .array(reactivity.isEmpty ? [0] : reactivity), .value(UInt32(reactivity.count))
-            ], grid: .threads(MTLSize(width: motion.width, height: motion.height, depth: 1)))
-        try EffectLibrary.encode([inputs], into: &graph)
+        try RenderingError.require(currentJitterPixels.x.isFinite && currentJitterPixels.y.isFinite, .parameters)
+        let frame = Frame_motion(
+            current: try camera.view(width: motion.width, height: motion.height, jitter: currentJitterPixels), previous: try previous.view(of: motion).camera, objects: 0)
+        try EffectLibrary.encode(try frame.passes(from: depth, identifiers: objectIDs, objects: objects, into: motion, reactive: reactive), into: &graph)
     }
 
     public static func temporalUpscale(
-        _ frame: TemporalUpscaler.Frame, using upscaler: TemporalUpscaler, objectIDs: any MTLTexture, camera: ViewportCamera, previous: ViewportCamera, previousFromCurrent: [simd_float4x4],
-        reactivity: [Float], into graph: inout PassGraph
+        _ frame: TemporalUpscaler.Frame, using upscaler: TemporalUpscaler, objectIDs: any MTLTexture, camera: ViewportCamera, previous: ViewportCamera, objects: [Object_motion],
+        into graph: inout PassGraph
     ) throws(RenderingError) {
         let reactive: any MTLTexture =
             switch frame.reactiveMask {
@@ -55,8 +48,8 @@ public enum PlatformImagePass: Sendable {
             }
         try frame.color.requireExtent(of: [frame.motion, reactive])
         try frameInputs(
-            depth: frame.depth, objectIDs: objectIDs, motion: frame.motion, reactive: reactive, camera: camera, previous: previous, previousFromCurrent: previousFromCurrent, reactivity: reactivity,
-            into: &graph, currentJitterPixels: frame.jitter)
+            depth: frame.depth, objectIDs: objectIDs, motion: frame.motion, reactive: reactive, camera: camera, previous: previous, objects: objects, into: &graph,
+            currentJitterPixels: frame.jitter)
         let projected = TemporalUpscaler.Frame(
             color: frame.color, depth: frame.depth, motion: frame.motion, into: frame.output, at: frame.time, previousTime: frame.previousTime, jitter: frame.jitter,
             depthReversed: camera.order == .reversed, reactiveMask: reactive, exposure: frame.exposure, preExposure: frame.preExposure, inputRegion: frame.inputRegion)
@@ -90,7 +83,7 @@ public enum PlatformImagePass: Sendable {
         let (distance, nextDistance) = graph.exchange(cache.distance)
         let share = min(max(0, historyWeight), 1)
         let settings = metal_accumulation(
-            interval: 1, half_life: share < 1 ? -1 / log2(max(share, .leastNormalMagnitude)) : .infinity, response: 3, clip: 1.25, certainty: 3, separation: 0, turn: .infinity)
+            interval: 1, half_life: share < 1 ? -1 / log2(max(share, .leastNormalMagnitude)) : .infinity, response: 3, clip: 1.25, certainty: 3, separation: 0, turn: .infinity, exposure: 1)
         let resolved: [(any MTLTexture)?] = [destination, nextMean, nextState, nextDistance, cache.sample, motion, position, mean, state, distance, reprojection?.objectIDs]
         let passes = [
             EffectLibrary.seed("field_zero", arguments: cache.seeds, textures: [distance]),

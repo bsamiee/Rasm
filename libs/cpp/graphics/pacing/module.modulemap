@@ -1,5 +1,0 @@
-module SchedulingLayout {
-    use ShadingLayout
-    header "pace.h"
-    export *
-}

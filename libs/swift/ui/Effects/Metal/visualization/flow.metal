@@ -1,11 +1,11 @@
 #include <metal_stdlib>
 
-#include "coverage.h"
-#include "graphics/effects/marks.h"
+#include "graphics/effects/effect.h"
 #include "graphics/effects/visualization.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/random/sequences.h"
 #include "simulation/particle_flow.h"
-#include "visualization/visualization.h"
+#include "visualization.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -108,7 +108,7 @@ struct Trail_vertex {
         const float2 from = prior.position * style.viewport;
         const float2 to = next.position * style.viewport;
         const float radius = style.radius > 0.0F ? style.radius : next.radius;
-        const float4 tint = Color_ramp{colors, style.colors}(safe_div(metal::distance(from, to), style.reference, 1.0F));
+        const float4 tint = ramp_sample(colors, 0U, style.colors, 0.0F, safe_div(metal::distance(from, to), style.reference, 1.0F));
         const float remaining = metal::saturate(1.0F - next.age / next.lifetime);
         const float opacity = style.age_falloff > 0.0F ? metal::powr(remaining, style.age_falloff) : 1.0F;
         const float2 at = segment_corner(from, to, radius + metal::max(style.feather, 1.0F), quad_corner(corner));
@@ -118,6 +118,6 @@ struct Trail_vertex {
 }
 
 [[fragment]] auto flow_trails_fragment(const Trail_vertex input [[stage_in]], constant shader_trail_style& style [[buffer(0)]], constant float& deposits [[buffer(1)]]) -> float4 {
-    const float deposit = input.color.a * Mark::of(capsule(input.start, input.end, input.radius, input.radius), input.position.xy).area(float2(style.feather));
+    const float deposit = input.color.a * Shape_contour::of(capsule(input.start, input.end, input.radius, input.radius), input.position.xy).area(float2(style.feather));
     return premultiply(float4(input.color.rgb, deposits == 1.0F ? deposit : 1.0F - metal::powr(1.0F - deposit, deposits)));
 }

@@ -16,10 +16,94 @@ namespace Rasm.Imaging.Effects;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record Drafting : ProceduralField {
-    public sealed record SurfaceMarks(Picture Positions, Option<Picture> NormalMap, Picture Light, Gamut Working, SurfacePrint Print, float Spacing) : Drafting;
+    public sealed record SurfaceMarks(Camera Camera, Picture Positions, Seq<SurfaceMark> Marks, MarkPaper Paper) : Drafting {
+        public Option<Picture> NormalMap { get; init; }
+
+        [Description("Picture whose tone sets the ink, with what counts of its red, green and blue and the tones that take no ink and all of it")]
+        public Option<(Picture Picture, Vector3 Weights, LevelRange Range)> Tone { get; init; }
+
+        [Description("Power of the eye that spaces the tones between")]
+        public float Gamma { get; init; } = 1f;
+        public Vector4 Ground { get; init; }
+
+        [Description("Color and width in pixels of a line along the edge of the marked surface")]
+        public Option<(Vector4 Color, int Width)> Outline { get; init; }
+
+        [Description("Distance from the eye at which marks have faded")]
+        public Option<UnitsNet.Length> Reach { get; init; }
+        public uint Seed { get; init; }
+    }
 
     public sealed record Bands(
         Picture Scalar, ChannelSource Channel, Isolines Contours, float LineWidth, float IndexWidth, RampTable Ramp, Vector4 Ink, Option<Picture> LabelMask = default) : Drafting;
+}
+
+[SmartEnum<uint>]
+public sealed partial class MarkProjection {
+    public static readonly MarkProjection Model = new(0u);
+    public static readonly MarkProjection Plane = new(1u);
+    public static readonly MarkProjection Screen = new(2u);
+}
+
+[Description("Where marks lie and how large a unit of their pattern is")]
+public sealed record MarkPaper(MarkProjection Projection) {
+    public Vector3 Origin { get; init; }
+    public Vector3 Across { get; init; } = Vector3.UnitX;
+    public Vector3 Up { get; init; } = Vector3.UnitY;
+
+    [Description("Length of a unit of the pattern in meters, or in pixels on the screen")]
+    public float Unit { get; init; } = 1f;
+
+    [Description("Pixels below which a unit grows by its next step, with zero keeping one size")]
+    public float Least { get; init; }
+
+    [Range(2, int.MaxValue)] public int Growth { get; init; } = 2;
+    [Range(0f, 1f)] public float Aspect { get; init; } = 0.2f;
+
+    [Description("Sharpness with which one plane gives way to the next, with zero using only the strongest projection")]
+    public float Sharpness { get; init; }
+
+    [Description("Units of the pattern over which an edge of a mark fades")]
+    public float Softness { get; init; }
+
+    public static MarkPaper Spaced(float pixels) => new(MarkProjection.Model) { Unit = 1e-6f, Least = pixels };
+}
+
+[Description("Parallel lines, dashes, dots or strokes, with lengths in units of their pattern and widths as shares of their spacing")]
+public sealed record HatchLines(UnitsNet.Angle Angle, [property: Range(0f, 1.414214f)] float Width) {
+    public Vector2 Origin { get; init; }
+    public float Spacing { get; init; } = 1f;
+
+    [Description("Way along the line by which each next one begins later")]
+    public float Shift { get; init; }
+
+    [Description("Width in pixels at every distance, with zero taking the share of the spacing")]
+    public float Pen { get; init; }
+
+    [Range(0f, 0.5f)] public float Wander { get; init; }
+    public float Wave { get; init; } = 2f;
+
+    [Description("Lengths that repeat along each line, drawn above zero, left open below zero and a round dot at zero")]
+    public Seq<float> Dashes { get; init; }
+
+    [Description("Longest loose stroke in spacings, with zero drawing lines without ends")]
+    [Range(0f, 256f)] public float Length { get; init; }
+
+    [Range(0f, 1f)] public float Onset { get; init; }
+    [Range(0f, 2f)] public float Full { get; init; } = 1f;
+    [Range(0f, 1f)] public float Breaking { get; init; }
+    [Range(0f, 1f)] public float Jitter { get; init; }
+    [Range(0f, 1f)] public float Shortening { get; init; }
+    [Range(0f, 1f)] public float Thinning { get; init; }
+    [Range(0f, 1f)] public float Taper { get; init; }
+}
+
+[Description("Lines in one ink, on every surface or on those of one material and one cutting plane")]
+public sealed record SurfaceMark(HatchLines Lines, Vector4 Ink) {
+    public Option<uint> Material { get; init; }
+
+    [Description("Cutting plane counted from one, with zero for surfaces no plane opened")]
+    public Option<uint> Cut { get; init; }
 }
 
 public closed record SurfacePrint : IEffect<SurfacePrint>, IDomains<SurfacePrint> {
@@ -33,8 +117,18 @@ public closed record SurfacePrint : IEffect<SurfacePrint>, IDomains<SurfacePrint
         [property: Range(0f, float.MaxValue)] float Contrast = 1f,
         [property: Range(0f, 0.707107f)] float Radius = 0.48f) : SurfacePrint;
 
+    public sealed record Strokes(
+        [property: Description("Longest stroke in spacings")][property: Range(0f, 14f)] float Length = 6f,
+        [property: Range(0f, 0.5f)] float Width = 0.2f,
+        [property: Range(0f, 1f)] float Jitter = 0.6f,
+        [property: Range(0f, 1f)] float Shortening = 0.4f,
+        [property: Range(0f, 1f)] float Thinning = 0.3f,
+        [property: Range(0f, 1f)] float Taper = 0.4f,
+        [property: Range(0f, 1f)] float CrossThreshold = 0.5f,
+        [property: Range(0f, 1f)] float CrossSoftness = 0.3f) : SurfacePrint;
+
     public static SurfacePrint Default { get; } = new Hatch();
-    public static Seq<EffectLook<SurfacePrint>> Looks { get; } = [new(nameof(Hatch), Default), new(nameof(Dots), new Dots())];
+    public static Seq<EffectLook<SurfacePrint>> Looks { get; } = [new(nameof(Hatch), Default), new(nameof(Dots), new Dots()), new(nameof(Strokes), new Strokes())];
 
     public static Seq<DomainRule<SurfacePrint>> Domains { get; } = [
         DomainRule.Of(static (SurfacePrint state) => state.Angle, static _ => Scale.Angle with { Curve = new ScaleCurve.Periodic(double.Tau) }),
@@ -59,9 +153,33 @@ public closed record SurfacePrint : IEffect<SurfacePrint>, IDomains<SurfacePrint
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => context.Surface.Map(surface => Some(context.Layer(
-            new Drafting.SurfaceMarks(surface.Positions, context.Guide(GuideRole.Normal), context.Decoded(input), context.Working, this,
-                float.Max(1f, (float)Spacing.Pixels(context.Canvas))),
+            new Drafting.SurfaceMarks(surface.Camera, surface.Positions, Lines.Map(lines => new SurfaceMark(lines, context.Working.Linear(Ink))),
+                MarkPaper.Spaced(float.Max(1f, (float)Spacing.Pixels(context.Canvas))) with {
+                    Sharpness = ProjectionSharpness,
+                    Aspect = MinimumProjectionAspect.Map(static aspect => (float)aspect).IfNone(0.2f),
+                }) {
+                NormalMap = context.Guide(GuideRole.Normal),
+                Tone = Some((context.Decoded(input), context.Working.Luminance, new LevelRange(1f, 0f))),
+                Gamma = ToneGamma,
+                Ground = context.Working.Linear(Paper),
+            },
             context.Encoded)));
+
+    private Seq<HatchLines> Lines
+        => this switch {
+            Hatch hatch => Crossed(new HatchLines(Angle, 2f * hatch.Width) { Wander = hatch.Wobble }, hatch.CrossThreshold, hatch.CrossSoftness),
+            Dots dots => [
+                new HatchLines(Angle, 2f * dots.Radius) {
+                    Dashes = [0f, -1f], Onset = 0.5f - 0.5f / float.Max(dots.Contrast, 1e-6f), Full = 0.5f + 0.5f / float.Max(dots.Contrast, 1e-6f),
+                },
+            ],
+            Strokes strokes => Crossed(new HatchLines(Angle, 2f * strokes.Width) {
+                Length = strokes.Length, Jitter = strokes.Jitter, Shortening = strokes.Shortening, Thinning = strokes.Thinning, Taper = strokes.Taper,
+            }, strokes.CrossThreshold, strokes.CrossSoftness),
+        };
+
+    private static Seq<HatchLines> Crossed(HatchLines lines, float threshold, float softness)
+        => [lines, lines with { Angle = lines.Angle + UnitsNet.Angle.FromDegrees(90d), Onset = threshold, Full = threshold + softness }];
 }
 
 [SmartEnum]

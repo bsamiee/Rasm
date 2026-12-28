@@ -13,12 +13,12 @@ import msgspec
 lazy from expression import Ok
 lazy from fontTools.misc.transform import Offset
 lazy from fontTools.ttLib import TTFont
-lazy from uharfbuzz import Buffer, Face, Font, OTLayoutGlyphClass, shape
-
-lazy from rasm.records.faults import Fault, Outcome, Reason
 lazy from rasm.typography.faces.glyphs import Point, traced
 lazy from rasm.typography.faces.tables import Header
 lazy from rasm.typography.outlines import paths
+lazy from uharfbuzz import Buffer, Face, Font, OTLayoutGlyphClass, shape
+
+lazy from rasm.records.faults import Fault, Outcome, Reason
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

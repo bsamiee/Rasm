@@ -155,7 +155,8 @@ static_assert(sizeof(material_section) == 152U && alignof(material_section) == 4
 #ifdef __METAL_VERSION__
 
 #include "finishes.h"
-#include "graphics/shading/strewing.h"
+#include "graphics/shading/fields/boolean_model.h"
+#include "graphics/shading/fields/repeats.h"
 
 struct Section_sample {
     Dual<2> height;
@@ -170,11 +171,10 @@ enum class Sheet_formation : int { profile, stamp, fastener, wire, weld };
 
 struct Periodic_sheet_coordinates {
     Strand_guide guide;
-    float2 count;
+    Lattice_repeat repeat;
 
     auto key(const float2 cell, const Sheet_formation formation, const uint field, const int stream = 0) const -> uint4 {
-        const float2 wrapped = metal::select(cell, cell - count * metal::floor(cell / metal::max(count, 1.0F)), count > 0.0F);
-        return hashed(int4(lattice_at(wrapped).cell, stream, int(formation)), field);
+        return hashed(int4(lattice_at(repeat.wrapped(cell)).cell, stream, int(formation)), field);
     }
 };
 
@@ -182,13 +182,16 @@ struct Periodic_sheet_coordinates {
 
 // --- [PERIODIC_COORDINATES]
 
-static inline auto sheet_coordinates(const Surface_location at, const float angle, const float2 module, const float2 period, const float2 multiple = float2(1.0F)) -> Periodic_sheet_coordinates {
+static inline auto sheet_coordinates(const Surface_location at, const float angle, const float2 module, const Pattern_period period, const float2 multiple = float2(1.0F))
+    -> Periodic_sheet_coordinates {
     const Strand_guide guide = straight_guide(at, angle);
     const float2 heading = metal::abs(bearing(angle));
-    const float2 span = metal::min(heading.x, heading.y) * metal::max(period.x, period.y) < at.footprint() ? float2(metal::dot(heading, period), metal::dot(heading.yx, period)) : float2(0.0F);
-    const float2 count = metal::select(float2(0.0F), metal::max(metal::rint(safe_div(span, module * multiple)), 1.0F) * multiple, span > 0.0F && module > 0.0F);
-    const float2 scale = metal::select(float2(1.0F), count * module / metal::max(span, FLT_MIN), count > 0.0F);
-    return {{guide.along * scale.x, guide.across * scale.y, false}, count};
+    const float2 span = metal::min(heading.x, heading.y) * metal::max(period.length.x, period.length.y) < at.footprint()
+                            ? float2(metal::dot(heading, period.length), metal::dot(heading.yx, period.length))
+                            : float2(0.0F);
+    const Lattice_repeat repeat = Lattice_repeat::fitted({span, period.stretch}, module, multiple);
+    const float2 scale = safe_div(module, repeat.pitch, float2(1.0F));
+    return {{guide.along * scale.x, guide.across * scale.y, false}, repeat};
 }
 
 // --- [SECTIONS]
@@ -533,12 +536,12 @@ inline auto material_dents::operator()(const Surface_state held) const -> Surfac
     constexpr float bowl_power = 16.0F / 3.0F;
     const float power = bowl_power * depth * depth * (1.0F - spread + spread * spread / 3.0F);
     const auto dented = [&] {
-        const auto sunk = [&](const Dual<2> before, const Strewn<2> dent) -> Dual<2> {
+        const auto sunk = [&](const Dual<2> before, const Boolean_element<2> dent) -> Dual<2> {
             const Dual<2> inside = max(1.0F - dot(dent.local, dent.local), 0.0F);
             return before - inside * inside * (2.0F * dent.radius * depth * (1.0F - spread * dent.draw.y));
         };
-        return held.raised(strewn<2>(
-            Strewing{.share = share, .size = size, .least = least}, held.site, seed, Dual<2>(0.0F), sunk, [&](const Dual<2> before, const Dual<2> drawn, const Strewn_level sieve) -> Dual<2> {
+        return held.raised(boolean_fold<2>(
+            Boolean_model{.share = share, .size = size, .least = least}, held.site, seed, Dual<2>(0.0F), sunk, [&](const Dual<2> before, const Dual<2> drawn, const Boolean_level sieve) -> Dual<2> {
                 return before + drawn * sieve.seen + held.site.hidden(power * sieve.share, sieve.seen);
             }));
     };
@@ -576,19 +579,19 @@ inline auto material_weld::laid(const Surface_state held, const Dual<2> plate) c
         const Dual<2> added = poured.value > 0.0F ? max(plate + poured - held.height, 0.0F) : poured;
 
         const float2 heading = bearing(angle);
-        const Drop drops = strewn<2>(
-            Strewing{.share = spatter.share, .size = spatter.size, .least = spatter.least},
+        const Drop drops = boolean_fold<2>(
+            Boolean_model{.share = spatter.share, .size = spatter.size, .least = spatter.least},
             held.site,
             branch(key, 5U),
             Drop{Dual<2>(0.0F), key},
-            [&](const Drop before, const Strewn<2> drop) {
+            [&](const Drop before, const Boolean_element<2> drop) {
                 const float beside = metal::max(metal::abs(across.value - wedge(heading, drop.local.value()) * drop.radius) - 0.5F * width, 0.0F);
                 const float ball = 0.5F * safe_div(1.0F + spatter.height * spatter.height, spatter.height);
                 const auto beaded = [&] { return (sqrt(max(ball * ball - dot(drop.local, drop.local), 0.0F)) - (ball - spatter.height)) * drop.radius; };
                 const Dual<2> rise = drop.draw.z < metal::exp(-safe_div(beside, spatter.reach, INFINITY)) ? beaded() : Dual<2>(0.0F);
                 return rise.value > before.rise.value ? Drop{rise, drop.words.x} : before;
             },
-            [](const Drop before, const Drop drawn, const Strewn_level sieve) { return drawn.rise.value * sieve.seen > before.rise.value ? Drop{drawn.rise * sieve.seen, drawn.key} : before; });
+            [](const Drop before, const Drop drawn, const Boolean_level sieve) { return drawn.rise.value * sieve.seen > before.rise.value ? Drop{drawn.rise * sieve.seen, drawn.key} : before; });
 
         const float bright = metal::exp(-safe_div(across.value * across.value, tint.shield * tint.shield, INFINITY));
         const float oxide = tint.thickness * metal::exp(-safe_div(metal::max(toe.value, 0.0F), tint.reach * swollen.value, INFINITY)) * (1.0F - bright);

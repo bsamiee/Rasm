@@ -1,5 +1,7 @@
 internal import Effects
 internal import Foundation
+internal import Imaging
+internal import ImagingLayout
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
 internal import ShadingLayout
@@ -36,11 +38,15 @@ private func depth(_ surfaces: SharedSurfaces) throws(RenderingError) -> Finishi
     try FinishingEffect.Depth(texture: depthFloatTexture(device: surfaces.device, width: surfaces.width, height: surfaces.height, frame: 0), discontinuity: 0.02)
 }
 
-private func hatchLayers(_ count: Int) -> [FinishingEffect.HatchLayer] {
+private func hatchLayers(_ count: Int) -> [Hatch_layer] {
     (0..<count).map { index in
         let order = Float(index)
-        return FinishingEffect.HatchLayer(
-            angle: .degrees(30 * Double(index)), spacing: 6 - 0.5 * order, length: 24 - 2 * order, pressure: 0.85, onset: 0.75 - 0.12 * order, softness: 0.12, jitter: 0.15)
+        var layer = Hatch_layer.pen
+        layer.angle = .pi / 6 * order
+        layer.spacing = 6 - 0.5 * order
+        layer.marks.onset = 0.75 - 0.12 * order
+        layer.marks.full = layer.marks.onset + 0.12
+        return layer
     }
 }
 
@@ -109,8 +115,8 @@ internal enum FinishingSuite {
                 let session = ComputeEffectSession(device: surfaces.device)
                 return WorkloadDescriptor(label: "Finishing.gainMap", outputTexture: surfaces.output, inputs: surfaces.natural) { frame, graph throws(RenderingError) in
                     try map.encode(
-                        source: surfaces.natural[frame], image: surfaces.natural[1 - frame], destination: surfaces.output, context: EffectContext(headroom: 2), budget: .full, session: session,
-                        into: &graph)
+                        EffectTextures(source: surfaces.natural[frame], destination: surfaces.output, session: session), image: surfaces.natural[1 - frame],
+                        in: EffectFrame(covering: surfaces.output, context: EffectContext(headroom: 2)), into: &graph)
                 }
             }
 
@@ -128,7 +134,8 @@ internal enum FinishingSuite {
             let antialiasing = FinishingEffect.EdgeAntialias(threshold: 0.05, searchLength: 24)
             let session = ComputeEffectSession(device: surfaces.device)
             return WorkloadDescriptor(label: "Finishing.antialiasing", outputTexture: surfaces.output, inputs: surfaces.natural + [protection]) { frame, graph throws(RenderingError) in
-                try antialiasing.encode(source: surfaces.natural[frame], image: protection, destination: surfaces.output, context: .idle, budget: .full, session: session, into: &graph)
+                try antialiasing.encode(
+                    EffectTextures(source: surfaces.natural[frame], destination: surfaces.output, session: session), image: protection, in: EffectFrame(covering: surfaces.output), into: &graph)
             }
         }
 
@@ -139,7 +146,8 @@ internal enum FinishingSuite {
                 let engraving = engraving.with { $0.relief = relief }
                 let session = ComputeEffectSession(device: surfaces.device)
                 return WorkloadDescriptor(label: "Finishing.engraving", outputTexture: surfaces.output, inputs: surfaces.natural + [map]) { frame, graph throws(RenderingError) in
-                    try engraving.encode(source: surfaces.natural[frame], image: map, destination: surfaces.output, context: .idle, budget: .full, session: session, into: &graph)
+                    try engraving.encode(
+                        EffectTextures(source: surfaces.natural[frame], destination: surfaces.output, session: session), image: map, in: EffectFrame(covering: surfaces.output), into: &graph)
                 }
             }
         }

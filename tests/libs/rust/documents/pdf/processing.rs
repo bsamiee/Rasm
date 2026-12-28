@@ -16,7 +16,6 @@ use rasm_pdf::prepress::{Sheet, impose};
 use rasm_pdf::proofs::Renderer;
 use rasm_pdf::{Document, PdfError};
 use typed_floats::as_const;
-use typed_floats::tf64::PositiveFinite;
 
 use crate::errors::Failure;
 use crate::fixtures::{TOLERANCE, base_options, filled_layer, raster, simple_page};

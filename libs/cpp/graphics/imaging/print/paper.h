@@ -1,19 +1,40 @@
 #pragma once
 
+#include "graphics/shading/color/spectra.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/spectra.h"
-#include "inks.h"
-#include "screens.h"
+#include "sheet_light.h"
+#include "variation.h"
 #ifdef __METAL_VERSION__
-#include "graphics/shading/dual.h"
-#include "graphics/shading/microfacet.h"
-#include "spot_colors.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/lobes.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum Paper_limit { paper_limit_folds = 6U, paper_limit_creases = 48U } Paper_limit;
+
+// --- [STOCK]
+
+typedef struct Paper_stock {
+    metal_sampled_spectrum reflectance MEANING("Reflectance of the bare sheet");
+    packed_float3 density MEANING("Optical density of the stock's own dye in red, green and blue light, 0 for the sheet as measured");
+    float scattering PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Mean distance light travels sideways inside the sheet") USUAL(3.0e-5F, 1.5e-4F);
+    float tooth PARAMETER(parameter_unit_meter, 0.0F, 0.0005F, "Standard deviation of the surface's height");
+    float tooth_size PARAMETER(parameter_unit_meter, 1.0e-5F, 0.01F, "Distance between fibers, crests or wires");
+    float fiber_aspect PARAMETER(parameter_unit_one, 1.0F, 32.0F, "Length of a fiber at the surface over its width");
+    float formation PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Standard deviation of tone from the clumping of fibers");
+    float formation_size PARAMETER(parameter_unit_meter, 1.0e-4F, 0.1F, "Size of one clump");
+    float fleck_spacing PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Mean distance between dark fibers and shives, 0 for none");
+    float fleck_length PARAMETER(parameter_unit_meter, 1.0e-5F, 0.05F, "Length of a dark fiber");
+    float fleck_depth PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light a dark fiber takes away");
+    float roughness PARAMETER(parameter_unit_one, 0.02F, 1.0F, "Roughness of the bare sheet");
+    float show_through PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the print on the back that is seen");
+    float relaxation PARAMETER(parameter_unit_meter, 0.0001F, 0.5F, "Distance from a crease to where the sheet lies flat again") USUAL(0.005F, 0.08F);
+} Paper_stock;
 
 // --- [RELIEF]
 
@@ -88,11 +109,6 @@ typedef struct Paper_punches {
 
 // --- [SHEET]
 
-typedef struct Sheet_light {
-    packed_float3 toward MEANING("Direction to the light over the sheet, z toward the viewer");
-    float ambient PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light that comes from all sides");
-} Sheet_light;
-
 typedef struct Paper_sheet {
     packed_float2 size MEANING("Width and height of the whole sheet, meters");
     uint32_t fold_count;
@@ -109,16 +125,10 @@ typedef struct Paper_sheet {
     Sheet_light light;
 } Paper_sheet;
 
-// --- [ILLUMINATION]
-
-typedef struct Print_illuminant {
-    metal_sampled_spectrum lamp MEANING("Relative incident spectral power, including ultraviolet when measured");
-    Ink_fluorescence inks MEANING("Fluorescent response of each ink in print order")[print_limit_plates];
-} Print_illuminant;
-
+static_assert(sizeof(Paper_stock) == 132U && alignof(Paper_stock) == 4U);
 static_assert(sizeof(Paper_fold) == 24U && sizeof(Paper_crumple) == 20U && sizeof(Paper_waves) == 20U && sizeof(Paper_flutes) == 12U);
 static_assert(sizeof(Paper_tear) == 24U && sizeof(Paper_burn) == 36U && sizeof(Paper_age) == 56U && sizeof(Paper_punches) == 16U);
-static_assert(sizeof(Paper_sheet) == 380U && alignof(Paper_sheet) == 4U && __builtin_offsetof(Paper_sheet, crumple) == 160U);
+static_assert(sizeof(Paper_sheet) == 392U && alignof(Paper_sheet) == 4U && __builtin_offsetof(Paper_sheet, crumple) == 160U);
 
 #ifdef __METAL_VERSION__
 
@@ -146,8 +156,6 @@ struct Sheet_form {
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
-
-enum { print_lamp_table_width = 8U, print_lamp_table_height = print_limit_plates + 1U };
 
 #ifdef __METAL_VERSION__
 constexpr constant float mark_size_spread = 0.75F;
@@ -248,6 +256,18 @@ PRESET Paper_sheet paper_sheet_corrugated = {
 
 // --- [FIELDS]
 
+static inline auto tooth_of(const thread Paper_stock& stock, const float2 point, const float texel, const uint field) -> Dual<2> {
+    constexpr uint directions = 3U;
+    const float seen = noise_visibility(texel / stock.tooth_size);
+    const auto strand = [&](const uint index, const Dual<2> held) {
+        const metal::float2x2 frame = rotation(M_PI_F * float(index) / float(directions));
+        const float2 size(stock.tooth_size * stock.fiber_aspect, stock.tooth_size);
+        const float4 noise = gradient_noise_slope(float2(frame * point / size), branch(field, index));
+        return held + Dual<2>(noise.w, metal::transpose(frame) * (noise.xy / size));
+    };
+    return seen > 0.0F ? fold(Steps<directions>(), Dual<2>(0.0F), strand) * Dual<2>(seen / (noise_deviation * metal::sqrt(float(directions)))) : Dual<2>(0.0F);
+}
+
 static inline auto swell(const float2 point, const float2 size, const float angle, const uint field) -> Dual<2> {
     const metal::float2x2 frame = rotation(-angle);
     const float4 noise = gradient_noise_slope(float2(frame * point / size), field) / noise_deviation;
@@ -265,7 +285,7 @@ static inline auto swell(const float2 point, const float2 size, const float angl
     const float tilt = 0.5F * crease.opening;
     const Dual<2> ridge = exp(-apart * Dual<2>(1.0F / relaxation)) * Dual<2>(tilt * relaxation);
     const Dual<2> behind = min(distance, Dual<2>(0.0F)) * Dual<2>(-2.0F);
-    const float drawn = metal::copysign(0.25F * tilt * tilt * relaxation * (1.0F - metal::exp(-2.0F * metal::abs(distance.value) / relaxation)), distance.value);
+    const float drawn = metal::copysign(0.25F * tilt * tilt * relaxation * -expm1(-2.0F * metal::abs(distance.value) / relaxation), distance.value);
     const float2 toward = safe_normalize(distance.slope);
     const float width = crease.softness * (1.0F + metal::max(fibers, 0.0F));
     const float cracked = crease.wear * metal::exp(-0.5F * metal::pow(distance.value / width, 2.0F)) * metal::abs(sheet.facing.value);
@@ -402,7 +422,7 @@ static inline auto stained(const Paper_age age, const float2 point, const float 
         height.slope,
         point + crushed.pull,
         metal::min(metal::min(ripped, punched), burns ? burned.x : INFINITY),
-        metal::max(worn, field_coverage(printed, texel)),
+        metal::max(worn, shape_coverage(printed, texel)),
         browning,
         burns ? charred(sheet.burn, burned.x, strands, texel) : 0.0F
     };

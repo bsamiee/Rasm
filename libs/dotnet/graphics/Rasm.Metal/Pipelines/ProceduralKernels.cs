@@ -92,25 +92,19 @@ internal static class ProceduralKernels {
             ProceduralField.SkyProfile profile => Skies.Encode(profile, generated.Extent),
             ProceduralField.SkyKey sky => Skies.Encode(sky, generated.Extent),
             ProceduralField.LevelKey level => Fault.Unless(level.Softness is >= 0f and < float.PositiveInfinity, ImagingReason.Range, level.Softness)
-                .Map<Work>(_ => Dispatch(new Level_key {
-                    luminance = level.Channel is EdgeSource.Luma luma ? luma.Working.Luminance : Vector3.Zero,
-                    low = level.Levels.Low, high = level.Levels.High, channel = level.Channel.Code(),
-                    softness = level.Softness * level.Channel.Code() switch {
-                        Level_channel_code.hue => 0.125f,
-                        Level_channel_code.saturation or Level_channel_code.alpha => 0.25f,
-                        _ => 0.75f,
+                .Map(_ => level.Channel.Code() switch {
+                    var measure and (Selection_measure.hue or Selection_measure.saturation or Selection_measure.coverage) => new Selection_key {
+                        measure = measure, low = level.Levels.Low, high = level.Levels.High, softness = level.Softness * (measure is Selection_measure.hue ? 0.125f : 0.25f),
                     },
-                }, [level.Input])),
+                    var light => new Selection_key {
+                        measure = light, low = Stops(level.Levels.Low), high = Stops(level.Levels.High), softness = level.Softness * 0.75f,
+                        axis = level.Channel is EdgeSource.Luma luma ? luma.Working.Luminance : Vector3.Zero,
+                    },
+                }).Map(key => Selected(level.Input, [Parameters.Of(new Selection_term { key = key, share = 1f })])),
             ProceduralField.GeometryKey geometry => Fault.Unless(float.IsFinite(geometry.Low) && float.IsFinite(geometry.High), ImagingReason.Range, (geometry.Low, geometry.High))
-                .Map<Work>(_ => Dispatch(new Geometry_key {
-                    axis = geometry.Axis.IfNone(Vector3.Zero), low = geometry.Low, high = geometry.High,
-                    kind = (geometry.Axis.IsSome, geometry.Depth.IsSome) switch {
-                        (false, _) => Geometry_key_code.distance,
-                        (true, true) => Geometry_key_code.elevation,
-                        (true, false) => Geometry_key_code.facing,
-                    },
-                }, [geometry.Guide, geometry.Depth.IfNone(geometry.Guide)])),
-            ProceduralField.Peaks peaks => Dispatch(new Peak_key { luminance = peaks.Working.Luminance, stops = peaks.Stops, within = peaks.Within },
+                .Map(_ => Selected(geometry.Guide, Ramp(geometry))),
+            ProceduralField.Peaks peaks => new Work.Kernel(
+                Parameters.Of(new Peak_key { luminance = peaks.Working.Luminance, stops = peaks.Stops, within = peaks.Within }).Called("imaging_peak_key"),
                 [peaks.Input, peaks.Finest, peaks.Fine, peaks.Coarse, peaks.Coarsest, peaks.Brightest]),
             ProceduralField.DepthMeters depth => new Work.Kernel(Parameters.Of(new metal_depth_coding { scale = depth.Meters }).Called("depth_meters"), [depth.Distances]),
             ProceduralField.UnitNormals normals => new Work.Kernel(Parameters.NoArguments.Called(normals), [normals.Sums]),
@@ -190,21 +184,27 @@ internal static class ProceduralKernels {
                     source = source, frame = noise.Frame, seed = noise.Seed.Parameters(), fourth_coordinate = noise.FourthCoordinate,
                 }).Called(noise, taps: source.Units))),
             ProceduralField.STMap stMap => WarpMaps.Encode(stMap, generated.Extent),
-            ProceduralField.CloudLayer layer =>
+            ProceduralField.DensityLayer layer =>
                 from noise in layer.Source.Parameters(layer.Time)
                 from bend in layer.Warp is 0f ? default(metal_noise_source_parameters) : (layer.Source with { Basis = layer.WarpBasis }).Parameters(layer.Time)
                 let vortex = layer.Vortex.IfNone(static () => VortexField.Default with { Radius = ShortSideLength.Create(0f) })
-                select (Work)Dispatch(
-                    bind => new Cloud_picture {
+                select (Work)new Work.Kernel(Parameters.Of(bind => new density_picture {
+                    paint = new density_transfer {
                         colors = bind(ColorKernels.Table(layer.Colors.Samples.AsSpan(), layer.Encoding.Transfer)),
                         glow = layer.Glow.Map(ramp => bind(ColorKernels.Table(ramp.Samples.AsSpan(), layer.Encoding.Transfer))).IfNone(default(metal_table_texture)),
-                        noise = noise, bend = bend, frame = layer.Frame, seed = layer.Seed.Parameters(), bend_reach = layer.Warp,
+                        extinction = new Vector3(layer.Extinction.IfNone(-1f)), absorbed = 1f, toward = new Vector3(layer.Lighting, 0f), shadow = layer.Shadow,
+                        lit = layer.Lit, risen = layer.Risen, level = layer.Level,
+                    },
+                    cover = new metal_varying_parameters { value = 1f, least = 1f },
+                    matter = new noise_density {
+                        noise = noise, bend = bend, seed = layer.Seed.Parameters(), bend_reach = layer.Warp,
                         vortex_radius = vortex.Radius, vortex_twist = (float)vortex.Twist.Revolutions, vortex_tunnel = vortex.Tunnel, vortex_turns = vortex.Turns(layer.Time),
                         vortex_arms = (uint)vortex.Arms,
-                        envelope = layer.Envelope.Map(static envelope => Vector2.One / new Vector2(envelope.Width, envelope.Height)).IfNone(Vector2.Zero),
-                        contrast = layer.Contrast, extinction = new Vector3(layer.Extinction.IfNone(-1f)), absorbed = 1f, cover = new metal_varying_parameters { value = 1f, least = 1f }, toward_light = layer.Lighting, shadow = layer.Shadow, bank = layer.Bank,
+                        envelope = layer.Envelope.Map(static envelope => new Vector3(Vector2.One / new Vector2(envelope.Width, envelope.Height), 0f)).IfNone(Vector3.Zero),
+                        contrast = layer.Contrast, bank = layer.Bank,
                     },
-                    [], taps: 2L * noise.Units + (layer.Warp is 0f ? 0L : 6L * bend.Units)),
+                    frame = layer.Frame,
+                }).Called("imaging_density", 2L * noise.Units + (layer.Warp is 0f ? 0L : 6L * bend.Units))),
             ProceduralField.Flame { Shape: var shape } flame => Dispatch(
                 bind => new Flame {
                     glow = bind(ColorKernels.Table(flame.Glow.Samples.AsSpan(), flame.Encoding.Transfer)), frame = flame.Frame, seed = flame.Seed.Parameters(),
@@ -252,7 +252,8 @@ internal static class ProceduralKernels {
                     frame = bolt.Frame, gain = Gain(bolt.Glow),
                     reach = bolt.GlowReach,
                 }, [new Picture.Kernel(new PixelKernel<Bolt_path>(bolt.Parameters()), [], paths)], taps: (long)paths.Width * paths.Height),
-            ProceduralField.DamagedSignal signal => Dispatch(bind => signal.Parameters(Scattering(signal.Blocks, bind)), [signal.Codes], taps: signal.Blocks.Cells + 3L * (long)Glitch_limit.smear),
+            ProceduralField.DamagedSignal signal => new Work.Kernel(
+                Parameters.Of(bind => signal.Parameters(Scattering(signal.Blocks, plane => bind(plane)))).Called("imaging_glitch", taps: signal.Blocks.Cells + 3L * (long)Glitch_limit.smear), [signal.Codes]),
             ProceduralField.VideoReception video => Received(video, generated.Extent),
             ProceduralField.DisplayResponse cells => Kernel(Media(cells.Response, "display_respond", 256L), [cells.Picture, .. cells.Prior.ToSeq()]),
             ProceduralField.DisplayFace display => Displayed(display, generated.Extent),
@@ -295,6 +296,28 @@ internal static class ProceduralKernels {
                select (Work)Kernel(Media(path, "video_synchronize", 16L),
                    [Staged(path, modulated, extent, ("video_encode", 96L), ("video_transmit", 24L), ("video_demodulate", 64L), ("video_decode", 64L))]);
     }
+
+    private static Work Selected(Picture input, Seq<Parameters> terms)
+        => new Work.Kernel(Parameters.Of(new Selection { terms = (uint)terms.Count }).Record(terms).Called("imaging_selection", terms.Count), [input]);
+
+    private static Seq<Parameters> Ramp(ProceduralField.GeometryKey key) {
+        float middle = (key.Low + key.High) * 0.5f;
+        Selection_key rising = new() {
+            measure = (key.Axis.IsSome, key.Depth.IsSome) switch {
+                (false, _) => Selection_measure.value,
+                (true, true) => Selection_measure.height,
+                (true, false) => Selection_measure.facing,
+            },
+            low = key.Low <= key.High ? middle : float.NegativeInfinity, high = key.Low <= key.High ? float.PositiveInfinity : middle,
+            softness = float.Abs(key.High - key.Low) * 0.5f, axis = key.Axis.IfNone(Vector3.Zero),
+        };
+        return Parameters.Of(new Selection_term { key = rising, share = 1f }).Cons(key.Depth.Filter(_ => key.Axis.IsSome).ToSeq().Map(static depth => Parameters.Of(bind => new Selection_term {
+            key = new Selection_key { picture = bind(depth), measure = Selection_measure.distance, low = float.NegativeInfinity, high = float.PositiveInfinity },
+            join = Selection_join.intersect, share = 1f,
+        })));
+    }
+
+    private static float Stops(float light) => float.IsFinite(light) ? float.Log2(float.Max(light, 1e-6f)) : light;
 
     internal static KernelDispatch NormalDispatch(ProceduralField.Normals normals)
         => Parameters.Of(new metal_normals_parameters {

@@ -1,11 +1,13 @@
 internal import AccessibilityControl
 internal import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
+internal import Applications
 internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
 internal import CoreGraphics
 internal import Encoding
+internal import IdentifiedCollections
 internal import OrderedCollections
 internal import Processes
 internal import System
@@ -19,27 +21,30 @@ extension ActionStep.Delivery {
 
     func activateAndPromote(_ activation: InputRoute.WindowActivation, opened: Bool) async throws(AutomationError) {
         let application = try AutomationError.catching { try session.accessibility.application(activation.process) }
-        let changes = session.notices(of: .focusedWindowChanged)
+        let changes = session.notices(of: .focusedWindowChanged).map { _ in Result<Void, AutomationError>.success(()) }
         @Sendable func focused() async throws(AutomationError) -> Bool {
             try await AutomationError.catching {
-                let current = try await application.observations(\.focusedWindow, retryingOmissions: true).observedValue?.reportedWindow
-                return current == activation.window
+                let key = try await application.observations(\.focusedWindow, retryingOmissions: true).observedValue?.reportedWindow
+                switch key {
+                case activation.window.id?: return true
+                case let child?:
+                    let current = try session.connection.window(id: child, reading: [])
+                    return current?.parentID == activation.window.id && current?.serves(activation.pid) == true
+                case nil: return false
+                }
             }
         }
+        try AutomationError.checkCancellation()
         switch try await focused() {
         case true: return
+        case false where !opened: try AutomationError.catching { try activation.serial.postWindowActivation(windowID: activation.window.id, receiver: activation.pid, active: true) }
         case false: break
-        }
-        try AutomationError.checkCancellation()
-        switch opened {
-        case false: try AutomationError.catching { try activation.serial.postWindowActivation(windowID: activation.window, receiver: activation.pid, active: true) }
-        case true: break
         }
         let allowed = InputRoute.Kind.allowed(from: step.from, through: environment.policy.through)
         do throws(AccessibilityError) {
             switch allowed.contains(.accessibility) {
             case true:
-                let target = try await application.window(seeking: [activation.window])
+                let target = try await application.window(seeking: [activation.window.id])
                 try await target?.access(priority: .high, call: .action) { raw throws(AccessibilityError) in
                     let main = try raw.value(.main).map { value throws(AccessibilityError) in try value.flag.required() }
                     switch main {
@@ -51,18 +56,8 @@ extension ActionStep.Delivery {
             case false: break
             }
         } catch where error.unsupportedWrite {} catch { throw AutomationError(error) }
-        switch try await focused() {
-        case true: return
-        case false:
-            _ = await Task.withDeadline(in: environment.policy.inputTiming.settle, clock: environment.clock) {
-                await changes.contains { _ async in (try? await focused()) == true }
-            }
-            try AutomationError.checkCancellation()
-            switch try await focused() {
-            case true: return
-            case false: throw .undelivered(routes: [.init(route: .focused, failure: .readBack(nil))])
-            }
-        }
+        let failure = AutomationError.undelivered(routes: [.init(route: .focused, failure: .readBack(nil))])
+        try await requireFocus(after: changes, within: environment.policy.inputTiming.settle, failure: failure, reading: focused)
     }
 
     // --- [KEYBOARD_FOCUS]
@@ -82,36 +77,43 @@ extension ActionStep.Delivery {
     }
 
     func requireKeyboardFocus(_ element: Element) async throws(AutomationError) {
-        let events = await session.messages()
         let notices = merge(
             merge(session.notices(of: .focusedUIElementChanged), session.notices(of: .selectedTextChanged)),
             merge(session.notices(of: .focusedWindowChanged), session.notices(of: .mainWindowChanged)))
-        let focused = { @Sendable () async throws(AutomationError) in try await element.acceptsKeyboardFocus(within: session.policy.lineageLimit) }
+        let events = session.live.stream().compactMap { message -> Result<Void, AutomationError>? in
+            switch message {
+            case .event(let event) where event.change.focused != nil: .success(())
+            case .failure(let failure), .state(.failed(let failure)): .failure(failure)
+            case .state(.exited): .failure(.system(.noSuchProcess))
+            default: nil
+            }
+        }
+        let changes = merge(events, notices.map { _ in Result<Void, AutomationError>.success(()) })
+        try await requireFocus(after: changes, within: session.policy.messagingTimeout, failure: .readBack(nil)) { () async throws(AutomationError) in
+            try await element.acceptsKeyboardFocus(within: session.policy.lineageLimit)
+        }
+    }
+
+    private func requireFocus(
+        after changes: some AsyncSequence<Result<Void, AutomationError>, Never> & Sendable, within limit: Duration, failure: AutomationError, reading focused: @escaping @Sendable () async throws(AutomationError) -> Bool
+    ) async throws(AutomationError) {
         switch try await focused() {
         case true: return
         case false:
-            let observed = try await Task.withDeadline(in: session.policy.messagingTimeout, clock: environment.clock) { () async throws(AutomationError) -> Bool in
-                let changes = events.compactMap { message -> Result<Void, AutomationError>? in
-                    switch message {
-                    case .event(let event) where event.change.focused != nil: .success(())
-                    case .failure(let failure), .state(.failed(let failure)): .failure(failure)
-                    case .state(.exited): .failure(.system(.noSuchProcess))
-                    case .event, .signal, .state(.running), .observation: nil
-                    }
-                }
-                let wakes = merge(changes, notices.map { _ in Result<Void, AutomationError>.success(()) })
-                let answers = wakes.map { wake async -> Result<Bool, AutomationError> in
-                    switch wake {
-                    case .failure(let failure): .failure(failure)
+            let observed = try await Task.withDeadline(in: limit, clock: environment.clock) { () async throws(AutomationError) -> Bool in
+                let answers = changes.map { change async -> Result<Bool, AutomationError> in
+                    switch change {
+                    case .failure(let reason): .failure(reason)
                     case .success: await Result(catching: focused)
                     }
                 }
                 return try await answers.first { $0 != .success(false) }?.get() ?? false
             }
+            try AutomationError.checkCancellation()
             switch observed {
             case true?: return
             case _ where try await focused(): return
-            default: throw .readBack(nil)
+            default: throw failure
             }
         }
     }
@@ -179,7 +181,7 @@ extension Element {
                 let parent = try held.2.observedValue
                 let window: Element? =
                     switch try held.0.observedValue {
-                    case .window?: focused
+                    case .window?, .sheet?, .drawer?, .popover?: focused
                     default: try held.1.observedValue
                     }
                 let editing = focused == editable || parent == self || editable != nil && parent == editable

@@ -7,10 +7,9 @@ from expression import NOTHING, Some
 import numpy
 import PyOpenColorIO
 import pytest
-
 from rasm.rasters.color import processors
 from rasm.rasters.color.colorimetry import WhitePoint
-from rasm.rasters.color.processors import basis, bracketed, converted, curve_transform, GRAY, hdr, lin_to_log, luma, pq, processor, REC709_SCENE, rendering_basis, WorkingSpace
+from rasm.rasters.color.processors import basis, bracketed, color_space, converted, curve_transform, GRAY, hdr, lin_to_log, luma, pq, processor, REC709_SCENE, rendering_basis, WorkingSpace
 from rasm.rasters.color.viewing import captured_scene_source, converted_image, DisplayView
 from rasm.rasters.errors import RasterReason
 from rasm.rasters.files.images import ImageFile
@@ -151,7 +150,7 @@ def test_captured_scene_source_converted_image_bracketed_and_hdr_pq_flags(ocio_c
     roundtrip = settled(bracketed(ocio_config, "ACEScg", processors.matrix(numpy.eye(3))).bind(lambda transform: converted(ocio_config, transform, raw_pixels[..., :3])))
     numpy.testing.assert_allclose(roundtrip, raw_pixels[..., :3], atol=1e-5)
 
-    spaces = tuple(ocio_config.getColorSpace(name) for name in ("sRGB - Display", "Rec.2100-PQ - Display"))
+    spaces = tuple(settled(color_space(ocio_config, name)) for name in ("sRGB - Display", "Rec.2100-PQ - Display"))
     assert [(hdr(space), pq(space)) for space in spaces] == [(False, False), (True, True)]
 
 

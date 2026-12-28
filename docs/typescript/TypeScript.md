@@ -116,14 +116,14 @@ Keep the fields of an envelope related to carry evidence across a boundary. Dest
 
 Inferred predicates partition the input in both directions. `value !== undefined` distinguishes present numbers, including zero and `NaN`. `!!value` loses both and leaves the false branch with possible numbers. Inference also requires an eligible body, including one explicit return path and no parameter mutation. An explicit `x is T` or `asserts x is T` promises a narrower interpretation than the checker can establish on its own. An exhaustive eliminator binds an uncovered variant to `never` or requires every key in a mapped handler product. Excess-property diagnostics apply to particular fresh literals, while existing values can remain structurally assignable with extra fields. Decoder policy determines wire exactness. [Inferred type predicates](https://devblogs.microsoft.com/typescript/announcing-typescript-5-5/#inferred-type-predicates) · [TypeScript FAQ on type equality](https://github.com/microsoft/TypeScript/wiki/FAQ#the-operator-doesnt-give-the-result-i-expect)
 
-| [INDEX] | [BOUNDARY]                                  | [EVIDENCE]                                                                  |
-| :-----: | :------------------------------------------ | :-------------------------------------------------------------------------- |
-|  [01]   | `unknown` and `any`                         | `unknown` requires evidence at use. Inference can propagate unchecked `any` |
-|  [02]   | `exactOptionalPropertyTypes`                | Writes can omit a key. Its type must allow an explicit `undefined`          |
-|  [03]   | `noUncheckedIndexedAccess`                  | Indexing an array or a type with an index signature can yield `undefined`   |
-|  [04]   | `strictBuiltinIteratorReturn`               | Built-in iterators retain the completion type in `next().value`             |
-|  [05]   | `readonly`                                  | Limits writes through an access path, including tuple mutation              |
-|  [06]   | `unique symbol` brand and `#field in value` | Type-only brand and a runtime check for a private field, respectively       |
+| [INDEX] | [BOUNDARY]                                  | [EVIDENCE]                                                                        |
+| :-----: | :------------------------------------------ | :-------------------------------------------------------------------------------- |
+|  [01]   | `unknown` and `any`                         | `unknown` requires evidence at use. Inference can propagate unchecked `any`       |
+|  [02]   | `exactOptionalPropertyTypes`                | Writes can omit a key. Its type must allow an explicit `undefined`                |
+|  [03]   | `noUncheckedIndexedAccess`                  | Indexing an array or a type with an index signature can yield `undefined`         |
+|  [04]   | `strictBuiltinIteratorReturn`               | Built-in iterators retain the completion type in `next().value` in place of `any` |
+|  [05]   | `readonly`                                  | Limits writes through an access path, including tuple mutation                    |
+|  [06]   | `unique symbol` brand and `#field in value` | Type-only brand and a runtime check for a private field, respectively             |
 
 Queued decoded replies can retain differing domain types for later comparison with their originals. Each producer seals its value with a codec and an equivalence. The visitor chooses the result type and sees the value and both operations at a universally quantified type. With only encode, each row could close over the bytes operation. Round-trip comparison needs to connect the decoded value to the original under the same hidden type.
 
@@ -540,16 +540,16 @@ Static value imports normally link and evaluate dependencies before importer exe
 
 Node 27.0.0-alpha.0.4.0, published 17 December 2026, pins V8 15.6.75.60-node.15, libuv 1.52.1 and SQLite 3.55.0 in the official macOS arm64 build, with module ABI 153 and Node-API 10. `target` controls TypeScript emit and `lib` selects declarations. TypeScript 7.1 makes `es2026` a stable target and library choice and exposes further proposals under `esnext`. The engine build determines execution. A TC39 stage, a declaration's availability and a host flag each convey different evidence. [Node alpha release and binaries](https://nodejs.org/en/blog/release/v27.0.0-alpha.0.4.0) · [V8 15.6 release changes](https://nodejs.org/en/blog/release/v27.0.0-alpha.0.0.0#v8-156) · [TypeScript 7.1 libraries](https://devblogs.microsoft.com/typescript/announcing-typescript-7-1/#new-library-methods)
 
-| [INDEX] | [OPERATION]                                     | [CONSEQUENCE_FOR_THE_SCAN]                                              |
-| :-----: | :---------------------------------------------- | :---------------------------------------------------------------------- |
-|  [01]   | `Iterator.zip`, `zipKeyed`                      | Align positions with `shortest`, `strict` or padded `longest`           |
-|  [02]   | `Iterator.concat`, `includes`, `join`           | Open inputs lazily, close on a match or consume all items, respectively |
-|  [03]   | `Promise.allKeyed`, `allSettledKeyed`           | Stage 3 with 7.1 ESNext types. Absent from the stock alpha binary       |
-|  [04]   | `Promise.try`, `Promise.withResolvers`          | Start a callback synchronously or take ownership of resolve and reject  |
-|  [05]   | `Math.sumPrecise`                               | Sum in binary64. Decimal accounting needs its own representation        |
-|  [06]   | `Temporal.Instant`, `ZonedDateTime`             | Timeline instant and named-zone calendar representation                 |
-|  [07]   | `JSON.parse` reviver context and `JSON.rawJSON` | Read the original numeric text and control its spelling on encode       |
-|  [08]   | `Uint8Array.setFromBase64`                      | Separate counts for encoded characters read and decoded bytes written   |
+| [INDEX] | [OPERATION]                                     | [CONSEQUENCE_FOR_THE_SCAN]                                                              |
+| :-----: | :---------------------------------------------- | :-------------------------------------------------------------------------------------- |
+|  [01]   | `Iterator.zip`, `zipKeyed`                      | Align positions with `shortest`, `strict` or padded `longest`                           |
+|  [02]   | `Iterator.concat`, `includes`, `join`           | Open inputs lazily, close on a match or consume all items, respectively                 |
+|  [03]   | `Promise.allKeyed`, `allSettledKeyed`           | Stage 3 with 7.1 ESNext types. Absent from the stock alpha binary                       |
+|  [04]   | `Promise.try`, `Promise.withResolvers`          | Start a callback synchronously or take ownership of resolve and reject                  |
+|  [05]   | `Math.sumPrecise`                               | Sum exactly and round once to binary64. Decimal accounting needs its own representation |
+|  [06]   | `Temporal.Instant`, `ZonedDateTime`             | Timeline instant and named-zone calendar representation                                 |
+|  [07]   | `JSON.parse` reviver context and `JSON.rawJSON` | Read the original numeric text and control its spelling on encode                       |
+|  [08]   | `Uint8Array.setFromBase64`                      | Separate counts for encoded characters read and decoded bytes written                   |
 
 Using `shortest` or `strict` can consume an item while discovering another source's exhaustion. Independent event sequences need a timestamp or revision merge and, for out-of-order producers, a watermark or bound. Stage 4 iterator `chunks` and `windows`, and the separate `AsyncIterator` helper global, are absent from the pinned stock macOS arm64 binary. Async generators remain available. Native promises accept work that may already be active. Keyed aggregation preserves input keys but supplies neither a concurrency bound nor linked cancellation. A deadline raced against a promise only decides what the waiter observes. [Joint iteration](https://github.com/tc39/proposal-joint-iteration) · [Iterator chunking and windowing](https://github.com/tc39/proposal-iterator-chunking) · [Async iterator helpers](https://github.com/tc39/proposal-async-iterator-helpers) · [Keyed promises](https://github.com/tc39/proposal-await-dictionary)
 

@@ -152,7 +152,7 @@ public struct Pass: Sendable {
             }
         }
 
-        func declaringAccesses(_ resources: [PassResourceUsage]) -> Self {
+        package func declaringAccesses(_ resources: [PassResourceUsage]) -> Self {
             switch self {
             case .buffer(let buffer, let offset, let layout, _, let samplers): .buffer(buffer, offset: offset, layout: layout, accesses: resources, samplers: samplers)
             case .bytes(let bytes, let layout, _, let samplers): .bytes(bytes, layout: layout, accesses: resources, samplers: samplers)

@@ -12,26 +12,25 @@ import msgspec
 
 from rasm.addons.settings.attachments import Attachment
 from rasm.compositing.color.transforms import with_alpha
-from rasm.compositing.render_layers.recombination import lobed
-from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.enums import choices, enum_choices, flagged
-from rasm.datablocks.rna.paths import PropertyRows, RnaPath
+from rasm.datablocks.rna.enums import enum_flag, enum_items
+from rasm.datablocks.rna.paths import RnaPath
+from rasm.datablocks.rna.structs import PropertyCollection
 from rasm.datablocks.rna.values import Value
-from rasm.materials.shading.presets import DataPass
 from rasm.nodes.expressions.terms import Expr, rgba, xyz
 from rasm.nodes.graphs.topology import NodeGroup
 from rasm.nodes.interfaces.sockets import base_socket, DATA_TYPES
 from rasm.records.faults import accumulated, combined, Fault, Faults, Outcome, Reason
-from rasm.records.fields import label
-from rasm.records.stores import content_hash
+from rasm.records.fields import Identifier
+from rasm.records.hashes import content_hash
+from rasm.records.names import label
 from rasm.render_jobs.outputs import Output
 from rasm.render_outputs.files.nodes import FileItem, FileItems, FileLabels
 from rasm.render_outputs.formats.images import OutputFormat
 from rasm.render_outputs.paths.templates import NodePaths, OutputPath, Pathed
 from rasm.render_outputs.view_layers.cryptomatte import named_entities
-from rasm.render_outputs.view_layers.passes import CryptomatteKind, DEPTH, Derived, Family, PassFlags
+from rasm.render_outputs.view_layers.passes import CryptomatteKind, DEPTH, Derived, Family, lobed, PassFlags
 from rasm.render_outputs.view_layers.tags import Role
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -69,7 +68,7 @@ class PassFile(bpy.types.PropertyGroup):
     output: Annotated[
         str,
         bpy.props.EnumProperty(
-            name="Output", description="Output class file holding pass", items=choices((member.name, label(member.name.lower()), "") for member in Output if member is not Output.PREVIEW)
+            name="Output", description="Output class file holding pass", items=enum_items((member.name, label(member.name.lower()), "") for member in Output if member is not Output.PREVIEW)
         ),
     ]
 
@@ -77,13 +76,19 @@ class PassFile(bpy.types.PropertyGroup):
 class Routing(bpy.types.PropertyGroup):
     """Routing of view layer passes into files."""
 
-    split: Annotated[str, bpy.props.EnumProperty(name="Files", description="One file, a file per output class, or a file per pass", items=enum_choices(FileSplit))]
+    split: Annotated[str, bpy.props.EnumProperty(name="Files", description="One file, a file per output class, or a file per pass", items=enum_items(FileSplit))]
     nuke: Annotated[bool, bpy.props.BoolProperty(name="Nuke", description="Write the layer names and axes Nuke reads, host names when off")]
-    normals: Annotated[str, bpy.props.EnumProperty(name="Normals", description="Normal pass space", items=enum_choices(VectorSpace))]
-    totals: Annotated[set[str], bpy.props.EnumProperty(name="Totals", description="Light families summed into one layer each", options={"ENUM_FLAG"}, items=enum_choices(Family))]
-    derived: Annotated[set[str], bpy.props.EnumProperty(name="Derived", description="Light sums and depth layers built from passes", options={"ENUM_FLAG"}, items=enum_choices(Derived))]
-    ids: Annotated[set[str], bpy.props.EnumProperty(name="ID Colors", description="Cryptomatte kinds drawn as one color per name", options={"ENUM_FLAG"}, items=enum_choices(CryptomatteKind))]
-    files: Annotated[PropertyRows[PassFile], bpy.props.CollectionProperty(type=PassFile, name="Passes", description="File choice per pass")]
+    normals: Annotated[str, bpy.props.EnumProperty(name="Normals", description="Normal pass space", items=enum_items(VectorSpace))]
+    world_vectors: Annotated[
+        str,
+        bpy.props.StringProperty(
+            name="World Vectors", description="Shader AOVs holding a world-space vector, separated by commas and turned to Nuke's axes with the Position pass", default="position, reference"
+        ),
+    ]
+    totals: Annotated[set[str], bpy.props.EnumProperty(name="Totals", description="Light families summed into one layer each", options={"ENUM_FLAG"}, items=enum_items(Family))]
+    derived: Annotated[set[str], bpy.props.EnumProperty(name="Derived", description="Light sums and depth layers built from passes", options={"ENUM_FLAG"}, items=enum_items(Derived))]
+    ids: Annotated[set[str], bpy.props.EnumProperty(name="ID Colors", description="Cryptomatte kinds drawn as one color per name", options={"ENUM_FLAG"}, items=enum_items(CryptomatteKind))]
+    files: Annotated[PropertyCollection[PassFile], bpy.props.CollectionProperty(type=PassFile, name="Passes", description="File choice per pass")]
 
 
 ROUTING: Final = Attachment(key="passes", form=Routing, owner=bpy.types.ViewLayer)
@@ -92,7 +97,7 @@ ROUTING: Final = Attachment(key="passes", form=Routing, owner=bpy.types.ViewLaye
 class FileSocket(msgspec.Struct, frozen=True, kw_only=True):
     """Source identity, requested filename, term, socket type and storage class of a File Output item."""
 
-    key: Key
+    key: Identifier
     name: str
     term: Expr
     socket_type: type[bpy.types.NodeSocket]
@@ -134,10 +139,10 @@ def sources(
     families = flags.families
     offered = {socket.name: socket for socket in live.outputs if socket.enabled and socket.name != "Alpha" and base_socket(type(socket)) in DATA_TYPES}
     outputs = {name: rendered.at(socket.identifier, type(socket)) for name, socket in offered.items()}
-    spaces = {"Normal": VectorSpace[routing.normals], "Position": VectorSpace.WORLD, DataPass.POSITION.name.lower(): VectorSpace.WORLD, DataPass.REFERENCE.name.lower(): VectorSpace.WORLD}
+    spaces = {**dict.fromkeys(("Position", *map(str.strip, routing.world_vectors.split(","))), VectorSpace.WORLD), "Normal": VectorSpace[routing.normals]}
     rows = {row.name: row for row in routing.files}
 
-    def key(owner: type[object], member: str | None) -> Key:
+    def key(owner: type[object], member: str | None) -> Identifier:
         return f"i{content_hash(owner, member).hex()}"
 
     def missing(name: str) -> Faults:
@@ -147,7 +152,7 @@ def sources(
         row = rows.get(name)
         return row is None or row.use_output
 
-    def sourced(expr: Expr, socket_key: Key, name: str, socket_type: type[bpy.types.NodeSocket], output: Output, dimensions: Option[int] = NOTHING) -> FileSocket:
+    def sourced(expr: Expr, socket_key: Identifier, name: str, socket_type: type[bpy.types.NodeSocket], output: Output, dimensions: Option[int] = NOTHING) -> FileSocket:
         row = rows.get(name)
         return FileSocket(key=socket_key, name=name, term=expr, socket_type=socket_type, dimensions=dimensions, output=output if row is None else Output[row.output])
 
@@ -174,7 +179,7 @@ def sources(
             Descriptor.resolve(socket, ("default_value",), bpy.types.FloatProperty).map(lambda member: Some(member.prop.array_length)) if carrier is bpy.types.NodeSocketVector else Ok(NOTHING)
         )
         classed = Output.MATTE if _cryptomatte_rank(name) else Output.DATA if role is Role.DATA or carrier is not bpy.types.NodeSocketColor else Output.BEAUTY
-        return combined(lambda expr, dim: sourced(expr, key(type(live), socket.identifier), name, carrier, classed, dim), oriented(name), dimensions)
+        return combined(oriented(name), dimensions).map(lambda expr, dim: sourced(expr, key(type(live), socket.identifier), name, carrier, classed, dim))
 
     def totaled(family: Family) -> Outcome[FileSocket]:
         return (
@@ -221,9 +226,9 @@ def sources(
 
     return accumulated((
         *(passed(name, socket) for name, socket in offered.items() if enabled(name)),
-        *(totaled(family) for family in flagged(Family, routing.totals) if enabled(family.total)),
-        *(derived(kind) for kind in flagged(Derived, routing.derived) if enabled(kind.label)),
-        *(identified(entity, name) for entity in flagged(CryptomatteKind, routing.ids) for name in (f"{entity.label} IDs",) if enabled(name)),
+        *(totaled(family) for family in enum_flag(Family, routing.totals) if enabled(family.total)),
+        *(derived(kind) for kind in enum_flag(Derived, routing.derived) if enabled(kind.label)),
+        *(identified(entity, name) for entity in enum_flag(CryptomatteKind, routing.ids) for name in (f"{entity.label} IDs",) if enabled(name)),
     )).map(lambda parts: tuple(source for source in parts if source is not None))
 
 
@@ -231,7 +236,7 @@ def _cryptomatte_rank(name: str) -> bool:
     return any(name.startswith(kind.pass_name) and name.removeprefix(kind.pass_name).isdigit() for kind in CryptomatteKind)
 
 
-def file_nodes(path: OutputPath, layer: str, found: tuple[FileSocket, ...], split: FileSplit, *, key: Key, nuke: bool) -> Outcome[tuple[Expr, ...]]:
+def file_nodes(path: OutputPath, layer: str, found: tuple[FileSocket, ...], split: FileSplit, *, key: Identifier, nuke: bool) -> Outcome[tuple[Expr, ...]]:
     """Routes layer sockets into native File Output nodes with independent lossless data storage."""
     layered = split is not FileSplit.PASSES
     classes = (Output.BEAUTY,) if split is FileSplit.ONE else tuple(member for member in Output if member is not Output.PREVIEW)
@@ -266,11 +271,10 @@ def file_nodes(path: OutputPath, layer: str, found: tuple[FileSocket, ...], spli
     data = OutputFormat.exr(Output.DATA, layered=False)
     return accumulated(
         combined(
-            functools.partial(node, output, selected),
             Pathed.node(path, layer, output, tuple(NUKE_LAYERS.get(source.name, source.name) if nuke else source.name for source in selected), layered=layered),
             OutputFormat.exr(storage, layered=layered),
             data,
-        )
+        ).map(functools.partial(node, output, selected))
         for output in classes
         for selected in (found if split is FileSplit.ONE else tuple(source for source in found if source.output is output),)
         if selected

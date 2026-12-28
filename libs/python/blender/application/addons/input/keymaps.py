@@ -22,8 +22,8 @@ from rasm.addons.commands.placements import filled, Placement, PopupKind, PopupT
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.acquisitions import Tier
 from rasm.addons.registration.declarations import acquired_rows, Acquisitions, Declaration
-from rasm.datablocks.operators import Setting
-from rasm.datablocks.rna.paths import rna_definition, root_in, Struct
+from rasm.datablocks.operators import OperatorValue
+from rasm.datablocks.rna.structs import BpyStruct, context_member, rna_definition
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 
 if TYPE_CHECKING:
@@ -68,7 +68,7 @@ class _EventSpec(_Modifiers):
     value: "rna_enums.EventValueItems"
 
 
-type Row = tuple[str, _EventSpec, dict[str, list[tuple[str, Setting]]]]
+type Row = tuple[str, _EventSpec, dict[str, list[tuple[str, OperatorValue]]]]
 type _Keyconfig = list[tuple[str, dict[str, object], dict[str, list[Row]]]]
 
 
@@ -137,7 +137,7 @@ class Keymap:
                 yield made.map(lambda items: self._items.update({identity: items}))
 
         locations = nesting(self.keymap) if isinstance(self.keymap, str) else Ok((self.keymap,))
-        return combined(lambda nest, bindings: ((Tier.KEYMAP_ITEMS, held(nest, bindings)),), locations, resolved(identity, self.bindings))
+        return combined(locations, resolved(identity, self.bindings)).map(lambda nest, bindings: ((Tier.KEYMAP_ITEMS, held(nest, bindings)),))
 
     # --- [USER_ITEMS]
 
@@ -153,7 +153,7 @@ class Keymap:
                 if (keymap := user.keymaps.find_match(original)) is not None and (item := keymap.keymap_items.find_match(original, mine)) is not None
             )
 
-        return root_in(bpy.types.WindowManager, context).map(updated).default_value(())
+        return context_member(context, bpy.types.WindowManager).to_option().map(updated).default_value(())
 
     def match_event(self, context: bpy.types.Context, event: bpy.types.Event, /, *, keymap: bpy.types.KeyMap | None = None) -> Option[bpy.types.KeyMapItem]:
         """Matches the native winner in each owned map or one concrete active map."""
@@ -164,7 +164,7 @@ class Keymap:
             next((found for held in dict.fromkeys(keymap for keymap, _ in pairs) if (found := held.keymap_items.match_event(event)) is not None and (held, found.id) in owned), None)
         )
 
-    def drawn(self, layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context) -> None:
+    def drawn(self, layout: bpy.types.UILayout, _holder: BpyStruct, context: bpy.types.Context) -> None:
         """Draws user shortcut editors, each under its user keymap."""
 
         def editor(row: tuple[bpy.types.KeyConfig, bpy.types.KeyMap, bpy.types.KeyMapItem]) -> None:
@@ -180,7 +180,7 @@ class Keymap:
 
 
 def _configuration(context: bpy.types.Context, select: Callable[[bpy.types.KeyConfigurations], bpy.types.KeyConfig | None], /) -> Option[bpy.types.KeyConfig]:
-    return root_in(bpy.types.WindowManager, context).bind(lambda manager: option.of_optional(select(manager.keyconfigs)))
+    return context_member(context, bpy.types.WindowManager).to_option().bind(lambda manager: option.of_optional(select(manager.keyconfigs)))
 
 
 @contextmanager
@@ -210,7 +210,7 @@ def tool_keymap(name: str, space: "rna_enums.SpaceTypeItems", rows: tuple[Row, .
                     return Ok(None)
 
         try:
-            result = root_in(bpy.types.WindowManager, bpy.context).map(lambda manager: installed(manager.keyconfigs)).default_value(Ok(None))
+            result = context_member(bpy.context, bpy.types.WindowManager).to_option().map(lambda manager: installed(manager.keyconfigs)).default_value(Ok(None))
         except (RuntimeError, TypeError) as error:
             result = Error(Fault.of(Reason.FAILED, name, error))
         yield result

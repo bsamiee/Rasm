@@ -13,10 +13,11 @@ from rasm.addons.commands.operators import Command, Operator
 from rasm.addons.commands.placements import filled, idname, Pairs, Placement, PopupTarget
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import acquired_rows, Acquisitions
-from rasm.datablocks.rna.paths import rna_definition, Struct
+from rasm.datablocks.rna.structs import BpyStruct, rna_definition
+from rasm.editors.icons import Icon, icon_value, IconValue
 from rasm.editors.layout.controls import icon_keywords, Iconed
 from rasm.editors.layout.rows import ContextMember, FUNCTIONS, Keywords, publish_context, RowDraw
-from rasm.editors.resources.icons import Icon, Icons, IconValue, Widget
+from rasm.editors.theme import WidgetRole
 from rasm.records.faults import Fault, Outcome, Reason
 
 if TYPE_CHECKING:
@@ -47,17 +48,17 @@ class OperatorButton(Iconed, frozen=True, kw_only=True):
         placement = self.placement
         target = placement.operator
         operator, icon = placement.resolved(identity), self.icon.or_else(target.icon if isinstance(target, Command) else NOTHING)
-        widget: Widget = (lambda ui: ui.wcol_toolbar_item) if operator[0] == idname(identity, bpy.ops.wm.tool_set_by_id) else (lambda ui: ui.wcol_tool)
+        widget: WidgetRole = (lambda ui: ui.wcol_toolbar_item) if operator[0] == idname(identity, bpy.ops.wm.tool_set_by_id) else (lambda ui: ui.wcol_tool)
         invoked = self.invoke.default_with(lambda: is_invoked(target))
-        return Icons.value(identity, icon).map(lambda value: partial(self.shown, identity, operator, (icon, value, widget), invoked=invoked))
+        return icon_value(identity, icon).map(lambda value: partial(self.shown, identity, operator, (icon, value, widget), invoked=invoked))
 
     def shown(
         self,
         identity: Identity,
         operator: tuple[str, Pairs],
-        appearance: tuple[Option[Icon], Option[IconValue], Widget],
+        appearance: tuple[Option[Icon], Option[IconValue], WidgetRole],
         layout: bpy.types.UILayout,
-        holder: Struct,
+        holder: BpyStruct,
         context: bpy.types.Context,
         *,
         invoked: bool,
@@ -79,9 +80,9 @@ class Opens(Iconed, frozen=True, kw_only=True):
         """Resolves the opened name, button, icon, and keywords once, refusing a kind that opens through its operator alone."""
         kind = self.target.kind
         button = kind.button.to_result_with(lambda: Fault.of(Reason.ABSENT, kind.name, member="layout button"))
-        return button.bind(lambda function: Icons.value(identity, self.icon).map(lambda value: partial(self.shown, function, idname(identity, self.target), value)))
+        return button.bind(lambda function: icon_value(identity, self.icon).map(lambda value: partial(self.shown, function, idname(identity, self.target), value)))
 
-    def shown(self, function: bpy.types.Function, name: str, icon: Option[IconValue], layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context) -> None:
+    def shown(self, function: bpy.types.Function, name: str, icon: Option[IconValue], layout: bpy.types.UILayout, _holder: BpyStruct, context: bpy.types.Context) -> None:
         """Draws the opener button, its icon tinted for the dropdown widget."""
         getattr(layout, function.identifier)(name, **{**self.keywords, **icon_keywords(function, self.icon, icon, layout, context, lambda: (Some(lambda ui: ui.wcol_menu), False))})
 

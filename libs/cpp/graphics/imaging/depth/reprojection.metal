@@ -1,9 +1,18 @@
 #include <metal_stdlib>
 
-#include "graphics/shading/grid.h"
+#include "graphics/shading/camera.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/geometry.h"
+#include "graphics/shading/kernel.h"
+#include "graphics/shading/motion.h"
+#include "graphics/imaging/camera/motion_blur.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/reduction.h"
-#include "graphics/shading/sampling.h"
-#include "graphics/shading/surface_layers.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/random/sequences.h"
+#include "graphics/shading/surfaces/layers.h"
+#include "graphics/shading/surfaces/properties.h"
+#include "graphics/shading/textures.h"
 #include "graphics/shading/visibility.h"
 #include "reprojection.h"
 
@@ -122,20 +131,6 @@ struct Depth_reader {
 }
 
 // --- [MOTION_VECTORS]
-
-[[kernel]] void camera_velocity(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float> picture [[texture(1), function_constant(depth_picture)]],
-    metal::depth2d<float> buffer [[texture(1), function_constant(depth_buffer)]],
-    const constant Camera_velocity& record [[buffer(0)]]) {
-    const uint2 id = grid_position();
-    const float2 at = shading::sample_position(id);
-    const float2 steady = at - float2(record.current.jitter);
-    const metal_camera_parameters camera = record.current.camera;
-    const float center = Depth_reader{picture, buffer, record.current.depth}(at);
-    const bool surface = metal::isfinite(center);
-    const Projected before = surface ? camera_pixel(record.previous, float4(world_point(camera, steady, center), 1.0F)) : distant(record.previous, world_ray(camera, steady).direction);
-    output.write(present(before.point) ? float4(before.point - steady, 1.0F, surface ? before.depth - center : 0.0F) : float4(0.0F), id);
-}
 
 [[kernel]] void camera_motion_maximum(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> velocity [[texture(1)]],

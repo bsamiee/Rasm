@@ -1,150 +1,89 @@
-"""Thumbnail textures, image files, and publication for current editor demands."""
+"""Thumbnails kept in GPU memory and on disk, each under a hash of what it was drawn from."""
 
-from collections.abc import Callable, Hashable
+from collections.abc import Hashable
 from contextlib import nullcontext
-from functools import partial
-import os
 from pathlib import Path
-from typing import Final
+from typing import Final, Self
 
-from expression import Error, Ok, Option, option, Some, try_downcast
-from expression.collections import seq
+import bpy
+from expression import Error, Ok, Option, Some
 from expression.extra.result import catch
 import msgspec
-import numpy
-from numpy.typing import NDArray
-import OpenImageIO
-import PyOpenColorIO
 
-from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.resources import Resource
-from rasm.editors.drawing.handlers import Signal
-from rasm.editors.resources.textures import Textures
-from rasm.nodes.graphs.topology import Graph
-from rasm.rasters.color.viewing import DisplayView
-from rasm.rasters.files.buffers import Depth
-from rasm.rasters.files.formats import Format, Storage
-from rasm.rasters.files.images import ImageFile, read_file
+from rasm.datablocks.ids.references import IdReference
+from rasm.editors.drawing.textures import TextureCache
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
-from rasm.records.stores import ContentHash, removed
-from rasm.render_sessions.previews.capture import Readback
-from rasm.render_sessions.previews.lighting import PreviewLighting
-from rasm.render_sessions.previews.runtime import PreviewScene
-from rasm.render_sessions.thumbnails.nodes import rendered
+from rasm.records.files import remove_file
+from rasm.records.hashes import ContentHash
+from rasm.render_sessions.previews.fingerprints import content_fingerprint
 from rasm.render_sessions.thumbnails.settings import NODE_PREVIEWS
 from rasm.render_sessions.thumbnails.targets import Editor, PreviewTarget
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
 THUMBNAIL_SUFFIX: Final = ".exr"
-THUMBNAIL_SUFFIXES: Final[tuple[str, *tuple[str, ...]]] = (THUMBNAIL_SUFFIX, *(suffix for row in Format.writable() for suffix in row.suffixes))
-NODE_TEXTURES: Final = Resource[Textures[Option[float]]](made=lambda _identity: nullcontext(Textures()))
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Cell(msgspec.Struct, frozen=True, kw_only=True):
-    """Node thumbnail cell."""
+    """Thumbnail drawn beside a node, with the name of the output it shows."""
 
     node: str
     key: Hashable
     label: str
 
 
-class NodeState:
-    """Per-package target demands and editor cells."""
+class ThumbnailCache:
+    """Pictures of one registration, what each editor on screen shows, and the content every target was last read with."""
 
-    __slots__ = ("cells", "demands")
+    __slots__ = ("cells", "contents", "environments", "folder", "textures")
 
-    def __init__(self) -> None:
-        """Holds no demand or cell."""
-        self.demands: dict[PreviewTarget, Hashable] = {}
+    def __init__(self, folder: Path) -> None:
+        """Starts with the files an earlier session left in the folder."""
+        self.folder = folder
+        self.textures: TextureCache[Option[float]] = TextureCache()
         self.cells: dict[Editor, tuple[Cell, ...]] = {}
+        self.contents: dict[PreviewTarget, tuple[int, Hashable]] = {}
+        self.environments: dict[IdReference[bpy.types.Image], Option[ContentHash]] = {}
+
+    def reset(self) -> Self:
+        """Drops what named blocks of the previous file, keeping every picture."""
+        self.cells, self.contents, self.environments = {}, {}, {}
+        return self
+
+    def environment(self, image: bpy.types.Image) -> Outcome[Option[ContentHash]]:
+        """Hashes a studio light image once per file."""
+        handle = IdReference.of(image)
+        match self.environments.get(handle):
+            case None:
+                return content_fingerprint(image).map(lambda key: self.environments.setdefault(handle, key))
+            case key:
+                return Ok(key)
+
+    # --- [FILES]
+
+    def path(self, key: ContentHash) -> Path:
+        """Returns the file a content hash is stored in."""
+        return self.folder / f"{key.hex()}{THUMBNAIL_SUFFIX}"
+
+    def paths(self) -> Outcome[tuple[Path, ...]]:
+        """Lists the stored files, oldest use first."""
+
+        def listed() -> tuple[Path, ...]:
+            return tuple(sorted((path for path in self.folder.iterdir() if path.suffix == THUMBNAIL_SUFFIX), key=lambda path: path.stat().st_mtime))
+
+        return catch(listed, exception=OSError)().or_else_with(lambda error: Ok(()) if isinstance(error, FileNotFoundError) else Error(Fault.of(Reason.UNREADABLE, self.folder, error)))
+
+    def trimmed(self, limit: int) -> Outcome[None]:
+        """Removes the files used longest ago past a limit."""
+        return self.paths().bind(lambda paths: accumulated(map(remove_file, paths[:-limit]))).map(lambda _: None)
 
 
-NODE_STATES: Final = Resource[NodeState](made=lambda _identity: nullcontext(NodeState()), renewed=Some(lambda _held: NodeState()))
+# --- [COMPOSITION] ----------------------------------------------------------------------
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def thumbnail_folder(identity: Identity) -> Path:
-    """Folder holding an extension's stored thumbnails."""
-    return identity.folder / NODE_PREVIEWS.key
-
-
-def thumbnail_paths(identity: Identity) -> Outcome[tuple[Path, ...]]:
-    """Stored thumbnail files of an extension."""
-    folder = thumbnail_folder(identity)
-    return catch(lambda: tuple(path for path in folder.iterdir() if path.suffix == THUMBNAIL_SUFFIX), exception=OSError)().or_else_with(
-        lambda error: Ok(()) if isinstance(error, FileNotFoundError) else Error(Fault.of(Reason.UNREADABLE, folder, error))
-    )
-
-
-def thumbnail_file(identity: Identity, key: ContentHash) -> Path:
-    """File storing the thumbnail of a content hash."""
-    return thumbnail_folder(identity) / f"{key.hex()}{THUMBNAIL_SUFFIX}"
-
-
-def cache_thumbnail(
-    preview: PreviewScene,
-    signal: Signal,
-    identity: Identity,
-    target: PreviewTarget,
-    demand: Hashable,
-    size: int,
-    kept: frozenset[Hashable],
-    limit: int,
-    lighting: PreviewLighting,
-    world: Graph,
-    config: PyOpenColorIO.Config,
-    view: DisplayView,
-) -> Outcome[None]:
-    """Publishes a rendered target while its demand is current, preserving its uniform value."""
-    state, textures = NODE_STATES[identity], NODE_TEXTURES[identity]
-    name = identity.identifier(PreviewScene.value)
-
-    def pruned() -> Outcome[None]:
-        return (
-            thumbnail_paths(identity)
-            .bind(lambda paths: catch(lambda: sorted(paths, key=lambda path: path.stat().st_mtime), exception=OSError)().map_error(partial(Fault.of, Reason.UNREADABLE, thumbnail_folder(identity))))
-            .bind(lambda found: accumulated(removed(path) for path in found[:-limit]))
-            .map(lambda _: None)
-        )
-
-    def published(plane: NDArray[numpy.float32], number: Option[float], saved: Callable[[], Outcome[None]]) -> Outcome[None]:
-        return textures.stored(demand, plane, limit, kept, metadata=number).bind(lambda _: signal.fired()).bind(lambda _: saved()) if state.demands.get(target) == demand else Ok(None)
-
-    def stored(readback: Readback) -> Outcome[None]:
-        number = readback.uniform
-
-        def written_file() -> Outcome[None]:
-            if not isinstance(demand, bytes):
-                return Ok(None)
-            header = OpenImageIO.ImageSpec()
-            seq.iter(lambda held: header.attribute(name, held))(number.to_list())
-            return (
-                ImageFile(pixels=readback.plane, colorspace=readback.colorspace, header=header)
-                .written(thumbnail_file(identity, demand), Storage(depth=Depth.HALF), {}, config)
-                .bind(lambda _: pruned())
-            )
-
-        return published(readback.plane, number, written_file)
-
-    def evaluated() -> Outcome[None]:
-        return rendered(identity, preview, target, size, lighting, world).bind(lambda readback: readback.formed(view, config)).bind(stored)
-
-    def restored(path: Path, image: ImageFile) -> Outcome[None]:
-        number = option.of_optional(try_downcast(float, image.header.getattribute(name)))
-        return published(image.pixels, number, lambda: catch(os.utime, exception=OSError)(path).map_error(partial(Fault.of, Reason.UNWRITABLE, path)))
-
-    match demand:
-        case _ if state.demands.get(target) != demand or demand in textures.held:
-            return Ok(None)
-        case bytes() if (path := thumbnail_file(identity, demand)).is_file():
-            return read_file(path, config).to_option().map(lambda image: restored(path, image)).default_with(evaluated)
-        case _:
-            return evaluated()
-
+THUMBNAILS: Final = Resource[ThumbnailCache](made=lambda identity: nullcontext(ThumbnailCache(identity.folder / NODE_PREVIEWS.key)), renewed=Some(ThumbnailCache.reset))
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

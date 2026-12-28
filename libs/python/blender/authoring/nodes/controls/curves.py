@@ -9,8 +9,9 @@ import bpy
 from expression import NOTHING, Option, Some
 import msgspec
 
-from rasm.datablocks.rna.availability import struct_in
-from rasm.datablocks.rna.paths import RnaPath, Struct
+from rasm.datablocks.rna.availability import find_struct
+from rasm.datablocks.rna.paths import RnaPath
+from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.graphs.content import Edited
 from rasm.records.faults import Outcome
@@ -52,7 +53,7 @@ class CurvePoints(Edited, frozen=True, kw_only=True):
     white_level: tuple[float, ...] | None = None
 
     @staticmethod
-    def read(holder: Struct, /) -> "Outcome[CurvePoints]":
+    def read(holder: BpyStruct, /) -> "Outcome[CurvePoints]":
         """Captures the points, handles and clipping of every curve the holder uses."""
         used = CurvePoints.closures.get(holder.closure_type) if isinstance(holder, bpy.types.NodeSocketClosure | bpy.types.NodeTreeInterfaceSocketClosure) else None
 
@@ -70,7 +71,7 @@ class CurvePoints(Edited, frozen=True, kw_only=True):
                 white_level=mapping.white_level[:],
             )
 
-        return struct_in(holder, bpy.types.CurveMapping).map(captured)
+        return find_struct(holder, bpy.types.CurveMapping).map(captured)
 
     @property
     @override
@@ -89,8 +90,8 @@ class CurvePoints(Edited, frozen=True, kw_only=True):
         }
 
     @override
-    def drawn(self, holder: Struct, rollback: ExitStack, /) -> Outcome[None]:
-        return super().drawn(holder, rollback).bind(lambda _: struct_in(holder, bpy.types.CurveMapping)).map(lambda mapping: mapping.reset_view())
+    def drawn(self, holder: BpyStruct, rollback: ExitStack, /) -> Outcome[None]:
+        return super().drawn(holder, rollback).bind(lambda _: find_struct(holder, bpy.types.CurveMapping)).map(lambda mapping: mapping.reset_view())
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

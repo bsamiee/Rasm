@@ -2,6 +2,7 @@ internal import Algorithms
 public import CoreGraphics
 internal import Encoding
 internal import Foundation
+internal import Imaging
 internal import MemberwiseInit
 internal import Rendering
 internal import Vision
@@ -49,7 +50,6 @@ public struct Recognition: Sendable {
         public var enabledContrastRatio: Float = 0.625
         public var minimumEnabledContrast: Float = 0.08
         public var labelCandidateCount: Int = 10
-        public var captureCandidateCount: Int = 1
         public var minimumTextHeightFraction: Float? = 0
     }
 
@@ -74,10 +74,10 @@ extension Recognition {
         var request = RecognizeDocumentsRequest()
         request.textRecognitionOptions.customWords = labels.sorted()
         let candidates = switch labels.isEmpty {
-        case true: policy.captureCandidateCount
-        case false: policy.labelCandidateCount
+        case true: 1
+        case false: min(10, max(1, policy.labelCandidateCount))
         }
-        request.textRecognitionOptions.maximumCandidateCount = min(10, max(1, candidates))
+        request.textRecognitionOptions.maximumCandidateCount = candidates
         request.textRecognitionOptions.minimumTextHeightFraction = policy.minimumTextHeightFraction ?? request.textRecognitionOptions.minimumTextHeightFraction
         request.barcodeDetectionOptions.enabled = barcodes
         request.preferLanguages([language], detectingLanguage: language.bestMatch(among: request.supportedRecognitionLanguages) == nil)
@@ -91,7 +91,8 @@ extension Recognition {
         let documents = observations.map(\.document)
         let placed = { (box: NormalizedRect) -> CGRect in box.toImageCoordinates(frame.size, origin: .upperLeft).offsetBy(dx: frame.minX, dy: frame.minY) }
         let tables: [DocumentObservation.Container.Table] = documents.flatMap(\.tables)
-        let trailing = Set(tables.lazy.flatMap(\.rows).joined().filter { $0.columnRange.lowerBound > 0 }.flatMap(\.content.text.lines))
+        let cells: [DocumentObservation.Container.Table.Cell] = tables.flatMap { $0.rows.joined() }
+        let trailing = Set(cells.lazy.filter { $0.columnRange.lowerBound > 0 }.flatMap(\.content.text.lines))
         let trailingByText = Dictionary(grouping: trailing, by: \.transcript).mapValues { $0.map { placed($0.boundingBox) } }
         let reach: Int = labels.map { label in label.split(whereSeparator: \.isWhitespace).count }.max() ?? 0
         let lines: [(text: String, box: NormalizedRect, trailing: Bool)] = documents.flatMap(\.text.lines).flatMap {
@@ -101,7 +102,7 @@ extension Recognition {
             return switch labels.isEmpty {
             case true: [original]
             case false:
-                line.topCandidates(request.textRecognitionOptions.maximumCandidateCount).lazy.map { candidate in
+                line.topCandidates(candidates).lazy.map { candidate in
                     let words = candidate.string.split(whereSeparator: \.isWhitespace)
                     let named = words.indices.flatMap { first in
                         words.indices[first...].prefix(reach).map { last in words[first].startIndex..<words[last].endIndex }

@@ -7,7 +7,7 @@
 #include <stdint.h>
 #endif
 
-#include "graphics/shading/color.h"
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/parameter.h"
 #include "illumination.h"
 

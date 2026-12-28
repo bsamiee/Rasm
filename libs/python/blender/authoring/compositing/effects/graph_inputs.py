@@ -14,7 +14,6 @@ from rasm.compositing.effects.camera_inputs import FRAME_ASPECT, FRAME_SCALE
 from rasm.compositing.effects.inputs import path_key, Step
 from rasm.compositing.operations.coordinates import FrameSpace, PixelGrid
 from rasm.compositing.render_layers.nodes import OutputPorts
-from rasm.datablocks.ids.marks import Key
 from rasm.nodes.expressions.choices import menu
 from rasm.nodes.expressions.placement import group_input
 from rasm.nodes.expressions.terms import Expr, math, Term, vector, xyz
@@ -23,6 +22,7 @@ from rasm.nodes.interfaces.menus import MenuItem
 from rasm.nodes.interfaces.ports import Socket
 from rasm.rasters.geometry.frames import Raster
 from rasm.records.faults import Outcome
+from rasm.records.fields import Identifier
 from rasm.render_outputs.framing.regions import Framing
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -42,7 +42,7 @@ class GraphInputs(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     config: PyOpenColorIO.Config
     color: Expr
     render: Expr
-    sockets: Mapping[Key, Socket]
+    sockets: Mapping[Identifier, Socket]
     camera: Callable[[], Outcome[Raster]]
     output_ports: OutputPorts = MappingProxyType({})
     rasters: Option[tuple[Raster, Raster]] = NOTHING

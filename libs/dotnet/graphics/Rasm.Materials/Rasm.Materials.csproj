@@ -37,7 +37,7 @@
     <ItemGroup Label="Listing">
         <_MaterialShader Include="$(NativeSources)materials/**/*.metal" />
         <_MaterialHeader Include="$(NativeSources)materials/**/*.h" />
-        <_MaterialListingInput Include="@(_MaterialShader);@(_MaterialHeader);$(RepositoryRoot).config/cmake/digest.cmake;$(NativeSources)pacing/pace.h;$(NativeSources)shading/**/*.h;$(NativeSources)imaging/relief/*.h;$(NativeSources)materials/listing.*;presets.jq;$(NativeSources)materials/*.jq;$(NativeSources)materials/**/*.json" />
+        <_MaterialListingInput Include="@(_MaterialShader);@(_MaterialHeader);$(RepositoryRoot).config/cmake/digest.cmake;$(NativeSources)scheduling/pace.h;$(NativeSources)shading/**/*.h;$(NativeSources)imaging/relief/*.h;$(NativeSources)materials/listing.*;presets.jq;$(NativeSources)materials/*.jq;$(NativeSources)materials/**/*.json" />
         <EmbeddedResource Include="$(IntermediateOutputPath)materials.json" LogicalName="materials.json" WithCulture="false" />
         <Compile Include="$(IntermediateOutputPath)MaterialPresets.g.cs" />
         <FileWrites Include="$(IntermediateOutputPath)materials.json;$(IntermediateOutputPath)materials.digest;$(IntermediateOutputPath)MaterialPresets.g.cs" />

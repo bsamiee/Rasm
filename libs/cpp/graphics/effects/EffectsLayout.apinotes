@@ -1,12 +1,16 @@
 ---
 Name: EffectsLayout
 Tags:
+    - { Name: effect_layer_content, EnumKind: CFClosedEnum }
+    - { Name: effect_layer_outline_source, EnumKind: CFClosedEnum }
+    - { Name: effect_layer_relief_source, EnumKind: CFClosedEnum }
     - { Name: shader_texture_channel, EnumKind: CFClosedEnum }
     - { Name: Volume_source, EnumKind: CFClosedEnum }
     - { Name: shader_coverage_kind, EnumKind: CFClosedEnum }
     - { Name: shader_stroke_position, EnumKind: CFClosedEnum }
     - { Name: shader_tile_map, EnumKind: CFClosedEnum }
     - { Name: shader_foil_relief, SwiftConformsTo: Swift.Equatable }
+    - { Name: effect_layer_line, SwiftConformsTo: Swift.Equatable }
     - { Name: shader_glass_ink, EnumKind: CFClosedEnum }
     - { Name: shader_blur_edge, EnumKind: CFClosedEnum }
     - { Name: shader_sort_metric, EnumKind: CFClosedEnum }
@@ -21,15 +25,11 @@ Tags:
     - { Name: shader_scatter_shape, EnumKind: CFClosedEnum }
     - { Name: shader_comparison_mode, EnumKind: CFClosedEnum }
     - { Name: shader_glyph_look, EnumKind: CFClosedEnum }
-    - { Name: simulation_side, EnumKind: CFClosedEnum }
-    - { Name: simulation_shape_kind, EnumKind: CFClosedEnum }
 Enumerators:
     - { Name: shader_weather_maximum_layers, SwiftName: shader_weather.maximumLayers }
     - { Name: shader_weather_maximum_planes, SwiftName: shader_weather.maximumPlanes }
     - { Name: shader_ground_cover_capacity, SwiftName: shader_ground_cover.groupCapacity }
     - { Name: shader_ground_cover_most_patches, SwiftName: shader_ground_cover.mostPatches }
     - { Name: shader_ground_cover_most_megafragments, SwiftName: shader_ground_cover.mostMegafragments }
-    - { Name: ocean_bands, SwiftName: ocean_sea.bandCount }
-    - { Name: ocean_maps, SwiftName: ocean_motion.mapCount }
-    - { Name: ocean_radix, SwiftName: ocean_motion.radix }
-    - { Name: ocean_longest_side, SwiftName: ocean_motion.longestSide }
+    - { Name: ocean_bands, SwiftName: shader_ocean_surface.bandCount }
+    - { Name: ocean_maps, SwiftName: shader_ocean_surface.mapCount }

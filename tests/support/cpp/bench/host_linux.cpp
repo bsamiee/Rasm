@@ -1,5 +1,4 @@
 #include <benchmark/benchmark_api.h>
-#include <fcntl.h>
 #include <linux/perf_event.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
@@ -7,30 +6,29 @@
 
 #include <algorithm>
 #include <array>
-#include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <functional>
-#include <limits>
 #include <memory>
 #include <optional>
 #include <print>
 #include <ranges>
-#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
 
-#include "bench/host.hpp"
+#include "counters.hpp"
+#include "heap.hpp"
+#include "host.hpp"
 
-extern "C" {
-auto open_file(const char* path, int flags) noexcept -> int __asm__("open");
-auto open_event(long call, const perf_event_attr* attributes, int thread, int processor, int group, unsigned long flags) noexcept -> long __asm__("syscall");
-}
+#pragma weak bench_heap_recorder
+
+extern "C" auto open_event(long call, const perf_event_attr* attributes, int thread, int processor, int group, unsigned long flags) noexcept -> long __asm__("syscall");
 
 namespace bench {
 
@@ -40,18 +38,18 @@ namespace {
 
 struct Hardware_event {
     perf_hw_id id;
-    Quantity quantity;
+    double Counters::* counter;
 };
 
 constexpr std::array hardware_events{
-    Hardware_event{.id = PERF_COUNT_HW_INSTRUCTIONS, .quantity = Quantity::instructions},
-    Hardware_event{.id = PERF_COUNT_HW_CPU_CYCLES, .quantity = Quantity::cycles},
-    Hardware_event{.id = PERF_COUNT_HW_BRANCH_MISSES, .quantity = Quantity::branch_misses},
-    Hardware_event{.id = PERF_COUNT_HW_CACHE_MISSES, .quantity = Quantity::cache_misses}
+    Hardware_event{.id = PERF_COUNT_HW_INSTRUCTIONS, .counter = &Counters::instructions},
+    Hardware_event{.id = PERF_COUNT_HW_CPU_CYCLES, .counter = &Counters::cycles},
+    Hardware_event{.id = PERF_COUNT_HW_BRANCH_MISSES, .counter = &Counters::branch_misses},
+    Hardware_event{.id = PERF_COUNT_HW_CACHE_MISSES, .counter = &Counters::cache_misses}
 };
 
 struct Group_counts {
-    std::uint64_t count;
+    std::uint64_t events;
     std::uint64_t enabled;
     std::uint64_t running;
     std::array<std::uint64_t, hardware_events.size()> values;
@@ -59,30 +57,14 @@ struct Group_counts {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto read_file(const std::filesystem::path& path, std::span<char> buffer) noexcept -> std::optional<std::string_view> {
-    const int descriptor = open_file(path.c_str(), O_RDONLY | O_CLOEXEC);
-    const auto count = ::read(descriptor, buffer.data(), buffer.size());
-    static_cast<void>(::close(descriptor));
-    std::string_view text{buffer.data(), count > 0 ? static_cast<std::size_t>(count) : 0U};
-    text.remove_suffix(static_cast<std::size_t>(text.ends_with('\n')));
-    return count < 0 ? std::nullopt : std::optional{text};
-}
-
-auto parse_uint64(std::string_view text) noexcept -> std::optional<std::uint64_t> {
-    const auto* const digits = std::to_address(std::ranges::find_if(text, [](char symbol) static noexcept { return symbol >= '0' && symbol <= '9'; }));
+auto number_in(const std::filesystem::path& file) -> std::optional<std::uint64_t> {
     std::uint64_t value{};
-    return std::from_chars(digits, std::to_address(text.end()), value).ec == std::errc{} ? std::optional{value} : std::nullopt;
+    return std::ifstream{file} >> value ? std::optional{value} : std::nullopt;
 }
 
-auto read_uint64(const std::filesystem::path& path) noexcept -> std::optional<std::uint64_t> {
-    std::array<char, 64> buffer{};
-    return read_file(path, buffer).and_then(parse_uint64);
-}
-
-class Thread_meter final {
+class Thread_meter {
 public:
     Thread_meter() {
-        events_.reserve(hardware_events.size());
         std::ranges::for_each(hardware_events, [this](const Hardware_event& event) {
             perf_event_attr attributes{};
             attributes.type = PERF_TYPE_HARDWARE;
@@ -92,104 +74,93 @@ public:
             attributes.exclude_kernel = 1;
             attributes.exclude_hv = 1;
             const auto descriptor = static_cast<int>(open_event(SYS_perf_event_open, &attributes, 0, -1, events_.empty() ? -1 : events_.front().descriptor, PERF_FLAG_FD_CLOEXEC));
-            events_.append_range(descriptor >= 0 ? std::optional{Event{.descriptor = descriptor, .quantity = event.quantity}} : std::nullopt);
+            events_.append_range(descriptor >= 0 ? std::optional{Event{.descriptor = descriptor, .counter = event.counter}} : std::nullopt);
         });
         std::error_code unlisted;
-        packages_ = std::filesystem::directory_iterator{"/sys/class/powercap", unlisted}
-                    | std::views::transform([](const auto& entry) {
-                          const auto& path = entry.path();
-                          const auto energy = path / "energy_uj";
-                          const auto range = read_uint64(path / "max_energy_range_uj");
-                          const auto last = read_uint64(energy);
-                          std::array<char, 64> name{};
-                          const bool package = read_file(path / "name", name).transform([](std::string_view text) static { return text.starts_with("package-"); }).value_or(false);
-                          return package && range && *range > 0U && last ? std::optional{Package{.path = energy, .range = *range, .last = *last}} : std::nullopt;
-                      })
-                    | std::views::join
-                    | std::ranges::to<std::vector>();
+        packages_ =
+            std::filesystem::directory_iterator{"/sys/class/powercap", unlisted}
+            | std::views::transform([](const std::filesystem::directory_entry& zone) {
+                  std::string name;
+                  const bool package = std::ifstream{zone.path() / "name"} >> name && name.starts_with("package-");
+                  const auto energy = zone.path() / "energy_uj";
+                  const auto range = package ? number_in(zone.path() / "max_energy_range_uj") : std::nullopt;
+                  return range.and_then([&](std::uint64_t wrap) { return number_in(energy).transform([&](std::uint64_t last) { return Package{.energy = energy, .range = wrap, .last = last}; }); });
+              })
+            | std::views::join
+            | std::ranges::to<std::vector>();
     }
 
     Thread_meter(Thread_meter&&) = delete;
     auto operator=(Thread_meter&&) -> Thread_meter& = delete;
 
-    ~Thread_meter() noexcept {
-        std::ranges::for_each(events_ | std::views::reverse, [](const Event& event) static noexcept { static_cast<void>(::close(event.descriptor)); });
+    ~Thread_meter() {
+        std::ranges::for_each(events_, [](const Event& event) static noexcept { static_cast<void>(::close(event.descriptor)); });
     }
 
-    auto sample() noexcept -> Reading {
-        Group_counts counts{};
-        const bool read =
-            !events_.empty() && std::cmp_equal(::read(events_.front().descriptor, &counts, sizeof(counts)), sizeof(std::uint64_t) * (3U + events_.size())) && counts.count == events_.size();
-        const double scale = !read || counts.running == 0U      ? std::numeric_limits<double>::quiet_NaN()
-                             : counts.enabled == counts.running ? 1.0
-                                                                : static_cast<double>(counts.enabled) / static_cast<double>(counts.running);
-        const auto counted = std::ranges::fold_left(std::views::zip(events_, counts.values), Reading{}, [scale](Reading held, const auto& entry) {
-            const auto& [event, value] = entry;
-            return held.with(event.quantity, static_cast<double>(value) * scale);
+    auto sample() -> Counters {
+        Group_counts group{};
+        const bool counted = !events_.empty() && ::read(events_.front().descriptor, &group, sizeof(group)) > 0 && group.running != 0U;
+        const double share = counted ? static_cast<double>(group.enabled) / static_cast<double>(group.running) : uncounted;
+        auto counters = std::ranges::fold_left(std::views::zip(events_, group.values), Counters{}, [share](Counters held, const auto& read) {
+            const auto& [event, value] = read;
+            held.*event.counter = static_cast<double>(value) * share;
+            return held;
         });
-        std::ranges::for_each(packages_, [](Package& package) noexcept {
-            const auto now = read_uint64(package.path).value_or(package.last);
-            package.microjoules += (now + package.range - std::exchange(package.last, now)) % package.range;
+        const auto microjoules = std::ranges::fold_left(packages_, 0.0, [](double sum, Package& package) {
+            const auto now = number_in(package.energy).value_or(package.last);
+            package.spent += (now + package.range - std::exchange(package.last, now)) % package.range;
+            return sum + static_cast<double>(package.spent);
         });
-        const auto microjoules = std::ranges::fold_left(packages_ | std::views::transform(&Package::microjoules), std::uint64_t{}, std::plus{});
-        return packages_.empty() ? counted : counted.with(Quantity::energy_nj, 1000.0 * static_cast<double>(microjoules));
+        counters.energy_nj = packages_.empty() ? uncounted : 1000.0 * microjoules;
+        return counters;
     }
 
 private:
     struct Event {
         int descriptor;
-        Quantity quantity;
+        double Counters::* counter;
     };
 
     struct Package {
-        std::filesystem::path path;
+        std::filesystem::path energy;
         std::uint64_t range;
-        std::uint64_t last{};
-        std::uint64_t microjoules{};
+        std::uint64_t last;
+        std::uint64_t spent{};
     };
 
     std::vector<Event> events_{};
     std::vector<Package> packages_{};
 };
 
-auto prepare_host() -> void {
-    std::array<char, 64> buffer{};
-    benchmark::AddCustomContext("perf_event_paranoid", std::string{read_file("/proc/sys/kernel/perf_event_paranoid", buffer).value_or("absent")});
+auto describe_host() -> void {
+#ifdef BENCH_HEAP_LIBRARY
+    benchmark::AddCustomContext("counting_environment", R"({"LD_PRELOAD":"$ORIGIN/../)" BENCH_HEAP_LIBRARY R"("})");
+#endif
+    std::string paranoid{"absent"};
+    std::ifstream{"/proc/sys/kernel/perf_event_paranoid"} >> paranoid;
+    benchmark::AddCustomContext("perf_event_paranoid", paranoid);
 }
 
 }
 
-auto thread_meter() -> std::function<Reading()> {
+auto thread_counters() -> std::function<Counters()> {
     return [meter = std::make_shared<Thread_meter>()] { return meter->sample(); };
 }
 
-auto reset_footprint() noexcept -> bool {
-    constexpr std::string_view command{"5\n"};
-    const int descriptor = open_file("/proc/self/clear_refs", O_WRONLY | O_CLOEXEC);
-    const auto written = ::write(descriptor, command.data(), command.size());
-    static_cast<void>(::close(descriptor));
-    return written == std::ssize(command);
+auto process_memory() noexcept -> Counters {
+    rusage usage{};
+    const double peak = getrusage(RUSAGE_SELF, &usage) == 0 ? 1024.0 * static_cast<double>(usage.ru_maxrss) : uncounted;
+    return {.footprint_bytes = peak, .resident_peak_bytes = peak};
 }
 
-auto footprint() noexcept -> Reading {
-    constexpr auto unread = std::numeric_limits<double>::quiet_NaN();
-    std::array<char, 8192> status{};
-    const auto hwm = read_file("/proc/self/status", status)
-                         .and_then([](std::string_view content) static noexcept {
-                             constexpr std::string_view key{"VmHWM:"};
-                             return parse_uint64(std::string_view{std::ranges::search(content, key).end(), content.end()});
-                         })
-                         .transform([](std::uint64_t kib) static noexcept { return static_cast<double>(kib) * 1024.0; });
-    rusage usage{};
-    return Reading{}
-        .with(Quantity::footprint_bytes, hwm.value_or(unread))
-        .with(Quantity::resident_peak_bytes, getrusage(RUSAGE_SELF, &usage) == 0 ? static_cast<double>(usage.ru_maxrss) * 1024.0 : unread);
-}
+auto reset_footprint() noexcept -> bool { return static_cast<bool>(std::ofstream{"/proc/self/clear_refs"} << '5' << std::flush); }
+
+auto heap_recorder() noexcept -> std::optional<const Heap_recorder&> { return &bench_heap_recorder == nullptr ? std::nullopt : std::optional<const Heap_recorder&>{bench_heap_recorder}; }
 
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 auto main(int argc, char** const argv) -> int {
-    return bench::run(std::views::counted(argv, argc), {.prepare = bench::prepare_host}, [](std::string_view message) static { std::println(stderr, "{}", message); });
+    return bench::run(std::views::counted(argv, argc), {.describe = bench::describe_host}, [](std::string_view message) static { std::println(stderr, "{}", message); });
 }

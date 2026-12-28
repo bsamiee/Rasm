@@ -20,29 +20,31 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/traversal.hpp"
 #include "metal/compute.hpp"
 #include "metal/runner.hpp"
 #include "surfaces.hpp"
 
 extern "C" {
+#include "graphics/imaging/analysis/pyramids.h"
+#include "graphics/imaging/camera/bloom.h"
+#include "graphics/imaging/camera/defocus.h"
+#include "graphics/imaging/camera/flares.h"
+#include "graphics/imaging/camera/point_spread.h"
+#include "graphics/imaging/camera/vignetting.h"
 #include "graphics/imaging/filters/convolution.h"
 #include "graphics/imaging/filters/distance_transform.h"
 #include "graphics/imaging/filters/edges.h"
-#include "graphics/imaging/filters/kuwahara.h"
 #include "graphics/imaging/filters/local_tone.h"
 #include "graphics/imaging/filters/outlines.h"
-#include "graphics/imaging/lens/bloom.h"
-#include "graphics/imaging/lens/defocus.h"
-#include "graphics/imaging/lens/flares.h"
-#include "graphics/imaging/lens/point_spread.h"
-#include "graphics/imaging/lens/vignetting.h"
+#include "graphics/imaging/painting/kuwahara.h"
 #include "graphics/imaging/painting/region_mask.h"
 #include "graphics/imaging/warping/coordinate_maps.h"
-#include "graphics/shading/aperture.h"
-#include "graphics/shading/color.h"
+#include "graphics/imaging/camera/aperture.h"
+#include "graphics/shading/camera.h"
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/projections.h"
-#include "graphics/shading/sampling.h"
+#include "graphics/shading/textures.h"
 }
 
 namespace bench::imaging {
@@ -124,13 +126,6 @@ auto gaussian_of(std::uint32_t reach, float sigma) -> std::vector<float> {
     return weights | std::views::transform([total](float weight) { return weight / total; }) | std::ranges::to<std::vector>();
 }
 
-auto flood_steps(Extent extent) -> std::vector<Jump_flood> {
-    const auto levels = static_cast<std::uint32_t>(std::bit_width(std::max(extent.width, extent.height) - 1U));
-    const auto jumps =
-        std::views::indices(levels) | std::views::reverse | std::views::transform([](std::uint32_t exponent) static { return Jump_flood{.step = static_cast<std::int32_t>(1U << exponent)}; });
-    return std::views::concat(jumps, std::views::single(Jump_flood{.step = 1})) | std::ranges::to<std::vector>();
-}
-
 auto anchor_of(Extent extent, float target_x) noexcept -> Anchor_parameters {
     return Anchor_parameters{
         .camera = default_camera(extent), .target = {target_x, 0.4F, -5.0F, 1.0F}, .position = {static_cast<float>(extent.width) * 0.45F, static_cast<float>(extent.height) * 0.42F}, .projected = 1U
@@ -140,7 +135,7 @@ auto anchor_of(Extent extent, float target_x) noexcept -> Anchor_parameters {
 auto flare_layer_of(Anchor_parameters anchor, float gain, std::int32_t ghosts) noexcept -> Flare_layer {
     return Flare_layer{
         .reflections = {},
-        .lens = {.projection = {}, .focus = {}, .pupil = {.iris = default_iris, .axial_color = 0.08F, .spherical = -0.2F, .barrel = 0.35F, .swirl = 0.0F}},
+        .lens = {.projection = {}, .focus = {}, .pupil = {.iris = default_iris, .axial_color = 0.08F, .spherical = -0.2F, .coma = 0.0F, .astigmatism = 0.0F, .barrel = 0.35F, .swirl = 0.0F}, .exposure = {}},
         .anchor = anchor,
         .streaks = default_noise(),
         .field = default_seed(0U),
@@ -250,9 +245,9 @@ auto bloom_workload(const Compute_harness& harness, const benchmark::State& stat
     const auto extents = std::views::indices(levels) | std::views::transform([extent](std::size_t level) { return reduced(extent, level + 1U); }) | std::ranges::to<std::vector>();
     const auto size = [&](std::size_t at) { return at == 0U ? extent : extents[at - 1U]; };
     const auto planes = [&](std::span<const Extent> sizes) {
-        return test::metal::collected(sizes | std::views::transform([&harness](Extent level) { return plane_of(harness, level, MTLPixelFormatRGBA16Float); }));
+        return data::outcomes::traverse(sizes | std::views::transform([&harness](Extent level) { return plane_of(harness, level, MTLPixelFormatRGBA16Float); }));
     };
-    const auto merges = test::metal::collected(std::views::indices(levels) | std::views::transform([&](std::size_t at) {
+    const auto merges = data::outcomes::traverse(std::views::indices(levels) | std::views::transform([&](std::size_t at) {
         const float decay = std::exp2(-0.25F);
         const float halo = decay * (1.0F - std::pow(decay, static_cast<float>(levels - at))) / (1.0F - decay);
         return harness.upload(std::views::single(Bloom_merge{.weight = halo / (1.0F + halo), .tint = {.x = 1.0F, .y = 1.0F, .z = 1.0F}}));
@@ -305,15 +300,23 @@ auto ghosts_workload(const Compute_harness& harness, const benchmark::State& sta
 auto bokeh_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
     const Extent extent = extent_of(state);
     const auto cap = static_cast<float>(state.range(2));
-    constexpr NSUInteger slots = 13U;
-    constexpr NSUInteger side = 16U;
+    constexpr NSUInteger slots = pyramid_level_slots;
+    constexpr NSUInteger side = pyramid_tile_threads;
     const auto last = static_cast<NSUInteger>(std::bit_width(std::max(extent.width, extent.height))) - 1U;
     const auto held = last > 7U ? std::vector<NSUInteger>{7U, last} : std::vector<NSUInteger>{last};
     const Extent tiles{.width = std::max(extent.width >> 6U, 1U), .height = std::max(extent.height >> 6U, 1U)};
-    const std::vector<packed_float4> pending(1UZ + tiles.pixels());
-    const Defocus_radius depth_parameters{.scale = uniform_varying(cap), .focus = {.focal_length = 0.0F, .f_number = 1.0F, .sensor_height = 0.0F, .distance = 3.0F, .residual = 0.0F}, .limit = cap};
+    const std::vector<std::byte> pending(pyramid_scratch_bytes(extent.width, extent.height));
+    const Lens_focus focus{.focal_length = 0.05F, .f_number = 1.0F, .sensor_height = 0.024F, .distance = 3.0F, .tilt = {}, .curvature = 0.0F};
+    const Defocus_radius depth_parameters{
+        .scale = uniform_varying(focus.f_number / lens_f_number(focus, cap / static_cast<float>(extent.height))),
+        .lens = {.projection = default_projection(extent), .focus = focus, .pupil = {}, .exposure = {}},
+        .zone = {},
+        .strength = {1.0F, 1.0F},
+        .limit = cap,
+        .reserved = 0U
+    };
     const Defocus_gather gather_parameters{
-        .pupil = {.iris = default_iris, .axial_color = 0.0F, .spherical = 0.0F, .barrel = 0.0F, .swirl = 0.0F},
+        .pupil = {.iris = default_iris, .axial_color = 0.0F, .spherical = 0.0F, .coma = 0.0F, .astigmatism = 0.0F, .barrel = 0.0F, .swirl = 0.0F},
         .channel_scale = {1.0F, 1.0F, 1.0F, 1.0F},
         .limit = cap,
         .highlights = 0.0F,
@@ -324,6 +327,7 @@ auto bokeh_workload(const Compute_harness& harness, const benchmark::State& stat
     return lift(
         [&](id<MTLBuffer> program,
             id<MTLBuffer> scratch,
+            id<MTLBuffer> least,
             id<MTLBuffer> gather,
             id<MTLTexture> radii,
             const std::vector<id<MTLTexture>>& nearest,
@@ -334,10 +338,10 @@ auto bokeh_workload(const Compute_harness& harness, const benchmark::State& stat
             id<MTLTexture> second_depth) {
             const auto frame = [&](id<MTLTexture> source, id<MTLTexture> depth) {
                 test::metal::Dispatch reduction{
-                    .entry = "pyramid_minimum",
-                    .buffers = {{.index = 0, .buffer = scratch}},
+                    .entry = "imaging_pyramid",
+                    .buffers = {{.index = 0, .buffer = least}, {.index = 2, .buffer = scratch}},
                     .textures = {{.index = slots, .texture = radii}},
-                    .threadgroup_memory = {{.index = 0, .length = (((2U * side - 1U) * (2U * side - 1U)) + (side * side) + 1U) * sizeof(packed_float4)}},
+                    .threadgroup_memory = {{.index = 0, .length = pyramid_tile_bytes()}},
                     .threadgroup = MTLSizeMake(side, side, 1U),
                     .threadgroups = tiles.size()
                 };
@@ -354,9 +358,10 @@ auto bokeh_workload(const Compute_harness& harness, const benchmark::State& stat
         },
         harness.upload(record_bytes(depth_parameters)),
         harness.upload(pending),
+        harness.upload(std::views::single(Imaging_pyramid{.reduction = pyramid_reduction_least, .reading = pyramid_reading_picture, .restraint = 0.0F})),
         harness.upload(std::views::single(gather_parameters)),
         plane_of(harness, extent, MTLPixelFormatR32Float),
-        test::metal::collected(held | std::views::transform([&](NSUInteger level) {
+        data::outcomes::traverse(held | std::views::transform([&](NSUInteger level) {
             return plane_of(harness, Extent{.width = std::max(extent.width >> level, 1U), .height = std::max(extent.height >> level, 1U)}, MTLPixelFormatR32Float);
         })),
         plane_of(harness, extent, MTLPixelFormatRGBA32Float),
@@ -463,7 +468,7 @@ auto kuwahara_sectors_workload(const Compute_harness& harness, const benchmark::
             id<MTLTexture> output) {
             const auto frame = [&](id<MTLTexture> source) -> std::vector<Step> {
                 return {
-                    kernel({.entry = "structure_tensor"}, extent, tensor, {source}),
+                    kernel({.entry = "imaging_structure_tensor"}, extent, tensor, {source}),
                     kernel({.entry = "convolution", .buffers = {{.index = 2, .buffer = blur}}, .threadgroup = tile_group}, extent, row, {tensor}, {across_window}),
                     kernel({.entry = "convolution", .buffers = {{.index = 2, .buffer = blur}}, .threadgroup = tile_group}, extent, smooth, {row}, {down_window}),
                     kernel({.entry = "kuwahara_sectors", .constants = {{.index = region_constant_numbers, .value = 0U}, {.index = region_constant_labels, .value = 0U}}},
@@ -490,7 +495,9 @@ auto kuwahara_sectors_workload(const Compute_harness& harness, const benchmark::
 
 auto outlines_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
     const Extent extent = extent_of(state);
-    const auto jumps = flood_steps(extent);
+    constexpr imaging_distance_transform claimed_sides{
+        .threshold = 0.0F, .first = 1U, .second = 2U, .complement = 0U, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp, .texel_size = {1.0F, 1.0F}
+    };
     const Outlines_parameters outline_settings{
         .pixels = uniform_varying(2.0F),
         .alignment = 0.0F,
@@ -509,16 +516,15 @@ auto outlines_workload(const Compute_harness& harness, const benchmark::State& s
         [&](id<MTLBuffer> identity_settings,
             id<MTLBuffer> crease_settings,
             id<MTLBuffer> silhouette_settings,
-            id<MTLBuffer> steps,
+            id<MTLBuffer> storage,
             id<MTLBuffer> claimed,
-            id<MTLBuffer> sites,
+            id<MTLBuffer> sides,
             id<MTLBuffer> paint,
             id<MTLTexture> light,
             id<MTLTexture> even_marks,
             id<MTLTexture> odd_marks,
             id<MTLTexture> claim,
-            id<MTLTexture> even_labels,
-            id<MTLTexture> odd_labels,
+            id<MTLTexture> sites,
             id<MTLTexture> output,
             id<MTLTexture> first_depth,
             id<MTLTexture> second_depth,
@@ -526,32 +532,24 @@ auto outlines_workload(const Compute_harness& harness, const benchmark::State& s
             id<MTLTexture> second_normals,
             id<MTLTexture> first_ids,
             id<MTLTexture> second_ids) {
-            const std::array labels{even_labels, odd_labels};
-            const auto flood = std::views::indices(jumps.size()) | std::views::transform([&](std::size_t at) {
-                return kernel(
-                    {.entry = "jump_flood", .buffers = {{.index = 0, .buffer = steps, .offset = at * sizeof(Jump_flood)}}}, extent, labels[(at + 1U) % labels.size()], {labels[at % labels.size()]});
-            }) | std::ranges::to<std::vector>();
             const auto frame = [&](id<MTLTexture> depth, id<MTLTexture> normals, id<MTLTexture> ids) {
-                return std::views::concat(
-                           std::array{
-                               kernel({.entry = "outlines_identity"}, extent, even_marks, {ids, depth, depth}, {identity_settings}),
-                               kernel({.entry = "outlines_crease"}, extent, odd_marks, {normals, depth, even_marks}, {crease_settings}),
-                               kernel({.entry = "outlines_silhouette"}, extent, even_marks, {depth, depth, odd_marks}, {silhouette_settings}),
-                               kernel({.entry = "outline_claim"}, extent, claim, {even_marks, even_marks}, {claimed}),
-                               kernel({.entry = "flood_seeds"}, extent, even_labels, {claim}, {sites})
-                           },
-                           flood,
-                           std::views::single(kernel({.entry = "outlines"}, extent, output, {labels[jumps.size() % labels.size()], claim, light, light, light}, {paint})))
-                       | std::ranges::to<std::vector<Step>>();
+                return std::vector<Step>{kernel({.entry = "outlines_identity"}, extent, even_marks, {ids, depth, depth}, {identity_settings}),
+                    kernel({.entry = "outlines_crease"}, extent, odd_marks, {normals, depth, even_marks}, {crease_settings}),
+                    kernel({.entry = "outlines_silhouette"}, extent, even_marks, {depth, depth, odd_marks}, {silhouette_settings}),
+                    kernel({.entry = "outline_claim"}, extent, claim, {even_marks, even_marks}, {claimed}),
+                    kernel({.entry = "imaging_distance_rows"}, {.width = extent.height, .height = 2U}, claim, {}, {storage, sides}),
+                    kernel({.entry = "imaging_distance_columns"}, {.width = extent.width, .height = 2U}, claim, {}, {storage, sides}),
+                    kernel({.entry = "imaging_distance_sites"}, extent, sites, {}, {storage, sides}),
+                    kernel({.entry = "outlines"}, extent, output, {sites, claim, light, light, light}, {paint})};
             };
             return Gpu_workload{.frames = {frame(first_depth, first_normals, first_ids), frame(second_depth, second_normals, second_ids)}, .output = output};
         },
         harness.upload(std::views::single(Outlines_identity_parameters{.first = 1U})),
         harness.upload(std::views::single(Outlines_crease_parameters{.first = 0U, .cosine = 0.85F})),
         harness.upload(std::views::single(Outlines_silhouette_parameters{.first = 0U, .step_squared = 0.02F, .orthographic = 0U})),
-        harness.upload(jumps),
+        harness.buffer(imaging_distance_bytes(claimed_sides, extent.width, extent.height)),
         harness.upload(std::views::single(Outline_claim{.first = 1U})),
-        harness.upload(std::views::single(Flood_seeds{.threshold = 0.0F, .first = 1U, .second = 2U, .complement = 0U})),
+        harness.upload(std::views::single(claimed_sides)),
         harness.upload(std::views::single(outline_settings)),
         texel_of(harness, {0.1F, 0.1F, 0.12F, 1.0F}),
         plane_of(harness, extent, MTLPixelFormatRGBA32Float),
@@ -571,45 +569,50 @@ auto outlines_workload(const Compute_harness& harness, const benchmark::State& s
 auto local_tone_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
     const Extent extent = extent_of(state);
     constexpr std::uint32_t references = 16U;
-    const auto levels = std::views::iota(1U, 10U) | std::views::transform([&](std::uint32_t level) { return reduced(extent, level); }) | std::ranges::to<std::vector>();
-    const auto record = [&](std::size_t level) {
-        return harness.upload(std::views::single(Local_tone{
-            .luminance = {.x = 0.2126F, .y = 0.7152F, .z = 0.0722F},
-            .pivot = std::log2(0.18F),
-            .contrast = {1.0F, 1.0F},
-            .lift = {1.5F, -2.0F},
-            .reach = 2.0F,
-            .detail = {1.0F, 1.0F},
-            .edge = 1.0F,
-            .noise = 0.02F,
-            .first_reference = -9.0F,
-            .reference_spacing = 1.0F,
-            .references = references,
-            .gain = 0.4F,
-            .coarsest = static_cast<std::uint32_t>(level == levels.size()),
-            .veil_level = 1U,
-            .veil_power = 1.0F
-        }));
+    constexpr std::uint32_t base = 8U;
+    constexpr NSUInteger slices = (references / 4U) + 1U;
+    const auto levels = std::views::iota(1U, base + 1U) | std::views::transform([&](std::uint32_t level) { return reduced(extent, level); }) | std::ranges::to<std::vector>();
+    const std::vector<float> gains(base, 0.4F);
+    const Local_tone_pass pass{
+        .tone =
+            {.light = {.rgb = {.x = 0.2126F, .y = 0.7152F, .z = 0.0722F}},
+                .pivot = std::log2(0.18F),
+                .contrast = {1.0F, 1.0F},
+                .lift = {1.5F, -2.0F},
+                .reach = 2.0F,
+                .detail = {1.0F, 1.0F},
+                .edge = 1.0F,
+                .noise = 0.02F,
+                .darkest = -9.0F,
+                .brightest = 6.0F,
+                .equalization = {},
+                .haze = {}},
+        .references = references,
+        .levels = base,
+        .base = base,
+        .veil = 0U
     };
-    const auto stored = [&](const Extent& size) { return harness.texture(size.size(), MTLPixelFormatRGBA16Float, sampled_usage | MTLTextureUsageShaderWrite, {}, {.slices = 1U + (references / 2U)}); };
+    const auto stored = [&](const Extent& size) { return harness.texture(size.size(), MTLPixelFormatRGBA16Float, sampled_usage | MTLTextureUsageShaderWrite, {}, {.slices = slices}); };
     return lift(
-        [&](std::vector<id<MTLBuffer>> records, std::vector<id<MTLTexture>> fields, std::vector<id<MTLTexture>> changes, id<MTLTexture> output, id<MTLTexture> first, id<MTLTexture> second) {
+        [&](id<MTLBuffer> record, id<MTLBuffer> bands, std::vector<id<MTLTexture>> fields, id<MTLTexture> output, id<MTLTexture> first, id<MTLTexture> second) {
             const auto frame = [&](id<MTLTexture> source) {
-                auto steps = std::vector<Step>{kernel({.entry = "local_tone_fields"}, levels[0], fields[0], {source, source}, {records[0]})};
-                steps.append_range(
-                    std::views::iota(1UZ, levels.size()) | std::views::transform([&](std::size_t at) { return kernel({.entry = "local_tone_reduce"}, levels[at], fields[at], {fields[at - 1]}); }));
-                steps.append_range(std::views::indices(levels.size()) | std::views::reverse | std::views::transform([&](std::size_t at) {
-                    const auto coarser = std::min(at + 1, levels.size() - 1);
-                    return kernel({.entry = "local_tone_collapse"}, levels[at], changes[at], {fields[at], fields[coarser], at + 1 == levels.size() ? source : changes[coarser]}, {records[at + 1]});
+                auto steps = std::vector<Step>{kernel({.entry = "imaging_tone_levels"}, levels[0], fields[0], {source}, {record})};
+                steps.append_range(std::views::iota(1UZ, levels.size()) | std::views::transform([&](std::size_t at) {
+                    auto reduction = kernel({.entry = "imaging_tone_reduced"}, levels[at], fields[at], {fields[at - 1]});
+                    reduction.grid.depth = slices;
+                    return reduction;
                 }));
-                steps.emplace_back(kernel({.entry = "local_tone"}, extent, output, {source, fields[0], changes[0], fields[0], source}, {records[0]}));
+                test::metal::Dispatch toned{.entry = "imaging_local_tone", .buffers = {{.index = 2, .buffer = bands}}};
+                toned.textures.append_range(std::views::zip_transform(
+                    [](std::size_t level, id<MTLTexture> texture) { return test::metal::Texture_binding{.index = 5U + level, .texture = texture}; }, std::views::indices(fields.size()), fields));
+                steps.emplace_back(kernel(std::move(toned), extent, output, {source}, {record}));
                 return steps;
             };
             return Gpu_workload{.frames = {frame(first), frame(second)}, .output = output};
         },
-        test::metal::collected(std::views::iota(std::size_t{0}, levels.size() + 1) | std::views::transform(record)),
-        test::metal::collected(levels | std::views::transform(stored)),
-        test::metal::collected(levels | std::views::transform([&](const Extent& size) { return plane_of(harness, size, MTLPixelFormatR16Float); })),
+        harness.upload(std::views::single(pass)),
+        harness.upload(gains),
+        data::outcomes::traverse(levels | std::views::transform(stored)),
         plane_of(harness, extent, MTLPixelFormatRGBA32Float),
         image_of(harness, extent, 0U),
         image_of(harness, extent, 1U));
@@ -639,7 +642,7 @@ auto warped_workload(const Compute_harness& harness, const benchmark::State& sta
             return upload(St_map_parameters{.open = 1U, .raw = 1U, .offset = offsets[index % offsets.size()]}, section);
         };
         const auto planes = [&](std::size_t count) {
-            return test::metal::collected(std::views::indices(count) | std::views::transform([&](std::size_t) { return plane_of(harness, extent, MTLPixelFormatRGBA32Float); }));
+            return data::outcomes::traverse(std::views::indices(count) | std::views::transform([&](std::size_t) { return plane_of(harness, extent, MTLPixelFormatRGBA32Float); }));
         };
         return lift(
             [&](const std::vector<id<MTLTexture>>& points, const std::vector<id<MTLTexture>>& sums, const std::vector<id<MTLBuffer>>& fields) {
@@ -669,7 +672,7 @@ auto warped_workload(const Compute_harness& harness, const benchmark::State& sta
             },
             planes(offsets.size()),
             planes(std::min(samples, 2U)),
-            test::metal::collected(std::views::indices(samples * offsets.size()) | std::views::transform(coordinates)));
+            data::outcomes::traverse(std::views::indices(samples * offsets.size()) | std::views::transform(coordinates)));
     };
     return kind == Warp_kind::turbulence ? placed() : grouped();
 }
@@ -685,7 +688,7 @@ auto lens_program_workload(const Compute_harness& harness, const benchmark::Stat
                     step("unpremultiply"),
                     step("lens_vignette",
                         Lens_vignette{
-                            .color = table_handle(shade), .lens = {.projection = default_projection(extent), .focus = {}, .pupil = {}}, .opacity = 0.35F, .strength = 1.0F, .highlights = 0.0F
+                            .color = table_handle(shade), .lens = {.projection = default_projection(extent), .focus = {}, .pupil = {}, .exposure = {}}, .opacity = 0.35F, .strength = 1.0F, .highlights = 0.0F
                         },
                         {shade}),
                     Program_step{

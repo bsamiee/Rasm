@@ -1,7 +1,7 @@
 #pragma once
 
 #include "graphics/materials/stage.h"
-#include "graphics/materials/structure/fractures.h"
+#include "graphics/materials/structure/constituents.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
@@ -9,8 +9,13 @@
 #include "graphics/materials/composition.h"
 #include "graphics/materials/organic/leaf.h"
 #include "graphics/materials/structure/relief.h"
-#include "graphics/shading/gradient_noise.h"
-#include "graphics/shading/strewing.h"
+#include "graphics/shading/fields/boolean_model.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/location.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -112,7 +117,7 @@ inline auto material_litter::operator()(const Surface_state substrate) const -> 
     const bool sprung = blades > 1U;
     const bool clumped = clumping * clump > 0.0F;
     const Dual<2> ground = substrate.height * (1.0F - draping);
-    const Dual<2> strayed = turning * mottle > 0.0F ? ruggedness(at, mottle, brownian, branch(seed, 4U)) : Dual<2>();
+    const Dual<2> strayed = turning * mottle > 0.0F ? ruggedness(at, mottle, metal::exp2(-brownian), branch(seed, 4U)) : Dual<2>();
     const metal::float2x2 screen(at.dx.xy, at.dy.xy);
 
     const auto piece = [&](const Litter_piece heap, const float2 offset, const float angle, const float extent, const uint name) __attribute__((always_inline)) -> Litter_piece {
@@ -158,7 +163,7 @@ inline auto material_litter::operator()(const Surface_state substrate) const -> 
         return Dual<2>(broad.w + 0.5F * narrow.w, (broad.xy + 1.5F * narrow.xy) * screen / clump) * (clumping / noise_deviation);
     };
 
-    const auto accumulate_litter = [&](const Litter_piece heap, const Strewn<2> plant, const bool rooted_at_base) __attribute__((always_inline)) {
+    const auto accumulate_litter = [&](const Litter_piece heap, const Boolean_element<2> plant, const bool rooted_at_base) __attribute__((always_inline)) {
         const uint4 words = pcg(plant.words + 1U);
         const float4 draw = unit_draws(words);
         const float2 offset = plant.local.value() * plant.radius;
@@ -204,20 +209,20 @@ inline auto material_litter::operator()(const Surface_state substrate) const -> 
         const float crowd = safe_div(share, portion) * (clumped ? 2.0F : 1.0F);
         const float mean_area = sprung ? 1.0F : mean_square;
         const float reach = sprung ? metal::length(float2(1.0F, bow + 0.5F * width)) : metal::max(metal::length(float2(1.0F, width)), 2.0F * bow + width);
-        const uint visits = sprung ? strewn_layer_visits : strewn_visits;
-        const uint side = 1U + Steps<strewn_visits>(metal::ceil((reach + M_SQRT2_F * width * (sprung ? 0.5F : 1.0F)) / Strewing::cell_width)).count;
+        const uint visits = sprung ? boolean_layer_visits : boolean_visits;
+        const uint side = 1U + Steps<boolean_visits>(metal::ceil((reach + M_SQRT2_F * width * (sprung ? 0.5F : 1.0F)) / Boolean_model::cell_width)).count;
         const uint cells = side * side;
-        const uint levels = metal::max(1U, metal::min(Steps<Strewing::most_levels>(metal::ceil(crowd / mean_area)).count, visits / (2U * cells + 2U)));
-        const uint members = metal::min(strewn_members, (visits / levels - 2U) / cells);
-        const float resolved = metal::min(crowd, float(members * levels) * Strewing::disc * mean_area);
+        const uint levels = metal::max(1U, metal::min(Steps<Boolean_model::most_levels>(metal::ceil(crowd / mean_area)).count, visits / (2U * cells + 2U)));
+        const uint members = metal::min(boolean_members, (visits / levels - 2U) / cells);
+        const float resolved = metal::min(crowd, float(members * levels) * Boolean_model::disc * mean_area);
         const float seen = noise_visibility(pixel / (length * width));
         const auto laid = [&](const Litter_piece top) {
             const auto channels = unrolled<0, material_litter_kinds>(metal::float2x4(0.0F), [&](const int index, const metal::float2x4 sum) {
                 const auto body = kinds[index].body;
-                return sum + metal::float2x4(float4(body.free_path, body.scattering), float4(body.ior, body.metalness, body.relief, 0.0F)) * top.parts[index];
+                return sum + metal::float2x4(float4(body.free_path, body.scattering), float4(body.ior, body.metalness, body.relief, body.hardness)) * top.parts[index];
             });
-            const material_constituent matter{top.finish.rgb, channels[0].xyz, channels[0].w, metal::sqrt(metal::sqrt(top.finish.w)), channels[1].x, channels[1].y, channels[1].z};
-            const Surface_state leaf = substrate.raised(top.rise - ground).with<&Surface_state::surface>(surfaced(matter));
+            const material_constituent matter{top.finish.rgb, channels[0].xyz, channels[0].w, metal::sqrt(metal::sqrt(top.finish.w)), channels[1].x, channels[1].y, channels[1].z, channels[1].w};
+            const Surface_state leaf = substrate.raised(top.rise - ground).with<&Surface_state::surface>(matter.surface());
             const Surface_state face = covered(substrate, leaf, top.cover);
             const float ground_area = (1.0F - top.cover.value) * substrate.surface.opacity;
             const float piece_area = top.cover.value * top.support * leaf.surface.opacity;
@@ -225,11 +230,11 @@ inline auto material_litter::operator()(const Surface_state substrate) const -> 
             return piece_area > ground_area ? face.with<&Surface_state::element, &Surface_state::constituent>(element, top.kind) : face;
         };
         const auto individual = [&] {
-            const Strewing law{.share = resolved, .size = size, .least = sprung ? 1.0F : least, .ratio = 1.0F, .levels = levels, .stray = reach - 1.0F};
-            const auto merge = [](const Litter_piece so, const Litter_piece drawn, const Strewn_level) { return so.joined(drawn); };
-            const auto rooted = [&](const Litter_piece heap, const Strewn<2> plant) { return accumulate_litter(heap, plant, true); };
-            const auto loose = [&](const Litter_piece heap, const Strewn<2> plant) { return accumulate_litter(heap, plant, false); };
-            return sprung ? strewn<2, strewn_layer_visits>(law, at, seed, Litter_piece{}, rooted, merge) : strewn<2>(law, at, seed, Litter_piece{}, loose, merge);
+            const Boolean_model law{.share = resolved, .size = size, .least = sprung ? 1.0F : least, .ratio = 1.0F, .levels = levels, .stray = reach - 1.0F};
+            const auto merge = [](const Litter_piece so, const Litter_piece drawn, const Boolean_level) { return so.joined(drawn); };
+            const auto rooted = [&](const Litter_piece heap, const Boolean_element<2> plant) { return accumulate_litter(heap, plant, true); };
+            const auto loose = [&](const Litter_piece heap, const Boolean_element<2> plant) { return accumulate_litter(heap, plant, false); };
+            return sprung ? boolean_fold<2, boolean_layer_visits>(law, at, seed, Litter_piece{}, rooted, merge) : boolean_fold<2>(law, at, seed, Litter_piece{}, loose, merge);
         };
         const auto distant = [&](const float amount) {
             const float4 parts = weights / population;

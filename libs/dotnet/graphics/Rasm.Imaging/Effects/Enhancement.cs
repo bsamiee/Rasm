@@ -15,8 +15,6 @@ namespace Rasm.Imaging.Effects;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record Enhancement : ProceduralField {
-    public sealed record Guided(Picture Picture, Picture Guide, int Radius, int Downsample, float Epsilon, Vector3 Luminance) : Enhancement;
-
     [Description("Share of the light that comes from the air in front of each surface")]
     public sealed record Veil(Picture Distances, float Density) : Enhancement;
 }
@@ -30,8 +28,11 @@ public sealed record GuidedFilter : IEffect<GuidedFilter>, IDomains<GuidedFilter
 
     public ShortSideLength Radius { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(16d));
 
-    [Range(1, int.MaxValue)] public int Downsample { get; init; } = 4;
+    [Description("Pixels a side that share one average. Follows the radius when empty")]
+    public Option<int> Downsample { get; init; }
     [Range(float.Epsilon, 1f)] public float EdgeTolerance { get; init; } = 0.04f;
+    [Description("Weight of a step in color beside a step in light. At 0 two colors of equal light run together")]
+    [Range(0f, 4f)] public float Color { get; init; } = 1f;
 
     public EffectNeeds Needs => new() { Images = Guide.ToSeq() };
 
@@ -39,12 +40,10 @@ public sealed record GuidedFilter : IEffect<GuidedFilter>, IDomains<GuidedFilter
         => Radius.Pixels(context.Canvas) switch {
             < 0.5d => Option<EffectResult>.None,
             var pixels =>
-                from valid in Fault.Unless(Downsample > 0 && EdgeTolerance is > 0f and <= 1f && EdgeTolerance * EdgeTolerance > 0f,
-                    ImagingReason.Range, (Downsample, EdgeTolerance))
                 from imported in Guide.Traverse(context.Image).As()
                 let guide = imported.Map(frame => Picture.Of(frame, context.Encoding)).IfNone(input)
                 let radius = int.CreateSaturating(double.Round(pixels, MidpointRounding.AwayFromZero))
-                select Some(context.Replacement(new Enhancement.Guided(input, guide, radius, Downsample, EdgeTolerance * EdgeTolerance, context.Working.Luminance))),
+                select Some<EffectResult>(new Picture.Filtered(input, new ImageFilter.Guided(guide, radius, EdgeTolerance, context.Working) { Downsample = Downsample, Color = Color })),
         };
 }
 
@@ -141,12 +140,11 @@ public closed record Dehaze : IEffect<Dehaze> {
         return this switch { { Strength: 0f } or Depth { Density: 0f } => Option<EffectResult>.None,
             Measured measured => Removed(new HazeRemoval(Strength) { Selectivity = measured.Selectivity, Spread = measured.Spread }),
             Depth depth =>
-                from tolerance in Fault.Unless(depth.EdgeTolerance is > 0f and <= 1f && depth.EdgeTolerance * depth.EdgeTolerance > 0f, ImagingReason.Range, depth.EdgeTolerance)
                 from distances in context.Required(GuideRole.Depth)
                 let veil = (Picture)new Picture.Generated(context.Extent, new Enhancement.Veil(distances, depth.Density))
                 let radius = (int)double.Round(double.Min(int.Max(context.Extent.Width, context.Extent.Height), depth.RefinementRadius.Pixels(context.Canvas)), MidpointRounding.ToEven)
                 from removed in Removed(new HazeRemoval(Strength, Some(context.Working.Linear(depth.Air).AsVector3())) {
-                    Veil = Some(radius is 0 ? veil : new Picture.Filtered(veil, new ImageFilter.Guided(input.Straight, 2 * radius + 1, depth.EdgeTolerance * depth.EdgeTolerance))),
+                    Veil = Some(radius is 0 ? veil : new Picture.Filtered(veil, new ImageFilter.Guided(input, radius, depth.EdgeTolerance, context.Working) { Scalar = true })),
                 })
                 select removed,
         };
@@ -171,12 +169,15 @@ public sealed record Equalize(
     public ShortSideLength Tile { get; init; } = ShortSideLength.Create(1f / 6f);
     [Description("Stops around middle gray the histogram covers")]
     public LevelRange Stops { get; init; } = new(-9.5f, 4.5f);
+    [Description("Moves areas and leaves their texture and noise as they are. Off, each pixel moves alone")]
+    public bool KeepsDetail { get; init; } = true;
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         int Tiles(int length) => int.Clamp((int)double.Round(length / double.Max(1d, Tile.Pixels(context.Canvas)), MidpointRounding.ToEven), 1, 64);
         return Amount is 0f ? Option<EffectResult>.None
-            : Some<EffectResult>(new Picture.Filtered(input,
-                new ImageFilter.Equalized(Tiles(context.Extent.Width), Tiles(context.Extent.Height), Stops, Limit, Amount, context.Working)));
+            : Some<EffectResult>(new Picture.Filtered(input, new ImageFilter.LocalTone([], context.Working) {
+                Equalization = new ToneEqualization(Tiles(context.Extent.Width), Tiles(context.Extent.Height), Stops, Limit, Amount), Base = KeepsDetail ? None : Some(0),
+            }));
     }
 }
 

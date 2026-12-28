@@ -15,9 +15,9 @@ from numpy.typing import NDArray
 from pvlib import spa
 
 from rasm.lighting.errors import LightingReason
-from rasm.rasters.geometry.units import Bearing, Inclination
-from rasm.records.faults import Fault, Outcome, Reason
-from rasm.records.fields import Count, Finite, Frozen
+from rasm.records.faults import Fault, Outcome
+from rasm.records.fields import Bearing, Count, Finite, Inclination
+from rasm.records.structs import ArrayRecord
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -57,7 +57,7 @@ class Site(msgspec.Struct, frozen=True, kw_only=True):
         return zoneinfo.ZoneInfo(self.zone)
 
 
-class SunPosition(Frozen, frozen=True, kw_only=True, eq=False):
+class SunPosition(ArrayRecord, frozen=True, kw_only=True, eq=False):
     """True azimuth and elevation in radians, with clockwise scene rotation."""
 
     azimuth: NDArray[numpy.float64]
@@ -131,7 +131,7 @@ class SolarDay(msgspec.Struct, frozen=True, kw_only=True):
 
     @classmethod
     def of(cls, site: Site, date: datetime.date) -> Outcome["SolarDay"]:
-        """Solves solar noon and horizon crossings, `FAILED` fault on overflow."""
+        """Solves solar noon and horizon crossings on the site clock, `OVERFLOW` fault past its calendar."""
         zone = site.clock
         epoch = datetime.datetime(1970, 1, 1, tzinfo=datetime.UTC)
 
@@ -150,10 +150,10 @@ class SolarDay(msgspec.Struct, frozen=True, kw_only=True):
             elevation = SunPosition.at(site, transit[index : index + 1]).elevation.item()
             return cls(noon=noon, light=Polar.DAY if elevation > math.radians(-0.8333) else Polar.NIGHT)
 
-        return solved().map_error(partial(Fault.of, Reason.FAILED, date))
+        return solved().map_error(partial(Fault.of, LightingReason.OVERFLOW, date, member="datetime range"))
 
 
-class SunPaths(Frozen, frozen=True, kw_only=True, eq=False):
+class SunPaths(ArrayRecord, frozen=True, kw_only=True, eq=False):
     """Hourly analemmas and yearly sky band as scene unit vectors."""
 
     analemmas: NDArray[numpy.float64]
@@ -208,7 +208,7 @@ class Study(msgspec.Struct, frozen=True, kw_only=True):
     frames: Count
 
     def moments(self, zone: zoneinfo.ZoneInfo) -> Outcome[tuple[datetime.datetime, ...]]:
-        """Returns study moments on the zone clock, `FAILED` fault on overflow."""
+        """Returns study moments on the zone clock, `OVERFLOW` fault past its calendar."""
         first = self.start.replace(tzinfo=zone)
 
         @catch(exception=OverflowError)
@@ -219,7 +219,7 @@ class Study(msgspec.Struct, frozen=True, kw_only=True):
         return stepped().map_error(partial(Fault.of, LightingReason.OVERFLOW, f"{first} + {self.frames} x {self.step}", member="datetime range"))
 
     def positions(self, site: Site, /, *, refraction: bool) -> Outcome[SunPosition]:
-        """Returns the sun position at each study moment on the site clock, apparent with `refraction`, or `FAILED` fault."""
+        """Returns the sun position at each study moment on the site clock, apparent with `refraction`."""
 
         def positioned(moments: tuple[datetime.datetime, ...]) -> SunPosition:
             seconds = numpy.fromiter(map(datetime.datetime.timestamp, moments), dtype=numpy.float64, count=len(moments))

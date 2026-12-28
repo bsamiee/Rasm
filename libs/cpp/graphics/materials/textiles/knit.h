@@ -2,6 +2,7 @@
 
 #include "graphics/materials/stage.h"
 #include "graphics/shading/primitives.h"
+#include "hairs.h"
 #include "yarn.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -56,6 +57,11 @@ typedef struct ROLE(substance, 0.05F) material_knit {
 } material_knit;
 
 #ifdef __METAL_VERSION__
+
+#include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/random/hash.h"
 
 // --- [STITCH_LATTICE]
 

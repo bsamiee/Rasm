@@ -1,14 +1,18 @@
 #include "clouds.h"
-#include "graphics/shading/cells.h"
-#include "graphics/shading/color.h"
-#include "graphics/shading/grid.h"
-#include "graphics/shading/instantiation.h"
-#include "graphics/shading/lights.h"
-#include "graphics/shading/medium.h"
-#include "graphics/shading/optics.h"
+#include "graphics/shading/camera.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/fields/cellular.h"
+#include "graphics/shading/kernel.h"
+#include "graphics/shading/light/media.h"
+#include "graphics/shading/light/optics.h"
+#include "graphics/shading/light/sources.h"
+#include "graphics/shading/light/transport.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/primitives.h"
 #include "graphics/shading/random/sequences.h"
-#include "graphics/shading/surface_layers.h"
-#include "graphics/shading/transport.h"
+#include "graphics/shading/surfaces/layers.h"
+#include "graphics/shading/surfaces/properties.h"
 #include "sky.h"
 #include "water.h"
 
@@ -80,7 +84,7 @@ struct Water {
             const float crossed = under / metal::max(toward.y - metal::dot(relief.xy, toward.xz), grazing);
             const float3 passed = metal::exp(-loss * width);
             const float3 arriving = direct * metal::exp(-loss * crossed) + even * metal::exp(-loss * under);
-            return Seen{held.light + held.kept * shading::removed_share(loss * width, passed) * M_2_PI_F * sea.water * arriving, held.kept * passed};
+            return Seen{held.light + held.kept * -expm1(-loss * width, passed) * M_2_PI_F * sea.water * arriving, held.kept * passed};
         });
     }
 
@@ -197,5 +201,5 @@ template <bool Sky>
     output.write(float4(display_encoded(submerged ? under() : over(), sea.encoding), 1.0F), pixel);
 }
 
-INSTANTIATE_KERNEL("render_ocean", shade_ocean, false);
-INSTANTIATE_KERNEL("render_ocean_with_sky", shade_ocean, true);
+INSTANTIATE("render_ocean", kernel, shade_ocean, false);
+INSTANTIATE("render_ocean_with_sky", kernel, shade_ocean, true);

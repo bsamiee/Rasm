@@ -2,13 +2,12 @@ use core::ops::Range;
 use core::{iter, slice, str};
 use std::collections::{HashMap, HashSet};
 
-use hayro_syntax::PdfVersion;
 use hayro_syntax::object::dict::keys::{METADATA, PARENT, ROOT, TYPE, VERSION};
 use lopdf::{Dictionary, Object, ObjectId, dictionary};
 use nonempty_collections::NEVec;
 use xmlparser::XmlCharExt as _;
 
-use crate::objects::{entry, page_id, place, resolved};
+use crate::objects::{PDF_2_0, entry, page_id, place, resolved, version};
 use crate::{Document, PdfError};
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -23,7 +22,6 @@ const END: &[u8] = b"End";
 const RECORD_LEVEL: &[u8] = b"RecordLevel";
 const NODE_NAME_LIST: &[u8] = b"NodeNameList";
 const CHILDREN_PER_ARRAY: usize = 8192;
-const PARTS_VERSION: &str = "2.0";
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -224,7 +222,7 @@ impl Encoder<'_> {
         let root = self.tree(parts, previous)?;
         let mut catalog = self.source.catalog()?.clone();
         catalog.set(DPART_ROOT, root);
-        upgrade.then(|| catalog.set(VERSION, PARTS_VERSION));
+        upgrade.then(|| catalog.set(VERSION, PDF_2_0));
         self.updates.set_object(self.source.trailer.get(ROOT)?.as_reference()?, catalog);
         Ok(())
     }
@@ -333,7 +331,7 @@ pub fn edit<T>(document: &Document, edit: impl FnOnce(&mut Option<Parts>) -> Res
         match (previous, plan) {
             (None, None) => (),
             (previous, Some(plan)) => {
-                let upgrade = previous.is_none() && document.as_ref().version() < PdfVersion::Pdf20;
+                let upgrade = previous.is_none() && version(source)? < PDF_2_0;
                 Encoder { source, updates, pages: Pages { ids: &ids, next: 0 }, metadata: HashSet::new(), depth: 0 }.install(&plan, previous, upgrade)?;
             }
             (Some(_), None) => {
@@ -363,7 +361,7 @@ pub(crate) fn declared(source: &lopdf::Document, ids: &[ObjectId]) -> Result<Opt
 
 pub(crate) fn write(structure: &mut lopdf::Document, ids: &[ObjectId], plan: &Parts) -> Result<(), PdfError> {
     let mut updates = lopdf::Document::new_from_prev(structure);
-    let upgrade = crate::objects::version(structure)? < PARTS_VERSION;
+    let upgrade = version(structure)? < PDF_2_0;
     Encoder { source: structure, updates: &mut updates, pages: Pages { ids, next: 0 }, metadata: HashSet::new(), depth: 0 }.install(plan, None, upgrade)?;
     structure.max_id = updates.max_id;
     structure.objects.extend(updates.objects);

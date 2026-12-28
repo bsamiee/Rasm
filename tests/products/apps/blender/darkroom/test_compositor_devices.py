@@ -7,24 +7,23 @@ import gpu
 import numpy
 import pytest
 
+from rasm.blender_host.compositing import EffectPlacement, PreviewSampler
+from rasm.blender_host.plugin import Extension
 from rasm.blender_host.pixels import assert_pixels_close
-from rasm.blender_host.plugin import Installed
-from rasm.blender_host.sampling import EffectPlacement, PreviewSampler
 from rasm.testing.arrays import synthetic_hdr_grid
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
 @pytest.mark.blender_gpu
-@pytest.mark.blender_replay
 @pytest.mark.parametrize("stops,formation", [pytest.param(0.75, False, id="exposure"), pytest.param(-0.5, True, id="display-formation")])
 def test_gpu_compositor_matches_cpu_compositor(
-    installed: Installed, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler, blender_artifacts: Path, stops: float, *, formation: bool
+    extension: Extension, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler, blender_artifacts: Path, stops: float, *, formation: bool
 ) -> None:
     """A placed stack sampled on the GPU compositor matches the same stack on the CPU compositor within float tolerance, both moving the plate."""
-    exposure = installed("effects.grade.exposure")
+    exposure = extension.module("effects.grade.exposure")
     first = place_effect(camera_scene, exposure.exposure, values={exposure.STOPS.key: stops})
-    effects = (installed("effects.formation.tone").neutral, installed("effects.formation.display").formation) if formation else ()
+    effects = (extension.module("effects.formation.tone").neutral, extension.module("effects.formation.display").view_transform) if formation else ()
     entries = (first, *(place_effect(camera_scene, effect) for effect in effects))
     plate = synthetic_hdr_grid(48, 80, channels=3, seed=1187)
     sampler.device("CPU")

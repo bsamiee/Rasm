@@ -6,7 +6,7 @@ import bpy
 
 from rasm.addons.registration.forms import pointed
 from rasm.blender_host.plugin import BlendFile, Registered
-from rasm.datablocks.rna.paths import PropertyRows
+from rasm.datablocks.rna.structs import PropertyCollection
 from rasm.testing.outcomes import settled
 
 # --- [FIXTURES] -------------------------------------------------------------------------
@@ -21,7 +21,7 @@ class Entry(bpy.types.PropertyGroup):
 class CollectionSettings(bpy.types.PropertyGroup):
     """A collection and an independent pointer sharing one entry type."""
 
-    entries: Annotated[PropertyRows[Entry], bpy.props.CollectionProperty(type=Entry)]
+    entries: Annotated[PropertyCollection[Entry], bpy.props.CollectionProperty(type=Entry)]
     active: Annotated[Entry, bpy.props.PointerProperty(type=Entry)]
 
 

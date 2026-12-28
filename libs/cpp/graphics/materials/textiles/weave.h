@@ -1,8 +1,11 @@
 #pragma once
 
+#include "cloth.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/primitives.h"
+#include "hairs.h"
 #include "motif.h"
+#include "sett.h"
 #include "yarn.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -21,6 +24,17 @@ typedef struct material_draft {
     uint32_t ends PARAMETER(parameter_unit_one, 1, material_draft_crossings, "Warp yarns in the repeat");
     uint32_t picks PARAMETER(parameter_unit_one, 1, material_draft_crossings, "Weft yarns in the repeat, constrained by the capacity of the crossing grid");
 #ifdef __METAL_VERSION__
+
+#include "graphics/materials/structure/strands.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/distributions.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/properties.h"
+
     auto repeat() const -> uint2 {
         const uint width = metal::clamp(ends, 1U, uint(material_draft_crossings));
         return uint2(width, metal::clamp(picks, 1U, uint(material_draft_crossings) / width));
@@ -194,7 +208,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
     };
     const Lattice_repeat grid = Lattice_repeat::fitted(held.period, float2(warp.pitch, weft.pitch), float2(unit(warp_periods, 0U), unit(weft_periods, 1U)));
     const float2 pitch = grid.pitch;
-    const material_weave_figure motif = drawn ? with<&material_weave_figure::extent>(figure, Lattice_repeat::fitted(held.period, figure.extent, float2(1.0F)).pitch) : figure;
+    const material_weave_figure motif = drawn ? with<&material_weave_figure::extent>(figure, Lattice_repeat::fitted(held.period, figure.extent).pitch) : figure;
 
     const float2 squash = 1.0F - float2(warp.compression, weft.compression);
     const float2 thickness(warp.yarn.diameter, weft.yarn.diameter);
@@ -223,12 +237,9 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
     const auto strained = [&](const float2 point) {
         const auto surface = Dual_vector<2, 2>::variables(point) * facing;
         const auto moved = [&] {
-            const float2 repeats = metal::select(float2(0.0F), metal::clamp(metal::round(held.period / distortion_reach), 1.0F, 0x1p24F), held.period > 0.0F);
-            const float2 frequency = metal::select(float2(1.0F / distortion_reach), repeats / metal::max(held.period, FLT_MIN), repeats > 0.0F);
-            const auto at = placed(float2(0.0F), metal::float2x2(held.stock.dx.xy, held.stock.dy.xy)).moved(surface * frequency);
+            const auto at = placed(float2(0.0F), metal::float2x2(held.stock.dx.xy, held.stock.dy.xy)).moved(surface);
             return Dual_vector<2, 2>::made([&](const int axis) {
-                const auto field = gradient_noise(branch(seed, uint(axis) + 1U));
-                const auto wave = metal::any(repeats > 0.0F) ? field.tiled(int2(repeats))(at) : field(at);
+                const auto wave = gradient_noise(branch(seed, uint(axis) + 1U)).repeating(held.period.length, distortion_reach)(at);
                 return surface[axis] + wave.without_unresolved_variance() * (distortion / noise_deviation);
             });
         };

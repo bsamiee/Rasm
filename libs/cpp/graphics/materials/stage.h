@@ -2,11 +2,14 @@
 
 #include "graphics/shading/parameter.h" // IWYU pragma: export
 #include "graphics/shading/primitives.h"
+#include "slots.h" // IWYU pragma: export
 #ifdef __METAL_VERSION__
 #include "graphics/imaging/relief/domain.h"
-#include "graphics/shading/dual.h"
-#include "graphics/shading/surface_location.h"
-#include "graphics/shading/surface_properties.h"
+#include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/surfaces/properties.h"
 #include "texel.h"
 #endif
 
@@ -21,7 +24,8 @@ typedef enum material_role : uint32_t {
     material_role_substance MEANING("Forms what a surface is made of"),
     material_role_finish MEANING("Shapes, treats or coats a surface as its maker does"),
     material_role_wear MEANING("Changes a surface as use and weather do"),
-    material_role_join MEANING("Makes one surface of two")
+    material_role_join MEANING("Makes one surface of two"),
+    material_role_field MEANING("Gives controls a value to follow")
 } material_role;
 
 #define ROLE(role, width) ANNOTATED("role", material_role_##role, width)
@@ -85,9 +89,24 @@ struct Surface_surroundings {
     metal::array<Differential, 2> runoff;
     Dual<2> loose;
     Dual<2> water;
-    Dual<2> worn;
+    Dual<2> worn MEANING("Depth later events take below the top of the stage that reads it");
     float washed;
     uint region;
+    float3 matter MEANING("Dry color of the loose grains, linear Rec.709") = 0.0F;
+    float3 facing MEANING("Unit gravity along the raster's right and down, then the outward normal against up") = float3(0.0F, 1.0F, 0.0F);
+    float2 flow MEANING("Meters of surface above whose rain passes here to the right and down") = 0.0F;
+    float rain MEANING("Share of open rain that arrives, over 1 where a roof edge or the wind brings more") = 1.0F;
+    float splash MEANING("Share of the rain thrown back from the ground that arrives") = 0.0F;
+    float contact_height MEANING("Meters above the line where the body meets what it stands on, infinite where it meets nothing") = INFINITY;
+
+    auto toward(const float lean, const float heading) const -> float3 {
+        const float3 up = facing * float3(-1.0F, -1.0F, 1.0F);
+        const float3 across = metal::abs(up.x) < 1.0F ? float3(1.0F, 0.0F, 0.0F) : float3(0.0F, 0.0F, 1.0F);
+        const float3 right = safe_normalize(across - up * metal::dot(across, up));
+        const float2 turned = bearing(heading);
+        const float2 tilted = bearing(lean);
+        return up * tilted.x + (right * turned.x + metal::cross(up, right) * turned.y) * tilted.y;
+    }
 
     auto shape(const float reach) const -> Surface_shape {
         const float scale = metal::clamp(metal::log2(safe_div(reach, finest)) / float(material_shape_octaves), 0.0F, float(material_shape_scales - 1));
@@ -97,12 +116,72 @@ struct Surface_surroundings {
     }
 };
 
+struct Surface_piece {
+    uint key MEANING("0 where nothing parts it");
+    float depth MEANING("Meters the walls around it reach below the face");
+};
+
+struct Surface_pieces {
+    Surface_piece through MEANING("Between the cracks and cuts that part the whole body");
+    Surface_piece within MEANING("Between those that end inside the body");
+
+    auto finest() const -> Surface_piece { return within.key != 0U ? within : through; }
+
+    auto met(const float crack) const -> uint { return through.key ^ (crack > 0.0F && 2.0F * within.depth >= crack ? within.key : 0U); }
+
+    auto parted(const uint name, const float wall) const -> Surface_pieces {
+        const uint key = mixed_word(name);
+        return wall > 0.0F ? Surface_pieces{through, {within.key ^ key, within.key != 0U ? metal::min(within.depth, wall) : wall}} : Surface_pieces{{through.key ^ key, INFINITY}, within};
+    }
+
+    auto lowered(const float loss) const -> Surface_pieces {
+        return loss < within.depth ? Surface_pieces{through, {within.key, within.depth - metal::max(loss, 0.0F)}} : Surface_pieces{through, {0U, 0.0F}};
+    }
+};
+
+struct Surface_object {
+    uint object;
+    uint instance;
+    uint face;
+};
+
+struct Unit_identity {
+    uint element MEANING("The piece itself. Every draw of clay, firing, tone and damage starts from it") = 0U;
+    uint place MEANING("Its address in the layout, which a replacement inherits") = 0U;
+    uint kind MEANING("Name of its kind, as stretcher, header, glazed or plug") = 0U;
+    uint lot MEANING("Name of its lot, which reordering a list leaves alone") = 0U;
+};
+
+struct Surface_unit {
+    Unit_identity own{};
+    Unit_identity neighbor MEANING("Unit across the nearest joint, element 0 where none is in reach"){};
+    Surface_location within MEANING("Sample in the unit's own frame: x along its length, y across its height, z out of its laid face, from the middle of that face"){};
+    metal::packed_float3 half_extent MEANING("Finished half length, height and depth, with joint, setback and growth taken off"){INFINITY, INFINITY, INFINITY};
+    metal::packed_float3 center MEANING("Middle of the whole unit in wall coordinates, y up, the same in every repeat of a tile"){0.0F, 0.0F, 0.0F};
+    metal::packed_float3 along MEANING("Direction of its length in wall coordinates"){1.0F, 0.0F, 0.0F};
+    metal::packed_float3 neighbor_center MEANING("Middle of the neighbor in wall coordinates"){0.0F, 0.0F, 0.0F};
+    metal::packed_float3 neighbor_half_extent MEANING("Finished half length, height and depth of the neighbor"){0.0F, 0.0F, 0.0F};
+    metal::packed_float3 neighbor_along MEANING("Direction of the neighbor's length in wall coordinates"){0.0F, 0.0F, 0.0F};
+    metal::packed_float2 period MEANING("Repeat of the layout, 0 where it does not repeat"){0.0F, 0.0F};
+    metal::packed_int3 address MEANING("Place along its course, course, and layer into the wall"){0, 0, 0};
+    float projection MEANING("Meters its kind or figure stands proud of the wall line, before tolerance, tilt and bow") = 0.0F;
+    float standing MEANING("Place within its batch from 0 to 1, as bottom to top of a kiln") = 0.0F;
+    float layers MEANING("Units lying over each other here, 1 where none laps") = 1.0F;
+    float mirrored MEANING("-1 where a mirror of the pattern turned the unit over, 1 elsewhere") = 1.0F;
+    uint sawn MEANING("1 where the nearest side was cut after the unit was made, 0 where it was molded") = 0U;
+    uint face MEANING("Side of the unit in view: 0 the laid face, 1 an end, 2 a bed") = 0U;
+    uint joint MEANING("Division that parts it from the unit beside, so a bed, a perpend, a ring and a panel edge can be pointed apart") = 0U;
+    Differential broken MEANING("Share of the texel broken"){};
+    Differential break_depth MEANING("Meters the break lies under the finished face"){};
+    Dual<2> opening MEANING("Distance to the nearest opening through the layout, positive inside it") = INFINITY;
+};
+
 struct Surface_state {
     metal_surface_properties surface;
     Surface_surroundings surroundings;
     Surface_location site;
     Surface_location stock;
-    float2 period;
+    Pattern_period period;
     Dual<2> height;
     Dual<2> coat;
     Dual<2> edge;
@@ -120,8 +199,23 @@ struct Surface_state {
     uint element;
     uint part;
     uint constituent;
+    Dual<2> constituent_edge MEANING("Meters to the border of the grain in view, negative inside, the lowest number where the body has none") = -FLT_MAX;
+    float constituent_breadth MEANING("Meters that grain is wide, infinite where the body has none") = INFINITY;
+    float taken MEANING("Meters events took off here so far") = 0.0F;
     Differential strain{};
     Surface_corner corner{};
+    Dual<2> hardness MEANING("Mohs over 10") = material_texel_unformed().hardness;
+    Dual<2> pore_depth MEANING("Meters the open pores reach below the face"){};
+    float heat MEANING("Kelvin the piece reached in firing, 0 where it was never fired") = 0.0F;
+    float age MEANING("Years since this face was laid or opened, infinite where it is as old as the body") = INFINITY;
+    float contact MEANING("Meters through the air to the nearest other piece, 0 where they touch") = INFINITY;
+    float corner_distance MEANING("Meters to the nearest inside corner") = INFINITY;
+    float boundary_distance MEANING("Meters to the nearest free boundary") = INFINITY;
+    float2 displacement MEANING("Meters the surface moved to the right and down") = 0.0F;
+    uint lot MEANING("Name of the lot the piece came from") = 0U;
+    Surface_pieces pieces{};
+    Surface_unit unit{};
+    Surface_object object{};
 
     template <auto... Member, typename... Values>
     [[gnu::always_inline]] auto with(const Values... values) const -> Surface_state {
@@ -137,6 +231,11 @@ struct Surface_state {
     }
 
     [[gnu::always_inline]] auto raised(const Dual<2> rise) const -> Surface_state { return with<&Surface_state::height, &Surface_state::coat>(height + rise, coat + rise); }
+};
+
+struct Surface_loss {
+    Dual<2> depth MEANING("Meters of matter gone below the face the event met");
+    Surface_location site MEANING("Place on the finished wall the matter now in view was formed at");
 };
 
 template <typename Recipe, auto... Stage>
@@ -171,8 +270,80 @@ template <typename Stage>
 
 [[gnu::always_inline]] static inline auto unformed(const Surface_location at,
     const Surface_surroundings surroundings = {.sky = float3(material_texel_unformed().sky), .visibility = Dual<2>(material_texel_unformed().visibility)},
-    const float2 period = float2(0.0F)) -> Surface_state {
+    const Pattern_period period = {}) -> Surface_state {
     return {.surface = dielectric_surface(), .surroundings = surroundings, .site = at, .stock = at, .period = period, .edge = material_texel_unformed().edge_distance, .bed = -INFINITY};
+}
+
+[[gnu::always_inline]] static inline auto texel_of(const Surface_state held, const float coverage) -> material_texel {
+    const auto& around = held.surroundings;
+    const auto base = metric_relief(held.site, held.height);
+    const auto coat = metric_relief(held.site, held.coat);
+    const auto directional = [](const metal::float2x2 covariance) { return float2(covariance[0].x - covariance[1].y, covariance[0].y + covariance[1].x); };
+    const bool visible = coverage * held.surface.opacity > 0.0F;
+    const auto named = [&](const uint key) { return visible ? float(key) : 0.0F; };
+    const auto halves = [&](const uint key) { return float2(named(key & 0xFFFFU), named(key >> 16U)); };
+    const auto near = [](const float distance) { return metal::min(distance, FLT_MAX); };
+    const float3 spread(held.surface.subsurface_radius.rgb);
+    const float reach = held.surface.subsurface.a > 0.0F ? metal::max3(spread.x, spread.y, spread.z) : 0.0F;
+    const Surface_piece piece = held.pieces.finest();
+    return {
+        .surface = held.surface,
+        .height = held.height.value,
+        .slope = base.slope,
+        .slope_variance = base.slope_variance(),
+        .coat_height = held.coat.value,
+        .coat_slope = coat.slope,
+        .coat_slope_variance = coat.slope_variance(),
+        .pores = held.pores.value,
+        .pore_depth = held.pore_depth.value,
+        .moisture = held.moisture.value,
+        .hardness = held.hardness.value,
+        .oxide = held.oxide,
+        .deposit = held.deposit,
+        .wear = held.wear,
+        .worn = around.worn.value,
+        .edge_distance = held.edge.value,
+        .corner_distance = near(held.corner_distance),
+        .boundary_distance = near(held.boundary_distance),
+        .contact = near(held.contact),
+        .contact_height = near(around.contact_height),
+        .projection = held.unit.projection,
+        .rain = around.rain,
+        .washed = around.washed,
+        .heat = held.heat,
+        .age = near(held.age),
+        .loose = around.loose.value,
+        .water = around.water.value,
+        .matter = around.matter,
+        .piece_depth = near(piece.depth),
+        .sky = around.sky,
+        .visibility = around.visibility.value * held.local_visibility,
+        .facing = around.facing,
+        .splash = around.splash,
+        .convexity = around.shapes[0].convexity,
+        .runoff = float2(around.runoff[0].value, around.runoff[1].value),
+        .flow = around.flow,
+        .displacement = held.displacement,
+        .element = halves(held.element),
+        .piece = halves(piece.key),
+        .object = halves(held.object.object),
+        .instance = halves(held.object.instance),
+        .face = halves(held.object.face),
+        .lot = halves(held.lot),
+        .constituent = named(held.constituent),
+        .region = float(around.region),
+        .part = named(held.part),
+        .coverage = coverage,
+        .constituent_edge = held.constituent_edge.value,
+        .constituent_breadth = near(held.constituent_breadth),
+        .joint_width = held.gap.value,
+        .joint_depth = held.gap_depth,
+        .glint_density = held.glint_density,
+        .glint_roughness = held.glint_roughness,
+        .spread_slope = reach > 0.0F ? held.shape(reach).slope : base.slope,
+        .slope_covariance = directional(base.slope_covariance),
+        .coat_slope_covariance = directional(coat.slope_covariance),
+    };
 }
 
 #endif

@@ -27,19 +27,20 @@
 #include <variant>
 #include <vector>
 
+#include "data/outcomes/overloaded.hpp"
 #include "metal/compute.hpp"
 #include "metal/runner.hpp"
 
 extern "C" {
 #include "graphics/imaging/color/grading.h"
-#include "graphics/shading/color.h"
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/distortion.h"
-#include "graphics/shading/fields.h"
-#include "graphics/shading/hash.h"
-#include "graphics/shading/noise.h"
+#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/projections.h"
-#include "graphics/shading/sampling.h"
+#include "graphics/shading/camera.h"
+#include "graphics/shading/textures.h"
 #include "graphics/shading/varying.h"
 }
 
@@ -133,7 +134,7 @@ constexpr auto uniform_varying(float value) noexcept -> metal_varying_parameters
 constexpr auto identity_frame() noexcept -> metal_packed_float3x2 { return {.rows = {{1.0F, 0.0F}, {0.0F, 1.0F}, {0.0F, 0.0F}}}; }
 
 constexpr auto default_seed(std::uint32_t frame) noexcept -> metal_seed_parameters {
-    return {.seed = static_cast<std::int32_t>(imaging_seed ^ (frame * 0x9E37U)), .period = 1024U, .stream = frame + 1U};
+    return {.seed = static_cast<std::int32_t>(imaging_seed ^ (frame * 0x9E37U)), .draw = 1024U, .stream = frame + 1U};
 }
 
 constexpr auto default_projection(Extent extent, metal_projection_code kind = metal_projection_code_rectilinear, std::optional<metal_lens_distortion_parameters> distortion = {}) noexcept
@@ -195,7 +196,7 @@ constexpr auto default_style() noexcept -> Grading_style_parameters {
 
 template <typename Input, std::size_t Frames>
 auto workload_of(std::variant<id<MTLBuffer>, id<MTLTexture>> output, const std::array<Input, Frames>& inputs, std::invocable<const Input&> auto frame) -> Gpu_workload {
-    constexpr test::metal::Overloaded batch{[](test::metal::Step step) static { return std::vector{std::move(step)}; }, [](std::vector<test::metal::Step> steps) static { return steps; }};
+    constexpr data::outcomes::Overloaded batch{[](test::metal::Step step) static { return std::vector{std::move(step)}; }, [](std::vector<test::metal::Step> steps) static { return steps; }};
     return {.frames = inputs | std::views::transform([&](const Input& input) { return batch(std::invoke(frame, input)); }) | std::ranges::to<std::vector>(), .output = std::move(output)};
 }
 

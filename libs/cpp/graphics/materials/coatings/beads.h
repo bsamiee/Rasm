@@ -4,8 +4,13 @@
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/materials/weathering/handling.h"
-#include "graphics/shading/strewing.h"
+#include "graphics/materials/structure/constituents.h"
+#include "graphics/shading/fields/boolean_model.h"
+#include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/surfaces/properties.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -47,11 +52,11 @@ inline auto material_beads::operator()(const Surface_state held) const -> Surfac
     const float cut = 2.0F / 3.0F * (1.0F - metal::abs(draft * draft * draft));
     const float standing = (draft > 0.0F ? cut : 2.0F / 3.0F) - draft * disc;
     const float empty = cut + draft * hole;
-    const auto sample_bead = [&](const Bead_sample before, const Strewn<2> bead) {
+    const auto sample_bead = [&](const Bead_sample before, const Boolean_element<2> bead) {
         const bool torn = bead.draw.y < lost;
         const float region = torn ? hole : disc;
         const auto cap = [&] {
-            const Disc_moments rim = disc_moments(with<&Strewn<2>::local>(bead, bead.local * metal::rsqrt(region)));
+            const Disc_moments rim = disc_moments(with<&Boolean_element<2>::local>(bead, bead.local * metal::rsqrt(region)));
             const Dual<2> cover = rim.covered().without_unresolved_variance();
             const Dual<2> square = rim.bowl() * region + cover * (1.0F - region);
             const Dual<2> ball = sqrt(max(square * cover, 0.0F));
@@ -60,22 +65,22 @@ inline auto material_beads::operator()(const Surface_state held) const -> Surfac
         };
         return region > 0.0F ? cap() : before;
     };
-    const auto combine_bead_sizes = [&](const Bead_sample before, const Bead_sample drawn, const Strewn_level level) {
+    const auto combine_bead_sizes = [&](const Bead_sample before, const Bead_sample drawn, const Boolean_level level) {
         const Dual<2> sockets = level.bowls(metal::sqrt(lost) * (1.0F + draft));
         const Dual<2> far(level.share * (1.0F - level.seen) * level.radius * (loose * standing - lost * empty), float2(0.0F), metal::float2x2(0.0F), 0.0F, sockets.slope_covariance);
-        const float covered = metal::mix(1.0F - metal::exp(-level.share * disc * loose), drawn.cover, level.seen);
+        const float covered = metal::mix(-expm1(-level.share * disc * loose), drawn.cover, level.seen);
         return Bead_sample{before.rise + drawn.rise * level.seen + far, before.cover + covered * (1.0F - before.cover), before.seen + level.share * level.seen};
     };
     const auto apply_beads = [&] {
-        const Bead_sample found =
-            strewn<2>(Strewing{.share = share, .size = size, .levels = metal::min(halvings, uint(material_bead_sizes)) + 1U}, held.stock, seed, Bead_sample{}, sample_bead, combine_bead_sizes);
-        const auto returned = with<&metal_surface_properties::conductor,
-            &metal_surface_properties::conductor_weight,
-            &metal_surface_properties::edge,
-            &metal_surface_properties::roughness,
-            &metal_surface_properties::haze,
-            &metal_surface_properties::haze_spread,
-            &metal_surface_properties::retroreflection>(held.surface, float4(surface_color(held.surface), 1.0F), 1.0F, packed_float3(1.0F), cone, skirt, skirt_spread, 1.0F);
+        const Bead_sample found = boolean_fold<2>(
+            Boolean_model{.share = share, .size = size, .levels = metal::min(halvings, uint(material_bead_sizes)) + 1U}, held.stock, seed, Bead_sample{}, sample_bead, combine_bead_sizes);
+        const auto returned = hazed(with<&metal_surface_properties::conductor,
+                                        &metal_surface_properties::conductor_weight,
+                                        &metal_surface_properties::edge,
+                                        &metal_surface_properties::roughness,
+                                        &metal_surface_properties::retroreflection>(held.surface, float4(surface_color(held.surface), 1.0F), 1.0F, packed_float3(1.0F), cone, 1.0F),
+            skirt,
+            skirt_spread);
         return held.raised(found.rise).replaced(overlaid(returned, float3(1.0F), ior, metal::mix(1.0F, roughness, metal::saturate(found.seen / share)), size), found.cover, held.constituent + 1U);
     };
     return size * share > 0.0F ? apply_beads() : held;

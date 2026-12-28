@@ -41,8 +41,6 @@ internal static class Impressions {
                 (Process: Parameters.Of(Record(sheet.Process, sheet.TexelSize, sheet.Center)), Paper: Words(sheet.Paper), Folds: Folds(sheet.Paper)), new TensorImage(extent),
                 static (scope, state, destination) => scope.DispatchSlots(state.Process.Called("sheet_relief", 16L + state.Folds), destination, [Option<MPSImage>.None], state.Paper)),
             Printing.Stage stage => Staged(stage.Sheet, stage.Wanted, extent),
-            Printing.Engraving engraving => Dispatch(engraving.Parameters(engraving.Relief.Map(static map => map.Kind.Map(height: 1u, normal: 2u)).IfNone(0u)),
-                [engraving.Picture, engraving.Palette, engraving.Relief.Map(static map => map.Picture).IfNone(Clear)]),
         };
 
     internal static Fin<KernelDispatch> Encode(Screening screening) {

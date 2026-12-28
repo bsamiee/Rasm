@@ -21,7 +21,4 @@ public closed record Printing : ProceduralField {
     public sealed record Stage(PrintedSheet Sheet, PrintStage Wanted) : Printing;
 
     public sealed record Dots(Picture Plates) : Printing;
-
-    public sealed record Engraving(Picture Picture, Picture Palette, Option<(EngravingRelief Kind, Picture Picture)> Relief,
-        Engraved_lines First, Engraved_lines Crossing, float Spacing, float Bend) : Printing;
 }

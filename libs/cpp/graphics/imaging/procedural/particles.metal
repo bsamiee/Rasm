@@ -1,12 +1,13 @@
 #include <metal_stdlib>
 
-#include "graphics/shading/aperture.h"
-#include "graphics/shading/fields.h"
-#include "graphics/shading/grid.h"
-#include "graphics/shading/hash.h"
-#include "graphics/shading/noise.h"
-#include "graphics/shading/sampling.h"
-#include "graphics/shading/scatter.h"
+#include "graphics/imaging/camera/aperture.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/scatter.h"
+#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/kernel.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/textures.h"
 #include "graphics/shading/varying.h"
 #include "particles.h"
 
@@ -85,7 +86,7 @@ inline auto mote_at(constant Particle_layer& particles, const float2 extent, con
     const auto placed = [&]() -> Mote {
         const float depth = metal::fma(slice.z, element.draw.y, slice.y);
         const float scale = metal::fast::powr(particles.depth, -depth);
-        const float rank = optical_coverage(particles.drop_range) * element.draw.w;
+        const float rank = -expm1(-particles.drop_range) * element.draw.w;
         const float drop = particles.drop_range > 0.0F ? metal::min(particles.drop_range, rank < 0.5F ? 2.0F * metal::atanh(rank / (2.0F - rank)) : -metal::precise::log(1.0F - rank)) : 1.0F;
         const float side = metal::min(extent.x, extent.y);
         const float core = side * scale * element.size * drop;

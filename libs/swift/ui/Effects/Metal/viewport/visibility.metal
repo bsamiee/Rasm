@@ -1,20 +1,31 @@
-#include "graphics/effects/viewport_operations.h"
+#include "graphics/effects/viewport.h"
 #include "graphics/imaging/analysis/pyramids.h"
-#include "graphics/shading/optics.h"
+#include "graphics/shading/light/optics.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/visibility.h"
+#include "graphics/viewport/view.h"
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Mip_grid {
+    uint2 base;
+    uint level;
+
+    auto extent() const -> uint2 { return metal::max(uint2(1U), base >> level); }
+
+    auto cell(const uint2 at) const -> uint2 { return metal::min(at >> level, extent() - 1U); }
+
+    auto bounds(const uint2 at) const -> uint4 {
+        const uint2 end = at + 1U;
+        return uint4(at << level, metal::select(end << level, base, end == extent()));
+    }
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto depth_crease(const metal::depth2d<float, metal::access::read> scene, const metal_depth_coding meters, const uint2 p, const float depth, const int radius) -> float {
-    const auto nearer = [&](const int tap) { return metal::max(depth - meters.octaves(scene.read(edge_texels, int2(p) + radius * int2(tap % 3 - 1, tap / 3 - 1), int2(0))), 0.0F); };
-    const auto average = [&](const auto... tap) { return (... + nearer(tap)) / float(sizeof...(tap)); };
-    return average(0, 1, 2, 3, 5, 6, 7, 8);
-}
-
 static inline auto reflection_distance(const metal::texture2d<float, metal::access::read> pyramid,
     const viewport::View view,
-    const shading::Ray_segment ray,
+    const Ray ray,
     const uint2 source,
     const float farthest,
     const float thickness,
@@ -38,7 +49,7 @@ static inline auto reflection_distance(const metal::texture2d<float, metal::acce
         const float2 projected = shading::on_screen(clip, size).xy;
         const float2 pixel = metal::select(projected, metal::nextafter(projected, toward), direction != 0.0F);
         const auto advanced = [&] {
-            const viewport::Mip_grid grid{size, held.mip};
+            const Mip_grid grid{size, held.mip};
             const uint2 cell = grid.cell(uint2(pixel));
             const uint4 bounds = grid.bounds(cell);
             const float nearest = pyramid.read(cell, held.mip).r;
@@ -93,54 +104,6 @@ static inline auto reflection_distance(const metal::texture2d<float, metal::acce
     output.write(float4(shading::filtered_occlusion(positions, p, filter, read)), p);
 }
 
-[[kernel]] void viewport_cavity_shade(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    const metal::texture2d<float, metal::access::read> positions [[texture(1)]],
-    const metal::texture2d<float, metal::access::read> normals [[texture(2)]],
-    const metal::texture2d<float, metal::access::read> color [[texture(3)]],
-    const constant shader_cavity& settings [[buffer(0)]],
-    const uint2 p [[thread_position_in_grid]]) {
-    const viewport::View view = viewport::View::from(settings.camera);
-    const float4 center = positions.read(p);
-    const float4 base = color.read(p);
-    const auto shade = [&] {
-        const int2 across(settings.stride, 0);
-        const float depth = view.distance(center.xyz);
-        const float3 normal = safe_normalize(normals.read(p).xyz);
-        const auto sample = [&](const int2 offset) {
-            const int2 at = int2(p) + offset;
-            const float4 point = clamped(positions, at);
-            const float difference = depth - view.distance(point);
-            const auto response = [&] {
-                const float bend = metal::dot(safe_normalize(clamped(normals, at).xyz) - normal, safe_normalize(point.xyz - center.xyz));
-                return float2(bend, metal::max(difference, 0.0F) / settings.reach);
-            };
-            return metal::abs(difference) < settings.reach ? response() : float2(0.0F);
-        };
-        const float2 measured = sample(across) + sample(-across) + sample(across.yx) + sample(-across.yx);
-        const float ridge = metal::saturate(0.5F * metal::max(measured.x, 0.0F) * settings.ridge);
-        const float valley = metal::saturate((0.5F * metal::max(-measured.x, 0.0F) + 0.25F * measured.y) * settings.valley);
-        return float4(metal::mix(base.rgb * (1.0F - valley), float3(base.a), ridge), base.a);
-    };
-    output.write(center.w > 0.0F ? shade() : base, p);
-}
-
-[[kernel]] void viewport_eye_dome_shade(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    const metal::depth2d<float, metal::access::read> scene [[texture(1)]],
-    const metal::texture2d<float, metal::access::read> color [[texture(2)]],
-    const constant shader_eye_dome& settings [[buffer(0)]],
-    const uint2 p [[thread_position_in_grid]]) {
-    const metal_depth_coding meters = settings.camera.depth;
-    const float4 base = color.read(p);
-    const float depth = meters.octaves(scene.read(p));
-    const auto shade = [&]() {
-        const float foreground = settings.far_share < 1.0F || settings.near_radius == settings.far_radius ? depth_crease(scene, meters, p, depth, settings.near_radius) : 0.0F;
-        const float surround = settings.far_share > 0.0F && settings.near_radius != settings.far_radius ? depth_crease(scene, meters, p, depth, settings.far_radius) : foreground;
-        const float gain = metal::fast::exp2(-settings.strength * metal::mix(foreground, surround, settings.far_share));
-        return float4(gain * base.rgb, base.a);
-    };
-    output.write(settings.strength > 0.0F && metal::isfinite(depth) ? shade() : base, p);
-}
-
 [[kernel]] void viewport_contact_shadow(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const metal::texture2d<float, metal::access::read> positions [[texture(1)]],
     const metal::texture2d<float, metal::access::read> normals [[texture(2)]],
@@ -158,36 +121,15 @@ static inline auto reflection_distance(const metal::texture2d<float, metal::acce
     output.write(float4(center.w > 0.0F && metal::dot(normal, light) > 0.0F ? shadow() : 0.0F), p);
 }
 
-[[kernel]] void viewport_occluded_ghost(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    const metal::texture2d<float, metal::access::read> scene [[texture(1)]],
-    const metal::texture2d<float, metal::access::read> selected [[texture(2)]],
-    const constant shader_occluded_ghost& settings [[buffer(0)]],
-    const uint2 p [[thread_position_in_grid]]) {
-    const viewport::View view = viewport::View::from(settings.camera);
-    const float4 part = selected.read(p);
-    const float depth = view.distance(scene.read(p));
-    const float part_depth = view.distance(part);
-    const float relative = (part_depth - depth) / metal::max(depth, 1e-5F);
-    const float spacing = metal::max(settings.spacing, 1.0F);
-    const auto marked = [&]() {
-        const float2 point = shading::sample_position(p) / spacing;
-        const float dotted = metal::saturate(0.5F + (settings.dot_radius - metal::fast::length(point - metal::round(point))) * spacing);
-        const auto edge = [&](const int2 axis) { return clamped(selected, int2(p) + axis * int(settings.outline)).w; };
-        return part.w * metal::max(dotted, 1.0F - metal::min(metal::min(edge(int2(1, 0)), edge(int2(-1, 0))), metal::min(edge(int2(0, 1)), edge(int2(0, -1)))));
-    };
-    const float coverage = metal::isfinite(depth) && metal::isfinite(part_depth) && relative > settings.bias ? marked() : 0.0F;
-    output.write(shading::with_coverage(settings.tint, coverage), p);
-}
-
 [[kernel, required_threads_per_threadgroup(pyramid_tile_threads, pyramid_tile_threads, 1)]] void viewport_depth_pyramid(
     const metal::array<metal::texture2d<float, metal::access::write>, pyramid_level_slots> levels [[texture(0)]],
     const metal::texture2d<float, metal::access::read> positions [[texture(pyramid_level_slots)]],
-    coherent(device) device Pyramid_scratch* const scratch [[buffer(0)]],
-    const constant metal_depth_view& camera [[buffer(1)]],
+    const constant metal_depth_view& camera [[buffer(0)]],
+    coherent(device) device Pyramid_scratch* const scratch [[buffer(2)]],
     threadgroup pyramids::Tile_memory& memory [[threadgroup(0)]],
     const uint2 group [[threadgroup_position_in_grid]],
     const uint2 position [[thread_position_in_threadgroup]]) {
-    const pyramids::Tile<pyramids::Reduction<pyramids::negated, pyramids::negated, true>> tile{levels, memory, position};
+    const pyramids::Tile tile{levels, memory, position, pyramids::Reduction::of(pyramid_reduction_least)};
     const viewport::View view = viewport::View::from(camera);
     const auto depth = [&view](const float4 point) { return float4(view.distance(point)); };
     pyramids::pyramid(tile, pyramids::texels(tile, positions, depth), texture_extent(positions), group, scratch);
@@ -202,16 +144,16 @@ static inline auto reflection_distance(const metal::texture2d<float, metal::acce
     const uint2 p [[thread_position_in_grid]]) {
     constexpr metal::sampler blurred(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear, metal::mip_filter::linear);
     const viewport::View view = viewport::View::from(settings.camera);
-    const shader_view_plane ground = settings.plane;
+    const viewport_plane ground = settings.plane;
     const float4 surface = positions.read(p);
-    const float3 orientation = metal::cross(ground.across, ground.up);
+    const float3 orientation = ground.normal();
     const float3 normal = safe_normalize(normals.read(p).xyz);
-    const bool floor = surface.w > 0.0F && metal::abs(metal::dot(surface.xyz - ground.origin, orientation)) < settings.plane_tolerance && metal::length_squared(normal) > 0.5F
+    const bool floor = surface.w > 0.0F && metal::abs(metal::dot(surface.xyz - float3(ground.origin), orientation)) < settings.plane_tolerance && metal::length_squared(normal) > 0.5F
                        && metal::abs(metal::dot(normal, orientation)) >= settings.normal_alignment;
     const float4 environment = premultiply(settings.environment);
     const auto reflected = [&]() {
         const float3 incident = view.ray(shading::sample_position(p)).direction;
-        const shading::Ray_segment ray = {shading::lifted(surface.xyz, normal, settings.normal_bias), metal::reflect(incident, normal)};
+        const Ray ray = {shading::lifted(surface.xyz, normal, settings.normal_bias), metal::reflect(incident, normal)};
         const float distance = reflection_distance(depth_pyramid, view, ray, p, settings.reach, settings.thickness, settings.steps);
         const auto shade = [&]() {
             const float3 met = ray.origin + distance * ray.direction;

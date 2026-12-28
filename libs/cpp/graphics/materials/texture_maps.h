@@ -1,6 +1,10 @@
 #pragma once
 
 #include "stage.h"
+#ifdef __METAL_VERSION__
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/surfaces/properties.h"
+#endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

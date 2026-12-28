@@ -1,1 +1,1 @@
-"""GPU drawing and framebuffer operations in Blender."""
+"""Drawings over Blender editors and into offscreen images."""

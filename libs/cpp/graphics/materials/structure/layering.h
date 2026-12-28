@@ -5,9 +5,11 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/stage.h"
-#include "graphics/shading/dual.h"
-#include "graphics/shading/noise.h"
-#include "graphics/shading/surface_location.h"
+#include "graphics/shading/fields/cellular.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/surfaces/location.h"
+#include "relief.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -51,6 +53,35 @@ typedef struct material_rhythm {
     uint32_t seed MEANING("Draw of the sequence");
 } material_rhythm;
 
+typedef struct material_accretion {
+    packed_float2 nuclei PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between the places growth started from, along the floor and across it, 0 for growth from a level floor")
+        USUAL(0.0F, 0.4F);
+    float relief PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Fall of the first bands from such a place to the hollow beside it, half the distance between them growing round domes")
+        USUAL(0.0F, 0.08F);
+    float leveling PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Growth that levels the hollows before the next floor begins, 0 for one floor alone") USUAL(0.02F, 0.6F);
+#ifdef __METAL_VERSION__
+    auto grown(const struct Strata_point floor, const uint field) const -> struct Strata_point;
+#endif
+} material_accretion;
+
+typedef enum material_contact : uint32_t { material_contact_lamina, material_contact_bed } material_contact;
+
+typedef struct material_seam {
+    float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Mean thickness of the seam on a contact") USUAL(0.0F, 0.02F);
+    float occupancy PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the contacts that hold one");
+    float reach PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance along a contact over which its seam swells and dies, or length of the lenses it broke into, 0 for a seam alike everywhere")
+        USUAL(0.0F, 0.3F);
+    float swelling PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Rise and fall of the seam along its reach over its thickness") USUAL(0.0F, 3.0F);
+    float necking PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Seam that swells gently at 0, stretched until it parted into a string of lenses at 1");
+    float suture PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Height of the teeth that pressure dissolved into the contact, 0 for a plain seam") USUAL(0.0F, 0.02F);
+    float tooth PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Width of a tooth, 0 for none") USUAL(0.0F, 0.02F);
+    float gradation PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Width over which the seam grades into its host on each side") USUAL(0.0F, 0.01F);
+    material_contact contact MEANING("Contacts it lies on");
+#ifdef __METAL_VERSION__
+    auto laid(const struct Stratigraphy_sample layers, const uint field) const -> struct Seam_sample;
+#endif
+} material_seam;
+
 typedef struct material_layering {
     material_fold folds[material_fold_generations];
     material_rhythm beds;
@@ -66,9 +97,29 @@ typedef struct material_layering {
 #ifdef __METAL_VERSION__
     auto bed(const struct Strata_point at, const struct Layer_grading graded) const -> struct Layer;
     auto graded_layer(const struct Strata_point at, const material_variation variation) const -> struct Layer;
-    auto operator()(const struct Strata_point at, const struct Layer_grading bedded, const struct Layer_grading laminated) const -> struct Stratigraphy_sample;
+    auto laminated(const struct Strata_point at, const struct Layer bed, const struct Layer_grading graded) const -> struct Stratigraphy_sample;
 #endif
 } material_layering;
+
+typedef struct material_cloud {
+    float size PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Thickness of the largest cloud across the layers, 0 for none") USUAL(0.002F, 0.5F);
+    float stretch PARAMETER(parameter_unit_one, 0.05F, 100.0F, "Length of a cloud along the layers over its thickness, below 1 for columns through them") USUAL(1.0F, 12.0F);
+    float contrast PARAMETER(parameter_unit_one, 0.0F, 3.0F, "Standard deviation of the logarithm of the content between clouds");
+    float persistence PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Strength each halving of a cloud keeps, soft clouds at 0 and wisps toward 1");
+#ifdef __METAL_VERSION__
+    auto density(const struct Strata_point at, const uint field) const -> Dual<2>;
+#endif
+} material_cloud;
+
+typedef struct material_dispersion {
+    material_variation grading MEANING("Change of the content from layer to layer");
+    material_cloud clouds MEANING("Broad clouds that drift through the layers");
+    material_cloud veils MEANING("Fine veils within them");
+    float straining PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Content gathered at unit strain over that of the resting body");
+#ifdef __METAL_VERSION__
+    auto content(const material_layering& layers, const struct Strata_point at, const Dual<2> strain, const uint field) const -> Dual<2>;
+#endif
+} material_dispersion;
 
 #ifdef __METAL_VERSION__
 
@@ -108,6 +159,21 @@ struct Strata_point {
 
     auto place() const -> Place<3, 3, true> { return {{{{along + origin.x, depth + origin.y, strike + origin.z}}}, pixel, int3(0), 0U, 0U}; }
 
+    auto surface(const uint field) const -> Place<2, 3, true> { return {{{{along + origin.x, strike + origin.z}}}, pixel, int2(0), field, 0U}; }
+
+    auto location() const -> Surface_location {
+        const metal::float3x3 axes(along.slope, depth.slope, strike.slope);
+        return {position(), pixel[0] * axes, pixel[1] * axes};
+    }
+
+    auto axes() const -> metal::float3x3 {
+        const auto step = [&](const Dual<3> level) {
+            const float3 rate = physical(level.without_unresolved_variance()).value();
+            return rate * safe_div(1.0F, metal::length_squared(rate));
+        };
+        return {step(along), step(depth), step(strike)};
+    }
+
     auto raised(const Dual<3> height, const float3 normal) const -> Strata_point {
         const auto rise = height.pulled_back(metal::float3x3(1.0F) - Dual<3>::outer(normal, normal));
         const auto moved = [&](const Dual<3> axis) { return axis + metal::dot(normal, axis.slope) * rise; };
@@ -140,10 +206,8 @@ struct Strata_point {
 
     auto drift(const float reach, const uint field) const -> Dual<3> {
         const auto wave = gradient_noise(field).scaled(safe_div(1.0F, reach));
-        const bool bent = metal::any(bulge.slope != 0.0F);
-        const auto across = along + origin.x;
-        const auto down = strike + origin.z;
-        return bent ? wave(Place<3, 3, true>{{{{across, down, bulge}}}, pixel, int3(0), 0U, 0U}) : wave(Place<2, 3, true>{{{{across, down}}}, pixel, int2(0), 0U, 0U});
+        const auto flat = surface(0U);
+        return metal::any(bulge.slope != 0.0F) ? wave(Place<3, 3, true>{{{{flat.at[0], flat.at[1], bulge}}}, pixel, int3(0), 0U, 0U}) : wave(flat);
     }
 
     auto blur(const Dual<3> level) const -> Dual<3> { return max(place().blur(level), FLT_MIN); }
@@ -174,6 +238,13 @@ struct Layer {
     int nearest;
     int index;
     uint key;
+
+    auto above() const -> Dual<3> { return nearest == index ? contact : -contact; }
+};
+
+struct Seam_sample {
+    Dual<2> share;
+    Dual<2> depth;
 };
 
 struct Stratigraphy_sample {
@@ -280,6 +351,38 @@ static inline auto restored(const material_layering layers, const Strata_point b
 }
 
 static inline auto restored(const material_layering layers, const Surface_location at) -> Strata_point { return restored(layers, undeformed(layers, at)); }
+
+inline auto material_accretion::grown(const Strata_point floor, const uint field) const -> Strata_point {
+    const float2 pitch(nuclei);
+
+    struct Growth {
+        Dual<3> reach;
+        Dual_vector<2, 3> from;
+        float base;
+    };
+
+    const auto domed = [&] {
+        constexpr float finest = 0x1p-6F;
+        const float2 flank = 2.0F * relief / pitch;
+        const float cycle = leveling > 0.0F ? leveling : 0.5F * (pitch.x + pitch.y);
+        const auto grown_from = [&](const float index) {
+            const auto place = floor.surface(branch(field, as_type<uint>(int(index)))).scaled(1.0F / pitch);
+            const auto near = Cells<Euclidean_norm, 1U>{{}, 1.0F, 0.0F}(place);
+            const auto from = Dual_vector<2, 3>::made([&](const int axis) { return place.at[axis].mapped(-near.first.from[axis] * pitch[axis], pitch[axis]); });
+            const float base = metal::fma(index, cycle, -floor.origin.y);
+            return Growth{length(Dual_vector<3, 3>{{{floor.depth - base, from[0] * flank.x, from[1] * flank.y}}}), from, base};
+        };
+        const float index = leveling > 0.0F ? metal::floor(floor.position().y / cycle) : 0.0F;
+        const Growth lower = grown_from(index);
+        const Growth crust = leveling > 0.0F && lower.reach.value > cycle ? grown_from(index + 1.0F) : lower;
+        const auto fanned = [&](const Dual<3> axis, const int lane) {
+            const Dual<3> spread = powr(cycle / max(crust.reach, finest * cycle), metal::min(flank[lane] * flank[lane], 1.0F));
+            return crust.from[lane] * spread + (axis.value - crust.from[lane].value);
+        };
+        return with<&Strata_point::along, &Strata_point::depth, &Strata_point::strike>(floor, fanned(floor.along, 0), crust.base + crust.reach, fanned(floor.strike, 1));
+    };
+    return metal::min(pitch.x, pitch.y) * relief > 0.0F ? domed() : floor;
+}
 
 // --- [DEPOSITION]
 
@@ -409,12 +512,11 @@ static inline auto dipping(const material_layering layers, const Strata_point at
 
 inline auto material_layering::bed(const Strata_point at, const Layer_grading graded) const -> Layer { return layer(beds, graded, at, branch(seed, beds.seed)); }
 
-inline auto material_layering::operator()(const Strata_point at, const Layer_grading bedded, const Layer_grading laminated) const -> Stratigraphy_sample {
-    const Layer bed = this->bed(at, bedded);
+inline auto material_layering::laminated(const Strata_point at, const Layer bed, const Layer_grading graded) const -> Stratigraphy_sample {
     const bool dipped = foreset > 0.0F && beds.thickness > 0.0F;
-    const Layer lamina = layer(laminae, laminated, dipped ? dipping(*this, at, bed) : at, branch(dipped ? bed.key : branch(seed, beds.seed), laminae.seed));
+    const Layer lamina = layer(laminae, graded, dipped ? dipping(*this, at, bed) : at, branch(dipped ? bed.key : branch(seed, beds.seed), laminae.seed));
     const Dual<3> seen = dipped ? saturate(2.0F * bed.contact / at.blur(bed.contact)) : Dual<3>(1.0F);
-    const float4 variance = log_variance(laminated.contrast);
+    const float4 variance = log_variance(graded.contrast);
     const auto grade = [&](const int axis) { return bed.grade[axis] * mix(1.0F, lamina.grade[axis], seen); };
     const auto unseen = [&](const int axis) { return bed.unseen[axis] + mix(variance[axis], lamina.unseen[axis], squared(seen)); };
     return {at, bed, lamina, Dual_vector<4, 3>::made(grade), Dual_vector<4, 3>::made(unseen)};
@@ -427,10 +529,55 @@ inline auto material_layering::graded_layer(const Strata_point at, const materia
     const float scale = bedded && laminated ? metal::rsqrt(1.0F + metal::sqrt(1.0F + contrast * contrast)) : 1.0F;
     const Layer_grading graded = Layer_grading::of({contrast * scale, variation.coherence});
     const auto fine = [&] {
-        const auto both = (*this)(at, bedded ? graded : Layer_grading{}, graded);
+        const auto both = this->laminated(at, bed(at, bedded ? graded : Layer_grading{}), graded);
         return with<&Layer::grade, &Layer::unseen>(both.lamina, both.grade, both.unseen);
     };
     return laminated ? fine() : bed(at, bedded ? graded : Layer_grading{});
+}
+
+// --- [DISPERSION]
+
+inline auto material_cloud::density(const Strata_point at, const uint field) const -> Dual<2> {
+    const auto drifting = [&] {
+        const Dual<2> drift = ruggedness(at.location(), size * float3(stretch, 1.0F, stretch), persistence, field);
+        return exp((drift - 0.5F * contrast * metal::saturate(1.0F - drift.variance)) * contrast);
+    };
+    return size * contrast > 0.0F ? drifting() : Dual<2>(1.0F);
+}
+
+inline auto material_dispersion::content(const material_layering& layers, const Strata_point at, const Dual<2> strain, const uint field) const -> Dual<2> {
+    const Dual<2> graded = grading.contrast > 0.0F ? layers.graded_layer(at, grading).grade[0].pulled_back(at.pixel) : Dual<2>(1.0F);
+    return max(graded * clouds.density(at, branch(field, 0U)) * veils.density(at, branch(field, 1U)) * (1.0F + straining * strain), 0.0F);
+}
+
+// --- [CONTACTS]
+
+inline auto material_seam::laid(const Stratigraphy_sample layers, const uint field) const -> Seam_sample {
+    const bool bedded = contact == material_contact_bed;
+    const Layer host = bedded ? layers.bed : layers.lamina;
+    const Strata_point at = layers.point;
+    const float4 draw = unit_draws(int2(host.nearest, 0), branch(field, bedded ? 0U : layers.bed.key));
+    const auto covered = [&] {
+        const auto place = at.place();
+        const auto rate = float3(safe_div(1.0F, reach));
+        const auto toothed = [&] {
+            const float2 pitch(safe_div(1.0F, tooth), 0.0F);
+            return (gradient_noise(branch(field, 1U)).scaled(pitch.xyx).shaped(smooth_step(-noise_deviation, noise_deviation))(place) - 0.5F) * suture;
+        };
+        const auto parted = [&] {
+            const Dual<3> inside = min(2.0F * Cells<Euclidean_norm, 1U>{{}, 1.0F, 0.0F}(at.surface(branch(field, as_type<uint>(host.nearest))).scaled(rate.xy)).border(), 1.0F);
+            return inside * (2.0F - inside) * (2.0F * draw.y * (1.0F + swelling));
+        };
+        const Dual<3> distance = suture > 0.0F ? host.above() - toothed() : host.above();
+        const Dual<3> swelled = necking < 1.0F ? draw.y + gradient_noise(field).scaled(rate)(place) * swelling : Dual<3>();
+        const Dual<3> level = necking > 0.0F && reach > 0.0F ? mix(swelled, parted(), necking) : swelled;
+        const Dual<3> half_width = max(level, 0.0F) * thickness;
+        const auto transition = smooth_step(-0.5F * gradation, 0.5F * gradation);
+        const auto fraction = [&](const Dual<3> edge) { return place.averaged(transition, edge); };
+        const Dual<3> share = host.resolved * saturate(fraction(distance + half_width) - fraction(distance - half_width));
+        return Seam_sample{share.pulled_back(at.pixel), (host.resolved * max(half_width - abs(distance), 0.0F)).pulled_back(at.pixel)};
+    };
+    return thickness > 0.0F && draw.x < occupancy ? covered() : Seam_sample{};
 }
 
 #endif

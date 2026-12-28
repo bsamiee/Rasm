@@ -1,14 +1,13 @@
 #include <metal_stdlib>
 
 #include "effects.hpp"
-#include "graphics/effects/marks.h"
-#include "graphics/shading/blend.h"
-#include "graphics/shading/fields.h"
-#include "graphics/shading/hash.h"
-#include "graphics/shading/lines.h"
+#include "graphics/shading/color/blending.h"
+#include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/numerics/bezier.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/sampling.h"
-#include "graphics/vector/bezier.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/textures.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -60,9 +59,9 @@ static inline auto stroke_coverage(const Stroke_fragment sample, constant Stroke
     const uint end = -local.x > end_local.x ? uint(stroke_ends_start) : uint(stroke_ends_finish);
     const bool flat = uniforms.cap == stroke_cap_flat && (sample.ends & end) != 0U;
     const float beyond = metal::max(-local.x, end_local.x);
-    const Mark side{metal::abs(local.y) - radius, 2.0F * radius, frame[1]};
-    const Mark body = flat || beyond <= 0.0F ? side : Mark::around(end == uint(stroke_ends_start) ? local : end_local, radius).turned(frame);
-    const auto cut = [&](const float reach) { return flat ? Mark{beyond - reach, INFINITY, frame[0]}.area() : 1.0F; };
+    const Shape_contour side{metal::abs(local.y) - radius, frame[1], 2.0F * radius};
+    const Shape_contour body = flat || beyond <= 0.0F ? side : Shape_contour::around(end == uint(stroke_ends_start) ? local : end_local, radius).turned(frame);
+    const auto cut = [&](const float reach) { return flat ? Shape_contour{beyond - reach, frame[0]}.area() : 1.0F; };
     const float2 areas(cut(0.0F) * body.area(), cut(uniforms.spread) * body.grown(uniforms.spread).area());
     const auto dashed = [&] {
         const float2 pad(0.0F, uniforms.spread);
@@ -190,7 +189,7 @@ static inline auto sample_stops(const device Gradient_stop* const stops, const u
     const float distance = uniforms.clip_count != 0U ? inset_distance() : metal::length(sample.plane) - uniforms.radius;
     const float edge = distance + 0.5F * rim_width;
     const float aa = metal::max(metal::fwidth(edge), 1.0F);
-    const float fill = field_coverage(edge, aa);
+    const float fill = shape_coverage(edge, aa);
     const auto interior = [&] {
         constexpr metal::sampler linear(metal::filter::linear, metal::address::clamp_to_zero);
         constexpr metal::sampler nearest(metal::filter::nearest, metal::address::clamp_to_zero);
@@ -217,11 +216,11 @@ static inline auto sample_stops(const device Gradient_stop* const stops, const u
             const float2 delta = metal::abs(sample.plane - float2(0.0F, uniforms.baseline));
             const float end = delta.x - uniforms.ruler;
             const float rule = metal::min(metal::max(end, delta.y - uniforms.weight), metal::max(metal::abs(end) - uniforms.weight, delta.y - 3.0F * uniforms.weight));
-            const float4 scale = source_over(uniforms.halo * field_coverage(rule - uniforms.spread, 1.0F), uniforms.ink * field_coverage(rule, 1.0F));
+            const float4 scale = source_over(uniforms.halo * shape_coverage(rule - uniforms.spread, 1.0F), uniforms.ink * shape_coverage(rule, 1.0F));
             return source_over(tinted, scale);
         };
         return (uniforms.annotations != inset_annotations_none ? lettered() : uniforms.ruler > 0.0F ? ruled() : tinted) * fill;
     };
-    const float4 frame = source_over(uniforms.halo * field_stroke(edge, rim_width, aa), uniforms.rim * field_stroke(edge, uniforms.width, aa));
+    const float4 frame = source_over(uniforms.halo * outline_coverage(edge, rim_width, aa), uniforms.rim * outline_coverage(edge, uniforms.width, aa));
     return uniforms.opacity * source_over(fill > 0.0F ? interior() : float4(0.0F), frame);
 }

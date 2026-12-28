@@ -1,5 +1,6 @@
 #pragma once
 
+#import <Metal/MTLCommandBuffer.h>
 #import <Metal/MTLTexture.h>
 #include <objc/NSObjCRuntime.h>
 #include <objc/objc.h>
@@ -128,7 +129,7 @@ struct Library : std::enable_shared_from_this<Library> {
 
     auto accepts(id<MTLTexture> _Nullable texture, MTLTextureUsage usage, MTLDataType value = MTLDataTypeFloat, MTLTextureType type = MTLTextureType2D) const -> bool;
 
-    auto rows(id<MTLTexture> _Nullable texture, std::uint32_t mask, MTLTextureUsage usage) const -> bool;
+    auto rows(id<MTLTexture> _Nullable texture, std::uint64_t mask, MTLTextureUsage usage) const -> bool;
 
     auto open(const material_shaders& source) -> std::expected<void, graphics::scheduling::Failure>;
 
@@ -218,12 +219,74 @@ inline auto levels_of(id<MTLTexture> _Nullable texture, std::size_t first, std::
 
 // --- [PROGRAMS]
 
+inline constexpr std::string_view weathering_stage = "material_weathering";
+
+inline auto stage_kernel(const std::string& stage, bool varied) -> scheduling::Kernel {
+    return {.name = stage, .constants = {{.index = 0U, .value = static_cast<std::uint32_t>(varied), .type = MTLDataTypeBool}}};
+}
+
+struct Program {
+    Program(const Library& held, std::vector<Node> nodes, std::size_t formed, id _Nullable owner)
+        : library{held.shared_from_this()}, backing{owner}, surfaces{std::move(nodes), formed} {}
+
+    std::shared_ptr<const Library> library;
+    id _Nullable backing;
+    Graph surfaces;
+    std::vector<std::shared_ptr<scheduling::Timing>> timings{
+        surfaces.nodes | std::views::transform([](const Node&) static { return std::make_shared<scheduling::Timing>(); }) | std::ranges::to<std::vector>()
+    };
+    std::vector<id<MTLTexture>> images{surfaces.nodes | std::views::transform(&Node::varying) | std::views::join | std::views::transform([](const material_varying& control) static {
+        return scheduling::filled(borrowed(control.field.image));
+    }) | std::views::join | std::ranges::to<std::vector>()};
+    std::vector<std::vector<std::size_t>> upstream{std::views::indices(surfaces.nodes.size() + 1U) | std::views::transform([this](std::size_t surface) {
+        std::vector<bool> used(surface + 1U);
+        used[surface] = true;
+        std::ranges::for_each(std::views::indices(surface) | std::views::reverse, [&](std::size_t index) {
+            const auto& node = surfaces.nodes[index];
+            used[node.before] = used[node.before] || used[index + 1U];
+            used[node.second] = used[node.second] || used[index + 1U];
+        });
+        return std::views::indices(surface) | std::views::filter([&](std::size_t index) { return used[index + 1U]; }) | std::ranges::to<std::vector>();
+    }) | std::ranges::to<std::vector>()};
+    std::vector<std::size_t> slots{[this] {
+        const auto count = surfaces.nodes.size();
+        auto last = std::views::indices(count + 1U) | std::ranges::to<std::vector>();
+        std::ranges::for_each(std::views::enumerate(surfaces.nodes), [&](const auto& stage) {
+            const auto& [index, node] = stage;
+            const auto use = static_cast<std::size_t>(index) + 1U;
+            last[node.before] = use;
+            last[node.second] = node.second != 0U ? use : last[node.second];
+        });
+        std::vector<std::size_t> used{};
+        std::vector<std::size_t> planned{};
+        planned.reserve(last.size());
+        std::ranges::for_each(std::views::enumerate(last), [&](const auto& life) {
+            const auto& [index, until] = life;
+            const auto free = std::ranges::find_if(used, [&](std::size_t end) { return end < static_cast<std::size_t>(index); });
+            planned.push_back(static_cast<std::size_t>(free - used.begin()));
+            auto& slot = free != used.end() ? *free : used.emplace_back();
+            slot = until;
+        });
+        return planned;
+    }()};
+
+    auto fields(auto... kinds) const {
+        return surfaces.nodes | std::views::transform(&Node::varying) | std::views::join | std::views::transform(&material_varying::field) | std::views::filter([=](const material_field& field) {
+            return (... || (field.kind == kinds));
+        });
+    }
+};
+
 auto library_of(const material_program& program [[clang::lifetimebound]]) -> const Library&;
 
 auto compile_program(const Library& library, std::vector<Node> nodes, std::size_t formed, id _Nullable backing = nil)
     -> std::expected<std::unique_ptr<material_program, std::constant_wrapper<material_program_destroy>>, graphics::scheduling::Failure>;
 
-auto rasterized(const material_program& program, const material_domain& domain, scheduling_pace pace, std::uint32_t wanted) -> std::expected<Baked_maps, graphics::scheduling::Failure>;
+auto baked(const material_program& program, const material_bake& bake, float footprint = 0.0F) -> std::expected<void, graphics::scheduling::Failure>;
+
+auto encoded(const material_program& program, const material_bake& bake, id<MTLCommandBuffer> commands) -> std::expected<void, graphics::scheduling::Failure>;
+
+auto rasterized(const material_program& program, const material_domain& domain, scheduling_pace pace, std::uint64_t wanted) -> std::expected<Baked_maps, graphics::scheduling::Failure>;
 
 // --- [DIAGNOSTICS]
 
@@ -235,5 +298,9 @@ inline auto answered(std::optional<const material_error* _Nullable&> error, std:
 }
 
 }
+
+struct material_program {
+    std::shared_ptr<const graphics::materials::Program> state;
+};
 
 #pragma clang assume_nonnull end

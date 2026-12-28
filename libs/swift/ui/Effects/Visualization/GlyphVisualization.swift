@@ -3,6 +3,7 @@ public import CoreGraphics
 public import CoreText
 internal import EffectsLayout
 internal import Foundation
+internal import Imaging
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
@@ -34,17 +35,8 @@ public struct GlyphOutline: Sendable {
     }
 
     private static func closed(_ contour: [VectorSegment], tolerance: Float) -> [(p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>, source: Int)] {
-        func finite(_ point: SIMD2<Float>) -> Bool { point.x.isFinite && point.y.isFinite }
-        let pieces = contour.enumerated().flatMap { source, segment -> [(p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>, source: Int)] in
-            switch segment {
-            case .line(let start, let end): [(start, start * 0.5 + end * 0.5, end, source)]
-            case .quadratic(let start, let control, let end): [(start, control, end, source)]
-            case .cubic(let start, let first, let second, let end) where [start, first, second, end].allSatisfy(finite):
-                VectorGeometry.quadratics(start, first, second, end, tolerance: tolerance, depth: 12).map { ($0.p0, $0.p1, $0.p2, source) }
-            case .cubic: []
-            }
-        }
-        let edges = pieces.filter { edge in (edge.p0 != edge.p2 || edge.p0 != edge.p1) && finite(edge.p0) && finite(edge.p1) && finite(edge.p2) }
+        let pieces = contour.enumerated().flatMap { source, segment in segment.quadratics(within: tolerance).map { (p0: $0.p0, p1: $0.p1, p2: $0.p2, source: source) } }
+        let edges = pieces.filter { edge in edge.p0 != edge.p2 || edge.p0 != edge.p1 }
         switch (edges.first, edges.last) {
         case (let first?, let last?) where last.p2 != first.p0:
             let middle = last.p2 * 0.5 + first.p0 * 0.5
@@ -84,7 +76,7 @@ public struct GlyphOutline: Sendable {
         return zip(runs, channels).flatMap { run, channel in
             run.flatMap { index in
                 let edge = edges[index]
-                return VectorGeometry.splitQuadraticMonotonic(edge.p0, edge.p1, edge.p2).map { ($0.p0, $0.p1, $0.p2, channel) }
+                return VectorSegment.monotonicQuadratics(from: edge.p0, control: edge.p1, to: edge.p2).map { ($0.p0, $0.p1, $0.p2, channel) }
             }
         }
     }

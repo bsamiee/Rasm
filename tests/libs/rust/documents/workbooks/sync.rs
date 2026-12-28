@@ -3,8 +3,11 @@ use core::cell::Cell;
 use core::iter;
 
 use formualizer_common::LiteralValue;
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
+use rasm_workbooks::formulas::Formula;
 use rasm_workbooks::sync::{Change, Departure, Member, Refresh, Source, SyncError};
+use rasm_workbooks::views::View;
+use rasm_workbooks::views::live::{Delta, Placement};
 use rasm_workbooks::{Changes, Field, FieldId, FieldKind, ModelError, Record, RecordId, Sheet, SheetId, Snapshot, Workbook, WorkbookId, WorkbooksError, Workspace};
 use uuid::Uuid;
 
@@ -156,7 +159,7 @@ fn source_and_workspace_stay_at_same_revision_on_a_late_error() -> Result<(), Fa
         &mut workspace, Refresh::Partial { previous: Some(1), position: 2 },
         [Ok::<_, SyncError>(quantity("A", LiteralValue::Text("invalid quantity".to_owned())))], |_| MANUAL,
     );
-    assert_matches!(rejected, Err(SyncError::Model(_)));
+    assert_matches!(rejected, Err(SyncError::Model(ModelError::Invalid { record, field: QUANTITY })) if record == id);
     assert_eq!(source, membership);
     assert_eq!(workspace.snapshot(), snapshot);
 
@@ -185,7 +188,79 @@ fn source_and_workspace_stay_at_same_revision_on_a_late_error() -> Result<(), Fa
     let empty = source.refresh(&mut workspace, Refresh::Partial { previous: Some(1), position: 2 }, iter::empty::<Result<_, Failure>>(), |_| MANUAL)?;
     assert_eq!(empty, Changes { before, after: workspace.revision(), ..Changes::default() });
     assert_eq!(source.position(), Some(&2));
-    assert_eq!(workspace.snapshot(), snapshot);
+    let committed = workspace.snapshot();
+    assert_eq!(committed.records, snapshot.records);
+    assert_eq!(committed.members, snapshot.members);
+    assert_eq!(committed.sources[&source.id()], empty.after);
+    Ok(())
+}
+
+#[test]
+fn a_saved_cursor_cannot_repeat_an_insert_after_the_workspace_commits_it() -> Result<(), Failure> {
+    let mut workspace = inventory()?;
+    let mut source = Source::new(Uuid::from_u128(10), INVENTORY, [QUANTITY]);
+    let [first, duplicate] = [11, 12].map(|id| RecordId(Uuid::from_u128(id)));
+    source.refresh(&mut workspace, Refresh::Partial { previous: None, position: 1 }, iter::empty::<Result<_, Failure>>(), |_| MANUAL)?;
+    let mut stale = source.clone();
+    let page = Refresh::Partial { previous: Some(1), position: 2 };
+    let item = quantity("B", LiteralValue::Int(7));
+    workspace.edit(|draft| draft.set(MANUAL, NOTE, LiteralValue::Text("Local stock".into())))?;
+    source.refresh(&mut workspace, page.clone(), [Ok::<_, Failure>(item.clone())], |_| first)?;
+    let committed = workspace.snapshot();
+    let mut restored = Workspace::try_from(serde_json::from_slice::<Snapshot>(&serde_json::to_vec(&committed)?)?)?;
+    [&mut workspace, &mut restored].into_iter().for_each(|data| {
+        let before = data.revision();
+        let mut replay = iter::once(Ok::<_, SyncError>(item.clone()));
+        let rejected = stale.refresh(data, page.clone(), &mut replay, |_| duplicate);
+        assert_matches!(rejected, Err(SyncError::Position(id)) if id == source.id());
+        assert_eq!((stale.position(), replay.len(), data.revision()), (Some(&1), 1, before));
+        assert_eq!(data.snapshot(), committed);
+    });
+    let selection = View { source: Some(source.id()), ..View::default() }.select(&workspace, INVENTORY)?;
+    assert_eq!(selection.rows, [first]);
+    let total = Formula { expression: "=SUM(Quantity)".into(), bindings: [("Quantity".to_owned(), QUANTITY)].into() }.compile()?;
+    assert_eq!(workspace.aggregate(selection.rows.iter().copied(), &total)?.as_serial_number(), Some(7.0));
+    Ok(())
+}
+
+#[test]
+fn a_source_view_tracks_membership_when_the_values_stay_the_same() -> Result<(), Failure> {
+    let mut workspace = inventory()?;
+    let mut source = Source::new(Uuid::from_u128(10), INVENTORY, [QUANTITY]);
+    let mut other = Source::new(Uuid::from_u128(11), INVENTORY, [QUANTITY]);
+    let [part, other_part] = [12, 13].map(|id| RecordId(Uuid::from_u128(id)));
+    let first = Refresh::Partial { previous: None, position: 1 };
+    let item = quantity("B", LiteralValue::Int(7));
+    source.refresh(&mut workspace, first.clone(), [Ok::<_, Failure>(item.clone())], |_| part)?;
+    other.refresh(&mut workspace, first, [Ok::<_, Failure>(item.clone())], |_| other_part)?;
+    let note = LiteralValue::Text("Counted by hand".into());
+    workspace.edit(|draft| draft.set(part, NOTE, note.clone()))?;
+    let view = View { source: Some(source.id()), ..View::default() };
+    let mut live = view.live(&workspace, INVENTORY)?;
+    let mut all = View::default().live(&workspace, INVENTORY)?;
+    assert_eq!(live.selection()?.rows, [part]);
+    let before = workspace.revision();
+    let left = source.refresh(
+        &mut workspace, Refresh::Complete { previous: Some(1), position: 2, absent: Departure::Leave },
+        iter::empty::<Result<_, Failure>>(), |_| MANUAL,
+    )?;
+    assert_eq!(left, Changes { before, after: workspace.revision(), members: IndexSet::from([part]), ..Changes::default() });
+    assert_eq!(live.update(&workspace, &left)?, Delta { removed: IndexSet::from([part]), ..Delta::default() });
+    assert_eq!(all.update(&workspace, &left)?, Delta::default());
+    assert_eq!(all.selection()?.rows, [MANUAL, part, other_part]);
+    assert_eq!(view.select_from(&workspace, INVENTORY, [part, other_part])?.rows, []);
+    let returned = source.refresh(&mut workspace, Refresh::Partial { previous: Some(2), position: 3 }, [Ok::<_, Failure>(item.clone())], |_| MANUAL)?;
+    assert_eq!(returned, Changes { before: left.after, after: workspace.revision(), members: IndexSet::from([part]), ..Changes::default() });
+    assert_eq!(live.update(&workspace, &returned)?, Delta {
+        placements: vec![Placement { record: part, before: None, inserted: true }], ..Delta::default()
+    });
+    assert_eq!(live.selection()?.rows, [part]);
+    assert_eq!(workspace.value(part, NOTE)?, &note);
+    let unchanged = source.refresh(&mut workspace, Refresh::Partial { previous: Some(3), position: 4 }, [
+        Change::Depart { key: "B", action: Departure::Leave }, item,
+    ].map(Ok::<_, Failure>), |_| MANUAL)?;
+    assert_eq!(unchanged, Changes { before: returned.after, after: workspace.revision(), ..Changes::default() });
+    assert_eq!(live.update(&workspace, &unchanged)?, Delta::default());
     Ok(())
 }
 

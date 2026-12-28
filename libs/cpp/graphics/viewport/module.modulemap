@@ -1,5 +1,5 @@
 module ViewportLayout {
     use ShadingLayout
-    header "reconstruction/history.h"
+    umbrella "."
     export *
 }

@@ -1,15 +1,15 @@
 #include <metal_stdlib>
 
-#include "graphics/effects/marks.h"
+#include "comparison.h"
 #include "graphics/effects/visualization.h"
-#include "graphics/shading/color.h"
-#include "graphics/shading/fields.h"
-#include "graphics/shading/hash.h"
-#include "graphics/shading/lines.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/fields/lines.h"
+#include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/sampling.h"
-#include "visualization/comparison.h"
-#include "visualization/visualization.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/textures.h"
+#include "visualization.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -59,7 +59,7 @@ static inline auto present_mean(const metal::texture2d<float, metal::access::rea
         return [=, texel = 1.0F / float2(texture_extent(picture))](const float2 shift) { return picture.sample(lookup, center + shift * texel); };
     };
     const auto divided = [&] { return metal::mix(first.sample(lookup, at), second.sample(lookup, other), comparison.behind(at, 1.0F / extent)); };
-    const auto compared = [&] { return premultiply(Color_ramp{colors, record.colors}(comparison.level(tapped(first, at), tapped(second, other)))); };
+    const auto compared = [&] { return premultiply(ramp_sample(colors, 0U, record.colors, 0.0F, comparison.level(tapped(first, at), tapped(second, other)))); };
     output.write(record.mode == shader_comparison_mode_split ? divided() : compared(), gid);
 }
 
@@ -74,7 +74,7 @@ static inline auto present_mean(const metal::texture2d<float, metal::access::rea
     const float2 pitch = float2(texture_extent(output)) / float2(texture_extent(field));
     const float2 at = pixel / pitch;
     const float2 half_cell = 0.5F * (pitch - record.gap);
-    const float coverage = metal::all(half_cell > 0.0F) ? Mark::of(rounded_box(half_cell, corner_extent(half_cell, record.corner_radius)), (metal::fract(at) - 0.5F) * pitch).area() : 0.0F;
+    const float coverage = metal::all(half_cell > 0.0F) ? Shape_contour::of(rounded_box(half_cell, corner_extent(half_cell, record.corner_radius)), (metal::fract(at) - 0.5F) * pitch).area() : 0.0F;
     const auto tile = [&] {
         const float raw = clamped(field, int2(at)).r;
         const auto hatched = [&] {
@@ -87,7 +87,7 @@ static inline auto present_mean(const metal::texture2d<float, metal::access::rea
             const float value = record.smoothing > 0.0F ? metal::mix(raw, present_mean(field, at - 0.5F), record.smoothing) : raw;
             const float progress = metal::saturate((value - record.domain.x) / record.domain.y);
             const float steps = float(metal::subsat(record.levels, 1U));
-            return Color_ramp{colors, record.colors}(steps > 0.0F ? metal::floor(progress * steps) / steps : progress);
+            return ramp_sample(colors, 0U, record.colors, 0.0F, steps > 0.0F ? metal::floor(progress * steps) / steps : progress);
         };
         return premultiply(metal::isfinite(raw) ? colored() : hatched(), coverage);
     };
@@ -127,7 +127,7 @@ static inline auto present_mean(const metal::texture2d<float, metal::access::rea
     });
     const float shade = 1.0F - record.strength * (1.0F - record.ambient) * (1.0F - safe_div(lit.x, lit.y));
     const float steepness = metal::precise::atan2(metal::length(slope), 1.0F) * (2.0F * M_1_PI_F);
-    const float4 tone = Color_ramp{colors, record.colors}(steepness);
+    const float4 tone = ramp_sample(colors, 0U, record.colors, 0.0F, steepness);
     output.write(metal::isfinite(center) ? premultiply(float4(tone.rgb * shade, tone.a)) : float4(0.0F), gid);
 }
 
@@ -192,7 +192,7 @@ static inline auto present_mean(const metal::texture2d<float, metal::access::rea
         };
         const float2 sum = float2(drawn(at), 1.0F) + (record.length > 0.0F ? traced(0U) + traced(1U) : float2(0.0F));
         const float streak = metal::saturate(0.5F + (sum.x / sum.y - 0.5F) * record.contrast * metal::sqrt(sum.y));
-        const float4 color = Color_ramp{colors, record.colors}(center.z / center.w);
+        const float4 color = ramp_sample(colors, 0U, record.colors, 0.0F, center.z / center.w);
         return premultiply(float4(color.rgb * metal::mix(1.0F - record.tint, 1.0F + record.tint, streak), color.a));
     };
     output.write(center.w > 0.0F ? colored() : float4(0.0F), gid);
@@ -222,7 +222,7 @@ static inline auto present_mean(const metal::texture2d<float, metal::access::rea
         const auto [lower, upper] = clamped_pair<1, 2>(ring, int2(int((record.head + size.x - 1U - age) % size.x), int(bin)));
         const float2 levels(lower.r, upper.r);
         const float2 held = metal::select(float2(record.lowest), levels, metal::isfinite(levels));
-        return premultiply(Color_ramp{colors, record.colors}((metal::mix(held.x, held.y, metal::fract(bin)) - record.lowest) / record.span));
+        return premultiply(ramp_sample(colors, 0U, record.colors, 0.0F, (metal::mix(held.x, held.y, metal::fract(bin)) - record.lowest) / record.span));
     };
     output.write(age < record.populated ? resolved() : float4(0.0F), gid);
 }

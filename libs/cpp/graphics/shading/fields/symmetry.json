@@ -1,0 +1,26 @@
+{
+    "plane_symmetry": {
+        "p1": { "turns": 1 },
+        "p2": { "turns": 2 },
+        "pm": { "turns": 1, "mirrored": 1, "axis": 1.5707964 },
+        "pg": { "turns": 1, "mirrored": 1, "axis": 1.5707964, "glide": [0, 0.5] },
+        "cm": { "turns": 1, "mirrored": 1, "axis": 1.5707964 },
+        "pmm": { "turns": 2, "mirrored": 1, "axis": 1.5707964 },
+        "pmg": { "turns": 2, "mirrored": 1, "axis": 1.5707964, "glide": [0.5, 0] },
+        "pgg": { "turns": 2, "mirrored": 1, "axis": 1.5707964, "glide": [0.5, 0.5] },
+        "cmm": { "turns": 2, "mirrored": 1, "axis": 1.5707964 },
+        "p4": { "turns": 4 },
+        "p4m": { "turns": 4, "mirrored": 1, "axis": 1.5707964 },
+        "p4g": { "turns": 4, "mirrored": 1, "axis": 1.5707964, "glide": [0.5, 0.5] },
+        "p3": { "turns": 3 },
+        "p3m1": { "turns": 3, "mirrored": 1, "axis": 1.5707964 },
+        "p31m": { "turns": 3, "mirrored": 1 },
+        "p6": { "turns": 6 },
+        "p6m": { "turns": 6, "mirrored": 1 },
+        "p11g": { "turns": 1, "mirrored": 1, "glide": [0.5, 0] },
+        "p11m": { "turns": 1, "mirrored": 1 },
+        "p1m1": { "turns": 1, "mirrored": 1, "axis": 1.5707964 },
+        "p2mg": { "turns": 2, "mirrored": 1, "axis": 1.5707964, "glide": [0.5, 0] },
+        "p2mm": { "turns": 2, "mirrored": 1, "axis": 1.5707964 }
+    }
+}

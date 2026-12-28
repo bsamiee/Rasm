@@ -7,7 +7,7 @@ from typing import Final, Literal, TYPE_CHECKING
 import bpy
 from expression import option, try_downcast
 
-from rasm.datablocks.rna.paths import rna_definition
+from rasm.datablocks.rna.structs import rna_definition
 from rasm.records.faults import Fault, Outcome, Reason
 
 if TYPE_CHECKING:

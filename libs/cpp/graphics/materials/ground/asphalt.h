@@ -7,8 +7,16 @@
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
+#include "graphics/materials/aggregates/matrix.h"
 #include "graphics/materials/aggregates/packing.h"
 #include "graphics/materials/structure/relief.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/distributions.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/surfaces/properties.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -43,7 +51,7 @@ inline auto material_asphalt::operator()(const Surface_state substrate) const ->
             const float along = metal::min(safe_div(track, mastic.ruts.reach), 1.0F);
             const metal::float3x3 lanes(float3(travel.x * along, -travel.y, 0.0F), float3(travel.y * along, travel.x, 0.0F), float3(0.0F, 0.0F, 1.0F));
             const Surface_location road = lanes * ground.site;
-            const Dual<2> path = ruggedness(road, track, brownian, branch(seed, 2U));
+            const Dual<2> path = ruggedness(road, track, metal::exp2(-brownian), branch(seed, 2U));
             return exp((path - 0.5F * tracking * uneven(path).seen) * tracking);
         };
         const Dual<2> traffic = (track * tracking > 0.0F ? traffic_wear_scale() : Dual<2>(1.0F)) * (wear * (1.0F + max(ground.wear, bed.compaction)));
@@ -70,7 +78,7 @@ inline auto material_asphalt::operator()(const Surface_state substrate) const ->
         const float depth = ravelling * grain > 0.0F ? -metal::log(least_share) * metal::max(grain, cracks.network.maximum_opening()) : 0.0F;
         const Fractured found = fractures(cracks, substrate.stock, 1.0F, depth);
         const Dual<2> reach = depth > 0.0F && found.presence.value > 0.0F ? found.presence * found.influence(max(grain, found.opening)) : Dual<2>();
-        const Dual<2> loosened = reach.value > 0.0F ? saturate(exceeding(ruggedness(substrate.stock, grain, brownian, branch(seed, 3U)), 0.0F) * reach) : Dual<2>();
+        const Dual<2> loosened = reach.value > 0.0F ? saturate(exceeding(ruggedness(substrate.stock, grain, metal::exp2(-brownian), branch(seed, 3U)), 0.0F) * reach) : Dual<2>();
         return fractured(cracks, found, substrate, [&](const Surface_state ground) { return sample_pavement(ground, loosened, bed_plane.moved(found)); });
     };
     return cracks.network.aperture > 0.0F && cracks.network.active() ? sample_cracked_pavement() : sample_pavement(substrate, Dual<2>(), bed_plane);

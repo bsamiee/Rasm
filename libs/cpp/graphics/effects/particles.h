@@ -2,14 +2,12 @@
 
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
-
-#include "graphics/shading/primitives.h"
 #else
 #include <simd/vector_types.h>
 #include <stdint.h>
 #endif
 
-#include "graphics/shading/color.h"
+#include "graphics/shading/color/spaces.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -142,21 +140,3 @@ static_assert(sizeof(shader_image_particle) == 32U && alignof(shader_image_parti
 static_assert(sizeof(shader_ribbon_sample) == 32U && alignof(shader_ribbon_sample) == 16U);
 static_assert(sizeof(shader_ribbon_domain) == 48U && alignof(shader_ribbon_domain) == 16U);
 static_assert(sizeof(shader_ribbon_style) == 64U && alignof(shader_ribbon_style) == 16U);
-
-#ifdef __METAL_VERSION__
-template <typename Vector>
-struct Particle_motion {
-    Vector position;
-    Vector velocity;
-
-    auto after(const float interval, const Vector acceleration, const float drag, const Vector air = Vector(0.0F)) const -> Particle_motion {
-        const float depth = drag * interval;
-        const float decay = metal::exp(-depth);
-        const float mean = shading::survival_integral(depth, decay);
-        const float fall = depth < 0.05F ? metal::fma(depth, metal::fma(depth, 1.0F / 24.0F, -1.0F / 6.0F), 0.5F) : (1.0F - mean) / depth;
-        const Vector impulse = acceleration * interval;
-        const Vector drift = velocity * mean + air * (1.0F - mean) + impulse * fall;
-        return {metal::fma(drift, interval, position), velocity * decay + air * shading::removed_share(depth, decay) + impulse * mean};
-    }
-};
-#endif

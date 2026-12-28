@@ -1,10 +1,12 @@
 #include <metal_stdlib>
 
 #include "graphics/imaging/filters/distance_transform.h"
-#include "graphics/shading/color.h"
-#include "graphics/shading/grid.h"
-#include "graphics/shading/hash.h"
-#include "graphics/shading/sampling.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/kernel.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/textures.h"
 #include "stippling.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -51,7 +53,7 @@ inline auto total(const device uint* const words) -> float { return float(words[
 [[kernel]] void stipple_labels(metal::texture2d<float, metal::access::write> labels [[texture(0)]], const constant Stippling& settings [[buffer(0)]], const device uint* const state [[buffer(2)]]) {
     const Stippling record = settings;
     const uint2 id = grid_position();
-    labels.write(flood_label(int4(state[record.pixel(id)] == 0U ? int2(-1) : int2(id), -1, -1)), id);
+    labels.write(site_label(int4(state[record.pixel(id)] == 0U ? int2(-1) : int2(id), -1, -1)), id);
 }
 
 // --- [RELAXATION]
@@ -62,7 +64,7 @@ inline auto total(const device uint* const words) -> float { return float(words[
     device metal::atomic_uint* const state [[buffer(2)]]) {
     const Stippling record = settings;
     const uint2 id = grid_position();
-    const int2 nearest = flood_sites(labels.read(id)).xy;
+    const int2 nearest = labeled_sites(labels.read(id)).xy;
     const uint weight = nearest.x >= 0 ? uint(metal::rint(darkness(record, source.read(id)) * float(UCHAR_MAX))) : 0U;
     const uint owner = weight != 0U ? record.claim(metal::atomic_load_explicit(state + record.pixel(uint2(nearest)), metal::memory_order_relaxed)) : 0U;
     const auto deposit = [&](const uint dot, const uint3 moments) {
@@ -120,7 +122,7 @@ inline auto total(const device uint* const words) -> float { return float(words[
     const uint2 id = grid_position();
     const int reach = metal::max(1, int(metal::ceil(record.greatest_radius)));
     const auto covered = [&](const int2 offset) {
-        const int2 nearest = flood_sites(clamped(labels, int2(id) + reach * offset)).xy;
+        const int2 nearest = labeled_sites(clamped(labels, int2(id) + reach * offset)).xy;
         const auto dot = [&] {
             const uint2 pixel = uint2(nearest);
             const float2 center = seeds.read(record.cell(record.claim(state[record.pixel(pixel)]))).xy;

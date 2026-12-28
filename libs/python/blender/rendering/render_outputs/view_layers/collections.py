@@ -14,10 +14,9 @@ from rasm.addons.commands.operators import Operator
 from rasm.addons.commands.placements import Placement
 from rasm.addons.commands.results import Answer, Done, Unchanged
 from rasm.addons.lifecycle.identity import Identity
-from rasm.datablocks.ids.blocks import retained, tracked
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.enums import choices, enum_choices
-from rasm.datablocks.rna.paths import rooted
+from rasm.datablocks.rna.enums import enum_items
+from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
 from rasm.editors.layout.buttons import operator_button
 from rasm.editors.layout.controls import Property
@@ -26,6 +25,7 @@ from rasm.editors.layout.rows import Layout, RowContent
 from rasm.editors.layout.sections import Section
 from rasm.editors.layout.tables import TreeTable
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.transactions import commit, remove_on_exit
 from rasm.render_outputs.view_layers.selection import layer_of
 from rasm.scene_editing.objects.collections import walked
 
@@ -34,7 +34,7 @@ from rasm.scene_editing.objects.collections import walked
 RESTRICTIONS: Final[Mapping[str, Descriptor[bpy.types.BoolProperty]]] = MappingProxyType({
     prop.identifier: Descriptor(root=bpy.types.LayerCollection, prop=prop) for prop in bpy.types.LayerCollection.bl_rna.properties if isinstance(prop, bpy.types.BoolProperty) and not prop.is_readonly
 })
-FLAGS: Final = choices((member.prop.identifier, member.prop.name, member.prop.description) for member in RESTRICTIONS.values())
+FLAGS: Final = enum_items((member.prop.identifier, member.prop.name, member.prop.description) for member in RESTRICTIONS.values())
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -54,7 +54,7 @@ class CollectionState(bpy.types.PropertyGroup):
     collection: Annotated[int, bpy.props.IntProperty(name="Collection", description="Session identifier of the collection the edit writes")]
     flag: Annotated[str, bpy.props.EnumProperty(name="Restriction", description="Restriction the edit writes", items=FLAGS)]
     value: Annotated[bool, bpy.props.BoolProperty(name="Value", description="Restriction value written")]
-    extent: Annotated[str, bpy.props.EnumProperty(name="Extent", description="Collections the edit reaches", items=enum_choices(Extent))]
+    extent: Annotated[str, bpy.props.EnumProperty(name="Extent", description="Collections the edit reaches", items=enum_items(Extent))]
 
 
 class Splitting(bpy.types.PropertyGroup):
@@ -120,7 +120,7 @@ def collection_state(call: Call[CollectionState]) -> Outcome[Answer]:
     """Set collection restriction, Ctrl to isolate, Shift to include children."""
     held = call.properties
     return (
-        rooted(bpy.types.Scene, call.context)
+        context_member(call.context, bpy.types.Scene)
         .bind(lambda scene: applied_restriction(scene, layer=held.layer, collection=held.collection, flag=RESTRICTIONS[held.flag], value=held.value, extent=Extent[held.extent]))
         .map(lambda count: Done(notes=(("INFO", f"Wrote {count} collection flags"),)) if count else Unchanged(reason="Collection flags hold requested value"))
     )
@@ -152,12 +152,12 @@ def view_layer_split(call: Call[Splitting]) -> Outcome[Answer]:
                         .map(lambda _: layer.name)
                     )
 
-                return tracked(rollback, scene.view_layers.remove, Ok(scene.view_layers.new(collection.name))).bind(configure)
+                return remove_on_exit(rollback, scene.view_layers.remove, Ok(scene.view_layers.new(collection.name))).bind(configure)
 
-            added = retained(accumulated(made(collection) for collection in scene.collection.children if collection not in isolated), rollback)
+            added = commit(accumulated(made(collection) for collection in scene.collection.children if collection not in isolated), rollback)
         return added.map(lambda names: Done(notes=tuple(("INFO", f"Added {name}") for name in names)) if names else Unchanged(reason="Each top-level collection has a layer isolating it"))
 
-    return rooted(bpy.types.Scene, call.context).bind(split)
+    return context_member(call.context, bpy.types.Scene).bind(split)
 
 
 def restriction_rows(identity: Identity) -> Outcome[tuple[RowContent, ...]]:

@@ -13,15 +13,15 @@ from rasm.addons.commands.placements import idname, Placement, PopupKind, PopupT
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.acquisitions import Classes, Tier
 from rasm.addons.registration.declarations import Acquisitions
-from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.conditions import Condition, satisfied
-from rasm.datablocks.rna.paths import rna_definition
+from rasm.datablocks.rna.structs import rna_definition
 from rasm.datablocks.rna.values import Scalar
+from rasm.editors.icons import Icon
 from rasm.editors.layout.buttons import Opens
 from rasm.editors.layout.rows import layout_method, native_row, RowDraw
 from rasm.editors.layout.sections import Section, SectionDraws, sections_in
-from rasm.editors.resources.icons import Icon
 from rasm.records.faults import accumulated, Outcome
+from rasm.records.fields import Identifier
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -109,7 +109,7 @@ class PanelCopy(msgspec.Struct, frozen=True, kw_only=True):
 
     at: FixedPlacement
     condition: Option[Condition] = NOTHING
-    key: Key | None = None
+    key: Identifier | None = None
 
 
 class Panel(msgspec.Struct, frozen=True, kw_only=True):

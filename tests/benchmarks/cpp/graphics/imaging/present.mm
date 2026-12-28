@@ -13,7 +13,7 @@
 #include "surfaces.hpp"
 
 extern "C" {
-#include "graphics/imaging/present/present.h"
+#include "graphics/imaging/presentation.h"
 }
 
 namespace bench::imaging {

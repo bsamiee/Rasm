@@ -1,4 +1,4 @@
-"""Native camera and viewport presentation controls."""
+"""Viewport shading styles and the camera command beside Blender's own viewport controls."""
 
 from collections.abc import Mapping
 from contextlib import nullcontext
@@ -7,7 +7,7 @@ from functools import partial
 from types import MappingProxyType
 from typing import Annotated, Final
 
-from bl_ui.properties_data_camera import DATA_PT_lens
+from bl_ui.space_view3d import VIEW3D_PT_shading, VIEW3D_PT_view3d_properties
 import bpy
 from expression import Error, Ok, Some
 
@@ -16,13 +16,17 @@ from rasm.addons.commands.operators import Empty, Operator
 from rasm.addons.commands.results import Answer, Done, Unchanged
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.resources import Resource
-from rasm.datablocks.operators import dotted
-from rasm.datablocks.rna.enums import enum_choices
-from rasm.datablocks.rna.paths import RnaPath, Struct
+from rasm.datablocks.rna.conditions import Equals
+from rasm.datablocks.rna.descriptors import Descriptor
+from rasm.datablocks.rna.enums import enum_items
+from rasm.datablocks.rna.paths import RnaPath
+from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import written
+from rasm.editors.elements.menus import Append
+from rasm.editors.layout.buttons import OperatorButton
 from rasm.editors.layout.rows import Layout
-from rasm.editors.screens.areas import AreaRef, Located
+from rasm.editors.screens.areas import AreaRef, EditorArea
 from rasm.editors.screens.arrangements import EditorState
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.scene_editing.viewport.capture import viewport_camera
@@ -35,7 +39,7 @@ _STYLES: Final = Resource[dict[AreaRef, EditorState]](made=lambda _identity: nul
 
 
 class Style(Enum):
-    """Viewport-only Workbench recipes."""
+    """Shading settings of one viewport, and the return to what it had."""
 
     CLAY = MappingProxyType({
         "type": "SOLID",
@@ -76,7 +80,7 @@ class Style(Enum):
 class Styled(bpy.types.PropertyGroup):
     """A viewport style applied to the active 3D editor."""
 
-    style: Annotated[str, bpy.props.EnumProperty(name="Viewport Style", description="Change only the active viewport's display", items=enum_choices(Style))]
+    style: Annotated[str, bpy.props.EnumProperty(name="Viewport Style", description="Change only the active viewport's display", items=enum_items(Style))]
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -89,7 +93,7 @@ def set_view_style(call: Call[Styled]) -> Outcome[Answer]:
         return Error(Fault.of(Reason.UNMET, "Viewport Style", member="3D View"))
     choice = Style[call.properties.style]
 
-    def applied(at: Located, key: AreaRef, settings: EditorState) -> Outcome[Answer]:
+    def applied(at: EditorArea, key: AreaRef, settings: EditorState) -> Outcome[Answer]:
         history = _STYLES[call.identity]
         original = dict(history.get(key, EditorState()).values)
         target = EditorState(values=tuple((original | dict(settings.values)).items()))
@@ -104,7 +108,7 @@ def set_view_style(call: Call[Styled]) -> Outcome[Answer]:
 
         return target.applied(at).map(lambda held: held.map(remembered).default_value(Unchanged(reason="3D View no longer available")))
 
-    return Located.current(call.context).bind(
+    return EditorArea.current(call.context).bind(
         lambda at: at.ref.to_result_with(lambda: Fault.of(Reason.ABSENT, at.area, member="viewport")).bind(
             lambda key: EditorState.of(bpy.types.SpaceView3D, choice.settings).bind(partial(applied, at, key))
         )
@@ -126,41 +130,18 @@ def render_from_viewport_camera(call: Call[Empty]) -> Outcome[Answer]:
             return Error(Fault.of(Reason.UNMET, "Render Camera", member="3D View and scene"))
 
 
-def _camera_controls(identity: Identity, layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context) -> None:
-    match context.scene, context.space_data:
-        case bpy.types.Scene() as scene, bpy.types.SpaceView3D() as space:
-            owner, title = (space, "Viewport Camera") if space.use_local_camera else (scene, "Scene Camera")
-        case _:
-            return
-
-    layout.prop(space, "use_local_camera", text="Local Camera")
-    layout.prop(owner, "camera", text=title)
-    layout.operator_context = "EXEC_REGION_WIN"
-    actions = layout.row(align=True)
-    actions.operator(dotted(bpy.ops.view3d.view_camera), text="Camera View", icon="CAMERA_DATA")
-    actions.operator(dotted(bpy.ops.view3d.camera_to_view), text="", icon="CON_CAMERASOLVER")
-    camera_object = owner.camera
-    if camera_object is None or not isinstance(camera := camera_object.data, bpy.types.Camera):
-        return
-    if camera_object != scene.camera:
-        layout.operator(identity.name(bpy.types.Operator, render_from_viewport_camera.key), text="Use as Scene Camera", icon="RENDER_STILL")
-    lens = layout.row(align=True)
-    lens.prop(camera, "type", text="Projection")
-    lens.context_pointer_set("camera", camera)
-    lens.context_pointer_set("object", camera_object)
-    lens.popover(panel=DATA_PT_lens.__name__, text="Lens")
-
-
-def _styles(identity: Identity, layout: bpy.types.UILayout, _holder: Struct, _context: bpy.types.Context) -> None:
+def _styles(identity: Identity, layout: bpy.types.UILayout, _holder: BpyStruct, _context: bpy.types.Context) -> None:
     grid = layout.grid_flow(row_major=True, columns=2, even_columns=True, align=True)
     grid.operator_enum(identity.name(bpy.types.Operator, set_view_style.key), "style")
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-styles: Final = Layout(builder=Some(lambda identity: Ok((partial(_styles, identity),))), prerequisites=(_STYLES, set_view_style))
-camera_controls: Final = Layout(builder=Some(lambda identity: Ok((partial(_camera_controls, identity),))), prerequisites=(render_from_viewport_camera,))
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["camera_controls", "styles"]
+rows: Final = (
+    Append(target=VIEW3D_PT_shading, rows=(Layout(builder=Some(lambda identity: Ok((partial(_styles, identity),))), prerequisites=(_STYLES, set_view_style)),)),
+    Append(
+        target=VIEW3D_PT_view3d_properties,
+        rows=(OperatorButton(target=render_from_viewport_camera, keywords={"text": "Use as Scene Camera"}),),
+        condition=Some(Equals(descriptor=Descriptor.of(bpy.types.SpaceView3D, ("use_local_camera",), bpy.types.BoolProperty))),
+    ),
+)

@@ -399,23 +399,8 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
             from completed in Completed(stream).Uninterrupted
             select completed).Bracket();
 
-    public IO<IMTLBuffer> AtlasDonors(IMTLTexture properties, PixelExtent extent, float radius) {
-        nuint bytes = (nuint)extent.Width * (nuint)extent.Height * sizeof(uint);
-        uint squared = uint.CreateSaturating((double)radius * radius);
-        return from donors in CommandStream.Shared(Device, bytes)
-               from built in (from stream in use(Opened())
-                              from offsets in use(IO.lift(() => Textures.Private(bytes)))
-                              from sites in use(IO.lift(() => Textures.Private(bytes)))
-                              from swept in Threads(stream, "atlas_rows", new MTLSize(extent.Height, 2, 1), extent.Width, squared, 3, [(offsets, 0u)], Some(properties))
-                              from located in Threads(stream, "atlas_nearest", new MTLSize(extent.Width, 1, 1), extent.Height, squared, 3,
-                                  [(offsets, 0u), (sites, 1u), (donors, 2u)], Some(properties))
-                              from completed in Completed(stream).Uninterrupted
-                              select completed).Bracket()
-               select donors;
-    }
-
-    private static IO<Unit> Threads<T>(CommandStream stream, string kernel, MTLSize threads, long units, T values, nuint slot,
-        Seq<(IMTLBuffer Buffer, uint Slot)> buffers, Option<IMTLTexture> read = default) where T : unmanaged {
+    internal static IO<Unit> Threads<T>(CommandStream stream, string kernel, MTLSize threads, long units, T values, nuint slot,
+        Seq<(IMTLBuffer Buffer, uint Slot)> buffers, Option<IMTLTexture> image = default) where T : unmanaged {
         KernelDispatch dispatch = Parameters.NoArguments.Called(kernel, units);
         return (from pipeline in use(stream.Pipelines.Kernel(dispatch))
                 from pieces in IO.lift(dispatch.Pieces(stream, pipeline.Value, new MTLRegion(default, threads)))
@@ -424,7 +409,7 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
                     return stream.RootCommandBuffer.ComputeCommandEncoder;
                 }, pass => {
                     pass.SetComputePipelineState(pipeline.Value.State);
-                    read.Iter(texture => pass.SetTexture(texture, 0));
+                    image.Iter(texture => pass.SetTexture(texture, 0));
                     buffers.Iter(bound => pass.SetBuffer(bound.Buffer, 0, bound.Slot));
                     ArgumentSlots arguments = ArgumentSlots.Of(pass);
                     arguments.Inline([values], slot);

@@ -8,22 +8,22 @@ lazy from itertools import pairwise
 lazy import math
 lazy import unicodedata
 
+from rasm.typography.faces.coverage import Coverage
 lazy from expression import Ok
 lazy from fontTools.misc.transform import Offset, Scale
 lazy from fontTools.unicodedata import Blocks
 lazy import msgspec
 lazy import numpy
-lazy from scipy.special import cosdg, sindg
-
-from rasm.typography.faces.coverage import Coverage
-from rasm.typography.faces.declaration import Arrangement, Code, Derived, Foot, Script
-from rasm.typography.rules import measures
-lazy from rasm.records.faults import Outcome
 lazy from rasm.typography.faces.glyphs import Component, Glyph, Mark, Point, Side, Source
-lazy from rasm.typography.faces.joining import Joining, Joinings
 lazy from rasm.typography.faces.layout import Ligatures, Lookups, Single
 lazy from rasm.typography.faces.names import Form, GlyphName
 lazy from rasm.typography.outlines import measure, paths
+lazy from scipy.special import cosdg, sindg
+
+from rasm.typography.faces.declaration import Arrangement, Code, Derived, Foot, Script
+from rasm.typography.rules import measures
+lazy from rasm.records.faults import Outcome
+lazy from rasm.typography.faces.joining import Joining, Joinings
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

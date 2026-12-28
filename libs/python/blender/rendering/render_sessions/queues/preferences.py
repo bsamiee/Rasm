@@ -2,6 +2,7 @@
 
 import datetime
 from functools import partial
+import shlex
 import threading
 from typing import Annotated, Final
 
@@ -10,15 +11,15 @@ from expression import Option, Some
 from expression.extra.result import catch
 import numpy
 
-from rasm.datablocks.rna.enums import case_choices
+from rasm.datablocks.rna.enums import enum_items
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.render_jobs.queues.notices import Endpoint, Listener
-from rasm.render_jobs.workers.supervision import LocalMachine
+from rasm.render_jobs.workers.supervision import Machine
 from rasm.render_jobs.workers.targets import JobFile, Renderon, Target
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-TARGET_CHOICES: Final = case_choices(Target)
+TARGET_CHOICES: Final = enum_items(Target)
 
 DEFAULT_TARGET: Final = TARGET_CHOICES[0][4]
 
@@ -49,8 +50,12 @@ class QueuePreferences(bpy.types.PropertyGroup):
             get_transform=lambda _owner, value, _is_set: next((number for _, _, _, _, number in TARGET_CHOICES if number == value), DEFAULT_TARGET),
         ),
     ]
-    retries: Annotated[int, bpy.props.IntProperty(name="Retries", description="Restarts of crashed render from remaining frames", min=0, default=LocalMachine().retries)]
-    sampled: Annotated[bool, bpy.props.BoolProperty(name="Sampled", description="Render first two frames of each ready job before others", default=LocalMachine().sampled)]
+    retries: Annotated[int, bpy.props.IntProperty(name="Retries", description="Restarts of crashed render from remaining frames", min=0, default=Machine().retries)]
+    sampled: Annotated[bool, bpy.props.BoolProperty(name="Sampled", description="Render first two frames of each ready job before others", default=Machine().sampled)]
+    machine: Annotated[
+        str, bpy.props.StringProperty(name="Machine Command", description="Program that runs a shell line on another machine with the same file paths, as in ssh render-01, this machine when empty")
+    ]
+    machine_blender: Annotated[str, bpy.props.StringProperty(name="Machine Blender", description="Blender program on that machine, the path of this one when empty")]
     executable: Annotated[str, bpy.props.StringProperty(name="B-Renderon", description="B-Renderon program, queue file alone when empty", subtype="FILE_PATH")]
     blender: Annotated[str, bpy.props.StringProperty(name="B-Renderon Blender", description="B-Renderon name of rendering Blender", default=Renderon().blender)]
     folder: Annotated[str, bpy.props.StringProperty(name="Job Folder", description="Job file folder, extension folder when empty", subtype="DIR_PATH")]
@@ -77,7 +82,7 @@ class QueuePreferences(bpy.types.PropertyGroup):
             case JobFile.__name__:
                 return JobFile(folder=bpy.path.abspath(self.folder) or None, command=bpy.path.abspath(self.command) or None)
             case _:
-                return LocalMachine(retries=self.retries, sampled=self.sampled)
+                return Machine(command=tuple(shlex.split(self.machine)), blender=self.machine_blender or None, retries=self.retries, sampled=self.sampled)
 
     @property
     def listener(self) -> Outcome[Listener]:

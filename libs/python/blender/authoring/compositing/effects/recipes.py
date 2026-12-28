@@ -17,15 +17,14 @@ from rasm.compositing.effects.inputs import captured, rebased, regrouped, restor
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import Entry
 from rasm.compositing.effects.registration import SceneEffects
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.ids.blocks import retained
-from rasm.datablocks.ids.marks import Key
+from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.limits import storable_text
 from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, paired
-from rasm.records.fields import Name
+from rasm.records.faults import accumulated, combined, Fault, Outcome
+from rasm.records.fields import Identifier, Name
+from rasm.records.transactions import commit
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -36,7 +35,7 @@ class Valued[T](msgspec.Struct, frozen=True, omit_defaults=True, rename={"_struc
 
     _structure: T
     values: Snapshot | None = None
-    prefix: Key = ""
+    prefix: Identifier = ""
     enables: frozenset[Enabled] = frozenset(Enabled)
 
     @property
@@ -49,7 +48,7 @@ class Valued[T](msgspec.Struct, frozen=True, omit_defaults=True, rename={"_struc
         """Captured input values, absent on a stock preset."""
         return option.of_optional(self.values)
 
-    def rebased(self, prefix: Key) -> Option[Snapshot]:
+    def rebased(self, prefix: Identifier) -> Option[Snapshot]:
         """Returns the captured values at the item keys under `prefix` in place of their own."""
         return self.captured.map(lambda values: rebased(values, (self.prefix, prefix)))
 
@@ -60,10 +59,8 @@ class Valued[T](msgspec.Struct, frozen=True, omit_defaults=True, rename={"_struc
 def recorded(rows: SceneEffects, identity: Identity, scene: bpy.types.Scene) -> Outcome[dict[Name, Valued[Entry]]]:
     """Reads owned entry records, input values, and enables by name in stack order."""
     return accumulated(
-        combined(
-            lambda structure, values: (held.entry.name, Valued(structure, values=values, enables=frozenset(enabled for enabled in Enabled if enabled.descriptor.read(held.entry) is True))),
-            held.row.read(identity, held.entry),
-            captured(identity, held.entry),
+        combined(held.row.read(identity, held.entry), captured(identity, held.entry)).map(
+            lambda structure, values: (held.entry.name, Valued(structure, values=values, enables=frozenset(enabled for enabled in Enabled if enabled.descriptor.read(held.entry) is True)))
         )
         for held in rows.owned(identity, scene)
     ).map(dict[Name, Valued[Entry]])
@@ -82,7 +79,7 @@ def applied(rows: SceneEffects, identity: Identity, scene: bpy.types.Scene, reci
         prop = Descriptor.of(bpy.types.SceneCompositorEffect, ("name",), bpy.types.StringProperty).prop
         names = accumulated(
             storable_text(prop, name).bind(
-                lambda _: Error(Fault.of(HostReason.TAKEN, name, member=scene.compositor_effects[name])) if name not in current and name in scene.compositor_effects else Ok(None)
+                lambda _: Error(Fault.of(BlenderReason.TAKEN, name, member=scene.compositor_effects[name])) if name not in current and name in scene.compositor_effects else Ok(None)
             )
             for name in requested
         )
@@ -98,7 +95,7 @@ def applied(rows: SceneEffects, identity: Identity, scene: bpy.types.Scene, reci
 
             def written_entry(name: Name, val: Valued[Entry], row: CompositorEffect) -> Outcome[bpy.types.SceneCompositorEffect]:
                 return revised(name, val, row).bind(
-                    lambda entry: paired(val.captured.map(partial(restored, identity, entry)).default_value(Ok(False)), Enabled.applied(entry, val.enables)).map(lambda _: entry)
+                    lambda entry: combined(val.captured.map(partial(restored, identity, entry)).default_value(Ok(False)), Enabled.applied(entry, val.enables)).map(lambda *_: entry)
                 )
 
             def arranged(placed: tuple[bpy.types.SceneCompositorEffect, ...]) -> Outcome[None]:
@@ -119,7 +116,7 @@ def applied(rows: SceneEffects, identity: Identity, scene: bpy.types.Scene, reci
             return (
                 Ok(None)
                 if not requested
-                else retained(joined(write, names, accumulated(rows.offering(type(val.structure.record)) for val in requested.values()), accumulated(map(rows.offering, retired))), rollback)
+                else commit(combined(names, accumulated(rows.offering(type(val.structure.record)) for val in requested.values()), accumulated(map(rows.offering, retired))).bind(write), rollback)
             )
 
     return recorded(rows, identity, scene).bind(merged)

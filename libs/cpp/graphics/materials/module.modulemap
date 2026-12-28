@@ -3,8 +3,20 @@ module MaterialsLayout {
     use SchedulingLayout
     use ShadingLayout
     umbrella "."
-    exclude header "library.hpp"
-    exclude header "lit_texel.h"
+    exclude header "baking/delivery.hpp"
+    exclude header "baking/domain.hpp"
+    exclude header "baking/erosion.hpp"
+    exclude header "baking/memory.hpp"
+    exclude header "baking/placement.hpp"
+    exclude header "baking/regions.hpp"
+    exclude header "baking/seams.hpp"
+    exclude header "baking/stages.hpp"
+    exclude header "baking/surveys.hpp"
+    exclude header "baking/windows.hpp"
+    exclude header "catalog.hpp"
     exclude header "interface_digest.h"
+    exclude header "library.hpp"
+    exclude header "lists.hpp"
+    exclude header "records.hpp"
     export *
 }

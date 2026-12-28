@@ -6,6 +6,7 @@ internal import Encoding
 internal import Foundation
 public import Keyboard
 internal import MemberwiseInit
+internal import Processes
 public import Pointer
 internal import WindowServer
 
@@ -223,6 +224,7 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         public struct InputDelivery: Encodable, Equatable, Sendable {
             public let posted: Int
             public let processReceipt: Bool
+            public let receivedEvent: Int?
             public let uncertain: Bool
         }
 
@@ -297,6 +299,7 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         public internal(set) var route: InputRoute?
         public internal(set) var inputDelivery: InputDelivery?
         public internal(set) var tried: [Attempt] = []
+        public internal(set) var observationFailure: AutomationError?
         public internal(set) var activation: ApplicationSession.ActivationState?
         public internal(set) var popUps: [PopUp] = []
         public internal(set) var scrolled: Scrolled?
@@ -350,7 +353,8 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         var window: CGWindowID?
         var plan: ExecutionPlan
         var tried: [StepOutcome.Attempt] = []
-        var focus: (element: Element, selection: Selection?, prepared: Bool)?
+        var observationFailure: AutomationError?
+        var focus: (element: Element, selection: Selection?)?
         var needsPromotion = false
         var frame: CGRect?
         var restored: AutomationError?
@@ -366,6 +370,7 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         let clickState: Int64
         let route: InputRoute
         let window: WindowRecord
+        let receiver: ProcessInstance
         let release: InputRoute.Release
     }
 

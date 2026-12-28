@@ -1,4 +1,5 @@
-#include "graphics/shading/grid.h"
+#include "graphics/shading/kernel.h"
+#include "graphics/shading/numerics/iteration.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

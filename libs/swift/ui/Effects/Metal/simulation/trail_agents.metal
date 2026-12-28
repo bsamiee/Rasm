@@ -1,7 +1,8 @@
 #include <metal_stdlib>
 
-#include "coverage.h"
-#include "graphics/shading/fields.h"
+#include "graphics/effects/effect.h"
+#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/numerics/special_functions.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -111,5 +112,5 @@ constexpr constant uint placement_attempts = 8U;
     const float diffuse = decay_diffusion.y > 0.0F && radius > 0.0F ? diffused_level() : current;
     const float level = metal::fma(diffuse, decay_diffusion.x, float(deposits[gid.y * size.x + gid.x]) / deposit_units);
     diffused.write(float4(level), gid);
-    output.write(premultiply(tint, optical_coverage(level)), gid);
+    output.write(premultiply(tint, -expm1(-level)), gid);
 }

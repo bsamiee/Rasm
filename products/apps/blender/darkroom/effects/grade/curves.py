@@ -4,7 +4,7 @@ from bisect import bisect_left
 from collections.abc import Callable, Mapping
 from functools import partial
 from itertools import chain, groupby
-from typing import ClassVar, Final, override
+from typing import Annotated, ClassVar, Final, override
 
 import bpy
 from expression import Error, NOTHING, Option, option, Some
@@ -25,16 +25,18 @@ from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.inputs import grouped
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, Mix
-from rasm.datablocks.ids.marks import Key, Mark
-from rasm.datablocks.rna.paths import rooted
+from rasm.datablocks.ids.ownership import OwnershipTag
+from rasm.datablocks.rna.structs import context_member
 from rasm.nodes.controls.curves import CurveAxes, CurvePoints, Points
 from rasm.nodes.expressions.terms import Expr, math, rgba, Scalar
+from rasm.nodes.interfaces.ports import Fixed
 from rasm.nodes.interfaces.records import item_key
 from rasm.nodes.trees.ownership import OwnedNodes
 from rasm.rasters.analysis.metering import Samples
 from rasm.rasters.color.processors import converted, lin_to_log, luma
 from rasm.rasters.files.images import ImageFile
-from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.fields import Identifier
 from rasm.render_sessions.editors.viewers import READ
 
 from .colorimetry import unread
@@ -61,7 +63,7 @@ class Knot(msgspec.Struct, frozen=True, kw_only=True, array_like=True):
 class Curve(msgspec.Struct, frozen=True, kw_only=True):
     """Knot curve of a grade under the name of its OCIO curve: its input and output bounds, its most knots, and the native editor holding it in the editor's own axes."""
 
-    key: Key
+    key: Identifier
     inputs: tuple[float, float]
     outputs: tuple[float, float]
     knots: int
@@ -85,7 +87,7 @@ class CurveGrade(CompositorRecord, frozen=True, kw_only=True):
     """Knot curves of one OCIO linear curve grade, one per row, refused at decode outside their rows' bounds or when OCIO rejects the grade."""
 
     rows: ClassVar[tuple[Curve, ...]]
-    curves: tuple[Knots, ...]
+    curves: Annotated[tuple[Knots, ...], Fixed]
 
     def __post_init__(self) -> None:
         """Refuses curves outside their rows' bounds, then a grade OCIO refuses."""
@@ -111,7 +113,7 @@ class CurveGrade(CompositorRecord, frozen=True, kw_only=True):
         """Native transform that evaluates one spline."""
         raise NotImplementedError
 
-    def graded(self, shell: GraphInputs, held: Mapping[Key, Points]) -> Outcome[Expr]:
+    def graded(self, shell: GraphInputs, held: Mapping[Identifier, Points]) -> Outcome[Expr]:
         """Lowers sampled splines into the grade's color operation."""
         raise NotImplementedError
 
@@ -124,7 +126,7 @@ class Curves(CurveGrade, frozen=True, kw_only=True):
     """Maps RGB channels, then all channels, on OCIO's scene-linear stop axis."""
 
     rows: ClassVar[tuple[Curve, ...]] = tuple(Curve(key=key, inputs=STOPS, outputs=STOPS, knots=15, node=bpy.types.CompositorNodeCurveRGB) for key in ("red", "green", "blue", "master"))
-    curves: tuple[Knots, ...] = msgspec.convert(tuple(tuple(getattr(NEUTRAL_RGB, row.key).getControlPoints()) for row in rows), tuple[Knots, ...], from_attributes=True)
+    curves: Annotated[tuple[Knots, ...], Fixed] = msgspec.convert(tuple(tuple(getattr(NEUTRAL_RGB, row.key).getControlPoints()) for row in rows), tuple[Knots, ...], from_attributes=True)
 
     @property
     @override
@@ -145,12 +147,12 @@ class Curves(CurveGrade, frozen=True, kw_only=True):
         operation.setBypassLinToLog(True)
         return operation
 
-    def located(self, config: PyOpenColorIO.Config, mean: NDArray[numpy.float32], held: Mapping[Key, Points]) -> Outcome[dict[Key, float]]:
+    def located(self, config: PyOpenColorIO.Config, mean: NDArray[numpy.float32], held: Mapping[Identifier, Points]) -> Outcome[dict[Identifier, float]]:
         """Channel inputs at the mean's stops, the master input at the stops of the channel-graded mean's luminance."""
         *channels, master = (row.key for row in self.rows)
         log, raw = lin_to_log(), PyOpenColorIO.Config()
 
-        def solved(entering: NDArray[numpy.float32], weights: NDArray[numpy.float64]) -> Outcome[dict[Key, float]]:
+        def solved(entering: NDArray[numpy.float32], weights: NDArray[numpy.float64]) -> Outcome[dict[Identifier, float]]:
             graded = numpy.asarray([read_table(held[name], float(level)) for name, level in zip(channels, entering)], dtype=numpy.float32)
             return (
                 converted(raw, PyOpenColorIO.GroupTransform([log], direction=PyOpenColorIO.TRANSFORM_DIR_INVERSE), graded)
@@ -158,15 +160,15 @@ class Curves(CurveGrade, frozen=True, kw_only=True):
                 .map(lambda stops: dict(zip(channels, map(float, entering))) | {master: float(stops[0])})
             )
 
-        return joined(solved, converted(raw, log, mean), luma(config))
+        return combined(converted(raw, log, mean), luma(config)).bind(solved)
 
     @override
-    def graded(self, shell: GraphInputs, held: Mapping[Key, Points]) -> Outcome[Expr]:
+    def graded(self, shell: GraphInputs, held: Mapping[Identifier, Points]) -> Outcome[Expr]:
         """Applies channel tables, then the master table, on the stop axis."""
         low, high = STOPS
         flat: Points = ((low, low), (high, high))
 
-        def table(key: Key, image: Expr, maps: tuple[Points, Points, Points, Points]) -> Expr:
+        def table(key: Identifier, image: Expr, maps: tuple[Points, Points, Points, Points]) -> Expr:
             return Expr(
                 kind=bpy.types.CompositorNodeCurveRGB,
                 inputs=(("Image", image),),
@@ -206,7 +208,7 @@ class HueCurves(CurveGrade, frozen=True, kw_only=True):
         )
     )
     hue_hue, hue_sat, hue_lum, lum_sat, sat_sat, lum_lum, sat_lum = rows
-    curves: tuple[Knots, ...] = msgspec.convert(tuple(tuple(getattr(NEUTRAL_HUE, row.key).getControlPoints()) for row in rows), tuple[Knots, ...], from_attributes=True)
+    curves: Annotated[tuple[Knots, ...], Fixed] = msgspec.convert(tuple(tuple(getattr(NEUTRAL_HUE, row.key).getControlPoints()) for row in rows), tuple[Knots, ...], from_attributes=True)
 
     @property
     @override
@@ -230,11 +232,11 @@ class HueCurves(CurveGrade, frozen=True, kw_only=True):
         grade.setDrawCurveOnly(drawcurveonly=True)
         return PyOpenColorIO.GradingHueCurveTransform(values=grade, style=PyOpenColorIO.GRADING_LIN)
 
-    def located(self, _config: PyOpenColorIO.Config, mean: NDArray[numpy.float32], held: Mapping[Key, Points]) -> Outcome[dict[Key, float]]:
+    def located(self, _config: PyOpenColorIO.Config, mean: NDArray[numpy.float32], held: Mapping[Identifier, Points]) -> Outcome[dict[Identifier, float]]:
         """Hue inputs at the mean's hue, luma inputs at its luma stops, saturation input at its saturation, and the luma-gain input at the saturation the grade outputs."""
         raw = PyOpenColorIO.Config()
 
-        def at(hue: float, saturation: float, stop: float) -> dict[Key, float]:
+        def at(hue: float, saturation: float, stop: float) -> dict[Identifier, float]:
             inputs = {self.hue_hue.key: hue, self.hue_sat.key: hue, self.hue_lum.key: hue, self.lum_sat.key: stop, self.sat_sat.key: saturation, self.lum_lum.key: stop}
             gains = (max(0.0, read_table(held[row.key], inputs[row.key])) for row in (self.sat_sat, self.lum_sat, self.hue_sat))
             return inputs | {self.sat_lum.key: float(numpy.prod(tuple(gains)))}
@@ -244,7 +246,7 @@ class HueCurves(CurveGrade, frozen=True, kw_only=True):
         )
 
     @override
-    def graded(self, shell: GraphInputs, held: Mapping[Key, Points]) -> Outcome[Expr]:
+    def graded(self, shell: GraphInputs, held: Mapping[Identifier, Points]) -> Outcome[Expr]:
         """Maps HSY through the curve tables in OCIO's saturation then luma order."""
 
         def table(row: Curve, level: Scalar) -> Expr:
@@ -283,10 +285,10 @@ def read_table(table: Points, level: float) -> float:
     return float(numpy.interp(level, inputs, outputs))
 
 
-def tables(record: CurveGrade) -> Outcome[dict[Key, Points]]:
+def tables(record: CurveGrade) -> Outcome[dict[Identifier, Points]]:
     """Samples each curve's spline over its input bounds through its transform's processor on an isolated config."""
     raw = PyOpenColorIO.Config()
-    return accumulated(curved(raw, record.alone(held), row.inputs).map(lambda channels: (row.key, channels[0])) for row, held in zip(record.rows, record.splines)).map(dict[Key, Points])
+    return accumulated(curved(raw, record.alone(held), row.inputs).map(lambda channels: (row.key, channels[0])) for row, held in zip(record.rows, record.splines)).map(dict[Identifier, Points])
 
 
 def rebuilt(record: Grades, curves: tuple[Knots, ...]) -> Outcome[Grades]:
@@ -321,10 +323,10 @@ def editors(record: CurveGrade) -> tuple[Expr, ...]:
 def revised(identity: Identity, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, change: Callable[[Grades], Outcome[Grades]], /) -> Outcome[bool]:
     """Writes `change` of an entry's record through the curve effect owning it, answering whether the entry changed."""
 
-    def selected(mark: Mark) -> Option[CompositorEffect[Curves] | CompositorEffect[HueCurves]]:
+    def selected(mark: OwnershipTag) -> Option[CompositorEffect[Curves] | CompositorEffect[HueCurves]]:
         return option.of_optional(next((effect for effect in (curves, hue_curves) if any(owner.key == mark.key for owner in effect.ownerships)), None))
 
-    effect = option.of_optional(entry.node_group).bind(partial(Mark.read, identity.manifest.id)).bind(selected).to_result_with(partial(Fault.of, Reason.ABSENT, entry, member="curve grade"))
+    effect = option.of_optional(entry.node_group).bind(partial(OwnershipTag.read, identity.manifest.id)).bind(selected).to_result_with(partial(Fault.of, Reason.ABSENT, entry, member="curve grade"))
     return effect.bind(lambda held: held.revised(identity, scene, entry, change))
 
 
@@ -332,7 +334,7 @@ def curve_knot(identity: Identity, scene: bpy.types.Scene, entry: bpy.types.Scen
     """Insert curve knots at the stage input's covered mean."""
     config = PyOpenColorIO.GetCurrentConfig()
 
-    def inserted(record: Grades, held: Mapping[Key, Points], at: Mapping[Key, float]) -> Outcome[Grades]:
+    def inserted(record: Grades, held: Mapping[Identifier, Points], at: Mapping[Identifier, float]) -> Outcome[Grades]:
         def grown(row: Curve, curve: Knots) -> Knots:
             level = at[row.key]
             position: int = bisect_left(curve, level, key=lambda knot: knot.x)
@@ -375,7 +377,7 @@ def take_curve_edits(call: Call[Named]) -> Outcome[Answer]:
             .bind(lambda entry: revised(identity, scene, entry, partial(change, entry)))
         )
 
-    return rooted(bpy.types.Scene, call.context).bind(taken).map(lambda changed: Done() if changed else Unchanged(reason=f"{name} holds its editors' knots"))
+    return context_member(call.context, bpy.types.Scene).bind(taken).map(lambda changed: Done() if changed else Unchanged(reason=f"{name} holds its editors' knots"))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

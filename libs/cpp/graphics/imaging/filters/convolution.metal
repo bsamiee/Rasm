@@ -1,10 +1,14 @@
 #include <metal_stdlib>
 
 #include "convolution.h"
-#include "graphics/shading/grid.h"
-#include "graphics/shading/instantiation.h"
+#include "edges.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/fourier.h"
-#include "graphics/shading/sampling.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/reduction.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/textures.h"
 
 namespace {
 
@@ -116,8 +120,8 @@ template <typename Record>
     output.write(ulong(span.x) * span.y <= capacity ? shared() : convolved(record, seen(position), weights), position);
 }
 
-INSTANTIATE_KERNEL("convolution", convolution, Convolution);
-INSTANTIATE_KERNEL("convolution_edges", convolution, Convolution_edges);
+INSTANTIATE("convolution", kernel, convolution, Convolution);
+INSTANTIATE("convolution_edges", kernel, convolution, Convolution_edges);
 
 [[kernel]] void adaptive_sharpen(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::sample> input [[texture(1)]],
@@ -159,8 +163,8 @@ template <bool Denoised>
     output.write(pixel.a > 0.0F ? restored() : pixel, position);
 }
 
-INSTANTIATE_KERNEL("apply_residual", reconstruct, false);
-INSTANTIATE_KERNEL("denoise_residual", reconstruct, true);
+INSTANTIATE("apply_residual", kernel, reconstruct, false);
+INSTANTIATE("denoise_residual", kernel, reconstruct, true);
 
 [[kernel]] void cubic_upsample(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::sample> input [[texture(1)]]) {
     const uint2 position = grid_position();

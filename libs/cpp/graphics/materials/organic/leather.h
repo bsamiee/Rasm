@@ -46,6 +46,13 @@ typedef struct ROLE(substance, 0.1F) material_leather {
 
 #ifdef __METAL_VERSION__
 
+#include "graphics/materials/textiles/yarn.h"
+#include "graphics/shading/color/pigment.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/surfaces/properties.h"
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [FINISH]
@@ -55,12 +62,10 @@ inline auto material_leather_finish::operator()(const Surface_state held) const 
     const float crest = metal::saturate(held.wear + dome * dome);
     const Surface_state rubbed = rubbing > 0.0F ? redyed(held, [&](const float3 dye) { return dye * (1.0F - rubbing * crest); }) : held;
     const auto filled = load > 0.0F ? wetted(rubbed.surface, load, 1.0F - pull * held.wear, ior) : rubbed.surface;
-    return held.with<&Surface_state::surface>(with<&metal_surface_properties::coat,
+    return held.with<&Surface_state::surface>(hazed(with<&metal_surface_properties::coat,
         &metal_surface_properties::coat_roughness,
         &metal_surface_properties::coat_ior,
-        &metal_surface_properties::roughness,
-        &metal_surface_properties::haze,
-        &metal_surface_properties::haze_spread>(filled, held.surface.coat, held.surface.coat_roughness, held.surface.coat_ior, held.surface.roughness * (1.0F - burnish * dome), haze, haze_spread));
+        &metal_surface_properties::roughness>(filled, held.surface.coat, held.surface.coat_roughness, held.surface.coat_ior, held.surface.roughness * (1.0F - burnish * dome)), haze, haze_spread));
 }
 
 // --- [PERFORATION]

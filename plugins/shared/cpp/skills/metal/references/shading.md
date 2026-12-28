@@ -31,10 +31,12 @@ MSL extends C++17, and these forms fail to compile with warnings as errors:
 | :-----: | :---------------------------------------------- | :---------------------------------------------- |
 |  [01]   | Base class, virtual function                    | Member holding the shared part, callable record |
 |  [02]   | `concept`, `requires`                           | Case overloads, `metal::enable_if_t`            |
-|  [03]   | `consteval`, defaulted `operator==`             | `constexpr`, named comparison                   |
-|  [04]   | `pack...[I]`, template head on a lambda         | `metal::integer_sequence` through a template    |
+|  [03]   | `consteval`                                     | `constexpr`                                     |
+|  [04]   | `pack...[I]`                                    | `metal::integer_sequence` on a template lambda  |
 |  [05]   | Lambda at program scope or as template argument | Function or callable struct                     |
 |  [06]   | `static` variable in a function                 | `constexpr constant` at program scope           |
+
+Pass `-Wno-c++20-extensions` beside `-Weverything` for a template head on a lambda and a defaulted `operator==`, which the compiler accepts.
 
 Vector and matrix operators can evaluate at compile time. Build tables requiring non-`constexpr` calls such as `metal::sqrt` or `metal::dot` on the host or in a preparatory kernel.
 

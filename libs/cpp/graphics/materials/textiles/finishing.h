@@ -27,8 +27,12 @@ typedef struct ROLE(finish, 0.5F) material_folds {
 #ifdef __METAL_VERSION__
 
 #include "graphics/materials/coatings/dye.h"
-#include "graphics/shading/gradient_noise.h"
-#include "graphics/shading/strewing.h"
+#include "graphics/shading/fields/boolean_model.h"
+#include "graphics/shading/fields/guides.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/surfaces/location.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -43,7 +47,7 @@ inline auto material_pilling::operator()(const Surface_state held) const -> Surf
     const float strand = 3.0F * fiber;
     const Dual<2> noise = gradient_noise(branch(seed, 5U))(at.point.xy / strand, at.footprint() / strand);
     const Dual<2> wound = noise.pulled_back(metal::float2x2(at.dx.xy / strand, at.dy.xy / strand));
-    const auto rolled = [&](const Pills over, const Strewn<2> pill) -> Pills {
+    const auto rolled = [&](const Pills over, const Boolean_element<2> pill) -> Pills {
         const Dual<2> peer = gradient_noise(branch(seed, 3U))(pill.local.value() + 9.0F * pill.draw.xy);
         const Dual<2> lump = 1.0F + raggedness * (composed<2>(peer, pill.local) - 0.5F);
         const Dual<2> inside = 1.0F - length_squared(pill.local) / squared(lump);
@@ -51,12 +55,12 @@ inline auto material_pilling::operator()(const Surface_state held) const -> Surf
         const float cover = coverage(-inside).value;
         return {inside.value > 0.0F ? ball() : over.rise, metal::max(over.cover, cover), cover > over.cover ? noise.value : over.tone};
     };
-    const Pills pills = strewn<2>(Strewing{.share = -metal::log(metal::max(1.0F - share, FLT_EPSILON)), .size = size, .least = least, .stray = 0.5F * raggedness},
+    const Pills pills = boolean_fold<2>(Boolean_model{.share = -metal::log(metal::max(1.0F - share, FLT_EPSILON)), .size = size, .least = least, .stray = 0.5F * raggedness},
         at,
         seed,
         Pills{},
         rolled,
-        [&](const Pills over, const Pills drawn, const Strewn_level sieve) -> Pills {
+        [&](const Pills over, const Pills drawn, const Boolean_level sieve) -> Pills {
             return {over.rise + drawn.rise * sieve.seen + sieve.bowls(2.0F * height), metal::mix(share, drawn.cover, sieve.seen), drawn.tone * sieve.seen};
         });
     return redyed(held, [&](const float3 own) { return own * metal::mix(1.0F, (1.0F - pale) * metal::exp(pills.tone), pills.cover); }).raised(pills.rise);

@@ -171,14 +171,14 @@ def test_stderr_log_target_writes_json_entries_to_stderr_without_creating_log_fi
     assert any(line["scope"] == "probe" and line["body"] == "Command ended" and line["attributes"]["status"] == 0 for line in lines)
 
 
-def test_unrecognized_log_target_and_level_warn_and_fall_back_to_file(probe_app: App, tmp_path: Path) -> None:
-    """An unknown `log_target` and unknown `log.level` each emit a `'Setting unrecognized'` warning and fall back to the file target."""
-    settings = Settings(output_dir=tmp_path / "out", log_target="syslog", log=LogSettings(level="bogus"))
+def test_unrecognized_log_target_warns_and_falls_back_to_file(probe_app: App, tmp_path: Path) -> None:
+    """An unknown `log_target` emits a `'Setting unrecognized'` warning and falls back to the file target."""
+    settings = Settings(output_dir=tmp_path / "out", log_target="syslog")
     with invoked(probe_app, (), settings):
         pass
     records = _LOGS.decode_lines((tmp_path / "out" / "log" / "probe.log").read_bytes())
     warnings = [(record["attributes"]["variable"], record["attributes"]["value"], record["attributes"]["accepted"]) for record in records if record["body"] == "Setting unrecognized"]
-    assert warnings == [("PROBE_LOG_TARGET", "syslog", "file stderr"), ("PROBE_LOG_LEVEL", "bogus", "critical exception error warn warning info debug notset")]
+    assert warnings == [("PROBE_LOG_TARGET", "syslog", "file stderr")]
 
 
 @pytest.mark.parametrize(

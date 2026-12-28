@@ -148,7 +148,7 @@ public sealed unsafe class SimulationLibrary : MetalHandle {
                 simulation_status.failed => Fault.Of(MetalReason.Failed, subject, inner: Cause(error)),
                 simulation_status.diverged => Fault.Of(MetalReason.Diverged, subject, inner: Cause(error)),
                 simulation_status.out_of_memory => Fault.Of(MetalReason.OutOfMemory, subject, inner: Cause(error)),
-                simulation_status.endless => Fault.Of(MetalReason.Stalled, subject, inner: Cause(error)),
+                simulation_status.stalled => Fault.Of(MetalReason.Stalled, subject, inner: Cause(error)),
             };
         } finally {
             GC.KeepAlive(call);

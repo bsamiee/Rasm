@@ -2,12 +2,13 @@
 
 #include "coverage.h"
 #include "graphics/effects/blur.h"
-#include "graphics/shading/color.h"
+#include "graphics/imaging/filters/downsampling.h"
+#include "graphics/shading/color/perceptual.h"
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/filter.h"
-#include "graphics/shading/instantiation.h"
-#include "graphics/shading/perceptual.h"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/sampling.h"
+#include "graphics/shading/textures.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -89,7 +90,7 @@ struct Blur_surface {
         const float lod = metal::min(frame.max_lod, 0.5F * metal::log2(metal::max(1.0F, (variance + box_variance) / (spline_variance + box_variance))));
         const uint lower = uint(lod);
         const float2 interval = texel();
-        const float2 axis(interval < interval.yx);
+        const float2 axis = metal::select(float2(0.0F), float2(1.0F), interval < interval.yx);
         const float ratio = metal::min(interval.x, interval.y) / frame.pixel_length;
         const float residual = radius * metal::sqrt(metal::saturate(1.0F - ratio * ratio));
         const bool stretched = interval.x != interval.y && residual > 0.0F && metal::all(texture_extent(input) > 1U);
@@ -133,7 +134,7 @@ struct Blur_surface {
         return resolved(record.radius >= 0.0F, [&] {
             const auto tap = taps(frame.edge);
             const auto beside = [&](const float2 offset, const float weight) { return tap(position() + offset, weight); };
-            return pass == Blur_pass::upsample ? blur_average(kawase_ring(beside, float2(-record.radius))) : blur_karis(tap, position(), float2(record.radius), response, record.outer);
+            return pass == Blur_pass::upsample ? blur_average(kawase_ring(beside, float2(-record.radius))) : restrained_mean(tap, position(), float2(record.radius), response, record.outer);
         });
     }
 };
@@ -185,9 +186,9 @@ template <typename Record, Blur_pass Pass = Blur_pass::filtered>
     output.write(mask > 0.0F ? load_record<Record>(record, frame.size, copied, drawn) : copied(), gid);
 }
 
-INSTANTIATE_KERNEL("blur_surface_copy", blur_surface, uint);
-INSTANTIATE_KERNEL("blur_surface_field", blur_surface, shader_field_blur);
-INSTANTIATE_KERNEL("blur_surface_backdrop", blur_surface, shader_backdrop_blur);
-INSTANTIATE_KERNEL("blur_surface_directional", blur_surface, shader_directional_blur);
-INSTANTIATE_KERNEL("blur_surface_downsample", blur_surface, shader_blur_stage, Blur_pass::downsample);
-INSTANTIATE_KERNEL("blur_surface_upsample", blur_surface, shader_blur_stage, Blur_pass::upsample);
+INSTANTIATE("blur_surface_copy", kernel, blur_surface, uint);
+INSTANTIATE("blur_surface_field", kernel, blur_surface, shader_field_blur);
+INSTANTIATE("blur_surface_backdrop", kernel, blur_surface, shader_backdrop_blur);
+INSTANTIATE("blur_surface_directional", kernel, blur_surface, shader_directional_blur);
+INSTANTIATE("blur_surface_downsample", kernel, blur_surface, shader_blur_stage, Blur_pass::downsample);
+INSTANTIATE("blur_surface_upsample", kernel, blur_surface, shader_blur_stage, Blur_pass::upsample);

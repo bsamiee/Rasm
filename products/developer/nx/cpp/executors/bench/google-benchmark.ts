@@ -42,7 +42,7 @@ const Run = Schema.StructWithRest(
         run_type: Schema.optionalKey(Schema.Literals(['iteration', 'aggregate'])),
         time_unit: Schema.optionalKey(Schema.Literals(['ns', 'us', 'ms', 's'])),
         ...Struct.Record(['label', 'error_message', 'skip_message'], Schema.optionalKey(Schema.String)),
-        ...Struct.Record(['invalid', 'oracle', 'p_core_ratio'], Schema.optionalKey(Schema.Finite)),
+        ...Struct.Record(['invalid', 'digest', 'p_core_ratio'], Schema.optionalKey(Schema.Finite)),
         ...Struct.Record(['error_occurred', 'skipped'], Schema.optionalKey(Schema.Boolean)),
     }),
     [Schema.Record(Schema.String, Schema.Unknown)],
@@ -105,7 +105,7 @@ const allocationNotes = (runs: Array.NonEmptyReadonlyArray<typeof Run.Type>): re
 };
 
 const measured = (name: string, runs: Array.NonEmptyReadonlyArray<typeof Run.Type>, classes: typeof Classes.Type): Measured['benchmarks'][number] => {
-    const [{ time_unit: unit = 'ns', oracle }] = runs;
+    const [{ time_unit: unit = 'ns', digest }] = runs;
     const times: Record.ReadonlyRecord<string, string> = { cpu_time: 'cpu_ns', real_time: name.split('/').includes('manual_time') ? 'gpu_ns' : 'wall_ns' };
     const metricClasses: typeof Classes.Type = { ...classes, ...Record.fromIterableWith(Object.values(times), (metric) => [metric, { unit }]) };
     const fault = runs.find((run) => run.error_occurred === true || run.skipped === true);
@@ -120,7 +120,7 @@ const measured = (name: string, runs: Array.NonEmptyReadonlyArray<typeof Run.Typ
     const notes = allocationNotes(runs);
     return {
         name,
-        ...(oracle !== undefined && { digest: oracle.toString(16) }),
+        ...(digest !== undefined && { digest: digest.toString(16) }),
         ...(notes.length > 0 && { notes }),
         ...(fault === undefined ? { metrics, ...(errors.length > 0 && { error: errors.join(', ') }) } : { metrics: {}, error: fault.error_message ?? fault.skip_message ?? (fault.error_occurred === true ? 'benchmark reported error' : 'benchmark reported skip') }),
     };

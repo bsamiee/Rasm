@@ -12,22 +12,20 @@ from expression.extra.result import catch
 import msgspec
 import numpy
 from numpy.typing import NDArray
+from rasm.image_data.pixels.arrays import filled
+from rasm.image_data.sources.tags import Tag
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.compositing.effects.entries import added_entry, Enabled
 from rasm.compositing.effects.inputs import inputs_of, restored
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.evaluation.depsgraph import SceneSample
-from rasm.datablocks.ids.blocks import tracked
-from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.ids.ownership import Ownership, Saved
+from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.evaluation.depsgraph import SceneFrame
+from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import written
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.image_data.pixels.arrays import filled
-from rasm.image_data.sources.tags import Tag
 from rasm.nodes.expressions.terms import Expr
 from rasm.nodes.graphs.groups import build_group
 from rasm.nodes.graphs.topology import Graph
@@ -36,8 +34,10 @@ from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.trees.editing import group_set
 from rasm.nodes.trees.reconciliation import install_group
 from rasm.nodes.trees.traversal import nested
-from rasm.rasters.geometry.frames import Raster, Region
-from rasm.records.faults import accumulated, Fault, joined, Outcome
+from rasm.rasters.geometry.frames import Raster, Rectangle
+from rasm.records.faults import accumulated, combined, Fault, Outcome
+from rasm.records.fields import Identifier
+from rasm.records.transactions import remove_on_exit
 from rasm.render_sessions.execution.render import reads_render
 from rasm.render_sessions.previews.rig import CameraPose, PreviewMesh
 
@@ -77,7 +77,7 @@ class Staging(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     viewpoint: CameraPose | bpy.types.Object = CameraPose.TOP
     value: bool = False
     rasters: Option[tuple[Raster, Raster]] = NOTHING
-    time: SceneSample | None = None
+    time: SceneFrame | None = None
 
     @property
     def size(self) -> tuple[int, int]:
@@ -88,15 +88,17 @@ class Staging(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def compose_preview(identity: Identity, staging: Staging, scene: bpy.types.Scene, release: ExitStack, /, *, image_owner: Ownership[bpy.types.Image], input_key: Key) -> Outcome[None]:
+def compose_preview(identity: Identity, staging: Staging, scene: bpy.types.Scene, release: ExitStack, /, *, image_owner: Ownership[bpy.types.Image], input_key: Identifier) -> Outcome[None]:
     """Installs the input, routed entries and optional placement under the preview scene's lifetime."""
     width, height = staging.size
     greater = max(width, height)
-    rasters = Some(staging.rasters.default_with(lambda: (raster := Raster(bounds=Region(right=width / greater, top=height / greater), shape=(height, width)), raster)))
+    rasters = Some(staging.rasters.default_with(lambda: (raster := Raster(bounds=Rectangle(right=width / greater, top=height / greater), shape=(height, width)), raster)))
 
     def copied(held: RoutedEntry, entry: bpy.types.SceneCompositorEffect) -> Outcome[None]:
-        return joined(lambda snapshot, inputs: snapshot.apply(inputs).outcome, inputs_of(held.entry).bind(Snapshot.capture), inputs_of(entry)).bind(
-            lambda _: restored(identity, entry, held.values).map(lambda _: None) if held.values is not None else Ok(None)
+        return (
+            combined(inputs_of(held.entry).bind(Snapshot.capture), inputs_of(entry))
+            .bind(lambda snapshot, inputs: snapshot.apply(inputs).outcome)
+            .bind(lambda _: restored(identity, entry, held.values).map(lambda _: None) if held.values is not None else Ok(None))
         )
 
     @cache
@@ -113,9 +115,9 @@ def compose_preview(identity: Identity, staging: Staging, scene: bpy.types.Scene
             def redirected(copy: bpy.types.NodeTree) -> Outcome[bpy.types.NodeTree]:
                 return accumulated(chain((written(copy.nodes[name], ("mute",), value=True) for name in outputs), (group_set(copy.nodes[name], child) for name, child in changed))).map(lambda _: copy)
 
-            refused = partial(Fault.of, HostReason.REFUSED, tree, member="copy")
+            refused = partial(Fault.of, BlenderReason.REFUSED, tree, member="copy")
             copied_tree = catch(tree.copy, exception=RuntimeError)().map_error(refused).bind(lambda copy: option.of_optional(copy).to_result_with(refused))
-            return tracked(release, bpy.data.node_groups.remove, copied_tree).bind(redirected)
+            return remove_on_exit(release, bpy.data.node_groups.remove, copied_tree).bind(redirected)
 
         return accumulated(map(isolated, children.values())).bind(staged)
 
@@ -130,27 +132,27 @@ def compose_preview(identity: Identity, staging: Staging, scene: bpy.types.Scene
         )
 
 
-def build_preview_input(identity: Identity, pixels: NDArray[numpy.float32], image_owner: Ownership[bpy.types.Image], input_key: Key, /) -> Outcome[bpy.types.NodeTree]:
+def build_preview_input(identity: Identity, pixels: NDArray[numpy.float32], image_owner: Ownership[bpy.types.Image], input_key: Identifier, /) -> Outcome[bpy.types.NodeTree]:
     """Returns the group reading pixels through a runtime image."""
     height, width, _ = pixels.shape
     tag = Tag(space=Some(bpy.data.colorspace.working_space), alpha=Some("PREMUL"))
 
     def new_image() -> Outcome[bpy.types.Image]:
         return catch(bpy.data.images.new, exception=RuntimeError)("Preview Input", width=width, height=height, alpha=True, float_buffer=True).map_error(
-            partial(Fault.of, HostReason.REFUSED, image_owner.key)
+            partial(Fault.of, BlenderReason.REFUSED, image_owner.key)
         )
 
     def graphed(image: bpy.types.Image) -> Outcome[bpy.types.NodeTree]:
         source = Expr(kind=bpy.types.CompositorNodeImage, members={"image": IdName.of(image)}, socket="Image", socket_type=bpy.types.NodeSocketColor)
         face = Interface(outputs=(Socket(key="image", name="Image", kind=bpy.types.NodeSocketColor),))
         return (
-            (Ok(None) if tuple(image.size) == (width, height) else catch(image.scale, exception=RuntimeError)(width, height).map_error(partial(Fault.of, HostReason.REFUSED, image_owner.key)))
+            (Ok(None) if tuple(image.size) == (width, height) else catch(image.scale, exception=RuntimeError)(width, height).map_error(partial(Fault.of, BlenderReason.REFUSED, image_owner.key)))
             .bind(lambda _: filled(image, pixels))
             .bind(lambda _: build_group(input_key, face, {"image": source}, bpy.types.CompositorNodeTree, name=Some("Preview Input")))
-            .bind(lambda group: install_group(msgspec.structs.replace(group, saved=Saved.NEVER), identity.manifest.id))
+            .bind(lambda group: install_group(msgspec.structs.replace(group, saved=Persistence.RUNTIME), identity.manifest.id))
         )
 
-    return image_owner.made(identity.manifest.id, new_image, filled=lambda image: tag.applied(image).map(lambda _: image)).bind(graphed)
+    return image_owner.acquire(identity.manifest.id, new_image, filled=lambda image: tag.applied(image).map(lambda _: image)).bind(graphed)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

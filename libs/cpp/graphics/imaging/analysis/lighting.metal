@@ -1,5 +1,8 @@
-#include "graphics/shading/grid.h"
-#include "graphics/shading/sampling.h"
+#include "graphics/shading/geometry.h"
+#include "graphics/shading/kernel.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/textures.h"
 #include "lighting.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -44,7 +47,7 @@ constexpr constant float rim_falloff = 1.4F;
     const float2 band = metal::max(float2(ranks.read(uint2(uint(parameters.low), 0U)).x, ranks.read(uint2(uint(parameters.high), 0U)).x), parameters.floor);
     const bool banded = level.a > 0.0F && level.y >= band.x && level.y <= band.y;
     const float weight = banded ? metal::select(1.0F, level.y - band.x, parameters.excess != 0U) : 0.0F;
-    const auto summed = [&] { return parameters.centroid != 0U ? float3(device_point(position, float2(texture_extent(output))), 0.0F) : sample.read(position).rgb; };
+    const auto summed = [&] { return parameters.centroid != 0U ? float3(shading::clip_to_ndc(shading::sample_position(position), float2(texture_extent(output))), 0.0F) : sample.read(position).rgb; };
     output.write(weight > 0.0F ? weight * float4(summed(), 1.0F) : float4(0.0F), position);
 }
 
@@ -53,7 +56,7 @@ constexpr constant float rim_falloff = 1.4F;
 [[kernel]] void reference_scene(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> highlights [[texture(1)]], constant Reference_scene& scene [[buffer(0)]]) {
     const uint2 position = grid_position();
-    const float2 point = device_point(position, float2(texture_extent(output)));
+    const float2 point = shading::clip_to_ndc(shading::sample_position(position), float2(texture_extent(output)));
     const float squared = metal::length_squared(point);
     const float3 ambient = (scene.level + 0.5F * metal::max(metal::dot(point + 1.0F, float2(scene.gradient)), 0.0F)) * float3(scene.tint);
     const float3 light = fold(Steps<uint(reference_scene_lights)>(highlights.get_width() / 2U), ambient, [&](const uint index, const float3 held) {

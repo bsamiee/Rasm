@@ -1,66 +1,109 @@
 #pragma once
 
+#include "graphics/imaging/color/luminance.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/color.h"
-#include "graphics/shading/sampling.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/random/sequences.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct Guide_light {
-    packed_float3 luminance MEANING("Share of each channel in the guide's luminance");
-    uint32_t external MEANING("1 takes edges from a second picture");
-} Guide_light;
+typedef enum imaging_guided_constant : uint32_t {
+    imaging_guided_constant_scalar MEANING("Averages the red channel alone"),
+    imaging_guided_constant_colored MEANING("Guide has color beside its light"),
+    imaging_guided_constant_column MEANING("Averages columns in place of rows"),
+    imaging_guided_constant_fitted MEANING("Turns the averages into lines over the guide")
+} imaging_guided_constant;
 
-typedef struct Guided_average {
+typedef struct Guide_measure {
+    Light_weights light;
+    float color MEANING("Weight of a step in color beside a step in light, 0 for light alone. Two colors of equal light part above it");
+    float black MEANING("Light added before the guide is read in stops, so one tolerance serves shadow and light. 0 reads light as it is");
+
+#ifdef __METAL_VERSION__
+    auto operator()(const float4 stored) const -> float3 {
+        const float3 rgb = unpremultiply_translucent(stored).rgb;
+        const float level = light(rgb);
+        const float lifted = metal::max(level, 0.0F) + black;
+        const float scale = black > 0.0F ? M_LOG2E_F / lifted : 1.0F;
+        return float3(black > 0.0F ? metal::log2(lifted) : level, color * scale * (rgb.rb - level));
+    }
+#endif
+} Guide_measure;
+
+typedef struct Imaging_guided {
+    Guide_measure guide;
+    float tolerance MEANING("Variance of the guide below which it counts as flat");
     uint32_t radius MEANING("Half width of the window in texels of the reduced picture");
-    uint32_t column MEANING("0 averages rows, 1 columns");
-    float tolerance MEANING("Variance of the guide below which it counts as flat. 0 averages alone, more fits the lines");
-} Guided_average;
+} Imaging_guided;
 
 typedef struct Nearby_guided {
-    packed_float3 luminance MEANING("Share of each channel in the guide's luminance");
-    float radius MEANING("Reach of the window in the units of the place");
+    Guide_measure guide;
     float tolerance MEANING("Variance of the guide below which it counts as flat");
+    float radius MEANING("Reach of the window in the units of the place");
 } Nearby_guided;
 
-static_assert(sizeof(Guide_light) == 16U && alignof(Guide_light) == 4U);
-static_assert(sizeof(Guided_average) == 12U && alignof(Guided_average) == 4U);
-static_assert(sizeof(Nearby_guided) == 20U && alignof(Nearby_guided) == 4U);
+static_assert(sizeof(Guide_measure) == 20U && alignof(Guide_measure) == 4U);
+static_assert(sizeof(Imaging_guided) == 28U && alignof(Imaging_guided) == 4U);
+static_assert(sizeof(Nearby_guided) == 28U && alignof(Nearby_guided) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#ifdef __METAL_VERSION__
+#ifndef __METAL_VERSION__
+static inline uint32_t imaging_guided_reduction(const uint32_t radius) { return radius >= 16U ? 4U : radius >= 8U ? 2U : 1U; }
+#else
 namespace guided {
 
-static inline auto level_of(const float4 color, const packed_float3 weights) -> float { return metal::dot(float3(weights), unpremultiply_translucent(color).rgb); }
+struct Moments {
+    metal::float4x4 joint;
+    float4 level;
+    float3 squares;
+    float3 products;
 
-static inline auto moments(const float4 color, const float level) -> metal::float3x4 { return {color, color * level, float4(level, level * level, 0.0F, 0.0F)}; }
+    static auto of(const float4 input, const float3 guide, const float weight) -> Moments {
+        const float3 weighted = weight * guide;
+        return {metal::float4x4(weighted.x * input, weighted.y * input, weighted.z * input, weight * input), float4(weighted, weight), weighted * guide, weighted.xxy * guide.yzz};
+    }
 
-static inline auto line(const metal::float3x4 mean, const float tolerance) -> metal::float2x4 {
-    const float2 level = mean[2].xy;
-    const float4 slope = metal::fma(mean[0], -level.x, mean[1]) / (metal::max(0.0F, metal::fma(-level.x, level.x, level.y)) + tolerance);
-    return {slope, metal::fma(slope, -level.x, mean[0])};
-}
+    [[gnu::always_inline]] friend auto operator+(const Moments held, const Moments other) -> Moments {
+        return {held.joint + other.joint, held.level + other.level, held.squares + other.squares, held.products + other.products};
+    }
 
-static inline auto color_at(const metal::float2x4 line, const float level) -> float4 {
-    const float4 value = metal::fma(line[0], level, line[1]);
+    [[gnu::always_inline]] friend auto operator*(const float share, const Moments held) -> Moments { return {share * held.joint, share * held.level, share * held.squares, share * held.products}; }
+
+    auto line(const float tolerance) const -> metal::float4x4 {
+        const float whole = 1.0F / metal::max(level.w, FLT_MIN);
+        const float3 middle = whole * level.xyz;
+        const float4 input = whole * joint[3];
+        const metal::float3x4 shared(whole * joint[0] - middle.x * input, whole * joint[1] - middle.y * input, whole * joint[2] - middle.z * input);
+        const float3 spread = metal::max(whole * squares - middle * middle, 0.0F) + tolerance;
+        const float3 aside = whole * products - middle.xxy * middle.yzz;
+        const float scale = 1.0F / (spread.x + spread.y + spread.z);
+        const metal::float3x3 covariance(scale * float3(spread.x, aside.x, aside.y), scale * float3(aside.x, spread.y, aside.z), scale * float3(aside.y, aside.z, spread.z));
+        const metal::float3x3 facing(metal::cross(covariance[1], covariance[2]), metal::cross(covariance[2], covariance[0]), metal::cross(covariance[0], covariance[1]));
+        const metal::float3x4 slopes = shared * (facing * (scale / metal::dot(covariance[0], facing[0])));
+        return metal::float4x4(slopes[0], slopes[1], slopes[2], input - slopes * middle);
+    }
+};
+
+static inline auto color_at(const metal::float4x4 line, const float3 guide) -> float4 {
+    const float4 value = line * float4(guide, 1.0F);
     return value.a > 0.0F ? float4(value.rgb / metal::max(value.a, 1.0F), metal::min(value.a, 1.0F)) : float4(0.0F);
 }
 
 template <typename Tap>
-static inline auto nearby(const float4 center, const Nearby_guided record, const Tap tap) -> float4 {
+[[gnu::always_inline]] static inline auto viewed(const float4 center, const Nearby_guided record, const Tap tap) -> float4 {
     constexpr uint taps = 8U;
-    const float level = level_of(center, record.luminance);
-    const auto disc = disc_taps(Steps<taps>(), [&](const float share) { return record.radius * metal::sqrt(share); });
-    const metal::float3x4 sum = disc(moments(center, level), [&](const float2 offset, const metal::float3x4 held) {
-        const float4 color = tap(offset);
-        return held + moments(color, level_of(color, record.luminance));
+    const float3 guide = record.guide(center);
+    const Moments sum = fold(Steps<taps>(), Moments::of(center, guide, 1.0F), [&](const uint index, const Moments held) {
+        const float4 color = tap(record.radius * fibonacci_point(index, taps).disc());
+        return held + Moments::of(color, record.guide(color), 1.0F);
     });
-    return color_at(line(sum * (1.0F / float(taps + 1U)), record.tolerance), level);
+    return color_at(sum.line(record.tolerance), guide);
 }
 
 }

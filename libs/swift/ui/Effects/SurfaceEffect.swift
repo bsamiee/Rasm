@@ -1,9 +1,10 @@
 internal import ConcurrencyExtras
 public import CoreGraphics
 public import Foundation
+public import Imaging
 public import Interface
-@unsafe @preconcurrency public import Metal
-@unsafe @preconcurrency public import QuartzCore
+@unsafe @preconcurrency internal import Metal
+internal import QuartzCore
 public import Rendering
 public import ShadingLayout
 public import SwiftUI
@@ -51,11 +52,10 @@ public enum EffectPass: Sendable {
         func resolved(in budget: EffectBudget) -> Self { self == .display && budget.isPaused ? .demand : self }
     }
 
-    case inline(@Sendable (CGSize) -> InlinePass)
+    case inline(@Sendable (CGRect) -> InlinePass)
     case surface(
         Placement = .background, configuration: MetalSurfaceConfiguration = MetalSurfaceConfiguration(), cadence: Cadence = .display, pipelines: Set<EffectLibrary.Pipeline> = [],
-        within: EffectLimit? = nil,
-        encode: @MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, EffectContext, EffectBudget, ComputeEffectSession) throws(RenderingError) -> Void)
+        within: EffectLimit? = nil, encode: @MainActor @Sendable (EffectTextures, EffectFrame, inout PassGraph) throws(RenderingError) -> Void)
 }
 
 internal struct ResolvedEffectPass: Identifiable, Sendable {
@@ -98,13 +98,11 @@ public protocol SurfaceEffect: Effect, Equatable {
     func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass]
 }
 
-public protocol InlineSurfaceEffect: SurfaceEffect { func inlinePass(in size: CGSize, context: EffectContext, budget: EffectBudget) -> InlinePass }
+public protocol InlineSurfaceEffect: SurfaceEffect { func inlinePass(in frame: EffectFrame) -> InlinePass }
 
-public protocol ComputeEffect: Effect {
-    func encode(source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError)
-}
+public protocol ComputeEffect: Effect { func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) }
 
-internal protocol FiniteSurfaceEffect: SurfaceEffect { func animationWindows(in size: CGSize, budget: EffectBudget) -> [Range<Double>]? }
+internal protocol FiniteSurfaceEffect: SurfaceEffect { func animationWindows(in frame: EffectFrame) -> [Range<Double>]? }
 
 extension Effect {
     public var drivers: EffectDriver { [] }
@@ -126,7 +124,9 @@ extension SurfaceEffect {
     fileprivate func matches(_ other: any SurfaceEffect) -> Bool { self == other as? Self }
 }
 
-extension InlineSurfaceEffect { public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] { [.inline { size in inlinePass(in: size, context: context, budget: budget) }] } }
+extension InlineSurfaceEffect {
+    public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] { [.inline { bounds in inlinePass(in: EffectFrame(bounds: bounds, context: context, budget: budget)) }] }
+}
 
 // --- [CHAINS]
 
@@ -185,14 +185,14 @@ extension InlineSurfaceEffect { public func passes(context: EffectContext, budge
         }
     }
 
-    internal func animationWindows(in size: CGSize, context: EffectContext, budget: EffectBudget) -> [Range<Double>]? {
-        let allFinite = context.reduceTransparency ? metadata.reducedTransparencyAllClockEffectsAreFinite : metadata.allClockEffectsAreFinite
-        switch (budget.permitsShaders, allFinite) {
+    internal func animationWindows(in frame: EffectFrame) -> [Range<Double>]? {
+        let allFinite = frame.context.reduceTransparency ? metadata.reducedTransparencyAllClockEffectsAreFinite : metadata.allClockEffectsAreFinite
+        switch (frame.budget.permitsShaders, allFinite) {
         case (false, _): return []
-        case (true, false): return drivers(context: context, budget: budget).contains(.clock) ? nil : []
+        case (true, false): return drivers(context: frame.context, budget: frame.budget).contains(.clock) ? nil : []
         case (true, true):
-            let animated = active(in: context, budget: budget).filter { $0.drivers.contains(.clock) }
-            let windows = animated.compactMap { ($0 as? any FiniteSurfaceEffect)?.animationWindows(in: size, budget: budget) }
+            let animated = active(in: frame.context, budget: frame.budget).filter { $0.drivers.contains(.clock) }
+            let windows = animated.compactMap { ($0 as? any FiniteSurfaceEffect)?.animationWindows(in: frame) }
             return windows.count == animated.count ? windows.flatMap(\.self) : nil
         }
     }
@@ -245,64 +245,63 @@ public struct ImageEffectChain: ComputeEffect {
 
     public var withoutFlashes: Self { Self(effects.map { effect in effect.withoutFlashes }) }
 
-    public func encode(
-        source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
-    ) throws(RenderingError) {
-        try encode(source: source, encodedAs: metal_pixel_encoding(space: context.destination), destination: destination, context: context, budget: budget, session: session, into: &graph)
+    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        try encode(textures, encodedAs: metal_pixel_encoding(space: frame.context.destination), in: frame, into: &graph)
     }
 
     public func encode(
-        source: any MTLTexture, encodedAs sourceColor: metal_pixel_encoding, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession,
-        into graph: inout PassGraph, highlights: HighlightMapping? = nil
+        _ textures: EffectTextures, encodedAs sourceColor: metal_pixel_encoding, highlights: HighlightMapping? = nil, in frame: EffectFrame, into graph: inout PassGraph
     ) throws(RenderingError) {
-        let active = effects.enumerated().filter { $0.element.isEnabled(context: context, budget: budget) }
-        let finalColor = metal_pixel_encoding(space: context.destination)
-        let workingColor = metal_pixel_encoding(space: context.destination.linear)
+        let source = try textures.content()
+        let active = effects.enumerated().filter { $0.element.isEnabled(context: frame.context, budget: frame.budget) }
+        let finalColor = metal_pixel_encoding(space: frame.context.destination)
+        let workingColor = metal_pixel_encoding(space: frame.context.destination.linear)
         let input = sourceColor.stored(in: source.pixelFormat)
-        let output = finalColor.stored(in: destination.pixelFormat)
-        let aliases = StorageIdentity.overlaps(source, destination)
-        let renderOnly = destination.isFramebufferOnly || destination.usage.contains(.renderTarget) && !destination.usage.contains(.shaderWrite)
-        try RenderingError.require(source.device === graph.commandQueue.device && destination.device === source.device && session.device === source.device, .sameDevice)
-        try destination.requireExtent(of: [source])
+        let output = finalColor.stored(in: textures.destination.pixelFormat)
+        let aliases = StorageIdentity.overlaps(source, textures.destination)
+        let renderOnly = textures.destination.isFramebufferOnly || textures.destination.usage.contains(.renderTarget) && !textures.destination.usage.contains(.shaderWrite)
+        try RenderingError.require(source.device === graph.commandQueue.device && textures.destination.device === source.device && textures.session.device === source.device, .sameDevice)
+        try textures.destination.requireExtent(of: [source])
 
         switch active.first {
-        case nil where source === destination && input.encoding == output.encoding && input.alpha == output.alpha && highlights == nil: return
-        case nil where source.canCopy(to: destination) && input.encoding == output.encoding && input.alpha == output.alpha && highlights == nil: try graph.encode(.copy(from: source, to: destination))
+        case nil where source === textures.destination && input.encoding == output.encoding && input.alpha == output.alpha && highlights == nil: return
+        case nil where source.canCopy(to: textures.destination) && input.encoding == output.encoding && input.alpha == output.alpha && highlights == nil:
+            try graph.encode(.copy(from: source, to: textures.destination))
         case nil where !aliases:
             let mapping = ImagePresentation.ColorMapping(from: sourceColor, to: finalColor, highlights: highlights)
-            try graph.encode(Self.transfer(source, into: destination, color: mapping, renderOnly: renderOnly))
+            try graph.encode(Self.transfer(source, into: textures.destination, color: mapping, renderOnly: renderOnly))
         default:
             let prepare = active.isEmpty || input.encoding != workingColor.encoding || input.alpha != workingColor.alpha
             let finish = active.isEmpty || output.encoding != workingColor.encoding || highlights != nil || renderOnly || aliases && !prepare && active.count == 1
             let count = min(active.count + (prepare ? 1 : 0) + (finish ? 1 : 0) - 1, 2)
-            let width = destination.width
-            let height = destination.height
-            let format: MTLPixelFormat = destination.pixelFormat == .rgba32Float && destination.device.supports32BitFloatFiltering ? .rgba32Float : .rgba16Float
+            let width = textures.destination.width
+            let height = textures.destination.height
+            let format: MTLPixelFormat = textures.destination.pixelFormat == .rgba32Float && textures.destination.device.supports32BitFloatFiltering ? .rgba32Float : .rgba16Float
             let links: [any MTLTexture] =
                 switch count {
                 case 0: []
                 default:
-                    try session.resources(of: Self.self, for: (width, height, format, count), in: graph) { allocator throws(RenderingError) in
+                    try textures.session.resources(of: Self.self, for: (width, height, format, count), in: graph) { allocator throws(RenderingError) in
                         try (0..<count).map { index throws(RenderingError) in
                             try allocator.texture(width: width, height: height, pixelFormat: format, label: "Effects.Chain.\(index)", usage: [.shaderRead, .shaderWrite, .renderTarget])
                         }
                     }
                 }
-            let working = context.withTime(context.time, destination: context.destination.linear)
+            let working = frame.context.withTime(frame.context.time, destination: frame.context.destination.linear)
             let firstEffect = prepare ? 1 : 0
             let lastEffect = firstEffect + active.count - 1
             try graph.encode(prepare ? ImagePresentation.copy(source, into: links[0], color: ImagePresentation.ColorMapping(from: sourceColor, to: workingColor)) : [])
             _ = try active.enumerated().map { index, entry throws(RenderingError) in
                 let step = firstEffect + index
                 let from = step == 0 ? source : links[(step - 1) % count]
-                let to = step == lastEffect && !finish ? destination : links[step % count]
-                try entry.element.encode(source: from, destination: to, context: working, budget: budget, session: session.instance(entry.offset), into: &graph)
+                let to = step == lastEffect && !finish ? textures.destination : links[step % count]
+                try entry.element.encode(EffectTextures(source: from, destination: to, session: textures.session.instance(entry.offset)), in: frame.with(context: working), into: &graph)
             }
             let completion =
                 finish
                 ? try Self.transfer(
-                    links[max(0, lastEffect) % count], into: destination, color: ImagePresentation.ColorMapping(from: workingColor, to: finalColor, highlights: highlights), renderOnly: renderOnly)
-                : []
+                    links[max(0, lastEffect) % count], into: textures.destination, color: ImagePresentation.ColorMapping(from: workingColor, to: finalColor, highlights: highlights),
+                    renderOnly: renderOnly) : []
             try graph.encode(completion)
         }
     }
@@ -313,12 +312,10 @@ public struct ImageEffectChain: ComputeEffect {
 }
 
 extension EffectChain: ComputeEffect {
-    public func encode(
-        source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
-    ) throws(RenderingError) {
+    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let drawn = entries.compactMap { entry in entry.effect as? any ComputeEffect }
         try RenderingError.require(drawn.count == entries.count, .effectCase)
-        try ImageEffectChain(drawn).encode(source: source, destination: destination, context: context, budget: budget, session: session, into: &graph)
+        try ImageEffectChain(drawn).encode(textures, in: frame, into: &graph)
     }
 }
 
@@ -370,8 +367,8 @@ public struct ShaderEffect: InlineSurfaceEffect {
             })
     }
 
-    public func inlinePass(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> InlinePass {
-        let shader = Shader(function: function, arguments: arguments.map { argument in argument.shaderArgument(context: context) })
+    public func inlinePass(in frame: EffectFrame) -> InlinePass {
+        let shader = Shader(function: function, arguments: arguments.map { argument in argument.shaderArgument(context: frame.context) })
         return switch kind {
         case .color: .color(shader)
         case .distortion(let offset): .distortion(shader, maxSampleOffset: offset)
@@ -419,7 +416,7 @@ public struct SurfaceKeyframeEffect<Input: Equatable & Sendable>: FiniteSurfaceE
         return steady
     }
 
-    internal func animationWindows(in _: CGSize, budget _: EffectBudget) -> [Range<Double>]? {
+    internal func animationWindows(in _: EffectFrame) -> [Range<Double>]? {
         let end = start + duration * plays
         return end.isFinite && end >= start && !initialHasClockDriver ? [start..<end] : nil
     }
@@ -447,13 +444,13 @@ extension SurfaceKeyframeEffect where Input == EmptyAnimatableData {
     let resolve: (SurfaceInteraction) -> [ResolvedEffectPass]
 
     func body(content: Content) -> some View {
-        let passes = resolve(interaction).compactMap { pass -> ((@Sendable (CGSize) -> InlinePass), Bool)? in
+        let passes = resolve(interaction).compactMap { pass -> ((@Sendable (CGRect) -> InlinePass), Bool)? in
             switch pass.pass {
             case .inline(let draw): (draw, isEnabled && pass.isEnabled)
             case .surface: nil
             }
         }
-        let empty: ((@Sendable (CGSize) -> InlinePass), Bool) = ({ _ in .disabled }, false)
+        let empty: ((@Sendable (CGRect) -> InlinePass), Bool) = ({ _ in .disabled }, false)
         content.modifier(InlinePassModifier(passes: (passes + repeatElement(empty, count: max(0, slots - passes.count)))[...], groupsSource: true))
     }
 }
@@ -465,6 +462,7 @@ struct EffectSurfaces: View {
     let context: EffectContext
     let clock: SurfaceEffectClock
     let budget: EffectBudget
+    let origin: CGPoint
     let isTicking: Bool
 
     var body: some View {
@@ -488,7 +486,8 @@ struct EffectSurfaces: View {
         return ZStack {
             ForEach(layers, id: \.id) { layer in
                 let surface = ProceduralSurface(
-                    id: layer.id, chain: chain, configuration: layer.configuration, cadence: layer.cadence, pipelines: layer.pipelines, context: context, clock: clock, encode: layer.encode
+                    id: layer.id, chain: chain, configuration: layer.configuration, cadence: layer.cadence, pipelines: layer.pipelines, context: context, clock: clock, origin: origin,
+                    encode: layer.encode
                 ).environment(\.showsSurfaces, layer.enabled).opacity(layer.enabled ? layer.limit?.mix ?? 1 : 0)
                 switch layer.limit?.coverage {
                 case nil: surface
@@ -510,6 +509,7 @@ private struct ProceduralSurfaceState: Equatable, Sendable {
     let chain: EffectChain
     let content: EffectContext.ContentIdentity
     let interaction: SurfaceInteraction
+    let origin: CGPoint
     let staticTime: Double?
 }
 
@@ -521,32 +521,36 @@ private struct ProceduralSurface: View {
     let pipelines: Set<EffectLibrary.Pipeline>
     let context: EffectContext
     let clock: SurfaceEffectClock
-    let encode: @MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, EffectContext, EffectBudget, ComputeEffectSession) throws(RenderingError) -> Void
+    let origin: CGPoint
+    let encode: @MainActor @Sendable (EffectTextures, EffectFrame, inout PassGraph) throws(RenderingError) -> Void
 
     var body: some View {
         let liveClock = clock.isRunning && cadence == .display
-        let state = ProceduralSurfaceState(passID: id, chain: chain, content: context.contentIdentity, interaction: context.interaction, staticTime: liveClock ? nil : context.time)
+        let state = ProceduralSurfaceState(passID: id, chain: chain, content: context.contentIdentity, interaction: context.interaction, origin: origin, staticTime: liveClock ? nil : context.time)
         let program: MetalSurfaceProgram<ProceduralSurfaceState> = .main(
-            .session { graph, drawable, size, time, surfaceState, frame, budget, session throws(RenderingError) in
-                let renderedTime = liveClock ? clock.time(at: frame.frameTiming?.presentationTimestamp ?? time) : (surfaceState.staticTime ?? frame.time)
-                let rendered = context.withTime(renderedTime, destination: frame.destination, frameTiming: frame.frameTiming, pixelLength: frame.pixelLength, headroom: frame.headroom)
-                try encode(&graph, drawable, size, time, rendered, budget, session)
+            .session { graph, drawable, _, time, surfaceState, live, budget, session throws(RenderingError) in
+                let renderedTime = liveClock ? clock.time(at: live.frameTiming?.presentationTimestamp ?? time) : (surfaceState.staticTime ?? live.time)
+                let rendered = context.withTime(renderedTime, destination: live.destination, frameTiming: live.frameTiming, pixelLength: live.pixelLength, headroom: live.headroom)
+                try encode(
+                    EffectTextures(destination: drawable.texture, session: session),
+                    EffectFrame(bounds: CGRect(origin: surfaceState.origin, size: rendered.size(of: drawable.texture)), context: rendered, budget: budget), &graph)
             })
         MetalSurface(MetalSurfaceContent(state: state, program: program, cadence: cadence), configuration: configuration, pipelines: pipelines)
     }
 }
 
 private struct InlinePassModifier: ViewModifier {
-    let passes: ArraySlice<(@Sendable (CGSize) -> InlinePass, Bool)>
+    @Environment(\.sceneLighting?.space) private var space
+    let passes: ArraySlice<(@Sendable (CGRect) -> InlinePass, Bool)>
     let groupsSource: Bool
 
     func body(content: Content) -> some View {
         switch (passes.first, groupsSource) {
         case ((let pass, let isEnabled)?, true):
-            content.compositingGroup().visualEffect { [isEnabled] view, proxy in view.applying(isEnabled ? pass(proxy.size) : .disabled, isEnabled: isEnabled) }.modifier(
+            content.compositingGroup().visualEffect { [isEnabled, space] view, proxy in view.applying(isEnabled ? pass(proxy.bounds(lit: space)) : .disabled, isEnabled: isEnabled) }.modifier(
                 Self(passes: passes.dropFirst(), groupsSource: false))
         case ((let pass, let isEnabled)?, false):
-            content.visualEffect { [isEnabled] view, proxy in view.applying(isEnabled ? pass(proxy.size) : .disabled, isEnabled: isEnabled) }.modifier(
+            content.visualEffect { [isEnabled, space] view, proxy in view.applying(isEnabled ? pass(proxy.bounds(lit: space)) : .disabled, isEnabled: isEnabled) }.modifier(
                 Self(passes: passes.dropFirst(), groupsSource: false))
         case (nil, _): content
         }

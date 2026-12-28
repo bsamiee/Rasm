@@ -29,8 +29,8 @@ public sealed record MaterialGiven {
 
 public sealed record MaterialPasses {
     public Option<Relief_relaxation> Relaxation { get; init; }
-    public Option<Relief_exposure> Exposure { get; init; }
-    public Option<Relief_weathering> Weathering { get; init; }
+    public Option<Relief_sky_view> Exposure { get; init; }
+    public Option<Relief_erosion> Weathering { get; init; }
     public Option<material_wash> Wash { get; init; }
     public Option<material_grouping> Grouping { get; init; }
     public Option<(material_outline Outline, IMTLTexture Mask)> Outline { get; init; }

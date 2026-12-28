@@ -13,6 +13,7 @@
 #include <functional>
 #include <initializer_list>
 #include <numbers>
+#include <random>
 #include <ranges>
 #include <span>
 #include <string>
@@ -20,12 +21,11 @@
 #include <utility>
 #include <vector>
 
-#include "bench/deterministic_lcg.hpp"
 #include "metal/compute.hpp"
 #include "metal/runner.hpp"
 
 extern "C" {
-#include "graphics/shading/fields.h"
+#include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/primitives.h"
 }
 
@@ -64,15 +64,16 @@ auto pixels_of(Extent extent, std::uint32_t frame, Content content, metal_pixel_
     const auto shift = static_cast<float>(frame);
     switch (content) {
     case Content::natural: {
-        Deterministic_lcg lcg{imaging_seed ^ (frame * 0x9E37'79B9U) ^ (extent.width * 31U) ^ extent.height};
-        const std::array phases{lcg.next_unit() * 2.0 * std::numbers::pi, lcg.next_unit() * 2.0 * std::numbers::pi, lcg.next_unit() * 2.0 * std::numbers::pi};
+        std::mt19937 engine{imaging_seed ^ (frame * 0x9E37'79B9U) ^ (extent.width * 31U) ^ extent.height};
+        std::array<double, 3> phases{};
+        std::ranges::generate(phases, [&engine] { return std::uniform_real_distribution<>{0.0, 2.0 * std::numbers::pi}(engine); });
         return generated<Channel>(extent, [&](const Texel_at& at) {
             const auto channel = [&](std::size_t plane) {
                 const double wave = 0.5 + (0.4 * std::sin((static_cast<double>(at.across) * (7.0 + static_cast<double>(plane))) + (static_cast<double>(at.down) * 5.0) + phases[plane]));
-                return static_cast<float>(std::max(0.0, wave + (lcg.next_signed_unit() * 0.05)));
+                return static_cast<float>(std::max(0.0, wave + std::uniform_real_distribution<>{-0.05, 0.05}(engine)));
             };
             const std::array rgb{channel(0U), channel(1U), channel(2U)};
-            const float boost = lcg.next_unit() < 0.002 ? 8.0F : 1.0F;
+            const float boost = std::bernoulli_distribution{0.002}(engine) ? 8.0F : 1.0F;
             const float alpha = encoding == metal_pixel_alpha_opaque ? 1.0F : 0.35F + (0.65F * std::clamp(rgb[0], 0.0F, 1.0F));
             const float scale = encoding == metal_pixel_alpha_premultiplied ? boost * alpha : boost;
             return std::array{rgb[0] * scale, rgb[1] * scale, rgb[2] * scale, alpha};

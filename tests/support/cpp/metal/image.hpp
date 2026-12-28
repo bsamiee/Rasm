@@ -19,7 +19,8 @@
 #include <variant>
 #include <vector>
 
-#include "metal/compute_harness.hpp"
+#include "compute_harness.hpp"
+#include "data/outcomes/overloaded.hpp"
 
 extern "C" {
 #include "graphics/shading/primitives.h"
@@ -109,7 +110,7 @@ struct Image {
         std::vector<id<MTLAllocation>> reads = {},
         std::source_location source = std::source_location::current()) const -> std::vector<std::array<float, 4>> {
         const auto uploaded = [&](std::span<const std::array<float, 4>> samples) { return plane(samples, extent.width, source); };
-        const auto texture = input.visit(test::metal::Overloaded{uploaded, [](id<MTLTexture> resident) static { return resident; }});
+        const auto texture = input.visit(data::outcomes::Overloaded{uploaded, [](id<MTLTexture> resident) static { return resident; }});
         return pass({.entry = "color_program",
                         .buffers = {{.buffer = steps}},
                         .textures = {{.index = 1U, .texture = texture}},

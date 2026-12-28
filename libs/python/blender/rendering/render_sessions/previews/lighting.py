@@ -6,16 +6,18 @@ from functools import partial
 import bpy
 from expression.extra.result import catch
 import msgspec
-
-from rasm.datablocks.ids.references import IdName
-from rasm.datablocks.rna.paths import RnaPath, rooted
-from rasm.datablocks.rna.values import Value
 from rasm.image_data.sources.files import loaded
 from rasm.image_data.sources.tags import Tag
+
+from rasm.datablocks.ids.references import IdName
+from rasm.datablocks.rna.paths import RnaPath
+from rasm.datablocks.rna.structs import context_member
+from rasm.datablocks.rna.values import Value
 from rasm.nodes.expressions.terms import Expr, Term
 from rasm.nodes.graphs.topology import Graph
 from rasm.records.faults import Fault, Outcome, Reason
-from rasm.records.fields import Case, NonNegative
+from rasm.records.fields import NonNegative
+from rasm.records.structs import Case
 from rasm.render_sessions.previews.rig import PreviewMesh
 from rasm.scene_editing.worlds.shaders import shaders
 
@@ -55,7 +57,7 @@ class PreviewLighting(msgspec.Struct, frozen=True, kw_only=True):
                 return graphed((1.0, 1.0, 1.0, 1.0), ())
             case Studio(name=name):
                 return (
-                    rooted(bpy.types.Preferences, bpy.context)
+                    context_member(bpy.context, bpy.types.Preferences)
                     .bind(
                         lambda preferences: (
                             catch(lambda: preferences.studio_lights[name], exception=KeyError)()

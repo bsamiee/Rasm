@@ -16,12 +16,12 @@ from rasm.addons.input.gestures import Travel
 from rasm.addons.input.modal import Modal, Tick
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Acquisitions
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.ids.marks import Key
-from rasm.editors.drawing.handlers import Overlay, Refresh, refreshing
-from rasm.editors.resources.theme import Metrics
-from rasm.editors.screens.areas import AreaQuery, AreaRef, Located
+from rasm.datablocks.errors import BlenderReason
+from rasm.editors.drawing.overlays import Overlay, RedrawTrigger, triggered
+from rasm.editors.screens.areas import AreaQuery, AreaRef, EditorArea
+from rasm.editors.theme import Metrics
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.fields import Identifier
 from rasm.scene_editing.viewport.slices import DIGIT_KEYS, SliceComparison, SliceLayout, SlicePicture
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -31,10 +31,10 @@ class SliceView[K: Hashable](SliceLayout, frozen=True, kw_only=True, dict=True):
     """Compare and select images in the Image Editor or 3D Viewport."""
 
     asks: ClassVar[bool] = True
-    key: Key
+    key: Identifier
     read: Callable[[Identity, bpy.types.Context], Outcome[tuple[SlicePicture[K], ...]]]
     choose: Callable[[Identity, bpy.types.Context, K], Outcome[None]]
-    refreshes: tuple[Refresh, ...] = ()
+    refreshes: tuple[RedrawTrigger, ...] = ()
     release: Option[Callable[[Identity, bpy.types.Scene, AreaRef], Outcome[None]]] = NOTHING
     spaces: tuple[type[bpy.types.SpaceImageEditor] | type[bpy.types.SpaceView3D], ...] = (bpy.types.SpaceImageEditor, bpy.types.SpaceView3D)
 
@@ -84,9 +84,9 @@ class SliceView[K: Hashable](SliceLayout, frozen=True, kw_only=True, dict=True):
             return accumulated(map(reload, tuple(sessions.values()))).map(lambda _: None)
 
         def began(context: bpy.types.Context, _travel: Travel) -> Outcome[SliceComparison[K]]:
-            def opened(at: Located, target: AreaRef) -> Outcome[SliceComparison[K]]:
+            def opened(at: EditorArea, target: AreaRef) -> Outcome[SliceComparison[K]]:
                 if target.address in sessions:
-                    return Error(Fault.of(HostReason.TAKEN, "Comparison", member="editor region"))
+                    return Error(Fault.of(BlenderReason.TAKEN, "Comparison", member="editor region"))
                 with at.override:
                     session = SliceComparison[K](at, target, self)
                     loaded = self.read(identity, bpy.context).bind(session.loaded)
@@ -99,10 +99,10 @@ class SliceView[K: Hashable](SliceLayout, frozen=True, kw_only=True, dict=True):
                         return Error((*faults, *released(session).swap().default_value(())))
 
             return (
-                Located
+                EditorArea
                 .current(context)
                 .filter_with(lambda at: isinstance(at.area.spaces.active, self.spaces), lambda at: Fault.of(Reason.OUTSIDE, at.area, member="comparison editor"))
-                .bind(Located.within)
+                .bind(EditorArea.within)
                 .bind(lambda at: at.ref.to_result_with(lambda: Fault.of(Reason.ABSENT, "Comparison", member="window and area")).bind(partial(opened, at)))
             )
 
@@ -142,8 +142,8 @@ class SliceView[K: Hashable](SliceLayout, frozen=True, kw_only=True, dict=True):
         modal = Modal[SliceComparison[K]](
             begin=began, tick=Some(tick), event=Some(lambda context, session, event: Ok((session, session.step(context, event)))), status=Some(status), release=Some(released), use_cursor_region=True
         )
-        overlays = tuple(Overlay(area=AreaQuery(space=space), read=reading, drawn=lambda state, canvas: state[0].drawn(state[1], canvas), respect_overlays=False) for space in self.spaces)
-        return (*modal.classed(msgspec.structs.replace(body, command=msgspec.structs.replace(body.command, run=accepted)), base), *overlays, *refreshing(identity, self.refreshes, refreshed))
+        overlays = tuple(Overlay(area=AreaQuery(space=space), read=reading, draw=lambda state, canvas: state[0].drawn(state[1], canvas), respect_overlays=False) for space in self.spaces)
+        return (*modal.classed(msgspec.structs.replace(body, command=msgspec.structs.replace(body.command, run=accepted)), base), *overlays, *triggered(identity, self.refreshes, refreshed))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -1,5 +1,6 @@
 #include "debanding.h"
-#include "graphics/shading/grid.h"
+#include "graphics/shading/kernel.h"
+#include "graphics/shading/primitives.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

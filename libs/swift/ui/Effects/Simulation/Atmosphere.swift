@@ -1,6 +1,8 @@
 public import EffectsLayout
+public import Imaging
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
+internal import ReconstructionLayout
 public import Rendering
 public import ShadingLayout
 public import SwiftUI
@@ -211,8 +213,8 @@ private struct SkySurface: SurfaceEffect {
 
     func passes(context _: EffectContext, budget _: EffectBudget) -> [EffectPass] {
         [
-            .surface(configuration: configuration, cadence: .demand) { graph, drawable, _, _, live, _, session throws(RenderingError) in
-                try sky.encode(to: drawable.texture, session: session, into: &graph, colorSpace: live.destination)
+            .surface(configuration: configuration, cadence: .demand) { textures, frame, graph throws(RenderingError) in
+                try sky.encode(to: textures.destination, session: textures.session, into: &graph, colorSpace: frame.context.destination)
             }
         ]
     }
@@ -345,7 +347,7 @@ private struct SkySurface: SurfaceEffect {
         return metal_cloud_layer(
             cloud: cloud, march: march, travel: travel, diameter: simd_clamp(dropDiameter, 1.5e-6, 50e-6), reach: simd_clamp(reach, 1, 1e6),
             shadow_steps: UInt32(min(max(shadowSteps, 1), Int(cloud_most_shadow_steps))), near_steps: UInt32(min(max(nearSteps, 1), Int(cloud_most_near_steps))),
-            shadow_growth: simd_clamp(shadowGrowth, 0.125, 8), frame: sample, seed: metal_seed_parameters(seed: Int32(bitPattern: seed), period: 0, stream: metal_cloud_layer.self))
+            shadow_growth: simd_clamp(shadowGrowth, 0.125, 8), frame: sample, seed: metal_seed_parameters(seed: Int32(bitPattern: seed), draw: 0, stream: metal_cloud_layer.self))
     }
 
     private func shade(
@@ -396,7 +398,7 @@ private struct SkySurface: SurfaceEffect {
             history.map { history in
                 let settings = metal_accumulation(
                     interval: Float(time - previous.time), half_life: max(history.halfLife, 0), response: 0, clip: max(history.deviations, 0), certainty: .infinity, separation: .infinity,
-                    turn: .infinity)
+                    turn: .infinity, exposure: 1)
                 return EffectLibrary.pass(
                     "cloud_history", textures: [output, current, previous.picture, moments, previous.moments], buffers: [.value(settings), .value(frame), .value(previous.settings), .value(radius)])
             }

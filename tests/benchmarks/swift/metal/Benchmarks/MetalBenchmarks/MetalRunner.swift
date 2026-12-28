@@ -116,8 +116,7 @@ private actor PipelinedSession {
             let layout = try await ring.submit(label: "Layout") { graph throws(RenderingError) in try graph.optimizeForGPU(textures) }
             _ = try await ring.awaitCompletion(layout)
             let session = PipelinedSession(
-                workload: workload, renderer: renderer, ring: ring, residency: residency, digests: digests,
-                inFlight: try await ring.submitted(workload, frame: 0, retainsResources: retainsResources))
+                workload: workload, renderer: renderer, ring: ring, residency: residency, digests: digests, inFlight: try await ring.submitted(workload, frame: 0, retainsResources: retainsResources))
             try await session.settle()
             return session
         } catch {
@@ -153,10 +152,11 @@ private actor PipelinedSession {
         benchmark?.stopMeasurement()
         let gpuNs = try gpuNanoseconds(metrics, after: gpuEnd, for: workload.label)
         gpuEnd = metrics.gpuEndTime
-        known = prior.submission.retentions.map { retained in
-            benchmark?.report(retained, encoding: prior.encoding, gpuNs: gpuNs, allocatedBytes: max(0, renderer.device.currentAllocatedSize - allocatedBytes), history: known)
-            return known.suffix(ring.depth.rawValue - 1) + [retained.allocations]
-        } ?? []
+        known =
+            prior.submission.retentions.map { retained in
+                benchmark?.report(retained, encoding: prior.encoding, gpuNs: gpuNs, allocatedBytes: max(0, renderer.device.currentAllocatedSize - allocatedBytes), history: known)
+                return known.suffix(ring.depth.rawValue - 1) + [retained.allocations]
+            } ?? []
         return gpuNs
     }
 
@@ -317,7 +317,8 @@ internal func registerEffect(_ name: String, tags: [String: String] = [:], evolv
         let session = ComputeEffectSession(device: surfaces.device)
         return (
             inputs: [],
-            encode: { source, context, graph throws(RenderingError) in try effect.encode(source: source, destination: surfaces.output, context: context, budget: .full, session: session, into: &graph)
+            encode: { source, context, graph throws(RenderingError) in
+                try effect.encode(EffectTextures(source: source, destination: surfaces.output, session: session), in: EffectFrame(covering: surfaces.output, context: context), into: &graph)
             }
         )
     }
@@ -334,7 +335,8 @@ internal func registerEffect(
         return (
             inputs: input.map { texture -> [any MTLAllocation] in [texture] } ?? [],
             encode: { source, context, graph throws(RenderingError) in
-                try effect.encode(source: source, image: input, destination: surfaces.output, context: context, budget: .full, session: session, into: &graph)
+                try effect.encode(
+                    EffectTextures(source: source, destination: surfaces.output, session: session), image: input, in: EffectFrame(covering: surfaces.output, context: context), into: &graph)
             }
         )
     }

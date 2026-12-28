@@ -11,6 +11,7 @@
 #include <format>
 #include <functional>
 #include <memory>
+#include <random>
 #include <ranges>
 #include <span>
 #include <string>
@@ -18,8 +19,7 @@
 #include <utility>
 #include <vector>
 
-#include "bench/deterministic_lcg.hpp"
-#include "bench/oracle.hpp"
+#include "bench/results.hpp"
 #include "rhino/session/library.h"
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
@@ -123,13 +123,13 @@ auto generate_rows(Count count, Make make) -> std::vector<std::invoke_result_t<M
     return std::vector(std::move(rows));
 }
 
-inline auto display_list_of(std::uint32_t count, std::uint32_t components, Deterministic_lcg& lcg, std::invocable<std::uint32_t> auto primitive_of) -> Display_list {
+inline auto display_list_of(std::uint32_t count, std::uint32_t components, std::mt19937& engine, std::invocable<std::uint32_t> auto primitive_of) -> Display_list {
     const auto plane = rhino::values::plane_record(ON_Plane::World_xy);
     std::vector<rhino_part> parts(count);
     std::ranges::for_each(std::views::indices(count), [&](std::uint32_t row) {
         auto& part = parts[row];
         part.frame = plane;
-        part.origin = scalar_point(ON_3dPoint{0.0, lcg.next_signed_unit() * 40.0, lcg.next_signed_unit() * 20.0});
+        part.origin = scalar_point(ON_3dPoint{0.0, std::uniform_real_distribution<>{-40.0, 40.0}(engine), std::uniform_real_distribution<>{-20.0, 20.0}(engine)});
         part.shown = part.repeat = scalar(1.0);
         part.input.kind = rhino_input_kind_hold;
         part.primitives = {.first = row, .count = 1U};
@@ -150,7 +150,7 @@ inline auto display_list_of(std::uint32_t count, std::uint32_t components, Deter
         .operations = {},
         .components = std::vector<rhino_component>(components),
         .landmarks = {},
-        .values = generate_rows(components, [&lcg](std::uint32_t) { return 1.5 + (lcg.next_unit() * 6.0); }),
+        .values = generate_rows(components, [&engine](std::uint32_t) { return std::uniform_real_distribution<>{1.5, 7.5}(engine); }),
         .drags = {},
         .motions = {},
         .formats = {format},
@@ -169,7 +169,7 @@ inline auto with_registered_list(benchmark::State& state, const Display_list& fi
     with_geometry_kernel(state, [&] {
         with_session(state, [&](const auto& session) {
             const auto registered = test::Display_list_registration::add(session, fixture.spec());
-            verify_oracle(state, rhino_status_done, registered.error_or(rhino_status_done));
+            verify(state, rhino_status_done, registered.error_or(rhino_status_done));
             const auto released = registered.transform([&](const test::Display_list_registration& registration) {
                 const auto handle = registration.handle();
                 const auto release = [owner = session.get(), handle] noexcept { return rhino_release(owner, handle); };
@@ -177,7 +177,7 @@ inline auto with_registered_list(benchmark::State& state, const Display_list& fi
                 std::invoke(std::move(work), *session, handle);
                 return release() == rhino_status_done && registration.await_release() == 1U;
             });
-            verify_oracle(state, released.value_or(true), "display-list registration was not released exactly once");
+            verify(state, released.value_or(true), "display-list registration was not released exactly once");
         });
     });
 }
@@ -194,7 +194,7 @@ inline auto with_scene_list(benchmark::State& state, const Display_list& fixture
         const auto result = rhino::widgets::drawing::add_list(*scene, fixture.spec(), callbacks, rhino::widgets::drawing::Clock::time_point{}, detail)
                                 .and_then([&scene](rhino_handle handle) { return scene->lists.find(handle); })
                                 .transform([&work](const std::shared_ptr<rhino::widgets::drawing::List>& list) { std::invoke(std::move(work), *list); });
-        verify_oracle(state,
+        verify(state,
             result.has_value(),
             result ? std::string{}
                    : std::format("Rhino refused the native display list at pool {}, row {}, with status {}",

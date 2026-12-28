@@ -1,6 +1,7 @@
 #include <metal_stdlib>
 
-#include "graphics/shading/fields.h"
+#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "obstacles.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -145,7 +146,7 @@ static inline auto confinement(const metal::texture2d<float, metal::access::read
     const float4 source = injection.read(gid);
     const float rise = float(output.get_height()) - p.y;
     const float height = metal::saturate(lighting.w - rise + 0.5F);
-    const float alpha = source.a > 0.0F && dt > 0.0F && height > 0.0F && transport.z > 0.0F ? optical_coverage(source.a * dt * height * transport.z) : 0.0F;
+    const float alpha = source.a > 0.0F && dt > 0.0F && height > 0.0F && transport.z > 0.0F ? -expm1(-source.a * dt * height * transport.z) : 0.0F;
     const float3 color = alpha > 0.0F ? source.rgb * (alpha / source.a) : float3(0.0F);
     const float volume = open_volume(obstacles, p);
     const float4 next = volume > 0.0F ? float4(color, alpha) * volume + advected * (1.0F - alpha * volume) : float4(0.0F);

@@ -1,8 +1,4 @@
-if(APPLE)
-    project(rasm-viewport-shaders VERSION 0.1.0 DESCRIPTION "Metal kernels that keep and reproject what a viewport drew before" LANGUAGES C)
-else()
-    project(rasm-viewport-shaders DESCRIPTION "Metal kernels that keep and reproject what a viewport drew before" LANGUAGES C)
-endif()
+project(rasm-viewport VERSION 0.1.0 DESCRIPTION "Draw a frame of a model from a camera, with its sections, lines, marks and measures" LANGUAGES C)
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
@@ -10,17 +6,6 @@ set(package_dependencies rasm-shading)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
-add_library(rasm-viewport-shaders INTERFACE)
-target_sources(
-    rasm-viewport-shaders
-    INTERFACE
-        FILE_SET HEADERS BASE_DIRS ../.. FILES reconstruction/history.h
-        FILE_SET kernels TYPE SOURCES BASE_DIRS ../.. FILES reconstruction/history.metal
-        FILE_SET clang_module TYPE HEADERS BASE_DIRS ../.. FILES module.modulemap
-)
-target_link_libraries(rasm-viewport-shaders INTERFACE ${package_dependencies})
-if(APPLE)
-    target_sources(rasm-viewport-shaders INTERFACE FILE_SET metalfx_headers TYPE HEADERS BASE_DIRS ../.. FILES reconstruction/denoised_scaling.hpp)
-    set_source_files_properties(reconstruction/denoised_scaling.hpp PROPERTIES LANGUAGE OBJCXX)
-    target_frameworks(rasm-viewport-shaders INTERFACE MetalFX)
-endif()
+add_library(${PROJECT_NAME} INTERFACE)
+target_interface(${PROJECT_NAME})
+target_link_libraries(${PROJECT_NAME} INTERFACE ${package_dependencies})

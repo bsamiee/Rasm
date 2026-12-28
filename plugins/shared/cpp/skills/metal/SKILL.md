@@ -164,7 +164,9 @@ xcrun metal-objdump -h -s --section=__compute "$kernel.gpu"
 
 - Constant buffer loads at fixed offsets can move to a GPU constant program. Inspect the translation before moving arithmetic to the host
 - Time rival forms in one run, alternating them, and compare ratios, as clock changes and other GPU work move absolute times
-- `metal` derives target triple and language revision from `-mmacosx-version-min` or `MACOSX_DEPLOYMENT_TARGET`, so commands pass no `-std=metal*`
+- State `-std` once in the shared config. It raises a lower `-mmacosx-version-min` to the first system that runs the language, and the default follows the deployment target
+- Pass the config to the link as well. AIR newer than the link's deployment target is left out of the library with a warning and exit status 0
+- State `-fno-finite-loops` in the config, as the compiler otherwise deletes a loop it cannot prove finite
 
 ## [05]-[COMMAND_QUEUES]
 

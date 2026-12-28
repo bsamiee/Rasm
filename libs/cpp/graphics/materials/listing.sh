@@ -17,7 +17,7 @@ filter=(jq -L "${folder}")
 {
     realpath -- "$@"
     echo graphics/materials/program.h
-    echo graphics/shading/substances.h
+    echo graphics/shading/surfaces/substances.h
 } | sed 's/.*/#include "&"/' >"${work}/stages.h"
 "${compiler[@]}" -nostdlibinc -H -fsyntax-only -Xclang -ast-dump=json "${work}/stages.h" >"${work}/declarations.json" 2>"${work}/headers" || {
     cat -- "${work}/headers" >&2

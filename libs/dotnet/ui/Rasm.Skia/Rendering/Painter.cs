@@ -138,9 +138,9 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
     private static Unit Drawn(SKCanvas canvas, PaintPass pass) {
         return pass.Painting.Held.Match(
             Some: held => {
-                if (held.Rest > 0f) {
+                if (held.Opacity > 0f) {
                     using CanvasScope faded = new(canvas);
-                    pass.Cache.Group(pass.Resources, canvas, SKRect.Empty, held.Rest);
+                    pass.Cache.Group(pass.Resources, canvas, SKRect.Empty, held.Opacity);
                     _ = Layered(Content, pass.Painting.Leaving, path => !Kept(held.Nodes, path));
                 }
 

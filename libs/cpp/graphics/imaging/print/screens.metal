@@ -1,10 +1,16 @@
 #include <metal_stdlib>
 
-#include "graphics/shading/color.h"
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/filter.h"
-#include "graphics/shading/grid.h"
-#include "graphics/shading/sampling.h"
-#include "spot_colors.h"
+#include "graphics/shading/kernel.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/random/sequences.h"
+#include "graphics/shading/textures.h"
+#include "plates.h"
+#include "processes.h"
+#include "screens.h"
 
 namespace {
 
@@ -121,69 +127,24 @@ inline auto rank_in_row(const Source orders, const uint2 position, const float l
 
 // --- [PLATES]
 
-[[kernel]] void plate_bitmap(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> edges [[texture(1)]]) {
-    const uint2 at = grid_position();
-    output.write(float4(edges.read(at) < 0.0F), at);
-}
-
-[[kernel]] void plate_screens(metal::array<metal::texture2d<float, metal::access::write>, 2> output [[texture(0)]],
-    metal::array<metal::texture2d<float, metal::access::sample>, 2> separations [[texture(2)]],
-    metal::texture2d<float, metal::access::read> thresholds [[texture(4)]],
-    metal::texture2d<float, metal::access::read> inks [[texture(5)]],
-    metal::texture2d<float, metal::access::sample> bends [[texture(6)]],
-    constant Print_process& process [[buffer(0)]]) {
-    constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-    const uint2 position = grid_position();
+[[kernel]] void plate_screens(metal::texture2d_array<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d_array<float, metal::access::sample> separations [[texture(1)]],
+    metal::texture2d<float, metal::access::read> thresholds [[texture(2)]],
+    metal::texture2d<float, metal::access::sample> bends [[texture(3)]],
+    const device Print_process& process [[buffer(0)]]) {
+    constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_zero, metal::filter::linear);
+    const uint3 position = grid_index();
     const float texel = process.texel_size;
-    const float2 extent = float2(texture_extent(output[0]));
-    const float2 center = shading::sample_position(position);
-    const float2 point = (center - 0.5F * extent) * texel + float2(process.center);
-    const auto toned = [&](const float2 step) {
-        const float2 uv = (center + step) / extent;
-        return Plate_films{separations[0].sample(smooth, uv), metal::is_null_texture(separations[1]) ? float4(0.0F) : separations[1].sample(smooth, uv)};
+    const float2 point = Sheet_window{float2(process.center), float2(texture_extent(output)) * texel}.place(position.xy, texel);
+    const Screen_bend bend = screen_bend(bends, float2(process.size), point);
+    const auto exposed = [&](const uint lane) {
+        const uint index = 4U * position.z + lane;
+        const auto toned = [&](const float2 at) { return separations.sample(smooth, picture_place(process, at), position.z)[lane]; };
+        return index < metal::min(process.count, uint(plate_limit_count))
+                   ? exposed_edge(print_plates(process)[index], thresholds, index, toned, point, texel, branch(seeded(process.screen), index), bend)
+                   : 0.5F;
     };
-    const Plate_films own = toned(float2(0.0F));
-    const auto trapped = [&] {
-        const auto dark_of = [&](const uint plate) { return plate < inks.get_height() ? inks.read(uint2(ink_table_bands, plate)).x : 0.0F; };
-        const Plate_films solids{float4(dark_of(0U), dark_of(1U), dark_of(2U), dark_of(3U)), float4(dark_of(4U), dark_of(5U), dark_of(6U), dark_of(7U))};
-        const float dark = dot(own, solids);
-        constexpr uint taps = 8U;
-        return fold(Steps<taps>(), own, [&](const uint tap, const Plate_films held) {
-            const Plate_films other = toned(process.separation.trap / texel * bearing(math_tau * float(tap) / float(taps)));
-            const bool lighter = dot(other, solids) < dark;
-            return lighter ? Plate_films{metal::max(held.first, other.first), metal::max(held.second, other.second)} : held;
-        });
-    };
-    const Plate_films tones = process.separation.trap > 0.0F ? trapped() : own;
-
-    const auto bent = [&] {
-        const auto shift = [&](const float2 step) { return bends.sample(smooth, (center + step) / extent).xy; };
-        const float2 across = (shift(float2(1.0F, 0.0F)) - shift(float2(-1.0F, 0.0F))) / (2.0F * texel);
-        const float2 down = (shift(float2(0.0F, 1.0F)) - shift(float2(0.0F, -1.0F))) / (2.0F * texel);
-        return Screen_bend{shift(float2(0.0F)), metal::float2x2(float2(across.x, down.x), float2(across.y, down.y))};
-    };
-    const Screen_bend bend = metal::is_null_texture(bends) ? Screen_bend{float2(0.0F), metal::float2x2(0.0F)} : bent();
-
-    const auto exposed = [&](const uint index) {
-        const Print_screen screen = process.plates[index].screen;
-        const auto threshold = [&](const Screen_place place) { return tile_order(thresholds, index, screen, place); };
-        const float reach = screen.tool / texel;
-        const auto rounded = [&] {
-            constexpr uint taps = 32U;
-            const float4 sums = fold(Steps<taps>(), float4(0.0F), [&](const uint tap, const float4 held) {
-                const float radius = metal::sqrt((float(tap) + 0.5F) / float(taps));
-                const float2 step = radius * bearing(math_golden_angle * float(tap));
-                const float weight = 1.0F - radius * radius;
-                const float tone = toned(step * reach)[index];
-                return held + float4(tone, tone * step, 1.0F) * weight;
-            });
-            return Plate_tone{sums.x / sums.w, sums.yz / sums.w * 6.0F / screen.tool};
-        };
-        const Plate_tone tone = reach > 0.5F ? rounded() : Plate_tone{tones[index], float2(0.0F)};
-        return index < process.count ? screened_edge(screen, threshold, point, tone, texel, branch(process.seed, index), {bend.shift * screen.bend, bend.rates * screen.bend}) : 0.5F;
-    };
-    output[0].write(float4(exposed(0U), exposed(1U), exposed(2U), exposed(3U)), position);
-    each(Steps<1U>(uint(!metal::is_null_texture(output[1]))), [&](const uint) { output[1].write(float4(exposed(4U), exposed(5U), exposed(6U), exposed(7U)), position); });
+    output.write(float4(exposed(0U), exposed(1U), exposed(2U), exposed(3U)), position.xy, position.z);
 }
 
 [[kernel, required_threads_per_threadgroup(diffusion_tile_rows, 1, 1)]] void plate_diffusion(metal::texture2d<float, metal::access::write> output [[texture(0)]],

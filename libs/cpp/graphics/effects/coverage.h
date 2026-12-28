@@ -6,11 +6,11 @@
 #include <stdint.h>
 #endif
 
-#include "graphics/shading/blend.h"
-#include "graphics/shading/color.h"
+#include "graphics/shading/color/blending.h"
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/scatter.h"
+#include "graphics/shading/fields/scatter.h"
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 extern "C" {

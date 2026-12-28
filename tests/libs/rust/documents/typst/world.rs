@@ -110,10 +110,13 @@ fn prepared_template_keeps_package_metadata_and_instantiates_only_starter_files(
         ],
     )?;
 
-    let template = Template::open(&packages, &spec)?;
+    let package = packages.obtain(&spec)?;
+    let files = Files { packages: Some(packages), ..Files::default() };
+    let template = Template::open(&files, &spec)?;
     let preview = template.thumbnail()?.ok_or(Location::caller())?;
     let entries = template.files()?;
-    let paths = template.root.paths()?.collect::<Result<HashSet<_>, _>>()?;
+    let root = template.root.as_ref().ok_or(Location::caller())?;
+    let paths = root.paths()?.collect::<Result<HashSet<_>, _>>()?;
     let expected = HashSet::from([VirtualPath::new("main.typ")?, VirtualPath::new("notes/field.typ")?, VirtualPath::new("notes/plan.png")?]);
     let category = template.manifest.tool.sections.get("catalog").and_then(|table| table.get("category")).and_then(|value| value.as_str());
 
@@ -121,8 +124,8 @@ fn prepared_template_keeps_package_metadata_and_instantiates_only_starter_files(
     assert_eq!(paths, expected);
     assert_eq!(entries.keys().map(|id| id.vpath().clone()).collect::<HashSet<_>>(), expected);
     assert_eq!(entries.get(&file_id("notes/plan.png")?).map(Bytes::as_slice), Some(thumbnail));
-    template.root.directory.write("main.typ", b"Second revision")?;
-    fs_err::write(packages.obtain(&spec)?.path().join("preview.png"), b"New preview")?;
+    root.directory.write("main.typ", b"Second revision")?;
+    fs_err::write(package.path().join("preview.png"), b"New preview")?;
     assert!(core::ptr::eq(entries, template.files()?));
     assert_eq!(template.thumbnail()?.as_ref().map(Bytes::as_slice), Some(thumbnail));
     let main = template.main;

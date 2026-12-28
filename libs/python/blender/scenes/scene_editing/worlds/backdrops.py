@@ -7,12 +7,13 @@ import bpy
 from expression import Option, Some
 from mathutils import Color
 
-from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.definitions import redeclared
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.enums import choices
+from rasm.datablocks.rna.enums import enum_items
 from rasm.nodes.expressions.terms import Expr
 from rasm.nodes.interfaces.records import item_key
+from rasm.records.fields import Identifier
+from rasm.scene_editing.lights.photometry import TEMPERATURE
 from rasm.scene_editing.worlds.atmosphere import Sky, SKY_FIELDS, SKY_TYPE
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -36,7 +37,7 @@ class RaySlot(Enum):
     CAMERA = "Is Camera Ray"
 
     @property
-    def source(self) -> Key:
+    def source(self) -> Identifier:
         """Key of the slot's source node."""
         return item_key(self.name.lower(), "source")
 
@@ -47,7 +48,7 @@ class RaySlot(Enum):
         return path * path.at("Is Reflection Ray") if self is RaySlot.GLOSSY else path
 
 
-MODES: Final = choices((*SKY_TYPE.enum_items, *((source.name, *source.value) for source in BackdropSource)))
+MODES: Final = enum_items((*SKY_TYPE.enum_items, *((source.name, *source.value) for source in BackdropSource)))
 
 
 class Backdrop(bpy.types.PropertyGroup):
@@ -56,6 +57,8 @@ class Backdrop(bpy.types.PropertyGroup):
     source: Annotated[str, bpy.props.EnumProperty(name="Source", description="World source of the slot", items=MODES, default=BackdropSource.COLOR.name)]
     strength: Annotated[float, bpy.props.FloatProperty(name="Strength", description="Background strength", min=0.0, soft_max=10.0, default=1.0)]
     tint: Annotated[Color, bpy.props.FloatVectorProperty(name="Tint", description="Color the source multiplies", subtype="COLOR", size=3, default=(1.0, 1.0, 1.0))]
+    use_temperature: Annotated[bool, bpy.props.BoolProperty(name="Use Temperature", description="Multiply the source by a blackbody color")]
+    temperature: Annotated[float, TEMPERATURE]
     color: Annotated[Color, bpy.props.FloatVectorProperty(name="Color", description="Scene-linear world color", subtype="COLOR", size=3, default=(0.0508761, 0.0508761, 0.0508761))]
     top: Annotated[Color, bpy.props.FloatVectorProperty(name="Top", description="Gradient color at frame top", subtype="COLOR", size=3, default=(0.2, 0.2, 0.2))]
     bottom: Annotated[Color, bpy.props.FloatVectorProperty(name="Bottom", description="Gradient color at frame bottom", subtype="COLOR", size=3, default=(0.02, 0.02, 0.02))]

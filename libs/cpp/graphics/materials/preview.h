@@ -2,11 +2,11 @@
 
 #include <stddef.h>
 
-#include "graphics/pacing/pace.h"
-#include "graphics/shading/fiber.h"
-#include "graphics/shading/lights.h"
+#include "graphics/scheduling/pace.h"
+#include "graphics/shading/light/sources.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/surfaces/fiber.h"
 #include "lighting.h"
 #include "materials.h"
 #include "texel.h"
@@ -45,7 +45,7 @@ typedef struct material_lighting {
 typedef struct material_maps {
     material_texel uniform_texel MEANING("Rows every texel shares");
     void* _Nullable rows MEANING("Array texture of baked rows, null for a uniform surface");
-    uint32_t row_mask MEANING("Bit of every row the array holds, as in material_bake");
+    uint64_t row_mask MEANING("Bit of every row the array holds, as in material_bake");
     packed_float2 extent PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Size of the surface the maps cover");
     material_program* _Nullable program MEANING("Material the scene bakes over the extent, in place of given rows");
     packed_float2 corner PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Where on the material's endless surface that bake starts");
@@ -82,12 +82,13 @@ typedef struct material_sheet_layer {
 
 typedef struct material_picture {
     void* radiance MEANING("32-bit float texture gathering linear light over passes, coverage in alpha");
-    void* _Nullable normals MEANING("Shading normal, null with the 5 below it when no denoiser reads them");
+    void* _Nullable normals MEANING("Shading normal, null with the 6 below it when no denoiser reads them");
     void* _Nullable diffuse;
     void* _Nullable specular;
     void* _Nullable depths;
     void* _Nullable motions MEANING("Pixels from this frame to the one before");
     void* _Nullable roughness;
+    void* _Nullable reflections MEANING("Meters from the surface to what a mirror there would show, so a denoiser can follow a reflection past it");
 } material_picture;
 
 typedef enum __attribute__((flag_enum)) material_view_flags : uint32_t {
@@ -179,7 +180,8 @@ PRESET material_sheet material_sheet_quick = {
         (material_scene * scene, \
             const material_studio* studio, \
             const material_shot* shot, \
-            void* output MEANING("Private texture receiving linear denoised light. Each destination keeps its own history. Frame zero restarts it"), \
+            void* output MEANING("Private texture receiving linear denoised light. Each destination keeps its own history while its frames count up by one, through moves of the camera and the " \
+                                 "lights. Any other frame starts it anew"), \
             float scale MEANING("Side of the traced picture over the side of the output"), \
             scheduling_pace pace, \
             const material_error* _Nullable* _Nullable error)) \

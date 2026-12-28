@@ -56,7 +56,7 @@ main()(
                             ...source,
                             callTool: (name, args) => Effect.flatMap(Effect.all([currentOption, instances.get]), ([target, listed]) => {
                                 const [owner, ...others] = listed.running.filter(({ url, name }) => UxpPeer.runsIn({ url, name: name ?? '' })(source.peer));
-                                return owner !== undefined && Array.isReadonlyArrayEmpty(others) && Option.match(target, { onNone: () => true, onSome: ({ instance }) => instance === owner.instance })
+                                return owner !== undefined && Array.isReadonlyArrayEmpty(others) && !Option.exists(target, ({ application, instance }) => UxpPeer.runsIn(application)(source.peer) && instance !== owner.instance)
                                     ? source.callTool(name, args)
                                     : Effect.fail(McpSchema.InvalidParams.make({ message: `${source.label}: select its only running process to call this plugin` }));
                             }),
@@ -69,7 +69,7 @@ main()(
                     descriptions: {
                         applications: 'a product code or name opens the Beta of an Adobe product, and a year release opens by its listed name',
                         view: 'object renders a document, page, spread, page item, artboard, layer, composition, or sequence through the linked plugin of the target, without a window',
-                        diagnostics: 'an Adobe application adds its UXP log lines',
+                        diagnostics: 'an Adobe application adds UXP log lines from its release folder to native process diagnostics',
                     },
                     script: {
                         description: `code is a TypeScript function body returning its result. It runs in the target's linked plugin, or else via the script command as InDesign UXP, Acrobat JavaScript, or ExtendScript; failures report the body line. Only linked plugins support await and resolve(specifier). UXP scripts load their host module with require('<host>'). UXP scripts of ${Declarations.typeCheckedHosts.join(', ')} are type-checked before running, linking any broken declarations. Acrobat scripts access host objects through proxies that dismiss or refuse dialogs, while dynamic code strings (Function, indirect eval, setTimeOut, action scripts) still display dialogs`,

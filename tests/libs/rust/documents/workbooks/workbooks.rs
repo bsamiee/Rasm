@@ -23,6 +23,7 @@ mod views;
 mod delimited;
 mod editing;
 mod ods;
+mod outputs;
 mod preservation;
 mod stream;
 mod tables;

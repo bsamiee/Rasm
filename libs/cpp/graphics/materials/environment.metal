@@ -1,8 +1,13 @@
 #include <metal_stdlib>
 
-#include "graphics/shading/grid.h"
-#include "graphics/shading/lights.h"
-#include "graphics/shading/microfacet.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/geometry.h"
+#include "graphics/shading/kernel.h"
+#include "graphics/shading/light/sources.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/surfaces/lobes.h"
+#include "graphics/shading/textures.h"
 
 namespace {
 

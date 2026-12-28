@@ -1,0 +1,48 @@
+#pragma once
+
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum { field_places = 4, field_steps_limit = 32, field_controls_limit = 256, field_alignment = 16 };
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+typedef struct field_chain_header {
+    uint32_t bytes MEANING("Length of the chain, this header included");
+    uint32_t steps MEANING("Steps after this header, each reading results of those before it");
+    uint32_t pictures MEANING("Picture slots its steps read, counted from 1");
+    uint32_t reserved;
+} field_chain_header;
+
+typedef struct field_step {
+    uint32_t stride MEANING("Bytes from this step to the next");
+    uint16_t type MEANING("Place of its record in the list of types the evaluator is given");
+    uint8_t place MEANING("Live place its result takes, field_places where no later step reads it");
+    uint8_t linked MEANING("1 where the first two fields it reads vary with one source, so what a pixel hides of them is shared");
+    uint16_t own MEANING("Controls of its own record that follow results held in live places");
+    uint16_t followers MEANING("Controls of the caller's record that follow its result");
+    uint32_t result MEANING("Place of its result among those the caller reads, counted from 1, 0 where controls alone read it");
+} field_step;
+
+static_assert(sizeof(field_chain_header) == 16U && alignof(field_chain_header) == 4U);
+static_assert(sizeof(field_step) == 16U && alignof(field_step) == 4U && __builtin_offsetof(field_step, own) == 8U);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+#ifdef __METAL_VERSION__
+
+template <uint Most, typename State, typename Step>
+[[gnu::always_inline]] static inline auto fold_chain(const device uchar* const first, const uint count, const State start, const Step step) -> State {
+    struct Walk {
+        const device uchar* record;
+        State state;
+    };
+
+    return fold(Steps<Most>(count), Walk{first, start}, [&](const uint, const Walk held) __attribute__((always_inline)) {
+        return Walk{next_record(held.record), step(held.record, held.state)};
+    }).state;
+}
+
+#endif

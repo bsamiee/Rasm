@@ -15,17 +15,18 @@ from rasm.compositing.effects.entries import Pinned, StackEnd, Toward
 from rasm.compositing.effects.records import CompositorRecord, Entry
 from rasm.compositing.operations.blending import Blend
 from rasm.compositing.render_layers.recombination import Recombined
-from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.ids.ownership import Ownership, Saved
+from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.nodes.interfaces.records import item_key
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
-from rasm.records.fields import amended, Case, focused, Lens
+from rasm.records.fields import Identifier
+from rasm.records.lenses import Lens
+from rasm.records.structs import Case
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
 IMAGE_OUTPUT: Final = "Image"
 COMPOSITE_PART: Final = "Composite"
-OWNERSHIP: Final = Ownership(kind=bpy.types.CompositorNodeTree, key="layer_stack", saved=Saved.ALWAYS, single=False)
+OWNERSHIP: Final = Ownership(kind=bpy.types.CompositorNodeTree, key="layer_stack", persistence=Persistence.FAKE_USER, single=False)
 TITLE: Final = bpy.path.display_name(OWNERSHIP.key)
 PINNED: Final = Pinned(ownership=OWNERSHIP, edge=StackEnd.HEAD)
 
@@ -87,9 +88,9 @@ class StackTarget(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True)
     @property
     def blend(self) -> Lens:
         """Lens reaching the blend addressed by this layer and optional effect."""
-        return (LAYERS, self.layer, StackLayer.blend) if self.entry is None else (*effects_lens(self.layer), self.entry, Entry.blend)
+        return Lens((LAYERS, self.layer, StackLayer.blend) if self.entry is None else (*effects_lens(self.layer), self.entry, Entry.blend))
 
-    def prefix(self, layer: Key, /) -> Key:
+    def prefix(self, layer: Identifier, /) -> Identifier:
         """Input key prefix of the collection an edit reorders."""
         match self.entry, self.mask:
             case None, None:
@@ -121,12 +122,12 @@ class StackLayer[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=
         return self._effects
 
     @property
-    def node(self) -> Key:
+    def node(self) -> Identifier:
         """Key of the layer's owned source node."""
         return item_key(self.key, StackLayer.source)
 
     @property
-    def places(self) -> tuple[Key, ...]:
+    def places(self) -> tuple[Identifier, ...]:
         """Item key prefix of each effect's inputs in order, effects counted from one."""
         return tuple(item_key(self.key, EFFECTS, index) for index in range(1, len(self.effects) + 1))
 
@@ -146,7 +147,7 @@ class StackLayer[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=
         return not self.blend.masks and not self.matte and not self.effects
 
 
-EFFECTS: Final[Key] = StackLayer.effects.__name__
+EFFECTS: Final[Identifier] = StackLayer.effects.__name__
 
 
 @final
@@ -168,7 +169,7 @@ class LayerStack[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=
         consumed = (*(visible and layer.matte for layer, visible in zip(self.layers[1:], shown[1:])), False)
         return tuple((layer, below) for layer, below, visible, is_matte in zip(self.layers, beneath, shown, consumed) if visible and not is_matte)
 
-    def fresh(self) -> Iterator[Key]:
+    def fresh(self) -> Iterator[Identifier]:
         """Layer keys the stack holds no layer under, in order."""
         taken = frozenset(layer.key for layer in self.layers)
         return (key for index in itertools.count(1) for key in (f"layer_{index}",) if key not in taken)
@@ -182,13 +183,14 @@ class LayerStack[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=
         absent = partial(Fault.of, Reason.ABSENT, type(self), member=target)
         if (mask := target.mask) is not None:
             return (
-                focused(Blend, self, target.blend)
+                target.blend
+                .get(Blend, self)
                 .filter(lambda blend: 0 <= mask < blend.masks)
                 .to_result_with(absent)
                 .bind(lambda blend: self.masked(target, {Edit.REMOVE: -1, Edit.DUPLICATE: 1}.get(edit, 0)).map(lambda stack: (stack, target.layer, edit.reordered(mask, blend.masks))))
             )
         layer_edit = target.entry is None
-        lens: Lens = (LAYERS,) if layer_edit else effects_lens(target.layer)
+        lens = Lens((LAYERS,)) if layer_edit else effects_lens(target.layer)
         index = target.layer if target.entry is None else target.entry
 
         def fresh(item: object) -> Outcome[object]:
@@ -210,14 +212,14 @@ class LayerStack[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=
             kept = accumulated(prior.map(lambda at: Ok(selected(position, at))).default_with(lambda: fresh(items[index])) for position, prior in enumerate(order))
             moved = max((position for position, prior in enumerate(order) if prior == Some(index)), default=index if edit is Edit.RESET else max(index - 1, 0))
             active = moved if layer_edit else target.layer
-            return kept.bind(lambda changed: amended(tuple, self, lens, lambda _: changed).to_result_with(absent).map(lambda stack: (stack, active, order)))
+            return kept.bind(lambda changed: lens.modify(tuple, self, lambda _: changed).to_result_with(absent).map(lambda stack: (stack, active, order)))
 
-        found = focused(tuple, self, lens).filter(lambda items: 0 <= index < len(items))
+        found = lens.get(tuple, self).filter(lambda items: 0 <= index < len(items))
         return found.to_result_with(absent).bind(applied_edit)
 
     def masked(self, target: StackTarget, change: int) -> Outcome[Self]:
         """Changes the mask count of the targeted blend by `change`, never below zero."""
-        changed = amended(Blend, self, target.blend, lambda blend: msgspec.structs.replace(blend, masks=max(blend.masks + change, 0)))
+        changed = target.blend.modify(Blend, self, lambda blend: msgspec.structs.replace(blend, masks=max(blend.masks + change, 0)))
         return changed.to_result_with(partial(Fault.of, Reason.ABSENT, type(self), member=target))
 
 
@@ -243,7 +245,7 @@ class StoredLayer[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen
 
 def effects_lens(layer: int, /) -> Lens:
     """Lens reaching a layer's effect entries."""
-    return (LAYERS, layer, StackLayer.__dict__["_effects"])
+    return Lens((LAYERS, layer, StackLayer.__dict__["_effects"]))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

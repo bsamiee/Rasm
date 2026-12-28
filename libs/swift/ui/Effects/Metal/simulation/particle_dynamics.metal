@@ -1,11 +1,12 @@
 #include <metal_stdlib>
 
-#include "graphics/effects/marks.h"
 #include "graphics/effects/particles.h"
-#include "graphics/effects/simulation/neighbor_grid.h"
-#include "graphics/shading/hash.h"
+#include "graphics/effects/particles/flight.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/primitives.h"
-#include "simulation/particle_flow.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/simulation/particles/neighbors.h"
+#include "particle_flow.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -180,7 +181,7 @@ static inline auto particle_coverage(const float distance, const float softness)
     const float2 local = 2.0F * quad_corner(vertex_id) - 1.0F;
     const float life = metal::saturate(state.life);
     const uint2 range = ramps[flight.first_ramp + state.strain % flight.ramps];
-    const float4 color = Color_ramp{palette + range.x, range.y}(1.0F - life);
+    const float4 color = ramp_sample(palette, range.x, range.y, 0.0F, 1.0F - life);
     const uint3 words = pcg(uint3(id, state.number, 0U));
     const float2 tumbled = particle_tumble_quad(local * float2(1.0F, flight.aspect), (2.0F * unit_draws(words) - 1.0F) * flight.tumble * (1.0F - life));
     const float2 velocity = state.position_velocity.zw * side;

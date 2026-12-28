@@ -6,11 +6,11 @@ from expression import NOTHING, Ok, Option, Some
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.operators import Empty
 from rasm.addons.commands.results import Answer, answered, Done, Unchanged
-from rasm.datablocks.rna.edits import assigned
-from rasm.datablocks.rna.paths import rooted
+from rasm.datablocks.rna.structs import context_member
+from rasm.datablocks.rna.writes import assigned
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.restoration import BeforeAfter
-from rasm.records.faults import accumulated, joined, Outcome
+from rasm.records.faults import accumulated, combined, Outcome
 from rasm.render_sessions.setups.members import Category, Form, Members, MemberScope, Owner
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -42,7 +42,7 @@ def render_set_sync(category: Category, members: Members, call: Call[Empty]) -> 
             )
         )
 
-    return joined(wrote, members.captured(category, context), MemberScope(members=members, owner_type=category.root, unlocked=True).owners(context))
+    return combined(members.captured(category, context), MemberScope(members=members, owner_type=category.root, unlocked=True).owners(context)).bind(wrote)
 
 
 def render_set_unsync(members: Members, call: Call[Empty]) -> Outcome[Answer]:
@@ -88,9 +88,9 @@ def render_set_lock(members: Members, call: Call[Empty]) -> Outcome[Answer]:
     def selected(form: Form) -> Outcome[Answer]:
         match form:
             case Form.COPIES:
-                return rooted(bpy.types.Scene, context).bind(changed)
+                return context_member(context, bpy.types.Scene).bind(changed)
             case Form.LAYERS:
-                return rooted(bpy.types.ViewLayer, context).bind(changed)
+                return context_member(context, bpy.types.ViewLayer).bind(changed)
 
     return members.form(context).bind(selected)
 

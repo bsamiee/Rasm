@@ -7,10 +7,8 @@ from hypothesis import given, strategies
 import numpy
 from numpy.typing import NDArray
 import pytest
-
 from rasm.rasters.analysis.temporal import reconstruct, TemporalDenoise, TemporalFrame
 from rasm.rasters.errors import RasterReason
-from rasm.testing.arrays import uniform_rgba
 from rasm.testing.outcomes import refused, settled
 
 # --- [FIXTURES] -------------------------------------------------------------------------
@@ -58,7 +56,7 @@ def test_temporal_denoise_wraps_hsv_hue_distance_across_red_seam() -> None:
     settings = TemporalDenoise(saturation=0.5, value=0.5, max_weight=0.25, tolerance=0.1)
     colors = HSV_to_RGB(numpy.array(((0.98, 0.8, 0.6), (0.02, 0.8, 0.6), (0.50, 0.8, 0.6)), dtype=numpy.float64))
     motion = _zero_motion()
-    center, close, far = (TemporalFrame(color=uniform_rgba((float(r), float(g), float(b))), motion=motion) for r, g, b in colors)
+    center, close, far = (TemporalFrame(color=numpy.full((4, 4, 4), (float(r), float(g), float(b), 1.0), dtype=numpy.float32), motion=motion) for r, g, b in colors)
     blended = settled(reconstruct(settings, center, close))
     numpy.testing.assert_allclose(blended[1, 1, :3], 0.85 * colors[0] + 0.15 * colors[1], rtol=0.0, atol=1e-4)
     numpy.testing.assert_array_equal(settled(reconstruct(settings, center, far)), center.color)
@@ -76,16 +74,16 @@ def test_temporal_denoise_wraps_hsv_hue_distance_across_red_seam() -> None:
 def test_temporal_denoise_zero_threshold_or_weight_disables_blending(settings: TemporalDenoise) -> None:
     """Setting any HSV threshold or `max_weight` to zero produces an output bit-identical to the center frame."""
     motion = _zero_motion()
-    center = TemporalFrame(color=uniform_rgba((0.4, 0.3, 0.2)), motion=motion)
-    neighbor = TemporalFrame(color=uniform_rgba((0.42, 0.32, 0.22)), motion=motion)
+    center = TemporalFrame(color=numpy.full((4, 4, 4), (0.4, 0.3, 0.2, 1.0), dtype=numpy.float32), motion=motion)
+    neighbor = TemporalFrame(color=numpy.full((4, 4, 4), (0.42, 0.32, 0.22, 1.0), dtype=numpy.float32), motion=motion)
     numpy.testing.assert_array_equal(settled(reconstruct(settings, center, neighbor, neighbor)), center.color)
 
 
 def test_temporal_denoise_tolerance_zero_boundary_and_nonfinite_motion_and_zero_alpha() -> None:
     """`tolerance == 0` accepts exact velocity agreement and rejects `1e-4` error; NaN/Inf velocities and zero-alpha pixels produce finite outputs without corrupting center."""
     strict = TemporalDenoise(hue=1.0, saturation=1.0, value=1.0, max_weight=0.25, tolerance=0.0)
-    center = uniform_rgba((0.2, 0.2, 0.2), alpha=1.0)
-    neighbor = uniform_rgba((0.6, 0.6, 0.6), alpha=1.0)
+    center = numpy.full((4, 4, 4), (0.2, 0.2, 0.2, 1.0), dtype=numpy.float32)
+    neighbor = numpy.full((4, 4, 4), (0.6, 0.6, 0.6, 1.0), dtype=numpy.float32)
     zero_v = _zero_motion()
 
     current = TemporalFrame(color=center, motion=zero_v)
@@ -102,7 +100,7 @@ def test_temporal_denoise_tolerance_zero_boundary_and_nonfinite_motion_and_zero_
     bad_motion[0, 0] = numpy.inf
     bad_motion[0, 1] = -numpy.inf
     occluded = TemporalFrame(color=center, motion=bad_motion)
-    transparent = TemporalFrame(color=uniform_rgba((0.5, 0.3, 0.1), alpha=0.0, premultiply=True), motion=zero_v)
+    transparent = TemporalFrame(color=numpy.full((4, 4, 4), 0.0, dtype=numpy.float32), motion=zero_v)
     numpy.testing.assert_array_equal(settled(blend(occluded, adjacent, adjacent)), center)
     numpy.testing.assert_array_equal(settled(blend(transparent, adjacent)), transparent.color)
     numpy.testing.assert_array_equal(settled(blend(current, transparent)), center)
@@ -120,9 +118,9 @@ def test_temporal_denoise_convex_combination_and_exact_alpha_invariants(
 ) -> None:
     """Blended straight RGB lies strictly within the convex hull of center and neighbors with center retaining at least `1 - 2 * max_weight >= 1/3` weight, and alpha is bit-exact."""
     settings = TemporalDenoise(hue=1.0, saturation=5.0, value=5.0, max_weight=max_weight)
-    center = uniform_rgba(center_rgb, alpha=alpha, premultiply=True, shape=(2, 2))
-    previous = uniform_rgba(prev_rgb, alpha=1.0, shape=(2, 2))
-    following = uniform_rgba(next_rgb, alpha=1.0, shape=(2, 2))
+    center = numpy.full((2, 2, 4), (*(channel * alpha for channel in center_rgb), alpha), dtype=numpy.float32)
+    previous = numpy.full((2, 2, 4), (*prev_rgb, 1.0), dtype=numpy.float32)
+    following = numpy.full((2, 2, 4), (*next_rgb, 1.0), dtype=numpy.float32)
     motion = _zero_motion(shape=(2, 2))
 
     blended = settled(reconstruct(settings, *(TemporalFrame(color=plane, motion=motion) for plane in (center, previous, following))))

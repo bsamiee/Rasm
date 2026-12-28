@@ -121,7 +121,7 @@ public actor PipelineLibrary {
     private nonisolated let renderCache = PipelineCache<RenderRequest, any MTLRenderPipelineState>()
     private nonisolated let specializedCache = PipelineCache<SpecializationKey, (base: any MTLRenderPipelineState, pipeline: any MTLRenderPipelineState)>()
     private let mlCache = PipelineCache<MachineLearningPipelineKey, any MTL4MachineLearningPipelineState>()
-    nonisolated let colorPrograms = PipelineCache<[String], any MTLComputePipelineState>(limit: 64)
+    package nonisolated let colorPrograms = PipelineCache<[String], any MTLComputePipelineState>(limit: 64)
 
     public init(device: any MTLDevice, bundle: ShaderBundle? = nil, capture: MTL4PipelineDataSetSerializerConfiguration = [], lookupArchives: [any MTL4Archive] = []) throws(RenderingError) {
         let bundle = bundle ?? .rendering
@@ -177,12 +177,6 @@ public actor PipelineLibrary {
         case let refusal?: throw .unmet(refusal)
         case nil: return library
         }
-    }
-
-    package nonisolated var unusedFunctionNames: Set<String> {
-        let computed = computeCache.keys.flatMap { [$0.function] + $0.linkage.functions }
-        let rendered = renderCache.keys.flatMap(\.functions)
-        return functionNames.subtracting(computed).subtracting(rendered)
     }
 
     // --- [ARCHIVES]

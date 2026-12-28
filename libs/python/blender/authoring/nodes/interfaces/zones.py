@@ -12,13 +12,13 @@ from typing import Final, get_args, override, Self, TYPE_CHECKING, TypeIs
 import bpy
 from expression import Option, try_downcast
 
-from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.graphs.content import ItemContent, SocketMap
 from rasm.nodes.interfaces.collections import Item, NodeItems
 from rasm.nodes.interfaces.sockets import base_socket, DATA_TYPES, StructureType
 from rasm.records.faults import accumulated, Outcome
+from rasm.records.fields import Identifier
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -93,7 +93,7 @@ class SocketItem(Item, frozen=True):
     kind: type[bpy.types.NodeSocket]
     structure_type: StructureType = "AUTO"
     domain: "rna_enums.AttributeDomainItems | None" = None
-    key: Key | None = None
+    key: Identifier | None = None
     settings: tuple[tuple[RnaPath, Value], ...] = ()
 
     @property

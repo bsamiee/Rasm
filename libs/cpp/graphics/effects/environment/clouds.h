@@ -1,14 +1,15 @@
 #pragma once
 
-#include "graphics/shading/hash.h"
+#include "graphics/shading/camera.h"
+#include "graphics/shading/light/transport.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/projections.h"
-#include "graphics/shading/transport.h"
+#include "graphics/shading/random/hash.h"
 #ifdef __METAL_VERSION__
-#include "graphics/shading/fields.h"
-#include "graphics/shading/gradient_noise.h"
-#include "graphics/shading/medium.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/light/media.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "sky.h"
 #endif
 
@@ -205,7 +206,7 @@ static inline auto cloud_reach(const metal_cloud_parameters cloud) -> float {
     constexpr Updraft_family family = cloud_updrafts;
     const float2 place = point.xz - float2(cloud.shear * (point.y - cloud.condensation), 0.0F);
     const int2 home = int2(metal::floor(place / cloud.spacing));
-    return fold(Steps<cloud_neighbors>(), Updraft{FLT_MAX, cloud.condensation, 0.0F}, [&](const uint index, const Updraft held) {
+    const auto risen_from = [&](const uint index, const Shape_join<float2> held) {
         const int2 cell = home + int2(int(index % 3U), int(index / 3U)) - 1;
         const float4 draw = unit_draws(int3(cell, 0), cloud.seed);
         const float2 site = (float2(cell) + family.least_place + family.place_range * draw.xy) * cloud.spacing;
@@ -222,11 +223,13 @@ static inline auto cloud_reach(const metal_cloud_parameters cloud) -> float {
             const float2 lean = cloud.wander * signed_draw(rise.yz) * metal::max(up, 0.0F);
             const float2 sway = cloud.drift * low * float2(metal::sin(turn.x) - metal::sin(phase.x), metal::cos(turn.y) - metal::cos(phase.y));
             const auto body = capsule(float2(0.0F), float2(0.0F, metal::max(top - high, family.shortest * low)), low, high)(metal::length(place - site - lean + sway), up);
-            const float2 joined = sdf_smin_cubic_blend(held.distance, body.distance - cloud.pulse * low * metal::cos(turn.z), family.joint * cloud.radius);
-            return Updraft{joined.x, metal::mix(held.base, level, joined.y), metal::mix(held.weakness, rise.x, joined.y)};
+            return held.joined({body.distance - cloud.pulse * low * metal::cos(turn.z), float2(0.0F)}, float2(level, rise.x));
         };
         return draw.z < cloud.coverage && share > family.least_group_share ? risen() : held;
-    });
+    };
+    const Shape_join<float2> group = fold(Steps<cloud_neighbors>(), Shape_join<float2>{family.joint * cloud.radius, float2(0.0F), FLT_MAX}, risen_from);
+    const float2 traits = group.mixed();
+    return group.weight > 0.0F ? Updraft{group.contour().distance, traits.x, traits.y} : Updraft{FLT_MAX, cloud.condensation, 0.0F};
 }
 
 // --- [BILLOWS]
@@ -331,7 +334,7 @@ inline auto metal_cloud_parameters::operator()(const float3 point, const float w
             const float surface = distance + (torn ? mixed * mixing_depth * shredded<Octaves>(point, width, cloud) : 0.0F);
             const float dry = law.dilution * mixed * metal::smoothstep(-law.torn_depth * layer, 0.0F, surface);
             const float buried = metal::max(layer - surface, 0.0F);
-            const float share = shading::removed_share(buried / layer) * (1.0F - dry);
+            const float share = -expm1(-buried / layer) * (1.0F - dry);
             const float height = point.y - updraft.base;
             const float ragged = height < law.draw_reach * condensation_spread ? law.ragged * condensation_spread * wave(Cloud_stream::moisture, radius / law.draw_reach) : 0.0F;
             const float held = metal::clamp(condensate * (height + ragged), 0.0F, water);
@@ -378,7 +381,7 @@ struct Cloud_shell {
     float ground;
     float2 pixel;
     Cloud_grid grid;
-    shading::Medium drops;
+    shading::Medium<> drops;
 
     [[gnu::always_inline]] static auto around(const metal_cloud_layer layer, const float ground, const float width, const float2 pixel = float2(0.0F)) -> Cloud_shell {
         const metal_medium_droplets drops{layer.diameter, cloud_drops.content, cloud_drops.liquid_density, cloud_drops.liquid_ior, cloud_drops.liquid_absorption};
@@ -417,13 +420,13 @@ struct Cloud_shell {
 
     auto sampled(const float3 point, const float width) const -> Cloud_sample { return layer.cloud(within(point), width); }
 
-    auto operator()(const float3 point, const float width) const -> shading::Medium { return drops * sampled(point, width).water; }
+    auto operator()(const float3 point, const float width) const -> shading::Medium<> { return drops * sampled(point, width).water; }
 
     auto footprint(const float place) const -> float { return metal::fma(place, pixel.y, pixel.x); }
 
     auto strode(const float3 point, const float place, const float depth) const {
         struct Strode {
-            shading::Medium medium;
+            shading::Medium<> medium;
             float stride;
         };
 
@@ -455,7 +458,7 @@ struct Cloud_shade {
         return depths.sample(bounded, shell.across(point), metal::level(0.0F));
     }
 
-    auto transport() const -> float { return shading::channel_mean(shading::Diffusion::through(shell.drops, shading::Lobed_phase{droplet_phase()}.asymmetry()).transport); }
+    auto transport() const -> float { return shading::channel_mean(shading::diffusion_of(shell.drops, droplet_phase().asymmetry()).transport); }
 
     auto droplet_phase() const -> metal_phase_parameters { return shading::droplet_phase(shell.layer.diameter); }
 

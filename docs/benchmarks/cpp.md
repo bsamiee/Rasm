@@ -30,35 +30,38 @@ Measurement requirements constrain the alternatives.
 ```text
 tests/
 ├── benchmarks/cpp/<category>/<package>/  # Mirrors libs/cpp/<category>/<package>/
-│   ├── CMakeLists.txt                    # Guard, <library target>-bench executable, links
+│   ├── CMakeLists.txt                    # Project <library target>-bench and the packages it links
 │   ├── main.cpp | main.mm                # register_benchmarks
 │   └── <operation>.cpp | .mm             # Cases of one operation family and their fixtures
 └── support/cpp/
-    ├── bench/                            # rasm-bench: runner, oracle, metrics, seeded generator
-    ├── metal/                            # rasm-bench-metal: GPU cases and pipeline metrics
-    └── rhino/                            # rasm-rhino-bench: Rhino SDK links
+    ├── bench/                            # rasm-bench: runner, results, metrics, heap recorder, add_benchmark
+    ├── metal/                            # rasm-bench-metal: GPU cases, pipeline metrics, add_metal_benchmark
+    └── rhino_host/                       # rasm-rhino-bench: Rhino SDK links, add_rhino_benchmark
 ```
 
-- Root `CMakeLists.txt` adds each suite in the group of its library
+- `tests/CMakeLists.txt` lists each suite under the systems of its library
+- `add_benchmark`, `add_metal_benchmark` and `add_rhino_benchmark` compile every source and header of the folder into one executable
+- `add_metal_benchmark(<target> LIBRARIES <packages>...)` compiles the kernels of the packages it links into the shader library beside the executable
+- Rename a benchmark project in the commit renaming its package, as the merge base holds no suite of the new name to compare with
 - Cases take `<package>/<operation>[/<variant>]` in `snake_case`, and `ArgName` names each parameter (`handles/find/shuffled/count:16384`)
 - Functions a `.mm` file alone defines are measured through their declared caller
 
 ## [03]-[CASES]
 
-`tests/support/cpp/bench/runner.hpp` and `oracle.hpp` hold what a case calls:
-- `measure` and `measure_batch` keep refills of consumed input outside time and counts
-- `verify_oracle` fails a case with a wrong last result, a refused `std::expected` included
-- Every added counter needs a `Metric` passed to `describe`, as decoding refuses an undescribed one
+`tests/support/cpp/bench/runner.hpp` and `results.hpp` hold what a case calls:
+- `measure` and `measure_batch` take steps to run before each call (a refilled input, `Cache_eviction` for cases named `cold`) and keep them outside time and counts
+- `verify` fails a case with a wrong last result, a refused `std::expected` included, and records the digest of the expected one
+- Every added counter needs its name and `Metric` passed to `describe`, as decoding refuses an undescribed one
 - Counters hold what production code decides. A size or byte count the case itself computes never moves, so it stays out
 - `Metric` budget `instructions` or `zero_tolerance` picks its own threshold, any other takes that of its unit and sampling, and sampling `context` leaves it ungated
-- `Deterministic_lcg` seeds fixtures, and `Cache_evictor` empties caches for cases named `cold`
+- Fixtures draw from a `std::mt19937` seeded by their size, as both builds of a comparison share one standard library
 - Counts the code promises (calls, passes, refreshes) are Catch2 assertions, and counters measure what a toolchain or machine decides
 
 GPU cases hand `tests/support/cpp/metal/runner.hpp` a `Gpu_workload` of alternating frames with differing digests:
 - Runner warms until GPU time of neighboring 8-sample windows agrees, then keeps 2 submissions in flight
 - Last frame must match its digest from a submission made alone
 - Cases use `UseManualTime()`, with `ArgNames({"width", "height"})` as size
-- `ON_DepthImage` shades a pixel from inside the triangle touching it, so depth oracles accept the range over each pixel's footprint
+- `ON_DepthImage` shades a pixel from inside the triangle touching it, so depth checks accept the range over each pixel's footprint
 
 Rhino cases reaching documents, render windows, or geometry a running Rhino installs decline outside one, and openNURBS cases run anywhere.
 

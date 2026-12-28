@@ -1,10 +1,16 @@
 #include <metal_stdlib>
 
 #include "coverage.h"
-#include "graphics/shading/blend.h"
-#include "graphics/shading/grid.h"
+#include "drawings.h"
+#include "graphics/shading/color/blending.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/kernel.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/primitives.h"
 #include "paints.h"
 #include "paths.h"
+#include "tiles.h"
+#include "windows.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -15,7 +21,9 @@ struct Vector_quad_vertex_out {
 
 namespace {
 
-[[gnu::noinline]] auto paint_over(const Blending_mode_code mode, const float4 backdrop, const float4 source) -> float4 { return blend_premultiplied(signal_blending(mode), backdrop, source); }
+[[gnu::noinline]] auto paint_over(const Blending_mode_code mode, const float4 backdrop, const float4 source) -> float4 {
+    return composite(signal_blending(mode), pixel_alpha_composition_mode_code_src_over, backdrop, packed_layer(source), 1.0F);
+}
 
 struct Mask_product {
     float opacity;
@@ -144,7 +152,7 @@ struct Vector_layers {
                 return Mixture{body ? over : held.lower, source, held.color + (over - base) * share};
             };
             const float4 mixed = fold(Steps<3U>(parts), Mixture{under, float4(0.0F), under}, composite_part).color;
-            return dissolve ? blend_normal_premul(backdrop, packed_layer(mixed).dissolved(dissolve_threshold(pixel, own.shape)).packed()) : mixed;
+            return dissolve ? source_over(backdrop, packed_layer(mixed).dissolved(dissolve_threshold(pixel, own.shape)).packed()) : mixed;
         };
         return areas.x > 0.0F || areas.y > 0.0F ? painted() : backdrop;
     }

@@ -7,11 +7,13 @@ internal import Testing
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 extension NSError {
-    static func gpu(_ driver: Int) -> NSError {
-        let reason = NSError(domain: "IOGPUCommandQueueErrorDomain", code: driver)
-        let command = NSError(domain: "MTL4CommandQueueErrorDomain", code: 1, userInfo: [NSUnderlyingErrorKey: reason])
-        return NSError(domain: "MTL4CommandQueueErrorDomain", code: 1, userInfo: [NSUnderlyingErrorKey: command])
+    static func driver(_ code: Int) -> NSError { NSError(domain: "IOGPUCommandQueueErrorDomain", code: code) }
+
+    static func metal(_ code: Int, _ causes: NSError...) -> NSError {
+        NSError(domain: "MTL4CommandQueueErrorDomain", code: code, userInfo: causes.count == 1 ? [NSUnderlyingErrorKey: causes[0]] : [NSMultipleUnderlyingErrorsKey: causes])
     }
+
+    static func gpu(_ code: Int) -> NSError { .metal(1, .metal(1, .driver(code))) }
 }
 
 final class Time: Sendable {
@@ -37,43 +39,60 @@ final class Time: Sendable {
 }
 
 final class Frames: Sendable {
+    struct Answer: Equatable {
+        let id: GPUCommitMetrics.ID
+        let error: RenderingError?
+
+        init(_ id: GPUCommitMetrics.ID, _ error: RenderingError? = nil) { (self.id, self.error) = (id, error) }
+    }
+
+    struct Record {
+        var answers: [Answer] = []
+        var signaled: [GPUCommitMetrics.ID?] = []
+        var retired: [GPUCommitMetrics.ID?] = []
+    }
+
     let time: Time
     let schedule: FrameSchedule
-    private let outcomes = Mutex<[GPUCommitMetrics.ID: [RenderingError?]]>([:])
-    private let signals = Mutex(0)
-    private let retirements = Mutex(0)
+    private let access: GPUAccess
+    private let held = Mutex(Record())
 
-    init(depth: Int = 3, limit: Duration = .seconds(3), sharing other: Frames? = nil) {
+    init(depth: Int = 3, sharing other: Frames? = nil) {
         let time = other?.time ?? Time()
         self.time = time
         access = other?.access ?? GPUAccess(scheduler: time.scheduler)
-        schedule = FrameSchedule(depth: depth, limit: limit, access: access)
+        schedule = FrameSchedule(depth: depth, limit: .seconds(3), access: access)
     }
 
-    private let access: GPUAccess
+    var record: Record { held.withLock { $0 } }
 
-    var results: [GPUCommitMetrics.ID: [RenderingError?]] { outcomes.withLock { $0 } }
-    var signalCount: Int { signals.withLock { $0 } }
-    var retiredCount: Int { retirements.withLock { $0 } }
+    func send() throws -> GPUCommitMetrics.ID { try begin(on: #require(try schedule.tryAcquire(), "Every slot is taken")) }
 
-    func send() throws -> GPUCommitMetrics.ID {
-        let slot = try #require(try schedule.tryAcquire(), "Every slot is taken")
-        return try schedule.begin(
-            on: slot, answer: { [self] id, outcome in record(outcome, of: id) }, signal: { [self] in signals.withLock { $0 += 1 } }, retire: { [self] in retirements.withLock { $0 += 1 } })
-    }
-
-    private func record(_ outcome: Result<FrameSchedule.Feedback, RenderingError>, of id: GPUCommitMetrics.ID) {
-        outcomes.withLock { held in
-            switch outcome {
-            case .success: held[id, default: []].append(nil)
-            case .failure(let error): held[id, default: []].append(error)
-            }
-        }
+    func begin(on slot: Int) throws(RenderingError) -> GPUCommitMetrics.ID {
+        let sent = Mutex<GPUCommitMetrics.ID?>(nil)
+        let id = try schedule.begin(
+            on: slot,
+            answer: { [self] id, outcome in
+                switch outcome {
+                case .success: held.withLock { $0.answers.append(Answer(id)) }
+                case .failure(let error): held.withLock { $0.answers.append(Answer(id, error)) }
+                }
+            },
+            signal: { [self] in
+                let id = sent.withLock { $0 }
+                held.withLock { $0.signaled.append(id) }
+            },
+            retire: { [self] in
+                let id = sent.withLock { $0 }
+                held.withLock { $0.retired.append(id) }
+            })
+        sent.withLock { $0 = id }
+        return id
     }
 
     func finish(_ id: GPUCommitMetrics.ID, _ driver: Int? = nil) { schedule.complete(id, with: .init(start: 1, end: 2, error: driver.map(NSError.gpu))) }
 
-    func recover() async throws {
+    func recover() async throws(RenderingError) {
         try await schedule.settled()
         _ = try schedule.clearFault()
     }

@@ -1,7 +1,7 @@
-#include "graphics/shading/color.h"
-#include "graphics/shading/grid.h"
-#include "graphics/shading/hash.h"
+#include "graphics/shading/kernel.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/reduction.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "sorting.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -46,34 +46,9 @@ static inline auto matching_lanes(const uint digit, const bool valid, const uint
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-// --- [PIXEL_ROWS]
+// --- [ROWS]
 
-[[kernel]] void spans(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> input [[texture(1)]], constant Spans_parameters& parameters [[buffer(0)]]) {
-    const uint2 position = grid_position();
-    const float4 stored = input.read(position);
-    const float3 weights = float3(parameters.luminance);
-    const bool hue = parameters.metric == sort_metric_hue;
-    const auto measured = [&]() -> float {
-        switch (parameters.metric) {
-        case sort_metric_hue:
-            return hexcone_hue(stored.rgb);
-        case sort_metric_saturation:
-            return to_hsy(unpremultiply_translucent(stored).rgb, weights, parameters.style).y;
-        case sort_metric_luma:
-            return metal::dot(stored.rgb, weights) / translucency(stored.a);
-        }
-    };
-    const auto keyed = [&] {
-        const float key = measured();
-        const auto jittered = [&] { return metal::fma(-parameters.jitter, 2.0F * unit_draws(int4(0, int(position.y), 0, 0), seeded(parameters.seed)).x - 1.0F, key); };
-        const float shifted = parameters.jitter > 0.0F ? jittered() : key;
-        return span_key(hue ? metal::fract(shifted) : shifted, parameters.low, parameters.high, parameters.descending != 0U);
-    };
-    output.write(stored.a > 0.0F && present(stored) ? keyed() : float4(0.0F), position);
-}
-
-[[kernel]] void sort_rows(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[kernel]] void imaging_sort_rows(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const metal::texture2d<float, metal::access::read> input [[texture(1)]],
     const metal::texture2d<float, metal::access::read> keys [[texture(2)]],
     constant int& channel [[buffer(0)]],
@@ -123,7 +98,7 @@ static inline auto matching_lanes(const uint digit, const bool valid, const uint
     each_share<sort_row_texels>(width, worker, [&](const uint x) { output.write(input.read(uint2(uint(as_type<ulong>(row[x])) & (size - 1U), row_index)), uint2(x, row_index)); });
 }
 
-[[kernel]] void row_ranks(const metal::texture2d<float, metal::access::read> keys [[texture(0)]],
+[[kernel]] void imaging_row_ranks(const metal::texture2d<float, metal::access::read> keys [[texture(0)]],
     device uint2* const pairs [[buffer(0)]],
     device uint* const runs [[buffer(1)]],
     constant int& channel [[buffer(2)]],
@@ -141,9 +116,11 @@ static inline auto matching_lanes(const uint digit, const bool valid, const uint
         }));
 }
 
-[[kernel]] void row_runs(device uint2* const pairs [[buffer(0)]], const device uint* const runs [[buffer(1)]], const uint index [[thread_position_in_grid]]) { pairs[index].x = runs[pairs[index].y]; }
+[[kernel]] void imaging_row_runs(device uint2* const pairs [[buffer(0)]], const device uint* const runs [[buffer(1)]], const uint index [[thread_position_in_grid]]) {
+    pairs[index].x = runs[pairs[index].y];
+}
 
-[[kernel]] void row_texels(
+[[kernel]] void imaging_row_texels(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], const metal::texture2d<float, metal::access::read> input [[texture(1)]], const device uint2* const pairs [[buffer(0)]]) {
     const uint2 position = grid_position();
     const uint width = input.get_width();
@@ -151,14 +128,14 @@ static inline auto matching_lanes(const uint digit, const bool valid, const uint
     output.write(input.read(uint2(place % width, place / width)), position);
 }
 
-[[kernel]] void normal_scores(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> ranks [[texture(1)]]) {
+[[kernel]] void imaging_normal_scores(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> ranks [[texture(1)]]) {
     const uint2 position = grid_position();
     output.write(normal_quantile_from_tail(ranks.read(position)), position);
 }
 
 // --- [RADIX_SORT]
 
-[[kernel, required_threads_per_threadgroup(radix_threads, 1, 1)]] void radix_count(const device uint2* keys [[buffer(0)]],
+[[kernel, required_threads_per_threadgroup(radix_threads, 1, 1)]] void imaging_radix_count(const device uint2* keys [[buffer(0)]],
     device uint* offsets [[buffer(1)]],
     constant Radix_pass& settings [[buffer(2)]],
     const uint group [[threadgroup_position_in_grid]],
@@ -176,7 +153,7 @@ static inline auto matching_lanes(const uint digit, const bool valid, const uint
     offsets[lane * radix_blocks(pass) + group] = metal::atomic_load_explicit(&counts[lane], metal::memory_order_relaxed);
 }
 
-[[kernel]] void radix_offsets(device uint* offsets [[buffer(1)]], constant Radix_pass& settings [[buffer(2)]], const uint digit [[threadgroup_position_in_grid]]) {
+[[kernel]] void imaging_radix_offsets(device uint* offsets [[buffer(1)]], constant Radix_pass& settings [[buffer(2)]], const uint digit [[threadgroup_position_in_grid]]) {
     const uint blocks = radix_blocks(settings);
     device uint* const row = offsets + digit * blocks;
     const uint total =
@@ -184,7 +161,7 @@ static inline auto matching_lanes(const uint digit, const bool valid, const uint
     static_cast<void>(metal::simd_is_first() ? (offsets[radix_digits * blocks + digit] = total) : total);
 }
 
-[[kernel, required_threads_per_threadgroup(radix_threads, 1, 1)]] void radix_scatter(const device uint2* keys [[buffer(0)]],
+[[kernel, required_threads_per_threadgroup(radix_threads, 1, 1)]] void imaging_radix_scatter(const device uint2* keys [[buffer(0)]],
     const device uint* offsets [[buffer(1)]],
     constant Radix_pass& settings [[buffer(2)]],
     device uint2* sorted [[buffer(3)]],

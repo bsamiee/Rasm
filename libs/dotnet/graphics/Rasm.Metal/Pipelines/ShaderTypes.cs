@@ -69,20 +69,20 @@ public static partial class ShaderTypes {
             PixelContent.Values => metal_pixel_alpha.opaque,
         };
 
-    internal static Level_channel_code Code(this EdgeSource value)
+    internal static Selection_measure Code(this EdgeSource value)
         => value switch {
-            EdgeSource.Luma => Level_channel_code.luma,
-            EdgeSource.Color => Level_channel_code.color,
-            EdgeSource.Hue => Level_channel_code.hue,
-            EdgeSource.Saturation => Level_channel_code.saturation,
-            EdgeSource.Value => Level_channel_code.value,
-            EdgeSource.Alpha => Level_channel_code.alpha,
+            EdgeSource.Luma => Selection_measure.light,
+            EdgeSource.Color => Selection_measure.mean_light,
+            EdgeSource.Hue => Selection_measure.hue,
+            EdgeSource.Saturation => Selection_measure.saturation,
+            EdgeSource.Value => Selection_measure.peak_light,
+            EdgeSource.Alpha => Selection_measure.coverage,
         };
 
     // --- [RECORDS]
 
     public static metal_iris_parameters Parameters(this Iris iris) => Map(iris) with {
-        blades = int.Min(iris.Blades, (int)ShadingTypes.iris_most_blades),
+        blades = int.Min(iris.Blades, (int)CameraTypes.iris_most_blades),
         rotation = (float)double.Ieee754Remainder(iris.Rotation, double.Tau / iris.Blades),
     };
 
@@ -255,24 +255,17 @@ public static partial class ShaderTypes {
 
     internal static partial Light_leak Parameters(this LightLeak source, Vector3 color, float angle, float time, float exposure);
 
-    internal static partial Engraving Parameters(this Printing.Engraving source, uint relief);
-
     internal static partial Tone_curve_segmented_parameters Parameters(this ToneCurveShape.Segmented source, Tone_curve_parameters tone_curve);
 
     internal static partial Bright_pass_parameters Parameters(this PositionalOperation.BrightPass source);
 
-    internal static partial Tone_curve_sigmoid_parameters Parameters(this ToneCurveShape.Sigmoid source, Tone_curve_parameters tone_curve, float middle_gray);
-
-    [MapProperty(nameof(ToneCurveShape.Peak.White), nameof(Tone_curve_peak_parameters.peak))]
-    internal static partial Tone_curve_peak_parameters Parameters(this ToneCurveShape.Peak source, Tone_curve_parameters tone_curve, float middle_gray);
-
-    internal static partial Tone_curve_hable_parameters Parameters(this ToneCurveShape.Hable source, metal_table_texture statistic, Tone_curve_parameters tone_curve, float white);
+    internal static partial Tone_curve_sigmoid_parameters Parameters(this ToneCurveShape.Sigmoid source, Tone_curve_parameters tone_curve, float middle_gray, float shown_gray);
 
     internal static partial Color_match Parameters(this Matching.Apply source);
 
     internal static partial Haze Parameters(this HazeRemoval source, Vector3 air);
 
-    internal static partial Airlight Estimate(this HazeRemoval source);
+    internal static partial Tone_equalization Parameters(this ToneEqualization source, float darkest, float range);
 
     internal static partial Canvas_weave_parameters Parameters(this CanvasWeave source);
 

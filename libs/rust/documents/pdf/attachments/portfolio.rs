@@ -1,17 +1,18 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use hayro_syntax::PdfVersion;
 use hayro_syntax::object::dict::keys::{
-    A, CI, COLLECTION, COLLECTION_FIELD, COLLECTION_ITEM, COLLECTION_SCHEMA, COLLECTION_SORT, COLLECTION_SUBITEM, CREATION_DATE, D, DESC, E, F, MOD_DATE, N, O, P, S,
+    A, CI, COLLECTION, COLLECTION_FIELD, COLLECTION_ITEM, COLLECTION_SCHEMA, COLLECTION_SORT, COLLECTION_SUBITEM, CREATION_DATE, D, DESC, E, EMBEDDED_FILES, F, MOD_DATE, N, NAMES, O, P, S,
     SCHEMA, SIZE, SORT, SUBTYPE, TYPE, V, VERSION, VIEW,
 };
+use indexmap::IndexMap;
 use itertools::Itertools as _;
-use lopdf::{Dictionary, Object, StringFormat, decode_text_string, text_string};
+use lopdf::{Dictionary, Object, text_string};
 use pdf_oxide::viewer::{Collection, CollectionValue};
 
-use super::{directory, directory_root_mut};
-use crate::objects::trees::{Kind, Leaf};
-use crate::objects::{entry, nested, place};
+use super::{directory_root, directory_root_mut, names};
+use crate::objects::trees::{self, Kind, Leaf, Slot};
+use crate::objects::{entry, nested, place, resolved};
 use crate::{Document, PdfError};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -61,12 +62,9 @@ pub fn write<'data, Cells>(
     items: impl IntoIterator<Item = (&'data str, Cells)>,
 ) -> Result<Document, PdfError>
 where Cells: IntoIterator<Item = (&'data str, CollectionValue, Option<&'data str>)> {
+    let aliases = names::index(document.structure()?)?;
+    let initial = settings.initial_document.as_deref().map(|alias| aliases.member(alias, None).map(|leaf| leaf.key.clone())).transpose()?;
     document.rewrite(|structure| {
-        let aliases = directory(structure)?.map(|leaf| {
-            let Leaf { key, slot, .. } = leaf?;
-            Ok::<_, lopdf::Error>((decode_text_string(key)?, (key.as_str()?.to_vec(), slot)))
-        }).process_results(|entries| entries.into_group_map())?;
-        let initial = settings.initial_document.as_ref().map(|alias| member(&aliases, alias).map(|(key, _)| Object::String(key.clone(), StringFormat::Hexadecimal))).transpose()?;
         let catalog = structure.catalog()?;
         let mut collection = nested(structure, catalog, &[COLLECTION])?.cloned().unwrap_or_default();
         let declared = nested(structure, &collection, &[SCHEMA])?;
@@ -76,26 +74,14 @@ where Cells: IntoIterator<Item = (&'data str, CollectionValue, Option<&'data str
         collection.set(TYPE, Object::Name(COLLECTION.to_vec()));
         place(&mut collection, D, initial);
         place(&mut collection, VIEW, (!settings.view.is_empty()).then(|| Object::Name(settings.view.as_bytes().to_vec())));
-        place(&mut collection, SCHEMA, (!schema.is_empty()).then(|| schema.clone().into()));
         place(&mut collection, SORT, sort.map(Object::Dictionary));
+        items.into_iter().try_for_each(|(alias, values)| assign(structure, &schema, aliases.member(alias, None)?.slot, values))?;
+        place(&mut collection, SCHEMA, (!schema.is_empty()).then_some(schema.into()));
         let catalog = structure.catalog_mut()?;
         catalog.set(COLLECTION, collection);
         (document.as_ref().version() < PdfVersion::Pdf17).then(|| catalog.set(VERSION, "1.7"));
-        items.into_iter().try_for_each(|(alias, values)| {
-            let (_, slot) = member(&aliases, alias)?;
-            let entry = slot.read(structure, Kind::Names, super::directory_root)?.clone();
-            collection_item(structure, &schema, &entry, values)?.map(|updated| slot.edit(structure, Kind::Names, directory_root_mut, |entry| Ok(*entry = updated))).transpose()?;
-            Ok::<_, lopdf::Error>(())
-        })?;
         Ok(())
     }).map(|(document, ())| document)
-}
-
-fn member<'aliases, T>(aliases: &'aliases HashMap<String, Vec<T>>, alias: &str) -> Result<&'aliases T, lopdf::Error> {
-    match aliases.get(alias).map(Vec::as_slice) {
-        Some([entry]) => Ok(entry),
-        _ => Err(lopdf::Error::DictKey(format!("unique collection entry {alias}"))),
-    }
 }
 
 // --- [SCHEMA]
@@ -107,20 +93,19 @@ fn columns_at<'data>(
     settings.schema.iter().try_for_each(|field| {
         field_at(structure, &mut schema, &field.key, &field.name, field.subtype.as_bytes(), field.order, [field.visible, field.editable])
     })?;
-    let orders = schema.iter().filter(|(key, _)| key.as_slice() != TYPE).map(|(key, field)| {
-        let field = crate::objects::resolved(structure, field)?.as_dict()?;
+    let mut orders = schema.iter().filter(|(key, _)| key.as_slice() != TYPE).map(|(key, field)| {
+        let field = resolved(structure, field)?.as_dict()?;
         let order = entry(structure, field, O)?.map(Object::as_i64).transpose()?;
         Ok::<_, lopdf::Error>((key.clone(), order))
     }).collect::<Result<HashMap<_, _>, _>>()?;
-    let mut top = orders.values().copied().flatten().max().unwrap_or(-1);
-    let mut orders = orders;
+    let mut remaining = (orders.values().copied().flatten().max().unwrap_or(-1)..=i64::MAX).skip(1);
     columns.into_iter().try_for_each(|column| {
         let order = match orders.get(column.key.as_bytes()) {
             Some(&order) => order,
             None => {
-                top = top.checked_add(1).ok_or_else(|| lopdf::Error::NumericCast("collection field order".to_owned()))?;
-                orders.insert(column.key.as_bytes().to_vec(), Some(top));
-                Some(top)
+                let order = remaining.next().ok_or_else(|| lopdf::Error::NumericCast("collection field order".to_owned()))?;
+                orders.insert(column.key.as_bytes().to_vec(), Some(order));
+                Some(order)
             }
         };
         field_at(structure, &mut schema, column.key, column.label, column.field.key(), order, [column.visible, column.editable])
@@ -161,32 +146,45 @@ fn sort_by(structure: &lopdf::Document, schema: &Dictionary, previous: Option<&D
 
 // --- [ITEMS]
 
-fn collection_item<'data>(
-    structure: &mut lopdf::Document, schema: &Dictionary, specification: &Object, values: impl IntoIterator<Item = (&'data str, CollectionValue, Option<&'data str>)>,
+fn collection_item(
+    structure: &mut lopdf::Document, specification: &Object, edit: impl FnOnce(&lopdf::Document, Dictionary) -> Result<Dictionary, lopdf::Error>,
 ) -> Result<Option<Object>, lopdf::Error> {
     let (id, object) = structure.dereference(specification)?;
     let source = object.as_dict()?;
-    let mut item = nested(structure, source, &[CI])?.cloned().unwrap_or_default();
-    let updated = values.into_iter().map(|(key, value, prefix)| {
-        let prior = entry(structure, &item, key)?;
-        cell(structure, schema, key, value, prefix, prior.and_then(|object| object.as_dict().ok())).map(|cell| (key, cell))
-    }).collect::<Result<Vec<_>, _>>()?;
-    match updated.as_slice() {
-        [] => Ok(None),
-        _ => {
+    let prior = nested(structure, source, &[CI])?;
+    let mut item = edit(structure, prior.cloned().unwrap_or_default())?;
+    match item.is_empty() || prior == Some(&item) {
+        true => Ok(None),
+        false => {
             item.set(TYPE, Object::Name(COLLECTION_ITEM.to_vec()));
-            updated.into_iter().for_each(|(key, value)| item.set(key, value));
-            let mut revised = source.clone();
-            revised.set(CI, item);
             match id {
                 Some(id) => {
-                    structure.set_object(id, revised);
+                    structure.get_dictionary_mut(id)?.set(CI, item);
                     Ok(None)
                 }
-                None => Ok(Some(revised.into())),
+                None => {
+                    let mut revised = source.clone();
+                    revised.set(CI, item);
+                    Ok(Some(revised.into()))
+                }
             }
         }
     }
+}
+
+fn assign<'data>(
+    structure: &mut lopdf::Document, schema: &Dictionary, slot: Slot, values: impl IntoIterator<Item = (&'data str, CollectionValue, Option<&'data str>)>,
+) -> Result<(), lopdf::Error> {
+    let file = slot.read(structure, Kind::Names, directory_root)?.clone();
+    let updated = collection_item(structure, &file, |structure, mut item| {
+        values.into_iter().try_for_each(|(key, value, prefix)| {
+            let prior = entry(structure, &item, key)?.and_then(|object| object.as_dict().ok());
+            let value = cell(structure, schema, key, value, prefix, prior)?;
+            Ok::<_, lopdf::Error>(item.set(key, value))
+        })?;
+        Ok(item)
+    })?;
+    updated.map(|updated| slot.edit(structure, Kind::Names, directory_root_mut, |entry| Ok(*entry = updated))).transpose().map(|_| ())
 }
 
 fn cell(structure: &lopdf::Document, schema: &Dictionary, key: &str, value: CollectionValue, prefix: Option<&str>, prior: Option<&Dictionary>) -> Result<Object, lopdf::Error> {
@@ -207,5 +205,106 @@ fn cell(structure: &lopdf::Document, schema: &Dictionary, key: &str, value: Coll
             place(&mut subitem, P, prefix.map(text_string));
             subitem.into()
         }
+    })
+}
+
+// --- [ASSEMBLY]
+
+pub(crate) fn merge<'source>(
+    structure: &mut lopdf::Document, names: &mut Dictionary,
+    sources: impl Iterator<Item = (&'source Dictionary, &'source BTreeMap<Vec<u8>, Vec<u8>>)>,
+) -> Result<Option<Object>, lopdf::Error> {
+    let collections = sources.map(|(catalog, aliases)| {
+        nested(structure, catalog, &[COLLECTION]).map(|collection| collection.map(|settings| (catalog, settings, aliases)))
+    }).filter_map(Result::transpose).collect::<Result<Vec<_>, _>>()?;
+    match collections.as_slice() {
+        [] => Ok(None),
+        [(catalog, settings, aliases)] => {
+            let initial = entry(structure, settings, D)?.map(Object::as_str).transpose()?;
+            match initial.and_then(|key| aliases.get(key)) {
+                None => catalog.get(COLLECTION).cloned().map(Some),
+                Some(assigned) => {
+                    let mut collection = (*settings).clone();
+                    collection.set(D, Object::string_literal(assigned.clone()));
+                    Ok(Some(collection.into()))
+                }
+            }
+        }
+        [(_, first, _), ..] => {
+            let mut collection = (*first).clone();
+            let (files, changes) = combine(structure, &mut collection, &collections)?;
+            (!changes.is_empty() && !files.is_empty()).then(|| rename(structure, names, &files, &changes)).transpose()?;
+            Ok(Some(collection.into()))
+        }
+    }
+}
+
+fn combine(
+    structure: &lopdf::Document, collection: &mut Dictionary, sources: &[(&Dictionary, &Dictionary, &BTreeMap<Vec<u8>, Vec<u8>>)],
+) -> Result<(HashMap<Vec<u8>, usize>, HashMap<usize, HashMap<Vec<u8>, Vec<u8>>>), lopdf::Error> {
+    let mut files = HashMap::new();
+    let mut occupied = HashSet::new();
+    let mut fields = IndexMap::<_, Vec<(&Object, &Object, Vec<usize>)>>::new();
+    let mut specifications = HashSet::new();
+    let mut openings = Vec::new();
+    sources.iter().enumerate().try_for_each(|(index, &(catalog, settings, aliases))| {
+        let opening = entry(structure, settings, D)?.map(Object::as_str).transpose()?;
+        let root = nested(structure, catalog, &[NAMES])?.and_then(|tree| tree.as_hashmap().get(EMBEDDED_FILES));
+        trees::leaves(structure, root, Kind::Names).try_for_each(|leaf| {
+            let Leaf { key, value, .. } = leaf?;
+            let key = key.as_str()?;
+            let assigned = aliases.get(key).map_or(key, Vec::as_slice);
+            openings.extend((opening == Some(key)).then_some(assigned));
+            let (id, file) = structure.dereference(value)?;
+            let unique = id.is_none_or(|id| specifications.insert(id));
+            let item = nested(structure, file.as_dict()?, &[CI])?;
+            item.filter(|_| unique).into_iter().for_each(|item| {
+                occupied.extend(item.as_hashmap().keys().cloned());
+                files.insert(assigned.to_vec(), index);
+            });
+            Ok::<_, lopdf::Error>(())
+        })?;
+        nested(structure, settings, &[SCHEMA])?.into_iter().flat_map(Dictionary::iter).filter(|(key, _)| key.as_slice() != TYPE).try_for_each(|(key, field)| {
+            let definition = resolved(structure, field)?;
+            let variants = fields.entry(key).or_default();
+            match variants.iter_mut().find(|(prior, ..)| *prior == definition) {
+                Some((_, _, owners)) => owners.push(index),
+                None => variants.push((definition, field, vec![index])),
+            }
+            Ok::<_, lopdf::Error>(())
+        })
+    })?;
+    place(collection, D, openings.into_iter().next().map(Object::string_literal));
+    occupied.retain(|key| !fields.contains_key(key));
+    let offered = fields.into_iter().flat_map(|(key, variants)| variants.into_iter().map(move |(_, field, owners)| (key.clone(), (key, field, owners))));
+    let mut schema = Dictionary::new();
+    let mut changes = HashMap::<_, HashMap<_, _>>::new();
+    trees::aliases(occupied, offered, |key, ordinal| [key.as_slice(), format!(" {ordinal}").as_bytes()].concat()).try_for_each(|entry| {
+        let (assigned, (key, field, owners)) = entry?;
+        (key != &assigned).then(|| owners.into_iter().for_each(|index| {
+            changes.entry(index).or_default().insert(key.clone(), assigned.clone());
+        }));
+        schema.set(assigned, field.clone());
+        Ok::<_, lopdf::Error>(())
+    })?;
+    (!schema.is_empty()).then(|| {
+        schema.set(TYPE, Object::Name(COLLECTION_SCHEMA.to_vec()));
+        collection.set(SCHEMA, schema);
+    });
+    Ok((files, changes))
+}
+
+fn rename(
+    structure: &mut lopdf::Document, names: &mut Dictionary, files: &HashMap<Vec<u8>, usize>, changes: &HashMap<usize, HashMap<Vec<u8>, Vec<u8>>>,
+) -> Result<(), lopdf::Error> {
+    let entries = names.get_mut(EMBEDDED_FILES)?.as_dict_mut()?.get_mut(NAMES)?.as_array_mut()?;
+    let mut update = |file: &Object, columns: &HashMap<Vec<u8>, Vec<u8>>| collection_item(structure, file, |_, item| {
+        Ok(item.into_iter().map(|(key, value)| (columns.get(&key).cloned().unwrap_or(key), value)).collect())
+    });
+    entries.as_chunks_mut::<2>().0.iter_mut().try_for_each(|[key, file]| {
+        let renamed = files.get(key.as_str()?).and_then(|index| changes.get(index));
+        let revised = renamed.map(|columns| update(file, columns)).transpose()?.flatten();
+        revised.into_iter().for_each(|updated| *file = updated);
+        Ok(())
     })
 }

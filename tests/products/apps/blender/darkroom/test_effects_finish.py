@@ -18,17 +18,16 @@ from rasm.blender_host.sampling import EffectPlacement, PreviewSampler
 from rasm.compositing.effects.inputs import entered
 from rasm.compositing.effects.records import Stage
 from rasm.compositing.effects.registration import SceneEffects
-from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.rna.edits import assigned
 from rasm.datablocks.rna.values import Value
+from rasm.datablocks.rna.writes import assigned
 from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.geometry.frames import Raster
 from rasm.rasters.sampling.integration import Precision
 from rasm.records.faults import Reason
+from rasm.records.fields import Identifier
 from rasm.render_outputs.files.receipts import Written
 from rasm.render_outputs.formats.images import OutputFormat
-from rasm.testing.arrays import uniform_rgba
 from rasm.testing.outcomes import refused, settled
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -56,12 +55,12 @@ def test_pixelation_palette_and_pattern_satisfy_quantization_dither_hue_and_half
     expected_levels = numpy.repeat((0.0, 0.5, 1.0), (4, 8, 4))
     numpy.testing.assert_allclose(quantized, expected_levels, atol=2e-3)
 
-    mid_tile = uniform_rgba((0.25, 0.25, 0.25), shape=(16, 16))
+    mid_tile = numpy.full((16, 16, 4), (0.25, 0.25, 0.25, 1.0), dtype=numpy.float32)
     pal_bayer = place_effect(camera_scene, patterns_mod.palette, values={"posterize_levels": 3, "posterize_dither": True, "posterize_dither_value": 1.0})
     dithered = sampler((pal_bayer,), mid_tile)[..., 0]
     numpy.testing.assert_allclose(numpy.sort(dithered.ravel()), numpy.repeat((0.0, 0.5), dithered.size // 2), atol=2e-3)
 
-    chromatic = uniform_rgba((0.85, 0.35, 0.15), shape=(8, 8))
+    chromatic = numpy.full((8, 8, 4), (0.85, 0.35, 0.15, 1.0), dtype=numpy.float32)
     pal_no_hue = place_effect(camera_scene, patterns_mod.palette, values={"posterize_levels": 3, "posterize_retain_hue": 0.0})
     pal_keep_hue = place_effect(camera_scene, patterns_mod.palette, values={"posterize_levels": 3, "posterize_retain_hue": 1.0})
     out_no_hue = sampler((pal_no_hue,), chromatic)[4, 4, :3]
@@ -76,9 +75,9 @@ def test_pixelation_palette_and_pattern_satisfy_quantization_dither_hue_and_half
 
     halftone = place_effect(camera_scene, patterns_mod.pattern, values={"structure": "Halftone", "halftone_pitch": 0.25, "halftone_screens": "Mono"})
     for endpoint in (0.0, 1.0):
-        tile = uniform_rgba((endpoint, endpoint, endpoint), shape=(16, 16))
+        tile = numpy.full((16, 16, 4), (endpoint, endpoint, endpoint, 1.0), dtype=numpy.float32)
         assert_pixels_close(sampler((halftone,), tile), tile, atol=2e-3, label=f"halftone-{endpoint}")
-    mid = uniform_rgba((0.5, 0.5, 0.5), shape=(16, 16))
+    mid = numpy.full((16, 16, 4), (0.5, 0.5, 0.5, 1.0), dtype=numpy.float32)
     assert 0.30 <= float(sampler((halftone,), mid)[..., 0].mean()) <= 0.70
 
     paper = (0.92, 0.86, 0.74, 1.0)
@@ -88,8 +87,8 @@ def test_pixelation_palette_and_pattern_satisfy_quantization_dither_hue_and_half
         patterns_mod.pattern,
         values={"structure": "Halftone", "halftone_pitch": 0.25, "halftone_screens": "Mono", "halftone_paper": paper, "halftone_ink_lift": lift, "halftone_mono_color": (0.0, 0.0, 0.0, 1.0)},
     )
-    white_out = sampler((newsprint,), uniform_rgba((1.0, 1.0, 1.0), shape=(16, 16)))[..., :3]
-    black_out = sampler((newsprint,), uniform_rgba((0.0, 0.0, 0.0), shape=(16, 16)))[..., :3]
+    white_out = sampler((newsprint,), numpy.full((16, 16, 4), (1.0, 1.0, 1.0, 1.0), dtype=numpy.float32))[..., :3]
+    black_out = sampler((newsprint,), numpy.full((16, 16, 4), (0.0, 0.0, 0.0, 1.0), dtype=numpy.float32))[..., :3]
     assert_pixels_close(white_out, numpy.broadcast_to(numpy.array(paper[:3], dtype=numpy.float32), (16, 16, 3)), atol=2e-3, label="newsprint-paper")
     assert_pixels_close(black_out, numpy.broadcast_to(numpy.array(paper[:3], dtype=numpy.float32) * lift, (16, 16, 3)), atol=2e-3, label="newsprint-ink-lift")
 
@@ -124,11 +123,11 @@ def test_edges_id_sources_request_passes_and_contrast_edge_draws_only_on_discont
             "inner_color": (0.0, 0.0, 0.0, 1.0),
         },
     )
-    uniform = uniform_rgba((0.5, 0.5, 0.5), shape=(16, 16))
+    uniform = numpy.full((16, 16, 4), (0.5, 0.5, 0.5, 1.0), dtype=numpy.float32)
     paper_out = sampler((edges_entry,), uniform)
     assert_pixels_close(paper_out[..., :3], numpy.ones((16, 16, 3), dtype=numpy.float32), rtol=0.0, atol=2e-3, label="edges-uniform-paper")
 
-    step = uniform_rgba((0.0, 0.0, 0.0), shape=(16, 16))
+    step = numpy.full((16, 16, 4), (0.0, 0.0, 0.0, 1.0), dtype=numpy.float32)
     step[:, 8:, :3] = 1.0
     lined = sampler((edges_entry,), step)
     assert float(lined[8, 8, 0]) < 0.5
@@ -154,8 +153,8 @@ def test_edges_id_sources_request_passes_and_contrast_edge_draws_only_on_discont
             "inner_color": ink,
         },
     )
-    dark_plate = sampler((cyanotype,), uniform_rgba((0.0, 0.0, 0.0), shape=(16, 16)))[8, 8, :3]
-    bright_plate = sampler((cyanotype,), uniform_rgba((1.0, 1.0, 1.0), shape=(16, 16)))[8, 8, :3]
+    dark_plate = sampler((cyanotype,), numpy.full((16, 16, 4), (0.0, 0.0, 0.0, 1.0), dtype=numpy.float32))[8, 8, :3]
+    bright_plate = sampler((cyanotype,), numpy.full((16, 16, 4), (1.0, 1.0, 1.0, 1.0), dtype=numpy.float32))[8, 8, :3]
     assert_pixels_close(dark_plate, numpy.array(fill[:3], dtype=numpy.float32) * 0.7, atol=3e-3, label="cyanotype-dark-underlay")
     assert_pixels_close(bright_plate, numpy.array(fill[:3], dtype=numpy.float32) * 0.7 + 0.3, atol=3e-3, label="cyanotype-bright-underlay")
     cyano_step = sampler((cyanotype,), step)
@@ -171,7 +170,7 @@ def test_damage_cpu_prepared_early_out_scratches_gate_and_replicate_estimate(
     installed: Installed,
     identity: Identity,
     place_effect: EffectPlacement,
-    build_stage: Callable[[NDArray[numpy.float32], Mapping[Key, Value], Precision | None], Stage],
+    build_stage: Callable[[NDArray[numpy.float32], Mapping[Identifier, Value], Precision | None], Stage],
     camera_scene: bpy.types.Scene,
 ) -> None:
     """`Damage` returns exact input with zero error when all 5 panels are off, caches baked mark planes by content hash, zeros collapsed apertures, obeys `white <= total` on vectorized `Scratches`, and darkens gate corners."""
@@ -200,7 +199,7 @@ def test_damage_cpu_prepared_early_out_scratches_gate_and_replicate_estimate(
 
     entry = place_effect(camera_scene, damage_mod.damage)
     defaults = dict(inputs.valued(settled(inputs.captured(identity, entry))))
-    base = uniform_rgba((0.6, 0.5, 0.4), shape=(12, 12))
+    base = numpy.full((12, 12, 4), (0.6, 0.5, 0.4, 1.0), dtype=numpy.float32)
 
     all_off = defaults | {"speckles": False, "scratches": False, "hairs": False, "weave": False, "gate": False}
     est_off = settled(damage_mod.damage.record().prepare(build_stage(base, all_off, precision))).value
@@ -213,7 +212,7 @@ def test_damage_cpu_prepared_early_out_scratches_gate_and_replicate_estimate(
     assert float(gate_px[0, 0, 0]) < 0.05
     assert float(gate_px[6, 6, 0]) == pytest.approx(0.6, abs=1e-4)
 
-    alt = uniform_rgba((0.2, 0.3, 0.4), shape=(12, 12))
+    alt = numpy.full((12, 12, 4), (0.2, 0.3, 0.4, 1.0), dtype=numpy.float32)
     est_alt = settled(damage_mod.damage.record().prepare(build_stage(alt, gated, precision))).value
     alt_px = numpy.asarray(est_alt.value.get_pixels(OpenImageIO.FLOAT))
     assert_pixels_close(alt_px[..., :3] * base[..., :3], gate_px[..., :3] * alt[..., :3], rtol=0.0, atol=1e-6, label="gate-transmission")
@@ -223,7 +222,7 @@ def test_emulation_refuses_canvas_over_capacity_and_applies_jpeg_generations(
     installed: Installed,
     identity: Identity,
     place_effect: EffectPlacement,
-    build_stage: Callable[[NDArray[numpy.float32], Mapping[Key, Value], Precision | None], Stage],
+    build_stage: Callable[[NDArray[numpy.float32], Mapping[Identifier, Value], Precision | None], Stage],
     camera_scene: bpy.types.Scene,
 ) -> None:
     """Tape refuses oversized canvases. Higher JPEG quality lowers error, and compression preserves coverage."""
@@ -276,7 +275,7 @@ def test_dither_blue_noise_narrows_endpoints_holds_scene_dither_and_diffuse_writ
     assert camera_scene.render.dither_intensity == 0.0
 
     step = 1.0 / 255.0
-    mid = uniform_rgba((0.5, 0.5, 0.5), shape=(16, 16))
+    mid = numpy.full((16, 16, 4), (0.5, 0.5, 0.5, 1.0), dtype=numpy.float32)
     mid[:, :4, :3] = 0.0
     mid[:, 12:, :3] = 1.0
     delta = sampler((dither_entry,), mid)[..., :3] - mid[..., :3]
@@ -286,7 +285,7 @@ def test_dither_blue_noise_narrows_endpoints_holds_scene_dither_and_diffuse_writ
 
     exr_path = tmp_path / "render.exr"
     png_path = tmp_path / "render.png"
-    float_plane = uniform_rgba((0.18, 0.36, 0.54), shape=(16, 16))
+    float_plane = numpy.full((16, 16, 4), (0.18, 0.36, 0.54, 1.0), dtype=numpy.float32)
     settled(installed.symbol(ImageFile)(pixels=float_plane, colorspace=PyOpenColorIO.ROLE_SCENE_LINEAR).written(exr_path, installed.symbol(Storage)(), {}, ocio_config))
     exr_format = installed.symbol(OutputFormat)(media_type="IMAGE", file_format="OPEN_EXR", color_depth="32")
     with exr_format.held(camera_scene.render.image_settings) as applied:
@@ -315,7 +314,7 @@ def test_diagnostics_contours_isolation_and_difference_satisfy_stop_sdf_and_reac
     identity: Identity,
     offered: SceneEffects,
     place_effect: EffectPlacement,
-    build_stage: Callable[[NDArray[numpy.float32], Mapping[Key, Value], Precision | None], Stage],
+    build_stage: Callable[[NDArray[numpy.float32], Mapping[Identifier, Value], Precision | None], Stage],
     camera_scene: bpy.types.Scene,
     sampler: PreviewSampler,
     tmp_path: Path,
@@ -341,20 +340,20 @@ def test_diagnostics_contours_isolation_and_difference_satisfy_stop_sdf_and_reac
             "burn_opacity": 1.0,
         },
     )
-    mid = uniform_rgba((0.5, 0.5, 0.5), shape=(16, 16))
+    mid = numpy.full((16, 16, 4), (0.5, 0.5, 0.5, 1.0), dtype=numpy.float32)
     assert_pixels_close(sampler((contours_entry,), mid)[..., :3], mid[..., :3], atol=2e-3, label="contours-uniform")
 
-    same_stop = uniform_rgba((0.20, 0.20, 0.20), shape=(16, 16))
+    same_stop = numpy.full((16, 16, 4), (0.20, 0.20, 0.20, 1.0), dtype=numpy.float32)
     same_stop[:, 8:, :3] = 0.30
     assert_pixels_close(sampler((contours_entry,), same_stop)[..., :3], same_stop[..., :3], atol=2e-3, label="contours-same-stop")
 
-    cross_stop = uniform_rgba((0.10, 0.10, 0.10), shape=(16, 16))
+    cross_stop = numpy.full((16, 16, 4), (0.10, 0.10, 0.10, 1.0), dtype=numpy.float32)
     cross_stop[:, 8:, :3] = 0.25
     crossed = sampler((contours_entry,), cross_stop)
     assert float(crossed[8, 7, 2] - crossed[8, 7, 0]) > 0.5
     assert float(abs(crossed[8, 2, 2] - crossed[8, 2, 0])) < 2e-2
 
-    hot = uniform_rgba((1.5, 1.5, 1.5), shape=(16, 16))
+    hot = numpy.full((16, 16, 4), (1.5, 1.5, 1.5, 1.0), dtype=numpy.float32)
     hatched = sampler((contours_entry,), hot)
     assert float(numpy.max(hatched[..., 0] - hatched[..., 2])) > 0.5
     assert float(numpy.min(hatched[..., 2])) < 0.2
@@ -377,7 +376,7 @@ def test_diagnostics_contours_isolation_and_difference_satisfy_stop_sdf_and_reac
             "hatch_color": (0.8, 0.8, 0.8, 1.0),
         },
     )
-    matted = uniform_rgba((0.6, 0.4, 0.2), shape=(16, 16))
+    matted = numpy.full((16, 16, 4), (0.6, 0.4, 0.2, 1.0), dtype=numpy.float32)
     matted[:, 8:, 3] = 0.0
     isolated = sampler((iso_entry,), matted)
     assert_pixels_close(isolated[8, 2, :3], numpy.array((0.6, 0.4, 0.2), dtype=numpy.float32), atol=3e-3, label="isolation-interior")
@@ -388,8 +387,8 @@ def test_diagnostics_contours_isolation_and_difference_satisfy_stop_sdf_and_reac
     assert float(exterior_patch.min()) < 0.25
     assert float(exterior_patch.max() - exterior_patch.min()) > 0.15
 
-    before = uniform_rgba((0.4, 0.4, 0.4), shape=(16, 16))
-    after = uniform_rgba((0.45, 0.35, 0.4), shape=(16, 16))
+    before = numpy.full((16, 16, 4), (0.4, 0.4, 0.4, 1.0), dtype=numpy.float32)
+    after = numpy.full((16, 16, 4), (0.45, 0.35, 0.4, 1.0), dtype=numpy.float32)
     ref_path = tmp_path / "before.exr"
     settled(installed.symbol(ImageFile)(pixels=before, colorspace=PyOpenColorIO.ROLE_SCENE_LINEAR).written(ref_path, installed.symbol(Storage)(), {}, ocio_config))
 

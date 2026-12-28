@@ -3,14 +3,15 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
-#include "graphics/shading/fields.h"
-#include "graphics/shading/gradient_noise.h"
+#include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/random/sequences.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-typedef enum Print_limit { print_limit_plates = 8U, print_limit_reach = 4U, print_limit_footprint = 16U } Print_limit;
+typedef enum Print_limit { print_limit_reach = 4U, print_limit_footprint = 16U } Print_limit;
 
 typedef enum Diffusion_tile {
     diffusion_tile_rows = 32U,
@@ -378,7 +379,7 @@ static inline auto screened_coverage(const Print_screen screen, const float edge
     const float cells = screen.ruling / meters_per_inch * texel;
     const float tone = 0.5F - edge;
     const float mean = metal::saturate(tone + gained / texel * cells * dot_perimeter(metal::saturate(tone)));
-    return metal::mix(mean, field_coverage(inside, band), screen_resolved(cells));
+    return metal::mix(mean, shape_coverage(inside, band), screen_resolved(cells));
 }
 
 // --- [MARKS]

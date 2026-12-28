@@ -8,12 +8,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <random>
 #include <ranges>
 #include <string>
 #include <vector>
 
-#include "bench/deterministic_lcg.hpp"
-#include "bench/oracle.hpp"
+#include "bench/results.hpp"
 #include "bench/runner.hpp"
 #include "deformation.hpp"
 #include "rhino/values/arguments.hpp"
@@ -36,10 +36,10 @@ constexpr int lattice_side = 4;
 
 [[gnu::aligned(128)]] auto morph_apply(benchmark::State& state) -> void {
     const auto count = static_cast<std::size_t>(state.range(0));
-    Deterministic_lcg lcg{deformation_seed ^ static_cast<std::uint32_t>(count)};
+    std::mt19937 engine{deformation_seed ^ static_cast<std::uint32_t>(count)};
     ON_BezierCage reference{3, false, lattice_side, lattice_side, lattice_side};
     std::array<rhino_point, std::size_t{lattice_side} * lattice_side * lattice_side> lattice{};
-    const auto at = [&](int step) { return -half_extent + 2.0 * half_extent * step / (lattice_side - 1) + lcg.next_signed_unit(); };
+    const auto at = [&](int step) { return -half_extent + 2.0 * half_extent * step / (lattice_side - 1) + std::uniform_real_distribution<>{-1.0, 1.0}(engine); };
     const auto prepared = rhino::values::each(std::views::zip(lattice_indices({lattice_side, lattice_side, lattice_side}), lattice), [&](auto indexed) {
         auto& [cell, stored] = indexed;
         const auto& [z, y, x] = cell;
@@ -63,13 +63,13 @@ constexpr int lattice_side = 4;
     std::unique_ptr<void, std::constant_wrapper<rhino_morph_destroy>> morph;
     const auto create = [&] {
         const auto status = rhino_morph_create(&definition, std::out_ptr(morph));
-        verify_oracle(state, rhino_status_done, status);
+        verify(state, rhino_status_done, status);
         return rhino::values::outcome_of(status).transform_error([](rhino::values::Rhino_error) static { return std::string{"Rhino refused the lattice morph"}; });
     };
     const auto measure_points = [&] {
+        const auto along = [&engine](double reach) { return std::uniform_real_distribution<>{-reach, reach}(engine); };
         std::vector<rhino_point> points(count);
-        std::ranges::generate(
-            points, [&] { return rhino_point{.x = lcg.next_signed_unit() * half_extent, .y = lcg.next_signed_unit() * half_extent * 0.25, .z = lcg.next_signed_unit() * half_extent * 0.25}; });
+        std::ranges::generate(points, [&] { return rhino_point{.x = along(half_extent), .y = along(0.25 * half_extent), .z = along(0.25 * half_extent)}; });
         auto morphed = points;
         const rhino_morph_subjects subjects{.kind = rhino_morph_subject_kind_points, .reserved = 0U, .data = {.points = morphed.data()}, .count = morphed.size()};
         const auto compare = [&] {
@@ -81,7 +81,7 @@ constexpr int lattice_side = 4;
         return measure_deformation(state, [&] { return rhino_morph_apply(morph.get(), {}, &subjects, nullptr); }, [&] { std::ranges::copy(points, morphed.begin()); }).transform(compare);
     };
     const auto matched = prepared.transform_error([](rhino::values::Rhino_error) static { return std::string{"ON_BezierCage refused a lattice point"}; }).and_then(create).and_then(measure_points);
-    verify_oracle(state, static_cast<std::ptrdiff_t>(count), matched);
+    verify(state, static_cast<std::ptrdiff_t>(count), matched);
     processed(state, state.range(0), 2U * count * sizeof(rhino_point));
 }
 

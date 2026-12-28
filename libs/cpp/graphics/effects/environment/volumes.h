@@ -1,14 +1,14 @@
 #pragma once
 
-#include "graphics/shading/hash.h"
-#include "graphics/shading/noise.h"
+#include "graphics/shading/camera.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/light/transport.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/projections.h"
-#include "graphics/shading/transport.h"
+#include "graphics/shading/random/hash.h"
 #include "graphics/shading/visibility.h"
 #ifdef __METAL_VERSION__
-#include "graphics/shading/medium.h"
+#include "graphics/shading/light/media.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -65,7 +65,7 @@ static_assert(__builtin_offsetof(Volume_layer, screen) == 460U && __builtin_offs
 #ifdef __METAL_VERSION__
 struct Volume {
     Volume_density density;
-    shading::Medium medium;
+    shading::Medium<> medium;
 
     auto across(const float3 point) const -> float3 { return (point - float3(density.lower)) / (float3(density.upper) - float3(density.lower)); }
 
@@ -91,7 +91,7 @@ struct Volume {
         return stored(point) * shading::swung(noise_sample(density.noise, float4(point, 0.0F), seeded(density.seed), width).value, density.variation);
     }
 
-    auto operator()(const float3 point, const float) const -> shading::Medium {
+    auto operator()(const float3 point, const float) const -> shading::Medium<> {
         const float shaped = shape(point);
         return medium * (shaped > 0.0F ? shaped * stored(point) : 0.0F);
     }
@@ -140,7 +140,7 @@ struct Froxels {
     float reach;
     float growth;
 
-    auto operator()(const float2 screen, const float distance) const -> shading::Transported {
+    auto operator()(const float2 screen, const float distance) const -> shading::Transported<> {
         constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
         const float slices(radiance.get_depth());
         const float filled = slices * shading::step_edge(metal::saturate(distance / reach), 1.0F / growth);

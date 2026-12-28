@@ -25,15 +25,12 @@ from rasm.compositing.render_layers.recombination import LightGroups, Recombined
 from rasm.compositing.stacks.graph import planned, TermFiltering
 from rasm.compositing.stacks.layers import Adjustment, EFFECTS, effects_lens, LAYERS, LayerStack, NodeSource, OWNERSHIP, RenderPass, StackLayer, StoredLayer, TITLE
 from rasm.compositing.stacks.sources import sources
-from rasm.datablocks.ids.blocks import retained
-from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.operators import called
-from rasm.datablocks.rna.edits import assigned
-from rasm.datablocks.rna.paths import PropertyRows, root_in, rooted
+from rasm.datablocks.operators import call_operator
+from rasm.datablocks.rna.structs import context_member, PropertyCollection
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.rna.writes import written
+from rasm.datablocks.rna.writes import assigned, written
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.datablocks.snapshots.storage import Stored
+from rasm.datablocks.snapshots.storage import RecordProperty
 from rasm.nodes.graphs.topology import NodeGroup
 from rasm.nodes.interfaces.collections import ordered_items
 from rasm.nodes.interfaces.records import item_key
@@ -42,7 +39,9 @@ from rasm.nodes.trees.ownership import owned
 from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.rasters.color import processors
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed
-from rasm.records.fields import amended, Lens
+from rasm.records.fields import Identifier
+from rasm.records.lenses import Lens
+from rasm.records.transactions import commit
 from rasm.render_outputs.view_layers.passes import PassFlags, PassRequest, required
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -69,7 +68,7 @@ class Selection(msgspec.Struct, frozen=True, kw_only=True):
 class LayerRow(bpy.types.PropertyGroup):
     """List row of one layer under the layer's name, its order and flags the stack composites by."""
 
-    key: Annotated[str, bpy.props.StringProperty(name="Key", description="Layer key its inputs and nodes sit under", options={"HIDDEN"})]
+    key: Annotated[str, bpy.props.StringProperty(name="Identifier", description="Layer key its inputs and nodes sit under", options={"HIDDEN"})]
     visible: Annotated[bool, bpy.props.BoolProperty(name="Visible", description="Composite layer", default=True, options=set())]
     solo: Annotated[bool, bpy.props.BoolProperty(name="Solo", description="Composite soloed layers alone", options=set())]
     matte: Annotated[bool, bpy.props.BoolProperty(name="Matte", description="Track the layer beneath as this layer's matte", options=set())]
@@ -78,7 +77,7 @@ class LayerRow(bpy.types.PropertyGroup):
 class LayerRows(bpy.types.PropertyGroup):
     """Layer rows of one stack, bottom first."""
 
-    layers: Annotated[PropertyRows[LayerRow], bpy.props.CollectionProperty(type=LayerRow, name="Layers", description="Layers bottom first")]
+    layers: Annotated[PropertyCollection[LayerRow], bpy.props.CollectionProperty(type=LayerRow, name="Layers", description="Layers bottom first")]
 
 
 class StackView(bpy.types.PropertyGroup):
@@ -93,7 +92,7 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
     identity: Identity
     rows: SceneEffects
     filtering: Option[TermFiltering]
-    store: Stored[Mapping[Key, StoredLayer]]
+    store: RecordProperty[Mapping[Identifier, StoredLayer]]
     layer_rows: Attached[LayerRows]
     view: Attached[StackView]
     flags: PassFlags
@@ -111,8 +110,8 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
 
     def selected(self, context: bpy.types.Context) -> Outcome[Selection]:
         """Returns head entry, owned stack, record, and screen selection."""
-        held = rooted(bpy.types.Scene, context).bind(self.head).bind(lambda found: self.read(found[1]).map(lambda record: (*found, record)))
-        return combined(lambda held, active: Selection(entry=held[0], tree=held[1], record=held[2], active=active.active), held, rooted(bpy.types.Screen, context).map(self.view.struct))
+        held = context_member(context, bpy.types.Scene).bind(self.head).bind(lambda found: self.read(found[1]).map(lambda record: (*found, record)))
+        return combined(held, context_member(context, bpy.types.Screen).map(self.view.struct)).map(lambda held, active: Selection(entry=held[0], tree=held[1], record=held[2], active=active.active))
 
     # --- [CONTENTS]
 
@@ -120,7 +119,7 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
         """Joins the layer rows with the structure stored on the stack group under each row's key."""
         rows = tuple(self.layer_rows.struct(tree).layers)
 
-        def restacked(stored: Mapping[Key, StoredLayer]) -> LayerStack:
+        def restacked(stored: Mapping[Identifier, StoredLayer]) -> LayerStack:
             return LayerStack(
                 tuple(
                     StackLayer(row.key, row.name, part.source, part.effects, blend=part.blend, visible=row.visible, solo=row.solo, matte=row.matte)
@@ -140,7 +139,7 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
             current = tuple(row.key for row in layers)
             missing = desired.keys() - current
 
-            def added(key: Key) -> None:
+            def added(key: Identifier) -> None:
                 layers.add().key = key
 
             seq.iter(layers.remove)(index for index in reversed(range(len(current))) if current[index] not in desired)
@@ -156,14 +155,14 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
         """Writes the stack and the active layer index when either changed, answering whether one did."""
         rebuilt = record != held.record
         selected = active != held.active
-        contents = rooted(bpy.types.Scene, context).bind(lambda scene: self.reconciled(scene, held.tree, context, record=Some(record))) if rebuilt else Ok(False)
-        return contents.bind(lambda _: rooted(bpy.types.Screen, context).bind(lambda screen: written(self.view.struct(screen), ("active",), active)).map(lambda _: None) if selected else Ok(None)).map(
-            lambda _: rebuilt or selected
-        )
+        contents = context_member(context, bpy.types.Scene).bind(lambda scene: self.reconciled(scene, held.tree, context, record=Some(record))) if rebuilt else Ok(False)
+        return contents.bind(
+            lambda _: context_member(context, bpy.types.Screen).bind(lambda screen: written(self.view.struct(screen), ("active",), active)).map(lambda _: None) if selected else Ok(None)
+        ).map(lambda _: rebuilt or selected)
 
     def rewritten[V](self, context: bpy.types.Context, held: Selection, kind: type[V], at: Lens, change: Callable[[V], object], active: int) -> Outcome[bool]:
         """Writes the stack with the `kind` value a lens reaches changed."""
-        return amended(kind, held.record, at, change).to_result_with(partial(Fault.of, Reason.ABSENT, TITLE, member=active)).bind(lambda record: self.replaced(context, held, record, active))
+        return at.modify(kind, held.record, change).to_result_with(partial(Fault.of, Reason.ABSENT, TITLE, member=active)).bind(lambda record: self.replaced(context, held, record, active))
 
     def appended(self, context: bpy.types.Context, held: Selection, entry: Entry) -> Outcome[bool]:
         """Appends an effect entry to the active layer."""
@@ -174,7 +173,7 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
 
         def move(held: Selection) -> Outcome[None]:
             self.layer_rows.struct(held.tree).layers.move(origin, target)
-            return rooted(bpy.types.Scene, context).bind(lambda scene: self.reconciled(scene, held.tree, context)).map(lambda _: None)
+            return context_member(context, bpy.types.Scene).bind(lambda scene: self.reconciled(scene, held.tree, context)).map(lambda _: None)
 
         return self.selected(context).bind(move)
 
@@ -201,7 +200,7 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
         """Scales the authored mix of each blendable effect by the look's strength in percent."""
         values = preset.rebased("").map(valued).default_value({})
 
-        def adjusted(place: Key, entry: Entry) -> Outcome[tuple[tuple[Key, Value], ...]]:
+        def adjusted(place: Identifier, entry: Entry) -> Outcome[tuple[tuple[Identifier, Value], ...]]:
             key = item_key(place, Entry.blend, OPACITY.key)
             return self.rows.offering(type(entry.record)).bind(
                 lambda row: Ok(()) if row.mix is Mix.REPLACE else typed(float, key, values.get(key, OPACITY.default_value)).map(lambda mix: ((key, mix * strength / 100),))
@@ -214,7 +213,7 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
     def applied(self, context: bpy.types.Context, value: Valued[LayerStack] | Valued[StackLayer] | Valued[Entry]) -> Outcome[bool]:
         """Applies a stack, layer, or effect preset over the selection, then restores captured input values."""
 
-        def valued_restore(prefix: Key, *, changed: bool) -> Outcome[bool]:
+        def valued_restore(prefix: Identifier, *, changed: bool) -> Outcome[bool]:
             return self.selected(context).bind(
                 lambda after: value.rebased(prefix).map(lambda values: restored(self.identity, after.entry, values)).default_value(Ok(False)).map(lambda wrote: changed | wrote)
             )
@@ -225,7 +224,7 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
                     return self.replaced(context, held, stack, 0).bind(lambda changed: valued_restore("", changed=changed))
                 case StackLayer() as layer:
                     return held.layer.bind(
-                        lambda prior: self.rewritten(context, held, StackLayer, (LAYERS, held.active), lambda _: msgspec.structs.replace(layer, key=prior.key), held.active).bind(
+                        lambda prior: self.rewritten(context, held, StackLayer, Lens((LAYERS, held.active)), lambda _: msgspec.structs.replace(layer, key=prior.key), held.active).bind(
                             lambda changed: valued_restore(prior.key, changed=changed)
                         )
                     )
@@ -270,7 +269,7 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
                         .of_optional(scene.view_layers.get(name))
                         .to_result_with(partial(Fault.of, Reason.ABSENT, scene.view_layers, member=name))
                         .bind(
-                            lambda held: called(bpy.ops.scene.view_layer_add_used_lightgroups, {}, override=Some(context.temp_override(scene=scene, view_layer=held))).map(
+                            lambda held: call_operator(bpy.ops.scene.view_layer_add_used_lightgroups, {}, override=Some(context.temp_override(scene=scene, view_layer=held))).map(
                                 lambda _: msgspec.structs.replace(layer, source=source.synced(tuple(held.lightgroups.keys())))
                             )
                         )
@@ -284,7 +283,7 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
         def built(desired: LayerStack, layers: tuple[StackLayer, ...]) -> Outcome[bool]:
             stacked = LayerStack(layers)
             with ExitStack() as rollback:
-                return retained(
+                return commit(
                     accumulated(map(requested, layers))
                     .bind(lambda wanted: required(scene, context, tuple(itertools.chain.from_iterable(wanted)), scope=Some(rollback)))
                     .bind(lambda _: self.graph(scene, stacked, tree, scope=Some(rollback)))
@@ -312,13 +311,13 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
     # --- [STACKS]
 
     @property
-    def input_store(self) -> Stored[Snapshot]:
+    def input_store(self) -> RecordProperty[Snapshot]:
         """Stores detached input values on their stack group."""
-        return Stored.keyed(self.identity.manifest.id, item_key(OWNERSHIP.key, "inputs"), msgspec.msgpack.Decoder(Snapshot))
+        return RecordProperty.of(self.identity.manifest.id, item_key(OWNERSHIP.key, "inputs"), msgspec.msgpack.Decoder(Snapshot))
 
     def values(self, tree: bpy.types.NodeTree, /) -> Outcome[Option[Snapshot]]:
         """Reads an attached stack's live inputs, or the inputs retained by a detached stack."""
-        origin = OWNERSHIP.marked(self.identity.manifest.id, tree).bind(lambda mark: mark.of).bind(lambda owner: option.of_optional(try_downcast(bpy.types.Scene, owner)))
+        origin = OWNERSHIP.tag(self.identity.manifest.id, tree).bind(lambda mark: mark.source).bind(lambda owner: option.of_optional(try_downcast(bpy.types.Scene, owner)))
         attached = (entry for scene in origin.to_list() for entry in scene.compositor_effects if entry.node_group == tree)
         return option.of_optional(next(attached, None)).map(lambda entry: captured(self.identity, entry).map(Some)).default_with(lambda: self.input_store.read(tree))
 
@@ -344,7 +343,7 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
                 def restore(entry: bpy.types.SceneCompositorEffect) -> Outcome[bpy.types.SceneCompositorEffect]:
                     return self.input_store.read(group).bind(lambda values: values.map(partial(restored, self.identity, entry)).default_value(Ok(False))).map(lambda _: entry)
 
-                selection = root_in(bpy.types.Screen, context).map(self.view.struct)
+                selection = context_member(context, bpy.types.Screen).to_option().map(self.view.struct)
                 entry = self.head(scene).to_option().map(swapped).default_with(lambda: added_entry(rollback, scene, group, name=Some(TITLE), at=Some(0)).bind(restore))
                 return (
                     entry
@@ -357,8 +356,8 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
                     )
                 )
 
-            group = Ok(tree) if OWNERSHIP.marked(self.identity.manifest.id, tree).bind(lambda mark: mark.of) == Some(scene) else self.copied(rollback, scene, tree)
-            return retained(group.bind(placed), rollback)
+            group = Ok(tree) if OWNERSHIP.tag(self.identity.manifest.id, tree).bind(lambda mark: mark.source) == Some(scene) else self.copied(rollback, scene, tree)
+            return commit(group.bind(placed), rollback)
 
     def copied(self, scope: ExitStack, scene: bpy.types.Scene, tree: bpy.types.NodeTree, /) -> Outcome[bpy.types.CompositorNodeTree]:
         """Copies the stack and its authored inputs to a scene-owned group in the caller's scope."""
@@ -367,17 +366,17 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
             def stored(copy: bpy.types.CompositorNodeTree) -> Outcome[bpy.types.CompositorNodeTree]:
                 return values.map(partial(self.input_store.write, copy)).default_value(Ok(None)).map(lambda _: copy)
 
-            return typed(bpy.types.CompositorNodeTree, tree, tree.copy()).bind(lambda copy: OWNERSHIP.owned(self.identity.manifest.id, copy, of=Some(scene), scope=Some(scope), filled=stored))
+            return typed(bpy.types.CompositorNodeTree, tree, tree.copy()).bind(lambda copy: OWNERSHIP.adopt(self.identity.manifest.id, copy, source=Some(scene), scope=Some(scope), filled=stored))
 
         return self.values(tree).bind(owned_copy)
 
     def made(self, scene: bpy.types.Scene, context: bpy.types.Context) -> Outcome[bpy.types.CompositorNodeTree]:
         """Creates an empty stack and places it in the head entry."""
-        return OWNERSHIP.made(
+        return OWNERSHIP.acquire(
             self.identity.manifest.id,
             partial(new_group, bpy.types.CompositorNodeTree, TITLE),
             filled=lambda group: self.store.write(group, {}).bind(lambda _: self.switched(scene, group, context)).map(lambda _: group),
-            of=Some(scene),
+            source=Some(scene),
         )
 
 
@@ -391,7 +390,7 @@ def scoped_head(scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, 
 
 def stacked_by(identity: Identity, tree: bpy.types.NodeTree | None, /) -> Option[bpy.types.NodeTree]:
     """Returns a node group when it holds the stack ownership mark."""
-    return option.of_optional(tree).filter(lambda group: OWNERSHIP.marked(identity.manifest.id, group).is_some())
+    return option.of_optional(tree).filter(lambda group: OWNERSHIP.tag(identity.manifest.id, group).is_some())
 
 
 def nested_tree(identity: Identity, tree: bpy.types.NodeTree, layer: StackLayer) -> Option[bpy.types.NodeTree]:

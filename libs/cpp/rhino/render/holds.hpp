@@ -6,11 +6,11 @@
 #include <expected>
 #include <memory>
 
-#include "data/handles/slot_map.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/enumerations.hpp"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/identities.h"
+#include "rhino/values/slot_map.hpp"
 
 namespace rhino::render {
 
@@ -37,7 +37,7 @@ public:
     auto release(rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error> { return values::all(updates_.take(handle)); }
 
 private:
-    data::handles::Slot_map<std::unique_ptr<CRhRdkDisplayUpdate>, rhino_handle, values::Rhino_error> updates_;
+    values::Slot_map<std::unique_ptr<CRhRdkDisplayUpdate>> updates_;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

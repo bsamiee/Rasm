@@ -3,10 +3,10 @@
 #include "edges.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/sampling.h"
+#include "graphics/shading/textures.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/color.h"
+#include "graphics/shading/color/spaces.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

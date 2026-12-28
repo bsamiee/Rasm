@@ -6,6 +6,10 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"
 #include "graphics/materials/structure/relief.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/surfaces/location.h"
 #include "units.h"
 #endif
 
@@ -16,7 +20,7 @@ typedef struct material_joint {
     float hollow PARAMETER(parameter_unit_meter, -0.05F, 0.05F, "Further depth at the middle, a bead below 0") USUAL(-0.005F, 0.005F);
     float fullness PARAMETER(parameter_unit_one, 0.1F, 64.0F, "Exponent of the hollow: 1 a V, 2 round, more flatter");
     float splay PARAMETER(parameter_unit_meter, -0.05F, 0.05F, "Fall from the side it sheds toward to the other, struck below 0") USUAL(-0.006F, 0.006F);
-    float shed PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction it sheds water toward");
+    float shed PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction it sheds water toward, clockwise from the right, a quarter turn straight down");
     float feather PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Slope at which the filling thins over a unit's face, less smearing it further") USUAL(0.2F, 4.0F);
 #ifdef __METAL_VERSION__
     auto bedded(const Surface_state unit) const -> Surface_state;
@@ -54,27 +58,33 @@ inline auto material_joint::bedded(const Surface_state unit) const -> Surface_st
     const Dual<2> seen = hidden > 0.0F ? grade / length(grade, Dual<2>(metal::sqrt(hidden))) : Dual<2>(1.0F);
     const Dual<2> section = hollowed - 0.5F * splay * facing * (1.0F - across) + min(unit.edge, 0.0F) * feather;
     const Dual<2> level = unit.bed - recess - 0.5F * metal::abs(splay) + mix(Dual<2>(-hollow * profile / (1.0F + profile)), section, seen);
-    return unit.with<&Surface_state::stock, &Surface_state::height, &Surface_state::coat, &Surface_state::edge, &Surface_state::wear, &Surface_state::element, &Surface_state::part>(
-        unit.site, level, level, -unit.edge, 0.0F, 0U, 0U);
+    const auto parted = with<&Surface_unit::broken, &Surface_unit::break_depth>(unit.unit, Differential{}, Differential{});
+    return unit.with<&Surface_state::stock,
+        &Surface_state::height,
+        &Surface_state::coat,
+        &Surface_state::edge,
+        &Surface_state::wear,
+        &Surface_state::heat,
+        &Surface_state::element,
+        &Surface_state::part,
+        &Surface_state::unit>(unit.site, level, level, -unit.edge, 0.0F, 0.0F, 0U, 0U, parted);
 }
 
 // --- [MORTAR_PLACEMENT]
 
-static inline auto rimmed(const Surface_state unit) -> Surface_state {
-    return unit.raised(unit_coverage(-unit.edge).without_unresolved_variance() * unit.gap_depth).with<&Surface_state::gap_depth>(0.0F);
-}
-
 static inline auto pointed(const Surface_state unit, const Surface_state filling) -> Surface_state {
-    const Surface_state rim = rimmed(unit);
-    const Dual<2> open = unit_coverage(-rim.edge);
-    const Dual<2> below = rim.coat - filling.coat;
-    const Dual<2> over = coverage(below, metal::sqrt(12.0F * below.variance));
-    return covered(rim, filling, max(open, over)).with<&Surface_state::edge, &Surface_state::gap_depth>(unit.edge, 0.0F);
+    const auto filled = [&] {
+        const Surface_state faces = faced(unit);
+        const Dual<2> below = faces.coat - filling.coat;
+        const Dual<2> over = coverage(below, metal::sqrt(12.0F * below.variance));
+        return covered(faces, filling, max(unit_coverage(-unit.edge), over)).with<&Surface_state::edge, &Surface_state::gap_depth>(unit.edge, 0.0F);
+    };
+    return metal::isfinite(unit.bed.value) ? filled() : unit;
 }
 
 inline auto material_pointing::operator()(const Surface_state held) const -> Surface_state {
     const Surface_state bed = joint.bedded(held);
-    const bool filled = unit_coverage(-held.edge).value > 0.0F || bed.coat.value + farthest_deviation * mortar.relief + mortar.sand.size + mortar.grit.size > held.coat.value;
+    const bool filled = unit_coverage(-held.edge).value > 0.0F || bed.coat.value + mortar.crest() + mortar.sand.size > held.coat.value;
     const float behind = safe_div(metal::max(-held.edge.value, 0.0F), reach, INFINITY);
     const float bare = normal_quantile(1.0F - metal::clamp(smear, FLT_EPSILON, 1.0F - FLT_EPSILON));
     const bool beside = smear > 0.0F && reach > 0.0F && behind < farthest_deviation - bare;
@@ -97,7 +107,7 @@ inline auto material_pointing::operator()(const Surface_state held) const -> Sur
             return gradient_noise(branch(seed, 3U))(path) * pressure * (grain * mortar.sand.share * mortar.sand.relief / noise_deviation);
         };
         const Dual<2> drag = pressure.value * mortar.sand.size * mortar.sand.share > 0.0F ? tooled() : Dual<2>();
-        const Surface_state filling = mortar.formed(recessed, recessed.wear, 1.0F - pressure).raised(drag);
+        const Surface_state filling = mortar.formed(recessed, {.openness = 1.0F - pressure, .standing = 1.0F - pressure}).surface().raised(drag);
         const auto smeared = [&] {
             const Dual<2> thickness = max(ruggedness(held.site, 2.0F * reach, raggedness, seed) - bare + min(held.edge, 0.0F) * (1.0F / reach), 0.0F);
             const Dual<2> share = 1.0F - exp(thickness * -farthest_deviation);
@@ -108,7 +118,7 @@ inline auto material_pointing::operator()(const Surface_state held) const -> Sur
         const Surface_state face = beside ? smeared() : held;
         return filled ? pointed(face, filling) : face;
     };
-    return metal::isfinite(held.bed.value) && (filled || beside) ? worked() : held;
+    return metal::isfinite(held.bed.value) ? (filled || beside ? worked() : held).with<&Surface_state::gap_depth>(0.0F) : held;
 }
 
 #endif

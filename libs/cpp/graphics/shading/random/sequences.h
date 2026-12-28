@@ -1,11 +1,10 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/aperture.h"
 #include "graphics/shading/geometry.h"
-#include "graphics/shading/hash.h"
 #include "graphics/shading/numerics/morton.h"
 #include "graphics/shading/primitives.h"
+#include "hash.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -14,15 +13,17 @@ struct Sample_point {
 
     auto scalar() const -> float { return square.y; }
 
-    auto disc() const -> float2 { return metal::sqrt(square.y) * bearing(math_tau * square.x); }
+    auto around(const float radius) const -> float2 { return radius * bearing(math_tau * square.x); }
 
-    auto cap(const float height) const -> float3 { return shading::cap_direction(bearing(math_tau * square.x), height * square.y); }
+    auto disc() const -> float2 { return around(metal::sqrt(square.y)); }
+
+    auto gaussian() const -> float2 { return around(metal::sqrt(-2.0F * metal::log(1.0F - square.y))); }
+
+    auto cap(const float height) const -> float3 { return shading::cap_direction(around(1.0F), height * square.y); }
 
     auto sphere() const -> float3 { return cap(2.0F); }
 
     auto hemisphere() const -> float3 { return float3(disc(), metal::sqrt(1.0F - square.y)); }
-
-    auto iris(const metal_iris_parameters opening) const -> float2 { return iris_point(opening, square); }
 };
 
 static inline auto sobol_order(const uint index) -> uint {
@@ -54,6 +55,15 @@ struct Sample_sequence {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto golden_sequence(const uint index, const float offset = 0.0F) -> float {
+    constexpr uint inverse_square = 0x61C88647U;
+    return metal::fract(offset + float(index * inverse_square) * 0x1p-32F);
+}
+
+static inline auto fibonacci_point(const uint index, const uint count, const float2 offset = float2(0.0F, 0.5F)) -> Sample_point {
+    return {float2(golden_sequence(index, offset.x), (float(index) + offset.y) / float(count))};
+}
 
 static inline auto sequence_depth(const uint count) -> uint { return uint(sizeof(uint) * CHAR_BIT) - metal::clz(metal::subsat(count, 1U)); }
 

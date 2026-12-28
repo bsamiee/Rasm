@@ -50,6 +50,11 @@ struct SurfaceEffectClock: Equatable, Sendable {
     mutating func reachBoundary(_ timestamp: TimeInterval) { reachedBoundary = max(reachedBoundary, timestamp) }
 }
 
+struct SceneLighting: Equatable, Sendable {
+    let lighting: LayerLighting
+    let space: UUID
+}
+
 @MainActor private final class SurfaceEffectFrameCursor {
     private var lastSampleTimestamp: TimeInterval?
     func sample(clock: SurfaceEffectClock, at timestamp: TimeInterval, nominalInterval: TimeInterval?) -> (time: TimeInterval, timing: EffectContext.FrameTiming) {
@@ -93,7 +98,7 @@ struct EffectPlay {
     func live(_ events: some Sequence<EffectEvent>, at time: TimeInterval, in size: CGSize) -> [EffectEvent] {
         events.lazy.filter { event in
             let chain = effect([event])
-            return !chain.drivers.contains(.clock) || chain.animationWindows(in: size, context: .idle, budget: .full)?.contains { window in time < window.upperBound } ?? true
+            return !chain.drivers.contains(.clock) || chain.animationWindows(in: EffectFrame(size: size))?.contains { window in time < window.upperBound } ?? true
         }.suffix(limit)
     }
 }
@@ -105,10 +110,12 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
     @Environment(\.suppressesPointerHover) private var suppressesHover
     @Environment(\.surfaceInteractionChannel) private var inheritedChannel
     @Environment(\.surfaceEffectContext) private var colors
+    @Environment(\.sceneLighting?.space) private var space
     @Environment(\.theme) private var theme
 
     @State private var appeared = false
     @State private var surfaceSize = CGSize.zero
+    @State private var origin = CGPoint.zero
     @State private var held = SurfaceInteraction.idle
     @State private var events: [EffectEvent] = []
     @State private var clock = SurfaceEffectClock()
@@ -135,7 +142,7 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
         let rendersEffect = active && (play == nil || !live.isEmpty)
         let requested = effect.drivers(context: colors, budget: budget).union(drivers)
         let drawnSize = CGSize(width: surfaceSize.width + 2 * margin, height: surfaceSize.height + 2 * margin)
-        let windows = drivers.contains(.clock) ? nil : effect.animationWindows(in: drawnSize, context: colors, budget: budget)
+        let windows = drivers.contains(.clock) ? nil : effect.animationWindows(in: EffectFrame(size: drawnSize, context: colors, budget: budget))
         let elapsed = clock.time(at: CACurrentMediaTime())
         let clockRunning = motionAllowed && requested.contains(.clock) && (windows.map { clock.hasActiveWindow(in: $0, at: elapsed) } ?? true)
         let wakeup = motionAllowed ? windows.flatMap { clock.nextBoundary(in: $0, at: elapsed) }.flatMap(clock.timestamp(for:)) : nil
@@ -150,7 +157,7 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
         let slots = max(play?.slots ?? 0, effect.resolvesOverTime ? 0 : resolved.count(where: \.isInline))
         let follow = interaction.isActive ? theme.motion.follow : theme.motion.release
         func surfaces(_ placement: EffectPass.Placement) -> EffectSurfaces {
-            EffectSurfaces(placement: placement, chain: effect, isEnabled: rendersEffect, context: still, clock: clock, budget: budget, isTicking: clockRunning)
+            EffectSurfaces(placement: placement, chain: effect, isEnabled: rendersEffect, context: still, clock: clock, budget: budget, origin: origin, isTicking: clockRunning)
         }
         let timeline = TimelineView(.animation(minimumInterval: budget.activity.frameInterval, paused: !ticks)) { timelineContext in
             let nominalInterval: TimeInterval? =
@@ -168,10 +175,10 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
                     })
             }.padding(-margin)
         }
-        let measured = timeline.background { surfaces(.background) }.overlay { surfaces(.overlay).allowsHitTesting(false) }.onGeometryChange(for: CGSize.self) { proxy in
-            proxy.size
-        } action: { size in
-            surfaceSize = size
+        let measured = timeline.background { surfaces(.background) }.overlay { surfaces(.overlay).allowsHitTesting(false) }.onGeometryChange(for: CGRect.self) { [space] proxy in
+            proxy.bounds(lit: space)
+        } action: { bounds in
+            (surfaceSize, origin) = (bounds.size, bounds.origin)
         }
         let touched = measured.surfaceInteractionDemand(active && readsPointer).onPointerSample(isEnabled: tracksHover) { sample in
             held = sample.isInside ? SurfaceInteraction(phase: .hovered, normalizedLocation: normalized(sample.location)) : SurfaceInteraction(normalizedLocation: held.normalizedLocation)
@@ -246,9 +253,12 @@ private nonisolated struct AnimatedSurfaceEffect<Value: VectorArithmetic & Senda
 
 extension EnvironmentValues {
     @Entry var surfaceEffectColors: Set<Color> = []
+    @Entry var sceneLighting: SceneLighting?
 
     var surfaceEffectContext: EffectContext { EffectContext(resolving: self, authoredColors: surfaceEffectColors) }
 }
+
+extension GeometryProxy { func bounds(lit space: UUID?) -> CGRect { CGRect(origin: space.map { space in frame(in: .named(space)).origin } ?? .zero, size: size) } }
 
 extension View {
     public func surfaceEffect(_ effect: some SurfaceEffect, drivers: EffectDriver = [], isEnabled: Bool = true) -> some View { surfaceEffect(drivers: drivers, isEnabled: isEnabled) { effect } }
@@ -317,6 +327,6 @@ extension View {
 extension VisualEffect {
     public func surfaceEffect(_ effect: some InlineSurfaceEffect, in proxy: GeometryProxy, context: EffectContext = .idle, budget: EffectBudget = .full, isEnabled: Bool = true) -> some VisualEffect {
         let active = isEnabled && effect.isEnabled(context: context, budget: budget)
-        return applying(active ? effect.inlinePass(in: proxy.size, context: context, budget: budget) : .disabled, isEnabled: active)
+        return applying(active ? effect.inlinePass(in: EffectFrame(size: proxy.size, context: context, budget: budget)) : .disabled, isEnabled: active)
     }
 }

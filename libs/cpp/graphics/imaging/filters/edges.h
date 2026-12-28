@@ -1,12 +1,13 @@
 #pragma once
 
-#include "graphics/imaging/color/keying.h"
+#include "graphics/imaging/masks/keying.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/varying.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/hash.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/random/hash.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

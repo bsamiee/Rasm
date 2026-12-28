@@ -1,5 +1,4 @@
 {
-    "material_constituent": { "calcite": { "free_path": [0.00046, 0.00038, 0.00033], "scattering": 1.0, "ior": 1.6 }, "clouded_calcite": { "free_path": [0.00015, 0.00015, 0.00015], "scattering": 1.0, "roughness": 0.03, "ior": 1.6 }, "dense": { "roughness": 0.03, "ior": 1.57 } },
     "material_fracture_filling": {
         "banded_calcite": {
             "base": "sealed",
@@ -87,9 +86,9 @@
                 "aperture": 0.006,
                 "aperture_spread": 0.8,
                 "scaling": 0.8,
-                "divisions": 3,
+                "finest": 0.21,
                 "division": 0.75,
-                "healing": 0.2,
+                "maturity": 0.2,
                 "rounding": 0.05,
                 "sheets": 1,
                 "taper": 0.7,
@@ -106,6 +105,7 @@
                 "across": 0.08,
                 "along": 0.22,
                 "down": 0.14,
+                "finest": 0.068,
                 "aperture": 0.00175,
                 "zone": 0.16,
                 "zoning": 0.6,
@@ -137,9 +137,9 @@
                 "bias": 0.9,
                 "zone": 0.7,
                 "zoning": 0.5,
-                "divisions": 4,
+                "finest": 0.5,
                 "division": 0.92,
-                "healing": 0.5,
+                "maturity": 0.5,
                 "rounding": 0.2,
                 "taper": 0.5,
                 "seed": 5
@@ -161,7 +161,7 @@
                 "scaling": 0.9,
                 "zone": 0.06,
                 "zoning": 0.4,
-                "divisions": 9,
+                "finest": 0.004,
                 "division": 0.93,
                 "seed": 50
             },
@@ -180,9 +180,9 @@
                 "aperture": 0.016,
                 "aperture_spread": 0.25,
                 "scaling": 0.6,
-                "divisions": 2,
+                "finest": 0.1,
                 "division": 0.6,
-                "healing": 0.55,
+                "maturity": 0.55,
                 "rounding": 0.05,
                 "seed": 2
             },

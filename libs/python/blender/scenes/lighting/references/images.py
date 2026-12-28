@@ -10,12 +10,12 @@ import numpy
 from numpy.typing import NDArray
 
 from rasm.lighting.errors import LightingReason
-from rasm.lighting.references.distributions import Draw, Gel, ReferenceDistribution
+from rasm.lighting.references.distributions import Distribution, Gel
 from rasm.rasters.color.colorimetry import Rgb
 from rasm.rasters.sampling.noise import rng, Seed, SEED_BOUND
 from rasm.records.faults import Fault, Outcome
 from rasm.records.fields import Finite, NonNegative, Unit
-from rasm.records.stores import content_hash
+from rasm.records.hashes import content_hash
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -69,32 +69,26 @@ class ReferenceImage(msgspec.Struct, frozen=True, kw_only=True):
     vignette: Unit = 0.0
 
     @classmethod
-    def drawn(cls, distribution: ReferenceDistribution | Draw, seed: int) -> Self:
-        """Draws a reference recipe from a built-in or custom distribution and seed."""
-        match distribution:
-            case ReferenceDistribution():
-                generator = rng(content_hash(ReferenceDistribution), seed, int(distribution))
-                draw = distribution.draw
-            case Draw():
-                generator = rng(content_hash(Draw), seed)
-                draw = distribution
+    def from_seed(cls, distribution: Distribution, seed: int, /) -> Self:
+        """Draws a picture, equal seeds placing highlights alike whatever other ranges differ."""
+        generator = rng(content_hash(Distribution), seed)
 
         def chosen[T](items: tuple[T, ...]) -> T:
             return items[int(generator.integers(len(items)))]
 
         highlights = tuple(
-            Highlight(position=position, sharpness=generator.uniform(*draw.sharpness), intensity=generator.uniform(*draw.intensity), color=color)
-            for position, color in draw.placement(generator, draw.colors)
+            Highlight(position=position, sharpness=generator.uniform(*distribution.sharpness), intensity=generator.uniform(*distribution.intensity), color=color)
+            for position, color in distribution.placement(generator, distribution.colors)
         )
-        rim_on, vignette_on = generator.random() < draw.rim_chance, generator.random() < draw.vignette_chance
-        stripes, dapple_count = chosen(draw.cycles), chosen(draw.dapples)
+        rim_on, vignette_on = generator.random() < distribution.rim_chance, generator.random() < distribution.vignette_chance
+        stripes, dapple_count = chosen(distribution.cycles), chosen(distribution.dapples)
         return cls(
-            tint=chosen(draw.colors if draw.tints is None else draw.tints),
-            level=generator.uniform(*draw.level),
-            gradient=(generator.uniform(*draw.gradient), generator.uniform(*draw.gradient)),
+            tint=chosen(distribution.colors if distribution.tints is None else distribution.tints),
+            level=generator.uniform(*distribution.level),
+            gradient=(generator.uniform(*distribution.gradient), generator.uniform(*distribution.gradient)),
             highlights=highlights,
-            rim=Rim(amount=generator.uniform(0.0, draw.rim_amount)) if rim_on else None,
-            vignette=generator.uniform(*draw.vignette) if vignette_on else 0.0,
+            rim=Rim(amount=generator.uniform(0.0, distribution.rim_amount)) if rim_on else None,
+            vignette=generator.uniform(*distribution.vignette) if vignette_on else 0.0,
             blinds=Blinds(cycles=stripes) if stripes > 0.0 else None,
             dapple=Dapple(count=dapple_count, seed=int(generator.integers(SEED_BOUND + 1))) if dapple_count > 0 else None,
         )

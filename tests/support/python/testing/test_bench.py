@@ -194,16 +194,6 @@ def test_benchmark_child_pass_reaps_interrupted_child(monkeypatch: pytest.Monkey
         os.waitpid(child, 0)
 
 
-def test_footprint_budget_uses_native_byte_delta(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The memory gate accepts equality but refuses an increase exceeding the byte threshold."""
-    readings = iter((1000, 1100, 1000, 1101))
-    monkeypatch.setattr(bench, "memory_footprint", lambda: next(readings))
-    with bench.memory_footprint_budget(100):
-        pass
-    with pytest.raises(pytest.fail.Exception, match="101 bytes; budget 100 bytes"), bench.memory_footprint_budget(100):
-        pass
-
-
 def test_digest_bytes_matches_blake2b_64_bit_vector() -> None:
     """The empty-input BLAKE2b-64 digest is independently specified by the algorithm."""
     assert bench.digest_bytes(b"") == "e4a6a0577479b2b4"

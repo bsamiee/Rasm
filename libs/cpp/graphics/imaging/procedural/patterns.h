@@ -1,14 +1,14 @@
 #pragma once
 
-#include "graphics/shading/hash.h"
-#include "graphics/shading/noise.h"
+#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/random/hash.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/color.h"
-#include "graphics/shading/fields.h"
-#include "graphics/shading/lines.h"
-#include "graphics/shading/perceptual.h"
+#include "graphics/shading/color/perceptual.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/fields/signed_distance.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -237,7 +237,7 @@ struct Polygon_lattice {
         const float2 pitch = tile.pitches.xy;
         const float mean = disc_coverage(2.0F * layer.mortar_size / pitch.x, pitch.y / pitch.x);
         const float distance = metal::length((0.5F - tile.phases.xy) * pitch);
-        return ink * metal::mix(mean, field_coverage(distance - layer.mortar_size, layer.band), tile.visibility());
+        return ink * metal::mix(mean, shape_coverage(distance - layer.mortar_size, layer.band), tile.visibility());
     }
     case grid_pattern_code_checker:
         return paved(tile.leveled([](const int3 cell) { return float((cell.x ^ cell.y) & 1); }));

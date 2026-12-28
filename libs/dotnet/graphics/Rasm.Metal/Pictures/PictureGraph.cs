@@ -187,7 +187,7 @@ internal sealed class PictureGraph {
             => (inner.Work, outer) switch {
                 (Work.FusedChain before, Work.FusedChain after) when before.Steps.Count + after.Steps.Count <= (int)Color_program_limit.steps && Reads(after.Source) && !after.Steps.Exists(Binds)
                     => new Work.FusedChain(before.Source, Joined(before.Steps, after.Steps)),
-                (Work.Layers below, Work.Layers above) when below.Drawn.Count + above.Drawn.Count <= (int)Composited_limit.layers && Reads(above.Backdrop) && !above.Drawn.Exists(drawn => Reads(drawn.Layer) || Binds(drawn.Blend))
+                (Work.Layers below, Work.Layers above) when below.Drawn.Count + above.Drawn.Count <= (int)Layer_limit.layers && Reads(above.Backdrop) && !above.Drawn.Exists(drawn => Reads(drawn.Layer) || Binds(drawn.Blend))
                     => new Work.Layers(below.Backdrop, below.Drawn + above.Drawn),
                 _ => None,
             };
@@ -215,7 +215,7 @@ internal sealed class PictureGraph {
                 quality = jpeg.Codec.Quality, color = jpeg.Codec.Color.Map(
                     luminance: Jpeg_color_code.luminance, ratio444: Jpeg_color_code.ratio444, ratio422: Jpeg_color_code.ratio422, ratio420: Jpeg_color_code.ratio420,
                     ratio411: Jpeg_color_code.ratio411, ratio410: Jpeg_color_code.ratio410, rgb: Jpeg_color_code.rgb, cmyk: Jpeg_color_code.cmyk, ycck: Jpeg_color_code.ycck),
-            }).Called("jpeg_generation", taps: 64L * (long)Jpeg_limit.tile_width * (long)Jpeg_limit.tile_height) with {
+            }).Called("imaging_jpeg", taps: 64L * (long)Jpeg_limit.tile_width * (long)Jpeg_limit.tile_height) with {
                 Collective = Some(new ThreadgroupShape(new MTLSize((nint)Jpeg_limit.tile_width, (nint)Jpeg_limit.tile_height, 1))),
                 Block = ((int)Jpeg_limit.tile_width, (int)Jpeg_limit.tile_height),
             },
@@ -259,7 +259,7 @@ internal sealed class PictureGraph {
                     Some<Picture>(new Picture.Warped(warped.Input, samples) { Share = warped.Share, Weight = warped.Weight, Before = before })).IfNone(warped)),
             },
             Picture.Placed placed => WarpMaps.Encode(placed).Bind(dispatch => Lower(placed, new Work.Kernel(dispatch, [placed.Input]))),
-            Picture.Generated { Field: ProceduralField.CloudLayer layer } generated when layer.Source.Basis is not NoiseBasis.White =>
+            Picture.Generated { Field: ProceduralField.DensityLayer layer } generated when layer.Source.Basis is not NoiseBasis.White =>
                 Sampled(generated, frame => layer with { Frame = frame * layer.Frame }, layer.Source.Basis is NoiseBasis.Voronoi ? 2 : 1,
                     double.Min(double.Abs(layer.Source.ScaleX), double.Abs(layer.Source.ScaleY))),
             Picture.Generated { Field: ProceduralField.Bolt bolt } generated => Sampled(generated, frame => bolt with { Frame = frame * bolt.Frame }),
@@ -271,7 +271,7 @@ internal sealed class PictureGraph {
                 Some: optical => Scattered(optical).Bind(work => Lower(convolved, work)),
                 None: () => Lower(convolved, Work.Transform(convolved.Input, convolved, static (scope, pass, source, destination) =>
                     scope.Image(pass.Spread).Bind(spread => Fourier.Convolved(scope, source, spread, pass, destination))))),
-            Picture.Composited composited => Fault.Unless(composited.Masks.Count <= (int)Composited_limit.masks
+            Picture.Composited composited => Fault.Unless(composited.Masks.Count <= (int)Selection_limit.terms
                     && composited.Space is { White: > 0f and < float.PositiveInfinity } and (BlendingSpace.Display or BlendingSpace.Signal
                         or BlendingSpace.SceneLinear { Grey: > 0f and < float.PositiveInfinity } or BlendingSpace.Logarithmic { Grey: > 0f and < float.PositiveInfinity, Latitude: > 1f }),
                 ImagingReason.Range, (composited.Masks.Count, composited.Space))
@@ -286,7 +286,6 @@ internal sealed class PictureGraph {
                 QuantizationScheme.Jpeg { Generations: 1, Coded.IsNone: true, Encoding: Transfer.Linear } jpeg => Lower(owner, Jpeg(jpeg, owner.Input)),
                 QuantizationScheme.Jpeg jpeg => Digest(Compressed(owner.Input, jpeg)),
             },
-            Picture.Sorted { Order: SortOrder.Spans { Direction.Transposed: true } spans } sorted => Digest(spans.Pass(sorted.Input)),
             Picture.Sorted sorted => Lower(sorted, Work.Transform(sorted.Input, sorted.Order, Sorting.Sorted)),
             Picture.Denoised denoised => Lower(denoised, Work.Transform(denoised.Input, denoised, DenoisedPicture.Encode,
                 retain: denoised.Filter is DenoiseFilter<Picture>.Beauty or DenoiseFilter<Picture>.Lightmap)),

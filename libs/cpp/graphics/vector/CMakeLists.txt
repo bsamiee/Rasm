@@ -1,19 +1,21 @@
-project(rasm-vector-shaders VERSION 0.1.0 DESCRIPTION "Exact coverage, strokes, gradient paints, contours and distance fields of vector outlines" LANGUAGES C CXX)
+project(rasm-vector VERSION 0.1.0 DESCRIPTION "Fill, stroke, paint, contour and tile vector outlines on the GPU through Metal functions or a C23 interface" LANGUAGES C CXX OBJCXX)
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
-set(package_dependencies rasm-shading)
+set(package_dependencies rasm-scheduling rasm-shading)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
-add_library(rasm-vector-shaders STATIC paths.cpp)
-set_property(TARGET rasm-vector-shaders PROPERTY CXX_VISIBILITY_PRESET default)
-target_sources(
-    rasm-vector-shaders
-    INTERFACE
-        FILE_SET HEADERS BASE_DIRS ../.. FILES contours.h paints.h paths.h
-        FILE_SET kernels TYPE SOURCES BASE_DIRS ../.. FILES contours.metal distance.metal fill.metal outlines.metal paints.metal tiling.metal
-        FILE_SET msl_headers TYPE HEADERS BASE_DIRS ../.. FILES bezier.h coverage.h strokes.h
-        FILE_SET clang_module TYPE HEADERS BASE_DIRS ../.. FILES module.modulemap VectorLayout.apinotes
-)
-target_link_libraries(rasm-vector-shaders PUBLIC ${package_dependencies})
+add_library(${PROJECT_NAME} STATIC paths.cpp windows.cpp)
+set_property(TARGET ${PROJECT_NAME} PROPERTY CXX_VISIBILITY_PRESET default)
+target_interface(${PROJECT_NAME})
+target_link_libraries(${PROJECT_NAME} PUBLIC rasm-scheduling-abi rasm-shading)
+if(TARGET rasm-scheduling)
+    include(metallib)
+    add_library(rasm-vector-pictures SHARED picture.mm)
+    target_sources(rasm-vector-pictures PUBLIC FILE_SET HEADERS BASE_DIRS ../.. FILES picture.h)
+    target_link_libraries(rasm-vector-pictures PUBLIC ${PROJECT_NAME} PRIVATE rasm-outcomes rasm-scheduling)
+    target_exports(rasm-vector-pictures vector_)
+    target_frameworks(rasm-vector-pictures PRIVATE Foundation Metal)
+    target_metallib(rasm-vector-pictures INCLUDE_TARGETS ${PROJECT_NAME})
+endif()

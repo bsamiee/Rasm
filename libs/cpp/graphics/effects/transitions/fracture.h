@@ -4,7 +4,7 @@
 
 #include "graphics/effects/image_pair.h"
 #include "graphics/shading/geometry.h"
-#include "graphics/shading/projections.h"
+#include "graphics/shading/camera.h"
 #include "planes.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -258,7 +258,7 @@ struct Shatter_transition {
                 const uint slot = metal::simd_min(depth == nearest ? held.front : UINT_MAX);
                 const bool taken = held.front == slot;
                 const float4 color = metal::simd_shuffle(taken ? float4(layers[slot].color) : float4(0.0F), ushort(slot % Shard_tile_masks::bits));
-                return Shard_composite{taken ? layers[slot].next : held.front, held.shade, blend_normal_premul(color, held.color)};
+                return Shard_composite{taken ? layers[slot].next : held.front, held.shade, source_over(color, held.color)};
             },
             available);
     }
@@ -379,7 +379,7 @@ struct Shatter_transition {
             const auto finished = [&] {
                 const float open = settings.reveal > 0.0F ? ramp(at.progress, settings.reveal) : 1.0F;
                 const float shade = metal::simd_max(stack.shade);
-                const float4 color = blend_normal_premul(dimmed(background, 1.0F - (1.0F - opacity * shade) * open), stack.color);
+                const float4 color = source_over(dimmed(background, 1.0F - (1.0F - opacity * shade) * open), stack.color);
                 return Exposure{{}, prior.sum + sampled.weighed(sample, color)};
             };
             return round + 1U == rounds ? finished() : Exposure{stack, prior.sum};

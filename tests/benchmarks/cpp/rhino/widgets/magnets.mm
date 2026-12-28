@@ -7,11 +7,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <random>
 #include <ranges>
 #include <span>
 
-#include "bench/deterministic_lcg.hpp"
-#include "bench/oracle.hpp"
+#include "bench/results.hpp"
 #include "bench/runner.hpp"
 #include "rhino/values/geometry.h"
 #include "rhino/values/identities.h"
@@ -45,8 +45,8 @@ struct Attract_probe {
     const auto count = static_cast<std::uint32_t>(state.range(0));
     const bool coupled = coupling == Drag_coupling::coupled;
     const std::uint32_t component_count = coupled ? 2U : 1U;
-    Deterministic_lcg lcg{widget_seed ^ count};
-    auto fixture = display_list_of(1U, component_count, lcg, [](std::uint32_t) static { return marker_of(); });
+    std::mt19937 engine{widget_seed ^ count};
+    auto fixture = display_list_of(1U, component_count, engine, [](std::uint32_t) static { return marker_of(); });
 
     const double radius = fixture.styles[fixture.parts[part].style].pickbox_radius / pixels_per_unit;
     const double pitch = 4.0 * radius;
@@ -86,7 +86,7 @@ struct Attract_probe {
 
         std::array<Attract_probe, samples> probes{};
         std::ranges::for_each(std::views::indices(probes.size()), [&](std::size_t index) {
-            const auto target = static_cast<std::uint32_t>(lcg.next_index(count));
+            const auto target = std::uniform_int_distribution<std::uint32_t>{0U, count - 1U}(engine);
             const bool snaps = (index / 2U) % 2U != 0U;
             const double away = target % 2U == 0U ? -1.0 : 1.0;
             const double offset = away * (snaps ? -radius / 4.0 : gap / 2.0);
@@ -102,7 +102,7 @@ struct Attract_probe {
                 .value_or(count);
         };
         const auto& warm = probes.back();
-        verify_oracle(state, warm.landmark, snap(warm));
+        verify(state, warm.landmark, snap(warm));
 
         std::array<std::uint32_t, samples> captured{};
         const auto measured = measure_batch(state, static_cast<benchmark::IterationCount>(probes.size()), [&] {
@@ -111,7 +111,8 @@ struct Attract_probe {
         });
         std::array<std::uint32_t, samples> expected{};
         std::ranges::transform(probes, expected.begin(), &Attract_probe::landmark);
-        verify_oracle(state, std::ranges::equal(expected, measured), digest(expected), "magnet attraction disagreed with landmark snap radius");
+        record_digest(state, digest(expected));
+        verify(state, std::ranges::equal(expected, measured), "magnet attraction disagreed with landmark snap radius");
         processed(state, count, count * sizeof(rhino_landmark));
     });
 }

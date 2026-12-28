@@ -49,9 +49,9 @@ endif()
 # --- [TESTS] ----------------------------------------------------------------------------
 
 function(test_package target)
-    cmake_parse_arguments(PARSE_ARGN consumer "" "" "BUILD_OPTIONS")
-    if(consumer_UNPARSED_ARGUMENTS OR consumer_KEYWORDS_MISSING_VALUES)
-        message(FATAL_ERROR "Use test_package(target [BUILD_OPTIONS options...])")
+    cmake_parse_arguments(PARSE_ARGN consumer "" "CLIENT" "FRAMEWORKS;HOST;RUNTIME")
+    if(consumer_UNPARSED_ARGUMENTS OR NOT consumer_CLIENT)
+        message(FATAL_ERROR "Use test_package(target CLIENT source [FRAMEWORKS names...] [HOST targets...] [RUNTIME targets...])")
     endif()
 
     # --- [INPUTS]
@@ -76,6 +76,41 @@ function(test_package target)
         get_directory_property(toolchain DIRECTORY "${binary}" DEFINITION VCPKG_CHAINLOAD_TOOLCHAIN_FILE)
     endif()
     set(expected_includes "${root}/expected.includes")
+
+    # --- [HOST]
+
+    set(host_dependencies "")
+    foreach(library IN LISTS consumer_HOST)
+        get_property(libraries TARGET ${library} PROPERTY INTERFACE_LINK_LIBRARIES)
+        get_property(link_dependencies TARGET ${library} PROPERTY INTERFACE_LINK_DEPENDS)
+        set(stubs ${libraries} ${link_dependencies})
+        list(FILTER stubs INCLUDE REGEX "[.]tbd$")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${stubs})
+        foreach(stub IN LISTS stubs)
+            file(READ "${stub}" interface)
+            string(JSON install_names ARRAY_SPLIT "${interface}" main_library install_names)
+            foreach(record IN LISTS install_names)
+                string(JSON install_name GET "${record}" name)
+                list(APPEND host_dependencies "${install_name}")
+            endforeach()
+        endforeach()
+    endforeach()
+    list(REMOVE_DUPLICATES host_dependencies)
+
+    set(runtime_options "")
+    foreach(library IN LISTS consumer_RUNTIME)
+        get_property(options TARGET ${library} PROPERTY INTERFACE_LINK_OPTIONS)
+        list(APPEND runtime_options ${options})
+    endforeach()
+
+    # --- [CLIENT]
+
+    cmake_path(ABSOLUTE_PATH consumer_CLIENT NORMALIZE OUTPUT_VARIABLE client)
+    set(frameworks "${consumer_FRAMEWORKS}")
+    set(languages C CXX)
+    if(client MATCHES "[.]mm$")
+        list(APPEND languages OBJCXX)
+    endif()
 
     # --- [CONFIGURATION]
 
@@ -141,30 +176,29 @@ set(CACHE{CMAKE_FIND_USE_CMAKE_ENVIRONMENT_PATH} VALUE OFF)
 set(CACHE{CMAKE_FIND_USE_PACKAGE_REGISTRY} VALUE OFF)
 set(CACHE{CMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY} VALUE OFF)
 set(CACHE{expected_includes} VALUE [==[@expected_includes@]==])
+set(CACHE{package} VALUE [==[@target@]==])
+set(CACHE{languages} VALUE [==[@languages@]==])
+set(CACHE{client} VALUE [==[@client@]==])
+set(CACHE{frameworks} VALUE [==[@frameworks@]==])
+set(CACHE{runtime_options} VALUE [==[@runtime_options@]==])
+set(CACHE{host_dependencies} VALUE [==[@host_dependencies@]==])
 @settings@]=]
         initial
         @ONLY
     )
     set(initial_cache "${root}.cmake")
     file(GENERATE OUTPUT "${initial_cache}" CONTENT "${initial}" TARGET ${target})
-    set_property(
-        DIRECTORY
-        APPEND
-        PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/consumer.cmake" "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/exports.cmake" "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/inventory.cmake"
-    )
+    file(GLOB_RECURSE inputs CONFIGURE_DEPENDS "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/*")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${client}" ${inputs})
 
     # --- [REGISTRATION]
-
-    add_custom_target(${name}-package ALL)
-    add_dependencies(${name}-package ${target})
 
     add_test(NAME ${name}-prepare COMMAND "${CMAKE_COMMAND}" -P "${initial_cache}")
     add_test(
         NAME ${name}
         COMMAND
-            "${CMAKE_CTEST_COMMAND}" -C "$<CONFIG>" --build-and-test "${CMAKE_CURRENT_SOURCE_DIR}/consumer" "${root}/build" --build-generator "${CMAKE_GENERATOR}" --build-makeprogram
-            "${CMAKE_MAKE_PROGRAM}" --build-noclean --build-options -C "${initial_cache}" ${consumer_BUILD_OPTIONS} --test-command "${CMAKE_CTEST_COMMAND}" -C "$<CONFIG>" --output-on-failure
-            --no-tests=error
+            "${CMAKE_CTEST_COMMAND}" -C "$<CONFIG>" --build-and-test "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/consumer" "${root}/build" --build-generator "${CMAKE_GENERATOR}" --build-makeprogram
+            "${CMAKE_MAKE_PROGRAM}" --build-noclean --build-options -C "${initial_cache}" --test-command "${CMAKE_CTEST_COMMAND}" -C "$<CONFIG>" --output-on-failure --no-tests=error
     )
     add_test(
         NAME ${name}-clean

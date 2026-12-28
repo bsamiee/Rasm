@@ -28,6 +28,7 @@ dependencies = [
 
 [project.optional-dependencies]
 denoise = ["mitsuba-oidn"]
+video   = ["av"]
 
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------
 

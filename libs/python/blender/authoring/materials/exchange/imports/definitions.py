@@ -32,12 +32,11 @@ from msgspec import Struct
 from msgspec.structs import replace
 import numpy
 import PyOpenColorIO
-
-from rasm.datablocks.rna.paths import rna_definition
-from rasm.datablocks.rna.units import length_scale
-from rasm.datablocks.rna.values import converted_value
 from rasm.image_data.color.views import working_space
 from rasm.image_data.sources.tags import Tag
+
+from rasm.datablocks.rna.structs import rna_definition
+from rasm.datablocks.rna.units import length_scale
 from rasm.materials.exchange.imports.operations import added_shaders, FRAME_AXES, HeightField, mixed_values, native_operation, normal_map, Opinion, packed_value, PortValue, shading_frame
 from rasm.materials.surfaces.closures import bsdf, conductor_bsdf
 from rasm.materials.surfaces.inputs import product, unit_factor
@@ -47,8 +46,9 @@ from rasm.nodes.controls.images import Loaded
 from rasm.nodes.expressions.terms import broadcast_term, Expr, math, mixed, Term, vector
 from rasm.rasters.color.identifiers import named_space
 from rasm.rasters.color.processors import space_processor, WorkingSpace
+from rasm.records.faults import converted_value
 from rasm.textures.errors import MaterialXError
-from rasm.textures.materialx.documents import materialx_filename, materialx_library, materialx_search
+from rasm.textures.materialx.documents import data_library, resolved_filename, search_path
 from rasm.textures.materialx.graph import component_count, graph_values, selected_output, unwrap
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -126,7 +126,7 @@ class Definitions(Struct, frozen=True, kw_only=True):
     @classmethod
     def of(cls, scene: bpy.types.Scene | None, load: Callable[[str, Tag], Loaded], /) -> Self:
         """Reads the scene's length unit with the open file's working space and OpenColorIO configuration."""
-        library = materialx_library()
+        library = data_library()
         distance = next(kind for kind in library.getUnitTypeDefs() if kind.getName() == "distance")
         units = LinearUnitConverter.create(distance).getUnitScale()
         shader = bpy.types.ShaderNodeBsdfOpenPBR
@@ -137,7 +137,7 @@ class Definitions(Struct, frozen=True, kw_only=True):
             config=PyOpenColorIO.GetCurrentConfig(),
             working=working_space(),
             library=library,
-            search=materialx_search(),
+            search=search_path(),
             units=units,
             scene_scale=length_scale(scene.unit_settings) if scene is not None else units["meter"],
             sockets=sockets,
@@ -168,7 +168,7 @@ class Definitions(Struct, frozen=True, kw_only=True):
             case None if isinstance(port, Input) and port.getDefaultGeomPropString() == "UV0":
                 return PortValue(uv_frame("")[0], coordinates=frozenset(("",)))
             case str() if kind == "filename":
-                return PortValue(materialx_filename(port, self.search), encoding=encoding)
+                return PortValue(resolved_filename(port, self.search), encoding=encoding)
             case _:
                 return self.literal(value, kind, encoding=encoding, unit=port.getUnit() or port.getActiveUnit())
 

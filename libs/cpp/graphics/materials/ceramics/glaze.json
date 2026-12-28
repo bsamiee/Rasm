@@ -1,10 +1,10 @@
 {
     "material_matrix": {
-        "clay_porcelain": { "color": [0.78, 0.76, 0.71], "porosity": 0.01, "relief": 6e-5, "pitch": 0.02, "persistence": 0.5, "mottle": 0.01, "patch": 0.05, "marbling": 0.75, "roughness": 0.6, "seed": 1 },
+        "clay_porcelain": { "body": { "color": [0.78, 0.76, 0.71], "roughness": 0.6, "ior": 1.5 }, "porosity": 0.01, "relief": 6e-5, "pitch": 0.02, "persistence": 0.5, "mottle": 0.01, "patch": 0.05, "marbling": 0.75, "seed": 1 },
         "clay_stoneware": {
             "sand": { "color": [0.55, 0.45, 0.33], "dark": [0.2, 0.12, 0.07], "opacity": 0.35, "size": 0.0007, "share": 0.12, "relief": 0.15, "raggedness": 0.15, "roughness": 0.7, "halvings": 1, "seed": 3 },
             "grit": { "color": [0.12, 0.05, 0.025], "dark": [0.03, 0.014, 0.008], "opacity": 0.9, "size": 0.0014, "share": 0.008, "relief": 0.05, "raggedness": 0.25, "roughness": 0.6, "halvings": 2, "seed": 14 },
-            "color": [0.4, 0.29, 0.185],
+            "body": { "color": [0.4, 0.29, 0.185], "roughness": 0.75, "ior": 1.5 },
             "porosity": 0.04,
             "relief": 0.0002,
             "pitch": 0.02,
@@ -12,12 +12,11 @@
             "mottle": 0.06,
             "patch": 0.04,
             "marbling": 0.75,
-            "roughness": 0.75,
             "seed": 1
         },
         "grout_pale": {
             "sand": { "color": [0.62, 0.58, 0.5], "dark": [0.3, 0.27, 0.23], "opacity": 0.6, "size": 0.0005, "share": 0.4, "relief": 0.3, "raggedness": 0.2, "roughness": 0.85, "halvings": 1, "seed": 13 },
-            "color": [0.5, 0.47, 0.42],
+            "body": { "color": [0.5, 0.47, 0.42], "roughness": 0.9, "ior": 1.5 },
             "porosity": 0.3,
             "relief": 0.0002,
             "pitch": 0.01,
@@ -25,7 +24,6 @@
             "mottle": 0.08,
             "patch": 0.04,
             "marbling": 0.75,
-            "roughness": 0.9,
             "seed": 4
         }
     },
@@ -196,12 +194,12 @@
         "roundel": { "clay": "clay_porcelain", "forming": "pressed_tile", "glaze": "clear", "units": "roundel_tile", "joint": "wall_tile", "grout": "clay_terracotta" },
         "talavera_marigold": {
             "base": "clear",
-            "clay": { "base": "clay_porcelain", "color": [0.41, 0.335, 0.25] },
+            "clay": { "base": "clay_porcelain", "body": { "color": [0.41, 0.335, 0.25] } },
             "motif": "marigold",
             "units": { "base": "wall_tile", "size": [0.17, 0.17], "joint": [0.0065, 0.0065], "edge": { "width": 0.002, "depth": 0.001, "fullness": 2.0, "corner": 0.006 } },
-            "grout": { "base": "grout_pale", "color": [0.33, 0.29, 0.25] }
+            "grout": { "base": "grout_pale", "body": { "color": [0.33, 0.29, 0.25] } }
         },
-        "talavera_azulejo": { "base": "clear", "clay": { "base": "clay_porcelain", "color": [0.68, 0.585, 0.44] }, "motif": "azulejo", "units": { "base": "wall_tile", "size": [0.152, 0.152], "joint": [0.0015, 0.0015] } },
+        "talavera_azulejo": { "base": "clear", "clay": { "base": "clay_porcelain", "body": { "color": [0.68, 0.585, 0.44] } }, "motif": "azulejo", "units": { "base": "wall_tile", "size": [0.152, 0.152], "joint": [0.0015, 0.0015] } },
         "talavera_interlace": { "base": "talavera_azulejo", "motif": "stepped_interlace", "units": { "turns": 1 } }
     },
     "material_motif": {

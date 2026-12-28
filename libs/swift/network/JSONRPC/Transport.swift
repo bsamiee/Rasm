@@ -133,7 +133,7 @@ struct Peer: Sendable {
         on clock: any Clock<Duration>, grace: Duration, onDrop: @escaping @Sendable (JSONRPCError) -> Void = { _ in }, onEnd: @escaping @Sendable () -> Void = {},
         _ receive: @escaping @Sendable (Data) async throws(any Error) -> (@Sendable () async -> Void)?
     ) async throws(JSONRPCError) {
-        let inputEnd = Deferred<Void, Never>()
+        let inputEnd = Deferred<Void, JSONRPCError>()
         try await Task.race(
             { () async throws(JSONRPCError) in
                 try await JSONRPCError.catching {
@@ -152,15 +152,12 @@ struct Peer: Sendable {
                 }
             },
             against: {
-                switch await inputEnd.outcome() {
-                case nil: return nil
-                case .success?:
-                    do throws(JSONRPCError) {
-                        try await clock.expiring(after: grace, departure.value)
-                        onDrop(.closed)
-                    } catch .cancelled { return nil } catch { onDrop(error) }
-                    return .success(())
-                }
+                do throws(JSONRPCError) {
+                    try await inputEnd.value()
+                    try await clock.expiring(after: grace, departure.value)
+                    onDrop(.closed)
+                } catch .cancelled { return nil } catch { onDrop(error) }
+                return .success(())
             })
     }
 }
@@ -298,7 +295,7 @@ extension NIOAsyncChannel<ByteBuffer, ByteBuffer> {
                 switch writeFile {
                 case let writeFile?: return try await wire.exchange(peer, write: { message in try writeFile(wire.dialect.framing.framed(message)) }, body)
                 case nil:
-                    channel.closeFuture.whenComplete { _ in peer.departure.resolve() }
+                    channel.closeFuture.whenComplete { [departure = peer.departure] _ in departure.resolve() }
                     return try await wire.exchange(peer, write: { message in try await write(wire.dialect.framing.framed(message)) }, body)
                 }
             }

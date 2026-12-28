@@ -152,6 +152,13 @@ public sealed record NoiseTexture(float Warp = 0f, int Seed = 0) : IEffect<Noise
     public EmberStyle Embers { get; init; } = EmberStyle.Default;
     public Angle Lighting { get; init; } = Angle.FromDegrees(135);
     [Description("Shadow depth in stops")] public float Shadow { get; init; }
+    [Description("Share of the color that follows the side turned to the light in place of density")]
+    [Range(0d, 1d)]
+    public float Lit { get; init; }
+    [Description("Share of the color that follows height from base to top")]
+    [Range(0d, 1d)]
+    public float Risen { get; init; }
+    [Description("Light of the colors in stops")] public float Level { get; init; }
     [Description("Height over which the cloud thins to clear")] public Option<ShortSideLength> SourceHeight { get; init; }
     public EffectClock Clock { get; init; } = EffectClock.Default;
     public Option<VortexField> VortexShape { get; init; }
@@ -172,8 +179,9 @@ public sealed record NoiseTexture(float Warp = 0f, int Seed = 0) : IEffect<Noise
            from valid in Fault.Unless(
                Flame.ForAll(static shape => shape.IsValid) && Embers.IsValid && Contrast is >= 0f and < float.PositiveInfinity
                && Extinction.ForAll(static value => value is >= 0f and < float.PositiveInfinity)
-               && Cooling is >= 0f and <= 1f && float.IsFinite(Warp) && float.IsFinite(Lean) && float.IsFinite(Shadow),
-               ImagingReason.Range, (Flame, Embers, Contrast, Extinction, Cooling, Warp, Lean, Shadow))
+               && Cooling is >= 0f and <= 1f && Lit is >= 0f and <= 1f && Risen is >= 0f and <= 1f
+               && float.IsFinite(Warp) && float.IsFinite(Lean) && float.IsFinite(Shadow) && float.IsFinite(Level),
+               ImagingReason.Range, (Flame, Embers, Contrast, Extinction, Cooling, (Warp, Lean), (Shadow, Lit, Risen, Level)))
            let time = Clock.At(context).Held
            let seconds = (float)time.TotalSeconds
            let frame = context.Frame(Placement)
@@ -185,9 +193,9 @@ public sealed record NoiseTexture(float Warp = 0f, int Seed = 0) : IEffect<Noise
            let body = Flame.Match(
                Some: shape => new ProceduralField.Flame(
                    shape, hot.IfNone(colors), context.Encoding, frame, HashSeed.Of<NoiseTexture>(Seed), Lean, noise.DriftY * seconds, noise.Evolution * seconds),
-               None: ProceduralField () => new ProceduralField.CloudLayer(
+               None: ProceduralField () => new ProceduralField.DensityLayer(
                    noise, WarpBasis, Warp, time.TotalSeconds, frame, HashSeed.Of<NoiseTexture>(Seed), colors, Incandescence.Bind(_ => hot), context.Encoding,
-                   VortexShape, Envelope, Extinction, Contrast, new Vector2((float)lighting.Cos * noise.ScaleX, (float)lighting.Sin * noise.ScaleY), Shadow, SourceHeight.Share))
+                   VortexShape, Envelope, Extinction, Contrast, new Vector2((float)lighting.Cos * noise.ScaleX, (float)lighting.Sin * noise.ScaleY), Shadow, Lit, Risen, Level, SourceHeight.Share))
            let layer = sparks.Fold(context.Field(body), (under, placed) => BlendingMode.Normal.Composite(under, context.Field(new ProceduralField.Embers(
                placed with { Travel = new Vector2(noise.DriftX, noise.DriftY) * seconds }, Embers, hot.IfNone(colors), context.Encoding, frame, context.Shares(Placement), Flame, Lean)), 1f, []))
            from shimmer in Flame.Traverse(flame =>

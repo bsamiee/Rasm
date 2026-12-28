@@ -9,7 +9,7 @@ import pytest
 
 from rasm.blender_host.events import UiPump
 from rasm.editors.drawing.canvas import Canvas
-from rasm.editors.drawing.framebuffer import captured, pixel_frame
+from rasm.editors.drawing.framebuffer import pixel_projection, read_pixels
 from rasm.editors.drawing.offscreen import Offscreen
 from rasm.editors.drawing.state import depth_tested
 from rasm.render_sessions.scopes.charts import vectorscope_scope
@@ -30,11 +30,11 @@ def test_vectorscope_redrawn(benchmark: BenchmarkFixture, ui_pump: UiPump, monke
     canvas = Canvas.of(area, region)
     plate = synthetic_hdr_grid(1080, 1920, channels=4, seed=48)
     chart = settled(vectorscope_scope(PyOpenColorIO.GetCurrentConfig(), canvas.metrics, plate))
-    graticule = msgspec.structs.replace(chart, layers=chart.layers[:-1])
+    graticule = msgspec.structs.replace(chart, geometry=chart.geometry[:-1])
     surface = Offscreen(width=region.width, height=region.height)
     bounds = chart.bounds(canvas)
 
-    with surface.opened() as target, pixel_frame(settled(target)) as framebuffer, canvas.drawn(), depth_tested("NONE"):
+    with surface.opened() as target, pixel_projection(settled(target)) as framebuffer, canvas.drawn(), depth_tested("NONE"):
 
         def clear() -> None:
             framebuffer.clear(color=(0.0, 0.0, 0.0, 0.0))
@@ -44,9 +44,9 @@ def test_vectorscope_redrawn(benchmark: BenchmarkFixture, ui_pump: UiPump, monke
 
         clear()
         graticule.drawn(canvas)
-        grid = settled(captured(bounds))
+        grid = settled(read_pixels(bounds))
         frame = benchmark.pedantic(lambda: chart.drawn(canvas), setup=clear, teardown=submitted, rounds=120, warmup_rounds=4)
-        paint = settled(captured(bounds))
+        paint = settled(read_pixels(bounds))
 
     assert frame is not None
     assert frame.bounds == bounds

@@ -1,12 +1,13 @@
 #pragma once
 
-#include "graphics/shading/hash.h"
-#include "graphics/shading/noise.h"
+#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/random/hash.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/distortion.h"
+#include "graphics/shading/numerics/iteration.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

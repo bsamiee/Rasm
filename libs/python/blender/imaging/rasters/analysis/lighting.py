@@ -17,10 +17,10 @@ from rasm.rasters.analysis.metering import Samples
 from rasm.rasters.color.colorimetry import srgb_eotf, WhitePoint, xyz_to_oklab
 from rasm.rasters.color.processors import WorkingSpace
 from rasm.rasters.files.buffers import fitted
-from rasm.rasters.geometry.frames import Region
-from rasm.rasters.geometry.units import Percent
+from rasm.rasters.geometry.frames import Rectangle
 from rasm.records.faults import Outcome
-from rasm.records.fields import AtLeastOne, Count, Frozen, NonNegative, Positive, Unit
+from rasm.records.fields import AtLeastOne, Count, NonNegative, Percent, Positive, Unit
+from rasm.records.structs import ArrayRecord
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -33,7 +33,7 @@ class LightingMood(Enum):
     LOW_KEY = auto()
 
 
-class PaletteEntry(Frozen, frozen=True, kw_only=True, eq=False):
+class PaletteEntry(ArrayRecord, frozen=True, kw_only=True, eq=False):
     """Cluster mean color of shape `(3,)`, bottom-left position, and subject share."""
 
     color: NDArray[numpy.float64]
@@ -47,7 +47,7 @@ class PaletteEntry(Frozen, frozen=True, kw_only=True, eq=False):
         return (peak - float(self.color.min())) / peak if peak > 0.0 else 0.0
 
 
-class LightingReading(Frozen, frozen=True, kw_only=True, eq=False):
+class LightingReading(ArrayRecord, frozen=True, kw_only=True, eq=False):
     """Reference light colors of shape `(3,)`, contrast, spatial cues, and palette."""
 
     key: NDArray[numpy.float64]
@@ -86,9 +86,9 @@ class Lighting(msgspec.Struct, frozen=True, kw_only=True):
     split_range: Positive = math.log2(6.0)
     rim_percentile: Percent = 85.0
     gel_chroma: Unit = 0.18
-    subject: Region = Region(left=0.12, bottom=0.12, right=0.88, top=0.88)
-    center: Region = Region(left=0.25, bottom=0.25, right=0.75, top=0.75)
-    core: Region = Region(left=0.18, bottom=0.18, right=0.82, top=0.82)
+    subject: Rectangle = Rectangle(left=0.12, bottom=0.12, right=0.88, top=0.88)
+    center: Rectangle = Rectangle(left=0.25, bottom=0.25, right=0.75, top=0.75)
+    core: Rectangle = Rectangle(left=0.18, bottom=0.18, right=0.82, top=0.82)
     border_ratio: AtLeastOne = 1.35
     center_ratio: AtLeastOne = 1.08
     ring_ratio: AtLeastOne = 1.25

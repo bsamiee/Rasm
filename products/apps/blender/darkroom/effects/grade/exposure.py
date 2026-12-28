@@ -8,6 +8,7 @@ from expression import Error, Ok, option, Some
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.image_data.color.views import EXPOSURE
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.compositing.effects.entries import Enabled
@@ -19,10 +20,10 @@ from rasm.compositing.operations.blending import BLEND, OPACITY
 from rasm.compositing.operations.filters import bilateral
 from rasm.compositing.operations.masks import luminance
 from rasm.compositing.operations.motion import CLOCK, Clock, clocked, origin, SEED
-from rasm.datablocks.animation.curves import Animation, Keys, numeric, sampled
-from rasm.datablocks.evaluation.depsgraph import playback, SceneSample
-from rasm.datablocks.rna.paths import id_path, RnaPath, Struct
-from rasm.image_data.color.views import EXPOSURE
+from rasm.datablocks.animation.curves import Animation, Keyframes, numeric_value, sample
+from rasm.datablocks.evaluation.depsgraph import evaluate_frames, SceneFrame
+from rasm.datablocks.rna.paths import RnaPath
+from rasm.datablocks.rna.structs import BpyStruct, path_from_id
 from rasm.nodes.expressions.choices import where
 from rasm.nodes.expressions.terms import Expr, math, mixed, rgba, Term, xyz
 from rasm.nodes.expressions.textures import Noise
@@ -120,7 +121,7 @@ def exposed(color: Term, stops: Term) -> Expr:
 
 
 def _products(
-    identity: Identity, entries: Iterable[bpy.types.SceneCompositorEffect], count: int, enabled: Enabled, read: Callable[[Struct, RnaPath], Outcome[tuple[float, ...]]], /
+    identity: Identity, entries: Iterable[bpy.types.SceneCompositorEffect], count: int, enabled: Enabled, read: Callable[[BpyStruct, RnaPath], Outcome[tuple[float, ...]]], /
 ) -> Outcome[NDArray[numpy.float64]]:
     keys = (STOPS.key, path_key(BLEND, OPACITY))
 
@@ -136,16 +137,15 @@ def _products(
     return accumulated(map(samples, entries)).map(product)
 
 
-def later(identity: Identity, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect) -> Outcome[tuple[Animation[Keys], ...]]:
+def later(identity: Identity, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect) -> Outcome[tuple[Animation[Keyframes], ...]]:
     """Keys the entry's later gain input to the product of the Exposure entries after it over the scene frame range."""
     frames = tuple(map(float, range(scene.frame_start, scene.frame_end + 1)))
     ordered = tuple(scene.compositor_effects)
     following = frozenset(held.name for held in ordered[ordered.index(entry) + 1 :])
     return combined(
-        lambda path, source: (Animation(path=(*path, "value"), source=Keys(points=tuple(zip(frames, map(float, source), strict=True)))),),
-        entry_input(identity, entry, LATER).bind(lambda held: id_path(held).to_result_with(lambda: Fault.of(Reason.ABSENT, held, member="value"))),
-        _products(identity, (held for held in exposure.entries(identity, scene) if held.name in following), len(frames), Enabled.RENDER, lambda owner, path: sampled(owner, path, frames)),
-    )
+        entry_input(identity, entry, LATER).bind(lambda held: path_from_id(held).to_result_with(lambda: Fault.of(Reason.ABSENT, held, member="value"))),
+        _products(identity, (held for held in exposure.entries(identity, scene) if held.name in following), len(frames), Enabled.RENDER, lambda owner, path: sample(owner, path, frames)),
+    ).map(lambda path, source: (Animation(path=(*path, "value"), source=Keyframes(points=tuple(zip(frames, map(float, source), strict=True)))),))
 
 
 def gain(identity: Identity, scene: bpy.types.Scene, *, enabled: Enabled = Enabled.RENDER) -> Outcome[float]:
@@ -159,7 +159,7 @@ def gain(identity: Identity, scene: bpy.types.Scene, *, enabled: Enabled = Enabl
             return Error(Fault.of(Reason.ABSENT, graph, member=bpy.types.Scene))
         entries = evaluated.compositor_effects
         return accumulated(option.of_optional(entries.get(name)).to_result_with(lambda: Fault.of(Reason.ABSENT, scene, member=name)) for name in names).bind(
-            lambda found: _products(identity, found, 1, enabled, lambda owner, path: numeric(owner, path).map(lambda value: (value,))).map(lambda result: float(numpy.log2(result[0])))
+            lambda found: _products(identity, found, 1, enabled, lambda owner, path: numeric_value(owner, path).map(lambda value: (value,))).map(lambda result: float(numpy.log2(result[0])))
         )
 
     with bpy.context.temp_override(scene=scene):
@@ -168,7 +168,7 @@ def gain(identity: Identity, scene: bpy.types.Scene, *, enabled: Enabled = Enabl
             option
             .of_optional(layer)
             .to_result_with(lambda: Fault.of(Reason.ABSENT, scene, member=bpy.types.ViewLayer))
-            .bind(lambda selected: playback(selected, (SceneSample.of(scene),), read).map(lambda values: values[0]))
+            .bind(lambda selected: evaluate_frames(selected, (SceneFrame.of(scene),), read).map(lambda values: values[0]))
         )
 
 

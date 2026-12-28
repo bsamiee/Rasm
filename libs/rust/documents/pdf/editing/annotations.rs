@@ -2,9 +2,10 @@ use core::num::NonZero;
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
+use hayro_interpret::TransformExt as _;
 use hayro_syntax::object::dict::keys::{ANNOT, ANNOTS, AP, AS, BBOX, F, FORM, IRT, MATRIX, N, OC, P, PARENT, POPUP, PROPERTIES, RECT, RESOURCES, STRUCT_PARENT, SUBTYPE, TYPE, WIDGET, XOBJECT};
 use hayro_syntax::page::Page;
-use kurbo::{Affine, Point, Rect};
+use kurbo::{Affine, Point, Rect, Vec2};
 use lopdf::content::{Content, Operation};
 use lopdf::{Dictionary, Object, ObjectId, Stream, dictionary};
 use nonempty_collections::{IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as _};
@@ -232,7 +233,32 @@ fn artwork_stream(target: &mut lopdf::Document, imported: &Imported, artwork: Pl
 
 fn rectangle(Rect { x0, y0, x1, y1 }: Rect) -> Vec<Object> { [x0, y0, x1, y1].map(Object::from).into() }
 
-// --- [APPEARANCE FLATTENING] ------------------------------------------------------------
+// --- [APPEARANCES] ---------------------------------------------------------------------
+
+#[cfg(feature = "separations")]
+pub(crate) fn printed(document: &Document) -> Result<Document, PdfError> {
+    let mut pages = document.as_ref().pages().iter().filter(|page| page.raw().contains_key(ANNOTS)).peekable();
+    match pages.peek() {
+        None => Ok(document.clone()),
+        Some(_) => document.revise(|prior, target| {
+            pages.try_for_each(|sheet| {
+                let page = page_id(sheet)?;
+                let mut graphics = Graphics::new(prior, page)?;
+                let mut seen = HashSet::new();
+                listed(prior, prior.get_dictionary(page)?)?.iter()
+                    .filter(|item| item.as_reference().ok().is_none_or(|id| seen.insert(id)))
+                    .try_for_each(|item| match resolved(prior, item)? {
+                        Object::Dictionary(annotation) => paint(prior, target, &mut graphics, sheet, annotation, Presentation::Print).map(|_| ()),
+                        _ => Ok(()),
+                    })?;
+                let mut projected = graphics.finish(target)?;
+                projected.remove(ANNOTS);
+                target.set_object(page, projected);
+                Ok(())
+            })
+        }).map(|(document, ())| document),
+    }
+}
 
 pub(super) fn bake_selected(
     document: &Document,
@@ -246,7 +272,7 @@ pub(super) fn bake_selected(
             document.revise(|prior, target| {
                 let mut baked = Vec::new();
                 picked.iter().try_for_each(|(&index, ids)| {
-                    paint_selected(prior, target, page_id(document.page(index)?)?, ids, &mut baked)
+                    paint_selected(prior, target, document.page(index)?, ids, &mut baked)
                 })?;
                 updated(prior, target, &baked)?;
                 Ok(baked)
@@ -258,10 +284,11 @@ pub(super) fn bake_selected(
 fn paint_selected(
     prior: &lopdf::Document,
     target: &mut lopdf::Document,
-    page: ObjectId,
+    sheet: &Page<'_>,
     ids: &BTreeSet<ObjectId>,
     baked: &mut Vec<ObjectId>,
 ) -> Result<(), PdfError> {
+    let page = page_id(sheet)?;
     let annotations = listed(prior, prior.get_dictionary(page)?)?;
     let mut graphics = Graphics::new(prior, page)?;
     let mut kept = Vec::new();
@@ -271,25 +298,9 @@ fn paint_selected(
             .filter_map(|key| annotation.get(key).and_then(Object::as_reference).ok())
     }).collect::<HashSet<_>>();
     annotations.iter().try_for_each(|annotation| -> Result<(), PdfError> {
-        let id = annotation.as_reference().ok();
-        let treat = id.filter(|id| ids.contains(id) && !protected.contains(id));
-        let paint = treat.map(|id| prior.get_dictionary(id).map(|dictionary| (id, dictionary))).transpose()?
-            .map(|(id, dictionary)| visible_appearance(prior, dictionary).map(|appearance| appearance.map(|appearance| (id, dictionary, appearance)))).transpose()?.flatten();
-        match paint {
-            Some((id, dictionary, (appearance, matrix))) => {
-                let form = appearance.as_reference().or_else(|_| target.try_add_object(appearance.clone()))?;
-                let name = graphics.register(XOBJECT, form)?;
-                let layer = dictionary.get(OC).ok().filter(|value| !value.is_null()).map(|value| {
-                    let group = value.as_reference().or_else(|_| target.try_add_object(value.clone()))?;
-                    graphics.register(PROPERTIES, group)
-                }).transpose()?;
-                let tagged = layer.map(|name| Operation::new("BDC", vec![Object::Name(OC.to_vec()), Object::Name(name)]));
-                let paint = placement::invoke(name, [Operation::new("cm", matrix.as_coeffs().map(Object::from).into())]);
-                let close = tagged.is_some().then(|| Operation::new("EMC", Vec::new()));
-                graphics.extend(Stacking::Foreground, tagged.into_iter().chain(paint).chain(close));
-                baked.push(id);
-            }
-            None => kept.push(annotation.clone()),
+        match annotation.as_reference() {
+            Ok(id) if ids.contains(&id) && !protected.contains(&id) && paint(prior, target, &mut graphics, sheet, prior.get_dictionary(id)?, Presentation::Display)? => baked.push(id),
+            _ => kept.push(annotation.clone()),
         }
         Ok(())
     })?;
@@ -301,37 +312,69 @@ fn paint_selected(
     }).transpose().map(|_| ()).map_err(PdfError::from)
 }
 
-fn visible_appearance<'pdf>(prior: &'pdf lopdf::Document, dictionary: &'pdf Dictionary) -> Result<Option<(&'pdf Object, Affine)>, PdfError> {
+fn paint(
+    prior: &lopdf::Document,
+    target: &mut lopdf::Document,
+    graphics: &mut Graphics<'_>,
+    sheet: &Page<'_>,
+    dictionary: &Dictionary,
+    presentation: Presentation,
+) -> Result<bool, PdfError> {
     let subtype = entry(prior, dictionary, SUBTYPE)?.and_then(|value| value.as_name().ok()).and_then(|name| str::from_utf8(name).ok());
     let flags = entry(prior, dictionary, F)?.and_then(|value| value.as_i64().ok()).and_then(|flags| u32::try_from(flags).ok()).map_or_else(AnnotationFlags::empty, AnnotationFlags::new);
     let positional = AnnotationFlags::NO_ZOOM | AnnotationFlags::NO_ROTATE | AnnotationFlags::TOGGLE_NO_VIEW;
-    let shown = flags.shows(subtype, Presentation::Display) && !flags.contains(positional) && !dictionary.has(STRUCT_PARENT);
-    let appearance = shown.then(|| normal(prior, dictionary)).transpose()?.flatten();
-    appearance.map(|form| -> Result<_, PdfError> {
-        let stream = resolved(prior, form)?.as_stream()?;
+    let shown = flags.shows(subtype, presentation) && (presentation == Presentation::Print || (!flags.contains(positional) && !dictionary.has(STRUCT_PARENT)));
+    let appearance = shown.then(|| normal(prior, dictionary, presentation)).transpose()?.flatten();
+    appearance.map(|(id, stream)| -> Result<_, PdfError> {
         let bbox = dimensions(prior, &stream.dict, BBOX)?.map(bounds);
         let rect = dimensions(prior, dictionary, RECT)?.map(bounds);
         let matrix = dimensions(prior, &stream.dict, MATRIX)?.map_or(Affine::IDENTITY, Affine::new);
         Ok(bbox.zip(rect).and_then(|(bbox, rect)| {
             let bbox = matrix.transform_rect_bbox(bbox);
             let [bbox, rect] = [bbox, rect].try_map(placement::area).ok()?;
-            let target = Affine::translate(-bbox.origin().to_vec2()).then_scale_non_uniform(rect.width() / bbox.width(), rect.height() / bbox.height()).then_translate(rect.origin().to_vec2());
-            target.is_finite().then_some((form, target))
+            let fit = Affine::map_unit_square(rect) * Affine::map_unit_square(bbox).inverse();
+            let target = match flags.is_no_rotate() || subtype == Some(AnnotationSubtype::Text.pdf_name()) {
+                true => {
+                    let anchor = Vec2::new(rect.x0, rect.y1);
+                    sheet.initial_transform(false).to_kurbo().inverse().with_translation(anchor).pre_translate(-anchor) * fit
+                }
+                false => fit,
+            };
+            target.is_finite().then_some((id, stream, target))
         }))
-    }).transpose().map(Option::flatten)
+    }).transpose()?.flatten().map(|(id, stream, matrix)| {
+        let form = match id {
+            Some(id) if stream.dict.get(SUBTYPE).and_then(Object::as_name).ok() == Some(FORM) => id,
+            _ => {
+                let mut form = stream.clone();
+                form.dict.set(SUBTYPE, Object::Name(FORM.to_vec()));
+                target.try_add_object(form)?
+            }
+        };
+        let name = graphics.register(XOBJECT, form)?;
+        let layer = dictionary.get(OC).ok().filter(|value| !value.is_null()).map(|value| {
+            let group = value.as_reference().or_else(|_| target.try_add_object(value.clone()))?;
+            graphics.register(PROPERTIES, group)
+        }).transpose()?;
+        let tagged = layer.map(|name| Operation::new("BDC", vec![Object::Name(OC.to_vec()), Object::Name(name)]));
+        let operations = placement::invoke(name, [Operation::new("cm", matrix.as_coeffs().map(Object::from).into())]);
+        let close = tagged.is_some().then(|| Operation::new("EMC", Vec::new()));
+        graphics.extend(Stacking::Foreground, tagged.into_iter().chain(operations).chain(close));
+        Ok::<_, PdfError>(())
+    }).transpose().map(|painted| painted.is_some())
 }
 
-fn normal<'pdf>(prior: &'pdf lopdf::Document, dictionary: &'pdf Dictionary) -> Result<Option<&'pdf Object>, lopdf::Error> {
+fn normal<'pdf>(prior: &'pdf lopdf::Document, dictionary: &'pdf Dictionary, presentation: Presentation) -> Result<Option<(Option<ObjectId>, &'pdf Stream)>, lopdf::Error> {
     let appearances = nested(prior, dictionary, &[AP])?;
     let normal = appearances.and_then(|appearances| appearances.get(N).ok());
-    Ok(match normal.map(|value| resolved(prior, value)).transpose()? {
-        Some(Object::Stream(_)) => normal,
-        Some(Object::Dictionary(states)) => {
-            let state = entry(prior, dictionary, AS)?.map(Object::as_name).transpose()?.unwrap_or(b"Off");
-            states.get(state).ok().filter(|appearance| resolved(prior, appearance).is_ok_and(|appearance| matches!(appearance, Object::Stream(_))))
+    let selected = match normal.map(|value| prior.dereference(value)).transpose()? {
+        Some((_, Object::Dictionary(states))) => {
+            let state = entry(prior, dictionary, AS)?.map(Object::as_name).transpose()?.or((presentation == Presentation::Display).then_some(b"Off".as_slice()));
+            state.and_then(|state| states.get(state).ok()).map(|value| prior.dereference(value)).transpose()?
         }
-        _ => None,
-    })
+        other => other,
+    };
+    Ok(selected.and_then(|(id, value)| value.as_stream().ok().map(|stream| (id, stream))))
 }
 
 fn listed<'pdf>(prior: &'pdf lopdf::Document, page: &'pdf Dictionary) -> Result<&'pdf [Object], lopdf::Error> {

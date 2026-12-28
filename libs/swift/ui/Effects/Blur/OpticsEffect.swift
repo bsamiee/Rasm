@@ -2,6 +2,7 @@ internal import Color
 public import CoreGraphics
 internal import EffectsLayout
 internal import Foundation
+internal import Imaging
 internal import ImagingLayout
 internal import Interface
 internal import MemberwiseInit
@@ -80,31 +81,32 @@ public enum OpticsEffect: Sendable {
 
         private var pupil: Lens_pupil {
             Lens_pupil(
-                iris: aperture.record, axial_color: Float(min(max(fringe, -0.5), 0.5)), spherical: Float(min(max(spherical, -0.3), 1)), barrel: Float(min(max(0, catEye), 1)),
+                iris: aperture.record, axial_color: Float(min(max(fringe, -0.5), 0.5)), spherical: Float(min(max(spherical, -0.3), 1)), coma: 0, astigmatism: 0, barrel: Float(min(max(0, catEye), 1)),
                 swirl: Float(swirl.radians))
         }
 
         public var drivers: EffectDriver { circleOfConfusion.modulation?.drivers ?? [] }
 
-        public func draw(in size: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw {
+        public func draw(in frame: EffectFrame) -> EffectDraw {
             let record = shader_bokeh_blur(
-                radius: circleOfConfusion.record(at: context.time, scale: size.shortSide), pupil: pupil, highlights: Float(min(max(0, highlightBoost), 16)),
-                taps: Float(min(budget.maxBlurTaps + 5, Int(shader_blur_most_taps))))
-            return EffectDraw(OpticsFunction.bokeh, record, images: [circleOfConfusion.modulation?.picture(in: size)?.image], reach: .square(abs(record.radius.value) * record.pupil.iris.maximumRadius))
+                radius: circleOfConfusion.record(at: frame.context.time, scale: frame.bounds.size.shortSide), pupil: pupil, highlights: Float(min(max(0, highlightBoost), 16)),
+                taps: Float(min(frame.budget.maxBlurTaps + 5, Int(shader_blur_most_taps))))
+            return EffectDraw(
+                OpticsFunction.bokeh, record, images: [circleOfConfusion.modulation?.picture(in: frame.bounds.size)?.image], reach: .square(abs(record.radius.value) * record.pupil.iris.maximumRadius))
         }
 
-        public func encode(
-            source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
-        ) throws(RenderingError) {
-            let (record, maximum) = try OpticsEffect.radius(circleOfConfusion, source: source, image: image, context: context)
-            let field = try record.picture(image, session: session, into: &graph)
+        public func encode(_ textures: EffectTextures, image: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+            let source = try textures.content()
+            let (record, maximum) = try OpticsEffect.radius(circleOfConfusion, source: source, image: image, context: frame.context)
+            let field = try record.picture(image, session: textures.session, into: &graph)
             let settings = Defocus_gather(
                 pupil: pupil, channel_scale: SIMD4(repeating: 1), limit: maximum, highlights: Float(min(max(0, highlightBoost), 16)), depth: .init(), border: .clamp, reserved: 0)
-            try EffectLibrary.filter(Self.self, source: source, destination: destination, context: context, session: session, into: &graph) { input, output, graph throws(RenderingError) in
-                let coverage = try OpticsEffect.radii(like: source, session: session, in: graph)
-                let encoding = context.destination.stored(in: source.pixelFormat).displayEncoding
-                let frame = shader_effect_frame(pixel: Float(context.pixelLength), encoding: encoding, size: Int32(MemoryLayout<shader_varying>.size))
-                let radii = EffectLibrary.pass("bokeh_radius", textures: [coverage, source, field], buffers: [.value(frame), .value(record)])
+            try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
+                input, output, graph throws(RenderingError) in
+                let coverage = try OpticsEffect.radii(like: source, session: textures.session, in: graph)
+                let encoding = frame.context.destination.stored(in: source.pixelFormat).displayEncoding
+                let placed = shader_effect_frame(pixel: Float(frame.context.pixelLength), encoding: encoding, size: Int32(MemoryLayout<shader_varying>.size))
+                let radii = EffectLibrary.pass("bokeh_radius", textures: [coverage, source, field], buffers: [.value(placed), .value(record)])
                 let levels = try DefocusLevels(settings, width: input.width, height: input.height, isUniform: record.coverage.kind == .constant, signedRadii: false) {
                     descriptor throws(RenderingError) in try graph.texture(descriptor, label: "Bokeh.Level")
                 }
@@ -131,13 +133,13 @@ public enum OpticsEffect: Sendable {
                 taps: Float(max(1, budget.maxBlurTaps)), edge: .clamp)
         }
 
-        public func draw(in size: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw {
-            let record = record(shortSide: size.shortSide, context: context, budget: budget)
+        public func draw(in frame: EffectFrame) -> EffectDraw {
+            let record = record(shortSide: frame.bounds.size.shortSide, context: frame.context, budget: frame.budget)
             return EffectDraw(BlurFunction.directional, record, reach: CGSize(width: CGFloat(abs(record.travel.x)), height: CGFloat(abs(record.travel.y))))
         }
 
-        public func recipe(in size: CGSize, context: EffectContext, budget: EffectBudget) -> BlurEffect.Recipe {
-            let record = record(shortSide: size.shortSide, context: context, budget: budget)
+        public func recipe(in frame: EffectFrame) -> BlurEffect.Recipe {
+            let record = record(shortSide: frame.bounds.size.shortSide, context: frame.context, budget: frame.budget)
             return .init(passes: record.travel == .zero ? .copy : .single(.init(.directional, record)), scalars: [record.travel.x, record.travel.y])
         }
     }
@@ -154,19 +156,19 @@ public enum OpticsEffect: Sendable {
             shader_kuwahara(radius: field, sharpness: Float(min(max(sharpness, 1), 16)), eccentricity: Float(min(max(0, eccentricity), 2)), uniformity: Float(max(0, uniformity) * shortSide / 3))
         }
 
-        public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-            let record = settings(radius.record(at: context.time, scale: size.shortSide), shortSide: size.shortSide)
+        public func draw(in frame: EffectFrame) -> EffectDraw {
+            let record = settings(radius.record(at: frame.context.time, scale: frame.bounds.size.shortSide), shortSide: frame.bounds.size.shortSide)
             let support = abs(record.radius.value) * (1 + record.eccentricity)
-            let tensor = Float(context.pixelLength) + Float(3).squareRoot() * record.uniformity
-            return EffectDraw(OpticsFunction.kuwahara, record, images: [radius.modulation?.picture(in: size)?.image], reach: .square(max(support, tensor)))
+            let tensor = Float(frame.context.pixelLength) + Float(3).squareRoot() * record.uniformity
+            return EffectDraw(OpticsFunction.kuwahara, record, images: [radius.modulation?.picture(in: frame.bounds.size)?.image], reach: .square(max(support, tensor)))
         }
 
-        public func encode(
-            source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
-        ) throws(RenderingError) {
-            let (record, maximum) = try OpticsEffect.radius(radius, source: source, image: image, context: context)
-            let field = try record.mask(over: source, image: image, context: context, session: session, into: &graph)
-            try EffectLibrary.filter(Self.self, source: source, destination: destination, context: context, session: session, into: &graph) { input, output, _ throws(RenderingError) in
+        public func encode(_ textures: EffectTextures, image: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+            let source = try textures.content()
+            let (record, maximum) = try OpticsEffect.radius(radius, source: source, image: image, context: frame.context)
+            let field = try record.mask(over: source, image: image, context: frame.context, session: textures.session, into: &graph)
+            try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
+                input, output, _ throws(RenderingError) in
                 let filter = settings(record, shortSide: Double(min(source.width, source.height)))
                 return try ImageKuwahara.sectors(radius: maximum, uniformity: filter.uniformity, sharpness: filter.sharpness, eccentricity: filter.eccentricity, coverage: field, least: record.least)
                     .passes(from: input, into: output)
@@ -185,8 +187,8 @@ public enum OpticsEffect: Sendable {
                 onset: max(0, contrast?.lowerBound ?? .greatestFiniteMagnitude), ceiling: max(0, contrast?.upperBound ?? .greatestFiniteMagnitude))
         }
 
-        public func draw(in size: CGSize, context _: EffectContext, budget _: EffectBudget) -> EffectDraw {
-            let record = kernel(in: size)
+        public func draw(in frame: EffectFrame) -> EffectDraw {
+            let record = kernel(in: frame.bounds.size)
             return EffectDraw(OpticsFunction.sharpen, record, reach: .square(record.radius))
         }
     }
@@ -196,18 +198,17 @@ public enum OpticsEffect: Sendable {
         public var radius: CGFloat = 3
         public var downsample: Int = 1
 
-        public func draw(in _: CGSize, context _: EffectContext, budget _: EffectBudget) -> EffectDraw {
+        public func draw(in _: EffectFrame) -> EffectDraw {
             let deviation = Float(max(0.02, sigma))
-            let record = Nearby_guided(luminance: .init(Gamut.sRGB.luminanceWeights), radius: Float(max(radius, 0)), tolerance: deviation * deviation)
+            let record = Nearby_guided(guide: .init(light: .init(Gamut.sRGB.luminanceWeights), color: 1, black: 0), tolerance: deviation * deviation, radius: Float(max(radius, 0)))
             return EffectDraw(OpticsFunction.guided, record, reach: .square(record.radius))
         }
 
-        public func encode(
-            source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
-        ) throws(RenderingError) {
-            let guided = ImageGuidedFilter(radius: max(1, Int((radius / context.pixelLength).rounded())), tolerance: Float(max(0.02, sigma)), downsample: max(1, downsample))
-            try EffectLibrary.filter(Self.self, source: source, image: image, destination: destination, context: context, session: session, into: &graph) { input, output, _ throws(RenderingError) in
-                try guided.passes(from: input, guide: image, into: output)
+        public func encode(_ textures: EffectTextures, image: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+            let source = try textures.content()
+            let guided = ImageGuidedFilter(radius: max(1, Int((radius / frame.context.pixelLength).rounded())), tolerance: Float(max(0.02, sigma)), downsample: max(1, downsample))
+            try EffectLibrary.filter(Self.self, source: source, image: image, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
+                input, output, _ throws(RenderingError) in try guided.passes(from: input, guide: image, into: output)
             }
         }
     }
@@ -220,8 +221,8 @@ public enum OpticsEffect: Sendable {
         public var spectralSpread: Double = 1
         public var core: CGFloat = 2 / 1080
 
-        public func draw(in size: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw {
-            let shortSide = size.shortSide
+        public func draw(in frame: EffectFrame) -> EffectDraw {
+            let shortSide = frame.bounds.size.shortSide
             let iris = aperture.record
             let sides = Int(iris.blades)
             let mostRays = Int(shader_diffraction_most_rays)
@@ -229,9 +230,9 @@ public enum OpticsEffect: Sendable {
             let rays = min(spokes, mostRays)
             let reach = Double(max(0, radius)) * shortSide
             let across = reach * Double(iris.squeeze)
-            let count = Int(min(Double(budget.maxBlurTaps), ceil(max(across, reach) / (2 * context.pixelLength))))
+            let count = Int(min(Double(frame.budget.maxBlurTaps), ceil(max(across, reach) / (2 * frame.context.pixelLength))))
             let step = reach / Double(max(1, count))
-            let width = max(Double(core) * shortSide, context.pixelLength)
+            let width = max(Double(core) * shortSide, frame.context.pixelLength)
             let strength = Float(max(0, intensity)) / Float(rays)
             let spectrum = SIMD3(656.28, 546.07, 486.13)
             let scale = SIMD3<Double>.one + (spectrum / spectrum.y - 1) * min(max(0, spectralSpread), 1)
@@ -266,16 +267,15 @@ public enum OpticsEffect: Sendable {
             return EffectDraw(OpticsFunction.diffraction, record, payload: Data(elements: samples + axes), reach: CGSize(width: across, height: reach))
         }
 
-        public func encode(
-            source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
-        ) throws(RenderingError) {
-            try EffectLibrary.filter(Self.self, source: source, image: image, destination: destination, context: context, session: session, into: &graph) {
+        public func encode(_ textures: EffectTextures, image: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+            let source = try textures.content()
+            try EffectLibrary.filter(Self.self, source: source, image: image, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
                 input, output, graph throws(RenderingError) in
                 let shortPixels = Double(min(source.width, source.height))
-                let space = context.destination.stored(in: source.pixelFormat).linear
+                let space = frame.context.destination.stored(in: source.pixelFormat).linear
                 return try OpticsEffect.diffract(
                     input, into: output, radius: radius * CGFloat(shortPixels), aperture: aperture, threshold: Float(max(0, threshold)), intensity: Float(max(0, intensity)),
-                    spectralSpread: min(max(0, spectralSpread), 1), core: max(Double(core) * shortPixels, 1), space: space, session: session, graph: &graph)
+                    spectralSpread: min(max(0, spectralSpread), 1), core: max(Double(core) * shortPixels, 1), space: space, session: textures.session, graph: &graph)
             }
         }
     }
@@ -294,13 +294,13 @@ public enum OpticsEffect: Sendable {
                 order: Float(min(max(0, order), 8)), roundness: 0, taper: 0, dispersion: 1, taps: Float(max(1, budget.maxBlurTaps)), edge: .clamp)
         }
 
-        public func draw(in _: CGSize, context _: EffectContext, budget: EffectBudget) -> EffectDraw {
-            let record = record(in: budget)
+        public func draw(in frame: EffectFrame) -> EffectDraw {
+            let record = record(in: frame.budget)
             return EffectDraw(BlurFunction.directional, record, reach: CGSize(width: CGFloat(abs(record.travel.x) + abs(record.zoom)), height: CGFloat(abs(record.travel.y) + abs(record.zoom))))
         }
 
-        public func recipe(in _: CGSize, context _: EffectContext, budget: EffectBudget) -> BlurEffect.Recipe {
-            let record = record(in: budget)
+        public func recipe(in frame: EffectFrame) -> BlurEffect.Recipe {
+            let record = record(in: frame.budget)
             return .init(passes: record.travel == .zero && record.zoom == 0 ? .copy : .single(.init(.directional, record)), scalars: [record.travel.x, record.travel.y, record.zoom])
         }
     }

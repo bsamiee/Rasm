@@ -8,10 +8,9 @@ from expression import Some
 import numpy
 import OpenImageIO
 import PyOpenColorIO
-
 from rasm.blender_host.pixels import image_handle
 from rasm.rasters.files.multilayer import Multilayer
-from rasm.render_sessions.capture.frames import combined
+from rasm.render_sessions.capture.frames import combined_pass
 from rasm.render_sessions.execution.engine import Tile
 from rasm.testing.outcomes import settled
 
@@ -26,12 +25,12 @@ def test_rgb_combined_capture_and_replay_preserve_hdr_channels(scene: bpy.types.
     path = tmp_path / "rgb.exr"
     header = OpenImageIO.ImageSpec(2, 2, len(channels), OpenImageIO.FLOAT)
     header.channelnames = tuple(f"{layer}.Combined.{channel}" for channel in channels)
-    header.attribute("oiio:ColorSpace", ocio_config.getColorSpace(PyOpenColorIO.ROLE_SCENE_LINEAR).getName())
+    header.attribute("oiio:ColorSpace", ocio_config.getCanonicalName(PyOpenColorIO.ROLE_SCENE_LINEAR))
     with closing(image_handle(OpenImageIO.ImageOutput.create, str(path), str(path))) as writer:
         assert writer.open(str(path), header)
         assert writer.write_image(numpy.ascontiguousarray(pixels[..., [2, 0, 1]]))
 
-    frame = settled(combined(str(path), ocio_config, Some(layer)))
+    frame = settled(combined_pass(str(path), ocio_config, Some(layer)))
     tiles = settled(Multilayer.read(path).bind(lambda file: Tile.replayed(file, scene)))
     assert tuple(tiles) == (layer,)
     (tile,) = tiles[layer]

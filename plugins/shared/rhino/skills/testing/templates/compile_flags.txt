@@ -1,0 +1,7 @@
+-xobjective-c
+-std=c2y
+-fobjc-arc
+-fobjc-arc-exceptions
+-O2
+-Wall
+-Werror

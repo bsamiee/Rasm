@@ -4,14 +4,14 @@
 
 #include "bake.h"
 #include "graphics/imaging/relief/conversion.h"
-#include "graphics/imaging/relief/exposure.h"
+#include "graphics/imaging/relief/erosion.h"
 #include "graphics/imaging/relief/regions.h"
+#include "graphics/imaging/relief/sky_view.h"
 #include "graphics/imaging/relief/transport.h"
-#include "graphics/imaging/relief/weathering.h"
-#include "graphics/pacing/pace.h"
+#include "graphics/scheduling/pace.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/sampling.h"
+#include "graphics/shading/textures.h"
 #include "program.h"
 #include "stage.h"
 #include "texel.h"
@@ -219,8 +219,8 @@ typedef struct material_given {
 
 typedef struct material_passes {
     const Relief_relaxation* _Nullable relaxation MEANING("Passes over the heights found from normals, null for 8 of 0.8");
-    const Relief_exposure* _Nullable exposure MEANING("Search for the sky, null for an open one. A radius of 0 is a sixteenth of the shorter side, counts of 0 are 8");
-    const Relief_weathering* _Nullable weathering MEANING("Erosion and deposition, null for a sheltered surface");
+    const Relief_sky_view* _Nullable exposure MEANING("Search for the sky, null for an open one. A radius of 0 is a sixteenth of the shorter side, counts of 0 are 8");
+    const Relief_erosion* _Nullable weathering MEANING("Erosion and deposition, null for a sheltered surface");
     const material_wash* _Nullable wash MEANING("Matter water carries down the relief, read as the property washed");
     const material_grouping* _Nullable grouping MEANING("Areas that become regions, null for none");
     const material_outline* _Nullable outline MEANING("Drawn units every stage finds as units of its own, null for none");
@@ -247,7 +247,7 @@ typedef struct material_bake {
     const material_plane* _Nullable planes;
     size_t plane_count;
     void* _Nullable rows MEANING("Array texture receiving rows of material_texel, one slice for each bit set in row_mask");
-    uint32_t row_mask;
+    uint64_t row_mask;
     scheduling_pace pace;
     metal_grid_origin first MEANING("First source texel of the window. The rows and every plane have the same output width and height");
     uint32_t reduction MEANING("Source texels per side of each output texel, 0 or 1 for native size. Each square must fit inside the domain and the device's working memory");

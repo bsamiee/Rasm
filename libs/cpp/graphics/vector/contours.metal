@@ -1,10 +1,11 @@
 #include <metal_stdlib>
 
 #include "contours.h"
-#include "graphics/shading/grid.h"
+#include "graphics/shading/kernel.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/reservation.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/sampling.h"
+#include "graphics/shading/textures.h"
 #include "paths.h"
 
 namespace {
@@ -113,7 +114,7 @@ struct Field_corners {
         const auto stored = [&] {
             const uint exit = corners.exit_of(entry, level);
             curves[piece] = corners.curve(entry, exit, level, view.smoothness, frame);
-            contours[piece] = {piece, 1U, 0U, 0.0F};
+            contours[piece] = {piece, 1U, 0U};
             pieces[piece] = {position, index, ushort(entry), ushort(exit), vector_none};
         };
         entered&& piece < view.capacity ? stored() : void();

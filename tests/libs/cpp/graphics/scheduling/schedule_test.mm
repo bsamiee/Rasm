@@ -74,7 +74,7 @@ TEST_CASE("a shader library built from headers with a moved field is refused and
 
 TEST_CASE("a queue that never answers is reported within its patience and gets no second command", "[scheduling]") {
     @autoreleasepool {
-        constexpr scheduling_pace pace{.command = 0.008F, .share = 0.5F, .patience = 0.1F};
+        constexpr scheduling_pace pace{.command = 0.008F, .share = 0.5F, .timeout = 0.1F};
         constexpr std::chrono::seconds bound{2};
         const auto device = test::metal::checked(test::metal::default_device());
         const auto machine = held(Pipelines::open(device).and_then([](std::unique_ptr<Pipelines> pipelines) static { return Machine::open(std::move(pipelines)); }));
@@ -91,8 +91,8 @@ TEST_CASE("a queue that never answers is reported within its patience and gets n
         CHECK(silent.committed == 1U);
         REQUIRE_FALSE(first.has_value());
         REQUIRE_FALSE(second.has_value());
-        CHECK(first.error().cause == Cause::endless);
-        CHECK(second.error().cause == Cause::endless);
+        CHECK(first.error().cause == Cause::timed_out);
+        CHECK(second.error().cause == Cause::timed_out);
         CHECK(std::chrono::steady_clock::now() - start < bound);
     }
 }

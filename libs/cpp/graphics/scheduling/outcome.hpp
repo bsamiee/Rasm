@@ -1,8 +1,10 @@
 #pragma once
 
+#ifdef __OBJC__
 #import <Foundation/Foundation.h>
 #include <MacTypes.h>
 #import <Metal/Metal.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -25,31 +27,54 @@
 #include <string_view>
 #include <type_traits>
 #include <utility>
+#include <variant>
 #include <vector>
+
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/overloaded.hpp"
+#include "data/outcomes/traversal.hpp"
+#include "status.h"
 
 #pragma clang assume_nonnull begin
 
 namespace graphics::scheduling {
 
+using data::outcomes::each;
+using data::outcomes::Overloaded;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Cause : std::uint8_t { failed, invalid, missing, unsupported, out_of_memory, endless, diverged };
+enum class Cause : std::uint32_t {
+    failed = scheduling_status_failed,
+    invalid = scheduling_status_invalid,
+    missing = scheduling_status_missing,
+    unsupported = scheduling_status_unsupported,
+    out_of_memory = scheduling_status_out_of_memory,
+    timed_out = scheduling_status_timed_out,
+    diverged = scheduling_status_diverged,
+    cancelled = scheduling_status_cancelled
+};
 
+#ifdef __OBJC__
 enum class Fault : std::uint8_t { unknown, out_of_memory, timeout, submissions_refused };
+#endif
+
+struct Detail {
+    const char* key;
+    std::variant<double, std::string> value;
+};
 
 struct Failure {
     Cause cause;
     std::string message{};
+    std::string place{};
+    std::shared_ptr<const void> underlying{};
+    std::vector<Detail> details{};
 };
 
 struct Rule {
     bool holds;
     std::string_view reason;
-};
-
-template <typename... Arms>
-struct Overloaded : Arms... {
-    using Arms::operator()...;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -59,11 +84,6 @@ struct Overloaded : Arms... {
 constexpr auto aligned(std::size_t length, std::size_t alignment) -> std::size_t { return std::saturating_add(length, (alignment - length % alignment) % alignment); }
 
 // --- [BOUNDARY_CONVERSIONS]
-
-inline auto text(NSString* _Nullable held) -> std::string_view {
-    const char* const found = held.UTF8String;
-    return found != nullptr ? std::string_view{found} : std::string_view{};
-}
 
 template <typename Item>
 constexpr auto target_of(Item* _Nullable place [[clang::lifetimebound]]) -> std::optional<Item&> {
@@ -77,10 +97,9 @@ auto viewed(Item* _Nullable first [[clang::lifetimebound]], std::size_t length) 
 #pragma clang unsafe_buffer_usage end
 }
 
-template <std::convertible_to<id> Object>
-auto filled(Object _Nullable object) -> std::optional<Object> {
-    return object != nil ? std::optional{object} : std::nullopt;
-}
+// --- [CANCELLATION]
+
+inline auto stopped(const std::uint32_t* _Nullable cancelled) -> bool { return cancelled != nullptr && __atomic_load_n(cancelled, __ATOMIC_RELAXED) != 0U; }
 
 // --- [FAILURES]
 
@@ -90,7 +109,7 @@ inline auto drained(const std::expected<void, Failure>& submitted, const std::ex
     const auto both = [&] {
         const auto& first = submitted.error();
         const auto& last = completed.error();
-        return failure(first.cause == Cause::endless ? first.cause : last.cause, std::format("{}. While completing the work, {}", first.message, last.message));
+        return failure(first.cause == Cause::timed_out ? first.cause : last.cause, std::format("{}. While completing the work, {}", first.message, last.message));
     };
     const auto& outcome = submitted ? completed : submitted;
     return !submitted && !completed ? both() : outcome;
@@ -99,6 +118,47 @@ inline auto drained(const std::expected<void, Failure>& submitted, const std::ex
 inline auto valid(std::initializer_list<Rule> rules) -> std::expected<void, Failure> {
     const auto* const broken = std::ranges::find(rules, false, &Rule::holds);
     return broken != rules.end() ? failure(Cause::invalid, std::string{broken->reason}) : std::expected<void, Failure>{};
+}
+
+// --- [EXCEPTION_BOUNDARIES]
+
+#ifndef __OBJC__
+inline namespace portable {
+
+template <std::invocable Operation>
+auto contain(Operation operation) noexcept -> std::invoke_result_t<Operation> try {
+    return std::invoke(std::move(operation));
+} catch (const std::bad_alloc&) {
+    return std::unexpected{Failure{.cause = Cause::out_of_memory}};
+} catch (const std::exception& exception) {
+    return failure(Cause::failed, exception.what());
+} catch (...) {
+    return std::unexpected{Failure{.cause = Cause::failed}};
+}
+
+}
+#endif
+
+template <typename Error, typename Status, std::size_t Count>
+    requires(Count > std::to_underlying(Cause::timed_out))
+auto answered(std::optional<const Error* _Nullable&> error, std::expected<void, Failure> outcome, const std::array<Status, Count>& statuses) noexcept -> Status {
+    const auto index = outcome ? 0U : std::to_underlying(outcome.error().cause);
+    const auto status = statuses[index < statuses.size() ? index : 1U];
+    std::ranges::for_each(error, [&](const Error* _Nullable& into) { into = outcome ? nullptr : new(std::nothrow) Error{.status = status, .message = std::exchange(outcome.error().message, {})}; });
+    return status;
+}
+
+// --- [OBJECTIVE_C]
+
+#ifdef __OBJC__
+inline auto text(NSString* _Nullable held) -> std::string_view {
+    const char* const found = held.UTF8String;
+    return found != nullptr ? std::string_view{found} : std::string_view{};
+}
+
+template <std::convertible_to<id> Object>
+auto filled(Object _Nullable object) -> std::optional<Object> {
+    return object != nil ? std::optional{object} : std::nullopt;
 }
 
 inline auto fault_of(NSError* _Nullable error) -> Fault {
@@ -123,10 +183,15 @@ inline auto failure(NSError* _Nullable error, std::string_view subject, Cause ca
             return Cause::out_of_memory;
         case Fault::timeout:
         case Fault::submissions_refused:
-            return Cause::endless;
+            return Cause::timed_out;
         }
     };
-    return failure(reason(), error != nil ? std::format("{}: {} ({} {})", subject, text(error.localizedDescription), text(error.domain), error.code) : std::string{subject});
+    constexpr auto release = [](const void* held) static { CFRelease(held); };
+    return std::unexpected{Failure{
+        .cause = reason(),
+        .message = error != nil ? std::format("{}: {} ({} {})", subject, text(error.localizedDescription), text(error.domain), error.code) : std::string{subject},
+        .underlying = error != nil ? std::shared_ptr<const void>{(__bridge_retained const void*)error, release} : nullptr
+    }};
 }
 
 template <typename Object>
@@ -134,29 +199,7 @@ auto required(Object _Nullable made, NSError* _Nullable error, std::string_view 
     return made != nil ? std::expected<Object, Failure>{made} : failure(error, subject, cause);
 }
 
-// --- [TRAVERSAL]
-
-template <std::ranges::input_range Items, typename Step>
-auto each(Items&& items, Step step) -> std::invoke_result_t<Step&, std::ranges::range_reference_t<Items>> {
-    auto&& source = std::forward<Items>(items);
-    auto item = std::ranges::begin(source);
-    const auto last = std::ranges::end(source);
-    std::invoke_result_t<Step&, std::ranges::range_reference_t<Items>> held{};
-    while (held && item != last) {
-        held = std::invoke(step, *item).transform([&item] { std::ranges::advance(item, 1); });
-    }
-    return held;
-}
-
-template <std::copyable State, std::invocable<const State&> Step>
-auto settled(State state, Step step) -> State {
-    while (const std::optional<State> next = std::invoke(step, state)) {
-        state = *next;
-    }
-    return state;
-}
-
-// --- [EXCEPTION_BOUNDARIES]
+inline namespace objective_c {
 
 template <std::invocable Operation>
 auto contain(Operation operation) noexcept -> std::invoke_result_t<Operation> try {
@@ -175,6 +218,26 @@ auto contain(Operation operation) noexcept -> std::invoke_result_t<Operation> tr
     return std::unexpected{Failure{.cause = Cause::failed}};
 }
 
+}
+
+inline auto error_of(const Failure& refusal) -> NSError* {
+    NSMutableDictionary<NSErrorUserInfoKey, id>* const details = [NSMutableDictionary new];
+    details[NSLocalizedDescriptionKey] = @(refusal.message.c_str());
+    details[NSLocalizedFailureReasonErrorKey] = refusal.place.empty() ? nil : @(refusal.place.c_str());
+    details[NSUnderlyingErrorKey] = (__bridge NSError*)refusal.underlying.get();
+    std::ranges::for_each(refusal.details, [&](const Detail& detail) {
+        details[@(detail.key)] = detail.value.visit<id>(Overloaded{[](double number) static { return @(number); }, [](const std::string& words) static { return @(words.c_str()); }});
+    });
+    return [NSError errorWithDomain:@SCHEDULING_ERROR_DOMAIN code:std::to_underlying(refusal.cause) userInfo:details];
+}
+
+template <std::invocable Operation>
+auto reported(void* _Nullable* _Nullable error, Operation operation) noexcept -> scheduling_status {
+    const auto outcome = contain(std::move(operation));
+    std::ranges::for_each(data::outcomes::borrowed(error), [&](void* _Nullable& into) { into = outcome ? nullptr : (__bridge_retained void*)error_of(outcome.error()); });
+    return outcome ? scheduling_status_done : static_cast<scheduling_status>(outcome.error().cause);
+}
+
 template <std::invocable Operation>
 auto exclusive(std::atomic_flag& active, Operation operation) -> std::invoke_result_t<Operation> {
     const auto perform = [&] {
@@ -184,15 +247,7 @@ auto exclusive(std::atomic_flag& active, Operation operation) -> std::invoke_res
     };
     return active.test_and_set(std::memory_order_acquire) ? failure(Cause::invalid, "an active encoder cannot be reentered") : perform();
 }
-
-template <typename Error, typename Status, std::size_t Count>
-    requires(Count >= std::to_underlying(Cause::endless) + 2U)
-auto answered(std::optional<const Error* _Nullable&> error, std::expected<void, Failure> outcome, const std::array<Status, Count>& statuses) noexcept -> Status {
-    const auto index = outcome ? 0U : std::to_underlying(outcome.error().cause) + 1U;
-    const auto status = statuses[index < statuses.size() ? index : 1U];
-    std::ranges::for_each(error, [&](const Error* _Nullable& into) { into = outcome ? nullptr : new(std::nothrow) Error{.status = status, .message = std::exchange(outcome.error().message, {})}; });
-    return status;
-}
+#endif
 
 }
 

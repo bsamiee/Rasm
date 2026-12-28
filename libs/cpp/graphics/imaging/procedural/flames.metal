@@ -1,7 +1,8 @@
 #include <metal_stdlib>
 
 #include "flames.h"
-#include "graphics/shading/grid.h"
+#include "graphics/shading/kernel.h"
+#include "graphics/shading/primitives.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

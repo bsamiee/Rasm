@@ -29,7 +29,7 @@ tests/
     └── blender_host/bench/    # rasm.blender_host.bench: scenes, devices, Cycles log
 ```
 
-- Projects are uv members without `[build-system]`, and Blender projects take a `suites` row in `nx.json`
+- Projects are uv members without `[build-system]`, and Blender projects take a `suites` row in `.config/nx.json`
 - Folders nest one level below a domain folder, as test tasks ignore no deeper benchmark path
 - Files take `bench_<library>_<module>.py`, and functions `test_<subject>_<operation>`
 - Parameter ids take `<axis>=<value>` (`owners=10000`), and both builds of a comparison match cases by pytest node id
@@ -47,10 +47,9 @@ Passes of `rasm.testing.bench` run outside timed rounds, and cases merge their r
 |  [05]   | `waited`    | `resident_peak_bytes` of a child process               | Not Windows |
 
 - `digest` in `extra_info` takes `digest_bytes` of the checked result
-- `leaked_objects`, `live_bytes`, and `retain_release_delta` tolerate no growth
 - `traced` misses native buffers, which the subject's `test` suite bounds
-- Memory budgets (`limit_memory`, `limit_leaks`, `memory_footprint_budget`) sit in the subject's cached `test` suite
-- `rasm.testing.bench` loads `pytest-memray` off Windows, and `fixture_cache_filter` names each bounded cache a leak budget ignores
+- Memory budgets (`limit_memory`, `limit_leaks`, `limit_leaked_objects`) sit in the subject's cached `test` suite
+- `rasm.testing.bench` loads `pytest-memray` off Windows. A suite's `limit_leaks` takes a `filter_fn` leaving out what the profiler allocates itself
 
 ## [04]-[RUNS]
 
@@ -70,13 +69,14 @@ Passes of `rasm.testing.bench` run outside timed rounds, and cases merge their r
 ## [05]-[BREAKS]
 
 Each row names the production change that turns its cases red and the metric that change moves:
-- `bench_records_stores` `test_record_file_written`: `RecordFile.written` encoding twice, or syncing past the staged file (`written_bytes`)
-- `bench_records_stores` `test_record_file_read`: `RecordFile.read` decoding to builtins in place of its typed decoder (`wall_ns`, `alloc_count`)
-- `bench_records_stores` `test_content_hash`: `content_hash` re-encoding each mapping to order its keys (`wall_ns`, `instructions`)
-- `bench_records_stores` `test_content_hash_arrays`: `content_hash` widening a whole plane to `float64` in place of chunks (`peak_bytes`, `wall_ns`)
-- `bench_records_trees` `test_tree_diff`, `test_tree_merge`: `diff` or `merge` finding owners by scanning rows in place of the keyed index (`wall_ns`)
-- `bench_records_trees` `test_tree_transfer`, `test_tree_revert`: `transfer` or `revert` rebuilding unshared owners (`wall_ns`, `peak_bytes`)
-- `bench_records_trees` `test_reached`: `reached` testing visits against a sequence in place of a set, quadratic on the lattice (`wall_ns`)
+- `bench_records_files` `test_record_file_written`: `RecordFile.written` encoding twice, or syncing past the staged file (`written_bytes`)
+- `bench_records_files` `test_record_file_read`: `RecordFile.read` decoding to builtins in place of its typed decoder (`wall_ns`, `alloc_count`)
+- `bench_records_hashes` `test_content_hash`: `content_hash` re-encoding each mapping to order its keys (`wall_ns`, `instructions`)
+- `bench_records_hashes` `test_content_hash_arrays`: `content_hash` widening a whole plane to `float64` in place of chunks (`peak_bytes`, `wall_ns`)
+- `bench_records_hashes` `test_file_hash`: `file_hash` reading the whole file before hashing it (`peak_bytes`)
+- `bench_records_trees` `test_tree_diff`, `test_tree_patched`: `diff` or `patched` finding nodes by scanning rows in place of the keyed index (`wall_ns`)
+- `bench_records_trees` `test_tree_updates_from`, `test_tree_reversals`: `updates_from` or `reversals` rebuilding nodes the trees do not share (`wall_ns`, `peak_bytes`)
+- `bench_records_traversal` `test_reachable`: `reachable` testing visits against a sequence in place of a set, quadratic on the lattice (`wall_ns`)
 - `bench_typography_builds`: `constructed` importing the original or compiling features more than once per build (`wall_ns`, `peak_bytes`)
 - `bench_typography_measure`: `gap` measuring disjoint pairs past their box separation, or a restroke fit restarting per mark (`wall_ns`)
 - `bench_typography_paths`: `union`, `groups`, or `offset` running a boolean per glyph pair (`wall_ns`, `instructions`)
@@ -92,29 +92,29 @@ Each row names the production change that turns its cases red and the metric tha
 
 The library suite measures operations that can run outside Blender. Each package owns its cases under `libraries/`. Fixture setup, reference calculations and output inspection stay outside the timed operation.
 
-| [MODULE] | [REGRESSION THE CASE EXPOSES] |
-| :------- | :---------------------------- |
-| `bench_lighting_solar` | Annual sun paths compute individual samples repeatedly or mishandle leap years |
-| `bench_rasters_apertures` | A clipped pixel forces the entire diffraction pupil to refine its area estimate |
-| `bench_rasters_calibration` | Sampling a perspective color chart scans the full plate for every patch |
-| `bench_rasters_comparison` | A review applies the display transform again for each difference metric |
-| `bench_rasters_documents` | Layered TIFF and linear DNG delivery make redundant copies during encoding |
-| `bench_rasters_film` | Film transforms evaluate each lattice point separately |
-| `bench_rasters_images` | ZIP EXR delivery or a warm read converts the frame more than once |
-| `bench_rasters_luts` | Splitting a grade into a transform and a cube processes each sample separately |
-| `bench_rasters_metering` | Exposure and before-and-after histograms rescan a plate for individual channels or bins |
-| `bench_rasters_multilayer` | Reading selected passes decodes unused parts, or a fingerprint processes individual pixels in Python |
-| `bench_rasters_panoramas` | A perspective view constructs a new rotation at each sample |
-| `bench_rasters_temporal` | Reconstructing a frame copies both neighbors before motion compensation |
-| `bench_render_jobs_queue` | Polling a live queue revisits each job for every frame in its forecast |
+| [INDEX] | [MODULE]                    | [REGRESSION THE CASE EXPOSES]                                                                        |
+| :-----: | :-------------------------- | :--------------------------------------------------------------------------------------------------- |
+|  [01]   | `bench_lighting_solar`      | Annual sun paths compute individual samples repeatedly or mishandle leap years                       |
+|  [02]   | `bench_rasters_apertures`   | A clipped pixel forces the entire diffraction pupil to refine its area estimate                      |
+|  [03]   | `bench_rasters_calibration` | Sampling a perspective color chart scans the full plate for every patch                              |
+|  [04]   | `bench_rasters_comparison`  | A review applies the display transform again for each difference metric                              |
+|  [05]   | `bench_rasters_documents`   | Layered TIFF and linear DNG delivery make redundant copies during encoding                           |
+|  [06]   | `bench_rasters_film`        | Film transforms evaluate each lattice point separately                                               |
+|  [07]   | `bench_rasters_images`      | ZIP EXR delivery or a warm read converts the frame more than once                                    |
+|  [08]   | `bench_rasters_luts`        | Splitting a grade into a transform and a cube processes each sample separately                       |
+|  [09]   | `bench_rasters_metering`    | Exposure and before-and-after histograms rescan a plate for individual channels or bins              |
+|  [10]   | `bench_rasters_multilayer`  | Reading selected passes decodes unused parts, or a fingerprint processes individual pixels in Python |
+|  [11]   | `bench_rasters_panoramas`   | A perspective view constructs a new rotation at each sample                                          |
+|  [12]   | `bench_rasters_temporal`    | Reconstructing a frame copies both neighbors before motion compensation                              |
+|  [13]   | `bench_render_jobs_queue`   | Polling a live queue revisits each job for every frame in its forecast                               |
 
 The installed suites use Blender data and the host graphics context. The viewport cases time draw submission. Framebuffer readback runs after the draw.
 
-| [MODULE] | [OPERATION] |
-| :------- | :---------- |
-| `bench_extension_images` | Read a 4K floating-point image into a fresh array |
-| `bench_extension_routing` | Split one view layer into separate EXR files while retaining the other layers’ nodes |
-| `bench_extension_canvas` | Redraw a vectorscope in a live viewport |
-| `bench_darkroom_stacks` | Remove a middle grade from a populated compositor stack |
-| `bench_darkroom_previews` | Reopen a look browser with a partially populated preview cache |
-| `bench_darkroom_loupe` | Move the image loupe between two regions of the plate |
+| [INDEX] | [MODULE]                  | [OPERATION]                                                                          |
+| :-----: | :------------------------ | :----------------------------------------------------------------------------------- |
+|  [01]   | `bench_extension_images`  | Read a 4K floating-point image into a fresh array                                    |
+|  [02]   | `bench_extension_routing` | Split one view layer into separate EXR files while retaining the other layers’ nodes |
+|  [03]   | `bench_extension_canvas`  | Redraw a vectorscope in a live viewport                                              |
+|  [04]   | `bench_darkroom_stacks`   | Remove a middle grade from a populated compositor stack                              |
+|  [05]   | `bench_darkroom_previews` | Reopen a look browser with a partially populated preview cache                       |
+|  [06]   | `bench_darkroom_loupe`    | Move the image loupe between two regions of the plate                                |

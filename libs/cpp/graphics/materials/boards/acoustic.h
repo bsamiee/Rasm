@@ -1,0 +1,69 @@
+#pragma once
+
+#include "graphics/materials/aggregates/fibers.h"
+#include "graphics/materials/aggregates/matrix.h"
+#include "graphics/materials/layouts/units.h"
+#include "graphics/materials/stage.h"
+#include "graphics/materials/structure/constituents.h"
+#include "graphics/shading/parameter.h"
+#include "marks.h"
+
+#ifdef __METAL_VERSION__
+#include "graphics/materials/composition.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/numerics/dual.h"
+#endif
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+typedef struct ROLE(substance, 1.0F) material_acoustic_tile {
+    material_units tiles MEANING("Tiles in their frame, a joint as wide as its rail and as deep as a tile hangs below it, their crown the sag of a tile below 0");
+    material_matrix body MEANING("Pressed mineral fiber, gypsum or metal with its coat");
+    material_embedded_fibers wool MEANING("Strands of wood wool bound with cement or magnesite");
+    material_spots fissures MEANING("Long pits torn into the wet face");
+    material_spots pinholes MEANING("Holes needled into it to let sound in");
+    material_board_marks perforation MEANING("Holes punched in rows, a plain border left around them");
+    float bore PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Depth of a punched hole down to the fleece behind it") USUAL(0.001F, 0.015F);
+    material_constituent fleece MEANING("Fleece or void behind the holes, the shadow of an open one where none is stated");
+    material_constituent rail MEANING("Enamel on the frame, its relief the height above the gap, the backing showing where no rail is stated");
+    material_constituent fitting MEANING("Lamp or vent cover, finished like the frame where none is stated, its relief measured from the tile face");
+    float luminance PARAMETER(parameter_unit_candela_per_square_meter, 0.0F, 100000.0F, "Luminance of the light leaving the cover, tinted by its color") USUAL(0.0F, 6000.0F);
+    simd_float2 fittings PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Tiles from one fitting to the next, along and up, 0 for none") USUAL(0.0F, 12.0F);
+    STAGE
+} material_acoustic_tile;
+
+#ifdef __METAL_VERSION__
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+inline auto material_acoustic_tile::operator()(const Surface_state held) const -> Surface_state {
+    const Surface_state tile = tiles.laid(held);
+    const auto fitted = [&] {
+        const Unit_module grid = tiles.module(held.period);
+        const float2 place = metal::floor(float3(tile.unit.center).xy / (grid.pitch * grid.stretch));
+        return metal::all(place - fittings * metal::floor(place / fittings) < 1.0F);
+    };
+    const auto frame = [&] { return rail.stated() ? rail.surface() : held.surface; };
+    const auto covered = [&] {
+        const auto cover = fitting.stated() ? fitting.surface() : frame();
+        const float3 tint = luminance > 0.0F ? safe_div(cover.base.rgb, float3(rec709_luma(cover.base.rgb)), float3(1.0F)) : cover.base.rgb;
+        const auto panel = with<&metal_surface_properties::emission>(cover, float4(tint, luminance));
+        return tile.with<&Surface_state::surface, &Surface_state::constituent>(panel, 2U).raised(fitting.relief);
+    };
+    const auto punched = [&](const Surface_state face) {
+        constexpr float3 shadow(0.02F);
+        const Dual<2> hole = perforation.nearest(tile).cover;
+        const auto behind = fleece.stated() ? fleece.surface() : dielectric_surface(shadow, 1.0F);
+        return hole.value > 0.0F ? face.replaced(behind, hole, 3U).raised(-hole * bore) : face;
+    };
+    const Dual<2> open = unit_coverage(-tile.edge);
+    const auto framed = [&] { return tile.with<&Surface_state::surface, &Surface_state::stock, &Surface_state::constituent>(frame(), held.site, 1U).raised(rail.relief); };
+    const auto faced = [&] {
+        const bool replaced = metal::all(fittings > 0.0F) && fitted();
+        const Surface_state face = replaced ? covered() : punched(tile >> body >> wool >> fissures >> pinholes);
+        return open.value > 0.0F ? blended(face, framed(), open) : face;
+    };
+    return pierced(open.value < 1.0F ? faced() : framed());
+}
+
+#endif

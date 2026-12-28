@@ -7,6 +7,7 @@ lazy from io import BytesIO
 
 from fontTools.ttLib import TTFont
 import msgspec
+from rasm.typography.faces.glyphs import Glyph, Ligature, Mark, Source, VerticalMetrics
 import ufoLib2.objects
 lazy from expression import Error, Ok
 lazy from expression.extra.result import catch
@@ -17,20 +18,19 @@ lazy from fontTools.otlLib.optimize.gpos import COMPRESSION_LEVEL
 lazy from fontTools.ttLib.woff2 import compress
 lazy from fontTools.varLib.instancer.names import ELIDABLE_AXIS_VALUE_NAME
 lazy from pathops import PathOpsError
+lazy from rasm.typography.rules.emission import FeatureWriter
+lazy from rasm.typography.rules.plans import planned
+lazy from rasm.typography.shaping.corpus import Corpus
 lazy from ttfautohint import TAError, ttfautohint
 lazy from ufo2ft import compileTTF
 lazy from ufo2ft.constants import OPENTYPE_CATEGORIES_KEY, OPENTYPE_META_KEY, TRUETYPE_INSTRUCTIONS_KEY
 lazy from ufoLib2.objects.info import GaspBehavior, GaspRangeRecord
 
-from rasm.typography.faces.glyphs import Glyph, Ligature, Mark, Source, VerticalMetrics
 from rasm.typography.faces.joining import Joinings
 lazy from rasm.records.faults import Fault, Faults, Outcome, Reason
 lazy from rasm.typography.faces.declaration import Face, Faces
 lazy from rasm.typography.faces.importing import imported
-lazy from rasm.typography.rules.emission import FeatureWriter
 lazy from rasm.typography.rules.metrics import Metrics
-lazy from rasm.typography.rules.plans import planned
-lazy from rasm.typography.shaping.corpus import Corpus
 lazy from rasm.typography.shaping.runs import Binary
 
 # --- [TYPES] ----------------------------------------------------------------------------

@@ -81,7 +81,10 @@ public enum OverlayCapability: CaseIterable, Sendable {
         let layer = CALayer()
         (layer.frame, layer.contentsScale, context.colorSpace, context.layer) = (CGRect(origin: .zero, size: frame.size), backingScale, colorSpace, layer)
         try WindowServerError.check(SLSSetWindowLayerContext?(connection, window, context) ?? .notImplemented)
-        _ = ServerTransport.ignoreCapture(ignoreForScreenCapture, of: window, on: connection)
+        switch ignoreForScreenCapture {
+        case true: try WindowServerError.check(ServerTransport.ignoreCapture(true, of: window, on: connection))
+        case false: ()
+        }
         (self.windowID, self.connectionID, self.frame, self.layer, self.context) = (window, connection, frame, layer, context)
         releaseWindow = release
         pendingContext = nil
@@ -135,11 +138,11 @@ extension CALayer {
 }
 
 extension CATransaction {
-    static func withoutActions(_ change: () -> Void) {
+    static func withoutActions<Value>(_ change: () -> Value) -> Value {
         begin()
         setDisableActions(true)
-        change()
-        commit()
+        defer { commit() }
+        return change()
     }
 }
 

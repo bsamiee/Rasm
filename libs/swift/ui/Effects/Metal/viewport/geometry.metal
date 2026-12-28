@@ -1,10 +1,11 @@
-#include "graphics/effects/marks.h"
-#include "graphics/effects/viewport_operations.h"
-#include "graphics/shading/blend.h"
-#include "graphics/shading/fields.h"
-#include "graphics/shading/lines.h"
-#include "graphics/shading/noise.h"
+#include "graphics/effects/viewport.h"
+#include "graphics/shading/color/blending.h"
+#include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/sequences.h"
+#include "graphics/viewport/view.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -28,11 +29,6 @@ struct Draft_varying {
     uint edge [[flat]];
 };
 
-struct Triangle_varying {
-    float4 position [[position]];
-    float3 world;
-};
-
 struct Xray_vertex {
     float4 position [[position]];
     float3 normal [[user(normal)]];
@@ -46,10 +42,6 @@ struct Xray_varying {
     float3 normal [[user(normal)]];
     float4 color [[user(color)]];
     uint object [[flat, user(object)]];
-};
-
-struct Scene_depth {
-    float value [[depth(any)]];
 };
 
 struct Xray_density {
@@ -154,66 +146,12 @@ static inline auto dash_coverage(const float2 arc, const float phase, const floa
     const float radius = 0.5F * metal::max(1.0F, width);
     const float2 local = pixel - 0.5F * (a + b) - shift;
     const float2 half_size(0.5F * distance + extension + pen.reach * radius, radius);
-    const float edge = rounded_rectangle(metal::dot(local, tangent), metal::dot(local, normal), half_size, pen.rounding * radius, false);
+    const float edge = Rounded_rectangle{half_size, float4(pen.rounding * radius), 0.0F}(metal::dot(local, tangent), metal::dot(local, normal)).distance;
     const float coverage = metal::saturate(0.5F - edge) * metal::saturate(width);
     const float dash = dash_coverage(float2(in.arc_start, arc), pen.phase, arc_aa, pen.first, pen.second);
     const float grain = pencil_line ? metal::mix(1.0F, sample_sequence(uint2(pixel), 0U, branch(settings.seed, 1U))(0U).scalar(), settings.grain) : 1.0F;
     const float fade = hidden ? 1.0F - settings.fade * metal::smoothstep(0.0F, settings.fade_depth, depth_delta) : 1.0F;
     return shading::with_coverage(pen.color, coverage * dash * grain * fade);
-}
-
-[[vertex]] Triangle_varying viewport_mesh_vertex(
-    const uint vertex_number [[vertex_id]], const constant shader_section_cut& settings [[buffer(0)]], const device shader_mesh_vertex* geometry [[buffer(1)]]) {
-    const float3 point(geometry[vertex_number].position);
-    return {viewport::View::from(settings.camera).projection * float4(point, 1.0F), point};
-}
-
-[[fragment]] float4 viewport_section_winding(const Triangle_varying in [[stage_in]], const bool front [[front_facing]], const constant shader_section_cut& settings [[buffer(0)]]) {
-    const viewport::View view = viewport::View::from(settings.camera);
-    const shader_view_plane cut = settings.plane;
-    const shading::Ray_segment ray = view.ray(in.position.xy);
-    const float cap = viewport::plane_hit(cut, ray);
-    const float depth = metal::dot(in.world - ray.origin, ray.direction);
-    const bool filled = metal::isfinite(cap) && cap > 0.0F && depth > cap + settings.bias;
-    return float4(float(filled) * metal::select(-1.0F, 1.0F, front), 0.0F, 0.0F, 0.0F);
-}
-
-[[vertex]] float4 viewport_fullscreen_vertex(const uint vertex_number [[vertex_id]]) {
-    const float2 corner = float2(float((vertex_number << 1U) & 2U), float(vertex_number & 2U));
-    return float4(corner * 2.0F - 1.0F, 0.0F, 1.0F);
-}
-
-[[fragment]] Scene_depth viewport_scene_depth(
-    const float4 pixel [[position]], const constant metal_depth_view& camera [[buffer(0)]], const metal::texture2d<float, metal::access::read> positions [[texture(0)]]) {
-    const float4 stored = positions.read(uint2(pixel.xy));
-    const float4 clip = viewport::View::from(camera).projection * float4(stored.xyz, 1.0F);
-    const float depth = clip.z / clip.w;
-    return {metal::select(camera.depth.empty, metal::saturate(depth), stored.w > 0.0F && clip.w > 0.0F && metal::isfinite(depth))};
-}
-
-[[fragment]] float4 viewport_section_cap(const float4 pixel [[position]],
-    const constant shader_section_cut& settings [[buffer(0)]],
-    const metal::texture2d<float, metal::access::read> winding [[texture(0)]],
-    const metal::texture2d<float, metal::access::read> scene [[texture(1)]]) {
-    const viewport::View view = viewport::View::from(settings.camera);
-    const shader_view_plane cut = settings.plane;
-    const uint2 p = uint2(pixel.xy);
-    const float4 position = scene.read(p);
-    const shading::Ray_segment ray = view.ray(pixel.xy);
-    const float depth = viewport::plane_hit(cut, ray);
-    const bool intersects = metal::isfinite(depth) && depth > 0.0F;
-    const float3 point = intersects ? ray.origin + ray.direction * depth : cut.origin;
-    const bool filled = intersects && metal::abs(winding.read(p).r) >= 0.5F && view.distance(point) < view.distance(position) + settings.bias;
-    const auto mark = [&]() {
-        const float2 uv = rotation(settings.angle) * viewport::plane_uv(cut, point);
-        const float slope = metal::length(float2(metal::dfdx(uv.y), metal::dfdy(uv.y)));
-        const float hatch = settings.spacing > 0.0F ? shading::line_coverage(shading::periodic_distance(uv.y / settings.spacing) * settings.spacing, slope, settings.hatch_width) : 0.0F;
-        const auto inside_cut = [&](const int2 offset) { return metal::step(0.5F, metal::abs(clamped(winding, int2(p) + offset * int(settings.border)).r)); };
-        const float border = settings.border > 0U ? 1.0F - metal::min(metal::min(inside_cut(int2(1, 0)), inside_cut(int2(-1, 0))), metal::min(inside_cut(int2(0, 1)), inside_cut(int2(0, -1)))) : 0.0F;
-        return blend_normal_premul(premultiply(settings.color), shading::with_coverage(settings.ink, metal::max(hatch, border)));
-    };
-    const float4 color = mark();
-    return filled ? color : float4(0.0F);
 }
 
 [[vertex]] Xray_vertex viewport_xray_vertex(const uint vertex_number [[vertex_id]], const constant shader_xray& settings [[buffer(0)]], const device shader_mesh_vertex* geometry [[buffer(1)]]) {
@@ -231,6 +169,6 @@ static inline auto dash_coverage(const float2 arc, const float phase, const floa
 }
 
 [[fragment]] float4 viewport_xray_resolve(const Xray_density accumulated) {
-    const float alpha = optical_coverage(accumulated.value.a);
+    const float alpha = -expm1(-accumulated.value.a);
     return float4(accumulated.value.rgb * alpha / metal::max(accumulated.value.a, FLT_MIN), alpha);
 }

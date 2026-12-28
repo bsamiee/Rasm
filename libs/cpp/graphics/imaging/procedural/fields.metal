@@ -1,22 +1,24 @@
-#include "graphics/shading/aperture.h"
-#include "graphics/shading/fields.h"
-#include "graphics/shading/grid.h"
-#include "graphics/shading/sampling.h"
-#include "graphics/shading/scatter.h"
+#include "graphics/imaging/camera/aperture.h"
+#include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/fields/scatter.h"
+#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/kernel.h"
+#include "graphics/shading/textures.h"
 #include "graphics/shading/varying.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void distance(metal::texture2d<float, metal::access::write> output [[texture(0)]], const device metal_field_program_parameters& program [[buffer(0)]]) {
     const uint2 position = grid_position();
-    const auto field = field_sample(step_after(program), program, shading::sample_position(position));
+    const auto field = shape_sample(Shape_program{step_after(program), program}, shading::sample_position(position));
     output.write(float4(field.distance, field.width, 0.0F, 1.0F), position);
 }
 
 [[kernel]] void focus(metal::texture2d<float, metal::access::write> output [[texture(0)]], const device metal_focus_parameters& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
     const auto defocus = [&] {
-        return parameters.cap * defocus_fraction(field_sample(step_after(parameters), parameters.program, shading::sample_position(position)).distance, parameters.feather, float(parameters.power));
+        return parameters.cap
+               * defocus_fraction(shape_sample(Shape_program{step_after(parameters), parameters.program}, shading::sample_position(position)).distance, parameters.feather, float(parameters.power));
     };
     output.write(float4(float3(parameters.cap > 0.0F ? defocus() : 0.0F), 1.0F), position);
 }
@@ -30,7 +32,7 @@
     const auto reach = [=](const float radius, const float, const Scatter_lattice) { return radius + metal::max(band(radius) * 0.5F, M_SQRT1_2_F * pixel); };
     const auto paint = [=](const float held, const Scattered site, const float2 offset, const Scatter_lattice) {
         const float ratio = site.size / pixel;
-        const float resolved = field_coverage(metal::length(offset) - site.size, band(site.size));
+        const float resolved = shape_coverage(metal::length(offset) - site.size, band(site.size));
         const auto integrated = [&] { return iris_disc_mass(ratio, float4(offset / pixel - 0.5F, offset / pixel + 0.5F)); };
         const float coverage = ratio < resolved_radius ? metal::mix(integrated(), resolved, metal::smoothstep(0.5F * resolved_radius, resolved_radius, ratio)) : resolved;
         return metal::fma(1.0F - held, metal::saturate(coverage * site.gain * site.share), held);

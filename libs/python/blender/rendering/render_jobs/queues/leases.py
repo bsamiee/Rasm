@@ -1,12 +1,11 @@
-"""Exclusive ownership of queue and worker files."""
+"""Exclusive ownership of a queue across processes."""
 
-from collections.abc import Callable, Generator
-from contextlib import contextmanager, ExitStack
+from collections.abc import Callable
+from contextlib import ExitStack
 from pathlib import Path
 
 from expression import Error
 import portalocker
-from portalocker.utils import LOCK_METHOD
 
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.render_jobs.errors import JobReason
@@ -14,27 +13,27 @@ from rasm.render_jobs.errors import JobReason
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-@contextmanager
-def locked(path: Path, *, flags: portalocker.LockFlags = LOCK_METHOD) -> Generator[bool]:
-    """Grants exclusive ownership of a stable file while its descriptor stays open."""
-    path.parent.mkdir(parents=True, exist_ok=True)
+def leased[T](path: Path, operation: Callable[[], Outcome[T]], *, wait: bool = False) -> Outcome[T]:
+    """Runs the operation while this process alone holds the lock file, which stays on disk and frees itself when its holder exits.
+
+    Args:
+        path: Lock file, created with its folder.
+        operation: Work done under the lease.
+        wait: Whether to wait for another holder.
+
+    Returns:
+        What the operation answers, or a `LOCKED` fault while another process holds the file.
+    """
+    flags = portalocker.LockFlags.EXCLUSIVE if wait else portalocker.LockFlags.EXCLUSIVE | portalocker.LockFlags.NON_BLOCKING
     with ExitStack() as scope:
         try:
+            path.parent.mkdir(parents=True, exist_ok=True)
             scope.enter_context(portalocker.Lock(path, mode="ab", flags=flags, fail_when_locked=True, raise_on_release_error=True))
         except portalocker.AlreadyLocked:
-            yield False
-        else:
-            yield True
-
-
-def leased[T](path: Path, operation: Callable[[], Outcome[T]], *, flags: portalocker.LockFlags = LOCK_METHOD) -> Outcome[T]:
-    """Runs the operation only while the queue lease is held."""
-    with ExitStack() as scope:
-        try:
-            acquired = scope.enter_context(locked(path, flags=flags))
+            return Error(Fault.of(JobReason.LOCKED, path, member="process"))
         except (OSError, portalocker.LockException) as error:
             return Error(Fault.of(Reason.FAILED, path, error))
-        return operation() if acquired else Error(Fault.of(JobReason.LOCKED, path, member="exclusive queue ownership"))
+        return operation()
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

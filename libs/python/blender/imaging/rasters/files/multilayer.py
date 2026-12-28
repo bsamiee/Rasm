@@ -22,7 +22,8 @@ from rasm.rasters.files.formats import Deflate, Format, Storage
 from rasm.rasters.files.images import display_pixels, encode_subimages, headers, ImageFile, opened, read_file, read_pixels, Subimage
 from rasm.rasters.files.manifests import ID_MANIFEST_ATTRIBUTES, IdManifest
 from rasm.records.faults import accumulated, combined, Fault, Faults, Outcome, Reason
-from rasm.records.stores import committed, content_hash, ContentHash
+from rasm.records.files import atomic_write
+from rasm.records.hashes import content_hash, ContentHash
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -195,7 +196,7 @@ class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
             )
             header.extra_attribs.free()
             planes = _native_planes(self.path, image, index, spec, lambda _, plane: content_hash(type(self), arrays=(plane,)))
-            return combined(partial(content_hash, type(self), index, header.to_xml(), tuple(map(str, spec.channelformats))), attributes, planes)
+            return combined(attributes, planes).map(partial(content_hash, type(self), index, header.to_xml(), tuple(map(str, spec.channelformats))))
 
         return opened(self.path, lambda image: accumulated(hashed(image, *part) for part in self.parts.items()).map(lambda hashes: content_hash(type(self), *hashes)))
 
@@ -269,7 +270,7 @@ class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
             writer, output = target
             if writer.name != "openexr":
                 return Error(Fault.of(Reason.OUTSIDE, path, writer.name, member="OpenEXR output"))
-            return accumulated(subimage(writer, part) for part in parts).bind(lambda images: committed(path, lambda stage: encode_subimages(path, stage, output, images)))
+            return accumulated(subimage(writer, part) for part in parts).bind(lambda images: atomic_write(path, lambda stage: encode_subimages(path, stage, output, images)))
 
         return Format.output(path).bind(encode)
 
@@ -328,7 +329,7 @@ class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
             return Ok(lambda stage: _typed_parts(path, stage, edits))
 
         try:
-            result = _opened_exr(path, planned, header_only=True).bind(lambda encode: Ok(path) if encode is None else committed(path, encode))
+            result = _opened_exr(path, planned, header_only=True).bind(lambda encode: Ok(path) if encode is None else atomic_write(path, encode))
             return result.or_else_with(partial(_copied_manifest, path, display, shift, channels)) if compression is None else result
         except (RuntimeError, ValueError) as error:
             return Error(Fault.of(Reason.UNWRITABLE, path, error))
@@ -487,7 +488,7 @@ def _copied_manifest(path: pathlib.Path, display: Option[OpenImageIO.ROI], shift
         def encode(stage: pathlib.Path, image: OpenImageIO.ImageInput) -> Outcome[pathlib.Path]:
             return _packed_file(path, stage, tuple(_packed_subimage(path, image, index, spec) for index, spec in enumerate(specs)))
 
-        return committed(path, lambda stage: opened(path, partial(encode, stage)))
+        return atomic_write(path, lambda stage: opened(path, partial(encode, stage)))
 
     return opened(path, planned).bind(copied)
 

@@ -172,7 +172,12 @@ private struct ProjectedNode {
     static func canExpand(_ node: Hierarchy<Element>.Node) -> Bool { protection(node) == nil }
 
     private static func protection(_ node: Hierarchy<Element>.Node) -> InterfaceQuery.Results.Observation<Element>? {
-        let read = { (name: NSAccessibility.Attribute) in node.fields.first { $0.name == name }.map { InterfaceQuery.Results.Observation($0.observation) } ?? .missing }
+        let read = { (name: NSAccessibility.Attribute) -> InterfaceQuery.Results.Observation<Element> in
+            switch node.fields.first(where: { $0.name == name }) {
+            case let field?: field.error.map(InterfaceQuery.Results.Observation.init) ?? .init(field.observation)
+            case nil: .missing
+            }
+        }
         return InterfaceQuery.Results.Observation<Element>.contentProtection(subrole: read(.subrole), marking: read(.containsProtectedContent))
     }
 

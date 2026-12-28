@@ -53,6 +53,9 @@ public sealed record FlowSettings {
     [Description("Share of its length a vector may disagree by on top")]
     [Range(0f, 1f)] public float Relative { get; init; } = 0.02f;
 
+    [Description("Share of the textured picture that has to agree for both to be one shot, 0 to find no cut")]
+    [Range(0f, 1f)] public float Cut { get; init; } = 0.25f;
+
     [Description("Farthest motion between the pictures")]
     public ShortSideLength Reach { get; init; } = ShortSideLength.Create(0.12f);
 }
@@ -81,7 +84,7 @@ public closed record Reprojection : ProceduralField {
     [Description("Pixels from each point to its place under the previous camera, trust from 0 to 1, and the change of distance in meters")]
     public sealed record Velocity(Picture Depth, Camera Current, Camera Previous) : Reprojection;
 
-    [Description("Pixels from each point of the picture to its place in the target, with trust from 0 to 1 in the third channel")]
+    [Description("Pixels from each point of the picture to its place in the target, with trust from 0 to 1 in the third channel, below 0 all over past a cut")]
     public sealed record Flow(Picture Picture, Picture Target, FlowSettings Settings) : Reprojection;
 
     [Description("Picture between two others, its moment the share of the way to the second")]

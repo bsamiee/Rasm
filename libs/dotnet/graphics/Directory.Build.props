@@ -8,9 +8,10 @@
     </ItemGroup>
 
     <ItemGroup Label="Image Records">
-        <ImageRecord Include="$(NativeSources)imaging/**/displays.h;$(NativeSources)imaging/**/emulsions.h;$(NativeSources)imaging/**/frame.h;$(NativeSources)imaging/**/panels.h;$(NativeSources)imaging/**/tubes.h;$(NativeSources)imaging/**/*signals.h;$(NativeSources)imaging/print/*.h" MethodClassName="MediaTypes" />
+        <ImageRecord Include="$(NativeSources)imaging/camera/aperture.h;$(NativeSources)imaging/camera/lens.h;$(NativeSources)imaging/camera/motion_blur.h" MethodClassName="CameraTypes" />
+        <ImageRecord Include="$(NativeSources)imaging/**/displays.h;$(NativeSources)imaging/**/emulsions.h;$(NativeSources)imaging/**/frame.h;$(NativeSources)imaging/**/panels.h;$(NativeSources)imaging/**/tubes.h;$(NativeSources)imaging/**/*signals.h;$(NativeSources)imaging/analysis/structure_tensor.h;$(NativeSources)imaging/painting/hatching.h;$(NativeSources)imaging/print/*.h" MethodClassName="MediaTypes" />
         <ImageRecord Include="$(NativeSources)imaging/color/blue_noise.h;$(NativeSources)imaging/procedural/shapes.h" MethodClassName="ProceduralTypes" />
-        <ImageRecord Include="$(NativeSources)imaging/relief/*.h" MethodClassName="ReliefTypes" />
+        <ImageRecord Include="$(NativeSources)imaging/relief/*.h" Exclude="$(NativeSources)imaging/relief/measurement.h" MethodClassName="ReliefTypes" />
     </ItemGroup>
 
     <ItemGroup Label="Material Interface">

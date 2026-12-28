@@ -11,10 +11,10 @@ from expression.extra.result import catch
 import msgspec
 
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
-from rasm.records.stores import removed
+from rasm.records.files import remove_file
 from rasm.render_jobs.queues.inventory import RenderQueue
 from rasm.render_jobs.workers.commands import HostCommands, RunCommand
-from rasm.render_jobs.workers.supervision import LocalMachine, Run
+from rasm.render_jobs.workers.supervision import Machine, Run
 from rasm.render_jobs.workers.targets import Target
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -64,7 +64,7 @@ class PrepareArguments(msgspec.Struct, frozen=True, kw_only=True):
 
         files = self.capture.to_list()
         directories = (*((Path.rmdir, file.parent) for file in files), *((rmtree, self.staging(Path(source))) for source in option.of_optional(self.source).to_list()))
-        return accumulated(chain(map(removed, files), starmap(discard, directories))).map(lambda _: None)
+        return accumulated(chain(map(remove_file, files), starmap(discard, directories))).map(lambda _: None)
 
 
 class Sent(msgspec.Struct, frozen=True, kw_only=True):
@@ -77,7 +77,7 @@ class Sent(msgspec.Struct, frozen=True, kw_only=True):
     def local(self, host: HostCommands) -> Option[Run]:
         """Local supervisor arguments derived from the sent queue."""
         match self.target:
-            case LocalMachine() as target:
+            case Machine() as target:
                 return Some(Run(queue=str(host.files.inventory(self.queue.stem).path), target=target))
             case _:
                 return NOTHING

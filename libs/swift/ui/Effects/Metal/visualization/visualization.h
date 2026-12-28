@@ -2,7 +2,6 @@
 
 #include <metal_stdlib>
 
-#include "graphics/effects/marks.h"
 #include "graphics/shading/geometry.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/sequences.h"

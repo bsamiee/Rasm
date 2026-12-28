@@ -4,7 +4,11 @@
 #include "graphics/shading/primitives.h"
 #include "units.h"
 #ifdef __METAL_VERSION__
-#include "graphics/materials/aggregates/packing.h"
+#include "graphics/materials/structure/constituents.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/properties.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

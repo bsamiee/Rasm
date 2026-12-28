@@ -6,10 +6,9 @@ from typing import Annotated
 import bpy
 import msgspec
 
+from rasm.materials.patterns.fields import marked_sites, metric_noise, profile, transition_above
 from rasm.materials.surfaces.fields import SurfaceFields
 from rasm.materials.surfaces.inputs import Color, Factor
-from rasm.materials.weathering.fields import marked_sites, metric_noise, profile
-from rasm.materials.weathering.geology import bedding
 from rasm.nodes.expressions.terms import Expr, math, mixed, rotated, Scalar, Term, vector, xyz
 from rasm.nodes.expressions.textures import Voronoi, WhiteNoise
 from rasm.nodes.graphs.groups import grouped
@@ -118,6 +117,13 @@ class MarbleMinerals(msgspec.Struct, frozen=True, kw_only=True):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def bedding(distance: Scalar, period: Scalar, transition: tuple[Scalar, Scalar], /) -> Expr:
+    """Profiles distance to the nearest repeated bed, in any consistent unit."""
+    lower, upper = transition
+    separation = math("PINGPONG", distance, math("MULTIPLY", period, 0.5))
+    return transition_above(math("SUBTRACT", upper, separation), math("SUBTRACT", upper, lower))
 
 
 @grouped(kind=bpy.types.ShaderNodeTree)

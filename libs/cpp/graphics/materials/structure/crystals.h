@@ -4,9 +4,11 @@
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
+#include "constituents.h"
 #include "fractures.h"
+#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/geometry.h"
-#include "graphics/shading/gradient_noise.h"
+#include "layering.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -65,6 +67,19 @@ typedef struct material_crystals {
     uint32_t seed MEANING("Draw of the block");
 } material_crystals;
 
+typedef struct material_grain {
+    float size PARAMETER(parameter_unit_meter, 0.000001F, 0.1F, "Median width of a crystal across the pole of the undeformed layers, crystals growing anew after the folds") USUAL(0.0001F, 0.003F);
+    float spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the logarithm of that width, 0 for crystals of one size") USUAL(0.0F, 0.6F);
+    float elongation PARAMETER(parameter_unit_one, 0.05F, 50.0F, "Length of a crystal along that pole over its width");
+    float raggedness PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Wander of a border over the width of the crystal, straight at 0 and sutured toward 1") USUAL(0.0F, 0.5F);
+    float shade PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Spread of tone between crystals of one mineral");
+    float polish PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Spread of roughness between crystals, each taking the abrasive by the way it lies");
+    float relief PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Spread of height between crystals");
+#ifdef __METAL_VERSION__
+    auto operator()(const struct Strata_point at, const uint field) const -> struct Grain_sample;
+#endif
+} material_grain;
+
 typedef struct material_dendrite {
     float ridge PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Distance between the ridges side branches leave, and between the planes that step a tilted crystal") USUAL(0.0001F, 0.001F);
     float relief PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Slope of the ridges on a crystal lying flat") USUAL(0.0F, 0.1F);
@@ -118,6 +133,34 @@ struct Crystallite {
     auto facet(const float3 axis, const float limit, const Surface_location at) const -> Facet;
 };
 
+struct Grain_sample {
+    float4 own;
+    float4 other;
+    Dual<2> beyond;
+    float seen = 0.0F;
+    Dual<2> edge = -FLT_MAX;
+    float3 pole;
+    Dual_vector<3, 3> travel;
+    uint key;
+    float step;
+    metal::float2x2 steepness;
+
+    template <typename Level>
+    auto mean(const Level level) const -> Dual<2> {
+        return (level(own) * (1.0F - beyond) + level(other) * beyond) * seen;
+    }
+
+    template <typename Level>
+    auto relief(const float variance, const Level level) const -> Dual<2> {
+        const float lost = (variance + step * step / 12.0F) * (1.0F - seen * seen);
+        return mean([&](const float4 draw) { return level(draw) + step * (draw.z - 0.5F); }) + Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), lost, steepness * lost);
+    }
+
+    auto relief() const -> Dual<2> {
+        return relief(0.0F, [](const float4) { return 0.0F; });
+    }
+};
+
 struct Dendrite_ridge {
     Dual<2> relief;
     float2 grain;
@@ -128,6 +171,7 @@ struct Crystal_generation {
     float share;
     float finest;
     float covering;
+    float raggedness;
     Dual<3> richness;
     uint first;
     uint last;
@@ -267,7 +311,7 @@ static inline auto sample_generation(const material_crystals& crystals, const Ph
     const uint generation = phases(first).generation;
     const Crystal_generation kin = fold(
         Steps<material_crystal_siblings>(count - first),
-        Crystal_generation{.share = 0.0F, .finest = INFINITY, .covering = 0.0F, .richness = 0.0F, .first = first, .last = first, .confluent = false},
+        Crystal_generation{.share = 0.0F, .finest = INFINITY, .covering = 0.0F, .raggedness = 0.0F, .richness = 0.0F, .first = first, .last = first, .confluent = false},
         [&](const uint, const Crystal_generation held) {
             const material_crystal_phase phase = phases(held.last);
             const float share = phase.population.share;
@@ -275,6 +319,7 @@ static inline auto sample_generation(const material_crystals& crystals, const Ph
                 .share = held.share + share,
                 .finest = share > 0.0F ? metal::min(held.finest, phase.habit.size) : held.finest,
                 .covering = 0.0F,
+                .raggedness = metal::max(held.raggedness, phase.habit.raggedness),
                 .richness = held.richness + share * enriched(phase.population.affinity, richness),
                 .first = held.first,
                 .last = held.last + 1U,
@@ -353,7 +398,7 @@ template <int Rank>
 [[gnu::always_inline]] static inline auto nucleated(const material_crystals& crystals, const Crystal_species kind, const Nucleation_site site, const Crystal_setting setting) -> Crystal_nucleus {
     constexpr float overlap = 0.75F;
     constexpr uint spare_bits = 0x1FFU;
-    const auto patched = [&] { return drawn(int4(int3(metal::floor(site.place / crystals.domain + overlap * float3(site.words.xyz & spare_bits) * 0x1p-9F)), 0), crystals.seed); };
+    const auto patched = [&] { return unit_draws(int4(int3(metal::floor(site.place / crystals.domain + overlap * float3(site.words.xyz & spare_bits) * 0x1p-9F)), 0), crystals.seed); };
     const bool patchy = crystals.domain > 0.0F;
     const float4 mood = patchy ? patched() : float4(0.5F, 0.0F, 0.0F, 0.0F);
     const auto gathered = [&] { return metal::powr(enriched(kind.affinity, clustered(crystals, standard_draw(mood.x))) / kind.even, 1.0F / float(Rank)); };
@@ -453,7 +498,7 @@ static inline auto grown(const material_crystals& crystals, const Source phases,
     const auto nucleating = [&](const uint first, const Progress before) {
         const Crystal_generation generation = sample_generation(crystals, phases, first, count, before.left, richness);
         const float resolved = generation.covering > 0.0F ? 1.0F - metal::smoothstep(fading.x, fading.y, pixel / generation.finest) : 0.0F;
-        const Wander outline = resolved > 0.0F ? wander<outline_octaves>(at.point, generation.finest, outline_exponent, 1.0F, pixel, stream_of(generation)) : Wander{};
+        const Wander outline = resolved > 0.0F && generation.raggedness > 0.0F ? wander<outline_octaves>(at.point, generation.finest, outline_exponent, 1.0F, pixel, stream_of(generation)) : Wander{};
         return Progress{.state = before.state, .open = before.open, .left = before.left, .resolved = resolved, .generation = generation, .outline = outline, .arrivals = {}};
     };
 
@@ -565,6 +610,42 @@ static inline auto grown(const material_crystals& crystals, const Source phases,
         },
         [&](const Progress held) { return held.open.value > least_share; })
         .state;
+}
+
+// --- [EQUAL_GRAINS]
+
+inline auto material_grain::operator()(const Strata_point at, const uint field) const -> Grain_sample {
+    constexpr float bevel = 2.0F * (0.5F + level_samples.y / 3.0F) / level_samples.x;
+    const float3 stretch(1.0F, 1.0F / elongation, 1.0F);
+    const Surface_location flat = at.location() * stretch;
+    const metal::float3x3 axes = at.axes();
+    const material_crystals growth{.confluent = 1U, .seed = field};
+    const material_crystal_phase phase{.habit = {.size = size, .spread = spread, .width = 1.0F, .thickness = 1.0F, .raggedness = raggedness}, .population = {.share = 1.0F}};
+    const Surface_location stock{float3(0.0F), at.pixel[0], at.pixel[1]};
+    const Grain_sample unseen{.own = 0.5F, .other = 0.5F, .step = relief, .steepness = stock.hidden(bevel / (size * size)).slope_covariance};
+    const auto met = [&](const Grain_sample held, const Crystallite crystal, const Dual<2> share) {
+        const auto entered = [&] {
+            const float3 inside = crystal.frame * crystal.local / stretch;
+            const float rate = metal::length(stretch * crystal.edge.slope);
+            return with<&Grain_sample::own, &Grain_sample::other, &Grain_sample::seen, &Grain_sample::edge, &Grain_sample::pole, &Grain_sample::travel, &Grain_sample::key>(held,
+                crystal.draw,
+                crystal.draw,
+                1.0F,
+                rate > 0.0F ? along(crystal.edge, flat) / rate : Dual<2>(-FLT_MAX),
+                safe_normalize(axes * crystal.frame[2]),
+                axes * Dual_vector<3, 3>{{{at.along.mapped(-inside.x, -1.0F), at.depth.mapped(-inside.y, -1.0F), at.strike.mapped(-inside.z, -1.0F)}}},
+                crystal.key);
+        };
+        const auto shared = [&] { return with<&Grain_sample::other, &Grain_sample::beyond>(held, crystal.draw, share); };
+        return crystal.reach <= 0.0F ? with<&Grain_sample::seen>(held, held.seen * (1.0F - share.value)) : held.seen > 0.0F ? shared() : entered();
+    };
+    return size > 0.0F ? grown<3, 1U>(growth, [&](const uint) { return phase; }, flat, Crystal_setting{float3(0.0F, 1.0F, 0.0F), 0.0F}, unseen, met) : unseen;
+}
+
+static inline auto grained(const material_grain grain, const Grain_sample lump, const material_constituent body) -> material_constituent {
+    const auto varied = [&](const int lane) { return lump.mean([lane](const float4 draw) { return 2.0F * draw[lane] - 1.0F; }).value; };
+    return with<&material_constituent::color, &material_constituent::roughness>(
+        body, packed_float3(metal::saturate(float3(body.color) * (1.0F + grain.shade * varied(1)))), metal::saturate(body.roughness + grain.polish * varied(3)));
 }
 
 // --- [INTERIOR]

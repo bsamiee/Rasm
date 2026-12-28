@@ -13,6 +13,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.image_data.sources.tags import Tag
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.dialogs import Popup
@@ -22,30 +23,29 @@ from rasm.addons.commands.results import Answer, Done, Unchanged
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Acquisitions, Declaration
 from rasm.addons.settings.attachments import Attached
-from rasm.datablocks.ids.references import Handle
-from rasm.datablocks.rna.enums import enum_choices
-from rasm.datablocks.rna.paths import rooted
-from rasm.datablocks.rna.properties import annotated
+from rasm.datablocks.ids.references import IdReference
+from rasm.datablocks.rna.definitions import annotated
+from rasm.datablocks.rna.enums import enum_items
+from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.writes import written
-from rasm.editors.drawing.handlers import HandlerRefresh
+from rasm.editors.drawing.overlays import HandlerTrigger
 from rasm.editors.elements.gizmos.groups import Gizmo, GizmoGroup
-from rasm.editors.images.regions import FrameRegion, QuadEdit
-from rasm.editors.images.views import displayed_aspect, framed, HANDLE
+from rasm.editors.icons import Icon
+from rasm.editors.image_editor.quads import Corners, HANDLE_SCALE, QuadEdit, QuadHandles
+from rasm.editors.image_editor.viewers import image_aspect, image_rect
 from rasm.editors.layout.buttons import OperatorButton
 from rasm.editors.layout.containers import grouped
 from rasm.editors.layout.controls import Property
 from rasm.editors.layout.members import Member
 from rasm.editors.layout.rows import Layout, RowContent
-from rasm.editors.resources.icons import Icon
-from rasm.image_data.sources.tags import Tag
 from rasm.nodes.controls.images import Generated
 from rasm.rasters.color.calibration import Colors
 from rasm.rasters.color.charts import ChartPlacement, Clipped, Finding, PublishedChart, Reversed, Skewed, Wide
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.geometry.frames import Quad, StMap
 from rasm.rasters.geometry.panoramas import PanoramaView
-from rasm.records.faults import Fault, joined, Outcome, Reason
-from rasm.records.stores import content_hash
+from rasm.records.faults import combined, Fault, Outcome, Reason
+from rasm.records.hashes import content_hash
 from rasm.render_sessions.calibration.patches import ChartImage, Charting, Need, PlacedChart
 from rasm.render_sessions.review.history import RenderHistory
 
@@ -71,7 +71,7 @@ class ChartFraming(bpy.types.PropertyGroup):
 class Flipping(bpy.types.PropertyGroup):
     """Flip axis."""
 
-    mirror: Annotated[str, bpy.props.EnumProperty(name="Mirror", description="Patch order mirror axis", items=enum_choices(Mirror))]
+    mirror: Annotated[str, bpy.props.EnumProperty(name="Mirror", description="Patch order mirror axis", items=enum_items(Mirror))]
 
 
 class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
@@ -133,7 +133,7 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             return placement.bind(lambda held: self.charting.placed.write(chart.struct(image), PlacedChart(placement=held)))
 
         images = self.charting.shown(call.identity, call.context).to_result_with(partial(Fault.of, Reason.ABSENT, call.context.space_data, member="image"))
-        return joined(placed, images, self.charting.charts.bound(call.identity), displayed_aspect(call.context)).map(lambda _: Done())
+        return combined(images, self.charting.charts.bound(call.identity), image_aspect(call.context)).bind(placed).map(lambda _: Done())
 
     def sample_chart(self, call: Call[Empty]) -> Outcome[Answer]:
         """Measure each patch's mean color, reporting the chart's placement findings."""
@@ -159,7 +159,7 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 notes = (("INFO", f"Sampled {image.name}"), *(("WARNING", described(finding, record.placement.chart)) for finding in findings.default_value(())))
                 return self.charting.placed.write(chart.struct(image), revised).map(lambda _: Done(notes=notes))
 
-            return joined(saved, means.map(lambda measured: measured[1]), displayed_aspect(call.context).bind(record.placement.findings))
+            return combined(means.map(lambda measured: measured[1]), image_aspect(call.context).bind(record.placement.findings)).bind(saved)
 
         return self.located(call.identity, call.context).bind(lambda found: RenderHistory.image(call.identity, found[0], config, raw=True).bind(lambda file: kept(*found, file)))
 
@@ -170,13 +170,13 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def reset_chart(self, call: Call[Empty], _image: bpy.types.Image, record: PlacedChart) -> Outcome[PlacedChart]:
         """Reset chart layout."""
-        return displayed_aspect(call.context).map(lambda ratio: record.positioned(self.charting.centered(record.placement.chart, ratio, record.placement.panorama)))
+        return image_aspect(call.context).map(lambda ratio: record.positioned(self.charting.centered(record.placement.chart, ratio, record.placement.panorama)))
 
     @staticmethod
     def leave_view(call: Call[Empty], image: bpy.types.Image, record: PlacedChart) -> Outcome[PlacedChart]:
         """Show panorama holding chart."""
         return (
-            rooted(bpy.types.SpaceImageEditor, call.context)
+            context_member(call.context, bpy.types.SpaceImageEditor)
             .bind(lambda space: written(space, ("image",), image))
             .map(lambda _: record.positioned(msgspec.structs.replace(record.placement, panorama=None)))
         )
@@ -196,10 +196,10 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Center chart in visible frame."""
 
         def middle(region: bpy.types.Region) -> NDArray[numpy.float64]:
-            frame = framed(region)
+            frame = image_rect(region)
             return numpy.array(((region.width / 2 - frame.x) / frame.width, (region.height / 2 - frame.y) / frame.height, 1.0), numpy.float64)
 
-        return rooted(bpy.types.Region, call.context).map(lambda region: samples + (middle(region) - samples.mean(axis=0)) * (1.0, 1.0, 0.0))
+        return context_member(call.context, bpy.types.Region).map(lambda region: samples + (middle(region) - samples.mean(axis=0)) * (1.0, 1.0, 0.0))
 
     def view_chart(self, call: Call[ChartFraming]) -> Outcome[Answer]:
         """Show panorama chart in a rectilinear view."""
@@ -219,7 +219,7 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 return (
                     self.charting.placed
                     .write(chart.struct(image), record.positioned(placement))
-                    .bind(lambda _: rooted(bpy.types.SpaceImageEditor, call.context))
+                    .bind(lambda _: context_member(call.context, bpy.types.SpaceImageEditor))
                     .bind(lambda space: written(space, ("image",), made))
                     .map(lambda _: done)
                 )
@@ -289,13 +289,13 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         def captured(image: bpy.types.Image, record: PlacedChart, chart: Attached[ChartImage], _shown: bpy.types.Image) -> Option[QuadEdit]:
             def editing(initial: Quad) -> QuadEdit:
-                owner = Handle.of(image)
+                owner = IdReference.of(image)
 
-                def write(quad: Quad) -> Outcome[None]:
-                    changed = record if quad == initial else record.positioned(record.placement.realigned(quad))
+                def write(corners: Corners) -> Outcome[None]:
+                    changed = record if corners == initial.corners else record.positioned(record.placement.realigned(Quad(corners=corners)))
                     return owner.resolve().bind(lambda live: self.charting.placed.write(chart.struct(live), changed))
 
-                return QuadEdit(quad=initial, write=write)
+                return QuadEdit(corners=initial.corners, write=write)
 
             return record.placement.viewed.map(editing)
 
@@ -305,7 +305,7 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Places a flip button at the middle of the shown chart's edge between two corners."""
         return self.quad(identity, context).map(
             lambda found: found.bind(
-                lambda quad: option.of_optional(context.region).map(framed).map(lambda frame: quad.samples[list(corners), :2].mean(axis=0) * (frame.width, frame.height) + (frame.x, frame.y))
+                lambda quad: option.of_optional(context.region).map(image_rect).map(lambda frame: quad.samples[list(corners), :2].mean(axis=0) * (frame.width, frame.height) + (frame.x, frame.y))
             ).map(lambda at: Matrix.Translation((*at, 0.0)))
         )
 
@@ -354,7 +354,7 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 place=partial(self.edge, identity, corners),
                 bind=(Placement(self.flipping, {"mirror": mirror.name}),),
                 icon=Some(icon),
-                properties={"scale_basis": HANDLE, "draw_options": frozenset({"OUTLINE", "BACKDROP"})},
+                properties={"scale_basis": HANDLE_SCALE, "draw_options": frozenset({"OUTLINE", "BACKDROP"})},
                 role=lambda ui: (ui.wcol_tool.inner, ui.wcol_tool.inner_sel),
             )
             for mirror, icon, corners in self.mirrors
@@ -363,13 +363,13 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             *self.sampling_commands,
             self.flipping,
             *self.framing_commands,
-            FrameRegion(
+            QuadHandles(
                 key="chart_corners",
                 read=partial(self.quad_edit, identity),
                 transform=frozenset({"TRANSLATE", "ROTATE", "SCALE"}),
                 corners=True,
                 shown=imaged,
-                refreshes=(HandlerRefresh(handlers=bpy.app.handlers.depsgraph_update_post, ids=(bpy.types.Scene, bpy.types.Image)),),
+                triggers=(HandlerTrigger(ids=(bpy.types.Scene, bpy.types.Image)),),
             ),
             GizmoGroup(key="chart", space="IMAGE_EDITOR", read=lambda context: Ok(Some(context)), gizmos=flips, condition=Some(imaged)),
         )

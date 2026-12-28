@@ -1,5 +1,6 @@
-#include "graphics/shading/aperture.h"
-#include "graphics/shading/grid.h"
+#include "graphics/imaging/camera/aperture.h"
+#include "graphics/shading/kernel.h"
+#include "graphics/shading/random/sequences.h"
 #include "sky.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -43,7 +44,7 @@ static inline auto endpoints(const uint2 pixel, const Table table) -> float2 {
     const auto sunlight = [&](const float3 point) { return solar_transport(point, sun, medium, depth); };
     const auto average = fold(Steps<directions>(), metal::float2x3(0.0F), [&](const uint index, const metal::float2x3 held) {
         const float latitude = 2.0F * (float(index) + 0.5F) / float(directions) - 1.0F;
-        const float3 ray = hemisphere_direction(latitude, 2.0F * metal::fract(float(index) * (math_golden_angle / math_tau)));
+        const float3 ray = hemisphere_direction(latitude, 2.0F * golden_sequence(index));
         const auto seen = [&](const auto direct, const float diffuse) {
             return sky_radiance(origin, ray, INFINITY, sun, medium, 16U, float2(shading::isotropic_phase), direct, even(diffuse)).radiance;
         };

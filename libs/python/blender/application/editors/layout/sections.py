@@ -17,11 +17,10 @@ from rasm.addons.commands.placements import PopupKind, PopupTarget
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import acquired_rows, Acquisitions, Declaration
 from rasm.addons.settings.attachments import Attached
-from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.conditions import Condition, satisfied
-from rasm.datablocks.rna.paths import context_path, is_collection, rna_definition, root_in, Struct, struct_at
-from rasm.datablocks.rna.properties import annotated
-from rasm.datablocks.snapshots.storage import Host
+from rasm.datablocks.rna.definitions import annotated
+from rasm.datablocks.rna.structs import BpyStruct, context_member, is_collection, path_from_context, rna_definition, struct_at
+from rasm.datablocks.snapshots.storage import PropertyOwner
 from rasm.editors.layout.buttons import Opens, OperatorButton
 from rasm.editors.layout.controls import draw_panel, Property
 from rasm.editors.layout.lists.items import ItemList
@@ -30,7 +29,8 @@ from rasm.editors.layout.presets import StoreCommand
 from rasm.editors.layout.rows import joined_draws, realized, Row, RowContent, RowDraw
 from rasm.editors.layout.stores import Replacement, Store
 from rasm.records.faults import combined, Outcome
-from rasm.records.fields import label
+from rasm.records.fields import Identifier
+from rasm.records.names import label
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -38,7 +38,7 @@ DEFAULT_CONTEXT: Final = msgspec.convert(bpy.app.translations.contexts.default, 
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Holders = Callable[[Struct, bpy.types.Context], tuple[Struct, ...]]
+type Holders = Callable[[BpyStruct, bpy.types.Context], tuple[BpyStruct, ...]]
 type StoreDraws = tuple[RowDraw, Callable[[RowDraw], RowDraw]]
 
 
@@ -71,7 +71,7 @@ class Items(msgspec.Struct, frozen=True, kw_only=True):
 class Section(msgspec.Struct, frozen=True, kw_only=True):
     """Rows under a header over the holder `holder` reaches from the drawing holder, drawn as a panel or layout panel."""
 
-    key: Key
+    key: Identifier
     title: Option[str] = NOTHING
     description: str | None = None
     rows: tuple[RowContent, ...] = ()
@@ -133,14 +133,8 @@ class Section(msgspec.Struct, frozen=True, kw_only=True):
         """Binds one set of header, body and holder callbacks for any panel placement."""
         enable = self.enable.map(lambda member: member.realized(identity, bpy.types.BoolProperty).map(Some)).default_value(Ok(NOTHING))
         store = self.store.map(lambda held: stored(held, identity).map(Some)).default_value(Ok(NOTHING))
-        return combined(
-            partial(self._arrange, identity.identifier(self.key)),
-            enable,
-            store,
-            realized(self.header, identity),
-            realized(self.rows, identity),
-            realized(self.absent, identity),
-            self._holding(identity),
+        return combined(enable, store, realized(self.header, identity), realized(self.rows, identity), realized(self.absent, identity), self._holding(identity)).map(
+            partial(self._arrange, identity.identifier(self.key))
         )
 
     def _holding(self, identity: Identity) -> Outcome[Holders]:
@@ -161,25 +155,25 @@ class Section(msgspec.Struct, frozen=True, kw_only=True):
         items = self.holder.to_optional()
         title = self.label
 
-        def enabled_at(holder: Struct, context: bpy.types.Context) -> Option[At]:
+        def enabled_at(holder: BpyStruct, context: bpy.types.Context) -> Option[At]:
             return enable.bind(lambda bound: bound.at(holder, context))
 
-        def available(layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> bool:
+        def available(layout: bpy.types.UILayout, holder: BpyStruct, context: bpy.types.Context) -> bool:
             return bool(layout.active) and satisfied(self.condition, context, Some(holder))
 
-        def conditioned(draw: RowDraw, layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
+        def conditioned(draw: RowDraw, layout: bpy.types.UILayout, holder: BpyStruct, context: bpy.types.Context) -> None:
             layout.active = available(layout, holder, context)
             draw(layout, holder, context)
 
-        def draw_body(layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
+        def draw_body(layout: bpy.types.UILayout, holder: BpyStruct, context: bpy.types.Context) -> None:
             layout.use_property_split = layout.use_property_decorate = self.split
             layout.active = available(layout, holder, context) and enabled_at(holder, context).starmap(getattr).default_value(value=True)
             contents(layout, holder, context)
 
-        def draw_enable(layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
+        def draw_enable(layout: bpy.types.UILayout, holder: BpyStruct, context: bpy.types.Context) -> None:
             seq.iter(lambda at: layout.prop(at[0], at[1], text=""))(enabled_at(holder, context).to_list())
 
-        def headed(caption: str, layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context, *, translate: bool) -> None:
+        def headed(caption: str, layout: bpy.types.UILayout, holder: BpyStruct, context: bpy.types.Context, *, translate: bool) -> None:
             draw_enable(layout, holder, context)
             layout.label(text=caption, text_ctxt=self.translation_context, translate=translate)
             if has_header:
@@ -187,7 +181,7 @@ class Section(msgspec.Struct, frozen=True, kw_only=True):
                 right.alignment = "RIGHT"
                 joined_draws(tools, right.row(align=True), holder, context)
 
-        def panel(layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
+        def panel(layout: bpy.types.UILayout, holder: BpyStruct, context: bpy.types.Context) -> None:
             heading = rna_definition(holder).name_property if isinstance(items, Items) else None
             caption = str(getattr(holder, heading.identifier)) if heading is not None else title
             match items:
@@ -198,7 +192,7 @@ class Section(msgspec.Struct, frozen=True, kw_only=True):
                     layouts = layout.panel(key, default_closed=not self.opened)
             draw_panel((partial(conditioned, partial(headed, caption, translate=heading is None)), draw_body), layouts, holder, context)
 
-        def draw_preset(layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
+        def draw_preset(layout: bpy.types.UILayout, holder: BpyStruct, context: bpy.types.Context) -> None:
             joined_draws(tools, layout.row(align=True), holder, context)
 
         shown = partial(draw_holders, reach, panel, absent)
@@ -230,7 +224,7 @@ class SectionDraws:
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def draw_holders(reach: Holders, draw: RowDraw, absent: RowDraw | None, layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context, /) -> None:
+def draw_holders(reach: Holders, draw: RowDraw, absent: RowDraw | None, layout: bpy.types.UILayout, holder: BpyStruct, context: bpy.types.Context, /) -> None:
     """Draws over the reached holders or draws the absence content over the original holder."""
     match reach(holder, context):
         case () if absent is not None:
@@ -247,18 +241,16 @@ def stored(store: Store, identity: Identity) -> Outcome[StoreDraws]:
 
     def bound(found: Option[ResolvedMember]) -> Outcome[StoreDraws]:
         return store.attachment.bound(identity).bind(
-            lambda attached: combined(
-                lambda buttons, fields: (partial(placed, attached, found, buttons, None), lambda rows: partial(placed, attached, found, fields, rows)),
-                realized(buttons, identity),
-                realized(field_rows(attached.form, store.attachment.key, store.fields), identity),
+            lambda attached: combined(realized(buttons, identity), realized(field_rows(attached.form, store.attachment.key, store.fields), identity)).map(
+                lambda buttons, fields: (partial(placed, attached, found, buttons, None), lambda rows: partial(placed, attached, found, fields, rows))
             )
         )
 
     def placed(
-        attached: Attached[bpy.types.PropertyGroup], found: Option[ResolvedMember], draw: RowDraw, rows: RowDraw | None, layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context
+        attached: Attached[bpy.types.PropertyGroup], found: Option[ResolvedMember], draw: RowDraw, rows: RowDraw | None, layout: bpy.types.UILayout, holder: BpyStruct, context: bpy.types.Context
     ) -> None:
-        host: Option[Host] = found.map(lambda held: held.at(holder, context).bind(lambda at: Some(value) if isinstance(value := getattr(*at), owner) else NOTHING)).default_with(
-            lambda: Some(holder) if isinstance(holder, owner) else root_in(owner, context)
+        host: Option[PropertyOwner] = found.map(lambda held: held.at(holder, context).bind(lambda at: Some(value) if isinstance(value := getattr(*at), owner) else NOTHING)).default_with(
+            lambda: Some(holder) if isinstance(holder, owner) else context_member(context, owner).to_option()
         )
 
         if isinstance(host, Some):
@@ -281,7 +273,7 @@ def sections_in(rows: Iterable[object]) -> Iterator[Section]:
     return (found for row in rows for found in chain((row,) if isinstance(row, Section) else (), sections_in(row.children) if isinstance(row, Container) else ()))
 
 
-def field_rows(struct: type[Struct], key: Key, replacements: Mapping[str, Replacement] = MappingProxyType({})) -> tuple[RowContent, ...]:
+def field_rows(struct: type[BpyStruct], key: Identifier, replacements: Mapping[str, Replacement] = MappingProxyType({})) -> tuple[RowContent, ...]:
     """Rows over the properties a struct class declares, hidden ones left out, and the custom properties block of `ID` structs."""
 
     def field(name: str, deferred: bpy.props._PropertyDeferred) -> tuple[RowContent, ...]:
@@ -304,12 +296,12 @@ def field_rows(struct: type[Struct], key: Key, replacements: Mapping[str, Replac
     return (*declared, *((Section(key=f"{key}_custom_properties", title=Some(rna_prop_ui.PropertyPanel.bl_label), rows=(partial(customized, struct),)),) if custom else ()))
 
 
-def customized(struct: type[Struct], layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
+def customized(struct: type[BpyStruct], layout: bpy.types.UILayout, holder: BpyStruct, context: bpy.types.Context) -> None:
     """Draws the holder's custom properties through the host's property block, over the context path that reaches it."""
-    seq.iter(lambda member: rna_prop_ui.draw(layout, context, member, struct))(context_path(holder).to_list())
+    seq.iter(lambda member: rna_prop_ui.draw(layout, context, member, struct))(path_from_context(holder).to_list())
 
 
-def held_structs[P: bpy.types.Property](bound: ResolvedMember[P], holder: Struct, context: bpy.types.Context) -> tuple[Struct, ...]:
+def held_structs[P: bpy.types.Property](bound: ResolvedMember[P], holder: BpyStruct, context: bpy.types.Context) -> tuple[BpyStruct, ...]:
     """Struct the bound pointer reaches from the holder, or each item of the bound collection."""
     found = bound.at(holder, context).bind(lambda at: struct_at(at[0], at[1:])).to_optional()
     return tuple(found) if is_collection(found) else () if found is None else (found,)

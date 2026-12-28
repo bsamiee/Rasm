@@ -1,0 +1,7 @@
+{
+    "material_rising_damp": {
+        "old_wall": { "height": 0.7, "foot": 1.5, "wander": 0.12, "reach": 1.1, "fringe": 0.16, "band": 0.09, "salt": 0.0003, "crumbling": 0.005, "softening": 0.6, "patchiness": 0.7, "patch": 0.14, "color": [0.8, 0.79, 0.75], "hiding": 20000.0, "seed": 5 },
+        "salted_plinth": { "base": "old_wall", "height": 0.35, "wander": 0.06, "salt": 0.0009, "crumbling": 0.002, "softening": 0.3 },
+        "damp_line": { "base": "old_wall", "salt": 0.00006, "crumbling": 0.0, "softening": 0.0 }
+    }
+}

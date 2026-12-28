@@ -6,12 +6,12 @@
 #include <stdint.h>
 #endif
 
-#include "graphics/shading/color.h"
+#include "graphics/shading/camera.h"
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/projections.h"
 #ifdef __METAL_VERSION__
-#include "graphics/shading/transport.h"
+#include "graphics/shading/light/transport.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -63,7 +63,7 @@ struct Air_sample {
     float aerosol;
     float3 absorption;
 
-    auto medium() const -> shading::Medium { return {absorption, rayleigh + aerosol, float3(0.0F)}; }
+    auto medium() const -> shading::Medium<> { return {absorption, rayleigh + aerosol, float3(0.0F)}; }
 };
 
 static inline auto tangent_length(const float radius, const float boundary) -> float { return metal::precise::sqrt(metal::max(0.0F, shading::difference_of_squares(radius, boundary))); }
@@ -143,13 +143,13 @@ static inline auto air_path(const float projection, const shading::Ray_interval 
 template <typename Direct, typename Diffuse>
 [[gnu::always_inline]] static inline auto sky_radiance(
     const float3 origin, const float3 ray, const float farthest, const float3 sun, const shader_sky_medium medium, const uint samples, const float2 phases, const Direct direct, const Diffuse diffuse)
-    -> shading::Transported {
+    -> shading::Transported<> {
     const float radius = metal::precise::length(origin);
     const float projection = metal::dot(origin, ray);
     const float ground = ground_distance(radius, projection, medium.planet_radius);
     const shading::Ray_interval shell = shading::sphere_interval(radius, projection, medium.planet_radius + medium.atmosphere_height);
     const auto air = [&](const float place) { return air_sample(altitude_along(radius, projection, place, medium.planet_radius), medium); };
-    const auto source = [&](const shading::Medium, const shading::Segment segment) {
+    const auto source = [&](const auto, const auto segment) {
         const Air_sample here = air(segment.place);
         const float3 point = origin + ray * segment.place;
         return (direct(point) * (here.rayleigh * phases.x + here.aerosol * phases.y) + diffuse(point) * here.medium().scattering) * segment.attenuated();
@@ -192,7 +192,7 @@ struct Atmosphere {
     }
 
     template <typename Open>
-    auto between(const float3 origin, const float3 ray, const float farthest, const uint samples, const Open open) const -> shading::Transported {
+    auto between(const float3 origin, const float3 ray, const float farthest, const uint samples, const Open open) const -> shading::Transported<> {
         const float3 sun = air.sun;
         const float cosine = metal::dot(ray, sun);
         const float2 phases(shading::draine(cosine, {0.0F, 1.0F}), shading::draine(cosine, {air.medium.aerosol_asymmetry, 0.0F}));

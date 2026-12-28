@@ -1,5 +1,6 @@
-#include "graphics/effects/marks.h"
-#include "graphics/effects/viewport_operations.h"
+#include "graphics/effects/viewport.h"
+#include "graphics/shading/fields/coverage.h"
+#include "graphics/viewport/view.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

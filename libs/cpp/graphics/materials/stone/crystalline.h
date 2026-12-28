@@ -67,6 +67,11 @@ typedef struct ROLE(substance, 0.3F) material_crystalline {
 
 #ifdef __METAL_VERSION__
 
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/surfaces/properties.h"
+
 struct Parting {
     float opened;
     float turn;

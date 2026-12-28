@@ -1,0 +1,3 @@
+id: cpp-c-function
+language: cpp
+rule: { inside: { stopBy: end, kind: linkage_specification, has: { field: value, regex: '^"C"$' }, inside: { kind: preproc_ifdef, has: { field: name, regex: '^__cplusplus$' } } } }

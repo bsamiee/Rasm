@@ -8,7 +8,7 @@ from typing import Final, Literal
 import bpy
 
 from rasm.nodes.trees.traversal import SocketOccurrence, upstream
-from rasm.records.trees import reached
+from rasm.records.traversal import reachable
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -45,7 +45,7 @@ def strengths(material: bpy.types.Material, /, *, target: Literal["ALL", "EEVEE"
         )
 
     roots = (SocketOccurrence(socket) for socket in output.inputs if isinstance(socket, bpy.types.NodeSocketShader) and socket.enabled and not socket.is_unavailable)
-    return tuple(dict.fromkeys(pair for occurrence in reached(roots, expanded) if followed(occurrence) is None for pair in emitted(occurrence)))
+    return tuple(dict.fromkeys(pair for occurrence in reachable(roots, expanded) if followed(occurrence) is None for pair in emitted(occurrence)))
 
 
 def emitting(item: bpy.types.Object) -> bool:

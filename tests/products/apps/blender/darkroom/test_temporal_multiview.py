@@ -15,7 +15,7 @@ from rasm.blender_host.plugin import Installed
 from rasm.render_jobs.queues.inventory import RenderQueue
 from rasm.render_jobs.queues.progress import Progress
 from rasm.render_jobs.workers.commands import HostCommands
-from rasm.render_jobs.workers.supervision import LocalMachine, Run
+from rasm.render_jobs.workers.supervision import Machine, Run
 from rasm.render_sessions.queues.plans import RenderScope
 from rasm.testing.outcomes import settled
 
@@ -30,14 +30,14 @@ def test_sparse_and_dense_temporal_deliveries_match_across_layers_and_stereo_vie
     camera_scene: bpy.types.Scene,
     motion_scene: tuple[bpy.types.Object, Mapping[int, tuple[int, int, float]]],
     blender_artifacts: Path,
-    prepare_queue: Callable[[Path, RenderScope, LocalMachine], tuple[RenderQueue, Run, HostCommands]],
+    prepare_queue: Callable[[Path, RenderScope, Machine], tuple[RenderQueue, Run, HostCommands]],
 ) -> None:
     """Sparse and dense delivery pixels match across two layers and stereo views."""
     layer = bpy.context.view_layer
     assert layer is not None
     succeeded = installed(Progress.__module__).Ending.SUCCEEDED
     scope = RenderScope.SCENE
-    machine = installed.symbol(LocalMachine)(retries=0, sampled=False)
+    machine = installed.symbol(Machine)(retries=0, sampled=False)
 
     configure_cycles_cpu(camera_scene, threads=2)
     quad, _ = motion_scene
@@ -73,7 +73,7 @@ def test_sparse_and_dense_temporal_deliveries_match_across_layers_and_stereo_vie
         camera_scene.frame_start, camera_scene.frame_end, camera_scene.frame_step = (frames.start, frames[-1], frames.step)
         camera_scene.frame_set(frames.start)
         queue, run, host = prepare_queue(source, scope, machine)
-        progress = settled(installed(LocalMachine.__module__).supervise(run, queue, host, timedelta(seconds=1)))
+        progress = settled(installed(Machine.__module__).supervise(run, queue, host, timedelta(seconds=1)))
         assert progress.ending is succeeded, progress
 
         root = output / source.stem

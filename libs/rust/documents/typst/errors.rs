@@ -10,29 +10,26 @@ use merman::RenderError;
 #[cfg(feature = "diagrams")]
 use merman::svg::export::NativeFontError;
 use read_fonts::ReadError;
-use rmp_serde::{decode, encode};
+use serde_core::de::value::Error;
+use serde_path_to_error::Segment;
 use typst_library::diag::FileError;
 use typst_syntax::{FileId, VirtualPath};
 use typst_syntax::package::PackageSpec;
 
 use crate::diagnostics::Diagnostic;
-use crate::{Project, Sources};
+use crate::{Match, Project, Sources};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(derive_more::Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum TypstError {
-    #[error("cannot encode {}", transfer_subject(*element))]
-    Serialize {
-        element: Option<usize>,
-        source: serde_path_to_error::Error<encode::Error>,
-    },
-    #[error("cannot decode {}", transfer_subject(*element))]
-    Deserialize {
-        element: Option<usize>,
-        source: serde_path_to_error::Error<decode::Error>,
-    },
+    #[error("cannot encode document inputs")]
+    Serialize { source: serde_path_to_error::Error<serde_content::Error> },
+    #[error("cannot convert document inputs{}", input_path(path))]
+    Input { path: Vec<Segment>, source: Error },
+    #[error("cannot decode queried element {}", element.value)]
+    Deserialize { element: Box<Match<usize>>, source: serde_path_to_error::Error<Error> },
 
     #[error("cannot read font buffer {index}{}", fmt::from_fn(|formatter| match face {
         Some(face) => write!(formatter, " face {face}"),
@@ -52,6 +49,15 @@ pub enum TypstError {
     #[cfg(feature = "ide")]
     #[error("cannot format {file:?}")]
     Format { file: FileId, source: typstyle_core::Error },
+    #[cfg(feature = "ide")]
+    #[error("the revision containing {file:?} changed after reference lookup")]
+    Stale { file: FileId },
+    #[cfg(feature = "ide")]
+    #[error("{name:?} cannot be used as a {kind:?} identifier")]
+    Identifier { name: String, kind: typst_syntax::SyntaxMode },
+    #[cfg(feature = "ide")]
+    #[error("renaming to {name:?} would change the binding at {span:?}")]
+    Capture { name: String, span: typst_syntax::Span },
 
     #[error("{report}")]
     Diagnostics {
@@ -85,16 +91,19 @@ pub enum TypstError {
     #[cfg(feature = "diagrams")]
     #[error("cannot render diagram {} in {:?}", block.index + 1, block.file)]
     Diagram { block: crate::diagrams::BlockId, source: Arc<RenderError> },
-    #[cfg(feature = "diagrams")]
-    #[error("cannot read diagram source {file:?}")]
-    DiagramSource { file: FileId, source: FileError },
 }
 
 // --- [FORMATTING] ----------------------------------------------------------------------
 
-fn transfer_subject(element: Option<usize>) -> impl fmt::Display {
-    fmt::from_fn(move |formatter| match element {
-        Some(index) => write!(formatter, "queried element {index}"),
-        None => formatter.write_str("document inputs"),
+fn input_path(path: &[Segment]) -> impl fmt::Display {
+    fmt::from_fn(move |formatter| match path {
+        [] => Ok(()),
+        [first, rest @ ..] => {
+            write!(formatter, " at {first}")?;
+            rest.iter().try_for_each(|segment| match segment {
+                Segment::Seq { .. } => write!(formatter, "{segment}"),
+                _ => write!(formatter, ".{segment}"),
+            })
+        }
     })
 }

@@ -126,9 +126,14 @@ static_assert(sizeof(metal_step_window) == 8U && alignof(metal_step_window) == 4
 }
 #endif
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 #ifdef __METAL_VERSION__
+
+struct Ray {
+    float3 origin;
+    float3 direction;
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [RECORDS]
 
@@ -154,32 +159,6 @@ template <typename T>
 static inline auto safe_div(const T numerator, const T denominator, const T fallback = T(0)) -> T {
     const auto valid = metal::abs(denominator) > FLT_MIN;
     return metal::select(fallback, numerator / metal::select(T(1), denominator, valid), valid);
-}
-
-namespace shading {
-
-template <typename T>
-static inline auto survival_integral(const T depth, const T transmission) -> T {
-    const T shallow = metal::fma(depth, metal::fma(depth, T(1.0F / 6.0F), T(-0.5F)), T(1.0F));
-    const T thick = (T(1.0F) - transmission) / metal::max(depth, T(FLT_MIN));
-    return metal::select(thick, shallow, depth < T(0.01F));
-}
-
-template <typename T>
-static inline auto survival_integral(const T depth) -> T {
-    return survival_integral(depth, metal::exp(-depth));
-}
-
-template <typename T>
-static inline auto removed_share(const T depth, const T transmission) -> T {
-    return metal::select(T(1.0F) - transmission, depth * survival_integral(depth, transmission), depth < T(0.01F));
-}
-
-template <typename T>
-static inline auto removed_share(const T depth) -> T {
-    return removed_share(depth, metal::exp(-depth));
-}
-
 }
 
 template <typename T>
@@ -210,13 +189,6 @@ static inline auto periodic_box_average(const float phase, const float span, con
 }
 
 template <typename T>
-static inline auto wave_response(const T periods) -> T {
-#pragma METAL fp math_mode(safe)
-    const auto finite = metal::isfinite(periods);
-    return metal::select(T(finite), M_1_PI_F * metal::sinpi(periods) / periods, finite && periods != T(0.0F));
-}
-
-template <typename T>
 static inline auto smootherstep(const T t) -> T {
     return t * t * t * (t * (6.0F * t - 15.0F) + 10.0F);
 }
@@ -232,6 +204,21 @@ template <typename Field>
 }
 
 // --- [GEOMETRY]
+
+template <typename Height>
+[[gnu::always_inline]] static inline auto height_slope(const Height height) -> float2 {
+    const float own = height(int2(0));
+    const auto rise = [&](const int2 step) {
+        const float2 change(height(step) - own, own - height(-step));
+        const bool2 held = metal::isfinite(change);
+        return safe_div(metal::dot(metal::select(float2(0.0F), change, held), float2(1.0F)), metal::dot(float2(held), float2(1.0F)));
+    };
+    return float2(rise(int2(1, 0)), rise(int2(0, 1)));
+}
+
+static inline auto slope_normal(const float2 slope) -> float3 { return safe_normalize(float3(-slope, 1.0F)); }
+
+static inline auto normal_slope(const float3 normal) -> float2 { return safe_div(-normal.xy, float2(normal.z)); }
 
 static inline auto bearing(const float angle) -> float2 {
     float cosine;
@@ -265,23 +252,6 @@ static inline auto segment_offset(const float2 point, const float2 start, const 
     return reach - edge * (squared > 0.0F ? metal::saturate(metal::dot(reach, edge) / squared) : 0.0F);
 }
 
-template <typename T>
-static inline auto disc_coverage(const T diameter, const float aspect) -> T {
-    const float height = metal::abs(aspect);
-    const T radius = metal::clamp(diameter, T(0.0F), T(metal::length(float2(1.0F, height))));
-    const auto chord = [&](const T distance) { return metal::sqrt(metal::max(radius - distance, T(0.0F)) * (radius + distance)); };
-    const T reach = metal::min(radius, T(1.0F));
-    const T knee = metal::min(chord(T(height)), reach);
-    const auto integrated = [&] {
-        const T low = chord(knee);
-        const T high = chord(reach);
-        const T angle = metal::precise::atan2(low * reach - knee * high, low * high + knee * reach);
-        const T area = knee + safe_div(high * reach - low * knee + radius * radius * angle, T(2.0F * height));
-        return metal::select(metal::saturate(area), reach, knee >= reach);
-    };
-    return metal::all(knee >= reach) ? reach : integrated();
-}
-
 namespace shading {
 
 static inline auto sample_position(const uint2 position) -> float2 { return float2(position) + 0.5F; }
@@ -290,94 +260,49 @@ static inline auto sample_position(const uint2 position) -> float2 { return floa
 
 static inline auto pixel_offset(const uint2 position, const float2 extent) -> float2 { return shading::sample_position(position) - extent / 2.0F; }
 
-static inline auto device_point(const uint2 position, const float2 extent) -> float2 { return pixel_offset(position, extent) * (float2(2.0F, -2.0F) / extent); }
+// --- [PLANES_AND_BASES]
 
-// --- [DISCRETE_SELECTION]
+namespace shading {
 
-template <auto First, auto... Rest, typename Code, typename Then>
-[[gnu::always_inline]] static inline auto chosen(const Code code, const Then then) {
-    if constexpr (sizeof...(Rest) == 0) {
-        return then(metal::integral_constant<decltype(First), First>{});
-    } else {
-        return code == First ? then(metal::integral_constant<decltype(First), First>{}) : chosen<Rest...>(code, then);
-    }
+static inline auto plane_uv(const float3 origin, const float3 across, const float3 up, const float3 point) -> float2 {
+    return float2(metal::dot(point - origin, across), metal::dot(point - origin, up));
 }
 
-// --- [ITERATION]
-
-template <uint Most>
-struct Steps {
-    uint count = Most;
-
-    constexpr Steps() = default;
-
-    explicit constexpr Steps(const uint wanted)
-        : count(wanted < Most           ? wanted
-                : wanted <= 0x7FFFFFFFU ? Most
-                                        : 0U) {}
-
-    explicit constexpr Steps(const float wanted)
-        : Steps(wanted >= 1.0F ? wanted < float(Most) ? uint(wanted) : Most : 0U) {}
-};
-
-template <uint Most, typename State, typename Step, typename... Continue>
-[[gnu::always_inline]] static inline auto fold(const Steps<Most> steps, State state, const Step step, const Continue... continuing) -> State {
-    const uint rounds = metal::min(steps.count, Most);
-    for (uint index = 0U; index < rounds && (... && continuing(state));) {
-        const uint next = index + 1U;
-        state = step(index, state);
-        index = next;
-    }
-    return state;
+static inline auto plane_hit(const float3 origin, const float3 across, const float3 up, const Ray ray) -> float {
+    const float3 normal = safe_normalize(metal::cross(safe_normalize(across), safe_normalize(up)));
+    const float denominator = metal::dot(normal, ray.direction);
+    return metal::abs(denominator) > FLT_EPSILON * metal::length(ray.direction) ? metal::dot(normal, origin - ray.origin) / denominator : INFINITY;
 }
 
-template <uint Most, typename Body>
-[[gnu::always_inline]] static inline auto each(const Steps<Most> steps, const Body body) -> uint {
-    return fold(steps, 0U, [&](const uint index, const uint) { return (body(index), index + 1U); });
+static inline auto lifted(const float3 point, const float3 normal, const float bias) -> float3 {
+    const float3 reach = metal::abs(point);
+    return point + normal * metal::max(bias, 8.0F * FLT_EPSILON * metal::max3(reach.x, reach.y, reach.z));
 }
 
-template <uint Most, typename State, typename Source, typename Next, typename Step>
-[[gnu::always_inline]] static inline auto fold_sources(const Steps<Most> budget, const Source first, const State start, const Next next, const Step step) -> State {
-    struct Cursor {
-        Source source;
-        uint item;
-        State state;
-    };
-
-    const auto advanced = [&](const uint, const Cursor held) __attribute__((always_inline)) {
-        const auto visited = [&]() __attribute__((always_inline)) { return Cursor{held.source, held.item + 1U, step(held.source, held.item, held.state)}; };
-        const auto entered = [&]() __attribute__((always_inline)) { return Cursor{next(held.source), 0U, held.state}; };
-        return held.item < held.source.count ? visited() : entered();
-    };
-    return fold(budget, Cursor{first, 0U, start}, advanced, [](const Cursor held) { return held.item < held.source.count || held.source.pending(); }).state;
+static inline auto orthogonal_tangent(const float3 normal) -> float3 {
+    const float side = metal::copysign(1.0F, normal.z);
+    const float scale = -normal.x / (side + normal.z);
+    return float3(1.0F + side * normal.x * scale, side * normal.y * scale, -side * normal.x);
 }
 
-template <uint Most, typename State, typename Open, typename Step>
-[[gnu::always_inline]] static inline auto fold_groups(const Steps<Most> budget, const uint groups, const State start, const Open open, const Step step) -> State {
-    struct Group {
-        decltype(open(0U)) opened;
-        uint count;
-        uint next;
-        uint last;
-
-        auto pending() const -> bool { return next < last; }
-    };
-
-    const auto entered = [&](const Group held) __attribute__((always_inline)) {
-        const auto opened = open(held.next);
-        return Group{opened, opened.count, held.next + 1U, held.last};
-    };
-    return fold_sources(
-        budget, Group{{}, 0U, 0U, groups}, start, entered, [&](const Group held, const uint item, const State state) __attribute__((always_inline)) { return step(held.opened, item, state); });
+static inline auto basis(const float3 direction, const float3 preferred = float3(0.0F)) -> metal::float3x3 {
+    const float3 normal = safe_normalize(direction);
+    const float3 axis = metal::any(normal != 0.0F) ? normal : float3(0.0F, 0.0F, 1.0F);
+    const float3 projected = safe_normalize(metal::cross(metal::cross(axis, safe_normalize(preferred)), axis), FLT_EPSILON * FLT_EPSILON);
+    const float3 tangent = metal::any(projected != 0.0F) ? projected : orthogonal_tangent(axis);
+    return metal::float3x3(tangent, metal::cross(axis, tangent), axis);
 }
 
-template <uint Halvings = uint(sizeof(uint) * 8U), typename Predicate>
-static inline auto partition_point(const uint first, const uint last, const Predicate before) -> uint {
-    const auto bisect = [&](const uint, const uint2 span) {
-        const uint middle = metal::hadd(span.x, span.y);
-        return before(middle) ? uint2(middle + 1U, span.y) : uint2(span.x, middle);
-    };
-    return fold(Steps<Halvings>(), uint2(first, last), bisect, [](const uint2 span) { return span.x < span.y; }).x;
+static inline auto inverse_rotated(const float4 turn, const float3 vector) -> float3 { return rotated(float4(-turn.xyz, turn.w), vector); }
+
+static inline auto quaternion_product(const float4 after, const float4 before) -> float4 {
+    return float4(after.w * before.xyz + before.w * after.xyz + metal::cross(after.xyz, before.xyz), after.w * before.w - metal::dot(after.xyz, before.xyz));
+}
+
+static inline auto cap_direction(const float2 bearing, const float offset) -> float3 { return float3(bearing * metal::sqrt(metal::max(0.0F, offset * (2.0F - offset))), 1.0F - offset); }
+
+static inline auto cone_sample(const metal::float3x3 frame, const float cosine, const float azimuth) -> float3 { return frame * cap_direction(bearing(math_tau * azimuth), 1.0F - cosine); }
+
 }
 
 // --- [RESOURCES]
@@ -417,4 +342,7 @@ template <typename Parameters>
 static inline auto payload_after(const device uchar* const record) -> const device uchar* {
     return step_after<Parameters>(record + sizeof(metal_step_header));
 }
+
+#include "numerics/iteration.h"
+#include "numerics/special_functions.h"
 #endif

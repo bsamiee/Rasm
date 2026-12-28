@@ -12,21 +12,23 @@ from expression.extra.result import catch
 import msgspec
 import numpy
 from numpy.typing import NDArray
+from rasm.image_data.pixels.arrays import pixels
 
 from rasm.compositing.effects.inputs import inputs_of
-from rasm.datablocks.errors import HostReason
+from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import definition_at, Native, rna_definition, RnaPath, Struct, struct_at, subclass
+from rasm.datablocks.rna.paths import RnaPath
+from rasm.datablocks.rna.structs import bpy_type, BpyStruct, definition_at, rna_definition, RnaOwner, struct_at
 from rasm.datablocks.rna.values import DTYPES, Value
 from rasm.datablocks.snapshots.capture import Capture
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.image_data.pixels.arrays import pixels
 from rasm.nodes.trees.links import endpoints
 from rasm.nodes.trees.traversal import predecessors
 from rasm.records.faults import accumulated, combined, Fault, Outcome
-from rasm.records.stores import content_hash, ContentHash
-from rasm.records.trees import reached, Tree
+from rasm.records.hashes import content_hash, ContentHash
+from rasm.records.traversal import reachable
+from rasm.records.trees import Tree
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -67,7 +69,7 @@ def content_fingerprint(
 
         return accumulated(captures).bind(combined_parts)
 
-    def references[T](struct: Native, tree: Tree[T, RnaPath, RnaPath]) -> Iterable[bpy.types.ID | None]:
+    def references[T](struct: RnaOwner, tree: Tree[T, RnaPath, RnaPath]) -> Iterable[bpy.types.ID | None]:
         """Returns each block the captured values reference once, in first-seen order, `None` standing for an external file."""
 
         def blocks(path: RnaPath, value: object) -> Iterable[bpy.types.ID | None]:
@@ -87,7 +89,7 @@ def content_fingerprint(
 
         return dict.fromkeys(block for at, held in tree.rows for name, value in held.rows for block in blocks((*at, *name), value))
 
-    def capture(struct: Native, selection: Option[tuple[Descriptor, ...]] = NOTHING) -> Outcome[tuple[Snapshot, Iterable[bpy.types.ID | None]]]:
+    def capture(struct: RnaOwner, selection: Option[tuple[Descriptor, ...]] = NOTHING) -> Outcome[tuple[Snapshot, Iterable[bpy.types.ID | None]]]:
         return Snapshot.capture(struct, selection).map(lambda snapshot: (snapshot, references(struct, snapshot.tree)))
 
     capture_node = cache(capture)
@@ -122,7 +124,7 @@ def content_fingerprint(
                 members = Descriptor.saved(block, lambda prop: prop != bpy.types.Image.bl_rna.properties["pixels"])
                 settings = msgspec.msgpack.encode((block.type, block.is_float))
                 packed = tuple(numpy.frombuffer(file.data, numpy.uint8) for part in block.packed_files for file in option.of_optional(part.packed_file).to_list())
-                return combined(lambda arrays, snapshot: Some(content_hash(bpy.types.Image, snapshot, settings, arrays=(arrays, *packed))), pixels(block), Snapshot.capture(block, Some(members)))
+                return combined(pixels(block), Snapshot.capture(block, Some(members))).map(lambda arrays, snapshot: Some(content_hash(bpy.types.Image, snapshot, settings, arrays=(arrays, *packed))))
 
     @cache
     def linked(link: bpy.types.NodeLink) -> Outcome[tuple[ContentHash, tuple[()]]]:
@@ -142,7 +144,7 @@ def content_fingerprint(
         shapes = option.of_optional(block.shape_keys).to_list() if isinstance(block, bpy.types.Mesh | bpy.types.Curve | bpy.types.Lattice) else []
         keys = tuple(key for shape in shapes for key in shape.key_blocks)
 
-        def parts() -> tuple[tuple[Struct, ...], tuple[bpy.types.Attribute, ...], tuple[NDArray[numpy.bool | numpy.int32 | numpy.float32], ...], tuple[tuple[str, str | None], ...]]:
+        def parts() -> tuple[tuple[BpyStruct, ...], tuple[bpy.types.Attribute, ...], tuple[NDArray[numpy.bool | numpy.int32 | numpy.float32], ...], tuple[tuple[str, str | None], ...]]:
             match block:
                 case bpy.types.Mesh():
                     arrays = (
@@ -221,7 +223,7 @@ def content_fingerprint(
         def valued(descriptor: Descriptor) -> bool:
             match descriptor.prop:
                 case bpy.types.CollectionProperty(fixed_type=fixed) | bpy.types.PointerProperty(fixed_type=fixed):
-                    return fixed is not None and (fixed.identifier == bpy.types.ID.__name__ or subclass(bpy.types.ID, fixed.identifier).is_ok())
+                    return fixed is not None and (fixed.identifier == bpy.types.ID.__name__ or bpy_type(bpy.types.ID, fixed.identifier).is_ok())
                 case _:
                     return True
 
@@ -235,7 +237,7 @@ def content_fingerprint(
             valued=Some(valued),
             inactive=True,
         )
-        captured = catch(native.tree, exception=ReferenceError)().map_error(partial(Fault.of, HostReason.REFUSED, block)).map(lambda tree: (tree, references(block, tree)))
+        captured = catch(native.tree, exception=ReferenceError)().map_error(partial(Fault.of, BlenderReason.REFUSED, block)).map(lambda tree: (tree, references(block, tree)))
         bones = (
             (msgspec.msgpack.encode(tuple((bone.path_from_id(), option.of_optional(bone.parent).map(lambda parent: parent.path_from_id()).to_optional()) for bone in block.bones)),)
             if isinstance(block, bpy.types.Armature)
@@ -297,7 +299,7 @@ def content_fingerprint(
             case bpy.types.NodeTree():
                 return graph(key, key, key.nodes)
             case bpy.types.Node(id_data=bpy.types.NodeTree() as tree):
-                return graph(key, tree, reached((key,), lambda node: feeding(tree)[node]))
+                return graph(key, tree, reachable((key,), lambda node: feeding(tree)[node]))
             case bpy.types.Mesh() | bpy.types.Curve() | bpy.types.Curves() | bpy.types.PointCloud() | bpy.types.GreasePencil() | bpy.types.Lattice() | bpy.types.MetaBall() | bpy.types.Volume():
                 return elements(key)
             case bpy.types.ID():

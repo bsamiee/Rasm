@@ -1,8 +1,19 @@
 language: cpp
 severity: error
-files: ['**/*.metal', 'libs/cpp/graphics/**/*.h', 'libs/swift/**/Metal/**/*.h']
-ignores: ['libs/cpp/graphics/shading/primitives.h']
+files: ['**/*.{metal,h}']
+utils:
+    below: { kind: binary_expression, all: [{ has: { field: operator, regex: '^<$' } }, { has: { field: right, kind: identifier, pattern: $LIMIT } }] }
+    capped: { kind: init_declarator, all: [{ has: { field: declarator, pattern: $LIMIT } }, { has: { field: value, kind: call_expression, all: [{ has: { field: function, regex: '^metal::min$' } }, { has: { field: arguments, has: { pattern: $MOST } } }] } }] }
+    counted:
+        kind: for_statement
+        has: { field: condition, any: [{ matches: below }, { has: { stopBy: end, matches: below } }] }
+        inside:
+            stopBy: { kind: 'function_definition, lambda_expression' }
+            kind: function_definition
+            has: { field: body, has: { kind: declaration, has: { matches: capped } } }
+            inside: { kind: template_declaration, has: { field: parameters, has: { kind: parameter_declaration, has: { field: declarator, pattern: $MOST } } } }
 rule:
     kind: 'while_statement, for_statement, do_statement'
-    not: { inside: { stopBy: end, kind: preproc_ifdef, has: { field: name, regex: '^__METAL_VERSION__$' }, regex: '^#\s*ifndef' } }
-message: 'Loop whose rounds the compiler cannot bound can hold the GPU until the Mac restarts, write it as `fold` or `each` over `Steps<Most>`'
+    any: [{ matches: cpp-worklist }, { matches: cpp-c-function, inside: { stopBy: end, kind: translation_unit, has: { stopBy: end, kind: preproc_ifdef, has: { field: name, regex: '^__METAL_VERSION__$' } } } }]
+    not: { any: [{ matches: counted }, { inside: { stopBy: end, kind: preproc_ifdef, has: { field: name, regex: '^__METAL_VERSION__$' }, regex: '^#\s*ifndef' } }] }
+message: 'Loop whose rounds the compiler cannot bound can hold the GPU until the Mac restarts, count to the smaller of the wanted rounds and a template parameter, as `fold` over `Steps<Most>` does'

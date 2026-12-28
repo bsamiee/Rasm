@@ -13,14 +13,14 @@ from expression.extra.result import catch
 import msgspec.structs
 import numpy
 
-from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.graphs.content import Content
 from rasm.nodes.interfaces.menus import MenuItem
 from rasm.nodes.interfaces.ports import Fixed, Socket, value_types
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
-from rasm.records.fields import words
+from rasm.records.fields import Identifier
+from rasm.records.names import words
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -48,11 +48,11 @@ class Part(msgspec.Struct, frozen=True):
         """Builds the part with the socket its type gives."""
         return cls(name, value, annotation, Socket.of(name, annotation, value))
 
-    def controls(self, *path: object) -> Iterator[tuple[Key, "Part"]]:
+    def controls(self, *path: object) -> Iterator[tuple[Identifier, "Part"]]:
         """The part itself or every control within it, with its item key under a path."""
         return iter(((item_key(*path, self.name), self),)) if self.socket.is_some() else controls(self.value, *path, self.name, annotation=self.annotation)
 
-    def bound(self, values: Mapping[Key, object], *path: object) -> object:
+    def bound(self, values: Mapping[Identifier, object], *path: object) -> object:
         """Returns the value with every control `values` holds set to it."""
         return values.get(item_key(*path, self.name), self.value) if self.socket.is_some() else bound(self.value, values, *path, self.name, annotation=self.annotation)
 
@@ -60,7 +60,7 @@ class Part(msgspec.Struct, frozen=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def item_key(*parts: object) -> Key:
+def item_key(*parts: object) -> Identifier:
     """Joins key path into item key: field descriptors by name, case classes in snake case, other parts as text."""
 
     def part(value: object) -> str:
@@ -104,12 +104,12 @@ def parts(held: object, annotation: object = None, /) -> tuple[Part, ...]:
             return ()
 
 
-def controls(held: object, /, *path: object, annotation: object = None) -> Iterator[tuple[Key, Part]]:
+def controls(held: object, /, *path: object, annotation: object = None) -> Iterator[tuple[Identifier, Part]]:
     """Every control at any depth with its item key under a path."""
     return (row for part in parts(held, annotation) for row in part.controls(*path))
 
 
-def bound[T](held: T, values: Mapping[Key, object], /, *path: object, annotation: object = None) -> T:
+def bound[T](held: T, values: Mapping[Identifier, object], /, *path: object, annotation: object = None) -> T:
     """Returns the same record or tuple with each control `values` holds set to it, whether a value or the expression that reads its socket."""
     held_parts = parts(held, annotation)
     changes = {part.name: value for part in held_parts if (value := part.bound(values, *path)) is not part.value}
@@ -122,10 +122,10 @@ def bound[T](held: T, values: Mapping[Key, object], /, *path: object, annotation
             return held
 
 
-def decoded[T: msgspec.Struct](record: T, values: Mapping[Key, Value], /, *path: object) -> Outcome[T]:
+def decoded[T: msgspec.Struct](record: T, values: Mapping[Identifier, Value], /, *path: object) -> Outcome[T]:
     """Decodes a record from socket values by item key, every control without a value keeping the record's."""
 
-    def read(key: Key, part: Part, socket: Socket) -> Outcome[tuple[Key, object]]:
+    def read(key: Identifier, part: Part, socket: Socket) -> Outcome[tuple[Identifier, object]]:
         held = values[key]
         choices = (choice for kind, _ in value_types(part.annotation) if isinstance(kind, type) and issubclass(kind, Enum) for choice in kind)
 
@@ -141,7 +141,7 @@ def decoded[T: msgspec.Struct](record: T, values: Mapping[Key, Value], /, *path:
 
         return MenuItem.member(choices, str(held)).map(Ok[object]).default_with(converted).map(lambda value: (key, value))
 
-    def rebuilt(rows: tuple[tuple[Key, object], ...]) -> Outcome[T]:
+    def rebuilt(rows: tuple[tuple[Identifier, object], ...]) -> Outcome[T]:
         try:
             return Ok(bound(record, dict(rows), *path))
         except (TypeError, ValueError) as error:

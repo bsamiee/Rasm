@@ -1,0 +1,12 @@
+-std=c++2d
+-D__METAL_VERSION__=410
+-fdeclspec
+-fwrapv
+-fno-exceptions
+-fno-finite-loops
+-fno-math-errno
+-fno-rtti
+-fno-strict-aliasing
+-fno-strict-float-cast-overflow
+-ffp-contract=off
+-w

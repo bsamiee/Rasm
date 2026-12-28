@@ -8,8 +8,8 @@
 #endif
 
 #include "coverage.h"
-#include "graphics/imaging/lens/lens.h"
-#include "graphics/shading/color.h"
+#include "graphics/imaging/camera/lens.h"
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/parameter.h"
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
@@ -19,6 +19,7 @@ extern "C" {
 // --- [VALUES] --------------------------------------------------------------------------
 
 enum { shader_blur_most_taps = 256, shader_blur_most_stages = 16, shader_diffraction_most_rays = 64, shader_kuwahara_pairs = 12 };
+
 PRESET float least_blur = 0.25F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -75,7 +76,7 @@ static_assert(sizeof(shader_field_blur) == 96U && alignof(shader_field_blur) == 
 static_assert(sizeof(shader_backdrop_blur) == 20U && alignof(shader_backdrop_blur) == 4U);
 static_assert(sizeof(shader_directional_blur) == 48U && alignof(shader_directional_blur) == 8U);
 static_assert(__builtin_offsetof(shader_directional_blur, zoom) == 16U && __builtin_offsetof(shader_directional_blur, edge) == 44U);
-static_assert(sizeof(shader_bokeh_blur) == 112U && alignof(shader_bokeh_blur) == 16U);
+static_assert(sizeof(shader_bokeh_blur) == 128U && alignof(shader_bokeh_blur) == 16U);
 
 // --- [FILTERS]
 
@@ -144,11 +145,11 @@ static_assert(sizeof(shader_surface_blur) == 128U && alignof(shader_surface_blur
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/filter.h"
-#include "graphics/shading/hash.h"
-#include "graphics/shading/motion_blur.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/imaging/camera/motion_blur.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/sequences.h"
-#include "graphics/shading/spectra.h"
+#include "graphics/shading/color/spectra.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

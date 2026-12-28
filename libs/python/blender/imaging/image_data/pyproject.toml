@@ -1,9 +1,9 @@
 # --- [PROJECT] --------------------------------------------------------------------------
 
 [project]
-name              = "rasm-image-data"
+name              = "rasm-blender-image-data"
 version           = "0.1.0"
-description       = "Blender image datablocks, color settings, pixel transfer and proxy sources"
+description       = "Pixels, files and color management of Blender images"
 classifiers       = ["Private :: Do Not Upload"]
 import-names      = ["rasm.image_data"]
 import-namespaces = ["rasm"]
@@ -15,13 +15,13 @@ dependencies = [
     "numpy",
     "opencolorio",
     "openimageio",
-    "rasm-datablocks",
+    "rasm-blender-datablocks",
     "rasm-rasters",
     "rasm-records",
 ]
 
 [project.optional-dependencies]
-commands = ["rasm-addons"]
+addon = ["rasm-addons"]
 
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------
 
@@ -30,7 +30,7 @@ requires      = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build]
-dev-mode-dirs              = ["../../../../../.config/python/rasm-image-data"]
+dev-mode-dirs              = ["../../../../../.config/python/rasm-blender-image-data"]
 exclude                    = ["*", "!*.py", "!py.typed"]
 targets.wheel.only-include = ["."]
 targets.wheel.sources      = { "." = "rasm/image_data" }

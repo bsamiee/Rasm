@@ -8,25 +8,25 @@ import bpy
 from expression import NOTHING, Ok, Option, option, Some
 import msgspec
 import PyOpenColorIO
+from rasm.image_data.color.views import bare_view, viewed
 
 from rasm.addons.lifecycle.callbacks import Subscription
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Acquisitions
 from rasm.compositing.color.origins import ColorOrigin, flow, linear_space
-from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.conditions import Condition
-from rasm.datablocks.rna.paths import Struct
+from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.rna.writes import written
-from rasm.image_data.color.views import bare_view, viewed
 from rasm.nodes.trees.ownership import owned
 from rasm.rasters.color.identifiers import named_space
 from rasm.rasters.color.processors import hdr, pq
 from rasm.rasters.color.viewing import DisplayView
 from rasm.records.faults import accumulated, Outcome
+from rasm.records.fields import Identifier
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-DISPLAY_NODE: Final[Key] = "display"
+DISPLAY_NODE: Final[Identifier] = "display"
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -36,7 +36,7 @@ class DisplayFollowing(msgspec.Struct, frozen=True, kw_only=True):
 
     entries: Callable[[Identity, bpy.types.Scene], Iterable[bpy.types.SceneCompositorEffect]] | None = None
     on_match: Callable[[Identity, bpy.types.Scene, bpy.types.SceneCompositorEffect, bpy.types.CompositorNodeConvertToDisplay, DisplayView], Outcome[bool]] | None = None
-    node_key: Key = DISPLAY_NODE
+    node_key: Identifier = DISPLAY_NODE
 
     @contextmanager
     def acquisitions(self, identity: Identity, /) -> Generator[Acquisitions]:
@@ -88,7 +88,7 @@ class HdrWindow(Condition, frozen=True, kw_only=True):
         return option.of_optional(context.scene).bind(preview).filter(pq if self.absolute else hdr).is_some()
 
     @override
-    def holds(self, context: bpy.types.Context, item: Option[Struct] = NOTHING) -> bool:
+    def holds(self, context: bpy.types.Context, item: Option[BpyStruct] = NOTHING) -> bool:
         return self.formed(context) and any(window.support_hdr_color for window in option.of_optional(context.window).to_list())
 
     @property
@@ -107,7 +107,7 @@ def followed(scene: bpy.types.Scene, nodes: Iterable[bpy.types.CompositorNodeCon
 
 
 def display_nodes(
-    identity: Identity, scene: bpy.types.Scene, /, *, entries: Iterable[bpy.types.SceneCompositorEffect] | None = None, node_key: Key = DISPLAY_NODE
+    identity: Identity, scene: bpy.types.Scene, /, *, entries: Iterable[bpy.types.SceneCompositorEffect] | None = None, node_key: Identifier = DISPLAY_NODE
 ) -> tuple[tuple[bpy.types.SceneCompositorEffect, bpy.types.CompositorNodeConvertToDisplay], ...]:
     """Returns compositor effects in stack order owning a `CompositorNodeConvertToDisplay` node at `node_key`."""
     candidates = scene.compositor_effects if entries is None else entries
@@ -126,7 +126,7 @@ def scene_view(
     *,
     reader: Callable[[Identity, bpy.types.Scene], Outcome[Option[DisplayView]]] | None = None,
     entries: Iterable[bpy.types.SceneCompositorEffect] | None = None,
-    node_key: Key = DISPLAY_NODE,
+    node_key: Identifier = DISPLAY_NODE,
 ) -> Outcome[DisplayView]:
     """Returns the earliest formation entry's view, else the scene's view."""
     match reader:

@@ -3,6 +3,7 @@ internal import CustomDump
 internal import EffectsLayout
 internal import Fixtures
 internal import Foundation
+internal import Imaging
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
 internal import SwiftUI
@@ -102,7 +103,7 @@ struct EffectsOracleTests {
         let space = PixelColorSpace.extendedLinearSRGB
         let ticket = try await ring.submit { graph throws(RenderingError) in
             try ImageTransition.PanelFold(folds: 1, depth: 0, shade: 1, material: material).encode(
-                from: source, progress: 0.5, into: output, graph: &graph, pixels: (.init(space: space), nil, .init(space: space)), budget: .full)
+                from: source, progress: 0.5, into: output, graph: &graph, pixels: (.init(space: space), nil, .init(space: space)))
         }
         _ = try await ticket.completion()
         let raster = try output.raster(.rgba32)
@@ -157,7 +158,7 @@ struct EffectsOracleTests {
     {
         let size = CGSize(width: 40, height: 24)
         let drawn = try [TransitionStage.Share.leaving, .arriving].map { share in
-            let pass = transition.layer(at: 0.5, in: size, share: share, context: .idle, budget: .full)
+            let pass = transition.layer(at: 0.5, in: EffectFrame(size: size), share: share)
             return try Offscreen().raster(of: Color.white.visualEffect { view, _ in view.applying(pass, isEnabled: true) }, size: size).values
         }
         #expect(zip(drawn[0], drawn[1]).allSatisfy { leaving, arriving in abs(Int(leaving.w) + Int(arriving.w) - 255) <= 2 })
@@ -178,7 +179,8 @@ struct EffectsOracleTests {
         }
         let context = EffectContext(reduceTransparency: reduceTransparency)
         let ticket = try await ring.submit { graph throws(RenderingError) in
-            try chain.encode(source: input, destination: output, context: context, budget: budget, session: ComputeEffectSession(device: device), into: &graph)
+            try chain.encode(
+                EffectTextures(source: input, destination: output, session: ComputeEffectSession(device: device)), in: EffectFrame(covering: output, context: context, budget: budget), into: &graph)
         }
         _ = try await ticket.completion()
         let center = try output.raster(.rgba8)[output.width / 2, output.height / 2]
@@ -195,7 +197,7 @@ struct EffectsOracleTests {
         let turn = ColorGradeEffect.Grade.channelMixer(red: SIMD3(0, 1, 0), green: SIMD3(0, 0, 1), blue: SIMD3(1, 0, 0), offset: SIMD3(0, 0, 0.25))
         let context = EffectContext(destination: .extendedLinearSRGB)
         let ticket = try await ring.submit { graph throws(RenderingError) in
-            try turn.encode(source: source, destination: output, context: context, budget: .full, session: ComputeEffectSession(device: device), into: &graph)
+            try turn.encode(EffectTextures(source: source, destination: output, session: ComputeEffectSession(device: device)), in: EffectFrame(covering: output, context: context), into: &graph)
         }
         _ = try await ticket.completion()
         expectNoDifference(try output.raster(.rgba32)[0, 0].snapped(to: SIMD4(0.25, 0.5, 0.375, 1), within: 1e-4), SIMD4(0.25, 0.5, 0.375, 1))
@@ -212,7 +214,8 @@ struct EffectsOracleTests {
         let effect = ColorGradeEffect.Blend(color: .black, opacity: 1).limited(least: 0.25)
         let coverage = Coverage.Raster(mask, pixelExtent: CGRect(x: 1, y: 0, width: 2, height: 1))
         let ticket = try await ring.submit { graph throws(RenderingError) in
-            try effect.encode(source: source, image: nil, coverage: coverage, destination: output, context: .idle, budget: .full, session: ComputeEffectSession(device: device), into: &graph)
+            try effect.encode(
+                EffectTextures(source: source, destination: output, session: ComputeEffectSession(device: device)), image: nil, coverage: coverage, in: EffectFrame(covering: output), into: &graph)
         }
         _ = try await ticket.completion()
         let light = try output.raster(.rgba32).values.map(\.x)
@@ -246,22 +249,21 @@ struct EffectsOracleTests {
     // --- [DISTANCE_FIELDS]
 
     private static func signedDistances(_ foreground: [Bool], width: Int) -> [Float] {
-        let height = foreground.count / width
-        return foreground.indices.map { index in
+        foreground.indices.map { index in
             let (y, x) = index.quotientAndRemainder(dividingBy: width)
             let squaredDistances = foreground.indices.lazy.filter { foreground[$0] != foreground[index] }.map { other in
                 let dx = x - other % width
                 let dy = y - other / width
                 return dx * dx + dy * dy
             }
-            return (foreground[index] ? -1 : Float(1)) * Float(squaredDistances.min() ?? (width * width + height * height)).squareRoot()
+            return (foreground[index] ? -1 : Float(1)) * (squaredDistances.min().map { squared in Float(squared).squareRoot() - 0.5 } ?? Float(Float16.greatestFiniteMagnitude))
         }
     }
 
     private static let distanceMasks: [(width: Int, height: Int, seeds: [Int])] = [(1, 1, []), (1, 1, [0]), (3, 2, []), (3, 2, [5]), (5, 3, [1, 11])]
     private static let distanceFormats: [MTLPixelFormat] = [.r8Unorm, .rgba32Float]
 
-    @Test(.gpu, arguments: Self.distanceMasks, Self.distanceFormats) func jumpFloodDistance(_ mask: (width: Int, height: Int, seeds: [Int]), _ format: MTLPixelFormat) async throws {
+    @Test(.gpu, arguments: Self.distanceMasks, Self.distanceFormats) func distanceToAnEdge(_ mask: (width: Int, height: Int, seeds: [Int]), _ format: MTLPixelFormat) async throws {
         let device = try GPU.current.device
         let ring = try FrameRing(device: device, depth: .double)
         let (width, height, seeds) = mask
@@ -272,12 +274,13 @@ struct EffectsOracleTests {
             : device.texture(.rgba32, width, height) { x, y in foreground[y * width + x] ? SIMD4<Float>(0, 0, 0, 1) : SIMD4<Float>(1, 0, 0, 0.5) }
         let output = try device.output(.rgba32, width, height)
         let ticket = try await ring.submit(label: #function) { graph throws(RenderingError) in
-            try FieldImageEffect.signedDistance().encode(source: source, destination: output, context: .idle, budget: .full, session: ComputeEffectSession(device: device), into: &graph)
+            try FieldImageEffect.signedDistance().encode(
+                EffectTextures(source: source, destination: output, session: ComputeEffectSession(device: device)), in: EffectFrame(covering: output), into: &graph)
         }
         let feedback = try await ring.awaitCompletion(ticket)
         expectNoDifference(feedback.error, nil)
-        let expected = Raster(width: width, height: height, values: Self.signedDistances(foreground, width: width)).map { SIMD4($0, max(0, $0), max(0, -$0), 1) }
-        let actual = try output.raster(.rgba32)
+        let expected = Raster(width: width, height: height, values: Self.signedDistances(foreground, width: width)).map { SIMD4($0, 0, 0, 1) }
+        let actual = try output.raster(.rgba32).map { SIMD4($0.x, 0, 0, $0.w) }
         try #require(actual.values.count == expected.values.count)
         expectNoDifference(actual.snapped(to: expected, within: 0.002), expected)
     }
@@ -294,22 +297,14 @@ struct EffectsOracleTests {
         }.values
         let source = try device.texture(.rgba8, width, height) { x, y in foreground[y * width + x] ? SIMD4<UInt8>(0, 0, 255, 255) : .zero }
         let field = try device.output(.rgba32, width, height)
-        let offsets = try device.buffer(of: SIMD2<UInt16>.self, count: foreground.count)
-        let sites = try device.buffer(of: SIMD2<UInt16>.self, count: 2 * foreground.count)
-        let edges = shader_edt(width: UInt32(width), height: UInt32(height), alpha_threshold: 0.5, invert_mask: 0)
-
         let ticket = try await ring.submit(label: #function) { graph throws(RenderingError) in
-            try EffectLibrary.encode(
-                [
-                    EffectLibrary.pass("edt_row_pass", textures: [source], buffers: [.value(edges), .buffer(offsets)], grid: .threads(MTLSize(width: height, height: 2, depth: 1))),
-                    EffectLibrary.pass("edt_col_pass", textures: [field], buffers: [.value(edges), .buffer(offsets), .buffer(sites)], grid: .threads(MTLSize(width: width, height: 2, depth: 1)))
-                ], into: &graph)
+            try EffectLibrary.encode(imaging_distance_transform.edge(of: 3, above: 0.5).passes(from: source, field: field), into: &graph)
         }
         let completion = try await ring.awaitCompletion(ticket)
         expectNoDifference(completion.error, nil)
 
         let values = try field.raster(.rgba32).values
-        let expected = Self.signedDistances(foreground, width: width).map { distance in distance - (distance < 0 ? -0.5 : 0.5) }
+        let expected = Self.signedDistances(foreground, width: width)
         try #require(values.count == expected.count)
         let mismatch = values.indices.first { index in
             let distance = values[index].x

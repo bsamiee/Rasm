@@ -1,6 +1,7 @@
 internal import Algorithms
 public import CoreGraphics
 public import EffectsLayout
+internal import Imaging
 internal import ImagingLayout
 internal import Interface
 internal import MemberwiseInit
@@ -14,34 +15,24 @@ public enum FieldImageEffect: ComputeEffect {
     case signedDistance(alphaThreshold: Float = 0.5)
     case radiance(baseInterval: Float = 4, probeSpacing: Int = 2, maximumLevels: Int = 6, falloff: Float = 0)
 
-    public func encode(
-        source: any MTLTexture, destination: any MTLTexture, context _: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
-    ) throws(RenderingError) {
+    public func encode(_ textures: EffectTextures, in _: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        let source = try textures.content()
         switch self {
-        case .signedDistance(let threshold) where threshold.isFinite: try distance(threshold: min(max(0, threshold), 1), mask: source, output: destination, session: session, into: &graph)
+        case .signedDistance(let threshold) where threshold.isFinite: try distance(threshold: min(max(0, threshold), 1), mask: source, output: textures.destination, into: &graph)
         case .radiance(let interval, let spacing, let count, let falloff) where interval.isFinite && interval > 0 && spacing > 0 && count > 0 && falloff.isFinite && falloff >= 0:
-            try radiance(interval: interval, spacing: spacing, levelLimit: count, falloff: falloff, scene: source, output: destination, session: session, into: &graph)
+            try radiance(interval: interval, spacing: spacing, levelLimit: count, falloff: falloff, scene: source, output: textures.destination, session: textures.session, into: &graph)
         case .signedDistance, .radiance: throw .unmet(.parameters)
         }
     }
 
-    private func distance(threshold: Float, mask: any MTLTexture, output: any MTLTexture, session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError) {
+    private func distance(threshold: Float, mask: any MTLTexture, output: any MTLTexture, into graph: inout PassGraph) throws(RenderingError) {
         try output.requireExtent(of: [mask])
         try output.requireFormat(in: [.r16Float, .r32Float, .rg16Float, .rg32Float, .rgba16Float, .rgba32Float])
-        let (field, passes) = try Self.distanceSeeds(from: mask, threshold: threshold, session: session, in: graph)
-        let resolve = Pass("flood_distance", bindings: Pass.bindings([output, field]), library: .rendering)
-        try EffectLibrary.encode(passes + [resolve], into: &graph)
+        try EffectLibrary.encode(Self.edge(of: mask, above: threshold).passes(from: mask, field: output), into: &graph)
     }
 
-    fileprivate static func distanceSeeds(
-        from mask: any MTLTexture, threshold: Float, session: ComputeEffectSession, in graph: borrowing PassGraph, reach: Int? = nil
-    ) throws(RenderingError) -> (labels: any MTLTexture, passes: [Pass]) {
-        try RenderingError.require(max(mask.width, mask.height) < Int(UInt16.max), .parameters)
-        let (seedTarget, flood, field) = try EffectLibrary.jumpFlood(width: mask.width, height: mask.height, session: session, in: graph, reach: reach)
-        let channel = UInt32(1) << mask.pixelFormat.defaultCoverageChannel.rawValue
-        let record = Flood_seeds(threshold: threshold, first: channel, second: channel, complement: 1)
-        let seed = Pass("flood_seeds", bindings: Pass.bindings([seedTarget, mask], buffers: [.value(record)]), library: .rendering)
-        return (field, [seed] + flood)
+    fileprivate static func edge(of mask: any MTLTexture, above threshold: Float) -> imaging_distance_transform {
+        .edge(of: mask.pixelFormat.defaultCoverageChannel.rawValue, above: threshold)
     }
 
     private func radiance(
@@ -69,7 +60,7 @@ public enum FieldImageEffect: ComputeEffect {
             }
             return (probes, maps)
         }
-        let filling = (name: "field_radiance_occupancy", library: Pass.Library.bundle(EffectLibrary.bundle), settings: [Pass.Argument]())
+        let filling = (name: "field_radiance_occupancy", library: Pass.Library.bundle(EffectLibrary.bundle), settings: Pass.Argument?.none)
         let occupancy: [Pass]? = try tiles.map { maps throws(RenderingError) -> [Pass] in
             let skipped: [(any MTLTexture)?] = Array(repeating: nil, count: reductionBits - 1)
             let levels = maps.levels.striding(by: reductionBits).flatMap { skipped + [$0] }
@@ -95,11 +86,11 @@ public enum FieldImageEffect: ComputeEffect {
         var drivers: EffectDriver { outline.drivers }
         var authoredColors: Set<Color> { outline.authoredColors }
 
-        func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-            let record = outline.record(at: context.time, range: range)
-            let reach = min(CGFloat(record.reach), CGFloat(range)) + context.pixelLength
+        func draw(in frame: EffectFrame) -> EffectDraw {
+            let record = outline.record(at: frame.context.time, range: range)
+            let reach = min(CGFloat(record.reach), CGFloat(range)) + frame.context.pixelLength
             return EffectDraw(
-                ProceduralFunction.alphaOutline, record, colors: [context.resolveColor(outline.color, fallback: \.accent)], images: [distance], reach: CGSize(width: reach, height: reach))
+                ProceduralFunction.alphaOutline, record, colors: [frame.context.resolveColor(outline.color, fallback: \.accent)], images: [distance], reach: CGSize(width: reach, height: reach))
         }
     }
 
@@ -119,30 +110,31 @@ public enum FieldImageEffect: ComputeEffect {
         return Frame(outline: self, distance: distance, range: Float(range))
     }
 
-    public func encode(
-        source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
-    ) throws(RenderingError) { try encode(source: source, destination: destination, context: context, budget: budget, widthImage: nil, session: session, into: &graph) }
+    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) { try encode(textures, widthImage: nil, in: frame, into: &graph) }
 
-    public func encode(
-        source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, widthImage: (any MTLTexture)?, session: ComputeEffectSession, into graph: inout PassGraph
-    ) throws(RenderingError) {
-        try destination.requireExtent(of: [source])
+    public func encode(_ textures: EffectTextures, widthImage: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        let source = try textures.content()
+        try textures.destination.requireExtent(of: [source])
         try RenderingError.require((width.follows?.readsPicture == true) == (widthImage != nil), .requiredInput)
         try validate()
-        let input = context.destination.stored(in: source.pixelFormat).displayEncoding
-        let destinationSpace = context.destination.stored(in: destination.pixelFormat).linear
-        let ink = EffectContext.convertLinearDisplayP3(context.resolveColor(color, fallback: \.accent), to: destinationSpace)
+        let input = frame.context.destination.stored(in: source.pixelFormat).displayEncoding
+        let destinationSpace = frame.context.destination.stored(in: textures.destination.pixelFormat).linear
+        let ink = EffectContext.convertLinearDisplayP3(frame.context.resolveColor(color, fallback: \.accent), to: destinationSpace)
         let premultiplied = SIMD4(ink.x * ink.w, ink.y * ink.w, ink.z * ink.w, ink.w)
-        let outline = record(at: context.time, range: 0)
-        let frame = shader_effect_frame(context, in: destination.pixelFormat, size: MemoryLayout<shader_alpha_outline>.size)
-        try RenderingError.require(frame.pixel > 0 && frame.pixel.isFinite, .parameters)
+        let outline = record(at: frame.context.time, range: 0)
+        let placed = shader_effect_frame(frame.context, in: textures.destination.pixelFormat, size: MemoryLayout<shader_alpha_outline>.size)
+        try RenderingError.require(placed.pixel > 0 && placed.pixel.isFinite, .parameters)
         let reach = min(outline.reach, 0.5 * (1 + abs(outline.alignment)) * outline.width.value)
-        let texels = Int(ceil(min(Float(max(source.width, source.height)), reach / frame.pixel + 1)))
-        let active = reach > 0 && ink.w > 0 && isEnabled(context: context, budget: budget)
-        let field = active ? try FieldImageEffect.distanceSeeds(from: source, threshold: alphaThreshold, session: session, in: graph, reach: texels) : nil
+        let active = reach > 0 && ink.w > 0 && isEnabled(context: frame.context, budget: frame.budget)
+        let sites: (any MTLTexture)? =
+            active
+            ? try textures.session.resources(of: Self.self, for: (source.width, source.height), in: graph) { allocator throws(RenderingError) in
+                try allocator.texture(width: source.width, height: source.height, pixelFormat: .rgba16Unorm, label: "Effects.AlphaOutline.Sites")
+            } : nil
+        let nearest = try sites.map { sites throws(RenderingError) in try FieldImageEffect.edge(of: source, above: alphaThreshold).passes(from: source, sites: sites) } ?? []
         let paint = EffectLibrary.pass(
-            "alpha_outline_field", textures: [destination, source, field?.labels, widthImage], buffers: [.value(frame), .value(outline), .value(premultiplied), .value(input)])
-        try EffectLibrary.encode((field?.passes ?? []) + [paint], into: &graph, label: "Alpha Outline")
+            "alpha_outline_field", textures: [textures.destination, source, sites, widthImage], buffers: [.value(placed), .value(outline), .value(premultiplied), .value(input)])
+        try EffectLibrary.encode(nearest + [paint], into: &graph, label: "Alpha Outline")
     }
 
     private func validate() throws(RenderingError) {

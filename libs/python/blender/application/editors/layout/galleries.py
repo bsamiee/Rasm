@@ -16,14 +16,14 @@ from rasm.addons.registration.declarations import Acquisitions
 from rasm.addons.registration.forms import Callbacks
 from rasm.addons.settings.attachments import Attachment
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.enums import IconedItem, offered
+from rasm.datablocks.rna.enums import IconedItem, items_or_none
 from rasm.editors.layout.containers import gridded
 from rasm.editors.layout.controls import MemberControl
 from rasm.editors.layout.members import At, Member
 from rasm.editors.layout.presets import Listing, StoreCommand
 from rasm.editors.layout.rows import ConditionalRow, RowDraw
 from rasm.records.faults import Outcome
-from rasm.records.fields import label
+from rasm.records.names import label
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -104,7 +104,7 @@ class PresetGallery[T: msgspec.Struct](ConditionalRow, frozen=True, kw_only=True
             seq.iter(applied_pick)(stem for stem, number in self.stem_numbers(identity) if number == value)
 
         with identity.scheduler.deferred(applied) as deferred:
-            yield {"preset": Callbacks(items=lambda _owner, context: offered(self.presets(identity, context)), get=partial(self.pick, identity), set=picked)}
+            yield {"preset": Callbacks(items=lambda _owner, context: items_or_none(self.presets(identity, context)), get=partial(self.pick, identity), set=picked)}
 
     def acquisitions(self, identity: Identity, /) -> Acquisitions:
         """Acquires the pick and its preset catalog scope."""

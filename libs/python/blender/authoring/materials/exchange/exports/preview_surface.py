@@ -8,14 +8,14 @@ from expression import Error, Ok
 from msgspec import Struct
 import numpy
 from numpy.typing import NDArray
-
 from rasm.materials.exchange.bindings import COLORS, gf, sdf, sdr, shade, TYPES
 from rasm.materials.exchange.exports.fields import componentwise, constant_field, Coordinates, expression, Field, mix, normalized, Sample, Texture
 from rasm.materials.exchange.exports.meshes import BoundMeshes
-from rasm.materials.exchange.exports.networks import connect, property_type, ShaderNetwork, supply
 from rasm.materials.exchange.exports.rasters import PREVIEW_ENCODINGS
 from rasm.materials.exchange.exports.sampling import linear_color
 from rasm.materials.exchange.usd_shaders import color_space, input_value
+
+from rasm.materials.exchange.exports.networks import connect, property_type, ShaderNetwork, supply
 from rasm.rasters.color.processors import REC709_SCENE
 from rasm.records.faults import Fault, Outcome, Reason
 

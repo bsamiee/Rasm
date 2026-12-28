@@ -22,9 +22,9 @@ bench   = false
 # --- [FEATURES] -------------------------------------------------------------------------
 
 [features]
-diagrams = ["dep:csv", "dep:kurbo", "dep:merman", "dep:merman-core-preprocess", "dep:merman-layout-shoal", "dep:merman-render-core", "dep:roxmltree"]
+diagrams = ["dep:csv", "dep:merman", "dep:merman-core-preprocess", "dep:merman-layout-shoal", "dep:merman-render-core", "dep:roxmltree"]
 http     = ["dep:reqwest"]
-ide      = ["dep:i_overlay", "dep:kurbo", "dep:typst-ide", "dep:typstyle-core", "dep:unicode-bidi"]
+ide      = ["dep:typst-ide", "dep:typstyle-core", "dep:unicode-bidi"]
 stream   = ["dep:futures-core", "dep:futures-util", "dep:tokio", "dep:tokio-util"]
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
@@ -60,16 +60,15 @@ xxhash-rust                        = { workspace = true, features = ["std"] }
 read-fonts                         = { workspace = true, public = true }
 ttf-parser                         = { workspace = true }
 unicode-bidi                       = { workspace = true, optional = true }
-i_overlay                          = { workspace = true, optional = true }
+i_overlay                          = { workspace = true }
 rstar                              = { workspace = true }
-line-clipping                      = { workspace = true }
 tar                                = { workspace = true, public = true }
 csv                                = { workspace = true, optional = true }
 merman                             = { workspace = true, optional = true, public = true }
 merman-core-preprocess             = { workspace = true, optional = true }
 merman-layout-shoal                = { workspace = true, optional = true, public = true }
 merman-render-core                 = { workspace = true, optional = true, public = true }
-kurbo                              = { workspace = true, optional = true }
+kurbo                              = { workspace = true }
 roxmltree                          = { workspace = true, optional = true }
 ecow                               = { workspace = true, public = true }
 rustc-hash                         = { workspace = true, public = true }
@@ -87,6 +86,7 @@ typst-svg                          = { workspace = true, public = true }
 typst-syntax                       = { workspace = true, public = true }
 typst-utils                        = { workspace = true, public = true }
 typstyle-core                      = { workspace = true, optional = true, public = true }
+zink_d3                            = { workspace = true, public = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

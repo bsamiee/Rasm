@@ -25,50 +25,84 @@ static_assert(sizeof(material_mixture) == 16U && sizeof(material_layer) == 16U);
 
 #ifdef __METAL_VERSION__
 
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/surfaces/properties.h"
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::always_inline]] static inline auto blended(const Surface_state first, const Surface_state second, const Dual<2> share, const float carried = 0.0F) -> Surface_state {
-    const auto mean = [t = share.value](const float a, const float b) { return metal::mix(a, b, t); };
+    const auto mean = [t = share.value](const auto a, const auto b) { return metal::mix(a, b, t); };
+    const auto weighed = [&](const float x, const float y) { return Mixture::of(share.value, {first.surface.opacity * x, second.surface.opacity * y}); };
+    const auto held_by = [&](const float x, const float y) {
+        const float whole = mean(x, y);
+        const auto carried_share = [&] {
+            const float rate = x * y / (whole * whole);
+            return share.mapped(y * share.value / whole, rate, 2.0F * rate * (x - y) / whole);
+        };
+        return whole > FLT_MIN ? carried_share() : share;
+    };
+    const Dual<2> solid = held_by(first.surface.opacity, second.surface.opacity);
+    const Dual<2> open = held_by(first.pores.value, second.pores.value);
     const thread Surface_state& seen = first.dominated_by(second.surface, share.value) ? second : first;
     const float density = mean(first.glint_density, second.glint_density);
     const float width = safe_div(mean(first.glint_density * first.glint_roughness * first.glint_roughness, second.glint_density * second.glint_roughness * second.glint_roughness), density);
     const auto& a = first.surroundings;
     const auto& b = second.surroundings;
-    const auto blended_field = [&](const Differential x, const Differential y) { return Differential(mix(x.field(), y.field(), share)); };
+    const auto blended_field = [&](const Differential x, const Differential y, const Dual<2>& by) { return Differential(mix(x.field(), y.field(), by)); };
     const auto around = with<&Surface_surroundings::sky,
         &Surface_surroundings::visibility,
         &Surface_surroundings::runoff,
         &Surface_surroundings::loose,
         &Surface_surroundings::water,
         &Surface_surroundings::worn,
-        &Surface_surroundings::washed>(seen.surroundings,
-        metal::mix(a.sky, b.sky, share.value),
-        blended_field(a.visibility, b.visibility),
-        metal::array<Differential, 2>{{blended_field(a.runoff[0], b.runoff[0]), blended_field(a.runoff[1], b.runoff[1])}},
+        &Surface_surroundings::washed,
+        &Surface_surroundings::matter,
+        &Surface_surroundings::facing,
+        &Surface_surroundings::flow,
+        &Surface_surroundings::rain,
+        &Surface_surroundings::splash>(seen.surroundings,
+        mean(a.sky, b.sky),
+        blended_field(a.visibility, b.visibility, share),
+        metal::array<Differential, 2>{{blended_field(a.runoff[0], b.runoff[0], share), blended_field(a.runoff[1], b.runoff[1], share)}},
         mix(a.loose, b.loose, share),
         mix(a.water, b.water, share),
         mix(a.worn, b.worn, share),
-        mean(a.washed, b.washed));
+        mean(a.washed, b.washed),
+        weighed(a.loose.value, b.loose.value).mean(a.matter, b.matter),
+        mean(a.facing, b.facing),
+        mean(a.flow, b.flow),
+        mean(a.rain, b.rain),
+        mean(a.splash, b.splash));
     return seen.with<&Surface_state::surface,
         &Surface_state::surroundings,
         &Surface_state::height,
         &Surface_state::coat,
+        &Surface_state::displacement,
         &Surface_state::pores,
+        &Surface_state::pore_depth,
         &Surface_state::moisture,
+        &Surface_state::hardness,
+        &Surface_state::heat,
         &Surface_state::oxide,
         &Surface_state::deposit,
         &Surface_state::wear,
+        &Surface_state::taken,
         &Surface_state::local_visibility,
         &Surface_state::glint_density,
         &Surface_state::glint_roughness>(phase_mixed(first.surface, second.surface, share.value),
         around,
         mix(first.height, second.height, share),
         mix(first.coat, second.coat, share, carried),
+        mean(first.displacement, second.displacement),
         mix(first.pores, second.pores, share),
-        blended_field(first.moisture, second.moisture),
+        mix(first.pore_depth, second.pore_depth, open),
+        blended_field(first.moisture, second.moisture, open),
+        mix(first.hardness, second.hardness, solid),
+        weighed(float(first.heat > 0.0F), float(second.heat > 0.0F)).mean(first.heat, second.heat),
         mean(first.oxide, second.oxide),
         mean(first.deposit, second.deposit),
         mean(first.wear, second.wear),
+        mean(first.taken, second.taken),
         mean(first.local_visibility, second.local_visibility),
         density,
         metal::sqrt(width));

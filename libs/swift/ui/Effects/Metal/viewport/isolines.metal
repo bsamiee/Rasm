@@ -1,8 +1,8 @@
 #include <SwiftUI/SwiftUI_Metal.h>
 
-#include "graphics/shading/blend.h"
-#include "graphics/shading/color.h"
-#include "graphics/shading/lines.h"
+#include "graphics/shading/color/blending.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/fields/lines.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -36,5 +36,5 @@
     const float band = metal::saturate(metal::mix(luminance, origin + (metal::floor(level) + 0.5F) * interval, fill_share));
     const half4 fill = metal::mix(low, high, half(band));
     const half4 line = ink * half(coverage);
-    return blend_normal_premul(fill, line) * source.a;
+    return source_over(fill, line) * source.a;
 }

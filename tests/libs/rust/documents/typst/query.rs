@@ -2,8 +2,8 @@ use core::assert_matches;
 use core::panic::Location;
 use core::sync::atomic::{AtomicUsize, Ordering};
 
-use rasm_typst::{Project, TypstError, fonts, ide};
-use rasm_typst::compilation::{Expression, compile, query, query_iter, selector};
+use rasm_typst::{Change, Project, TypstError, fonts, ide};
+use rasm_typst::compilation::{Expression, compile, inputs, query, selector};
 use rasm_typst::files::Storage;
 use rstest::rstest;
 use serde::{Deserialize, Serialize};
@@ -34,6 +34,7 @@ struct Payload {
     tag: String,
     values: Vec<i64>,
     active: bool,
+    wide: (u64, i128, u128),
     mode: Mode,
 }
 
@@ -107,11 +108,12 @@ fn evaluate_resolves_document_state_with_typed_locals_and_expression_diagnostics
     let result = document.evaluate(Expression { text: "query(<item>).first().value + adjustment", scope: Some(scope), .. })?;
     assert_matches!(result.value, Value::Int(53));
     assert_matches!(result.warnings.as_slice(), [warning] if warning.severity == Severity::Warning
-        && warning.location.as_ref().is_some_and(|point| point.line == 1 && point.file == std::path::Path::new("<expression>")));
+        && warning.location.as_ref().is_some_and(|point| point.start.line == 0 && point.file == "<expression>"));
     let markup = document.evaluate(Expression { text: "*Measured* #query(<item>).first().value", mode: SyntaxMode::Markup, .. })?;
     assert_matches!(markup.value, Value::Content(body) if body.plain_text().contains("Measured 42"));
     assert_matches!(document.evaluate("let x = \"🧭\"; missing"),
-        Err(TypstError::Diagnostics { diagnostics, .. }) if diagnostics.first().and_then(|diagnostic| diagnostic.location.as_ref()).is_some_and(|point| point.column == 14));
+        Err(TypstError::Diagnostics { diagnostics, .. }) if diagnostics.first().and_then(|diagnostic| diagnostic.location.as_ref())
+            .is_some_and(|point| (point.start.utf8, point.start.utf16, point.start.utf32) == (16, 14, 13)));
     Ok(())
 }
 
@@ -127,7 +129,7 @@ fn source_navigation_resolves_multibyte_definition_after_the_next_revision_fails
     let missing = file_id("missing.typ")?;
     assert!(failed.files.ids().any(|dependency| dependency == missing));
     assert_matches!(failed.source(missing), Err(FileError::NotFound(_)));
-    project.set_file(missing, Bytes::from_string("New file"));
+    project.revise([Change::Write { file: missing, bytes: Some(Bytes::from_string("New file")) }])?;
     let repaired = project.compile::<PagedDocument>()?;
     assert_eq!(repaired.world.file(missing)?.as_slice(), b"New file");
     assert_matches!(failed.file(missing), Err(FileError::NotFound(_)));
@@ -142,14 +144,28 @@ fn source_navigation_resolves_multibyte_definition_after_the_next_revision_fails
 }
 
 #[test]
-fn utf16_batches_commit_once_and_never_split_a_surrogate() -> Result<(), Failure> {
-    let mut editor = project("A🧭 east")?.into_editor();
+fn revisions_commit_all_files_and_never_split_a_surrogate() -> Result<(), Failure> {
+    let mut editor = project("\u{feff}A🧭 east")?.into_editor();
     let id = editor.main;
-    let failed = editor.edit_utf16(id, [(0..1, "B"), (2..3, "▲")]);
-    assert_matches!(failed, Err(TypstError::Utf16Range { file, range }) if file == id && range == (2..3));
+    let chapter = file_id("chapter.typ")?;
+    let asset = file_id("asset.bin")?;
+    let write = Change::Write { file: asset, bytes: Some(Bytes::new([0xFF])) };
+    let moved = Change::Move { from: id, to: chapter };
+    let replace = |file, range, text: &'static str| Change::Replace { file, range, text: text.into() };
+    let failed = editor.revise([write.clone(), replace(id, 0..1, "B"), moved.clone(), replace(chapter, 2..3, "▲")]);
+    assert_matches!(failed, Err(TypstError::Utf16Range { file, range }) if file == chapter && range == (2..3));
+    assert_eq!(editor.main, id);
     assert_eq!(editor.source(id)?.text(), "A🧭 east");
-    editor.edit_utf16(id, [(1..3, "→"), (3..7, "west")])?;
-    assert_eq!(editor.file(id)?.as_str().ok(), Some("A→ west"));
+    assert_matches!(editor.file(asset), Err(FileError::NotFound(_)));
+    assert_matches!(editor.file(chapter), Err(FileError::NotFound(_)));
+    editor.revise([write, moved, replace(chapter, 1..3, "→"), replace(chapter, 3..7, "west")])?;
+    let source = editor.source(chapter)?;
+    assert_eq!(editor.main, chapter);
+    assert_eq!(source.id(), chapter);
+    assert_eq!(source.root().span().id(), Some(chapter));
+    assert_eq!(editor.file(chapter)?.as_str().ok(), Some("\u{feff}A→ west"));
+    assert_eq!(editor.file(asset)?.as_slice(), [0xFF]);
+    assert_matches!(editor.file(id), Err(FileError::NotFound(_)));
     Ok(())
 }
 
@@ -159,13 +175,13 @@ fn formatting_returns_one_utf16_edit_for_a_syntax_range_in_an_incomplete_draft()
     let mut editor = project(source)?.into_editor();
     let file = editor.main;
     let style = Typstyle::default();
-    let change = editor.format_utf16(file, 5..14, &style)?.ok_or(Location::caller())?;
-    assert_eq!(change, (10..13, " = 1 + ".to_owned()));
+    let change = editor.format_utf16(file, Some(5..14), &style)?.ok_or(Location::caller())?;
+    assert_eq!(change, Change::Replace { file, range: 10..13, text: " = 1 + ".into() });
     assert_eq!(editor.source(file)?.text(), source);
-    editor.edit_utf16(file, [change])?;
+    editor.revise([change])?;
     assert_eq!(editor.source(file)?.text(), "🧭\r\n#let a = 1 + 2\r\n#let b = (");
-    assert_eq!(editor.format_utf16(file, 5..18, &style)?, None);
-    assert_matches!(editor.format_utf16(file, 1..5, &style), Err(TypstError::Utf16Range { .. }));
+    assert_eq!(editor.format_utf16(file, Some(5..18), &style)?, None);
+    assert_matches!(editor.format_utf16(file, Some(1..5), &style), Err(TypstError::Utf16Range { .. }));
     assert_matches!(editor.format_utf16(file, None, &style), Err(TypstError::Format { .. }));
     Ok(())
 }
@@ -177,9 +193,11 @@ fn selection_uses_all_painted_occurrences_in_the_original_source() -> Result<(),
     let source = document.world.source(project.main)?;
     let start = source.text().find('é').ok_or(Location::caller())?;
     let range = start..start + 'é'.len_utf8();
-    let clusters = document.selection(project.main, range.clone()).collect::<Vec<_>>();
+    let index = document.text_index();
+    let clusters = index.source(project.main, range.clone()).collect::<Vec<_>>();
+    itertools::assert_equal(index.search("café").filter_map(|hit| hit.clusters().next().map(|cluster| cluster.page.get())), [1, 2]);
     itertools::assert_equal(clusters.iter().map(|cluster| cluster.page.get()), [1, 2]);
-    assert!(clusters.iter().all(|cluster| cluster.bytes == range && cluster.exact));
+    assert!(clusters.iter().all(|cluster| cluster.source.as_ref().is_some_and(|source| source.bytes == range && source.exact)));
     assert_matches!(&clusters[..], [first, second] if first.quad[0].y == first.quad[1].y && second.quad[0].y != second.quad[1].y);
     Ok(())
 }
@@ -202,7 +220,7 @@ fn disjoint_edits_preserve_the_live_parse_tree_and_exact_file_bytes() -> Result<
     let refreshed = "= Refreshed by the host";
     editor.revise_files(|files| files.overlay.extend([(id, Bytes::from_string(refreshed))]));
     assert_eq!(editor.source(id)?.text(), tree.text());
-    assert!(editor.revert(id));
+    editor.revise([Change::Revert(id)])?;
     assert_eq!(editor.source(id)?.text(), refreshed);
     assert_eq!(document.world.source(id)?.text(), tree.text());
     Ok(())
@@ -272,23 +290,30 @@ fn bundle_queries_return_physical_positions_and_the_actual_linked_html_destinati
 fn labelled_metadata_round_trips_input_records(#[case] mode: Mode) -> Result<(), Failure> {
     let source = "#metadata(sys.inputs) <payload>\n#metadata(42) <ignored>";
     let mut project = project(source)?;
-    let payload = Payload { tag: "spec".to_owned(), values: vec![3, 1, 4], active: true, mode };
-    project.set_inputs(&payload)?;
+    let payload = Payload {
+        tag: "spec".to_owned(),
+        values: vec![3, 1, 4],
+        active: true,
+        wide: (u64::MAX, -(1_i128 << 72) - 5, (1_u128 << 73) + 9),
+        mode,
+    };
+    project.set_inputs(inputs(&payload)?);
     let warned = compile::<PagedDocument>(&project)?;
-    let items = query::<PagedDocument, Payload>(&warned.output, &selector(&project, "<payload>")?).ok()?;
-    assert_eq!(items.into_iter().map(|(_, value)| value).collect::<Vec<_>>(), [payload]);
+    let items = query::<Payload>(&warned.output, &selector(&project, "<payload>")?).collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(items.into_iter().map(|item| item.value).collect::<Vec<_>>(), [payload]);
     Ok(())
 }
 
 #[test]
 fn query_preserves_binary_metadata_not_its_display_representation() -> Result<(), Failure> {
     let source = "#metadata(bytes((1, 2, 3, 255))) <raw>\n";
+    let project = project_at("bytes.typ", source, Features::default())?;
+    let output = compile::<PagedDocument>(&project)?.output;
     let matches = {
-        let project = project_at("bytes.typ", source, Features::default())?;
         let wanted = selector(&project, "<raw>")?;
-        query_iter::<_, Vec<u8>>(&compile::<PagedDocument>(&project)?.output, &wanted)
+        query::<Vec<u8>>(&output, &wanted)
     };
-    let values = matches.map(|item| item.map(|(_, value)| value)).collect::<Result<Vec<_>, _>>()?;
+    let values = matches.map(|item| item.map(|item| item.value)).collect::<Result<Vec<_>, _>>()?;
     assert_eq!(values, [[1_u8, 2, 3, 255]]);
     Ok(())
 }
@@ -300,11 +325,14 @@ fn query_accumulates_decode_failures_with_element_indices_and_field_path() -> Re
     let warned = compile::<PagedDocument>(&project)?;
     let wanted = selector(&project, "<num>")?;
     assert_matches!(
-        query::<PagedDocument, StrictNumber>(&warned.output, &wanted),
+        query::<StrictNumber>(&warned.output, &wanted).collect::<Validated<Vec<_>, _>>(),
         Validated::Fail(errors) if matches!(errors.iter().as_slice(), [
-            TypstError::Deserialize { element: Some(0), source: first },
-            TypstError::Deserialize { element: Some(2), source: last },
-        ] if first.path().to_string() == "count" && last.path().to_string() == "count")
+            TypstError::Deserialize { element: first, source: first_path },
+            TypstError::Deserialize { element: last, source: last_path },
+        ] if first.value == 0 && last.value == 2
+            && first.span.id() == Some(project.main) && last.span.id() == Some(project.main)
+            && first.position.is_some() && last.position.is_some()
+            && first_path.path().to_string() == "count" && last_path.path().to_string() == "count")
     );
     Ok(())
 }
@@ -314,8 +342,8 @@ fn query_decodes_content_fields_by_name_and_retains_document_order() -> Result<(
     let source = "= Section One\n== Subsection Two\n";
     let project = project(source)?;
     let warned = compile::<PagedDocument>(&project)?;
-    let headings = query::<dyn typst::foundations::Output, QueriedHeading>(&warned.output, &selector(&project, "heading")?).ok()?;
-    assert_eq!(headings.into_iter().map(|(_, value)| value).collect::<Vec<_>>(), [QueriedHeading { func: "heading".into(), depth: 1 }, QueriedHeading { func: "heading".into(), depth: 2 }]);
+    let headings = query::<QueriedHeading>(&warned.output, &selector(&project, "heading")?).collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(headings.into_iter().map(|item| item.value).collect::<Vec<_>>(), [QueriedHeading { func: "heading".into(), depth: 1 }, QueriedHeading { func: "heading".into(), depth: 2 }]);
     Ok(())
 }
 
@@ -325,7 +353,7 @@ fn autocomplete_uses_open_buffers_and_explicit_disk_and_package_catalogs() -> Re
     fs_err::write(directory.path().join("main.typ"), "#include \"\"")?;
     fs_err::write(directory.path().join("on-disk.typ"), "Disk document")?;
     let mut editor = Project::open(directory.path(), VirtualPath::new("main.typ")?, "2026-05-01T00:00Z[UTC]".parse()?)?.into_editor();
-    editor.set_file(file_id("buffer.typ")?, Bytes::from_string("Editor buffer"));
+    editor.revise([Change::Write { file: file_id("buffer.typ")?, bytes: Some(Bytes::from_string("Editor buffer")) }])?;
     let paths = ide::siblings(editor.files.base.loader(), editor.main).collect::<Vec<_>>();
     let packages = [("@local/shared:1.0.0".parse()?, Some("Shared layouts".into()))];
     let catalog = editor.with_catalog(&paths, &packages);
@@ -341,14 +369,14 @@ fn autocomplete_uses_open_buffers_and_explicit_disk_and_package_catalogs() -> Re
     assert_eq!(complete(&catalog, &source, CompletionKind::Package)?, ["\"@local/shared:1.0.0\""]);
     let disk = file_id("on-disk.typ")?;
     drop(catalog);
-    editor.set_file(disk, None);
+    editor.revise([Change::Write { file: disk, bytes: None }])?;
     assert_matches!(editor.source(disk), Err(FileError::NotFound(_)));
     assert_matches!(editor.file(disk), Err(FileError::NotFound(_)));
     assert_matches!(editor.edit(disk, |_| ()), Err(FileError::NotFound(_)));
     let masked = editor.with_catalog(&paths, &packages);
     assert_eq!(complete(&masked, &editor.source(editor.main)?, CompletionKind::Path)?, ["\"buffer.typ\""]);
     drop(masked);
-    assert!(editor.revert(disk));
+    editor.revise([Change::Revert(disk)])?;
     assert_eq!(editor.source(disk)?.text(), "Disk document");
     Ok(())
 }

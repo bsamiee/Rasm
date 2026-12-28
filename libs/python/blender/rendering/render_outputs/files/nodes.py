@@ -12,18 +12,18 @@ from expression.collections import seq
 from idprop.types import IDPropertyGroup
 import msgspec
 
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.ids.blocks import retained
-from rasm.datablocks.ids.marks import identifier, Key
-from rasm.datablocks.rna.edits import assigned, restored
+from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.ids.ownership import property_identifier
 from rasm.datablocks.rna.paths import RnaPath
-from rasm.datablocks.rna.values import converted_value, Value
-from rasm.datablocks.rna.writes import differing
+from rasm.datablocks.rna.values import Value
+from rasm.datablocks.rna.writes import assigned, differing
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.nodes.graphs.content import ItemContent, SocketMap
 from rasm.nodes.interfaces.collections import ordered_items
 from rasm.nodes.trees.links import links_of, reconcile_links, SocketAddress, top_first
-from rasm.records.faults import accumulated, combined, Fault, Outcome, paired, Reason
+from rasm.records.faults import accumulated, combined, converted_value, Fault, Outcome, Reason
+from rasm.records.fields import Identifier
+from rasm.records.transactions import commit, unwrap
 from rasm.render_jobs.outputs import Output
 from rasm.render_outputs.formats.images import OutputFormat, Settings
 
@@ -67,8 +67,8 @@ class FileItems(ItemContent, frozen=True, kw_only=True):
 
     items: Mapping[str, FileItem]
     labels: FileLabels | None = None
-    binding_key: ClassVar[Key] = "file_items"
-    labels_key: ClassVar[Key] = "file_labels"
+    binding_key: ClassVar[Identifier] = "file_items"
+    labels_key: ClassVar[Identifier] = "file_labels"
 
     @staticmethod
     def read(live: bpy.types.CompositorNodeOutputFile, namespace: str, /) -> Outcome[tuple[FileLabels | None, tuple[tuple[bpy.types.NodeCompositorFileOutputItem, str], ...]]]:
@@ -85,7 +85,7 @@ class FileItems(ItemContent, frozen=True, kw_only=True):
             by_id = {row["identifier"]: row["label"] for row in saved.values() if "label" in row}
             return tuple((item, by_id.get(socket.identifier, item.name)) for item, socket in outputs)
 
-        return paired(_read_labels(live, namespace), _bindings(live, namespace).map(named))
+        return combined(_read_labels(live, namespace), _bindings(live, namespace).map(named)).outcome
 
     @override
     def holds(self, live: bpy.types.Node, namespace: str, /) -> Outcome[bool]:
@@ -100,7 +100,7 @@ class FileItems(ItemContent, frozen=True, kw_only=True):
                 )
             )
 
-        return _file_node(live).bind(lambda output: combined(partial(held, output), _read_labels(output, namespace), _bindings(output, namespace)))
+        return _file_node(live).bind(lambda output: combined(_read_labels(output, namespace), _bindings(output, namespace)).map(partial(held, output)))
 
     @override
     def sockets(self, live: bpy.types.Node, namespace: str, /) -> SocketMap:
@@ -137,9 +137,9 @@ class FileItems(ItemContent, frozen=True, kw_only=True):
                     for link in top_first(tree)
                     if link.to_node == output and (source := link.from_socket) is not None and (target := link.to_socket) is not None
                 )
-                rollback.callback(lambda: restored(relink()))
+                rollback.callback(lambda: unwrap(relink()))
                 staged = accumulated(_prepared(output, rollback, matched.get(key), item) for key, item in self.items.items())
-                return retained(
+                return commit(
                     staged
                     .map(lambda identifiers: self._commit(output, namespace, saved, initial, rollback, dict(zip(self.items, identifiers, strict=True))))
                     .bind(lambda _: relink())
@@ -147,7 +147,7 @@ class FileItems(ItemContent, frozen=True, kw_only=True):
                     rollback,
                 )
         except (KeyError, ReferenceError, RuntimeError, TypeError, ValueError) as error:
-            return Error(Fault.of(HostReason.REFUSED, output, error))
+            return Error(Fault.of(BlenderReason.REFUSED, output, error))
 
     def _commit(self, output: bpy.types.CompositorNodeOutputFile, namespace: str, saved: Mapping[str, ItemBinding], initial: tuple[str, ...], rollback: ExitStack, staged: Mapping[str, str]) -> None:
         items = output.file_output_items
@@ -165,7 +165,7 @@ class FileItems(ItemContent, frozen=True, kw_only=True):
         bindings = {key: _binding(native_id, self.items[key], current[native_id]) for key, native_id in staged.items()}
         metadata = {self.binding_key: bindings, self.labels_key: None if self.labels is None else msgspec.to_builtins(self.labels)}
         for field, value in metadata.items():
-            key = identifier(namespace, field)
+            key = property_identifier(namespace, field)
             rollback.callback(_set_property, output, key, _builtins(output.get(key)))
             _set_property(output, key, value)
 
@@ -178,12 +178,12 @@ def _file_node(live: bpy.types.Node, /) -> Outcome[bpy.types.CompositorNodeOutpu
 
 
 def _bindings(output: bpy.types.CompositorNodeOutputFile, namespace: str, /) -> Outcome[dict[str, ItemBinding]]:
-    key = identifier(namespace, FileItems.binding_key)
+    key = property_identifier(namespace, FileItems.binding_key)
     return converted_value(_builtins(output.get(key, {})), dict[str, ItemBinding], output)
 
 
 def _read_labels(output: bpy.types.CompositorNodeOutputFile, namespace: str, /) -> Outcome[FileLabels | None]:
-    return converted_value(_builtins(output.get(identifier(namespace, FileItems.labels_key))), FileLabels | None, output)
+    return converted_value(_builtins(output.get(property_identifier(namespace, FileItems.labels_key))), FileLabels | None, output)
 
 
 def _socket_items(output: bpy.types.CompositorNodeOutputFile, /) -> dict[str, bpy.types.NodeCompositorFileOutputItem]:

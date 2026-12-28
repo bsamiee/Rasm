@@ -2,11 +2,11 @@
 #include <metal_raytracing>
 #include <metal_stdlib>
 
-#include "graphics/shading/grid.h"
-#include "graphics/shading/lights.h"
+#include "graphics/shading/kernel.h"
+#include "graphics/shading/light/sources.h"
+#include "graphics/shading/light/transport.h"
 #include "graphics/shading/random/sequences.h"
-#include "graphics/shading/sampling.h"
-#include "graphics/shading/transport.h"
+#include "graphics/shading/textures.h"
 #include "lighting.h"
 #include "lit_texel.h"
 
@@ -16,7 +16,7 @@ using shading::Base;
 using shading::basis;
 using shading::clip_to_ndc;
 using shading::cone_sample;
-using shading::Diffusion;
+using shading::diffusion_of;
 using shading::Environment;
 using shading::extinguishing;
 using shading::Fiber;
@@ -24,7 +24,7 @@ using shading::Glints;
 using shading::Lamps;
 using shading::layered;
 using shading::Light_sample;
-using shading::Lit_texel;
+using shading::Lit_surface;
 using shading::Medium;
 using shading::Mirror_lobe;
 using shading::Passage;
@@ -32,7 +32,7 @@ using shading::sample_position;
 using shading::Sampled;
 using shading::Scattered;
 using shading::Scattering_body;
-using shading::Slab;
+using shading::slab_of;
 using shading::Substance;
 using shading::Surroundings;
 using shading::Tangent_plane;
@@ -44,9 +44,8 @@ using shading::wavelength_lanes;
 constexpr constant uint shaded_rows = __builtin_offsetof(material_texel, pores) / sizeof(float4);
 constexpr constant uint glint_row = material_property_glint_density / 4U;
 constexpr constant uint covariance_row = material_property_slope_covariance / 4U;
-constexpr constant metal::sampler tiled(metal::filter::linear, metal::address::repeat);
-constexpr constant uint opacity_row = material_property_opacity / 4U;
-constexpr constant uint opacity_lane = material_property_opacity % 4U;
+constexpr constant uint opacity_row = material_property_geometry_opacity / 4U;
+constexpr constant uint opacity_lane = material_property_geometry_opacity % 4U;
 constexpr constant uint certain_bounces = 3U;
 constexpr constant float shortest_step = 0x1p-18F;
 
@@ -72,7 +71,7 @@ struct Patch {
 };
 
 struct Shading_point {
-    Lit_texel texel;
+    Lit_surface texel;
     Patch patch;
 
     auto is_strand() const -> bool { return patch.radius > 0.0F; }
@@ -121,7 +120,7 @@ struct Camera_ray {
         return {float3(camera.eye) + (1.0F - camera.perspective) * aside, safe_normalize(float3(camera.forward) + camera.perspective * aside)};
     }
 
-    static auto footprint(const material_camera camera, const metal_grid_origin size, const float distance, const float3 ray, const Tangent_plane plane) -> float2 {
+    static auto footprint(const material_camera camera, const metal_grid_origin size, const float distance, const float3 ray, const Tangent_plane plane) -> metal::float2x2 {
         const float cosine = metal::dot(plane.outward, ray);
         const float inverse = metal::copysign(1.0F / metal::max(metal::abs(cosine), Mirror_lobe::narrowest), cosine);
         const auto axes = plane.dual_basis(plane.outward);
@@ -130,11 +129,7 @@ struct Camera_ray {
             const float3 projected = axis - ray * (inverse * metal::dot(axis, plane.outward));
             return (projected * axes) * (scale / float(count));
         };
-        const float2 dx = moved(float3(camera.across), size.x);
-        const float2 dy = moved(float3(camera.up), size.y);
-        const float2 extent = metal::sqrt(dx * dx + dy * dy);
-        const float area = metal::abs(metal::fma(dx.x, dy.y, -dx.y * dy.x));
-        return extent * metal::sqrt(safe_div(area, extent.x * extent.y));
+        return metal::float2x2(moved(float3(camera.across), size.x), moved(float3(camera.up), size.y));
     }
 };
 
@@ -155,37 +150,6 @@ Scattering_response(Response) -> Scattering_response<Response>;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [SURFACE_SAMPLING]
-
-auto row_at(const device material_part& part, const float2 place, const uint row) -> float4 {
-    const uint slice = material_row_slice(part.varying, row);
-    return (part.varying >> row & 1U) != 0U ? part.rows.sample(tiled, place / float2(part.extent), slice, metal::level(0.0F)) : reinterpret_cast<const device float4*>(&part.uniform_texel)[row];
-}
-
-auto filter_slope_covariance(const device material_part& part, const float2 place, const uint row, const float2 mean) -> float3 {
-    const auto gathered = [&] {
-        const uint slice = material_row_slice(part.varying, row);
-        const float2 uv = place / float2(part.extent);
-        const float2 t = metal::fract(uv * float2(texture_extent(part.rows)) - 0.5F);
-        const float4 weight = float4(1.0F - t.x, t.xx, 1.0F - t.x) * float4(t.yy, 1.0F - t.yy);
-        const float4 x = part.rows.gather(tiled, uv, slice, int2(0), metal::component::y) - mean.x;
-        const float4 y = part.rows.gather(tiled, uv, slice, int2(0), metal::component::z) - mean.y;
-        const float xx = metal::dot(weight, x * x);
-        const float yy = metal::dot(weight, y * y);
-        return float3(xx + yy, xx - yy, 2.0F * metal::dot(weight, x * y));
-    };
-    return (part.varying >> row & 1U) != 0U ? gathered() : float3(0.0F);
-}
-
-template <uint... Row>
-auto texel_at(const device material_part& part, const float2 place, metal::integer_sequence<uint, Row...>) -> material_texel {
-    const metal::array<float4, material_texel_rows> rows{{row_at(part, place, Row)...}};
-    const auto& texel = reinterpret_cast<const thread material_texel&>(rows);
-    const float3 base = filter_slope_covariance(part, place, material_property_slope / 4U, texel.slope);
-    const float3 coat = filter_slope_covariance(part, place, material_property_coat_slope / 4U, texel.coat_slope);
-    const float4 covariance = row_at(part, place, covariance_row);
-    return with<&material_texel::slope_variance, &material_texel::coat_slope_variance, &material_texel::slope_covariance, &material_texel::coat_slope_covariance>(
-        texel, texel.slope_variance + base.x, texel.coat_slope_variance + coat.x, covariance.xy + base.yz, covariance.zw + coat.yz);
-}
 
 auto triangle_place(const device material_part& part, const uint primitive, const float2 share) -> float2 {
     const auto corner = [&](const uint at) { return float2(part.vertices[part.indices[3U * primitive + at]].place); };
@@ -230,13 +194,13 @@ auto strand_patch(const device material_part& part, const uint segment, const fl
 }
 
 auto make_shading_point(const device material_part& part, const Patch patch, const float3 toward) -> Shading_point {
-    const auto base = texel_at(part, patch.place, metal::make_integer_sequence<uint, shaded_rows>{});
-    return {Lit_texel::facing(base, patch.plane, toward), patch};
+    const Seen_texel seen = texel_seen(part, patch.plane, toward, patch.place, metal::make_integer_sequence<uint, shaded_rows>{});
+    return {lit_surface(seen.texel, patch.plane, toward), with<&Patch::place>(patch, seen.place)};
 }
 
 // --- [SCATTERING]
 
-[[gnu::always_inline]] auto scattering_response(const thread Lit_texel& at, const Passage passage) {
+[[gnu::always_inline]] auto scattering_response(const thread Lit_surface& at, const Passage passage) {
     return Scattering_response{viewed(layered(at.surface, at.frame, at.coat_frame, at.base_slope_covariance, at.coat_slope_covariance), passage)};
 }
 
@@ -257,7 +221,7 @@ auto forward_cosine(const float asymmetry, const float random) -> float {
 
 // --- [PATH_TRACING]
 
-auto path_medium(const material_path path) -> Medium { return {float3(path.absorption), float3(path.scattering), float3(0.0F)}; }
+auto path_medium(const material_path path) -> Medium<> { return {float3(path.absorption), float3(path.scattering), float3(0.0F)}; }
 
 auto peak(const float3 light) -> float {
     const float3 magnitude = metal::abs(light);
@@ -423,7 +387,7 @@ struct Scene {
                     intersection_result<metal::raytracing::triangle_data, metal::raytracing::curve_data, metal::raytracing::intersection_function_buffer, metal::raytracing::user_data> hit) {
                 return medium.extinction() * (is_miss(hit) ? FLT_MAX : hit.distance);
             };
-        const Slab slab = Slab::holding(Diffusion::through(medium, float3(path.asymmetry)), {depth(near), depth(far), 1.0F, 1.0F});
+        const auto slab = slab_of(diffusion_of(medium, path.asymmetry), {depth(near), depth(far), 1.0F, 1.0F});
         const float3 front = is_miss(near) ? float3(0.0F) : float3(path.throughput) * slab.above;
         const float3 back = is_miss(far) ? float3(0.0F) : float3(path.throughput) * slab.below;
         const float2 weight(rec709_luma(metal::abs(front)), rec709_luma(metal::abs(back)));
@@ -481,17 +445,17 @@ struct Scene {
         const auto flashing = [&] {
             const float4 facets = row_at(parts[hit.geometry_id], met.patch.place, glint_row);
             const Tangent_plane plane = met.patch.plane;
-            const float2 footprint = Camera_ray::footprint(view->shot.camera, view->size, hit.distance, float3(path.direction), plane);
+            const auto footprint = Camera_ray::footprint(view->shot.camera, view->size, hit.distance, float3(path.direction), plane);
             const float area = metal::length(metal::cross(plane.across, plane.down));
-            return with<&Shading_point::texel>(met, with<&Lit_texel::glints>(met.texel, Glints{met.patch.place, footprint, facets.x * area, facets.y}));
+            return with<&Shading_point::texel>(met, with<&Lit_surface::glints>(met.texel, Glints{met.patch.place, footprint, facets.x * area, facets.y}));
         };
         const auto continued = [&] {
-            return emerging ? with<&Shading_point::texel>(
-                                  met, with<&Lit_texel::surface, &Lit_texel::base_slope_covariance, &Lit_texel::coat_slope_covariance>(met.texel, diffuse_exit_surface(), float3(0.0F), float3(0.0F)))
+            return emerging ? with<&Shading_point::texel>(met,
+                                  with<&Lit_surface::surface, &Lit_surface::base_slope_covariance, &Lit_surface::coat_slope_covariance>(met.texel, diffuse_exit_surface(), float3(0.0F), float3(0.0F)))
                             : met;
         };
         const Shading_point at = path.bounce == 0U ? flashing() : continued();
-        path.bounce == 0U ? record(at) : void();
+        path.bounce == 0U ? record(at, float3(path.direction)) : void();
         const uint first = 3U * path.bounce + 1U;
         const metal::float3x4 random(draws(first), draws(first + 1U), draws(first + 2U));
         const Passage passage = at.texel.passage(emerging ? at.texel.frame[2] : -float3(path.direction), view->shot.exterior_ior);
@@ -510,7 +474,7 @@ struct Scene {
             };
             const auto glass = [&] {
                 const float index = refractive_index(material.ior, material.dispersion)(spectrum(0U).at)[lane];
-                return with<&Lit_texel::surface>(at.texel, with<&metal_surface_properties::ior, &metal_surface_properties::dispersion>(material, index, 0.0F));
+                return with<&Lit_surface::surface>(at.texel, with<&metal_surface_properties::ior, &metal_surface_properties::dispersion>(material, index, 0.0F));
             };
             const auto lit = scattering_response(splits ? glass() : at.texel, with<&Passage::spectrum, &Passage::lane>(passage, spectrum, spectral ? lane : wavelength_lanes));
             return left(lit, splits && !dispersed ? entered() : path, at, hit.distance, random);
@@ -599,7 +563,7 @@ OPENING auto material_shadow_pane(const uint geometry [[geometry_id]],
     const device material_part* parts [[user_data_buffer]],
     ray_data Shadow_payload& shadow [[payload]]) -> bool {
     const device material_part& part = parts[geometry];
-    const Lit_texel at = make_shading_point(part, triangle_patch(part, primitive, share), -direction).texel;
+    const Lit_surface at = make_shading_point(part, triangle_patch(part, primitive, share), -direction).texel;
     const auto tint = [&] {
         const Substance glass = Base{at.surface, at.frame, at.base_slope_covariance}.substance(at.passage(-direction, shadow.exterior_ior));
         return glass.wall(-metal::dot(direction, at.frame[2])).transmitted;
@@ -617,6 +581,7 @@ OPENING auto material_shadow_pane(const uint geometry [[geometry_id]],
     metal::texture2d<float, metal::access::write> depths [[texture(4)]],
     metal::texture2d<float, metal::access::write> motions [[texture(5)]],
     metal::texture2d<float, metal::access::write> roughness [[texture(6)]],
+    metal::texture2d<float, metal::access::write> reflections [[texture(7)]],
     const metal::raytracing::primitive_acceleration_structure mesh [[buffer(0)]],
     const device material_part* parts [[buffer(1)]],
     constant material_view& view [[buffer(2)]],
@@ -629,11 +594,16 @@ OPENING auto material_shadow_pane(const uint geometry [[geometry_id]],
     const uint slot = view.rounds > 1U ? (pixel.y - view.row) * view.size.x + pixel.x : 0U;
     const bool lasts = view.round + 1U < view.rounds;
     const Scene scene{&view, parts, lights, mesh, openings};
-    const auto record = [&](const Shading_point at) {
+    const auto record = [&](const Shading_point at, const float3 toward) {
         const auto guided = [&] {
             const bool found = at.patch.extent > 0.0F;
             const float3 now = found ? projected(view.shot.camera, at.patch.point) : float3(0.0F);
             const float3 then = found ? projected(view.shot.previous, at.patch.point) : float3(0.0F);
+            const auto mirrored = [&] {
+                const float3 direction = metal::reflect(toward, at.texel.frame[2]);
+                const auto met = scene.met(at.lifted(direction), direction, INFINITY, pcg(uint4(pixel, view.shot.frame, view.shot.seed)).x);
+                return metal::min(Scene::is_miss(met) ? view.shot.camera.farthest : met.distance, float(HALF_MAX));
+            };
             const metal::float2x3 colors = found ? at.texel.reflectances() : metal::float2x3(float3(0.0F), float3(0.0F));
             normals.write(float4(at.texel.frame[2], 0.0F), target);
             diffuse.write(float4(colors[0], 1.0F), target);
@@ -641,11 +611,12 @@ OPENING auto material_shadow_pane(const uint geometry [[geometry_id]],
             depths.write(float4(now.z), target);
             motions.write(float4((then.xy - now.xy) * float2(0.5F, -0.5F) * size, 0.0F, 0.0F), target);
             roughness.write(float4(metal::sqrt(metal::sqrt(at.texel.variance()))), target);
+            reflections.write(float4(found ? mirrored() : 0.0F), target);
         };
         metal::is_null_texture(normals) ? void() : guided();
     };
     const auto gather = [&](const material_path path) {
-        path.bounce == 0U ? record(Shading_point{}) : void();
+        path.bounce == 0U ? record(Shading_point{}, float3(0.0F)) : void();
         const float4 seen(float3(path.radiance), float(path.bounce > 0U));
         const float4 before = view.shot.frame > 0U ? gathered.read(target) : float4(0.0F);
         gathered.write(before + ((present(seen) ? seen : float4(0.0F)) - before) / (float(view.shot.frame) + 1.0F), target);
@@ -673,15 +644,14 @@ OPENING auto material_shadow_pane(const uint geometry [[geometry_id]],
     const float3 point = ray.origin + reach * ray.direction;
     const float2 place = float2(point.x, -point.y) + 0.5F * extent;
     const auto lit = [&] {
-        const material_texel texel = texel_at(part, place, metal::make_integer_sequence<uint, covariance_row>{});
         const Tangent_plane level{.across = {1.0F, 0.0F, 0.0F}, .down = {0.0F, -1.0F, 0.0F}, .outward = {0.0F, 0.0F, 1.0F}};
+        const auto [texel, met] = texel_seen(part, level, -ray.direction, place, metal::make_integer_sequence<uint, covariance_row>{});
         const uint before = view.round * material_look_lamps;
-        const Surroundings<material_look_lamps> around{
-            opens ? Environment{view.environment} : Environment{with<&metal_environment::gain>(view.environment, float3(0.0F))}, {lights + before, metal::subsat(view.light_count, before)}, point
-        };
+        const Environment room{opens ? view.environment : with<&metal_environment::gain>(view.environment, float3(0.0F))};
+        const Surroundings around{room, Lamps<material_look_lamps>{lights + before, metal::subsat(view.light_count, before)}, point};
         const material_texel seen = opens ? texel : with<&material_texel::surface>(texel, with<&metal_surface_properties::emission>(texel.surface, float4(0.0F)));
         return texel.surface.opacity
-               * float4(Lit_texel::facing(seen, level, -ray.direction, place, Camera_ray::footprint(view.shot.camera, view.size, reach, ray.direction, level))
+               * float4(lit_surface(seen, level, -ray.direction, met, Camera_ray::footprint(view.shot.camera, view.size, reach, ray.direction, level))
                             .lit(around, -ray.direction, view.shot.exterior_ior, view.shot.white_luminance),
                    float(opens));
     };

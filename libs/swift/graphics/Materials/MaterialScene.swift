@@ -10,7 +10,7 @@ public import ShadingLayout
 
 public enum MaterialSurface: Sendable {
     case uniform(material_texel, extent: SIMD2<Float>)
-    case baked(BakedMaterial)
+    case baked(MaterialMaps)
     case program(MaterialProgram, extent: SIMD2<Float>, corner: SIMD2<Float> = .zero, texels: Int = Int(material_sheet.quick.texels))
 
     fileprivate var library: MaterialLibrary? {
@@ -25,7 +25,7 @@ public enum MaterialSurface: Sendable {
         case .uniform(let texel, let extent): return unsafe material_maps(uniform_texel: texel, rows: nil, row_mask: 0, extent: extent, program: nil, corner: .zero, texels: 0)
         case .baked(let maps):
             return try unsafe material_maps(
-                uniform_texel: material_texel_unformed(), rows: library.opaque(maps.rows), row_mask: maps.rowMask, extent: maps.extent, program: nil, corner: .zero, texels: 0)
+                uniform_texel: maps.uniform, rows: maps.rows.map(library.opaque), row_mask: .init(truncatingIfNeeded: maps.rowMask), extent: maps.extent, program: nil, corner: .zero, texels: 0)
         case .program(let program, let extent, let corner, let texels):
             try library.require(program.library)
             return unsafe material_maps(uniform_texel: material_texel_unformed(), rows: nil, row_mask: 0, extent: extent, program: program.handle, corner: corner, texels: UInt32(clamping: texels))
@@ -120,6 +120,7 @@ public enum MaterialSurface: Sendable {
         public var depths: any MTLTexture
         public var motions: any MTLTexture
         public var roughness: any MTLTexture
+        public var reflections: any MTLTexture
     }
 
     private let library: MaterialLibrary
@@ -163,7 +164,7 @@ public enum MaterialSurface: Sendable {
         defer { withExtendedLifetime((self, radiance, guides, studio)) {} }
         let picture = try unsafe material_picture(
             radiance: library.opaque(radiance), normals: (guides?.normals).map(library.opaque), diffuse: (guides?.diffuse).map(library.opaque), specular: (guides?.specular).map(library.opaque),
-            depths: (guides?.depths).map(library.opaque), motions: (guides?.motions).map(library.opaque), roughness: (guides?.roughness).map(library.opaque))
+            depths: (guides?.depths).map(library.opaque), motions: (guides?.motions).map(library.opaque), roughness: (guides?.roughness).map(library.opaque), reflections: (guides?.reflections).map(library.opaque))
         try withUnsafePointer(to: shot) { shot throws(RenderingError) in
             try withUnsafePointer(to: picture) { picture throws(RenderingError) in
                 try unsafe library.runtime.settled { error in unsafe library.runtime.scene_light(handle, studio.handle, shot, picture, pace, error) }

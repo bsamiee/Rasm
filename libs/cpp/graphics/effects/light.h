@@ -8,11 +8,11 @@
 #endif
 
 #include "coverage.h"
-#include "graphics/imaging/lens/bloom.h"
-#include "graphics/imaging/lens/flares.h"
+#include "graphics/imaging/camera/bloom.h"
+#include "graphics/imaging/camera/flares.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/spectra.h"
+#include "graphics/shading/color/spectra.h"
 #include "illumination.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -208,12 +208,4 @@ typedef struct shader_layer_styles {
     float taps;
 } shader_layer_styles;
 
-typedef struct shader_edt {
-    uint32_t width;
-    uint32_t height;
-    float alpha_threshold;
-    uint32_t invert_mask;
-} shader_edt;
-
 static_assert(sizeof(shader_layer_styles) == 80U && alignof(shader_layer_styles) == 8U);
-static_assert(sizeof(shader_edt) == 16U && alignof(shader_edt) == 4U);

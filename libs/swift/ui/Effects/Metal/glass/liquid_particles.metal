@@ -1,9 +1,10 @@
 #include <metal_stdlib>
 
 #include "graphics/effects/glass.h"
-#include "graphics/shading/color.h"
-#include "graphics/shading/hash.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/random/hash.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

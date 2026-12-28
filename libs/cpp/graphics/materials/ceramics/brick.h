@@ -8,10 +8,20 @@
 #include "graphics/materials/structure/strands.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
+#include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/texel.h"
-#include "graphics/shading/filtered_fields.h"
-#include "graphics/shading/gradient_noise.h"
-#include "graphics/shading/hash.h"
+#include "graphics/shading/fields/filtered.h"
+#include "graphics/shading/fields/guides.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/outlines.h"
+#include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/surfaces/properties.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -73,7 +83,7 @@ typedef struct material_kiln {
 #ifdef __METAL_VERSION__
     auto exposure(const uint element, const float2 center, const float2 period) const -> struct Kiln_exposure;
     auto distorted(const uint element, const float2 center, const float2 period) const -> Unit_distortion;
-    auto distorted(const uint4 elements, const Unit_points centers, const float2 period) const -> Unit_points;
+    auto distorted(const uint4 elements, const Point_lanes centers, const float2 period) const -> Point_lanes;
     auto fired(const Surface_state held, const struct Kiln_exposure kiln) const -> Surface_state;
 #endif
 } material_kiln;
@@ -185,15 +195,14 @@ inline auto material_kiln::distorted(const uint element, const float2 center, co
     return metal::any(float2(shrinkage) > 0.0F || float2(bow) != 0.0F) ? exposure(element, center, period).distortion(*this) : Unit_distortion{};
 }
 
-inline auto material_kiln::distorted(const uint4 elements, const Unit_points centers, const float2 period) const -> Unit_points {
+inline auto material_kiln::distorted(const uint4 elements, const Point_lanes centers, const float2 period) const -> Point_lanes {
     const auto heated = [&] {
         const uint4 roots = mixed_word(cell_root(seed) + elements);
         const auto draws = [&](const uint stream) { return mixed_word(mixed_word(mixed_word(roots + stream))); };
         const uint4 draw = draws(0U);
         const auto ranked = [&](const float4 own, const uint stream) {
             const auto grouped = [&] {
-                const float2 repeats = metal::select(float2(0.0F), metal::max(metal::rint(period / population.reach), 1.0F), period > 0.0F);
-                const float2 pitch = metal::select(float2(population.reach), period / metal::max(repeats, 1.0F), period > 0.0F);
+                const auto [repeats, pitch] = Lattice_repeat::fitted(period, float2(population.reach));
                 const float4 x = centers.x / pitch.x;
                 const float4 y = centers.y / pitch.y;
                 const auto index = [](const float4 coordinate, const float repeat, const uint end) {
@@ -236,9 +245,9 @@ inline auto material_kiln::distorted(const uint4 elements, const Unit_points cen
         const float4 lot = total > 0.0F ? allotted() : float4(0.0F);
         const float4 stray = strays > 0.0F ? metal::max(1.0F - ranked(unit_draws(cell_word(draw, 2)), 7U) / strays, 0.0F) : float4(0.0F);
         const float4 temperature = heat + lot + spread * normal_quantile(unit_draws(cell_word(draw, 0))) + stray;
-        return Unit_points::along(float2(shrinkage), metal::saturate(temperature));
+        return Point_lanes::along(float2(shrinkage), metal::saturate(temperature));
     };
-    return metal::any(float2(shrinkage) > 0.0F) ? heated() : Unit_points{};
+    return metal::any(float2(shrinkage) > 0.0F) ? heated() : Point_lanes{};
 }
 
 inline auto material_kiln::fired(const Surface_state held, const Kiln_exposure kiln) const -> Surface_state {
@@ -274,14 +283,12 @@ inline auto material_kiln::fired(const Surface_state held, const Kiln_exposure k
 
 inline auto material_firing::operator()(const Surface_state held) const -> Surface_state {
     const auto cut = [&] {
-        const float2 size = metal::max(float2(blank), finest_relief);
-        const float2 count = metal::select(float2(0.0F), metal::max(metal::rint(held.period / size), 1.0F), held.period > 0.0F);
-        const float2 pitch = metal::select(size, held.period / metal::max(count, 1.0F), held.period > 0.0F);
+        const auto [count, pitch] = Lattice_repeat::fitted(held.period, metal::max(float2(blank), finest_relief));
         const Lattice<2> grid = Lattice<2>::at(held.stock.point.xy / pitch, int2(count));
         const float2 center = (grid.origin + 0.5F) * pitch;
         const Surface_location within{float3((grid.local - 0.5F) * pitch, held.stock.point.z), held.stock.dx, held.stock.dy};
         const uint piece = held.element > 0U ? held.element : metal::max(hashed(grid.neighbor<true>(int2(0)), kiln.seed).x, 1U);
-        const Kiln_exposure exposure = kiln.exposure(piece, center, held.period);
+        const Kiln_exposure exposure = kiln.exposure(piece, center, held.period.length);
         const Unit_distortion shape = exposure.distortion(kiln);
         const material_crown warp{.rise = shape.bow, .fullness = 2.0F, .share = 1.0F, .rolls = 1U};
         const auto inset = [&](const Dual_vector<2, 2> normal) { return abs(normal[0]) * shape.shrinkage.x + abs(normal[1]) * shape.shrinkage.y; };
@@ -293,7 +300,7 @@ inline auto material_firing::operator()(const Surface_state held) const -> Surfa
     const auto formed = [&] {
         const auto batch = with<&material_kiln::population>(kiln, held.element > 0U ? material_population{} : kiln.population);
         const uint piece = held.element > 0U ? held.element : held.surroundings.region;
-        return kiln.fired(held, batch.exposure(piece, held.site.point.xy, held.period));
+        return kiln.fired(held, batch.exposure(piece, held.site.point.xy, held.period.length));
     };
     return metal::all(float2(blank) > 0.0F) && !metal::isfinite(held.bed.value) ? cut() : formed();
 }
@@ -335,7 +342,7 @@ inline auto material_brick::operator()(const Surface_state held) const -> Surfac
     const Kiln_exposure kiln = firing.exposure(laid.state.element, laid.center, laid.period);
     const Dual<2> hole = perforations.opening(laid);
     const Dual<2> wear = mix(laid.wear, 1.0F, hole);
-    const Formed_clay piece = forming.shaped(clay.formed(laid.state, wear), wear);
+    const Formed_clay piece = forming.shaped(clay.formed(laid.state, {.wear = wear}).surface(), wear);
     const Surface_state wall = firing.fired(piece.state, kiln) >> pointing;
     return laid.clipped(wall.raised(-hole * perforations.depth), 1.0F - hole.value);
 }

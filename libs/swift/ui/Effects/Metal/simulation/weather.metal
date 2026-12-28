@@ -1,11 +1,11 @@
 #include <metal_stdlib>
 
-#include "coverage.h"
+#include "graphics/effects/effect.h"
 #include "graphics/effects/environment/precipitation.h"
 #include "graphics/effects/ground_cover.h"
-#include "graphics/shading/blend.h"
-#include "graphics/shading/color.h"
-#include "graphics/shading/noise.h"
+#include "graphics/shading/color/blending.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/primitives.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -156,7 +156,7 @@
         return fold_groups(Steps<shader_weather_most_visits>(), sheets, Transmission{metal::fast::exp(-weather.haze * far), 0.0F, 0.0F, 0U}, opened, visited).closed(weather.tint.a);
     };
     const float held = heading.z > 0.0F && far > 0.0F ? transmission() : 1.0F;
-    output.write(blend_normal_premul(source.read(at), float4(weather.tint.rgb, 1.0F) * (1.0F - held)), at);
+    output.write(source_over(source.read(at), float4(weather.tint.rgb, 1.0F) * (1.0F - held)), at);
 }
 
 [[kernel]] void snow_cover(metal::texture2d<float, metal::access::write> output [[texture(0)]],

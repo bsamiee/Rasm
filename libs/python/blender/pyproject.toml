@@ -82,47 +82,41 @@ required-environments   = [
 
 [tool.uv.workspace]
 members = [
-    "application/*",
-    "authoring/*",
-    "imaging/*",
-    "rendering/*",
-    "scenes/*",
+    "*/*",
     "../../../products/apps/blender/*",
     "../../../products/cli/mahak",
     "../../../tests/benchmarks/python/blender/*",
+    "../../../tests/libs/python/blender/*/*",
     "../../../tests/libs/python/blender/extension",
-    "../../../tests/libs/python/blender/imaging/*",
-    "../../../tests/libs/python/blender/rendering/*",
-    "../../../tests/libs/python/blender/scenes/*",
     "../../../tests/libs/python/stubs/imaging-stubs",
     "../../../tests/products/apps/blender/*",
     "../../../tests/support/python/blender_host",
 ]
-exclude = ["**/__pycache__"]
+exclude = [".venv/*", "../../../**/__pycache__", "../../../tests/libs/python/blender/extension/*"] # Folders `*/*` also matches
 
 [tool.uv.sources]
-imaging-stubs        = { path = "../stubs/imaging-stubs", editable = false }
-rasm-addons          = { workspace = true }
-rasm-blend-files     = { workspace = true }
-rasm-blender-host    = { workspace = true }
-rasm-compositing     = { workspace = true }
-rasm-datablocks      = { workspace = true }
-rasm-editors         = { workspace = true }
-rasm-image-data      = { workspace = true }
-rasm-lighting        = { workspace = true }
-rasm-mahak           = { workspace = true }
-rasm-materials       = { workspace = true }
-rasm-nodes           = { workspace = true }
-rasm-rasters         = { workspace = true }
-rasm-records         = { workspace = "../../.." }
-rasm-render-jobs     = { workspace = true }
-rasm-render-outputs  = { workspace = true }
-rasm-render-sessions = { workspace = true }
-rasm-scene-editing   = { workspace = true }
-rasm-telemetry       = { workspace = "../../.." }
-rasm-testing         = { workspace = "../../.." }
-rasm-textures        = { workspace = true }
-refurb-taraz         = { workspace = "../../.." }
+imaging-stubs            = { path = "../stubs/imaging-stubs", editable = false }
+rasm-addons              = { workspace = true }
+rasm-blender-blend-files = { workspace = true }
+rasm-blender-datablocks  = { workspace = true }
+rasm-blender-host        = { workspace = true }
+rasm-blender-image-data  = { workspace = true }
+rasm-blender-materials   = { workspace = true }
+rasm-blender-nodes       = { workspace = true }
+rasm-compositing         = { workspace = true }
+rasm-editors             = { workspace = true }
+rasm-lighting            = { workspace = true }
+rasm-mahak               = { workspace = true }
+rasm-rasters             = { workspace = true }
+rasm-records             = { workspace = "../../.." }
+rasm-render-jobs         = { workspace = true }
+rasm-render-outputs      = { workspace = true }
+rasm-render-sessions     = { workspace = true }
+rasm-scene-editing       = { workspace = true }
+rasm-telemetry           = { workspace = "../../.." }
+rasm-testing             = { workspace = "../../.." }
+rasm-textures            = { workspace = true }
+refurb-taraz             = { workspace = "../../.." }
 
 # --- [TY] -------------------------------------------------------------------------------
 

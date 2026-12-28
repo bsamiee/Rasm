@@ -2,8 +2,11 @@
 
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/nap.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/primitives.h"
+#include "hairs.h"
 #include "motif.h"
+#include "sett.h"
 #include "yarn.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -50,6 +53,13 @@ typedef struct ROLE(substance, 0.1F) material_pile {
 } material_pile;
 
 #ifdef __METAL_VERSION__
+
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/random/distributions.h"
+#include "graphics/shading/random/hash.h"
 
 struct Pile_canopy {
     Cloth_sample cloth;
@@ -142,7 +152,7 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
     const bool shared_lean = together.x > 0.0F;
     const float2 center = held.stock.point.xy;
     const float2 projected_pixel = metal::sqrt(held.stock.dx.xy * held.stock.dx.xy + held.stock.dy.xy * held.stock.dy.xy);
-    const Lattice_repeat ridges = wales.width > 0.0F ? Lattice_repeat::fitted(held.period, float2(wales.width, yarn.reach), float2(1.0F)) : Lattice_repeat{};
+    const Lattice_repeat ridges = wales.width > 0.0F ? Lattice_repeat::fitted(held.period, float2(wales.width, yarn.reach)) : Lattice_repeat{};
     const float spacing = ridges.pitch.x;
     const float shared = spacing > 0.0F ? shares.x * noise_visibility(projected_pixel.x / spacing) * noise_visibility(projected_pixel.y / yarn.reach) : 0.0F;
     const float separate = spacing > 0.0F ? shares.y : 1.0F;
@@ -198,8 +208,7 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
         const Dual<2> slope(span, (lie.lean * lie.change) * safe_div(1.0F, span));
         const Dual<2> arc = standing * slope + tufts.looped * tufts.reach * narrow + tufts.bow * narrow;
         const Dual<2> layers = diameter * (0.25F * M_PI_F * diameter + arc) / (pitch.x * pitch.y);
-        const float clear = metal::exp(-layers.value);
-        return mix(saturate(layers), layers.mapped(shading::removed_share(layers.value, clear), clear), metal::saturate(tufts.scatter + tufts.gathering));
+        return mix(saturate(layers), -expm1(-layers), metal::saturate(tufts.scatter + tufts.gathering));
     };
 
     const auto sheared = [&](const float2 at, const float pixel) { return figure.drawn() ? mix(Dual<2>(1.0F), shorn, figure.inside(at, pixel)) : Dual<2>(1.0F); };

@@ -1,13 +1,15 @@
 #pragma once
 
+#include "graphics/imaging/camera/aperture.h"
 #include "graphics/imaging/procedural/shapes.h"
-#include "graphics/shading/aperture.h"
-#include "graphics/shading/fields.h"
+#include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/fields/scatter.h"
+#include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/scatter.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/instantiation.h"
+#include "graphics/shading/numerics/special_functions.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -173,13 +175,13 @@ struct Stamp {
 
 struct Stamped_shape {
     Shape_layer style;
-    Field_sample field;
+    Shape_sample<float> field;
     float2 local;
     uint key;
     float pixel;
     float kept;
 
-    auto seen() const -> Field_sample { return style.inverted != 0U ? field_inverted(field) : field; }
+    auto seen() const -> Shape_sample<float> { return style.inverted != 0U ? shape_inverted(field) : field; }
 
     auto smooth() const -> float2 { return shape_coverages(style, seen(), 0.0F) * kept; }
 
@@ -231,9 +233,9 @@ struct Sprite {
 
     auto outer_size(const Scattered element) const -> float { return metal::max(element.size, pixel); }
 
-    auto disc(const float2 local, const float size) const -> Field_sample { return {metal::length(local) - size, INFINITY}; }
+    auto disc(const float2 local, const float size) const -> Shape_sample<float> { return {metal::length(local) - size, INFINITY}; }
 
-    [[gnu::always_inline]] auto shaped(const Stamp stamped, const Field_sample field, const float steepness) const -> Stamped_shape {
+    [[gnu::always_inline]] auto shaped(const Stamp stamped, const Shape_sample<float> field, const float steepness) const -> Stamped_shape {
         const float size = outer_size(stamped.element);
         const float scale = drawn.program.count == 0U ? 1.0F : size / drawn.radius;
         const float kept = stamped.element.size / size;
@@ -260,7 +262,7 @@ struct Sprite {
         const float scale = size / drawn.radius;
         const auto sampled = [&](const float2 place) {
             const float2 local = facing.local(place);
-            return drawn.program.count == 0U ? disc(local, size) : field_sample(outline, drawn.program, local / scale);
+            return drawn.program.count == 0U ? disc(local, size) : shape_sample(Shape_program{outline, drawn.program}, local / scale);
         };
         const float unit = drawn.program.count == 0U ? 1.0F : scale;
         return shaped(stamped, sampled(stamped.offset), facing.steepness([&](const float2 place) { return unit * sampled(place).distance; }, stamped.offset, pixel)).rough();
@@ -283,7 +285,7 @@ struct Sprite {
         return float4(bright.rgb, disc.a) * safe_div(core * core, radius * radius);
     }
 
-    auto laid(const float4 held, const float4 front) const -> float4 { return drawn.style.inverted == 0U ? blend_normal_premul(held, front) : metal::max(held, front); }
+    auto laid(const float4 held, const float4 front) const -> float4 { return drawn.style.inverted == 0U ? source_over(held, front) : metal::max(held, front); }
 
     auto stamped(const Scattered element, const float2 cover, const float4 fill, const float4 ink) const -> float4 {
         const float4 over = shape_paint(metal::saturate(cover), fill, ink) * element.share;
@@ -332,14 +334,14 @@ struct Stamps {
 
         const uint steps = metal::max(sprite.drawn.program.count, 1U);
         const bool programmed = sprite.drawn.program.count > 0U;
-        metal::array<Field_sample, most> fields;
+        metal::array<Shape_sample<float>, most> fields;
         metal::array<float2, most> slopes;
         metal::array<float2, most> covers;
         metal::array<float2, most> offsets;
         each(Steps<most>(count()), [&](const uint rank) {
             const uint at = place(rank);
             offsets[at] = sprite.carried(latest[at]).offset;
-            fields[at] = field_empty();
+            fields[at] = shape_empty();
             slopes[at] = float2(0.0F);
         });
         const auto opened = [&](const uint group) {
@@ -351,18 +353,18 @@ struct Stamps {
             const float2 local = facing.local(offsets[at] + sprite.pixel * beside[tap]);
             return Tap{programmed ? local * sprite.drawn.radius / size : local, size, at, tap, tap == 0U || !facing.upright() ? steps : 0U};
         };
-        fold_groups(Steps<most_steps>(), count() * taps, Field_stack<>{sprite.outline}, opened, [&](const Tap tap, const uint step, const Field_stack<> held) __attribute__((always_inline)) {
-            const Field_stack<> begun = step == 0U ? Field_stack<>{sprite.outline} : held;
-            const Field_stack<> stack = programmed ? begun.stepped(tap.local) : begun;
+        fold_groups(Steps<most_steps>(), count() * taps, Shape_walk<>{sprite.outline}, opened, [&](const Tap tap, const uint step, const Shape_walk<> held) __attribute__((always_inline)) {
+            const Shape_walk<> begun = step == 0U ? Shape_walk<>{sprite.outline} : held;
+            const Shape_walk<> walk = programmed ? begun.stepped(tap.local.x, tap.local.y) : begun;
             const auto closed = [&]() __attribute__((always_inline)) {
-                const Field_sample field = programmed ? stack.samples[0] : sprite.disc(tap.local, tap.size);
+                const Shape_sample<float> field = programmed ? walk.stack.samples[0] : sprite.disc(tap.local, tap.size);
                 const float side = (tap.tap & 1U) != 0U ? field.distance : -field.distance;
                 const float2 slope = tap.tap < 3U ? float2(side, 0.0F) : float2(0.0F, side);
                 fields[tap.place] = tap.tap == 0U ? field : fields[tap.place];
                 slopes[tap.place] += tap.tap == 0U ? float2(0.0F) : (programmed ? tap.size / sprite.drawn.radius : 1.0F) * slope;
-                return stack;
+                return walk;
             };
-            return step + 1U == steps ? closed() : stack;
+            return step + 1U == steps ? closed() : walk;
         });
         const auto shape = [&](const uint at) __attribute__((always_inline)) {
             const Stamp placed = with<&Stamp::offset>(latest[at], offsets[at]);
@@ -407,8 +409,8 @@ template <uint Most = metal_population_budget, typename Read, typename Tint>
     const auto averaged = [&](const float4 held, const float count, const Scatter_lattice lattice, const Average seen) __attribute__((always_inline)) {
         const float2 values = metal::max(scatter_values(elements, read, at), 0.0F);
         const float side = values.x * lattice.scale;
-        const float cover = 1.0F - metal::exp(-M_PI_F * stamp.filled(elements) * count * seen.moments.x * side * side);
-        return blend_normal_premul(held, cover * float4(seen.color.rgb * seen.moments.y * values.y, seen.color.a * (1.0F - stamp.drawn.additivity)));
+        const float cover = -expm1(-M_PI_F * stamp.filled(elements) * count * seen.moments.x * side * side);
+        return source_over(held, cover * float4(seen.color.rgb * seen.moments.y * values.y, seen.color.a * (1.0F - stamp.drawn.additivity)));
     };
     const bool holed = stamp.drawn.style.inverted != 0U;
     const Population_view view{at, stamp.pixel * stamp.pixel, holed ? 0.0F : stamp.drawn.crowding};

@@ -111,14 +111,10 @@ internal static class PixelKernels {
             PositionalOperation.EdgeSource edge => (edge.Source is EdgeSource.Luma luma
                     ? Parameters.Of(new Edge_source_luma_parameters { luminance = luma.Working.Luminance }) : Parameters.NoArguments)
                 .Called(edge, edge.Source),
-            PositionalOperation.BokehDepth depth => Parameters.Of(bind => {
-                float focus = (float)depth.FocusDistance;
-                return new Defocus_radius {
-                    focus = new Lens_focus { distance = focus, residual = (float)(depth.FocusDistance - focus) },
-                    scale = depth.Scale.Parameters(plane => bind(plane)), limit = (float)depth.Cap,
-                    projection = depth.FocusPlane.Map(static plane => plane.Projection.Parameters()).IfNone(default(metal_projection_parameters)),
-                    normal = depth.FocusPlane.Map(static plane => plane.Normal).IfNone(Vector3.Zero),
-                };
+            PositionalOperation.BokehDepth depth => Parameters.Of(bind => new Defocus_radius {
+                scale = depth.Scale.Parameters(plane => bind(plane)), limit = (float)depth.Cap,
+                lens = new Lens { projection = depth.Lens.Parameters(), focus = depth.Optics },
+                zone = new Vector2((float)depth.Zone.Before.Meters, (float)depth.Zone.Behind.Meters), strength = depth.Strength,
             }).Called(PixelKernel.DefaultEntry<Defocus_radius>()),
             Screening screening => Impressions.Encode(screening),
             PositionalOperation.Reciprocal reciprocal => Parameters.NoArguments.Called(reciprocal),
@@ -126,27 +122,31 @@ internal static class PixelKernels {
 
     internal static int GroundOffset {
         get {
-            Composited_parameters record = default;
-            return (int)Unsafe.ByteOffset(ref Unsafe.As<Composited_parameters, byte>(ref record), ref Unsafe.As<metal_table_texture, byte>(ref record.ground));
+            Layer_parameters record = default;
+            return (int)Unsafe.ByteOffset(ref Unsafe.As<Layer_parameters, byte>(ref record), ref Unsafe.As<metal_table_texture, byte>(ref record.ground));
         }
     }
 
     internal static KernelDispatch Composited(Picture.Composited composited)
-        => Parameters.Of(bind => new Composited_parameters {
+        => Parameters.Of(bind => new Layer_parameters {
             transmission = composited.Transmission.Map(plane => bind(plane)).IfNone(default(metal_table_texture)), blending = composited.Space.Parameters(composited.Mode),
-            opacity = composited.Opacity, alpha = composited.Alpha.Code(), masks = (uint)composited.Masks.Count, seed = composited.Seed,
-        }).Record(composited.Masks.Map(static mask => Parameters.Of(bind => (mask.Key switch {
-            MaskKey.Alpha => new Mask_parameters { key = Mask_key_code.alpha },
-            MaskKey.Lightness lightness => new Mask_parameters { key = Mask_key_code.lightness, luminance = lightness.Working.Luminance },
-            MaskKey.Luminance luminance => new Mask_parameters {
-                key = Mask_key_code.luminance, luminance = luminance.Working.Luminance, levels = new Vector2(luminance.Levels.Low, luminance.Levels.High),
-            },
-            MaskKey.Clipping clipping => new Mask_parameters { key = Mask_key_code.clipping, levels = new Vector2(clipping.Levels.Low, clipping.Levels.High) },
-        }) with {
-            operation = mask.Operation.Map(add: Mask_operation_code.add, subtract: Mask_operation_code.subtract, multiply: Mask_operation_code.multiply),
-            inverted = mask.Inverted.Flag,
-            matte = mask.Matte.Map(matte => bind(matte)).IfNone(default(metal_table_texture)),
-        }))).Called(composited, taps: 1L + composited.Masks.Count);
+            opacity = composited.Opacity, alpha = composited.Alpha.Code(), terms = (uint)composited.Masks.Count, seed = composited.Seed,
+        }).Record(composited.Masks.Map(static mask => Parameters.Of(bind => new Selection_term {
+            key = (mask.Key switch {
+                MaskKey.Alpha => new Selection_key { measure = Selection_measure.coverage, answer = Selection_answer.value },
+                MaskKey.Lightness lightness => new Selection_key {
+                    measure = Selection_measure.covering_level, answer = Selection_answer.value, axis = lightness.Working.Luminance,
+                },
+                MaskKey.Luminance luminance => new Selection_key {
+                    measure = Selection_measure.level, low = luminance.Levels.Low, high = luminance.Levels.High, axis = luminance.Working.Luminance,
+                },
+                MaskKey.Clipping clipping => new Selection_key {
+                    measure = Selection_measure.channels, answer = Selection_answer.outside, low = clipping.Levels.Low, high = float.BitDecrement(clipping.Levels.High),
+                },
+            }) with { picture = mask.Matte.Map(matte => bind(matte)).IfNone(default(metal_table_texture)) },
+            join = mask.Operation.Map(add: Selection_join.add, subtract: Selection_join.subtract, multiply: Selection_join.intersect),
+            inverted = mask.Inverted.Flag, share = 1f,
+        }))).Called("imaging_layer", 1L + composited.Masks.Count);
 
     private static metal_noise_window NoiseWindow(Option<(PixelExtent Extent, Point Origin)> window)
         => window.Map(static region => new metal_noise_window {

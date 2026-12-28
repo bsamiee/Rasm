@@ -10,6 +10,10 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/metals/treated.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/random/distributions.h"
+#include "graphics/shading/surfaces/location.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -65,7 +69,7 @@ inline auto material_lava::operator()(const Surface_state substrate) const -> Su
     };
     const auto emit_glow = [&](const Surface_state ground, const float exposed) {
         const float warm = metal::mix(skin, core, metal::mix(retained_heat_fraction, 1.0F, exposed));
-        return ground >> material_glow{.temperature = warm, .ambient = warm};
+        return ground >> material_glow{.heat = {.temperature = warm, .ambient = warm}};
     };
     const auto sample_fractured_crust = [&] {
         const auto stretched_network = with<&material_fracture_network::across, &material_fracture_network::along, &material_fracture_network::aperture>(

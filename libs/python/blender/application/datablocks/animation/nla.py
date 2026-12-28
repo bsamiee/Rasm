@@ -11,9 +11,9 @@ import bpy
 from expression import Error, Ok
 
 from rasm.datablocks.animation.actions import animation_data, slot_action
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.ids.blocks import retained
+from rasm.datablocks.errors import BlenderReason
 from rasm.records.faults import Fault, Outcome
+from rasm.records.transactions import commit
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def placed(bindings: Mapping[bpy.types.ID, bpy.types.ActionSlot], /, *, frame: float, action_range: tuple[float, float] | None = None) -> Outcome[tuple[bpy.types.NlaStrip, ...]]:
+def place_nla_strips(bindings: Mapping[bpy.types.ID, bpy.types.ActionSlot], /, *, frame: float, action_range: tuple[float, float] | None = None) -> Outcome[tuple[bpy.types.NlaStrip, ...]]:
     """Places synchronized NLA strips, specializing editable untyped slots on owned Actions."""
     if not bindings:
         return Ok(())
@@ -49,9 +49,9 @@ def placed(bindings: Mapping[bpy.types.ID, bpy.types.ActionSlot], /, *, frame: f
             targets = tuple(starmap(resolved, sources))
             end = start + 1 if start == end else end
             strips = tuple(_placed(rollback, *target, frame, start, end) for target in targets)
-            return retained(Ok(strips), rollback)
+            return commit(Ok(strips), rollback)
     except (ReferenceError, RuntimeError, TypeError, ValueError, OverflowError) as error:
-        return Error(Fault.of(HostReason.REFUSED, tuple(bindings), error, member=bpy.types.NlaStrip.__name__))
+        return Error(Fault.of(BlenderReason.REFUSED, tuple(bindings), error, member=bpy.types.NlaStrip.__name__))
 
 
 def _copied_action(rollback: ExitStack, action: bpy.types.Action, /) -> bpy.types.Action:
@@ -81,4 +81,4 @@ def _placed(rollback: ExitStack, owner: bpy.types.ID, slot: bpy.types.ActionSlot
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["placed"]
+__all__ = ["place_nla_strips"]

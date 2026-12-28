@@ -5,13 +5,15 @@ from itertools import takewhile
 
 import msgspec
 import pytest
-
-from rasm.records.stores import content_hash
 from rasm.testing.bench import BenchmarkFixture, counted, digest_bytes, traced
+from rasm.typography.faces.glyphs import Letter, Ligature, Source, VerticalMetrics
+from rasm.typography.rules.plans import planned, Rules
+from rasm.typography.shaping.corpus import Corpus
+
+from rasm.records.hashes import content_hash
 from rasm.testing.outcomes import settled
 from rasm.typography.builds import Construction
 from rasm.typography.faces.declaration import Face
-from rasm.typography.faces.glyphs import Letter, Ligature, Source, VerticalMetrics
 from rasm.typography.faces.importing import imported
 from rasm.typography.faces.joining import Joinings
 from rasm.typography.rules.anchors import Anchors
@@ -19,9 +21,7 @@ from rasm.typography.rules.fits import Outlines
 from rasm.typography.rules.joins import Joins
 from rasm.typography.rules.marks import Marks
 from rasm.typography.rules.metrics import Metrics, Records
-from rasm.typography.rules.plans import planned, Rules
 from rasm.typography.rules.spacing import Spacing
-from rasm.typography.shaping.corpus import Corpus
 from rasm.typography.shaping.runs import Binary
 
 # --- [VALUES] ---------------------------------------------------------------------------

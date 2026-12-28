@@ -1,11 +1,13 @@
 #include <metal_stdlib>
 
 #include "blue_noise.h"
-#include "graphics/shading/grid.h"
-#include "graphics/shading/hash.h"
+#include "graphics/shading/kernel.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/reduction.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/hash.h"
 #include "graphics/shading/random/sequences.h"
-#include "graphics/shading/sampling.h"
+#include "graphics/shading/textures.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -24,16 +24,17 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "denoiser.h"
 #include "status.hpp"
 
 namespace {
 
+using data::outcomes::borrowed;
 using graphics::denoising::Cause;
 using graphics::denoising::Failure;
 using graphics::scheduling::failure;
 using graphics::scheduling::filled;
-using graphics::scheduling::target_of;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -391,7 +392,7 @@ auto metal_illumination_filter::encode(const Illumination& request) -> std::expe
 // --- [FILTER_INTERFACE]
 
 extern "C" metal_status metal_illumination_filter_create(void* _Nullable device, metal_illumination_filter* _Nullable* _Nullable filter, const metal_error* _Nullable* _Nullable error) noexcept {
-    return graphics::denoising::report_handle(target_of(filter), target_of(error), [&] -> std::expected<metal_illumination_filter*, Failure> {
+    return graphics::denoising::report_handle(borrowed(filter), borrowed(error), [&] -> std::expected<metal_illumination_filter*, Failure> {
         const auto gpu = (__bridge id<MTLDevice>)device;
         return gpu == nil                  ? failure(Cause::invalid, "missing Metal device")
                : MPSSupportsMTLDevice(gpu) ? std::expected<metal_illumination_filter*, Failure>{std::make_unique<metal_illumination_filter>(gpu).release()}
@@ -403,7 +404,7 @@ extern "C" void metal_illumination_filter_destroy(metal_illumination_filter* _Nu
 
 extern "C" metal_status metal_illumination_filter_encode(
     metal_illumination_filter* _Nullable filter, const metal_illumination_request* _Nullable request, const metal_error* _Nullable* _Nullable error) noexcept {
-    return graphics::denoising::report_status(target_of(error), [&] -> std::expected<void, Failure> {
+    return graphics::denoising::report_status(borrowed(error), [&] -> std::expected<void, Failure> {
         const auto encode = [&](const Illumination& input) { return graphics::scheduling::exclusive(filter->encoding, [&] { return filter->encode(input); }); };
         return filter == nullptr || request == nullptr ? failure(Cause::invalid, "missing filter or request") : resolve_request(*request, filter->device).and_then(encode);
     });

@@ -13,7 +13,8 @@ import msgspec
 import portalocker
 
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
-from rasm.records.stores import content_hash, RecordFile
+from rasm.records.files import RecordFile
+from rasm.records.hashes import content_hash
 from rasm.render_jobs.outputs import NumberKey, OutputName, TextKey
 from rasm.render_jobs.queues.leases import leased
 from rasm.render_outputs.paths.templates import OutputPath, Pathed

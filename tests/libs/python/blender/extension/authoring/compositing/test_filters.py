@@ -10,7 +10,6 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import pytest
-
 from rasm.addons.lifecycle.identity import Identity
 from rasm.blender_host.pixels import assert_pixels_close
 from rasm.compositing.effects.graph_inputs import GraphInputs
@@ -24,7 +23,6 @@ from rasm.nodes.geometry.fields import column
 from rasm.nodes.geometry.sampling import sampled
 from rasm.rasters.geometry.frames import Homography, Quad
 from rasm.records.faults import Outcome
-from rasm.testing.arrays import swatch_row
 from rasm.testing.outcomes import settled
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -152,7 +150,7 @@ def test_framespace_placed_svd_reflection_and_singular_transparency(eval_graph: 
 )
 def test_extended_samples_the_full_shifted_row(eval_graph: EvaluateGraph, border: Border, expected_red: tuple[float, ...], expected_alpha: tuple[float, ...]) -> None:
     """Compare shifted compositor samples across the entire data window."""
-    ramp = swatch_row(tuple((red, 0.0, 0.0, 1.0) for red in (0.2, 0.4, 0.6, 0.8)))
+    ramp = numpy.tile(numpy.asarray(tuple((red, 0.0, 0.0, 1.0) for red in (0.2, 0.4, 0.6, 0.8)), dtype=numpy.float32), (4, 1, 1))
 
     def graph(shell: GraphInputs) -> Expr:
         space = shell.space

@@ -13,9 +13,9 @@ from blender_asset_tracer.pack import BATPacker, BATPackReporter, FileTransferPr
 from blender_asset_tracer.path_rewriting_process import BackgroundProcessNotRunningError
 from expression import Error, NOTHING, Ok, Option, Some
 import msgspec
-
 from rasm.blend_files.storage.sessions import BlendFile, Pending
-from rasm.datablocks.errors import HostReason
+
+from rasm.datablocks.errors import BlenderReason
 from rasm.records.faults import Fault, Outcome, Reason
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -80,7 +80,7 @@ class PackReport(BATPackReporter):
             case (first, *rest):
                 return Error((first, *rest))
             case () if packer.is_aborted:
-                return Error(Fault.of(HostReason.CANCELLED, source))
+                return Error(Fault.of(BlenderReason.CANCELLED, source))
             case _:
                 return Ok(
                     Pack(

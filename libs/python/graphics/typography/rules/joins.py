@@ -7,12 +7,12 @@ lazy import math
 import msgspec
 lazy from expression import Error, Ok
 lazy from fontTools.misc.transform import Identity, Offset, Transform
+lazy from rasm.typography.faces.glyphs import Glyph, Letter, Ligature, Source
+lazy from rasm.typography.outlines import paths
 
 from rasm.typography.faces.declaration import Em
 from rasm.typography.rules import measures
 lazy from rasm.records.faults import Fault, Outcome, Reason
-lazy from rasm.typography.faces.glyphs import Glyph, Letter, Ligature, Source
-lazy from rasm.typography.outlines import paths
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

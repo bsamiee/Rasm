@@ -4,7 +4,9 @@ use core::panic::Location;
 
 use arrow::ipc::reader::StreamReader;
 use arrow::ipc::writer::StreamWriter;
-use arrow_array::{RecordBatchReader as _, cast::AsArray as _};
+use arrow_array::RecordBatchReader;
+use arrow_array::cast::AsArray;
+use arrow_array::types::Float64Type;
 use calamine::{Data, Range};
 use formualizer_common::LiteralValue::{self, Boolean, Int, Number, Text};
 use formualizer_eval::engine::EvalConfig;
@@ -58,13 +60,14 @@ fn register() -> Result<(Workspace, Relation), Failure> {
         sort: [RATE, LEAD].map(|field| Sort { field, descending: false, blanks_first: false }).to_vec(),
         ..Link::Reverse(FOR_OPENING).into()
     };
+    let amount = |name: &str, kind| Field { result: Some(Box::new(FieldKind::Number)), ..Field::new(name, kind) };
     let openings = Sheet::new("Measured openings", [
         (MARK, Field { unique: true, ..Field::new("Mark", FieldKind::Text) }),
         (ELEVATION, Field::new("Elevation", FieldKind::Text)),
         (UNITS, Field::new("Units", FieldKind::Integer)),
         (NOTE, Field::new("Inspector note", FieldKind::Text)),
-        (BEST, Field::new("Preferred rate", FieldKind::Rollup { relation: ranked.clone(), formula: expression("=INDEX(Rates,1,1)", [("Rates", RATE)]) })),
-        (ALLOWANCE, Field::new("Allowance", FieldKind::Formula(expression("=IFERROR(Units*Rate,0)", [("Units", UNITS), ("Rate", BEST)])))),
+        (BEST, amount("Preferred rate", FieldKind::Rollup { relation: ranked.clone(), formula: expression("=INDEX(Rates,1,1)", [("Rates", RATE)]) })),
+        (ALLOWANCE, amount("Allowance", FieldKind::Formula(expression("=IFERROR(Units*Rate,0)", [("Units", UNITS), ("Rate", BEST)])))),
     ]);
     let quotes = Sheet::new("Supplier quotes", [
         (FOR_OPENING, Field::new("Opening", FieldKind::Link { sheet: OPENINGS, many: false })),
@@ -104,9 +107,11 @@ fn workbooks(data: &Range<Data>) -> Result<[Range<Data>; 2], Failure> {
     Ok([excel, first_sheet(reading::open(bytes, None)?)?])
 }
 
-fn analytical_rows(selection: &Selection<'_>) -> Result<Vec<(RecordId, LiteralValue)>, Failure> {
+fn analytical_rows(selection: &Selection<'_>) -> Result<Vec<(RecordId, f64, f64)>, Failure> {
     let mut batches = batches(selection, NonZero::<usize>::MIN)?;
     let schema = batches.schema();
+    let rate = schema.index_of("Preferred rate")?;
+    let allowance = schema.index_of("Allowance")?;
     let mut writer = StreamWriter::try_new(Vec::new(), &schema)?;
     batches.try_for_each(|batch| writer.write(&batch?))?;
     let bytes = writer.into_inner()?;
@@ -114,8 +119,8 @@ fn analytical_rows(selection: &Selection<'_>) -> Result<Vec<(RecordId, LiteralVa
         let batch = batch?;
         let key = batch.column(0).as_fixed_size_binary().value(0);
         let id = Uuid::from_slice(key).map_err(|_| Location::caller())?;
-        let allowance = batch.column(schema.index_of("Allowance")?).as_string::<i64>().value(0);
-        Ok((RecordId(id), serde_json::from_str(allowance)?))
+        let amount = |column| batch.column(column).as_primitive::<Float64Type>().value(0);
+        Ok((RecordId(id), amount(rate), amount(allowance)))
     }).collect()
 }
 
@@ -146,7 +151,7 @@ fn refreshed_survey_keeps_opening_identity_and_publishes_one_repriced_register()
     })?;
 
     let view = View {
-        fields: Some(vec![MARK, ELEVATION, UNITS, NOTE, ALLOWANCE]),
+        fields: Some(vec![MARK, ELEVATION, UNITS, NOTE, ALLOWANCE, BEST]),
         sort: vec![Sort { field: ALLOWANCE, descending: true, blanks_first: false }],
         group: vec![GroupBy::Value(ELEVATION)],
         ..View::default()
@@ -213,7 +218,6 @@ fn refreshed_survey_keeps_opening_identity_and_publishes_one_repriced_register()
         assert_eq!(native.get_value((3, 5)).and_then(calamine::DataType::as_f64), Some(1620.0));
         assert_eq!(native.get_value((4, 5)).and_then(calamine::DataType::as_f64), Some(1360.0));
     }
-    assert_eq!(analytical_rows(&selection)?.iter().map(|(id, value)| (*id, value.as_serial_number())).collect::<Vec<_>>(),
-        [(CANAL, Some(1620.0)), (YARD, Some(1360.0))]);
+    assert_eq!(analytical_rows(&selection)?, [(CANAL, 405.0, 1620.0), (YARD, 680.0, 1360.0)]);
     Ok(())
 }

@@ -1,7 +1,7 @@
 import { Match, Option, Schema, Struct } from 'effect';
-import { AppleEventValue } from '#/application/apple-event';
 import { Shortcut } from '#/interface/shortcut';
 import { omitDefault } from '#/omit-default';
+import { Timestamp } from '#/timestamp';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -9,7 +9,7 @@ import { omitDefault } from '#/omit-default';
 
 const Point = Schema.Tuple([Schema.Finite, Schema.Finite]);
 const Frame = Schema.Tuple([Point, Point]);
-const Scalar = Schema.Union([Schema.Boolean, Schema.Finite, Schema.String, Frame, Schema.Struct({ date: AppleEventValue.Timestamp })]);
+const Scalar = Schema.Union([Schema.Boolean, Schema.Finite, Schema.String, Frame, Schema.Struct({ date: Timestamp })]);
 const Unsigned = Schema.String.check(Schema.makeFilter((text) => /^(?:0|[1-9][0-9]{0,19})$/v.test(text) && BigInt(text) <= 2n ** 64n - 1n, { expected: 'unsigned 64-bit decimal string' }));
 const Integer = Schema.String.check(Schema.makeFilter((text) => /^(?:0|-?[1-9][0-9]{0,18})$/v.test(text) && BigInt.asIntN(64, BigInt(text)).toString() === text, { expected: 'signed 64-bit decimal string' }));
 const scalars = Schema.TaggedUnion({
@@ -18,7 +18,7 @@ const scalars = Schema.TaggedUnion({
     integer: { value: Integer },
     unsigned: { value: Unsigned },
     ...Struct.Record(['text', 'url', 'data'], { value: Schema.String }),
-    date: { value: AppleEventValue.Timestamp },
+    date: { value: Timestamp },
     ...Struct.Record(['point', 'size'], { value: Point }),
     rect: { value: Frame },
     color: Struct.Record(['red', 'green', 'blue', 'alpha'], Schema.Finite),

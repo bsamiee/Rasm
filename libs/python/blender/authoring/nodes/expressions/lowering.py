@@ -14,14 +14,14 @@ import msgspec.structs
 import numpy
 from numpy.typing import NDArray
 
-from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.expressions.terms import broadcast_term, Expr, math, rgba, SCALAR_OPERANDS, Term, xyz
 from rasm.nodes.graphs.topology import encode, End, Graph, GraphTree, Link, Node, NodeGroup, ordered_members, ZonePair
 from rasm.nodes.trees.editing import native
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
-from rasm.records.stores import content_hash
-from rasm.records.trees import reached
+from rasm.records.fields import Identifier
+from rasm.records.hashes import content_hash
+from rasm.records.traversal import reachable
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -93,7 +93,7 @@ def lower_expressions(tree: type[GraphTree], *roots: Expr) -> Outcome[Graph]:
         def sources(expr: Expr) -> tuple[Expr, ...]:
             return (*(term for _, term in inputs(expr.occurrence) if isinstance(term, Expr)), *expr.occurrence.paired.to_list())
 
-        views = tuple(reached(seeds, lambda expr: sources(expr) + expr.kept))
+        views = tuple(reachable(seeds, lambda expr: sources(expr) + expr.kept))
         return views, tuple(TopologicalSorter({expr.occurrence: tuple(source.occurrence for source in sources(expr)) for expr in views}).static_order())
 
     views, upstream_first = arranged(roots, stated)
@@ -101,7 +101,7 @@ def lower_expressions(tree: type[GraphTree], *roots: Expr) -> Outcome[Graph]:
     _, order = arranged((*roots, *(root for view in views for root in (*view.kept, *((view,) if view.key.is_some() else ())))), lambda expr: simplest[expr] if expr in simplest else operands(expr))
 
     groups = {expr: group for expr in order if isinstance(group := expr.content.to_optional(), NodeGroup)}
-    indices: defaultdict[tuple[type[bpy.types.Node], Key | None], count[int]] = defaultdict(count)
+    indices: defaultdict[tuple[type[bpy.types.Node], Identifier | None], count[int]] = defaultdict(count)
     regions = {
         region: next(indices[expr.kind, group.key if (group := groups.get(expr)) is not None else None])
         for region, expr in {expr.region: expr for expr in order if expr.region is not None and expr.key.is_none()}.items()
@@ -123,7 +123,7 @@ def lower_expressions(tree: type[GraphTree], *roots: Expr) -> Outcome[Graph]:
         )
 
     @cache
-    def keyed(expr: Expr) -> Key:
+    def keyed(expr: Expr) -> Identifier:
         match expr.key:
             case Some(key):
                 return key
@@ -139,9 +139,9 @@ def lower_expressions(tree: type[GraphTree], *roots: Expr) -> Outcome[Graph]:
     if clashing:
         return Error(Fault.of(Reason.OUTSIDE, tree, clashing, member="distinct expression declarations"))
 
-    def claimed(key: Key, expr: Expr) -> Outcome[tuple[Key, Node]]:
+    def claimed(key: Identifier, expr: Expr) -> Outcome[tuple[Identifier, Node]]:
         literals = {address: term for address, term in wired(expr) if not isinstance(term, End)}
-        return native(tree, expr.kind).map(lambda kind: (key, Node(kind=kind, members=expr.paths, inputs=literals, content=expr.content)))
+        return native(tree, expr.kind).map(lambda kind: (key, Node(kind=kind, members=expr.paths, inputs=literals, content=expr.content, derived=expr.key.is_none())))
 
     links = (Link(source=term, target=End(node=key, socket=address)) for key, expr in placed.items() for address, term in wired(expr) if isinstance(term, End))
     zones = (ZonePair(input_key=keyed(partner.occurrence), output_key=key) for key, expr in placed.items() for partner in expr.paired.to_list())

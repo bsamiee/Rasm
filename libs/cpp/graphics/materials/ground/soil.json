@@ -2,11 +2,10 @@
     "material_soil": {
         "dried_mud": {
             "bed": { "body": { "color": [0.68, 0.44, 0.25], "roughness": 0.94, "ior": 1.5 }, "swell": { "amplitude": 0.004, "reach": 0.7, "hurst": 0.75, "ductility": 1.0 }, "grain": 0.006, "relief": 0.0003, "persistence": 0.6, "speckle": 0.03, "mottle": 0.05, "patch": 0.15, "porosity": 0.9, "seed": 1 },
-            "shrinkage": "desiccation",
-            "crazing": "hairlines",
+            "shrinkage": { "base": "desiccation", "motion": { "rise": 0.0015, "tilt": 0.01 } },
+            "crazing": { "base": "hairlines", "network": { "arrest": 1.0 } },
             "evaporation": 0.08,
-            "capillary": 0.005,
-            "seating": 0.003
+            "capillary": 0.005
         },
         "playa": {
             "bed": { "body": { "color": [0.255, 0.185, 0.135], "roughness": 0.94, "ior": 1.5 }, "swell": { "amplitude": 0.005, "reach": 0.4, "hurst": 0.75, "ductility": 1.0 }, "grain": 0.002, "relief": 0.0003, "persistence": 0.65, "speckle": 0.1, "mottle": 0.08, "patch": 0.12, "porosity": 0.9, "seed": 4 },
@@ -52,17 +51,16 @@
                     "aperture": 0.004,
                     "aperture_spread": 0.6,
                     "scaling": 0.7,
-                    "divisions": 1,
+                    "finest": 0.12,
                     "division": 0.5,
-                    "healing": 0.8,
+                    "maturity": 0.8,
                     "rounding": 0.04,
                     "seed": 7
                 },
-                "motion": { "curl": 0.0008, "curl_reach": 0.012 },
+                "motion": { "rise": 0.0008, "tilt": 0.0065, "curl": 0.0008, "curl_reach": 0.012 },
                 "filling": { "body": { "color": [0.13, 0.09, 0.06], "roughness": 0.96, "ior": 1.5, "relief": -0.009 }, "opacity": 0.9, "batter": 0.5 }
             },
-            "capillary": 0.004,
-            "seating": 0.0016
+            "capillary": 0.004
         },
         "drying_clay": {
             "bed": {
@@ -91,17 +89,16 @@
                     "aperture": 0.0045,
                     "aperture_spread": 0.4,
                     "scaling": 0.8,
-                    "divisions": 1,
+                    "finest": 0.11,
                     "division": 0.6,
-                    "healing": 0.7,
+                    "maturity": 0.7,
                     "rounding": 0.05,
                     "seed": 10
                 },
-                "motion": { "curl": 0.0028, "curl_reach": 0.012 },
+                "motion": { "rise": 0.0006, "tilt": 0.0055, "curl": 0.0028, "curl_reach": 0.012 },
                 "filling": { "body": { "color": [0.018, 0.012, 0.008], "roughness": 0.96, "ior": 1.5, "relief": -0.01 }, "opacity": 1.0, "batter": 0.4 }
             },
-            "crazing": "hairlines",
-            "seating": 0.0012
+            "crazing": { "base": "hairlines", "network": { "arrest": 1.0 } }
         },
         "laterite": {
             "bed": { "body": { "color": [0.2, 0.088, 0.048], "roughness": 0.94, "ior": 1.5 }, "swell": { "amplitude": 0.022, "reach": 0.6, "hurst": 0.75, "ductility": 1.0 }, "grain": 0.012, "relief": 0.0016, "persistence": 0.62, "speckle": 0.08, "mottle": 0.1, "patch": 0.4, "porosity": 0.9, "seed": 12 },
@@ -214,7 +211,7 @@
                 "roughness": 0.94,
                 "dusting": 0.3
             },
-            "crazing": "hairlines"
+            "crazing": { "base": "hairlines", "network": { "arrest": 1.0 } }
         }
     }
 }

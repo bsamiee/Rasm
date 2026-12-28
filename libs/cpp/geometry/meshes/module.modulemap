@@ -1,1 +1,5 @@
-module Meshes { header "curvature.h" export * }
+module Meshes {
+    umbrella "."
+    exclude header "interface_digest.h"
+    export *
+}

@@ -2,7 +2,6 @@
 
 from collections.abc import Generator, Hashable, Iterable
 from contextlib import contextmanager, ExitStack
-from functools import partial
 from itertools import takewhile
 from time import perf_counter
 from typing import Annotated, ClassVar
@@ -15,7 +14,7 @@ import msgspec
 from rasm.addons.lifecycle.callbacks import DepsgraphHandler, SceneHandler, Subscription, UnitHandler
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Acquisitions, Declaration
-from rasm.datablocks.evaluation.updates import updated
+from rasm.datablocks.evaluation.updates import when_updated
 from rasm.editors.elements.preferences import Preference
 from rasm.records.faults import Outcome
 from rasm.render_sessions.capture.results import INTERMEDIATES
@@ -133,7 +132,7 @@ class PreviewQueue(msgspec.Struct, frozen=True, kw_only=True):
             REVISIONS,
             INTERMEDIATES,
             self.preference,
-            DepsgraphHandler(handlers=bpy.app.handlers.depsgraph_update_post, body=partial(updated, (bpy.types.ID,), on_scene)),
+            DepsgraphHandler(handlers=bpy.app.handlers.depsgraph_update_post, body=when_updated((bpy.types.ID,), on_scene)),
             *(
                 SceneHandler(handlers=handlers, body=on_scene)
                 for handlers in (

@@ -20,19 +20,19 @@ from rasm.addons.registration.declarations import Acquisitions, Declaration, Gat
 from rasm.addons.registration.forms import declaring
 from rasm.addons.settings.attachments import Attached, Attachment
 from rasm.addons.settings.preferences import LogPreferences
-from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import rna_definition, Struct
-from rasm.editors.drawing.handlers import Signal
+from rasm.datablocks.rna.structs import BpyStruct, rna_definition
+from rasm.editors.drawing.overlays import RedrawSignal
 from rasm.editors.elements.panels import section_popovers
 from rasm.editors.layout.buttons import OperatorButton
 from rasm.editors.layout.controls import Property
 from rasm.editors.layout.members import Member
 from rasm.editors.layout.rows import realized, RowContent, RowDraw
 from rasm.editors.layout.sections import field_rows, Section
-from rasm.editors.screens.areas import Located
-from rasm.records.faults import accumulated, Fault, Outcome, paired, Reason, typed
-from rasm.records.fields import label
+from rasm.editors.screens.areas import EditorArea
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed
+from rasm.records.fields import Identifier
+from rasm.records.names import label
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -42,7 +42,7 @@ class Preference[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
 
     __slots__ = ("form", "key", "rows")
 
-    def __init__(self, *, key: Key, form: type[G], rows: tuple[RowContent, ...] = ()) -> None:
+    def __init__(self, *, key: Identifier, form: type[G], rows: tuple[RowContent, ...] = ()) -> None:
         """Declare a property group and its controls."""
         self.key: Final = key
         self.form: Final = form
@@ -68,7 +68,7 @@ class PreferencesPage(msgspec.Struct, frozen=True, kw_only=True):
 
     preferences: tuple[Preference[bpy.types.PropertyGroup], ...] = ()
     sections: tuple[Section, ...] = ()
-    changed: Signal = msgspec.field(default_factory=Signal)
+    changed: RedrawSignal = msgspec.field(default_factory=RedrawSignal)
 
     @property
     def prerequisites(self) -> tuple[Declaration, ...]:
@@ -97,11 +97,11 @@ class PreferencesPage(msgspec.Struct, frozen=True, kw_only=True):
             prior, logging = logging, current
             return current.bind(lambda held: identity.telemetry.configured(*held)) if current != prior else Ok(None)
 
-        def changed(_owner: Struct, _context: bpy.types.Context) -> None:
+        def changed(_owner: BpyStruct, _context: bpy.types.Context) -> None:
             nonlocal previous
             if (current := snapshot()) != previous:
                 previous = current
-                identity.telemetry.faulted(paired(configured(), self.changed.fired()))
+                identity.telemetry.faulted(combined(configured(), self.changed.fired()).outcome)
 
         flags = {
             Suppressible.flag(row.key): bpy.props.BoolProperty(name=row.title, description=row.description, default=True, update=changed)
@@ -150,7 +150,7 @@ class PreferencesPage(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def preference_values(struct: Struct) -> tuple[tuple[str, object], ...]:
+def preference_values(struct: BpyStruct) -> tuple[tuple[str, object], ...]:
     def read(prop: bpy.types.Property) -> object:
         name = prop.identifier
         match prop:
@@ -198,7 +198,7 @@ def clear_settings(identity: Identity, stores: tuple[Attachment, ...]) -> Operat
 @Operator.of(Empty, icon=Some("PREFERENCES"), options=frozenset())
 def show_preferences(call: Call[Empty]) -> Outcome[Answer]:
     """Open the calling extension's preferences in Blender."""
-    return Located.current(call.context).bind(lambda located: located.run(bpy.ops.preferences.addon_show, {"module": call.identity.package})).map(lambda _: Done())
+    return EditorArea.current(call.context).bind(lambda located: located.run(bpy.ops.preferences.addon_show, {"module": call.identity.package})).map(lambda _: Done())
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

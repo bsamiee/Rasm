@@ -26,6 +26,9 @@ public enum DrawablePresentation: Sendable {
     public let gpuEndTime: CFTimeInterval
     public var error: NSError? = nil
     public var passTimings: [PassTiming] = []
+    public var idleTime: CFTimeInterval = 0
+
+    public var gpuTime: CFTimeInterval { gpuEndTime - gpuStartTime - idleTime }
 }
 
 public struct GPUSubmission: Sendable {
@@ -44,8 +47,9 @@ public struct GPUSubmission: Sendable {
 
     public func completion() async throws(RenderingError) -> GPUCommitMetrics {
         let last = try await result.value()
-        return GPUCommitMetrics(
-            id: last.id, gpuStartTime: earlier.first?.gpuStartTime ?? last.gpuStartTime, gpuEndTime: last.gpuEndTime, error: last.error, passTimings: earlier.flatMap(\.passTimings) + last.passTimings)
+        let commands = earlier + [last]
+        let idleTime = zip(commands, commands.dropFirst()).reduce(0) { idle, pair in idle + max(0, pair.1.gpuStartTime - pair.0.gpuEndTime) }
+        return GPUCommitMetrics(id: last.id, gpuStartTime: commands[0].gpuStartTime, gpuEndTime: last.gpuEndTime, error: last.error, passTimings: commands.flatMap(\.passTimings), idleTime: idleTime)
     }
 
     func following(_ commands: [GPUCommitMetrics]) -> Self {
@@ -256,7 +260,7 @@ public final class FrameRing: Sendable {
         try await schedule.waitingForMemory(attempts: depth.rawValue, submit)
     }
 
-    func waitForEvents(_ waits: [QueueEventWait]) async throws(RenderingError) {
+    package func waitForEvents(_ waits: [QueueEventWait]) async throws(RenderingError) {
         let pending = waits.filter { !$0.isSatisfied }
         switch pending.count {
         case 0: ()

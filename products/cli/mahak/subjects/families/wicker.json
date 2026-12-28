@@ -1,0 +1,32 @@
+[
+    {
+        "name": "bamboo-thin",
+        "title": "Thin Bamboo Wicker_Textures",
+        "width": 0.4,
+        "formed": [
+            {
+                "stage": "material_plaiting",
+                "base": "rattan",
+                "ways": {
+                    "uprights": { "cord": { "strand": { "color": [0.106, 0.058, 0.034], "shade": 0.35, "unevenness": 0.35, "reach": 3.0, "drift": 10.0 } }, "heading": 0.7854, "pitch": 0.0065 },
+                    "crosses": { "cord": { "strand": { "color": [0.09, 0.048, 0.028], "shade": 0.35, "unevenness": 0.35, "reach": 3.0, "drift": 10.0 } }, "heading": -0.7854, "pitch": 0.0065 }
+                }
+            }
+        ]
+    },
+    {
+        "name": "ambientcg-wicker-004",
+        "title": "Wicker 004_ambientCG",
+        "formed": [
+            {
+                "stage": "material_plaiting",
+                "base": "rattan",
+                "ways": {
+                    "uprights": { "cord": { "strand": { "color": [0.06, 0.022, 0.016], "diameter": 0.0055 }, "compression": 0.83 }, "pitch": 0.03125, "crimp": 0.2 },
+                    "crosses": { "cord": { "strand": { "color": [0.19, 0.1, 0.05], "diameter": 0.0042, "shade": 0.25 }, "compression": 0.83 }, "pitch": 0.0104, "crimp": 0.8 }
+                },
+                "crossings": [{ "over": 1, "under": 1, "step": 1 }]
+            }
+        ]
+    }
+]

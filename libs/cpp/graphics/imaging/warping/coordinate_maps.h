@@ -1,14 +1,17 @@
 #pragma once
 
 #include "displacements.h"
+#include "graphics/shading/camera.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/projections.h"
-#include "graphics/shading/sampling.h"
+#include "graphics/shading/textures.h"
 #include "graphics/shading/varying.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/imaging/lens/lens.h"
+#include "graphics/imaging/camera/lens.h"
+#include "graphics/shading/color/spectra.h"
+#include "graphics/shading/distortion.h"
+#include "graphics/shading/numerics/iteration.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

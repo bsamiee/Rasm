@@ -1,4 +1,5 @@
 internal import CustomDump
+internal import Imaging
 internal import Interface
 @unsafe @preconcurrency internal import Metal
 @unsafe @preconcurrency internal import QuartzCore

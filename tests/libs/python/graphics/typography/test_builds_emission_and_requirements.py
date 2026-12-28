@@ -10,14 +10,15 @@ from fontTools.pens.boundsPen import BoundsPen
 from fontTools.ttLib import TTFont
 import msgspec
 import pytest
+from rasm.testing.fonts import draw_ttf, probe_font
+from rasm.typography.faces.coverage import Coverage
+from rasm.typography.faces.glyphs import VerticalMetrics
+from rasm.typography.shaping.corpus import Corpus
 
 from rasm.records.faults import Reason
-from rasm.testing.fonts import draw_ttf, probe_font
 from rasm.testing.outcomes import refused, settled
 from rasm.typography.builds import compressed, constructed, metered
-from rasm.typography.faces.coverage import Coverage
 from rasm.typography.faces.declaration import DotMatrix, Face, OrnamentFace, Ringed, Sheared, TextNaskh
-from rasm.typography.faces.glyphs import VerticalMetrics
 from rasm.typography.faces.joining import Joining
 from rasm.typography.requirements import (
     Covered,
@@ -36,7 +37,6 @@ from rasm.typography.requirements import (
     Seam,
     verified,
 )
-from rasm.typography.shaping.corpus import Corpus
 from rasm.typography.shaping.expectations import Expected
 from rasm.typography.shaping.runs import Binary
 

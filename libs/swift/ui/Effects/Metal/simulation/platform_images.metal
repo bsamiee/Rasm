@@ -1,55 +1,17 @@
 #include <metal_stdlib>
 
-#include "graphics/shading/accumulation.h"
-#include "graphics/shading/hash.h"
-#include "graphics/shading/instantiation.h"
+#include "graphics/reconstruction/accumulation.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/projections.h"
+#include "graphics/shading/random/hash.h"
 #include "graphics/shading/random/sequences.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-static inline auto depth_at(const metal::texture2d<float, metal::access::read> depth, const uint2 p) -> float { return depth.read(p).r; }
-
-static inline auto depth_at(const metal::depth2d<float, metal::access::read> depth, const uint2 p) -> float { return depth.read(p); }
 
 static inline auto previous_world(const float4 current, const uint id, const device metal::float4x4* const transforms, const uint count) -> float4 {
     return id < count ? transforms[id] * current : current;
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
-
-template <typename Depth>
-[[kernel]] void frame_reprojection(metal::texture2d<float, metal::access::write> motion [[texture(0)]],
-    metal::texture2d<float, metal::access::write> reactive [[texture(1)]],
-    Depth depth [[texture(2)]],
-    metal::texture2d<uint, metal::access::read> object_ids [[texture(3)]],
-    constant metal_depth_view& current [[buffer(0)]],
-    constant metal_camera_parameters& previous [[buffer(1)]],
-    const device metal::float4x4* const previous_from_current [[buffer(2)]],
-    const device float* const reactivity [[buffer(3)]],
-    constant uint& objects [[buffer(4)]],
-    const uint2 gid [[thread_position_in_grid]]) {
-    const metal_camera_parameters camera = current.camera;
-    const metal_depth_coding meters = current.depth;
-    const float2 steady = shading::sample_position(gid) - float2(current.jitter);
-    const float center = meters(depth_at(depth, gid));
-    const bool surface = metal::isfinite(center);
-    const uint id = object_ids.read(gid).r;
-    const auto placed = [&] {
-        const float4 world(world_point(camera, steady, surface ? center : 1.0F), 1.0F);
-        return camera_pixel(previous, previous_world(world, id, previous_from_current, objects));
-    };
-    const bool near = surface || camera.lens.kind == metal_projection_code_orthographic;
-    const float2 before = (near ? placed() : distant(previous, world_ray(camera, steady).direction)).point;
-    const bool valid = present(before);
-    const float alert = valid && shading::inside_extent(before, texture_extent(motion)) ? (id < objects ? reactivity[id] : 0.0F) : 1.0F;
-    motion.write(float4(valid ? before - steady : float2(0.0F), 0.0F, 0.0F), gid);
-    reactive.write(float4(metal::saturate(alert)), gid);
-}
-
-INSTANTIATE_KERNEL("frame_inputs", frame_reprojection, metal::texture2d<float, metal::access::read>);
-INSTANTIATE_KERNEL("frame_inputs_depth", frame_reprojection, metal::depth2d<float, metal::access::read>);
 
 [[kernel]] void bounce_light(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> lighting [[texture(1)]],

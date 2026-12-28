@@ -11,7 +11,7 @@ import bpy
 from expression import Error, Ok
 from expression.collections import seq
 
-from rasm.datablocks.errors import HostReason
+from rasm.datablocks.errors import BlenderReason
 from rasm.records.faults import Fault, Outcome
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -126,7 +126,7 @@ def scoped[H](subject: str, acquired: Callable[[], H], released: Callable[[H], o
     try:
         handle = acquired()
     except exception as error:
-        yield Error(Fault.of(HostReason.UNREGISTERED, subject, error))
+        yield Error(Fault.of(BlenderReason.UNREGISTERED, subject, error))
     else:
         try:
             yield Ok(None)

@@ -7,7 +7,7 @@ from typing import Annotated
 import bpy
 from expression import NOTHING, Option
 
-from rasm.datablocks.rna.enums import enum_choices
+from rasm.datablocks.rna.enums import enum_items
 from rasm.rasters.files.cryptomatte import Matte
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.render_outputs.view_layers.passes import CryptomatteKind
@@ -26,7 +26,7 @@ class Recolor(Enum):
 class Recoloring(bpy.types.PropertyGroup):
     """Colors an ID recolor writes."""
 
-    mode: Annotated[str, bpy.props.EnumProperty(name="Colors", description="Evenly spaced hues, or the held colors shuffled among names", items=enum_choices(Recolor))]
+    mode: Annotated[str, bpy.props.EnumProperty(name="Colors", description="Evenly spaced hues, or the held colors shuffled among names", items=enum_items(Recolor))]
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

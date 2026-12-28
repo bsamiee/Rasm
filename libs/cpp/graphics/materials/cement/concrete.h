@@ -1,14 +1,16 @@
 #pragma once
 
 #include "graphics/materials/aggregates/packing.h"
-#include "graphics/materials/coatings/strokes.h"
 #include "graphics/materials/layouts/joints.h"
 #include "graphics/materials/layouts/units.h"
 #include "graphics/materials/stage.h"
+#include "graphics/materials/structure/application.h"
+#include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/fractures.h"
 #include "graphics/materials/structure/strands.h"
+#include "graphics/materials/wood/finishing.h"
 #include "graphics/materials/wood/log.h"
-#include "graphics/materials/wood/surfaces.h"
+#include "graphics/materials/wood/sawing.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
@@ -93,7 +95,7 @@ typedef struct ROLE(finish, 3.0F) material_ties {
 } material_ties;
 
 typedef struct ROLE(finish, 1.0F) material_trowel {
-    material_strokes passes MEANING("Last passes of the blade or float, continuous marks where no pass size is given, empty for a face left as cast");
+    material_application passes MEANING("Last passes of the blade or float, continuous marks where no pass size is given, empty for a face left as cast");
     float burnish PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Change of tone where the heaviest pass closed the skin") USUAL(-0.5F, 0.0F);
     float gloss PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the roughness that pass removes");
     STAGE
@@ -138,6 +140,16 @@ typedef struct ROLE(substance, 1.5F) material_concrete {
 #ifdef __METAL_VERSION__
 
 #include "graphics/materials/aggregates/matrix.h"
+#include "graphics/materials/structure/relief.h"
+#include "graphics/shading/fields/guides.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/distributions.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/surfaces/properties.h"
 
 struct Lift {
     Dual<2> below;
@@ -252,7 +264,7 @@ inline auto material_concrete_form::operator()(const Surface_state held) const -
         const Dual<2> uptake = timber ? saturate(wood.softness() + wood.pore.share) : Dual<2>();
         const auto slipped = [&] {
             const float drift = 0.5F * folds.width * metal::sin(metal::min(folds.orientation_spread, M_PI_2_F));
-            const Dual<2> sag = ruggedness(held.site, folds.length, brownian, branch(folds.seed, 1U)) * drift;
+            const Dual<2> sag = ruggedness(held.site, folds.length, metal::exp2(-brownian), branch(folds.seed, 1U)) * drift;
             return folds.drawn<material_strand_tooled, Tooled_relief>(straight_guide(held.site, 0.0F).steered(sag));
         };
         const Tooled_relief pleats = folds.active() ? slipped() : Tooled_relief{};
@@ -334,7 +346,7 @@ inline auto material_ties::operator()(const Surface_state held) const -> Surface
 
 inline auto material_trowel::operator()(const Surface_state held) const -> Surface_state {
     const auto worked = [&] {
-        const Stroke_sample hand = passes.laid(held.site, 0.0F);
+        const Application_sample hand = passes.laid(held.site, 0.0F, 0.0F, held.period);
         const float closed = metal::saturate(hand.cover.value * hand.load.value / (1.0F + passes.load));
         const auto pressed = retoned(roughened(held.surface, hand.spread, held.site), 1.0F + burnish * closed, gloss * closed);
         return held.with<&Surface_state::surface, &Surface_state::wear>(pressed, metal::max(held.wear, closed)).raised(hand.rise * hand.cover);

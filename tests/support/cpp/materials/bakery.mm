@@ -1,4 +1,4 @@
-#include "materials/bakery.hpp"
+#include "bakery.hpp"
 
 #import <Foundation/Foundation.h>
 
@@ -10,6 +10,7 @@
 #include <optional>
 #include <ranges>
 
+#include "data/outcomes/traversal.hpp"
 #include "graphics/materials/interface_digest.h"
 
 namespace test::material {
@@ -54,7 +55,7 @@ auto Bakery::open(std::span<const std::filesystem::path> beside) -> std::expecte
         const auto shaders = paths | std::views::transform([](const std::filesystem::path& path) static { return material_shaders{.path = path.c_str()}; }) | std::ranges::to<std::vector>();
         material_library* made = nullptr;
         return accepted(answer([&](const material_error** error) {
-            return material_library_open(material_shaders_interface_digest, (__bridge void*)device, shaders.data(), shaders.size(), nullptr, &made, error);
+            return material_library_open(materials_interface_digest, (__bridge void*)device, shaders.data(), shaders.size(), nullptr, &made, error);
         })).transform([&] { return Bakery{std::shared_ptr<material_library>{made, material_library_destroy}}; });
     });
 }
@@ -79,7 +80,7 @@ auto Bakery::usage() const -> material_usage { return material_library_usage_rea
 
 auto Bakery::chain(std::string_view name) const -> std::expected<std::vector<Formed>, Compute_error> {
     const auto links = std::views::split(name, '+') | std::views::transform([](auto&& part) static { return std::string_view{part}; }) | std::ranges::to<std::vector>();
-    return metal::collected(std::views::indices(links.size()), [&](std::size_t at) -> std::expected<Formed, Compute_error> {
+    return data::outcomes::traverse(std::views::indices(links.size()), [&](std::size_t at) -> std::expected<Formed, Compute_error> {
         const auto link = links[at];
         const auto cut = std::min(link.find('/'), link.size());
         auto placed = named(stages(), link.substr(0U, cut)).and_then([&](const material_stage& stage) {
@@ -175,8 +176,8 @@ auto Bakery::appearance(std::span<const Formed> chain) const -> std::expected<ap
     constexpr auto rows = material_stored_rows(material_property_base,
         material_property_conductor,
         material_property_conductor_weight,
-        material_property_metalness,
-        material_property_roughness,
+        material_property_base_metalness,
+        material_property_specular_roughness,
         material_property_slope_variance,
         material_property_coat_height);
     const auto window = [&](material_program& source, int texel) {
@@ -228,9 +229,9 @@ auto seen(const Baked& baked, std::size_t x, std::size_t y) -> std::array<float,
     const auto color = [&](std::size_t band) {
         const float body = lane(material_property_base + band) * lane(material_property_base + 3U);
         const float metal = lane(material_property_conductor + band) * lane(material_property_conductor_weight);
-        return std::lerp(body, metal, lane(material_property_metalness));
+        return std::lerp(body, metal, lane(material_property_base_metalness));
     };
-    const float variance = std::pow(lane(material_property_roughness), 4.0F) + lane(material_property_slope_variance);
+    const float variance = std::pow(lane(material_property_specular_roughness), 4.0F) + lane(material_property_slope_variance);
     return {color(0U), color(1U), color(2U), std::sqrt(std::sqrt(std::clamp(variance, 0.0F, 1.0F)))};
 }
 

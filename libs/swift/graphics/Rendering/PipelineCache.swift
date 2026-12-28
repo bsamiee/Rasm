@@ -5,7 +5,7 @@ internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-final class PipelineCache<Key: Hashable & Sendable, Value: Sendable>: Sendable {
+package final class PipelineCache<Key: Hashable & Sendable, Value: Sendable>: Sendable {
     private enum Entry: Sendable {
         case compiling(Task<Result<Value, RenderingError>, Never>)
         case completed(Result<Value, RenderingError>)
@@ -23,16 +23,14 @@ final class PipelineCache<Key: Hashable & Sendable, Value: Sendable>: Sendable {
             })
     }
 
-    var keys: [Key] { entries.withLock { $0.keys } }
-
-    func value(for key: Key, compile: @escaping @Sendable () async throws(RenderingError) -> Value) async throws(RenderingError) -> Value {
+    package func value(for key: Key, compile: @escaping @Sendable () async throws(RenderingError) -> Value) async throws(RenderingError) -> Value {
         switch entry(for: key, repeatingFailure: true, compile) {
         case .completed(let outcome): try outcome.get()
         case .compiling(let task): try await task.value.get()
         }
     }
 
-    func ready(for key: Key, compile: @escaping @Sendable () async throws(RenderingError) -> Value) throws(RenderingError) -> Value? {
+    package func ready(for key: Key, compile: @escaping @Sendable () async throws(RenderingError) -> Value) throws(RenderingError) -> Value? {
         switch entry(for: key, repeatingFailure: false, compile) {
         case .completed(let outcome): return try outcome.get()
         case .compiling(let task):

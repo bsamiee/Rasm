@@ -5,8 +5,9 @@
 #include "graphics/materials/structure/crystals.h"
 #include "graphics/materials/weathering/growth.h"
 #include "graphics/materials/weathering/handling.h"
+#include "graphics/materials/weathering/soiling.h"
+#include "graphics/shading/color/spectra.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/spectra.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -20,7 +21,7 @@ typedef struct ROLE(finish, 0.05F) material_grains {
 } material_grains;
 
 typedef struct ROLE(wear, 0.2F) material_tarnish {
-    material_matter matter MEANING("Oxide or sulfide of the film, whose index colors it by interference while it is thin and whose own color shows as it hides");
+    material_deposit matter MEANING("Oxide or sulfide of the film, whose index colors it by interference while it is thin and whose own color shows as it hides");
     float age PARAMETER(parameter_unit_year, 0.0F, 500.0F, "Time the film has aged since the last polish, 0 for a fresh film");
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.00001F, "Mean thickness grown in air, 0 leaving the metal bright") USUAL(0.0F, 0.0000002F);
     float spread PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Standard deviation of the thickness between patches, in halvings and doublings") USUAL(0.0F, 0.8F);
@@ -54,7 +55,7 @@ typedef struct ROLE(substance, 0.2F) material_metal {
 
 #ifdef __METAL_VERSION__
 
-#include "graphics/shading/optics.h"
+#include "graphics/shading/light/optics.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -101,7 +102,7 @@ inline auto material_tarnish::over(const Surface_state held, const float relief,
         const Deposit layer{film, age, {0.0F, local.x, local.y}, metal::max(-relief, 0.0F)};
         const auto reflectance = [&](const Wavelengths at) { return 1.0F - substrate.absorptance(at); };
         const Band_spectrum reflected = substrate.measured() && matter.scattering > 0.0F ? Band_spectrum::sampled(reflectance) : Band_spectrum(1.0F);
-        const metal_surface_properties oxidized = shade_deposit(held.surface, with<&material_matter::separation>(matter, separation), layer, reflected);
+        const metal_surface_properties oxidized = shade_deposit(held.surface, with<&material_deposit::separation>(matter, separation), layer, reflected);
         const auto surface = with<&metal_surface_properties::roughness>(oxidized, metal::min(oxidized.roughness + dulling * metal::max(sheltered, 0.0F), 1.0F));
         return held.with<&Surface_state::surface, &Surface_state::oxide>(surface, metal::max(held.oxide, 1.0F - safe_div(surface.conductor.a, held.surface.conductor.a, 1.0F)));
     };
@@ -121,12 +122,12 @@ inline auto material_alloy::operator()(const Surface_state held) const -> Surfac
 }
 
 inline auto material_metal::operator()(const Surface_state held) const -> Surface_state {
-    const material_grains bared = with<&material_grains::slope>(alloy.grains, alloy.grains.slope * finish.etch);
-    const Dual<2> waves = finish.swell(held.stock);
-    const Surface_state made = finish.worked(alloy.substrate(held), waves) >> bared;
-    const Surface_state marked = marks.strokes.active() ? made >> marks : made;
-    const Surface_state aired = alloy.tarnish.over(marked, marked.height.value - held.height.value - waves.value, alloy.metal);
-    return prints.share > 0.0F ? aired >> prints : aired;
+    const Worked_metal made = finish.worked(alloy.substrate(held), finish.swell(held.stock));
+    const material_grains bared = with<&material_grains::slope>(alloy.grains, alloy.grains.slope * made.open);
+    const Surface_state grained = bared(made.state);
+    const Surface_state marked = marks.strokes.active() ? marks(grained) : grained;
+    const Surface_state aired = alloy.tarnish.over(marked, made.relief.value + marked.height.value - made.state.height.value, alloy.metal);
+    return prints.share > 0.0F ? prints(aired) : aired;
 }
 
 #endif

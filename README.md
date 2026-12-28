@@ -4,20 +4,19 @@ Rasm is a polyglot monorepo with macOS-first development and portable code and t
 
 ## [01]-[LAYOUT]
 
-Folders name categories down to a project, the first folder holding a manifest, folders inside a project group its own concepts, and every folder holds tracked sources:
+Folders name categories down to a project, the folder holding its manifest, and folders inside a project group its concepts. `libs/python/blender` is a uv workspace with categories of its own:
 
 ```text
 Rasm/
 ├── products/
-│   ├── apps/                 # Projects based on other vendors' applications
-│   ├── developer/            # Developer tools and plugins by host or service
-│   │   └── boat/             # Navgan checkout execution
-│   ├── ai/
-│   ├── macos/
+│   ├── ai/                   # MCP servers
+│   ├── apps/                 # Projects based on other vendors' applications, by application
 │   ├── cli/
+│   ├── developer/            # Developer tools and plugins, by host or service
+│   ├── macos/
 │   └── web/
 ├── libs/                     # Packages by language, then category
-│   ├── cpp/
+│   ├── cpp/                  # C, C++, Objective-C and Metal
 │   ├── dotnet/
 │   ├── python/
 │   ├── rust/
@@ -26,7 +25,7 @@ Rasm/
 ├── tests/                    # Suites, benchmarks, and harnesses
 │   ├── products/
 │   ├── libs/
-│   ├── tools/
+│   ├── tools/                # Suites of checker configurations
 │   ├── benchmarks/           # Benchmark suites by language
 │   ├── e2e/                  # Suites against a served or installed product
 │   └── support/              # Test and benchmark harnesses by language
@@ -36,18 +35,33 @@ Rasm/
 ├── assets/                   # Link to the Rasm-Assets checkout beside this one, ignored here, holding assets no product owns
 ├── infra/                    # Pulumi programs for cloud resources and local services
 ├── plugins/                  # Agent harness plugins, shared or per host
-├── docs/                     # Repo guidelines and standards
+├── docs/                     # Repo guidelines and standards, with a workspace guide per ecosystem at the top
+│   ├── architecture/         # Packages, files, visibility and names per language
+│   ├── functional/           # Expressions per language
+│   ├── <language>/           # Program design in one language
+│   └── benchmarks/           # Benchmark suites per language and their comparison
+├── .config/                  # Tool settings and the files they load
+│   ├── cmake/                # Toolchains, triplets, overlay ports and shared modules
+│   ├── dotnet/
+│   ├── licenses/
+│   ├── nix/                  # Development shells
+│   ├── pandoc/               # HTML edition of the language guides
+│   ├── patches/              # Patches of npm and Git dependencies
+│   ├── python/               # Links from import paths to project folders
+│   ├── typescript/           # Compiler programs per runtime
+│   └── xcode/                # Workspace, schemes, test plans and app settings
 ├── flake.nix                 # Generator packages and delivery toolchains
 ├── flake.lock                # Forge and toolchain inputs
-├── Package.swift             # Swift workspace and central package catalog
 ├── nx.json                   # Extends .config/nx.json, which holds Nx plugins, release, and conformance
 ├── package.json              # TypeScript
 ├── pnpm-workspace.yaml       # TypeScript workspace and central package catalog
-├── tsconfig.*                # TypeScript
+├── pnpm-lock.yaml            # TypeScript
+├── tsconfig.json             # TypeScript
 ├── vitest.config.ts          # TypeScript
 ├── oxlint.config.ts          # TypeScript
 ├── .oxfmtrc.json             # TypeScript, JavaScript, and JSON
 ├── pyproject.toml            # Python workspace and central package catalog
+├── uv.lock                   # Python
 ├── Workspace.slnx            # .NET workspace
 ├── global.json               # .NET
 ├── Directory.Packages.props  # .NET central package catalog
@@ -61,15 +75,19 @@ Rasm/
 ├── .clang-format             # C-family style
 ├── .clang-tidy               # C-family checks
 ├── .clangd                   # C++ compile database scope
-├── sgconfig.yml              # ast-grep
-├── .editorconfig
 ├── Cargo.toml                # Rust workspace and central package catalog
+├── Cargo.lock                # Rust
 ├── rust-toolchain.toml       # Rust
 ├── .rustfmt.toml             # Rust
-├── .swift-format             # Swift
 ├── .cargo/                   # Rust
-├── .github/
-├── .config/                  # Tool configuration and Xcode workspace of every app and root package
+├── Package.swift             # Swift workspace and central package catalog
+├── Package.resolved          # Swift
+├── .swift-format             # Swift
+├── sgconfig.yml              # ast-grep
+├── .editorconfig
+├── .gitattributes           # Symbolic links and generated files
+├── .gitignore
+├── .github/                  # Workflows, issue forms and Arbitre settings
 ├── .claude-plugin/           # Marketplace Claude Code and Codex read, written by nx sync from plugins/
 ├── .vscode/
 ├── CLAUDE.md                 # Agent standards, linked as AGENTS.md
@@ -90,7 +108,6 @@ Folder layout fences in Markdown take this tree shape (`├──`, `│`, `└�
 - Nx shares one task cache across every checkout and worktree in `~/.nx`
 - Agents and shells leave `cacheDirectory`, `NX_CACHE_DIRECTORY`, and `NX_WORKSPACE_DATA_DIRECTORY` unset, as each gives a checkout an empty cache
 - Installs, cleanups, and deploys keep no backup, older generation, or replaced copy
-- Checkers fail their run on every finding
 - Ecosystems pin packages in their root catalog and lock, and targets build from the committed lock
 - `flake.lock` pins toolchains and CLIs through Forge
 - Changes start from reading the file and log line their claim cites, as docs and reviews state facts those files contradict
@@ -98,7 +115,7 @@ Folder layout fences in Markdown take this tree shape (`├──`, `│`, `└�
 - SQL schemas reconcile live databases to owning types with no migration files, and drop or retype only what an owning type retires
 - Use [API design](docs/API.md) for the operations a package offers and [file organization](docs/FileOrganization.md) for where they belong
 - Use `docs/Naming.md` for identifier, file, and folder names in every language
-- Use `docs/Quality.md` for choosing, writing, and running checks
+- Use `docs/Quality.md` for answering findings, and `docs/Checkers.md` for configuring checkers and writing rules
 
 ## [03]-[DEVELOPMENT_ENVIRONMENTS]
 
@@ -135,12 +152,10 @@ Ecosystem details where a host or tool decides:
 - Forge pins the Mac app separately. Choose a nightly that meets the [host requirements](#06-testing)
 - Metal shaders compile and pack only on macOS, and C# beside them compiles on every OS
 - Platform-limited projects record supported OSes in `metadata.platforms`
-- Use `docs/DotNet.md` for any .NET project, MSBuild, NuGet, or solution file
-- Use `docs/Swift.md` for Swift and Xcode workspace files
-- Use `docs/Cpp.md` for C++ workspace files
-- Use `docs/Python.md` for Python and Blender extension workspace files
-- Use `docs/TypeScript.md` for TypeScript workspace files and package exports
-- Use [JavaScript](docs/javascript/JavaScript.md) for program structure and [functional JavaScript](docs/functional/JavaScript.md) for expressions
+- Use `docs/<Ecosystem>.md` for workspace files (`Cpp`, `DotNet`, `Python`, `Swift`, `TypeScript`)
+- Blender extensions are in the Python guide, and Xcode projects in the Swift guide
+- Use `docs/architecture/` before placing or exposing code, `docs/functional/` for expressions, and `docs/<language>/` for program design
+- Objective-C and Metal share the C++ workspace and architecture guides
 
 ## [05]-[COMMANDS]
 
@@ -209,26 +224,13 @@ Run `nx install <project>` to install a local build or start local services.
 
 Run `nx deploy <project>` to apply [cloud infrastructure](docs/Infrastructure.md) or update a [Chrome Web Store listing](docs/ChromeExtensions.md).
 
+Use `docs/Checkers.md` for the first release of a developer tool.
+
 Run `gh workflow run release.yml` to [release changed projects](docs/Workflows.md#02-release) from `main`. GitHub Actions builds and publishes each project on its runner.
 
 - New `release` projects start at `0.1.0` in their manifest, which `nx release` reads until a tag exists. Below `1.0.0`, `feat` bumps the patch
 - Each version gets a `<project>@<version>` tag and GitHub release. Projects with archives attach them to that release
 - Projects with a publisher also send packages, extensions or Sparkle updates to their configured channel
-
-### [07.1]-[DEVELOPER_TOOLS]
-
-Owners publish each first release under `<project>@<version>`. Replace source references with that version in one change. Tests and benchmarks keep building source.
-
-Pin `oxlint-plugin-taraz` and `stylelint-taraz` in the `pnpm-workspace.yaml` catalog. Replace `workspace:*` with `catalog:` in the root `package.json`.
-
-Pin NuGet versions in `Directory.Packages.props`. Keep the analyzer suite and Roslyn components outside the package references.
-- `Taraz.CSharp` uses a `GlobalPackageReference` for general rules, code fixes and banned APIs. Remove their references and the targets import
-- `Taraz.Rhino` uses a private `PackageReference` under its reference's conditions, in place of that project reference and the targets import
-- `Rasm.Rhino.Rui` replaces the writer reference and targets import in `products/apps/rhino/Directory.Build.targets` with a private `PackageReference`
-
-Set `libraries = [{ git = "https://github.com/bsamiee/Rasm", tag = "taraz@<version>", pattern = "products/developer/dylint/taraz" }]` in `Cargo.toml` under `[workspace.metadata.dylint]`.
-
-Build and test `refurb-taraz` in a separate uv workspace before consumers pin the PyPI release in their `dev` groups.
 
 ## [08]-[MACHINES]
 

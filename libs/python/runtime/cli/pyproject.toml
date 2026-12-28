@@ -12,8 +12,8 @@ requires-python   = ">=3.15"
 dependencies = [
     # --- [CORE]
 
-    "expression>=6.0.1",                                                 # Results every command answers in
-    "msgspec>=0.22.0",                                                   # JSON-line encoding of command results
+    "expression",                                                        # Results every command answers in
+    "msgspec",                                                           # JSON-line encoding of command results
     "rasm-records",                                                      # Fault results and the reasons exit statuses key on
 
     # --- [COMMANDS]

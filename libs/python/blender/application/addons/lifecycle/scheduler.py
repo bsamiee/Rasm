@@ -13,7 +13,7 @@ import bpy
 from expression import Error, identity, NOTHING, Ok, Option, Some
 
 from rasm.addons.registration.acquisitions import EventListeners, FILE_CHANGED, FILE_CHANGING, timed
-from rasm.datablocks.errors import attempt, HostReason
+from rasm.datablocks.errors import BlenderReason, bpy_call
 from rasm.records.faults import Fault, Faults, Outcome, Reason
 
 if TYPE_CHECKING:
@@ -94,7 +94,7 @@ class _Write:
                     answer = self.apply()
                     match answer:
                         case Ok(Some(message)) if self.origin is not None and self.current():
-                            return Ok(NOTHING) if bpy.ops.ed.undo_push(message=message) == {"FINISHED"} else Error(Fault.of(HostReason.REFUSED, message, member="undo step"))
+                            return Ok(NOTHING) if bpy.ops.ed.undo_push(message=message) == {"FINISHED"} else Error(Fault.of(BlenderReason.REFUSED, message, member="undo step"))
                         case _:
                             return answer.map(lambda _: NOTHING)
 
@@ -194,7 +194,7 @@ class Scheduler(AbstractContextManager["Scheduler"]):
             if active is not None and not self._background:
                 active.append(request)
                 return Ok(None)
-        return self._drain(request, active) if active is not None and current_thread() is main_thread() else _refused(request, HostReason.CANCELLED, "inactive or unavailable scheduler")
+        return self._drain(request, active) if active is not None and current_thread() is main_thread() else _refused(request, BlenderReason.CANCELLED, "inactive or unavailable scheduler")
 
     def _drain(self, request: WorkStep, queue: list[WorkStep], /) -> Outcome[None]:
         deadline, pause = monotonic() + self._max_seconds, Event().wait
@@ -205,7 +205,7 @@ class Scheduler(AbstractContextManager["Scheduler"]):
                 case Ok(Some(work)):
                     active = self._queue is queue
                     if not active or remaining <= 0 or _interface_locked():
-                        return _refused(work, HostReason.LOCKED if active else HostReason.CANCELLED, "headless work bounds or file lifetime")
+                        return _refused(work, BlenderReason.LOCKED if active else BlenderReason.CANCELLED, "headless work bounds or file lifetime")
                     if self._blocked():
                         pause(min(self._backoff, remaining))
                         return answer
@@ -264,19 +264,19 @@ def _discarded(requests: Iterable[WorkStep], /) -> tuple[Fault, ...]:
     return tuple(
         fault
         for work in reversed({id(request): request for request in requests if isinstance(request, _Closable)}.values())
-        for fault in attempt(type(work).__name__, work.close).swap().default_value(())
+        for fault in bpy_call(type(work).__name__, work.close).swap().default_value(())
     )
 
 
 def _advanced(request: WorkStep, /) -> Outcome[Option[WorkStep]]:
-    match attempt(type(request).__name__, request.advanced).bind(identity):
+    match bpy_call(type(request).__name__, request.advanced).bind(identity):
         case Error(faults):
             return Error((*faults, *_discarded((request,))))
         case answer:
             return answer
 
 
-def _refused(request: WorkStep, cause: HostReason, member: str, /) -> Error[Faults]:
+def _refused(request: WorkStep, cause: BlenderReason, member: str, /) -> Error[Faults]:
     return Error((*Fault.of(cause, type(request).__name__, member=member), *_discarded((request,))))
 
 
