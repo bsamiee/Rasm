@@ -159,7 +159,8 @@ public sealed record SolidBoolean(SetOperation Operation) : IOperation<Operands<
 
         IO<SolidGroup> Parted(Func<Brep, Seq<(int At, Brep Brep)>, double, IO<Seq<Brep>>> cut)
             => (from solid in IO.lift(inputs[0])
-                from tools in IO.lift(Calls.Each(cutters, static (cutter, at) => cutter.Map(brep => (At: at, Brep: brep)).MapFail(error => Against(at, error))))
+                from tools in IO.lift(Calls.Each(cutters, static (cutter, at) => cutter.Map(brep => (At: at, Brep: brep)).MapFail(error =>
+                    Fault.Contextualize(error, error.Reasons<RhinoReason>().Head.IfNone(RhinoReason.Declined), Seq<Finding>(new Finding.FailedCutters([at]))))))
                 from exact in cut(solid, tools, tolerance).Map(static made => (Pieces: made, Raised: false))
                     | @catch(static error => !error.WasCancelled, error => LooserTolerance.Match(
                         Some: looser => cut(solid, tools, looser).Map(static made => (Pieces: made, Raised: true))
@@ -170,9 +171,6 @@ public sealed record SolidBoolean(SetOperation Operation) : IOperation<Operands<
                     Reached(exact.Raised ? LooserTolerance.IfNone(tolerance) : tolerance, solid, piece, tools))).Strict())
                 select part with { Pieces = pieces, Raised = exact.Raised }).BracketFail();
     }
-
-    private static Error Against(int cutter, Error error)
-        => Fault.Contextualize(error, error.Reasons<RhinoReason>().Head.IfNone(RhinoReason.Declined), Seq<Finding>(new Finding.FailedCutters([cutter])));
 
     private IO<Seq<Brep>> Closed(Brep solid, double tolerance, IO<Seq<Brep>> cut)
         => (from pieces in Scopes.Acquired(cut)
