@@ -43,6 +43,7 @@ backon          = "1.7.1"
 blocking        = "1.7.0"
 futures         = "0.3.34"
 futures-channel = "0.3.34"
+futures-util    = { version = "0.3.34", default-features = false }
 futures-core    = "0.3.34" # Defines futures types
 tokio           = "1.55.1"
 tokio-stream    = "0.1.19"
@@ -111,6 +112,7 @@ validated         = { version = "1.0.0", features = ["rayon"] }
 
 camino       = { version = "1.2.6", features = ["serde1"] }
 cap-std      = { version = "4.0.3", features = ["fs_utf8"] }
+cap-fs-ext   = "4.0.3"
 cap-tempfile = "4.0.3"
 dunce        = "1.0.5"
 file-id      = "0.2.3"
@@ -202,6 +204,7 @@ image             = { version = "0.25.10", default-features = false, features = 
 image-compare     = "0.5.0"
 imagesize         = "0.15.0"
 png               = "0.18.1"                                                                                               # Release tiny-skia links
+tiny-skia         = "0.12.0"
 tiff              = { version = "0.11.3", features = ["zstd"] }                                                            # `zstd` adds an older zstd beside the one parquet and zip link
 
 # --- [INTERCHANGE]
@@ -449,11 +452,13 @@ jiff = { version = "1.1.1", features = ["serde"] }
 # --- [TYPESETTING]
 
 comemo        = "0.5.1"
+codespan-reporting = "0.13.1"
 ecow          = ">=0.2.6, <0.3"                                                            # Defines typst types, capped at the release typst links
 typst         = "0.15.1"                                                                   # typst-library adds `time` beside jiff, an older toml, syntect, and hayagriva with biblatex, and turns on image `gif` and `webp`
 typst-assets  = { version = "0.15.1", features = ["fonts"] }
 typst-bundle  = "0.15.1"
 typst-html    = "0.15.1"
+typst-ide     = "0.15.1"
 typst-kit     = { version = "0.15.1", features = ["emit-diagnostics", "system-packages"] } # `emit-diagnostics` uses codespan-reporting. Font embedding and scanning stay opt-in for consumers
 typst-layout  = "0.15.1"
 typst-library = "0.15.1"                                                                   # Defines typst types
@@ -462,6 +467,7 @@ typst-render  = "0.15.1"
 typst-svg     = "0.15.1"
 typst-syntax  = "0.15.1"                                                                   # Defines typst types
 typst-utils   = "0.15.1"                                                                   # Defines typst types
+typstyle-core = "0.15.4"
 
 # --- [TYPOGRAPHY]
 
@@ -476,9 +482,10 @@ ttf-parser                 = "0.25.1"                                           
 
 # --- [VISUALIZATION]
 
-merman        = { version = "0.13.1", features = ["layout-cytoscape", "layout-dagre", "native-fonts", "parity-svg"] } # Compact output, and Mermaid's own markup where a diagram asks for HTML labels or `themeCSS`
-merman-export = "0.13.1"                                                                                              # Defines merman types
-merman-model  = "0.13.1"                                                                                              # Defines merman types
+merman        = { version = "0.14.0", features = ["layout-cytoscape", "layout-dagre", "native-fonts", "parity-svg"] } # Compact output, and Mermaid's own markup where a diagram asks for HTML labels or `themeCSS`
+merman-core-preprocess = { version = "0.14.0", features = ["yaml"] }
+merman-layout-shoal = { version = "0.14.0", default-features = false, features = ["adaptive", "orthogonal-refinement"] }
+merman-render-core = { version = "0.14.0", features = ["layout-shoal"] }
 
 # --- [WORKBOOKS]
 

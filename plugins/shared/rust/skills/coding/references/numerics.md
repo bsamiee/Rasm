@@ -132,31 +132,30 @@ Numerical methods a package implements (roots, integrals, factorizations, transf
 - Fourier transform outputs are unnormalized, and code scales a forward then inverse round trip by `1 / len`
 - Spatial indexes hold each point's position in the slice they were built from, and results join back to records through it
 
-Reuse symbolic analysis while the nonzero pattern stays fixed. Reuse the numerical factor while only the right-hand sides change.
+Reuse symbolic analysis while the nonzero pattern stays fixed. For a fixed number of entries, use the same array width when building the pattern and supplying new values.
 
 ```rust
 #[derive(Debug)]
-pub struct Pattern {
+pub struct Pattern<const N: usize> {
     symbolic: SymbolicLlt<usize>,
     structure: SymbolicSparseColMat<usize>,
     order: Argsort<usize>,
 }
 
-impl Pattern {
-    pub fn new(size: usize, entries: &[Pair<usize, usize>]) -> Result<Self, CreationError> {
+impl<const N: usize> Pattern<N> {
+    pub fn new(size: usize, entries: &[Pair<usize, usize>; N]) -> Result<Self, CreationError> {
         let (structure, order) = SymbolicSparseColMat::try_new_from_indices(size, size, entries)?;
         Ok(Self { symbolic: SymbolicLlt::try_new(structure.as_ref(), Side::Lower)?, structure, order })
     }
 
-    pub fn factor(&self, values: &[f64]) -> Result<Llt<usize, f64>, LltError> {
+    pub fn factor(&self, values: &[f64; N]) -> Result<Llt<usize, f64>, LltError> {
         let matrix = SparseColMat::new_from_argsort(self.structure.clone(), &self.order, values)?;
         Llt::try_new_with_symbolic(self.symbolic.clone(), matrix.as_ref(), Side::Lower)
     }
 }
 ```
 
-- Supply `values` in the original order of `entries`. The stored permutation maps them to the sparse columns
-- `new_from_argsort` panics on a `values` length other than the entry count, and callers refuse a value set of another length first
-- `SymbolicLlt` clones share one analysis through an `Arc`
-- `Solve::solve_in_place` reuses the right-hand side. Low-level APIs can reuse factor storage and scratch across value sets
+- Supply values in the original entry order. The permutation groups entries into sparse columns, including multiple entries at one coordinate
+- For dynamic patterns derive values from the retained entries, or resolve external values to the pattern's count once before `new_from_argsort`, which asserts that count
+- `SymbolicLlt` clones share the analysis. Reuse the numerical factor when only the right-hand side changes, and use `Solve::solve_in_place` to reuse that buffer
 - Value sets that are not positive definite return `LltError::Numeric`, and `LltError::Generic` holds an allocation failure

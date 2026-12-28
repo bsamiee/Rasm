@@ -24,15 +24,14 @@ Integer ranges with literal bounds are a `bounded_integer` type written at each 
 ```rust
 #[nutype(
     sanitize(trim, lowercase),
-    validate(not_empty, len_char_max = 254, predicate = |text: &str| text.contains('@')),
+    validate(not_empty, predicate = |text: &str| text.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')),
     derive(Debug, Clone, PartialEq, Eq, Hash, Display, AsRef, FromStr)
 )]
-pub struct Email(String);
+pub struct Slug(String);
 ```
 
 `nutype` and `bounded_integer` generate each constructor and its refusal:
-- `Email::try_new` and derived `FromStr` trim and lowercase before they validate
-- `EmailError` holds one `<Validator>Violated` variant per validator (`LenCharMaxViolated`)
+- `Slug::try_new` and derived `FromStr` trim and lowercase before they validate. `SlugError` names the rule that refused the value
 - `BoundedU8::<1, 5>::new` returns `Option` for a run-time value
 - `bounded_integer`'s `serde1` feature refuses an out-of-range value on decode, and `schemars1` writes both bounds into a derived schema
 
@@ -43,13 +42,15 @@ Numeric identities are one type whose parameter names the entity:
 ```rust
 #[derive_where(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[derive(Serialize, Deserialize)]
+#[repr(transparent)]
 #[serde(transparent, bound = "")]
 pub struct Id<T>(NonZero<u64>, PhantomData<fn() -> T>);
 ```
 
 `Id<Order>` passed where `Id<Customer>` belongs fails to compile:
 - `derive_where` and `bound = ""` add no bound on `T`
-- `Option<Id<T>>` takes 8 bytes through the niche of `NonZero`, and a decoded 0 is refused
+- `repr(transparent)` preserves the documented `Option` niche of `NonZero<u64>`. A decoded zero is refused
+- The function marker records a type association without modeling ownership of `T`. Use an invariant marker when a coercion between parameters would violate a type-indexed invariant
 
 Identities printing their kind are one type over a `ConstParamTy` enum, and one `Display` and `FromStr` serve every kind:
 
@@ -72,10 +73,9 @@ impl<const KIND: Kind> FromStr for Handle<KIND> {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let (kind, name) = s.split_once(':').ok_or(OrderError::Unkinded)?;
-        match kind.parse::<Kind>()? {
-            found if found == KIND => Name::try_new(name).map(|name| Self { name }).map_err(OrderError::from),
-            found => Err(OrderError::Kind { expected: KIND, found }),
-        }
+        let found = kind.parse::<Kind>()?;
+        (found == KIND).ok_or(OrderError::Kind { expected: KIND, found })?;
+        Ok(Self { name: Name::try_new(name)? })
     }
 }
 ```
@@ -104,7 +104,7 @@ impl TypedUuidKind for Parcel {
 
 ## [04]-[STAGE_TYPES]
 
-`resolved` fills a stated job's retry, and struct update under `type_changing_struct_update` copies the other fields:
+`resolved` fills a job's retry policy. With `type_changing_struct_update`, the unchanged fields move into the result.
 
 ```rust
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -160,10 +160,9 @@ impl Order {
 
 `stored.narrowed::<Placed>().map(|placed| placed.pay(receipt))` returns a paid order or the original order.
 
-- Only `Order<Placed>` accepts payment. `T: From<(S, E)>` also accepts the tuple as a new state through `From<T> for T`
-- `narrowed` returns an order in another state whole as its `Err`, its state read back from the `input` field of `derive_more`'s `TryIntoError`
-- Operations valid in one state take its type alone (`fn refund(order: &Order<Paid>, ..)`)
-- Stores and consumers reading the state at each use hold `Order`, its default `State` matched once
+- Persist the sum when storage accepts every stage. Narrow once when dispatching a state-specific operation
+- Payment consumes `Order<Placed>` and returns an order holding the paid state's receipt. `narrowed` returns the original order on refusal, recovering the state from the error's `input` field
+- For a fallible transition, keep access to the source state on a retryable failure, either by borrowing until commit or by returning the consumed state with the error
 
 ## [06]-[PERSISTENT_COLLECTIONS]
 

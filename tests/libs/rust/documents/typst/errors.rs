@@ -2,6 +2,7 @@ use core::panic::Location;
 use std::io;
 
 use hayro_syntax::LoadPdfError;
+use itertools::Itertools as _;
 use nonempty_collections::NEVec;
 use rasm_typst::TypstError;
 use typst::diag::{EcoString, FileError, PackageError};
@@ -12,7 +13,7 @@ use typst::syntax::PathError;
 #[derive(Debug, derive_more::Display, derive_more::Error, derive_more::From)]
 pub(super) enum Failure {
     Typeset(TypstError),
-    #[display("typesetting failed: {}", _0.first())]
+    #[display("typesetting failed\n{}", _0.iter().format("\n"))]
     Errors(#[error(not(source))] NEVec<TypstError>),
     Io(io::Error),
     Join(tokio::task::JoinError),

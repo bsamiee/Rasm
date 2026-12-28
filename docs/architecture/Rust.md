@@ -1,147 +1,100 @@
 # [RUST]
 
-Start with the operation an outside caller needs. A Cargo package groups targets that ship together. Each crate has a module tree. Its public API consists of the items callers can reach through that tree, its trait implementations and its exported macros.
+Design packages around operations callers can complete. Cargo resolves and distributes packages. A package groups targets, and each target has its own crate root and module tree. Public paths, trait implementations and macro expansions define the Rust contract across those trees.
 
-Use [API design](../API.md) for what callers need from a crate, [File organization](../FileOrganization.md) for shared boundaries, [Functional Rust](../functional/Rust.md) for implementations and `rust:build` for manifests and toolchains.
+Use [API design](../API.md) for caller contracts, [Rust program design](../rust/Rust.md) for program structure and [Functional Rust](../functional/Rust.md) for expression design. Use `rust:build` for manifests and toolchains.
 
 ## [01]-[PACKAGES]
 
-Give a package its own version, dependencies and public API when callers can use it as a complete product. Workspace members share build settings and a lockfile.
+Start with one library crate and split at a capability that callers can use and evolve independently. A package boundary adds a dependency edge, a public contract and a release decision.
 
-- Put libraries in `libs/rust/<category>/<package>` under the field a caller would search for across languages
-- Name packages in kebab case. Cargo derives the Rust crate identifier with underscores. A registry prefix belongs to the package name
-- Keep formats, algorithms and optional backends of one model together. A backend that brings a large dependency tree can be a feature
-- Merge siblings that exchange private state, mirror each other's types or force callers to assemble a single operation across packages
-- Keep a separate package when its API solves an independent problem. A shared dependency or a shared consumer alone establishes no boundary
-- Products in `products/` compose library capabilities with their own commands, host registrations, defaults and content
-- Suites mirror their subject under `tests/libs/rust/` or `tests/products/`. Benchmarks group related workloads under `tests/benchmarks/rust/`
+- Keep types and operations together when they share construction rules, inspect the same private state or change to preserve one invariant
+- Give a separately usable capability its own package when it has a distinct API, dependency stack or release cadence
+- Define a shared type once in the crate that owns its invariants. Let consumers depend on that declaration
+- Let the library that needs a capability define the trait. Put the implementation on the backend's own type and select it at the entry point
+- Extract a shared contract when both sides can consume it independently. Keep downstream implementation dependencies out of that contract's crate
+- Connect a foreign trait to a foreign type through a local adapter type
 
-For example, `terminal/cli` owns command invocation, structured output and interactive sessions. `system/processes` groups child lifetimes, exit observation and login environments under `supervision`. Entry points subscribe to termination events and get process exit codes through `signals`. A transport can launch a command with `capture` or attach to standard streams through `stdio`. `observability/telemetry` owns signal export and recording for any instrumented program.
+An index can define `TileSource` for the tiles it reads. A GeoTIFF adapter depends on the index contract and implements it on a type that wraps its reader. The executable imports both. Index construction uses the same operation for any source and the adapter owns format decisions. When the adapter ships only with the index, keep it in an optional module. [Cargo dependency resolution](https://doc.rust-lang.org/nightly/cargo/reference/resolver.html) · [Trait coherence](https://doc.rust-lang.org/nightly/reference/items/implementations.html#trait-implementation-coherence).
 
 ## [02]-[TARGETS]
 
-[Cargo targets](https://doc.rust-lang.org/cargo/reference/cargo-targets.html) have separate crate roots. A package can have one library and any number of executables. Name the path of each target explicitly in its manifest.
+A Cargo package can have one library target and multiple binary targets. Add a crate root for work with a distinct consumer or compilation role. A binary, example or integration test that uses the package library imports it by its crate name.
 
-| [INDEX] | [TARGET]                 | [ROOT]               | [RESPONSIBILITY]                                                          |
-| :-----: | :----------------------- | :------------------- | :------------------------------------------------------------------------ |
-|  [01]   | Library                  | `lib.rs`             | Declare modules and expose the shared public API                          |
-|  [02]   | Executable               | `main.rs`            | Supply process inputs, compose the operation and return its exit status   |
-|  [03]   | Host plug-in             | `lib.rs`             | Declare the library type the host loads and register the required symbols |
-|  [04]   | Integration test or peer | Manifest target path | Drive the public contract or play the other end of a protocol             |
-|  [05]   | Build script             | `build.rs`           | Perform build-time work Cargo cannot express through the manifest         |
+| [INDEX] | [TARGET]         | [RESPONSIBILITY]                                                     |
+| :-----: | :--------------- | :------------------------------------------------------------------- |
+|  [01]   | Library          | Owns operations, types and their public paths                        |
+|  [02]   | Executable       | Owns process input, resource lifetimes and exit status               |
+|  [03]   | Host library     | Exposes loader entry points and converts across the host ABI         |
+|  [04]   | Proc macro       | Transforms tokens in the compiler's host environment                 |
+|  [05]   | Build script     | Supplies build metadata or artifacts Cargo cannot express directly   |
+|  [06]   | Example or suite | Consumes the public contract in its own crate                        |
 
-- Keep only targets with a distinct reader. A binary uses its package's library through its crate name when both targets are needed
-- Register lint passes in the library that Dylint loads. Keep each rule with the syntax or type it inspects
-- Executables own process inputs, runtime setup, shutdown and exit status. Commands and services own the work
-- Declare a shared file in one module tree. Repeating `mod` across targets compiles different copies with distinct type identities
-- Group related cases under a target named for the subject. Custom harnesses and process-wide allocators can need separate targets
-- Name a fixture program's root after the program. Give it a directory when it has child modules
-- Crate attributes belong to the target that uses them. Gate an unstable feature with `cfg_attr` when only optional modules need it
+- Declare a shared module in its owning crate. A second `mod` in another target defines different types and separate statics
+- Give the library operations typed inputs and outcomes. The executable selects concrete resources, owns their shutdown and translates outcomes into diagnostics and exit status
+- Use a host entry point to adapt the same operations to host-owned resources and translate failures into the host's error contract
+- Move helpers shared with ordinary libraries into a library crate. A proc-macro crate exports macro entry points
 
-## [03]-[PUBLIC_API]
+Targets outside Cargo's discovery layout need an explicit `path`. Cargo rejects cycles among library and build artifacts. It permits dev-dependency cycles that leave those artifacts acyclic. Unit tests can then link two instances of one library and encounter incompatible types. [Cargo targets](https://doc.rust-lang.org/nightly/cargo/reference/cargo-targets.html) · [Dev-dependency cycles](https://doc.rust-lang.org/nightly/cargo/reference/resolver.html#dev-dependency-cycles) · [Procedural macros](https://doc.rust-lang.org/nightly/reference/procedural-macros.html).
 
-Start with the imports a caller needs. A primary type can be reachable at the root. A caller exploring a capability should find its operations, parameters, result types and applicable traits together in rustdoc. The public module tree can differ from the layout of the implementation.
+## [03]-[MODULES]
+
+Group a type with the operations and implementations that maintain its invariants. Split a child module where it owns a distinct responsibility, such as a tile decoder or a spatial query. Use `index.rs` and `index/query.rs` for the parent and child. Put shared state in the module that owns its transitions and give readers the narrowest visibility they need.
+
+| [INDEX] | [READERS]                         | [VISIBILITY]                              |
+| :-----: | :-------------------------------- | :---------------------------------------- |
+|  [01]   | Declaring module and descendants  | Private item                              |
+|  [02]   | Parent module and its descendants | `pub(super)`                              |
+|  [03]   | Named ancestor and descendants    | `pub(in crate::domain)`                    |
+|  [04]   | Any module in the crate           | `pub(crate)`                              |
+|  [05]   | Downstream crates                 | `pub` through a publicly reachable path   |
+
+Children can use their ancestors' private items. Give a sibling access through the closest common ancestor's scope. A binary target in the same package is a different crate, so `pub(crate)` stays inside the library. [Module lookup](https://doc.rust-lang.org/nightly/reference/items/modules.html) · [Visibility and privacy](https://doc.rust-lang.org/nightly/reference/visibility-and-privacy.html).
+
+## [04]-[PUBLIC_API]
+
+Choose public paths from the caller's task. Keep related operations and the concrete types callers construct or match in a capability module. Expose the primary type at the root when it is the usual starting point.
 
 ```rust
-mod encoding;
-pub mod layout;
-pub mod text;
+mod index;
+pub mod query;
 
-pub use encoding::Document;
-pub use text::Span;
+pub use index::Index;
 ```
 
-Here callers can name `Document` without depending on the private codec. A span shared by document and layout operations is convenient at the root. `text::Span` still belongs beside the text operations. Both paths name the same type. Renaming a public module affects its callers even when a root re-export survives.
+In `lib.rs`, this exposes `Index` from the private index implementation and leaves query parameters and results under `query`. Both are reachable from the crate root without publishing the internal module layout.
 
-- Keep crate attributes, the root module tree and its selected exports in `lib.rs`. Put implementations with their domain
-- Let a domain module choose the paths of its children. `layout.rs` can declare `mod flow;` and export `pub use flow::Lines;` as `layout::Lines`
-- Keep distinct operations in their domains. A root with a growing inventory of every type and function obscures those boundaries
-- Use `pub use` where it hides an implementation choice, makes a signature nameable or simplifies a common import
-- Name each re-exported item, as globs publish every public item the source module adds later
-- Give a method the receiver whose state it reads or consumes. A free function fits an operation on foreign types or a composition across peers
-- Import foreign types from their owner, or re-export one an exported signature names
-- Mark each direct dependency appearing in the public contract `public = true`
-- Reach every item an exported `macro_rules!` names through `$crate` and a public path, and the caller's package through `::core::env!`
-- Procedural macros run in their own compiler target
+- Name each re-export at the crate root. A public capability module defines its own types and operations. Avoid intermediate modules that only forward names
+- Give concrete types in exported signatures an accessible path. Use the dependency's type directly when its contract is part of the operation
+- Re-export a foreign type where callers need the exact dependency type to supply a value or use its result
+- Mark dependencies exposed through public types and traits with Cargo's nightly `public = true` setting
+- Put a failure type at the operation or capability whose consumers need its recovery choices. Share it across capabilities when those choices agree
+- Treat names referenced by exported macro expansions as dependencies of the public macro, even when rustdoc hides them
 
-[Tokio](https://docs.rs/tokio/latest/tokio/) groups operations by capability and feature. [Petgraph](https://docs.rs/petgraph/latest/petgraph/) separates graph storage, traversal and algorithms. [Serde JSON](https://docs.rs/serde_json/latest/serde_json/) combines common root operations with focused modules.
+Two paths to a re-export name the same item. Two resolved versions of its defining crate can produce incompatible types even with the same path spelling. Inspect the public paths in rustdoc alongside the calls that use them. [Rustdoc re-exports](https://doc.rust-lang.org/nightly/rustdoc/write-documentation/re-exports.html) · [Public dependencies](https://doc.rust-lang.org/nightly/cargo/reference/unstable.html#public-dependency) · [Version incompatibilities](https://doc.rust-lang.org/nightly/cargo/reference/resolver.html#version-incompatibility-hazards).
 
-## [04]-[VISIBILITY]
+## [05]-[FEATURES]
 
-[Rust visibility](https://doc.rust-lang.org/reference/visibility-and-privacy.html) expresses which callers can depend on a declaration. Use the smallest scope that includes them.
+Cargo can unify requests for a dependency's features. Add capabilities so each consumer's calls and their documented behavior survive when another consumer selects more. Disabling default features on one dependency edge leaves other edges free to enable them.
 
-| [INDEX] | [READERS]                        | [FORM]                                    |
-| :-----: | :------------------------------- | :---------------------------------------- |
-|  [01]   | One expression or calculation    | Local binding, closure or nested function |
-|  [02]   | Declaring module and descendants | Private item                              |
-|  [03]   | Parent and its descendants       | `pub(super)`                              |
-|  [04]   | Subtree of a named ancestor      | `pub(in crate::domain)`                   |
-|  [05]   | Domains within one target        | `pub(crate)`                              |
-|  [06]   | Other targets or packages        | `pub` reachable through a public path     |
+- Give a feature the capability's name. Use `dep:<package>` to activate its optional implementation dependency without exposing the dependency's name
+- Forward `<package>?/<feature>` when the capability needs a dependency feature only while that optional dependency is active
+- Gate the module or implementation that requires the dependency. Keep shared model types usable across feature sets
+- Let optional formats or backends expose constructors. Select the concrete value at startup or per operation when consumers need different choices
+- Make platform implementations follow target configuration. Use target dependency tables when a platform alone needs a dependency
+- Declare the features each package uses directly. Other workspace members or dev targets may supply missing features in a combined build
 
-- Keep algorithms, resource lifetimes and recovery decisions named even with one caller. Inline simple expressions at their only use
-- Child modules can read private items of their ancestors. A sibling imports from the declaring module through their common ancestor
-- Binaries expose no Rust library API. Host entries follow their loader's visibility and calling convention
-- Make public parameter and result types nameable. Use `pub mut(self)` for fields whose writes require a local invariant
-- Restrict implementations with `pub impl(crate) trait` when only the defining crate can uphold the contract
+Resolver versions 2 and 3 separate host build and proc-macro features from normal dependency features. They also ignore inactive target edges and omit dev feature requests when the build does not need those edges. [Cargo features](https://doc.rust-lang.org/nightly/cargo/reference/features.html) · [Resolver feature scopes](https://doc.rust-lang.org/nightly/cargo/reference/resolver.html#features).
 
-## [05]-[MODULES]
+## [06]-[EVOLUTION]
 
-[Rust module lookup](https://doc.rust-lang.org/reference/items/modules.html) reads `text.rs` beside `text/` and `text/shaping.rs` for its child. Name modules in snake case after their subject.
+Choose which parts of the API callers can rely on before publishing a new capability. A re-export can preserve an import during an internal move. It preserves type identity only when both paths still resolve to the same definition.
 
-- Group a model with its invariants and operations. Keep types together when they participate in the same decision
-- Split at a distinct responsibility, such as shaping text or watching a process exit. Keep each child with the inputs and decisions it owns
-- Let a parent state the shared model or declare the capabilities below it. Collapse a chain of forwarding modules into its owner
-- Place embedded assets beside their reader. Use the native file tree in place of `mod.rs`, inline modules and `#[path]` redirects
-- Keep internal details private even when a test exercises them through a public operation. Preserve complete capabilities with no current caller
+- Keep fields private when the owner must control construction or change storage. Publish operations and accessors that preserve the invariant
+- Use `#[non_exhaustive]` from the first release when downstream callers must handle future variants. Keep a closed enum exhaustive
+- Seal a public trait when downstream crates use its operations and the defining crate owns every implementation
+- Treat bounds, associated types, trait implementations and dyn compatibility as part of the public contract
+- Preserve observable auto traits such as `Send` when replacing a private field or the concrete type behind return-position `impl Trait`
+- Limit opaque lifetime capture with `use<..>` when callers need a result to outlive an input. Adding a capture later can break those calls
 
-## [06]-[FEATURES]
-
-[Cargo unifies features](https://doc.rust-lang.org/cargo/reference/features.html#feature-unification) requested by different consumers. Enabling another capability must preserve existing calls and matches.
-
-- Give a capability its own errors when its failures are independent. Mark a shared public enum `#[non_exhaustive]` when features add variants
-- Give a feature its capability's name and activate optional dependencies with `dep:<package>`
-- Gate the module that needs the stack. Gate an individual trait implementation where the type exists with or without it
-- Put parameters that vary per call on the operation. Select platform implementations with `cfg` or `cfg_select!`
-- Declare dependency features where their APIs are used. A workspace build can supply missing features through unrelated consumers
-- Keep the default installation useful. A caller selecting one transport should pay only for that transport and its prerequisites
-
-## [07]-[FAILURES]
-
-Return a source error directly when it already describes the failure. Introduce a failure type when a caller needs another recovery choice or missing context.
-
-- Put a local failure beside the operation that creates it. Share one error across a domain whose callers handle the same alternatives
-- Use `errors.rs` for a recovery contract shared across modules. Expose the shared error where callers handle it
-- Carry the original source and the path, position or input the source lacks. Derive conversions for unambiguous cases
-- Preserve the identity of each independent refusal. Render diagnostics and choose a status once at the program boundary
-
-## [08]-[ENFORCEMENT]
-
-Read the public paths in the suite's imports and generated API alongside the manifest. Use those imports to exercise construction, typical work, failure handling and shutdown. Review what a caller has to import and whether a change to a private implementation would break that code.
-
-| [INDEX] | [CHECK]                         | [REFUSES]                                      | [SOURCE]                                   |
-| :-----: | :------------------------------ | :--------------------------------------------- | :----------------------------------------- |
-|  [01]   | `mod_module_files`              | `mod.rs` files                                 | `[workspace.lints.clippy]`                 |
-|  [02]   | `inline_modules`                | Inline `mod` blocks                            | `[workspace.lints.clippy]`                 |
-|  [03]   | `multiple_inherent_impl`        | Second inherent `impl` block of a type         | `[workspace.lints.clippy]`                 |
-|  [04]   | `error_impl_error`              | Error types named `Error`                      | `[workspace.lints.clippy]`                 |
-|  [05]   | `redundant_feature_names`       | Feature names with `use-`, `with-`, `-support` | `[workspace.lints.clippy]` `cargo` group   |
-|  [06]   | `negative_feature_names`        | Feature names with `no-` or `not-`             | `[workspace.lints.clippy]` `cargo` group   |
-|  [07]   | `unreachable_pub`               | `pub` items with no accessible path            | `[workspace.lints.rust]`                   |
-|  [08]   | `unnameable_types`              | Public types consumers cannot name             | `[workspace.lints.rust]`                   |
-|  [09]   | `dead_code_pub_in_binary`       | `pub` items of binary crates nothing reads     | `[workspace.lints.rust]`                   |
-|  [10]   | `exported_private_dependencies` | Signatures naming a non-`public` dependency    | Manifest `cargo-features`                  |
-|  [11]   | `non_kebab_case_packages`       | Package names off kebab case                   | `[workspace.lints.cargo]`                  |
-|  [12]   | `non_kebab_case_features`       | Feature names off kebab case                   | `[workspace.lints.cargo]`                  |
-|  [13]   | `non_kebab_case_bins`           | Binary names off kebab case                    | `[workspace.lints.cargo]` `pedantic` group |
-|  [14]   | `ORPHAN_MODULE`                 | Source files no module or target declares      | [Taraz][orphan-module]                     |
-|  [15]   | `SINGLE_READER`                 | Movable expressions with one reader            | [Taraz][single-reader]                     |
-|  [16]   | `FORWARDING_FUNCTION`           | Functions forwarding parameters unchanged      | [Taraz][forwarding-function]               |
-|  [17]   | `REEXPORTED_DEPENDENCY`         | Dependency re-exports no signature names       | [Taraz][reexported-dependency]             |
-|  [18]   | `NEEDLESS_IMPORT_RENAME`        | Named aliases in imports and exports           | [Taraz][needless-import-rename]            |
-
-[orphan-module]: ../../products/developer/dylint/taraz/rules/orphan_module.md
-[single-reader]: ../../products/developer/dylint/taraz/rules/single_reader.md
-[forwarding-function]: ../../products/developer/dylint/taraz/rules/forwarding_function.md
-[reexported-dependency]: ../../products/developer/dylint/taraz/rules/reexported_dependency.md
-[needless-import-rename]: ../../products/developer/dylint/taraz/rules/needless_import_rename.md
+Published features, accepted inputs, ordering, ownership and failure semantics can affect compatibility as much as an import path. Keep those promises with the operation that exposes them. [Cargo SemVer compatibility](https://doc.rust-lang.org/nightly/cargo/reference/semver.html) · [Non-exhaustive types](https://doc.rust-lang.org/nightly/reference/attributes/type_system.html#the-non_exhaustive-attribute) · [Opaque type capture](https://doc.rust-lang.org/edition-guide/rust-2024/rpit-lifetime-capture.html).

@@ -93,7 +93,7 @@ Exact counts a code path promises are assertions in the cached `test` suite of t
 
 ## [05]-[BREAKS]
 
-Every benchmark names the production change that turns it red, in one table of its language guide (`docs/benchmarks/<lang>.md`):
+Each language records the production change that would slow each benchmark. Rust keeps its [case catalog](../../tests/benchmarks/rust/README.md) beside the workloads.
 - Rows hold a suite or case group, the change turning it red, and the metric that change moves
 - Benchmark with no named change is deleted with its fixtures and manifest rows
 

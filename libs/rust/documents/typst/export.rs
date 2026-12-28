@@ -1,31 +1,36 @@
-use core::alloc::Layout;
 use core::mem;
 use core::num::NonZero;
-use std::io::{self, Write as _};
-use std::path::Path;
+use std::sync::OnceLock;
 
-use cap_std::fs::Dir;
-use cap_tempfile::TempFile;
-use indexmap::IndexMap;
+use ecow::eco_format;
 use jiff::ZonedDateTime;
 use jiff::tz::Offset;
-use png::{ColorType, Compression, Encoder, PixelDimensions, SrgbRenderingIntent, Unit};
-use rayon::iter::{IndexedParallelIterator, IntoParallelIterator, ParallelIterator as _};
-use typst::foundations::{Bytes, Datetime};
-use typst::layout::{Abs, Axes, Size};
+use png::Compression;
+use rayon::iter::{IndexedParallelIterator, IntoParallelRefIterator as _, ParallelIterator as _};
+use tiny_skia::Pixmap;
+use typst::diag::At as _;
+use typst::foundations::{Bytes, Datetime, IntoValue as _, Str};
 use typst::model::PagedFormat;
-use typst::syntax::VirtualPath;
+use typst::syntax::{Span, VirtualPath};
 use typst::utils::hash128;
 use typst_bundle::{Bundle, BundleDocument, BundleFile, BundleOptions, VirtualFs};
 use typst_html::{HtmlDocument, HtmlOptions};
 use typst_kit::diagnostics::DiagnosticWorld;
 use typst_layout::{Page, PagedDocument};
-use typst_pdf::Timestamp;
+use typst_pdf::{PdfOptions, Timestamp};
 use typst_render::RenderOptions;
+use typst_svg::SvgOptions;
 use validated::Validated;
 
-use crate::TypstError;
 use crate::diagnostics::typst_error;
+use crate::{Document, TypstError};
+
+use self::raster::Raster;
+
+// --- [MODULES] -------------------------------------------------------------------------
+
+pub mod publication;
+pub mod raster;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -36,113 +41,147 @@ pub struct File {
 }
 
 #[derive(Debug)]
-pub struct Export<I> {
-    pub cache: IndexMap<VirtualPath, u128>,
-    pub removed: Vec<VirtualPath>,
-    pub files: I,
+pub struct Plan<'document> {
+    pub mut(self) entries: Box<[Entry<'document>]>,
 }
 
-#[derive(Debug, Clone, Copy, Default)]
-pub struct Raster {
-    pub fit: Option<Axes<NonZero<u32>>>,
-    pub budget: Option<NonZero<u64>>,
-    pub compression: Compression,
+#[derive(Debug)]
+pub struct Entry<'document> {
+    pub mut(self) path: VirtualPath,
+    rendition: Rendition<'document>,
+    fingerprint: OnceLock<u128>,
 }
 
-impl Raster {
-    fn fit_rendering(self, bounds: Size, options: &RenderOptions) -> RenderOptions {
-        let density = options.pixel_per_pt.get();
-        let fitted = self.fit.map_or(density, |fit| {
-            let axes = fit.zip_map(bounds, |pixels, points| f64::from(pixels.get()) / points.to_pt());
-            density.min(axes.x).min(axes.y)
-        });
-        RenderOptions { pixel_per_pt: fitted.into(), ..*options }
+#[derive(derive_more::Debug)]
+enum Rendition<'document> {
+    Pdf {
+        #[debug(skip)]
+        world: &'document dyn DiagnosticWorld,
+        #[debug(skip)]
+        document: &'document PagedDocument,
+        options: &'document PdfOptions,
+    },
+    Svg { page: &'document Page, options: &'document SvgOptions },
+    Png { number: NonZero<usize>, page: &'document Page, options: RenderOptions, compression: Compression },
+    Bytes(&'document Bytes),
+}
+
+// --- [PLANS] ---------------------------------------------------------------------------
+
+impl<'document> Plan<'document> {
+    fn new(files: impl IntoIterator<Item = (VirtualPath, Rendition<'document>)>) -> Self {
+        let entries = files.into_iter().map(|(path, rendition)| Entry { path, rendition, fingerprint: OnceLock::new() }).collect();
+        Self { entries }
     }
 
-    fn encode(self, page: &Page, options: &RenderOptions) -> Result<Bytes, png::EncodingError> {
-        let pixmap = typst_render::render(page, options);
-        let pixels_per_metre = (options.pixel_per_pt.get() * Abs::cm(100.0).to_pt()).round().to_int_saturating::<u32>();
-        let mut data = Vec::new();
-        let mut encoder = Encoder::new(&mut data, pixmap.width(), pixmap.height());
-        encoder.set_color(ColorType::Rgba);
-        encoder.set_source_srgb(SrgbRenderingIntent::RelativeColorimetric);
-        encoder.set_pixel_dims(NonZero::new(pixels_per_metre).map(|density| PixelDimensions { xppu: density.get(), yppu: density.get(), unit: Unit::Meter }));
-        encoder.set_compression(self.compression);
-        let mut writer = encoder.write_header()?;
-        writer.write_image_data(&pixmap.take_demultiplied())?;
-        writer.finish()?;
-        Ok(Bytes::new(data))
+    pub fn files(&self) -> impl IndexedParallelIterator<Item = Result<File, TypstError>> { self.entries.par_iter().map(Entry::render) }
+}
+
+impl<'files> From<&'files VirtualFs> for Plan<'files> {
+    fn from(files: &'files VirtualFs) -> Self { Self::new(files.iter().map(|(path, bytes)| (path.clone(), Rendition::Bytes(bytes)))) }
+}
+
+impl Entry<'_> {
+    pub fn render(&self) -> Result<File, TypstError> {
+        let bytes = match &self.rendition {
+            Rendition::Pdf { world, document, options } => pdf(*world, document, options)?,
+            Rendition::Svg { page, options } => Bytes::from_string(typst_svg::svg(page, options)),
+            Rendition::Png { number, page, options, compression } => raster::encode(page, options, *compression)
+                .map_err(|source| TypstError::Encode { path: self.path.clone(), page: *number, source })?,
+            Rendition::Bytes(bytes) => (*bytes).clone(),
+        };
+        Ok(File { path: self.path.clone(), bytes })
+    }
+
+    #[must_use]
+    pub fn fingerprint(&self) -> u128 {
+        *self.fingerprint.get_or_init(|| {
+            let kind = mem::discriminant(&self.rendition);
+            match &self.rendition {
+                Rendition::Pdf { document, options, .. } => hash128(&(kind, document, options)),
+                Rendition::Svg { page, options } => hash128(&(kind, page, options)),
+                Rendition::Png { page, options, compression, .. } => hash128(&(kind, page, options, mem::discriminant(compression))),
+                Rendition::Bytes(bytes) => hash128(&(kind, bytes)),
+            }
+        })
     }
 }
 
-enum Rendition<'page> {
-    Pdf,
-    Svg(&'page Page),
-    Png(NonZero<usize>, &'page Page, RenderOptions),
+// --- [FORMATS] -------------------------------------------------------------------------
+
+impl Document<PagedDocument> {
+    pub fn pdf(&self, options: &PdfOptions) -> Result<Bytes, TypstError> { pdf(&self.world, &self.output, options) }
+
+    #[must_use]
+    pub fn export<'document>(&'document self, format: PagedFormat, options: &'document BundleOptions, raster: Raster) -> Validated<Plan<'document>, TypstError> {
+        paged(&self.world, &self.output, format, options, raster)
+    }
+
+    pub fn preview(&self, number: NonZero<usize>, options: &RenderOptions, raster: Raster) -> Result<Pixmap, TypstError> {
+        let path = self.world.main.get().vpath();
+        let page = page(path, &self.output, number)?;
+        let (rendering, pixels) = raster.prepare(path, number, page, options)?;
+        raster::limit(path, pixels, raster.budget)?;
+        Ok(typst_render::render(page, &rendering))
+    }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+impl Document<HtmlDocument> {
+    pub fn html(&self, options: &HtmlOptions) -> Result<Bytes, TypstError> { html(&self.world, &self.output, options) }
+}
 
-// --- [FORMATS]
+impl Document<Bundle> {
+    #[must_use]
+    pub fn bundle(&self, options: &BundleOptions, budget: Option<NonZero<u64>>) -> Validated<VirtualFs, TypstError> { bundle(&self.world, &self.output, options, budget) }
+}
 
 #[must_use]
 pub fn paged<'document>(
-    world: &'document dyn DiagnosticWorld,
-    document: &'document PagedDocument,
-    format: PagedFormat,
-    options: &'document BundleOptions,
-    raster: &Raster,
-    prior: &IndexMap<VirtualPath, u128>,
-) -> Validated<Export<impl IndexedParallelIterator<Item = Result<File, TypstError>> + use<'document>>, TypstError> {
+    world: &'document dyn DiagnosticWorld, document: &'document PagedDocument, format: PagedFormat, options: &'document BundleOptions, raster: Raster,
+) -> Validated<Plan<'document>, TypstError> {
     let main = world.main().get().vpath();
-    let raster = *raster;
-    let pages = numbered_pages(document).filter(|(number, _)| options.pdf.page_ranges.as_ref().is_none_or(|ranges| ranges.includes_page(*number)));
-    let mut cache = IndexMap::new();
-    let mut changed = Vec::new();
-    let mut prepare = |path: VirtualPath, hash, rendition| {
-        changed.extend((prior.get(&path) != Some(&hash)).then(|| (path.clone(), rendition)));
-        cache.insert(path, hash);
-    };
+    format.into_value().cast::<Str>().at(Span::detached()).map_or_else(
+        |diagnostics| Validated::fail(typst_error(world, &diagnostics)),
+        |extension| {
+            let pages = document
+                .pages()
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| options.pdf.page_ranges.as_ref().is_none_or(|ranges| ranges.includes_page_index(*index)))
+                .map(|(index, page)| (NonZero::<usize>::MIN.strict_add(index), page));
+            let numbered = |(number, page)| (main.with_extension(&eco_format!("{number}.{extension}")), number, page);
+            match format {
+                PagedFormat::Pdf => Validated::Good(Plan::new(
+                    pages.take(1).map(|_| (main.with_extension(&extension), Rendition::Pdf { world, document, options: &options.pdf })),
+                )),
+                PagedFormat::Svg => Validated::Good(Plan::new(
+                    pages.map(numbered).map(|(path, _, page)| (path, Rendition::Svg { page, options: &options.svg })),
+                )),
+                PagedFormat::Png => png_plan(main, pages.map(numbered), &options.png, raster),
+            }
+        },
+    )
+}
 
-    let budget = match format {
-        PagedFormat::Pdf => {
-            pages.take(1).for_each(|_| prepare(main.with_extension("pdf"), hash128(&(document, &options.pdf)), Rendition::Pdf));
-            Validated::Good(())
-        }
-        PagedFormat::Svg => {
-            let identity = hash128(&options.svg);
-            pages.for_each(|(number, page)| prepare(main.with_extension(&format!("{number}.svg")), hash128(&(page, identity)), Rendition::Svg(page)));
-            Validated::Good(())
-        }
-        PagedFormat::Png => {
-            let compression = mem::discriminant(&raster.compression);
-            within_budget(
-                main,
-                pages.map(|(number, page)| {
-                    let bounds = extent(page, &options.png);
-                    let rendering = raster.fit_rendering(bounds, &options.png);
-                    let area = pixel_count(main, number, bounds, &rendering);
-                    prepare(main.with_extension(&format!("{number}.png")), hash128(&(page, &rendering, compression)), Rendition::Png(number, page, rendering));
-                    area
-                }),
-                raster.budget,
-            )
-        }
-    };
+fn png_plan<'document>(
+    main: &VirtualPath, pages: impl Iterator<Item = (VirtualPath, NonZero<usize>, &'document Page)>, options: &RenderOptions, raster: Raster,
+) -> Validated<Plan<'document>, TypstError> {
+    let prepared = pages
+        .map(|(path, number, page)| {
+            let (options, pixels) = raster.prepare(main, number, page, options)?;
+            Ok(((path, Rendition::Png { number, page, options, compression: raster.compression }), pixels))
+        })
+        .collect::<Validated<Vec<_>, _>>();
+    match prepared {
+        Validated::Good(prepared) => raster::limit(main, prepared.iter().map(|(_, pixels)| *pixels).sum(), raster.budget)
+            .map(|()| Plan::new(prepared.into_iter().map(|(file, _)| file)))
+            .into(),
+        Validated::Fail(errors) => Validated::Fail(errors),
+    }
+}
 
-    let files = changed.into_par_iter().map(move |(path, rendition)| {
-        let bytes = match rendition {
-            Rendition::Pdf => typst_pdf::pdf(document, &options.pdf).map(Bytes::new).map_err(|diagnostics| typst_error(world, &diagnostics)),
-            Rendition::Svg(page) => Ok(Bytes::from_string(typst_svg::svg(page, &options.svg))),
-            Rendition::Png(number, page, rendering) => raster.encode(page, &rendering).map_err(|source| TypstError::Encode { path: main.clone(), page: number, source }),
-        }?;
-        Ok(File { path, bytes })
-    });
-
-    budget.map(|()| {
-        let removed = prior.keys().filter(|&path| !cache.contains_key(path)).cloned().collect();
-        Export { cache, removed, files }
-    })
+fn pdf(world: &dyn DiagnosticWorld, document: &PagedDocument, options: &PdfOptions) -> Result<Bytes, TypstError> {
+    typst_pdf::pdf(document, options).map(Bytes::new).map_err(|diagnostics| typst_error(world, &diagnostics))
 }
 
 pub fn html(world: &dyn DiagnosticWorld, document: &HtmlDocument, options: &HtmlOptions) -> Result<Bytes, TypstError> {
@@ -155,13 +194,25 @@ pub fn bundle(world: &dyn DiagnosticWorld, bundle: &Bundle, options: &BundleOpti
         .files
         .iter()
         .filter_map(|(path, file)| match file {
-            BundleFile::Document(BundleDocument::Paged(document, extras)) if extras.format == PagedFormat::Png => Some((path, document)),
+            BundleFile::Document(BundleDocument::Paged(document, extras)) => match extras.format {
+                PagedFormat::Pdf => None,
+                PagedFormat::Png => Some((path, document, Some(&options.png))),
+                PagedFormat::Svg => Some((path, document, None)),
+            },
             _ => None,
         })
-        .flat_map(|(path, document)| numbered_pages(document).map(move |(number, page)| pixel_count(path, number, extent(page, &options.png), &options.png)));
-    within_budget(world.main().get().vpath(), pixels, budget)
-        .ok()
-        .map_or_else(Validated::Fail, |()| typst_bundle::export(bundle, options).map_err(|diagnostics| typst_error(world, &diagnostics)).into())
+        .map(|(path, document, rendering)| {
+            let first = NonZero::<usize>::MIN;
+            let page = page(path, document, first)?;
+            rendering.map_or(Ok(0), |options| raster::pixels(path, first, page, options))
+        })
+        .sum::<Validated<u128, _>>();
+    match pixels {
+        Validated::Good(pixels) => raster::limit(world.main().get().vpath(), pixels, budget)
+            .and_then(|()| typst_bundle::export(bundle, options).map_err(|diagnostics| typst_error(world, &diagnostics)))
+            .into(),
+        Validated::Fail(errors) => Validated::Fail(errors),
+    }
 }
 
 #[must_use]
@@ -171,58 +222,7 @@ pub fn timestamp(now: &ZonedDateTime) -> Option<Timestamp> {
         .map(Timestamp::new_utc)
 }
 
-fn numbered_pages(document: &PagedDocument) -> impl Iterator<Item = (NonZero<usize>, &Page)> {
-    document.pages().iter().enumerate().map(|(index, page)| (NonZero::<usize>::MIN.strict_add(index), page))
-}
-
-// --- [RASTER_BUDGET]
-
-fn extent(page: &Page, options: &RenderOptions) -> Size {
-    match options {
-        RenderOptions { render_bleed: true, .. } => page.frame.size() + page.bleed.sum_by_axis(),
-        RenderOptions { render_bleed: false, .. } => page.frame.size(),
-    }
-}
-
-fn pixel_count(path: &VirtualPath, number: NonZero<usize>, bounds: Size, options: &RenderOptions) -> Result<u128, TypstError> {
-    let density = options.pixel_per_pt.get().cast::<f32>();
-    let size = bounds.map(|axis| (density * axis.to_pt().cast::<f32>()).round().max(1.0).to_int_saturating::<u32>());
-    let pixels = u128::from(size.x) * u128::from(size.y);
-    let refused = || TypstError::Raster { path: path.clone(), page: number, width: size.x, height: size.y };
-    (size.x <= i32::MAX.cast_unsigned() / 4).ok_or_else(refused)?;
-    let count = usize::try_from(pixels).map_err(|_| refused())?;
-    Layout::array::<[u8; 4]>(count).map(|_| pixels).map_err(|_| refused())
-}
-
-fn within_budget<I>(path: &VirtualPath, pixels: I, budget: Option<NonZero<u64>>) -> Validated<(), TypstError>
-where I: IntoIterator<Item = Result<u128, TypstError>> {
-    match (pixels.into_iter().sum::<Validated<u128, _>>(), budget) {
-        (Validated::Good(pixels), Some(budget)) if pixels > u128::from(budget.get()) => Validated::fail(TypstError::Budget { path: path.clone(), pixels, budget }),
-        (Validated::Good(_), _) => Validated::Good(()),
-        (Validated::Fail(errors), _) => Validated::Fail(errors),
-    }
-}
-
-// --- [WRITING]
-
-#[must_use]
-pub fn write<I>(directory: &Dir, files: I) -> Validated<(), TypstError>
-where I: IntoParallelIterator<Item = Result<File, TypstError>> {
-    files
-        .into_par_iter()
-        .map(|file| {
-            let File { path, bytes } = file?;
-            let written = try bikeshed io::Result<()> {
-                let target = path.realize(Path::new(".")).map_err(io::Error::other)?;
-                let name = target.file_name().ok_or(io::ErrorKind::InvalidInput)?;
-                let parent = target.parent().ok_or(io::ErrorKind::InvalidInput)?;
-                directory.create_dir_all(parent)?;
-                let output = directory.open_dir(parent)?;
-                let mut pending = TempFile::new(&output)?;
-                pending.write_all(&bytes)?;
-                pending.replace(name)?
-            };
-            written.map_err(|source| TypstError::Write { path, source })
-        })
-        .collect()
+fn page<'document>(path: &VirtualPath, document: &'document PagedDocument, number: NonZero<usize>) -> Result<&'document Page, TypstError> {
+    let pages = document.pages();
+    pages.get(number.get() - 1).ok_or_else(|| TypstError::Page { path: path.clone(), page: number, count: pages.len() })
 }

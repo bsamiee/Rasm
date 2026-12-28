@@ -268,16 +268,22 @@ Addresses resolve from their whole text, and each resolved address keeps every f
 
 ```rust
 fn main() -> ExitCode {
-    match (Args::parse(), Builder::new_current_thread().enable_all().build()) {
-        (args, Ok(runtime)) => runtime.block_on(run(args)),
-        (_, Err(source)) => Err(Failure::Runtime(source)),
-    }
-    .map_or_else(|error| writeln!(io::stderr().lock(), "{}", Report::new(&error)).map_or_else(ExitCode::from, |()| error.into()), |()| ExitCode::Ok)
+    let args = Args::parse();
+    Builder::new_current_thread().enable_all().build()
+        .map_err(Failure::Runtime)
+        .and_then(|runtime| runtime.block_on(run(args)))
+        .map_or_else(
+            |error| writeln!(io::stderr().lock(), "{}", Report::new(&error))
+                .map_or_else(ExitCode::from, |()| error.into()),
+            |()| ExitCode::Ok,
+        )
 }
 ```
 
-`ExitCode` is `sysexits::ExitCode`, `run` returns `Result<(), Failure>`, and `Failure` is the crate error converting into `ExitCode`:
+`run` returns `Result<(), Failure>`. Map typed failures to `sysexits::ExitCode` at the entry point and report their source chain through `error_reporter::Report`.
+
 - `Args::parse` exits 2 on a usage error and 0 after `--help` or `--version` before the runtime builds, where `#[tokio::main]` builds it first
+- Use the first accumulated failure's status when a command reports an ordered batch. For a child process use `status.exit_ok()?`, or include `status` and captured output in the invocation error
 - Failed report writes exit with their own status through `sysexits`'s `From<io::Error>`
 - Terminal modes a program sets (raw, alternate screen) end in a `Drop` guard and a panic hook, the hook alone running under `panic = "abort"`
 - `panic::update_hook(|previous, info| { <release>; previous(info) })` (`panic_update_hook`) runs `<release>` ahead of the previous hook
@@ -292,15 +298,14 @@ where
     W: Write,
     T: Serialize,
 {
-    let out = &mut BufWriter::new(out);
-    match records.into_iter().try_for_each(|record| writeln!(out, "{}", serde_json::to_string(&record)?)).and_then(|()| out.flush()) {
-        Err(closed) if closed.kind() == io::ErrorKind::BrokenPipe => Ok(()),
-        written => written,
-    }
+    let mut out = BufWriter::new(out);
+    records.into_iter().try_for_each(|record| writeln!(out, "{}", serde_json::to_string(&record)?))?;
+    out.flush()
 }
 ```
 
-`written(io::stdout().lock(), records)` writes one line per record, and a reader closing the pipe ends output as success:
+`written(io::stdout().lock(), records)` writes one line per record. The process decides whether a reader closing the pipe counts as success. A file export can propagate the same error.
+
 - `print!`, `println!`, and `eprintln!` panic once a reader closes the stream, and `writeln!` on a locked handle returns `io::ErrorKind::BrokenPipe`
 - `serde_json::to_writer` writes a refused record's prefix before it fails, and `to_string` refuses a record before any of it is written
 - `Stdout` flushes at each newline even into a pipe, and bulk output wraps its lock in `BufWriter` and calls `flush`, a dropped one losing its error
@@ -314,19 +319,19 @@ Files replaced whole are written beside their target and renamed over it, and a 
 pub fn replaced(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let target = path::absolute(path)?;
     let folder = target.parent().ok_or(io::ErrorKind::InvalidInput)?;
-    NamedTempFile::new_in(folder)
-        .and_then(|staged| staged.as_file().write_all(bytes).and_then(|()| staged.as_file().sync_all()).map(|()| staged))
-        .and_then(|staged| staged.persist(&target).map_err(io::Error::from))
-        .and_then(|_| cfg_select! {
-            unix => fs_err::File::open(folder).and_then(|folder| folder.sync_all()),
-            _ => Ok(()),
-        })
+    let mut staged = NamedTempFile::new_in(folder)?;
+    staged.write_all(bytes)?;
+    staged.as_file().sync_all()?;
+    staged.persist(&target)?;
+    cfg_select! {
+        unix => fs_err::File::open(folder)?.sync_all(),
+        _ => Ok(()),
+    }
 }
 ```
 
 `new_in(folder)` keeps the rename on one filesystem, and `path::absolute` gives a bare name (`a.json`) its working folder, where `parent` yields an empty path the folder sync fails to open:
-- `sync_all` before `persist` keeps a crash from leaving an empty file under the target's name
-- Folder syncs keep the rename on Unix, and `File::open` refuses a folder on Windows
+- Sync the file before publication. On Unix filesystems supporting directory synchronization, sync the parent after the rename. A failure at that step can leave the new file visible
 - `fs_err` names the path in each `io::Error`, where `std::fs` names none
 - Temporary files hold mode `0o600`, and a target others read takes `as_file().set_permissions` before `persist`
 - `persist_noclobber` refuses an existing target, and `PersistError` returns its file beside its `io::Error` for a retry, `?` keeping the error alone
@@ -353,3 +358,12 @@ Dropping a file releases its lock, and `truncate(false)` keeps a second opener f
 Indexed containers rewritten with one member replaced find that member once through the container's index (`ZipArchive::index_for_name`), in place of a name match per entry, reading its `options()` once beside it:
 - Copy passes walk indices, writing the replacement at the found index and copying every other entry through `by_index_raw` and `raw_copy_file`
 - `raw_copy_file` moves an entry's compressed bytes with no decompression, and the replacement alone compresses under the options read
+
+## [10]-[UNSAFE_INTERFACES]
+
+Give unsafe operations the shortest scope that holds the required proof. Expose a safe operation when its constructor and borrows establish every precondition. Put obligations a caller must uphold in the `# Safety` contract of the unsafe entry point.
+
+- Derive a raw slice's lifetime from a borrowed owner or a scoped callback. Construct it only over one live allocation with proper alignment, valid initialized elements and a byte length at most `isize::MAX`. Respect shared immutability or exclusive access for that entire borrow. Decode a foreign null-and-zero representation as an empty Rust slice before constructing any reference
+- Keep uninitialized storage in `MaybeUninit<T>` or `Vec::spare_capacity_mut`. Advance the initialized prefix only after each successful write. On error or unwind, an owning guard drops precisely that prefix. For clone or copy from a slice, use `write_clone_of_slice` or `write_copy_of_slice` on the spare slice
+- Transfer a vector as its raw parts and allocator together when a boundary needs ownership. Reconstruction must preserve the original allocation layout, capacity, allocator and initialized length, and leave exactly one owner. Derive an adjusted address with `with_addr` or `map_addr` on the originating pointer to preserve provenance
+- A safe owner must remain sound if a caller forgets a guard or unwinds. `Send` requires safe ownership transfer and destruction on the receiving thread. `Sync` requires every operation available through shared access to respect the resource's thread contract

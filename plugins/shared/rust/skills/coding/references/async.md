@@ -2,13 +2,15 @@
 
 ## [01]-[CANCELLATION]
 
-`select!`, `timeout`, and `run_until_cancelled` drop each losing future, and effects it finished and tasks it spawned remain:
-- Futures holding progress outside themselves (`recv`, `changed`, `accept`, `StreamExt::next`, `read`, `Lines::next_line`) lose nothing on drop
-- Futures holding progress in their own state (`read_exact`, `read_line`, `write_all`) lose it on drop, and repeated races pin one and poll `as_mut()`
+Cancellation stops polling an operation. Ownership determines whether the operation itself drops, and effects already applied can survive either outcome.
+
+- `tokio::select!` drops its owned branches. Race a pinned reborrow with `as_mut()` to retain an operation, or use `future::select` to receive the losing future
+- `timeout` returns an error on expiry. Drop the wrapper to drop its child, or recover the child with `into_inner` if you retain the wrapper
+- Cancellation-safe operations such as `mpsc::Receiver::recv`, `TcpListener::accept`, and `Lines::next_line` can be recreated without losing an item
+- A dropped `read_exact`, `read_line`, or `write_all` can lose track of partial progress. Retain the original future or store progress in the reader or writer
 - Fixed-width integers take their typed read (`read_u8`, `read_u32_le`), one-byte reads losing nothing on drop and wider ones their partial bytes
 - `mpsc::Sender::send` loses its message on drop, and a raced send awaits `reserve()` and sends through the `Permit` it returns
 - Queued waits (`Mutex::lock`, `Semaphore::acquire`, `Notify::notified`, `Sender::reserve`) lose their queue position on drop
-- Pin local futures with `pin!` and replace them through `Pin::set`
 - Settle a race before flushing output. Keep a completed child's result with `maybe_done` when its parent can still be polled
 - Arms returning differing future types meet as one `Either` through `left_future` and `right_future`
 - Drop temporary allocations before an unrelated `.await`. A future's inline size excludes heap allocations it retains
@@ -16,70 +18,73 @@
 
 ## [02]-[TASKS]
 
-Services hold a `TaskTracker` for each task they start over their lifetime, and a `CancellationToken` ends the stream that starts them:
+Use a `TaskTracker` to wait for active tasks when the service handles each task's outcome separately. Stop accepting before waiting for the tracker to empty.
 
 ```rust
-pub async fn serve<H>(handler: Arc<H>, stop: CancellationToken, listener: TcpListener) -> Result<(), ServiceError>
-where H: Handler<handle(..): Send> + Send + Sync + 'static {
+async fn serve<H>(handler: Arc<H>, stop: CancellationToken, listener: TcpListener) -> io::Result<()>
+where
+    H: Handler<handle(..): Send> + Send + Sync + 'static,
+{
     let tracker = TaskTracker::new();
-    future::join(
-        TcpListenerStream::new(listener)
-            .filter_map(async |accepted| match accepted {
-                Err(error) if matches!(error.kind(), ErrorKind::ConnectionAborted | ErrorKind::ConnectionReset) => None,
-                accepted => Some(accepted),
-            })
-            .take_until(stop.cancelled())
-            .map_ok(|stream| {
-                _ = tracker.spawn({
-                    let handler = Arc::clone(&handler);
-                    async move { handler.handle(stream).await }
-                });
-            })
-            .try_collect::<()>()
-            .inspect(|_| _ = tracker.close()),
-        tracker.wait(),
-    )
-    .await
-    .0
-    .map_err(ServiceError::Accept)
+    let accepted = TcpListenerStream::new(listener)
+        .take_until(stop.cancelled())
+        .try_for_each(|stream| {
+            let handler = Arc::clone(&handler);
+            drop(tracker.spawn(async move { handler.handle(stream).await }));
+            future::ready(Ok(()))
+        })
+        .await;
+
+    tracker.close();
+    tracker.wait().await;
+    accepted
 }
 ```
 
-Accepting ends when `stop` fires or an accept fails, and `close` on that end with `wait` beside it lets each accepted connection finish before `serve` returns:
-- `filter_map` skips a connection its peer reset before `accept` returned it, and any other accept error ends `serve`
-- `handle` is a plain `async fn` of `Handler` returning `()`, and it records its connection's outcome itself
+`Handler::handle` is an async method returning `()` after handling the connection's outcome. The accept loop stops on cancellation or an accept error, then waits for accepted connections before returning the accept result.
+
+- Classify retryable accept failures at the listener boundary when the server policy allows recovery
+- `TaskTracker::close` enables `wait` to complete once the tracker is empty. Dropping the tracker leaves its tasks running
 - `axum::serve(..).with_graceful_shutdown(stop.cancelled_owned())` stops accepting on the token and waits for open connections
 - `drop_guard` (`drop_guard_ref` while a scope reads the token) cancels a scope's token and each child on every exit path
 - `child_token` hands a consumer a token that cancels with its parent and never cancels the parent
 - `JoinQueue` joins in spawn order and `JoinSet` in completion order. Dropping either requests cancellation of its remaining tasks
 - Dropping a `JoinHandle` detaches the task. A running `spawn_blocking` closure outlives an abort and needs a way to finish
-- `JoinSet::join_all` resumes a task panic. For a `JoinHandle` panic, call `panic::resume_unwind(error.into_panic())`
+- Use `JoinSet` when the supervisor observes task results. `join_all` panics on a failed join, and `JoinHandle` errors can yield their original panic with `into_panic`
 - `From<JoinError> for io::Error` erases the panic payload, so no join result converts through `io::Error::from`
 - Tasks many holders share go in an `Arc<AbortOnDropHandle<T>>`, and the last holder's drop aborts the task
 - Blocking threads read a stream as an iterator through `executor::block_on_stream`
 
 ## [03]-[SHUTDOWN]
 
-Programs drain on the first signal and abandon the drain on a second signal or at a deadline:
+Make shutdown escalation a single future beside the service. It starts the drain on the first signal and completes on a second signal or after the grace period.
 
 ```rust
-pub async fn drained<F>(grace: Duration, stop: &CancellationToken, signals: impl Stream + Unpin, serving: F) -> Option<F::Output>
-where F: Future {
-    match future::select(pin!(serving), signals.chain(stream::pending()).into_future().inspect(|_| stop.cancel())).await {
-        Either::Left((output, _)) => Some(output),
-        Either::Right(((_, signals), serving)) => match time::timeout(grace, future::select(serving, signals.into_future())).await {
-            Ok(Either::Left((output, _))) => Some(output),
-            Ok(Either::Right(_)) | Err(_) => None,
-        },
+async fn drained<F: Future>(
+    grace: Duration,
+    stop: &CancellationToken,
+    signals: impl Stream + Unpin,
+    serving: F,
+) -> Option<F::Output> {
+    let escalate = async {
+        let mut signals = signals.chain(stream::pending());
+        _ = signals.next().await;
+        stop.cancel();
+        tokio::select! {
+            _ = signals.next() => (),
+            _ = time::sleep(grace) => (),
+        }
+    };
+
+    tokio::select! {
+        biased;
+        output = serving => Some(output),
+        () = escalate => None,
     }
 }
 ```
 
-`drained(grace, &stop, signals, serve(handler, stop.child_token(), listener))` returns the serving output, or `None` once the drain is abandoned:
-- Append a pending stream so EOF never counts as a signal, even after the first delivery
-- `future::select` returns the losing future, and the drain races that same pinned serving future against a second signal under `timeout`
-- Serving is a branch of both races, and a future no race polls makes no progress (an accept stream accepts nothing)
-- `future::select` and `timeout` poll serving first, and a drain finishing at the instant of a second signal or the deadline wins
+`drained(grace, &stop, signals, serve(handler, stop.child_token(), listener))` returns the serving output or abandons the drain. The pending tail keeps EOF from becoming a signal. The outer race polls the service first and drops it on escalation. A deadline that must also end detached tasks needs their own cancellation or abort path.
 
 ## [04]-[FAN_OUT]
 
@@ -93,7 +98,9 @@ where S: Session {
 ```
 
 `Session::close` ends one session with its `Summary`:
-- Bounds are `NonZero<usize>`, as `buffered(0)` and `buffer_unordered(0)` pull no future and never end, and `ready_chunks(0)` panics
+- Pair a fixed set of independent effects with `join` or `tokio::join!`. Combine their outcomes after all finish. Sequence dependent effects with `.await?`
+- Take `NonZero<usize>` for a required concurrency or batch bound. `ready_chunks(0)` panics
+- Use `buffer_unordered` for completion order or `buffered` for input order. Preserve all failures when every initiated effect must finish
 - Phases acting on what an earlier phase left run one fan-out each, `?` ending the run after the first phase holding a failure
 - Worklists growing as items finish unfold over a `FuturesUnordered`, each step filling free slots up to the bound before awaiting one
 
@@ -131,9 +138,9 @@ Paged sources unfold into one stream of items:
 ```rust
 pub fn listed<C>(catalog: &C) -> impl Stream<Item = Result<Item, SourceError>>
 where C: Catalog {
-    stream::try_unfold(Some(Cursor::default()), async |cursor| match cursor {
-        Some(cursor) => catalog.page(cursor).await.map(|Page { items, next }| Some((stream::iter(items).map(Ok), next))),
-        None => Ok(None),
+    stream::try_unfold(Some(Cursor::default()), async |cursor: Option<Cursor>| {
+        let page = OptionFuture::from(cursor.map(|key| catalog.page(key))).await.transpose()?;
+        Ok(page.map(|Page { items, next }| (stream::iter(items).map(Ok), next)))
     })
     .try_flatten()
 }
@@ -143,7 +150,44 @@ where C: Catalog {
 - `try_unfold` fetches a page only when the consumer polls past the previous one, and `take(n)` stops paging
 - Failed pages end the stream after their `Err`
 
-## [06]-[COMBINATORS]
+## [06]-[POLLING]
+
+Use an `async` body for sequencing and an existing combinator for a named operation. Implement `poll` or `poll_next` when the type owns readiness, backpressure, or behavior at the poll boundary.
+
+```rust
+use std::{future::Future, pin::Pin, task::{Context, Poll}, time::Instant};
+
+#[pin_project::pin_project]
+struct Measured<F> {
+    #[pin]
+    inner: F,
+    started: Instant,
+    latency: metrics::Histogram,
+}
+
+impl<F: Future> Future for Measured<F> {
+    type Output = F::Output;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let this = self.project();
+        this.inner.poll(cx).map(|output| {
+            this.latency.record(this.started.elapsed());
+            output
+        })
+    }
+}
+```
+
+The wrapper records time from `started` through readiness, including time between polls. It delegates wake registration to the child and records no sample for a dropped pending operation.
+
+- Pin a local future with `pin!`. Reborrow with `as_mut()` for each poll or projection, and use `Option::as_pin_mut` to reach a pinned child held in an option
+- Mark fields that must stay pinned with `#[pin]`. The projection lends those fields as `Pin<&mut _>` and other fields as `&mut _`. The generated `Unpin` implementation depends on the pinned fields alone
+- Use `#[pin_project(PinnedDrop)]` with a `#[pinned_drop]` implementation when the destructor must work through a pinned receiver
+- Give each phase of a poll state machine its own payload. After a child completes, `Pin::set` drops it in place before installing the next phase. `project_replace` also recovers unpinned fields from the outgoing state
+- When the adapter owns readiness, register the current waker before returning `Pending`. Recheck readiness after registration when another thread can publish it concurrently
+- Keep each poll bounded. Wake again before yielding when more work is ready and the poll's budget is spent
+
+## [07]-[COMBINATORS]
 
 Loops holding `.await` are streams, and `async` blocks that only await futures already built and combine their outputs are the future combinator, the body naming the form:
 
@@ -162,7 +206,7 @@ Waits and checks every arm repeats are items of one stream, each arm returning i
 - Arms each ending in `sleep(period).await` give their wait to the schedule stream, its `then(round)` running one round per tick
 - `watch::Receiver::wait_for(predicate)` replaces a loop polling a watched value
 
-## [07]-[SHARED_STATE]
+## [08]-[SHARED_STATE]
 
 Shared state takes the construct its access pattern names, and values changing together share one construct holding value and notification:
 
@@ -213,7 +257,7 @@ Other constructs go through their own API:
 - `get_with_by_ref` and `try_get_with_by_ref` take a borrowed key and build the owned key on insertion alone
 - Values `get` clones on each hit are an `Arc<T>` when large
 
-## [08]-[TELEMETRY]
+## [09]-[TELEMETRY]
 
 Values known after span entry fill a field the span declared empty:
 
@@ -236,7 +280,7 @@ Spans, events, metrics, and log fields read crate key constants (`ACCOUNT`, `BAL
 - Spawned tasks start outside the caller's span, `in_current_span()` entering it and `instrument(span)` giving the task its own
 - Pure functions emit nothing, and the boundary calling them records what they returned
 
-## [09]-[POLICIES]
+## [10]-[POLICIES]
 
 Applications compose each failure policy around a library's own error, retry running through `backon` with its schedule a parameter:
 

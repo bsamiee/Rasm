@@ -1,41 +1,44 @@
 # [RUST_OPTIMIZED]
 
-Profiles decide what an optimized or installed binary keeps for a stop or backtrace to read.
+## [01]-[SYMBOLS]
 
-## [01]-[DEBUG_INFO]
+Resolve the address against the exact linked binary and its matching debug artifact. Use the build ID on ELF, UUID on Mach-O, or PDB identity on PE/COFF.
 
-Profile keys decide where debug info sits and whether an installed copy still reaches it:
+| [INDEX] | [DEBUG STORAGE] | [ARTIFACT] |
+| :--- | :--- | :--- |
+| [01] | `split-debuginfo = "off"` | Embedded debug info on supported targets |
+| [02] | `split-debuginfo = "unpacked"` | Build objects on macOS or `.dwo` files with DWARF |
+| [03] | `split-debuginfo = "packed"` | `.dSYM` on macOS, `.dwp` with DWARF, or PDB on MSVC |
 
-| [INDEX] | [PROFILE_KEY]                                         | [LEAVES]                                                                     |
-| :-----: | :---------------------------------------------------- | :--------------------------------------------------------------------------- |
-|  [01]   | `strip = "debuginfo"`, or `debug = false` alone       | Function names, no file, line, or variable, std's frames included            |
-|  [02]   | `split-debuginfo = "off"`, Linux default              | Debug info inside the binary, which installed copies keep                    |
-|  [03]   | `split-debuginfo = "unpacked"`, Cargo's macOS default | Debug info in `build-dir` objects, `.o` on macOS and `.dwo` on Linux         |
-|  [04]   | `split-debuginfo = "packed"`                          | `<program>.dSYM` on macOS, `.dwp` on Linux, `.pdb` on MSVC                   |
-|  [05]   | `strip = "symbols"`                                   | No names or debug info, so no function breakpoint or `rust_panic` stop binds |
+- A copied executable with unpacked debug info can still name build objects at their original paths. Keep those objects available during the session
+- Use LLDB's `target symbols add <program>.dSYM` to load the installed binary's matching macOS symbols
+- Distinguish absent line or variable info from stripped symbol names. Dynamic exports can remain after stripping
+- For a symbolized rebuild, keep the optimization level and set `debug = "full"` and `strip = "none"` in the effective profile
 
-- Locals in optimized code -> rebuild with `--config 'profile.<profile>.debug="full"'`, which keeps optimization
-- `[profile.<profile>.package.<crate>]` rows keep their own `debug` over that flag
-- `nm <program> | rg -c rust_panic` printing nothing marks a binary stripped of symbols
-- Installed `unpacked` copies read lines from `build-dir` objects by path, and lose each one `cargo clean` deletes or a rebuild replaces
-- `.dSYM` left beside the build's copy -> `repl` `target symbols add <program>.dSYM` loads it for an installed copy
+## [02]-[LOCATIONS]
 
-## [02]-[STOPS]
+Optimization can put one source line in several callers and keep a variable in different locations over the life of one frame.
 
-Optimization inlines, moves, and drops the code and values a stop reads:
-- Line breakpoints bind a location per inlined copy or answer `moved to line <n>`, and a stop can land in an inlined std frame above the program's
-- Function breakpoints bind inlined copies only in crates with full debug info, beside the out-of-line copy LTO drops once every caller inlines it
-- Variables the optimizer dropped at the stop's address read as unavailable or hold no `local` row, and neither state means zero or `None`
-- `repl` `image lookup -v --show-variable-ranges -a $pc` lists each variable's live ranges
-- Variable dead at the stop -> `repl` `breakpoint set -a <address>` inside its range reads it
+- Breakpoint resolves in several functions -> inspect the inlined locations and select the caller that supplies the failing input
+- Variable unavailable -> run `image lookup -v --show-variable-ranges -a $pc`. Stop at an address in a reported range for that variable
+- No range for the value -> follow its last live operand or the instruction that consumes it
+- Suspected target feature or LTO effect -> use `disassemble --frame` on the linked binary to include link-time transformations
 
-## [03]-[PANIC_RECORDS]
+## [03]-[PROFILE_DIFFERENCES]
 
-Panic output reads the binary's symbols and debug info, and the profile's `panic` strategy decides what prints and where the process stops:
-- `panicked at <file>:<line>:<column>` and its message survive optimization and stripping
-- Locations reading `<redacted>` for a file or `0` for a line or column come from `-Zlocation-detail` omitting that part
-- Binaries stripped of symbols print an empty `RUST_BACKTRACE=1` backtrace, and `RUST_BACKTRACE=full` prints addresses alone
-- Binaries keeping symbols print function names, with files and lines where debug info sits beside them or in their named objects
-- `panic = "abort"` prints the message and backtrace and stops at `rust_panic`, then ends on `signal SIGABRT` running no destructor
-- `panic = "immediate-abort"` prints no message or location, and the process ends on a trap instruction a launch stops at in the panicking frame
-- Tests build under `unwind` in every profile, and `cargo test -Zpanic-abort-tests --profile <abort profile>` runs each aborting in its own process
+For a profile-dependent failure, keep the affected profile and enable diagnostics for the suspected operation.
+
+```bash
+cargo test --profile '<profile>' -p '<package>' '<test>' \
+    --config 'profile.<profile>.overflow-checks=true' \
+    --config 'profile.<profile>.debug-assertions=true' -- --exact
+```
+
+- Overflow or unsafe standard-library precondition panic -> inspect the reported operation and its inputs
+- Precondition in prebuilt std code -> use `-Zbuild-std` with the relevant debug settings. Use `-Zstrict-init-checks` when tracing invalid `mem::zeroed` or `mem::uninitialized` calls
+- Failure only with optimization -> examine undefined behavior and vary `profile.<profile>.package.<crate>.opt-level` to localize code generation
+- Panic message with missing file, line or column -> inspect `-Zlocation-detail`. Caller location is separate from debugger symbols
+- For `panic = "abort"`, inspect the hook report and break on termination. For `"immediate-abort"`, stop on the trap and inspect the stack, since it bypasses the hook
+- To reproduce `panic = "abort"` in libtest, add `-Zpanic-abort-tests` and select the aborting profile. Follow the subprocess to the panic
+
+[Cargo profiles](https://doc.rust-lang.org/nightly/cargo/reference/profiles.html) · [Rustc code generation](https://doc.rust-lang.org/nightly/rustc/codegen-options/index.html) · [LLDB symbolication](https://lldb.llvm.org/use/symbolication.html)

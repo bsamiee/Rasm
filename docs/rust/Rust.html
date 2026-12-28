@@ -3,7 +3,7 @@
     <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
-        <title>Rust — Edition 2024 · nightly 2026-12-19</title>
+        <title>Rust — Edition 2024 · nightly</title>
         <style>
         :root {
             color-scheme: light dark;
@@ -150,7 +150,7 @@
         <header><div class="bar">
                 <button type="button" class="menu" aria-controls="contents" aria-expanded="false">Topics</button>
                 <h1><a href="#top">Rust</a></h1>
-                <span class="version">Edition 2024 · nightly 2026-12-19</span>
+                <span class="version">Edition 2024 · nightly</span>
                 <button type="button" id="find" aria-haspopup="dialog">Search <kbd>/</kbd></button>
                 <button type="button" class="source" aria-haspopup="dialog" id="terms">Index</button>
             </div></header>
@@ -174,17 +174,16 @@
                 <a href="#attribute-grammars-and-reflection"><span>16</span><div>Attribute grammars and reflection</div></a>
                 <a href="#kernel-selection-and-lowering"><span>17</span><div>Kernel selection and lowering</div></a>
                 <a href="#cardinality-residuals-and-library-release-boundaries"><span>18</span><div>Cardinality, residuals and library release boundaries</div></a>
+                <div class="group">Execution</div><a href="#programs"><span>19</span><div>Programs and entry points</div></a>
             </nav>
             <main>
-                <p>Edition 2024 is the baseline for capture and temporary scopes. On December 19, 2026, the published stable release is Rust 1.100.1 and the nightly reference is rustc <code>1.103.0-nightly (f80689d74)</code>. A later stabilization annotation in nightly source identifies the release line for that
-                    operation. Language gates, library gates, const stabilization and compiler flags govern separate uses. <a href="https://doc.rust-lang.org/edition-guide/rust-2024/index.html">Edition 2024</a> · <a href="https://github.com/rust-lang/rust/blob/1.100.1/RELEASES.md">Stable release history</a> · <a
-                        href="https://github.com/rust-lang/rust/tree/f80689d74">December compiler and library source</a></p>
+                <p>Construct the operation at the point where its inputs become known. A format selected at startup belongs in a prepared decoder. When the format varies per packet, a packet enum can retain the data each format supplies. Each branch should consume evidence or supply an outcome that the next stage still needs. Decide who owns each resource before acquiring it and who can recover it after failure or cancellation.</p>
+                <p>Use <a href="../functional/Rust.md">Functional Rust</a> for pure transformations and <a href="../architecture/Rust.md">Rust architecture</a> for crate and public module design.</p>
                 <section id="algebras-sharing-and-recursive-evaluation" class="level2">
                     <h2><span class="num">01</span> <a href="#algebras-sharing-and-recursive-evaluation">Algebras, sharing and recursive evaluation</a></h2>
                     <section id="one-signature-for-a-program-and-its-interpretations" class="level3">
                         <h3><a href="#one-signature-for-a-program-and-its-interpretations">One signature for a program and its interpretations</a></h3>
-                        <p>A <strong>base functor</strong> describes one layer of a recursive language. Here <code>Layer&lt;A&gt;</code> holds child results when an algebra collapses it, <code>Layer&lt;Rc&lt;Node&gt;&gt;</code> holds shared children in an inspectable graph, and <code>Layer&lt;S&gt;</code> holds new
-                            seeds when a coalgebra expands it. <code>map</code> lifts a transformation of child results through a single layer. The recursion lives outside every interpreter.</p>
+                        <p>Define the recursive operations once when a program can run against several interpreters. Here <code>Layer&lt;A&gt;</code> describes one operation and its children. Its <code>map</code> changes what each child represents, from a shared node to a result or a seed for further expansion. The traversal runs outside the interpreter for each operation.</p>
                         <div class="listing"><pre class="sourceCode rust"><code class="sourceCode rust"><span class="kw">use</span> <span class="pp">std::rc::</span>Rc<span class="op">;</span>
 
 <span class="kw">enum</span> Layer<span class="op">&lt;</span>A<span class="op">&gt;</span> <span class="op">{</span>
@@ -235,10 +234,7 @@
                             The disk algebra runs once and <code>Rc::clone</code> duplicates only a handle. Both graph edges refer to the same disk node. A scalar-only algebra needs no node allocations. A carrier with effectful <code>Clone</code> must supply its own sharing contract.</p>
                         <p>For exact arithmetic, the <strong>support function</strong> <code>h(S,d) = sup { d · p | p ∈ S }</code> maps union to maximum and translation to addition of a dot product. The implementation rounds finite operations and assumes nonnegative radii and finite intermediates. Axis directions give
                             a bounding box. All directions recover the closed convex hull. A union of disjoint disks and its filled hull have identical supports despite disagreeing on membership in the gap. Minimum of two supports only bounds their intersection's support from above.</p>
-                        <p>The <strong>banana split law</strong> equates one pure product fold with a pair of separate folds on a finite tree. Pairing the graph with its support uses the same projection rule at each node. Effectful algebras can observe different failure or emission order. A <strong
-                            >zygomorphism</strong> feeds the main algebra the auxiliary child summaries, so a rewrite can use a child's support without letting the rewrite change that summary. Extension traits over a common carrier can add operations independently of interpreters for the original signature. Changing
-                            the enum itself adds a case to every exhaustive interpreter. That choice is one form of the <strong>expression problem</strong>. <a href="https://okmij.org/ftp/tagless-final/">Typed final interpreters</a> · <a href="https://maartenfokkinga.github.io/utwente/mmf91m.pdf">Tupling and recursion
-                                laws</a></p>
+                        <p>The banana split law equates a pure product fold with two separate folds on a finite tree. Failure and emission order can change when combining effectful algebras. Extension traits over a common carrier let callers require new operations independently of interpreters for the original signature. Adding a variant to the enum makes every exhaustive interpreter account for it. <a href="https://okmij.org/ftp/tagless-final/">Typed final interpreters</a> · <a href="https://maartenfokkinga.github.io/utwente/mmf91m.pdf">Tupling and recursion laws</a></p>
                     </section>
                     <section id="indexed-binding-and-short-circuiting" class="level3">
                         <h3><a href="#indexed-binding-and-short-circuiting">Indexed binding and short-circuiting</a></h3>
@@ -367,17 +363,52 @@
     <span class="op">}</span>)
     <span class="op">.</span>transpose()
 <span class="op">}</span></code></pre></div>
-                    <p><code>find</code> consumes leading empty fragments and the first nonempty one, then <code>as_slice</code> borrows the remainder. The opcode pattern observes the head once. A malformed opcode followed by a valid one still fails. An opcode-only fragment leaves <code>first</code> empty and retains
-                        the tail. Slice patterns distinguish lengths. <code>@</code> binds a projected value in addition to constraining it, and match ergonomics give <code>opcode</code> type <code>&amp;u8</code>. Edition 2024 restricts <code>ref</code>, <code>ref mut</code>, <code>mut</code> and reference patterns to
-                        fully explicit prefixes. Match-arm <code>if let</code> guards stabilized in 1.95. A guard borrows the candidate and defers by-value binding until arm selection. An or-pattern can run the guard on multiple alternatives. <a
-                            href="https://doc.rust-lang.org/reference/patterns.html#binding-modes">Binding modes</a> · <a href="https://doc.rust-lang.org/edition-guide/rust-2024/match-ergonomics.html">Edition 2024 binding rules</a> · <a href="https://github.com/rust-lang/rust/blob/1.95.0/RELEASES.md">Rust 1.95</a></p>
-                    <p>The compiler checks <strong>usefulness</strong> by asking whether a pattern adds a value outside the preceding coverage. It splits overlapping constructor ranges and slice lengths into classes that the patterns distinguish. For exhaustiveness it asks whether a wildcard would cover a missing case.
-                        A guard can reject its pattern at runtime, so guarded patterns alone cannot establish coverage. A downstream match on a <code>#[non_exhaustive]</code> enum also needs a fallback for future constructors. A guarded arm, an experimental <code>guard_patterns</code> subpattern and a <code
-                        >pattern_type!</code> restriction occupy separate grammar and type-system positions. <a href="https://rustc-dev-guide.rust-lang.org/pat-exhaustive-checking.html">Constructor splitting and validity</a> · <a
-                            href="https://doc.rust-lang.org/reference/attributes/type_system.html#the-non_exhaustive-attribute">Non-exhaustive types</a> · <a href="https://doc.rust-lang.org/nightly/unstable-book/language-features/guard-patterns.html">Guard patterns</a></p>
+                    <p><code>find</code> consumes leading empty fragments and the first nonempty one, then <code>as_slice</code> borrows the remainder. The opcode pattern observes the head once. A malformed opcode followed by a valid one still fails. An opcode-only fragment leaves <code>first</code> empty and retains the tail. Slice patterns distinguish lengths. <code>@</code> binds a projected value in addition to constraining it, and match ergonomics give <code>opcode</code> type <code>&amp;u8</code>. Edition 2024 restricts <code>ref</code>, <code>ref mut</code>, <code>mut</code> and reference patterns to fully explicit prefixes. Match-arm <code>if let</code> guards can bind values computed from the scrutinee. A guard borrows the candidate and defers by-value binding until arm selection. An or-pattern can run the guard on multiple alternatives. <a href="https://doc.rust-lang.org/reference/patterns.html#binding-modes">Binding modes</a> · <a href="https://doc.rust-lang.org/edition-guide/rust-2024/match-ergonomics.html">Edition 2024 binding rules</a></p>
+                    <p>A pattern is useful when it covers a value preceding patterns leave uncovered. The compiler checks that ranges and slice shapes cover the input domain. A predicate in a guard can reject its pattern at runtime, so a guarded arm cannot establish coverage by itself. Use a range pattern when the range defines the accepted inputs. Match a <code>#[non_exhaustive]</code> enum from another crate with an explicit fallback policy for future variants. <a href="https://rustc-dev-guide.rust-lang.org/pat-exhaustive-checking.html">Pattern usefulness</a> · <a href="https://doc.rust-lang.org/reference/attributes/type_system.html#the-non_exhaustive-attribute">Non-exhaustive types</a></p>
                     <p>A labeled block receives a local result through <code>break 'frame value</code>. A <code>let else</code> alternative must diverge before the binding enters scope. <code>return</code> selects the function or closure, while a <code>try</code> block confines residuals and constructs its carrier from
                         the tail expression. <a href="https://doc.rust-lang.org/reference/expressions/loop-expr.html#labelled-block-expressions">Labeled block expressions</a> · <a href="https://doc.rust-lang.org/reference/statements.html#let-statements">Let statements</a> · <a
                             href="https://doc.rust-lang.org/nightly/unstable-book/language-features/try-blocks.html">Try blocks</a></p>
+                    <section id="decision-scope" class="level3">
+                        <h3><a href="#decision-scope">Where a decision belongs</a></h3>
+                        <p>Carry the value that establishes each decision. A file header can return format-specific parameters together with its type. A membership lookup can return the entry the next stage uses. Repeating the original test recovers evidence the first operation could have retained.</p>
+                        <div class="grid"><table>
+                            <thead>
+                                <tr>
+                                    <th>Input varies</th>
+                                    <th>Shape</th>
+                                    <th>Cost</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td>Build target</td>
+                                    <td><code>#[cfg]</code> or <code>cfg_select!</code></td>
+                                    <td>One compiled implementation</td>
+                                </tr>
+                                <tr>
+                                    <td>Caller type</td>
+                                    <td>Generic operation or trait impl</td>
+                                    <td>Reachable concrete instantiations</td>
+                                </tr>
+                                <tr>
+                                    <td>Whole run</td>
+                                    <td>Construct a prepared operation</td>
+                                    <td>Setup once, reuse across calls</td>
+                                </tr>
+                                <tr>
+                                    <td>Whole batch</td>
+                                    <td>Match, then run a typed batch</td>
+                                    <td>One tag decision per batch</td>
+                                </tr>
+                                <tr>
+                                    <td>Each element</td>
+                                    <td>Match the element's enum</td>
+                                    <td>One semantic choice per element</td>
+                                </tr>
+                            </tbody>
+                        </table></div>
+                        <p>Hoist a match outside a batch when all elements share the choice and the work can stay in the chosen arm. Selecting a <code>fn</code> pointer once removes the repeated mode test but leaves an indirect call for each use. Partitioning mixed input into homogeneous batches trades branches for extra passes or storage and can change effects, failure order and output order. Retain the per-element match when that order matters and input arrives mixed. For borrowed parsing, retain the discriminating token or parsed header so the selected decoder can use it without backtracking. Speculative parsing that already traversed a prefix should commit that cursor on success when the parser's contract permits it. <a href="https://doc.rust-lang.org/std/primitive.fn.html">Function pointers</a> · <a href="https://docs.rs/syn/latest/syn/parse/struct.ParseBuffer.html#method.fork">Syn cursor forks</a></p>
+                    </section>
                 </section>
                 <section id="type-directed-dispatch" class="level2">
                     <h2><span class="num">03</span> <a href="#type-directed-dispatch">Type-directed dispatch</a></h2>
@@ -385,8 +416,7 @@
                         <h3><a href="#ad-hoc-polymorphism-and-projected-outputs">Ad hoc polymorphism and projected outputs</a></h3>
                         <p>Rust's binary operator model is an open relation <code>(Self, Rhs) ↦ Output</code>. A local <code>Affine</code> can implement <code>Mul&lt;Point, Output = Point&gt;</code>, <code>Mul&lt;Vector, Output = Vector&gt;</code> and <code>Mul&lt;Affine, Output = Affine&gt;</code> for point action,
                             vector action and composition. The operand types select the implementation. The result type follows from that selection, so two implementations differing only in <code>Output</code> overlap. The default <code>Rhs = Self</code> fills an omitted type argument.</p>
-                        <p>The selected implementation supplies evidence for its result projection. A concrete chain can monomorphize to direct calls. Erasing an operation behind <code>dyn Trait&lt;Input, Output = Value&gt;</code> retains both endpoints while hiding implementation identity. The next operation must
-                            accept the erased representation if an intermediate type is erased too.</p>
+                        <p>Bind the intermediate type when callers compose operations. <code>dyn Trait&lt;Input, Output = Value&gt;</code> keeps both endpoints usable across the dispatch boundary. When intermediate values must also be erased, the next operation needs a contract over that erased representation.</p>
                     </section>
                     <section id="witness-indices-and-heterogeneous-products" class="level3">
                         <h3><a href="#witness-indices-and-heterogeneous-products">Witness indices and heterogeneous products</a></h3>
@@ -432,34 +462,32 @@
                             >TypeId::of::&lt;T&gt;()</code> can therefore be coerced from one key to another <strong>without running the second constructor</strong>. The uniqueness invariant fails. A field <code>PhantomData&lt;fn(T) -&gt; T&gt;</code> makes the parameter invariant. Its function-pointer type models no
                             owned <code>T</code>. If the abstraction also owns or can destroy a <code>T</code>, represent that relationship separately so auto traits and drop checking reflect the actual obligations.</p>
                         <div class="grid"><table>
-                                <thead>
-                                    <tr>
-                                        <th>Form</th>
-                                        <th>Dispatch or storage consequence</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    <tr>
-                                        <td><code>&lt;D as Decode&lt;F&gt;&gt;::Record</code></td>
-                                        <td>Fully qualified associated projection. Disambiguates the implementation before selecting its member.</td>
-                                    </tr>
-                                    <tr>
-                                        <td><code>for&lt;'a&gt; Fn(&amp;'a T) -&gt; &amp;'a U</code></td>
-                                        <td>A single callable must preserve the borrow relation at every caller-selected lifetime. A single outer <code>'a</code> is a weaker promise.</td>
-                                    </tr>
-                                    <tr>
-                                        <td><code>impl Trait</code> in argument position</td>
-                                        <td>Anonymous generic parameter. Two occurrences are independent. A repeated named parameter expresses equality.</td>
-                                    </tr>
-                                    <tr>
-                                        <td><code>Receiver&lt;Target = T&gt;</code> · <code>arbitrary_self_types</code></td>
-                                        <td>Nightly method lookup can follow a custom receiver chain even when the wrapper cannot yield an ordinary dereference. Inherent method collisions become API constraints.</td>
-                                    </tr>
-                                </tbody>
-                            </table></div>
-                        <p class="sources"><a href="https://doc.rust-lang.org/std/ops/trait.Mul.html">Operator projection</a> · <a href="https://docs.rs/frunk/latest/frunk/hlist/trait.Plucker.html">Indexed plucking in Frunk</a> · <a
-                                href="https://doc.rust-lang.org/std/any/struct.TypeId.html#danger-of-improper-variance">TypeId variance</a> · <a href="https://doc.rust-lang.org/nightly/unstable-book/language-features/arbitrary-self-types.html">Arbitrary receivers</a> · <a
-                                href="https://doc.rust-lang.org/nightly/std/ptr/trait.Pointee.html">Metadata</a></p>
+                            <thead>
+                                <tr>
+                                    <th>Form</th>
+                                    <th>Dispatch or storage consequence</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td><code>&lt;D as Decode&lt;F&gt;&gt;::Record</code></td>
+                                    <td>Fully qualified associated projection. Disambiguates the implementation before selecting its member</td>
+                                </tr>
+                                <tr>
+                                    <td><code>for&lt;'a&gt; Fn(&amp;'a T) -&gt; &amp;'a U</code></td>
+                                    <td>A single callable must preserve the borrow relation at every caller-selected lifetime. A single outer <code>'a</code> is a weaker promise</td>
+                                </tr>
+                                <tr>
+                                    <td><code>impl Trait</code> in argument position</td>
+                                    <td>Anonymous generic parameter. Two occurrences are independent. A repeated named parameter expresses equality</td>
+                                </tr>
+                                <tr>
+                                    <td><code>Receiver&lt;Target = T&gt;</code> · <code>arbitrary_self_types</code></td>
+                                    <td>Nightly method lookup can follow a custom receiver chain even when the wrapper cannot yield an ordinary dereference. Inherent method collisions become API constraints</td>
+                                </tr>
+                            </tbody>
+                        </table></div>
+                        <p><a href="https://doc.rust-lang.org/std/ops/trait.Mul.html">Operator projection</a> · <a href="https://docs.rs/frunk/latest/frunk/hlist/trait.Plucker.html">Indexed plucking in Frunk</a> · <a href="https://doc.rust-lang.org/std/any/struct.TypeId.html#danger-of-improper-variance">TypeId variance</a> · <a href="https://doc.rust-lang.org/nightly/unstable-book/language-features/arbitrary-self-types.html">Arbitrary receivers</a></p>
                     </section>
                 </section>
                 <section id="callable-identity-unsizing-and-erasure" class="level2">
@@ -473,19 +501,17 @@
 <span class="op">}</span>
 
 <span class="kw">fn</span> bytes(frame<span class="op">:</span> <span class="dt">Box</span><span class="op">&lt;</span>Frame<span class="op">&lt;</span>[<span class="dt">u8</span>]<span class="op">&gt;&gt;</span>) <span class="op">-&gt;</span> <span class="dt">Option</span><span class="op">&lt;</span>(<span class="dt">u64</span><span class="op">,</span> [<span class="dt">u8</span><span class="op">;</span> <span class="dv">4</span>])<span class="op">&gt;</span> <span class="op">{</span>
-    <span class="cf">match</span> <span class="op">&amp;</span>frame<span class="op">.</span>payload <span class="op">{</span>
-        <span class="op">&amp;</span>[a<span class="op">,</span> b<span class="op">,</span> c<span class="op">,</span> d] <span class="op">=&gt;</span> <span class="cn">Some</span>((frame<span class="op">.</span>sequence<span class="op">,</span> [a<span class="op">,</span> b<span class="op">,</span> c<span class="op">,</span> d]))<span class="op">,</span>
-        _ <span class="op">=&gt;</span> <span class="cn">None</span><span class="op">,</span>
-    <span class="op">}</span>
+    <span class="op">&lt;</span>[<span class="dt">u8</span><span class="op">;</span> <span class="dv">4</span>]<span class="op">&gt;</span><span class="pp">::</span>try_from(<span class="op">&amp;</span>frame<span class="op">.</span>payload)
+        <span class="op">.</span>ok()
+        <span class="op">.</span>map(<span class="op">|</span>bytes<span class="op">|</span> (frame<span class="op">.</span>sequence<span class="op">,</span> bytes))
 <span class="op">}</span></code></pre></div>
-                    <p>Passing a <code>Box&lt;Frame&lt;[u8; N]&gt;&gt;</code> to <code>bytes</code> structurally unsizes the box at the call. The last field is the only one depending on <code>P</code>, so slice metadata holds its original extent in the same allocation. The slice pattern recovers exactly four bytes as
-                        an owned array suitable for <code>u32::from_be_bytes</code>. A sized tail can also unsize to a dyn-compatible trait and attach vtable metadata. An inline unsized tail differs from a field containing <code>Box&lt;dyn Trait&gt;</code>, which stores a separate owner and leaves the containing type
-                        sized. Trait-object supertrait upcasts can change vtable metadata. <a href="https://doc.rust-lang.org/reference/type-coercions.html#unsized-coercions">Composite unsizing and upcasting</a> · <a href="https://doc.rust-lang.org/nightly/std/ptr/trait.Pointee.html">Pointee metadata</a></p>
+                    <p>Passing a <code>Box&lt;Frame&lt;[u8; N]&gt;&gt;</code> to <code>bytes</code> structurally unsizes the box at the call. The last field is the only one depending on <code>P</code>, so slice metadata holds its original extent in the same allocation. The array conversion requires exactly four bytes and produces an owned array suitable for <code>u32::from_be_bytes</code>. A sized tail can also unsize to a dyn-compatible trait and attach vtable metadata. An inline unsized tail differs from a field containing <code>Box&lt;dyn Trait&gt;</code>, which stores a separate owner and leaves the containing type sized. Trait-object supertrait upcasts can change vtable metadata. <a href="https://doc.rust-lang.org/reference/type-coercions.html#unsized-coercions">Composite unsizing and upcasting</a> · <a href="https://doc.rust-lang.org/nightly/std/ptr/trait.Pointee.html">Pointee metadata</a></p>
                     <p>An erased reference has two lifetime roles. In <code>&amp;'call (dyn Transform + 'env)</code>, <code>'call</code> is the loan of the handle's pointee and <code>'env</code> bounds borrows inside the erased concrete type. <code>&amp;'call dyn Transform</code> normally infers the object bound from
                         the reference. A return type <code>Box&lt;dyn Transform&gt;</code> outside an expression normally defaults to <code>'static</code>, even when the outer computation has a shorter borrow. Publish <code>Box&lt;dyn Transform + 'env&gt;</code> when a heap-owned interpreter legitimately captures
                         borrowed state. On nightly, <code>CoerceUnsized</code> can expose custom pointer coercions, <code>DispatchFromDyn</code> governs supported receiver dispatch, and <code>ptr_metadata</code> exposes construction and decomposition APIs. <code>Pointee::Metadata</code> is <code>()</code> for sized
                         values and <code>usize</code> for slices. <code>DynMetadata&lt;dyn Trait&gt;</code> describes a vtable. Reassembly still requires metadata appropriate to the actual pointee. <a href="https://doc.rust-lang.org/reference/lifetime-elision.html#default-trait-object-lifetimes">Default object lifetime
                             bounds</a> · <a href="https://doc.rust-lang.org/nightly/std/ops/trait.DispatchFromDyn.html">DispatchFromDyn</a> · <a href="https://doc.rust-lang.org/nightly/std/ptr/fn.from_raw_parts.html">Pointer assembly</a></p>
+                    <p>Choose erasure and storage independently. <code>&amp;mut dyn Write</code> supports indirect writes without allocating. Converting an existing <code>Box&lt;W&gt;</code> to <code>Box&lt;dyn Write&gt;</code> keeps its allocation. Boxing a newly produced nonzero-sized value usually adds one allocation, and boxing each asynchronous call can add one per call. Retaining an enum keeps static calls in each arm, with storage for its largest variant and any required discriminator. Storing many small variants beside a large one can make that stride more expensive than paying indirection for the large payload alone. If only argument adaptation varies by type, keep the generic entry small and share its substantial work in one concrete function. <a href="https://doc.rust-lang.org/reference/types/trait-object.html">Trait objects</a> · <a href="https://rustc-dev-guide.rust-lang.org/backend/monomorph.html">Monomorphization</a></p>
                 </section>
                 <section id="lending-type-families-and-continuation-erasure" class="level2">
                     <h2><span class="num">05</span> <a href="#lending-type-families-and-continuation-erasure">Lending type families and continuation erasure</a></h2>
@@ -548,6 +574,7 @@
                         >first_owned</code> returns a boxed string that survives both scratch reuse and dictionary destruction. The outer erased callable borrows the adapter for its own call interval. Its hidden concrete closure owns the dictionary, whose captured edits can borrow from <code>'src</code>. Neither borrow
                         dictates the lifetime of the owned answer. <a href="https://doc.rust-lang.org/reference/items/associated-items.html#required-where-clauses-on-generic-associated-types">GAT bounds</a> · <a href="https://blog.rust-lang.org/2022/10/28/gats-stabilization/">Higher-ranked projection limitation</a> ·
                         <a href="https://doc.rust-lang.org/reference/items/traits.html#dyn-compatibility">Dyn compatibility</a></p>
+                    <p>Borrow from the allocation that actually supplies the returned bytes. A decoder of <code>&amp;'de [u8]</code> can accept <code>T: Deserialize&lt;'de&gt;</code> and return a record tied to the caller's input. A decoder that fills and discards an internal buffer needs a result independent of its lifetime. Serde's <code>DeserializeOwned</code> means <code>for&lt;'de&gt; Deserialize&lt;'de&gt;</code>. Substituting <code>Deserialize&lt;'static&gt;</code> asks for a deserializer whose borrow can last forever and fails to express that universal contract. <code>Deserialize&lt;'de&gt;</code> also permits ownership when normalization or escape decoding changes the bytes. <a href="https://serde.rs/lifetimes.html">Serde deserializer lifetimes</a></p>
                 </section>
                 <section id="generativity-variance-and-scoped-capabilities" class="level2">
                     <h2><span class="num">06</span> <a href="#generativity-variance-and-scoped-capabilities">Generativity, variance and scoped capabilities</a></h2>
@@ -590,14 +617,16 @@
     <span class="op">}</span>
 <span class="op">}</span>
 
-<span class="kw">fn</span> pair<span class="op">&lt;</span><span class="ot">&#39;data</span><span class="op">,</span> T<span class="op">&gt;</span>(parts<span class="op">:</span> <span class="op">&amp;</span><span class="ot">&#39;data</span> [<span class="op">&amp;</span><span class="ot">&#39;data</span> [T]]) <span class="op">-&gt;</span> <span class="dt">Option</span><span class="op">&lt;</span>(<span class="op">&amp;</span><span class="ot">&#39;data</span> [T]<span class="op">,</span> <span class="op">&amp;</span><span class="ot">&#39;data</span> [T])<span class="op">&gt;</span> <span class="op">{</span>
-    <span class="pp">partition::</span>scope(parts<span class="op">,</span> <span class="op">|</span>a<span class="op">|</span> <span class="op">{</span>
-        <span class="pp">partition::</span>scope(parts<span class="op">,</span> <span class="op">|</span>b<span class="op">|</span> <span class="cn">Some</span>((a<span class="op">.</span>take(a<span class="op">.</span>resolve(<span class="dv">0</span>)<span class="op">?</span>)<span class="op">,</span> b<span class="op">.</span>take(b<span class="op">.</span>resolve(<span class="dv">1</span>)<span class="op">?</span>))))
+<span class="kw">fn</span> pair<span class="op">&lt;</span><span class="ot">&#39;data</span><span class="op">,</span> T<span class="op">&gt;</span>(
+    left<span class="op">:</span> <span class="op">&amp;</span><span class="ot">&#39;data</span> [<span class="op">&amp;</span><span class="ot">&#39;data</span> [T]]<span class="op">,</span>
+    right<span class="op">:</span> <span class="op">&amp;</span><span class="ot">&#39;data</span> [<span class="op">&amp;</span><span class="ot">&#39;data</span> [T]]<span class="op">,</span>
+    [i<span class="op">,</span> j]<span class="op">:</span> [<span class="dt">usize</span><span class="op">;</span> <span class="dv">2</span>]<span class="op">,</span>
+) <span class="op">-&gt;</span> <span class="dt">Option</span><span class="op">&lt;</span>(<span class="op">&amp;</span><span class="ot">&#39;data</span> [T]<span class="op">,</span> <span class="op">&amp;</span><span class="ot">&#39;data</span> [T])<span class="op">&gt;</span> <span class="op">{</span>
+    <span class="pp">partition::</span>scope(left<span class="op">,</span> <span class="op">|</span>a<span class="op">|</span> <span class="op">{</span>
+        <span class="pp">partition::</span>scope(right<span class="op">,</span> <span class="op">|</span>b<span class="op">|</span> <span class="cn">Some</span>((a<span class="op">.</span>take(a<span class="op">.</span>resolve(i)<span class="op">?</span>)<span class="op">,</span> b<span class="op">.</span>take(b<span class="op">.</span>resolve(j)<span class="op">?</span>))))
     <span class="op">}</span>)
 <span class="op">}</span></code></pre></div>
-                    <p>The marker places <code>'id</code> contravariantly in the function input and covariantly in its output, giving invariance. A shared-borrow marker alone would allow two brands to shorten toward a common lifetime. The callback introduces the fresh placeholder inside its bound. <code>R</code> and
-                        <code>'data</code> are already outside that binder. Returning a data slice is legal through <code>R</code>, while returning a branded slot would export the placeholder. In <code>pair</code>, substituting <code>b.take(a.resolve(0)?)</code> fails even though both partitions share the table. <a
-                            href="https://doc.rust-lang.org/reference/subtyping.html">Subtyping and variance</a> · <a href="https://docs.rs/ghost-cell/latest/ghost_cell/ghost_cell/struct.GhostToken.html#method.new">GhostCell's generative token</a></p>
+                    <p>The marker places <code>'id</code> contravariantly in the function input and covariantly in its output, giving invariance. A shared-borrow marker alone would allow the brands to shorten to a common lifetime. <code>R</code> is outside the callback's binder, so it can carry a data slice independent of the brand. Substituting <code>b.take(a.resolve(i)?)</code> in <code>pair</code> fails even when both inputs refer to the same table. <a href="https://doc.rust-lang.org/reference/subtyping.html">Subtyping and variance</a> · <a href="https://docs.rs/ghost-cell/latest/ghost_cell/ghost_cell/struct.GhostToken.html#method.new">GhostCell's generative token</a></p>
                     <p><code>Slot</code> is affine. <code>take</code> consumes it, and a caller can discard it or resolve a new slot at the same index. Structure-changing operations need a separate rule. A view can retain a loan that prevents reordering, or a mutable arena can attach a generation to reused indices. The
                         brand proves origin and the generation identifies a live occupant. Within a scope, an async continuation can suspend with a brand. Returning that future as <code>R</code> still requires a result type independent of the bound brand.</p>
                 </section>
@@ -611,81 +640,75 @@
 <span class="kw">use</span> <span class="pp">std::num::</span>ParseIntError<span class="op">;</span>
 <span class="kw">use</span> <span class="pp">std::ops::</span>Range<span class="op">;</span>
 
+<span class="kw">use</span> <span class="pp">itertools::</span>process_results<span class="op">;</span>
+
 <span class="kw">fn</span> covering<span class="op">&lt;</span><span class="ot">&#39;a</span><span class="op">&gt;</span>(
     rows<span class="op">:</span> <span class="op">&amp;</span><span class="kw">mut</span> <span class="kw">impl</span> <span class="bu">Iterator</span><span class="op">&lt;</span>Item <span class="op">=</span> <span class="dt">Option</span><span class="op">&lt;</span>[<span class="op">&amp;</span><span class="ot">&#39;a</span> <span class="dt">str</span><span class="op">;</span> <span class="dv">2</span>]<span class="op">&gt;&gt;,</span>
     point<span class="op">:</span> <span class="dt">i64</span><span class="op">,</span>
 ) <span class="op">-&gt;</span> <span class="dt">Result</span><span class="op">&lt;</span><span class="dt">Option</span><span class="op">&lt;</span>Range<span class="op">&lt;</span><span class="dt">i64</span><span class="op">&gt;&gt;,</span> ParseIntError<span class="op">&gt;</span> <span class="op">{</span>
-    rows<span class="op">.</span>flatten()
-        <span class="op">.</span>map(<span class="op">|</span>[left<span class="op">,</span> right]<span class="op">|</span> <span class="kw">try</span> bikeshed <span class="dt">Result</span><span class="op">&lt;</span>Range<span class="op">&lt;</span><span class="dt">i64</span><span class="op">&gt;,</span> ParseIntError<span class="op">&gt;</span> <span class="op">{</span>
-            left<span class="op">.</span>parse()<span class="op">?..</span>right<span class="op">.</span>parse()<span class="op">?</span>
-        <span class="op">}</span>)
-        <span class="op">.</span>find_map(<span class="op">|</span>row<span class="op">|</span> row<span class="op">.</span>map(<span class="op">|</span>span<span class="op">|</span> span<span class="op">.</span>contains(<span class="op">&amp;</span>point)<span class="op">.</span>then_some(span))<span class="op">.</span>transpose())
-        <span class="op">.</span>transpose()
+    <span class="kw">let</span> spans <span class="op">=</span> rows<span class="op">.</span>flatten()<span class="op">.</span>map(<span class="op">|</span>[left<span class="op">,</span> right]<span class="op">|</span> <span class="op">{</span>
+        <span class="kw">try</span> bikeshed <span class="dt">Result</span><span class="op">&lt;</span>Range<span class="op">&lt;</span><span class="dt">i64</span><span class="op">&gt;,</span> ParseIntError<span class="op">&gt;</span> <span class="op">{</span> left<span class="op">.</span>parse()<span class="op">?..</span>right<span class="op">.</span>parse()<span class="op">?</span> <span class="op">}</span>
+    <span class="op">}</span>)<span class="op">;</span>
+    process_results(spans<span class="op">,</span> <span class="op">|</span><span class="kw">mut</span> spans<span class="op">|</span> spans<span class="op">.</span>find(<span class="op">|</span>span<span class="op">|</span> span<span class="op">.</span>contains(<span class="op">&amp;</span>point)))
 <span class="op">}</span></code></pre></div>
-                        <p><code>flatten</code> skips absent rows before parsing. The typed <code>try bikeshed Result&lt;…&gt;</code> scope keeps either parse residual in its row's result and skips the right endpoint after a failing left endpoint. The first transpose gives <code>find_map</code> no item for a miss and a
-                            stopping item for either a hit or an error. The second transpose restores the public error channel. Both stopping cases consume the decisive row. <code>Result::into_iter</code> yields zero elements on failure, so flattening there would erase errors. <code>Iterator::try_fold</code> can make a
-                            stop carry the partial reduction through <code>ControlFlow::Break((state, hit))</code>. A subsequent call resumes after the decisive item in either formulation. <code>bikeshed</code> is provisional grammar on the December nightly. <a
-                                href="https://github.com/rust-lang/rust/issues/149488">Heterogeneous try blocks</a> · <a href="https://doc.rust-lang.org/std/iter/trait.Iterator.html#method.try_fold">Iterator cursor contract</a> · <a
-                                href="https://doc.rust-lang.org/std/result/enum.Result.html#method.transpose">Transposition</a></p>
+                        <p><code>flatten</code> skips absent rows before parsing. The typed <code>try</code> block confines <code>?</code> to that row. <code>process_results</code> saves a parse error and presents it as end of input to <code>find</code>, which stops at the first hit or first <code>None</code>. A later call resumes at the row after the decisive hit or error. Keep the consumer's stop behavior when changing the search. The adaptor does not fuse the underlying iterator, and a consumer that reads after <code>None</code> can consume another row or overwrite the saved error. <code>bikeshed</code> is provisional syntax. <a href="https://github.com/rust-lang/rust/issues/149488">Heterogeneous try blocks</a> · <a href="https://docs.rs/itertools/latest/itertools/fn.process_results.html">Result cursor</a></p>
                         <p>A reducing step <code>(S, B) → ControlFlow&lt;E, S&gt;</code> pulls back along a projection <code>A → Option&lt;B&gt;</code>. Absence returns the incoming state, while a present value reaches the original step. This is contravariance in the input of the consumer. Here the producer skips
                             absence before invoking the consumer. A tree walk can apply the same projection at its visitor boundary. Internal iteration gives the producer traversal control. The borrowed cursor exposes the remaining input to external iteration. Grouping needs a completion operation to emit the last
                             buffered group. In a product consumer, stopping both projections on the first break differs from freezing one result and letting the other continue.</p>
-                        <p><code>Try::branch</code> separates a carrier's output from its <strong>colored residual</strong>. <code>Result&lt;T, E&gt;</code> uses <code>Result&lt;!, E&gt;</code>, while <code>ControlFlow&lt;B, C&gt;</code> uses <code>ControlFlow&lt;B, !&gt;</code> on this nightly. <code>Infallible</code>
-                            aliases <code>!</code> in the December source. <code>FromResidual</code> governs conversion at the enclosing boundary, including applicable <code>From</code> conversions for <code>Result</code> errors. Stable <code>?</code> and <code>try_fold</code> use the protocol for supported carriers.
-                            Naming or implementing the generalized traits requires <code>try_trait_v2</code>. <a href="https://doc.rust-lang.org/std/ops/trait.Try.html">Try</a> · <a href="https://doc.rust-lang.org/std/ops/trait.FromResidual.html">FromResidual</a></p>
+                        <p><code>Try::branch</code> separates a carrier's output from its colored residual. <code>Result&lt;T, E&gt;</code> uses <code>Result&lt;Infallible, E&gt;</code>, while <code>ControlFlow&lt;B, C&gt;</code> uses <code>ControlFlow&lt;B, Infallible&gt;</code>. The uninhabited parameter removes the carrier’s successful output. <code>FromResidual</code> governs conversion at the enclosing boundary, including applicable <code>From</code> conversions for <code>Result</code> errors. Stable <code>?</code> and <code>try_fold</code> use the protocol for supported carriers. Naming or implementing the generalized traits requires <code>try_trait_v2</code>. <a href="https://doc.rust-lang.org/std/ops/trait.Try.html">Try</a> · <a href="https://doc.rust-lang.org/std/ops/trait.FromResidual.html">FromResidual</a></p>
                     </section>
                     <section id="semiring-polymorphism-in-path-algebras" class="level3">
                         <h3><a href="#semiring-polymorphism-in-path-algebras">Semiring polymorphism in path algebras</a></h3>
                         <p>A topological traversal can evaluate <code>value[v] = ⨁ (value[u] ⊗ weight[u,v])</code> over incoming edges. The algebra distinguishes combining alternatives from extending a path. Additive zero describes an unreachable vertex and multiplicative one describes the empty path at the source.
                             Distributivity is what permits folding all prefixes into one summary before extending them along a common outgoing edge.</p>
                         <div class="grid"><table>
-                                <thead>
-                                    <tr>
-                                        <th>Interpretation</th>
-                                        <th>Alternative ⊕</th>
-                                        <th>Extension ⊗</th>
-                                        <th>Zero / one</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    <tr>
-                                        <td>Boolean reachability</td>
-                                        <td>OR</td>
-                                        <td>AND</td>
-                                        <td>false / true</td>
-                                    </tr>
-                                    <tr>
-                                        <td>Path multiplicity</td>
-                                        <td>addition</td>
-                                        <td>multiplication</td>
-                                        <td>0 / 1</td>
-                                    </tr>
-                                    <tr>
-                                        <td>Tropical shortest distance</td>
-                                        <td>minimum</td>
-                                        <td>addition</td>
-                                        <td>+∞ / 0</td>
-                                    </tr>
-                                    <tr>
-                                        <td>Max-plus critical path</td>
-                                        <td>maximum</td>
-                                        <td>addition</td>
-                                        <td>−∞ / 0</td>
-                                    </tr>
-                                    <tr>
-                                        <td>Viterbi log score</td>
-                                        <td>maximum</td>
-                                        <td>addition of log weights</td>
-                                        <td>−∞ / 0</td>
-                                    </tr>
-                                    <tr>
-                                        <td>Total log mass</td>
-                                        <td>log-sum-exp</td>
-                                        <td>addition of log weights</td>
-                                        <td>−∞ / 0</td>
-                                    </tr>
-                                </tbody>
-                            </table></div>
+                            <thead>
+                                <tr>
+                                    <th>Interpretation</th>
+                                    <th>Alternative</th>
+                                    <th>Extension</th>
+                                    <th>Zero one</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td>Boolean reachability</td>
+                                    <td>OR</td>
+                                    <td>AND</td>
+                                    <td>false / true</td>
+                                </tr>
+                                <tr>
+                                    <td>Path multiplicity</td>
+                                    <td>addition</td>
+                                    <td>multiplication</td>
+                                    <td>0 / 1</td>
+                                </tr>
+                                <tr>
+                                    <td>Tropical shortest distance</td>
+                                    <td>minimum</td>
+                                    <td>addition</td>
+                                    <td>+∞ / 0</td>
+                                </tr>
+                                <tr>
+                                    <td>Max-plus critical path</td>
+                                    <td>maximum</td>
+                                    <td>addition</td>
+                                    <td>−∞ / 0</td>
+                                </tr>
+                                <tr>
+                                    <td>Viterbi log score</td>
+                                    <td>maximum</td>
+                                    <td>addition of log weights</td>
+                                    <td>−∞ / 0</td>
+                                </tr>
+                                <tr>
+                                    <td>Total log mass</td>
+                                    <td>log-sum-exp</td>
+                                    <td>addition of log weights</td>
+                                    <td>−∞ / 0</td>
+                                </tr>
+                            </tbody>
+                        </table></div>
                         <p>For min-plus over bounded integers, <code>Option&lt;Cost&gt;</code> can distinguish infinity from the greatest finite cost. Its derived order puts <code>None</code> <strong>first</strong>, so a derived <code>min</code> picks the wrong answer. Define addition of alternatives explicitly. Decide
                             separately what overflowing a finite extension means. Two parallel edges from the source to one vertex make the path count two and reachability true. Deduplication before traversal is valid for Boolean reachability and changes the counting program. The counting reduction can factor identical
                             extensions into multiplication by their multiplicity. To count <em>only shortest paths</em>, lift each finite cost to <code>(cost, ways)</code>. Extension adds costs and multiplies counts. Choice keeps the cheaper pair and sums counts on a tie. Thus <code>(5, 2) ⊕ (5, 3) = (5, 5)</code> and
@@ -716,8 +739,7 @@
                             of one scratch buffer per worker. <code>IndexedParallelIterator</code> carries exact partition positions. A filtering step loses that guarantee. Exact compaction can instead count by block, prefix-scan block counts, then write each block into a disjoint range.</p>
                         <p>For reproducible floating-point reductions, a fixed partition tree fixes one rounding schedule. A mathematically associative merge can still round differently when the partitioning changes. Compensated local sums reduce error, but merging those states requires a defined algorithm. A
                             deterministic sum across arbitrary partitions needs stronger arithmetic, such as an exact accumulator for the supported input range and a single final rounding.</p>
-                        <p class="sources"><a href="https://doc.rust-lang.org/std/iter/trait.Iterator.html#method.try_fold">Iterator folding</a> · <a href="https://aclanthology.org/J99-4004/">Semiring parsing</a> · <a href="https://docs.rs/rayon/latest/rayon/iter/plumbing/index.html">Rayon plumbing</a> · <a
-                                href="https://www.cs.cmu.edu/~guyb/papers/Ble93.pdf">Parallel scans</a></p>
+                        <p><a href="https://doc.rust-lang.org/std/iter/trait.Iterator.html#method.try_fold">Iterator folding</a> · <a href="https://aclanthology.org/J99-4004/">Semiring parsing</a> · <a href="https://docs.rs/rayon/latest/rayon/iter/plumbing/index.html">Rayon plumbing</a> · <a href="https://www.cs.cmu.edu/~guyb/papers/Ble93.pdf">Parallel scans</a></p>
                     </section>
                 </section>
                 <section id="canonical-event-streams" class="level2">
@@ -730,15 +752,22 @@
 
 <span class="kw">use</span> <span class="pp">itertools::</span><span class="op">{</span>EitherOrBoth<span class="op">,</span> Itertools<span class="op">};</span>
 
+<span class="kw">pub</span> <span class="kw">struct</span> Span <span class="op">{</span>
+    start<span class="op">:</span> <span class="dt">i64</span><span class="op">,</span>
+    end<span class="op">:</span> <span class="dt">i64</span><span class="op">,</span>
+<span class="op">}</span>
+
+<span class="kw">impl</span> Span <span class="op">{</span>
+    <span class="kw">pub</span> <span class="kw">fn</span> new(Range <span class="op">{</span> start<span class="op">,</span> end <span class="op">}:</span> Range<span class="op">&lt;</span><span class="dt">i64</span><span class="op">&gt;</span>) <span class="op">-&gt;</span> <span class="dt">Option</span><span class="op">&lt;</span><span class="dt">Self</span><span class="op">&gt;</span> <span class="op">{</span>
+        (start <span class="op">&lt;</span> end)<span class="op">.</span>then_some(<span class="dt">Self</span> <span class="op">{</span> start<span class="op">,</span> end <span class="op">}</span>)
+    <span class="op">}</span>
+<span class="op">}</span>
+
 <span class="kw">pub</span> <span class="kw">struct</span> Profile<span class="op">&lt;</span>R<span class="op">&gt;</span>(<span class="dt">Vec</span><span class="op">&lt;</span>(<span class="dt">i64</span><span class="op">,</span> <span class="dt">Option</span><span class="op">&lt;</span>R<span class="op">&gt;</span>)<span class="op">&gt;</span>)<span class="op">;</span>
 
 <span class="kw">impl</span><span class="op">&lt;</span>R<span class="op">:</span> <span class="bu">Copy</span> <span class="op">+</span> <span class="bu">Ord</span><span class="op">&gt;</span> Profile<span class="op">&lt;</span>R<span class="op">&gt;</span> <span class="op">{</span>
-    <span class="kw">pub</span> <span class="kw">fn</span> span(range<span class="op">:</span> Range<span class="op">&lt;</span><span class="dt">i64</span><span class="op">&gt;,</span> rank<span class="op">:</span> R) <span class="op">-&gt;</span> <span class="dt">Self</span> <span class="op">{</span>
-        <span class="dt">Self</span>(
-            (<span class="op">!</span>range<span class="op">.</span>is_empty())
-                <span class="op">.</span>then(<span class="op">||</span> <span class="pp">vec!</span>[(range<span class="op">.</span>start<span class="op">,</span> <span class="cn">Some</span>(rank))<span class="op">,</span> (range<span class="op">.</span>end<span class="op">,</span> <span class="cn">None</span>)])
-                <span class="op">.</span>unwrap_or_default()<span class="op">,</span>
-        )
+    <span class="kw">pub</span> <span class="kw">fn</span> span(Span <span class="op">{</span> start<span class="op">,</span> end <span class="op">}:</span> Span<span class="op">,</span> rank<span class="op">:</span> R) <span class="op">-&gt;</span> <span class="dt">Self</span> <span class="op">{</span>
+        <span class="dt">Self</span>(<span class="pp">vec!</span>[(start<span class="op">,</span> <span class="cn">Some</span>(rank))<span class="op">,</span> (end<span class="op">,</span> <span class="cn">None</span>)])
     <span class="op">}</span>
 
     <span class="kw">pub</span> <span class="kw">fn</span> overlay(<span class="kw">self</span><span class="op">,</span> other<span class="op">:</span> <span class="dt">Self</span>) <span class="op">-&gt;</span> <span class="dt">Self</span> <span class="op">{</span>
@@ -763,29 +792,25 @@
     <span class="op">}</span>
 
     <span class="kw">pub</span> <span class="kw">fn</span> visible<span class="op">&lt;</span><span class="ot">&#39;p</span><span class="op">&gt;</span>(
-        <span class="op">&amp;</span><span class="ot">&#39;p</span> <span class="kw">self</span><span class="op">,</span> viewport<span class="op">:</span> <span class="op">&amp;</span>Range<span class="op">&lt;</span><span class="dt">i64</span><span class="op">&gt;,</span>
+        <span class="op">&amp;</span><span class="ot">&#39;p</span> <span class="kw">self</span><span class="op">,</span> viewport<span class="op">:</span> <span class="op">&amp;</span>Span<span class="op">,</span>
     ) <span class="op">-&gt;</span> <span class="kw">impl</span> <span class="bu">Iterator</span><span class="op">&lt;</span>Item <span class="op">=</span> (Range<span class="op">&lt;</span><span class="dt">i64</span><span class="op">&gt;,</span> R)<span class="op">&gt;</span> <span class="op">+</span> <span class="kw">use</span><span class="op">&lt;</span><span class="ot">&#39;p</span><span class="op">,</span> R<span class="op">&gt;</span> <span class="op">{</span>
-        <span class="kw">let</span> Range <span class="op">{</span> start<span class="op">,</span> end <span class="op">}</span> <span class="op">=</span> <span class="op">*</span>viewport<span class="op">;</span>
+        <span class="kw">let</span> Span <span class="op">{</span> start<span class="op">,</span> end <span class="op">}</span> <span class="op">=</span> <span class="op">*</span>viewport<span class="op">;</span>
         <span class="kw">self</span><span class="op">.</span><span class="dv">0</span>[<span class="kw">self</span><span class="op">.</span><span class="dv">0</span><span class="op">.</span>partition_point(<span class="op">|&amp;</span>(x<span class="op">,</span> _)<span class="op">|</span> x <span class="op">&lt;=</span> start)<span class="op">.</span>saturating_sub(<span class="dv">1</span>)<span class="op">..</span>]
             <span class="op">.</span>array_windows()
             <span class="op">.</span>take_while(<span class="kw">move</span> <span class="op">|</span>[(x<span class="op">,</span> _)<span class="op">,</span> _]<span class="op">|</span> <span class="op">*</span>x <span class="op">&lt;</span> end)
             <span class="op">.</span>filter_map(<span class="kw">move</span> <span class="op">|</span>[(x<span class="op">,</span> rank)<span class="op">,</span> (y<span class="op">,</span> _)]<span class="op">|</span> <span class="op">{</span>
-                <span class="kw">let</span> clip <span class="op">=</span> start<span class="op">.</span>max(<span class="op">*</span>x)<span class="op">..</span>end<span class="op">.</span>min(<span class="op">*</span>y)<span class="op">;</span>
-                (<span class="op">!</span>clip<span class="op">.</span>is_empty())<span class="op">.</span>then_some((clip<span class="op">,</span> (<span class="op">*</span>rank)<span class="op">?</span>))
+                rank<span class="op">.</span>map(<span class="op">|</span>rank<span class="op">|</span> (start<span class="op">.</span>max(<span class="op">*</span>x)<span class="op">..</span>end<span class="op">.</span>min(<span class="op">*</span>y)<span class="op">,</span> rank))
             <span class="op">}</span>)
     <span class="op">}</span>
 <span class="op">}</span></code></pre></div>
                         <p><code>EitherOrBoth</code> distinguishes an absent event from an event that clears an operand's current rank. At a shared coordinate, <code>Both</code> applies both changes before emitting the maximum. Consecutive deduplication keeps the first knot of each constant run. Each input already
                             summarizes its active layers, so the scanner retains one active rank per operand.</p>
-                        <p>For <code>A = 0..8</code>, <code>B = 2..6</code> and <code>C = 6..10</code> with <code>A &lt; B &lt; C</code>, the canonical knots are <code>0:A, 2:B, 6:C, 10:None</code>. B’s end and C’s start coincide. Exposing the left event first could invent a spurious reappearance of A. The endpoint at
-                            8 disappears. A query for <code>4..9</code> returns <code>4..6:B</code> and <code>6..9:C</code>. Binary search finds the predecessor that establishes coverage at the left endpoint. Adjacent windows then stop at the first start outside the viewport, for logarithmic setup followed by a scan of
-                            intersecting knots. The closing knot completes the final window with no flush state. <code>use&lt;'p, R&gt;</code> lets the viewport die once its endpoints are copied.</p>
+                        <p>For <code>A = 0..8</code>, <code>B = 2..6</code> and <code>C = 6..10</code> with <code>A &lt; B &lt; C</code>, the canonical knots are <code>0:A, 2:B, 6:C, 10:None</code>. B's end and C's start coincide. Exposing the left event first could invent a spurious reappearance of A. The endpoint at 8 disappears. A query for <code>4..9</code> returns <code>4..6:B</code> and <code>6..9:C</code>. A nonempty <code>Span</code> establishes endpoint order at construction for both an input segment and a viewport. Binary search starts at the predecessor, so every available window ends after the viewport starts. The scan stops before any window starting at or beyond the viewport end. Since both ranges are nonempty, each span the scan reaches has a positive overlap. The remaining filter recognizes uncovered intervals. Setup is logarithmic in the knot count and the scan looks at most one window beyond the intersecting ones. The closing knot completes the final window with no flush state. <code>use&lt;'p, R&gt;</code> lets the viewport die once its endpoints are copied.</p>
                         <p>A merge costs <code>O(m + n)</code> in input knots. A left fold over singleton profiles can be quadratic. Balanced merging costs at most <code>O(n log n)</code> for <code>n</code> initial spans because a level can only retain or discard input event coordinates. Pointwise maximum forms a
                             join-semilattice. A left-biased tie rule can preserve associativity while making operand order observable. Worker-local source numbers can change the rank itself.</p>
                         <p>The winning rank suffices for subsequent maximum overlays. Arbitrary layer deletion needs suppressed contenders, and partial transparency needs a composition law over richer values. A sorted endpoint sweep with an active multiset can retain the information needed by deletions in a flat
                             batch.</p>
-                        <p class="sources"><a href="https://docs.rs/itertools/0.16.0/itertools/trait.Itertools.html#method.merge_join_by">Itertools 0.16 · merge join</a> · <a href="https://docs.rs/itertools/0.16.0/itertools/trait.Itertools.html#method.dedup_by_key">Consecutive deduplication</a> · <a
-                                href="https://doc.rust-lang.org/std/primitive.slice.html#method.partition_point">Slice partitioning</a> · <a href="https://doc.rust-lang.org/reference/types/impl-trait.html#precise-capturing">Precise capturing</a></p>
+                        <p><a href="https://docs.rs/itertools/0.16.0/itertools/trait.Itertools.html#method.merge_join_by">Itertools 0.16 · merge join</a> · <a href="https://docs.rs/itertools/0.16.0/itertools/trait.Itertools.html#method.dedup_by_key">Consecutive deduplication</a> · <a href="https://doc.rust-lang.org/std/primitive.slice.html#method.partition_point">Slice partitioning</a> · <a href="https://doc.rust-lang.org/reference/types/impl-trait.html#precise-capturing">Precise capturing</a></p>
                     </section>
                 </section>
                 <section id="opaque-types-return-bounds-and-async-lending" class="level2">
@@ -842,43 +867,28 @@
                 </section>
                 <section id="suspension-drop-elaboration-and-cancellation" class="level2">
                     <h2><span class="num">10</span> <a href="#suspension-drop-elaboration-and-cancellation">Suspension, drop elaboration and cancellation</a></h2>
-                    <p>Reserve channel capacity before moving a pending value. The callback takes a fresh mutable slot each time, and its inner async callback can borrow the sender returned by the permit.</p>
-                    <div class="listing"><pre class="sourceCode rust"><code class="sourceCode rust"><span class="kw">use</span> <span class="pp">tokio::sync::mpsc::</span>Sender<span class="op">;</span>
-<span class="kw">use</span> <span class="pp">tokio::sync::mpsc::error::</span>SendError<span class="op">;</span>
+                    <p>Reserve channel capacity before moving a pending batch. The caller owns the buffer during the wait. A successful reservation and a synchronous move into the permit establish the transfer in the same poll.</p>
+                    <div class="listing"><pre class="sourceCode rust"><code class="sourceCode rust"><span class="kw">use</span> <span class="pp">std::mem::</span>take<span class="op">;</span>
 
-<span class="kw">fn</span> enqueue<span class="op">&lt;</span>T<span class="op">,</span> R<span class="op">&gt;</span>(
-    sender<span class="op">:</span> Sender<span class="op">&lt;</span>T<span class="op">&gt;,</span>
-    <span class="kw">mut</span> receipt<span class="op">:</span> <span class="kw">impl</span> AsyncFnMut(<span class="op">&amp;</span>Sender<span class="op">&lt;</span>T<span class="op">&gt;</span>) <span class="op">-&gt;</span> R<span class="op">,</span>
-) <span class="op">-&gt;</span> <span class="kw">impl</span> AsyncFnMut(<span class="op">&amp;</span><span class="kw">mut</span> <span class="dt">Option</span><span class="op">&lt;</span>T<span class="op">&gt;</span>) <span class="op">-&gt;</span> <span class="dt">Result</span><span class="op">&lt;</span><span class="dt">Option</span><span class="op">&lt;</span>R<span class="op">&gt;,</span> SendError<span class="op">&lt;</span>()<span class="op">&gt;&gt;</span> <span class="op">{</span>
-    <span class="kw">async</span> <span class="kw">move</span> <span class="op">|</span>slot<span class="op">:</span> <span class="op">&amp;</span><span class="kw">mut</span> <span class="dt">Option</span><span class="op">&lt;</span>T<span class="op">&gt;|</span> <span class="cf">match</span> (sender<span class="op">.</span>clone()<span class="op">.</span>reserve_owned()<span class="op">.</span><span class="kw">await</span><span class="op">?,</span> slot<span class="op">.</span>take()) <span class="op">{</span>
-        (permit<span class="op">,</span> <span class="cn">Some</span>(value)) <span class="op">=&gt;</span> <span class="cn">Ok</span>(<span class="cn">Some</span>(receipt(<span class="op">&amp;</span>permit<span class="op">.</span>send(value))<span class="op">.</span><span class="kw">await</span>))<span class="op">,</span>
-        (_<span class="op">,</span> <span class="cn">None</span>) <span class="op">=&gt;</span> <span class="cn">Ok</span>(<span class="cn">None</span>)<span class="op">,</span>
-    <span class="op">}</span>
+<span class="kw">use</span> <span class="pp">tokio::sync::mpsc::error::</span>SendError<span class="op">;</span>
+<span class="kw">use</span> <span class="pp">tokio::sync::mpsc::</span>Sender<span class="op">;</span>
+
+<span class="kw">async</span> <span class="kw">fn</span> enqueue<span class="op">&lt;</span>T<span class="op">&gt;</span>(sender<span class="op">:</span> <span class="op">&amp;</span>Sender<span class="op">&lt;</span><span class="dt">Vec</span><span class="op">&lt;</span>T<span class="op">&gt;&gt;,</span> batch<span class="op">:</span> <span class="op">&amp;</span><span class="kw">mut</span> <span class="dt">Vec</span><span class="op">&lt;</span>T<span class="op">&gt;</span>) <span class="op">-&gt;</span> <span class="dt">Result</span><span class="op">&lt;</span>()<span class="op">,</span> SendError<span class="op">&lt;</span>()<span class="op">&gt;&gt;</span> <span class="op">{</span>
+    sender<span class="op">.</span>reserve()<span class="op">.</span><span class="kw">await</span><span class="op">?.</span>send(take(batch))<span class="op">;</span>
+    <span class="cn">Ok</span>(())
 <span class="op">}</span></code></pre></div>
-                    <p>The first suspension owns a sender clone and borrows the caller's slot. The slot still contains the pending value if reservation fails or the future is dropped there. Cancelling loses the reservation's queue position. After acquisition, taking the slot and consuming the permit transfer the value
-                        without another suspension. An empty slot still waits for capacity, then drops the unused permit. This ordering suits a producer for which readiness is the first observable operation. A source allowed to skip that wait can offer a separate operation accepting only a present item. At the receipt
-                        suspension the channel already owns the item, and the callback borrows the returned sender. Moving <code>slot.take()</code> before reservation would put the pending value under the future's destructor. Enqueueing establishes neither receipt nor processing by the worker. <a
-                            href="https://docs.rs/tokio/latest/tokio/sync/mpsc/struct.Sender.html#method.reserve_owned">Owned reservation</a> · <a href="https://docs.rs/tokio/latest/tokio/sync/mpsc/struct.OwnedPermit.html">Owned permit</a></p>
-                    <p>The initial future owns its captures before first poll. A suspended state retains its child future and locals needed for resumption or destruction. A by-reference capture can require <code>Sync</code> before poll. Moving data extraction outside the async body changes the initial state.</p>
-                    <p>A <code>!Send</code> guard can outlive its final borrow when a match scrutinee retains the temporary. Produce an owned answer inside a nested block to end the guard before suspension. Edition 2024 narrows certain <code>if let</code> and block tail temporary scopes. A <code>match</code> can retain
-                        a longer scrutinee lifetime. <a href="https://doc.rust-lang.org/edition-guide/rust-2024/temporary-tail-expr-scope.html">Edition 2024 temporary scopes</a>, <a href="https://doc.rust-lang.org/edition-guide/rust-2024/temporary-if-let-scope.html">if-let scope</a>, <a
-                            href="https://doc.rust-lang.org/reference/destructors.html">destructors</a>.</p>
-                    <p>MIR drop elaboration destroys initialized projected places, including along unwind edges. A user destructor can inspect its entire value, so moving a field out of a type with <code>Drop</code> is restricted. <code>Option::take</code> transfers a resource while leaving a valid empty field for the
-                        parent destructor. Safe forgetting means a guard can release a resource on drop but cannot require clients to finish a transaction. <a href="https://rustc-dev-guide.rust-lang.org/mir/drop-elaboration.html">MIR drop elaboration</a>, <a href="https://doc.rust-lang.org/nomicon/dropck.html">drop
-                            check</a>, <a href="https://doc.rust-lang.org/std/mem/fn.forget.html">forget</a>.</p>
+                    <p>Reservation failure leaves the batch with the caller. Cancellation while waiting also preserves its contents, though it loses the reservation's queue position. <code>take</code> moves the vector, including its backing allocation, into the channel and leaves a fresh empty vector. A producer that needs to reuse capacity can exchange buffers with the consumer. This protocol treats a submitted empty batch as a message. A producer that treats an empty batch as no work can retain a nonempty batch type at the source. A borrowed permit needs no sender clone. An owned permit can move between independently owned tasks and returns its sender on <code>send</code>. Processing acknowledgment is a separate receiver operation, which can remain outstanding after the sender stops waiting. <a href="https://docs.rs/tokio/latest/tokio/sync/mpsc/struct.Sender.html#method.reserve">Borrowed reservation</a> · <a href="https://docs.rs/tokio/latest/tokio/sync/mpsc/struct.OwnedPermit.html">Owned permit</a></p>
+                    <p>A future owns its captures before its first poll. At suspension it retains the child future and locals needed for resumption or destruction. To keep a <code>!Send</code> guard out of a suspended state, take the guard in a block and return the snapshot from that block before awaiting. A <code>match</code> on a guard-producing expression can retain the guard through the chosen arm. When a later write depends on the same logical record, carry its generation in the snapshot and decide whether to write under the new guard. <a href="https://doc.rust-lang.org/edition-guide/rust-2024/temporary-tail-expr-scope.html">Edition 2024 temporary scopes</a> · <a href="https://doc.rust-lang.org/edition-guide/rust-2024/temporary-if-let-scope.html">If-let scope</a> · <a href="https://doc.rust-lang.org/reference/destructors.html">Destructors</a></p>
+                    <p>MIR drop elaboration destroys initialized projected places, including along unwind edges. A user destructor can inspect its entire value, so moving a field directly out of a type with <code>Drop</code> is restricted. <code>Option::take</code> transfers a resource while leaving a valid empty field for the parent destructor. Safe forgetting means a guard can release a resource on drop but cannot require clients to finish a transaction. <a href="https://rustc-dev-guide.rust-lang.org/mir/drop-elaboration.html">MIR drop elaboration</a>, <a href="https://doc.rust-lang.org/nomicon/dropck.html">drop check</a>, <a href="https://doc.rust-lang.org/std/mem/fn.forget.html">forget</a>.</p>
+                    <p>Order resources by dependency. Local bindings drop in reverse declaration order, while struct fields drop in declaration order after the owner's <code>Drop</code> body. Give final commit, flush or close an explicit result-bearing operation. Consume the resource when completion takes away its previous capabilities. A publish operation can finish a staged file, then <code>NamedTempFile::persist</code> the replacement on the same filesystem. Its error returns the staging owner for a retry or cleanup. Atomic replacement of the name and recovery after power loss are separate guarantees. File synchronization and directory persistence follow the destination filesystem's contract. Destructors supply fallback cleanup on normal scope exit and unwinding. <a href="https://doc.rust-lang.org/reference/destructors.html#drop-scopes">Drop scopes</a> · <a href="https://docs.rs/tempfile/latest/tempfile/struct.NamedTempFile.html#method.persist">Persisting a staged file</a></p>
                     <p>Pinning commits an address-sensitive pointee to its location until destruction. The drop guarantee also forbids reusing its storage before destruction, even when the underlying bytes can be accessed by unsafe code. Structural pin projection decides which fields inherit that contract. For a
                         wrapper containing an active child future and a movable metadata buffer, a projection can give <code>Pin&lt;&amp;mut Child&gt;</code> for polling and <code>&amp;mut Buffer</code> for replacement. Once the child is structurally pinned, the wrapper's <code>Unpin</code> behavior and destructor must
                         honor that projection. <code>Pin&lt;Box&lt;F&gt;&gt;</code> owns the allocation and <code>Pin&lt;&amp;mut F&gt;</code> borrows pinned storage. Either handle can move while retaining the same pointee. Choosing <code>F = dyn Future&lt;Output = T&gt;</code> independently erases the concrete future.
                         <a href="https://doc.rust-lang.org/std/pin/#projections-and-structural-pinning">Pin contract, drop guarantee and structural projection</a></p>
-                    <p>The same identity constraint applies when a Tower service reserves capacity during readiness. Move the ready instance into the future or call it before wrapping its returned future. A clone can represent an instance without that reservation. <a
-                            href="https://docs.rs/tower-service/latest/tower_service/trait.Service.html#be-careful-when-cloning-inner-services">Tower readiness and cloning</a></p>
-                    <p><code>coroutines</code> and <code>coroutine_trait</code> expose three channels. <code>Coroutine&lt;R&gt;::resume(Pin&lt;&amp;mut Self&gt;, R)</code> yields <code>CoroutineState&lt;Yield, Return&gt;</code>, so the resume argument, intermediate yield and final result have independent types. Under
-                        <code>gen_blocks</code>, a <code>gen move</code> block expresses a lazy producer with its own state retained over <code>yield</code>. Its iterator interface chooses a narrower observation of the coroutine. Async futures instead return <code>Poll::Pending</code> with a wakeup protocol and
-                        complete once. <code>AsyncIterator::poll_next</code> under <code>async_iterator</code> and <code>for await</code> under <code>async_for_loop</code> give repeated async production, while a lending async cursor needs a result family indexed by each call's borrow. Nightly <code
-                        >async_fn_in_dyn_trait</code> experiments with erasing async methods directly. A stable boxed future commits explicitly to allocation and dynamic polling. <code>AsyncDrop::drop(self: Pin&lt;&amp;mut Self&gt;)</code> under <code>async_drop</code> experiments with suspension during destruction. A
-                        result-bearing completion operation can express recoverable close failure or caller-selected retry. <a href="https://doc.rust-lang.org/nightly/std/ops/trait.Coroutine.html">Coroutine protocol</a> · <a
-                            href="https://doc.rust-lang.org/nightly/unstable-book/language-features/gen-blocks.html">Generator blocks</a> · <a href="https://doc.rust-lang.org/nightly/unstable-book/language-features/async-for-loop.html">Async iteration syntax</a> · <a
-                            href="https://github.com/rust-lang/rust/issues/133119">Async dyn method experiment</a> · <a href="https://doc.rust-lang.org/nightly/std/future/trait.AsyncDrop.html">AsyncDrop</a></p>
+                    <p>Require <code>Unpin</code> only when the operation needs ordinary mutable access to the pinned value. A driver can take any <code>F: Future</code>, pin it locally with <code>pin!</code> and pass <code>future.as_mut()</code> to successive waits. A timeout then releases its borrow and the next wait resumes the same operation. Stop after <code>Ready</code>. A child future can panic on a second poll after completion. <a href="https://doc.rust-lang.org/std/pin/macro.pin.html">Local pinning</a> · <a href="https://docs.rs/tokio/latest/tokio/time/fn.timeout.html">Timeout ownership</a></p>
+                    <p>A wrapper that delegates polling can pass the current context directly to its child. A future that owns readiness must arrange a wakeup before returning <code>Pending</code>. Register the current waker before the decisive readiness read so a concurrent publication cannot fall between that read and registration. A wake schedules another poll. The operation still needs to read its result, and repeated wakes can coalesce. <a href="https://doc.rust-lang.org/std/future/trait.Future.html#tymethod.poll">Future polling</a> · <a href="https://docs.rs/futures/latest/futures/task/struct.AtomicWaker.html">AtomicWaker</a></p>
+                    <p>Tower readiness can reserve capacity for a particular service instance. Move the ready instance into the future or call it before wrapping its returned future. A clone can represent an instance without that reservation. <a href="https://docs.rs/tower-service/latest/tower_service/trait.Service.html#be-careful-when-cloning-inner-services">Tower readiness and cloning</a></p>
+                    <p>Choose the suspension interface by what its caller exchanges with it. A nightly <code>gen</code> block packages a lazy producer as an iterator. A <code>Future</code> may suspend and wake its caller before completing once. Nightly <code>AsyncIterator</code> yields successive values with a wakeup protocol. Nightly <code>Coroutine&lt;R&gt;</code> can receive an argument at each resumption and return a final result distinct from its yields. Nightly <code>AsyncDrop</code> explores suspended destruction. Keep recoverable close failures and retry in an explicit completion operation that returns a result. <a href="https://doc.rust-lang.org/nightly/unstable-book/language-features/gen-blocks.html">Generator blocks</a> · <a href="https://doc.rust-lang.org/nightly/std/async_iter/trait.AsyncIterator.html">Async iteration</a> · <a href="https://doc.rust-lang.org/nightly/std/ops/trait.Coroutine.html">Coroutine protocol</a> · <a href="https://doc.rust-lang.org/nightly/std/future/trait.AsyncDrop.html">AsyncDrop</a></p>
                 </section>
                 <section id="coherence-normalization-and-solver-universes" class="level2">
                     <h2><span class="num">11</span> <a href="#coherence-normalization-and-solver-universes">Coherence, normalization and solver universes</a></h2>
@@ -903,43 +913,43 @@
                     <section id="lowering-stages-and-the-evidence-they-retain" class="level3">
                         <h3><a href="#lowering-stages-and-the-evidence-they-retain">Lowering stages and the evidence they retain</a></h3>
                         <div class="grid"><table>
-                                <thead>
-                                    <tr>
-                                        <th>Stage</th>
-                                        <th>What to inspect</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    <tr>
-                                        <td>Macro expansion and resolution · <code>-Zunpretty=expanded</code></td>
-                                        <td>Generated declarations, impl heads and expansion order. Pretty-printed text loses syntax contexts used by hygiene</td>
-                                    </tr>
-                                    <tr>
-                                        <td>HIR and type checking · THIR construction</td>
-                                        <td>Resolution, inferred types and adjustments feed typed bodies. Exhaustiveness, unsafety and explicit tail-call checking use THIR</td>
-                                    </tr>
-                                    <tr>
-                                        <td>MIR borrow checking · <code>-Zdump-mir=&lt;filter&gt;</code></td>
-                                        <td>Control-flow points, projected places, loans, moves and liveness. <code>-Zpolonius=next</code> selects experimental loan reasoning</td>
-                                    </tr>
-                                    <tr>
-                                        <td>Trait solving · <code>-Znext-solver=globally</code></td>
-                                        <td>Select the next solver for bodies as well as coherence. <code>-Zassumptions-on-binders</code> exercises higher-ranked assumptions, includes <code>min_coroutines</code> and <code>constraints</code> modes on this nightly, and implies the global solver</td>
-                                    </tr>
-                                    <tr>
-                                        <td>MIR transform and interpretation</td>
-                                        <td>Drop elaboration follows initialization state. Coroutine transformation creates state-dependent storage and drop paths. CTFE interprets MIR for required constants</td>
-                                    </tr>
-                                    <tr>
-                                        <td>Monomorphization · <code>-Zprint-mono-items</code></td>
-                                        <td>Observe concrete reachable definitions collected for codegen. One generic source item can generate several concrete instances</td>
-                                    </tr>
-                                    <tr>
-                                        <td>Backend · <code>--emit=llvm-ir</code></td>
-                                        <td>Observe optimized code for a concrete instantiation and target. Debug format choices, target features and LTO can change what reaches this stage</td>
-                                    </tr>
-                                </tbody>
-                            </table></div>
+                            <thead>
+                                <tr>
+                                    <th>Stage</th>
+                                    <th>What to inspect</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td>Macro expansion and resolution · <code>-Zunpretty=expanded</code></td>
+                                    <td>Generated declarations, impl heads and expansion order. Pretty-printed text loses syntax contexts used by hygiene</td>
+                                </tr>
+                                <tr>
+                                    <td>HIR and type checking · THIR construction</td>
+                                    <td>Resolution, inferred types and adjustments feed typed bodies. Exhaustiveness, unsafety and explicit tail-call checking use THIR</td>
+                                </tr>
+                                <tr>
+                                    <td>MIR borrow checking · <code>-Zdump-mir=&lt;filter&gt;</code></td>
+                                    <td>Control-flow points, projected places, loans, moves and liveness. <code>-Zpolonius=next</code> selects experimental loan reasoning</td>
+                                </tr>
+                                <tr>
+                                    <td>Trait solving · <code>-Znext-solver=globally</code></td>
+                                    <td>Select the next solver for bodies as well as coherence. <code>-Zassumptions-on-binders</code> exercises higher-ranked assumptions, includes <code>min_coroutines</code> and <code>constraints</code> modes, and implies the global solver</td>
+                                </tr>
+                                <tr>
+                                    <td>MIR transform and interpretation</td>
+                                    <td>Drop elaboration follows initialization state. Coroutine transformation creates state-dependent storage and drop paths. CTFE interprets MIR for required constants</td>
+                                </tr>
+                                <tr>
+                                    <td>Monomorphization · <code>-Zprint-mono-items</code></td>
+                                    <td>Observe concrete reachable definitions collected for codegen. One generic source item can generate several concrete instances</td>
+                                </tr>
+                                <tr>
+                                    <td>Backend · <code>--emit=llvm-ir</code></td>
+                                    <td>Observe optimized code for a concrete instantiation and target. Debug format choices, target features and LTO can change what reaches this stage</td>
+                                </tr>
+                            </tbody>
+                        </table></div>
                         <p>rustc organizes these operations as queries. A red–green incremental dependency graph can reuse a result when its inputs stay green, or when recomputation produces the same fingerprint. Downstream work therefore follows query dependencies and results. A change in a public generic
                             implementation can still require code generation in another crate that instantiates it. <a href="https://rustc-dev-guide.rust-lang.org/overview.html">Compiler overview</a> · <a href="https://rustc-dev-guide.rust-lang.org/thir.html">THIR</a> · <a
                                 href="https://rustc-dev-guide.rust-lang.org/backend/monomorph.html">Monomorphization collection</a> · <a href="https://rustc-dev-guide.rust-lang.org/queries/incremental-compilation.html">Red–green queries</a></p>
@@ -955,64 +965,57 @@
                         <p>The <strong>capture path</strong> is a place, possibly truncated to an ancestor. The <strong>capture mode</strong> determines how the environment obtains it. The <strong>call trait</strong> follows from what the body does with the environment. These three decisions are independent enough that
                             a <code>move</code> closure can still implement <code>Fn</code>, and a closure with no <code>move</code> can be <code>FnOnce</code> because the body consumes a captured field.</p>
                         <div class="grid"><table>
-                                <thead>
-                                    <tr>
-                                        <th>Spelling</th>
-                                        <th>Contract and edge case</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    <tr>
-                                        <td><code>move |x| state.lookup(x)</code></td>
-                                        <td>Own the captured place, possibly a reference. Repeated shared use permits <code>Fn</code>. A borrowed referent can still bound the environment’s lifetime.</td>
-                                    </tr>
-                                    <tr>
-                                        <td><code>async move |row| sink.write(row).await</code></td>
-                                        <td>Capture into an async closure. A call future may then reborrow the closure. <code>move |row| async move { … }</code> constructs an ordinary closure whose body transfers values into a separate future.</td>
-                                    </tr>
-                                    <tr>
-                                        <td><code>for&lt;'a&gt; |s: &amp;'a str| -&gt; &amp;'a str { s.trim() }</code></td>
-                                        <td><code>closure_lifetime_binder</code> places the universal binder on the literal. The explicit signature relates each returned borrow to that invocation.</td>
-                                    </tr>
-                                    <tr>
-                                        <td><code>|| move(value)</code></td>
-                                        <td><code>move_expr</code> experiments with explicit capture of an individual value. Selecting an owned capture does not imply that repeated calls can move it out.</td>
-                                    </tr>
-                                    <tr>
-                                        <td><code>x.use</code> · <code>use |x| …</code></td>
-                                        <td><code>ergonomic_clones</code> introduces capture behavior governed by <code>UseCloned</code>. In particular, cloning a reference-counted owner extends storage lifetime and modifies a counter.</td>
-                                    </tr>
-                                    <tr>
-                                        <td><code>&amp;raw const packed.field</code></td>
-                                        <td>Construct a raw place pointer without first creating an unaligned reference. Closure precision can still truncate at the packed object.</td>
-                                    </tr>
-                                    <tr>
-                                        <td><code>value.match { … }</code> · <code>deref!(pattern)</code></td>
-                                        <td><code>postfix_match</code> keeps a long producer next to its elimination. <code>deref_patterns</code> changes matching through supported smart pointers. The latter affects borrowing and movement.</td>
-                                    </tr>
-                                </tbody>
-                            </table></div>
+                            <thead>
+                                <tr>
+                                    <th>Spelling</th>
+                                    <th>Contract and edge case</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td><code>move |x| state.lookup(x)</code></td>
+                                    <td>Own the captured place, possibly a reference. Repeated shared use permits <code>Fn</code>. A borrowed referent can still bound the environment’s lifetime</td>
+                                </tr>
+                                <tr>
+                                    <td><code>async move |row| sink.write(row).await</code></td>
+                                    <td>Capture into an async closure. A call future may then reborrow the closure. <code>move |row| async move { … }</code> constructs an ordinary closure whose body transfers values into a separate future</td>
+                                </tr>
+                                <tr>
+                                    <td><code>for&lt;'a&gt; |s: &amp;'a str| -&gt; &amp;'a str { s.trim() }</code></td>
+                                    <td><code>closure_lifetime_binder</code> places the universal binder on the literal. The explicit signature relates each returned borrow to that invocation</td>
+                                </tr>
+                                <tr>
+                                    <td><code>|| move(value)</code></td>
+                                    <td><code>move_expr</code> experiments with explicit capture of an individual value. Selecting an owned capture does not imply that repeated calls can move it out</td>
+                                </tr>
+                                <tr>
+                                    <td><code>x.use</code> · <code>use |x| …</code></td>
+                                    <td><code>ergonomic_clones</code> introduces capture behavior governed by <code>UseCloned</code>. In particular, cloning a reference-counted owner extends storage lifetime and modifies a counter</td>
+                                </tr>
+                                <tr>
+                                    <td><code>&amp;raw const packed.field</code></td>
+                                    <td>Construct a raw place pointer without first creating an unaligned reference. Closure precision can still truncate at the packed object</td>
+                                </tr>
+                                <tr>
+                                    <td><code>value.match { … }</code> · <code>deref!(pattern)</code></td>
+                                    <td><code>postfix_match</code> keeps a long producer next to its elimination. <code>deref_patterns</code> changes matching through supported smart pointers. The latter affects borrowing and movement</td>
+                                </tr>
+                            </tbody>
+                        </table></div>
                         <p><strong>Unique immutable capture</strong> arises when a closure both needs shared access to a binding holding <code>&amp;mut T</code> and mutates through it. An ordinary shared borrow of that binding would permit incompatible aliases. A mutable capture would require the binding itself to be
                             mutable. This capture kind has no standalone type spelling. A dereference through a shared reference, a packed aggregate, indexing and an arbitrary <code>Deref</code> can change which prefix is captured. <code>Box</code> receives special treatment. Disjoint capture also changes when
                             uncaptured siblings are dropped and which fields contribute to <code>Send</code>.</p>
                     </section>
                     <section id="reborrowing-and-capability-suppression" class="level3">
                         <h3><a href="#reborrowing-and-capability-suppression">Reborrowing and capability suppression</a></h3>
-                        <p><code>SyncView&lt;T&gt;</code> is a useful inversion of the usual synchronization problem. It can be <code>Sync</code> for a <code>!Sync</code> payload because a shared view then provides no shared access to that payload. Exclusive access still reaches it. <code>SyncView::from_pin_mut</code>
-                            and <code>as_pin_mut</code> preserve the pinning relation. This solves an interface whose mutable worker field unnecessarily makes unrelated shared queries non-<code>Sync</code>. It supplies neither concurrent mutation nor permission to move a <code>!Send</code> value across threads.</p>
+                        <p>Use an exclusive-only field when shared queries need the owner but never need its worker state. <code>SyncView&lt;T&gt;</code> gives shared access to its contents for <code>T: Sync</code> and exclusive access to any <code>T</code>. Its <code>Sync</code> impl can therefore admit a <code>!Sync</code> worker without providing a shared path to it. The worker's <code>Send</code> requirements still apply when the owner moves across threads. <code>SyncView::from_pin_mut</code> and <code>as_pin_mut</code> preserve pinning for the exclusive path.</p>
                         <ul>
-                            <li><strong>Exclusive reborrow.</strong> The nightly <code>reborrow</code> experiment introduces <code>#[derive(Reborrow)]</code> for eligible aggregates. A shorter exclusive reborrow disables use of the source for the overlapping lifetime. <code>#[derive(CoerceShared)]</code> with <code
-                                >#[coerce_shared(Target)]</code> describes the shared counterpart, whose target must be <code>Copy</code>. This is a loan, unlike an independently usable duplicate of an exclusive handle.</li>
-                            <li><strong>Size hierarchy.</strong> In the experimental <code>sized_hierarchy</code>, <code>Sized: MetaSized</code> and <code>MetaSized: PointeeSized</code>. The first provides static size, the second a size derivable from pointer metadata, the third permits a pointee with no available
-                                size. A pointer operation that merely transports identity needs less evidence than one constructing a value or a slice.</li>
-                            <li><strong>Mobility and forgetting.</strong> <code>move_trait</code> investigates <code>T: ?Move</code>. <code>forget_trait</code> explores restrictions on skipping destruction. The December library still labels parts of the latter design unsupported. Sound stable abstractions must tolerate
-                                safe forgetting and use the existing pin contract for address-sensitive values.</li>
-                            <li><strong>Drop checking.</strong> A live use and a pending destructor impose different outlives requirements. <code>unsafe impl&lt;#[may_dangle] T&gt; Drop for …</code> under <code>dropck_eyepatch</code> weakens the requirements for an asserted unused parameter. Owned elements with drop
-                                glue can restore transitive obligations. Phantom ownership, variance and destructor access must agree.</li>
+                            <li>Exclusive reborrow. The nightly <code>reborrow</code> experiment introduces <code>#[derive(Reborrow)]</code> for eligible aggregates. A shorter exclusive reborrow disables use of the source for the overlapping lifetime. <code>#[derive(CoerceShared)]</code> with <code>#[coerce_shared(Target)]</code> describes the shared counterpart, whose target must be <code>Copy</code>. This is a loan, unlike an independently usable duplicate of an exclusive handle</li>
+                            <li>Size hierarchy. In the experimental <code>sized_hierarchy</code>, <code>Sized: MetaSized</code> and <code>MetaSized: PointeeSized</code>. The first provides static size, the second a size derivable from pointer metadata, the third permits a pointee with no available size. A pointer operation that merely transports identity needs less evidence than one constructing a value or a slice</li>
+                            <li>Mobility and forgetting. <code>move_trait</code> investigates <code>T: ?Move</code>. <code>forget_trait</code> explores restrictions on skipping destruction. These experiments leave their final contracts open. Sound stable abstractions must tolerate safe forgetting and use the existing pin contract for address-sensitive values</li>
+                            <li>Drop checking. A live use and a pending destructor impose different outlives requirements. <code>unsafe impl&lt;#[may_dangle] T&gt; Drop for …</code> under <code>dropck_eyepatch</code> weakens the requirements for an asserted unused parameter. Owned elements with drop glue can restore transitive obligations. Phantom ownership, variance and destructor access must agree</li>
                         </ul>
-                        <p class="sources"><a href="https://doc.rust-lang.org/reference/types/closure.html">Capture modes</a> · <a href="https://github.com/rust-lang/rust/issues/97362">Explicit binders</a> · <a href="https://github.com/rust-lang/rust/issues/155050">Move expressions</a> · <a
-                                href="https://doc.rust-lang.org/nightly/std/clone/trait.UseCloned.html">UseCloned</a> · <a href="https://github.com/rust-lang/rust/blob/f80689d74e29de2854c17080202a458e0a690646/library/core/src/sync/sync_view.rs">SyncView</a> · <a
-                                href="https://github.com/rust-lang/rust/blob/f80689d74e29de2854c17080202a458e0a690646/library/core/src/marker.rs">Marker definitions</a> · <a href="https://doc.rust-lang.org/nomicon/phantom-data.html">Drop checking</a></p>
+                        <p><a href="https://doc.rust-lang.org/reference/types/closure.html">Capture modes</a> · <a href="https://github.com/rust-lang/rust/issues/97362">Explicit binders</a> · <a href="https://github.com/rust-lang/rust/issues/155050">Move expressions</a> · <a href="https://doc.rust-lang.org/nightly/std/clone/trait.UseCloned.html">UseCloned</a> · <a href="https://github.com/rust-lang/rust/blob/f80689d74e29de2854c17080202a458e0a690646/library/core/src/sync/sync_view.rs">SyncView</a> · <a href="https://github.com/rust-lang/rust/blob/f80689d74e29de2854c17080202a458e0a690646/library/core/src/marker.rs">Marker definitions</a> · <a href="https://doc.rust-lang.org/nomicon/phantom-data.html">Drop checking</a></p>
                     </section>
                 </section>
                 <section id="provenance-validity-ownership-and-layout" class="level2">
@@ -1092,9 +1095,8 @@
                             href="https://rustc-dev-guide.rust-lang.org/mir/index.html#representing-constants">MIR constants and valtrees</a> · <a href="https://rustc-dev-guide.rust-lang.org/const-eval.html">CTFE entry points</a></p>
                     <section id="deriving-a-fixed-result-and-a-runtime-decoder-from-one-layout" class="level3">
                         <h3><a href="#deriving-a-fixed-result-and-a-runtime-decoder-from-one-layout">Deriving a fixed result and a runtime decoder from one layout</a></h3>
-                        <p>Two packed formats declare each field's exclusive upper bit index, counted from the least-significant bit. Each next field begins at its predecessor's endpoint. One sequence therefore determines all bit ranges and the result cardinality.</p>
-                        <div class="listing"><pre
-                                class="sourceCode rust"><code class="sourceCode rust"><span class="at">#![</span>feature<span class="at">(</span>min_adt_const_params<span class="op">,</span> generic_const_items<span class="op">,</span> gca_min_const_items<span class="op">,</span> gca_const_items<span class="at">)]</span>
+                        <p>Two packed formats declare each field's exclusive upper bit index, counted from the least-significant bit. Each next field begins at its predecessor's endpoint. One sequence therefore determines all bit ranges and the result cardinality. The fixed-size entry point illustrates incomplete nightly features. The runtime decoder needs only an ordinary enum and an iterator.</p>
+                        <div class="listing"><pre class="sourceCode rust"><code class="sourceCode rust"><span class="at">#![</span>feature<span class="at">(</span>min_adt_const_params<span class="op">,</span> generic_const_items<span class="op">,</span> gca_min_const_items<span class="op">,</span> gca_const_items<span class="at">)]</span>
 
 <span class="kw">use</span> <span class="pp">core::</span>gca<span class="op">;</span>
 <span class="kw">use</span> <span class="pp">core::marker::</span>ConstParamTy<span class="op">;</span>
@@ -1120,45 +1122,42 @@
     <span class="kw">const</span> <span class="kw">fn</span> fields(<span class="kw">self</span>) <span class="op">-&gt;</span> <span class="op">&amp;</span><span class="ot">&#39;static</span> [(<span class="dt">u32</span><span class="op">,</span> Sign)] <span class="op">{</span>
         <span class="kw">use</span> <span class="pp">Sign::</span><span class="op">{</span>Signed<span class="op">,</span> Unsigned<span class="op">};</span>
         <span class="cf">match</span> <span class="kw">self</span> <span class="op">{</span>
-            <span class="pp">Self::</span>Normal <span class="op">=&gt;</span> <span class="op">&amp;</span>[(<span class="dv">10</span><span class="op">,</span> Signed)<span class="op">,</span> (<span class="dv">20</span><span class="op">,</span> Signed)<span class="op">,</span> (<span class="dv">30</span><span class="op">,</span> Signed)<span class="op">,</span> (<span class="dv">32</span><span class="op">,</span> Unsigned)]<span class="op">,</span>
-            <span class="pp">Self::</span>Motion <span class="op">=&gt;</span> <span class="op">&amp;</span>[(<span class="dv">12</span><span class="op">,</span> Signed)<span class="op">,</span> (<span class="dv">24</span><span class="op">,</span> Signed)<span class="op">,</span> (<span class="dv">32</span><span class="op">,</span> Unsigned)]<span class="op">,</span>
+            <span class="dt">Self</span><span class="pp">::</span>Normal <span class="op">=&gt;</span> <span class="op">&amp;</span>[(<span class="dv">10</span><span class="op">,</span> Signed)<span class="op">,</span> (<span class="dv">20</span><span class="op">,</span> Signed)<span class="op">,</span> (<span class="dv">30</span><span class="op">,</span> Signed)<span class="op">,</span> (<span class="dv">32</span><span class="op">,</span> Unsigned)]<span class="op">,</span>
+            <span class="dt">Self</span><span class="pp">::</span>Motion <span class="op">=&gt;</span> <span class="op">&amp;</span>[(<span class="dv">12</span><span class="op">,</span> Signed)<span class="op">,</span> (<span class="dv">24</span><span class="op">,</span> Signed)<span class="op">,</span> (<span class="dv">32</span><span class="op">,</span> Unsigned)]<span class="op">,</span>
         <span class="op">}</span>
     <span class="op">}</span>
 <span class="op">}</span>
 
 <span class="kw">const</span> FIELD_COUNT<span class="op">&lt;</span><span class="kw">const</span> L<span class="op">:</span> Layout<span class="op">&gt;:</span> <span class="dt">usize</span> <span class="op">=</span> L<span class="op">.</span>fields()<span class="op">.</span>len()<span class="op">;</span>
 
-<span class="kw">fn</span> read(fields<span class="op">:</span> <span class="op">&amp;</span>[(<span class="dt">u32</span><span class="op">,</span> Sign)]<span class="op">,</span> word<span class="op">:</span> <span class="dt">u32</span><span class="op">,</span> index<span class="op">:</span> <span class="dt">usize</span>) <span class="op">-&gt;</span> Value <span class="op">{</span>
-    <span class="kw">let</span> (end<span class="op">,</span> sign) <span class="op">=</span> fields[index]<span class="op">;</span>
-    <span class="kw">let</span> start <span class="op">=</span> fields[<span class="op">..</span>index]<span class="op">.</span>last()<span class="op">.</span>map_or(<span class="dv">0</span><span class="op">,</span> <span class="op">|&amp;</span>(end<span class="op">,</span> _)<span class="op">|</span> end)<span class="op">;</span>
-    <span class="kw">let</span> aligned <span class="op">=</span> word <span class="op">&lt;&lt;</span> (<span class="pp">u32::</span>BITS <span class="op">-</span> end)<span class="op">;</span>
-    <span class="cf">match</span> (sign<span class="op">,</span> <span class="pp">u32::</span>BITS <span class="op">-</span> (end <span class="op">-</span> start)) <span class="op">{</span>
-        (<span class="pp">Sign::</span>Signed<span class="op">,</span> shift) <span class="op">=&gt;</span> <span class="pp">Value::</span>Signed((aligned <span class="kw">as</span> <span class="dt">i32</span>) <span class="op">&gt;&gt;</span> shift)<span class="op">,</span>
-        (<span class="pp">Sign::</span>Unsigned<span class="op">,</span> shift) <span class="op">=&gt;</span> <span class="pp">Value::</span>Unsigned(aligned <span class="op">&gt;&gt;</span> shift)<span class="op">,</span>
+<span class="kw">fn</span> read(word<span class="op">:</span> <span class="dt">u32</span><span class="op">,</span> start<span class="op">:</span> <span class="dt">u32</span><span class="op">,</span> (end<span class="op">,</span> sign)<span class="op">:</span> (<span class="dt">u32</span><span class="op">,</span> Sign)) <span class="op">-&gt;</span> Value <span class="op">{</span>
+    <span class="kw">let</span> aligned <span class="op">=</span> word <span class="op">&lt;&lt;</span> (<span class="dt">u32</span><span class="pp">::</span>BITS <span class="op">-</span> end)<span class="op">;</span>
+    <span class="kw">let</span> shift <span class="op">=</span> <span class="dt">u32</span><span class="pp">::</span>BITS <span class="op">-</span> (end <span class="op">-</span> start)<span class="op">;</span>
+    <span class="cf">match</span> sign <span class="op">{</span>
+        <span class="pp">Sign::</span>Signed <span class="op">=&gt;</span> <span class="pp">Value::</span>Signed((aligned <span class="kw">as</span> <span class="dt">i32</span>) <span class="op">&gt;&gt;</span> shift)<span class="op">,</span>
+        <span class="pp">Sign::</span>Unsigned <span class="op">=&gt;</span> <span class="pp">Value::</span>Unsigned(aligned <span class="op">&gt;&gt;</span> shift)<span class="op">,</span>
     <span class="op">}</span>
 <span class="op">}</span>
 
 <span class="kw">pub</span> <span class="kw">fn</span> decode(word<span class="op">:</span> <span class="dt">u32</span><span class="op">,</span> layout<span class="op">:</span> Layout) <span class="op">-&gt;</span> <span class="kw">impl</span> <span class="bu">Iterator</span><span class="op">&lt;</span>Item <span class="op">=</span> Value<span class="op">&gt;</span> <span class="op">{</span>
     <span class="kw">let</span> fields <span class="op">=</span> layout<span class="op">.</span>fields()<span class="op">;</span>
-    (<span class="dv">0</span><span class="op">..</span>fields<span class="op">.</span>len())<span class="op">.</span>map(<span class="kw">move</span> <span class="op">|</span>index<span class="op">|</span> read(fields<span class="op">,</span> word<span class="op">,</span> index))
+    <span class="kw">let</span> starts <span class="op">=</span> <span class="pp">core::iter::</span>once(<span class="dv">0</span>)<span class="op">.</span>chain(fields<span class="op">.</span>iter()<span class="op">.</span>map(<span class="op">|&amp;</span>(end<span class="op">,</span> _)<span class="op">|</span> end))<span class="op">;</span>
+    starts
+        <span class="op">.</span>zip(fields<span class="op">.</span>iter()<span class="op">.</span>copied())
+        <span class="op">.</span>map(<span class="kw">move</span> <span class="op">|</span>(start<span class="op">,</span> field)<span class="op">|</span> read(word<span class="op">,</span> start<span class="op">,</span> field))
 <span class="op">}</span>
 
 <span class="kw">pub</span> <span class="kw">fn</span> decode_fixed<span class="op">&lt;</span><span class="kw">const</span> L<span class="op">:</span> Layout<span class="op">&gt;</span>(word<span class="op">:</span> <span class="dt">u32</span>) <span class="op">-&gt;</span> [Value<span class="op">;</span> <span class="pp">gca!</span>(<span class="pp">FIELD_COUNT::</span><span class="op">&lt;</span>L<span class="op">&gt;</span>)] <span class="op">{</span>
-    <span class="pp">core::array::</span>from_fn(<span class="op">|</span>index<span class="op">|</span> read(L<span class="op">.</span>fields()<span class="op">,</span> word<span class="op">,</span> index))
+    <span class="kw">let</span> fields <span class="op">=</span> <span class="kw">const</span> <span class="op">{</span> L<span class="op">.</span>fields() <span class="op">};</span>
+    <span class="pp">core::array::</span>from_fn(<span class="op">|</span>index<span class="op">|</span> <span class="op">{</span>
+        <span class="kw">let</span> start <span class="op">=</span> fields[<span class="op">..</span>index]<span class="op">.</span>last()<span class="op">.</span>map_or(<span class="dv">0</span><span class="op">,</span> <span class="op">|&amp;</span>(end<span class="op">,</span> _)<span class="op">|</span> end)<span class="op">;</span>
+        read(word<span class="op">,</span> start<span class="op">,</span> fields[index])
+    <span class="op">}</span>)
 <span class="op">}</span></code></pre></div>
-                        <p>Strictly increasing endpoints through bit 32 define contiguous nonempty fields. The left shift moves the field's highest bit to bit 31, and arithmetic right shift extends its sign. The fixed shape drives <code>from_fn</code> directly, so no cursor or exhaustion case participates in
-                            construction. For <code>Motion</code>, the word <code>0x12_7FF_FFF</code> yields <code>Signed(-1)</code>, <code>Signed(2047)</code>, <code>Unsigned(18)</code>. Runtime <code>decode</code> selects a field table per word and returns one iterator type. Fixed <code>Normal</code> and <code
-                            >Motion</code> return different array types. A runtime boundary can preserve the alternatives in an enum or erase their lengths.</p>
-                        <p>The fixed entry point uses <code>-Znext-solver=globally</code> on the December nightly. The const item body computes the count, and the argument <code>gca!(FIELD_COUNT::&lt;L&gt;)</code> supplies the symbolic name to the type system. Instantiation can let the backend inline the one selected
-                            field table and unroll the decoder. Reachable layout instantiations can each generate code. Keep the value-level <code>decode</code> entry for cases that share one implementation or choose a new layout per word. Further const parameters multiply the possible instances even when only one
-                            parameter changes the result type. <a href="https://github.com/rust-lang/rust/issues/154042">Structural const parameter tracking</a> · <a href="https://blog.rust-lang.org/inside-rust/2026/10/02/generic-const-args-and-you/">Generic const arguments</a> · <a
-                                href="https://rustc-dev-guide.rust-lang.org/backend/monomorph.html">Mono-item collection</a></p>
-                        <p><code>ConstParamTy</code> and <code>min_adt_const_params</code> govern eligibility of an ADT as a parameter. In December the fields must be at least as visible as their struct, so a structurally admissible public type cannot hide a field through that derive. A closed policy enum can encode
-                            admissible combinations as variants, or a private const parameter can stay behind a public operation. Constructing an eligible ADT with a generic constituent such as <code>gca!(Window { width: N, overlap: true })</code> requires <code>gca_adts</code> in addition to the minimal const-argument
-                            gates. The symbolic expression subset accepts eligible constructors and paths. <code>gca!(N + 1)</code> exceeds that grammar. Define <code>const NEXT&lt;const N: usize&gt;: usize = N + 1</code> under <code>generic_const_items</code> and <code>gca_const_items</code>, then pass <code
-                            >gca!(NEXT::&lt;N&gt;)</code>. Two opaque const item bodies can fail to unify before concrete evaluation even when they later produce the same number. Defining a transparent item with a <code>gca!</code> right-hand side instead exposes its symbolic term. <a
-                                href="https://github.com/rust-lang/rust/issues/163420">Generic ADT arguments</a> · <a href="https://blog.rust-lang.org/inside-rust/2026/10/02/generic-const-args-and-you/">Const generics project design</a></p>
-                        <p>Associated const equality combines structural staging with dynamic dispatch. The example uses <code>-Znext-solver=globally</code> and the two declared gates on the December nightly.</p>
+                        <p>Strictly increasing endpoints through bit 32 define contiguous nonempty fields. The left shift moves the field's highest bit to bit 31, and arithmetic right shift extends its sign. The runtime cursor pairs each field with the preceding endpoint, starting at zero. The fixed entry derives array length from the same table. <code>from_fn</code> supplies only indices in that shape, and the selected layout is already a constant. For <code>Motion</code>, the word <code>0x12_7FF_FFF</code> yields <code>Signed(-1)</code>, <code>Signed(2047)</code>, <code>Unsigned(18)</code>. A runtime boundary can return an enum when the two fixed array shapes remain meaningful to the caller.</p>
+                        <p>The fixed entry point uses <code>-Znext-solver=globally</code>. The const item body computes the count, and the argument <code>gca!(FIELD_COUNT::&lt;L&gt;)</code> supplies the symbolic name to the type system. Instantiation can let the backend inline the one selected field table and unroll the decoder. Reachable layout instantiations can each generate code. Keep the value-level <code>decode</code> entry for cases that share one implementation or choose a new layout per word. Further const parameters multiply the possible instances even when only one parameter changes the result type. <a href="https://github.com/rust-lang/rust/issues/154042">Structural const parameter tracking</a> · <a href="https://blog.rust-lang.org/inside-rust/2026/10/02/generic-const-args-and-you/">Generic const arguments</a> · <a href="https://rustc-dev-guide.rust-lang.org/backend/monomorph.html">Mono-item collection</a></p>
+                        <p><code>ConstParamTy</code> and <code>min_adt_const_params</code> govern eligibility of an ADT as a parameter. The derive requires fields at least as visible as their struct, so a structurally admissible public type cannot hide a field through that derive. A closed policy enum can encode admissible combinations as variants, or a private const parameter can stay behind a public operation. Constructing an eligible ADT with a generic constituent such as <code>gca!(Window { width: N, overlap: true })</code> requires <code>gca_adts</code> in addition to the minimal const-argument gates. The symbolic expression subset accepts eligible constructors and paths. <code>gca!(N + 1)</code> exceeds that grammar. Define <code>const NEXT&lt;const N: usize&gt;: usize = N + 1</code> under <code>generic_const_items</code> and <code>gca_const_items</code>, then pass <code>gca!(NEXT::&lt;N&gt;)</code>. Two opaque const item bodies can fail to unify before concrete evaluation even when they later produce the same number. Defining a transparent item with a <code>gca!</code> right-hand side instead exposes its symbolic term. <a href="https://github.com/rust-lang/rust/issues/163420">Generic ADT arguments</a> · <a href="https://blog.rust-lang.org/inside-rust/2026/10/02/generic-const-args-and-you/">Const generics project design</a></p>
+                        <p>Associated const equality combines structural staging with dynamic dispatch. The example uses <code>-Znext-solver=globally</code> and the two declared gates.</p>
                         <div class="listing"><pre class="sourceCode rust"><code class="sourceCode rust"><span class="at">#![</span>feature<span class="at">(</span>gca_min_const_items<span class="op">,</span> gca_const_items<span class="at">)]</span>
 
 <span class="kw">use</span> <span class="pp">core::</span>gca<span class="op">;</span>
@@ -1173,9 +1172,7 @@
     <span class="kw">let</span> [left<span class="op">,</span> right] <span class="op">=</span> tiles<span class="op">.</span>map(<span class="op">|</span>tile<span class="op">|</span> tile<span class="op">.</span>bytes())<span class="op">;</span>
     <span class="pp">core::array::</span>from_fn(<span class="op">|</span>index<span class="op">|</span> left[index]<span class="op">.</span>midpoint(right[index]))
 <span class="op">}</span></code></pre></div>
-                        <p>Two different tile implementations can enter the same blend once their widths agree. The associated const equality preserves each indirect call’s array shape and makes a length mismatch unrepresentable. Stable <code>Tile&lt;const WIDTH: usize&gt;</code> permits one concrete type to implement
-                            several widths, whereas the associated value follows the selected implementation. <code>gca_const_items</code> remains incomplete and works with <code>gca_min_const_items</code> at this baseline. <a href="https://github.com/rust-lang/rust/issues/151972">Associated const equality and full
-                                const item experiment</a>, <a href="https://github.com/rust-lang/rust/issues/132980">minimal const item experiment</a>.</p>
+                        <p>Two different tile implementations can enter the same blend once their widths agree. The associated const equality preserves each indirect call’s array shape and makes a length mismatch unrepresentable. Stable <code>Tile&lt;const WIDTH: usize&gt;</code> permits one concrete type to implement several widths, whereas the associated value follows the selected implementation. <code>gca_const_items</code> remains incomplete and works with <code>gca_min_const_items</code>. <a href="https://github.com/rust-lang/rust/issues/151972">Associated const equality and full const item experiment</a>, <a href="https://github.com/rust-lang/rust/issues/132980">minimal const item experiment</a>.</p>
                         <div class="grid"><table>
                                 <thead>
                                     <tr>
@@ -1245,20 +1242,13 @@
         <span class="op">}</span>
     <span class="op">}</span>
 <span class="op">}</span></code></pre></div>
-                    <p>The old <code>body</code> and new <code>body</code> have different types. Omitting <code>sequence</code> moves the same field into the new phase. A fallible transition that consumes part of the input needs a residual representing its remaining ownership. A caller storing both phases can use a sum
-                        type.</p>
-                    <p>A method taking <code>&amp;self</code> borrows the whole receiver. An inferred closure capture or a function taking <code>&amp;frame.bytes</code> can leave <code>frame.scratch</code> available. Nightly <code>view_types</code> experiments with keeping the base type in the projected borrow. For a
-                        struct <code>Frame</code> with <code>bytes</code> and <code>scratch</code>, <code>&amp;view_projection!(frame.{ bytes })</code> can return <code>&amp;view_type!(Frame.{ bytes })</code> on <code>f80689d74</code>. Reading <code>bytes</code> through that reference can fail optimized MIR validation.
-                        Passing the projection and <code>&amp;mut frame.scratch</code> together can reach an internal error in place-conflict analysis. November gated the type macro separately with <code>view_type_macro</code>. December uses <code>view_types</code> for both wrappers. <a
-                            href="https://github.com/rust-lang/rust/blob/f80689d74e29de2854c17080202a458e0a690646/library/core/src/view.rs">December field views</a> · <a href="https://github.com/rust-lang/rust/issues/155938">View type tracking</a></p>
+                    <p>The old <code>body</code> and new <code>body</code> have different types. Omitting <code>sequence</code> moves the same field into the new phase. The fixed packet carries the decoded payload, so the transition needs no separate Boolean or marker for successful decoding. Expose a constructor for each legitimate entry phase and provide operations only on the phases that admit them. A fallible transition can borrow its source until success or return the surviving owner in its error so the caller can retry. A caller storing both phases needs a sum type only while both remain possible. Distinct phase parameters can increase monomorphization when methods use them. Share work whose code and bounds are independent of the phase.</p>
+                    <p>A method taking <code>&amp;self</code> borrows the whole receiver. An inferred closure capture or a function taking <code>&amp;frame.bytes</code> can leave <code>frame.scratch</code> available. Nightly <code>view_types</code> experiments with keeping the base type in the projected borrow. For a struct <code>Frame</code> with <code>bytes</code> and <code>scratch</code>, <code>&amp;view_projection!(frame.{ bytes })</code> expresses a view of the original type with access to <code>bytes</code> only. Prefer a concrete borrow of disjoint fields when callers need a supported capability today. <a href="https://github.com/rust-lang/rust/blob/f80689d74e29de2854c17080202a458e0a690646/library/core/src/view.rs">Field view implementation</a> · <a href="https://github.com/rust-lang/rust/issues/155938">View type tracking</a></p>
                     <p>The separate <code>field_projections</code> experiment makes a field a type-level witness as in <code>std::field::field_of!(Frame, bytes)</code>. An operation generic over <code>F: Field&lt;Base = Frame&gt;</code> can project <code>F::Type</code> and <code>F::OFFSET</code> from the same field
                         identity. This can express a field-directed operation or lens family while retaining the base type. Forming a reference additionally needs alignment, valid storage and permission to borrow the projection. An offset computed for one layout is unsuitable as a persistent wire field identifier. <a
                             href="https://doc.rust-lang.org/nightly/std/field/macro.field_of.html">Field witnesses and supported grammar</a> · <a href="https://doc.rust-lang.org/nightly/std/field/trait.Field.html">Field trait</a> · <a href="https://github.com/rust-lang/rust/issues/145383">Field projection
                             tracking</a></p>
-                    <p><code>type Register = std::pat::pattern_type!(u8 is 0..=31);</code> describes an experimental restricted scalar type. In December, <code>accepted @ 0..=31</code> in a match over ordinary <code>u8</code> still binds <code>accepted</code> as <code>u8</code>. The range guides elimination and does
-                        not refine the binding into <code>Register</code>. November uses <code>pattern_type_macro</code> with <code>pattern_types</code>. December places the wrapper under <code>pattern_types</code> itself, and <code>generic_pattern_types</code> explores bounds that are generic constants. <a
-                            href="https://github.com/rust-lang/rust/blob/f80689d74e29de2854c17080202a458e0a690646/library/core/src/pat.rs">Pattern type implementation</a> · <a href="https://github.com/rust-lang/rust/issues/123646">Pattern type tracking</a> · <a
-                            href="https://doc.rust-lang.org/nightly/unstable-book/language-features/generic-pattern-types.html">Generic pattern types</a></p>
+                    <p><code>type Register = std::pat::pattern_type!(u8 is 0..=31);</code> describes an experimental restricted scalar type. <code>accepted @ 0..=31</code> in a match over ordinary <code>u8</code> still binds <code>accepted</code> as <code>u8</code>. The range guides elimination. An operation accepting <code>Register</code> needs a value constructed with the restricted type. The wrapper uses <code>pattern_types</code>, and <code>generic_pattern_types</code> explores bounds that are generic constants. <a href="https://github.com/rust-lang/rust/blob/f80689d74e29de2854c17080202a458e0a690646/library/core/src/pat.rs">Pattern type implementation</a> · <a href="https://github.com/rust-lang/rust/issues/123646">Pattern type tracking</a> · <a href="https://doc.rust-lang.org/nightly/unstable-book/language-features/generic-pattern-types.html">Generic pattern types</a></p>
                     <section id="construction-authority-and-type-changing-updates" class="level3">
                         <h3><a href="#construction-authority-and-type-changing-updates">Construction authority and type-changing updates</a></h3>
                         <div class="grid"><table>
@@ -1333,51 +1323,51 @@
                             <code>N</code>. A matched type mentioning <code>N</code> would fail outside its binder, and zero is invalid for <code>as_chunks</code>. The matcher accepts both syntactically. Exact <code>i128</code> accumulation of products of two <code>i16</code> values preserves the result under
                             regrouping on supported targets. <code>-Zprint-mono-items</code> exposes the concrete widths. Inspecting <code>--emit=llvm-ir</code> for those widths shows whether each block became unrolled or vectorized.</p>
                         <div class="grid"><table>
-                                <thead>
-                                    <tr>
-                                        <th>Mechanism</th>
-                                        <th>Expansion boundary</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    <tr>
-                                        <td><code>$e:expr</code> · <code>$p:pat_param</code></td>
-                                        <td>Fragment parsing follows the macro definition’s edition. A forwarded expression is opaque to literal rematching. <code>tt</code>, <code>ident</code> and <code>lifetime</code> have special forwarding rules.</td>
-                                    </tr>
-                                    <tr>
-                                        <td><code>$crate</code> · mixed-site hygiene</td>
-                                        <td>Resolve helpers in the defining crate independently of downstream naming. Visibility still applies.</td>
-                                    </tr>
-                                    <tr>
-                                        <td><code>macro_metavar_expr</code> · <code>${count($x)}</code> · <code>${index()}</code></td>
-                                        <td>Compute repetition metadata during expansion. Depth determines which sequence is counted or indexed.</td>
-                                    </tr>
-                                    <tr>
-                                        <td><code>macro_metavar_expr_concat</code> · <code>${concat(get_, $field)}</code></td>
-                                        <td>Synthesize an identifier in the expansion. The resulting item is subject to ordinary namespace and coherence rules.</td>
-                                    </tr>
-                                    <tr>
-                                        <td><code>macro_derive</code> · <code>derive() (struct $n:ident $fields:tt)</code></td>
-                                        <td>The rule covers a specific declaration grammar. Generics, where clauses and tuple forms need additional patterns or a richer parser.</td>
-                                    </tr>
-                                    <tr>
-                                        <td><code>#[proc_macro_attribute]</code> · <code>#[proc_macro_derive(Name, attributes(...))]</code></td>
-                                        <td>Procedural macros can parse rich syntax. Trait selection and type inference occur later. Derive helper attributes supply inert metadata to the derive.</td>
-                                    </tr>
-                                    <tr>
-                                        <td><code>#[diagnostic::on_unimplemented]</code> · <code>#[diagnostic::do_not_recommend]</code></td>
-                                        <td>Explain a failed obligation or omit a misleading impl suggestion while keeping the actual solver result</td>
-                                    </tr>
-                                    <tr>
-                                        <td><code>#[track_caller]</code></td>
-                                        <td>Propagate caller location in the direct call path. A function-pointer coercion uses a shim and loses that caller propagation</td>
-                                    </tr>
-                                    <tr>
-                                        <td><code>#[define_opaque(...)]</code></td>
-                                        <td>Designate a defining use of an opaque alias. Separate opaque declarations retain separate type identities</td>
-                                    </tr>
-                                </tbody>
-                            </table></div>
+                            <thead>
+                                <tr>
+                                    <th>Mechanism</th>
+                                    <th>Expansion boundary</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td><code>$e:expr</code> · <code>$p:pat_param</code></td>
+                                    <td>Fragment parsing follows the macro definition’s edition. A forwarded expression is opaque to literal rematching. <code>tt</code>, <code>ident</code> and <code>lifetime</code> have special forwarding rules</td>
+                                </tr>
+                                <tr>
+                                    <td><code>$crate</code> · mixed-site hygiene</td>
+                                    <td>Resolve helpers in the defining crate independently of downstream naming. Visibility still applies</td>
+                                </tr>
+                                <tr>
+                                    <td><code>macro_metavar_expr</code> · <code>${count($x)}</code> · <code>${index()}</code></td>
+                                    <td>Compute repetition metadata during expansion. Depth determines which sequence is counted or indexed</td>
+                                </tr>
+                                <tr>
+                                    <td><code>macro_metavar_expr_concat</code> · <code>${concat(get_, $field)}</code></td>
+                                    <td>Synthesize an identifier in the expansion. The resulting item is subject to ordinary namespace and coherence rules</td>
+                                </tr>
+                                <tr>
+                                    <td><code>macro_derive</code> · <code>derive() (struct $n:ident $fields:tt)</code></td>
+                                    <td>The rule covers a specific declaration grammar. Generics, where clauses and tuple forms need additional patterns or a richer parser</td>
+                                </tr>
+                                <tr>
+                                    <td><code>#[proc_macro_attribute]</code> · <code>#[proc_macro_derive(Name, attributes(...))]</code></td>
+                                    <td>Procedural macros can parse rich syntax. Trait selection and type inference occur later. Derive helper attributes supply inert metadata to the derive</td>
+                                </tr>
+                                <tr>
+                                    <td><code>#[diagnostic::on_unimplemented]</code> · <code>#[diagnostic::do_not_recommend]</code></td>
+                                    <td>Explain a failed obligation or omit a misleading impl suggestion while keeping the actual solver result</td>
+                                </tr>
+                                <tr>
+                                    <td><code>#[track_caller]</code></td>
+                                    <td>Propagate caller location in the direct call path. A function-pointer coercion uses a shim and loses that caller propagation</td>
+                                </tr>
+                                <tr>
+                                    <td><code>#[define_opaque(...)]</code></td>
+                                    <td>Designate a defining use of an opaque alias. Separate opaque declarations retain separate type identities</td>
+                                </tr>
+                            </tbody>
+                        </table></div>
                         <p><code>#[macro_export]</code> makes a macro public at the crate root whatever module declares it. Mixed-site hygiene resolves labels and local variables at the definition and every other name at the invocation. An expansion spelling <code>::dependency::Type</code>
                             therefore compiles only in a caller with that dependency, and an unqualified <code>env!</code> can meet a macro of that name in the caller. <code>$crate::build::Build</code> names the defining crate from every caller, and each segment of the path must be visible there. A re-export (<code>pub
                                 use dependency::Type;</code>) gives a dependency's type such a path. Cargo sets <code>CARGO_PKG_NAME</code> for each crate it compiles, so <code>::core::env!("CARGO_PKG_NAME")</code> in the expansion reports the calling package. <a
@@ -1404,19 +1394,13 @@
 <span class="op">}</span></code></pre></div>
                         <p>For <code>member::&lt;Packet&lt;u32&gt;, 0, 1&gt;()</code> the label <code>body</code> and a four-byte interval derive from the same <code>FieldId</code>. Its offset can precede the first declared field in a Rust-layout struct. An empty interval can share its start address with another field.
                             An explicit size includes padding <em>inside</em> the field and says nothing about initialization of those bytes.</p>
-                        <p>On this nightly <code>TypeId::info</code> returns a non-exhaustive <code>TypeKind</code>. <code>variants()</code> counts constructors and <code>fields(v)</code> bounds member indices. A struct has variant zero. An out-of-range index here fails constant evaluation at instantiation. <code
-                            >None</code> denotes unavailable size information. Variant-specific metadata describes a layout without proving which variant a runtime value inhabits. Renaming a field changes the reflected label. A wire protocol needs its own stable identifiers.</p>
+                        <p>Under <code>type_info</code>, <code>TypeId::info</code> returns a non-exhaustive <code>TypeKind</code>. <code>variants()</code> counts constructors and <code>fields(v)</code> bounds member indices. A struct has variant zero. An out-of-range index here fails constant evaluation at instantiation. <code>None</code> denotes unavailable size information. Variant-specific metadata describes a layout without proving which variant a runtime value inhabits. Renaming a field changes the reflected label. A wire protocol needs its own stable identifiers.</p>
                         <p>A reflected <code>get_impl_fn_ty</code> query can also resolve a supported non-generic inherent function by a metadata-provided name. <code>fn_def_to_fn_ptr</code> checks its requested pointer type during evaluation. A direct method call can instead use an ordinary compiler-checked path.</p>
                         <ul>
-                            <li><strong>Reflected attributes.</strong> <code>#![register_tool(schema(reflect))]</code> with <code>register_tool</code> and <code>type_info</code> opts a tool namespace into <code>reflected_attrs()</code>. Raw documentation is available through <code>docs()</code>. An attribute string
-                                still needs interpretation.</li>
-                            <li><strong>Trait evidence.</strong> <code>const { TypeId::of::&lt;T&gt;().trait_info_of::&lt;dyn Trait&gt;() }</code> requests implementation metadata for a sized source and a supported object type. Vtable metadata supplies neither valid data nor a borrow. Experimental <code
-                                >core::mem::type_info::of</code> can produce identities without the ordinary <code>'static</code> precondition. Feeding those identities into a registry whose soundness depends on that precondition is invalid.</li>
+                            <li>Reflected attributes. <code>#![register_tool(schema(reflect))]</code> with <code>register_tool</code> and <code>type_info</code> opts a tool namespace into <code>reflected_attrs()</code>. Raw documentation is available through <code>docs()</code>. An attribute string still needs interpretation</li>
+                            <li>Trait evidence. <code>const { TypeId::of::&lt;T&gt;().trait_info_of::&lt;dyn Trait&gt;() }</code> requests implementation metadata for a sized source and a supported object type. Vtable metadata supplies neither valid data nor a borrow. Experimental <code>core::mem::type_info::of</code> can produce identities without the ordinary <code>'static</code> precondition. Feeding those identities into a registry whose soundness depends on that precondition is invalid</li>
                         </ul>
-                        <p class="sources"><a href="https://rust-lang.github.io/rfcs/3697-declarative-attribute-macros.html">Attribute grammar · RFC 3697</a> · <a href="https://rust-lang.github.io/rfcs/3698-declarative-derive-macros.html">Derive grammar · RFC 3698</a> · <a
-                                href="https://doc.rust-lang.org/reference/macros-by-example.html">Matcher hygiene</a> · <a href="https://doc.rust-lang.org/nightly/unstable-book/language-features/macro-metavar-expr-concat.html">Concatenation</a> · <a
-                                href="https://github.com/rust-lang/rust/blob/f80689d74e29de2854c17080202a458e0a690646/library/core/src/mem/type_info.rs">Reflection implementation</a> · <a href="https://github.com/rust-lang/rust/blob/f80689d74e29de2854c17080202a458e0a690646/library/core/src/any.rs#L773-L824">Trait
-                                metadata</a></p>
+                        <p><a href="https://rust-lang.github.io/rfcs/3697-declarative-attribute-macros.html">Attribute grammar · RFC 3697</a> · <a href="https://rust-lang.github.io/rfcs/3698-declarative-derive-macros.html">Derive grammar · RFC 3698</a> · <a href="https://doc.rust-lang.org/reference/macros-by-example.html">Matcher hygiene</a> · <a href="https://doc.rust-lang.org/nightly/unstable-book/language-features/macro-metavar-expr-concat.html">Concatenation</a> · <a href="https://github.com/rust-lang/rust/blob/f80689d74e29de2854c17080202a458e0a690646/library/core/src/mem/type_info.rs">Reflection implementation</a> · <a href="https://github.com/rust-lang/rust/blob/f80689d74e29de2854c17080202a458e0a690646/library/core/src/any.rs#L773-L824">Trait metadata</a></p>
                     </section>
                 </section>
                 <section id="kernel-selection-and-lowering" class="level2">
@@ -1424,162 +1408,170 @@
                     <section id="shape-preserving-apis-and-explicit-numeric-policy" class="level3">
                         <h3><a href="#shape-preserving-apis-and-explicit-numeric-policy">Shape-preserving APIs and explicit numeric policy</a></h3>
                         <div class="grid"><table>
-                                <thead>
-                                    <tr>
-                                        <th>Operation</th>
-                                        <th>Information retained</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    <tr>
-                                        <td><code>xs.as_chunks::&lt;N&gt;()</code> · <code>array_windows::&lt;N&gt;()</code></td>
-                                        <td>Disjoint arrays and remainder versus overlapping borrowed arrays. Both preserve the width at the type level. <code>N = 0</code> panics.</td>
-                                    </tr>
-                                    <tr>
-                                        <td><code>slice.get_disjoint_mut([i, j, k])</code></td>
-                                        <td>Establish bounds and non-overlap together and carry the result as an array of exclusive references. Its pairwise overlap cost matters for large batches.</td>
-                                    </tr>
-                                    <tr>
-                                        <td><code>slice.select_nth_unstable_by</code> · <code>partition_point</code></td>
-                                        <td>Selection partitions an unsorted slice without sorting either side. Binary partition search needs an already partitioned predicate. Equal keys require a tie policy if identity matters.</td>
-                                    </tr>
-                                    <tr>
-                                        <td><code>Vec::extract_if(range, pred)</code></td>
-                                        <td>Returns removed elements lazily. Dropping the iterator early retains unvisited elements. Its predicate can mutate items even when it keeps them.</td>
-                                    </tr>
-                                    <tr>
-                                        <td><code>NonNull::try_cast_aligned::&lt;U&gt;</code> · <code>cast_slice(n)</code></td>
-                                        <td>The cast establishes alignment. Slice metadata supplies an element count. Allocation extent, initialization and aliasing still need evidence. December source marks both for Rust 1.101.</td>
-                                    </tr>
-                                    <tr>
-                                        <td><code>Alignment::new(n)</code> · <code>Alignment::of_val(x)</code></td>
-                                        <td>Carry a nonzero power of two. The latter handles dynamically sized values. December source marks the core API for Rust 1.103.</td>
-                                    </tr>
-                                    <tr>
-                                        <td><code>checked_cast::&lt;D&gt;</code> · <code>strict_cast::&lt;D&gt;</code></td>
-                                        <td><code>integer_casts</code> selects failure by <code>Option</code> or a guaranteed panic when the value cannot be represented. <code>wrapping_cast</code> and <code>saturating_cast</code> deliberately change out-of-range values.</td>
-                                    </tr>
-                                    <tr>
-                                        <td><code>widen::&lt;D&gt;</code> · <code>checked_truncate::&lt;D&gt;</code></td>
-                                        <td><code>integer_widen_truncate</code> encodes the permitted width relation in the trait bound. Selection of a wider destination is a different obligation from checking a particular input.</td>
-                                    </tr>
-                                    <tr>
-                                        <td><code>DropGuard::new(value, cleanup)</code> · <code>DropGuard::dismiss(g)</code></td>
-                                        <td>Stable in Rust 1.100. Dismissal returns the inner value and drops closure captures without invoking cleanup. Expose an explicit completion result when cleanup can fail.</td>
-                                    </tr>
-                                </tbody>
-                            </table></div>
+                            <thead>
+                                <tr>
+                                    <th>Operation</th>
+                                    <th>Information retained</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td><code>xs.as_chunks::&lt;N&gt;()</code> · <code>array_windows::&lt;N&gt;()</code></td>
+                                    <td>Disjoint arrays and remainder versus overlapping borrowed arrays. Both preserve the width at the type level. <code>N = 0</code> panics</td>
+                                </tr>
+                                <tr>
+                                    <td><code>slice.get_disjoint_mut([i, j, k])</code></td>
+                                    <td>Establish bounds and non-overlap together and carry the result as an array of exclusive references. Its pairwise overlap cost matters for large batches</td>
+                                </tr>
+                                <tr>
+                                    <td><code>slice.select_nth_unstable_by</code> · <code>partition_point</code></td>
+                                    <td>Selection partitions an unsorted slice without sorting either side. Binary partition search needs an already partitioned predicate. Equal keys require a tie policy if identity matters</td>
+                                </tr>
+                                <tr>
+                                    <td><code>Vec::extract_if(range, pred)</code></td>
+                                    <td>Returns removed elements lazily. Dropping the iterator early retains unvisited elements. Its predicate can mutate items even when it keeps them</td>
+                                </tr>
+                                <tr>
+                                    <td><code>NonNull::try_cast_aligned::&lt;U&gt;</code> · <code>cast_slice(n)</code></td>
+                                    <td>The cast establishes alignment. Slice metadata supplies an element count. Allocation extent, initialization and aliasing still need evidence</td>
+                                </tr>
+                                <tr>
+                                    <td><code>Alignment::new(n)</code> · <code>Alignment::of_val(x)</code></td>
+                                    <td>Carry a nonzero power of two. The latter handles dynamically sized values</td>
+                                </tr>
+                                <tr>
+                                    <td><code>checked_cast::&lt;D&gt;</code> · <code>strict_cast::&lt;D&gt;</code></td>
+                                    <td><code>integer_casts</code> selects failure by <code>Option</code> or a guaranteed panic when the value cannot be represented. <code>wrapping_cast</code> and <code>saturating_cast</code> deliberately change out-of-range values</td>
+                                </tr>
+                                <tr>
+                                    <td><code>widen::&lt;D&gt;</code> · <code>checked_truncate::&lt;D&gt;</code></td>
+                                    <td><code>integer_widen_truncate</code> encodes the permitted width relation in the trait bound. Selection of a wider destination is a different obligation from checking a particular input</td>
+                                </tr>
+                                <tr>
+                                    <td><code>DropGuard::new(value, cleanup)</code> · <code>DropGuard::dismiss(g)</code></td>
+                                    <td>Stable in Rust 1.100. Dismissal returns the inner value and drops closure captures without invoking cleanup. Expose an explicit completion result when cleanup can fail</td>
+                                </tr>
+                            </tbody>
+                        </table></div>
                     </section>
                     <section id="automatic-differentiation-and-activity-analysis" class="level3">
                         <h3><a href="#automatic-differentiation-and-activity-analysis">Automatic differentiation and activity analysis</a></h3>
                         <p>A floating-point version of a correlation term <code>product(x, y) = x * y</code> can use <code>#[autodiff_forward(dproduct, Dual, Const, Dual)]</code>. Holding <code>y</code> fixed propagates <code>dx * y</code> as the output tangent. The integer kernel above has an exact arithmetic contract
                             and does not serve as that primal. For a scalar loss summed over many floating-point samples, reverse mode propagates one output adjoint back to all active samples. Forward mode computes a <strong>Jacobian–vector product</strong> and reverse computes a <strong>vector–Jacobian
                                 product</strong> with possible saved or recomputed intermediates. <code>Duplicated</code> activity supplies <strong>shadow storage</strong> for mutable aggregates.</p>
-                        <p>The attributes require an Enzyme-enabled toolchain, <code>-Zautodiff=Enable</code> and fat LTO. The implementation excludes functions accepting <code>dyn Trait</code>. <code>PrintTA</code> and <code>PrintAA</code> expose type and activity analysis. An output derivative across a discontinuous
-                            selector still needs a mathematical policy.</p>
+                        <p>The attributes require an Enzyme-enabled toolchain, <code>-Zautodiff=Enable</code> and fat LTO. The implementation excludes functions accepting <code>dyn Trait</code>. <code>PrintTA</code> and <code>PrintAA</code> expose type and activity analysis. An output derivative across a discontinuous selector still needs a mathematical policy. <a href="https://doc.rust-lang.org/nightly/std/autodiff/index.html">Autodiff</a> · <a href="https://doc.rust-lang.org/nightly/unstable-book/compiler-flags/autodiff.html">Compiler options</a></p>
                     </section>
                     <section id="call-sites-branch-topology-and-cpu-features" class="level3">
                         <h3><a href="#call-sites-branch-topology-and-cpu-features">Call sites, branch topology and CPU features</a></h3>
-                        <div class="grid"><table>
-                                <thead>
-                                    <tr>
-                                        <th>Form</th>
-                                        <th>What changes</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    <tr>
-                                        <td><code>#[target_feature(enable = "avx2")]</code></td>
-                                        <td>The annotated function may emit those instructions. A runtime-dispatched path must establish CPU support before entering it. Dispatch once per buffer, with a portable fallback.</td>
-                                    </tr>
-                                    <tr>
-                                        <td><code>#[cfg(target_feature = "avx2")]</code></td>
-                                        <td>Compile-time configuration follows the crate target, independently of the feature set of an annotated function</td>
-                                    </tr>
-                                    <tr>
-                                        <td><a href="https://github.com/rust-lang/rust/issues/86656"><code>std::simd</code></a> · <code>portable_simd</code></td>
-                                        <td>Lane and mask operations are target-independent. Alignment, tail handling, FP semantics and instruction selection remain separate obligations</td>
-                                    </tr>
-                                    <tr>
-                                        <td><code>-C target-cpu=…</code> · <code>-C target-feature=+…</code></td>
-                                        <td>Change code generation assumptions across the compilation unit. A generic dispatch fallback cannot repair unsupported instructions already introduced elsewhere.</td>
-                                    </tr>
-                                    <tr>
-                                        <td><code>#[loop_match]</code> · <code>#[const_continue]</code></td>
-                                        <td>The <code>loop_match</code> experiment permits a known successor in a matching state loop to jump directly to its target arm. This can remove repeated indirect dispatch while retaining state-machine semantics.</td>
-                                    </tr>
-                                    <tr>
-                                        <td><code>#[cold]</code> · <code>#[inline(never)]</code></td>
-                                        <td>Separate execution-frequency information from an inlining request. Cold error construction can be kept out of many generic instances by factoring it into a non-generic operation.</td>
-                                    </tr>
-                                    <tr>
-                                        <td><code>-C lto=thin</code> · <code>-C codegen-units=…</code></td>
-                                        <td>Cross-unit optimization and partitioning affect inlining visibility, duplicate specializations and build time. Neither supplies an API-level guarantee of fusion.</td>
-                                    </tr>
-                                    <tr>
-                                        <td><code>-Zfmt-debug=none</code></td>
-                                        <td>Changes the observable formatting of derived debug output. It is a behavioral choice for code-size experiments and can erase useful error detail.</td>
-                                    </tr>
-                                </tbody>
-                            </table></div>
-                        <p class="sources"><a href="https://doc.rust-lang.org/nightly/std/primitive.slice.html">Slice operations</a> · <a href="https://doc.rust-lang.org/nightly/std/ptr/struct.NonNull.html">NonNull</a> · <a href="https://doc.rust-lang.org/nightly/std/mem/struct.Alignment.html">Alignment</a> · <a
-                                href="https://github.com/rust-lang/rust/blob/f80689d74e29de2854c17080202a458e0a690646/library/core/src/num/uint_macros.rs#L4306-L4440">Integer policy definitions</a> · <a href="https://doc.rust-lang.org/nightly/std/autodiff/index.html">Autodiff</a> · <a
-                                href="https://doc.rust-lang.org/nightly/unstable-book/compiler-flags/autodiff.html">Compiler options</a> · <a href="https://doc.rust-lang.org/reference/attributes/codegen.html">Target features</a> · <a
-                                href="https://doc.rust-lang.org/nightly/unstable-book/language-features/loop-match.html">Loop dispatch</a> · <a href="https://doc.rust-lang.org/nightly/unstable-book/compiler-flags/fmt-debug.html">Debug formatting</a></p>
+                        <p>Select a kernel at the widest scope that shares its execution requirements. Target-wide CPU settings allow its instructions throughout the build. A portable binary instead keeps a portable baseline and enters a <code>#[target_feature(enable = "avx2")]</code> function after establishing CPU support. Select once per buffer or at construction when the same callable serves later buffers. <code>#[cfg(target_feature = "avx2")]</code> follows the compilation target's features and cannot establish runtime support. <a href="https://doc.rust-lang.org/reference/attributes/codegen.html#the-target_feature-attribute">Target feature contract</a> · <a href="https://doc.rust-lang.org/std/macro.is_x86_feature_detected.html">CPU detection</a></p>
+                        <p>Choose <code>std::simd</code> under <code>portable_simd</code> for target-independent lane and mask operations. The same kernel still owns its alignment, tails and floating-point rules. When each state of a protocol determines its successor, the nightly <code>loop_match</code> experiment can lower a statically known transition directly to the next arm. Inspect optimized code for the concrete inputs before choosing a representation based on branch cost or expected fusion. <a href="https://github.com/rust-lang/rust/issues/86656">Portable SIMD</a> · <a href="https://doc.rust-lang.org/nightly/unstable-book/language-features/loop-match.html">Loop dispatch</a> · <a href="../benchmarks/rust.md">Rust benchmarks</a></p>
                     </section>
                 </section>
                 <section id="cardinality-residuals-and-library-release-boundaries" class="level2">
                     <h2><span class="num">18</span> <a href="#cardinality-residuals-and-library-release-boundaries">Cardinality, residuals and library release boundaries</a></h2>
+                    <p>Choose a library operation by what ownership and shape the caller still needs after it returns. A short read can leave an owned prefix, and a parse error can leave the cursor at its successor. Borrowed slice windows are stable. The other rows name their nightly gates.</p>
                     <div class="grid"><table>
-                            <thead>
-                                <tr>
-                                    <th>API</th>
-                                    <th>Preserved distinction</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                <tr>
-                                    <td><a href="https://github.com/rust-lang/rust/issues/79711"><code>[T; N]::try_map</code></a> · <code>array_try_map</code></td>
-                                    <td>Success retains <code>N</code> outputs. Failure stops construction partway and disposes of the initialized prefix</td>
-                                </tr>
-                                <tr>
-                                    <td><a href="https://github.com/rust-lang/rust/issues/98326"><code>Iterator::next_chunk</code></a> · <code>iter_next_chunk</code></td>
-                                    <td>A successful group is an owned array. On shortage the error owns the consumed partial group</td>
-                                </tr>
-                                <tr>
-                                    <td><a href="https://github.com/rust-lang/rust/issues/87155"><code>Iterator::map_windows</code></a> · <code>iter_map_windows</code></td>
-                                    <td>Calls a consumer on transient overlapping windows from an arbitrary iterator. Stable slice <code>array_windows</code> borrows windows from contiguous source storage</td>
-                                </tr>
-                                <tr>
-                                    <td><a href="https://github.com/rust-lang/rust/issues/94047"><code>Iterator::try_collect</code></a> · <code>iterator_try_collect</code></td>
-                                    <td>Changes the successful collection while preserving the residual protocol and cursor. The failing item has already been consumed</td>
-                                </tr>
-                                <tr>
-                                    <td><a href="https://github.com/rust-lang/rust/issues/87053"><code>Iterator::try_reduce</code></a> · <code>iterator_try_reduce</code></td>
-                                    <td>An unseeded reduction distinguishes normal exhaustion without an item, normal reduction and short-circuiting</td>
-                                </tr>
-                                <tr>
-                                    <td><a href="https://doc.rust-lang.org/nightly/std/sync/struct.OnceLock.html#method.get_or_try_init"><code>OnceLock::get_or_try_init</code></a> · <code>once_cell_try</code></td>
-                                    <td>Failure leaves the cell uninitialized, so a retry can re-execute any external effect performed by its initializer</td>
-                                </tr>
-                                <tr>
-                                    <td><a href="https://github.com/rust-lang/rust/issues/166740"><code>Result::is_ok_or</code> and <code>is_err_or</code></a> · <code>is_ok_err_or</code></td>
-                                    <td>The first accepts every success and delegates acceptance of errors to a predicate. The second reverses the roles</td>
-                                </tr>
-                                <tr>
-                                    <td><a href="https://github.com/rust-lang/rust/issues/164215"><code>Vec::repeat</code> and <code>repeat_in</code></a> · <code>vec_repeat</code></td>
-                                    <td>Repeat one value into owned elements, with explicit allocator selection in the second form</td>
-                                </tr>
-                                <tr>
-                                    <td><a href="https://doc.rust-lang.org/nightly/std/primitive.u32.html#method.from_ascii_bytes"><code>u32::from_ascii_bytes</code> and <code>from_ascii_bytes_radix</code></a></td>
-                                    <td>The December source marks runtime calls for Rust 1.103 after <code>int_from_ascii</code>, with separate const gating</td>
-                                </tr>
-                            </tbody>
-                        </table></div>
-                    <p>The language team's variadic generics discussions explore where tuple packs can be bound, expanded and constrained. They remain design work at this baseline. Fixed-arity tuple implementations generated by repetition and recursive products with index witnesses express different stable choices.
-                        Arity generation preserves flat tuple layout and needs an implementation per arity. Recursive products can induct over length through trait selection and choose nested storage. A stabilization of C variadic definitions would govern a separate ABI and argument protocol. <a
-                            href="https://github.com/rust-lang/lang-team/blob/main/src/design_notes/variadic_generics.md">Variadic generics design notes</a> · <a href="https://blog.rust-lang.org/inside-rust/2026/10/27/variadic-generics-micro-survey-results/">October 2026 use-case survey</a> · <a
-                            href="https://rust-lang.github.io/rfcs/2137-variadic.html">C variadic RFC</a></p>
+                        <thead>
+                            <tr>
+                                <th>Caller need</th>
+                                <th>Operation</th>
+                                <th>Outcome</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td>Every converted array item</td>
+                                <td><code>[T; N]::try_map</code> · <code>array_try_map</code></td>
+                                <td>Fixed array or error after prefix cleanup</td>
+                            </tr>
+                            <tr>
+                                <td>Consumed items on a short read</td>
+                                <td><code>Iterator::next_chunk</code> · <code>iter_next_chunk</code></td>
+                                <td>Fixed array or owned partial group</td>
+                            </tr>
+                            <tr>
+                                <td>Overlap from contiguous storage</td>
+                                <td><code>slice::array_windows</code></td>
+                                <td>Borrowed fixed-width windows</td>
+                            </tr>
+                            <tr>
+                                <td>Overlap from a one-pass producer</td>
+                                <td><code>Iterator::map_windows</code> · <code>iter_map_windows</code></td>
+                                <td>Fixed-width loans inside the callback</td>
+                            </tr>
+                            <tr>
+                                <td>Cursor after a short circuit</td>
+                                <td><code>Iterator::try_collect</code> · <code>iterator_try_collect</code></td>
+                                <td>Failed item consumed, unread items intact</td>
+                            </tr>
+                            <tr>
+                                <td>Unseeded short-circuit reduction</td>
+                                <td><code>Iterator::try_reduce</code> · <code>iterator_try_reduce</code></td>
+                                <td>Empty input, reduction or residual</td>
+                            </tr>
+                            <tr>
+                                <td>Decide acceptance from one payload</td>
+                                <td><a href="https://doc.rust-lang.org/nightly/std/result/enum.Result.html#method.is_ok_or"><code>Result::is_ok_or</code></a> · <code>is_ok_err_or</code></td>
+                                <td>Accept every success and apply a predicate to errors. <code>is_err_or</code> reverses the roles</td>
+                            </tr>
+                            <tr>
+                                <td>Repeated values in a chosen allocator</td>
+                                <td><a href="https://doc.rust-lang.org/nightly/std/vec/struct.Vec.html#method.repeat_in"><code>Vec::repeat_in</code></a> · <code>vec_repeat</code></td>
+                                <td>Repeat one element with <code>Clone</code>. Repeating an <code>Arc</code> shares the allocation</td>
+                            </tr>
+                        </tbody>
+                    </table></div>
+                    <p>For a numeric field arriving as bytes, <a href="https://doc.rust-lang.org/nightly/std/primitive.u32.html#method.from_ascii_bytes_radix"><code>u32::from_ascii_bytes_radix</code></a> parses the borrowed field directly. Choose a radix in <code>2..=36</code> before parsing. An unsupported radix panics, while malformed digits produce a parse error.</p>
+                    <p><code>OnceLock::get_or_try_init</code> leaves the cell empty when its initializer fails. A retry can repeat any external effect performed before the error. Keep retryable effects in a protocol that can distinguish failed publication from partially completed work. <a href="https://doc.rust-lang.org/nightly/std/primitive.array.html#method.try_map">Array transforms</a> · <a href="https://doc.rust-lang.org/nightly/std/iter/trait.Iterator.html">Fallible iterator operations</a> · <a href="https://doc.rust-lang.org/nightly/std/sync/struct.OnceLock.html#method.get_or_try_init">Cell initialization</a></p>
+                    <p>An operation over heterogeneous positions can generate flat tuple implementations up to its supported arity or recurse through nested products. Flat representations need an implementation per arity. Nested products admit inductive trait selection and encode the position as a type witness. The variadic generics design explores representing the pack directly. <a href="https://github.com/rust-lang/lang-team/blob/main/src/design_notes/variadic_generics.md">Variadic generics design notes</a></p>
+                </section>
+                <section id="programs" class="level2">
+                    <h2><span class="num">19</span> <a href="#programs">Programs and entry points</a></h2>
+                    <section id="process-entry" class="level3">
+                        <h3><a href="#process-entry">Process entry</a></h3>
+                        <p>Turn process inputs into typed requests before acquiring resources for the selected operation. Capture configuration sources while they still have identities a diagnostic can name. Apply precedence once. For replacement settings, an explicit CLI value can short-circuit environment and file lookup when those sources have no other purpose. For settings that merge, read each required source and define how omission and an explicit empty value combine. Keep parser defaults out of a layer where absence means inherit. <a href="https://docs.rs/clap/latest/clap/parser/enum.ValueSource.html">Clap value sources</a></p>
+                        <p>Keep stream transfer independent of the process. The entry point chooses the pathname and output stream, attaches diagnostic context and returns the result to the standard termination handler.</p>
+                        <div class="listing"><pre class="sourceCode rust"><code class="sourceCode rust"><span class="kw">use</span> <span class="pp">std::fs::</span>File<span class="op">;</span>
+<span class="kw">use</span> <span class="pp">std::io::</span><span class="op">{</span><span class="kw">self</span><span class="op">,</span> <span class="bu">Read</span><span class="op">,</span> <span class="bu">Write</span><span class="op">};</span>
+<span class="kw">use</span> <span class="pp">std::path::</span><span class="dt">PathBuf</span><span class="op">;</span>
+
+<span class="kw">use</span> <span class="pp">anyhow::</span>Context<span class="op">;</span>
+<span class="kw">use</span> <span class="pp">clap::</span>Parser<span class="op">;</span>
+
+<span class="at">#[</span>derive<span class="at">(</span>Parser<span class="at">)]</span>
+<span class="at">#[</span>command<span class="at">(</span>version<span class="at">)]</span>
+<span class="kw">struct</span> Arguments <span class="op">{</span>
+    input<span class="op">:</span> <span class="dt">PathBuf</span><span class="op">,</span>
+<span class="op">}</span>
+
+<span class="kw">fn</span> transfer(<span class="kw">mut</span> input<span class="op">:</span> <span class="kw">impl</span> <span class="bu">Read</span><span class="op">,</span> <span class="kw">mut</span> output<span class="op">:</span> <span class="kw">impl</span> <span class="bu">Write</span>) <span class="op">-&gt;</span> <span class="pp">io::</span><span class="dt">Result</span><span class="op">&lt;</span>()<span class="op">&gt;</span> <span class="op">{</span>
+    <span class="pp">io::</span>copy(<span class="op">&amp;</span><span class="kw">mut</span> input<span class="op">,</span> <span class="op">&amp;</span><span class="kw">mut</span> output)<span class="op">?;</span>
+    output<span class="op">.</span>flush()
+<span class="op">}</span>
+
+<span class="kw">fn</span> main() <span class="op">-&gt;</span> <span class="pp">anyhow::</span><span class="dt">Result</span><span class="op">&lt;</span>()<span class="op">&gt;</span> <span class="op">{</span>
+    <span class="kw">let</span> Arguments <span class="op">{</span> input <span class="op">}</span> <span class="op">=</span> <span class="pp">Arguments::</span>parse()<span class="op">;</span>
+    <span class="kw">let</span> file <span class="op">=</span> <span class="pp">File::</span>open(<span class="op">&amp;</span>input)<span class="op">.</span>with_context(<span class="op">||</span> <span class="pp">format!</span>(<span class="st">&quot;open {}&quot;</span><span class="op">,</span> input<span class="op">.</span>display()))<span class="op">?;</span>
+    transfer(file<span class="op">,</span> <span class="pp">io::</span>stdout()<span class="op">.</span>lock())<span class="op">.</span>with_context(<span class="op">||</span> <span class="pp">format!</span>(<span class="st">&quot;copy {} to stdout&quot;</span><span class="op">,</span> input<span class="op">.</span>display()))
+<span class="op">}</span></code></pre></div>
+                        <p><code>Arguments::parse</code> handles help, version and usage exits before the program owns a file or locks output. Use <code>try_parse</code> when a host owns process exit. <code>Termination</code> renders a returned error through <code>Debug</code> and chooses the failure status. <code>with_context</code> keeps the underlying error and builds the diagnostic text only on failure. <code>ExitCode</code> lets commands with distinct status codes apply their own policy. When a pipeline treats a broken output pipe as successful completion, carry the stream's role in the error before applying that policy. <code>io::copy</code> returns a single <code>io::Error</code> for failures from either stream. Returning from <code>main</code> drops its locals. <code>process::exit</code> skips destructors on every thread's stack. <a href="https://docs.rs/clap/latest/clap/trait.Parser.html">Argument parsing</a> · <a href="https://docs.rs/anyhow/latest/anyhow/trait.Context.html">Error context</a> · <a href="https://doc.rust-lang.org/std/process/trait.Termination.html">Termination</a> · <a href="https://doc.rust-lang.org/std/io/fn.copy.html">Copy errors</a> · <a href="https://doc.rust-lang.org/std/process/fn.exit.html">Process exit</a></p>
+                    </section>
+                    <section id="runtime-ownership" class="level3">
+                        <h3><a href="#runtime-ownership">Runtime ownership and shutdown</a></h3>
+                        <p>Use a synchronous entry when ordinary blocking calls already provide the required concurrency. An async executable can use <code>#[tokio::main]</code> when its runtime configuration is fixed. Use a synchronous <code>main</code> and <code>Builder</code> when arguments select the runtime, startup failures need process-level handling or shutdown needs explicit ownership. Enable the drivers the service uses. A current-thread runtime drives its tasks while <code>block_on</code> runs. A multithreaded runtime keeps its workers active between calls. Libraries can expose futures, accept a runtime handle when they must spawn or return the task for the caller to own. Starting a runtime inside a reusable operation prevents its caller from directing that lifecycle. <a href="https://docs.rs/tokio/latest/tokio/runtime/struct.Builder.html">Runtime builder</a> · <a href="https://docs.rs/tokio/latest/tokio/runtime/struct.Runtime.html">Runtime ownership</a> · <a href="https://docs.rs/tokio/latest/tokio/attr.main.html">Async entry attribute</a></p>
+                        <p>Install a termination listener before publishing readiness. A Unix <code>signal(SignalKind::terminate())</code> registers synchronously in a running Tokio context. <code>ctrl_c()</code> registers when first polled. Supervise task completion and shutdown signals in the same owner. Keep the trigger's meaning, such as an operator request or an unexpected worker exit, through cancellation and cleanup. <a href="https://docs.rs/tokio/latest/tokio/signal/unix/fn.signal.html">Unix signals</a> · <a href="https://docs.rs/tokio/latest/tokio/signal/fn.ctrl_c.html">Control-C registration</a></p>
+                        <ul>
+                            <li>Close intake before draining. A bounded Tokio receiver still accepts sends through permits issued before closure. Drain until <code>recv</code> returns <code>None</code></li>
+                            <li>Notify workers at a point where they can finish outstanding work or return it to its owner. A cancellation token communicates the request</li>
+                            <li>Join tracked workers and read both their operation results and <code>JoinError</code>s. Keep a failure that caused the stop visible after cleanup</li>
+                            <li>Use one shutdown deadline across the drain. On expiry, ask abortable tasks to stop and join them if cleanup must complete before return</li>
+                        </ul>
+                        <p><code>JoinSet::join_next</code> is cancel-safe in a race with a stop signal. Dropping the set requests aborts without waiting for their completion. <code>JoinSet::shutdown</code> aborts and joins, discarding task results. Use explicit joins when shutdown failures must reach the operator. A non-yielding task can delay cancellation, and started <code>spawn_blocking</code> work runs until its function returns. <code>Runtime::shutdown_timeout</code> bounds the caller's wait and can leave that work active. Give uncooperative work a child process when the host needs to terminate and reap it independently. <a href="https://tokio.rs/tokio/topics/shutdown">Graceful shutdown</a> · <a href="https://docs.rs/tokio/latest/tokio/sync/mpsc/struct.Receiver.html#method.close">Receiver closure</a> · <a href="https://docs.rs/tokio/latest/tokio/task/struct.JoinSet.html">Task sets</a> · <a href="https://docs.rs/tokio/latest/tokio/runtime/struct.Runtime.html#shutdown">Runtime shutdown</a></p>
+                    </section>
+                    <section id="host-entry" class="level3">
+                        <h3><a href="#host-entry">Host and freestanding entry points</a></h3>
+                        <p>A host dictates the first callable symbol, its ABI and what memory is usable at entry. A <code>cdylib</code> can register the function the host loads and accept resources the host already owns. A freestanding program can use <code>#![no_std]</code> for the core prelude and <code>#![no_main]</code> when startup belongs to a target runtime. The target startup contract supplies stack setup and data initialization. Select an allocator and panic implementation when the program needs them. On Cortex-M, <code>cortex_m_rt::entry</code> calls <code>fn() -&gt; !</code> after reset and RAM initialization. Use the target's linker layout and panic implementation. A custom entry symbol needs an explicit ABI, link placement and initialization contract of its own. <a href="https://doc.rust-lang.org/reference/crates-and-source-files.html">Crate startup attributes</a> · <a href="https://docs.rs/cortex-m-rt/latest/cortex_m_rt/attr.entry.html">Cortex-M entry</a> · <a href="https://doc.rust-lang.org/reference/panic.html#the-panic_handler-attribute">Panic handlers</a></p>
+                    </section>
                 </section>
             </main>
         </div>
@@ -1602,7 +1594,7 @@ const entries = all('main h2,main h3,main h4,main p,main tr,main pre,main li')
         node.id ||= 'entry-' + i
         return {node,title,label,text:fold(label),term:fold(compact(node.querySelector('td') || node))}
     })
-const glossary = "ad hoc polymorphism|higher-ranked subtyping|higher-order abstract syntax|higher-ranked|closed convex hull|carrier|loan|GAT|witness indices|universe|well-formedness|defunctionalization|lending|short-circuiting|scope|dynamic dispatch|blanket implementation|auto traits|colored residual|opaque type|coherence|monomorphization|orphan rule|implied bounds|drop elaboration|drop checking|MIR|projection|temporary scope|two-phase borrows|structural pin projection|reborrow|niche|late-bound|validity|allocator|strict provenance|vtable|interpretation|e-graph|Jacobian–vector product|arena|hash-consing|continuation|const evaluation|reverse mode|base functor|final encoding|initial representation|support function|expression problem|Layer|banana split law|catamorphism|paramorphism|zygomorphism|hylomorphism|anamorphism|apomorphism|histomorphism|fold fusion|trampoline|explicit_tail_calls|become|generativity|invariance|HList sculpting|Pluck|TypeId|usefulness|guard_patterns|match ergonomics|function item|unsizing|CoerceUnsized|DispatchFromDyn|DynMetadata|continuation passing|try bikeshed|FromResidual|ControlFlow|try_fold|min-plus|log-sum-exp|join-semilattice|IndexedParallelIterator|RPITIT|AsyncFnMut|use<|reserve_owned|AsyncDrop|gen_blocks|Pin|AliasRelate|NormalizesTo|Polonius|canonicalization|THIR|valtree|gca!|associated const equality|type_changing_struct_update|FieldId|TypeKind|field_of!|macro_attr|macro_export|macro_derive|type_info|cfg_select!|const_trait_impl|spare_capacity_mut|AllocatorClone|PinInit|SyncView|Reborrow|TransmuteFrom|portable_simd|autodiff_forward|return_type_notation|checked_type_aliases|move_expr|pattern_type!|view_types|sized_hierarchy"
+const glossary = "Termination|ExitCode|process entry|shutdown|registration|backpressure|Unpin|pin!|runtime|waker|join_next|cancellation|ad hoc polymorphism|higher-ranked subtyping|higher-order abstract syntax|higher-ranked|closed convex hull|carrier|loan|GAT|witness indices|universe|well-formedness|defunctionalization|lending|short-circuiting|scope|dynamic dispatch|blanket implementation|auto traits|colored residual|opaque type|coherence|monomorphization|orphan rule|implied bounds|drop elaboration|drop checking|MIR|projection|temporary scope|two-phase borrows|structural pin projection|reborrow|niche|late-bound|validity|allocator|strict provenance|vtable|interpretation|e-graph|Jacobian–vector product|arena|hash-consing|continuation|const evaluation|reverse mode|base functor|final encoding|initial representation|support function|expression problem|Layer|banana split law|catamorphism|paramorphism|zygomorphism|hylomorphism|anamorphism|apomorphism|histomorphism|fold fusion|trampoline|explicit_tail_calls|become|generativity|invariance|HList sculpting|Pluck|TypeId|usefulness|guard_patterns|match ergonomics|function item|unsizing|CoerceUnsized|DispatchFromDyn|DynMetadata|continuation passing|try bikeshed|FromResidual|ControlFlow|try_fold|min-plus|log-sum-exp|join-semilattice|IndexedParallelIterator|RPITIT|AsyncFnMut|use<|reserve_owned|AsyncDrop|gen_blocks|Pin|AliasRelate|NormalizesTo|Polonius|canonicalization|THIR|valtree|gca!|associated const equality|type_changing_struct_update|FieldId|TypeKind|field_of!|macro_attr|macro_export|macro_derive|type_info|cfg_select!|const_trait_impl|spare_capacity_mut|AllocatorClone|PinInit|SyncView|Reborrow|TransmuteFrom|portable_simd|autodiff_forward|return_type_notation|checked_type_aliases|move_expr|pattern_type!|view_types|sized_hierarchy"
 const byNode = new Map(entries.map(entry => [entry.node,entry]))
 const normalize = word => fold(word).replace(/^[^\p{L}\p{N}]+/u,'') || word
 const catalog = new Map()

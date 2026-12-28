@@ -6,63 +6,49 @@ Bodies repeated across record types differing only in what they read from each r
 
 ```rust
 #[must_use]
-pub fn page<T, K>(key: impl Fn(&T) -> K, size: NonZero<usize>, after: Option<K>, rows: &[T]) -> (&[T], Option<K>)
-where K: Ord {
-    let (_, rest) = rows.split_at(after.map_or_default(|cursor| rows.partition_point(|row| key(row) <= cursor)));
-    let (taken, left) = rest.split_at(rest.len().min(size.get()));
-    (taken, taken.last().filter(|_| !left.is_empty()).map(key))
+fn page<T, K>(
+    key: impl Fn(&T) -> K,
+    size: NonZero<usize>,
+    start: Option<K>,
+    rows: &[T],
+) -> (&[T], Option<K>)
+where
+    K: Ord,
+{
+    let first = start.map_or(0, |key_at_start| rows.partition_point(|row| key(row) < key_at_start));
+    let remaining = &rows[first..];
+    let (page, later) = remaining.split_at(remaining.len().min(size.get()));
+    (page, later.first().map(key))
 }
 ```
 
-`page(|order| order.id, size, cursor, &orders)` returns a cursor while rows remain, and `partition_point` and `min` keep each `split_at` index in range on every input:
-- Rows sort by a unique key, as rows sharing the cursor's key past a page end are skipped
-- Sort keys that repeat pair with a unique field into a tuple key (`|order| (order.placed, order.id)`)
+`page(|order| order.id, size, start, &orders)` returns the first unread key. The next call starts at that key or the next higher one if the row was removed. Sort by a unique key, pairing a repeated sort key with a unique field (`|order| (order.placed, order.id)`). Read every page from the same snapshot when the result must describe one revision.
 
 ## [02]-[RULE_TABLES]
 
-Rules differing per case are rows of one `const` table holding each rule's data beside its test as an `fn` pointer, and one adapter reads every row:
+Group rules by the case that selects them when building the policy. A request reads the applicable rules directly.
 
 ```rust
-pub fn refused(carrier: Carrier, parcel: &Parcel) -> impl Iterator<Item = Field> {
-    const RULES: &[(Field, &[Carrier], fn(&Parcel) -> bool)] = &[
-        (Field::Weight, &[Carrier::Post], |parcel| parcel.grams > 2_000),
-        (Field::Weight, &[Carrier::Courier], |parcel| parcel.grams > 30_000),
-        (Field::Insurance, &[Carrier::Post], |parcel| parcel.insured.is_some()),
-        (Field::Signature, &[Carrier::Post, Carrier::Freight], |parcel| parcel.signed),
-    ];
-    RULES.iter().filter_map(move |&(field, refusing, test)| (refusing.contains(&carrier) && test(parcel)).then_some(field))
+pub struct Rule {
+    pub field: Field,
+    pub accepts: fn(&Parcel) -> bool,
+}
+
+pub fn refusals<'a>(rules: &'a EnumMap<Carrier, Vec<Rule>>, carrier: Carrier, parcel: &'a Parcel)
+    -> impl Iterator<Item = Field> + use<'a>
+{
+    rules[carrier]
+        .iter()
+        .filter(move |rule| !(rule.accepts)(parcel))
+        .map(|rule| rule.field)
 }
 ```
 
-`Carrier` and `Field` are fieldless enums, and `Parcel` holds a value per `Field`:
-- Closures capturing nothing coerce to the `fn` column, and a run-time value a test reads is its parameter (`fn(&Limits, &Parcel) -> bool`)
-- Slice tables grow by a row with no length to restate
+- `Carrier` derives `Enum` and `Field` is `Copy`. An empty rule list accepts every parcel, and a caller can collect all refusals or stop at the first
+- Noncapturing closures coerce to the `fn` column. Pass run-time limits to that function when one policy reads multiple limits
+- For fixed findings that themselves name the complete rule set, iterate `VariantArray::VARIANTS` and give each case its predicate in one exhaustive match
 
-## [03]-[FINDINGS]
-
-Checks a report collects without failing, each finding holding its kind alone, are one enum with a variant per check, and one `match` holds each predicate:
-
-```rust
-#[derive(Debug, Clone, Copy, PartialEq, Eq, VariantArray, Display)]
-#[display(rename_all = "kebab-case")]
-pub enum Finding {
-    Empty,
-    OverLimit,
-    Unverified,
-}
-
-pub fn findings(order: &Order) -> impl Iterator<Item = Finding> {
-    Finding::VARIANTS.iter().copied().filter(move |finding| match finding {
-        Finding::Empty => order.lines.is_empty(),
-        Finding::OverLimit => order.total > order.limit,
-        Finding::Unverified => !order.address.verified,
-    })
-}
-```
-
-`findings(order).collect::<Vec<_>>()` reports every violated check, and `findings(order).next().is_none()` stops at the first. `VariantArray` lists the variants, and a new one fails to compile until its predicate exists.
-
-## [04]-[RETURNED_CLOSURES]
+## [03]-[RETURNED_CLOSURES]
 
 Prepare shared inputs once and return a closure for the remaining operation.
 
@@ -79,7 +65,7 @@ pub fn rate_for(bands: &[(Cents, Rate)]) -> impl Fn(Cents) -> Option<Rate> + use
 - Return a borrowing `FnOnce` beside the first result when an optional second operation can reuse the same factorization and exclusive scratch storage
 - Closures from one factory share its return type, and `[rate_for(&retail), rate_for(&wholesale)]` is an array with no box
 
-## [05]-[COMPOSITION_ROOT]
+## [04]-[COMPOSITION_ROOT]
 
 Factories bind a resource once and return an async closure applying a pure transition through the resource's atomic update:
 
@@ -95,14 +81,16 @@ where L: Ledger {
 - `main` calls `bind(store)` once, and each request borrows the captured ledger
 - Records holding the closure take its type as a parameter (`Desk<D> { deposit: D }`), inferred where `main` builds them with no box
 
-## [06]-[BORROWS]
+## [05]-[BORROWS]
 
-Arguments borrow left to right and hold each borrow until the call returns, and an autoref `&mut self` receiver lets its arguments read the same place (`items.push(items.len())`).
+Arguments evaluate left to right. An implicit `&mut self` receiver can reserve a two-phase borrow (`items.push(items.len())`). An explicit `&mut` argument cannot use that reservation.
 
 Signatures take the narrowest borrow a body reads and name each borrow a result keeps:
 - Parameters reaching a value through `Deref` alone (box, guard, `F: DerefMut<Target = T>`) take `&T` or `&mut T`, coerced at the call
 - Optional borrowed parameters take `Option<&T>` from `as_ref()` or `as_deref()`, as `&Option<T>` refuses a caller holding `Option<&T>`
-- Name the lifetime an output borrows when elision would select another input. Rust 2024 opaque results capture every in-scope lifetime by default
+- Name the lifetime an output borrows when elision is ambiguous or selects the receiver. Rust 2024 return-position `impl Trait` captures in-scope lifetimes unless a `use<..>` bound narrows capture
+- Use `for<'loan> FnOnce(&'loan mut State) -> R` to lend state for one call and return a result independent of that loan. Use `for<'loan> Fn(&'loan Input) -> &'loan Output` when each call returns a view of its own input
+- Borrow separate fields directly when they are independent. For one slice use `split_at_mut` when a boundary divides it or `get_disjoint_mut` when run-time indices must be in bounds and disjoint
 
 Release the lookup key after construction so the returned iterator can outlive it.
 

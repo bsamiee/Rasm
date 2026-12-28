@@ -1,53 +1,44 @@
 # [RUST_COMPILER]
 
-Compile-time failures trace to a process Cargo starts: `rustc` for diagnostics, proc macros, and lint libraries, and a program of its own for each build script.
-
 ## [01]-[DIAGNOSTICS]
 
-One failed site prints a chain of diagnostics, the first one rustc emits its root and the rest following from it:
-- Refused method calls (ambiguous, missing, wrong generic arguments) leave the result unresolved, each later use reporting again (E0599 on `!`)
-- Attribute macros failing to parse replace their item with the error, so imports the item read report unused and its uses report it missing
-- Macro parsers refusing syntax rustc accepts (nightly blocks) error at its token, naming no macro, and it parses in a plain function the item calls
-
-`cargo check` prints each crate's diagnostics in the order rustc emits them, parse and expansion errors before type errors and lints, so a site's root leads its chain even where a follower sits at an earlier line:
+Use the failing target and feature set. Within each diagnostic, follow the primary span, expansion ancestry, and child notes. Parallel Cargo jobs can interleave diagnostics from unrelated targets.
 
 ```bash
-cargo check -p <package> --all-targets --message-format=json | jq -r 'select(.reason == "compiler-message" and .message.spans != []) | .message | [.level, (first(.spans[] | select(.is_primary)) // .spans[0] | "\(.file_name):\(.line_start)"), .code.code, .message] | @tsv'
+cargo check -p '<package>' --lib --message-format=json |
+    jq -Rr 'fromjson? | select(.reason == "compiler-message" and .message.level == "error") | .message.rendered'
 ```
 
-| [INDEX] | [FOUND]                                                          | [REBUILD]                                       |
-| :-----: | :--------------------------------------------------------------- | :---------------------------------------------- |
-|  [01]   | Edit at a follower (import deleted as unused, binding annotated) | First diagnostic fixed, followers left unedited |
+Replace `--lib` with the affected target selector, such as `--bin '<name>'` or `--test '<name>'`.
 
-## [02]-[LAUNCHES]
+- Missing item or unused import after an attribute error -> inspect whether expansion emitted the item before changing its consumers
+- Associated type mismatch -> identify the concrete trait implementation and its substitution at the failing use
+- Higher-ranked lifetime failure -> identify which obligation must hold for each caller-chosen lifetime and which input fixes one lifetime
+- Borrow or move error across a call -> follow loan activation and subsequent use. Read MIR for implicit temporaries and drops
 
-`cargo build -vv -p <package>` prints one `Running` line per process it starts, Cargo's variables first, then the program and its arguments:
-- Units Cargo holds fresh print `Fresh` and no `Running` line until `cargo clean -p <package>` clears them from the run's target folder
-- Build scripts run as `build-script-build`, variables holding `OUT_DIR`, and print their output prefixed `[<package> <version>]`
-- Crates expanding a proc macro compile under `<sysroot>/bin/rustc --crate-name <crate>`, the macro loading from `--extern <macro crate>=<library>`
-- Build scripts and proc macros compile under `build-override`, which leaves them no locals
+## [02]-[LOWERING]
 
-Launches take the line's program, arguments, and variables as `env`:
-- Build scripts launch with `cwd` `CARGO_MANIFEST_DIR`
-- `rustc` lines, a wrapper before `rustc` included, launch with `cwd` the workspace root, as member source paths in their arguments are relative to it
-- Breakpoints in macro source bind once expansion loads the macro library
+Use `cargo rustc -p '<package>' --lib -- -Zmacro-backtrace` for the library, or substitute the affected target selector and diagnostic flags. Cargo forwards the flags after `--` to the selected target alone.
 
-`cargo rustc` passes flags to one target (`--lib`, `--bin <bin>`, `--test <test>`) of the crate expanding the macro:
+| [INDEX] | [QUESTION] | [FLAGS] |
+| :--- | :--- | :--- |
+| [01] | Which macro invocations led to this diagnostic? | `-Zmacro-backtrace` |
+| [02] | Which item did expansion produce? | `-Zunpretty=expanded` |
+| [03] | Where did the procedural macro panic? | `-Zproc-macro-backtrace` |
+| [04] | Which place moves, stays live, or drops? | `-Zdump-mir=<function> -Zdump-mir-dir=<dir>` |
+| [05] | Which fields set the layout of a concrete type? | `-Zprint-type-sizes` |
 
-```bash
-cargo rustc -p <package> <target> -- -Zproc-macro-backtrace
-cargo rustc -p <package> <target> --profile check -- -Zunpretty=expanded
-```
+- Read the NLL dump for loans and region constraints, or the coroutine transform and drop shim for saved locals and state-specific cleanup
+- Compare the before and after dumps for the suspected pass to isolate its change
+- Instantiate the concrete generic type or coroutine for a layout dump. Read its padding and variant fields alongside total size
 
-- `proc macro panicked` -> first command prints the macro's backtrace beside its message
-- Wrong expansion -> second command prints the crate after expansion
+## [03]-[PROCESSES]
 
-## [03]-[LINT_LIBRARIES]
+Use the `Running` line from Cargo's verbose output (`-vv`) to recover the executable, arguments and environment. Replay with the process's working directory and original toolchain.
 
-Dylint lint libraries load into `dylint-driver`, a `rustc` wrapper built per toolchain:
-1. `cargo dylint --lib <name> -p <package> -- -vv` prints the `Running` line naming `<driver> <sysroot>/bin/rustc <arguments>`
-2. Fresh packages print no driver line until `cargo clean -p <package> --target-dir <target-dir>/dylint/target/<toolchain>`, where checks run
-3. Launch the driver with the line's arguments, `env` adding `DYLINT_LIBS` `["<library>"]`, which `cargo dylint` sets and the line omits
-4. `DYLINT_LIBS` paths name `lib<name>@<toolchain>.<extension>` files from `<target-dir>/dylint/libraries/<package>-<hash>/release/`
-5. Function breakpoint `<name>::register_lints` stops where the library registers its passes, as library breakpoints bind once the driver loads it
-6. `DYLINT_LIST` `1` with arguments `rustc -W help` stops at the same breakpoint, prints the library's lints, and compiles no crate
+- Build script -> launch its executable from the package directory with Cargo's `OUT_DIR`. Read generated output and rerun directives
+- Proc macro -> launch the consuming compiler with its original `--extern` arguments. Breakpoints can resolve when rustc loads the library
+- Dylint pass -> launch the original driver with its `DYLINT_LIBS` paths. Break on `register_lints` or the affected pass
+- Host code missing locals -> set full debug info in its package override. Use `profile.<profile>.build-override.debug` for the host build dependencies as a group
+
+[Rustc JSON diagnostics](https://doc.rust-lang.org/nightly/rustc/json.html) · [MIR dumps](https://rustc-dev-guide.rust-lang.org/mir/debugging.html) · [Cargo build scripts](https://doc.rust-lang.org/nightly/cargo/reference/build-scripts.html)

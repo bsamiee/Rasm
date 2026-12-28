@@ -7,39 +7,40 @@
 `#[property_test]` (feature `attr-macro`) turns a function over drawn arguments into one test, its body returning `()`:
 
 ```rust
-fn factor(unit: Unit) -> u64 {
-    match unit {
-        Unit::B => 1,
-        Unit::KiB => 1 << 10,
-        Unit::MiB => 1 << 20,
-        Unit::GiB => 1 << 30,
-    }
-}
+const RADIX: u64 = 1 << 10;
+const SCALES: &[(Unit, u64)] = &[
+    (Unit::B, 1),
+    (Unit::KiB, RADIX),
+    (Unit::MiB, RADIX.pow(2)),
+    (Unit::GiB, RADIX.pow(3)),
+];
 
-fn byte_counts() -> impl Strategy<Value = u64> {
-    prop_oneof![Just(0), Just((1 << 10) - 1), Just(1 << 10), Just(u64::MAX), (0_u64..1 << 20, select(Unit::VARIANTS)).prop_map(|(count, unit)| count * factor(unit)), any::<u64>()]
+#[property_test]
+fn largest_exact_unit_preserves_its_count(
+    #[strategy = (0..RADIX, 1..RADIX)] digits: (u64, u64),
+    #[strategy = select(SCALES)] scale: (Unit, u64),
+) {
+    let (high, low) = digits;
+    let (unit, factor) = scale;
+    let count = high * RADIX + low;
+    let bytes = count * factor;
+    prop_assert_eq!(Size::largest(bytes), Size { count, unit }, "{bytes} bytes");
 }
 
 #[property_test]
-fn size_in_its_largest_unit_reads_back_as_its_bytes(#[strategy = byte_counts()] bytes: u64) {
-    let size = Size::largest(bytes);
-    prop_assert_eq!(parsed(&size.to_string()), Ok(bytes), "`{}`", size);
-    prop_assert_eq!(
-        (size.count * factor(size.unit), Some(size.unit)),
-        (bytes, Unit::VARIANTS.iter().copied().filter(|unit| bytes % factor(*unit) == 0).max_by_key(|unit| factor(*unit))),
-        "`{}` states its bytes in the largest unit dividing them",
-        size
-    );
+fn size_text_preserves_any_byte_count(bytes: u64) {
+    let text = Size::largest(bytes).to_string();
+    prop_assert_eq!(parsed(&text), Ok(bytes), "{text}");
 }
 ```
 
-`Size::largest` states bytes as a count in the largest unit dividing them, `Unit::VARIANTS` comes from `strum::VariantArray`, and `factor` writes each unit's definition apart from the code under test:
-- Round trips pass on a degenerate output (every size rendered in bytes), so a relation stating the output's form joins each one
+The unit scales come from the binary unit definitions. A nonzero low digit makes the count indivisible by 1024, so multiplying by the chosen scale makes that unit maximal by construction. Add explicit rows for zero, exact thresholds, and the largest supported count. The round trip draws from the full input domain. The first property detects a selector that always returns bytes.
+
 - Arguments take `#[strategy = <expr>]` or draw `any::<T>()`, and a failure prints them as `<Function>Args { <argument>: .. }`
 - `#[property_test]` adds `#[test]` itself, and a second `#[test]` registers the test twice
 - `prop_assert!` forms return a failed case, and `?` lifts any `Error` into one through proptest's blanket `From`
 - Answers hard to compute are drawn first and recovered from an input built from them (a polynomial from its roots), in place of a second solver
-- `approx` macros compare arrays, slices, `Vec`, tuples, `Option`, and `Result` whole, so one `prop_assert!(relative_eq!(..))` holds a float result
+- Use `prop_assert!(relative_eq!(..))` for approximate equality over floats and supported containers. `Result<T, E>` requires both branches to implement the comparison. Use a typed error assertion when errors have exact equality
 - Syntax `syn` cannot parse (`gen` forms) sits in a function the body calls, as `#[property_test]` and `#[rstest]` refuse it with an unrelated error
 
 Bodies rebuild each form on the left to the form beside it:
@@ -67,7 +68,7 @@ Strategies draw the domain type itself and build only valid inputs, as each filt
 
 - `prop_oneof!` arms run from simplest to widest, as a failure shrinks toward earlier arms
 - `prop_filter` and `prop_filter_map` reject locally and `prop_assume!` globally, each for a domain no generating form reaches
-- Strategies shaped onto named classes (limits, collisions) take a test finding each class in a `TestRunner::deterministic()` sample
+- Give a boundary that must run on every invocation a named example or a separate property with its own strategy
 - Set and map strategies redraw each colliding element as a local reject, so an element domain smaller than the minimum size aborts the test
 - Types the test crate declares derive `Arbitrary` through `proptest-derive`, each `#[proptest(..)]` expression a quoted string
 - Derived impls name `proptest` by that crate name, so the test crate depends on it directly
@@ -87,8 +88,8 @@ Configuration comes from the test, the environment, or `.cargo/config.toml`:
 - `config = ProptestConfig::with_cases(<n>)` on `#[property_test]` sets the case count, other fields updating over it
 - Fields a test leaves unstated read their `PROPTEST_<FIELD>` variable, a fixed `PROPTEST_RNG_SEED` repeating every draw of a run
 - Stated fields beat their variable under `#[property_test]`, and `proptest!` and `prop_state_machine!` apply each set variable over them
-- `PROPTEST_DISABLE_FAILURE_PERSISTENCE` (any value) in `.cargo/config.toml` `[env]` turns off seed files, as they replay cases no reader reviews
-- Failures print their shrunk input, which becomes a `#[case]` row beside the property
+- `PROPTEST_DISABLE_FAILURE_PERSISTENCE` (any value) in `.cargo/config.toml` `[env]` turns off seed files for suites that keep shrunk regressions as named cases
+- Record the shrunk input as a `#[case]` row when it represents a behavior the suite should always exercise
 - Random fixture data outside proptest comes from `rand::rngs::ChaCha8Rng::seed_from_u64(<seed>)`, as `StdRng` can change its stream in any release
 
 ## [04]-[MODELS]
@@ -99,6 +100,7 @@ Configuration comes from the test, the environment, or `.cargo/config.toml`:
 #[derive(Debug, Clone)]
 enum Step {
     Reserve(u64),
+    Refuse(u64),
     Release(u64),
 }
 
@@ -108,13 +110,32 @@ impl ReferenceStateMachine for Held {
     type State = u64;
     type Transition = Step;
 
-    fn init_state() -> BoxedStrategy<u64> { Just(0).boxed() }
+    fn init_state() -> BoxedStrategy<u64> {
+        Just(0).boxed()
+    }
 
-    fn transitions(held: &u64) -> BoxedStrategy<Step> { prop_oneof![(0..=CAPACITY - held + 1).prop_map(Step::Reserve), (0..=held + 1).prop_map(Step::Release)].boxed() }
+    fn transitions(held: &u64) -> BoxedStrategy<Step> {
+        let left = CAPACITY - held;
+        prop_oneof![
+            (0..=left).prop_map(Step::Reserve),
+            Just(Step::Refuse(left + 1)),
+            (0..=held + 1).prop_map(Step::Release),
+        ]
+        .boxed()
+    }
+
+    fn preconditions(held: &u64, step: &Step) -> bool {
+        match *step {
+            Step::Reserve(asked) => asked <= CAPACITY - held,
+            Step::Refuse(asked) => asked > CAPACITY - held,
+            Step::Release(_) => true,
+        }
+    }
 
     fn apply(held: u64, step: &Step) -> u64 {
         match *step {
-            Step::Reserve(asked) => held.checked_add(asked).filter(|next| *next <= CAPACITY).unwrap_or(held),
+            Step::Reserve(asked) => held + asked,
+            Step::Refuse(_) => held,
             Step::Release(freed) => held.saturating_sub(freed),
         }
     }
@@ -126,20 +147,25 @@ impl StateMachineTest for Ledger {
     type SystemUnderTest = Budget;
     type Reference = Held;
 
-    fn init_test(_: &u64) -> Budget { Budget { capacity: CAPACITY, held: 0 } }
+    fn init_test(_: &u64) -> Budget {
+        Budget::new(CAPACITY)
+    }
 
-    fn apply(budget: Budget, held: &u64, step: Step) -> Budget {
+    fn apply(mut budget: Budget, held: &u64, step: Step) -> Budget {
         match step {
-            Step::Reserve(asked) => budget
-                .reserved(asked)
-                .inspect_err(|refusal| assert_eq!(*refusal, Refusal { asked, left: CAPACITY - held }, "{asked} asked with {held} held after the step"))
-                .unwrap_or(budget),
-            Step::Release(freed) => budget.released(freed),
+            Step::Reserve(asked) => assert_eq!(budget.try_reserve(asked), Ok(()), "reserve {asked}"),
+            Step::Refuse(asked) => assert_eq!(
+                budget.try_reserve(asked),
+                Err(Refusal { asked, left: CAPACITY - held }),
+                "reserve {asked} with {held} held",
+            ),
+            Step::Release(freed) => budget.release(freed),
         }
+        budget
     }
 
     fn check_invariants(budget: &Budget, held: &u64) {
-        assert_eq!(budget.held, *held, "held bytes equal the model's");
+        assert_eq!(budget.remaining(), CAPACITY - held);
     }
 }
 
@@ -149,12 +175,12 @@ prop_state_machine! {
 }
 ```
 
-`Budget` holds a `capacity` and the bytes `held`, `reserved(&self, ..)` returns the next budget or a `Refusal` naming the bytes asked and left, and `CAPACITY` is a `u64` const:
-- `transitions` draws from the model's state, each amount reaching one past what the state allows, where a refusal or a saturation occurs
+`Budget::try_reserve` updates the owned budget on success or returns `Refusal` with the amount requested and remaining. Release saturates at an empty budget. `CAPACITY` is a fixed `u64` below `u64::MAX`. Each step checks the response and the model compares remaining capacity through the public accessor, including after a refusal.
+
+- `transitions` builds accepted reservations and requests just outside the current capacity as distinct cases with different expected outcomes
 - `StateMachineTest::apply` receives the model's state after the step, and `check_invariants` runs on the initial state and after every step
 - Model steps return the next state by value (`Model { field, ..state }`), collection fields through a persistent map's `update` (`imbl::OrdMap`)
-- Refusable model steps compute `Option<State>` (`fn <step>(&self, ..) -> Option<Self>` on a record), which `apply` reads through `.unwrap_or(state)`
 - `StateMachineTest` takes a unit type local to the test crate, as the orphan rule refuses an impl for the production type there
 - Hooks report a broken postcondition by panicking, as `apply` and `check_invariants` return no result
-- `preconditions` refuses a drawn step as a local reject, so `transitions` draws from the state in place of a precondition filtering its draws
+- Draw legal steps from the current state. Declare state-dependent preconditions for shrink replay, since shrinking or removing an earlier step can change whether a later request fits
 - Sequence ranges start at 1, as a drawn length of 0 overflows in a debug build
