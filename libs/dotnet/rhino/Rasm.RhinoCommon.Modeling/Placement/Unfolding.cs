@@ -49,9 +49,8 @@ public sealed record UnfoldedMesh(Mesh Source, Mesh Flat, Seq<Plane> Frames, Seq
                      Lifted(held[0], stack.Mesh, point, stack.Gap).ToFin(Fault.Of(RhinoReason.Missing, point, index))))))
              let drawn = cut.Sources.Zip(lines).ToLookup(static row => row.First[0], static row => row.Second)
              from laid in Scopes.Transfer(sheet.Map((_, index) =>
-                 (from pieces in Scopes.Acquired(Calls.Many<Curve>(() => drawn[index].Select(static points => new PolylineCurve(points)), minimum: 0))
-                  from joined in new CurveCombination.Joined().Run(conditions, pieces)
-                  select joined).Bracket()))
+                 Scopes.Acquired(Calls.Many<Curve>(() => drawn[index].Select(static points => new PolylineCurve(points)), minimum: 0))
+                  .Bind(pieces => new CurveCombination.Joined().Run(conditions, pieces)).Bracket()))
              select Shapes<Curve>.Sourced(laid.Map(static joined => joined.Values), static curves => new Shapes<Curve>(curves))).Bracket());
 
     private IO<(Mesh Mesh, double Gap)> Stacked(Conditions conditions, Mesh source) {

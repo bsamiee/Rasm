@@ -120,13 +120,12 @@ public sealed record SurfaceEdges : IOperation<GeometryBase, EdgeLines> {
     }
 
     private static Fin<Seq<EdgeSide>> Sides(BrepEdge edge, double middle, double outward)
-        => from inward in Fault.Unless(edge.Get3dVectorsIntoFaces(middle, out Vector3d[] vectors, out _), RhinoReason.Declined, edge.EdgeIndex).Map(_ => vectors)
-           from sides in Calls.Each(toSeq(edge.TrimIndices()), (index, at) => {
+        => Fault.Unless(edge.Get3dVectorsIntoFaces(middle, out Vector3d[] vectors, out _), RhinoReason.Declined, edge.EdgeIndex)
+           .Bind(_ => Calls.Each(toSeq(edge.TrimIndices()), (index, at) => {
                BrepTrim trim = edge.Brep.Trims[index];
                return Fault.Unless(trim.GetTrimParameter(middle, out double parameter), RhinoReason.Declined, edge.EdgeIndex, at).Map(_ => {
                    Point3d uv = trim.PointAt(parameter);
-                   return new EdgeSide(trim.Face.FaceIndex, outward * trim.Face.OrientedNormalAt(uv.X, uv.Y), inward[at]);
+                   return new EdgeSide(trim.Face.FaceIndex, outward * trim.Face.OrientedNormalAt(uv.X, uv.Y), vectors[at]);
                });
-           })
-           select sides;
+           }));
 }

@@ -27,10 +27,8 @@ public sealed record Curvature {
         => Calls.OnGeometry([shape], shape switch {
             SubD subd => IO.lift(() => Calls.Each(points, (point, index) => Fault.Unless(subd.ClosestPoint(point, out _, out SubDComponentParameter on), RhinoReason.Declined, point, index).Map(_ => on)))
                 .Bind(places => At(subd, places)),
-            Mesh mesh => (
-                from sampled in Scopes.Captured(Vertices(mesh), static read => read.Vertices.Somes().AsEnumerable())
-                from found in Scopes.Transfer(points.Map(point => IO.lift(() => Blended(sampled.Vertices, mesh, mesh.ClosestMeshPoint(point, 0d)))))
-                select found).Bracket(),
+            Mesh mesh => Scopes.Captured(Vertices(mesh), static read => read.Vertices.Somes().AsEnumerable())
+                .Bind(sampled => Scopes.Transfer(points.Map(point => IO.lift(() => Blended(sampled.Vertices, mesh, mesh.ClosestMeshPoint(point, 0d)))))).Bracket(),
             Surface surface and not (BrepFace or Extrusion) => At(conditions, surface, points.Map(static GeometryAddress (point) => point)),
             _ => BrepConversion.Scoped(shape).Bind(brep => Scopes.Transfer(points.Map((point, index) => IO.lift(() =>
                 from face in brep.ClosestPoint(point, out _, out ComponentIndex component, out _, out _, 0d, out _)

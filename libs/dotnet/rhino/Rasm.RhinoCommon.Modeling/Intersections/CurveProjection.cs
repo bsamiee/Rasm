@@ -80,9 +80,8 @@ public sealed record CurveProjection(Operand Onto) : IOperation<Seq<Curve>, Proj
            from boxes in IO.lift(() => guides.Map(static guide => guide.Shape.GetBoundingBox(accurate: false)).Strict())
            from parts in IO.lift(() => Calls.Each(curves, (curve, _) => Nearest(tolerance, curve, guides.Map(static guide => guide.Shape).Strict(), boxes, token)))
            from pulled in Gathered(parts.Map((spans, source) => spans.Map(part => (source, guides[part.Guide].Target, (
-               from piece in part.Span == curves[source].Domain ? IO.pure(curves[source]) : Scopes.Acquired(Calls.Of(() => curves[source].Trim(part.Span)))
-               from made in Pulled(tolerance, piece, guides[part.Guide].Shape)
-               select made).Bracket()))).Flatten().Strict())
+               part.Span == curves[source].Domain ? IO.pure(curves[source]) : Scopes.Acquired(Calls.Of(() => curves[source].Trim(part.Span))))
+               .Bind(piece => Pulled(tolerance, piece, guides[part.Guide].Shape)).Bracket()))).Flatten().Strict())
            select pulled;
 
     private IO<Seq<Curve>> Pulled(double tolerance, Curve curve, GeometryBase guide)

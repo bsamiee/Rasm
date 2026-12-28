@@ -130,11 +130,10 @@ public closed record BrepEdit : GeometryEdit {
                    from inside in IO.lift(face.InteriorPoint)
                    from normal in IO.lift(() => Fault.Unless(face.ClosestPoint(inside, out double u, out double v), RhinoReason.Declined, Face).Map(_ => face.OrientedNormalAt(u, v)))
                    from pushed in !ExtendNeighbors ? Extruded(conditions, brep, face, inside, normal) : (
-                       from flat in IO.lift(() => Face.Cons(toSeq(face.AdjacentFaces())).Filter(at => !brep.Faces[at].IsPlanar(tolerance)).Strict() is { IsEmpty: false } curved
+                       IO.lift(() => Face.Cons(toSeq(face.AdjacentFaces())).Filter(at => !brep.Faces[at].IsPlanar(tolerance)).Strict() is { IsEmpty: false } curved
                            ? Fault.Of(RhinoReason.Mismatched, (nameof(ExtendNeighbors), Curved: curved))
                            : Fin.Succ(unit))
-                       from extended in Calls.Of(() => brep.PushPullExtend(Face, Transform.Translation(Distance * normal) * Placement, tolerance))
-                       select extended)
+                       >> Calls.Of(() => brep.PushPullExtend(Face, Transform.Translation(Distance * normal) * Placement, tolerance)))
                    select pushed;
         }
 

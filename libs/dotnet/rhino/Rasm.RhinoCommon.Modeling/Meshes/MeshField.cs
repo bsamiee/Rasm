@@ -56,23 +56,19 @@ public sealed record MeshField {
 
     public static IO<MeshField> Of(Mesh mesh, MeshVertexSpace space, ScalarField field)
         => Operations.Detached(Seq(mesh), held =>
-            from token in cancelToken
-            from sampled in IO.lift(() => {
+            cancelToken.Bind(token => IO.lift(() => {
                 Point3d[] points = held[0].Vertices.ToPoint3dArray();
                 MeshTopologyVertexList places = held[0].TopologyVertices;
                 double[] values = [.. ParallelEnumerable.Range(0, space.Count(held[0])).AsOrdered().WithCancellation(token)
                     .Select(index => field.Distance(points[space == MeshVertexSpace.Vertex ? index : places.MeshVertexIndices(index)[0]].ToVector3D()))];
                 return Validated(mesh, space, toSeq(values));
-            })
-            select sampled);
+            })));
 
     [Description("The area nearest each vertex, in square units of the model. Over all vertices it adds up to the area of the mesh, a quad taken as two triangles")]
     public static IO<MeshField> Areas(Mesh mesh, MeshVertexSpace space)
         => Operations.Detached(Seq(mesh), held =>
             from body in IO.lift(() => Body(held[0]))
-            from parts in (from shapes in Scopes.Acquired(MeshShape.Prepared([body]))
-                           from read in shapes[0].Areas()
-                           select read).Bracket()
+            from parts in Scopes.Acquired(MeshShape.Prepared([body])).Bind(static shapes => shapes[0].Areas()).Bracket()
             from field in IO.lift(() => Validated(mesh, space, Summed(held[0], space, body.Triangles.Span, parts.Span)))
             select field);
 
@@ -124,12 +120,10 @@ public sealed record MeshField {
 
     public IO<Seq<Option<double>>> Sampled(Seq<Point3d> points, Option<double> within = default)
         => OnSource((mesh, token) =>
-            from reach in IO.lift(Closest.Reach(within))
-            from samples in IO.lift(() => Calls.Each(points, (point, index) => {
+            IO.lift(Closest.Reach(within)).Bind(reach => IO.lift(() => Calls.Each(points, (point, index) => {
                 token.ThrowIfCancellationRequested();
                 return Fault.Unless(point.IsValid, RhinoReason.Invalid, point, index).Map(_ => Optional(mesh.ClosestMeshPoint(point, reach)).Bind(Interpolated));
-            }))
-            select samples);
+            }))));
 
     private Option<double> Interpolated(MeshPoint point) {
         MeshFace face = point.Mesh.Faces[point.FaceIndex];

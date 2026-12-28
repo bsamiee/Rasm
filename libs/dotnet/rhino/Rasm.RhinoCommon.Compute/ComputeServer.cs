@@ -172,9 +172,7 @@ public sealed class ComputeServer(Uri endpoint) {
         ComputeRequirements wanted = asked.Wanted(posts.Max(static post => post.Rhino));
         string address = asked.Address(posts.Count > 1);
         byte[] json = posts is [var only] ? only.Json : Joined(posts);
-        return (from fit in met(wanted)
-                from reply in Exchanged(HttpMethod.Post, address, json, posts[0].Label)
-                select reply).Bind(reply => asked.Shortens && reply.Status is HttpStatusCode.BadRequest
+        return (met(wanted) >> Exchanged(HttpMethod.Post, address, json, posts[0].Label)).Bind(reply => asked.Shortens && reply.Status is HttpStatusCode.BadRequest
                     ? IO.lift(() => asked.Encode(asked.RhinoVersion, arg2: true)).Bind(full => Exchanged(HttpMethod.Post, address, full.Json, posts[0].Label))
                     : IO.pure(reply)).Bind(whole => Divided(posts, whole, met))
             | @catch(static error => !error.IsCancellation, error => IO.pure(posts.Map(post => (post.Index, Fin.Fail<Answer>(error))).Strict()));

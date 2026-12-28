@@ -48,10 +48,9 @@ public sealed record CageLattice {
         => Seq(r, s, t).Traverse(static axis => Uniform(axis)).As().Bind(axes => AtRest(Placed(box, axes), axes));
 
     private static Fin<KnotVector> Uniform((int Degree, int Points) axis)
-        => from spans in Fault.Ensure(axis.Points - axis.Degree, static count => count > 0, RhinoReason.OutOfRange)
-           from knots in KnotVector.Clamped(axis.Degree, toSeq(Enumerable.Range(0, spans + 1)).Map(index => index / (double)spans).Strict())
-               .MapFail(error => Fault.Contextualize(error, RhinoReason.OutOfRange, axis))
-           select knots;
+        => Fault.Ensure(axis.Points - axis.Degree, static count => count > 0, RhinoReason.OutOfRange)
+           .Bind(spans => KnotVector.Clamped(axis.Degree, toSeq(Enumerable.Range(0, spans + 1)).Map(index => index / (double)spans).Strict())
+               .MapFail(error => Fault.Contextualize(error, RhinoReason.OutOfRange, axis)));
 
     private static Transform Placed(Box box, Seq<KnotVector> axes)
         => Transform.Translation(axes[0].Domain.Start, axes[1].Domain.Start, axes[2].Domain.Start)

@@ -13,9 +13,8 @@ public sealed partial class SurfaceMapping {
     public static readonly SurfaceMapping Pushup = new(static (surface, curve, span, tolerance) => Calls.Many<Curve>(() => [surface.Pushup(curve, tolerance, span)]));
     public static readonly SurfaceMapping Pullback = new(static (surface, curve, span, tolerance) => Calls.Many<Curve>(() => [surface.Pullback(curve, tolerance, span)]));
     public static readonly SurfaceMapping PullToFace = new(static (surface, curve, span, tolerance) => surface is BrepFace face
-        ? (from piece in span == curve.Domain ? IO.pure(curve) : Scopes.Acquired(Calls.Of(() => curve.Trim(span)))
-           from pulled in Calls.Many(() => Curve.PullToBrepFace(piece, face, tolerance))
-           select pulled).Bracket()
+        ? (span == curve.Domain ? IO.pure(curve) : Scopes.Acquired(Calls.Of(() => curve.Trim(span))))
+           .Bind(piece => Calls.Many(() => Curve.PullToBrepFace(piece, face, tolerance))).Bracket()
         : IO.fail<Seq<Curve>>(Fault.Of(RhinoReason.Mismatched, (surface.ObjectType, ComponentIndexType.BrepFace))));
 
     [UseDelegateFromConstructor]

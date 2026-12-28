@@ -398,13 +398,12 @@ public sealed record Crossing(Option<Operand> Other = default) : IOperation<Oper
 
     private IO<T> Predicate<T>(Conditions conditions, Operand subject, Func<Seq<Mesh>, IEnumerable<Mesh>?, TextLog, CancellationToken, (bool Found, T Result)> read)
         => OnMeshes(conditions, subject, (first, second, token) =>
-            from built in IO.lift(() => Native.Available ? SpatialSearch.Indexed([.. first, .. second.IfNone([])], token) : unit)
-            from answer in IO.lift(Fin<T> () => {
+            IO.lift(() => Native.Available ? SpatialSearch.Indexed([.. first, .. second.IfNone([])], token) : unit)
+            >> IO.lift(Fin<T> () => {
                 using TextLog log = new();
                 (bool found, T result) = read(first, second.Map(static meshes => meshes.AsEnumerable()).ValueUnsafe(), log, token);
                 return token.IsCancellationRequested ? Errors.Cancelled : found ? result : Conversions.Unreported(log.ToString()).Map(_ => result);
-            })
-            select answer);
+            }));
 
     private IO<Seq<Contact>> Near(Conditions conditions, Operand subject, double clearance, Option<int> most)
         => OnMeshes(conditions, subject, (first, second, token) => {

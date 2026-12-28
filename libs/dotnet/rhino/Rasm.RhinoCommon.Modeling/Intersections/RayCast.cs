@@ -66,7 +66,7 @@ public sealed record RayCast(IterableNE<Ray3d> Rays) {
                         .Filter(static direction => direction.IsValid && !direction.IsZero)
                         .Map(direction => new Ray3d(found.Point + direction * (tolerance / direction.Length), direction))),
                     Hits: row.First.Hits + hit.ToSeq())),
-                None: () => Fin.Succ(row.First))));
+                None: () => row.First)));
 
         Fin<Option<RayHit>> Struck(Ray3d ray, Seq<double> parameters, Seq<RayHit> hits) {
             Option<(double Parameter, int Row)> nearest = parameters.Map(static (parameter, index) => (Parameter: parameter, Row: index))

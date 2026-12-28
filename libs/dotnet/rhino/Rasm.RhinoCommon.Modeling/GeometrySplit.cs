@@ -226,7 +226,7 @@ public closed record GeometrySplit : IOperation<GeometryBase, SplitShapes<Geomet
             | @catch(static error => error.Only(RhinoReason.Missing, RhinoReason.Declined), _ => held[0].AsReadOnlyListOfPoints()
                 .Select(point => plane.DistanceTo(point) > 0d).Distinct().Take(2).ToArray() switch {
                     [] => IO.pure(new SplitShapes<PointCloud>()),
-                    [true] => Calls.Copied(held[0]).Map(static copy => new SplitShapes<PointCloud>() { CutAway = [copy] }),
+                    [true] => Calls.Copied(held[0]).Map(static copy => new SplitShapes<PointCloud> { CutAway = [copy] }),
                     [false] => Calls.Copied(held[0]).Map(static copy => new SplitShapes<PointCloud>(copy)),
                     _ => IO.fail<SplitShapes<PointCloud>>(Fault.Of(RhinoReason.Declined, plane)),
                 })));

@@ -159,12 +159,11 @@ public readonly union WriteFormat(
         => Fault.Unless(host.OptionsDictionary.ReplaceContentsWith(options), RhinoReason.Declined, options.Name);
 
     private static IO<DocumentSave> Direct(FileWriteOptions options, RhinoDoc doc, FilePath path, DocumentFile file, Func<WriteFileResult> write)
-        => (from stated in Scopes.Changed(
+        => (Scopes.Changed(
                 () => (options.SuppressDialogBoxes, options.WriteSelectedObjectsOnly),
                 held => (options.SuppressDialogBoxes, options.WriteSelectedObjectsOnly) = held,
                 (!file.Dialogs, file.Objects.IsNone && options.WriteSelectedObjectsOnly))
-            from written in IO.lift(() => Answered(write(), path).Map(_ => DocumentSave.Succeeded(doc, path, file)))
-            select written).Bracket();
+            >> IO.lift(() => Answered(write(), path).Map(_ => DocumentSave.Succeeded(doc, path, file)))).Bracket();
 
     private static Fin<Unit> Answered(WriteFileResult result, FilePath path)
         => Conversions.Known(result).Bind(known => known switch {

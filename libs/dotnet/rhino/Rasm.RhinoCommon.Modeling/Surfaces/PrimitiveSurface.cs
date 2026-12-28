@@ -32,11 +32,10 @@ public sealed record PrimitiveSurface : IOperation<GeometricPrimitive, Shapes<Su
         return stations.Zip(stations.Tail).Map(static part => (Start: part.First, End: part.Second))
             .Filter(part => region.Outer.At(0.5 * (part.Start + part.End)).X > 0d)
             .Map(part => Facing(
-                (from edge in Scopes.Acquired(Calls.Of(() => region.Outer.Drawn(section, part)))
-                 from made in inner is Profile.Round { Radius: 0d, Center: var center }
+                Scopes.Acquired(Calls.Of(() => region.Outer.Drawn(section, part)))
+                 .Bind(edge => inner is Profile.Round { Radius: 0d, Center: var center }
                      ? Calls.Of(() => Surface.CreateExtrusionToPoint(edge, section.PointAt(center.X, center.Y)))
-                     : Scopes.Acquired(Calls.Of(() => inner.Drawn(section, part))).Bind(other => Calls.Of<Surface>(() => NurbsSurface.CreateRuledSurface(edge, other)))
-                 select made).Bracket(),
+                     : Scopes.Acquired(Calls.Of(() => inner.Drawn(section, part))).Bind(other => Calls.Of<Surface>(() => NurbsSurface.CreateRuledSurface(edge, other)))).Bracket(),
                 side => side.NormalAt(side.Domain(0).Mid, side.Domain(1).Mid) * region.Direction(turn, Vector2d.Zero, facing) < 0d));
     }
 
