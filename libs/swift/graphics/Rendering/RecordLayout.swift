@@ -2,7 +2,7 @@ internal import Algorithms
 internal import Containers
 @unsafe @preconcurrency internal import Metal
 package import ParametersLayout
-package import ShadingLayout
+internal import ShadingLayout
 internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------

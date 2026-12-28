@@ -8,7 +8,7 @@ let workspace = URL(filePath: "../../../..", directoryHint: .isDirectory, relati
 let workspaceIdentity = (workspace.pathExtension == "git" ? workspace.deletingPathExtension() : workspace).lastPathComponent
 
 let products = [
-    "ChartsLayout", "Color", "Effects", "EffectsLayout", "Fixtures", "Imaging", "ImagingLayout", "ReconstructionLayout", "Rendering", "ShadingLayout", "SimulationLayout", "Vector", "VectorLayout",
+    "ChartsLayout", "Color", "Effects", "EffectsLayout", "Fixtures", "Imaging", "ImagingLayout", "ParametersLayout", "ReconstructionLayout", "Rendering", "ShadingLayout", "SimulationLayout", "Vector", "VectorLayout",
     "Viewport", "ViewportLayout"
 ]
 

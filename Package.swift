@@ -235,7 +235,7 @@ let exported: [(target: Target, suite: Suite?)] = [
                 "Concurrency", "Containers", "Denoising", "Encoding", "ParametersLayout", "SchedulingLayout", "ShadingLayout", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "DequeModule", "HashTreeCollections",
                 "MemberwiseInit", "OrderedCollections", "Tagged"
             ], exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["InterfaceDigestPlugin", "MetalShaderPlugin", "PresetsPlugin"]),
-        Suite(["Concurrency", "ParametersLayout", "ShadingLayout", "Tagged"], metal: ["Concurrency", "Imaging", "ParametersLayout", "SchedulingLayout", "ShadingLayout", "AsyncAlgorithms"])
+        Suite(["Concurrency", "ShadingLayout", "Tagged"], metal: ["Concurrency", "Imaging", "SchedulingLayout", "ShadingLayout", "AsyncAlgorithms"])
     ),
     (
         library(
@@ -314,7 +314,7 @@ let exported: [(target: Target, suite: Suite?)] = [
             ], swift: resourceSwiftSettings),
         Suite(
             [
-                "Concurrency", "Desktop", "Effects", "EffectsLayout", "Encoding", "Files", "Interface", "Keyboard", "ParametersLayout", "Pointer", "Processes", "Rendering", "ShadingLayout", "Trackpad", "WindowServer", "AsyncAlgorithms", "CasePaths",
+                "Concurrency", "Desktop", "Effects", "EffectsLayout", "Encoding", "Files", "Interface", "Keyboard", "Pointer", "Processes", "Rendering", "ShadingLayout", "Trackpad", "WindowServer", "AsyncAlgorithms", "CasePaths",
                 "CasePathsCore", "IdentifiedCollections", "OrderedCollections", "PropertyBased", "Tagged"
             ], metal: ["Color", "Desktop", "Effects", "Interface", "Rendering", "WindowServer"])
     ),
@@ -399,7 +399,7 @@ let exported: [(target: Target, suite: Suite?)] = [
             ], exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin", "PresetsPlugin"]),
         Suite(
             ["Color", "EffectsLayout", "Imaging", "ImagingLayout", "Interface", "Rendering", "SimulationLayout", "Tagged"],
-            metal: ["Color", "Concurrency", "EffectsLayout", "Imaging", "ImagingLayout", "ParametersLayout", "Rendering", "ShadingLayout", "SimulationLayout", "Vector", "VectorLayout"])
+            metal: ["Color", "Concurrency", "EffectsLayout", "Imaging", "ImagingLayout", "Rendering", "ShadingLayout", "SimulationLayout", "Vector", "VectorLayout"])
     ),
     (
         library(

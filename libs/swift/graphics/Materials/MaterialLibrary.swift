@@ -6,7 +6,6 @@ public import OrderedCollections
 public import ParametersLayout
 public import Rendering
 public import SchedulingLayout
-public import ShadingLayout
 internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
