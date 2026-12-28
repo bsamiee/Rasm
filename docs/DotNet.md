@@ -299,7 +299,7 @@ Facts the files cannot show:
 Graph evaluation:
 - `MsbuildAnalyzer` evaluates projects in one process, using the SDK MSBuild Locator resolves from the workspace root
 - Plugins of one graph share each project's evaluation, and a failed evaluation runs again on the next request
-- Workspaces holding its source publish it once per SDK, platform and source digest beside Nx's shared cache, where every checkout finds it
+- Workspaces holding its source publish it once per SDK, platform and source digest beside Nx's shared cache, where every checkout finds it, and hash that source into each build and pack, which report through its logger
 - Every other workspace, suite fixtures included, runs `msbuild/dist/`, the output of `MsbuildAnalyzer:build` that the package ships
 - `RunAnalyzers=false` drops source references to `Taraz.CSharp` and `Taraz.Rhino` from the first build, so a broken analyzer leaves the graph intact
 - `NX_DOTNET_PROJECT_GRAPH_TIMEOUT` sets one deadline in seconds for that build and the evaluation

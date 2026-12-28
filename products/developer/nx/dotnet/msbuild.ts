@@ -87,6 +87,7 @@ const MSBuild = {
             const errors = new Map(evaluationErrors);
             const environment = environmentOf(evaluatedAnswers.flatMap(([, { lookups }]) => lookups.variables));
             return {
+                program: analyzer.program.map((sources) => posix.join('{workspaceRoot}', sources)),
                 stamp: (answer: typeof Answer.Type, file: string, { files: read = [], listings = [], installed = [] }: Partial<Record.ReadonlyRecord<'files' | 'listings' | 'installed', readonly string[]>> = {}) => {
                     const own = track(answer, file);
                     return { ...own, sources: [...own.sources, ...read.map(escapeGlob)], listings: [...own.listings, ...listings.map(escapeGlob)], installed: [...own.installed, ...installed], environment };

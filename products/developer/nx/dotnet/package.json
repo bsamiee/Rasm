@@ -14,7 +14,7 @@
     "type": "module",
     "sideEffects": false,
     "imports": {
-        "#/*.dll": "./*.dll",
+        "#/*.csproj": "./*.csproj",
         "#/*": "./*.ts"
     },
     "exports": {

@@ -58,7 +58,7 @@ const it = test
         vi.resetModules();
         vi.doMock(import('node:url'), async (actual) => {
             const url = await actual();
-            return { ...url, fileURLToPath: (location: string | URL) => url.fileURLToPath(location).replace(/^.*[\/\\](?=dist[\/\\]MsbuildAnalyzer\.dll$)/v, `${join(workspace.root, 'analyzer')}${sep}`) };
+            return { ...url, fileURLToPath: (location: string | URL) => url.fileURLToPath(location).replace(/^.*[\/\\](?=MsbuildAnalyzer\.csproj$)/v, `${join(workspace.root, 'analyzer')}${sep}`) };
         });
         onTestFinished(() => vi.doUnmock('node:url'));
         vi.stubEnv('NX_CACHE_DIRECTORY', join(workspace.root, '.cache/nx'));

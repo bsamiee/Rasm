@@ -42,7 +42,7 @@ const plugin = Plugin({
         const [{ MSBuild }, { MsbuildAnalyzer }] = yield* Effect.promise(() => Promise.all([import('#/msbuild'), import('#/msbuild-analyzer')]));
         const solutions = context.configFiles.filter((file) => !isProject(file));
         const evaluation = yield* MSBuild.evaluate(context);
-        const { stamp } = evaluation;
+        const { program, stamp } = evaluation;
         const buildWeight = Option.getOrElse(yield* MsbuildAnalyzer.maxCpuCount, () => context.cores);
         const compilerCache = context.env(COMPILER_CACHE).pipe(
             Option.map((folder) => NxWorkspace.relativize(context.workspaceRoot, folder)),
@@ -200,7 +200,7 @@ const plugin = Plugin({
                             ...command(buildConfiguration),
                         })),
                         cache: true,
-                        inputs: hashed,
+                        inputs: [...hashed, ...program],
                     });
                     const supportsFormatting = posix.extname(node.file).toLowerCase() !== '.fsproj';
                     const nested = closure.filter(({ root }) => root !== node.root && NxWorkspace.isContained(posix.relative(node.root, root))).map(({ root }) => `${root}/`);

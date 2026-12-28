@@ -18,8 +18,8 @@ import which from 'which';
 
 const ENVIRONMENT = { DOTNET_CLI_USE_MSBUILD_SERVER: '0', MSBUILDDISABLENODEREUSE: '1', DOTNET_EnableDiagnostics_IPC: '0', DOTNET_EnableDiagnostics_Debugger: '0' } as const;
 const MAX_CPU_COUNT = 'NX_DOTNET_MAX_CPU_COUNT';
-const PACKAGED = fileURLToPath(import.meta.resolve('#/msbuild/dist/MsbuildAnalyzer.dll'));
-const PROJECT = format({ dir: dirname(dirname(PACKAGED)), name: parse(PACKAGED).name, ext: '.csproj' });
+const PROJECT = fileURLToPath(import.meta.resolve('#/msbuild/MsbuildAnalyzer.csproj'));
+const PACKAGED = format({ dir: join(dirname(PROJECT), 'dist'), name: parse(PROJECT).name, ext: '.dll' });
 const SDK_ROW = /^(?<version>\S+) \[(?<folder>.+)\]$/gmv;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -45,9 +45,10 @@ const locateEvaluator = Effect.fnUntraced(function* (workspaceRoot: string) {
     const folder = NxWorkspace.relativize(workspaceRoot, cwd);
     const [packaged, source] = yield* Effect.all([fs.exists(PACKAGED), fs.exists(PROJECT)], { concurrency: 'unbounded' });
     const editable = source && NxWorkspace.isContained(folder);
-    const shipped = packaged ? Effect.succeed({ dotnet, binary: PACKAGED, sources: [], installed: [PACKAGED] }) : missing(NxWorkspace.relativize(workspaceRoot, PACKAGED));
+    const shipped = packaged ? Effect.succeed({ dotnet, binary: PACKAGED, program: Array.empty<string>(), sources: Array.empty<string>(), installed: [PACKAGED] }) : missing(NxWorkspace.relativize(workspaceRoot, PACKAGED));
     const published = Effect.gen(function* () {
-        const sources = [posix.join(escapeGlob(folder), '{*.csproj,**/*.cs,**/*.props,**/*.targets,packages.lock.json}'), ...settingsGlobs(folder), '.config/dotnet/*.{props,targets,globalconfig}', '**/buildTransitive/*.{props,targets}'];
+        const program = [posix.join(escapeGlob(folder), '{*.csproj,**/*.cs,**/*.props,**/*.targets,packages.lock.json}')];
+        const sources = [...program, ...settingsGlobs(folder), '.config/dotnet/*.{props,targets,globalconfig}', '**/buildTransitive/*.{props,targets}'];
         const options = ['-property:RunAnalyzers=false'];
         const [host, sdk, digest] = yield* Effect.all([fs.realPath(dotnet), Cache.get(sdkVersions, workspaceRoot), Effect.promise(() => hashWithWorkspaceContext(workspaceRoot, sources))], { concurrency: 'unbounded' });
         const store = join(dirname(sharedDataDirectory(workspaceRoot, 'cache')), parse(PROJECT).name);
@@ -91,7 +92,7 @@ const locateEvaluator = Effect.fnUntraced(function* (workspaceRoot: string) {
             yield* Effect.forEach(entries, (name) => fs.remove(join(store, name), { recursive: true, force: true }), { discard: true });
         });
         yield* needsSync ? NxRuntime.lock(join(store, 'lock')).pipe(Effect.andThen(Effect.when(Effect.scoped(publish), absent)), Effect.andThen(prune), Effect.scoped) : Effect.void;
-        return { dotnet, binary, sources, installed: [] };
+        return { dotnet, binary, program, sources, installed: [] };
     });
     return yield* editable ? Effect.scoped(published) : shipped;
 });
