@@ -253,8 +253,18 @@ class SurfaceState(msgspec.Struct, frozen=True, kw_only=True):
 
     def replaced(self, body: Substance, solid: Solid, /) -> Self:
         """Makes the body of another substance, and keeps its place, its pieces and its relief."""
-        bare = {name: getattr(_BARE, name) for name in ("layers", "scattering", "refractive_index", "extinction", "anisotropy", "thin_film_thickness")}
-        return msgspec.structs.replace(self, body=body, hardness=number(solid.hardness), pores=number(solid.pores), **bare)
+        return msgspec.structs.replace(
+            self,
+            body=body,
+            layers=_BARE.layers,
+            hardness=number(solid.hardness),
+            pores=number(solid.pores),
+            scattering=_BARE.scattering,
+            refractive_index=_BARE.refractive_index,
+            extinction=_BARE.extinction,
+            anisotropy=_BARE.anisotropy,
+            thin_film_thickness=_BARE.thin_film_thickness,
+        )
 
     def made(self, color: Input, solid: Solid, /) -> Self:
         """Makes the body of a mineral, a paste or a metal by its color and what it is like."""
@@ -330,11 +340,6 @@ class SurfaceState(msgspec.Struct, frozen=True, kw_only=True):
     def pressed(self, lift: Expr, pitch: Input[float], /, *, deviation: Input[float] = 0.0) -> Self:
         """Cuts into the face where the lift is below 0, and raises it with what lies on it elsewhere."""
         return self.carved(positive(lift * -1.0), pitch).raised(positive(lift), pitch, deviation=deviation)
-
-    def worn(self, depth: Expr, /) -> Self:
-        """Rubs or washes films off without a mark in the relief."""
-        held = self.carved(depth)
-        return msgspec.structs.replace(held, height=self.height, coat_height=self.coat_height, carried=self.carried)
 
     def polished(self, share: Expr, /) -> Self:
         """Takes a share of the roughness off every layer and the relief too fine to see."""

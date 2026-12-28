@@ -165,10 +165,12 @@ class Fronts(msgspec.Struct, frozen=True, kw_only=True):
     raggedness: Annotated[Share, msgspec.Meta(description="Departure of a front from a smooth outline")] = 0.6
 
     def since(self, place: Expr, age: Expr, rate: Expr, seed: Input[float], /) -> Expr:
-        """Years since the first of two generations passed a point at a rate of its own, below 0 where it has yet to come.
+        """Follows two generations, the second starting twice as densely and as much later, at a rate each place has of its own.
 
-        The second starts twice as densely and as much later. Toward the border of its cell a place
-        takes the mean pace, so two fronts meet without a seam.
+        Toward the border of its cell a place takes the mean pace, so two fronts meet without a seam.
+
+        Returns:
+            Years since the first of them passed a point, below 0 where it has yet to come.
         """
 
         def reached(index: int, /) -> Expr:

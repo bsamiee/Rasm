@@ -139,7 +139,11 @@ RECIPES: Final[Mapping[str, tuple[Process, ...]]] = MappingProxyType({
         Glaze(),
         Fractures(along=0.018, across=0.011, aperture=0.00006, depth=0.0003, bend=Relief(height=0.0012, wavelength=0.008, raggedness=0.5), soaking=0.00025, divisions=4),
         speckle(0.006),
-        Pointing(mortar=Mortar(color=(0.62, 0.59, 0.53, 1.0), sand=Population(size=0.0005, share=0.24), relief=Relief(height=0.0002, wavelength=0.02, raggedness=0.6)), joint=Joint(recess=0.0008, hollow=0.0004), smear=0.0),
+        Pointing(
+            mortar=Mortar(color=(0.62, 0.59, 0.53, 1.0), sand=Population(size=0.0005, share=0.24), relief=Relief(height=0.0002, wavelength=0.02, raggedness=0.6)),
+            joint=Joint(recess=0.0008, hollow=0.0004),
+            smear=0.0,
+        ),
     ),
     "board_formed_concrete": (
         *paste(_CLOUDS),
@@ -188,7 +192,12 @@ RECIPES: Final[Mapping[str, tuple[Process, ...]]] = MappingProxyType({
     "granite": (Units(length=0.8, height=0.4, bed_joint=0.004, head_joint=0.004, depth=0.008), _GRANITE),
     "brushed_steel": (Metal(alloy=Alloy.STAINLESS_STEEL, roughness=0.18), Scratches(strokes=Strokes(share=1.0, length=0.12, width=0.00014, depth=0.0000035, stray=0.0005))),
     "rusted_steel": (Metal(alloy=Alloy.IRON, roughness=0.3), Corrosion(), Leaks(film=Coating(color=(0.24, 0.085, 0.02, 1.0), roughness=0.8, hiding=0.00002), thickness=0.00001)),
-    "hammered_copper": (Metal(), Blows(size=0.014, slope=0.12, softness=0.3), Tarnish(), Corrosion(metal=Corroding.COPPER, age=25.0, pits=Population(share=0.0), preference=Preference(edge=0.2, pit=1.6, moisture=2.0))),
+    "hammered_copper": (
+        Metal(),
+        Blows(size=0.014, slope=0.12, softness=0.3),
+        Tarnish(),
+        Corrosion(metal=Corroding.COPPER, age=25.0, pits=Population(share=0.0), preference=Preference(edge=0.2, pit=1.6, moisture=2.0)),
+    ),
     "galvanized_steel": (Metal(alloy=Alloy.CUSTOM, measured=0.0, color=(0.56, 0.58, 0.60, 1.0), roughness=0.3), Crystals(size=0.012, shade=0.12, glint=0.35, border=0.05)),
 })
 

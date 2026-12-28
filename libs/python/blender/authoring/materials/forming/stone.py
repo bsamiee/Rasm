@@ -201,13 +201,7 @@ class Vein(msgspec.Struct, frozen=True, kw_only=True):
         grown = ruggedness(combine_xyz(distance / half * 2.0, marks["Blue"] * 9.0, plane["X"] * 0.3), 1.0, seed=seed + 4.0, octaves=2.0)
         support = self.spacing * 0.4
         moved = ((gap > 0.0) - 0.5) * opened * (1.0 - profile(distance, (0.0, support))) * self.slip
-        return Section(
-            stock=stock + trace * moved,
-            fill=fill * (half > 0.00002),
-            beside=fading(distance - half, self.reach) * opened,
-            tone=math("EXPONENT", grown * self.banding),
-            vein=self,
-        )
+        return Section(stock=stock + trace * moved, fill=fill * (half > 0.00002), beside=fading(distance - half, self.reach) * opened, tone=math("EXPONENT", grown * self.banding), vein=self)
 
 
 class Section(msgspec.Struct, frozen=True, kw_only=True):

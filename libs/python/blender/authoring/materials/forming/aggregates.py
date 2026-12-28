@@ -7,7 +7,7 @@ from typing import Annotated, Final, override
 import bpy
 import msgspec
 
-from rasm.materials.forming.fields import cracked, Coverage, fading, Length, packed, Population, profile, Relief, Share, Stretch, Variation, Years
+from rasm.materials.forming.fields import Coverage, cracked, fading, Length, packed, Population, profile, Relief, Share, Stretch, Variation, Years
 from rasm.materials.forming.processes import Coating, Layer, number, Process, Solid, SurfaceState
 from rasm.materials.surfaces.inputs import Color
 from rasm.nodes.expressions.values import combine_xyz, Component, Expr, Input, math, mix, positive, vector_math
