@@ -94,12 +94,7 @@ auto planned(const imaging_edge_trace& trace, const scheduling_request& request)
 // --- [LINES]
 
 auto planned(const imaging_coherent_lines& lines, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return every(within("width", lines.width, least_normal, greatest_finite),
-        within("threshold", lines.threshold, -greatest_finite, greatest_finite),
-        within("softness", lines.softness, 0.0, greatest_finite),
-        within("coherence", lines.coherence, 0.0, greatest_finite),
-        within_limits(lines, lines.fill),
-        within("structure.deviation", lines.structure.deviation, 0.0, 4096.0))
+    return every(within_limits(lines, lines.width, lines.threshold, lines.softness, lines.coherence, lines.fill), within("structure.deviation", lines.structure.deviation, 0.0, 4096.0))
         .transform([&] {
             Plan plan{request, imaging_coherent_lines_role_drawing};
             const auto content = plan.picture(scheduling_format_rgba16_float);

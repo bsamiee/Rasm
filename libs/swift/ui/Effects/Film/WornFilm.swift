@@ -132,8 +132,8 @@ extension WornFilm {
         let record = effect_worn_film(
             camera: camera?.record(on: shown, stage: .camera, after: starts[1]) ?? .init(), print: print?.record(on: shown, stage: .print, after: starts[2]) ?? .init(), fogged: 1,
             gate: gate.map { gate in gate.record(on: shown, stoppedBy: stop, at: time) } ?? still, corner: SIMD2(Float(-placed.minX), Float(-placed.minY)), gate_rows: UInt32(starts[3]),
-            gate_marked: gate?.marks.shown ?? 0, gated: gate == nil ? 0 : 1, leaks: UInt32(exposed.count))
-        let reach = effect_worn_film_reach(record)
+            gate_marked: gate?.marks.strength ?? 0, gated: gate == nil ? 0 : 1, leaks: UInt32(exposed.count))
+        let reach = effect_worn_film_reach(record.held)
         let moves = controls.contains { control in Self.gateMembers.contains(control.offset) }
         let farthest = moves ? frame.bounds.size : CGSize(width: min(CGFloat(reach.x), frame.bounds.width), height: min(CGFloat(reach.y), frame.bounds.height))
         return EffectDraw(
@@ -147,7 +147,6 @@ extension WornFilm {
 extension WornFilm.Marks: ExpressibleByArrayLiteral {
     public init(arrayLiteral kinds: Film_marks...) { self.init(kinds: kinds) }
 
-    fileprivate var shown: Float { min(max(strength, 0), 1) }
     private var held: ArraySlice<Film_marks> { kinds.prefix(Int(Film_damage_limit.film_damage_limit_populations.rawValue)) }
     private var risen: ArraySlice<Film_event> { events.prefix(Int(Film_damage_limit.film_damage_limit_events.rawValue)) }
 
@@ -181,7 +180,7 @@ extension WornFilm.Strip {
     fileprivate func record(on shown: Film_frame, stage: film_stage_code, after bytes: Int) -> effect_film_strip {
         var worn = wear
         (worn.depths, worn.pictured, worn.marking) = (film_dye_depths(film.stock), 1, marks.lying(wear.marking, on: shown.showing(advance, on: stage)))
-        return effect_film_strip(wear: worn, crystals: film_crystals(film), grain: .init(simd_max(grain, .zero)), chroma: min(max(chroma, 0), 1), marked: marks.shown, rows: UInt32(bytes))
+        return effect_film_strip(wear: worn, crystals: film_crystals(film), grain: .init(grain), chroma: chroma, marked: marks.strength, rows: UInt32(bytes))
     }
 }
 
