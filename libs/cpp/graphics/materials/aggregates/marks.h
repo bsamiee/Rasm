@@ -107,7 +107,8 @@ typedef struct ROLE(finish, 0.2F) SUBJECT(pattern) material_marks {
     float size PARAMETER(parameter_unit_meter, 0.0F, 2.0F, "Length of the largest") USUAL(0.0001F, 0.1F);
     float least PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Shortest of one grade over its longest");
     float abundance PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Area under the next grade, half as long, over that of this one");
-    float depth PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Depth over the width, below 0 for a lump, a blister or a raised grain. Deeper than its body is thick, a mark goes through it")
+    float depth PARAMETER(
+        parameter_unit_one, -1.0F, 20.0F, "Depth over the width, as a pin goes far past 1, below 0 for a lump, a blister or a raised grain. Deeper than its body is thick, a mark goes through it")
         USUAL(-0.15F, 0.15F);
     float spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that depth that differs from one to the next");
     float easing PARAMETER(parameter_unit_one, 0.55F, 4.0F, "Section of one: near 0.55 a ball's with an upright rim, 1 a bowl's, 2 a dish that eases into the face") USUAL(0.6F, 2.0F);
