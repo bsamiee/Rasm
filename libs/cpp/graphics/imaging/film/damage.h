@@ -391,8 +391,8 @@ struct Film_mark {
         return kind.shape == film_mark_code_stroke ? float2(half_size.x * lean + half_size.y, half_size.x + half_size.y) : half_size;
     }
 
-    MEANING("Um around a ridge as high as the mark at which the next layer of a roll comes to lie on the film again") static auto bridged(const thread Film_marks& kind, const float roll) -> float {
-        return metal::sqrt(2.0F * kind.height * roll);
+    MEANING("Um around a ridge as high as the mark at which the next layer of a roll comes to lie on the film again") static auto bridged(const float height, const float roll) -> float {
+        return metal::sqrt(2.0F * height * roll);
     }
 
     static auto softness(const thread Film_marks& kind, const Film_marking marking) -> float {
@@ -649,7 +649,7 @@ struct Film_mark {
 
     MEANING("Share of the pull of a roll the mark takes off the film there") auto sheltered(const float2 local, const Film_rows rows, const Film_contact contact, const Film_sight sight) const
         -> float {
-        const float ridge = bridged(kind, contact.roll);
+        const float ridge = bridged(kind.height, contact.roll);
         const float rounding = 2.0F * metal::log(metal::max(2.0F * ridge / size, 1.0F)) - 1.0F;
         const float far = kind.shape == film_mark_code_particle ? ridge * metal::rsqrt(metal::max(0.5F * rounding, 1.0F)) : ridge;
         const float band = metal::max(contact.softness * far, sight.pixel);
@@ -748,7 +748,7 @@ struct Film_marked {
         const metal::float2x2 turned = axes();
         const float2 center = turned * point;
         const float2 reach = Film_mark::reach(kind, median(kind), drawings.tall(kind));
-        const float2 margin = reach + metal::float2x2(metal::abs(turned[0]), metal::abs(turned[1])) * half_box + Film_mark::softness(kind, marking) + 1.5F * Film_mark::bridged(kind, roll);
+        const float2 margin = reach + metal::float2x2(metal::abs(turned[0]), metal::abs(turned[1])) * half_box + Film_mark::softness(kind, marking) + 1.5F * Film_mark::bridged(kind.height, roll);
         const float2 cell = Poisson_points<2>::cell_of(reach, narrowest);
         const float lifted = fold(Steps<film_damage_limit_events>(marking.events), 1.0F, [&](const uint event, const float held) { return held + metal::max(rows.events[event].lift, 0.0F); });
         const Film_place at = strip && scattered ? frame.strip(point, cell.y) : Film_place{strip ? frame.after(kind.span.first, point) : center, 0};
