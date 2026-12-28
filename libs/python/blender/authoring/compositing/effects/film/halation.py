@@ -19,16 +19,16 @@ from rasm.records.fields import NonNegative, Unit
 
 
 class FilmGauge(Enum):
-    """Film sizes by the width of the exposed frame in millimeters."""
+    """Film sizes by the width of the exposed frame in micrometers."""
 
-    SUPER_8 = 5.79
-    SUPER_16 = 12.52
-    SUPER_35 = 24.89
-    FULL_FRAME = 36.0
-    FIVE_PERF_65 = 52.48
-    MEDIUM_FORMAT = 56.0
-    IMAX = 70.41
-    LARGE_FORMAT = 120.0
+    SUPER_8 = 5790
+    SUPER_16 = 12520
+    SUPER_35 = 24890
+    FULL_FRAME = 36000
+    FIVE_PERF_65 = 52480
+    MEDIUM_FORMAT = 56000
+    IMAX = 70410
+    LARGE_FORMAT = 120000
 
 
 class Halation(CompositorRecord, frozen=True, kw_only=True):
@@ -45,7 +45,7 @@ class Halation(CompositorRecord, frozen=True, kw_only=True):
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
         """Adds the highlights blurred at the radius and at twice the radius, each layer exposed by its color."""
         light = self.highlights.isolated(inputs.color)
-        size = inputs.space.pixel_size(math("DIVIDE", self.radius, menu_switch(self.gauge, {gauge: gauge.value for gauge in FilmGauge})))
+        size = inputs.space.pixel_size(math("DIVIDE", self.radius, menu_switch(self.gauge, {gauge: gauge.value / 1000.0 for gauge in FilmGauge})))
         halo = vector_math("MULTIPLY_ADD", blurred(light, size * 2.0), self.second_bounce, blurred(light, size))
         return Ok(add_light(inputs.color, halo, color=self.color, strength=self.strength))
 
