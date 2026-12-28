@@ -71,19 +71,25 @@ struct Pipelines::Compilation {
     std::map<Kernel, Failure> refused{};
     bool unsaved{};
 
-    auto settle(const Kernel& kernel, std::expected<id<MTLComputePipelineState>, Failure> made, bool compiled) -> void {
+    auto settle(const Kernel& kernel, std::expected<id<MTLComputePipelineState>, Failure> made, std::optional<std::chrono::duration<double>> built = {}) -> void {
         const auto checked = std::move(made).and_then([&](id<MTLComputePipelineState> state) {
             return required(state.reflection, nil, std::format("no binding reflection for '{}'", kernel.name), Cause::unsupported).transform([&](MTLComputePipelineReflection*) { return state; });
         });
         {
             const std::unique_lock held{lock};
             pending.erase(kernel);
-            unsaved = unsaved || (checked && compiled);
-            checked ? void(ready.try_emplace(kernel, *checked)) : void(refused.insert_or_assign(kernel, checked.error()));
+            unsaved = unsaved || (checked && built);
+            checked ? void(ready.try_emplace(kernel, *checked, built)) : void(refused.insert_or_assign(kernel, checked.error()));
         }
         finished.notify_all();
     }
 };
+
+// --- [FUNCTIONS]
+
+auto Function::specialized() const -> std::string {
+    return std::ranges::fold_left(constants, name, [](const std::string& held, const Constant& constant) static { return std::format("{}_{}_{:x}", held, constant.index, constant.value); });
+}
 
 // --- [COST]
 
@@ -139,8 +145,8 @@ auto Pipeline::timing(std::uint64_t workload) const -> std::shared_ptr<Timing> {
 
 // --- [BINDING_REFLECTION]
 
-Pipeline::Pipeline(id<MTLComputePipelineState> compiled)
-    : state_{compiled} {
+Pipeline::Pipeline(id<MTLComputePipelineState> compiled, std::optional<std::chrono::duration<double>> built)
+    : state_{compiled}, built_{built} {
     [compiled.reflection.bindings enumerateObjectsUsingBlock:[this](id<MTLBinding> binding, NSUInteger, BOOL*) {
         const bool written = binding.used && binding.access != MTLBindingAccessReadOnly;
         const bool image = binding.type == MTLBindingTypeTexture;
@@ -271,7 +277,8 @@ auto Pipelines::library(const std::string& name) const -> id<MTLLibrary> _Nullab
     return found != libraries_.end() ? *found : nil;
 }
 
-auto Pipelines::function(const Kernel& kernel, const std::string& name, std::span<const Constant> constants) const -> std::expected<MTL4FunctionDescriptor*, Failure> {
+auto Pipelines::function(const Kernel& kernel, const Function& wanted, NSString* _Nullable specialized) const -> std::expected<MTL4FunctionDescriptor*, Failure> {
+    const auto& [name, constants] = wanted;
     const bool own = [kernel.library.functionNames containsObject:string_of(name)];
     return required<id<MTLLibrary>>(own ? kernel.library : library(name), nil, std::format("no shader library holds '{}'", name), Cause::missing)
         .transform([&](id<MTLLibrary> holder) -> MTL4FunctionDescriptor* {
@@ -284,10 +291,11 @@ auto Pipelines::function(const Kernel& kernel, const std::string& name, std::spa
                     const bool flag = constant.value != 0U;
                     [values setConstantValue:(constant.type == MTLDataTypeBool ? static_cast<const void*>(&flag) : &constant.value) type:constant.type atIndex:constant.index];
                 });
-                MTL4SpecializedFunctionDescriptor* const specialized = [MTL4SpecializedFunctionDescriptor new];
-                specialized.functionDescriptor = found;
-                specialized.constantValues = values;
-                return specialized;
+                MTL4SpecializedFunctionDescriptor* const made = [MTL4SpecializedFunctionDescriptor new];
+                made.functionDescriptor = found;
+                made.specializedName = specialized;
+                made.constantValues = values;
+                return made;
             };
             return constants.empty() ? found : specialize();
         });
@@ -295,9 +303,9 @@ auto Pipelines::function(const Kernel& kernel, const std::string& name, std::spa
 
 auto Pipelines::stitched(const Kernel& kernel, const Chain& chain) const -> std::expected<MTL4FunctionDescriptor*, Failure> {
     NSMutableArray<MTL4FunctionDescriptor*>* const functions = [NSMutableArray new];
-    auto called = chain.steps | std::ranges::to<std::set<std::string>>();
-    called.insert(chain.steps.size() > 1U ? chain.advance : chain.steps.front());
-    called.erase(std::string{});
+    auto called = chain.steps | std::ranges::to<std::set<Function>>();
+    called.insert(chain.steps.size() > 1U ? Function{.name = chain.advance} : chain.steps.front());
+    called.erase(Function{});
     const auto graph = [&] {
         const auto node = [](const std::string& name, NSArray<id<MTLFunctionStitchingNode>>* arguments) static {
             return [[MTLFunctionStitchingFunctionNode alloc] initWithName:string_of(name) arguments:arguments controlDependencies:@[]];
@@ -305,11 +313,11 @@ auto Pipelines::stitched(const Kernel& kernel, const Chain& chain) const -> std:
         const auto inputs = std::views::indices(chain.inputs)
                             | std::views::transform([](std::uint32_t at) static -> id<MTLFunctionStitchingNode> { return [[MTLFunctionStitchingInputNode alloc] initWithArgumentIndex:at]; })
                             | std::ranges::to<std::vector>();
-        const auto call = [&](const std::string& step, id<MTLFunctionStitchingNode> carried, id<MTLFunctionStitchingNode> record) {
+        const auto call = [&](const Function& step, id<MTLFunctionStitchingNode> carried, id<MTLFunctionStitchingNode> record) {
             NSMutableArray<id<MTLFunctionStitchingNode>>* const arguments = [NSMutableArray arrayWithObject:carried];
             std::ranges::for_each(std::span{inputs}.subspan(1U, inputs.size() - 2U), [&](id<MTLFunctionStitchingNode> shared) { [arguments addObject:shared]; });
             [arguments addObject:record];
-            return node(step, arguments);
+            return node(step.specialized(), arguments);
         };
         struct Link {
             MTLFunctionStitchingFunctionNode* output;
@@ -325,15 +333,15 @@ auto Pipelines::stitched(const Kernel& kernel, const Chain& chain) const -> std:
             return chain.advance.empty() ? record : moved();
         };
         const Link first{.output = call(chain.steps.front(), inputs.front(), inputs.back()), .record = inputs.back()};
-        const auto last = std::ranges::fold_left(chain.steps | std::views::drop(1U), first, [&](const Link& held, const std::string& step) {
+        const auto last = std::ranges::fold_left(chain.steps | std::views::drop(1U), first, [&](const Link& held, const Function& step) {
             [nodes addObject:held.output];
             const auto record = advanced(held.record);
             return Link{.output = call(step, held.output, record), .record = record};
         });
         return [[MTLFunctionStitchingGraph alloc] initWithFunctionName:string_of(chain.name) nodes:nodes outputNode:last.output attributes:@[ [MTLFunctionStitchingAttributeAlwaysInline new] ]];
     };
-    return data::outcomes::each(called, [&](const std::string& name) {
-        return function(kernel, name).transform([&](MTL4FunctionDescriptor* found) { [functions addObject:found]; });
+    return data::outcomes::each(called, [&](const Function& step) {
+        return function(kernel, step, string_of(step.specialized())).transform([&](MTL4FunctionDescriptor* found) { [functions addObject:found]; });
     }).transform([&] -> MTL4FunctionDescriptor* {
         MTL4StitchedFunctionDescriptor* const made = [MTL4StitchedFunctionDescriptor new];
         made.functionGraph = graph();
@@ -376,8 +384,7 @@ auto Pipelines::archived(MTL4ComputePipelineDescriptor* descriptor) -> id<MTLCom
     return hit ? hit->state : nil;
 }
 
-auto Pipelines::prepare(std::span<const Kernel> kernels, const std::uint32_t* _Nullable cancelled) -> std::expected<void, Failure> {
-    const auto wanted = kernels | std::ranges::to<std::set<Kernel>>();
+auto Pipelines::begin(std::span<const Kernel> kernels) -> void {
     const auto compilation = compilation_;
     const auto claimed = [&](const Kernel& kernel) {
         const std::unique_lock held{compilation->lock};
@@ -390,17 +397,25 @@ auto Pipelines::prepare(std::span<const Kernel> kernels, const std::uint32_t* _N
             const auto stored = archived(descriptor);
             const std::shared_ptr<Compilation> results{compilation};
             const Kernel named{kernel};
+            const auto began = std::chrono::steady_clock::now();
             const auto finish = ^(id<MTLComputePipelineState> _Nullable made, NSError* _Nullable error) {
-                results->settle(named, required<id<MTLComputePipelineState>>(made, error, std::format("pipeline '{}'", named.name)), stored == nil);
+                results->settle(named,
+                    required<id<MTLComputePipelineState>>(made, error, std::format("pipeline '{}'", named.name)),
+                    stored == nil ? std::optional<std::chrono::duration<double>>{std::chrono::steady_clock::now() - began} : std::nullopt);
             };
             stored != nil ? finish(stored, nil) : void([compiler_ newComputePipelineStateWithDescriptor:descriptor compilerTaskOptions:nil completionHandler:finish]);
         };
         const auto described = describe_pipeline(kernel).transform(build);
-        std::ranges::for_each(described ? std::nullopt : std::optional{described.error()}, [&](const Failure& refusal) { compilation->settle(kernel, std::unexpected{refusal}, false); });
+        std::ranges::for_each(described ? std::nullopt : std::optional{described.error()}, [&](const Failure& refusal) { compilation->settle(kernel, std::unexpected{refusal}); });
     };
-    std::ranges::for_each(wanted | std::views::filter(claimed), start);
+    std::ranges::for_each(kernels | std::views::filter(claimed), start);
+}
+
+auto Pipelines::prepare(std::span<const Kernel> kernels, const std::uint32_t* _Nullable cancelled) -> std::expected<void, Failure> {
+    begin(kernels);
+    const auto compilation = compilation_;
     std::unique_lock held{compilation->lock};
-    const auto finished = [&] { return std::ranges::none_of(wanted, [&](const Kernel& kernel) { return compilation->pending.contains(kernel); }); };
+    const auto finished = [&] { return std::ranges::none_of(kernels, [&](const Kernel& kernel) { return compilation->pending.contains(kernel); }); };
     const auto deadline = std::chrono::steady_clock::now() + compilation_timeout;
     const auto wait = [&](bool) -> std::expected<std::optional<bool>, Failure> {
         const bool done = compilation->finished.wait_for(held, std::chrono::duration<double>{scheduling_pace_shared.command}, finished);
@@ -414,16 +429,16 @@ auto Pipelines::prepare(std::span<const Kernel> kernels, const std::uint32_t* _N
         const auto refusal = compilation->refused.find(kernel);
         return refusal != compilation->refused.end() ? std::unexpected{refusal->second} : std::expected<void, Failure>{};
     };
-    return data::outcomes::iterate(true, wait).and_then([&](bool) { return data::outcomes::each(wanted, outcome); });
+    return data::outcomes::iterate(true, wait).and_then([&](bool) { return data::outcomes::each(kernels, outcome); });
 }
 
 auto Pipelines::describe_pipeline(const Kernel& kernel) const -> std::expected<MTL4ComputePipelineDescriptor*, Failure> {
     NSMutableArray<MTL4FunctionDescriptor*>* const linked = [NSMutableArray new];
     const auto link = [&](MTL4FunctionDescriptor* found) { [linked addObject:found]; };
     return valid({{.holds = !kernel.chain || (!kernel.chain->steps.empty() && kernel.chain->inputs > 1U), .reason = "a chain names a step at least, and each takes a value and a record"}})
-        .and_then([&] { return data::outcomes::each(kernel.reachable, [&](const std::string& name) { return function(kernel, name).transform(link); }); })
+        .and_then([&] { return data::outcomes::each(kernel.reachable, [&](const std::string& name) { return function(kernel, {.name = name}).transform(link); }); })
         .and_then([&] { return data::outcomes::each(kernel.chain, [&](const Chain& chain) { return stitched(kernel, chain).transform(link); }); })
-        .and_then([&] { return function(kernel, kernel.name, kernel.constants); })
+        .and_then([&] { return function(kernel, {.name = kernel.name, .constants = kernel.constants}); })
         .transform([&](MTL4FunctionDescriptor* entry) {
             MTL4PipelineOptions* const asked = [MTL4PipelineOptions new];
             asked.shaderReflection = MTL4ShaderReflectionBindingInfo;
