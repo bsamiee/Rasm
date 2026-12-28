@@ -126,6 +126,8 @@ public protocol ComputeEffect: Effect {
     func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError)
 }
 
+internal protocol LayerEffect: ComputeEffect {}
+
 public protocol EffectGroup: Effect { var parts: [any Effect] { get } }
 
 internal protocol FiniteSurfaceEffect: SurfaceEffect { func animationWindows(in frame: EffectFrame) -> [Range<Double>]? }

@@ -271,14 +271,27 @@ extension PassGraph {
     internal mutating func looped(_ effect: some ComputeEffect, _ textures: EffectTextures, in frame: EffectFrame) throws(RenderingError) {
         let parts = frame.parts(of: effect, reading: textures)
         switch parts.count {
-        case 1: try effect.encode(parts[0].textures, in: parts[0].frame, into: &self)
+        case 1: try draw(effect, parts[0].textures, in: parts[0].frame)
         default:
             let drawn = try parts.map { part throws(RenderingError) in
                 let picture = try effectTexture(like: textures.destination, label: "Effects.Loop")
-                try effect.encode(part.textures.with { held in held.destination = picture }, in: part.frame, into: &self)
+                try draw(effect, part.textures.with { held in held.destination = picture }, in: part.frame)
                 return (field: Field.picture(.texture(picture), sampling: .nearest), share: part.share)
             }
             try encode(Pass.fields([FieldTarget(drawn.mixed, into: textures.destination)], over: FieldBox(SIMD2(1, 1))).passes)
+        }
+    }
+
+    private mutating func draw(_ effect: some ComputeEffect, _ textures: EffectTextures, in frame: EffectFrame) throws(RenderingError) {
+        switch (effect is any LayerEffect ? frame.layer : nil, textures.source) {
+        case (let layer?, let source?):
+            let (light, size) = (try cut(source, to: layer), SIMD2(layer.size.width, layer.size.height))
+            let drawn = try effectTexture(like: textures.destination, size: size, label: "Effects.Layer", usage: [.shaderRead, .shaderWrite, .renderTarget])
+            let own = frame.with { own in (own.bounds.origin, own.canvas) = (.zero, nil) }
+            try effect.encode(textures.with { held in (held.source, held.destination) = (light, drawn) }, in: own, into: &self)
+            try transferEffect(source, into: textures.destination, context: frame.context)
+            try encode(.copy(from: drawn, to: textures.destination, at: layer.origin))
+        case (_, _): try effect.encode(textures, in: frame, into: &self)
         }
     }
 }

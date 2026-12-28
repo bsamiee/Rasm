@@ -8,7 +8,7 @@ internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@DefaultedCodable @MemberwiseInit(.public) public struct Kuwahara: RenderedEffect {
+@DefaultedCodable @MemberwiseInit(.public) public struct Kuwahara: RenderedEffect, LayerEffect {
     public var brush: imaging_kuwahara = .anisotropic
     public var radius: EffectLength? = nil
     public var uniformity: EffectLength? = nil

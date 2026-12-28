@@ -8,7 +8,7 @@ internal import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@DefaultedCodable @MemberwiseInit(.public) public struct Painting: ComputeEffect, Simulated {
+@DefaultedCodable @MemberwiseInit(.public) public struct Painting: ComputeEffect, LayerEffect, Simulated {
     @DefaultedCodable @MemberwiseInit(.public) public struct Drawing: Equatable, Sendable {
         public var deposit: FieldPicture? = nil
         public var contact: FieldPicture? = nil
