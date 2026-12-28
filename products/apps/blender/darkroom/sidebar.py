@@ -41,7 +41,7 @@ from rasm.render.paths.templates import ScenePaths
 
 from .catalog import CATEGORY, effect_chain
 from .color.looks import film_controls
-from .effects.finish.diagnostics import Difference, difference
+from .effects.finish.instruments import Difference, difference
 from .effects.grade.primary import tone_deck
 from .render import queue
 from .render.export import copied, layered, slots, still, tiff_layers

@@ -766,9 +766,10 @@ task-tags                 = ["---", "FIXME", "TODO", "XXX"]                     
 
 # --- [PRODUCTS]
 
-"products/ai/derang/inject.py"             = ["banned-api", "debugger", "implicit-namespace-package", "import-outside-top-level"] # derang runs it in a foreign interpreter through `sys.remote_exec`, holding the standard library alone until debugpy's site joins its path
-"products/apps/blender/*/**/*.py"          = ["relative-imports"]                                                                 # Blender loads an extension as `bl_ext.<repository>.<id>`, so its modules reach each other by relative import alone
-"products/developer/refurb/taraz/rules.py" = ["exception-class-without-error-suffix"]                                             # Rule bases subclass refurb `Error` records, which are no exceptions
+"products/ai/derang/inject.py"                   = ["banned-api", "debugger", "implicit-namespace-package", "import-outside-top-level"] # derang runs it in a foreign interpreter through `sys.remote_exec`, holding the standard library alone until debugpy's site joins its path
+"products/apps/blender/*/**/*.py"                = ["relative-imports"]                                                                 # Blender loads an extension as `bl_ext.<repository>.<id>`, so its modules reach each other by relative import alone
+"products/apps/blender/darkroom/effects/**/*.py" = ["function-call-in-parameter-default"]                                               # Node groups take their controls as frozen records, and ruff reads no `frozen=True`
+"products/developer/refurb/taraz/rules.py"       = ["exception-class-without-error-suffix"]                                             # Rule bases subclass refurb `Error` records, which are no exceptions
 
 # --- [TEMPLATES]
 

@@ -11,18 +11,20 @@ from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.presets import Valued
 from rasm.compositing.effects.records import CompositorRecord, Entry
 from rasm.compositing.operations.blending import BLEND, OPACITY
-from rasm.compositing.operations.masks import ELLIPSE_ITEM
 from rasm.compositing.stacks.layers import Adjustment, LayerStack, StackLayer
 from rasm.datablocks.rna.values import Value
 
-from ..effects.finish import edges, patterns
+from ..effects.finish.halftone import Halftone, Mono
+from ..effects.finish.outline import Contrast, CreaseAngle, InnerLines, OuterLines, Outline, Paper
 from ..effects.formation.film import FilmStock, STOCKS
 from ..effects.grade.colorimetry import TEMPERATURE, white_balance
 from ..effects.grade.exposure import Exposure
 from ..effects.grade.grain import FILM, grain, GRANULARITY
 from ..effects.grade.primary import GAIN, OFFSET, primary, S_CONTRAST, saturation, SCALE, SLOPE, VIBRANCE, zones
-from ..effects.optics import glare
-from ..effects.optics.lens import FALLOFF, SHAPE_FEATHER, SHAPE_OUTLINE, SHAPE_SIZE, SHAPED, vignette, VIGNETTE_AMOUNT, VIGNETTE_HIGHLIGHTS
+from ..effects.operations.filters import Highlights
+from ..effects.optics.glare import Bloom, bloom
+from ..effects.optics.halation import Halation, halation
+from ..effects.optics.lens import Falloff, Shaped, Vignette, vignette
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -52,16 +54,8 @@ def film(name: str) -> FilmStock:
 
 
 def shaded_corners(*, mix: float, size: tuple[float, float], feather: float, amount: float, highlights: float) -> Mapping[str, Value]:
-    """Values for the shaped lens falloff."""
-    return {
-        MIX: mix,
-        FALLOFF.key: SHAPED.item.name,
-        path_key(SHAPED, SHAPE_OUTLINE): ELLIPSE_ITEM.name,
-        path_key(SHAPED, SHAPE_SIZE): size,
-        path_key(SHAPED, SHAPE_FEATHER): feather,
-        VIGNETTE_AMOUNT.key: amount,
-        VIGNETTE_HIGHLIGHTS.key: highlights,
-    }
+    """Values of an oval vignette."""
+    return {MIX: mix, **vignette.values(Vignette(amount=amount, falloff=Falloff.SHAPED, highlights=highlights, shaped=Shaped(size=size, feather=feather)))}
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -71,14 +65,14 @@ looks: Final[Mapping[str, Valued[LayerStack]]] = MappingProxyType({
     for name, effects in {
         "Daylight": (Exposure(stops=0.35), (white_balance, {TEMPERATURE.key: 5600.0}), (primary, {SLOPE.key: 1.04}), (saturation, {SCALE.key: 0.98, VIBRANCE.key: 0.08})),
         "Overcast": (
-            (glare.bloom, {MIX: 0.45, glare.SCATTER.key: 0.045, glare.SIZE.key: 0.26}),
+            (bloom, {MIX: 0.45, **bloom.values(Bloom(scatter=0.045, size=0.26))}),
             Exposure(stops=0.45),
             (white_balance, {TEMPERATURE.key: 6200.0}),
             (primary, {SLOPE.key: 0.92, OFFSET_MASTER: 0.008}),
             (saturation, {SCALE.key: 0.84}),
         ),
         "Dusk": (
-            (glare.bloom, {MIX: 0.65, glare.SCATTER.key: 0.06, glare.SIZE.key: 0.3}),
+            (bloom, {MIX: 0.65, **bloom.values(Bloom(scatter=0.06, size=0.3))}),
             (vignette, shaded_corners(mix=0.85, size=(0.44, 0.44), feather=0.36, amount=0.58, highlights=0.72)),
             Exposure(stops=0.25),
             (grain, {GRAIN_AMOUNT: 0.035, MIX: 0.45}),
@@ -87,7 +81,7 @@ looks: Final[Mapping[str, Valued[LayerStack]]] = MappingProxyType({
             (saturation, {SCALE.key: 1.06}),
         ),
         "Night": (
-            (glare.bloom, {MIX: 0.72, glare.SCATTER.key: 0.08, glare.SIZE.key: 0.34}),
+            (bloom, {MIX: 0.72, **bloom.values(Bloom(scatter=0.08, size=0.34))}),
             (vignette, shaded_corners(mix=0.75, size=(0.46, 0.46), feather=0.38, amount=0.45, highlights=0.8)),
             Exposure(stops=-0.65),
             (grain, {GRAIN_AMOUNT: 0.05, MIX: 0.5}),
@@ -96,17 +90,8 @@ looks: Final[Mapping[str, Valued[LayerStack]]] = MappingProxyType({
             (saturation, {SCALE.key: 0.92}),
         ),
         "Film 500T": (
-            (glare.bloom, {MIX: 0.5, glare.SCATTER.key: 0.045, glare.SIZE.key: 0.16}),
-            (
-                glare.halation,
-                {
-                    MIX: 0.7,
-                    glare.RADIUS.key: 0.009,
-                    glare.COLOR.key: (1.0, 0.14, 0.02, 1.0),
-                    path_key(glare.HALO_HIGHLIGHTS, glare.THRESHOLD): 1.5,
-                    path_key(glare.HALO_HIGHLIGHTS, glare.SMOOTHNESS): 0.8,
-                },
-            ),
+            (bloom, {MIX: 0.5, **bloom.values(Bloom(scatter=0.045, size=0.16))}),
+            (halation, {MIX: 0.7, **halation.values(Halation(radius=0.224, color=(1.0, 0.14, 0.02, 1.0), highlights=Highlights(threshold=1.5, smoothness=0.8)))}),
             Exposure(stops=0.35),
             (grain, {GRAIN_AMOUNT: 0.06, MIX: 0.85}),
             (white_balance, {TEMPERATURE.key: 5900.0}),
@@ -115,41 +100,19 @@ looks: Final[Mapping[str, Valued[LayerStack]]] = MappingProxyType({
         "Monochrome": ((grain, {GRAIN_AMOUNT: 0.03, MIX: 0.35}), (zones, {S_CONTRAST.key: 1.12}), (primary, {SLOPE.key: 1.14}), (saturation, {SCALE.key: 0.0})),
         "Cyanotype": (
             Exposure(stops=0.25),
-            (
-                edges.edges,
-                {
-                    edges.PAPER.key: True,
-                    path_key(edges.PAPER, edges.PAPER_COLOR): (0.015, 0.065, 0.19, 1.0),
-                    path_key(edges.PAPER, edges.UNDERLAY): 0.32,
-                    path_key(edges.PAPER, edges.UNDERLAY_SOFTENING): 0.012,
-                    edges.OUTER.key: False,
-                    edges.INNER.key: True,
-                    path_key(edges.INNER, edges.CREASE_ANGLE): False,
-                    path_key(edges.INNER, edges.MATERIALS): False,
-                    path_key(edges.INNER, edges.CONTRAST): True,
-                    path_key(edges.INNER, edges.CONTRAST, edges.CHANGE): 0.08,
-                    path_key(edges.INNER, edges.FRAME_SHARE): 0.0022,
-                    path_key(edges.INNER, edges.COLOR): (0.86, 0.94, 1.0, 1.0),
-                },
+            Outline(
+                outer=OuterLines(use=False),
+                inner=InnerLines(frame_width=0.0022, color=(0.86, 0.94, 1.0, 1.0), crease_angle=CreaseAngle(use=False), contrast=Contrast(use=True, step=0.08)),
+                paper=Paper(use=True, color=(0.015, 0.065, 0.19, 1.0), underlay=0.32, softening=0.012),
             ),
         ),
         "Newsprint": (
             Exposure(stops=0.15),
             (primary, {SLOPE.key: 1.12}),
-            (
-                patterns.pattern,
-                {
-                    patterns.REPLACING.key: patterns.HALFTONE.item.name,
-                    path_key(patterns.HALFTONE, patterns.SCREENS): patterns.MONO.item.name,
-                    path_key(patterns.HALFTONE, patterns.PITCH): 0.012,
-                    path_key(patterns.HALFTONE, patterns.PAPER): (0.91, 0.86, 0.76, 1.0),
-                    path_key(patterns.HALFTONE, patterns.INK_LIFT): 0.14,
-                    path_key(patterns.HALFTONE, patterns.MONO, patterns.DOT_COLOR): (0.08, 0.075, 0.07, 1.0),
-                },
-            ),
+            Halftone(ruling=65.0, print_width=33.0, paper=(0.91, 0.86, 0.76, 1.0), ink_lift=0.14, mono=Mono(color=(0.08, 0.075, 0.07, 1.0))),
         ),
         "High Key": (
-            (glare.bloom, {MIX: 0.4, glare.SCATTER.key: 0.04, glare.SIZE.key: 0.22}),
+            (bloom, {MIX: 0.4, **bloom.values(Bloom(scatter=0.04, size=0.22))}),
             Exposure(stops=0.85),
             (white_balance, {TEMPERATURE.key: 5800.0}),
             (primary, {SLOPE.key: 0.88, OFFSET_MASTER: 0.015}),
@@ -162,7 +125,7 @@ looks: Final[Mapping[str, Valued[LayerStack]]] = MappingProxyType({
             film("Film Nostalgia"),
         ),
         "Warm Plaster": (
-            (glare.bloom, {MIX: 0.35, glare.SCATTER.key: 0.035, glare.SIZE.key: 0.2}),
+            (bloom, {MIX: 0.35, **bloom.values(Bloom(scatter=0.035, size=0.2))}),
             Exposure(stops=0.3),
             (white_balance, {TEMPERATURE.key: 7100.0}),
             (primary, {SLOPE.key: 0.95, GAIN_COLOR: (1.04, 1.0, 0.94, 1.0)}),

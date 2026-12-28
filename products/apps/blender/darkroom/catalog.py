@@ -26,12 +26,17 @@ from rasm.render.previews.scene import PreviewScene
 from rasm.render.sets.locks import ENTRY_LOCKS, EntryLocks
 
 from .color.stock import looks
-from .effects.finish.damage import damage
-from .effects.finish.diagnostics import contours, difference, isolation
+from .effects.finish.ascii_art import ascii_art
 from .effects.finish.dither import dither
-from .effects.finish.edges import edges, geometry_outline
-from .effects.finish.emulation import emulation
-from .effects.finish.patterns import palette, pattern, pixelation
+from .effects.finish.film_damage import film_damage
+from .effects.finish.halftone import halftone
+from .effects.finish.instruments import difference, exposure_contours, matte_view
+from .effects.finish.kuwahara import kuwahara
+from .effects.finish.outline import outline
+from .effects.finish.pixel_sort import pixel_sort
+from .effects.finish.pixelate import pixelate
+from .effects.finish.posterize import gradient_map, posterize
+from .effects.finish.video import analog_damage, digital_glitch, jpeg_damage
 from .effects.formation.display import formed_view, peak_mapping, view_transform
 from .effects.formation.film import film_stock
 from .effects.formation.tone import neutral, photoreceptor, tone_curve, tony
@@ -42,15 +47,19 @@ from .effects.grade.grain import grain
 from .effects.grade.local_exposure import local_exposure
 from .effects.grade.luts import cdl, lookup
 from .effects.grade.primary import primary, saturation, zones
-from .effects.optics.detail import filtering, sharpen, spatial_denoise
+from .effects.optics.detail import denoise, filtering, sharpen
 from .effects.optics.displacement import displacement
 from .effects.optics.flares import lens_flare, light_rays
-from .effects.optics.glare import bloom, ghosts, glare, halation, star_glare
-from .effects.optics.lens import aberration, aperture_psf, defocus, distortion, vignette
-from .effects.optics.media import atmosphere, depth_fog, noise_field
+from .effects.optics.fog import fog
+from .effects.optics.fractal_noise import fractal_noise
+from .effects.optics.glare import aperture_diffraction, bloom, ghosts, glare, streaks
+from .effects.optics.halation import halation
+from .effects.optics.lens import chromatic_aberration, defocus, lens_distortion, vignette
+from .effects.optics.light_leak import light_leak
 from .effects.optics.particles import particles
+from .effects.optics.projections import kaleidoscope, panorama, polar_coordinates, tile
 from .effects.optics.shapes import shapes
-from .effects.optics.warps import projection, transform
+from .effects.optics.warps import transform
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -118,35 +127,56 @@ effect_chain: Final = composed(
         Phase(
             key="optics",
             members=(
-                spatial_denoise,
-                atmosphere,
-                depth_fog,
+                denoise,
+                fog,
                 defocus,
-                aperture_psf,
-                noise_field,
+                fractal_noise,
                 particles,
                 shapes,
                 light_rays,
                 lens_flare,
                 displacement,
                 transform,
-                projection,
-                distortion,
-                aberration,
+                kaleidoscope,
+                tile,
+                polar_coordinates,
+                panorama,
+                lens_distortion,
+                chromatic_aberration,
                 sharpen,
                 bloom,
                 glare,
-                star_glare,
+                streaks,
+                aperture_diffraction,
                 ghosts,
                 vignette,
                 halation,
+                light_leak,
             ),
         ),
         Phase(key="grade", members=(exposure, flicker, grain, white_balance, primaries, gamut_compression, levels, zones, (cdl,), primary, saturation, curves, hue_curves, lookup, local_exposure)),
     ),
     (
         Phase(key="formation", members=(tones, (view_transform,), (peak_mapping,))),
-        Phase(key="finish", members=(pixelation, palette, pattern, edges, geometry_outline, damage, emulation, (dither,), (contours, isolation, difference))),
+        Phase(
+            key="finish",
+            members=(
+                pixelate,
+                kuwahara,
+                posterize,
+                gradient_map,
+                halftone,
+                ascii_art,
+                pixel_sort,
+                outline,
+                film_damage,
+                jpeg_damage,
+                digital_glitch,
+                analog_damage,
+                (dither,),
+                (exposure_contours, matte_view, difference),
+            ),
+        ),
     ),
     view_transform,
 )

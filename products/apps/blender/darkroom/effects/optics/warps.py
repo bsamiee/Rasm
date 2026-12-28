@@ -1,14 +1,13 @@
-"""Frame warps: corner pin, perspective tilt, affine placement, and seeded camera shake trailed across the scene shutter, and mirror folds, tiling, polar conversions, and the perspective frame placed into a panorama."""
+"""Frame moved by hand or by the camera: corner pin, perspective tilt, placement, and seeded shake trailed across the shutter."""
 
 from collections.abc import Mapping
 import functools
 from math import log2, pi, radians
 from operator import mul
-from typing import Annotated, Final, override
+from typing import Final, override
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, Some
-import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.compositing.effects.camera_inputs import FRAME_SCALE
@@ -16,12 +15,11 @@ from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.inputs import captured, CompositorOwner, DerivedInputs, path_key, Step, value, valued
 from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import CompositorRecord, Mix
-from rasm.compositing.operations.coordinates import Border, BORDERS, dimensions, extended, PIN_ROWS, pin_rows, pinned, shorter
+from rasm.compositing.operations.coordinates import Border, BORDERS, dimensions, extended, PIN_ROWS, pin_rows, pinned
 from rasm.compositing.operations.motion import CLOCK, Clock, clock, LENGTH, OPENING, origin, RATE, SEED, shutter, ShutterPoses, timing, trailed
-from rasm.compositing.operations.optics import camera_info, reaimed, seen, to_camera_space
+from rasm.compositing.operations.optics import camera_info, reaimed
 from rasm.compositing.stacks.graph import AFFINE
 from rasm.datablocks.rna.values import Value
-from rasm.nodes.expressions.array_api import EXPRESSIONS
 from rasm.nodes.expressions.choices import switched
 from rasm.nodes.expressions.terms import Expr, math, vector, xyz
 from rasm.nodes.expressions.textures import evolving, Noise
@@ -31,7 +29,6 @@ from rasm.nodes.interfaces.menus import MenuItem
 from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.records import bound, item_key
 from rasm.rasters.geometry.frames import Homography, Quad
-from rasm.rasters.geometry.panoramas import Equirectangular, folded, from_polar, Panoramas, to_polar
 from rasm.rasters.sampling.noise import stream
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
@@ -68,24 +65,6 @@ SHAKE: Final = InterfacePanel.of(
     "shake", Interface(inputs=(SHAKE_POSITION, SHAKE_ROTATION, SHAKE_SCALE, SEED), panels=(NOISE, CLOCK)), description="Seeded camera motion over time, continuous within exposure", toggle=Some(False)
 )
 POSES: Final = ShutterPoses(sockets=(TRAVEL, TURN, ZOOM, *(item[0] for panel in (PERSPECTIVE, PLACEMENT, SHAKE) for _, item, _, _ in panel.walked() if not isinstance(item, InterfacePanel))))
-
-# --- [PROJECTION]
-
-MIRRORED: Final = msgspec.structs.replace(EXTENSION, default_value=MenuItem.of(Border.MIRROR).name)
-CENTER: Final = Socket(key="center", kind=bpy.types.NodeSocketVector2D, description="Point mirror lines pass through", default_value=(0.5, 0.5))
-ANGLE: Final = Socket(key="angle", kind=bpy.types.NodeSocketFloatAngle, description="First mirror line turn from horizontal", min_value=-pi, max_value=pi, default_value=pi / 2.0)
-MAGNIFICATION: Final = Socket(key="zoom", kind=bpy.types.NodeSocketFloat, description="Magnification about fold center", min_value=2.0**-15, max_value=2.0**15, default_value=1.0)
-TILE_CENTER: Final = Socket(key="center", kind=bpy.types.NodeSocketVector2D, description="Point copies scale about", default_value=(0.5, 0.5))
-COUNT: Final = Socket(key="count", kind=bpy.types.NodeSocketFloat, description="Frame copies across each side", min_value=1.0, default_value=3.0)
-TO_POLAR: Final = MenuItem(name="Rectangular to Polar")
-TO_RECTANGULAR: Final = MenuItem(name="Polar to Rectangular")
-CONVERSION: Final = Socket(key="conversion", kind=bpy.types.NodeSocketMenu, description="Conversion direction", default_value=TO_POLAR.name, items=(TO_POLAR, TO_RECTANGULAR))
-KALEIDOSCOPE: Final = InterfacePanel.of("kaleidoscope", Interface(inputs=(MIRRORED, CENTER, ANGLE, MAGNIFICATION)), description="Mirror lines and zoom about one center")
-TILING: Final = InterfacePanel.of("tiling", Interface(inputs=(MIRRORED, TILE_CENTER, COUNT)), description="Frame copies scaled about a center")
-POLAR: Final = InterfacePanel.of("polar", Interface(inputs=(EXTENSION, CONVERSION)), description="Full rectangular turn wrapped into the frame's inscribed disc or unwrapped from it")
-PANORAMIC: Final = InterfacePanel.of("panoramic", Interface(inputs=(MIRRORED,)), description="Perspective frame sampled into a panorama projection")
-MODES: Final = Interface(panels=(KALEIDOSCOPE, TILING, POLAR, PANORAMIC))
-MODE: Final = Socket(key="mode", kind=bpy.types.NodeSocketMenu, description="Frame mapping", default_value=KALEIDOSCOPE.title, items=MODES.menu.items)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -166,44 +145,6 @@ class Transform(CompositorRecord, frozen=True, kw_only=True):
     requested = staticmethod(precise)
 
 
-class Projection(CompositorRecord, frozen=True, kw_only=True):
-    """Mirror folds, tiling, polar conversions, or the rendered frame placed into a panorama."""
-
-    mirrors: Annotated[int, msgspec.Meta(ge=1, description="Kaleidoscope mirror lines through center")] = 3
-    panorama: Annotated[Panoramas, msgspec.Meta(description="Panorama receiving perspective frame")] = Equirectangular()
-
-    @override
-    def graph(self, shell: GraphInputs) -> Outcome[Expr]:
-        """Builds every mode's covered sample and keeps the selected mode's."""
-        frame, read = shell.space, shell.input
-        offset = vector("MULTIPLY_ADD", frame.extent, (-0.5, -0.5, 0.0), frame.point)
-        short = shorter(frame.extent)
-        unit = vector("ADD", frame.fraction, (0.0, 0.0, 1.0))["Z"]
-        center = vector("MULTIPLY", read(KALEIDOSCOPE, CENTER), frame.extent)
-        local = frame.point - center
-        x, y = folded(local["X"], local["Y"], mirrors=self.mirrors, angle=read(KALEIDOSCOPE, ANGLE), zoom=read(KALEIDOSCOPE, MAGNIFICATION), ns=EXPRESSIONS)
-        s, t, _ = to_polar((offset["X"] / short + 0.5, offset["Y"] / short + 0.5, unit), EXPRESSIONS)
-        u, v, _ = from_polar((frame.fraction["X"], frame.fraction["Y"], unit), EXPRESSIONS)
-        unwrapped = vector("MULTIPLY_ADD", vector("DIVIDE", xyz(u - 0.5, v - 0.5), frame.extent), xyz(short, short, 0.0), (0.5, 0.5, 0.0))
-        across, along = (offset["X"], offset["Y"]) if self.panorama.centered else (frame.fraction["X"], frame.fraction["Y"])
-        rx, ry, rz, coverage = self.panorama.to_ray((across, along, unit), EXPRESSIONS)
-        up = to_camera_space((0.0, 0.0, 1.0))
-        angles = xyz(-math("ARCTAN2", -up["Z"], vector("LENGTH", xyz(up["X"], up["Y"]))), 0.0, -math("ARCTAN2", up["X"], up["Y"]))
-        level = Expr.of(bpy.types.FunctionNodeEulerToRotation, angles, socket_type=bpy.types.NodeSocketRotation)
-        ray = xyz(rx, ry, rz)
-        turned = Expr.of(bpy.types.FunctionNodeRotateVector, ray, level, socket_type=bpy.types.NodeSocketVector) if self.panorama.upright else ray
-        tiling, tiled = read(TILING, TILE_CENTER), read(TILING, COUNT)
-        sampled = {
-            KALEIDOSCOPE: frame.sampled(vector("DIVIDE", xyz(x, y) + center, frame.extent)),
-            TILING: frame.sampled(vector("SCALE", frame.fraction - tiling, tiled) + tiling),
-            POLAR: shell.menu(POLAR, CONVERSION, cases={TO_POLAR: frame.sampled(xyz(s, t)), TO_RECTANGULAR: frame.sampled(unwrapped)}),
-            PANORAMIC: seen(turned, camera_info("Projection Matrix"), coverage),
-        }
-        return Ok(shell.menu(MODE, cases={panel.item: extended(shell.color, uv, read(panel, EXTENSION), clipped=True) for panel, uv in sampled.items()}))
-
-    requested = staticmethod(precise)
-
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
@@ -215,7 +156,7 @@ def pin_quad(values: Mapping[Identifier, Value]) -> Outcome[Option[Quad]]:
 
 
 def pinned_rows(addon: Addon, _scene: bpy.types.Scene, entry: CompositorOwner) -> Outcome[Mapping[Identifier, Value]]:
-    """Derives the corner pin homography rows, the identity while the pin is off or its corners form no strictly convex map."""
+    """Derives the corner pin homography rows, the addon while the pin is off or its corners form no strictly convex map."""
     return captured(addon, entry).map(valued).bind(pin_quad).bind(lambda quad: quad.map(Homography.of).default_value(Ok(NOTHING))).map(pin_rows)
 
 
@@ -252,15 +193,7 @@ transform: Final = CompositorEffect(
     derives=(timing, DerivedInputs(of=pinned_rows, sockets=PIN_ROWS), DerivedInputs(of=POSES.posed, sockets=POSES.poses, reads=shutter.reads)),
     animates=Some(POSES.keyed),
 )
-projection: Final = CompositorEffect(
-    Projection,
-    interface=Interface(inputs=(MODE,), panels=MODES.panels),
-    mix=Mix.RESULT,
-    synonyms=("kaleidoscope", "mirror", "symmetry", "tile", "tiling", "repeat", "polar", "polar coordinates", "little planet", "panorama", "equirectangular", "fisheye", "projection"),
-    main=path_key(KALEIDOSCOPE, MAGNIFICATION),
-    usual=(0.5, 4.0),
-)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["projection", "transform"]
+__all__ = ["transform"]
