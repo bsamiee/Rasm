@@ -21,8 +21,9 @@ private struct FieldRefusal: Error {
             case .steps, .places, .list, .visits, .capacity: .unfit
             case .none, .distribution, .picture, .memory: .missing
             }
-        let facts = [("reason", reason), ("entry", entry), ("part", part)].filter { _, number in number > 0 }.map { name, number in " \(name) \(number)" }.joined()
-        return .refused(.init(kind, at: field?.record.name, stating: "\(cause.meaning ?? "No memory was left to lower the fields")\(facts)"))
+        let facts = [("reason", reason), ("entry", entry), ("part", part)].filter { _, number in number > 0 }.map { name, number in "\(name) \(number)" }.joined(separator: ", ")
+        let message = [cause.meaning ?? "No memory was left to lower the fields", facts].filter { text in !text.isEmpty }.joined(separator: ": ")
+        return .refused(.init(kind, at: field?.record.name, stating: message))
     }
 }
 
