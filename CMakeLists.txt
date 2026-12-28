@@ -9,6 +9,12 @@ if(APPLE)
     enable_language(OBJC OBJCXX)
 endif()
 
+# --- [PORT_LIBRARIES]
+
+if(EXISTS "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/bin/vec0.dll")
+    file(COPY "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/bin/vec0.dll" DESTINATION "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/sqlite-vec")
+endif()
+
 # --- [POLICY]
 
 set(CMAKE_COMPILE_WARNING_AS_ERROR ON)

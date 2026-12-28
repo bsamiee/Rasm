@@ -135,7 +135,7 @@ const plugin = Plugin({
                     const inputs = Array.dedupe(closure.flatMap(Struct.get('inputs')));
                     const produced = (paths: readonly string[]) => Array.match(Array.dedupe(paths), { onEmpty: Array.empty<{ dependentTasksOutputFiles: string; transitive: boolean }>, onNonEmpty: (globs) => [{ dependentTasksOutputFiles: globs.length === 1 ? globs[0] : `{${globs.join(',')}}`, transitive: true }] });
                     const nativeInputs = produced(closure.flatMap(Struct.get('nativeAssets')).map(literal));
-                    const packers = node.nativeRuntimes.includes('darwin') ? (['darwin'] as const) : node.nativeRuntimes;
+                    const packers = Array.intersection(['darwin', 'linux'] as const, node.nativeRuntimes).slice(0, 1);
                     const linked = projectReferencesOf.get(node) ?? [];
                     const compiles = compiled.reachable([node], 'outgoing', true);
                     const compileInputs = [

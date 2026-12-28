@@ -29,9 +29,8 @@
         <ProjectReference Include="../Rasm.Traversals/Rasm.Traversals.csproj" />
     </ItemGroup>
 
-    <ItemGroup Label="Native Assets" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'win-arm64'">
-        <NativeAsset Include="$(NativeTreeRoot)llvm/vcpkg_installed/llvm/bin/vec0.dll"
-            RuntimeIdentifier="win-arm64" NxImplicitDependency="sqlite-vec" /> <!-- The vcpkg port supplies vec0 for Windows Arm64 -->
+    <ItemGroup Label="Native Library">
+        <NativeLibrary Include="vec0" NxImplicitDependency="sqlite-vec" RuntimeIdentifiers="win-arm64" /> <!-- The NuGet package of vec0 supplies every other system -->
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->

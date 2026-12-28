@@ -523,7 +523,7 @@ In a versioned project, `package.cmake` packages each interface, static or share
 CMake’s File API lists binaries for dependents under `artifacts`. The separate `install` entry describes the destinations of install rules.
 
 - .NET reads `xcode` and `xcode-asan` libraries on macOS and `release` ones elsewhere from the library's folder under the preset’s output directory. The cached `build` supplies them
-- `rasm-denoising` holds the Open Image Denoise libraries it loads beside its own. Windows arm64 reads `vec0.dll` from the `llvm` install
+- `rasm-denoising` holds the Open Image Denoise libraries it loads beside its own. On Windows arm64 a configure copies `vec0.dll` of the port into the folder `sqlite-vec` beside those of the projects
 - `.config/dotnet/ClangSharp.targets` runs `digest.cmake` in script mode for the `InterfaceDigest` a C# binding compares at load
 - Bindings fail their build on a built `.digest` that differs from the headers they read
 - `Package.swift` C targets compile or import `libs/cpp` packages with a `module.modulemap`
@@ -602,4 +602,4 @@ Cases that cost sessions time:
 - New `add_custom_command` whose output a source includes -> mark it `CODEGEN`, so configuring a lint preset writes it
 - Metal source errors -> use metal-analyzer for shader bodies and clangd for the C2y declarations in `math.metal` and `noise.metal`
 - `unreal` absent from `cmake --list-presets` -> set `UNREAL_ENGINE_ROOT`, which `@rasm/nx-unreal` sets for its runs
-- Moved native outputs or ports -> update `NativeOutputRoot` or `NativeTreeRoot` in `Directory.Build.props` and the affected `NativeAsset` rows
+- Moved native outputs -> update `NativeOutputRoot` in `Directory.Build.props`
