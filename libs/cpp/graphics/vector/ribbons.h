@@ -12,13 +12,14 @@ typedef enum vector_ribbon_slot : uint32_t {
     vector_ribbon_slot_ribbons,
     vector_ribbon_slot_paths,
     vector_ribbon_slot_joints,
-    vector_ribbon_slot_distances MEANING("Distance of each joint along its path, as vector_ribbons_measure fills it"),
+    vector_ribbon_slot_distances MEANING("Distance of each joint along its path, in units of the joints"),
     vector_ribbon_slot_strokes,
     vector_ribbon_slot_view,
     vector_ribbon_slot_dashes,
     vector_ribbon_slot_paints,
     vector_ribbon_slot_media MEANING("A vector_medium for each stroke"),
-    vector_ribbon_slot_page
+    vector_ribbon_slot_page,
+    vector_ribbon_slot_widths
 } vector_ribbon_slot;
 
 typedef enum vector_ribbon_constant : uint32_t {
@@ -73,18 +74,3 @@ static_assert(sizeof(vector_joint) == 32U && alignof(vector_joint) == 4U && __bu
 static_assert(sizeof(vector_ribbon_path) == 12U && sizeof(vector_ribbon_end) == 24U && alignof(vector_ribbon_end) == 4U);
 static_assert(sizeof(vector_ribbon) == 72U && alignof(vector_ribbon) == 4U && __builtin_offsetof(vector_ribbon, stroke) == 52U);
 static_assert(sizeof(vector_ribbon_view) == 84U && alignof(vector_ribbon_view) == 4U && __builtin_offsetof(vector_ribbon_view, extent) == 64U);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-#ifndef __METAL_VERSION__
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-[[gnu::nothrow]] MEANING("Fills the distance of each joint along its path, in units of the joints") void vector_ribbons_measure(
-    const vector_joint* _Nullable joints, uint32_t joint_count, const vector_ribbon_path* _Nullable paths, uint32_t path_count, float* _Nullable distances);
-
-#ifdef __cplusplus
-}
-#endif
-#endif

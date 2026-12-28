@@ -35,25 +35,18 @@ internal import ShadingLayout
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        let source = try textures.content()
-        try textures.destination.requireExtent(of: [source])
-        let authored = metal_pixel_encoding(space: frame.context.destination)
-        let input = frame.context.destination.stored(in: source.pixelFormat).displayEncoding
-        let codes = shading_color_encoding(primaries: input.primaries, transfer: .srgb)
-        let coded = metal_pixel_encoding(encoding: codes, alpha: .premultiplied)
-        let given = try input == codes ? source : graph.effectTexture(like: source, format: .rgba16Float, label: "Datamosh.Codes")
-        try graph.encode(input == codes ? [] : ImagePresentation.copy(source, into: given, color: .init(from: authored, to: coded)))
+        let (picture, encoding) = try textures.working(.srgb, in: frame, into: &graph)
         let (stream, last, share) = try textures.session.evolve(
-            Self.self, for: input.primaries, over: [source.width, source.height], clock: clock, to: frame.context.time, into: &graph,
+            Self.self, for: picture.pixelFormat, over: [picture.width, picture.height], clock: clock, to: frame.context.time, into: &graph,
             make: { allocator throws(RenderingError) in
                 let stream = Pass.Plan.Stream()
-                try stream.allocate(plan(of: SimulationStep(index: 0, time: 0, seconds: 0), on: stream, reading: given), on: allocator.device, reusing: allocator.earlier)
+                try stream.allocate(plan(of: .first, on: stream, reading: picture), on: allocator.device, reusing: allocator.earlier)
                 allocator.track(stream.allocations)
                 return stream
-            }, step: { stream, step, graph throws(RenderingError) in _ = try graph.encode(plan(of: step, on: stream, reading: given)) })
+            }, step: { stream, step, graph throws(RenderingError) in _ = try graph.encode(plan(of: step, on: stream, reading: picture)) })
         let (before, after) = stream.states(of: imaging_codec_role_shown, at: last.index)
         switch (share > 0 ? after : before)?.texture {
-        case let shown?: try graph.encode(ImagePresentation.copy(shown, into: textures.destination, color: .init(from: coded, to: authored)))
+        case let shown?: try textures.present(shown, as: encoding, in: frame, into: &graph)
         case nil: throw .unmet(.requiredInput)
         }
     }

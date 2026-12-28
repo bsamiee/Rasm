@@ -109,7 +109,7 @@ internal static class ProceduralKernels {
             ProceduralField.Peaks peaks => new Work.Kernel(
                 Parameters.Of(new Peak_key { light = FieldChain.Weights(peaks.Working), stops = peaks.Stops, within = peaks.Within }).Called("imaging_peak_key"),
                 [peaks.Input, peaks.Finest, peaks.Fine, peaks.Coarse, peaks.Coarsest, peaks.Brightest]),
-            ProceduralField.DepthMeters depth => new Work.Kernel(Parameters.Of(new metal_depth_coding { scale = depth.Meters }).Called("depth_meters"), [depth.Distances]),
+            ProceduralField.DepthMeters depth => new Work.Kernel(Parameters.Of(new shading_camera_depth { scale = depth.Meters }).Called("depth_meters"), [depth.Distances]),
             ProceduralField.UnitNormals normals => new Work.Kernel(Parameters.NoArguments.Called(normals), [normals.Sums]),
             ProceduralField.ReferenceScene scene =>
                 from table in PixelTable.Row([.. scene.Highlights.Bind(static highlight => Seq(new Vector4(highlight.Center,

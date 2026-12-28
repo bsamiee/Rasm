@@ -19,7 +19,6 @@
 #include "graphics/vector/chains.hpp"
 #include "graphics/vector/paths.h"
 #include "graphics/vector/ribbons.h"
-#include "graphics/vector/ribbons.hpp"
 #include "sections.h"
 #include "view.h"
 

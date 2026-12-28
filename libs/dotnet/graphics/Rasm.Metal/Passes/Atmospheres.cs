@@ -84,5 +84,5 @@ internal static class Atmospheres {
 
     private static ReadOnlyMemory<byte> Bytes<T>(T record) where T : unmanaged => MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in record)).ToArray();
 
-    private static ReadOnlyMemory<float> Words(metal_depth_view view) => MemoryMarshal.Cast<metal_depth_view, float>(new ReadOnlySpan<metal_depth_view>(in view)).ToArray();
+    private static ReadOnlyMemory<float> Words(shading_camera_view view) => MemoryMarshal.Cast<shading_camera_view, float>(new ReadOnlySpan<shading_camera_view>(in view)).ToArray();
 }

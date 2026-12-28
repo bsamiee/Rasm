@@ -146,15 +146,10 @@ internal static class WarpMaps {
             CoordinateMap.Planar planar => (Seq(Parameters.Of(new Planar_map_parameters {
                 map = header with { kind = Coordinate_map_code.planar }, homography = planar.Homography,
             })), 1L, read),
-            CoordinateMap.Reprojection reprojection =>
-                from output in Window(reprojection.Output)
-                from input in Window(reprojection.Input)
-                select (Seq(Parameters.Of(bind => new Reprojection_map_parameters {
-                    map = header with { kind = Coordinate_map_code.reprojection },
-                    output = reprojection.Output.Parameters(), input = reprojection.Input.Parameters(), turn = reprojection.Turn,
-                    output_window = output.Map(pass => bind(pass)).IfNone(default(metal_table_texture)),
-                    input_window = input.Map(pass => bind(pass)).IfNone(default(metal_table_texture)),
-                })), 1L + 4L * (output.IsSome.Flag + input.IsSome.Flag), read),
+            CoordinateMap.Reprojection reprojection => (Seq(Parameters.Of(new Reprojection_map_parameters {
+                map = header with { kind = Coordinate_map_code.reprojection },
+                output = reprojection.Output.Parameters(), input = reprojection.Input.Parameters(), turn = reprojection.Turn,
+            })), 1L, read),
             CoordinateMap.Displaced displaced => Moved(displaced, header, read),
             CoordinateMap.Shaken shaken => PixelExtent.Validated(1, 1).Map(texel => (Seq(Parameters.Of(bind => new Posed_map_parameters {
                 map = header with { kind = Coordinate_map_code.posed },
@@ -164,12 +159,6 @@ internal static class WarpMaps {
             })), 1L, read)),
         };
     }
-
-    private static Fin<Option<Picture>> Window(Projection lens)
-        => lens is Projection.Fitted fitted
-            ? PixelExtent.Validated(int.Max(fitted.Extent.Width, fitted.Extent.Height) + 1, 4).Map(extent => Some<Picture>(new Picture.Filtered(
-                new Picture.Kernel(new PixelKernel<Fitted_edges>(new Fitted_edges { lens = fitted.Distorted.Parameters() }), [], extent), new ImageFilter.RowMinimum())))
-            : Option<Picture>.None;
 
     private static Fin<(Seq<Parameters> Steps, long Work, long FinalReads)> Moved(CoordinateMap.Displaced displaced, Map_parameters header, long read) {
         return displaced.Field switch {

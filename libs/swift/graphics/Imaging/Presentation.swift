@@ -146,10 +146,10 @@ internal import simd
 }
 
 public enum ImageGuide: Sendable {
-    case depth(metal_depth_coding)
+    case depth(shading_camera_depth)
     case normals
 
-    public static func depth(metersPerUnit scale: Float) -> Self { .depth(metal_depth_coding(scale: scale, offset: 0, empty: .infinity, reciprocal: 0)) }
+    public static func depth(metersPerUnit scale: Float) -> Self { .depth(shading_camera_depth(scale: scale, offset: 0, empty: .infinity, reciprocal: 0)) }
 
     public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         try ImageGPU.match([source], target)

@@ -1,6 +1,5 @@
 #include <metal_stdlib>
 
-#include "graphics/scheduling/ordering.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
@@ -12,7 +11,7 @@
 #include "paints.h"
 #include "paths.h"
 #include "ribbons.h"
-#include "ribbons.hpp"
+#include "strokes.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -65,19 +64,6 @@ constexpr constant uint ribbon_beneath = 1U << 0U;
 constexpr constant uint ribbon_resolves = 1U << 1U;
 constexpr constant uint ribbon_opens = 1U << 2U;
 constexpr constant uint ribbon_closes = 1U << 3U;
-
-// --- [DISTANCES]
-
-struct Ribbon_sum {
-    float length;
-    bool restarted;
-
-    static auto of(const uint stored) -> Ribbon_sum { return {as_type<float>(stored & ~uint(vector_ribbon_restart)), (stored & vector_ribbon_restart) != 0U}; }
-
-    auto stored() const -> uint { return as_type<uint>(length) | (restarted ? uint(vector_ribbon_restart) : 0U); }
-
-    auto then(const Ribbon_sum next) const -> Ribbon_sum { return {next.restarted ? next.length : length + next.length, restarted || next.restarted}; }
-};
 
 // --- [RUNS]
 
@@ -149,51 +135,33 @@ struct Ribbon_section {
 
 // --- [DASHES]
 
-struct Ribbon_dashes {
-    const device float* lengths;
-    uint entries;
-    uint pairs;
-    float period;
-    float phase;
+template <typename State, typename Step>
+auto each_dash(const Dash_pattern pattern, const State start, const Step step) -> State {
+    struct Walked {
+        Dash_pattern::Walk at;
+        State state;
+    };
 
-    static auto of(const device float* const dashes, const vector_stroke stroke) -> Ribbon_dashes {
-        const device float* const own = dashes + stroke.first_dash;
-        const uint entries = Steps<vector_dash_limit>(stroke.dash_count).count;
-        const uint pairs = (entries & 1U) != 0U ? entries : entries / 2U;
-        const float period = fold(Steps<2U * vector_dash_limit>(2U * pairs), 0.0F, [&](const uint at, const float sum) { return sum + metal::max(own[at % entries], 0.0F); });
-        return {own, entries, pairs, period, stroke.dash_phase};
-    }
+    return fold(Steps<vector_dash_limit>(pattern.pairs), Walked{{0.0F, 0U, 0.0F}, start}, [&](const uint, const Walked held) {
+        return Walked{pattern.next(held.at), step(pattern.span(held.at), held.state)};
+    }).state;
+}
 
-    template <typename State, typename Step>
-    auto each_drawn(const State start, const Step step) const -> State {
-        struct Walk {
-            float at;
-            State state;
-        };
+auto dash_share(const Dash_pattern pattern, const float along, const float footprint, const float grown) -> float {
+    return metal::saturate(each_dash(pattern, 0.0F, [&](const float2 dash, const float sum) {
+        const float length = metal::min(dash.y - dash.x + 2.0F * grown, pattern.period);
+        return sum + shading::periodic_area((dash.x - grown) / pattern.period, length / pattern.period, along / pattern.period, footprint / pattern.period);
+    }));
+}
 
-        return fold(Steps<vector_dash_limit>(pairs), Walk{0.0F, start}, [&](const uint pair, const Walk held) {
-            const float2 own(metal::max(lengths[2U * pair % entries], 0.0F), metal::max(lengths[(2U * pair + 1U) % entries], 0.0F));
-            return Walk{held.at + own.x + own.y, step(float2(held.at, held.at + own.x), held.state)};
-        }).state;
-    }
-
-    auto inked(const float along, const float footprint, const float grown) const -> float {
-        return metal::saturate(each_drawn(0.0F, [&](const float2 dash, const float sum) {
-            const float length = metal::min(dash.y - dash.x + 2.0F * grown, period);
-            return sum + shading::periodic_area((dash.x - grown) / period, length / period, (along + phase) / period, footprint / period);
-        }));
-    }
-
-    auto beyond(const float along) const -> float {
-        const float within = along + phase - period * metal::floor((along + phase) / period);
-        return each_drawn(INFINITY, [&](const float2 dash, const float held) {
-            const float middle = 0.5F * (dash.x + dash.y);
-            const float apart = within - middle - period * metal::rint((within - middle) / period);
-            const float gap = metal::copysign(metal::max(metal::abs(apart) - 0.5F * (dash.y - dash.x), 0.0F), apart);
-            return metal::abs(gap) < metal::abs(held) ? gap : held;
-        });
-    }
-};
+auto dash_gap(const Dash_pattern pattern, const float along) -> float {
+    return each_dash(pattern, INFINITY, [&](const float2 dash, const float held) {
+        const float away = along - 0.5F * (dash.x + dash.y);
+        const float apart = away - pattern.period * metal::rint(away / pattern.period);
+        const float gap = metal::copysign(metal::max(metal::abs(apart) - 0.5F * (dash.y - dash.x), 0.0F), apart);
+        return metal::abs(gap) < metal::abs(held) ? gap : held;
+    });
+}
 
 // --- [LINES]
 
@@ -210,7 +178,7 @@ struct Ribbon_line {
     float2 offset;
     float2 passed;
 
-    static auto of(const Ribbon_piece piece, const vector_stroke stroke, constant vector_ribbon_view& view, const float2 pixel) -> Ribbon_line {
+    static auto of(const Ribbon_piece piece, const vector_stroke stroke, const device vector_width* const widths, constant vector_ribbon_view& view, const float2 pixel) -> Ribbon_line {
         const float2 chord = piece.end.xy - piece.start.xy;
         const float length = metal::length(chord);
         const float2 unit = safe_normalize(chord);
@@ -223,12 +191,14 @@ struct Ribbon_line {
         const float share = seen * piece.nearness.y / nearness;
         const float along = metal::mix(piece.start.w, piece.end.w, share);
         const float rate = safe_div((piece.end.w - piece.start.w) * piece.nearness.x * piece.nearness.y, length * nearness * nearness, 1.0F / (view.scale * nearness));
-        const float unit_length = stroke.space == vector_width_space_path ? 1.0F : rate;
-        const float2 tapers = safe_div(float2(along - piece.limits.x, piece.limits.y - along), unit_length * metal::max(float2(stroke.start_taper, stroke.end_taper), 0.0F), float2(1.0F));
-        const float2 tapered = metal::saturate(tapers);
-        const float widened = stroke.space == vector_width_space_path ? view.scale * nearness : 1.0F;
-        const float half_width = metal::mix(piece.start.z, piece.end.z, seen) * tapered.x * tapered.y;
-        const float2 offset = pixel - (piece.start.xy + foot * heading + stroke.offset * widened * float2(-heading.y, heading.x));
+        const bool scaled = stroke.space == vector_width_space_path;
+        const float2 placed = safe_div(float2(along - piece.limits.x, piece.limits.y - piece.limits.x), float2(scaled ? 1.0F : rate));
+        const Band band = Pen_widths{widths, stroke, placed.y}.at(placed.x);
+        const float widened = scaled ? view.scale * nearness : 1.0F;
+        const float pressed = metal::mix(piece.start.z, piece.end.z, seen);
+        const float half_width = pressed * safe_div(band.left - band.right, stroke.width);
+        const float aside = stroke.offset * widened + pressed * safe_div(band.left + band.right - 2.0F * stroke.offset, stroke.width);
+        const float2 offset = pixel - (piece.start.xy + foot * heading + aside * float2(-heading.y, heading.x));
         return {piece, stroke, heading, length, share, rate, half_width, metal::saturate(safe_div(half_width, 0.5F * stroke.width * widened)), along, offset, float2(raw, length - raw)};
     }
 
@@ -239,7 +209,7 @@ struct Ribbon_line {
 
     auto body(const float2 gap) const -> float { return half_width > 0.0F ? Shape_contour::around(offset + gap, half_width).area() : 0.0F; }
 
-    auto dashed(const Ribbon_dashes dashes, const float scale) const -> float {
+    auto dashed(const Dash_pattern dashes, const float scale) const -> float {
         constexpr float2 resolved(2.0F, 4.0F);
         const float footprint = rate / scale;
         const float across = half_width * footprint;
@@ -255,12 +225,12 @@ struct Ribbon_line {
                 return 0.25F * M_PI_F * across;
             }
         };
-        const float even = body(float2(0.0F)) * dashes.inked(along / scale, footprint, grown());
+        const float even = body(float2(0.0F)) * dash_share(dashes, along / scale, footprint, grown());
         const float round = cap == vector_cap_round ? metal::smoothstep(resolved.x, resolved.y, dashes.period / footprint) : 0.0F;
-        return round > 0.0F ? metal::mix(even, body(heading * (dashes.beyond(along / scale) / footprint)), round) : even;
+        return round > 0.0F ? metal::mix(even, body(heading * (dash_gap(dashes, along / scale) / footprint)), round) : even;
     }
 
-    auto covered(const Ribbon_dashes dashes, const bool moving) const -> float {
+    auto covered(const Dash_pattern dashes, const bool moving) const -> float {
         const auto patterned = [&] {
             const auto halved = [&] {
                 const float level = metal::log2(rate);
@@ -303,50 +273,6 @@ struct Ribbon_line {
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
-
-// --- [DISTANCES]
-
-[[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void vector_ribbon_steps(
-    device uint* const steps [[buffer(0)]], const device vector_joint* const joints [[buffer(1)]], constant uint& count [[buffer(2)]], const uint joint [[thread_position_in_grid]]) {
-    const auto stepped = [&] {
-        const float length = joint > 0U ? metal::distance(float3(joints[joint - 1U].position), float3(joints[joint].position)) : 0.0F;
-        steps[joint] = Ribbon_sum{length, false}.stored();
-    };
-    joint < count ? stepped() : void();
-}
-
-[[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void vector_ribbon_starts(
-    device uint* const steps [[buffer(0)]], const device vector_ribbon_path* const paths [[buffer(1)]], constant uint& count [[buffer(2)]], const uint path [[thread_position_in_grid]]) {
-    (path < count && paths[path].joint_count > 0U) ? void(steps[paths[path].first_joint] = Ribbon_sum{0.0F, true}.stored()) : void();
-}
-
-[[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void vector_ribbon_totals(
-    device uint* const totals [[buffer(0)]], const device uint* const steps [[buffer(1)]], constant uint& count [[buffer(2)]], const uint block [[thread_position_in_grid]]) {
-    const uint first = block * vector_ribbon_block;
-    const auto summed = [&] {
-        totals[block] =
-            fold(Steps<vector_ribbon_block>(count - first), Ribbon_sum{0.0F, false}, [&](const uint at, const Ribbon_sum held) { return held.then(Ribbon_sum::of(steps[first + at])); }).stored();
-    };
-    first <= count ? summed() : void();
-}
-
-[[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void vector_ribbon_sums(device float* const sums [[buffer(0)]],
-    const device uint* const steps [[buffer(1)]],
-    const device float* const carries [[buffer(2)]],
-    constant uint& count [[buffer(3)]],
-    const uint block [[thread_position_in_grid]]) {
-    const uint first = block * vector_ribbon_block;
-    const auto summed = [&] {
-        fold(Steps<vector_ribbon_block>(count - first), Ribbon_sum{block > 0U ? carries[block - 1U] : 0.0F, false}, [&](const uint at, const Ribbon_sum held) {
-            const Ribbon_sum next = held.then(Ribbon_sum::of(steps[first + at]));
-            sums[first + at] = next.length;
-            return next;
-        });
-    };
-    first < count ? summed() : void();
-}
-
-// --- [LINES]
 
 [[object, max_total_threadgroups_per_mesh_grid(vector_ribbon_group_limit)]] void vector_ribbon_object(object_data Ribbon_payload& payload [[payload]],
     metal::mesh_grid_properties grid,
@@ -445,6 +371,7 @@ struct Ribbon_line {
     const device vector_stroke* const strokes [[buffer(vector_ribbon_slot_strokes)]],
     constant vector_ribbon_view& view [[buffer(vector_ribbon_slot_view)]],
     const device float* const dashes [[buffer(vector_ribbon_slot_dashes)]],
+    const device vector_width* const widths [[buffer(vector_ribbon_slot_widths)]],
     const device vector_paint* const paints [[buffer(vector_ribbon_slot_paints)]],
     const device vector_medium* const media [[buffer(vector_ribbon_slot_media), function_constant(inked)]],
     constant vector_page& page [[buffer(vector_ribbon_slot_page), function_constant(inked)]],
@@ -458,8 +385,8 @@ struct Ribbon_line {
     const auto laid = [&] {
         const uint number = halo ? ribbon.beneath : ribbon.stroke;
         const vector_stroke stroke = strokes[number];
-        const Ribbon_line line = Ribbon_line::of(piece, stroke, view, pixel);
-        const float covered = line.covered(Ribbon_dashes::of(dashes, stroke), view.moving != 0U);
+        const Ribbon_line line = Ribbon_line::of(piece, stroke, widths, view, pixel);
+        const float covered = line.covered(Dash_pattern::of(dashes + stroke.first_dash, stroke.dash_count, stroke.dash_phase), view.moving != 0U);
         const auto hidden = [&] {
             const vector_page sheet = page;
             const vector_medium medium = media[number];
