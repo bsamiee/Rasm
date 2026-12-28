@@ -1,6 +1,7 @@
 module VectorLayout {
     use ShadingLayout
     umbrella "."
+    exclude header "interface_digest.h"
     exclude header "picture.h"
     export *
 }

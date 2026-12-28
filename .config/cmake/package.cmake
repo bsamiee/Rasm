@@ -41,6 +41,28 @@ function(target_frameworks target scope)
     endforeach()
 endfunction()
 
+# --- [EXPORTS]
+
+function(target_exports target prefix)
+    set(exports "${CMAKE_CURRENT_BINARY_DIR}/${target}.exports")
+    if(APPLE)
+        target_link_options(${target} PRIVATE "LINKER:-exported_symbol,_${prefix}*")
+    elseif(WIN32)
+        execute_process(COMMAND "${CMAKE_CXX_COMPILER}" -print-prog-name=llvm-nm OUTPUT_VARIABLE nm OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+        add_custom_command(
+            TARGET ${target}
+            PRE_LINK
+            COMMAND "${CMAKE_COMMAND}" "-Dnm=${nm}" "-Dobjects=$<TARGET_OBJECTS:${target}>" "-Dprefix=${prefix}" "-Dexports=${exports}" -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/exports.cmake"
+            VERBATIM
+        )
+        target_link_options(${target} PRIVATE "LINKER:/DEF:${exports}")
+    else()
+        file(CONFIGURE OUTPUT "${exports}" CONTENT "{ global: ${prefix}*; local: *; };")
+        set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS "${exports}")
+        target_link_options(${target} PRIVATE "LINKER:--version-script,${exports}")
+    endif()
+endfunction()
+
 # --- [HEADERS]
 
 function(target_interface target)
@@ -71,10 +93,15 @@ function(target_interface target)
     if(kernels)
         target_sources(${target} INTERFACE FILE_SET kernels TYPE SOURCES BASE_DIRS "${root}" FILES ${kernels})
     endif()
-    target_compile_features(${target} ${scope} c_std_${CMAKE_C_STANDARD})
     set(importer "$<$<COMPILE_LANGUAGE:Swift>:SHELL:-Xcc ${CMAKE_C${CMAKE_C_STANDARD}_STANDARD_COMPILE_OPTION}>")
     if(type STREQUAL SHARED_LIBRARY)
         set(importer "$<BUILD_INTERFACE:${importer}>")
+        file(GLOB_RECURSE private_headers CONFIGURE_DEPENDS "*.hpp")
+        if(private_headers)
+            target_sources(${target} PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS "${root}" FILES ${private_headers})
+        endif()
+    else()
+        target_compile_features(${target} ${scope} c_std_${CMAKE_C_STANDARD})
     endif()
     target_compile_options(${target} INTERFACE "${importer}" "$<BUILD_INTERFACE:$<$<COMPILE_LANGUAGE:Swift>:-I${CMAKE_CURRENT_SOURCE_DIR}>>")
     include(GNUInstallDirs)
@@ -369,6 +396,9 @@ function(package_member)
         list(TRANSFORM headers PREPEND "FILE_SET;")
         list(TRANSFORM sources REPLACE "^(.+)$" "FILE_SET;\\1;DESTINATION;${CMAKE_INSTALL_INCLUDEDIR}")
         install(TARGETS ${target} EXPORT ${export} ${component} ${headers} ${sources})
+        if(TARGET ${target}_metallib)
+            install(FILES "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${target}.metallib" DESTINATION "${CMAKE_INSTALL_DATADIR}/${target}")
+        endif()
     endforeach()
 
     # --- [PACKAGE_METADATA]

@@ -27,9 +27,8 @@ cmake_path(RELATIVE_PATH oidn_rpath BASE_DIRECTORY "${CMAKE_INSTALL_FULL_LIBDIR}
 
 add_library(${PROJECT_NAME} SHARED denoiser.mm illumination.mm scaler_descriptors.mm)
 target_interface(${PROJECT_NAME})
-target_sources(${PROJECT_NAME} PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS ../.. FILES status.hpp)
 target_link_libraries(${PROJECT_NAME} PRIVATE ${oidn_api} rasm-scheduling)
-target_link_options(${PROJECT_NAME} PRIVATE "LINKER:-exported_symbol,_metal_*")
+target_exports(${PROJECT_NAME} metal_)
 target_frameworks(${PROJECT_NAME} PRIVATE Foundation Metal MetalFX MetalPerformanceShaders)
 set_target_properties(${PROJECT_NAME} PROPERTIES BUILD_WITH_INSTALL_RPATH ON INSTALL_RPATH @loader_path)
 if(NOT oidn_rpath STREQUAL ".")

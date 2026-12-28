@@ -8,7 +8,6 @@ include(listing.cmake)
 
 # --- [PATHS] ----------------------------------------------------------------------------
 
-file(GLOB private_headers CONFIGURE_DEPENDS "*.hpp")
 file(GLOB implementations CONFIGURE_DEPENDS "*.mm")
 get_target_property(relief rasm-imaging-shaders SOURCE_SET_kernels)
 list(FILTER relief INCLUDE REGEX "/relief/(conversion|exposure|padding|profiles|regions|transport|weathering)\\.metal$")
@@ -17,13 +16,9 @@ list(FILTER relief INCLUDE REGEX "/relief/(conversion|exposure|padding|profiles|
 
 add_library(${PROJECT_NAME} SHARED ${implementations})
 target_interface(${PROJECT_NAME})
-target_sources(
-    ${PROJECT_NAME}
-    INTERFACE FILE_SET documents TYPE SOURCES BASE_DIRS ../.. FILES ${listing_documents}
-    PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS ../.. FILES ${private_headers}
-)
+target_sources(${PROJECT_NAME} INTERFACE FILE_SET documents TYPE SOURCES BASE_DIRS ../.. FILES ${listing_documents})
 target_link_libraries(${PROJECT_NAME} PUBLIC rasm-imaging-shaders rasm-scheduling-pace rasm-shading rasm-vector-shaders PRIVATE rasm-reconstruction rasm-scheduling)
-target_link_options(${PROJECT_NAME} PRIVATE "LINKER:-exported_symbol,_material_*")
+target_exports(${PROJECT_NAME} material_)
 target_frameworks(${PROJECT_NAME} PRIVATE Foundation Metal MetalFX)
 
 # --- [SHADERS]
@@ -48,6 +43,6 @@ target_metallib(
 
 # --- [INSTALL] --------------------------------------------------------------------------
 
-install(FILES "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${PROJECT_NAME}.metallib" "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${PROJECT_NAME}.json" DESTINATION "${CMAKE_INSTALL_DATADIR}/${PROJECT_NAME}")
+install(FILES "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${PROJECT_NAME}.json" DESTINATION "${CMAKE_INSTALL_DATADIR}/${PROJECT_NAME}")
 install(PROGRAMS "${listing_script}" DESTINATION "${CMAKE_INSTALL_DATADIR}/${PROJECT_NAME}")
 install(FILES "${listing_template}" ${listing_filters} DESTINATION "${CMAKE_INSTALL_DATADIR}/${PROJECT_NAME}")
