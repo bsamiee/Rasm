@@ -159,10 +159,11 @@ class Homography(ArrayRecord, frozen=True, kw_only=True, eq=False):
         """Maps plane samples to image, zero coverage beyond vanishing line."""
         return _projected(self.matrix, samples)
 
-    def proportion(self, width: float, height: float, /) -> float:
+    def proportion(self, width: float, height: float, /, *, relative_focal_length: float | None = None) -> float:
         """Tells the shape of the rectangle a lens saw as this quad of a picture so many pixels wide and high.
 
-        Two sides of a rectangle meet squarely, which tells the focal length as far as both lean away from the lens.
+        Give the focal length in units of the longer image side for an uncropped frame. Otherwise
+        two sides of a rectangle meet squarely, which tells the focal length as far as both lean away from the lens.
         Where only one does, as on a wall seen from the street, or none, corners a hand put a pixel off would tell any
         length at all. So one of 0.75 of the longer side of the picture counts beside it, by twentieths of the sides.
 
@@ -171,10 +172,11 @@ class Homography(ArrayRecord, frozen=True, kw_only=True, eq=False):
         """
         depths = self.matrix[2, :2]
         runs = (self.matrix[:2, :2].T - depths[:, None] / 2.0) * (width, height) / max(width, height)
-        lengths, lean = numpy.linalg.vector_norm(runs, axis=1), float(runs[0] @ runs[1])
-        doubt = (0.05 * float(lengths.prod())) ** 2
-        inverse_square = max(0.01, (doubt * 0.75**-2 - lean * float(depths.prod())) / (doubt + lean**2))
-        across, up = numpy.hypot(lengths * math.sqrt(inverse_square), depths)
+        lengths = numpy.linalg.vector_norm(runs, axis=1)
+        if relative_focal_length is None or not 0.0 < relative_focal_length < math.inf:
+            lean, doubt = float(runs[0] @ runs[1]), (0.05 * float(lengths.prod())) ** 2
+            relative_focal_length = 1.0 / math.sqrt(max(0.01, (doubt * 0.75**-2 - lean * float(depths.prod())) / (doubt + lean**2)))
+        across, up = numpy.hypot(lengths, depths * relative_focal_length)
         return float(across / up)
 
     def to_plane(self, samples: NDArray[numpy.float64]) -> NDArray[numpy.float64]:

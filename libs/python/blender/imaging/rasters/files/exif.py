@@ -83,9 +83,6 @@ class Photograph(msgspec.Struct, frozen=True, kw_only=True):
         def amount(name: str, /) -> float | None:
             return spec.get_float_attribute(name) or None
 
-        def meters(name: str, /) -> float | None:
-            return None if (length := amount(name)) is None else length / 1000.0
-
         def angle(name: str, behind: str, /) -> float:
             """Radians of a coordinate written in degrees, minutes and seconds, `nan` where the header has none."""
             match spec.getattribute(f"GPS:{name}"):
@@ -103,7 +100,7 @@ class Photograph(msgspec.Struct, frozen=True, kw_only=True):
                     satellite = ()
             return (f"{text('Exif:DateTimeOriginal')}{text('Exif:OffsetTimeOriginal')}", *satellite)
 
-        focal_length, focus, resolution = meters("Exif:FocalLength"), amount("Exif:SubjectDistance"), amount("YResolution" if part.turned else "XResolution")
+        focal_length, focus, resolution = part.focal_length(), amount("Exif:SubjectDistance"), amount("YResolution" if part.turned else "XResolution")
         rated = ("PhotographicSensitivity", "RecommendedExposureIndex", "StandardOutputSensitivity", "ISOSpeed")
         units = {**dict.fromkeys(("in", "inch", 2), 1.0 / 0.0254), **dict.fromkeys(("cm", 3), 100.0)}
         unit = units.get(spec.getattribute("ResolutionUnit"))
@@ -129,7 +126,7 @@ class Photograph(msgspec.Struct, frozen=True, kw_only=True):
             profile=next(filter(None, encodings), ""),
             linear=spec.channelformat(0).basetype in LIGHT,
             focal_length=focal_length,
-            equivalent_focal_length=meters("Exif:FocalLengthIn35mmFilm"),
+            equivalent_focal_length=part.focal_length(equivalent=True),
             focus=focus if focus is not None and (focal_length or 0.0) < focus < 1000.0 else None,
             exposure_time=amount("ExposureTime"),
             f_number=amount("FNumber"),

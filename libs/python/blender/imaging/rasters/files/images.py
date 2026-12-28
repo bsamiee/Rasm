@@ -74,6 +74,7 @@ class DisplayPart(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     @classmethod
     def of(cls, path: pathlib.Path, image: OpenImageIO.ImageInput) -> Outcome[Self]:
+        """Selects the first RGB part or the first part of a grayscale file and its display channels."""
         first = image.spec()
         index, spec, (colors, alpha) = next(
             ((index, held, named) for index, held in headers(image) for named in (cls._rgb(held),) if named is not None), (0, first, channel_indices(first.nchannels, first.alpha_channel))
@@ -122,6 +123,18 @@ class DisplayPart(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     def size(self) -> tuple[int, int]:
         """Upright columns and rows."""
         return (self.frame.height, self.frame.width) if self.turned else (self.frame.width, self.frame.height)
+
+    def focal_length(self, *, equivalent: bool = False) -> float | None:
+        """Focal length in meters, optionally for a 36 by 24 mm frame with the same view."""
+        length = self.spec.get_float_attribute("Exif:FocalLengthIn35mmFilm" if equivalent else "Exif:FocalLength")
+        return length / 1000.0 if 0.0 < length < math.inf else None
+
+    @property
+    def relative_focal_length(self) -> float | None:
+        """Focal length in units of the longer image side, for an uncropped frame."""
+        spec, length = self.spec, self.focal_length(equivalent=True)
+        whole = spec.x == spec.y == spec.full_x == spec.full_y == 0 and spec.width == spec.full_width and spec.height == spec.full_height
+        return length / 0.036 if whole and length is not None else None
 
 
 class ImageFile(msgspec.Struct, frozen=True, kw_only=True, eq=False):
@@ -460,8 +473,13 @@ def read_display(path: pathlib.Path, /, *, window: tuple[int, int, int, int] | N
     Returns:
         Contiguous `(height, width, 3)` codes, `ABSENT` fault without a color channel, `OUTSIDE` for another channel type or a window past the picture, or `UNREADABLE`.
     """
+    return read_display_part(path, window=window, background=background).map(lambda pair: pair[1])
 
-    def displayed(image: OpenImageIO.ImageInput, part: DisplayPart) -> Outcome[NDArray[numpy.uint8]]:
+
+def read_display_part(path: pathlib.Path, /, *, window: tuple[int, int, int, int] | None = None, background: float = 0.5) -> Outcome[tuple[DisplayPart, NDArray[numpy.uint8]]]:
+    """Reads the selected part's full header and the upright RGB codes of `read_display` from one open file."""
+
+    def displayed(image: OpenImageIO.ImageInput, part: DisplayPart) -> Outcome[tuple[DisplayPart, NDArray[numpy.uint8]]]:
         spec, sources, frame, extent = part.spec, part.colors, part.frame, part.size
         left, top, width, height = (0, 0, *extent) if window is None else window
         if min(left, top) < 0 or min(width, height) < 1 or left + width > extent[0] or top + height > extent[1]:
@@ -495,7 +513,7 @@ def read_display(path: pathlib.Path, /, *, window: tuple[int, int, int, int] | N
             filled = read_window(path, image, spec, place, (lanes,), subimage=part.index) if convert is None and part.alpha < 0 else completed(map(fill, range(0, rows, step)))
         except imagecodecs.CmsError as error:
             return Error(Fault.of(Reason.UNREADABLE, path, error, member="ICC profile"))
-        return filled.map(lambda _: numpy.ascontiguousarray(upright[:: -1 if part.flipped else 1, :: -1 if part.mirrored else 1]))
+        return filled.map(lambda _: (part, numpy.ascontiguousarray(upright[:: -1 if part.flipped else 1, :: -1 if part.mirrored else 1])))
 
     return opened(path, lambda image: DisplayPart.of(path, image).bind(partial(displayed, image)), straight=True)
 
@@ -779,4 +797,19 @@ OpenImageIO.attribute("limits:imagesize_MB", 0)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["BandFile", "ImageFile", "Subimage", "emitted", "headers", "opened", "profile", "read_channels", "read_codes", "read_display", "read_file", "write_codes"]
+__all__ = [
+    "BandFile",
+    "DisplayPart",
+    "ImageFile",
+    "Subimage",
+    "emitted",
+    "headers",
+    "opened",
+    "profile",
+    "read_channels",
+    "read_codes",
+    "read_display",
+    "read_display_part",
+    "read_file",
+    "write_codes",
+]

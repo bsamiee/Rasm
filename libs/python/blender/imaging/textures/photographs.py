@@ -13,7 +13,7 @@ import PyOpenColorIO
 
 from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, xyz_to_oklab
 from rasm.rasters.files.buffers import applied, srgb_curve
-from rasm.rasters.files.images import opened, read_display, write_codes
+from rasm.rasters.files.images import DisplayPart, read_display, read_display_part, write_codes
 from rasm.rasters.frames import Homography, Quad, Raster, Rectangle, StMap
 from rasm.records.faults import combined, completed, Fault, Outcome, Reason
 from rasm.records.hashes import content_hash, ContentHash, file_hash
@@ -35,10 +35,12 @@ class SurfacePart(msgspec.Struct, frozen=True, kw_only=True):
     """What of a photograph is the surface, the whole of it by default.
 
     - `corners`: Corners of a rectangle on the surface in shares of the picture from its lower left, clockwise from the top left
+    - `relative_focal_length`: Focal length divided by the longer image side, omitted for cropped pictures
     - `colors`: Colors the part shows in linear Rec.709, each with whether it belongs to the surface. A pixel goes with the nearest one
     """
 
     corners: tuple[Point, Point, Point, Point] = Quad().corners
+    relative_focal_length: float | None = None
     colors: tuple[tuple[tuple[float, float, float], bool], ...] = ()
 
     @property
@@ -60,7 +62,7 @@ class SurfacePart(msgspec.Struct, frozen=True, kw_only=True):
         """
 
         def measured(seen: Homography, /) -> Outcome[float]:
-            ends, ratio = seen.to_plane(numpy.array([(*end, 1.0) for end in line])), seen.proportion(*size)
+            ends, ratio = seen.to_plane(numpy.array([(*end, 1.0) for end in line])), seen.proportion(*size, relative_focal_length=self.relative_focal_length)
             span = float(numpy.linalg.vector_norm((ends[1, :2] - ends[0, :2]) * (ratio, 1.0)))
             return Ok(length * ratio / span) if span > 0.0 and ends[:, 2].all() else Error(Fault.of(Reason.OUTSIDE, "photograph", line, member="a line on the surface"))
 
@@ -72,9 +74,13 @@ class SurfacePart(msgspec.Struct, frozen=True, kw_only=True):
         Returns:
             Rows of sRGB codes from the top, with 0 in the fourth lane where a pixel does not count or the file is transparent, or a fault for a file that cannot be read or corners of no rectangle.
         """
-        clear = opened(file, lambda image: Ok(image.spec().alpha_channel >= 0))
-        lit = clear.bind(lambda through: combined(read_display(file, background=0.0), read_display(file, background=1.0) if through else Ok(None)).map(_uncovered))
-        shown = lit if self.corners == Quad().corners and shorter is None else combined(lit, self._seen()).bind(lambda codes, seen: _straightened(codes, seen, shorter))
+
+        def uncovered(pair: tuple[DisplayPart, NDArray[numpy.uint8]], /) -> Outcome[NDArray[numpy.uint8]]:
+            part, black = pair
+            return read_display(file, background=1.0).map(lambda white: _uncovered(black, white)) if part.alpha >= 0 else Ok(_uncovered(black, None))
+
+        lit = read_display_part(file, background=0.0).bind(uncovered)
+        shown = lit if self.corners == Quad().corners and shorter is None else combined(lit, self._seen()).bind(lambda codes, seen: _straightened(codes, seen, shorter, self.relative_focal_length))
         return shown.map(self._counted)
 
     def _counted(self, codes: NDArray[numpy.uint8], /) -> NDArray[numpy.uint8]:
@@ -126,10 +132,10 @@ def _codes(lit: NDArray[numpy.float32], /) -> NDArray[numpy.uint8]:
     return numpy.rint(255.0 * numpy.concatenate((color, covers), axis=2).clip(0.0, 1.0)).astype(numpy.uint8)
 
 
-def _straightened(codes: NDArray[numpy.uint8], seen: Homography, shorter: int | None, /) -> Outcome[NDArray[numpy.uint8]]:
+def _straightened(codes: NDArray[numpy.uint8], seen: Homography, shorter: int | None, relative_focal_length: float | None, /) -> Outcome[NDArray[numpy.uint8]]:
     """Shows a quad of a picture as the rectangle it is, no larger than the shorter of two sides across from each other holds it."""
     size = height, width = codes.shape[:2]
-    ratio, corners = seen.proportion(width, height), numpy.asarray(seen.quad.corners) * (width, height)
+    ratio, corners = seen.proportion(width, height, relative_focal_length=relative_focal_length), numpy.asarray(seen.quad.corners) * (width, height)
     top, right, bottom, left = numpy.linalg.vector_norm(numpy.roll(corners, -1, axis=0) - corners, axis=1)
     most = min(left, right, min(top, bottom) / ratio, math.inf if shorter is None else shorter / min(1.0, ratio))
     rows, columns = max(1, round(most)), max(1, round(most * ratio))

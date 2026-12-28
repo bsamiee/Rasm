@@ -34,7 +34,7 @@ from rasm.datablocks.ids.references import IdReference
 from rasm.image_data.pixels import write_pixels
 from rasm.materials.designs.definitions import LIBRARY
 from rasm.rasters.files.buffers import reduced
-from rasm.rasters.files.images import read_display
+from rasm.rasters.files.images import DisplayPart, read_display_part
 from rasm.records.faults import combined, Outcome
 from rasm.records.progress import continued, threaded
 from rasm.records.transactions import commit
@@ -71,7 +71,7 @@ class MarkedPhotograph:
     """What of a photograph is the surface."""
 
     corners: Annotated[
-        Corners, _points(SurfacePart().corners, bpy.props.FloatVectorProperty(name="Surface", description="Corners of a rectangle on the surface", update=lambda held, _context: held.measure()))
+        Corners, _points(SurfacePart().corners, bpy.props.FloatVectorProperty(name="Surface", description="Corners of a rectangle on the surface", update=lambda held, _context: held.reframe()))
     ]
     use_line: Annotated[
         bool,
@@ -95,13 +95,28 @@ class MarkedPhotograph:
         ),
     ]
     extent: Annotated[tuple[int, int], bpy.props.IntVectorProperty(name="Pixels", size=2, options={"HIDDEN"})]
+    relative_focal_length: Annotated[float, bpy.props.FloatProperty(name="Focal Length Relative to Long Side", min=0.0, options={"HIDDEN"})]
+    cropped: Annotated[
+        bool,
+        bpy.props.BoolProperty(
+            name="Photo Was Cropped",
+            description="Estimate perspective from the corners because the lens metadata describes the full frame",
+            options={"HIDDEN"},
+            update=lambda held, _context: held.reframe(),
+        ),
+    ]
     colors: Annotated["bpy.types.bpy_prop_collection_idprop[PhotographColor]", bpy.props.CollectionProperty(name="Colors", type=PhotographColor, options={"HIDDEN"})]
+
+    @property
+    def region(self) -> SurfacePart:
+        """The rectangle before any colors are excluded."""
+        return SurfacePart(corners=_corners(self.corners), relative_focal_length=None if self.cropped else self.relative_focal_length or None)
 
     @property
     def part(self) -> SurfacePart:
         """The surface, as a reader of the photograph takes it, its colors stated once one of them is left out."""
         colors = tuple(((red, green, blue), held.counts) for held in self.colors for red, green, blue in (held.color,))
-        return SurfacePart(corners=_corners(self.corners), colors=() if all(counts for _, counts in colors) else colors)
+        return self.region if all(counts for _, counts in colors) else msgspec.structs.replace(self.region, colors=colors)
 
     def spans(self, width: float, /) -> None:
         """Takes the width of the surface, once a line tells it."""
@@ -111,13 +126,19 @@ class MarkedPhotograph:
         """Works the width out where a line of known length lies on the surface."""
         (columns, rows), ((left, bottom), (right, top)) = self.extent, self.line
         known = self.use_line and self.length > 0.0 and columns and rows
-        for width in self.part.width((columns, rows), ((left, bottom), (right, top)), self.length).to_option().to_list() if known else ():
+        for width in self.region.width((columns, rows), ((left, bottom), (right, top)), self.length).to_option().to_list() if known else ():
             self.spans(width)
 
-    def unmark(self) -> None:
-        """Takes the whole photograph for the surface again."""
-        self.corners, self.use_line = SurfacePart().corners, False
+    def reframe(self) -> None:
+        """Discard colors measured on the previous rectangle and recompute its width."""
         self.colors.clear()
+        self.measure()
+
+    def unmark(self, *, new_file: bool = False) -> None:
+        """Takes the whole photograph for the surface again."""
+        self.use_line, self.corners = False, SurfacePart().corners
+        if new_file:
+            self.extent, self.relative_focal_length, self.cropped = (0, 0), 0.0, False
 
 
 class Marking(msgspec.Struct, frozen=True, eq=False):
@@ -139,7 +160,7 @@ class MarkChoice(bpy.types.PropertyGroup):
 # --- [COMMANDS]
 
 
-def mark_photograph[P: MarkedPhotograph](addon: Addon, context: bpy.types.Context, file: Outcome[Path], find: Callable[[], Outcome[P]], /, *, whole: bool = False) -> Outcome[OperatorResult]:
+def mark_photograph(addon: Addon, context: bpy.types.Context, file: Outcome[Path], find: Callable[[], Outcome[MarkedPhotograph]], /, *, whole: bool = False) -> Outcome[OperatorResult]:
     """Shows a photograph upright in an Image Editor, with handles on what `find` holds of it, or takes its marks away. The image is of this session, and no file saves it."""
 
     def pictured(codes: NDArray[numpy.uint8], name: str, scope: ExitStack, /) -> Outcome[bpy.types.Image]:
@@ -160,22 +181,23 @@ def mark_photograph[P: MarkedPhotograph](addon: Addon, context: bpy.types.Contex
         open_one = editor.bind(EditorState(root=bpy.types.SpaceImageEditor, values={"image": image}).applied)
         return open_one.map(lambda _: image).or_else_with(lambda _: show_image(context, image))
 
-    def marked(held: P, path: Path, codes: NDArray[numpy.uint8], /) -> Outcome[OperatorResult]:
+    def marked(path: Path, held: MarkedPhotograph, picture: tuple[DisplayPart, NDArray[numpy.uint8]], /) -> Outcome[OperatorResult]:
+        part, codes = picture
         with ExitStack() as scope:
             shown = commit(pictured(codes, path.name, scope).bind(brought), scope)
         for image in shown.to_option().to_list():
-            before, MARKING[addon][:] = tuple(MARKING[addon]), (Marking(IdReference.of(image), lambda: find().map(_marks_of)),)
+            before, MARKING[addon][:] = tuple(MARKING[addon]), (Marking(IdReference.of(image), find),)
             seq.iter(bpy.data.images.remove)(old for marking in before for old in marking.image.resolve().to_option().to_list())
-            held.extent = image.size[0], image.size[1]
+            held.extent, held.relative_focal_length = part.size, part.relative_focal_length or 0.0
             held.measure()
         return shown.map(lambda _: Finished())
 
     if whole:
         return find().map(lambda held: held.unmark()).map(lambda _: Finished())
-    return combined(find(), file, file.bind(read_display)).bind(marked)
+    return file.bind(lambda path: combined(find(), read_display_part(path)).bind(partial(marked, path)))
 
 
-def read_photograph_colors[P: MarkedPhotograph](addon: Addon, file: Outcome[Path], find: Callable[[], Outcome[P]], /) -> Generator[float, None, Outcome[OperatorResult]]:
+def read_photograph_colors(addon: Addon, file: Outcome[Path], find: Callable[[], Outcome[MarkedPhotograph]], /) -> Generator[float, None, Outcome[OperatorResult]]:
     """Lists the colors of what is marked, by falling share, all of them counted."""
 
     def measuring(library: MaterialLibrary, path: Path, part: SurfacePart, /) -> Generator[float, None, Outcome[Appearance]]:
@@ -183,7 +205,7 @@ def read_photograph_colors[P: MarkedPhotograph](addon: Addon, file: Outcome[Path
         return Appearance.of(library, path, part=part)
 
     def listed(seen: Appearance, /) -> Outcome[OperatorResult]:
-        def filled(held: P, /) -> Outcome[OperatorResult]:
+        def filled(held: MarkedPhotograph, /) -> Outcome[OperatorResult]:
             held.colors.clear()
             for color, share in seen.shares.items():
                 row = held.colors.add()
@@ -192,16 +214,11 @@ def read_photograph_colors[P: MarkedPhotograph](addon: Addon, file: Outcome[Path
 
         return find().bind(filled)
 
-    asked = combined(LIBRARY[addon](), file, find().map(lambda held: SurfacePart(corners=held.part.corners))).outcome
+    asked = combined(LIBRARY[addon](), file, find().map(lambda held: held.region)).outcome
     return (yield from continued(asked, lambda row: threaded(measuring(*row)))).bind(listed)
 
 
 # --- [HANDLES]
-
-
-def _marks_of(held: MarkedPhotograph, /) -> MarkedPhotograph:
-    """Takes settings for the marks among them."""
-    return held
 
 
 def _corners(rows: Iterable[Iterable[float]], /) -> Corners:
@@ -220,7 +237,7 @@ def _quad(addon: Addon, context: bpy.types.Context, /) -> Outcome[Option[QuadEdi
     def placed(held: MarkedPhotograph, corners: Corners, /) -> Outcome[None]:
         return bpy_call(held, setattr, held, "corners", corners)
 
-    return _marked(addon, context).map(lambda found: found.map(lambda held: QuadEdit(corners=held.part.corners, write=partial(placed, held))))
+    return _marked(addon, context).map(lambda found: found.map(lambda held: QuadEdit(corners=held.region.corners, write=partial(placed, held))))
 
 
 def _lined(addon: Addon, context: bpy.types.Context, /) -> Outcome[Option[tuple[MarkedPhotograph, Rect]]]:
@@ -262,8 +279,10 @@ def draw_marks(layout: bpy.types.UILayout, context: bpy.types.Context, addon: Ad
     """Draws the buttons that mark a photograph and read its colors, the line of known length, and each color to leave out or count."""
     row = layout.row(align=True)
     Button(mark, text="Mark the Surface").draw(row, context, addon)
-    if held.part.corners != SurfacePart().corners or held.use_line or len(held.colors):
+    if held.region.corners != SurfacePart().corners or held.use_line or len(held.colors):
         Button(msgspec.structs.replace(mark, values={**mark.values, "use_whole": True}), text="", icon="X").draw(row, context, addon)
+    if held.relative_focal_length:
+        layout.prop(held, "cropped")
     layout.prop(held, "use_line")
     if held.use_line:
         layout.prop(held, "length")

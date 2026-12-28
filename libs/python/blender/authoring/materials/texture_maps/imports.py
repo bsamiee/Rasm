@@ -914,16 +914,18 @@ def _shown_picture(photographs: Photographs, call: Call[MarkChoice], /) -> Outco
     """Finds the file of a picture the active material is laid from, and its settings wherever an undo puts them."""
     addon, index = call.addon, call.properties.index
 
-    def found(held: tuple[bpy.types.Material, PhotographedTile], /) -> tuple[Outcome[Path], Callable[[], Outcome[TilePicture]]]:
-        reference = IdReference.of(held[0])
+    def found(held: tuple[bpy.types.Material, PhotographedTile], /) -> Outcome[tuple[Outcome[Path], Callable[[], Outcome[TilePicture]]]]:
+        material, tile = held
+        reference = IdReference.of(material)
+        paths = tuple(path for row in tile.pictures[index : index + 1] for path in row.paths)
 
         def find() -> Outcome[TilePicture]:
-            tile = reference.resolve().bind(lambda material: TILE.read(addon, material))
-            return tile.bind(lambda live: present("material", f"photograph {index + 1}", next(iter(live.pictures[index : index + 1]), None)))
+            current = reference.resolve().bind(lambda live: TILE.read(addon, live))
+            return current.bind(lambda live: present("material", paths, next((row for row in live.pictures[index : index + 1] if row.paths == paths), None)))
 
-        return find().bind(lambda row: present(row, "file", next(iter(row.paths), None))).bind(partial(photographs.develop, addon)), find
+        return present(material, f"photograph {index + 1}", next(iter(paths), None)).map(lambda path: (photographs.develop(addon, path), find))
 
-    return _tile(addon, call.context).map(found)
+    return _tile(addon, call.context).bind(found)
 
 
 def mark_laid_photograph(photographs: Photographs, call: Call[MarkChoice], /) -> Outcome[OperatorResult]:

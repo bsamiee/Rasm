@@ -51,7 +51,7 @@ from rasm.materials.slots import assign_material
 from rasm.materials.texture_maps.imports import Photographs
 from rasm.materials.texture_maps.marks import draw_marks, mark_photograph, MarkChoice, MarkedPhotograph, MARKS, read_photograph_colors
 from rasm.rasters.files.buffers import applied, rgba, srgb_curve, unassociated
-from rasm.records.faults import combined, Outcome, present
+from rasm.records.faults import combined, Fault, Outcome, present, Reason
 from rasm.records.progress import continued, portion, threaded
 from rasm.records.transactions import commit
 from rasm.textures.materials.designs import Design
@@ -100,7 +100,11 @@ class MaterialQuery(MarkedPhotograph, bpy.types.PropertyGroup):
     photograph: Annotated[
         str,
         bpy.props.StringProperty(
-            name="Photograph", description="Picture of a surface to look like", subtype="FILE_PATH", options={"PATH_SUPPORTS_BLEND_RELATIVE"}, update=lambda query, _context: query.unmark()
+            name="Photograph",
+            description="Picture of a surface to look like",
+            subtype="FILE_PATH",
+            options={"PATH_SUPPORTS_BLEND_RELATIVE"},
+            update=lambda query, _context: query.unmark(new_file=True),
         ),
     ]
     photograph_width: Annotated[float, bpy.props.FloatProperty(name="It Shows", description="Width of what the photograph shows, 0 where nobody knows", min=0.0, soft_max=10.0, subtype="DISTANCE")]
@@ -497,11 +501,12 @@ def read_sought_colors(photographs: Photographs, call: Call[MarkChoice], /) -> G
 def _sought(photographs: Photographs, call: Call[MarkChoice], /) -> tuple[Outcome[Path], Callable[[], Outcome[MaterialQuery]]]:
     """The photograph looked for and what finds its marks."""
     addon = call.addon
+    selected = QUERY.read(addon, call.context).map(lambda query: query.photograph)
 
     def find() -> Outcome[MaterialQuery]:
-        return QUERY.read(addon, bpy.context)
+        return selected.bind(lambda path: QUERY.read(addon, bpy.context).filter_with(lambda query: query.photograph == path, lambda _: Fault.of(Reason.ABSENT, path)))
 
-    return find().bind(lambda query: photographs.develop(addon, Path(bpy.path.abspath(query.photograph)))), find
+    return selected.bind(lambda path: photographs.develop(addon, Path(bpy.path.abspath(path)))), find
 
 
 # --- [PANEL]
