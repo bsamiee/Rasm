@@ -72,7 +72,7 @@ typedef struct SUBJECT(pattern) material_heap {
 
 private:
     auto model(const struct Heap_reach reach) const -> Boolean_model;
-    auto area(const Surface_location at) const -> float;
+    auto area(const Surface_location& at) const -> float;
 #endif
 } material_heap;
 
@@ -214,7 +214,7 @@ inline auto material_heap::model(const Heap_reach reach) const -> Boolean_model 
     return {.share = safe_div(share * clustering.ceiling() * M_PI_F * radius * radius, pieces * reach.area), .size = 2.0F * radius, .least = sprung ? 1.0F : least, .stray = farthest / radius - 1.0F};
 }
 
-inline auto material_heap::area(const Surface_location at) const -> float {
+inline auto material_heap::area(const Surface_location& at) const -> float {
     const Dual<2> kept = stature.stated() ? saturate(stature(at)) : Dual<2>(1.0F);
     return kept.value * kept.value + kept.variance;
 }

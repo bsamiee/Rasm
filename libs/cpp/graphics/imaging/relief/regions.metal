@@ -86,7 +86,7 @@ struct Region_seat {
         return meshed() ? surface_steps(positions, charts, texel) : Surface_location{float3(at, 0.0F), float3(size.x, 0.0F, 0.0F), float3(0.0F, size.y, 0.0F), -1.0F};
     }
 
-    auto weight(const Surface_location at) const -> long { return long(metal::clamp(metal::rint(metal::length(metal::cross(at.dx, at.dy)) / cell()), 1.0F, 0x1p20F)); }
+    auto weight(const Surface_location& at) const -> long { return long(metal::clamp(metal::rint(metal::length(metal::cross(at.dx, at.dy)) / cell()), 1.0F, 0x1p20F)); }
 };
 
 struct Region_link {
