@@ -13,7 +13,6 @@ using Rasm.Skia.Tests.Rendering;
 using SkiaSharp;
 using Xunit;
 using static Rasm.Skia.Tests.Rendering.RasterFixture;
-using static Rasm.Testing.DrawnViews;
 
 namespace Rasm.Skia.Tests.Controls.Collections;
 

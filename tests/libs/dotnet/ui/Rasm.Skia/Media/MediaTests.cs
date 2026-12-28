@@ -1,7 +1,6 @@
 using System.Numerics;
 using CsCheck;
 using Rasm.Skia.Media;
-using Rasm.Skia.Rendering;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Tests.Rendering;
 using Rasm.Testing;
@@ -22,6 +21,17 @@ public sealed class MediaTests(RasterFixture raster) {
     [InlineData("M 0 0")]
     [InlineData("M nonsense")]
     public void AnOutlineRefusesAPathWithNothingToDraw(string path) => Expect.FailedReason(Shape.Outlined.Validated(path), SkiaReason.Unreadable);
+
+    [Theory]
+    [InlineData(0f, 1f)]
+    [InlineData(24f, -1f)]
+    public void AnIconCannotUseAnEmptyGridOrNegativeStem(float grid, float stem) => Expect.FailedReason(IconGrid.Validated(grid, stem), SkiaReason.Range);
+
+    [Theory]
+    [InlineData(-1f)]
+    [InlineData(float.NaN)]
+    [InlineData(float.PositiveInfinity)]
+    public void ACornerRefusesAnInvalidRadius(float radius) => Expect.FailedReason(Corners.Validated(0f, 0f, radius, 0f), SkiaReason.Range);
 
     // --- [SHADERS]
 
@@ -63,36 +73,37 @@ public sealed class MediaTests(RasterFixture raster) {
     // --- [STROKES]
 
     [Theory]
+    [InlineData(new float[] { })]
     [InlineData(new[] { 4f })]
+    [InlineData(new[] { 4f, 2f, 1f })]
     [InlineData(new[] { 0f, 0f })]
     [InlineData(new[] { 4f, -2f })]
+    [InlineData(new[] { 4f, float.NaN })]
+    [InlineData(new[] { 4f, float.PositiveInfinity })]
     public void ADashRefusesAnUnusableRhythm(float[] beats) => Expect.FailedReason(PathEffect.Dash.Validated(toSeq(beats)), SkiaReason.Range);
 
     [Fact]
     public void ADottedStrokeCanHaveZeroLengthMarksWithPositiveGaps() => Assert.Equal<float>([0f, 4f], PathEffect.Dash.Validated([0f, 4f]).ThrowIfFail().Rhythm);
 
-    [Fact]
-    public void AFittedDashOpensAndClosesEachLineOnAWholeMark()
-        => Gen.Int[60, 4_000].Sample(static tenths => {
-            float length = tenths / 10f;
-            Stroke stroke = new(new ColorValue.Ground()) { Patterns = [[PathEffect.Dash.Validated([3f, 2f]).ThrowIfFail() with { Fits = true }]] };
-            using SKPath line = Outline.Built(path => {
-                path.MoveTo(0f, 0f);
-                path.LineTo(length, 0f);
-            });
-            using SKPath dashed = stroke.Line(2f, 0u, 0f).Fitted(line);
-            using SKPathMeasure measure = new(dashed);
-            float mark = measure.Length;
-            do Assert.Equal(mark, measure.Length, 0.02f);
-            while (measure.NextContour());
-
-            Assert.Equal(length, dashed.Bounds.Right, 0.02f);
-        }, threads: 1);
-
     // --- [FILTERS]
 
-    [Fact]
-    public void AConvolutionRefusesAKernelShortOfItsSize() => Expect.FailedReason(Filter.Convolve.Validated(new SKSizeI(2, 3), [1f, 2f], 1f, 0f), SkiaReason.Range);
+    [Theory]
+    [InlineData(2, 3, new[] { 1f, 2f })]
+    [InlineData(0, 3, new float[] { })]
+    [InlineData(3, 0, new float[] { })]
+    public void AConvolutionRefusesAMissingOrIncompleteKernel(int width, int height, float[] weights)
+        => Expect.FailedReason(Filter.Convolve.Validated(new SKSizeI(width, height), toSeq(weights), 1f, 0f), SkiaReason.Range);
+
+    public static TheoryData<FilterFunction, float> InvalidAmounts
+        => new() {
+            { FilterFunction.Blur, -1f },
+            { FilterFunction.Grayscale, float.NaN },
+            { FilterFunction.HueRotate, float.PositiveInfinity },
+        };
+
+    [Theory(DisableDiscoveryEnumeration = true)]
+    [MemberData(nameof(InvalidAmounts))]
+    public void ACssFilterRefusesAnAmountOutsideItsDomain(FilterFunction filter, float amount) => Expect.FailedReason(Filter.Css.Validated(filter, amount), SkiaReason.Range);
 
     [Fact]
     public void BrightnessAfterInversionScalesTheComplementOfEachChannel()

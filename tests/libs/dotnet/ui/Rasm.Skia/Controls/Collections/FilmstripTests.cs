@@ -33,14 +33,24 @@ public sealed class FilmstripTests(RasterFixture raster) {
             static key => new Item<Key>(key.Identifier), identity) { Arrangement = frames };
 
     [Fact]
+    public void ZeroHeightFramesFallBackToSquareCards() {
+        SKRect frame = Framed(raster.Open(Strip(1, new Arrangement.Frames { Height = Fixed(0f), Rest = Fixed(80f) }), new SKSize(240f, 160f)), new Key.Ordinal(0u));
+
+        Assert.True(frame.Width > 0f);
+        Assert.Equal(frame.Width, frame.Height, 0.5f);
+    }
+
+    [Fact]
     public void ChoosingAFrameWritesTheTouchedOrderIntoTheMemberThatHoldsIt() {
         Catalogued start = new([new Tagged("A", "a"), new Tagged("B", "b"), new Tagged("C", "c")]) { Chosen = [new Key.Named("c")] };
         Atom<Seq<Edit<Catalogued>>> changes = Atom(Seq<Edit<Catalogued>>());
         Items<Catalogued, Tagged> frames = Row.Each(static (Catalogued state) => state.Rows) with { Selected = Some<Field<Catalogued>>(Row.Of(static (Catalogued state) => state.Chosen)) };
         Form<Catalogued> form = new(new Snapshot<Catalogued>([start], (_, edit) => Observe(changes)(edit)), new Group<Catalogued>(frames.Styled(arrangement: new Arrangement.Frames())));
-        Bound<Selection> selection = Assert.Single(Assert.Single(Flattened(form, raster.Context).OfType<CollectionView<Tagged>>()).Chosen.ToSeq());
+        CollectionView<Tagged> strip = Assert.Single(Flattened(form, raster.Context).OfType<CollectionView<Tagged>>());
+        Bound<Selection> selection = Assert.Single(strip.Chosen.ToSeq());
 
-        _ = selection.Write(EditPhase.Commit, new Selection.Many([new Key.Named("c"), new Key.Named("a")])).Run();
+        _ = selection.Write(EditPhase.Commit, Assert.Single(selection.Value.ToSeq())
+            .Pressed(start.Rows.Map(strip.Identity), new Key.Named("a"), KeyModifiers.Primary, clicked: true)).Run();
 
         Catalogued edited = Assert.Single(changes.Value).Change(start).ThrowIfFail();
         Assert.Equal<Key>([new Key.Named("c"), new Key.Named("a")], edited.Chosen);
@@ -77,6 +87,7 @@ public sealed class FilmstripTests(RasterFixture raster) {
         SKPoint at = new(frame.MidX, frame.MidY);
         Mount opened = Dispatch(start, (Pointer(EditPhase.Begin, at), 1, None), (Pointer(EditPhase.Cancel, at), 2, None),
             (new InputEvent.Perform(InputAction.ShowMenu, new EventTarget.At(at)), 3, None));
+        Assert.Empty(activated.Value);
         PresentedPane menu = Assert.Single(opened.Panes, static pane => pane.Key != Pane);
         Seq<AccessibilityNode> commands = opened.Accessibility[menu.Key].Flattened;
         Assert.DoesNotContain(commands, node => node.Properties.Label == Some(rows[0].Code));
@@ -89,7 +100,7 @@ public sealed class FilmstripTests(RasterFixture raster) {
     [Fact]
     public void HoveringASiblingWidensItAndKeepsTheChosenFrameWidth() {
         CollectionView<Key> strip = Strip(3, new Arrangement.Frames { Rest = Fixed(60f), Chosen = Some(new StyleLength(144f)), Hovered = Some(new StyleLength(32f)) });
-        (Key hovered, Key chosen) = (new Key.Ordinal(0u), new Key.Ordinal(1u));
+        (Key hovered, Key chosen, Key beyond) = (new Key.Ordinal(0u), new Key.Ordinal(1u), new Key.Ordinal(2u));
         Mount start = raster.Open(strip with { Chosen = Bound.ReadOnly<Selection>(new Key.Named("selected"), "Selected", new Selection.One(chosen)) }, new SKSize(440f, 160f));
         SKRect first = Framed(start, hovered);
 
@@ -97,6 +108,11 @@ public sealed class FilmstripTests(RasterFixture raster) {
 
         Assert.Equal(first.Width + 32f, Framed(over, hovered).Width, 0.5f);
         Assert.Equal(Framed(start, chosen).Width, Framed(over, chosen).Width, 0.5f);
+        Assert.Equal(Framed(start, beyond).Left + 32f, Framed(over, beyond).Left, 0.5f);
+
+        Mount left = Dispatch(over, (new InputEvent.Hover(None), 1010, None)).Advance(NodaTime.Duration.FromSeconds(2)).Next;
+
+        Assert.Equal((first, Framed(start, chosen)), (Framed(left, hovered), Framed(left, chosen)));
     }
 
     [Fact]
@@ -109,5 +125,6 @@ public sealed class FilmstripTests(RasterFixture raster) {
         Mount moved = Dispatch(start, (new InputEvent.Scroll(EditPhase.Step, new SKPoint(frame.MidX, frame.MidY), new Vector2(0f, -29f)) { Precise = true }, 10, None));
 
         Assert.Equal(frame.Left - 29f, Framed(moved, second).Left, 0.5f);
+        Assert.Equal(frame.Top, Framed(moved, second).Top);
     }
 }

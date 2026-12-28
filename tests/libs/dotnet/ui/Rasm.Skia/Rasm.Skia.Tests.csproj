@@ -10,9 +10,7 @@
 
     <ItemGroup Label="Packages">
         <PackageReference Include="CsCheck" />
-        <PackageReference Include="MathNet.Numerics" />
         <PackageReference Include="NodaTime" />
-        <PackageReference Include="PolyType" />
         <PackageReference Include="SkiaSharp" />
         <PackageReference Include="UnitsNet" />
         <PackageReference Include="Wacton.Unicolour" />

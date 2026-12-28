@@ -15,6 +15,7 @@ public sealed class SavedValueTests {
         Reopened(AxisRange.Validated(5f, -2f).ThrowIfFail(), nameof(AxisRange.To), 5f);
         Reopened(FiveNumberSummary.Validated(-1f, 2f, 3f, 5f, 8f).ThrowIfFail(), nameof(FiveNumberSummary.Maximum), 4f);
         Reopened(IconGrid.Validated(14f, 1.5f).ThrowIfFail(), nameof(IconGrid.Size), 0f);
+        Reopened(Corners.Validated(0f, 2f, 4f, 8f).ThrowIfFail(), nameof(Corners.TopLeft), -1f);
 
         static void Reopened<T>(T value, string changed, float outside) where T : notnull {
             JsonObject json = Assert.IsType<JsonObject>(JsonSerializer.SerializeToNode(value));

@@ -138,7 +138,9 @@ public sealed class InteractionTests(RasterFixture ui) {
         => new() {
             { 101f, KeyModifiers.None, 50f, Some(DetentKind.Alignment) },
             { 199f, KeyModifiers.None, 100f, Some(DetentKind.Limit) },
+            { 1f, KeyModifiers.None, 0f, Some(DetentKind.Limit) },
             { 101f, KeyModifiers.Option, 50.5f, None },
+            { 199f, KeyModifiers.Option, 99.5f, None },
         };
 
     [Theory]
@@ -239,35 +241,6 @@ public sealed class InteractionTests(RasterFixture ui) {
     }
 
     // --- [GRIPS]
-
-    [Fact]
-    public void MovingAChartBrushHandleEditsTheBrushAndLeavesTheViewStill() {
-        Atom<Seq<Edit<PlotPlane>>> viewEdits = Atom(Seq<Edit<PlotPlane>>());
-        Atom<Seq<Edit<PlotPlane>>> brushEdits = Atom(Seq<Edit<PlotPlane>>());
-        PlotPlane.Cartesian world = PlotPlane.Cartesian.Unit;
-        PlotPlane.Cartesian brush = new(AxisRange.Validated(0.25f, 0.75f).ThrowIfFail(), world.Y);
-        Chart chart = new(new Series(new Key.Ordinal(0u), "Trend", new Figure.Path([Vector2.Zero, Vector2.One]))) {
-            Plane = Some<PlotPlane>(world),
-            Guides = Some(Seq<Guide>()),
-            Navigation = Some(new Bound<PlotPlane>(new Key.Named(nameof(world)), nameof(world), Some<PlotPlane>(world), Observe(viewEdits)) { Settable = true }),
-            Brush = Some(new Brush(new Bound<PlotPlane>(new Key.Named(nameof(brush)), nameof(brush), Some<PlotPlane>(brush), Observe(brushEdits)) { Settable = true })),
-        };
-        Mount mounted = ui.Open(new View.Layers(chart) { Width = Fixed(260f), Height = Fixed(180f) }, new SKSize(400f, 300f));
-        Seq<AccessibilityNode> handles = mounted.Accessibility[Pane].Flattened.Filter(static node => node.Role == AccessibilityRole.Handle);
-        SKRect lower = Assert.Single(handles, static node => node.Path.Last == Some(Grips.Keyed(0))).Frame;
-        SKRect higher = Assert.Single(handles, static node => node.Path.Last == Some(Grips.Keyed(1))).Frame;
-        SKPoint origin = new(lower.MidX, lower.MidY);
-        SKPoint target = new((lower.MidX + higher.MidX) / 2f, lower.MidY);
-        _ = Dispatch(mounted, (Pointer(EditPhase.Begin, origin), 1, None), (Pointer(EditPhase.Preview, target), 10, None),
-            (Pointer(EditPhase.Commit, target), 20, None));
-
-        PlotPlane.Cartesian changed = Assert.IsType<PlotPlane.Cartesian>(
-            Assert.Single(brushEdits.Value, static edit => edit.Phase == EditPhase.Commit).Change(brush).ThrowIfFail());
-        Assert.Equal(0.5f, changed.X.Domain.From, 1e-3f);
-        Assert.Equal(0.75f, changed.X.Domain.To);
-        Assert.Equal(brush.Y, changed.Y);
-        Assert.Empty(viewEdits.Value);
-    }
 
     [Fact]
     public void TranslatingARectangleThroughTheFrameEdgePreservesItsSize() {

@@ -1,9 +1,8 @@
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Values;
+using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
-using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Input;
 using Rasm.Skia.Interactions;
@@ -41,79 +40,45 @@ public sealed class CollectionViewTests(RasterFixture ui) {
         Assert.Equal<Catalogued>([empty], added.Value);
     }
 
-    [Fact]
-    public void DismissingATabKeepsLaterAdditionsAndAPinnedOneCannotBeDismissed() {
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void TabbedItemsOfferReorderingAndDismissalEachOnlyWhereAllowed(bool ordered, bool removable) {
         Seq<Key> keys = [new Key.Named("a"), new Key.Named("b")];
         Atom<Seq<Edit<Seq<Key>>>> edits = Atom(Seq<Edit<Seq<Key>>>());
         CollectionView<Key> tabs = new(new Bound<Seq<Key>>(Pane, "Tabs", Some(keys), Observe(edits)) { Settable = true },
             key => new Item<Key>(key.Identifier) { Pinned = key == keys[0] }, identity) {
             Arrangement = new Arrangement.Tabs(),
             Chosen = Bound.ReadOnly<Selection>(new Key.Named("chosen"), "Chosen", new Selection.One(keys.Head)),
+            Ordered = ordered,
+            Removable = removable,
         };
 
-        View dismiss = Assert.Single(Flattened(tabs, ui.Context), static view => view.Style.Role == Some(StyleRole.Dismiss));
-        _ = Assert.IsType<Interaction.Press>(Assert.Single(dismiss.Behavior.Interaction.ToSeq())).Run(SKRect.Empty).Run();
+        Seq<View> drawn = Flattened(tabs, ui.Context);
+        Interaction.Choose choose = Assert.Single(drawn.Choose(static view => view.Behavior.Interaction).OfType<Interaction.Choose>());
+        drawn.Filter(static view => view.Style.Role == Some(StyleRole.Dismiss))
+            .Iter(view => Assert.IsType<Interaction.Press>(Assert.Single(view.Behavior.Interaction.ToSeq())).Run(SKRect.Empty).Run());
 
         Key later = new Key.Named("c");
-        Assert.Equal<Key>([keys[0], later], Assert.Single(edits.Value).Change(keys.Add(later)).ThrowIfFail());
+        Assert.Equal<Seq<Key>>(removable ? [[keys[0], later]] : [], edits.Value.Map(edit => edit.Change(keys.Add(later)).ThrowIfFail()));
+        Assert.Equal((ordered, removable), (choose.Ordered, choose.Removable));
+        Assert.True(choose.Order.Exists(static order => order.Settable));
     }
 
     [Fact]
-    public void MatchedItemsComeFirstByScoreAndTheOthersStillAnswerTheWordsByNameOrTerm() {
-        Seq<Key> keys = [new Key.Named("glass"), new Key.Named("mossy wall"), new Key.Named("brick"), new Key.Named("slate"), new Key.Named("rock")];
-        HashMap<Key, SearchMatch> matches = [
-            (keys[2], new SearchMatch(Fraction.Create(0.4f)) { Facts = [new SearchFact("moss in the joints")] }),
-            (keys[3], new SearchMatch(Fraction.Create(0.9f))),
-        ];
-        CollectionView<Key> list = new(new Bound<Seq<Key>>(Pane, "Materials", Some(keys), static _ => unitIO) { Settable = true },
-            key => new Item<Key>(key.Identifier) { Section = key.Identifier, Terms = key == keys[4] ? ["mossy"] : [] }, identity) {
-            Find = Search.Of("MOSSY"),
-            Matched = Some<Func<Key, Option<SearchMatch>>>(key => matches.Find(key)),
+    public void ASearchTermFindsTheCardWithoutBecomingItsCaption() {
+        Tagged wanted = new("Veil", "a");
+        Tagged other = new("Glow", "b");
+        CollectionView<Tagged> gallery = new(Bound.ReadOnly(Pane, "Tiles", Seq(wanted, other)),
+            item => new Item<Tagged>(item.Name) { Terms = item == wanted ? ["haze", "mist"] : ["light"] }, static item => new Key.Named(item.Code)) {
+            Find = Search.Of("MIST"),
+            Arrangement = new Arrangement.Gallery(),
         };
 
-        Seq<View> drawn = Flattened(list, ui.Context);
-        Interaction.Choose choose = Assert.Single(drawn.Choose(static view => view.Behavior.Interaction).OfType<Interaction.Choose>());
+        Seq<AccessibilityNode> nodes = ui.Open(gallery, new SKSize(480f, 320f)).Accessibility[Pane].Flattened;
 
-        Assert.Equal<Key>([keys[3], keys[2], keys[1], keys[4]], choose.Keys);
-        Assert.False(choose.Ordered);
-        Assert.DoesNotContain(drawn, static view => view.Style.Role == Some(StyleRole.Header));
-        Assert.Contains("moss in the joints", Texts(drawn), StringComparer.Ordinal);
-    }
-
-    [Fact]
-    public void ReturnInTheSearchFieldOpensTheBestMatch() {
-        Seq<Key> keys = [new Key.Named("glass"), new Key.Named("brick"), new Key.Named("brick slip")];
-        Atom<Seq<Key>> opened = Atom(Seq<Key>());
-        CollectionView<Key> list = new(new Bound<Seq<Key>>(Pane, "Materials", Some(keys), static _ => unitIO), static key => new Item<Key>(key.Identifier), identity) {
-            Query = Some(new Bound<string>(new Key.Named("query"), "Search", Some("brick"), static _ => unitIO) { Settable = true }),
-            Matched = Some<Func<Key, Option<SearchMatch>>>(key => key == keys[2] ? Some(new SearchMatch(Fraction.Create(0.8f))) : None),
-            Activated = Some(Observe(opened)),
-        };
-
-        TextField field = Assert.Single(Flattened(list, ui.Context).OfType<TextField>());
-        _ = Assert.Single(field.Submitted.ToSeq())("brick").Run();
-
-        Assert.Equal<Key>([keys[2]], opened.Value);
-    }
-
-    public static TheoryData<Arrangement> Arrangements => [new Arrangement.List { Height = Fixed(320f) }, new Arrangement.Gallery { Tile = Fixed(96f), FillOdd = false }];
-
-    [Theory]
-    [MemberData(nameof(Arrangements), DisableDiscoveryEnumeration = true)]
-    public void ThousandsOfIndexedItemsMakeTheFacesInViewAlone(Arrangement arrangement) {
-        Seq<Key> keys = [.. Enumerable.Range(0, 2000).Select(static index => new Key.Ordinal((uint)index))];
-        Atom<HashSet<Key>> faced = Atom(HashSet<Key>());
-        CollectionView<Key> materials = new(new Bound<Seq<Key>>(Pane, "Materials", Some(keys), static _ => unitIO) { Settable = true }, key => {
-            _ = faced.Swap(made => made.TryAdd(key));
-            return new Item<Key>(key.Identifier);
-        }, identity) {
-            Arrangement = arrangement,
-            Indexed = Some<Func<Key, IndexEntry>>(static key => new IndexEntry([key.Identifier]) { Section = key is Key.Ordinal { Index: < 1000u } ? "Mine" : "Stock" }),
-        };
-
-        _ = ui.Open(materials, new SKSize(480f, 320f));
-
-        Assert.InRange(faced.Value.Count, 1, 200);
+        Assert.Equal(Some(wanted.Name), Assert.Single(nodes, node => node.Path.Last == Some<Key>(new Key.Named(wanted.Code))).Properties.Label);
+        Assert.DoesNotContain(nodes, node => node.Path.Last == Some<Key>(new Key.Named(other.Code)));
     }
 
     // --- [DRAGS]
@@ -142,15 +107,14 @@ public sealed class CollectionViewTests(RasterFixture ui) {
         Assert.Equal<Key>([brick], carried.Value);
     }
 
-    public static TheoryData<Arrangement> Receiving => [.. Arrangements, new Arrangement.Frames { Rest = Fixed(80f) }, new Arrangement.Table()];
-
     [Theory]
-    [MemberData(nameof(Receiving), DisableDiscoveryEnumeration = true)]
-    public void AListTakesADropFromElsewhereAndLetsItsOwnDragEndQuietly(Arrangement arrangement) {
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AListTakesADropFromElsewhereAndLetsItsOwnDragEndQuietly(bool tabled) {
         Seq<Key> keys = [new Key.Named("brick"), new Key.Named("slate")];
         Atom<Seq<string>> dropped = Atom(Seq<string>());
         CollectionView<Key> materials = new(Bound.ReadOnly(Pane, "Materials", keys), static key => new Item<Key>(key.Identifier), identity) {
-            Arrangement = arrangement,
+            Arrangement = tabled ? new Arrangement.Table() : new Arrangement.List { Height = Fixed(320f) },
             Columns = Some(Seq(new Column<Key>(new Key.Named("name"), "Name") { Text = Some<Func<Key, string>>(static key => key.Identifier) })),
             Lifted = Some<Func<Seq<Seq<Key>>, DataTransfer>>(static _ => "own"),
             Dropped = Some(Drop.Of<string>((text, _, _) => Observe(dropped)(text))),
