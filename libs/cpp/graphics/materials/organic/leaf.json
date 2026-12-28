@@ -219,6 +219,51 @@
             "thickness": 0.00055,
             "beneath": 1,
             "source": "Olea europaea: blade of 4 to 10 by 1 to 3 cm, silver scales over the lower face"
+        },
+        "beech": {
+            "base": "chestnut",
+            "outline": { "length": 0.1, "width": 0.0635, "widest": 0.46, "slimness": 0.72, "bow": 0.003, "stalk": 0.012, "tooth": 0.0004 },
+            "veins": { "base": "birch", "midrib": 0.0011, "spacing": 0.013, "side": 0.0004, "angle": 0.8, "looping": 0.0, "seed": 31 },
+            "form": { "cup": 0.004, "ripple": 0.0025, "wavelength": 0.026, "quilting": 0.0007 },
+            "turned": "tan",
+            "mass": 0.05,
+            "thickness": 0.00012,
+            "senescence": { "base": "from_margin", "fading": 1.0, "dying": 0.6 },
+            "source": "studies/evidence/masonry/ground.md [07]: European beech, blade 50 to 100 by 38 to 64 mm. 5 to 8 pairs of side veins, plantref.org Fagus sylvatica"
+        },
+        "grass_blade": {
+            "base": "hosta",
+            "outline": { "length": 0.06, "width": 0.0035, "widest": 0.25, "slimness": 0.45, "bow": 0.012, "stalk": 0.0 },
+            "veins": { "midrib": 0.0003, "spacing": 0.0005, "side": 8e-5, "rung": 0.004, "cross": 0.0, "meshes": 0, "seed": 32 },
+            "form": { "cup": 0.0006, "ripple": 0.0, "quilting": 0.0 },
+            "faces": { "upper": { "roughness": 0.42, "relief": 0.3, "covered": 0.0 }, "lower": { "roughness": 0.36, "relief": 0.3, "covered": 0.0 } },
+            "living": "thin_green",
+            "turned": "yellow",
+            "mass": 0.04,
+            "thickness": 0.0002,
+            "palisade": 0.5,
+            "source": "studies/evidence/masonry/ground.md [07]: perennial ryegrass, blade 1 to 6 mm wide",
+            "spongy": 0.5
+        },
+        "seed_leaf": {
+            "base": "laurel",
+            "outline": { "length": 0.012, "width": 0.0075, "widest": 0.6, "slimness": 0.55, "bow": 0.0004, "stalk": 0.004, "tooth": 0.0 },
+            "veins": { "midrib": 0.0004, "spacing": 0.0022, "side": 0.0001, "rung": 0.001, "cross": 0.0, "meshes": 0, "seed": 33 },
+            "form": { "cup": 0.0008 },
+            "living": "thin_green",
+            "mass": 0.035,
+            "thickness": 0.0002,
+            "source": "Assumed: the first leaves of a weed or a tree seedling, by eye"
+        },
+        "poplar": {
+            "base": "birch",
+            "outline": { "length": 0.07, "width": 0.058, "widest": 0.42, "slimness": 0.6, "bow": 0.003, "stalk": 0.07, "lobes": 3, "spread": 0.75, "dwindling": 0.62, "webbing": 0.7, "tooth": 0.003, "teeth": 1, "stalk_bend": 0.7, "stalk_foot": 0.8 },
+            "veins": { "spacing": 0.011, "midrib": 0.0011, "seed": 34 },
+            "form": { "cup": 0.003 },
+            "faces": { "upper": { "roughness": 0.32 }, "lower": { "covering": [0.72, 0.73, 0.68], "covered": 0.55, "upright": 1.0 } },
+            "turned": "yellow",
+            "senescence": { "fading": 0.8, "dying": 0.2 },
+            "source": "Cut-out photograph Kaiserbold_cutout_leaves_fallen_001, 37 leaves: 23% of their area shows the white lower face, stalks of 0.5 to 1.5 blades, lengths of 1 to 4"
         }
     }
 }

@@ -44,7 +44,7 @@ auto Library::found_losses() const -> std::map<std::string, Material_loss, std::
 
 // --- [PROGRAMS]
 
-auto kernels_of(const Library& library, std::span<const Node> nodes) -> std::vector<scheduling::Kernel> {
+auto prepare(const Library& library, std::span<const Node> nodes) -> std::expected<void, Failure> {
     const auto loses = [&](const Node& node) { return library.loss_of(node.stage) != material_loss_none; };
     const bool losing = std::ranges::any_of(nodes, loses);
     const auto varied = [](const Node& node) static { return !node.made.controls.empty(); };
@@ -52,7 +52,15 @@ auto kernels_of(const Library& library, std::span<const Node> nodes) -> std::vec
     auto made = nodes | std::views::transform([&](const Node& node) { return kernel(node.stage, node); }) | std::ranges::to<std::vector>();
     made.append_range(nodes | std::views::filter(loses) | std::views::transform([&](const Node& node) { return kernel(lost_kernel(node.stage), node); }));
     made.insert(made.end(), std::ranges::any_of(nodes, varied) ? 1U : 0U, stage_kernel("material_fields", false, losing));
-    return made;
+    const auto entire = made | std::views::transform([](scheduling::Kernel held) static {
+        std::ranges::find(held.constants, absent_constant, &scheduling::Constant::index)->value = 0U;
+        return held;
+    }) | std::ranges::to<std::vector>();
+    const auto awaited =
+        std::views::zip(made, entire) | std::views::filter([&](const auto& pair) { return !library.queue->built(std::get<1>(pair)); }) | std::views::keys | std::ranges::to<std::vector>();
+    library.queue->begin(entire);
+    library.queue->begin(made);
+    return library.queue->prepare(awaited);
 }
 
 auto absent_parts(const Library& library, const Node& node) -> std::uint32_t {

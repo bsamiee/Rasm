@@ -51,6 +51,28 @@ public record HostEvent<TArgs>(string Label, Func<Action<TArgs>, IO<Unit>> Subsc
     public HostEvent<TBatch> PerTurn<TBatch>(TBatch empty, Func<TBatch, TArgs, TBatch> add)
         => new(Label, deliver => Scopes.Attached(MainLoop.Gathered(empty, add, batch => IO.lift(() => deliver(batch))).Bind(post => Subscribe(args => post(args).Run()))));
 
+    public HostEvent<TArgs> Shared() {
+        Ref<Option<(EnvIO Scope, HashMap<object, Action<TArgs>> Listeners)>> open = Ref(Option<(EnvIO, HashMap<object, Action<TArgs>>)>.None);
+        return new(Label, deliver => Scopes.Acquired(
+            from token in IO.lift(static () => new object())
+            from prior in open.Exchange(held => held.Map(shared => (shared.Scope, shared.Listeners.Add(token, deliver))))
+            from started in prior.IsSome ? unitIO : Started(token, deliver)
+            select token, Left).Map(unit));
+
+        IO<Unit> Started(object token, Action<TArgs> deliver)
+            => IO.lift(static () => EnvIO.New(token: CancellationToken.None)).Transferring(scope =>
+                from subscribed in Subscribe(args => open.Value.Iter(held => toSeq(held.Listeners.Values).Iter(listener => listener(args)))).Scoped(Some(scope))
+                from raced in open.Exchange(held => held.Match(
+                    Some: shared => (shared.Scope, shared.Listeners.Add(token, deliver)),
+                    None: () => (scope, HashMap((token, deliver)))))
+                from dropped in when(raced.IsSome, IO.lift(scope.Dispose)).As()
+                select unit, static scope => IO.lift(scope.Dispose));
+
+        IO<Unit> Left(object token)
+            => open.Exchange(held => held.Map(shared => (shared.Scope, Listeners: shared.Listeners.Remove(token))).Filter(static shared => !shared.Listeners.IsEmpty))
+                .Bind(prior => prior.Filter(held => held.Listeners.Count is 1 && held.Listeners.ContainsKey(token)).Traverse(static held => IO.lift(held.Scope.Dispose)).As().Map(unit));
+    }
+
     public DocumentEvent<TArgs> Documented(Func<TArgs, Option<uint>> document) => new(Label, Subscribe, document);
 
     // --- [DELIVERY]
@@ -118,6 +140,9 @@ public sealed record HostQuestion<TArgs, TAnswer>(string Label, Func<HeadlessSou
 
 public static class HostEvent {
     public static HostEvent<TArgs> Empty<TArgs>() => new("", static _ => unitIO);
+
+    public static HostEvent<Unit> Of(Action<EventHandler> add, Action<EventHandler> remove, [CallerArgumentExpression(nameof(add))] string label = "")
+        => Of<EventHandler, Unit>(add, remove, static deliver => (_, _) => deliver(unit), label);
 
     public static HostEvent<TArgs> Of<TArgs>(Action<EventHandler<TArgs>> add, Action<EventHandler<TArgs>> remove, [CallerArgumentExpression(nameof(add))] string label = "")
         => Of<EventHandler<TArgs>, TArgs>(add, remove, static deliver => (_, args) => deliver(args), label);

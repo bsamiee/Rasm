@@ -13,7 +13,7 @@
 #include <tuple>
 #include <vector>
 
-#include "graphics/imaging/video/jpeg.h"
+#include "graphics/imaging/video/codecs.h"
 #include "metal/operation.hpp"
 #include "testing/tolerance.hpp"
 

@@ -46,14 +46,6 @@ namespace rhino::modeling {
 
 namespace {
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr auto symmetry_kinds = values::Correspondence{
-    values::Row{.encoded = rhino_subd_symmetry_kind_reflect, .decoded = ON_Symmetry::Type::Reflect},
-    values::Row{.encoded = rhino_subd_symmetry_kind_rotate, .decoded = ON_Symmetry::Type::Rotate},
-    values::Row{.encoded = rhino_subd_symmetry_kind_reflect_and_rotate, .decoded = ON_Symmetry::Type::ReflectAndRotate}
-};
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Edit_report {
@@ -501,8 +493,9 @@ namespace {
 auto symmetry_state_of(const ON_SubD& subd) -> std::expected<rhino_subd_symmetry_state, values::Rhino_error> {
     const auto& symmetry = subd.Symmetry();
     const auto axis = symmetry.RotationAxis();
+    const auto unsupported = [](values::Rhino_error) static { return std::expected<rhino_subd_symmetry_kind, values::Rhino_error>{std::unexpect, values::Rhino_error::unsupported}; };
     return values::require(symmetry.IsSet(), values::Rhino_error::declined)
-        .and_then([&] { return values::present(symmetry_kinds.encode(symmetry.SymmetryType()), values::Rhino_error::unsupported); })
+        .and_then([&] { return values::enumerator_of(static_cast<rhino_subd_symmetry_kind>(symmetry.SymmetryType())).or_else(unsupported); })
         .transform([&](rhino_subd_symmetry_kind kind) {
             return rhino_subd_symmetry_state{
                 .symmetry =

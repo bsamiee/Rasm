@@ -56,7 +56,7 @@ internal static class FileRows {
                 Change(workspace, caption, capture => write(capture, value)));
 
         View output = PanelLayout.Section(Wording.Write(LocalText.Culture, "Files.Output"), [
-            PanelLayout.Line(Wording.Write(LocalText.Culture, "Files.Look"), PanelLayout.Button(LookName(workspace), Some(FinishingPanel.Page(workspace, PanelInterface.Picture)))),
+            PanelLayout.Line(Wording.Write(LocalText.Culture, "Files.Look"), PanelLayout.Button(LookName(workspace), FinishingPanel.Page(workspace, PanelInterface.Picture))),
             .. files.Targets.Map((target, index) => Format(workspace, target, index, busy, form.State)),
             Clause("Files.Name", files.Naming, s_naming.Map(static preset => preset.Fields),
                 static fields => s_naming.Find(preset => preset.Fields == fields).Map(preset => Wording.Write(LocalText.Culture, preset.Label))
@@ -82,7 +82,7 @@ internal static class FileRows {
         View rows = PanelLayout.Section(Wording.Write(LocalText.Culture, "Files.Prints"), [
             .. plan.Filter(_ => !prints.IsEmpty).Map(current => PrintRows.Listed(workspace, current, prints, form)).ToSeq(),
             .. delivery.Failure.Filter(_ => delivery.Refused.IsEmpty).Map(error => PanelLayout.Line(error.Message,
-                IsFolderFailure(error) ? PanelLayout.Button(Wording.Write(LocalText.Culture, "Files.ChangeFolder"), Some(Browse(workspace))) : new View.Layers())).ToSeq(),
+                IsFolderFailure(error) ? PanelLayout.Button(Wording.Write(LocalText.Culture, "Files.ChangeFolder"), Browse(workspace)) : new View.Layers())).ToSeq(),
         ], Some<View>(new View.Text(count) { Role = TypeRole.Note }));
         string verb = (delivery.Failure.IsSome, selected) switch {
             (true, _) => Wording.Write(LocalText.Culture, "Files.Retry"),
@@ -90,12 +90,12 @@ internal static class FileRows {
             _ => Wording.Write(LocalText.Culture, "Results.Deliver", ("count", selected)),
         };
         View button = delivery.Active.Map<View>(active => PanelLayout.Button(Wording.Write(LocalText.Culture, "Files.Writing",
-            ("current", int.Min(active.Total, active.Done + 1)), ("total", active.Total)), None))
+            ("current", int.Min(active.Total, active.Done + 1)), ("total", active.Total)), Wording.Reason(LocalText.Culture, "Refusal.Files.Writing")))
             .IfNone(() => (empty, plan.IsNone, missing, delivery.Failure.IsSome) switch {
                 (true, _, _, _) or (_, _, true, false) => PanelLayout.Button(Wording.Write(LocalText.Culture, "Files.Choose"), FinishingPanel.Page(workspace, PanelInterface.Views,
                     view => workspace.Prints.IsEmpty ? view : view with { Sheet = new SheetState.Results(view.Sheet.Seen) })),
                 (_, true, _, true) or (_, _, true, true) => PanelLayout.Button(Wording.Write(LocalText.Culture, "Files.Retry"), DeliveryReading.Refresh(workspace.Document)),
-                (_, true, _, _) => PanelLayout.Button(Wording.Write(LocalText.Culture, "Files.Preparing"), None),
+                (_, true, _, _) => PanelLayout.Button(Wording.Write(LocalText.Culture, "Files.Preparing"), Wording.Reason(LocalText.Culture, "Files.Preparing")),
                 _ => (plan.Exists(delivery.AllWritten) ? Reveal : Deliver with { Name = verb }).Button(form.State),
             });
         return PanelLayout.Stage(layout, heading, [output, .. empty ? Seq<View>() : Seq(rows), CompanionRows.Body(workspace, form)],
@@ -139,7 +139,7 @@ internal static class FileRows {
         };
         bool multiple = workspace.Queue.Output.Targets.Count > 1;
         View remove = PanelLayout.Button(Word("Files.RemoveFormat"), Conversions.Present(!busy, UpdateTarget(workspace, "Files.RemoveFormat", target,
-            static _ => Option<OutputTarget>.None)));
+            static _ => Option<OutputTarget>.None)).ToFin(Wording.Reason(state.Format.Culture, "Refusal.Files.Writing")));
         return new View.Flex(PhysicalAxis.Vertical, [.. multiple ? Seq(PanelLayout.Line(ordinal, remove, TypeRole.Note)) : [],
             Clause("Files.Format", target.Format(), OutputTarget.Offered, Title, target.Retyped),
             .. Conversions.Present(target.OfferedDepths.Count > 1, Clause("Files.Depth", target.BitDepth, target.OfferedDepths,

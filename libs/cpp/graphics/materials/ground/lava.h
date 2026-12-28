@@ -4,7 +4,6 @@
 #include "graphics/materials/aggregates/matrix.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/crests.h"
-#include "graphics/materials/structure/detachment.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/materials/structure/shrinkage.h"
 #include "graphics/shading/fields/control.h"
@@ -12,7 +11,6 @@
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/materials/composition.h"
 #include "graphics/materials/metals/heat.h"
 #include "graphics/materials/structure/fractures.h"
 #include "graphics/shading/fields/coverage.h"
@@ -27,7 +25,6 @@
 
 typedef struct ROLE(substance, 1.0F) material_lava {
     material_matrix crust MEANING("Chilled skin, its spots the gas bubbles that broke through");
-    material_rind glass MEANING("Glassy film over that skin, letting go through the years since it went cold, a thickness of 0 for none");
     material_roughness swell MEANING("Rise and fall of the sheet beneath its ropes");
     material_crests folds MEANING("Ropes the oldest skin wrinkled into, directed the way the lava ran, closer on a younger and thinner skin");
     material_shrinkage cracks MEANING("Cracks of the cooling skin, their depth following the time it has cooled up to the one stated");
@@ -80,11 +77,10 @@ inline auto material_lava::operator()(const Surface_state substrate) const -> Su
         const Dual<2> across = piece.across(at);
         const float renewed = metal::exp(-renewal * safe_div(piece.foot, toes.depth));
         const float hours = cooling * renewed / hour;
-        const float younger = metal::sqrt(renewed);
         const Dual<2> streamed = spread ? (lobe * drag > 0.0F ? undulation(at, float3(lobe), branch(seed, 1U)) : Dual<2>()) : max(1.0F - squared(across * (2.0F / (reach.width * piece.size))), 0.0F);
-        const Dual<2> carried = along - streamed * drag;
-        const Surface_location flow = flat_location(carried, across, spread ? float3(0.0F) : apart * piece.drawn(4U).xyz);
-        const auto ropes = with<&material_crests::wavelength, &material_crests::direction, &material_crests::seed>(folds, folds.wavelength * younger, 0.0F, branch(folds.seed, piece.name));
+        const Surface_location flow = flat_location(along - streamed * drag, across, spread ? float3(0.0F) : apart * piece.drawn(4U).xyz);
+        const auto ropes =
+            with<&material_crests::wavelength, &material_crests::direction, &material_crests::seed>(folds, folds.wavelength * metal::sqrt(renewed), 0.0F, branch(folds.seed, piece.name));
         const Dual<2> crest = ropes.active() ? ropes(flow) : Dual<2>(1.0F);
         const auto refolded = [&] {
             const auto broad = with<&material_crests::wavelength, &material_crests::seed>(ropes, ropes.wavelength * refolding, branch(ropes.seed, 1U));
@@ -92,13 +88,11 @@ inline auto material_lava::operator()(const Surface_state substrate) const -> Su
         };
         const Dual<2> roped = crest * ropes.height() + (ropes.active() && refolding > 0.0F ? refolded() : Dual<2>());
 
-        const float weathered = age * (1.0F + crest.value);
-        const auto made = with<&material_matrix::seed>(color.knots.count > 0U ? crust.colored(color(weathered).rgb) : crust, branch(crust.seed, piece.name));
-        const auto filmed = [&](const Surface_state skin) {
-            const auto film = with<&material_rind::loss>(glass, with<&material_detachment::age>(glass.loss, age));
-            const auto colored =
-                with<&metal_surface_properties::film_weight, &metal_surface_properties::film_thickness, &metal_surface_properties::film_ior>(skin.surface, float(sheen > 0.0F), sheen, oxide);
-            return film.over(skin.with<&Surface_state::surface>(colored));
+        const auto chilled = with<&material_matrix::seed>(color.knots.count > 0U ? crust.colored(color(age * (1.0F + crest.value)).rgb) : crust, branch(crust.seed, piece.name));
+        const auto skinned = [&](const Surface_state plate) {
+            const Surface_state skin = chilled(plate);
+            return skin.with<&Surface_state::surface>(
+                with<&metal_surface_properties::film_weight, &metal_surface_properties::film_thickness, &metal_surface_properties::film_ior>(skin.surface, float(sheen > 0.0F), sheen, oxide));
         };
         const float depth = metal::min(cracking * metal::sqrt(hours), cracks.depth);
         const bool cracked = cracks.active(depth);
@@ -106,10 +100,6 @@ inline auto material_lava::operator()(const Surface_state substrate) const -> Su
             beneath.with<&Surface_state::stock, &Surface_state::height, &Surface_state::coat, &Surface_state::wear, &Surface_state::pieces>(flow, Dual<2>(), Dual<2>(), 0.0F, Surface_pieces{});
         const material_fractures network = cracked ? cracks.cracks(depth, piece.name) : material_fractures{};
         const Fractured found = cracked ? cracks.split(network, bare, 1.0F) : Fractured{.edge = INFINITY, .stock = flow};
-        const auto skinned = [&](const Surface_state plate) {
-            const Surface_state chilled = made(plate);
-            return glass.thickness > 0.0F ? filmed(chilled) : chilled;
-        };
         const Surface_state cooled = cracked ? fractured(network, found, bare, skinned) : skinned(bare);
 
         const float thinned = metal::mix(thinnest, 1.0F, crest.value);
@@ -118,19 +108,19 @@ inline auto material_lava::operator()(const Surface_state substrate) const -> Su
         const float opened = cracked ? found.presence.value * metal::exp(-safe_div(metal::max(found.edge.value, 0.0F), halo * depth)) : 0.0F;
         const float warm = metal::mix(face, floor, opened);
         const Surface_state glowing = cooled >> material_glow{.heat = {.temperature = warm, .ambient = warm}};
+        const Surface_state top = glowing.with<&Surface_state::height, &Surface_state::age, &Surface_state::constituent>(glowing.height + roped, age, 0U);
 
-        const Heaped_section shape = toe.section(piece, along, across);
         const auto swelled = [&] {
             const float steepness = safe_div(4.0F * toe.thickness, reach.width);
-            return beneath.height + swell(at, branch(seed, 2U)) + hidden_toes * 0.5F * toes.depth + at.hidden(hidden_toes * steepness * steepness);
+            const Dual<2> height = beneath.height + swell(at, branch(seed, 2U)) + hidden_toes * 0.5F * toes.depth + at.hidden(hidden_toes * steepness * steepness) + top.height;
+            return top.with<&Surface_state::stock, &Surface_state::height, &Surface_state::coat>(at, height, height);
         };
-        const auto rested = [&] { return max(beneath.coat * toes.draping + piece.foot + shape.rise, beneath.coat); };
-        const Dual<2> height = (spread ? swelled() : rested()) + roped + glowing.height;
-        const Dual<2> edge = shape.edge + toe.broken(piece, flow);
-        const Surface_state laid =
-            glowing.with<&Surface_state::stock, &Surface_state::height, &Surface_state::coat, &Surface_state::edge, &Surface_state::age, &Surface_state::element, &Surface_state::constituent>(
-                at, height, height, spread ? beneath.edge : edge, age, spread ? beneath.element : piece.name, 0U);
-        return spread ? laid : covered(beneath, laid, shape_coverage(edge) * reach.seen(at));
+        const auto rested = [&] {
+            const Heaped_section shape = toe.section(piece, along, across);
+            const Heaped_section lying = with<&Heaped_section::edge>(shape, shape.edge + toe.broken(piece, flow));
+            return piece.over(beneath, top, toes, lying, shape_coverage(lying.edge) * reach.seen(at));
+        };
+        return spread ? swelled() : rested();
     };
     return fold(Steps<material_heap_layers + 1>(count + sheets), substrate, flowing);
 }

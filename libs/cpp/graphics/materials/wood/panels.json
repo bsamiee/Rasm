@@ -279,10 +279,10 @@
                             "seed": 33
                         },
                         "parts": [{ "name": "cork", "kind": "cork", "share": 1.0 }]
-                    }
+                    },
+                    "exposure": { "cut": 0.04, "hold": 0.15, "hold_spread": 0.1 }
                 }
-            ],
-            "exposure": { "cut": 0.04, "hold": 0.15, "hold_spread": 0.1 }
+            ]
         },
         "cork_fine": {
             "base": "cork",

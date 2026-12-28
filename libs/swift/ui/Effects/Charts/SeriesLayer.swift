@@ -1,10 +1,11 @@
+internal import Algorithms
 internal import ChartsLayout
 internal import Color
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 public import Rendering
 internal import ShadingLayout
-internal import Vector
+public import Vector
 internal import VectorLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -77,17 +78,6 @@ extension ChartPage {
 
 // --- [LINES] ---------------------------------------------------------------------------
 
-extension SeriesLayer.Line {
-    fileprivate func stroke(_ width: Float, firstDash: Int) -> vector_stroke {
-        var stroke = vector_stroke()
-        (stroke.width, stroke.offset, stroke.miter_limit, stroke.space) = (width, style.offset, style.miterLimit, style.space)
-        (stroke.start_taper, stroke.end_taper, stroke.bristle_width, stroke.bristle_length) = (style.startTaper, style.endTaper, style.bristleWidth, style.bristleLength)
-        (stroke.dash_phase, stroke.first_dash, stroke.dash_count) = (style.dashPhase, UInt32(firstDash), UInt32(style.dashes.count))
-        (stroke.start_cap, stroke.end_cap, stroke.join) = (style.startCap, style.endCap, style.join)
-        return stroke
-    }
-}
-
 extension SeriesLayer {
     public func passes(on page: ChartPage, graph: inout PassGraph) throws(RenderingError) -> [Pass] { lines.isEmpty ? [] : try drawn(on: page, graph: &graph) }
 
@@ -117,16 +107,16 @@ extension SeriesLayer {
     private func inked(
         _ ribbons: any MTLBuffer, runs: Int, of plan: chart_buckets, counts: any MTLBuffer, joints: any MTLBuffer, distances: any MTLBuffer, on page: ChartPage, graph: borrowing PassGraph
     ) throws(RenderingError) -> Pass {
-        let firstDashes = lines.map(\.style.dashes.count).reductions(0, +)
-        let strokes =
-            zip(lines, firstDashes).map { line, first in line.stroke(line.width, firstDash: first) }
-            + zip(lines, firstDashes).map { line, first in line.stroke(line.width + 2 * (line.halo?.width ?? 0), firstDash: first) }
+        let firsts = zip(lines.map(\.style.dashes.count).reductions(0, +), lines.map(\.style.widths.count).reductions(0, +))
+        let strokes = [Float(0), 2].flatMap { sides in
+            zip(lines, firsts).map { line, first in line.style.record(width: line.width + sides * (line.halo?.width ?? 0), firstDash: first.0, firstWidth: first.1) }
+        }
         let paints = (lines.map(\.color) + lines.map { line in line.halo?.color ?? .zero }).map { color in
             var paint = vector_paint()
             paint.tint = page.encoded(color)
             return paint
         }
-        let dashes = lines.flatMap(\.style.dashes)
+        let (dashes, widths) = (lines.flatMap(\.style.dashes), lines.flatMap(\.style.profile))
         let gathers = !page.isPicked && lines.contains { line in line.color.w < 1 || line.halo.map { halo in halo.color.w < 1 } ?? false }
         func slot(_ slot: vector_ribbon_slot) -> Pass.Binding { .buffer(Int(slot.rawValue)) }
         let constants: FunctionConstants = [
@@ -142,7 +132,8 @@ extension SeriesLayer {
             slot(vector_ribbon_slot_distances): .buffer(distances)
         ]
         let painted: [Pass.Binding: Pass.Argument] = [
-            slot(vector_ribbon_slot_dashes): .array(dashes.isEmpty ? [0] : dashes), slot(vector_ribbon_slot_paints): .array(paints), slot(vector_ribbon_slot_widths): .array([vector_width()])
+            slot(vector_ribbon_slot_dashes): .array(dashes.isEmpty ? [0] : dashes), slot(vector_ribbon_slot_paints): .array(paints),
+            slot(vector_ribbon_slot_widths): .array(widths.isEmpty ? [vector_width()] : widths)
         ]
         let commands = lines.indices.map { index in
             let own = [slot(vector_ribbon_slot_ribbons): Pass.Argument.buffer(ribbons, offset: index * runs * MemoryLayout<vector_ribbon>.stride)]
@@ -159,7 +150,7 @@ extension SeriesLayer {
         unsafe (record.frame, record.page, record.buckets, record.scale) = (page.geometry, page.record, reduced.plan, band.colors.scale)
         unsafe (record.upper, record.lower) = (UInt32(band.upper), band.lower.map { lower in UInt32(lower) } ?? chart_series_none)
         unsafe (record.level, record.opacity) = (Float(band.level - page.frame.up.origin), 1)
-        unsafe record.colors = field_response(knots: field_knot_rows(first: nil, count: UInt32(knots.count), offset: 0), blend: band.colors.blend, measure: .value)
+        unsafe record.colors = field_response(of: knots, blend: band.colors.blend)
         return unsafe page.pass(
             "chart_band_vertex", "chart_band_fragment", instances: 1, bindings: [.buffer(0): .value(record), .buffer(1): .buffer(reduced.buckets), .buffer(2): .array(knots, accesses: [])],
             label: "Chart.Band")

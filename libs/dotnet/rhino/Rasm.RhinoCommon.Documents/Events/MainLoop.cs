@@ -14,7 +14,7 @@ public static class MainLoop {
     private static readonly Ref<Seq<IO<Unit>>> s_posted = Ref(Seq<IO<Unit>>());
 
     public static HostEvent<Unit> Idle { get; } =
-        HostEvent.Of<EventHandler, EventArgs>(static h => RhinoApp.Idle += h, static h => RhinoApp.Idle -= h, static deliver => (_, args) => deliver(args)).Signal();
+        HostEvent.Of(static h => RhinoApp.Idle += h, static h => RhinoApp.Idle -= h);
 
     // --- [TURNS]
 

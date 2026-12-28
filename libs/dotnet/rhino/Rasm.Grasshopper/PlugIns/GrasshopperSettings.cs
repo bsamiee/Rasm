@@ -23,15 +23,24 @@ public static class GrasshopperSettings {
 
     // --- [CHOICES]
 
+    extension<T>(Settings.Setting<T> setting) where T : notnull {
+        public Preference<T> Preference => setting.Stated(identity, static value => Fin.Succ(value));
+
+        private Preference<TOut> Stated<TOut>(Func<T, TOut> to, Func<TOut, Fin<T>> from) where TOut : notnull
+            => Preference.Of(
+                IO.lift(() => to(setting.Value)),
+                value => IO.lift(() => from(value).Map(held => ignore(setting.Value = held))),
+                Some(HostEvent.Of<EventArgs>(handler => setting.Changed += handler, handler => setting.Changed -= handler).Signal()));
+    }
+
     public static Preference<CanvasAppearanceMode> CanvasAppearance { get; } = Choice<CanvasAppearanceMode>(Settings.CanvasAppearance);
 
     public static Preference<Language> Language { get; } = Choice<Language>(Settings.PrimaryUiLang);
 
     private static Preference<T> Choice<T>(Settings.Setting<int> setting) where T : struct, Enum
-        => Preference.Of(
-            IO.lift(() => Unsafe.BitCast<int, T>(setting.Value) is var held && Enum.IsDefined(held) ? held : Enum.GetValues<T>()[0]),
-            value => IO.lift(() => Conversions.Known(value).Map(known => ignore(setting.Value = Unsafe.BitCast<T, int>(known)))),
-            Some(HostEvent.Of<EventArgs>(handler => setting.Changed += handler, handler => setting.Changed -= handler).Signal()));
+        => setting.Stated(
+            static stored => Unsafe.BitCast<int, T>(stored) is var held && Enum.IsDefined(held) ? held : Enum.GetValues<T>()[0],
+            static value => Conversions.Known(value).Map(static known => Unsafe.BitCast<T, int>(known)));
 
     // --- [LANGUAGE]
 
@@ -49,9 +58,8 @@ public static class GrasshopperSettings {
 
     // --- [EVENTS]
 
-    public static HostEvent<bool> SandBoxChanged { get; } = HostEvent.Of<EventHandler, bool>(
-        static handler => Settings.SandBoxChanged += handler, static handler => Settings.SandBoxChanged -= handler,
-        static deliver => (_, _) => deliver(Settings.SandBox), nameof(Settings.SandBoxChanged));
+    public static HostEvent<bool> SandBoxChanged { get; } =
+        HostEvent.Of(static handler => Settings.SandBoxChanged += handler, static handler => Settings.SandBoxChanged -= handler).Choose(static _ => Some(Settings.SandBox));
 
     public static HostEvent<bool> DarkModeChanged { get; } = Followed(static () => Settings.DarkMode,
         static handler => Settings.DarkModeChanged += handler, static handler => Settings.DarkModeChanged -= handler, nameof(Settings.DarkModeChanged));
@@ -61,5 +69,5 @@ public static class GrasshopperSettings {
 
     private static HostEvent<bool> Followed(Func<bool> read, Action<EventHandler> add, Action<EventHandler> remove, string label)
         => new(label, deliver => IO.lift(() => ignore(read())).OnMainThread
-            >> HostEvent.Of<EventHandler, bool>(add, remove, react => (_, _) => react(read()), label).Subscribe(deliver));
+            >> HostEvent.Of(add, remove, label).Choose(_ => Some(read())).Subscribe(deliver));
 }

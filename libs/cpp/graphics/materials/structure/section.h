@@ -301,7 +301,7 @@ struct Outline_section {
                         float2(lower ? first.height : run.level.x, upper ? last.height : run.level.y),
                         float2(lower ? first.slope : run.steepness.x, upper ? last.slope : run.steepness.y),
                         run.seen + (far - near),
-                        run.sum + arc.over(near - ahead, far - near) + Section_moments{.slope = way * held.wall}
+                        run.sum + arc.over(near - ahead, far - near) + Section_moments{.slope = turned ? 0.0F : way * held.wall}
                     };
                 };
                 return {far > near ? entered() : run, turned ? held.top.over(held.run) : held.top, way, 0.0F};
@@ -347,9 +347,7 @@ inline auto material_section::operator()(const Dual<2> across, const float size,
     return outlined(corners.count, Listed_corners{corners.first}, mirrored != 0U, closed != 0U, across, size, repeat);
 }
 
-MEANING("Squared sine of the slope summed across one section, over the size it is formed at")
-
-inline auto material_section::energy(const float repeat) const -> float {
+MEANING("Squared sine of the slope summed across one section, over the size it is formed at") inline auto material_section::energy(const float repeat) const -> float {
     const auto summed = [&] {
         const auto outline = Outline_section<Listed_corners>::of(corners.count, {corners.first}, mirrored != 0U, closed != 0U, repeat);
         return outline.over(repeat > 0.0F ? outline.start() : outline.bounds.x, 0.0F, repeat > 0.0F ? repeat : outline.bounds.y - outline.bounds.x).power;

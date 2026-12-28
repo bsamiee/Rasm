@@ -24,7 +24,7 @@ internal static class Films {
     // --- [RECORDS]
 
     internal static unsafe Fin<Work> Table(ProceduralField.FilmTable table, PixelExtent extent)
-        => Tables(table.Process, table.Working.Parameters()).Map(process => Work.Draw((table, extent), new TensorImage(extent), (scope, _, destination) =>
+        => Tables(table.Process, table.Working.Parameters()).Map(process => Work.Draw((table, extent), extent, (scope, _, destination) =>
             scope.Record([new PlannedOperation(BundledNativeLibrary.Export(nameof(Planners.imaging_film_table_plan)),
                 pins => (nint)pins.Of<Film_tables>(new[] { process }), extent,
                 [new((uint)film_role.table, Some<IMTLResource>(destination.Texture), Filled: false)])], table).Map(static _ => unit)));

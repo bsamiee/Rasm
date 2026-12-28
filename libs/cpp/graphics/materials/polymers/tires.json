@@ -1,6 +1,0 @@
-{
-    "material_tire_sipes": { "wavy": { "spacing": 0.009, "width": 0.0005, "depth": 0.0055, "wave": 0.0012, "period": 0.008 } },
-    "material_wear_bars": { "required": { "source": "Flush at 1.6 mm, at least six around the tire, NHTSA TP-139-03", "height": 0.0016, "length": 0.008, "spacing": 0.32 } },
-    "material_mold_vents": { "round": { "spacing": 0.036, "radius": 0.0005, "height": 0.0022 } },
-    "material_tire_face": { "road": { "tread": "zigzag", "sipes": "wavy", "bars": "required", "vents": "round" }, "worn_road": { "base": "road", "tread": { "worn": 0.0045 } } }
-}

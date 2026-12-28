@@ -194,6 +194,27 @@ public sealed class SolidBooleanTests {
         }, iter: 8);
 
     [Fact]
+    public async Task AnUpdateThatLosesAStoneFailsAndLeavesTheEarlierStonesUntilAPartialAnswerIsAskedFor() {
+        using Brep left = new Box(new BoundingBox(0, 0, 0, 4, 2, 2)).ToBrep();
+        Assert.NotNull(left);
+        using Brep right = new Box(new BoundingBox(20, 0, 0, 24, 2, 2)).ToBrep();
+        Assert.NotNull(right);
+        using Brep broken = right.DuplicateBrep();
+        _ = broken.Faces.Add(0);
+        Assert.False(broken.IsValid);
+        using Brep joint = new Box(new BoundingBox(-1, -1, 1, 25, 3, 3)).ToBrep();
+        Assert.NotNull(joint);
+        using SolidBooleanShapes cut = await RhinoHost.RunAsync(new SolidBoolean(SetOperation.Difference).Run(ModelGrid.Model, new Operands<Brep>([left, right], Seq(joint))));
+        Brep standing = Assert.Single(cut.From(0));
+        Operands<Brep> changed = new([left, broken], Seq(joint));
+        Assert.Equal(Some(1), (await Expect.FailReasonAsync(cut.Updated(ModelGrid.Model, changed), RhinoReason.Invalid)).Index);
+        Assert.All(cut.Values, static piece => Assert.False(piece.Disposed));
+        using SolidBooleanShapes rest = await RhinoHost.RunAsync(cut.AttemptUpdated(ModelGrid.Model, changed));
+        Assert.Same(standing, Assert.Single(rest.Values));
+        Assert.Equal(Seq(1), Assert.Single(rest.Refused).At);
+    }
+
+    [Fact]
     public Task APlanarSplitCountsOverlappingCuttersOnlyOnce()
         => Gen.Int[1, 5].Select(Gen.Int[1, 5], Gen.Int[2, 8]).SampleAsync(static async (side, overlap, height) => {
             int width = 4 * side + overlap;

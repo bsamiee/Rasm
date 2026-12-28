@@ -10,7 +10,7 @@
 #include <span>
 #include <vector>
 
-#include "graphics/imaging/depth/surface.hpp"
+#include "graphics/imaging/surface.hpp"
 #include "metal/image.hpp"
 #include "testing/tolerance.hpp"
 

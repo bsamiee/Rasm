@@ -71,21 +71,19 @@ internal static class QueuePlanning {
             ViewRows.Chosen(workspace, "Views.ViewportStyle", comparison.Current, comparison.Current.Cons(comparison.List(workspace)),
                 static choice => new Item<ViewportStyleChoice>(choice.Name), choice => comparison.Apply(workspace, choice)));
         string styleLabel = Wording.Write(LocalText.Culture, "Views.ViewportStyle");
-        string comparisonLabel = Wording.Write(LocalText.Culture, "Views.CompareStyles");
-        View.Layers compareStyles = PanelLayout.Button(comparisonLabel, Some(ViewportComparison.Open(workspace)), Some(comparisonLabel));
         View overview = new View.Flex(PhysicalAxis.Vertical, [PanelLayout.Rule,
             summary,
             new View.Flex(PhysicalAxis.Horizontal, [
-                PanelLayout.Line(styleLabel, PanelLayout.Button(workspace.Picture.LiveStyle.Map(static mode => mode.Name).IfNone(styleLabel), Some(chooseStyle), Some(styleLabel)))
+                PanelLayout.Line(styleLabel, PanelLayout.Button(workspace.Picture.LiveStyle.Map(static mode => mode.Name).IfNone(styleLabel), chooseStyle, styleLabel))
                     .Stretched(PhysicalAxis.Horizontal),
-                compareStyles with { Views = Overlays.IconFor("Compare").Map<View>(static icon => new View.Glyph(icon)).ToSeq() },
+                PanelLayout.Button(Wording.Write(LocalText.Culture, "Views.CompareStyles"), ViewportComparison.Open(workspace), icon: Overlays.IconFor("Compare")),
             ]) { Gap = Gap.Inner }.Stretched(PhysicalAxis.Horizontal),
             new View.Flex(PhysicalAxis.Horizontal,
-                PanelLayout.Button(Wording.Write(LocalText.Culture, "Style.Edit"), Some(editor.Bind(styles => styles.Edit(workspace, styles.Current)))),
-                PanelLayout.Button(Wording.Write(LocalText.Culture, "Style.Import"), Some(editor.Bind(styles => styles.Import(workspace))))) { Gap = Gap.Inner },
+                PanelLayout.Button(Wording.Write(LocalText.Culture, "Style.Edit"), editor.Bind(styles => styles.Edit(workspace, styles.Current))),
+                PanelLayout.Button(Wording.Write(LocalText.Culture, "Style.Import"), editor.Bind(styles => styles.Import(workspace)))) { Gap = Gap.Inner },
             .. Conversions.Present(workspace.View.ShowViewport && workspace.Picture.Frame.IsSome,
-                PanelLayout.Button(Wording.Write(LocalText.Culture, "Views.ShowPicture"), Some(Workspace.Write(workspace.Document,
-                    static view => view with { ShowViewport = false }))).Stretched(PhysicalAxis.Horizontal)).ToSeq(),
+                PanelLayout.Button(Wording.Write(LocalText.Culture, "Views.ShowPicture"), Workspace.Write(workspace.Document,
+                    static view => view with { ShowViewport = false })).Stretched(PhysicalAxis.Horizontal)).ToSeq(),
             PanelLayout.Rule]) {
             Gap = Gap.Inner,
             BoxSizing = new BoxSizing(wide ? PanelInterface.Fixed(205f) : Sizing.Fill, Sizing.Content),
@@ -119,15 +117,13 @@ internal static class QueuePlanning {
             };
         }, PanelLayout.Thumbnails(62f, 40f) with { ScrollChosenIntoView = true },
             workspace.View.Entry, entry => ViewRows.Stand(workspace, entry));
-        View.Layers compare = PanelLayout.Button(Wording.Write(LocalText.Culture, "Views.Compare"), Some(Workspace.Write(workspace.Document, view =>
-            view.Sheet is SheetState.Compare ? (workspace with { View = view }).CloseSheet().View : view with { Sheet = new SheetState.Compare(view.Sheet.Seen) })));
+        IO<Unit> compare = Workspace.Write(workspace.Document, view =>
+            view.Sheet is SheetState.Compare ? (workspace with { View = view }).CloseSheet().View : view with { Sheet = new SheetState.Compare(view.Sheet.Seen) });
         View title = new Heading(Wording.Write(LocalText.Culture, "Views.CountTitle")) {
             Summary = Wording.Write(LocalText.Culture, "Views.Count", ("chosen", chosen.Count), ("total", entries.Count)),
             Actions = [
-                compare with { Views = Overlays.IconFor("Wall").Map<View>(static icon => new View.Glyph(icon)).ToSeq() },
-                PanelLayout.Button(Wording.Write(LocalText.Culture, "AddView.Open"), Some(ViewRows.Added(workspace))) with {
-                    Views = Overlays.IconFor("Add").Map<View>(static icon => new View.Glyph(icon)).ToSeq(),
-                },
+                PanelLayout.Button(Wording.Write(LocalText.Culture, "Views.Compare"), compare, icon: Overlays.IconFor("Wall")),
+                PanelLayout.Button(Wording.Write(LocalText.Culture, "AddView.Open"), ViewRows.Added(workspace), icon: Overlays.IconFor("Add")),
             ],
         };
         Option<string> hint = run.Summary(DarkroomPlugIn.Zone, LocalText.Culture)
@@ -143,8 +139,9 @@ internal static class QueuePlanning {
             : run.Other.Filter(_ => follows).Map(other => Wording.Write(LocalText.Culture, "Queue.RenderAfter", ("doc", Path.GetFileNameWithoutExtension(other.Name))))
                 .IfNone(() => Wording.Write(LocalText.Culture, entries.Exists(entry => entry.Active
                     && issues.ContainsKey(entry.Id)) ? "Queue.RenderOther" : "Queue.RenderCount", ("count", chosen.Count)));
-        Option<IO<Unit>> render = Conversions.Present(!chosen.IsEmpty && !run.Findings.Found.Exists(static finding => finding.Grade is CheckGrade.Refusal && finding.Job.IsNone),
-            QueueRun.Act(workspace.Document, new RunAct.Start(workspace.Queue.Target)));
+        Fin<IO<Unit>> render = from some in guard<Error>(!chosen.IsEmpty, static () => Wording.Reason(LocalText.Culture, "Queue.NoViewOn")).ToFin()
+                               from ready in new RenderFindings(run.Findings.Found.Filter(static finding => finding.Job.IsNone)).Accepted
+                               select QueueRun.Act(workspace.Document, new RunAct.Start(workspace.Queue.Target));
         return PanelLayout.Stage(layout, title, [
             .. run.Other.Map(other => Other(other, form)).ToSeq(),
             overview, views,
@@ -152,9 +149,9 @@ internal static class QueuePlanning {
             .. run.Findings.Found.IsEmpty && workspace.View.Region.IsNone ? Seq<View>() : Seq<View>(form with { Groups = [Checks, Region] }),
             Schedule(workspace),
         ], [PanelLayout.Button(verb, render), .. Conversions.Present(run.CanResume,
-                PanelLayout.Button(Wording.Write(LocalText.Culture, "Run.Resume"), Some(QueueRun.Act(workspace.Document, new RunAct.Resume())))).ToSeq(),
+                PanelLayout.Button(Wording.Write(LocalText.Culture, "Run.Resume"), QueueRun.Act(workspace.Document, new RunAct.Resume()))).ToSeq(),
             .. Conversions.Present(run.Work.Exists(static work => work.Started.IsSome),
-                PanelLayout.Button(Wording.Write(LocalText.Culture, "Results.Review"), Some(QueueSession.Review(workspace.Document)))).ToSeq()], hint);
+                PanelLayout.Button(Wording.Write(LocalText.Culture, "Results.Review"), QueueSession.Review(workspace.Document))).ToSeq()], hint);
     }
 
     private static CollectionView<OtherRun> Other(OtherRun other, Form<Workspace> form) {
@@ -239,8 +236,8 @@ internal static class QueuePlanning {
                 new View.Flex(PhysicalAxis.Horizontal, new View.Text(Wording.StartText(workspace.Queue.Starts, LocalText.Culture)),
                     new View.Layers { Style = new(StyleRole.Chevron) { States = [StyleState.Chosen] } }) { Align = UnitPoint.Center },
                 new Lazy<View>(() => new View.Flex(PhysicalAxis.Vertical,
-                    PanelLayout.Button(Wording.Write(LocalText.Culture, "Queue.Start.Now"), Some(SetStart(None))),
-                    PanelLayout.Button(Wording.Write(LocalText.Culture, "Queue.Midnight"), Some(SetStart(Some(LocalTime.Midnight)))),
+                    PanelLayout.Button(Wording.Write(LocalText.Culture, "Queue.Start.Now"), SetStart(None)),
+                    PanelLayout.Button(Wording.Write(LocalText.Culture, "Queue.Midnight"), SetStart(Some(LocalTime.Midnight))),
                     new DateField<LocalTime>(clock)))))),
             target, failure, after, notify,
         ]) with {

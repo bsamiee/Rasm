@@ -3,6 +3,7 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
+#include "graphics/shading/numerics/special_functions.h"
 #include "optics.h"
 #endif
 
@@ -12,6 +13,8 @@
 namespace shading {
 
 constexpr constant float isotropic_phase = 0.25F * M_1_PI_F;
+constexpr constant float two_stream_scattering = 0.75F;
+constexpr constant float2 van_de_hulst_coefficients(0.139F, 1.17F);
 
 }
 #endif
@@ -196,11 +199,36 @@ static inline auto channel_mean(const metal::vec<float, N> spectrum) -> float {
     return metal::dot(spectrum, metal::vec<float, N>(1.0F / float(N)));
 }
 
+struct Sheet {
+    float3 reflected;
+    float3 transmitted;
+
+    friend auto operator+(const Sheet a, const Sheet b) -> Sheet { return {a.reflected + b.reflected, a.transmitted + b.transmitted}; }
+
+    friend auto operator*(const Sheet a, const float3 share) -> Sheet { return {a.reflected * share, a.transmitted * share}; }
+
+    static auto clear(const float3 face, const float3 passed) -> Sheet {
+        const float3 entering = 1.0F - face;
+        const float3 returned = face * passed;
+        const float3 remaining = entering + face * (1.0F - passed);
+        const float3 transmitted = entering * passed * safe_div(entering, remaining) / (1.0F + returned);
+        return {metal::fma(transmitted, returned, face), transmitted};
+    }
+
+    static auto leaf(const float asymmetry) -> Sheet { return {float3(0.5F * (1.0F - asymmetry)), float3(0.5F * (1.0F + asymmetry))}; }
+};
+
+template <typename T>
+struct Two_flux_layer {
+    T absorbed MEANING("Loss of the light on one way through the whole layer");
+    T turned MEANING("Light it turns back on that way");
+};
+
 template <int N = 3>
 struct Medium {
     metal::vec<float, N> absorption;
     metal::vec<float, N> scattering;
-    metal::vec<float, N> emission;
+    metal::vec<float, N> emission = metal::vec<float, N>(0.0F);
 
     static constexpr constant int lanes = N;
 
@@ -208,15 +236,75 @@ struct Medium {
 
     auto transmission(const float distance) const -> metal::vec<float, N> { return metal::exp(-extinction() * metal::min(distance, FLT_MAX)); }
 
+    auto reduced(const float asymmetry) const -> Medium { return {absorption, (1.0F - asymmetry) * scattering, emission}; }
+
+    auto attenuation() const -> metal::vec<float, N> {
+        const metal::vec<float, N> similarity = metal::sqrt(safe_div(absorption, extinction()));
+        return extinction() * (1.0F + similarity) * (1.0F + van_de_hulst_coefficients.y * similarity) / (1.0F - van_de_hulst_coefficients.x * similarity);
+    }
+
+    auto color() const -> metal::vec<float, N> { return safe_div(scattering, attenuation()); }
+
+    auto sheet(const float thickness) const -> Sheet {
+        const metal::vec<float, N> deep = color();
+        const metal::vec<float, N> gap = (1.0F - deep) * (1.0F + deep);
+        const float span = metal::min(thickness, FLT_MAX);
+        const metal::vec<float, N> crossed = span * metal::select(2.0F * absorption, two_stream_scattering * gap * attenuation(), scattering > 0.0F);
+        const metal::vec<float, N> decay = metal::exp(-0.5F * crossed);
+        const metal::vec<float, N> removed = -expm1(-crossed, decay * decay);
+        const metal::vec<float, N> loss = gap + deep * deep * removed;
+        const metal::vec<float, N> limit = 1.0F / (1.0F + two_stream_scattering * scattering * span);
+        const auto conservative = gap <= 0.0F;
+        return {metal::select(safe_div(deep * removed, loss), 1.0F - limit, conservative), metal::select(safe_div(gap * decay, loss), limit, conservative)};
+    }
+
+    auto cloud(const float asymmetry, const float thickness) const -> Sheet {
+        const metal::vec<float, N> straight = metal::exp(-scattering * metal::min(thickness, FLT_MAX));
+        return (Sheet::leaf(asymmetry) * straight + reduced(asymmetry).sheet(thickness) * (1.0F - straight)) * safe_div(scattering, extinction());
+    }
+
     friend auto operator+(const Medium a, const Medium b) -> Medium { return {a.absorption + b.absorption, a.scattering + b.scattering, a.emission + b.emission}; }
 
     friend auto operator*(const Medium medium, const float density) -> Medium { return {medium.absorption * density, medium.scattering * density, medium.emission * density}; }
 };
 
-template <int N>
-Medium(metal::vec<float, N>, metal::vec<float, N>, metal::vec<float, N>) -> Medium<N>;
+template <int N, typename... Rest>
+Medium(metal::vec<float, N>, Rest...) -> Medium<N>;
 
-static inline auto extinguishing(const float3 extinction, const float3 albedo) -> Medium<> { return {extinction * (1.0F - albedo), extinction * albedo, float3(0.0F)}; }
+static inline auto extinguishing(const float3 extinction, const float3 albedo) -> Medium<> { return {extinction * (1.0F - albedo), extinction * albedo}; }
+
+static inline auto scattering_albedo(const float3 color, const float asymmetry) -> float3 {
+    const float3 level = (1.0F + van_de_hulst_coefficients.y) * color;
+    const float3 slope = 1.0F - van_de_hulst_coefficients.x + van_de_hulst_coefficients.y * color;
+    const float3 rise = 2.0F * level / (slope + metal::sqrt(slope * slope + 4.0F * van_de_hulst_coefficients.x * level));
+    const float3 scattering = rise * (2.0F - rise);
+    return metal::saturate(safe_div(scattering, 1.0F - asymmetry + asymmetry * scattering));
+}
+
+template <typename T>
+static inline auto two_flux_layer(const T reflected, const T transmitted) -> Two_flux_layer<T> {
+    constexpr float faintest = 0x1p-60F;
+    constexpr float straight = 0x1p-10F;
+    const T passed = metal::max(transmitted, faintest);
+    const T lost = metal::max(0.5F * (1.0F - reflected - passed) * (1.0F - reflected + passed), 0.0F);
+    const T across = metal::max(metal::sqrt(lost * (lost + 2.0F * reflected)) / passed, straight);
+    const T rate = metal::asinh(across) / (across * passed);
+    return {lost * rate, reflected * rate};
+}
+
+static inline auto medium_of(const Sheet light, const float thickness, const float asymmetry) -> Medium<> {
+    const auto [absorbed, turned] = two_flux_layer(light.reflected, light.transmitted);
+    const float3 deep = safe_div(turned, absorbed + turned + metal::sqrt(absorbed * (absorbed + 2.0F * turned)), float3(1.0F));
+    const float3 albedo = scattering_albedo(deep, asymmetry);
+    return extinguishing(safe_div(turned, two_stream_scattering * (1.0F - asymmetry) * albedo, absorbed) / thickness, albedo);
+}
+
+static inline auto medium_of(const float3 color, const float3 transmitted, const float thickness, const float asymmetry) -> Medium<> {
+    const float3 gap = (1.0F - color) * (1.0F + color);
+    const float3 decay = metal::min(2.0F * transmitted / (gap + metal::sqrt(gap * gap + 4.0F * color * color * transmitted * transmitted)), 1.0F);
+    const float3 returned = color * (1.0F - decay) * (1.0F + decay) / (1.0F - color * color * decay * decay);
+    return medium_of(Sheet{returned, transmitted}, thickness, asymmetry);
+}
 
 static inline auto extinction_efficiency(const float diameter, const float ior, const float3 wavelengths) -> float3 {
     const float3 shift = (math_tau * diameter * (ior - 1.0F)) / wavelengths;
@@ -231,7 +319,7 @@ static inline auto medium_of(const metal_medium_parameters medium) -> Medium<> {
     const auto misted = [drops = medium.droplets] {
         const float fraction = safe_div(drops.content, drops.liquid_density);
         const float3 scattering = (1.5F * fraction / metal::max(drops.diameter, FLT_MIN)) * extinction_efficiency(drops.diameter, drops.liquid_ior, 1.0e-6F * rgb_wavelengths);
-        return Medium{fraction * float3(drops.liquid_absorption), scattering, float3(0.0F)};
+        return Medium{fraction * float3(drops.liquid_absorption), scattering};
     };
     const auto smoked = [smoke = medium.smoke] {
         constexpr float measured = 0.55F;
@@ -248,7 +336,7 @@ static inline auto medium_of(const metal_medium_parameters medium) -> Medium<> {
         case metal_medium_code_smoke:
             return smoked();
         case metal_medium_code_coefficients:
-            return Medium{float3(medium.coefficients.absorption), float3(medium.coefficients.scattering), float3(0.0F)};
+            return Medium{float3(medium.coefficients.absorption), float3(medium.coefficients.scattering)};
         }
     };
     const Medium held = read();

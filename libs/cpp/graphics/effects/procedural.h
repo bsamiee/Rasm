@@ -14,8 +14,6 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
-enum { shader_radiance_reduction_bits = 2U };
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct shader_reaction_diffusion_uniforms {

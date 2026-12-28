@@ -26,6 +26,11 @@ typedef enum __attribute__((enum_extensibility(closed))) simulation_ocean_role :
     simulation_ocean_role_spectrum MEANING("A plane for each band. Amplitude of every wave as a complex number in meters, its frequency in rad/s and how far it moves water aside over how far up")
 } simulation_ocean_role;
 
+typedef enum __attribute__((enum_extensibility(closed))) simulation_foam_role : uint32_t {
+    simulation_foam_role_cover MEANING("A plane for each ring of the window. Share of the water under foam, from 0 to 1, where each place of the water rests"),
+    simulation_foam_role_waves MEANING("Planes of simulation_ocean_role_waves at the end of the frame")
+} simulation_foam_role;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct ocean_sea {
@@ -97,6 +102,25 @@ typedef struct simulation_ocean_frame {
 
 #endif
 
+// --- [FOAM]
+
+typedef struct simulation_foam {
+    effect_water_window window MEANING("Region it is kept on. Waves shorter than a cell of a ring whiten nothing there");
+    packed_float2 breaking PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Squeeze of the surface at which foam starts and is full. 1 is a fold") USUAL(0.2F, 1.0F);
+    packed_float2 drift PARAMETER(parameter_unit_meter_per_second, -100.0F, 100.0F, "Way it travels over the water, across x and z") USUAL(-1.0F, 1.0F);
+    float half_life PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time in which half of it is gone. 0 keeps it on breaking crests alone") USUAL(1.0F, 20.0F);
+} simulation_foam;
+
+typedef struct simulation_foam_frame {
+    simulation_foam foam;
+    effect_water_window before MEANING("Region the foam before it was kept on, so a window can follow an eye");
+    effect_water_bands bands MEANING("Bands of the waves given");
+    float interval PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time since the foam before it");
+    uint32_t side PARAMETER(parameter_unit_one, 1, 4096, "Cells along a side of each ring") USUAL(256, 1024);
+} simulation_foam_frame;
+
+static_assert(sizeof(simulation_foam) == 36U && sizeof(simulation_foam_frame) == 196U && alignof(simulation_foam_frame) == 4U);
+
 // --- [SPECTRUM]
 
 typedef struct simulation_ocean_system {
@@ -152,9 +176,38 @@ typedef struct simulation_ocean_planes {
     double time PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Moment the waves belong to");
 } simulation_ocean_planes;
 
+typedef struct simulation_foams simulation_foams;
+
+typedef struct simulation_foam_scene {
+    const simulation_ocean* ocean MEANING("Sea it lies on, made earlier in the same world");
+    simulation_foam foam;
+} simulation_foam_scene;
+
+typedef struct simulation_foam_planes {
+    METAL_OBJECT(MTLTexture) cover MEANING("Planes of simulation_foam_role_cover, one for each ring");
+    effect_water_window window;
+} simulation_foam_planes;
+
 #pragma clang assume_nonnull end
 
 #endif
+
+// --- [PRESETS] -------------------------------------------------------------------------
+
+PRESET simulation_ocean_sea simulation_ocean_sea_breeze = {
+    .wind = {.velocity = {7.0F, 0.0F, 2.5F}, .roughness = 0.0002F},
+    .fetch = 200000.0F,
+    .depth = 80.0F,
+    .peak_enhancement = 3.3F,
+    .narrowness = 1.0F,
+    .opposing = 1.0F,
+    .tension = 0.073F,
+    .choppiness = 0.9F,
+    .shortest = 0.05F,
+    .seed = 1U
+};
+
+PRESET simulation_foam simulation_foam_whitecaps = {.window = {.size = 120.0F, .rings = 4U}, .breaking = {0.35F, 0.9F}, .drift = {0.15F, 0.05F}, .half_life = 4.0F};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -228,8 +281,8 @@ extern "C" {
 [[gnu::nothrow]] MEANING("Bands that hold a sea from its longest swell down to its shortest relief, with the slopes in each and in the ripples past them. Sizes are steps of one ladder, so a wind "
                          "that grows keeps the waves it has") effect_water_bands simulation_ocean_bands(const simulation_ocean_sea* sea, uint32_t side);
 
-[[gnu::nothrow]] MEANING("The waves of one moment, with their motion where it is wanted. The spectrum is drawn anew only when the sea, its bands or its draw change") size_t
-    simulation_ocean_plan(const simulation_ocean_frame* frame, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("The waves of one moment, with their motion where it is wanted. The spectrum is drawn anew only when the sea, its bands or its draw change") size_t simulation_ocean_plan(
+    const simulation_ocean_frame* frame, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 [[gnu::nothrow]] scheduling_status simulation_ocean_create(simulation_world* world,
     const simulation_ocean_sea* sea,
@@ -237,13 +290,26 @@ extern "C" {
     simulation_ocean* _Nullable* _Nonnull ocean,
     void* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] MEANING("Holds from the next frame the world solves. The same draw grows and turns with the wind, and can change how many bands the sea has") scheduling_status
-    simulation_ocean_edit(simulation_ocean* ocean, const simulation_ocean_sea* sea, void* _Nullable* _Nullable error);
+[[gnu::nothrow]] MEANING("Holds from the next frame the world solves. The same draw grows and turns with the wind, and can change how many bands the sea has") scheduling_status simulation_ocean_edit(
+    simulation_ocean* ocean, const simulation_ocean_sea* sea, void* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] MEANING("Names the planes of a frame, which the frame keeps") scheduling_status
-    simulation_ocean_planes_read(const simulation_ocean* ocean, const simulation_frame* frame, simulation_ocean_planes* planes, void* _Nullable* _Nullable error);
+[[gnu::nothrow]] MEANING("Names the planes of a frame, which the frame keeps") scheduling_status simulation_ocean_planes_read(
+    const simulation_ocean* ocean, const simulation_frame* frame, simulation_ocean_planes* planes, void* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] void simulation_ocean_destroy(simulation_ocean* _Nullable ocean);
+
+[[gnu::nothrow]] MEANING("One frame of foam. It keeps its cover as pair 0 from one frame to the next, and starts from none without it") size_t simulation_foam_plan(
+    const simulation_foam_frame* frame, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+[[gnu::nothrow]] MEANING("Side counts the cells along each ring. Twelve half lives before a moment decide what it shows") scheduling_status simulation_foams_create(
+    simulation_world* world, const simulation_foam_scene* scene, uint32_t side, simulation_foams* _Nullable* _Nonnull foams, void* _Nullable* _Nullable error);
+
+[[gnu::nothrow]] scheduling_status simulation_foams_edit(simulation_foams* foams, const simulation_foam_scene* scene, void* _Nullable* _Nullable error);
+
+[[gnu::nothrow]] MEANING("The frame keeps the texture") scheduling_status simulation_foams_planes_read(
+    const simulation_foams* foams, const simulation_frame* frame, simulation_foam_planes* planes, void* _Nullable* _Nullable error);
+
+[[gnu::nothrow]] void simulation_foams_destroy(simulation_foams* _Nullable foams);
 
 #pragma clang assume_nonnull end
 

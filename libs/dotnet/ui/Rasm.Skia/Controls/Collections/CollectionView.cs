@@ -205,8 +205,8 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
     private Table<T> Tabulated(BuildContext context) {
         Seq<T> items = Current.Filter(Holds).Strict();
         Seq<(T Item, Seq<Key> Path)> addresses = Descendants(items);
-        Seq<Key> keys = items.Map(Identity).Distinct().Strict();
-        HashSet<Key> roots = toHashSet(keys);
+        Lazy<Seq<Key>> keys = new(() => items.Map(Identity).Distinct().Strict());
+        Lazy<HashSet<Key>> roots = new(() => toHashSet(keys.Value));
         Lazy<HashMap<Key, (T Item, Seq<Key> Path)>> indexed = new(() => Keyed.Index(addresses.Map(row => (Keyed.Address(row.Path, ScopeDescendants), row))));
         Option<(T Item, Seq<Key> Path)> Lookup(Key key) => indexed.Value.Find(key);
 
@@ -220,12 +220,12 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
                     ? addresses.Filter(row => Selected.Contains(Keyed.Address(row.Path, ScopeDescendants))).Strict() : Lookup(key).ToSeq())),
             },
             Moved = Moved || (Ordered && Items.Settable && Children.IsNone
-                ? Some<Func<Seq<Key>, Key, Placement, Fin<IO<Unit>>>>((moving, target, placement) => Keyed.Placed(keys, moving, target, placement)
-                    .Map(placed => Ordering(keys).Write(EditPhase.Commit, placed)).ToFin(Fault.Of(SkiaReason.Unfit, target))) : None),
+                ? Some<Func<Seq<Key>, Key, Placement, Fin<IO<Unit>>>>((moving, target, placement) => Keyed.Placed(keys.Value, moving, target, placement)
+                    .Map(placed => Ordering(keys.Value).Write(EditPhase.Commit, placed)).ToFin(Fault.Of(SkiaReason.Unfit, target))) : None),
             Edited = Items.Settable ? Some<Func<Key, Edit<T>, IO<Unit>>>((key, edit) => Lookup(key)
                 .Map(row => row.Path.Count is 1 || WithChildren.IsSome ? Applied([row.Path], edit) : IO.fail<Unit>(Fault.Of(EditingReason.ReadOnly, key)))
                 .IfNone(() => IO.fail<Unit>(Fault.Of(SkiaReason.Missing, key)))) : None,
-            Editable = key => WithChildren.IsSome || roots.Contains(key),
+            Editable = key => WithChildren.IsSome || roots.Value.Contains(key),
             Sized = Sized || Layout.Map(layout => layout.Sized(Unfolding(new Key.Named(nameof(SessionLayout.Sized))))),
         };
     }

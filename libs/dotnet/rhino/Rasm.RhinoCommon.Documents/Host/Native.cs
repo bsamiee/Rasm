@@ -39,13 +39,13 @@ internal sealed unsafe class NativeSession() : SafeHandleZeroOrMinusOneIsInvalid
 
     private static Fin<NativeSession> Adopted(NativeSession held, Guid product) {
         rhino_session* opened = null;
-        rhino_status status = DocumentNative.rhino_open(product, &opened);
+        rhino_status status = DocumentNative.rhino_session_open(product, &opened);
         held.SetHandle((nint)opened);
         return status.ToFin(product, held);
     }
 
     protected override bool ReleaseHandle() {
-        DocumentNative.rhino_close((rhino_session*)handle);
+        DocumentNative.rhino_session_close((rhino_session*)handle);
         return true;
     }
 
@@ -271,7 +271,7 @@ public static unsafe class Native {
     public static IO<rhino_handle> Acquire(object subject, SessionEntry<rhino_handle> add)
         => IO.lift(static () => Session.Native).Bind(session => Scopes.Acquired(
             IO.lift(() => session.Invoke<rhino_handle>(subject, (native, handle) => Added(native, handle, add))).OnMainThread,
-            handle => IO.lift(() => session.Invoke<byte>(subject, (native, _) => DocumentNative.rhino_release(native, handle))).Map(unit).OnMainThread
+            handle => IO.lift(() => session.Invoke<byte>(subject, (native, _) => DocumentNative.rhino_session_release(native, handle))).Map(unit).OnMainThread
                 | @catch(static error => error.Only(RhinoReason.Missing), static _ => IO.pure(unit))));
 
     public static IO<rhino_handle> Register<TContext>(object subject, TContext context, NativeRegistration register) where TContext : class
@@ -287,7 +287,7 @@ public static unsafe class Native {
     private static rhino_status Added(rhino_session* session, rhino_handle* handle, SessionEntry<rhino_handle> add) {
         Fin<rhino_status> added = Try.lift(() => add(session, handle)).Run();
         Conversions.Present(handle->pool is not 0 && !added.Exists(static status => status is rhino_status.done), *handle)
-            .Iter(refused => DocumentNative.rhino_release(session, refused));
+            .Iter(refused => DocumentNative.rhino_session_release(session, refused));
         return added.ThrowIfFail();
     }
 

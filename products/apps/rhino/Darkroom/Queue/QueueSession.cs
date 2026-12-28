@@ -124,22 +124,22 @@ internal static class QueueSession {
             results ? Toggle : entry => ViewRows.Select(workspace, entry), results ? Some<Func<QueuedRender, IO<Unit>>>(entry => OpenPrint(workspace, entry)) : None);
         bool clear = !selected.IsEmpty && selected.Count == available.Count;
         View prints = results ? PanelLayout.Section(Wording.Write(LocalText.Culture, "Files.Prints"), [list],
-            Some<View>(PanelLayout.Button(Wording.Write(LocalText.Culture, clear ? "Results.Clear" : "Results.All"),
+            PanelLayout.Button(Wording.Write(LocalText.Culture, clear ? "Results.Clear" : "Results.All"),
                 Conversions.Present(!available.IsEmpty, Workspace.Write(workspace.Document, view => view with {
                     LeftOut = clear ? view.LeftOut.Union(available) : view.LeftOut.Except(available),
-                }))))) : list;
+                })).ToFin(Wording.Reason(LocalText.Culture, "Refusal.Results.Unfinished")))) : list;
         View heading = new Heading(title) { Summary = summary, Actions = figure.Map<View>(value => new View.Text(value) { Role = results ? TypeRole.Title : TypeRole.Figure }).ToSeq() };
         Seq<View> controls = results ? [
             PanelLayout.Button(selected.IsEmpty ? Wording.Write(LocalText.Culture, "Files.Choose")
                 : Wording.Write(LocalText.Culture, "Results.Deliver", ("count", selected.Count)),
-                Conversions.Present(!selected.IsEmpty, FinishingPanel.Page(workspace, PanelInterface.Files, view => view with { DeliveryRun = run.Work.Map(static work => work.Id) }))),
-            PanelLayout.Button(Wording.Write(LocalText.Culture, "Results.Close"), Some(FinishingPanel.Page(workspace, PanelInterface.Views))),
+                Conversions.Present(!selected.IsEmpty, FinishingPanel.Page(workspace, PanelInterface.Files, view => view with { DeliveryRun = run.Work.Map(static work => work.Id) })).ToFin(Wording.Reason(LocalText.Culture, "Refusal.Results.Unchosen"))),
+            PanelLayout.Button(Wording.Write(LocalText.Culture, "Results.Close"), FinishingPanel.Page(workspace, PanelInterface.Views)),
         ] : [
             .. Conversions.Present(run.CanControlRenderer && !run.Delivering, PanelLayout.Button(Wording.Write(LocalText.Culture, run.Paused ? "Run.Resume" : "Run.Pause"),
-                Some(QueueRun.Act(workspace.Document, run.Paused ? new RunAct.Resume() : new RunAct.Pause())))).ToSeq(),
+                QueueRun.Act(workspace.Document, run.Paused ? new RunAct.Resume() : new RunAct.Pause()))).ToSeq(),
             .. Conversions.Present(run.CanResume && !run.Paused, PanelLayout.Button(Wording.Write(LocalText.Culture, "Run.Resume"),
-                Some(QueueRun.Act(workspace.Document, new RunAct.Resume())))).ToSeq(),
-            PanelLayout.Button(Wording.Write(LocalText.Culture, "Run.Stop"), Some(QueueRun.Act(workspace.Document, new RunAct.Stop()))),
+                QueueRun.Act(workspace.Document, new RunAct.Resume()))).ToSeq(),
+            PanelLayout.Button(Wording.Write(LocalText.Culture, "Run.Stop"), QueueRun.Act(workspace.Document, new RunAct.Stop())),
         ];
         Option<string> hint = results ? Conversions.Present(selected.IsEmpty, Wording.Write(LocalText.Culture,
             available.IsEmpty ? "Results.NoSaved" : "Results.Choose")) : scheduled ? run.Summary(DarkroomPlugIn.Zone, LocalText.Culture)
@@ -262,7 +262,7 @@ internal static class QueueSession {
         return new View.Flex(PhysicalAxis.Horizontal,
             new View.Text(title) { Role = TypeRole.Title },
             (workspace.ShowsResults ? (View)PanelLayout.Note(selected) : new View.Layers()).Stretched(PhysicalAxis.Horizontal),
-            PanelLayout.Button(Wording.Write(LocalText.Culture, "Results.Close"), Some(Workspace.Write(workspace.Document, view => (workspace with { View = view }).CloseSheet().View)))) {
+            PanelLayout.Button(Wording.Write(LocalText.Culture, "Results.Close"), Workspace.Write(workspace.Document, view => (workspace with { View = view }).CloseSheet().View))) {
             Align = UnitPoint.Center,
         }.Stretched(PhysicalAxis.Horizontal);
     }

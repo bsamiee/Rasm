@@ -2,11 +2,101 @@ internal import Algorithms
 public import CoreGraphics
 internal import MemberwiseInit
 internal import Rendering
-public import ShadingLayout
 public import VectorLayout
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+public struct VectorPath: Hashable, Sendable {
+    public private(set) var verbs: [vector_verb] = []
+    public private(set) var points: [SIMD2<Float>] = []
+    public private(set) var weights: [Float] = []
+    public var seed: UInt32 = 0
+
+    public init() {}
+
+    public init(_ path: CGPath, transform: CGAffineTransform = .identity) { self.init(elements: path.elements(placedBy: transform)) }
+
+    public init(_ segments: [VectorSegment]) {
+        let contours = segments.chunked { previous, next in previous.endpoints.end == next.endpoints.start }
+        let elements = contours.flatMap { contour -> [(verb: vector_verb, points: [SIMD2<Float>])] in
+            let start = contour[contour.startIndex].endpoints.start
+            let isClosed = contour.last?.endpoints.end == start
+            let drawn = contour.map { segment in (verb: segment.verb, points: Array(segment.points.dropFirst())) }
+            return [(verb: .move, points: [start])] + (isClosed ? drawn + [(verb: .close, points: [])] : drawn)
+        }
+        self.init(elements: elements)
+    }
+
+    private init(elements: [(verb: vector_verb, points: [SIMD2<Float>])]) { (verbs, points) = (elements.map(\.verb), elements.flatMap(\.points)) }
+
+    // --- [DRAWING]
+
+    public mutating func move(to point: SIMD2<Float>) { append(.move, [point]) }
+
+    public mutating func addLine(to end: SIMD2<Float>) { append(.line, [end]) }
+
+    public mutating func addQuadCurve(to end: SIMD2<Float>, control: SIMD2<Float>) { append(.quadratic, [control, end]) }
+
+    public mutating func addCurve(to end: SIMD2<Float>, control1: SIMD2<Float>, control2: SIMD2<Float>) { append(.cubic, [control1, control2, end]) }
+
+    public mutating func addConic(to end: SIMD2<Float>, control: SIMD2<Float>, weight: Float) {
+        append(.conic, [control, end])
+        weights.append(weight)
+    }
+
+    public mutating func closeSubpath() { append(.close, []) }
+
+    private mutating func append(_ verb: vector_verb, _ added: [SIMD2<Float>]) {
+        verbs.append(verb)
+        points += added
+    }
+}
+
+@MemberwiseInit(.public) public struct VectorStrokeStyle: Equatable, Sendable {
+    @MemberwiseInit(.public) public struct Width: Equatable, Sendable {
+        public var position: Float
+        public var left: Float
+        public var right: Float
+    }
+
+    public static let standard = Self()
+
+    public var startCap: vector_cap = .round
+    public var endCap: vector_cap = .round
+    public var join: vector_join = .round
+    public var miterLimit: Float = 1
+    public var dashes: [Float] = []
+    public var dashPhase: Float = 0
+    public var offset: Float = 0
+    public var startTaper: Float = 0
+    public var endTaper: Float = 0
+    public var bristleWidth: Float = 0
+    public var bristleLength: Float = 0
+    public var widths: [Width] = []
+    public var space: vector_width_space = .path
+
+    package var profile: [vector_width] {
+        widths.sorted { one, other in one.position < other.position }.map { width in vector_width(position: width.position, left: width.left, right: width.right) }
+    }
+
+    package func record(width: Float, firstDash: Int, firstWidth: Int) -> vector_stroke {
+        var record = vector_stroke()
+        (record.width, record.offset, record.miter_limit, record.space) = (width, offset, miterLimit, space)
+        (record.start_taper, record.end_taper, record.bristle_width, record.bristle_length) = (startTaper, endTaper, bristleWidth, bristleLength)
+        (record.dash_phase, record.first_dash, record.dash_count) = (dashPhase, UInt32(firstDash), UInt32(dashes.count))
+        (record.first_width, record.width_count) = (UInt32(firstWidth), UInt32(widths.count))
+        (record.start_cap, record.end_cap, record.join) = (startCap, endCap, join)
+        return record
+    }
+}
+
+@MemberwiseInit(.public) public struct VectorStroke: Equatable, Sendable {
+    public var width: Float
+    public var style: VectorStrokeStyle = .standard
+}
+
+// --- [SEGMENTS]
 
 public enum VectorSegment: Hashable, Sendable {
     case line(SIMD2<Float>, SIMD2<Float>)
@@ -15,6 +105,14 @@ public enum VectorSegment: Hashable, Sendable {
 }
 
 extension VectorSegment {
+    var points: [SIMD2<Float>] {
+        switch self {
+        case .line(let start, let end): [start, end]
+        case .quadratic(let start, let control, let end): [start, control, end]
+        case .cubic(let start, let first, let second, let end): [start, first, second, end]
+        }
+    }
+
     var endpoints: (start: SIMD2<Float>, end: SIMD2<Float>) {
         switch self {
         case .line(let start, let end), .quadratic(let start, _, let end), .cubic(let start, _, _, let end): (start, end)
@@ -29,9 +127,15 @@ extension VectorSegment {
         }
     }
 
-    package var isFinite: Bool { controls.allSatisfy { point in point.x.isFinite && point.y.isFinite } }
+    package var isFinite: Bool { points.allSatisfy(\.isFinite) }
 
-    var controls: [SIMD2<Float>] { [curve.start, curve.start_control, curve.end_control, curve.end] }
+    fileprivate var verb: vector_verb {
+        switch self {
+        case .line: .line
+        case .quadratic: .quadratic
+        case .cubic: .cubic
+        }
+    }
 
     // --- [CURVES]
 
@@ -75,163 +179,90 @@ extension VectorSegment {
         return [start, control, end].allSatisfy(\.isFinite) ? stops.adjacentPairs().map { first, last in (blossom(first, first), blossom(first, last), blossom(last, last)) } : []
     }
 
-    // --- [PATHS]
+    // --- [CONTOURS]
 
     public static func contours(of path: CGPath, transform: CGAffineTransform = .identity, closingOpenSubpaths: Bool = false) -> [[Self]] {
-        subpaths(of: path, transform: transform, closingOpenSubpaths: closingOpenSubpaths).map(\.closedSegments)
-    }
+        struct Pen {
+            var contours: [[VectorSegment]] = []
+            var drawn: [VectorSegment] = []
+            var start = SIMD2<Float>.zero
+            var place = SIMD2<Float>.zero
 
-    public static func subpaths(of path: CGPath, transform: CGAffineTransform = .identity, closingOpenSubpaths: Bool = false) -> [VectorSubpath] {
-        var contours: [VectorSubpath] = []
-        var segments: [Self] = []
-        var start = SIMD2<Float>.zero
-        var cursor = start
-        func emit(closed: Bool) {
-            switch segments.isEmpty {
-            case true: ()
-            case false:
-                contours.append(VectorSubpath(segments: segments, closed: closed || closingOpenSubpaths))
-                segments = []
+            mutating func draw(_ segment: VectorSegment) {
+                drawn.append(segment)
+                place = segment.endpoints.end
+            }
+
+            mutating func lift(closing: Bool) {
+                let seam: [VectorSegment] = closing && place != start ? [.line(place, start)] : []
+                contours += drawn.isEmpty ? [] : [drawn + seam]
+                (drawn, place) = ([], start)
             }
         }
-        func append(_ segment: Self, to end: SIMD2<Float>) {
-            segments.append(segment)
-            cursor = end
+
+        var pen = path.elements(placedBy: transform).reduce(into: Pen()) { pen, element in
+            let points = element.points
+            switch element.verb {
+            case .move:
+                pen.lift(closing: closingOpenSubpaths)
+                (pen.start, pen.place) = (points[0], points[0])
+            case .line: pen.draw(.line(pen.place, points[0]))
+            case .quadratic, .conic: pen.draw(.quadratic(pen.place, points[0], points[1]))
+            case .cubic: pen.draw(.cubic(pen.place, points[0], points[1], points[2]))
+            case .close: pen.lift(closing: true)
+            }
         }
-        unsafe path.applyWithBlock { pointer in
+        pen.lift(closing: closingOpenSubpaths)
+        return pen.contours
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension CGPath {
+    fileprivate func elements(placedBy transform: CGAffineTransform) -> [(verb: vector_verb, points: [SIMD2<Float>])] {
+        var elements: [(verb: vector_verb, points: [SIMD2<Float>])] = []
+        unsafe applyWithBlock { pointer in
             let element = unsafe pointer.pointee
-            func point(_ index: Int) -> SIMD2<Float> {
-                let point = unsafe element.points[index].applying(transform)
-                return SIMD2(Float(point.x), Float(point.y))
-            }
-            switch unsafe element.type {
-            case .moveToPoint:
-                emit(closed: false)
-                cursor = point(0)
-                start = cursor
-            case .addLineToPoint:
-                let end = point(0)
-                append(.line(cursor, end), to: end)
-            case .addQuadCurveToPoint:
-                let end = point(1)
-                append(.quadratic(cursor, point(0), end), to: end)
-            case .addCurveToPoint:
-                let end = point(2)
-                append(.cubic(cursor, point(0), point(1), end), to: end)
-            case .closeSubpath:
-                emit(closed: true)
-                cursor = start
-            @unknown default: ()
+            let stated: (verb: vector_verb, count: Int)? =
+                switch unsafe element.type {
+                case .moveToPoint: (.move, 1)
+                case .addLineToPoint: (.line, 1)
+                case .addQuadCurveToPoint: (.quadratic, 2)
+                case .addCurveToPoint: (.cubic, 3)
+                case .closeSubpath: (.close, 0)
+                @unknown default: nil
+                }
+            elements += [stated].compactMap(\.self).map { verb, count in
+                let points = (0..<count).map { index in
+                    let point = unsafe element.points[index].applying(transform)
+                    return SIMD2(Float(point.x), Float(point.y))
+                }
+                return (verb: verb, points: points)
             }
         }
-        emit(closed: false)
-        return contours
-    }
-
-    fileprivate static func filled(_ path: CGPath, rule: vector_fill_rule, transform: CGAffineTransform) -> [VectorSubpath] {
-        func placed() -> CGPath {
-            let placed = CGMutablePath()
-            placed.addPath(path, transform: transform)
-            return placed
-        }
-        let local = transform.isIdentity ? path : placed()
-        return subpaths(of: local.normalized(using: rule == .even_odd ? .evenOdd : .winding), closingOpenSubpaths: true)
+        return elements
     }
 }
 
-@MemberwiseInit(.public) public struct VectorSubpath: Equatable, Sendable {
-    public let segments: [VectorSegment]
-    public let closed: Bool
-
-    var closedSegments: [VectorSegment] {
-        switch (closed, segments.first?.endpoints.start, segments.last?.endpoints.end) {
-        case (true, let start?, let end?) where start != end: segments + [.line(end, start)]
-        default: segments
-        }
+extension vector_cap {
+    public init(_ cap: CGLineCap) {
+        self =
+            switch cap {
+            case .square: .square
+            case .round: .round
+            default: .butt
+            }
     }
 }
 
-extension [VectorSubpath] {
-    public static func connecting(_ segments: [VectorSegment]) -> Self {
-        segments.chunked { previous, next in previous.endpoints.end == next.endpoints.start }.map { chunk in
-            VectorSubpath(segments: [VectorSegment](chunk), closed: chunk.first?.endpoints.start == chunk.last?.endpoints.end)
-        }
-    }
-}
-
-public struct VectorClip: Equatable, Sendable {
-    public let subpaths: [VectorSubpath]
-    public let fillRule: vector_fill_rule
-    public let opacity: Float
-
-    public var segments: [VectorSegment] { subpaths.flatMap(\.closedSegments) }
-
-    public init(subpaths: [VectorSubpath], fillRule: vector_fill_rule = .non_zero, opacity: Float = 1) {
-        self.subpaths = subpaths
-        self.fillRule = fillRule
-        self.opacity = opacity.isFinite ? min(max(opacity, 0), 1) : 0
-    }
-}
-
-extension VectorClip {
-    public init(_ path: CGPath, fillRule: vector_fill_rule = .non_zero, opacity: Float = 1, transform: CGAffineTransform = .identity) {
-        self.init(subpaths: VectorSegment.filled(path, rule: fillRule, transform: transform), fillRule: fillRule, opacity: opacity)
-    }
-}
-
-@MemberwiseInit(.public) public struct VectorStrokeStyle: Equatable, Sendable {
-    @MemberwiseInit(.public) public struct Width: Equatable, Sendable {
-        public var position: Float
-        public var left: Float
-        public var right: Float
-    }
-
-    public static let standard = Self()
-
-    public var startCap: vector_cap = .round
-    public var endCap: vector_cap = .round
-    public var join: vector_join = .round
-    public var miterLimit: Float = 1
-    public var dashes: [Float] = []
-    public var dashPhase: Float = 0
-    public var offset: Float = 0
-    public var startTaper: Float = 0
-    public var endTaper: Float = 0
-    public var bristleWidth: Float = 0
-    public var bristleLength: Float = 0
-    public var widths: [Width] = []
-    public var space: vector_width_space = .path
-}
-
-@MemberwiseInit(.public) public struct VectorPath: Equatable, Sendable {
-    public var subpaths: [VectorSubpath]
-    public var fillColor: SIMD4<Float>
-    public var strokeColor: SIMD4<Float> = .zero
-    public var strokeWidth: Float = 0
-    public var strokeWidthUnit: vector_length_unit = .pixels
-    public var strokeStyle: VectorStrokeStyle = .standard
-    public var fillRule: vector_fill_rule = .non_zero
-    public var blendMode: Blending_mode_code = .blending_mode_code_normal
-    public var clips: [VectorClip] = []
-
-    public var segments: [VectorSegment] { subpaths.flatMap(\.closedSegments) }
-}
-
-extension VectorPath {
-    public init(
-        _ path: CGPath, fillColor: SIMD4<Float>, fillRule: vector_fill_rule = .non_zero, blendMode: Blending_mode_code = .blending_mode_code_normal, clips: [VectorClip] = [],
-        transform: CGAffineTransform = .identity
-    ) { self.init(subpaths: VectorSegment.filled(path, rule: fillRule, transform: transform), fillColor: fillColor, fillRule: fillRule, blendMode: blendMode, clips: clips) }
-
-    public init(
-        stroking path: CGPath, color: SIMD4<Float>, width: CGFloat, cap: CGLineCap = .butt, join: CGLineJoin = .miter, miterLimit: CGFloat = 10, dash: [CGFloat] = [], phase: CGFloat = 0,
-        blendMode: Blending_mode_code = .blending_mode_code_normal, clips: [VectorClip] = [], transform: CGAffineTransform = .identity
-    ) {
-        func outline() -> CGPath {
-            let centerline = dash.isEmpty ? path : path.copy(dashingWithPhase: phase, lengths: dash)
-            return centerline.copy(strokingWithWidth: width, lineCap: cap, lineJoin: join, miterLimit: miterLimit)
-        }
-        let subpaths = width.isFinite && width > 0 ? VectorSegment.filled(outline(), rule: .non_zero, transform: transform) : []
-        self.init(subpaths: subpaths, fillColor: color, blendMode: blendMode, clips: clips)
+extension vector_join {
+    public init(_ join: CGLineJoin) {
+        self =
+            switch join {
+            case .round: .round
+            case .bevel: .bevel
+            default: .miter
+            }
     }
 }

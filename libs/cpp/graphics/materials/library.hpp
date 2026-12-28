@@ -112,9 +112,11 @@ inline constexpr std::string_view weathering_stage = "material_weathering";
 
 inline auto lost_kernel(const std::string& stage) -> std::string { return stage + "_lost"; }
 
+inline constexpr auto absent_constant = 2U;
+
 inline auto stage_kernel(std::string name, bool varied, bool losing, std::uint32_t absent = 0U) -> scheduling::Kernel {
     const auto stated = [](std::uint32_t index, bool holds) static { return scheduling::Constant{.index = index, .value = static_cast<std::uint32_t>(holds), .type = scheduling_constant_type_bool}; };
-    return {.name = std::move(name), .constants = {stated(0U, varied), stated(1U, varied), {.index = 2U, .value = absent}, stated(3U, losing)}};
+    return {.name = std::move(name), .constants = {stated(0U, varied), stated(1U, varied), {.index = absent_constant, .value = absent}, stated(3U, losing)}, .omitted = absent_constant};
 }
 
 auto absent_parts(const Library& library, const Node& node) -> std::uint32_t;
@@ -125,7 +127,7 @@ auto shows(const Library& library, const Node& node) -> std::expected<void, sche
 
 auto uploaded(id<MTLDevice> device, const Record_bytes& record) -> std::expected<id<MTLBuffer>, scheduling::Failure>;
 
-auto kernels_of(const Library& library, std::span<const Node> nodes) -> std::vector<scheduling::Kernel>;
+auto prepare(const Library& library, std::span<const Node> nodes) -> std::expected<void, scheduling::Failure>;
 
 struct Program {
     Program(const Library& held, Built made, id<NSObject> _Nullable owner)

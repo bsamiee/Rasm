@@ -148,10 +148,7 @@ public static class Operations {
     }
 
     extension<TShapes>(TShapes shapes) where TShapes : Shapes {
-        public IO<TShapes> Whole => IO.lift(() => shapes.Refused.IsEmpty
-            ? Fin.Succ(shapes)
-            : Calls.Disposed(Seq<IDisposable>(shapes))
-                .Return(Error.Many(shapes.Refused.Map(static row => row.At.Last.Fold(row.Error, static (error, at) => error.Indexed(at))).Strict())));
+        public IO<TShapes> Whole => IO.lift(() => shapes.Complete.Map(_ => shapes).MapFail(error => Calls.Disposed(Seq<IDisposable>(shapes)).Return(error)));
     }
 
     private static IO<Batch<TShapes>> Batched<TSubject, TShapes>(Conditions conditions, Seq<TSubject> subjects, Func<Conditions, TSubject, IO<TShapes>> run) where TShapes : Shapes

@@ -14,9 +14,7 @@
 #include <vector>
 
 #include "graphics/imaging/video/codecs.h"
-#include "graphics/imaging/video/codecs.hpp"
 #include "graphics/imaging/video/glitch.h"
-#include "graphics/imaging/video/jpeg.h"
 #include "metal/compute.hpp"
 #include "metal/runner.hpp"
 #include "plans.hpp"
@@ -54,8 +52,8 @@ auto jpeg(const Compute_harness& harness, const benchmark::State& state) -> std:
 
 auto codec(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
     const Extent extent = extent_of(state);
-    const Extent cells{.width = graphics::imaging::codec_cells(extent.width), .height = graphics::imaging::codec_cells(extent.height)};
-    const auto length = NSUInteger{cells.width} * cells.height * sizeof(graphics::imaging::Codec_block);
+    const Extent cells{.width = imaging_codec_cells(extent.width), .height = imaging_codec_cells(extent.height)};
+    const auto length = NSUInteger{cells.width} * cells.height * sizeof(imaging_codec_block);
     auto stream = imaging_codec_stream_datamosh;
     stream.interval = 1.0F / 60.0F;
     stream.frame = 1U;

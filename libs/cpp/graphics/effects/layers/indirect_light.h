@@ -101,8 +101,9 @@ inline auto effect_indirect_light::matter(const float4 color, const float share,
     const float coverage = association(color.a);
     const float3 light = share * bright_light(color.rgb, threshold * coverage, knee * coverage);
     const float bright = metal::saturate(channel_range(light).y / coverage);
-    const float clear = (1.0F - metal::saturate(opacity * (color.a - own))) * (1.0F - metal::saturate(wall));
-    return float4(light * (1.0F - (1.0F - bright) * clear), 1.0F - (1.0F - shade * bright * coverage) * clear);
+    const float open = 1.0F - metal::saturate(opacity * (color.a - own) / coverage);
+    const float clear = 1.0F - metal::saturate(wall);
+    return float4(light * (1.0F - (1.0F - bright) * open * clear), 1.0F - (1.0F - coverage * (1.0F - (1.0F - shade * bright) * open)) * clear);
 }
 
 static inline auto indirect_light_crossed(const float4 matter, const float length, const float falloff) -> float4 {

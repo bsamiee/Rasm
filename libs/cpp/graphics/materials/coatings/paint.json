@@ -109,6 +109,38 @@
             ],
             "chalking": 0.6
         },
+        "ultramarine_lime": {
+            "source": "Coarse grade, two steps over the measured one, which tints lime less and keeps its hue. Share worked out for a color of 0.22 0.26 0.60",
+            "colorants": [
+                { "name": "lime", "pigment": "pigment_lime", "share": 0.4 },
+                { "name": "ultramarine", "pigment": "pigment_ultramarine", "share": 0.04, "grind": 2.0 }
+            ],
+            "chalking": 0.6
+        },
+        "ultramarine_oil": {
+            "source": "The measured grade with the little white that lets its blue show. Share worked out for a color of 0.01 0.02 0.27",
+            "colorants": [
+                { "name": "ultramarine", "pigment": "pigment_ultramarine", "share": 0.25 },
+                { "name": "zinc_white", "pigment": "pigment_zinc_white", "share": 0.05 }
+            ]
+        },
+        "viridian": {
+            "source": "Looks like turquoise by day, within a CIEDE2000 of 0.4, and parts from it by 2.6 under 2700 K and by 4.7 under high pressure sodium, worked out from the measured pigments",
+            "colorants": [
+                { "name": "zinc_white", "pigment": "pigment_zinc_white", "share": 0.16 },
+                { "name": "viridian", "pigment": "pigment_viridian", "share": 0.05 },
+                { "name": "yellow_ochre", "pigment": "pigment_yellow_ochre", "share": 0.02 }
+            ]
+        },
+        "turquoise": {
+            "source": "Shares fitted to the color of viridian by day",
+            "colorants": [
+                { "name": "zinc_white", "pigment": "pigment_zinc_white", "share": 0.16 },
+                { "name": "cobalt_turquoise", "pigment": "pigment_cobalt_turquoise", "share": 0.0453 },
+                { "name": "cobalt_blue", "pigment": "pigment_cobalt_blue", "share": 0.003 },
+                { "name": "chrome_yellow", "pigment": "pigment_chrome_yellow", "share": 0.0031 }
+            ]
+        },
         "whiting": {
             "source": "Whiting taken to scatter as lime does",
             "colorants": [
@@ -354,6 +386,7 @@
             "coats": [{ "name": "wash", "base": "limewash", "film": { "coats": 2, "cling": 0.15 }, "pigments": "aged_lime", "strokes": { "missed": 0.15, "dry": 0.6 }, "loss": "rubbed_off" }]
         },
         "ochre_limewash": { "base": "limewash", "coats": { "top": { "pigments": "ochre_lime" } } },
+        "ultramarine_limewash": { "base": "limewash", "coats": { "top": { "pigments": "ultramarine_lime" } } },
         "flaking_limewash": {
             "source": "studies/evidence/masonry/coats.md 2, Lime-painted plaster wall: a skin 0.07 mm thick at its edges, islands of 2 to 16 mm. Reference study: an ochre coat shows as a band of 5 to 15 mm around most losses",
             "coats": [
@@ -368,6 +401,9 @@
         "silicate": { "coats": [{ "name": "color", "base": "silicate" }] },
         "milk_paint": { "coats": [{ "name": "color", "base": "milk_paint" }] },
         "brushed": { "coats": [{ "name": "color", "base": "oil_paint", "pigments": "stone" }] },
+        "ultramarine_oil": { "base": "brushed", "coats": { "color": { "pigments": "ultramarine_oil" } } },
+        "viridian_oil": { "base": "brushed", "coats": { "color": { "pigments": "viridian" } } },
+        "turquoise_oil": { "base": "brushed", "coats": { "color": { "pigments": "turquoise" } } },
         "rolled": { "coats": [{ "name": "color", "base": "emulsion" }] },
         "masonry": { "source": "Two coats by a long nap over render or brick", "coats": [{ "name": "color", "base": "emulsion", "film": "masonry", "pigments": { "base": "cream", "chalking": 0.15 }, "strokes": "masonry_roller", "seed": 78 }] },
         "sprayed": {
