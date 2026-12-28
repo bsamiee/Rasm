@@ -343,7 +343,9 @@ auto weave_of(std::string_view text, const std::optional<glz::generic>& standing
         });
     };
     const auto ground = [&] {
-        const auto numbered = [](std::string_view key) static { return [key](std::size_t line) { return json_object({{key, glz::generic(static_cast<double>(line + 1U))}}); }; };
+        const auto numbered = [](std::string_view key [[clang::lifetimebound]]) static {
+            return [key](std::size_t line) { return json_object({{key, glz::generic(static_cast<double>(line + 1U))}}); };
+        };
         const auto row = [](const std::vector<bool>& raised) static {
             return glz::generic(raised | std::views::transform([](bool up) static { return up ? 'x' : '.'; }) | std::ranges::to<std::string>());
         };
