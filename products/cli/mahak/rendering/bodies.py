@@ -27,14 +27,16 @@ type Extent = tuple[tuple[float, float], tuple[float, float]]
 
 
 class Body(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
-    """A grid of points a window is laid on, rows from the top, `CELLS` cells a side under the window itself, with a flat back where it is some meters deep.
+    """A grid of points a window is laid on, rows from the top, `CELLS` cells a side under the window itself.
 
     `places` are the meters from the corner of the window at which its columns, and its rows, read the surface.
+    A slab has a second grid behind it. Where the front wraps around to meet it, `bottom` gives its own points.
     """
 
     points: NDArray[numpy.float64]
     places: tuple[NDArray[numpy.float64], NDArray[numpy.float64]]
     depth: float = 0.0
+    bottom: NDArray[numpy.float64] | None = None
 
     @cached_property
     def numbers(self) -> NDArray[numpy.intp]:
@@ -48,18 +50,29 @@ class Body(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         return numpy.stack((index[:-1, :-1], index[1:, :-1], index[1:, 1:], index[:-1, 1:]), -1).reshape(-1, 4)
 
     @cached_property
-    def rim(self) -> NDArray[numpy.intp]:
-        """Points around the back in the order it takes them, none without one."""
+    def walls(self) -> NDArray[numpy.intp]:
+        """Quads that join the faces of a panel."""
         index = self.numbers
         around = numpy.concatenate((index[0, :-1], index[:-1, -1], index[-1, :0:-1], index[:0:-1, 0]))
-        return around[: around.size * (self.depth > 0.0)]
+        near = numpy.stack((around, numpy.roll(around, -1)), -1)
+        return numpy.column_stack((near, near[:, ::-1] + index.size))[: len(near) * (self.depth > 0.0 and self.bottom is None)]
 
     @cached_property
     def mesh(self) -> bpy.types.Mesh:
-        """The smooth mesh of it, the back on vertices of its own."""
+        """The same connected mesh for measurement and drawing, with the rim shared by the two faces of an object."""
         points, mesh = self.points.reshape(-1, 3), bpy.data.meshes.new("body")
-        vertices = numpy.concatenate((points, points[self.rim]))
-        unwrap(write_mesh(mesh, vertices, tuple(filter(len, (*self.quads.tolist(), range(len(points), len(vertices)))))))
+        match self.depth, self.bottom:
+            case 0.0, _:
+                vertices, faces = points, self.quads
+            case _, None:
+                vertices = numpy.vstack((points, points - (0.0, 0.0, self.depth)))
+                faces = numpy.vstack((self.quads, self.quads[:, ::-1] + len(points), self.walls))
+            case _, bottom:
+                inside = bottom[1:-1, 1:-1]
+                vertices, index = numpy.vstack((points, inside.reshape(-1, 3))), self.numbers.copy()
+                index[1:-1, 1:-1] = numpy.arange(len(points), len(vertices)).reshape(inside.shape[:2])
+                faces = numpy.vstack((self.quads, index.ravel()[self.quads[:, ::-1]]))
+        unwrap(write_mesh(mesh, vertices, faces))
         mesh.shade_smooth()
         return mesh
 
@@ -75,17 +88,24 @@ class Body(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         normals = member_values(self.mesh, "vertex_normals", "vector", numpy.float32)[: self.numbers.size].reshape(self.points.shape)
         return self.points[self.inner] + normals[self.inner] * heights[..., None]
 
-    def charted(self, name: str, extent: Extent, /) -> None:
-        """Lays a picture of some meters across and down over all but the back, in a chart of its own."""
+    def charted(self, name: str, extent: Extent, /, *, separate: bool = False) -> bpy.types.MeshUVLoopLayer:
+        """Lays the window over both faces, the back on the next UV tile where it is measured separately."""
         across, down = ((places - low) / (high - low) for places, (low, high) in zip(self.places, extent, strict=True))
-        chart = numpy.stack(numpy.meshgrid(across, 1.0 - down), -1).reshape(-1, 2)[self.quads.ravel()]
+        chart = numpy.stack(numpy.meshgrid(across, 1.0 - down), -1).reshape(-1, 2).astype(numpy.float32)
+        back = chart[self.quads[: len(self.quads) * (self.depth > 0.0), ::-1]]
+        back[..., 0] += int(separate)
+        corners = numpy.vstack((chart[self.quads], back, chart[self.walls % len(chart)]))
         layers = self.mesh.uv_layers
         layer = unwrap(present(self.mesh, name, layers.get(name) or layers.new(name=name)))
-        layer.uv.foreach_set("vector", numpy.concatenate((chart, numpy.zeros((self.rim.size, 2)))).astype(numpy.float32).ravel())
+        layer.uv.foreach_set("vector", corners.ravel())
+        return layer
 
     def marked(self, name: str, cells: NDArray[numpy.bool], /, *, back: bool = False) -> None:
         """States which cells, and whether the back, a layer of the surface covers."""
-        covered = numpy.append(numpy.broadcast_to(cells, len(self.quads)), back)[: len(self.mesh.polygons)].astype(numpy.float32)
+        covered = numpy.full(len(self.mesh.polygons), back, numpy.float32)
+        covered[: len(self.quads)] = cells
+        if self.depth and self.bottom is None:
+            covered[len(self.quads) : 2 * len(self.quads)] = cells
         layers = self.mesh.attributes
         layer = layers.get(name) or layers.new(name, "FLOAT", "FACE")
         unwrap(present(self.mesh, name, struct_at(layer, "data", bpy.types.bpy_prop_collection))).foreach_set("value", covered)
@@ -112,30 +132,34 @@ def sheet(across: tuple[float, float], spans: tuple[float, float], around: float
 
     def steps(span: float, /) -> NDArray[numpy.float64]:
         outer = rings * span / CELLS + max(around - 64 * span / CELLS, 0.0) * (rings / 64) ** 3
-        return numpy.pad(numpy.concatenate((-outer[::-1], numpy.linspace(0.0, span, CELLS + 1), span + outer)), int(depth > 0.0), mode="edge")
+        return numpy.concatenate((-outer[::-1], numpy.linspace(0.0, span, CELLS + 1), span + outer))
 
     def read(places: NDArray[numpy.float64], span: float, /) -> NDArray[numpy.float64]:
         return numpy.asarray(span * (1.0 - numpy.abs(1.0 - numpy.mod(places / span, 2.0))), numpy.float64)
 
     x, y = map(steps, spans)
     points = numpy.dstack((*numpy.meshgrid(x - 0.5 * across[0], 0.5 * across[1] - y), numpy.zeros((y.size, x.size))))
-    points[[0, -1], :, 2] = points[:, [0, -1], 2] = -depth
     return Body(points=points, places=(read(x, spans[0]), read(y, spans[1])), depth=depth)
 
 
 def solid(across: float, depth: float, /) -> Body:
     """Lays a window around a slab half as wide, over its rounded rim and down sides a break left uneven."""
     steps = numpy.linspace(0.0, across, CELLS + 1)
-    plane, half, radius = numpy.stack(numpy.meshgrid(steps - 0.5 * across, 0.5 * across - steps), -1), 0.25 * across, 0.02 * across
+    plane = numpy.stack(numpy.meshgrid(steps - 0.5 * across, 0.5 * across - steps), -1)
+    reach, half, radius = numpy.abs(plane).max(-1), 0.25 * across, min(0.02 * across, 0.5 * depth)
+    ray = plane / numpy.maximum(reach, across / CELLS)[..., None]
     waves, turns = numpy.arange(1, 25), numpy.random.default_rng(1).uniform(0.0, math.tau, (2, 2, 24))
 
     def broken(axis: int, /) -> NDArray[numpy.float64]:
-        along, side = numpy.clip(plane[..., 1 - axis] / half, -1.0, 1.0), (plane[..., axis] > 0.0).astype(int)
-        return numpy.asarray(half * (1.0 - 0.015 * numpy.abs(numpy.sin(numpy.multiply.outer(along, waves) + turns[axis, side]) / waves**0.8).sum(-1)), numpy.float64)
+        along, side = ray[..., 1 - axis], (plane[..., axis] > 0.0).astype(int)
+        cuts = numpy.abs(numpy.sin(numpy.multiply.outer(along, waves) + turns[axis, side]) / waves**0.8).sum(-1)
+        return numpy.asarray(half * (1.0 - 0.015 * (1.0 - along**8) * cuts), numpy.float64)
 
-    edge = numpy.stack((broken(0), broken(1)), -1)
-    past = numpy.maximum(numpy.abs(plane) - (edge - radius), 0.0)
+    edge = numpy.where(numpy.abs(ray[..., 0]) >= 1.0, broken(0), broken(1))
+    start, arc = edge - radius, radius * math.pi / 2.0
+    past = numpy.maximum(reach - start, 0.0) * (arc + depth - radius) / (0.5 * across - start)
     bend = numpy.minimum(past / radius, math.pi / 2.0)
-    down = radius * (1.0 - numpy.cos(bend)) + numpy.maximum(past - radius * math.pi / 2.0, 0.0)
-    flat = numpy.sign(plane) * (numpy.minimum(numpy.abs(plane), edge - radius) + radius * numpy.sin(bend))
-    return Body(points=numpy.dstack((flat, -numpy.minimum(down.max(-1), depth))), places=(steps, steps), depth=depth)
+    down = radius * (1.0 - numpy.cos(bend)) + numpy.maximum(past - arc, 0.0)
+    flat = ray * (numpy.minimum(reach, start) + radius * numpy.sin(bend))[..., None]
+    bottom = numpy.dstack((plane * (edge / (0.5 * across))[..., None], numpy.full_like(reach, -depth)))
+    return Body(points=numpy.dstack((flat, -down)), places=(steps, steps), depth=depth, bottom=bottom)

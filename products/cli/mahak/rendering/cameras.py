@@ -71,11 +71,10 @@ class Camera(msgspec.Struct, frozen=True, kw_only=True):
         return 0.5 * self.size[0] + across * scale, 0.5 * self.size[1] - (along * sine + up * cosine) * scale
 
     def faced(self, points: NDArray[numpy.float64], /) -> NDArray[numpy.bool]:
-        """Tells the cells that lie open to the camera, before relief tilts them, from those turned away or folded into a corner."""
+        """Tells the cells that lie open to the camera before relief tilts them."""
         normal = numpy.cross(points[1:, 1:] - points[:-1, :-1], points[:-1, 1:] - points[1:, :-1])
         sight = numpy.add(self.direction, self.nearness * numpy.subtract((*self.target, 0.0), points[1:, 1:]))
-        size = numpy.linalg.vector_norm(normal, axis=-1)
-        return numpy.asarray(((normal * sight).sum(-1) > 0.0) & (size > 0.02 * size.max()), numpy.bool)
+        return numpy.asarray((normal * sight).sum(-1) > 0.0, numpy.bool)
 
     def parts(self, faced: NDArray[numpy.bool], points: NDArray[numpy.float64], most: float, margin: tuple[int, int], /) -> Iterator[tuple[Box, Box]]:
         """Divides the picture until each part sees at most half of `most` cells, or is 64 pixels wide and high.

@@ -19,7 +19,7 @@ from rasm.mahak.rendering.cameras import Camera
 from rasm.mahak.rendering.drawings import Job, opened, Report
 from rasm.mahak.rendering.lighting import lit, located
 from rasm.mahak.rendering.stages import NAMESPACE, square, staged, traced
-from rasm.mahak.rendering.surfaces import coded, formed, Inside, plotted, scanned, settled, Surface, thinned
+from rasm.mahak.rendering.surfaces import coded, formed, Inside, plotted, scanned, Surface, thinned
 from rasm.mahak.views.shots import Form
 from rasm.mahak.views.windows import Window
 from rasm.materials.surfaces.fields import SurfaceFields
@@ -114,14 +114,16 @@ def pictured(surface: Surface, window: Window, out: Path, /) -> Report:
     matter = Inside.of(thin, first.thickness or (0.2 * window.across[0] if first.form is Form.OBJECT else None))
     inside = msgspec.structs.replace(matter, dispersion=matter.dispersion * fringed(window, thin, matter))
     passed("forming")
-    body = laid(surface, window, inside.depth)
+    body = surface.body or laid(surface, window, inside.depth)
     unwrap(create_object(NAMESPACE, body.mesh, scene.collection))
-    body.marked("back", numpy.zeros(1, numpy.bool), back=True)
     if first.backdrop is not None:
         ruled(scene, max(window.across), first.backdrop + body.depth)
-    clean = msgspec.structs.replace(inside, depth=0.0).under(settled(thin))
-    back = msgspec.structs.replace(SurfaceFields.from_maps(clean, name="back"), mesh_height=0.0, bumped=False, coat_bumped=False)
-    ground, backs, limits = layer(body, "ground", inside.under(maps), extent), {"back": back} if body.depth else {}, [maps.surveyed.limits]
+    ground, limits = layer(body, "ground", inside.under(maps), extent), [maps.surveyed.limits]
+    backs: dict[str, SurfaceFields] = {}
+    if surface.back is not None:
+        body.marked("back", numpy.zeros(1, numpy.bool), back=True)
+        backs["back"] = layer(body, "back", inside.under(surface.back), ((0.0, window.across[0]), (0.0, window.across[1])))
+        limits.append(surface.back.surveyed.limits)
 
     def near(cells: Box, /) -> SurfaceFields:
         """Lays the surface at its own texels over some cells."""
@@ -129,7 +131,7 @@ def pictured(surface: Surface, window: Window, out: Path, /) -> Report:
         limits.append(held.surveyed.limits)
         passed("forming")
         body.marked("near", body.reading(cells))
-        return layer(body, "near", inside.under(held), reach)
+        return msgspec.structs.replace(layer(body, "near", inside.under(held), reach), mesh_height=ground.outermost)
 
     @lru_cache(maxsize=1)
     def shaded(cells: Box | None, /) -> None:
