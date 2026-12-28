@@ -102,6 +102,7 @@ Each case group names the production change that turns it red:
 - `imaging/{defocus,diffraction}/*`: one wide radius widening the search of every pixel, a level or transform added to the plan (`gpu_ns`), or more scratch pictures held (`gpu_peak_bytes`)
 - `materials/bake/*`: stage evaluating more noise, neighbors or fractures per texel (`gpu_ns`), a bake holding more scratch textures (`gpu_peak_bytes`), or a picture moving away from its measured reference (`look_distance`)
 - `materials/build/*`: stage or stitched chain compiling into more code (`wall_ns`)
+- `reconstruction/view/{enlarged,interpolated}`: view rendered at a third copying a texture MetalFX can use in place, or making its effect again for each frame (`gpu_ns`)
 - `scheduling/{sum,compaction,sort,index}`: ordering on the GPU adding a pass or a level, spilling registers, or holding more scratch memory (`gpu_ns`, `gpu_peak_bytes`)
 - `vector/*`: tiled coverage binning more segments per tile, adding a pass, or enlarging threadgroup memory (`gpu_ns`, `threadgroup_bytes`)
 - `events/deliver_to`: Rhino event delivery copying, retaining, or allocating per selection change (`cpu_ns`, `alloc_count`, `objc_retain`)

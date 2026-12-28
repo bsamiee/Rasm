@@ -54,6 +54,7 @@ constexpr std::uint32_t denoising_seed = 0x51A0'2026U;
 constexpr std::size_t alternating_frames = 2U;
 
 constexpr auto resolutions = std::to_array<Extent>({{.width = 512U, .height = 512U}, {.width = 1920U, .height = 1080U}, {.width = 3840U, .height = 2160U}});
+constexpr auto still_resolutions = std::to_array<Extent>({{.width = 3840U, .height = 2160U}, {.width = 7680U, .height = 4320U}});
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -498,15 +499,15 @@ auto register_benchmarks() -> void {
     record_gpu_context();
     describe("denoising", {{"denoised_mse", {.sampling = Sampling::context}}, {"gpu_passes", {.budget = Budget::ceiling, .sampling = Sampling::exact}}});
     const std::function<std::chrono::steady_clock::time_point()> clock = std::ref(std::chrono::steady_clock::now);
-    const auto add = [&clock](const std::string& name, Fixture_spec spec = {}) {
+    const auto add = [&clock](const std::string& name, Fixture_spec spec = {}, std::span<const Extent> sizes = resolutions) {
         auto& registered = *benchmark::RegisterBenchmark(name, denoise_case, spec, clock);
-        sized(registered, resolutions);
+        sized(registered, sizes);
         registered.Unit(benchmark::kMillisecond);
     };
     add("denoising/beauty/fast");
     add("denoising/beauty/balanced", {.quality = denoising_quality_balanced});
     add("denoising/beauty/high", {.quality = denoising_quality_high});
-    add("denoising/beauty/half4", {.format = MTLPixelFormatRGBA16Float});
+    add("denoising/beauty/half4", {.format = MTLPixelFormatRGBA16Float}, still_resolutions);
     add("denoising/beauty/unguided", {.guided = false});
     add("denoising/lightmap", {.kind = denoising_kind_lightmap});
     add("denoising/albedo", {.kind = denoising_kind_albedo});
