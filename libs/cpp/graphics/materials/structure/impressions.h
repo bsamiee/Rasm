@@ -166,17 +166,8 @@ typedef struct SUBJECT(form) material_indenter {
     auto measured() const -> struct Outline_measure;
 
     template <typename Level>
-    auto pressed(const struct Impression& before,
-        const material_bearing& ground,
-        const Dual<2>& damp,
-        const Surface_location& at,
-        const float2 convexity,
-        const struct Outline_measure& print,
-        const Dual_vector<2, 2>& place,
-        const float2 ahead,
-        const float load,
-        const uint name,
-        const Level level) const -> struct Impression;
+    auto pressed(const struct Impression& before, const struct Bearing_ground& ground, const Dual_vector<2, 2>& place, const float2 ahead, const float load, const uint name, const Level level) const
+        -> struct Impression;
 #endif
 } material_indenter;
 
@@ -240,6 +231,14 @@ struct Outline_measure {
     float girth MEANING("Meters around it, or edges for each meter run") = 0.0F;
     float reach MEANING("Meters from its middle to the farthest place on its edge") = 0.0F;
     float breadth MEANING("Meters across it, which carry its load") = 0.0F;
+};
+
+struct Bearing_ground {
+    material_bearing strength;
+    Dual<2> damp;
+    Surface_location at;
+    float2 convexity MEANING("Of the body it lies on, over the reach of what presses");
+    Outline_measure print MEANING("Of what presses");
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -408,20 +407,14 @@ inline auto material_indenter::measured() const -> Outline_measure {
 }
 
 template <typename Level>
-[[gnu::always_inline]] inline auto material_indenter::pressed(const Impression& before,
-    const material_bearing& ground,
-    const Dual<2>& damp,
-    const Surface_location& at,
-    const float2 convexity,
-    const Outline_measure& print,
-    const Dual_vector<2, 2>& place,
-    const float2 ahead,
-    const float load,
-    const uint name,
-    const Level level) const -> Impression {
+[[gnu::always_inline]] inline auto material_indenter::pressed(
+    const Impression& before, const Bearing_ground& ground, const Dual_vector<2, 2>& place, const float2 ahead, const float load, const uint name, const Level level) const -> Impression {
     constexpr float told_apart = 0.15F;
-    const auto section = ground.under(pressure * load, print.breadth, damp, before.pressed);
-    const float beyond = print.reach + section.reach() + material_bearing::strewn * ground.crumb + at.footprint();
+    const auto& print = ground.print;
+    const float crumb = ground.strength.crumb;
+    const float pixel = ground.at.footprint();
+    const auto section = ground.strength.under(pressure * load, print.breadth, ground.damp, before.pressed);
+    const float beyond = print.reach + section.reach() + material_bearing::strewn * crumb + pixel;
     const auto landed = [&] {
         const float2 sides = page();
         const bool drawn = !rolling() && outline.stated();
@@ -430,12 +423,12 @@ template <typename Level>
             return Outline_sample{max(abs(place[0]) - 0.5F * bounds.x, abs(place[1]) - 0.5F * bounds.y), 1.0F, 0.5F * metal::min(bounds.x, bounds.y)};
         };
         const Outline_sample found = drawn ? outline(place, length) : boxed();
-        const Dual<2> edge = ground.crumb > 0.0F ? found.edge + rough(at, print.breadth, brownian, name) * (0.5F * ground.crumb) : found.edge;
+        const Dual<2> edge = crumb > 0.0F ? found.edge + rough(ground.at, print.breadth, brownian, name) * (0.5F * crumb) : found.edge;
         const auto resting = [&] {
             const float2 span = rolling() ? float2(width, 0.0F) : float2(print.area / length, length);
             const float2 share = ahead * ahead;
             const float sharpest = 1.0F / print.reach;
-            const float2 bend = metal::clamp(float2(metal::dot(share.yx, convexity), rolling() ? 0.0F : metal::dot(share, convexity)), -sharpest, sharpest);
+            const float2 bend = metal::clamp(float2(metal::dot(share.yx, ground.convexity), rolling() ? 0.0F : metal::dot(share, ground.convexity)), -sharpest, sharpest);
             return 0.5F * (bend.x * (squared(place[0]) - span.x * span.x / 12.0F) + bend.y * (squared(place[1]) - span.y * span.y / 12.0F)) + level();
         };
         const auto engraved = [&] {
@@ -465,7 +458,7 @@ template <typename Level>
             const Dual<2> held(share, float2(0.0F), metal::float2x2(0.0F), share * (1.0F - share));
             return with<&Impression::rise, &Impression::pressed>(made, mix(before.rise, made.rise, held), mix(before.pressed, made.pressed, held));
         };
-        const bool blurred = drawn && outline.parts.count > 0U && at.footprint() > told_apart * length;
+        const bool blurred = drawn && outline.parts.count > 0U && pixel > told_apart * length;
         const auto shown = [&] { return blurred ? narrowed(borne()) : borne(); };
         return edge.value < section.reach() + metal::length(edge.slope) ? shown() : before;
     };
@@ -614,7 +607,7 @@ template <typename Press>
         const float margin = print.reach + section(metal::exp(heaviest * unevenness)).reach() + material_bearing::strewn * ground.crumb;
         const auto landed = [&](const Impression& before, const Dual_vector<2, 2>& place, const float2 ahead, const float draw, const uint name) {
             const float own = unevenness > 0.0F ? load * lognormal(unevenness, normal_quantile(draw)) : load;
-            return indenter.pressed(before, ground, damp, at, convexity, print, place, ahead, own, name, [] { return 0.0F; });
+            return indenter.pressed(before, {ground, damp, at, convexity, print}, place, ahead, own, name, [] { return 0.0F; });
         };
         const auto crossing = [&](const uint index, const Impression& before) {
             const uint own = index > 0U ? branch(lanes.seed, uint(material_track_crossings) + index) : lanes.seed;
@@ -675,7 +668,7 @@ template <typename Press>
             const Dual_vector<2, 2> place{{{plane_axis(own, float2(-ahead.y, ahead.x)) * (mark.mirrored != 0U ? -1.0F : 1.0F), plane_axis(own, ahead)}}};
             const Outline_measure print = mark.indenter.measured();
             const auto level = [&] { return mark.indenter.rolling() ? 0.0F : resting(index, float3(float2(mark.place), at.point.z)); };
-            return mark.indenter.pressed(before, ground, damp, at, held.shape(print.reach).convexity, print, place, ahead, mark.load, branch(seed, index), level);
+            return mark.indenter.pressed(before, {ground, damp, at, held.shape(print.reach).convexity, print}, place, ahead, mark.load, branch(seed, index), level);
         };
         const auto resting = [&](const uint index, const float3 middle) {
             const Surface_location under{middle, float3(0.0F), float3(0.0F)};
