@@ -275,11 +275,13 @@ internal sealed record PlacedReadout(System.Drawing.RectangleF Bounds, System.Dr
 }
 
 [InterpolatedStringHandler]
-public ref struct ReadoutText(int _, int __) {
+public ref struct ReadoutText {
     private static readonly ReadoutRun s_comma = new ReadoutRun.Text(", ");
 
     private string _sentence = "";
     private Seq<Seq<ReadoutRun>> _values;
+
+    public ReadoutText(int literalLength, int formattedCount) => (_, _) = (literalLength, formattedCount);
 
     internal readonly Seq<ReadoutRun> Runs {
         get {

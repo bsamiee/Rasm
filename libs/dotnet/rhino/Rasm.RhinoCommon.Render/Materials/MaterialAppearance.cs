@@ -215,7 +215,7 @@ public sealed record PhysicalMaterial : MaterialAppearance {
 
     // --- [NATIVE MATERIALS]
 
-    public static IO<PhysicalMaterial> Read(RenderMaterial material)
+    public static new IO<PhysicalMaterial> Read(RenderMaterial material)
         => ReadSurface(material).Map(surface => surface with {
             Source = Some(new Snapshot(material.Id, material.DocumentAssoc?.RuntimeSerialNumber, material.ModelUnits, new ContentSource.Xml(material.Xml), surface)),
         }).OnMainThread;

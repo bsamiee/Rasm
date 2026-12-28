@@ -173,7 +173,7 @@ public static class PictureHandles {
                 static (held, radians) => held with { Turn = UnitsNet.Angle.FromRadians(Quantities.Exact(radians)) },
                 Some<Domain<double>>(new Domain<double>.Measured(Scale.Angle.Above(-double.Pi) with {
                     Curve = new ScaleCurve.Periodic(double.Tau),
-                    Detents = Seq(-2d, -1d, 0d, 1d).Map(static quarter => new Detent(quarter * double.Pi / 2d, string.Empty)).Strict(),
+                    Detents = Seq(-2d, -1d, 0d, 1d).Map(static quarter => new Detent(quarter * double.Pi / 2d, "")).Strict(),
                 }))) with { Key = new Key.Named(nameof(ViewLine.Turn)).Under(line.Key) };
             Scalar unit = 1d;
             PartInput moved = new PartInput.Hold(sheet.Dragged(through, [sheet.Center]) with {

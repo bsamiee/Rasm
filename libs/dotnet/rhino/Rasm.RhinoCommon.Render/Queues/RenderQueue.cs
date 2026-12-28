@@ -19,7 +19,7 @@ namespace Rasm.RhinoCommon.Render.Queues;
 
 public sealed record RenderQueue(StoreAddress Address, FolderPath Folder, IO<Instant> Now) {
     private static readonly JsonSerializerOptions s_options = new(RhinoJson.Options) { UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip };
-    private static readonly ExecutionPolicy s_policy = new(Retry: Schedule.exponential(TimeSpan.FromMilliseconds(50)) | Schedule.recurs(6));
+    private static readonly Rasm.Storage.ExecutionPolicy s_policy = new(Retry: Schedule.exponential(TimeSpan.FromMilliseconds(50)) | Schedule.recurs(6));
     private static readonly FileExtension s_model = FileExtension.Create(".3dm");
     private static readonly NamePart s_models = NamePart.Create("models");
     private static readonly NamePart s_tiles = NamePart.Create("tiles");

@@ -300,7 +300,7 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
             })() : unit;
 
         bool Admitted(Point3d point, Primitive primitive)
-            => Layer(row, primitive) == DrawFrameStages.DrawOverlay || appearance.Underlay.IsSome
+            => Layer(row, primitive) is DrawFrameStages.DrawOverlay || appearance.Underlay.IsSome
                 ? viewport.IsVisible(point) : Seen(viewport, pipeline, point);
 
         double Distance(Point3d point, Primitive primitive)
@@ -400,7 +400,7 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
             : pipeline.IsVisible(place);
 
     private Unit Painted(DisplayPipeline pipeline, RhinoViewport viewport, Option<DrawFrameStages> stage, bool complete) {
-        bool overlay = stage.ForAll(static pass => pass == DrawFrameStages.DrawOverlay);
+        bool overlay = stage.ForAll(static pass => pass is DrawFrameStages.DrawOverlay);
         Seq<Placement> rows = Placed(viewport, pipeline.DpiScale, In(viewport, pipeline.DpiScale,
             complete ? None : Pointing(viewport), pipeline.DisplayPipelineAttributes.PointRadius, pipeline, complete: complete),
             part => !complete || Shown.Output || part.Output)

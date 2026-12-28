@@ -307,9 +307,9 @@ public sealed record SnapCurve(Track Track) {
                 Snaps.HasFlag(CurveSnaps.Perpendicular) && curve.GetLocalPerpPoint(origin, seed, out double normal) ? Some(normal) : None)
             .Somes().Filter(parameter => curve.Domain.IncludesParameter(parameter)).Map(curve.PointAt)
             + (Snaps.HasFlag(CurveSnaps.Quadrant) && curve.TryGetArc(out Arc arc) ? Quadrants(arc, plane) : [])
-            + (Snaps.HasFlag(CurveSnaps.Near) && !curve.IsClosed && Extent != CurveExtent.Segment
+            + (Snaps.HasFlag(CurveSnaps.Near) && !curve.IsClosed && Extent is not CurveExtent.Segment
                 ? Extended(new Line(curve.PointAtEnd, curve.TangentAtEnd), near).ToSeq()
-                    + (Extent == CurveExtent.Infinite ? Extended(new Line(curve.PointAtStart, -curve.TangentAtStart), near).ToSeq() : [])
+                    + (Extent is CurveExtent.Infinite ? Extended(new Line(curve.PointAtStart, -curve.TangentAtStart), near).ToSeq() : [])
                 : []);
 
     private static Option<Point3d> Extended(Line ray, Point3d near)

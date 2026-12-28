@@ -34,7 +34,7 @@ public sealed record QueuePolicy(bool RespectDisplayAttributes, bool NotifyChang
 
 public sealed class SceneQueue : ChangeQueue {
     private sealed record Batches(SceneChanges Collecting, Seq<EnvIO> Held, SceneChanges Pending, Seq<EnvIO> Published, Seq<IO<Unit>> Handed,
-        HashMap<RenderSettings.EnvironmentUsage, Option<SceneEnvironment>> Environments, HashSet<Guid> Clipping) {
+        HashMap<RenderSettings.EnvironmentUsage, Option<SceneEnvironment>> Environments, LanguageExt.HashSet<Guid> Clipping) {
         internal static Batches Empty { get; } = new(SceneChanges.None, [], SceneChanges.None, [], [], [], []);
 
         internal Batches Publish(Option<IO<Unit>> handed) {
