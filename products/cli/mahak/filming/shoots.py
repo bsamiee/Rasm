@@ -1,4 +1,4 @@
-"""Clips to take of a scene, with its cameras, lamps, grounds and pieces as a person measures them."""
+"""Filming shoot definitions: physical lamps, cameras, grounds, reels, and scene placeholders."""
 
 from collections.abc import Mapping
 from enum import auto, StrEnum
@@ -17,31 +17,26 @@ from rasm.records.fields import Count, Finite, Name, NonNegative, Positive, Unit
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Point = tuple[Finite, Finite, Finite]
-type Whole = Annotated[int, msgspec.Meta(ge=0)]
+type _Point = tuple[Finite, Finite, Finite]
+type _Whole = Annotated[int, msgspec.Meta(ge=0)]
 
 
-class Stated(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, forbid_unknown_fields=True):
-    """A record a person writes, each length, time and temperature in the unit its key ends on. A scene has its second axis up and its third toward the camera."""
+class _ShootRecord(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, forbid_unknown_fields=True):
+    pass
 
 
 # --- [LAMPS]
 
 
-class Lamp(Stated, frozen=True, kw_only=True, tag_field="kind", tag=str.lower):
-    """A lamp of the color of a black body, white without a temperature."""
-
+class _Lamp(_ShootRecord, frozen=True, kw_only=True, tag_field="kind"):
     temperature: Positive | None = msgspec.field(name="K", default=None)
 
-    def shining(self, luminance: float, /, **shape: object) -> Mapping[str, object]:
-        """The light at a luminance as the library takes it, without the blue below 0 of a body colder than 1900 K."""
+    def radiance_dict(self, luminance: float, /, **shape: object) -> Mapping[str, object]:
         color = numpy.ones(3) if self.temperature is None else BT709_XYZ_TO_RGB @ blackbody(numpy.array([self.temperature]))[0]
         return {**shape, "radiance": tuple((luminance * color).clip(min=0.0).tolist())}
 
 
-class Distant(Lamp, frozen=True, kw_only=True):
-    """Light from far away: the degrees it stands above level and turns from the right toward the camera, the angle it covers and the lux on a surface facing it."""
-
+class _DistantLight(_Lamp, frozen=True, kw_only=True, tag="distant"):
     elevation: Annotated[float, msgspec.Meta(ge=-90.0, le=90.0)] = msgspec.field(name="elevation_deg")
     azimuth: Finite = msgspec.field(name="azimuth_deg")
     angle: Positive = msgspec.field(name="angle_deg", default=0.53)
@@ -49,104 +44,88 @@ class Distant(Lamp, frozen=True, kw_only=True):
 
     @property
     def light(self) -> Mapping[str, object]:
-        """What stands for it in a scene."""
         up, around, half = map(math.radians, (self.elevation, self.azimuth, 0.5 * self.angle))
         toward = math.cos(up) * math.cos(around), math.sin(up), math.cos(up) * math.sin(around)
-        return self.shining(self.illuminance / (math.pi * math.sin(half) ** 2), shape="distant", center=toward, angular_radius=half)
+        return self.radiance_dict(self.illuminance / (math.pi * math.sin(half) ** 2), shape="distant", center=toward, angular_radius=half)
 
 
-class Faced(Lamp, frozen=True, kw_only=True):
-    """A lamp that stands somewhere and looks at a point."""
+class _PositionedLight(_Lamp, frozen=True, kw_only=True):
+    at: _Point = msgspec.field(name="at_m")
+    aim: _Point = msgspec.field(name="aim_m", default=(0.0, 0.0, 0.0))
 
-    at: Point = msgspec.field(name="at_m")
-    aim: Point = msgspec.field(name="aim_m", default=(0.0, 0.0, 0.0))
-
-    def face(self, width: float, height: float, /) -> Mapping[str, object]:
-        """Its middle and half its sides, upright unless it looks straight up or down."""
+    def oriented_frame(self, width: float, height: float, /) -> Mapping[str, object]:
         ahead = numpy.subtract(self.aim, self.at) / math.dist(self.aim, self.at)
         across = numpy.cross((0.0, 1.0, 0.0) if abs(ahead[1]) < 1.0 - 1e-6 else (0.0, 0.0, 1.0), ahead)
         right = across / numpy.linalg.norm(across)
         return {"center": self.at, "across": tuple((0.5 * width * right).tolist()), "up": tuple((0.5 * height * numpy.cross(ahead, right)).tolist())}
 
 
-class Panel(Faced, frozen=True, kw_only=True):
-    """A soft lamp, its face as bright from every side."""
-
+class _PanelLight(_PositionedLight, frozen=True, kw_only=True, tag="panel"):
     size: tuple[Positive, Positive] = msgspec.field(name="size_m")
     luminance: NonNegative = msgspec.field(name="cd_m2")
 
     @property
     def light(self) -> Mapping[str, object]:
-        """What stands for it in a scene."""
-        return self.shining(self.luminance, shape="rectangle", **self.face(*self.size))
+        return self.radiance_dict(self.luminance, shape="rectangle", **self.oriented_frame(*self.size))
 
 
-class Spot(Faced, frozen=True, kw_only=True):
-    """A round lamp by its lumens and the angle across which it falls to half its candela, 120 degrees for a face as bright from every side."""
-
+class _SpotLight(_PositionedLight, frozen=True, kw_only=True, tag="spot"):
     diameter: Positive = msgspec.field(name="diameter_m")
     beam: Annotated[float, msgspec.Meta(gt=0.0, le=120.0)] = msgspec.field(name="beam_deg")
     flux: NonNegative = msgspec.field(name="lm")
 
     @property
     def light(self) -> Mapping[str, object]:
-        """What stands for it in a scene."""
         focus = max(math.log(0.5) / math.log(math.cos(math.radians(0.5 * self.beam))) - 1.0, 0.0)
         luminance = self.flux * (focus + 2.0) / (2.0 * math.pi * math.pi * (0.5 * self.diameter) ** 2)
-        return self.shining(luminance, shape="ellipse", focus=focus, **self.face(self.diameter, self.diameter))
+        return self.radiance_dict(luminance, shape="ellipse", focus=focus, **self.oriented_frame(self.diameter, self.diameter))
 
 
 # --- [TAKES]
 
 
-class Footage(Stated, frozen=True, kw_only=True):
-    """Numbered pictures, as `reel.%04d.exr`, from the first and with every so many. Footage with a last one runs back from there, and on."""
-
+class _Footage(_ShootRecord, frozen=True, kw_only=True):
     pictures: Annotated[str, msgspec.Meta(pattern=r"^[^%]*%\d*d[^%]*$")]
-    first: Whole = 0
-    last: Whole | None = None
+    first: _Whole = 0
+    last: _Whole | None = None
     every: Count = 1
 
-    def picture(self, index: int, /) -> str:
-        """The one beside a picture of the clip."""
+    def frame_path(self, index: int, /) -> str:
         run, turn = index * self.every, None if self.last is None else 2 * (self.last - self.first) or 1
         return self.pictures % (self.first + (run if turn is None else min(run % turn, turn - run % turn)))
 
 
-type Ground = Unit | Name | Footage
-type Grounds = Mapping[str, Ground | Annotated[tuple[Ground, ...], msgspec.Meta(min_length=1)]]
+type Ground = Unit | Name | _Footage
+type _Grounds = Mapping[str, Ground | Annotated[tuple[Ground, ...], msgspec.Meta(min_length=1)]]
 
 
-class Reel(Stated, frozen=True, kw_only=True):
-    """A ground as a scene takes it, some pictures `ago`. The picture before the first is the one after it."""
+class Reel(_ShootRecord, frozen=True, kw_only=True):
+    """Ground plate or sequence referenced by a scene at a frame offset `ago`."""
 
     ground: Ground
-    ago: Whole = 0
+    ago: _Whole = 0
 
-    def shown(self, index: int, /) -> float | str:
-        """Its light, or the path of its picture, beside a picture of the clip."""
-        return self.ground.picture(abs(index - self.ago)) if isinstance(self.ground, Footage) else self.ground
+    def source_at(self, index: int, /) -> float | str:
+        """Constant luminance or image path for frame `index`."""
+        return self.ground.frame_path(abs(index - self.ago)) if isinstance(self.ground, _Footage) else self.ground
 
 
-class Camera(Stated, frozen=True, kw_only=True):
-    """Where a clip is taken from: the point its middle looks at, the meters it spans there, the degrees it looks up and to the right and the focal length in widths of its pixels, none for what fills its frame as a page does.
+class Camera(_ShootRecord, frozen=True, kw_only=True):
+    """Filming camera aim, orientation, focal length in pixels, physical width, and per-camera ground overrides."""
 
-    `grounds` stand behind this camera alone, in place of those of the take with the same key.
-    """
-
-    aim: Point = msgspec.field(name="aim_m", default=(0.0, 0.0, 0.0))
+    aim: _Point = msgspec.field(name="aim_m", default=(0.0, 0.0, 0.0))
     pitch: Annotated[float, msgspec.Meta(ge=-90.0, le=90.0)] = msgspec.field(name="pitch_deg", default=0.0)
     yaw: Finite = msgspec.field(name="yaw_deg", default=0.0)
     focal: Positive | None = msgspec.field(name="focal_px", default=None)
     width: Positive | None = msgspec.field(name="width_m", default=None)
-    grounds: Grounds = {}
+    grounds: _Grounds = {}
 
     def distance(self, columns: int, /) -> float | None:
-        """Meters to the point it looks at, none where the picture is the thing itself."""
+        """Distance in meters from the camera to `aim`, or None when focal length or width is omitted."""
         return None if self.focal is None or self.width is None else self.focal * self.width / columns
 
-    def view(self, size: tuple[int, int], pixel_shape: float, /) -> Outcome[Mapping[str, object]]:
-        """What stands for it in a scene, its pose by its right, up and back and the place it stands."""
+    def scene_view(self, size: tuple[int, int], pixel_shape: float, /) -> Outcome[Mapping[str, object]]:
+        """Rectilinear camera pose and lens document for the visual effects scene."""
         (columns, rows), distance = size, self.distance(size[0])
         if self.focal is None or distance is None:
             return Error(Fault.of(Reason.UNMET, "camera", member="focal_px and width_m"))
@@ -158,8 +137,8 @@ class Camera(Stated, frozen=True, kw_only=True):
         return Ok({"camera": {"view_to_world": {"rows": pose}, "lens": lens}, "depth": {"scale": 1.0}})
 
 
-class Reached(Stated, frozen=True, kw_only=True):
-    """The moment a quantity of a solver first passes a level above a height, as smoke that has risen so far."""
+class StartTrigger(_ShootRecord, frozen=True, kw_only=True):
+    """Solver threshold condition defining when clip recording begins."""
 
     solver: Name
     field: Name
@@ -168,35 +147,24 @@ class Reached(Stated, frozen=True, kw_only=True):
     within: Positive = msgspec.field(name="within_s", default=30.0)
 
 
-class ColorDecision(Stated, frozen=True, kw_only=True):
-    """What a colorist or a scanner did to finished light with its white at 1, as an ASC color decision list states it."""
+class ColorDecision(_ShootRecord, frozen=True, kw_only=True):
+    """ASC Color Decision List parameters applied to unit-white linear light."""
 
     slope: tuple[NonNegative, NonNegative, NonNegative] = (1.0, 1.0, 1.0)
-    offset: Point = (0.0, 0.0, 0.0)
+    offset: _Point = (0.0, 0.0, 0.0)
     power: tuple[Positive, Positive, Positive] = (1.0, 1.0, 1.0)
     saturation: NonNegative = 1.0
 
 
 class Transfer(StrEnum):
-    """What a finished picture holds: light, stored with the sRGB curve, or the codes of a signal, stored as they come."""
+    """Output encoding: linear light with CDL + sRGB transfer, or direct signal codes."""
 
     LIGHT = auto()
     CODES = auto()
 
 
-class Take(Stated, frozen=True, kw_only=True):
-    """Clips of a scene by each camera over each ground, all of one run and named by their keys.
-
-    - `size`, `pixel_shape`: Columns and rows, and the width of a pixel over its height
-    - `white`: Luminance shown as 1
-    - `grounds`, `reels`: Levels of light with white at 1, pictures or footage that cover the frame around its middle, behind a clip or where a scene names them
-    - `pieces`: Runs, each with a number of its own and the next of the grounds where one key lists several
-    - `changes`: Other values of the scene by their places, as `layers[0].record.process.camera.stock.base`
-    - `begins`, `slowdown`: Moment of the scene the clip begins at, in seconds or once a quantity has reached a height, and how many times slower than life it plays
-    - `grade`: Correction light is stored with
-    - `inset`, `foot`: Columns and rows a picture lies in from the first corner, and rows left black at the lower edge
-    - `stills`: Moments kept beside the clip as the scene draws them
-    """
+class Take(_ShootRecord, frozen=True, kw_only=True):
+    """Capture settings for one take across its cameras, grounds, pieces, and timing."""
 
     view: View
     size: tuple[Count, Count]
@@ -205,54 +173,48 @@ class Take(Stated, frozen=True, kw_only=True):
     seconds: Positive
     white: Positive = msgspec.field(name="white_cd_m2", default=1.0)
     cameras: Annotated[Mapping[str, Camera], msgspec.Meta(min_length=1)] = msgspec.field(default_factory=lambda: {"": Camera()})
-    grounds: Annotated[Grounds, msgspec.Meta(min_length=1)] = msgspec.field(default_factory=lambda: {"": 0.0})
+    grounds: Annotated[_Grounds, msgspec.Meta(min_length=1)] = msgspec.field(default_factory=lambda: {"": 0.0})
     reels: Mapping[Name, Ground] = {}
     pieces: Count = 1
     changes: Mapping[str, object] = {}
-    begins: NonNegative | Reached = 0.0
+    begins: NonNegative | StartTrigger = 0.0
     slowdown: Positive = 1.0
     transfer: Transfer = Transfer.LIGHT
     grade: ColorDecision = ColorDecision()
-    inset: tuple[Whole, Whole] = msgspec.field(name="inset_px", default=(0, 0))
-    foot: Whole = msgspec.field(name="foot_px", default=0)
+    inset: tuple[_Whole, _Whole] = msgspec.field(name="inset_px", default=(0, 0))
+    foot: _Whole = msgspec.field(name="foot_px", default=0)
     stills: tuple[NonNegative, ...] = msgspec.field(name="stills_s", default=())
     reference: str = ""
 
     @property
     def count(self) -> int:
-        """Pictures of a clip."""
+        """Total output frames in each clip."""
         return max(1, round(self.seconds * self.rate))
 
     @property
     def step(self) -> float:
-        """Seconds of the scene from one picture to the next."""
+        """Simulation seconds elapsed per output frame."""
         return 1.0 / (self.rate * self.slowdown)
 
     @property
     def clock(self) -> Mapping[str, object]:
-        """Moment of each picture and of the one before it, after it for the first, the pictures counted from 0 and the seconds between two."""
+        """Keyframe tracks supplying simulation `time`, `before`, `index`, and `step`."""
         lines = {"time": ((0.0, 0.0), (1.0, 1.0)), "before": ((0.0, self.step), (self.step, 0.0), (2.0 * self.step, self.step)), "index": ((0.0, 0), (self.step, 1))}
         return {"step": self.step, **{name: {"keyframes": keyframes, "extrapolation": "linear"} for name, keyframes in lines.items()}}
 
-    def behind(self, camera: Camera, piece: int, /) -> Mapping[str, Ground]:
-        """What stands behind a camera in one run, counted from 1, by key."""
+    def grounds_for(self, camera: Camera, piece: int, /) -> Mapping[str, Ground]:
+        """Resolves ground values for `camera` on 1-based run `piece`."""
         held = {**self.grounds, **camera.grounds}
-        return {name: ground if isinstance(ground, float | int | str | Footage) else ground[(piece - 1) % len(ground)] for name, ground in held.items()}
+        return {name: ground[(piece - 1) % len(ground)] if isinstance(ground, tuple) else ground for name, ground in held.items()}
 
-    def running(self, ground: Ground, /) -> Mapping[str, Reel]:
-        """The reels of a clip by the names a scene takes them by."""
+    def reels_for(self, ground: Ground, /) -> Mapping[str, Reel]:
+        """Builds current and previous-frame `Reel` bindings for `ground` and shared take reels."""
         held = {"ground": ground, **self.reels}
         return {**{name: Reel(ground=reel) for name, reel in held.items()}, **{f"{name}_before": Reel(ground=reel, ago=1) for name, reel in held.items()}}
 
 
-class Shoot(Stated, frozen=True, kw_only=True):
-    """A scene and every clip taken of it.
-
-    `scene` holds the solvers and layers of a scene document. What a take decides stands in it as `{"take": "camera"}`,
-    `"ground"` or another reel by its name, each also with `_before` for its picture before, `"piece"` for the number of
-    the run, or `"time"`, `"before"`, `"index"` and `"step"` of its pictures, and a lamp as `{"lamp": ...}`. `measured`
-    and `estimated` tell a reader which values others measured, and `waits` names what the libraries cannot do yet.
-    """
+class Shoot(_ShootRecord, frozen=True, kw_only=True):
+    """Scene template and named takes captured for one subject."""
 
     name: Name
     medium: Medium
@@ -262,26 +224,26 @@ class Shoot(Stated, frozen=True, kw_only=True):
     measured: Mapping[str, object] = {}
     estimated: tuple[str, ...] = ()
 
-    def varied(self, take: Take, /) -> bool:
-        """Whether two runs of a take differ."""
+    def varies_per_piece(self, take: Take, /) -> bool:
+        """Whether consecutive pieces of `take` differ by piece index or ground sequence."""
         return b'{"take":"piece"}' in msgspec.json.encode((self.scene, take.changes)) or any(isinstance(ground, tuple) for held in (take, *take.cameras.values()) for ground in held.grounds.values())
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def filled(value: object, supplies: Mapping[str, Outcome[object]], place: str, clip: str = "", /) -> Outcome[object]:
-    """Puts what a take decides and the light of each lamp in their places in a scene. Layers are named by the clip they draw for."""
+def resolve_scene(value: object, supplies: Mapping[str, Outcome[object]], place: str, clip: str = "", /) -> Outcome[object]:
+    """Substitutes `take`, `lamp`, and `layer` placeholders throughout a scene document."""
     match value:
         case {"take": str(name)}:
             return named(place, name, supplies).bind(lambda supply: supply)
         case {"lamp": stated}:
-            return converted_value(Distant | Panel | Spot, place, stated).map(lambda lamp: lamp.light)
+            return converted_value(_DistantLight | _PanelLight | _SpotLight, place, stated).map(lambda lamp: lamp.light)
         case {"layer": str(name)}:
             return Ok({**value, "layer": f"{clip}/{name}"})
         case dict():
-            return keyed((name, filled(part, supplies, f"{place}.{name}", clip)) for name, part in value.items())
+            return keyed((name, resolve_scene(part, supplies, f"{place}.{name}", clip)) for name, part in value.items())
         case list() | tuple():
-            return accumulated(filled(part, supplies, f"{place}[{index}]", clip) for index, part in enumerate(value))
+            return accumulated(resolve_scene(part, supplies, f"{place}[{index}]", clip) for index, part in enumerate(value))
         case _:
             return Ok(value)
