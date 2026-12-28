@@ -8,11 +8,10 @@ from itertools import starmap
 import msgspec
 import numpy
 
-from rasm.bindings.listing import installed
 from rasm.rasters.color.colorimetry import Rgb
 from rasm.records.transactions import unwrap
 from rasm.textures.materials.library import MaterialLibrary
-from rasm.textures.materials.listing import Plane, SHIPPED
+from rasm.textures.materials.listing import Plane
 from rasm.textures.materials.maps import beside, MaterialMaps, OpenPBR
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -88,5 +87,5 @@ class Illumination(msgspec.Struct, frozen=True):
 @cache
 def _response() -> Callable[..., object]:
     """Opens the native library beside the installed listing for a bake read back from files."""
-    library = unwrap(MaterialLibrary.open(path=installed(SHIPPED.with_suffix(".json")).with_suffix("")))
+    library = unwrap(MaterialLibrary.open())
     return library.native.functions["material_lamp_response"]

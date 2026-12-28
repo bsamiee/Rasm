@@ -81,6 +81,7 @@ class MaterialLibrary:
         Returns:
             Library, or a fault for a missing or unreadable file or a listing of another build.
         """
+        path = rasm.bindings.listing.installed(path.with_suffix(".json")).with_suffix("") if path == SHIPPED else path
         beside = path.with_name(f"{path.name}.metallib")
         sources = tuple(shaders) or (beside,) * beside.is_file()
 

@@ -507,12 +507,7 @@ const plugin = Plugin({
                 const isNative = wheels.some((wheel) => here.includes(wheel));
                 const wheelBuild = Array.make('uv', 'build', '--project', '.', '--package', member.name, '--no-sources', '--no-create-gitignore', ...flag('--python', range), '--out-dir', posix.relative(root, folder));
                 const platformWheel = [...wheelBuild, '--wheel'];
-                const packed = builds
-                    .filter(({ platforms: named }) => named.length === 0 || named.some((wheel) => here.includes(wheel)))
-                    .map(({ configuration: stated, projects: built }) => {
-                        const configuration = Predicate.isString(stated) ? stated : stated?.[process.platform];
-                        return { ...(configuration !== undefined && { configuration }), projects: [...built], target: context.targetName('build') };
-                    });
+                const packed = UvWorkspace.nativeBuilds(builds, context.targetName('build'));
                 const build = packaged
                     ? [
                           {

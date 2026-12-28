@@ -82,7 +82,18 @@ const plugin = Plugin({
                 { onNone: () => supportedPlatforms, onSome: Array.of },
             );
             const splitPack = runningPlatforms.length < supportedPlatforms.length;
-            const { systems, here } = UvWorkspace.delivery(isProbe ? [] : yield* UvWorkspace.wheelPlatforms(context, closure, file), supportedPlatforms);
+            const extraSuites = suiteDirs(file);
+            const local = (dir: string) => workspaces.get(ownerOf(dir) ?? owner ?? '')?.localDependencies(dir) ?? [];
+            const used = Array.dedupe([...closure, ...extraSuites.flatMap(local), ...Array.fromNullishOr(testSupport).flatMap(local)]);
+            const settings = new Map(
+                yield* UvWorkspace.settings(
+                    context,
+                    used.map((dir) => posix.join(dir, Pyproject.file)),
+                    file,
+                ),
+            );
+            const packageAt = (dir: string) => settings.get(posix.join(dir, Pyproject.file));
+            const { systems, here } = UvWorkspace.delivery(isProbe ? [] : closure.flatMap((dir) => packageAt(dir)?.platforms ?? []), supportedPlatforms);
             const outputPath = resolveOutput(options.outputPath, root, projectName);
             const archives = (selected: readonly string[]) => ['', ...Array.match(selected, { onEmpty: () => ['-*'], onNonEmpty: Array.map((each) => `-${each.replaceAll('-', '_')}`) })].map((suffix) => globIn(outputPath, `${escapeGlob(`${declared.id}-${declared.version}`)}${suffix}.zip`));
             const wheelStore = UndefinedOr.map(options.wheelStore, (path) => resolveOutput(path, root, projectName));
@@ -90,6 +101,10 @@ const plugin = Plugin({
             const suiteTargets = ({ dir, name, workspace, dependsOn }: { readonly dir: string; readonly name: string; readonly workspace: string; readonly dependsOn: NonNullable<TargetConfiguration['dependsOn']> }) =>
                 Array.fromNullishOr(testSupport).flatMap((support) => {
                     const suiteDeps = Array.dedupe([...(workspaces.get(workspace)?.localDependencies(dir) ?? []), ...(workspaces.get(workspace)?.localDependencies(support) ?? [])]).filter((dependency) => dependency !== dir && dependency !== support && dependency !== root);
+                    const native = UvWorkspace.nativeBuilds(
+                        Array.dedupe([...closure, ...suiteDeps]).flatMap((dependency) => packageAt(dependency)?.builds ?? []),
+                        targetName('build'),
+                    );
                     return Struct.keys(SUITES)
                         .map((group) => ({ group, files: (suiteFiles.get(dir) ?? []).filter((each) => posix.basename(each).startsWith(`${group}_`)).length }))
                         .filter(({ files }) => files > 0)
@@ -98,7 +113,7 @@ const plugin = Plugin({
                             const sharedInputs = ['default', { dependentTasksOutputFiles: ARCHIVE_OUTPUTS }, ...[support, ...suiteDeps].flatMap(NxWorkspace.filesIn), ...lockInputs(workspace)];
                             const sharedOptions = { manifest: file, workspace, testSupport: support, environmentPath: posix.join(environments(dir, name), group), ...(isProbe && { testDependencies: true }), ...Struct.pick(options, ['artifactsPath']), ...(suitePackage !== undefined && { suitePackage }) };
                             const description = `Runs Blender host ${SUITES[group]} against ${file} built by ${packTarget}`;
-                            const target = { executor: executor('test-host'), dependsOn, inputs: sharedInputs };
+                            const target = { executor: executor('test-host'), dependsOn: [...dependsOn, ...native], inputs: sharedInputs };
                             const sessions = Number.clamp(Math.trunc(Number.min(context.parallel, THREADS.suite) / THREADS.session), { minimum: 1, maximum: files });
                             return group === 'bench'
                                 ? Plugin.bench(context, { ...target, options: { ...sharedOptions, mode: 'bench' }, configurations: BENCHMARKS, weight: context.cores, description })
@@ -107,7 +122,6 @@ const plugin = Plugin({
                 });
             const hostMetadata = (targets: readonly { readonly verb?: string }[]) => ({ metadata: { ...(Array.isReadonlyArrayNonEmpty(platforms) && { platforms }), ...(Array.isReadonlyArrayNonEmpty(targets) && { host: 'blender' }) } });
             const ownSuites = Array.fromNullishOr(owner).flatMap((workspace) => suiteTargets({ dir: root, name: projectName, workspace, dependsOn: [packTarget] }));
-            const extraSuites = suiteDirs(file);
             return {
                 projects: {
                     [root]: {
@@ -184,7 +198,7 @@ const plugin = Plugin({
                         ({ dir, suiteName, targets }) => [dir, { name: suiteName, implicitDependencies: [ownerRef], ...hostMetadata(targets), clean: { cachePatterns: [escapeGlob(environments(dir, suiteName))] }, targets }],
                     ),
                 },
-                sources: Array.dedupe([...lockFiles.map((lockFile) => escapeGlob(lockFile)), ...[...owners.keys(), root, ...closure, ...extraSuites].map((dir) => globIn(dir, Pyproject.file))]),
+                sources: Array.dedupe([...lockFiles.map((lockFile) => escapeGlob(lockFile)), ...[...owners.keys(), root, ...used, ...extraSuites].map((dir) => globIn(dir, Pyproject.file))]),
                 listings: Array.dedupe([globs[0], ...[root, ...extraSuites].map((dir) => globIn(dir, PATTERNS))]),
                 environment: ['UV_*'],
                 executables: ['uv', 'blender_ext.py'],

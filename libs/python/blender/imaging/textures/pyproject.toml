@@ -51,4 +51,10 @@ platforms     = ["darwin-arm64", "linux-x86_64"]
 projects      = ["rasm-materials", "rasm-meshes"]
 
 [tool.uv]
-cache-keys = [{ file = "pyproject.toml" }, { file = "hatch_build.py" }, { env = "CLANG_PATH" }, { file = "../../../../cpp/{data,geometry,graphics}/**/*.{h,in,jq,json,metal,sh}" }] # An editable install holds the listing of these declarations
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "hatch_build.py" },
+    { env = "CLANG_PATH" },
+    { file = "../../../../cpp/{data,geometry,graphics}/**/*.{h,in,jq,json,metal,sh}" },
+    { file = "../../../../../.artifacts/cmake/{release,xcode}/{rasm-materials,rasm-meshes}/*.{dylib,json,so,metallib,mtl4archive}" },
+]

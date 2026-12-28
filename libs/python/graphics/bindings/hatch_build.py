@@ -37,7 +37,7 @@ class NativeBuildHook(BuildHookInterface[BuilderConfig]):
         """Packages the libraries built for this platform as its wheel, and the listing alone in anything that fits every platform.
 
         A checkout makes the wheel of a platform. A source distribution holds the listing and no library, so what is built from it is the wheel for any,
-        and an editable install gets the listing too, at the place a wheel holds it. It warns where it goes without.
+        and an editable install gets the built libraries where available, otherwise the listing alone.
         A source distribution takes the file behind a link, as this one is to the packages that link it.
 
         Raises:
@@ -53,9 +53,10 @@ class NativeBuildHook(BuildHookInterface[BuilderConfig]):
             build_data["artifacts"] = [(self._folder / file).as_posix() for file in (*held, *(Path(document).name for document in self.config.get("documents", ())))]
             return
         documents = {str(root / "libs/cpp" / file): self._placed(Path(file).name) for file in self.config.get("documents", ())}
-        native = self.target_name == "wheel" and version == "standard" and f"{sys.platform}-{platform.machine()}".lower() in platforms
+        local = self.target_name == "wheel" and f"{sys.platform}-{platform.machine()}".lower() in platforms
         try:
-            placed = documents | (self._listed(root / "libs/cpp", listing) if listed and not native else self._written(root, projects))
+            written = self._written(root, projects, required=version == "standard" or not listed) if local or not listed else {}
+            placed = documents | (written or self._listed(root / "libs/cpp", listing))
         except (OSError, subprocess.CalledProcessError) as error:
             if version == "standard":
                 raise
@@ -65,7 +66,7 @@ class NativeBuildHook(BuildHookInterface[BuilderConfig]):
             self.build_config.build_force_include.update(placed)
         else:
             build_data["force_include_editable"] = placed
-        if native:
+        if local and version == "standard":
             build_data.update(pure_python=False, tag=f"py3-none-{self._system(map(Path, placed))}")
 
     @property
@@ -90,12 +91,14 @@ class NativeBuildHook(BuildHookInterface[BuilderConfig]):
             case _:
                 return re.sub(r"\W", "_", sysconfig.get_platform())
 
-    def _written(self, root: Path, projects: tuple[str, ...], /) -> dict[str, str]:
+    def _written(self, root: Path, projects: tuple[str, ...], /, *, required: bool) -> dict[str, str]:
         """Places what the build of each project wrote, with the shaders and pipelines a library may have."""
         preset, needed = self.config["configuration"], self.config.get("files", ({"darwin": "lib{}.dylib", "win32": "{}.dll"}.get(sys.platform, "lib{}.so"), "{}.json"))
         build = root / ".artifacts" / "cmake" / (preset if isinstance(preset, str) else preset[sys.platform])
         names = {project: next((name for name in (project, f"{project}-processor") if all((build / project / form.format(name)).exists() for form in needed)), None) for project in projects}
         if missing := [project for project, name in names.items() if name is None]:
+            if not required:
+                return {}
             files = ", ".join(form.format(project) for project in missing for form in needed)
             raise FileNotFoundError(f"No build wrote all of {files}. Run {' and '.join(f'`nx build {project} -c {build.name}`' for project in missing)}")
         forms = (*needed, "{}.metallib", "{}.mtl4archive")

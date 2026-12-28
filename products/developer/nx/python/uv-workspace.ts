@@ -58,9 +58,8 @@ const UvTool = Schema.Struct({
     conflicts: Schema.optionalKey(Schema.Unknown),
     index: Schema.Struct({ name: Schema.optionalKey(Schema.String), 'publish-url': Schema.optionalKey(Schema.String) }).pipe(Schema.Array, Schema.optionalKey),
 });
-const Hooked = Schema.Struct({
-    hooks: Schema.Struct({ custom: Schema.Struct({ ...Struct.Record(['projects', 'platforms'] as const, NxWorkspace.listOf(Schema.NonEmptyString)), configuration: Schema.Union([Schema.NonEmptyString, StringMap]).pipe(Schema.optionalKey) }).pipe(Schema.optionalKey) }).pipe(Schema.optionalKey),
-});
+const Producer = Schema.Struct({ ...Struct.Record(['projects', 'platforms'] as const, NxWorkspace.listOf(Schema.NonEmptyString)), configuration: Schema.Union([Schema.NonEmptyString, StringMap]).pipe(Schema.optionalKey) });
+const Hooked = Schema.Struct({ hooks: Schema.Struct({ custom: Producer.pipe(Schema.optionalKey) }).pipe(Schema.optionalKey) });
 const HatchTool = Schema.Struct({ build: Schema.Struct({ ...Hooked.fields, 'dev-mode-dirs': Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey), targets: Schema.Struct(Struct.Record(['sdist', 'wheel'] as const, Schema.optionalKey(Hooked))).pipe(Schema.optionalKey) }).pipe(Schema.optionalKey) });
 const Pyproject = Schema.Struct({ project: Schema.optionalKey(ProjectTable), 'build-system': Schema.optionalKey(Schema.Struct({ 'build-backend': Schema.optionalKey(Schema.String) })), tool: Schema.Struct({ uv: Schema.optionalKey(UvTool), hatch: Schema.optionalKey(HatchTool) }).pipe(Schema.optionalKey) });
 const decodePyproject = Schema.decodeUnknownOption(Pyproject);
@@ -219,12 +218,12 @@ class UvWorkspace {
         const running = Option.getOrUndefined(NxWorkspace.system(`${process.platform}-${process.arch}`));
         return { systems: Array.dedupe(made.flatMap(({ maker }) => Array.fromNullishOr(maker))), here: made.filter(({ maker = running }) => maker === running).map(Struct.get('part')) };
     };
-    static readonly wheelPlatforms = (context: Pick<CreateNodesContext, 'nxJsonConfiguration' | 'workspaceRoot'>, roots: readonly string[], source: string) =>
-        UvWorkspace.settings(
-            context,
-            roots.map((root) => posix.join(root, MANIFEST)),
-            source,
-        ).pipe(Effect.map((entries) => Array.dedupe(entries.flatMap(([, { platforms }]) => platforms))));
+    static readonly nativeBuilds = (builds: readonly (typeof Producer.Type)[], target: string) =>
+        builds.flatMap(({ configuration: stated, projects, platforms }) => {
+            const configuration = Predicate.isString(stated) ? stated : stated?.[process.platform];
+            const { here } = UvWorkspace.delivery(platforms, platforms);
+            return platforms.length === 0 || here.length > 0 ? [{ ...(configuration !== undefined && { configuration }), projects: [...projects], target }] : [];
+        });
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
