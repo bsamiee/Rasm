@@ -15,7 +15,6 @@ Tags:
     - { Name: Rip_table, EnumKind: CFClosedEnum }
     - { Name: Tearing_limit, EnumKind: CFClosedEnum }
     - { Name: Fastener_kind, EnumKind: CFClosedEnum }
-    - { Name: Sort_metric, EnumKind: CFClosedEnum }
     - { Name: Span_place, EnumKind: CFClosedEnum }
     - { Name: Reduction, EnumKind: CFClosedEnum }
     - { Name: Measured_band, EnumKind: CFClosedEnum }

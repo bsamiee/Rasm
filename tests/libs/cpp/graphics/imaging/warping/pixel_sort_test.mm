@@ -1,3 +1,4 @@
+#import <Metal/MTLTexture.h>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -5,11 +6,12 @@
 
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <limits>
+#include <numeric>
 #include <ranges>
 #include <set>
 #include <span>
@@ -18,39 +20,79 @@
 #include <utility>
 #include <vector>
 
+#include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
+#include "graphics/session/session.h"
 #include "metal/image.hpp"
+#include "metal/operation.hpp"
 
 extern "C" {
 #include "graphics/imaging/warping/pixel_sort.h"
 }
 
 namespace imaging {
+namespace {
+
+using test::metal::Operation_stage;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Stated_pass {
+    std::string function;
+    std::array<std::uint32_t, 2> grid;
+
+    auto operator==(const Stated_pass&) const -> bool = default;
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto stated_passes(const Spans_parameters& spans, const scheduling_request& request) -> std::vector<std::pair<std::string, std::array<std::uint32_t, 2>>> {
-    std::vector<std::max_align_t> storage(imaging_sort_plan(&spans, nullptr, nullptr, &request, nullptr, 0U, nullptr) / sizeof(std::max_align_t) + 1U);
-    REQUIRE(imaging_sort_plan(&spans, nullptr, nullptr, &request, storage.data(), storage.size() * sizeof(std::max_align_t), nullptr) > 0U);
+constexpr auto spans(imaging_measure measure, float low, float high) -> Spans_parameters {
+    return {
+        .measure = measure,
+        .encoding = {},
+        .light = {.rgb = {.x = 0.25F, .y = 0.5F, .z = 0.25F}},
+        .stops = 0U,
+        .low = low,
+        .high = high,
+        .margin = 0,
+        .descending = 0U,
+        .jitter = 0,
+        .length = 0U,
+        .raggedness = 0,
+        .angle = 0,
+        .share = 1,
+        .seed = {}
+    };
+}
+
+auto stated_passes(const Spans_parameters& settings, const scheduling_request& request) -> std::vector<Stated_pass> {
+    const imaging_sort sort{.spans = settings, .motion = nullptr, .hold = 0, .interval = 0};
+    std::vector<std::byte> storage(imaging_sort_plan(&sort, &request, nullptr, 0U, nullptr));
+    REQUIRE(imaging_sort_plan(&sort, &request, storage.data(), storage.size(), nullptr) == storage.size());
     const auto& plan = *static_cast<const scheduling_plan*>(static_cast<const void*>(storage.data()));
     return graphics::scheduling::listed(plan.passes, plan.pass_count)
-           | std::views::transform([](const scheduling_pass& pass) static { return std::pair{std::string{pass.function}, std::array{pass.grid[0], pass.grid[1]}}; })
+           | std::views::transform([](const scheduling_pass& pass) static { return Stated_pass{.function = pass.function, .grid = {pass.grid[0], pass.grid[1]}}; })
            | std::ranges::to<std::vector>();
 }
 
-constexpr auto keyed_spans = [](std::span<const std::array<float, 4>> input, Sort_metric metric, float low, float high, std::uint32_t descending = 0) static {
-    const Spans_parameters settings{
-        .metric = metric,
-        .style = {.saturation_scale = 1, .style = grading_style_code_video, .encoding = {}},
-        .luminance = {.x = 0.25F, .y = 0.5F, .z = 0.25F},
-        .low = low,
-        .high = high,
-        .descending = descending
-    };
-    return with_image(input.size(), 1, [&](const Image& image) { return image.pass("imaging_sort_keys", {image.plane(input, image.extent.width), nil}, {image.uniform(settings)}); });
-};
+auto line_keys(std::span<const std::array<float, 4>> input, const Spans_parameters& settings) -> std::vector<std::array<float, 4>> {
+    return with_image(input.size(), 1, [&](const Image& image) {
+        const imaging_sort_frame frame{.width = static_cast<std::uint32_t>(input.size()), .height = 1U, .upright = 0U, .follows = 0U, .first = 0U, .kept = 0, .interval = 0};
+        return image.pass("imaging_sort_keys", {nil, image.plane(input, image.extent.width), nil}, {image.uniform(settings), image.uniform(frame)});
+    });
+}
+
+constexpr auto gray(float level) -> std::array<float, 4> { return {level, level, level, 1}; }
+
+auto levels_of(std::span<const std::array<float, 4>> pixels) -> std::vector<float> {
+    return pixels | std::views::transform([](const auto& pixel) static { return pixel[0]; }) | std::ranges::to<std::vector>();
+}
+
+}
 
 // --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [KEYS]
 
 TEST_CASE("Hue intervals close at both ends and reverse their seam order when sorted backwards", "[gpu][warping]") {
     const auto descending = GENERATE(0U, 1U);
@@ -61,15 +103,17 @@ TEST_CASE("Hue intervals close at both ends and reverse their seam order when so
     const auto input = hue_wheel | std::views::transform(premultiply) | std::ranges::to<std::vector>();
     constexpr auto sectors = std::ssize(hue_wheel);
     const auto hue = [](std::ptrdiff_t sector) static { return static_cast<float>(sector) / sectors; };
-    const auto actual = keyed_spans(input, sort_metric_hue, hue(start), hue(finish), descending);
-    REQUIRE(actual.size() == hue_wheel.size());
-    std::ranges::for_each(std::views::enumerate(actual), [&](const auto& item) {
+    auto settings = spans(imaging_measure_hue, hue(start), hue(finish));
+    settings.descending = descending;
+    std::ranges::for_each(std::views::enumerate(line_keys(input, settings)), [&](const auto& item) {
         const auto& [sector, key] = item;
         const bool included = (sector - start + sectors) % sectors <= (finish - start + sectors) % sectors;
         const bool after_seam = start > finish && (descending != 0U ? sector >= start : sector < start);
         CAPTURE(sector);
-        CHECK_THAT(key[0], Catch::Matchers::WithinAbs(static_cast<double>(hue(descending != 0U ? -sector : sector)), 1e-6));
-        CHECK_THAT(std::span{key}.subspan(1), Catch::Matchers::RangeEquals(std::array{static_cast<float>(included), static_cast<float>(after_seam), static_cast<float>(sector)}));
+        CHECK(key[1] == static_cast<float>(included));
+        CHECK_THAT(key[0], Catch::Matchers::WithinAbs(included ? static_cast<double>(hue(descending != 0U ? -sector : sector)) : 0.0, 1e-6));
+        CHECK(key[2] == static_cast<float>(included && after_seam));
+        CHECK(key[3] == static_cast<float>(sector));
     });
 }
 
@@ -77,91 +121,132 @@ TEST_CASE("Luminance sorting recovers straight light but excludes hidden colors"
     const auto alpha = GENERATE(0.0F, 0.125F, 1.0F);
     const auto scale = alpha > 0 ? alpha : 1.0F;
     CAPTURE(alpha);
-    const auto actual = keyed_spans(std::views::single(std::array{scale, scale * 0.5F, 0.0F, alpha}), sort_metric_luma, 0.5F, 0.75F);
+    const auto actual = line_keys(std::views::single(std::array{scale, scale * 0.5F, 0.0F, alpha}), spans(imaging_measure_light, 0.5F, 0.75F));
     CHECK(actual.front() == (alpha > 0 ? std::array{0.5F, 1.0F, 0.0F, 0.0F} : std::array<float, 4>{}));
 }
 
-TEST_CASE("A sort turns its table for upright lines, sorts wide rows by key and then by run, and ends at the moves a caller asks for", "[warping]") {
+// --- [LINES]
+
+TEST_CASE("A sort turns its table for upright lines, and one a caller has already made is only carried out", "[warping]") {
     constexpr float quarter = 1.5707964F;
     constexpr std::uint64_t scene = 1ULL << imaging_sort_role_scene;
-    const auto level = stated_passes({.angle = 0.0F}, {.width = 640U, .height = 480U, .held = scene});
-    CHECK(level.front() == std::pair{std::string{"imaging_sort_keys"}, std::array{640U, 480U}});
-    CHECK(level.back().first == "imaging_sorted");
-    const auto upright = stated_passes({.angle = quarter}, {.width = 640U, .height = 480U, .held = scene, .wanted = 1ULL << imaging_sort_role_moves});
-    const std::vector<std::pair<std::string, std::array<std::uint32_t, 2>>> narrow{{"imaging_sort_keys", {480U, 640U}}, {"imaging_sort_rows", {1U, 640U}}, {"imaging_sort_moves", {640U, 480U}}};
-    CHECK_THAT(upright, Catch::Matchers::RangeEquals(narrow));
-    const auto wide = stated_passes({.angle = 0.0F}, {.width = 5000U, .height = 100U, .held = scene});
-    const auto among = wide | std::views::keys | std::views::filter([](const std::string& function) static { return !function.starts_with("scheduling_sort_"); }) | std::ranges::to<std::vector>();
-    const auto scatters = [&](std::string_view after, std::string_view before) {
-        const auto names = wide | std::views::keys | std::ranges::to<std::vector>();
-        return std::ranges::count(std::ranges::find(names, after), std::ranges::find(names, before), "scheduling_sort_scatter");
+    constexpr std::uint64_t moves = 1ULL << imaging_sort_role_moves;
+    auto upright = spans(imaging_measure_light, 0, 1);
+    upright.angle = quarter;
+    CHECK_THAT(stated_passes(upright, {.width = 640U, .height = 480U, .kept = 0U, .held = scene, .wanted = moves}),
+        Catch::Matchers::RangeEquals(std::vector<Stated_pass>{{"imaging_sort_keys", {480U, 640U}}, {"imaging_sort_rows", {1U, 640U}}, {"imaging_sort_lines", {480U, 640U}}}));
+    CHECK_THAT(stated_passes(upright, {.width = 640U, .height = 480U, .kept = 0U, .held = scene | moves, .wanted = 0U}),
+        Catch::Matchers::RangeEquals(std::vector<Stated_pass>{{"imaging_sorted", {640U, 480U}}}));
+}
+
+TEST_CASE("A scan of 16,384 pixels a side is sorted in bands that hold every line once and no more than 2^24 pixels each", "[warping]") {
+    constexpr std::uint32_t side = 16'384U;
+    const auto passes = stated_passes(spans(imaging_measure_light, 0, 1), {.width = side, .height = side, .kept = 0U, .held = 1ULL << imaging_sort_role_scene, .wanted = 0U});
+    const auto bands = [&](std::string_view function) {
+        return passes | std::views::filter([function](const Stated_pass& pass) { return pass.function == function; }) | std::views::transform([](const Stated_pass& pass) static {
+            return pass.grid;
+        }) | std::ranges::to<std::vector>();
     };
-    CHECK_THAT(
-        among, Catch::Matchers::RangeEquals(std::vector<std::string>{"imaging_sort_keys", "imaging_row_ranks", "imaging_row_runs", "imaging_row_texels", "imaging_sort_moves", "imaging_sorted"}));
-    CHECK(scatters("imaging_row_ranks", "imaging_row_runs") == 4);
-    CHECK(scatters("imaging_row_runs", "imaging_row_texels") == 3);
+    const auto written = bands("imaging_sort_lines");
+    CHECK(written == bands("imaging_sort_keys"));
+    CHECK(std::ranges::all_of(written, [](const auto& grid) static { return grid[0] == side && std::uint64_t{grid[0]} * grid[1] <= 1ULL << 24U; }));
+    CHECK(std::ranges::fold_left(written | std::views::transform([](const auto& grid) static { return grid[1]; }), 0U, std::plus{}) == side);
 }
 
 TEST_CASE("Lines at any heading move every pixel once, along its own line", "[gpu][warping]") {
-    const auto [angle, upright] =
-        GENERATE(table<float, bool>({{0.0F, false}, {0.4F, false}, {1.2F, true}, {1.5707964F, true}, {2.5F, false}, {3.1415927F, false}, {-0.7F, false}, {0.7853982F, false}, {0.7853982F, true}}));
-    CAPTURE(angle, upright);
-    constexpr NSUInteger width = 13;
-    constexpr NSUInteger height = 9;
-    with_image(width, height, [angle, upright](const Image& image) {
-        const auto light = [](NSUInteger x, NSUInteger y) static { return static_cast<float>((37 * x + 53 * y) % 101) / 101; };
-        const auto picture = image.plane(width, height, [&](NSUInteger x, NSUInteger y) { return std::array{light(x, y), light(x, y), light(x, y), 1.0F}; });
+    const auto angle = GENERATE(0.0F, 0.4F, 1.2F, 1.5707964F, 2.5F, 3.1415927F, -0.7F, 0.7853982F);
+    CAPTURE(angle);
+    constexpr std::uint32_t width = 13U;
+    constexpr std::uint32_t height = 9U;
+    @autoreleasepool {
+        const Operation_stage stage{width, height};
+        const auto picture = stage.plane([](std::uint32_t x, std::uint32_t y) static { return gray(static_cast<float>((37 * x + 53 * y) % 101) / 101); });
+        imaging_sort sort{.spans = spans(imaging_measure_light, 0, 1), .motion = nullptr, .hold = 0, .interval = 0};
+        sort.spans.angle = angle;
+        const auto moves = stage.picture(imaging_sort_plan, sort, imaging_sort_role_moves, {{imaging_sort_role_scene, picture}});
+        const bool upright = std::abs(std::sin(angle)) > std::abs(std::cos(angle));
         const double slope = upright ? std::cos(angle) / std::sin(angle) : std::sin(angle) / std::cos(angle);
-        const auto along = upright ? height : width;
-        const auto lines = upright ? width : height;
-        const Image table{.gpu = image.gpu, .extent = MTLSizeMake(along, lines, 1U)};
-        const auto settings = image.uniform(Spans_parameters{.metric = sort_metric_luma, .luminance = {.x = 0.25F, .y = 0.5F, .z = 0.25F}, .low = 0, .high = 1, .angle = angle});
-        const auto keys = table.plane(table.pass("imaging_sort_keys", {picture, nil}, {settings}), along);
-        const auto sorted = table.pass(
-            {.entry = "imaging_sort_rows",
-                .buffers = {{.index = 0, .buffer = image.uniform(0)}},
-                .textures = {{.index = 1, .texture = keys}, {.index = 2, .texture = keys}},
-                .threadgroup_memory = {{.index = 0, .length = std::bit_ceil(along) * 2 * sizeof(std::uint32_t)}},
-                .threadgroup = MTLSizeMake(std::bit_ceil(along) / 2, 1, 1),
-                .threadgroups = MTLSizeMake(1, lines, 1)});
-        const auto moves = image.pass("imaging_sort_moves", {table.plane(sorted, along)}, {settings});
-        const auto from = [&](NSUInteger x, NSUInteger y) {
-            const auto& move = moves[y * width + x];
-            return std::pair{static_cast<std::ptrdiff_t>(x) + std::lround(move[0]), static_cast<std::ptrdiff_t>(y) + std::lround(move[1])};
-        };
         std::set<std::pair<std::ptrdiff_t, std::ptrdiff_t>> taken;
-        image.each_pixel(moves, [&](NSUInteger x, NSUInteger y, const auto&) {
-            const auto [column, row] = from(x, y);
-            CAPTURE(x, y, column, row);
+        std::ranges::for_each(std::views::indices(moves.size()), [&](std::size_t at) {
+            const auto right = std::lround(moves[at][0]);
+            const auto down = std::lround(moves[at][1]);
+            const auto column = static_cast<std::ptrdiff_t>(at % width) + right;
+            const auto row = static_cast<std::ptrdiff_t>(at / width) + down;
+            CAPTURE(at, column, row);
             CHECK((column >= 0 && column < static_cast<std::ptrdiff_t>(width) && row >= 0 && row < static_cast<std::ptrdiff_t>(height)));
             CHECK(taken.emplace(column, row).second);
-            const auto across = upright ? static_cast<double>(column - static_cast<std::ptrdiff_t>(x)) - slope * static_cast<double>(row - static_cast<std::ptrdiff_t>(y))
-                                        : static_cast<double>(row - static_cast<std::ptrdiff_t>(y)) - slope * static_cast<double>(column - static_cast<std::ptrdiff_t>(x));
-            CHECK(std::abs(across) <= 1.0);
+            CHECK(std::abs(upright ? static_cast<double>(right) - slope * static_cast<double>(down) : static_cast<double>(down) - slope * static_cast<double>(right)) <= 1.0);
         });
-    });
+    }
 }
 
+TEST_CASE("Grain that lifts a pixel past the limit splits its run only once it passes the margin", "[gpu][warping]") {
+    const auto [margin, expected] = GENERATE(table<float, std::array<float, 4>>({{0.1F, {0.1F, 0.2F, 0.3F, 0.4F}}, {0.0F, {0.1F, 0.4F, 0.2F, 0.3F}}}));
+    CAPTURE(margin);
+    @autoreleasepool {
+        Operation_stage stage{4U, 1U};
+        stage.stream.reset(graphics_stream_create());
+        const auto frame = [&](float grain) {
+            const auto shot = stage.plane([grain](std::uint32_t x, std::uint32_t) { return gray(std::array{0.1F, grain, 0.2F, 0.3F}[x]); });
+            imaging_sort sort{.spans = spans(imaging_measure_light, 0, 0.35F), .motion = nullptr, .hold = 0, .interval = 0.04F};
+            sort.spans.margin = margin;
+            return levels_of(stage.picture(imaging_sort_plan, sort, imaging_sort_role_picture, {{imaging_sort_role_scene, shot}}));
+        };
+        CHECK(frame(0.34F) == std::vector{0.1F, 0.2F, 0.3F, 0.34F});
+        CHECK_THAT(frame(0.4F), Catch::Matchers::RangeEquals(expected));
+    }
+}
+
+// --- [FIELDS]
+
 TEST_CASE("A walk down a field of motion sorts each column between the pixels its limits leave out", "[gpu][warping]") {
-    constexpr NSUInteger width = 5;
-    constexpr NSUInteger height = 24;
-    with_image(width, height, [](const Image& image) static {
-        const auto light = [](NSUInteger x, NSUInteger y) static { return y == 9 + x ? 0.99F : static_cast<float>((37 * x + 53 * y) % 101) / 128; };
-        const auto picture = image.plane(width, height, [&](NSUInteger x, NSUInteger y) { return std::array{light(x, y), light(x, y), light(x, y), 1.0F}; });
-        const auto settings = image.uniform(Spans_parameters{.metric = sort_metric_luma, .luminance = {.x = 0.25F, .y = 0.5F, .z = 0.25F}, .low = 0, .high = 0.9F});
-        const auto path = image.uniform(motion_field{.across = {1, 0}, .down = {0, 1}, .span = 1});
-        const auto moves = image.plane(image.pass("imaging_sort_walk", {picture, nil, image.solid({0, 3, 0, 0})}, {settings, path}), width);
-        const auto sorted = image.pass("imaging_sorted", {picture, moves}, {image.uniform(metal_varying_parameters{.coverage = {}, .value = 1, .least = 1})});
-        std::ranges::for_each(std::views::indices(width), [&](NSUInteger x) {
-            auto expected = std::views::indices(height) | std::views::transform([&](NSUInteger y) { return light(x, y); }) | std::ranges::to<std::vector>();
-            const auto barrier = expected.begin() + static_cast<std::ptrdiff_t>(9 + x);
+    constexpr std::uint32_t width = 5U;
+    constexpr std::uint32_t height = 24U;
+    @autoreleasepool {
+        const Operation_stage stage{width, height};
+        const auto light = [](std::uint32_t x, std::uint32_t y) static { return y == 9U + x ? 0.99F : static_cast<float>((37 * x + 53 * y) % 101) / 128; };
+        const auto picture = stage.plane([&](std::uint32_t x, std::uint32_t y) { return gray(light(x, y)); });
+        const auto motion = stage.plane({.width = 1U, .height = 1U}, [](std::uint32_t, std::uint32_t) static { return std::array{0.0F, 3.0F, 0.0F, 0.0F}; });
+        const motion_field pixels{.across = {1, 0}, .down = {0, 1}, .span = 1, .moment = 0, .confident = 0U, .fit = picture_fit_stretched};
+        const imaging_sort sort{.spans = spans(imaging_measure_light, 0, 0.9F), .motion = &pixels, .hold = 0, .interval = 0};
+        const auto sorted = levels_of(stage.picture(imaging_sort_plan, sort, imaging_sort_role_picture, {{imaging_sort_role_scene, picture}, {imaging_sort_role_motion, motion}}));
+        std::ranges::for_each(std::views::indices(width), [&](std::uint32_t x) {
+            auto expected = std::views::indices(height) | std::views::transform([&](std::uint32_t y) { return light(x, y); }) | std::ranges::to<std::vector>();
+            const auto barrier = expected.begin() + static_cast<std::ptrdiff_t>(9U + x);
             std::ranges::sort(expected.begin(), barrier);
             std::ranges::sort(barrier + 1, expected.end());
             CAPTURE(x);
             CHECK_THAT(
-                std::views::indices(height) | std::views::transform([&](NSUInteger y) { return sorted[y * width + x][0]; }) | std::ranges::to<std::vector>(), Catch::Matchers::RangeEquals(expected));
+                sorted | std::views::drop(x) | std::views::stride(width), Catch::Matchers::RangeEquals(expected, [](float found, float wanted) static { return std::abs(found - wanted) < 0x1p-10F; }));
         });
-    });
+    }
+}
+
+TEST_CASE("Through a cut of both clips, runs that hold keep their way and their order, and the new shot shows through them", "[gpu][warping]") {
+    const auto held = GENERATE(false, true);
+    CAPTURE(held);
+    constexpr std::uint32_t side = 16U;
+    @autoreleasepool {
+        Operation_stage stage{side, side};
+        stage.stream.reset(graphics_stream_create());
+        const auto shot = [&](std::uint32_t across, std::uint32_t down) {
+            return stage.plane([=](std::uint32_t x, std::uint32_t y) { return gray(static_cast<float>((across * x + down * y) % 127) / 128); });
+        };
+        const auto drift = [&](float confidence) {
+            return stage.plane({.width = 2U, .height = 2U}, [confidence](std::uint32_t, std::uint32_t) { return std::array{0.0F, confidence > 0 ? 1.0F : 40.0F, confidence, 0.0F}; });
+        };
+        const motion_field other{.across = {1, 0}, .down = {0, 1}, .span = 1, .moment = 0, .confident = 1U, .fit = picture_fit_covering};
+        const auto moves = [&](id<MTLTexture> picture, id<MTLTexture> motion, float interval) {
+            const imaging_sort sort{.spans = spans(imaging_measure_light, 0, 1), .motion = &other, .hold = held ? std::numeric_limits<float>::infinity() : 0.0F, .interval = interval};
+            return stage.picture(imaging_sort_plan, sort, imaging_sort_role_moves, {{imaging_sort_role_scene, picture}, {imaging_sort_role_motion, motion}});
+        };
+        const auto before = moves(shot(37U, 53U), drift(1), 0);
+        const auto after = moves(shot(91U, 17U), drift(-1), 0.04F);
+        CHECK(std::ranges::all_of(before, [](const auto& move) static { return move[0] == 0; }));
+        CHECK(std::ranges::all_of(after, [](const auto& move) static { return move[0] == 0; }));
+        CHECK(std::ranges::any_of(after, [](const auto& move) static { return move[1] != 0; }));
+        CHECK((after == before) == held);
+    }
 }
 
 }

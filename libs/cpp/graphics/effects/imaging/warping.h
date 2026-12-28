@@ -210,14 +210,14 @@ template <typename Layer, typename Read>
     const uint2 picture = uint2(metal::max(metal::ceil(site.extent() / site.pixel), 1.0F));
     const int2 pixel = int2(metal::floor(site.texel()));
     const float2 heading = metal::abs(bearing(record.angle));
-    const auto lines = sorting::Lines::over(record.angle, picture, heading.y > heading.x ? picture.yx : picture);
+    const auto lines = sorting::Lines::over(record.angle, picture, heading.y > heading.x);
     const int2 place = lines.place(pixel);
     const int line = lines.line(place);
     const auto way = [&](const int index) { return site.pixel * float2(lines.pixel(int2(index, place.y)) - pixel); };
     const auto light = [&](const int index) __attribute__((always_inline)) { return lines.line(int2(index, place.y)) == line ? site.linear(at.tap(way(index))) : float4(0.0F); };
     const bool moves = mask.amount != 0.0F && metal::all(pixel >= 0 && pixel < int2(picture));
     const int chosen = moves ? sorting::Spans::of(record, lines.reversed).sorted_place(int2(place.x, line), int(lines.upright ? picture.y : picture.x), light) : place.x;
-    return chosen == place.x ? at.center() : at.tap(mask.amount * way(chosen));
+    return chosen == place.x ? at.center() : at.tap(record.share * mask.amount * way(chosen));
 }
 
 // --- [RELIEF]
