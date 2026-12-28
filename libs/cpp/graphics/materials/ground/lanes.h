@@ -45,7 +45,7 @@ typedef struct ROLE(field, 1.0F) material_wheel_paths {
 #ifdef __METAL_VERSION__
     template <typename Read>
     auto operator()(const Field_site at, const Read read) const -> Field_sample {
-        return lanes.passing(at.location(), width, read.surface().period);
+        return lanes.passing(at.location(), width, read.surface(surface).period);
     }
 #endif
 } material_wheel_paths;
