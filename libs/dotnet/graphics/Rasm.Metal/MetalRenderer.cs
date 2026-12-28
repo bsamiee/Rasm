@@ -371,8 +371,8 @@ public sealed class MetalRenderer : IDisposable {
         => from metric in IO.lift(() => Fault.Unless(float.IsNormal(texelSizeInMeters.X) && texelSizeInMeters.X > 0f
                && float.IsNormal(texelSizeInMeters.Y) && texelSizeInMeters.Y > 0f, ImagingReason.Unsupported, texelSizeInMeters))
            let wrap = edges.IfNone((WrapMode.Clamp, WrapMode.Clamp))
-           let parameters = new Height_normals { texel_size = texelSizeInMeters, across = wrap.Across.Code, down = wrap.Down.Code }
-           from drawn in HeightNormals(Parameters.Of(parameters).Called(parameters, taps: 4L), [heights], destination)
+           let domain = new Relief_domain { texel_size = texelSizeInMeters, across = wrap.Across.Code, down = wrap.Down.Code }
+           from drawn in HeightNormals(Parameters.NoArguments.Called("height_normals", 5L) with { Companion = Parameters.Of(domain).Bytes }, [heights], destination)
            select drawn;
 
     public IO<Unit> HeightNormals(
@@ -381,8 +381,7 @@ public sealed class MetalRenderer : IDisposable {
                (heights.PixelFormat is MTLPixelFormat.R16Float or MTLPixelFormat.R32Float || ReliefRgba(heights))
                && projection.Positions.PixelFormat is MTLPixelFormat.RGBA32Float && projection.Charts.PixelFormat is MTLPixelFormat.R32Uint
                && ReliefRgba(projection.Normals) && ReliefRgba(projection.Tangents), ImagingReason.Unsupported, projection))
-           let name = KernelPrograms.Named(default(Height_normals))
-           from drawn in HeightNormals(Parameters.NoArguments.Called($"{name}_projected") with { WorkUnits = 12L },
+           from drawn in HeightNormals(Parameters.NoArguments.Called("height_normals_projected", 12L),
                [heights, projection.Positions, projection.Charts, projection.Normals, projection.Tangents], destination)
            select drawn;
 
