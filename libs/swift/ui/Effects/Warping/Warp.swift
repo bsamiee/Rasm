@@ -151,14 +151,17 @@ extension Warp: Codable {
     private enum CodingKeys: CodingKey { case steps, share, edges, fringe, exposure, sides, sampling, taps, content }
 
     public init(from decoder: any Decoder) throws(any Error) {
-        let (stated, parts, plain) = (try decoder.container(keyedBy: CodingKeys.self), DesignParts.of(decoder.userInfo), Self {})
-        let steps: [JSONValue] = try stated.decode(forKey: .steps)
-        self.init(
-            share: try stated.decode(forKey: .share, default: plain.share), edges: try stated.decode(forKey: .edges), fringe: try stated.decode(forKey: .fringe, default: plain.fringe),
-            exposure: try stated.decode(forKey: .exposure, default: plain.exposure), sides: try stated.decode(forKey: .sides, default: plain.sides),
-            sampling: try stated.decode(forKey: .sampling, default: plain.sampling), taps: try stated.decode(forKey: .taps, default: plain.taps),
-            content: try stated.decode(forKey: .content, default: plain.content)
-        ) { steps.map { step in step.warpStep(by: parts) } }
+        let (stated, parts) = (try decoder.container(keyedBy: CodingKeys.self), DesignParts.of(decoder.userInfo))
+        let listed: [any WarpStep] = try stated.decode([JSONValue].self, forKey: .steps).map { step in step.warpStep(by: parts) }
+        self.init { listed }
+        share = try stated.decode(forKey: .share, default: share)
+        edges = try stated.decodeIfPresent(Edges.self, forKey: .edges)
+        fringe = try stated.decode(forKey: .fringe, default: fringe)
+        exposure = try stated.decode(forKey: .exposure, default: exposure)
+        sides = try stated.decode(forKey: .sides, default: sides)
+        sampling = try stated.decode(forKey: .sampling, default: sampling)
+        taps = try stated.decode(forKey: .taps, default: taps)
+        content = try stated.decode(forKey: .content, default: content)
     }
 
     public func encode(to encoder: any Encoder) throws(any Error) {
