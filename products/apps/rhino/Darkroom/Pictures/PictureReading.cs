@@ -299,7 +299,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                 : pictures.Read(wanted, _ => wanted.Traverse(subject => Open(subject, session, stack, completed)).As())
             let selected = saved.IsNone && wanted.IsNone ? held.Filter(static prior => prior.SessionId.IsSome) : wanted.Bind(_ => answer).Bind(static last => last.Value)
             from previous in comparisons.Read(earlier, _ => earlier.Traverse(kept => Scopes.Acquired(KeptFrames.Find(doc, kept, KeptSize.Picture))).As().Map(static found => found.Flatten()))
-            from revision in revisions.ValueIO
+            from revision in revisions.ValueIO.Map(static count => count + SolvedMatter.Looks)
             from drawn in arrivals.Shown(displayed)
             from picture in selected.Traverse(exposure => exposure.Read(doc, new Grade(revision, stack, drawn, stops, shown.Scope.Plot.Filter(_ => stops)))).As()
             from scene in scenes.Read(staged, _ => staged ? watchScene.Map(Some) : IO.pure(Option<DocumentMark>.None))
@@ -337,7 +337,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
         return new StateReading<PictureReading>(cache.Read(read),
             Source.merge(worked.Changed, cache.Changed, arrived.Source, live.Changed,
                 model.Feed, cameras.Feed, projections.Feed, styles.Feed, KeptFrames.Changed.Signal().Feed, renderChanged.Feed,
-                RenderJob.Changed.Feed));
+                RenderJob.Changed.Feed, SolvedMatter.Looked.Signal().Feed));
     }
 
     private static HashMap<Key, Transform> Sheeted(RhinoDoc doc, Rectangle3d sheet)

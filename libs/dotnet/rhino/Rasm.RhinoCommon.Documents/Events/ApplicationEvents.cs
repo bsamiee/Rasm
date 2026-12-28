@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using Eto.Forms;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
 using Rhino.ApplicationSettings;
@@ -61,6 +62,11 @@ public static unsafe class ApplicationEvents {
     public static HostEvent<Unit> EscapeKeyPressed { get; } = HostEvent.Of(static h => RhinoApp.EscapeKeyPressed += h, static h => RhinoApp.EscapeKeyPressed -= h);
 
     public static HostEvent<Unit> MainLoop { get; } = HostEvent.Of(static h => RhinoApp.MainLoop += h, static h => RhinoApp.MainLoop -= h);
+
+    [Description("Rhino has come to the front of the other apps. Silent where it has no windows")]
+    public static HostEvent<Unit> Fronted { get; } =
+        (HostEvent.Of<EventArgs>(static h => Application.Instance.IsActiveChanged += h, static h => Application.Instance.IsActiveChanged -= h) | HostEvent.Empty<EventArgs>())
+            .Choose(static _ => Conversions.Present(Application.Instance.IsActive, unit));
 
     [Description("Raised about every 300 milliseconds")]
     public static HostEvent<Unit> LazyTimer { get; } = NativeEvents.Of(rhino_event_flags.lazy_timer, static _ => Some(unit));

@@ -57,6 +57,7 @@ internal static class SolvedMatter {
     private static readonly NodaTime.Duration s_seaStart = NodaTime.Duration.FromSeconds(12);
 
     private static readonly Atom<HashMap<Effect, Fin<double>>> s_states = Atom(HashMap<Effect, Fin<double>>());
+    private static readonly Atom<long> s_looks = Atom(0L);
     private static readonly Lazy<Fin<SceneCache>> s_scenes = new(static () => GradeEffect.Renderer
         .Map(static renderer => new SceneCache(renderer, Worlds, (ulong)renderer.Device.RecommendedMaxWorkingSetSize / HistoryShare)).RunSafe());
 
@@ -67,6 +68,19 @@ internal static class SolvedMatter {
 
     [Description("A solve under way moved on by a tenth, ended or failed")]
     internal static HostEvent<Unit> Changed { get; } = HostEvent.Of(s_states).Signal();
+
+    [Description("Rhino is looked at again or has closed a document, while an effect is left out for want of memory. There can be room for it by now, so each picture is drawn once more")]
+    internal static HostEvent<long> Looked { get; } = (ApplicationEvents.Fronted + DocumentEvents.Closing.Signal()).PerTurn()
+        .Choose(static _ => Conversions.Present(s_states.Value.Values.Any(WantsRoom), unit))
+        .Choose(static _ => {
+            ignore(s_states.Swap(static held => held.Filter(static (_, state) => !WantsRoom(state))));
+            return Some(s_looks.Swap(static looks => looks + 1));
+        }).Shared();
+
+    [Description("How often that was, which a picture is known by beside its revision")]
+    internal static long Looks => s_looks.Value;
+
+    private static bool WantsRoom(Fin<double> state) => state.Match(Succ: static _ => false, Fail: MetalReason.OutOfMemory.IsCauseOf);
 
     [Description("Solves what the effects of a chain ask for at the moment of a picture. One that fails is left out, and the picture is drawn without it")]
     internal static IO<EffectContext> Supplied(EffectChain chain, EffectContext context)

@@ -1,5 +1,6 @@
 using Darkroom.Cameras;
 using Darkroom.Filmstrips;
+using Darkroom.Grading;
 using Darkroom.Output.Delivery;
 using Darkroom.Pictures;
 using NodaTime;
@@ -285,7 +286,7 @@ internal static class QueueSession {
     internal static ItemPicture.Live RunPicture(Workspace workspace, QueuedRender entry, Fin<EffectChain> grade) {
         Option<KeptGeneration> print = SelectedMoment(workspace, entry).Bind(at => workspace.Run.Generation(entry.Id, at)) || workspace.Run.AvailablePrints.Find(entry.Id);
         bool live = workspace.Run.Rendering == Some(entry.Id) && workspace.Picture.Frame.IsSome && workspace.Picture.Active.Exists(render => render.Id == workspace.Picture.SourceId);
-        return new((entry, print, grade, workspace.Run.Work.Map(static work => work.Id), LiveRevision: live ? workspace.Picture.Revision : 0L), size =>
+        return new((entry, print, grade, workspace.Run.Work.Map(static work => work.Id), LiveRevision: live ? workspace.Picture.Revision : SolvedMatter.Looks), size =>
             live ? RenderPicture.Frame(workspace, grade, size)
                 : IO.lift(grade).Bind(stack => RenderPicture.Entry(workspace, entry, print.Map(static kept => kept.Moment.To()).IfNone(0), IO.pure(print), Some(stack), size)));
     }
