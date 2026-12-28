@@ -264,7 +264,7 @@ extension MaterialBake {
     ) async throws(RenderingError) -> (graph: SurfaceGraph, pictures: [(file: PictureFile, read: @Sendable (material_texel) -> SIMD4<Float>)], lower: @Sendable (material_texel) -> material_texel) {
         let isHazy = found.range(.haze, lane: 3).upperBound > 0 && found.meets(.tinted, .haze)
         let isSplit = found.meets(.mixed, .conductor) || found.range(.conductor, lane: 3).upperBound > 0 && isHazy
-        let lower: @Sendable (material_texel) -> material_texel = { texel in material_open_pbr(texel, isSplit) }
+        let lower: @Sendable (material_texel) -> material_texel = { [library] texel in material_open_pbr(texel, isSplit, library.daylight(texel.surface)) }
         let files = library.openPbr.files.filter { file in found.reaches(file.lanes[0].stored) }
         let reads = files.map { file in file.reading }
         let bounds = try await bounds(of: reads, within: found.measure, lower)

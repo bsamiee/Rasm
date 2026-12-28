@@ -108,8 +108,8 @@
                 "thin_film_thickness": [{ "as": "thin_film_thickness", "unit": "um", "fidelity": "kept" }],
                 "thin_film_ior": [{ "as": "thin_film_ior", "fidelity": "kept" }],
                 "emission": [{ "as": "emission_luminance", "unit": "cd/m2", "fidelity": "kept" }],
-                "fluorescence": [{ "fidelity": "dropped", "reason": "Fluorescent paint gives off no light of its own here, so a neon color looks dull" }],
-                "fluorescence_band": [{ "fidelity": "dropped", "reason": "Fluorescent paint gives off no light of its own here, so a neon color looks dull" }],
+                "fluorescence": [{ "as": "base_color", "conversion": "material_exchange_fluorescence", "fidelity": "approximated", "reason": "The color includes the daylight glow up to white. It keeps that glow under lamps that would leave the paint dark" }],
+                "fluorescence_band": [{ "as": "base_color", "conversion": "material_exchange_fluorescence", "fidelity": "approximated", "reason": "The color includes the daylight glow up to white. It keeps that glow under lamps that would leave the paint dark" }],
                 "slope": [{ "as": "geometry_normal", "fidelity": "kept" }],
                 "coat_slope": [{ "as": "geometry_coat_normal", "fidelity": "kept" }],
                 "height": [
@@ -208,8 +208,8 @@
                 "thin_film_thickness": [{ "fidelity": "dropped", "reason": "Thin films make no colors here" }],
                 "thin_film_ior": [{ "fidelity": "dropped", "reason": "Thin films make no colors here" }],
                 "emission": [{ "as": "emissiveColor", "unit": "cd/m2", "fidelity": "approximated", "reason": "Light has no unit here. The numbers are candela per square meter, which a viewer can read as brighter or darker" }],
-                "fluorescence": [{ "fidelity": "dropped", "reason": "Fluorescent paint gives off no light of its own here, so a neon color looks dull" }],
-                "fluorescence_band": [{ "fidelity": "dropped", "reason": "Fluorescent paint gives off no light of its own here, so a neon color looks dull" }],
+                "fluorescence": [{ "as": "diffuseColor", "conversion": "material_exchange_fluorescence", "fidelity": "approximated", "reason": "The color includes the daylight glow up to white. It keeps that glow under lamps that would leave the paint dark" }],
+                "fluorescence_band": [{ "as": "diffuseColor", "conversion": "material_exchange_fluorescence", "fidelity": "approximated", "reason": "The color includes the daylight glow up to white. It keeps that glow under lamps that would leave the paint dark" }],
                 "slope": [{ "as": "normal", "fidelity": "kept" }],
                 "height": [
                     { "when": "covered", "fidelity": "dropped", "reason": "The surface moves once here, to the top of the coat. The body beneath keeps its relief in its normal map" },
@@ -341,8 +341,8 @@
                     { "as": "iridescenceIor", "extension": "KHR_materials_iridescence", "fidelity": "kept" }
                 ],
                 "emission": [{ "as": "emissiveTexture", "unit": "cd/m2", "extension": "KHR_materials_emissive_strength", "fidelity": "kept" }],
-                "fluorescence": [{ "fidelity": "dropped", "reason": "Fluorescent paint gives off no light of its own here, so a neon color looks dull" }],
-                "fluorescence_band": [{ "fidelity": "dropped", "reason": "Fluorescent paint gives off no light of its own here, so a neon color looks dull" }],
+                "fluorescence": [{ "as": "baseColorTexture", "conversion": "material_exchange_fluorescence", "fidelity": "approximated", "reason": "The color includes the daylight glow up to white. It keeps that glow under lamps that would leave the paint dark" }],
+                "fluorescence_band": [{ "as": "baseColorTexture", "conversion": "material_exchange_fluorescence", "fidelity": "approximated", "reason": "The color includes the daylight glow up to white. It keeps that glow under lamps that would leave the paint dark" }],
                 "slope": [{ "as": "normalTexture", "fidelity": "kept" }],
                 "height": [{ "fidelity": "dropped", "reason": "Surfaces have no real depth here. The normal map still lights the relief" }],
                 "coat_height": [{ "fidelity": "dropped", "reason": "Surfaces have no real depth here, so the outline stays flat. The coat's own normal map still lights it" }],

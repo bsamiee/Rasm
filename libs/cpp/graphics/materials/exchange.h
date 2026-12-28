@@ -91,6 +91,28 @@ material_exchange_returned(const shading_surface_properties surface) {
     return shading_surface_color(white, none, 0.0F, haze, surface.haze_within);
 }
 
+MEANING("Color under daylight up to white, for files that cannot excite a pigment under their own lamps") static inline shading_surface_properties material_exchange_fluorescence(
+    const shading_surface_properties surface, const packed_float3 glow) {
+    shading_surface_properties held = surface;
+    const float weight = surface.base.w;
+    const simd_float4 base = {
+        __builtin_fminf(surface.base.x * weight + glow.x, 1.0F),
+        __builtin_fminf(surface.base.y * weight + glow.y, 1.0F),
+        __builtin_fminf(surface.base.z * weight + glow.z, 1.0F),
+        1.0F,
+    };
+    const simd_float4 scattered = {
+        __builtin_fminf(surface.subsurface.x + glow.x, 1.0F),
+        __builtin_fminf(surface.subsurface.y + glow.y, 1.0F),
+        __builtin_fminf(surface.subsurface.z + glow.z, 1.0F),
+        surface.subsurface.w,
+    };
+    held.base = base;
+    held.subsurface = scattered;
+    held.fluorescence.w = 0.0F;
+    return glow.x + glow.y + glow.z > 0.0F ? held : surface;
+}
+
 MEANING("Optical depth of the share of a body that turns light aside or absorbs it, where the whole of it leaves light the color passed") static inline float material_exchange_density(
     const float passed, const float taken) {
     const float share = __builtin_fminf(__builtin_fmaxf(taken, 0.0F), 1.0F);
@@ -108,8 +130,8 @@ MEANING("Share of the light that crosses a clear body on its way straight on, 1 
 
 MEANING("Surface as a file holds it that knows one body, one metal, one highlight and one coat, as glTF and USD Preview Surface do. Light a clear body turns aside is that of the body, as such a file "
         "scatters none") static inline material_exchange
-material_exchanged(const material_texel texel) {
-    const shading_surface_properties surface = texel.surface;
+material_exchanged(const material_texel texel, const packed_float3 glow) {
+    const shading_surface_properties surface = material_exchange_fluorescence(texel.surface, glow);
     const packed_float3 returned = material_exchange_returned(surface);
     const material_exchange_share share = {
         .metalness = surface.conductor.w,
@@ -178,10 +200,10 @@ material_exchanged(const material_texel texel) {
 
 MEANING("Surface as a set of pictures holds it that has none for some of its layers. Its color, its one highlight and its slope take in the light of the taken surface, which leaves out each layer "
         "with a picture of its own. The coat's highlight and slope count by its share of what the surface reflects head on. Joined takes the haze into that highlight too") static inline material_texel
-material_layers_taken(const material_texel texel, const shading_surface_properties taken, const bool joined) {
+material_layers_taken(const material_texel texel, const shading_surface_properties taken, const bool joined, const packed_float3 glow) {
     material_texel alone = texel;
     alone.surface = taken;
-    const material_exchange seen = material_exchanged(alone);
+    const material_exchange seen = material_exchanged(alone, glow);
     const packed_float3 faced = {
         seen.reflectance.x + (seen.metal.x - seen.reflectance.x) * seen.metalness,
         seen.reflectance.y + (seen.metal.y - seen.reflectance.y) * seen.metalness,
@@ -207,6 +229,7 @@ material_layers_taken(const material_texel texel, const shading_surface_properti
 
     material_texel held = texel;
     held.surface.base = body;
+    held.surface.fluorescence.w = taken.fluorescence.w > 0.0F ? 0.0F : texel.surface.fluorescence.w;
     held.surface.conductor = metal;
     held.surface.conductor_weight = 1.0F;
     held.surface.roughness = one.roughness;
@@ -221,8 +244,8 @@ material_layers_taken(const material_texel texel, const shading_surface_properti
 
 MEANING("Surface in the terms of OpenPBR, which knows no relief a texel hides, no coat that pools, no light scattered more than once and no flash inside a body. Split keeps metal and body apart for "
         "a texel that holds both, and otherwise one color stands for the two. The haze on the face stays a highlight of its own") static inline material_texel
-material_open_pbr(const material_texel texel, const bool split) {
-    const shading_surface_properties surface = texel.surface;
+material_open_pbr(const material_texel texel, const bool split, const packed_float3 glow) {
+    const shading_surface_properties surface = material_exchange_fluorescence(texel.surface, glow);
     const packed_float3 returned = material_exchange_returned(surface);
     const material_highlight core = material_highlight_resolved(material_exchange_stated(surface.roughness, surface.anisotropy), texel.slope_variance, texel.slope_covariance);
     const material_highlight haze = material_highlight_resolved(material_exchange_stated(surface.haze_roughness, surface.haze_anisotropy), texel.slope_variance, texel.slope_covariance);
@@ -273,6 +296,7 @@ material_open_pbr(const material_texel texel, const bool split) {
 
     material_texel held = texel;
     held.surface.base = seen;
+    held.surface.fluorescence.w = 0.0F;
     held.surface.conductor = split ? surface.conductor : both;
     held.surface.conductor_weight = split ? surface.conductor_weight : 1.0F;
     held.surface.specular = specular;

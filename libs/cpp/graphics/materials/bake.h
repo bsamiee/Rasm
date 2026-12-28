@@ -222,6 +222,12 @@ typedef struct material_cost {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #define MATERIAL_BAKE_OPERATIONS(OPERATION) \
+    OPERATION(daylight_read, packed_float3, (const shading_surface_properties* surface), MEANING("Light given off by a fluorescent body in unit daylight, in linear Rec.709")) \
+    OPERATION(lamp_response, \
+        void, \
+        (float temperature, size_t count, const float* bodies, float* gains, float* colors), \
+        MEANING("Response to a thermal lamp in kelvin, or daylight filtered to its color at zero. For each linear Rec.709 color, yield and band in micrometers, gives the gain per lamp primary. The " \
+                "seven columns that follow give the colors of primaries and metamers at unit luminance")) \
     OPERATION(program_domain_read, \
         material_domain, \
         (const material_program* program, float width MEANING("Meters the domain spans, 0 for the width the program shows itself at"), uint32_t columns, uint32_t rows), \

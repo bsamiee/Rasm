@@ -1,5 +1,9 @@
 #pragma once
 
+#ifndef __METAL_VERSION__
+#include <stddef.h>
+#endif
+
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "graphics/shading/primitives.h"
@@ -682,6 +686,22 @@ MEANING("Power of a lamp at a wavelength in um. A measured one keeps its own uni
 #pragma clang unsafe_buffer_usage end
 #endif
 
+#if defined(__cplusplus) || defined(__METAL_VERSION__)
+
+// --- [FLUORESCENCE]
+
+template <typename Vector, typename Spectrum>
+static inline auto shading_fluorescence_gain(const shading_fluorescence body, const Spectrum& spectrum) {
+    const Vector nodes{-2.3344142F, -0.7419638F, 0.7419638F, 2.3344142F};
+    const Vector at = body.center + body.width * nodes;
+    const auto power = spectrum(at);
+    const float photons = 0.924862F * body.color.x + 0.524086F * body.color.y + 0.435111F * body.color.z;
+    const float scale = photons > 0.0F ? 2.50662827463F * body.width * body.yield / photons : 0.0F;
+    return scale * (0.0458759F * (power[0] * at.x + power[3] * at.w) + 0.4541241F * (power[1] * at.y + power[2] * at.z));
+}
+
+#endif
+
 // --- [RENDERING]
 
 #ifndef __METAL_VERSION__
@@ -689,9 +709,10 @@ MEANING("Power of a lamp at a wavelength in um. A measured one keeps its own uni
 extern "C" {
 #endif
 
-[[gnu::nothrow]]
-MEANING("What a lamp makes of colors. The columns of color together are its own, at a luminance of 1. All 0 for a lamp without visible light") shading_lamp_colors shading_lamp_rendering(
-    shading_lamp lamp);
+[[gnu::nothrow]] void shading_lamp_response(float temperature, size_t count, const float* _Nonnull bodies, float* _Nonnull gains, float* _Nullable colors);
+
+[[gnu::nothrow]] MEANING("What a lamp makes of colors. The columns of color together are its own, at a luminance of 1. All 0 for a lamp without visible light") shading_lamp_colors
+shading_lamp_rendering(shading_lamp lamp);
 
 [[gnu::nothrow]] MEANING("The same to an eye that takes part of the lamp's color for white. White stays white at an adaptation of 1") shading_lamp_colors shading_lamp_viewed(
     shading_viewing_lamp viewing);
@@ -863,16 +884,12 @@ inline auto shading_lamp::visible() const -> shading_spectrum_samples {
 }
 
 inline auto shading_lamp::fluoresced(const shading_fluorescence body, const float3 radiance) const -> float3 {
-    constexpr float4 nodes(-2.3344142F, -0.7419638F, 0.7419638F, 2.3344142F);
-    constexpr float4 shares(0.0458759F, 0.4541241F, 0.4541241F, 0.0458759F);
-    constexpr float3 photons(0.924862F, 0.524086F, 0.435111F);
     const shading_lamp lamp = *this;
-    const Wavelengths at{body.center + body.width * nodes, 0.0F};
-    const auto filtered = [&] { return shading_luminous_efficacy * shading_spectrum_daylight_d65(at) * (radiance * primary_spectra(at)); };
-    const auto stated = [&] { return safe_div(luminance(radiance), observed(visible(), lamp).emitted.y) * lamp(at); };
-    const float4 power = spectrum == shading_lamp_spectrum_color ? filtered() : stated();
-    const float absorbed = metal::sqrt(2.0F * M_PI_F) * body.width * metal::dot(shares * power, at.length);
-    return float3(body.color) * (body.yield * safe_div(absorbed, metal::dot(float3(body.color), photons)));
+    return float3(body.color) * shading_fluorescence_gain<float4>(body, [&](const float4 wavelengths) {
+        const Wavelengths at{wavelengths, 0.0F};
+        return spectrum == shading_lamp_spectrum_color ? shading_luminous_efficacy * shading_spectrum_daylight_d65(at) * (radiance * primary_spectra(at))
+                                                       : safe_div(luminance(radiance), observed(visible(), lamp).emitted.y) * lamp(at);
+    });
 }
 
 // --- [BANDS]

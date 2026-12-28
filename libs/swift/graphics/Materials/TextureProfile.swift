@@ -77,12 +77,14 @@ extension TextureProfile {
     struct Surface: Sendable {
         let sunk: Set<material_property>
         let white: Float?
+        private let library: MaterialLibrary
         private let isRaised: Bool
         private let isJoined: Bool
         private let taken: SIMD3<Float>
 
         init(_ profile: TextureProfile, of found: MaterialFindings) {
-            let layers: [material_property] = [.coat, .subsurface, .transmission]
+            library = found.library
+            let layers: [material_property] = [.coat, .subsurface, .transmission, .fluorescence]
             let isBare = { (layer: material_property) in !profile.holds(layer, lane: 0) && !profile.holds(layer, lane: 3) }
             let bare: [material_property] = profile.properties.contains(.color) ? layers.filter(isBare) : []
             sunk = bare.contains { layer in found.range(layer, lane: 3).upperBound > 0 } ? Set(bare) : []
@@ -114,7 +116,8 @@ extension TextureProfile {
             held.surface.emission *= SIMD4(light, light, light, 1)
             var layers = held.surface
             (layers.coat.w, layers.subsurface.w, layers.transmission.w) = (layers.coat.w * taken.x, layers.subsurface.w * taken.y, layers.transmission.w * taken.z)
-            return sunk.isEmpty ? held : material_layers_taken(held, layers, isJoined)
+            layers.fluorescence.w = sunk.contains(.fluorescence) ? layers.fluorescence.w : 0
+            return sunk.isEmpty ? held : material_layers_taken(held, layers, isJoined, library.daylight(layers))
         }
     }
 }
@@ -150,7 +153,7 @@ extension TextureProfile.Lane {
 
 extension MaterialLibrary {
     public var openPbr: TextureProfile {
-        let taken: Set<material_property> = [.slope_variance, .slope_covariance, .coat_slope_variance, .coat_slope_covariance, .coat_thickness]
+        let taken: Set<material_property> = [.slope_variance, .slope_covariance, .coat_slope_variance, .coat_slope_covariance, .coat_thickness, .fluorescence, .fluorescence_band]
         let seen: [material_property: material_property] = [
             .specular_roughness: .resolved_roughness, .coat_roughness: .coat_resolved_roughness, .haze_roughness: .haze_resolved_roughness, .slope: .geometry_normal, .coat_slope: .geometry_coat_normal
         ]

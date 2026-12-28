@@ -204,7 +204,7 @@ extension MaterialBake {
         let isPacked = url.pathExtension.lowercased() == "usdz"
         func half(from start: Double) -> (@Sendable (Double) async -> Void)? { progress.map { report in { share in await report(start + share / 2) } } }
         return try await deliver(to: url.deletingLastPathComponent()) { staging async throws(RenderingError) in
-            try await write(maps.map { map in (map.file(of: stem), map.picture.pack) }, to: staging, within: found.measure, progress: half(from: 0), material_exchanged)
+            try await write(maps.map { map in (map.file(of: stem), map.picture.pack) }, to: staging, within: found.measure, progress: half(from: 0), library.exchanged)
             try await write(pictures, to: staging, within: found.measure, progress: half(from: 0.5), lower)
             try RenderingError.bridging(as: RenderingError.unwritten) {
                 let scene = UsdScene(stem)

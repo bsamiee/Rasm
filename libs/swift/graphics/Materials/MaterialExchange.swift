@@ -207,6 +207,15 @@ struct ShapeVertices: Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension MaterialLibrary {
+    func daylight(_ surface: shading_surface_properties) -> packed_float3 {
+        var body = surface
+        return unsafe surface.fluorescence.w > 0 ? runtime.daylight_read(&body) : packed_float3()
+    }
+
+    func exchanged(_ texel: material_texel) -> material_exchange { material_exchanged(texel, daylight(texel.surface)) }
+}
+
 extension MaterialBake {
     static let read: UInt64 = {
         let surface = MemoryLayout<shading_surface_properties>.size / MemoryLayout<SIMD4<Float>>.size
@@ -216,7 +225,7 @@ extension MaterialBake {
     }()
 
     func measured(_ pictures: [ExchangePicture], within measure: material_measure) async throws(RenderingError) -> [String: MeasuredPicture] {
-        let bounds = try await bounds(of: pictures.map(\.pack), within: measure, material_exchanged)
+        let bounds = try await bounds(of: pictures.map(\.pack), within: measure, library.exchanged)
         let found = Dictionary(uniqueKeysWithValues: zip(pictures, bounds).map { picture, bounds in (picture.suffix, MeasuredPicture(picture: picture, bounds: bounds)) })
         return found.filter { _, held in held.picture.weight.map { weight in (found[weight.suffix]?.most[weight.lane] ?? 0) > 0 } ?? true }
     }

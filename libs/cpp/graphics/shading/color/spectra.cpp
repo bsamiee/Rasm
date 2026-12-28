@@ -2,13 +2,18 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <iterator>
+#include <numbers>
 #include <ranges>
 #include <span>
 #include <utility>
+
+#include "data/outcomes/borrowed.hxx"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -50,4 +55,55 @@ auto shading_lamp_viewed(shading_viewing_lamp viewing) noexcept -> shading_lamp_
     const auto day = stimulus({.x = 1.0F, .y = 1.0F, .z = 1.0F});
     const auto seen = [&](const packed_float3 shown) { return shading_transformed(shading_color_gamut_rec709.from_xyz, shading_white_converted(stimulus(shown), white, day, viewing.adaptation)); };
     return {.color = {.c0 = seen(color.c0), .c1 = seen(color.c1), .c2 = seen(color.c2)}, .black = {seen(black[0]), seen(black[1]), seen(black[2]), seen(black[3])}};
+}
+
+// --- [FLUORESCENCE]
+
+namespace {
+
+auto primaries(float wavelength) -> simd_float3 {
+    return std::ranges::fold_left(std::views::indices(static_cast<std::int32_t>(shading_spectral_bands)), simd_float3{}, [wavelength](simd_float3 sum, std::int32_t band) {
+        const auto color = std::span{shading_band_colors}[static_cast<std::size_t>(band)];
+        return sum + simd_float3{color.x, color.y, color.z} * shading_band_share(band, wavelength);
+    });
+}
+
+auto visible(const shading_lamp& lamp) -> float {
+    constexpr auto samples = shading_spectrum_samples_visible;
+    constexpr auto observer = shading_spectrum_observer_cie_1931;
+    constexpr float step = (samples.longest - samples.shortest) / static_cast<float>(samples.count);
+    return std::ranges::fold_left(std::views::indices(samples.count), 0.0F, [&](float sum, std::uint32_t index) {
+        const float wavelength = samples.shortest + step * (static_cast<float>(index) + samples.offset);
+        const auto curves = std::span{observer.matching};
+        const float place = shading_table_place(wavelength, observer.shortest, observer.interval, static_cast<float>(curves.size() - 1UZ));
+        const auto row = std::min(static_cast<std::size_t>(place), curves.size() - 2UZ);
+        return sum + step * shading_between(curves[row], curves[row + 1UZ], place - static_cast<float>(row)).y * shading_lamp_power(lamp, wavelength);
+    });
+}
+
+}
+
+auto shading_lamp_response(float temperature, std::size_t count, const float* _Nonnull bodies, float* _Nonnull gains, float* _Nullable colors) noexcept -> void {
+    using data::outcomes::borrowed;
+    const shading_lamp lamp{.spectrum = temperature > 0.0F ? shading_lamp_spectrum_thermal : shading_lamp_spectrum_color, .temperature = temperature};
+    std::ranges::for_each(borrowed(colors), [&](float&) {
+        const auto columns = std::bit_cast<std::array<float, sizeof(shading_lamp_colors) / sizeof(float)>>(shading_lamp_rendering(lamp));
+        std::ranges::copy(columns, borrowed(colors, columns.size()).begin());
+    });
+    const float level = temperature > 0.0F ? visible(lamp) : 1.0F;
+    constexpr auto rgb = shading_color_gamut_rec709.to_xyz;
+    const simd_float3 weights = simd_float3{rgb.c0.y, rgb.c1.y, rgb.c2.y} / (level > 0.0F ? level : 1.0F);
+    const auto power = [&](float wavelength) {
+        const float energy = shading_lamp_power(lamp, wavelength);
+        return temperature > 0.0F ? energy * weights : energy * shading_luminous_efficacy * primaries(wavelength);
+    };
+    const auto spectrum = [&](simd_float4 at) { return std::array{power(at.x), power(at.y), power(at.z), power(at.w)}; };
+    const auto source = borrowed(bodies, count * 6UZ);
+    const auto output = borrowed(gains, count * 3UZ);
+    std::ranges::for_each(std::views::indices(count), [&](std::size_t index) {
+        const auto row = source.subspan(index * 6UZ, 6UZ);
+        const shading_fluorescence body{.color = {row[0], row[1], row[2]}, .yield = row[3], .center = row[4], .width = row[5] / std::sqrt(8.0F * std::numbers::ln2_v<float>)};
+        const auto gain = body.yield > 0.0F ? shading_fluorescence_gain<simd_float4>(body, spectrum) : simd_float3{};
+        std::ranges::copy(std::array{gain.x, gain.y, gain.z}, output.subspan(index * 3UZ, 3UZ).begin());
+    });
 }
