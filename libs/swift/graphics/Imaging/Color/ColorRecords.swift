@@ -114,6 +114,7 @@ extension Log_curve_parameters {
 extension Dynamic_range_parameters { public static let standard = Self(white: 203, peak: 1000) }
 
 extension shading_transfer {
+    public static let linear = Self()
     public static let sRGB = power(2.4, offset: 0.055)
     public static let acescct = logarithmic(.acescct)
 

@@ -10,8 +10,7 @@
 
 // --- [PALETTE_MAPPING]
 
-template <bool Leveled>
-[[kernel]] void color_dithered(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[kernel]] void imaging_dithered(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> input [[texture(1)]],
     metal::texture2d<float, metal::access::read> entries [[texture(2)]],
     constant Quantized& settings [[buffer(0)]],
@@ -19,8 +18,8 @@ template <bool Leveled>
     const uint2 size [[threads_per_threadgroup]]) {
     threadgroup float4 cached[palette_limit_cached];
     const Quantized held = settings;
-    const auto light = [&](const uint at) { return held.curve(table_entry(entries, at).rgb); };
-    const bool open = Leveled && metal::is_null_texture(entries);
+    const auto light = [&](const uint at) { return held.light(table_entry(entries, at).rgb); };
+    const bool open = metal::is_null_texture(entries);
     const uint colors = open ? 0U : table_size(entries);
     const auto seen_entry = [&](const uint at) { return float4(rgb_to_oklab(light(at)), 0.0F); };
     each_share<palette_limit_cached>(metal::min(colors, uint(palette_limit_cached)), {lane, size.x * size.y}, [&](const uint at) { cached[at] = seen_entry(at); });
@@ -33,7 +32,7 @@ template <bool Leveled>
     const auto offset = [&] { return held.amount != 0.0F ? held.dither(position) : float3(0.0F); };
     const auto nearest = [&] {
         const float levels = metal::max(metal::powr(float(colors), 1.0F / 3.0F) - 1.0F, 1.0F);
-        const float3 seen = rgb_to_oklab(held.curve(straight + held.lifted(straight, levels, offset()) / levels));
+        const float3 seen = rgb_to_oklab(held.light(straight + held.lifted(straight, levels, offset()) / levels));
         return table_entry(entries, nearest_entry(colors, [&](const uint at) { return metal::distance_squared(seen, perceived(at).rgb); })).rgb;
     };
     const auto mixed = [&] {
@@ -44,7 +43,7 @@ template <bool Leveled>
         };
         metal::array<Part, most> parts;
         const uint count = metal::min(held.mixture, most);
-        const float3 goal = held.curve(straight);
+        const float3 goal = held.light(straight);
         fold(Steps<most>(count), float3(0.0F), [&](const uint part, const float3 owed) {
             const float3 seen = rgb_to_oklab(goal + held.amount * owed);
             const uint entry = nearest_entry<palette_limit_cached>(metal::min(colors, uint(palette_limit_cached)), [&](const uint at) { return metal::distance_squared(seen, perceived(at).rgb); });
@@ -65,28 +64,24 @@ template <bool Leveled>
     output.write(color.a > 0.0F ? mapped() : color, position);
 }
 
-INSTANTIATE("imaging_dithered", kernel, color_dithered, true);
-INSTANTIATE("palette_mapped", kernel, color_dithered, false);
-
 // --- [ERROR_DIFFUSION]
 
-template <typename Weight>
-[[gnu::always_inline]] static inline auto diffuse_tile(const metal::texture2d<float, metal::access::write> output,
-    const metal::texture2d<float, metal::access::read> input,
-    const metal::texture2d<float, metal::access::read> entries,
-    threadgroup metal::packed_float3* const carry,
-    threadgroup float4 (&cached)[palette_limit_cached],
-    const uint2 group,
-    const Worker worker,
-    const Quantized held,
-    const uint2 reach,
-    const Weight weight) -> void {
-    const Code_curve curve = held.curve;
+[[kernel, required_threads_per_threadgroup(dither_tile_rows, 1, 1)]] void imaging_diffused(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::read> input [[texture(1)]],
+    metal::texture2d<float, metal::access::read> entries [[texture(2)]],
+    constant imaging_diffusion& diffusion [[buffer(0)]],
+    threadgroup metal::packed_float3* const carry [[threadgroup(0)]],
+    const uint2 group [[threadgroup_position_in_grid]],
+    const uint lane [[thread_index_in_threadgroup]]) {
+    threadgroup float4 cached[palette_limit_cached];
+    const Worker worker{lane, dither_tile_rows};
+    const Quantized held = diffusion.rounding;
+    const uint2 reach(diffusion.columns, diffusion.rows);
     const bool open = metal::is_null_texture(entries);
     const uint colors = open ? 0U : table_size(entries);
-    each_share<palette_limit_cached>(metal::min(colors, uint(palette_limit_cached)), worker, [&](const uint at) { cached[at] = float4(rgb_to_oklab(curve(table_entry(entries, at).rgb)), 0.0F); });
+    each_share<palette_limit_cached>(metal::min(colors, uint(palette_limit_cached)), worker, [&](const uint at) { cached[at] = float4(rgb_to_oklab(held.light(table_entry(entries, at).rgb)), 0.0F); });
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    const metal::float2x3 limits(curve(float3(0.0F)), curve(float3(1.0F)));
+    const metal::float2x3 limits(held.light(float3(0.0F)), held.light(float3(1.0F)));
     const auto matched = [&](const float3 light) {
         const float3 seen = rgb_to_oklab(light);
         return table_entry(entries, nearest_entry<palette_limit_cached>(colors, [&](const uint at) { return metal::distance_squared(seen, cached[at].rgb); })).rgb;
@@ -107,9 +102,9 @@ template <typename Weight>
         const float4 source = input.read(at);
         const float coverage = association(source.a);
         const auto rounded = [&] {
-            const float3 light = metal::clamp(curve(metal::saturate(source.rgb / coverage)) + float3(carry[slot(local)]) / coverage, limits[0], limits[1]);
-            const float3 entry = open ? quantized(curve.encoded(light), held.max_code, float3(0.0F), curve) : matched(light);
-            return coverage * metal::float2x3(entry, light - curve(entry));
+            const float3 light = metal::clamp(held.light(metal::saturate(source.rgb / coverage)) + float3(carry[slot(local)]) / coverage, limits[0], limits[1]);
+            const float3 entry = open ? quantized(transfer_encoded(light, held.curve), held.max_code, float3(0.0F), [&](const float3 code) { return held.light(code); }) : matched(light);
+            return coverage * metal::float2x3(entry, light - held.light(entry));
         };
         const metal::float2x3 coded = source.a > 0.0F ? rounded() : metal::float2x3(source.rgb, float3(0.0F));
         const float3 error = held.amount * coded[1];
@@ -120,7 +115,7 @@ template <typename Weight>
             const uint first = step.y == 0U ? before + 1U : metal::subsat(before, local.x);
             const auto spread = [&] {
                 threadgroup metal::packed_float3& target = carry[slot(local + step - uint2(before, 0U))];
-                target = metal::packed_float3(float3(target) + error * weight(tap));
+                target = metal::packed_float3(float3(target) + error * diffusion.weights[tap]);
             };
             (step.x >= first && step.x < size.x + before - local.x) ? spread() : void();
         });
@@ -130,31 +125,4 @@ template <typename Weight>
         each_share<1U>(metal::subsat(metal::min(size.y, step / lag + 1U), first), worker, [&](const uint row) { placed(uint2(step - lag * (first + row), first + row)); });
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     });
-}
-
-[[kernel, required_threads_per_threadgroup(dither_tile_rows, 1, 1)]] void imaging_diffused(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> input [[texture(1)]],
-    metal::texture2d<float, metal::access::read> entries [[texture(2)]],
-    constant imaging_diffusion& diffusion [[buffer(0)]],
-    threadgroup metal::packed_float3* const carry [[threadgroup(0)]],
-    const uint2 group [[threadgroup_position_in_grid]],
-    const uint lane [[thread_index_in_threadgroup]]) {
-    threadgroup float4 cached[palette_limit_cached];
-    const auto weight = [&](const uint tap) { return diffusion.weights[tap]; };
-    diffuse_tile(output, input, entries, carry, cached, group, {lane, dither_tile_rows}, diffusion.rounding, uint2(diffusion.columns, diffusion.rows), weight);
-}
-
-[[kernel, required_threads_per_threadgroup(dither_tile_rows, 1, 1)]] void diffused(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> input [[texture(1)]],
-    metal::texture2d<float, metal::access::read> entries [[texture(2)]],
-    constant Quantized& settings [[buffer(0)]],
-    threadgroup metal::packed_float3* const carry [[threadgroup(0)]],
-    const uint2 group [[threadgroup_position_in_grid]],
-    const uint lane [[thread_index_in_threadgroup]]) {
-    threadgroup float4 weights[palette_limit_weights];
-    threadgroup float4 cached[palette_limit_cached];
-    const Worker worker{lane, dither_tile_rows};
-    const auto table = cached_table(weights, settings.dither.weights, worker);
-    const auto weight = [&](const uint tap) { return table(tap).x; };
-    diffuse_tile(output, input, entries, carry, cached, group, worker, settings, texture_extent(settings.dither.weights), weight);
 }

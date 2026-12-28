@@ -398,7 +398,7 @@ extension ColorStep {
 
     public static func quantized(
         levels: Float = 6, amount: Float = 0.85, by pattern: Dither_parameters = .init(.threshold_code_sequence, period: 1), thresholds: ColorTable = .empty, evenness: Float = 0, keptHue: Float = 0,
-        curve: Code_curve = .sRGB, in space: imaging_working_space = .stored, _ members: FieldMember<Quantized>...
+        curve: shading_transfer = .sRGB, in space: imaging_working_space = .stored, _ members: FieldMember<Quantized>...
     ) -> Self {
         let record = Quantized(
             max_code: min(max(levels, 2), 65_536) - 1, amount: max(amount, 0), evenness: min(max(evenness, 0), 1), kept_hue: min(max(keptHue, 0), 1), curve: curve, mixture: 0, dither: pattern)

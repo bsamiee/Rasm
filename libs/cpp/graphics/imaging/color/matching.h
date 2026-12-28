@@ -25,14 +25,6 @@ extern "C" {
 
 enum { match_bins = 256U, imaging_match_regions = 8U, imaging_match_references = 16U };
 
-typedef struct Color_match_round {
-    uint32_t round MEANING("Directions matched so far. The first starts from the picture as it is");
-    uint32_t seed SEED("Set of directions and sample places");
-    float adaptation MEANING("Share of the difference closed along each direction, 0 to 1");
-    float span MEANING("Oklab distance from gray the histograms reach");
-    float clipping MEANING("Light at which a channel stops recording. Clipped pixels are left out, as their color is unknown");
-} Color_match_round;
-
 typedef struct SUBJECT(color) Color_match {
     float strength PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the whole match applied");
     float tone PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of light and contrast taken from the reference");
@@ -72,7 +64,6 @@ typedef struct imaging_match_row {
     uint32_t anchors;
 } imaging_match_row;
 
-static_assert(sizeof(Color_match_round) == 20U && alignof(Color_match_round) == 4U);
 static_assert(sizeof(Color_match) == 44U && alignof(Color_match) == 4U);
 static_assert(sizeof(imaging_match_fit) == 32U && sizeof(imaging_match_round) == 36U && sizeof(imaging_match_pass) == 8U);
 static_assert(sizeof(imaging_match_row) == 52U && alignof(imaging_match_row) == 4U);

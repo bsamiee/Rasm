@@ -44,11 +44,6 @@ INSTANTIATE("difference", stitchable, color_step, difference_applied, metal_pixe
     output.write(color_run(input.read(position), position, texture_extent(output), steps), position);
 }
 
-[[kernel]] void image_first_channel(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> input [[texture(1)]]) {
-    const uint2 position = grid_position();
-    output.write(float4(float3(input.read(position).r), 1.0F), position);
-}
-
 [[kernel]] void depth_meters(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> depth [[texture(1)]], constant shading_camera_depth& coding [[buffer(0)]]) {
     const uint2 position = grid_position();
