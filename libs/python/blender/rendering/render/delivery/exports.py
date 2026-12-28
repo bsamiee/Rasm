@@ -145,7 +145,7 @@ class Layering(msgspec.Struct, frozen=True, kw_only=True):
                 .map(lambda _: Finished.wrote((target,)))
             )
 
-        return Operator.of(Sheet, condition=IDLE, invoke=SaveFile[Sheet](extensions=lambda _: (".tif",)), options=frozenset(), key=f"export_{self.key}")(exported)
+        return Operator.of(Sheet, condition=IDLE, invoke=SaveFile[Sheet](extensions=(".tif",)), options=frozenset(), key=f"export_{self.key}")(exported)
 
 
 class Export(msgspec.Struct, frozen=True, kw_only=True, dict=True):
@@ -159,13 +159,14 @@ class Export(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def linear(self) -> Operator[CameraView]:
         """Command writing the scene-linear render as DNG."""
-        return Operator.of(CameraView, condition=IDLE, invoke=SaveFile[CameraView](extensions=lambda _: (".dng",)), options=frozenset(), label="Export DNG")(self.export_dng)
+        return Operator.of(CameraView, condition=IDLE, invoke=SaveFile[CameraView](extensions=(".dng",)), options=frozenset(), label="Export DNG")(self.export_dng)
 
     @cached_property
     def still(self) -> Operator[Still]:
         """Command writing the render or Viewer image with chosen encoding."""
 
-        def seeded(properties: Still, _event: bpy.types.Event, _addon: Addon) -> Mapping[str, Value]:
+        def seeded(call: Call[Still], _event: bpy.types.Event) -> Mapping[str, Value]:
+            properties = call.properties
             writer, depth = properties.writer, Depth[properties.depth]
             return {
                 "display": PyOpenColorIO.GetCurrentConfig().getDefaultDisplay(),

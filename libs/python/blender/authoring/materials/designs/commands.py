@@ -271,7 +271,7 @@ def edit_material_design(call: Call) -> Outcome[OperatorResult]:
 # --- [FILES]
 
 
-@Operator.of(condition=ACTIVE_OBJECT & Offered(), invoke=OpenFiles(extensions=lambda _: (_SUFFIX,)), icon="FILE_FOLDER")
+@Operator.of(condition=ACTIVE_OBJECT & Offered(), invoke=OpenFiles(extensions=(_SUFFIX,)), icon="FILE_FOLDER")
 def open_material_design(call: Call) -> Outcome[OperatorResult]:
     """Opens a design file on the active object as a new material, its stages and fields as nodes and its chains as shared designs."""
     path = call.paths[0]
@@ -279,7 +279,7 @@ def open_material_design(call: Call) -> Outcome[OperatorResult]:
     return opened.bind(lambda design: active_item(call.context).bind(lambda item: MaterialDesign.place(call.context, item, design, name=label(path.stem)))).map(lambda _: Finished())
 
 
-@Operator.of(condition=Offered(), invoke=SaveFile(extensions=lambda _: (_SUFFIX,)), icon="FILE_TICK")
+@Operator.of(condition=Offered(), invoke=SaveFile(extensions=(_SUFFIX,)), icon="FILE_TICK")
 def save_material_design(call: Call) -> Outcome[OperatorResult]:
     """Writes the design of the active material to a file that states every value, painted images beside it."""
     tree = MaterialDesign.active(call.context).bind(lambda design: design.required)

@@ -275,7 +275,7 @@ lens_distortion: Final = CompositorEffect(
             synonyms=("color fringe", "purple fringe", "dispersion", "ca", "rgb split"),
         ),
     ),
-    registers=(Operator(form=EffectForm, run=export_st_map, invoke=SaveFile[EffectForm](extensions=lambda _: (".exr",)), options=frozenset()),),
+    registers=(Operator(form=EffectForm, run=export_st_map, invoke=SaveFile[EffectForm](extensions=(".exr",)), options=frozenset()),),
 )
 vignette: Final = CompositorEffect(Vignette, category="Camera & Lens", synonyms=("dark corners", "edge falloff", "vignetting", "light falloff"))
 

@@ -14,7 +14,7 @@ from expression.collections import seq
 import msgspec
 
 from rasm.addons.lifecycle.resources import Resource
-from rasm.addons.operators.operator import Body
+from rasm.addons.operators.operator import Body, Call, Draw
 from rasm.addons.registration.classes import Interface
 from rasm.addons.registration.declarations import Declarations
 from rasm.addons.registration.lifetimes import FILE_CHANGING, hook_draw
@@ -98,16 +98,16 @@ class Press(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATORS]
 
 
-class Tick[S](msgspec.Struct, frozen=True, kw_only=True):
+class Tick[S, T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True):
     """Step taken every `interval` seconds, with the seconds since the start. Returning Nothing finishes the operator."""
 
     interval: float
-    body: Callable[[bpy.types.Context, S, float], Outcome[Option[S]]]
+    body: Callable[[Call[T], S, float], Outcome[Option[S]]]
     progress: Callable[[S], float] | None = None
 
 
 @dataclass(slots=True, kw_only=True)
-class _Run[S]:
+class _Run[S, T: bpy.types.PropertyGroup]:
     initial: S
     state: S
     manager: bpy.types.WindowManager
@@ -116,7 +116,7 @@ class _Run[S]:
     area: bpy.types.Area | None
     region: bpy.types.Region | None
     press: Press
-    timer: tuple[Tick[S], bpy.types.Timer] | None = None
+    timer: tuple[Tick[S, T], bpy.types.Timer] | None = None
     text: Option[str] = NOTHING
     elapsed: float = 0.0
     snapped: bool = False
@@ -130,7 +130,7 @@ class _Run[S]:
             and (cursor_region or self.region is None or self.region == context.region)
         )
 
-    def restore(self, context: bpy.types.Context, restore: Callable[[bpy.types.Context, S], Outcome[None]], /) -> Outcome[None]:
+    def restore(self, context: bpy.types.Context, restore: Callable[[S], Outcome[None]], /) -> Outcome[None]:
         match next((window for window in self.manager.windows if window == self.window), None):
             case None:
                 return Ok(None)
@@ -138,33 +138,34 @@ class _Run[S]:
                 area = next((area for area in (*window.screen.areas, *window.global_areas) if area == self.area), None)
                 region = next((region for region in area.regions if region == self.region), None) if area is not None else None
                 with context.temp_override(window=window, area=area, region=region):
-                    return restore(context, self.initial)
+                    return restore(self.initial)
 
 
-class Modal[S](msgspec.Struct, frozen=True, kw_only=True):
+class Modal[S, T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True):
     """Gesture that runs an operator when it is confirmed and restores the start when it is cancelled.
 
     A gesture that grabs the pointer keeps every key to itself, as Blender's own do. The others leave keys they do not use to Blender.
     Undo, redo and another file end it without the restore, as they replace the data it would restore.
-    `begin` returns the state the gesture works on. `preview` shows each movement and returns the status text, `event` handles raw events in its place.
+    Each function reads the `Call` of the operator, its context the one of the event.
+    `begin` returns the state the gesture works on. `preview` shows each movement and returns the status text, `event` handles raw events in its place, and `status` draws in the status bar.
     `release` runs after either ending, and also when the add-on is disabled or the window closes.
     """
 
-    begin: Callable[[bpy.types.Context, Travel], Outcome[S]]
+    begin: Callable[[Call[T], Travel], Outcome[S]]
     gesture: Gesture = Gesture.TIMED
     cursor: "rna_enums.WindowCursorItems | None" = None
     use_cursor_region: bool = False
-    preview: Callable[[bpy.types.Context, S, Travel], Outcome[Option[str]]] = lambda _context, _state, _travel: Ok(NOTHING)
-    restore: Callable[[bpy.types.Context, S], Outcome[None]] = lambda _context, _state: Ok(None)
-    tick: Tick[S] | None = None
-    status: Callable[[bpy.types.UILayout, S], None] | None = None
-    event: Callable[[bpy.types.Context, S, bpy.types.Event], Outcome[tuple[S, "rna_enums.OperatorReturnItems"]]] | None = None
-    release: Callable[[S], Outcome[None]] | None = None
+    preview: Callable[[Call[T], S, Travel], Outcome[Option[str]]] = lambda _call, _state, _travel: Ok(NOTHING)
+    restore: Callable[[Call[T], S], Outcome[None]] = lambda _call, _state: Ok(None)
+    tick: Tick[S, T] | None = None
+    status: Draw[S] | None = None
+    event: Callable[[Call[T], S, bpy.types.Event], Outcome[tuple[S, "rna_enums.OperatorReturnItems"]]] | None = None
+    release: Callable[[Call[T], S], Outcome[None]] | None = None
     asks: bool = False
 
-    def classed[T: bpy.types.PropertyGroup](self, body: Body[T], base: type[bpy.types.Operator], /) -> Declarations:
+    def classed(self, body: Body[T], base: type[bpy.types.Operator], /) -> Declarations:
         """Derive the operator class with its modal callbacks, ending live gestures before the class goes."""
-        runs: dict[bpy.types.Operator, _Run[S]] = {}
+        runs: dict[bpy.types.Operator, _Run[S, T]] = {}
         cursor = self.cursor or self.gesture.cursor
         tracks = self.gesture is not Gesture.TIMED
         actions = {"CANCEL", "APPLY", "SNAP", "SNAP_OFF"} if tracks else {"CANCEL"}
@@ -174,7 +175,7 @@ class Modal[S](msgspec.Struct, frozen=True, kw_only=True):
         def bindings(context: bpy.types.Context) -> Iterator[tuple[str, bpy.types.KeyMapItem]]:
             return ((action, item) for item in active_items(context, "Standard Modal Map") if (action := str(item.propvalue)) in actions)
 
-        def hinted(run: _Run[S], header: bpy.types.Header, context: bpy.types.Context) -> None:
+        def hinted(run: _Run[S, T], header: bpy.types.Header, context: bpy.types.Context) -> None:
             if (layout := header.layout) is not None and run.workspace == context.workspace:
                 shortcuts = {action: item for action, item in reversed(tuple(bindings(context))) if action != "SNAP_OFF"} if self.event is None else {}
                 precision = next(precision_keys(context), None) if self.gesture.flags else None
@@ -184,7 +185,7 @@ class Modal[S](msgspec.Struct, frozen=True, kw_only=True):
                 ))
                 seq.iter(lambda text: layout.label(text=text))(run.text.to_list())
                 if self.status is not None:
-                    self.status(layout, run.state)
+                    self.status(layout, context, run.state, body.addon)
                 if progress is not None:
                     layout.progress(factor=progress(run.state))
 
@@ -194,9 +195,10 @@ class Modal[S](msgspec.Struct, frozen=True, kw_only=True):
                     return Ok(None)
                 case run:
                     subject = operator.bl_idname
+                    call = body.call(operator, rollback.default_value(bpy.context))
                     return accumulated((
-                        *(bpy_call(subject, run.restore, context, self.restore).bind(identity) for context in rollback.to_list()),
-                        *(bpy_call(subject, release, run.state).bind(identity) for release in option.of_optional(self.release).to_list()),
+                        *(bpy_call(subject, run.restore, context, partial(self.restore, call)).bind(identity) for context in rollback.to_list()),
+                        *(bpy_call(subject, release, call, run.state).bind(identity) for release in option.of_optional(self.release).to_list()),
                         bpy_call(subject, MODAL_STATUS[body.addon].release, operator),
                         *(bpy_call(subject, run.manager.event_timer_remove, timer) for _, timer in option.of_optional(run.timer).to_list()),
                         bpy_call(subject, redraw_status, run.window),
@@ -223,9 +225,10 @@ class Modal[S](msgspec.Struct, frozen=True, kw_only=True):
                 redraw_status(window)
                 return Ok({"RUNNING_MODAL"}) if manager.modal_handler_add(operator) else Error(Fault.of(Reason.FAILED, "WindowManager.modal_handler_add"))
 
-            return guarded(operator, context, lambda: self.begin(context, press.travel(event, snapped=False, precise=precise(context, event, pressed))).bind(attach))
+            return guarded(operator, context, lambda: self.begin(body.call(operator, context), press.travel(event, snapped=False, precise=precise(context, event, pressed))).bind(attach))
 
-        def standard(run: _Run[S], context: bpy.types.Context, event: bpy.types.Event) -> Outcome["rna_enums.OperatorReturnItems"]:
+        def standard(run: _Run[S, T], call: Call[T], event: bpy.types.Event) -> Outcome["rna_enums.OperatorReturnItems"]:
+            context = call.context
             previous, run.pressed = run.pressed, pressed_keys(run.pressed, event)
             action = next((name for name, item in bindings(context) if matches_event(item, event, previous)), None) if event.type not in motion else None
             match action:
@@ -247,10 +250,10 @@ class Modal[S](msgspec.Struct, frozen=True, kw_only=True):
                     redraw_status(run.window)
                 return "FINISHED" if action == "APPLY" else "RUNNING_MODAL"
 
-            return self.preview(context, run.state, travel).map(presented)
+            return self.preview(call, run.state, travel).map(presented)
 
         def custom(
-            handler: Callable[[bpy.types.Context, S, bpy.types.Event], Outcome[tuple[S, "rna_enums.OperatorReturnItems"]]], run: _Run[S], context: bpy.types.Context, event: bpy.types.Event
+            handler: Callable[[Call[T], S, bpy.types.Event], Outcome[tuple[S, "rna_enums.OperatorReturnItems"]]], run: _Run[S, T], call: Call[T], event: bpy.types.Event
         ) -> Outcome["rna_enums.OperatorReturnItems"]:
             def presented(answer: tuple[S, "rna_enums.OperatorReturnItems"]) -> "rna_enums.OperatorReturnItems":
                 run.state, outcome = answer
@@ -258,35 +261,39 @@ class Modal[S](msgspec.Struct, frozen=True, kw_only=True):
                     redraw_status(run.window)
                 return outcome
 
-            return handler(context, run.state, event).map(presented)
+            return handler(call, run.state, event).map(presented)
 
         consume = partial(custom, self.event) if self.event is not None else standard
 
-        def advanced(run: _Run[S], context: bpy.types.Context, event: bpy.types.Event, state: Option[S]) -> Outcome["rna_enums.OperatorReturnItems"]:
+        def advanced(run: _Run[S, T], call: Call[T], event: bpy.types.Event, state: Option[S]) -> Outcome["rna_enums.OperatorReturnItems"]:
             match state:
                 case Some(value):
                     run.state = value
                     redraw_status(run.window)
-                    return consume(run, context, event)
+                    return consume(run, call, event)
                 case _:
                     return Ok("FINISHED")
 
-        def handled(run: _Run[S], context: bpy.types.Context, event: bpy.types.Event) -> Outcome["rna_enums.OperatorReturnItems"]:
+        def handled(run: _Run[S, T], call: Call[T], event: bpy.types.Event) -> Outcome["rna_enums.OperatorReturnItems"]:
             match event.type, run.timer:
                 case "TIMER", (tick, timer) if (elapsed := timer.time_duration) != run.elapsed:
                     run.elapsed = elapsed
-                    return tick.body(context, run.state, elapsed).bind(partial(advanced, run, context, event))
+                    return tick.body(call, run.state, elapsed).bind(partial(advanced, run, call, event))
                 case "TIMER", _:
                     return Ok("PASS_THROUGH")
                 case _:
-                    return consume(run, context, event)
+                    return consume(run, call, event)
 
         def cancel(operator: bpy.types.Operator, context: bpy.types.Context) -> None:
             body.reported(operator, ended(operator, Some(context)).map(lambda _: {"CANCELLED"}))
 
         def stepped(operator: bpy.types.Operator, context: bpy.types.Context, event: bpy.types.Event) -> Outcome[set["rna_enums.OperatorReturnItems"]]:
             run = runs.get(operator)
-            result = handled(run, context, event) if run is not None and event.type != "WINDOW_DEACTIVATE" and run.presented(context, cursor_region=self.use_cursor_region) else Ok("CANCELLED")
+            result = (
+                handled(run, body.call(operator, context), event)
+                if run is not None and event.type != "WINDOW_DEACTIVATE" and run.presented(context, cursor_region=self.use_cursor_region)
+                else Ok("CANCELLED")
+            )
 
             def finished(outcome: "rna_enums.OperatorReturnItems") -> Outcome[set["rna_enums.OperatorReturnItems"]]:
                 if outcome == "FINISHED":

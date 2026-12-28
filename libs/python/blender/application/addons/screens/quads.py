@@ -151,7 +151,7 @@ def rectangle_picker[P: PickPoint](cursor: "rna_enums.WindowCursorItems", form: 
             .bind(lambda rect: pick(call, rect))
         )
 
-    return Operator(form=form, run=ran, cursor_pending=cursor, seed=lambda _properties, event, _addon: {"x": event.mouse_region_x, "y": event.mouse_region_y})
+    return Operator(form=form, run=ran, cursor_pending=cursor, seed=lambda _call, event: {"x": event.mouse_region_x, "y": event.mouse_region_y})
 
 
 def _picked(point: PickPoint, space: bpy.types.SpaceImageEditor, region: bpy.types.Region) -> Outcome[Rect]:

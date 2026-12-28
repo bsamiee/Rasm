@@ -118,7 +118,7 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
             condition=Preflight.condition,
             options=frozenset(),
             invoke=Popup[Dispatch].dialog(message=summary, fields=("scope", "frames", "tile")),
-            seed=lambda _properties, _event, _addon: option.of_optional(bpy.context.scene).map(lambda scene: {"frames": usual_frames(scene).name}).default_value({}),
+            seed=lambda call, _event: option.of_optional(call.context.scene).map(lambda scene: {"frames": usual_frames(scene).name}).default_value({}),
         )(with_service(self.bound, dispatch))
 
     def _command(self, step: "Callable[[Dispatcher, Call], Outcome[Finished] | Generator[float, None, Outcome[Finished]]]", icon: "rna_enums.IconItems") -> Operator:

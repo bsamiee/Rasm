@@ -363,7 +363,7 @@ class LayerCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             Operator(form=PassSource, run=self.add_render_pass_layer, invoke=Popup.dialog()),
             Operator(form=RecombinedSource, run=self.add_recombined_layer, invoke=Popup.dialog()),
             Operator(form=NodeKind, run=self.add_node_layer, invoke=Popup.search()),
-            Operator(run=self.add_media, invoke=OpenFiles(extensions=lambda _: suffixes)),
+            Operator(run=self.add_media, invoke=OpenFiles(extensions=suffixes)),
             *(Operator(form=LayerTarget, run=run) for run in (self.select_output, self.add_mask, self.edit_layer)),
             Operator(form=LayerEffectChoice, run=self.add_effect_to_layer, callbacks={"kind": PropertyCallbacks(items=effects)}),
         )

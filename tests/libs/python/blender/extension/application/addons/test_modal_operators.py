@@ -70,22 +70,27 @@ def _tracking(extension: Extension, window: Window, scene: bpy.types.Scene) -> G
     scene.collection.objects.link(target)
     held = _Tracking(window=window, name=target.name, travel=window.drag_threshold + 13)
 
-    def preview(_context: bpy.types.Context, start: float, travel: Travel) -> Outcome[Option[str]]:
+    def preview(_call: Call, start: float, travel: Travel) -> Outcome[Option[str]]:
         if travel.dragged:
             held.target.location.z = start + travel.dx
             held.previewed.append(travel.dx)
         return Ok(NOTHING)
 
-    def restore(_context: bpy.types.Context, start: float) -> Outcome[None]:
+    def restore(_call: Call, start: float) -> Outcome[None]:
         held.target.location.z = start
         return Ok(None)
 
-    def release(start: float) -> Outcome[None]:
+    def release(_call: Call, start: float) -> Outcome[None]:
         held.released.append(start)
         return Ok(None)
 
     gesture = Modal[float](
-        gesture=Gesture.TRACK, begin=lambda _context, _travel: Ok(held.target.location.z), preview=preview, restore=restore, status=lambda _layout, start: held.displayed.append(start), release=release
+        gesture=Gesture.TRACK,
+        begin=lambda _call, _travel: Ok(held.target.location.z),
+        preview=preview,
+        restore=restore,
+        status=lambda _layout, _context, start, _addon: held.displayed.append(start),
+        release=release,
     )
 
     @Operator.of(invoke=gesture)

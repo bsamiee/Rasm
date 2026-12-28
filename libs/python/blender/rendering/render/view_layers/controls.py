@@ -234,7 +234,7 @@ def view_layer_split(call: Call[Splitting]) -> Outcome[OperatorResult]:
     )
 
 
-def _seeded_extent(_properties: Restricting, event: bpy.types.Event, _addon: Addon) -> dict[str, Value]:
+def _seeded_extent(_call: Call[Restricting], event: bpy.types.Event) -> dict[str, Value]:
     return {"extent": (Extent.ISOLATE if event.ctrl else Extent.CHILDREN if event.shift else Extent.ONE).name}
 
 
