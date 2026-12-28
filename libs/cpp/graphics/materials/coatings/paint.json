@@ -1,20 +1,265 @@
 {
-    "material_runs": { "drips": { "spacing": 0.03, "length": 0.045, "width": 0.0055, "rise": 0.0009, "trail": 0.3, "spread": 1.5, "fall": 1.5708, "hold": 8e-5 } },
-    "material_coating": {
-        "lacquer": { "film": { "thickness": 5e-5, "leveling": 0.004, "cling": 0.6, "roughness": 0.04, "ior": 1.5 }, "strokes": { "stipple": [0.006, 0.006], "relief": 1.5e-6, "hurst": 0.8, "seed": 16 }, "seed": 16 },
-        "varnish": { "film": { "thickness": 0.00012, "leveling": 0.005, "cling": 0.35, "roughness": 0.12, "ior": 1.52 }, "pigments": { "colorants": [{ "pigment": { "color": [0.55, 0.2, 0.03], "scattering": 100.0 }, "share": 0.5 }] }, "strokes": "brush", "seed": 17 },
-        "checked_varnish": { "base": "varnish", "cracks": { "base": "stained_crazing", "network": { "walls": { "amplitude": 0.000269, "wavelength": 0.006 }, "spacing": 0.006, "length": 0.012, "aperture": 9e-5, "finest": 0.0021, "turn": 0.6, "seed": 101 } }, "cracks_depth": 7e-5 },
-        "dipped_enamel": { "base": "white_enamel", "film": { "drainage": 0.003, "gathering": 0.25 }, "runs": { "base": "drips", "width": 0.0032, "rise": 0.00035 } },
-        "whitewash": {
-            "film": { "thickness": 0.0003, "cling": 0.1, "roughness": 0.9, "ior": 1.5 },
-            "pigments": { "colorants": [{ "name": "lime", "pigment": "pigment_lime", "share": 0.4 }], "chalking": 0.9 },
-            "strokes": { "base": "brush", "bead": 0.0002, "load": 0.45, "stipple": [0.014, 0.01], "relief": 0.00025, "hurst": 0.74, "peaking": 0.3 },
-            "loss": { "fronts": { "preference": { "edge": 2.0, "reach": 0.004, "clustering": 1.0, "cluster": 0.4 }, "sites": { "spacing": 0.09, "delay": 3.0, "speed": 0.012, "speed_spread": 1.5, "raggedness": 0.6, "generations": 5 }, "seed": 18 }, "refuge": 1.5, "age": 1.4 },
-            "seed": 18
+    "material_film": {
+        "limewash": {
+            "source": "studies/evidence/masonry/coats.md 1 and 3: 55 to 100 um dry a coat, 3 to 4 coats, 78% lost in drying, 40 to 60% open pores, up to 100 um drawn into the ground, 25 um left over an arris. Width of a joint the brush works it into, and the distance it drains over, are estimates",
+            "thickness": 7.5e-5,
+            "coats": 4,
+            "shrinkage": 0.78,
+            "leveling": 0.0015,
+            "filling": 0.02,
+            "cling": 0.33,
+            "penetration": 0.0001,
+            "drainage": 0.004,
+            "gathering": 0.4,
+            "porosity": 0.5,
+            "hardness": 0.2,
+            "roughness": 0.93,
+            "ior": 1.5
         },
-        "calcified_whitewash": { "base": "whitewash", "cracks": "calcite_veins" },
+        "distemper": { "source": "Whiting bound in weak glue, open and matte. No thickness was found to be published, so 60 um a coat is an estimate", "base": "limewash", "thickness": 6e-5, "coats": 2, "shrinkage": 0.6, "filling": 0.006, "penetration": 3e-5, "gathering": 0.0, "hardness": 0.05, "roughness": 0.97 },
+        "silicate": {
+            "source": "studies/evidence/masonry/coats.md, KEIM Granital: use for each square meter alone. 60 um a coat follows from it and is an estimate",
+            "base": "limewash",
+            "thickness": 6e-5,
+            "coats": 2,
+            "shrinkage": 0.55,
+            "filling": 0.006,
+            "penetration": 0.0002,
+            "gathering": 0.0,
+            "hardness": 0.35,
+            "roughness": 0.88
+        },
+        "casein": {
+            "source": "Skimmed milk, lime and earth color in thin coats. No thickness was found to be published, so 25 um a coat is an estimate",
+            "thickness": 2.5e-5,
+            "coats": 2,
+            "shrinkage": 0.75,
+            "leveling": 0.0006,
+            "cling": 0.25,
+            "drainage": 0.0015,
+            "penetration": 2e-5,
+            "porosity": 0.2,
+            "hardness": 0.2,
+            "roughness": 0.8,
+            "ior": 1.5
+        },
+        "oil": {
+            "source": "studies/evidence/masonry/coats.md 4, House paint: 50 um dry a coat. Marks under 1 mm vanish and those over 3 mm stay",
+            "thickness": 5e-5,
+            "coats": 2,
+            "shrinkage": 0.3,
+            "leveling": 0.0015,
+            "cling": 0.4,
+            "drainage": 0.001,
+            "hardness": 0.2,
+            "roughness": 0.28,
+            "haze": 0.93,
+            "haze_spread": 0.45,
+            "ior": 1.5
+        },
+        "emulsion": {
+            "source": "studies/evidence/masonry/coats.md 4, Wall paint, rolled: 96 um wet. 38% solids by volume is an estimate",
+            "thickness": 3.6e-5,
+            "coats": 2,
+            "shrinkage": 0.62,
+            "leveling": 0.0012,
+            "cling": 0.3,
+            "drainage": 0.0012,
+            "porosity": 0.08,
+            "hardness": 0.15,
+            "roughness": 0.5,
+            "haze": 0.8,
+            "haze_spread": 0.4,
+            "ior": 1.5
+        },
+        "masonry": { "source": "Thick acrylic for rough walls, 150 um dry a coat. An estimate", "base": "emulsion", "thickness": 0.00015, "shrinkage": 0.45, "leveling": 0.002, "filling": 0.004, "roughness": 0.75, "haze": 0.3 },
+        "clear_coat": { "source": "studies/evidence/masonry/coats.md 4, Sprayed clear coat: 41 um dry in the trial", "thickness": 4.1e-5, "coats": 1, "shrinkage": 0.5, "leveling": 0.004, "cling": 0.6, "hardness": 0.25, "roughness": 0.04, "ior": 1.5 },
+        "varnish": { "source": "studies/evidence/masonry/coats.md 7: about 30 um a layer in sections of japanned wood. Index of old oil 1.52 to 1.57", "thickness": 3e-5, "coats": 4, "shrinkage": 0.4, "leveling": 0.005, "cling": 0.35, "drainage": 0.0015, "hardness": 0.2, "roughness": 0.12, "ior": 1.52 },
+        "shellac": { "source": "Rubbed on by a pad in many films of a few micrometers. An estimate", "thickness": 2.5e-6, "coats": 16, "shrinkage": 0.8, "leveling": 0.01, "cling": 0.9, "hardness": 0.2, "roughness": 0.03, "ior": 1.52 },
+        "urushi": {
+            "source": "studies/evidence/masonry/coats.md 7 gives about 30 um a layer for European japanning, the nearest relative that was measured. Index 1.53",
+            "thickness": 3e-5,
+            "coats": 2,
+            "shrinkage": 0.15,
+            "leveling": 0.012,
+            "cling": 0.35,
+            "drainage": 0.002,
+            "hardness": 0.3,
+            "roughness": 0.05,
+            "ior": 1.53
+        },
+        "powder": { "source": "Polyester powder melted to one film of 80 um, a usual thickness of its makers. An estimate", "thickness": 8e-5, "coats": 1, "leveling": 0.0012, "cling": 0.5, "hardness": 0.25, "roughness": 0.3, "ior": 1.5 },
+        "impasto": { "source": "Stiff oil laid once, 0.6 mm in the mean. An estimate", "thickness": 0.0006, "coats": 1, "shrinkage": 0.05, "leveling": 0.0003, "cling": 0.6, "hardness": 0.15, "roughness": 0.3, "ior": 1.5 }
+    },
+    "material_pigmentation": {
+        "lime": { "source": "Slaked lime at half the volume of the dry film, as its pores take the other half", "colorants": [{ "name": "lime", "pigment": "pigment_lime", "share": 0.5 }], "chalking": 0.6 },
+        "aged_lime": {
+            "source": "studies/evidence/masonry/coats.md 2, Lime-painted plaster wall: 0.658 0.597 0.497, fitted by the two-flux film to 0.669 0.577 0.507",
+            "colorants": [
+                { "name": "lime", "pigment": "pigment_lime", "share": 0.45 },
+                { "name": "yellow_ochre", "pigment": "pigment_yellow_ochre", "share": 0.0084 },
+                { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.0017 }
+            ],
+            "chalking": 0.6
+        },
+        "ochre_lime": {
+            "colorants": [
+                { "name": "lime", "pigment": "pigment_lime", "share": 0.42 },
+                { "name": "yellow_ochre", "pigment": "pigment_yellow_ochre", "share": 0.03 }
+            ],
+            "chalking": 0.6
+        },
+        "whiting": {
+            "source": "Whiting taken to scatter as lime does",
+            "colorants": [
+                { "name": "whiting", "pigment": "pigment_lime", "share": 0.5 },
+                { "name": "ultramarine", "pigment": "pigment_ultramarine", "share": 0.0004 }
+            ],
+            "chalking": 0.8
+        },
+        "cream": {
+            "colorants": [
+                { "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.15 },
+                { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.0019 },
+                { "name": "yellow_ochre", "pigment": "pigment_yellow_ochre", "share": 0.012 }
+            ]
+        },
+        "white_lead": {
+            "colorants": [
+                { "name": "lead_white", "pigment": "pigment_lead_white", "share": 0.35 },
+                { "name": "yellow_ochre", "pigment": "pigment_yellow_ochre", "share": 0.004 }
+            ],
+            "chalking": 0.35
+        },
+        "stone": {
+            "colorants": [
+                { "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.15 },
+                { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.019 },
+                { "name": "yellow_ochre", "pigment": "pigment_yellow_ochre", "share": 0.091 }
+            ],
+            "hunger": 0.5
+        },
+        "sage": {
+            "colorants": [
+                { "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.15 },
+                { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.00602 },
+                { "name": "chrome_oxide_green", "pigment": "pigment_chrome_oxide_green", "share": 0.0155 }
+            ],
+            "hunger": 0.4
+        },
+        "black": {
+            "colorants": [
+                { "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.004 },
+                { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.1 }
+            ]
+        },
+        "iron_red": { "colorants": [{ "name": "iron_oxide_red", "pigment": "pigment_iron_oxide_red", "share": 0.3 }] },
+        "yellow_clay": { "colorants": [{ "name": "yellow_ochre", "pigment": "pigment_yellow_ochre", "share": 0.35 }] },
+        "gypsum": { "source": "Whiting or gypsum taken to scatter as lime does", "colorants": [{ "name": "whiting", "pigment": "pigment_lime", "share": 0.55 }] }
+    },
+    "material_detachment": {
+        "rubbed_off": {
+            "source": "Brushing, rain and hands take a wash off its arrises first. Speeds are estimates in years",
+            "fronts": { "preference": { "edge": 2.0, "pit": -1.5, "reach": 0.004, "clustering": 1.0, "cluster": 0.4 }, "sites": { "spacing": 0.09, "delay": 60.0, "speed": 0.0006, "speed_spread": 1.5, "raggedness": 0.6, "generations": 5 }, "seed": 18 },
+            "age": 28.0,
+            "refuge": 1.5,
+            "clinging": 0.4
+        },
+        "damp_flaking": {
+            "source": "studies/evidence/masonry/coats.md 2, Lime-painted plaster wall: 26% bare, patches from 309 mm down to a few mm, islands of 2.3 to 16.3 mm. Fitted over 30 years, the speeds are not measured",
+            "fronts": { "preference": { "pit": 0.3, "moisture": 1.5, "runoff": 1.2, "reach": 0.008, "clustering": 0.9, "cluster": 0.4 }, "sites": { "spacing": 0.35, "delay": 34.0, "speed": 0.0038, "speed_spread": 1.3, "raggedness": 0.6, "generations": 5 }, "grain": 0.06, "wander": 0.004, "seed": 55 },
+            "age": 30.0,
+            "breakage": 0.5,
+            "scatter": 0.012,
+            "crazing": 0.06,
+            "key": 0.8,
+            "refuge": -0.3,
+            "clinging": 0.3
+        },
+        "weathering_off": {
+            "source": "Sun and wet lift paint from boards, from its cracks on. Speeds are estimates in years",
+            "fronts": { "preference": { "reach": 0.01, "clustering": 1.2, "cluster": 0.5 }, "sites": { "spacing": 0.3, "delay": 30.0, "speed": 0.005, "speed_spread": 1.5, "raggedness": 0.4, "generations": 5 }, "seed": 53 },
+            "age": 14.0,
+            "breakage": 0.5,
+            "scatter": 0.02,
+            "crazing": 0.05,
+            "refuge": 1.5
+        },
+        "trafficked": {
+            "source": "Tires wear a line from its high ground. Speeds are estimates in years",
+            "fronts": { "preference": { "pit": -2.0, "reach": 0.004, "clustering": 1.2, "cluster": 0.4 }, "sites": { "spacing": 0.12, "delay": 5.0, "speed": 0.012, "speed_spread": 1.5, "raggedness": 0.5, "generations": 5 }, "seed": 36 },
+            "age": 1.5,
+            "refuge": 1.5,
+            "clinging": 0.6
+        },
+        "underfilm_rust": {
+            "source": "studies/evidence/masonry/coats.md 5: 6 mm of creep a year at a scribe under epoxy by the sea, 0.5 mm with zinc. An estimate between them, inland",
+            "fronts": { "preference": { "reach": 0.01, "clustering": 1.0, "cluster": 0.5 }, "sites": { "spacing": 0.3, "delay": 18.0, "speed": 0.002, "speed_spread": 1.5, "raggedness": 0.35, "generations": 5 }, "seed": 61 },
+            "age": 10.0,
+            "breakage": 0.45,
+            "scatter": 0.006,
+            "crazing": 0.02
+        }
+    },
+    "material_runs": {
+        "drips": {
+            "source": "Scans of aerosol paint: a run narrows from 28 to 4 mm over 20 to 40 mm, and its trail is 0.7 to 1 of the drop. Spacing, height and the coat that hangs are estimates",
+            "spacing": 0.03,
+            "hold": 8e-5,
+            "length": 0.045,
+            "width": 0.0045,
+            "rise": 0.0009,
+            "trail": 0.8,
+            "spread": 1.5,
+            "fall": 1.5708
+        }
+    },
+    "material_wrinkles": { "wrinkle_finish": { "source": "Ridges 0.6 to 2 mm apart, as black instrument cases show. Depth is an estimate", "spacing": 0.0011, "depth": 7e-5 } },
+    "material_flakes": {
+        "aluminum": { "source": "studies/evidence/masonry/coats.md 7, Aluminum flake: 5 to 50 um wide", "color": [0.9, 0.91, 0.92], "edge": [0.97, 0.97, 0.98], "opacity": 1.0, "size": 3.5e-5, "cover": 0.55, "tilt": 0.09, "roughness": 0.2, "seed": 21, "shell_ior": 1.46 },
+        "coarse_aluminum": { "source": "studies/evidence/masonry/coats.md 7: glitter of 0.2 mm, wider than any car paint grade", "base": "aluminum", "size": 0.0002, "cover": 0.35, "tilt": 0.16, "roughness": 0.12, "seed": 22 },
+        "mica": { "color": [0.93, 0.92, 0.9], "edge": [1.0, 1.0, 1.0], "opacity": 0.45, "size": 2.5e-5, "cover": 0.5, "tilt": 0.12, "roughness": 0.25, "shell": 0.25, "shell_spread": 0.12, "shell_ior": 2.4, "seed": 23 },
+        "gold_powder": { "source": "studies/evidence/masonry/coats.md 7, Round gold powder for maki-e, grade A15: 10 um. Its cover is an estimate", "color": [1.0, 0.71, 0.29], "edge": [1.0, 0.93, 0.7], "opacity": 1.0, "size": 1e-5, "cover": 0.6, "tilt": 0.25, "roughness": 0.3, "seed": 24 }
+    },
+    "material_coating": {
+        "limewash": { "film": "limewash", "pigments": "lime", "strokes": "crossed_brush", "runs": { "base": "drips", "spacing": 0.12, "hold": 0.0003, "length": 0.03, "width": 0.0045, "rise": 0.00015 }, "crossing": 1.5708, "seed": 34 },
+        "whitewash": { "source": "One heavy coat of lime for a stable or a cellar, 0.3 mm. An estimate", "base": "limewash", "film": { "thickness": 0.00015, "coats": 2 }, "pigments": { "chalking": 0.9 }, "loss": "rubbed_off", "seed": 18 },
+        "calcified_whitewash": { "base": "whitewash", "cracks": { "pattern": "calcite_veins", "spacing": 2.2, "growth": 1.0, "loss": 0.022, "shrunk": 1.0 } },
+        "distemper": { "film": "distemper", "pigments": "whiting", "strokes": "brush", "crossing": 0.4, "seed": 71 },
+        "silicate": {
+            "film": "silicate",
+            "pigments": {
+                "colorants": [
+                    { "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.03 },
+                    { "name": "whiting", "pigment": "pigment_lime", "share": 0.35 },
+                    { "name": "yellow_ochre", "pigment": "pigment_yellow_ochre", "share": 0.012 },
+                    { "name": "iron_oxide_red", "pigment": "pigment_iron_oxide_red", "share": 0.003 }
+                ],
+                "chalking": 0.2
+            },
+            "strokes": "crossed_brush",
+            "crossing": 1.2,
+            "seed": 72
+        },
+        "milk_paint": {
+            "film": "casein",
+            "pigments": {
+                "colorants": [
+                    { "name": "lime", "pigment": "pigment_lime", "share": 0.3 },
+                    { "name": "ultramarine", "pigment": "pigment_ultramarine", "share": 0.03 },
+                    { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.006 },
+                    { "name": "yellow_ochre", "pigment": "pigment_yellow_ochre", "share": 0.01 }
+                ],
+                "hunger": 0.3,
+                "chalking": 0.2
+            },
+            "strokes": { "base": "brush", "dry": 0.35, "streak": 0.002 },
+            "seed": 73
+        },
+        "oil_paint": { "film": "oil", "pigments": "cream", "strokes": "brush", "seed": 31 },
+        "emulsion": { "film": "emulsion", "pigments": "sage", "strokes": "roller", "seed": 32 },
         "ochre_emulsion": {
-            "film": { "thickness": 0.00048, "leveling": 0.0012, "cling": 0.3, "roughness": 0.43, "haze": 0.55, "haze_spread": 0.24, "ior": 1.5 },
+            "base": "emulsion",
             "pigments": {
                 "colorants": [
                     { "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.12 },
@@ -23,47 +268,21 @@
                 ],
                 "chalking": 0.11
             },
-            "strokes": { "base": "roller", "stipple": [0.004, 0.005], "relief": 3.5e-5, "load": 0.09, "bead": 2e-5 },
-            "cracks": {
-                "network": {
-                    "walls": { "amplitude": 0.00158, "wavelength": 0.04, "hurst": 0.72 },
-                    "spacing": 0.09,
-                    "length": 0.16,
-                    "turn": 1.0,
-                    "spread": 0.8,
-                    "bend": 0.5,
-                    "share": 0.72,
-                    "aperture": 0.00065,
-                    "aperture_spread": 0.9,
-                    "scaling": 0.8,
-                    "zone": 0.24,
-                    "zoning": 0.8,
-                    "finest": 0.03,
-                    "division": 0.75,
-                    "maturity": 0.6,
-                    "rounding": 0.025,
-                    "sheets": 1,
-                    "ratio": 0.45,
-                    "taper": 0.5,
-                    "branches": 2,
-                    "branch_angle": 0.48,
-                    "branch_length": 0.28,
-                    "seed": 57
-                },
-                "motion": { "curl": 0.00085, "curl_reach": 0.004 },
-                "filling": { "body": { "color": [0.11, 0.076, 0.045], "roughness": 0.76, "ior": 1.48 }, "opacity": 0.55, "alteration": [0.56, 0.46, 0.34], "alteration_strength": 0.45, "alteration_reach": 0.0018, "alteration_spread": 0.5 }
-            },
-            "loss": { "fronts": "damp_plaster", "breakage": 0.18, "scatter": 0.008, "crazing": 0.035, "refuge": 0.35, "age": 0.9 },
             "seed": 58
         },
-        "red_oxide": {
-            "film": { "thickness": 5e-5, "leveling": 0.001, "cling": 0.4, "roughness": 0.65, "ior": 1.5 },
-            "pigments": { "colorants": [{ "name": "iron_oxide_red", "pigment": "pigment_iron_oxide_red", "share": 0.3 }] },
-            "loss": { "fronts": { "preference": { "reach": 0.01, "clustering": 1.0, "cluster": 0.5 }, "sites": { "spacing": 0.3, "delay": 9.0, "speed": 0.02, "speed_spread": 1.5, "raggedness": 0.35, "generations": 5 }, "seed": 61 }, "age": 1.5 },
-            "seed": 62
+        "red_oxide": { "source": "Iron oxide in oil, one coat of 50 um", "film": { "base": "oil", "coats": 1, "roughness": 0.65, "haze": 0.0 }, "pigments": "iron_red", "strokes": "brush", "seed": 62 },
+        "red_lead": { "source": "Red lead in linseed oil, one coat of 50 um", "base": "red_oxide", "film": { "roughness": 0.5 }, "pigments": { "colorants": [{ "name": "red_lead", "pigment": "pigment_red_lead", "share": 0.35 }] }, "seed": 67 },
+        "zinc_primer": {
+            "source": "Zinc dust at the usual 75 um, matte and open. An estimate",
+            "base": "red_oxide",
+            "film": { "thickness": 7.5e-5, "porosity": 0.2, "roughness": 0.8 },
+            "pigments": { "colorants": [{ "name": "zinc_dust", "pigment": { "color": [0.3, 0.31, 0.33], "scattering": 300000.0 }, "share": 0.6 }] },
+            "strokes": "spray",
+            "seed": 68
         },
         "enamel": {
-            "film": { "thickness": 0.00018, "leveling": 0.002, "cling": 0.3, "roughness": 0.42, "ior": 1.5 },
+            "source": "Alkyd over primer, 2 coats of 45 um",
+            "film": { "base": "oil", "thickness": 4.5e-5, "leveling": 0.002, "roughness": 0.42, "haze": 0.0 },
             "pigments": {
                 "colorants": [
                     { "name": "phthalo_green", "pigment": "pigment_phthalo_green", "share": 0.3 },
@@ -72,66 +291,90 @@
                 "chalking": 0.12
             },
             "strokes": "spray",
-            "cracks": {
-                "network": { "walls": { "amplitude": 0.000307, "wavelength": 0.012, "hurst": 0.8 }, "spacing": 0.018, "length": 0.026, "turn": 0.7, "spread": 0.8, "bend": 0.4, "share": 1.0, "aperture": 0.0003, "aperture_spread": 0.7, "scaling": 0.8, "finest": 0.0054, "division": 1.0, "seed": 66 },
-                "motion": { "curl": 0.0011, "curl_reach": 0.004 }
-            },
+            "cracks": { "base": "aged_paint", "depth": 0.0 },
             "blisters": { "spacing": 0.03, "share": 0.12, "radius": 0.006, "rise": 0.0009, "spread": 3.0, "mouth": 0.8, "burst": 0.2 },
-            "loss": { "fronts": { "preference": { "reach": 0.01, "clustering": 1.0, "cluster": 0.5 }, "sites": { "spacing": 0.3, "delay": 9.0, "speed": 0.02, "speed_spread": 1.5, "raggedness": 0.35, "generations": 5 }, "seed": 61 }, "breakage": 0.45, "scatter": 0.006, "crazing": 0.02, "age": 1.8 },
+            "loss": "underfilm_rust",
             "seed": 63
+        },
+        "dipped_enamel": { "source": "Drawn from a bath and hung, so it beads along its lower edge. An estimate", "base": "white_enamel", "film": { "drainage": 0.003, "gathering": 0.25 }, "runs": { "base": "drips", "width": 0.0032, "rise": 0.00035 } },
+        "lacquer": { "film": "clear_coat", "strokes": { "stipple": [0.006, 0.006], "relief": 1.5e-6, "hurst": 0.8, "seed": 16 }, "seed": 16 },
+        "varnish": { "film": "varnish", "pigments": { "source": "Resin in oil, amber at 0.1 mm. An estimate", "colorants": [{ "name": "resin", "pigment": { "color": [0.5, 0.2, 0.03], "scattering": 1500.0 }, "share": 0.5 }] }, "strokes": "brush", "seed": 17 },
+        "checked_varnish": {
+            "source": "studies/evidence/masonry/coats.md 7: old varnish of 0.12 mm in plates of about 2 mm. Their reach is an estimate",
+            "base": "varnish",
+            "film": { "coats": 6, "roughness": 0.2 },
+            "pigments": { "colorants": [{ "name": "resin", "pigment": { "color": [0.5, 0.2, 0.03], "scattering": 3000.0 } }] },
+            "cracks": { "base": "crazed_glaze", "depth": 7e-5 }
+        },
+        "japan_black": {
+            "source": "studies/evidence/masonry/coats.md 7, Japanned wood: a black layer of 3 um under dark translucent varnish of 30 um a layer, 3 to 5 of them",
+            "film": { "base": "varnish", "roughness": 0.06 },
+            "pigments": { "colorants": [{ "name": "asphalt", "pigment": { "color": [0.12, 0.02, 0.004], "scattering": 3000.0 }, "share": 0.5 }] },
+            "strokes": { "stipple": [0.006, 0.006], "relief": 1.5e-6, "hurst": 0.8, "seed": 16 },
+            "seed": 74
+        },
+        "bole": {
+            "source": "studies/evidence/masonry/coats.md 6, Bole under gold: 30 to 40 um in 3 to 5 coats",
+            "film": { "thickness": 9e-6, "coats": 4, "shrinkage": 0.7, "leveling": 0.003, "cling": 0.5, "porosity": 0.25, "hardness": 0.1, "roughness": 0.32, "ior": 1.5 },
+            "pigments": "iron_red",
+            "strokes": "brush",
+            "seed": 75
+        },
+        "gesso": {
+            "source": "studies/evidence/masonry/coats.md 6, Gesso, old altarpieces: mostly 400 to 500 um, 15 to 20 coats in shop practice. Plates and cracks after part 5",
+            "film": { "thickness": 3e-5, "coats": 15, "shrinkage": 0.5, "leveling": 0.006, "cling": 0.6, "porosity": 0.4, "hardness": 0.15, "roughness": 0.6, "ior": 1.5 },
+            "pigments": "gypsum",
+            "strokes": "brush",
+            "crossing": 1.5708,
+            "cracks": { "base": "gesso", "depth": 0.0 },
+            "seed": 76
+        },
+        "impasto": {
+            "film": "impasto",
+            "pigments": {
+                "colorants": [
+                    { "name": "lead_white", "pigment": "pigment_lead_white", "share": 0.15 },
+                    { "name": "yellow_ochre", "pigment": "pigment_yellow_ochre", "share": 0.2 }
+                ]
+            },
+            "strokes": "impasto",
+            "seed": 77
         }
     },
-    "material_flakes": {
-        "aluminum": { "color": [0.9, 0.91, 0.92], "edge": [0.97, 0.97, 0.98], "opacity": 1.0, "size": 3.5e-5, "cover": 0.55, "tilt": 0.09, "roughness": 0.2, "seed": 21, "shell_ior": 1.46 },
-        "coarse_aluminum": { "color": [0.9, 0.91, 0.92], "edge": [0.97, 0.97, 0.98], "opacity": 1.0, "size": 0.0002, "cover": 0.35, "tilt": 0.16, "roughness": 0.12, "seed": 22, "shell_ior": 1.46 },
-        "mica": { "color": [0.93, 0.92, 0.9], "edge": [1.0, 1.0, 1.0], "opacity": 0.45, "size": 2.5e-5, "cover": 0.5, "tilt": 0.12, "roughness": 0.25, "shell": 0.25, "shell_spread": 0.12, "shell_ior": 2.4, "seed": 23 }
-    },
-    "material_fronts": {
-        "damp_plaster": { "preference": { "pit": 0.6, "moisture": 1.5, "runoff": 0.4, "reach": 0.008, "clustering": 0.8, "cluster": 0.24 }, "sites": { "spacing": 0.17, "delay": 2.2, "speed": 0.044, "speed_spread": 1.35, "raggedness": 0.6, "generations": 5 }, "grain": 0.055, "wander": 0.005, "seed": 55 }
-    },
     "material_paint": {
-        "brushed": {
+        "limewash": {
+            "source": "studies/evidence/masonry/coats.md 1: four coats of lime crossed by a broad brush. The first are dragged into the joints, the last thin over the arrises",
             "coats": [
-                {
-                    "name": "color",
-                    "film": { "thickness": 7e-5, "leveling": 0.0011, "cling": 0.3, "roughness": 0.28, "haze": 0.93, "haze_spread": 0.45, "ior": 1.5 },
-                    "pigments": {
-                        "colorants": [
-                            { "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.15 },
-                            { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.019 },
-                            { "name": "yellow_ochre", "pigment": "pigment_yellow_ochre", "share": 0.091 }
-                        ],
-                        "hunger": 0.5,
-                        "chalking": 0.1
-                    },
-                    "strokes": "brush",
-                    "seed": 31
-                }
+                { "name": "base", "base": "limewash", "film": { "coats": 2 }, "pigments": "aged_lime" },
+                { "name": "top", "base": "limewash", "film": { "coats": 2 }, "strokes": { "missed": 0.08 }, "seed": 35 }
             ]
         },
-        "rolled": {
-            "coats": [
-                {
-                    "name": "color",
-                    "film": { "thickness": 0.00016, "leveling": 0.0007, "cling": 0.3, "roughness": 0.28, "haze": 0.93, "haze_spread": 0.45, "ior": 1.5 },
-                    "pigments": {
-                        "colorants": [
-                            { "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.15 },
-                            { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.00602 },
-                            { "name": "chrome_oxide_green", "pigment": "pigment_chrome_oxide_green", "share": 0.0155 }
-                        ],
-                        "hunger": 0.4
-                    },
-                    "strokes": "roller",
-                    "seed": 32
-                }
-            ]
+        "worn_limewash": {
+            "source": "studies/evidence/masonry/comparisons.md, Whitewashed brick: a veil the brick warms, 0.449 0.342 0.278, thick in the joints and thin on the arrises",
+            "coats": [{ "name": "wash", "base": "limewash", "film": { "coats": 2, "cling": 0.15 }, "pigments": "aged_lime", "strokes": { "missed": 0.15, "dry": 0.6 }, "loss": "rubbed_off" }]
         },
+        "ochre_limewash": { "base": "limewash", "coats": { "top": { "pigments": "ochre_lime" } } },
+        "flaking_limewash": {
+            "source": "studies/evidence/masonry/coats.md 2, Lime-painted plaster wall: a skin 0.07 mm thick at its edges, islands of 2 to 16 mm. Reference study: an ochre coat shows as a band of 5 to 15 mm around most losses",
+            "coats": [
+                { "name": "base", "base": "limewash", "film": { "coats": 2 }, "pigments": "ochre_lime" },
+                { "name": "middle", "base": "limewash", "film": { "coats": 2 }, "pigments": "aged_lime", "crossing": 0.8, "seed": 36 },
+                { "name": "top", "base": "limewash", "film": { "coats": 2 }, "strokes": { "missed": 0.12 }, "cracks": { "base": "slipping_coat", "depth": 0.0, "spacing": 0.35, "drying": 0.0, "shrunk": 0.6 }, "loss": { "base": "rubbed_off", "age": 12.0 }, "seed": 37 }
+            ],
+            "loss": "damp_flaking",
+            "undercoat": 0.94
+        },
+        "distemper": { "coats": [{ "name": "color", "base": "distemper" }] },
+        "silicate": { "coats": [{ "name": "color", "base": "silicate" }] },
+        "milk_paint": { "coats": [{ "name": "color", "base": "milk_paint" }] },
+        "brushed": { "coats": [{ "name": "color", "base": "oil_paint", "pigments": "stone" }] },
+        "rolled": { "coats": [{ "name": "color", "base": "emulsion" }] },
+        "masonry": { "source": "Two coats by a long nap over render or brick", "coats": [{ "name": "color", "base": "emulsion", "film": "masonry", "pigments": { "base": "cream", "chalking": 0.15 }, "strokes": "masonry_roller", "seed": 78 }] },
         "sprayed": {
             "coats": [
                 {
                     "name": "color",
-                    "film": { "thickness": 0.00011, "leveling": 0.0012, "cling": 0.4, "roughness": 0.15, "haze": 0.93, "haze_spread": 0.53, "ior": 1.5 },
+                    "film": { "base": "emulsion", "thickness": 5.5e-5, "cling": 0.4, "roughness": 0.15, "haze": 0.93, "haze_spread": 0.53 },
                     "pigments": {
                         "colorants": [
                             { "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.15 },
@@ -145,136 +388,81 @@
                 }
             ]
         },
-        "limewash": {
-            "coats": [
-                {
-                    "name": "primer",
-                    "film": { "thickness": 6.63e-5, "cling": 0.3, "roughness": 0.88, "ior": 1.5 },
-                    "pigments": {
-                        "colorants": [
-                            { "name": "lime", "pigment": "pigment_lime", "share": 0.0226 },
-                            { "name": "cadmium_orange", "pigment": "pigment_cadmium_orange", "share": 0.2248 },
-                            { "name": "iron_oxide_yellow", "pigment": "pigment_iron_oxide_yellow", "share": 0.2025 }
-                        ],
-                        "chalking": 0.85
-                    },
-                    "strokes": "brush",
-                    "seed": 34
-                },
-                {
-                    "name": "color",
-                    "film": { "thickness": 7e-6, "cling": 0.1, "roughness": 0.88, "ior": 1.5 },
-                    "pigments": {
-                        "colorants": [
-                            { "name": "lime", "pigment": "pigment_lime", "share": 0.1714 },
-                            { "name": "cadmium_orange", "pigment": "pigment_cadmium_orange", "share": 0.15 },
-                            { "name": "iron_oxide_yellow", "pigment": "pigment_iron_oxide_yellow", "share": 0.1286 }
-                        ],
-                        "chalking": 0.85
-                    },
-                    "strokes": "brush",
-                    "seed": 35
-                }
-            ]
-        },
         "road": {
+            "source": "Cold paint of 0.4 mm, sprayed in one pass",
             "coats": [
                 {
-                    "name": "color",
-                    "film": { "thickness": 0.0004, "leveling": 0.003, "cling": 0.3, "roughness": 0.6, "ior": 1.5 },
+                    "name": "line",
+                    "film": { "thickness": 0.0004, "coats": 1, "shrinkage": 0.45, "leveling": 0.003, "cling": 0.3, "hardness": 0.25, "roughness": 0.6, "ior": 1.5 },
                     "pigments": {
                         "colorants": [
                             { "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.15 },
-                            { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.0094 }
+                            { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.002 }
                         ],
                         "chalking": 0.1
                     },
                     "strokes": "spray",
-                    "loss": { "fronts": { "preference": { "pit": -2.0, "reach": 0.004, "clustering": 1.2, "cluster": 0.4 }, "sites": { "spacing": 0.12, "delay": 5.0, "speed": 0.012, "speed_spread": 1.5, "raggedness": 0.5, "generations": 5 }, "seed": 36 }, "refuge": 1.5, "age": 1.5 },
+                    "loss": "trafficked",
                     "seed": 37
                 }
             ]
         },
-        "powder": {
-            "coats": [
-                {
-                    "name": "color",
-                    "film": { "thickness": 8e-5, "leveling": 0.0012, "cling": 0.5, "roughness": 0.3, "ior": 1.5 },
-                    "pigments": {
-                        "colorants": [
-                            { "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.004 },
-                            { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.1 }
-                        ]
-                    },
-                    "strokes": { "stipple": [0.0032, 0.0032], "relief": 1.2e-5, "hurst": 0.8, "peaking": -0.4, "seed": 41 },
-                    "seed": 41
-                }
-            ]
-        },
-        "powder_textured": {
-            "coats": [
-                {
-                    "name": "color",
-                    "film": { "thickness": 0.0001, "leveling": 0.0002, "cling": 0.5, "roughness": 0.45, "ior": 1.5 },
-                    "pigments": {
-                        "colorants": [
-                            { "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.004 },
-                            { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.1 }
-                        ]
-                    },
-                    "strokes": { "stipple": [0.0009, 0.0009], "relief": 4e-5, "hurst": 0.8, "peaking": 0.8, "seed": 42 },
-                    "seed": 42
-                }
-            ]
-        },
+        "powder": { "coats": [{ "name": "color", "film": "powder", "pigments": "black", "strokes": { "stipple": [0.0032, 0.0032], "relief": 1.2e-5, "hurst": 0.8, "peaking": -0.4, "seed": 41 }, "seed": 41 }] },
+        "powder_textured": { "source": "Fine sand finish of 100 um. An estimate", "base": "powder", "coats": { "color": { "film": { "thickness": 0.0001, "leveling": 0.0002, "roughness": 0.45 }, "strokes": { "stipple": [0.0009, 0.0009], "relief": 4e-5, "peaking": 0.8, "seed": 42 }, "seed": 42 } } },
+        "wrinkle": { "base": "powder", "coats": { "color": { "film": { "thickness": 6e-5, "leveling": 0.0004, "roughness": 0.35 }, "strokes": { "relief": 0.0 }, "wrinkles": "wrinkle_finish", "seed": 79 } } },
         "metallic": {
+            "source": "studies/evidence/masonry/coats.md 4 and 7: base coat of 15 um with flakes of 35 um, clear coat of 41 um. The tint of the clear is an estimate",
             "coats": [
                 {
                     "name": "color",
-                    "film": { "thickness": 3e-5, "leveling": 0.001, "cling": 0.6, "roughness": 0.35, "ior": 1.5 },
+                    "film": { "thickness": 1.5e-5, "coats": 2, "leveling": 0.001, "cling": 0.6, "roughness": 0.35, "ior": 1.5 },
                     "pigments": {
                         "colorants": [
                             { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.1 },
                             { "name": "phthalo_blue", "pigment": "pigment_phthalo_blue", "share": 0.2 }
                         ]
                     },
-                    "seed": 43,
-                    "flakes": "aluminum"
+                    "flakes": "aluminum",
+                    "seed": 43
                 },
-                {
-                    "name": "clear",
-                    "film": { "thickness": 5e-5, "leveling": 0.004, "cling": 0.6, "roughness": 0.04, "ior": 1.5 },
-                    "pigments": { "colorants": [{ "pigment": { "color": [0.012, 0.03, 0.3], "scattering": 2000.0 }, "share": 0.2 }] },
-                    "strokes": { "stipple": [0.006, 0.006], "relief": 1.5e-6, "hurst": 0.8, "seed": 16 },
-                    "seed": 44
-                }
+                { "name": "clear", "base": "lacquer", "pigments": { "colorants": [{ "name": "dye", "pigment": { "color": [0.012, 0.03, 0.3], "scattering": 2000.0 }, "share": 0.2 }] }, "seed": 44 }
             ]
         },
-        "coarse_metallic": {
+        "candy": {
+            "source": "A dyed clear over bright flake, 2 coats. The dye is an estimate",
             "base": "metallic",
-            "coats": [
-                { "name": "color", "pigments": { "colorants": [{ "name": "ivory_black", "share": 0.2 }] }, "seed": 45, "flakes": "coarse_aluminum" },
-                { "name": "clear", "base": "lacquer" }
-            ]
+            "coats": { "color": { "pigments": { "colorants": [{ "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.02 }] } }, "clear": { "film": { "coats": 2 }, "pigments": { "colorants": [{ "name": "dye", "pigment": { "color": [0.45, 0.004, 0.006], "scattering": 6000.0 }, "share": 0.3 }] } } }
         },
-        "pearl": {
-            "coats": [
-                { "name": "color", "film": { "thickness": 5e-5, "leveling": 0.001, "cling": 0.6, "roughness": 0.4, "ior": 1.5 }, "pigments": { "colorants": [{ "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.18 }] }, "seed": 46, "flakes": "mica" },
-                { "name": "clear", "base": "lacquer" }
-            ]
-        },
+        "coarse_metallic": { "base": "metallic", "coats": { "color": { "pigments": { "colorants": [{ "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.2 }] }, "flakes": "coarse_aluminum", "seed": 45 }, "clear": { "pigments": { "colorants": [] } } } },
+        "pearl": { "base": "metallic", "coats": { "color": { "pigments": { "colorants": [{ "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.18 }] }, "flakes": "mica", "seed": 46 }, "clear": { "pigments": { "colorants": [] } } } },
+        "varnished": { "coats": [{ "name": "varnish", "base": "varnish" }] },
+        "shellac": { "source": "French polish, 40 um in all", "coats": [{ "name": "polish", "film": "shellac", "pigments": { "colorants": [{ "name": "resin", "pigment": { "color": [0.6, 0.2, 0.02], "scattering": 2500.0 }, "share": 0.5 }] }, "seed": 80 }] },
         "urushi": {
+            "source": "studies/evidence/masonry/coats.md 7: about 30 um a layer. Red ground, black and a brown clear coat over it",
             "coats": [
-                { "name": "primer", "film": { "thickness": 8e-5, "leveling": 0.004, "cling": 0.6, "roughness": 0.2, "ior": 1.53 }, "pigments": { "colorants": [{ "name": "iron_oxide_red", "pigment": "pigment_iron_oxide_red", "share": 0.3 }] }, "seed": 47 },
-                { "name": "color", "film": { "thickness": 5e-5, "leveling": 0.012, "cling": 0.35, "drainage": 0.002, "roughness": 0.05, "ior": 1.53 }, "pigments": { "colorants": [{ "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.15 }] }, "seed": 48 },
-                { "name": "clear", "film": { "thickness": 9e-5, "leveling": 0.012, "cling": 0.35, "roughness": 0.025, "ior": 1.53 }, "pigments": { "colorants": [{ "pigment": { "color": [0.3, 0.06, 0.012], "scattering": 200.0 }, "share": 0.5 }] }, "seed": 49 }
+                { "name": "ground", "film": { "base": "urushi", "roughness": 0.2 }, "pigments": "iron_red", "seed": 47 },
+                { "name": "color", "film": "urushi", "pigments": { "colorants": [{ "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.15 }] }, "seed": 48 },
+                { "name": "clear", "film": { "base": "urushi", "roughness": 0.025 }, "pigments": { "colorants": [{ "name": "lacquer", "pigment": { "color": [0.3, 0.06, 0.012], "scattering": 2500.0 }, "share": 0.5 }] }, "seed": 49 }
             ]
         },
-        "peeling_wood": {
+        "worn_urushi": { "source": "Black worn through to red at the arrises, as on old trays. Speeds are estimates", "base": "urushi", "coats": { "color": { "loss": "rubbed_off" }, "clear": { "loss": "rubbed_off" } } },
+        "japanned": {
+            "source": "studies/evidence/masonry/coats.md 7, Japanned glove box: gold and paint between 3 to 5 lacquer layers and 2 clear ones, 185 to 350 um in all",
             "coats": [
+                { "name": "black", "film": { "base": "varnish", "thickness": 3e-6, "coats": 1 }, "pigments": "black", "seed": 81 },
+                { "name": "japan", "base": "japan_black" },
+                { "name": "clear", "base": "varnish", "film": { "coats": 2, "roughness": 0.05 }, "strokes": { "stipple": [0.006, 0.006], "relief": 1.5e-6, "hurst": 0.8, "seed": 16 }, "seed": 82 }
+            ]
+        },
+        "gessoed": { "coats": [{ "name": "gesso", "base": "gesso" }] },
+        "impasto": { "coats": [{ "name": "color", "base": "impasto" }] },
+        "peeling_wood": {
+            "source": "studies/evidence/masonry/coats.md 4, Old painted trim: up to 1 mm in all coats. Lead paint over an older green, its plates curled by an uneven shrinkage",
+            "coats": [
+                { "name": "primer", "base": "red_oxide", "seed": 50 },
                 {
-                    "name": "color",
-                    "film": { "thickness": 0.00035, "leveling": 0.003, "cling": 0.3, "roughness": 0.55, "ior": 1.5 },
+                    "name": "old",
+                    "base": "oil_paint",
                     "pigments": {
                         "colorants": [
                             { "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.15 },
@@ -283,89 +471,39 @@
                         ],
                         "chalking": 0.3
                     },
-                    "strokes": { "marks": "bristles", "pass": [0.5, 0.06], "overlap": 0.1, "swing": 0.05, "feather": 0.006, "bead": 4e-5, "load": 0.2, "seed": 51 },
-                    "cracks": {
-                        "network": {
-                            "walls": { "amplitude": 0.000447, "wavelength": 0.03, "hurst": 0.9 },
-                            "spacing": 0.014,
-                            "length": 0.16,
-                            "turn": 0.2,
-                            "spread": 0.8,
-                            "bend": 0.5,
-                            "share": 1.0,
-                            "aperture": 0.0006,
-                            "aperture_spread": 0.6,
-                            "scaling": 0.7,
-                            "zone": 0.3,
-                            "zoning": 0.6,
-                            "finest": 0.0059,
-                            "division": 1.0,
-                            "seed": 52
-                        },
-                        "motion": { "curl": 0.0022, "curl_reach": 0.007 }
-                    },
-                    "loss": { "fronts": { "preference": { "reach": 0.01, "clustering": 1.2, "cluster": 0.5 }, "sites": { "spacing": 0.3, "delay": 3.0, "speed": 0.05, "speed_spread": 1.5, "raggedness": 0.4, "generations": 5 }, "seed": 53 }, "breakage": 0.5, "scatter": 0.02, "crazing": 0.05, "refuge": 1.5, "age": 1.4 },
-                    "seed": 54
-                }
-            ]
+                    "seed": 51
+                },
+                { "name": "color", "base": "oil_paint", "film": { "coats": 4, "roughness": 0.55, "haze": 0.4 }, "pigments": "white_lead", "cracks": { "base": "aged_paint", "pattern": { "network": { "length": 7.0, "turn": 0.2 } }, "depth": 0.0, "spacing": 0.3, "closest": 20.0, "curl": 0.6 }, "seed": 54 }
+            ],
+            "loss": "weathering_off",
+            "undercoat": 0.95
         },
         "peeling_plaster": {
+            "source": "studies/evidence/masonry/coats.md 2 and 4: skins of 0.07 mm, up to 0.39 mm at one step in ten. A distemper, an old emulsion and a newer one over it, let go by damp",
             "coats": [
-                {
-                    "name": "primer",
-                    "film": { "thickness": 0.0016, "leveling": 0.002, "cling": 0.3, "roughness": 0.46, "haze": 0.7, "haze_spread": 0.3, "ior": 1.5 },
-                    "pigments": {
-                        "colorants": [
-                            { "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.04 },
-                            { "name": "yellow_ochre", "pigment": "pigment_yellow_ochre", "share": 0.0443 },
-                            { "name": "raw_umber", "pigment": "pigment_raw_umber", "share": 0.0744 }
-                        ],
-                        "chalking": 0.15
-                    },
-                    "strokes": { "base": "trowel", "bead": 0.0001, "stipple": [0.008, 0.006], "relief": 0.00012, "hurst": 0.69 },
-                    "loss": { "fronts": "damp_plaster", "refuge": 0.2, "age": 0.24 },
-                    "seed": 56
-                },
-                { "name": "color", "base": "ochre_emulsion" }
-            ]
+                { "name": "primer", "base": "distemper", "pigments": "ochre_lime" },
+                { "name": "old", "base": "emulsion", "film": { "coats": 3 }, "seed": 56 },
+                { "name": "color", "base": "ochre_emulsion", "film": { "coats": 3 }, "cracks": { "base": "aged_paint", "depth": 0.0, "spacing": 0.6, "closest": 50.0, "curl": 0.6 } }
+            ],
+            "loss": { "base": "damp_flaking", "breakage": 0.6 },
+            "undercoat": 0.95
         },
         "alligatored": {
+            "source": "studies/evidence/masonry/coats.md 4, Old painted trim: up to 1 mm in all coats. A hard top over a soft ground, its cracks filled with dirt",
             "coats": [
+                { "name": "ground", "base": "oil_paint", "film": { "coats": 8 }, "pigments": "iron_red", "seed": 64 },
                 {
                     "name": "color",
-                    "film": { "thickness": 0.0014, "leveling": 0.02, "cling": 0.4, "roughness": 0.4, "haze": 0.87, "haze_spread": 0.26, "ior": 1.5 },
-                    "pigments": {
-                        "colorants": [
-                            { "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.15 },
-                            { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.019 },
-                            { "name": "yellow_ochre", "pigment": "pigment_yellow_ochre", "share": 0.091 }
-                        ],
-                        "chalking": 0.25
-                    },
-                    "cracks": {
-                        "network": {
-                            "walls": { "amplitude": 0.000783, "wavelength": 0.03, "hurst": 0.8, "ductility": 1.0 },
-                            "spacing": 0.032,
-                            "length": 0.05,
-                            "turn": 1.0,
-                            "spread": 0.7,
-                            "bend": 0.5,
-                            "share": 1.0,
-                            "aperture": 0.0032,
-                            "aperture_spread": 0.4,
-                            "scaling": 1.0,
-                            "finest": 0.01,
-                            "division": 1.0,
-                            "maturity": 0.6,
-                            "rounding": 0.05,
-                            "seed": 64
-                        },
-                        "filling": { "body": { "color": [0.045, 0.036, 0.027], "roughness": 0.9, "ior": 1.5 }, "opacity": 1.0 }
-                    },
-                    "loss": { "edge": 1.143 },
+                    "base": "oil_paint",
+                    "film": { "coats": 12, "leveling": 0.02, "roughness": 0.4, "haze": 0.87, "haze_spread": 0.26 },
+                    "pigments": { "base": "stone", "chalking": 0.25 },
+                    "strokes": { "load": 0.05 },
+                    "cracks": { "base": "alligatored_paint", "depth": 0.0 },
+                    "loss": { "edge": 1.2 },
                     "seed": 65
                 }
             ]
-        }
+        },
+        "gilt_lacquer": { "source": "studies/evidence/masonry/coats.md 7, Round gold powder for maki-e: strewn over wet lacquer and sealed", "base": "urushi", "coats": { "color": { "flakes": "gold_powder" } } }
     }
 }

@@ -10,7 +10,7 @@
                         "film": { "leveling": 0.0011 },
                         "pigments": { "hunger": 0.08 },
                         "strokes": { "stipple": [0.0032, 0.0026], "relief": 5e-6, "hurst": 1.06 },
-                        "cracks": { "network": { "share": 0.55, "aperture": 9e-5, "aperture_spread": 0.6, "finest": 0.0021 }, "motion": { "curl": 0.00014, "curl_reach": 0.0008 } },
+                        "cracks": { "pattern": { "network": { "share": 0.55, "aperture_spread": 0.6 } }, "spacing": 0.233, "loss": 0.0038, "curl": 0.6, "loosened": 5.8 },
                         "loss": { "breakage": 0.18, "scatter": 0.0012, "crazing": 0.002, "age": 0.0 }
                     }
                 }
@@ -37,17 +37,7 @@
         },
         "scored_enamel": {
             "base": "weathered_steel",
-            "paint": {
-                "coats": {
-                    "color": {
-                        "film": { "roughness": 0.72 },
-                        "pigments": { "chalking": 0.085 },
-                        "cracks": { "network": { "aperture": 0.00014 }, "motion": { "curl": 0.00035, "curl_reach": 0.0015 } },
-                        "blisters": { "share": 0.035, "rise": 0.00035, "burst": 0.08 },
-                        "loss": { "breakage": 0.06, "scatter": 0.002, "crazing": 0.004 }
-                    }
-                }
-            },
+            "paint": { "coats": { "color": { "film": { "roughness": 0.72 }, "pigments": { "chalking": 0.085 }, "cracks": { "curl": 0.3 }, "blisters": { "share": 0.035, "rise": 0.00035, "burst": 0.08 }, "loss": { "breakage": 0.06, "scatter": 0.002, "crazing": 0.004 } } } },
             "corrosion": { "system": "underfilm_steel" },
             "leaks": { "matter": { "fresh": { "color": [0.34, 0.11, 0.024] }, "aged": { "color": [0.21, 0.054, 0.009] }, "turning": 4.0 }, "run": { "length": 0.105, "width": 0.0028, "spreading": 0.018, "filling": 2.0 }, "retention": 0.0018, "thickness": 7e-6 },
             "failure": {

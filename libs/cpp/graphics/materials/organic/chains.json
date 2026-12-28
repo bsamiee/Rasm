@@ -236,7 +236,7 @@
                     "stage": "material_folding",
                     "opening": 0.6,
                     "crushing": { "base": "crushed", "size": 0.12, "count": 4, "slope": 0.1, "evenness": 0.4, "patch": 0.2, "width": 0.0008, "wear": 0.25, "seed": 14 },
-                    "companions": { "length": 0.026, "length_spread": 0.8, "width": 0.0006, "width_spread": 0.6, "depth": -0.00004, "depth_spread": 0.6, "curvature_spread": 8.0, "orientation_spread": 0.1, "density": 0.3, "density_spread": 0.6, "taper": 1.0, "seed": 15 },
+                    "companions": { "length": 0.026, "length_spread": 0.8, "width": 0.0006, "width_spread": 0.6, "depth": -4e-5, "depth_spread": 0.6, "curvature_spread": 8.0, "orientation_spread": 0.1, "density": 0.3, "density_spread": 0.6, "taper": 1.0, "seed": 15 },
                     "companion_reach": 0.01,
                     "companion_wear": 0.6,
                     "stiffness": { "thickness": 0.0012, "relaxation": 0.03, "softness": 0.5, "crossing": 0.01 },
@@ -264,8 +264,13 @@
                                 ]
                             },
                             "cracks": {
-                                "network": { "walls": "grain", "spacing": 0.02, "length": 0.035, "turn": 0.5, "spread": 0.7, "bend": 0.3, "share": 0.9, "aperture": 0.00035, "aperture_spread": 0.6, "scaling": 0.8, "bias": 0.4, "zone": 0.05, "zoning": 1.2, "division": 0.85, "seed": 21, "finest": 0.0017 },
-                                "motion": { "curl": 6e-5, "curl_reach": 0.0008 }
+                                "pattern": { "network": { "walls": "grain", "spacing": 0.02, "length": 0.035, "turn": 0.5, "spread": 0.7, "bend": 0.3, "share": 0.9, "aperture_spread": 0.6, "scaling": 0.8, "bias": 0.4, "zone": 0.05, "zoning": 1.2, "division": 0.85, "seed": 21, "finest": 0.0017 } },
+                                "spacing": 0.283,
+                                "growth": 1.0,
+                                "loss": 0.0175,
+                                "shrunk": 1.0,
+                                "curl": 1.0,
+                                "loosened": 7.08
                             },
                             "loss": { "fronts": { "preference": { "reach": 0.002, "clustering": 1.4, "cluster": 0.05 }, "sites": { "spacing": 0.02, "delay": 5.0, "speed": 0.0015, "speed_spread": 1.5, "raggedness": 0.5 }, "grain": 0.01, "seed": 22 }, "breakage": 0.8, "scatter": 0.0015, "age": 1.2 },
                             "seed": 5

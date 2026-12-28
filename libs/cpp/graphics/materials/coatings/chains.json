@@ -2,42 +2,124 @@
     "chains": {
         "water_gilding": {
             "synonyms": ["burnished gilding"],
+            "source": "studies/evidence/masonry/coats.md 6: 15 to 20 coats of gesso, 3 to 5 of bole, yellow first and then red, then leaf",
             "width": 0.2,
             "stages": [
-                { "stage": "material_paint", "coats": [{ "name": "bole", "base": "red_bole" }] },
+                {
+                    "stage": "material_paint",
+                    "coats": [
+                        { "name": "gesso", "base": "gesso" },
+                        { "name": "yellow", "base": "yellow_bole", "film": { "coats": 2 } },
+                        { "name": "red", "base": "red_bole", "film": { "coats": 3 } }
+                    ]
+                },
                 { "stage": "material_metal_leaf", "base": "burnished_gold" }
             ]
         },
         "oil_gilding": {
             "synonyms": ["mordant gilding"],
+            "source": "Leaf on tacky oil over a sealed ground, which takes no burnish",
             "width": 0.2,
             "stages": [
-                { "stage": "material_paint", "coats": [{ "name": "size", "base": "oil_size" }] },
+                {
+                    "stage": "material_paint",
+                    "coats": [
+                        { "name": "primer", "base": "red_lead" },
+                        { "name": "size", "base": "oil_size" }
+                    ]
+                },
                 { "stage": "material_metal_leaf", "base": "matte_gold" }
             ]
         },
         "antique_gilding": {
-            "synonyms": ["rubbed gilding"],
+            "synonyms": ["rubbed gilding", "distressed gilding"],
+            "source": "studies/evidence/masonry/coats.md 6: 15 to 20 coats of gesso, 3 to 5 of bole, yellow first and then red, then leaf",
             "width": 0.2,
             "stages": [
-                { "stage": "material_paint", "coats": [{ "name": "bole", "base": "red_bole" }] },
-                { "stage": "material_metal_leaf", "base": "rubbed_gold" }
+                {
+                    "stage": "material_paint",
+                    "coats": [
+                        { "name": "gesso", "base": "gesso" },
+                        { "name": "yellow", "base": "yellow_bole", "film": { "coats": 2 } },
+                        { "name": "red", "base": "red_bole", "film": { "coats": 3 } }
+                    ]
+                },
+                { "stage": "material_metal_leaf", "base": "rubbed_gold" },
+                { "stage": "material_paint", "name": "toning", "coats": [{ "name": "toning", "base": "toning" }] }
             ]
         },
         "silver_gilding": {
             "synonyms": ["silver leaf"],
+            "source": "studies/evidence/masonry/coats.md 6: 15 to 20 coats of gesso, 3 to 5 of bole, yellow first and then red, then leaf",
             "width": 0.2,
             "stages": [
-                { "stage": "material_paint", "coats": [{ "name": "bole", "base": "black_bole" }] },
-                { "stage": "material_metal_leaf", "base": "silver" }
+                {
+                    "stage": "material_paint",
+                    "coats": [
+                        { "name": "gesso", "base": "gesso" },
+                        { "name": "bole", "base": "black_bole" }
+                    ]
+                },
+                { "stage": "material_metal_leaf", "base": "silver" },
+                { "stage": "material_paint", "name": "varnish", "coats": [{ "name": "varnish", "base": "varnish", "film": { "coats": 1 }, "pigments": { "colorants": [] } }] }
+            ]
+        },
+        "mecca_gilding": {
+            "synonyms": ["gilt silver", "golden varnish on silver"],
+            "source": "Silver under a yellow varnish, sold for gold",
+            "width": 0.2,
+            "stages": [
+                {
+                    "stage": "material_paint",
+                    "coats": [
+                        { "name": "gesso", "base": "gesso" },
+                        { "name": "bole", "base": "red_bole" }
+                    ]
+                },
+                { "stage": "material_metal_leaf", "base": "silver" },
+                { "stage": "material_paint", "name": "varnish", "coats": [{ "name": "varnish", "base": "gold_varnish" }] }
             ]
         },
         "dutch_metal": {
             "synonyms": ["composition leaf", "schlagmetal"],
-            "width": 0.2,
+            "source": "Brass leaf sealed with a clear coat against tarnish",
+            "width": 0.3,
             "stages": [
                 { "stage": "material_paint", "coats": [{ "name": "bole", "base": "red_bole" }] },
-                { "stage": "material_metal_leaf", "base": "composition" }
+                { "stage": "material_metal_leaf", "base": "composition" },
+                { "stage": "material_paint", "name": "clear", "coats": [{ "name": "clear", "base": "lacquer" }] }
+            ]
+        },
+        "limewashed_brick": { "synonyms": ["whitewashed brick"], "source": "studies/evidence/masonry/coats.md 1", "width": 1.0, "stages": [{ "chain": "flush_pointed_brick" }, { "stage": "material_paint", "base": "limewash" }] },
+        "worn_limewashed_brick": { "synonyms": ["old whitewashed brick"], "source": "studies/evidence/masonry/comparisons.md, Whitewashed brick", "width": 1.0, "stages": [{ "chain": "flush_pointed_brick" }, { "stage": "material_paint", "base": "worn_limewash" }] },
+        "flaking_limewashed_brick": { "synonyms": ["peeling whitewashed brick"], "source": "studies/evidence/masonry/comparisons.md, Whitewashed brick", "width": 1.0, "stages": [{ "chain": "flush_pointed_brick" }, { "stage": "material_paint", "base": "flaking_limewash" }] },
+        "flaking_limewashed_plaster": {
+            "synonyms": ["peeling lime plaster"],
+            "source": "studies/evidence/masonry/coats.md 2, Lime-painted plaster wall",
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_plaster", "base": "sand_float" },
+                { "stage": "material_paint", "base": "flaking_limewash" }
+            ]
+        },
+        "peeling_painted_plaster": {
+            "synonyms": ["peeling wall paint"],
+            "source": "studies/evidence/masonry/comparisons.md, Peeling plaster: thin coats over a sand plaster",
+            "width": 1.0,
+            "stages": [
+                { "stage": "material_plaster", "base": "sand_float" },
+                { "stage": "material_paint", "base": "peeling_plaster" }
+            ]
+        },
+        "peeling_painted_boards": {
+            "synonyms": ["peeling siding"],
+            "source": "studies/evidence/masonry/coats.md 4, Old painted trim",
+            "width": 0.5,
+            "stages": [
+                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_log", "base": "pine" },
+                { "stage": "material_tooling", "base": "planed" },
+                { "stage": "material_paint", "base": "peeling_wood" }
             ]
         }
     }
