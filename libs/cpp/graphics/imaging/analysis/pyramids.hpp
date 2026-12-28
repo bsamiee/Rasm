@@ -28,9 +28,8 @@ struct Pyramid_level {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 constexpr auto region_of(const Sample_region& region, std::uint32_t width, std::uint32_t height) -> Sample_region {
-    return (region.left | region.top | region.right | region.bottom) == 0
-               ? Sample_region{.left = 0, .top = 0, .right = static_cast<std::int32_t>(width), .bottom = static_cast<std::int32_t>(height)}
-               : region;
+    return (region.left | region.top | region.right | region.bottom) == 0 ? Sample_region{.left = 0, .top = 0, .right = static_cast<std::int32_t>(width), .bottom = static_cast<std::int32_t>(height)}
+                                                                          : region;
 }
 
 constexpr auto region_extent(const Sample_region& region) -> std::array<std::uint32_t, 2> {

@@ -33,11 +33,18 @@ static_assert(sizeof(Resized_axis) == 48U);
 
 MEANING("Texels to each side of its place that a pixel reads, where it spans so many of them") inline float resampling_reach(const imaging_resampling shape, const float breadth) {
     const float wide = breadth > 1.0F ? breadth : 1.0F;
-    return shape.filter == imaging_resampling_filter_nearest  ? 0.0F
-           : shape.filter == imaging_resampling_filter_box    ? 0.5F * breadth
-           : shape.filter == imaging_resampling_filter_linear ? wide
-           : shape.filter == imaging_resampling_filter_cubic  ? 2.0F * wide
-                                                              : static_cast<float>(shape.lobes) * wide;
+    switch (shape.filter) {
+    case imaging_resampling_filter_box:
+        return 0.5F * breadth;
+    case imaging_resampling_filter_nearest:
+        return 0.0F;
+    case imaging_resampling_filter_linear:
+        return wide;
+    case imaging_resampling_filter_cubic:
+        return 2.0F * wide;
+    case imaging_resampling_filter_lanczos:
+        return static_cast<float>(shape.lobes) * wide;
+    }
 }
 
 #ifndef __METAL_VERSION__
@@ -50,11 +57,13 @@ auto resized(scheduling::Plan& plan, scheduling::Resource picture, const imaging
 inline auto resized(scheduling::Plan& plan, scheduling::Resource picture, const scheduling_resource& content, const scheduling_resource& output) -> scheduling::Resource {
     return resized(plan,
         picture,
-        {.columns = content.extent[0],
+        imaging_resizing{
+            .columns = content.extent[0],
             .rows = content.extent[1],
             .growing = {.filter = imaging_resampling_filter_cubic, .softness = 1.0F},
             .across = metal_wrap_mode_code_clamp,
-            .down = metal_wrap_mode_code_clamp},
+            .down = metal_wrap_mode_code_clamp
+        },
         output);
 }
 

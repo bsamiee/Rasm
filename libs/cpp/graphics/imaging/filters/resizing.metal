@@ -28,8 +28,9 @@ struct Resampler {
     auto cubic(const float x) const -> float {
         const float2 bend(shape.softness, shape.overshoot);
         const float near = metal::fma(metal::fma(12.0F - metal::dot(bend, float2(9.0F, 6.0F)), x, metal::dot(bend, float2(12.0F, 6.0F)) - 18.0F), x * x, 6.0F - 2.0F * bend.x);
-        const float far = metal::fma(
-            metal::fma(metal::fma(-metal::dot(bend, float2(1.0F, 6.0F)), x, metal::dot(bend, float2(6.0F, 30.0F))), x, -metal::dot(bend, float2(12.0F, 48.0F))), x, metal::dot(bend, float2(8.0F, 24.0F)));
+        const float far = metal::fma(metal::fma(metal::fma(-metal::dot(bend, float2(1.0F, 6.0F)), x, metal::dot(bend, float2(6.0F, 30.0F))), x, -metal::dot(bend, float2(12.0F, 48.0F))),
+            x,
+            metal::dot(bend, float2(8.0F, 24.0F)));
         return x < 1.0F ? near : x < 2.0F ? far : 0.0F;
     }
 
@@ -55,9 +56,8 @@ struct Resampler {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void imaging_resize(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> picture [[texture(1)]],
-    constant Resized_axis& stated [[buffer(0)]]) {
+[[kernel]] void imaging_resize(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> picture [[texture(1)]], constant Resized_axis& stated [[buffer(0)]]) {
     const Resized_axis axis = stated;
     const uint2 position = grid_position();
     const uint2 along(1U - axis.upright, axis.upright);

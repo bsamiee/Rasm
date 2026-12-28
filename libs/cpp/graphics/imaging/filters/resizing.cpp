@@ -43,7 +43,9 @@ auto axis_of(const imaging_resizing& resizing, const scheduling_resource& output
     const auto whole = along(resizing.whole.x, resizing.whole.y);
     const auto pixels = whole != 0U ? whole : output.extent[upright];
     return {
-        .shape = count > pixels ? resizing.shrinking : count < pixels ? resizing.growing : imaging_resampling{.filter = imaging_resampling_filter_box},
+        .shape = count > pixels   ? resizing.shrinking
+                 : count < pixels ? resizing.growing
+                                  : imaging_resampling{.filter = imaging_resampling_filter_box},
         .pixels = {.encoding = {.primaries = shading_color_primaries_rec709, .transfer = resizing.pixels.encoding.transfer}, .alpha = resizing.pixels.alpha},
         .beyond = along(resizing.across, resizing.down),
         .upright = upright,
@@ -88,8 +90,9 @@ auto resized(Plan& plan, Resource picture, const imaging_resizing& resizing, con
     };
     const std::array axes{axis_of(resizing, output, 0U), axis_of(resizing, output, 1U)};
     const bool same = std::ranges::none_of(axes, changes);
-    const auto steps = axes | std::views::take(same ? 1 : 2) | std::views::filter([&](const Resized_axis& axis) { return same ? output.source == scheduling_source_caller : changes(axis); })
-                       | std::ranges::to<std::vector>();
+    const auto steps = axes | std::views::take(same ? 1 : 2) | std::views::filter([&](const Resized_axis& axis) {
+        return same ? output.source == scheduling_source_caller : changes(axis);
+    }) | std::ranges::to<std::vector>();
     const bool colored = resizing.numbers == 0U && !same;
     const auto between = plane(format_ceiling(output.format) > 0.0F ? scheduling_format_rgba16_float : scheduling_format_rgba32_float, output.extent[0], resizing.rows);
     return std::ranges::fold_left(steps, picture, [&](Resource held, const Resized_axis& axis) {
