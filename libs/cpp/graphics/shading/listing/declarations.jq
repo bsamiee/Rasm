@@ -12,6 +12,12 @@ def short($type): ltrimstr("\($type | ascii_downcase)_");
 
 def titled: gsub("_"; " ") | (.[:1] | ascii_upcase) + .[1:];
 
+def present: with_entries(select(.value != null));
+
+def measure: {measured: "NUMBER(\(.))"};
+
+def measured($type): if . == null then null elif $type == "float32" then {measured: "FLOAT(\(.))"} else . end;
+
 # --- [ANNOTATIONS]
 
 def constant: if .kind == "ConstantExpr" and (.inner[0] | (.kind | IN("FloatingLiteral", "UnaryOperator", "ParenExpr")) or (.kind == "BinaryOperator" and .type.qualType == "float")) then .inner[0] | constant
@@ -56,8 +62,19 @@ def functions($prefixes): INDEX(declared("FunctionDecl")[] | select(.storageClas
 def constants: declared("VarDecl") | map((.type.qualType | sub("^const "; "")) as $type | {type: $type, symbol: .name, source: annotations.source[0]})
     | group_by(.type) | map({key: .[0].type, value: (map({key: .symbol, value: {symbol, source}}) | from_entries)}) | from_entries;
 
+def owned($own): . as $path | any($own[]; . as $package | $path | strings | . == $package or sub("\\.json$"; ".h") == $package or startswith("\($package)/"));
+
 def family($book): . as $path | first($book.packages[] | select(. as $package | $path | strings | startswith("\($package)/"))) // null | if . == null then null else . as $package
     | $path | ltrimstr("\($package)/") | split("/")[:-1] | join("/") | if . == "" then null else . end end;
+
+# --- [FAULTS]
+
+def refused($place; $why): error("\($place) \($why)");
+
+def located($book; $place): . as $what | first((capture("^(?<place>\\w+(\\.[^ .]+)?)").place, $place) as $at | $book.stated[$at, ($at | split(".")[0])] | values) // {} | {path, line, $what};
+
+def accepted($own; faults): ([faults] | unique | map(.severity = if .path == null or (.path | owned($own)) then "error" else "warning" end)
+    | (map("\(.path // "listing.jq"):\(.line // 1): \(.severity): \(.what)\n") | add // "") as $told | if any(.[]; .severity == "error") then $told | halt_error else $told | stderr | empty end), .;
 
 # --- [MEMBERS]
 
@@ -69,38 +86,37 @@ def scalars($records; $enumerations):
         | select($lane != null and $types[$lane] != null and all(.value.fields[]; .type == $lane and .pointer == 0 and .count == null))
         | .value |= ($types[$lane] + {lanes: (.fields | length)})));
 
-def whole($scalar): if $scalar == null then {} else {
-    uint8: {least: 0, most: 255}, uint16: {least: 0, most: 65535}, uint32: {least: 0, most: 4294967295}, int32: {least: -2147483648, most: 2147483647}
-}[$scalar] // {} end;
+def whole: {uint8: {least: 0, most: 255}, uint16: {least: 0, most: 65535}, uint32: {least: 0, most: 4294967295}, int32: {least: -2147483648, most: 2147483647}};
 
-def meaning: .meaning[0] // .parameter[3] // .color[3] // .share[0] // .seed[0] // .entry[1] // .surface[0] // .word[0] // .supplied[0] // .field[0] // "";
+def meaning: .meaning[0] // .parameter[3] // .color[3] // .share[0] // .seed[0] // .entry[1] // .surface[0] // .word[0] // .supplied[0] // .field[0] // null | if . == "" then null else . end;
 
 def subject: .subject[0].symbol // null | if . == null then null else ltrimstr("parameter_subject_") end;
 
-def limits($scalar): if .share != null then {least: 0, most: null} else (.parameter // .color) as $limits
-    | if $limits == null then whole($scalar) else {unit: $limits[0].value, least: $limits[1].value, most: $limits[2].value} end
-        + (if .usual == null then {} else {usual_least: .usual[0].value, usual_most: .usual[1].value} end) end;
-
-def unstated: (.parameter // .color // .share // .supplied) == null;
+def limits($codes; $scalar): (.parameter // .color) as $limits
+    | if .share != null then {least: 0} elif $limits == null then whole[$scalar // ""] // {} else ($limits[0] | objects | {unit: .value, code: $codes[.value]}) // {} | .least = $limits[1].value | .most = $limits[2].value end
+        + (.usual | if . == null then {} else {usual_least: .[0].value, usual_most: .[1].value} end);
 
 def bare: all(.[]; .notes == {});
 
-def member($records; $enumerations; $scalars; $fields; $held): ($held and ($fields | bare)) as $operands | .name as $name | .notes as $notes | .type as $type | $records[$type] as $record | $enumerations[$type] as $enum | $scalars[$type] as $scalar
-    | (if .either then first($fields[] | .name as $choice | $enumerations[.type].cases[]? | select(.name == $name) | {path: $choice, case: $name}) // error("shares its memory, and no choice of the record names it") else null end) as $when
-    | {title: ($notes.title[0] // (.name | titled)), meaning: ($notes | meaning), subject: ($notes | subject), count, type, when: $when} + (
+def member($book; $fields; $held): ($held and ($fields | bare)) as $operands | .name as $name | .notes as $notes | .type as $type | $book.records[$type] as $record | $book.enumerations[$type] as $enum | $book.scalars[$enum.underlying? // $type] as $scalar
+    | {title: ($notes.title[0] // (.name | titled)), meaning: ($notes | meaning), subject: ($notes | subject), count, type, counts: $notes.counts[0],
+        when: (if .either then first($fields[] | .name as $choice | $book.enumerations[.type].cases[]? | select(.name == $name) | {path: $choice, case: $name}) // error("shares its memory, and no choice of the record names it") else null end)}
+    + ($notes | {supplied, share, seed, per_piece, per_surface} | map_values(values | true)) + (if .pointer == 1 or $enum != null then {} else $notes | limits($book.codes; $scalar.scalar) end) + (
         if .pointer == 1 then {kind: "rows", part: $type, count: (if .listed then null else 1 end), pointer: true}
-        elif $record.notes.slot != null then ($notes | limits(null)) + {
-            kind: $record.notes.slot[0], input: ($notes.follows | if . == null then null else {unit: .[0].value, least: .[1].value, most: .[2].value} end), lanes: (if $record.notes.slot[0] | IN("guide", "response") then if $notes.color != null then 3 else 1 end else null end),
-            part: (if $record.notes.slot[0] == "rows" then first($record.fields[] | select(.pointer == 1) | .type) else null end)}
+        elif $record.notes.slot != null then $record.notes.slot[0] as $slot | {
+            kind: $slot, input: ($notes.follows | if . == null then null else {unit: .[0].value, code: $book.codes[.[0].value], least: .[1].value, most: .[2].value} | present end), lanes: (if $slot | IN("guide", "response") then if $notes.color != null then 3 else 1 end else null end),
+            part: (if $slot == "rows" then first($record.fields[] | select(.pointer == 1) | .type) else null end)}
         elif ($record.fields // [] | map(.type)) == ["uint64_t"] then {kind: "picture"}
-        elif $enum != null then $scalars[$enum.underlying] + {kind: "choice", enumeration: $type, flags: (if $enum.flags then true else null end), cases: $enum.cases}
-        elif $scalar != null then $scalar + ($notes | limits($scalar.scalar)) + {
-            kind: (if $notes.color != null then "color" elif $notes.field != null then "field" else "number" end), lane_names: $notes.lanes, share: ($notes.share | if . then true else null end), seed: ($notes.seed | if . then true else null end),
-            per_piece: ($notes.per_piece | if . then true else null end), names: (if $notes.surface != null then "surface" elif $notes.word != null then "word" else $notes.entry[0] end)}
-            | if .scalar == "float32" and ($notes | unstated) and ($operands | not) then error("states no limits") else . end
-        elif $record != null then if $notes == {} and ($operands | not) and ($record.fields | bare and any(.[]; $scalars[.type].scalar == "float32")) then error("holds bare numbers and states no meaning") else ($notes | limits(null)) + {kind: "part", part: $type} end
+        elif $enum != null then $scalar + {kind: "choice", enumeration: $type, flags: (if $enum.flags then true else null end), cases: $enum.cases}
+        elif $scalar != null then $scalar + {part: $notes.entry[0], lane_names: $notes.lanes, kind: (first("color", "field", "surface", "word", "entry" | select($notes[.] != null)) // "number")}
+        elif $record != null then {kind: "part", part: $type}
         else error("holds a \($type), neither a scalar of parameter.h nor a record declared in full") end)
-    + (if $notes.supplied != null then {supplied: true} else {} end) + (if $notes.per_surface != null then {per_surface: true} else {} end) + (if $notes.counts != null then {counts: $notes.counts[0]} else {} end);
+    | .subject //= (if .kind == "color" then "color" elif .seed then "variation" else null end) | del(.lane)
+    | .refused = (if $name == "base" and ($operands or .supplied | not) then "has the name by which a look says what it stands on, so no look could state it"
+        elif ($notes.parameter[0] | type) == "string" then "names its unit by text, and takes a parameter_unit"
+        elif .scalar == "float32" and ([$notes[("parameter", "color", "share", "supplied")] | values] == []) and ($operands | not) then "states no limits"
+        elif .kind == "part" and $notes == {} and ($operands | not) and ($record.fields | bare and any(.[]; $book.scalars[.type].scalar == "float32")) then "holds bare numbers and states no meaning"
+        else null end) | present;
 
 def paths: split("\n") - [""];
 
@@ -108,43 +124,34 @@ def places($places): reduce ($places / "\n" | .[] | capture("^(?<path>[^:]*):(?<
     if $place.type != null then .homes[$place.type] = $place.path
     else (if $place.indent | length == 4 then .key = $place.key else . end) | .lines[$place.path][if $place.indent | length == 4 then .key else "\(.key).\($place.key)" end] = $place.line end);
 
-def stated_at($documents; $lines): reduce ($documents[] | .path as $path | .content | to_entries[] | .key as $record | ($record, (.value | objects | keys[] | "\($record).\(.)")) | {key: ., $path, line: ($lines[$path][.] // $lines[$path][$record] // 1)}) as $stated ({}; .[$stated.key] = "\($stated.path):\($stated.line)");
+def stated_at($documents; $lines): reduce ($documents[] | .path as $path | .content | to_entries[] | .key as $record | ($record, (.value | objects | keys[] | "\($record).\(.)")) | {key: ., $path, line: ($lines[$path][.] // $lines[$path][$record] // 1)}) as $stated ({}; .[$stated.key] = ($stated | {path, line}));
 
-def accepted(faults): [faults] | unique | if . == [] then . else map("\(.)\n") | add | halt_error end;
-
-def owned($book): . as $path | any($book.own[]; . as $package | $path | strings | . == $package or sub("\\.json$"; ".h") == $package or startswith("\($package)/"));
-
-def book($given; joined): {own: ($given.own | paths)} as $named | records as $records | enumerations as $enumerations | scalars($records; $enumerations) as $scalars | places($given.places) as $places
+def book($given; joined; claimed): ($given.own | paths) as $own | records as $records | enumerations as $enumerations | places($given.places) as $places
 | ($places.homes | map({key: ., value: true}) | from_entries) as $headers
-| ($given.documents | map(select($headers[.path | sub("\\.json$"; ".h")] or any(.content | keys[]; $records[.] != null)))) as $documents | {
-    records: $records,
-    enumerations: $enumerations,
-    scalars: $scalars,
-    constants: constants,
+| ($given.documents | map(select($headers[.path | sub("\\.json$"; ".h")] or any(.content | keys[]; $records[.] != null or IN(claimed[]))))) as $documents | {
+    $own, $records, $enumerations, scalars: scalars($records; $enumerations), constants: constants, codes: [$enumerations.parameter_unit.cases[].notes.ucum[0]],
     operations: [declared("FunctionDecl")[].name],
-    codes: [$enumerations.parameter_unit.cases[].notes.ucum[0]],
     homes: $places.homes,
     stated: stated_at($documents; $places.lines),
-    own: $named.own,
-    chosen: (reduce ($documents[] | select(.path | owned($named)) | .content | to_entries[]) as $stated ({}; .[$stated.key] += ($stated.value | keys? // []))),
+    chosen: (reduce ($documents[] | select(.path | owned($own)) | .content | to_entries[]) as $stated ({}; .[$stated.key] += ($stated.value | keys? // []))),
     packages: ($given.packages | paths),
     calls: ($given.calls | paths | map(capture("\\((?<key>\\w+), ?(?<value>.*)\\)$") | .value |= [scan("::(\\w+)")[]]) | from_entries),
     synonyms: ($documents | map(.content.synonyms // {}) | add // {}),
+    claims: (reduce ($documents[] | .path as $path | .content | to_entries[] | select(.key | IN(claimed[])) | {key, $path, value}) as $claim ({}; .[$claim.key] += [$claim])),
     documents: (reduce $documents[].content as $document ({}; . * $document) | with_entries(select($records[.key] != null)))
-} | .homes as $homes | .chosen as $chosen | .documents as $documents | .fields = (
+} | . as $book | .fields = (
     def members($name; $supplied): ($records[$name] // error("\($name) has no complete declaration")) as $record
-        | [$record.fields[] | .name as $field | [$documents[$name] // {} | .[] | objects | .[$field] | select(. != null)] as $stated | .listed = any($stated[]; type == "array")
-            | select(.name != "reserved" and (.type | IN("uint64_t", "size_t", "double") | not) and (.pointer == 0 or (.pointer == 1 and $records[.type] != null and $stated != []))) | (if $supplied then .notes.supplied //= [""] else . end) | . as $field
-            | {key: .name, value: (try member($records; $enumerations; $scalars; $record.fields; $documents[$name] == null) catch {refused: "\($homes[$name]):\($field.line): error: \($name).\($field.name) \(.)"})}] | from_entries;
+        | [$record.fields[] | . as $field | [$book.documents[$name] // {} | .[] | objects | .[$field.name] | values] as $stated | .listed = any($stated[]; type == "array")
+            | select(.name != "reserved" and (.type | IN("uint64_t", "size_t", "double") | not) and (.pointer == 0 or (.pointer == 1 and $records[.type] != null and $stated != []))) | (if $supplied then .notes.supplied //= [""] else . end)
+            | {key: .name, value: (try member($book; $record.fields; $book.documents[$name] == null) catch {refused: .} | if .refused then .refused = {path: $book.homes[$name], line: $field.line, what: "\($name).\($field.name) \(.refused)"} else . end)}] | from_entries;
     def reached($name; $supplied): if has($name) then . else members($name; $supplied) as $members
-        | .[$name] = $members | reduce (($members[] | select($supplied or (.supplied | not)) | .part // empty), ($documents[$name] // {} | .. | objects | .stage? | strings | select($records[.] != null))) as $part (.; reached($part; $supplied)) end;
-    (reduce ($records | to_entries[] | select(.value != null and ($chosen[.key] != null or ({name: .key, notes: .value.notes, enumerations: $enumerations} | joined))) | .key) as $name ({}; reached($name; false)))
+        | .[$name] = $members | reduce (($members[] | select(.kind != "entry" and ($supplied or (.supplied | not))) | .part // empty), ($book.documents[$name] // {} | .. | objects | .stage? | strings | select($records[.] != null))) as $part (.; reached($part; $supplied)) end;
+    (reduce ($records | to_entries[] | select(.value != null and ($book.chosen[.key] != null or ({name: .key, notes: .value.notes, $enumerations} | joined))) | .key) as $name ({}; reached($name; false)))
     | reduce ([.[][] | select(.supplied) | .part // empty] | unique[]) as $part (.; reached($part; true)))
-    | accepted(.fields[][] | .refused // empty) as $_ | .;
+    | .faults = [(.fields[][] | .refused // empty), ($book.chosen | keys[] | select(IN("$schema", "synonyms", claimed[]) or $records[.] != null | not) | $book.stated[.] + {what: "\(.) names no record of the headers beside it"})]
+    | .fields[] |= with_entries(select(.value.kind != null) | del(.value.refused));
 
 # --- [INTERFACE]
-
-def measure: {measured: "NUMBER(\(.))"};
 
 def interface($book; $prefixes; $roots; $named): functions($prefixes) as $functions
     | def vector: ($book.scalars[.].lanes // 1) > 1 and $book.records[.] == null;
