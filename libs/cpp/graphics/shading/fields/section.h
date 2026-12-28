@@ -223,7 +223,8 @@ struct Section_arc {
         const float sag = 0.25F * turned * run * leaning * whole * inverse * share;
         const float first = level + near * (heading.y + sines.x) / (heading.x + cosines.x);
         const float middle = first + 0.5F * risen - sag;
-        const float variance = metal::fdim(risen * risen / 12.0F + 0.125F * squared(turned * run * leaning) * spread, sag * sag);
+        const float bow = turned * run * leaning;
+        const float variance = metal::fdim(risen * risen / 12.0F + 0.125F * bow * bow * spread, sag * sag);
         const float steep = (metal::dot(sines, sines) + sines.x * sines.y) / 3.0F;
         return {run * float3(middle, middle * middle + variance, Section_part::hidden(steep / metal::max(1.0F - steep, FLT_EPSILON))), float2(first, sines.x), float2(first + risen, sines.y)};
     }
