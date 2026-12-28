@@ -132,8 +132,6 @@ public sealed class EditTransaction {
             from registered in IO.lift(() => _restorations.Push(new(None, recorded, created, IO.lift(() => restore(written)).Flatten())))
             select written).Uninterrupted.OnMainThread;
 
-    internal IO<T> Hold<T>(IO<T> acquire) where T : IDisposable => Scopes.Acquired(acquire).Scoped(Some(_scope));
-
     private static Option<EditTransaction> Restoring() => Optional(s_running.Value).Filter(static edit => edit._writes.IsSome && !edit._closed);
 
     // --- [OBJECTS]
