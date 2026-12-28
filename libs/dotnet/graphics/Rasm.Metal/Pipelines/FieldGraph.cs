@@ -37,11 +37,16 @@ internal sealed record FieldChain(ReadOnlyMemory<byte> Record, ReadOnlyMemory<by
 }
 
 [Description("Numbers side by side in a record that follow a field, by the bytes before them")]
-internal sealed record FieldControl(Field Field, int Offset, int Lanes) {
+internal sealed record FieldControl {
+    private FieldControl(FieldPart.Following part) => Part = part;
+
+    internal FieldPart.Following Part { get; }
     internal FieldReach Reach { get; init; }
 
-    internal static FieldControl Of<TRecord, TNumber>(FieldMember<TRecord, TNumber> member, Field field) where TRecord : unmanaged where TNumber : unmanaged
-        => new(field, Field.Offset(member), Unsafe.SizeOf<TNumber>() / sizeof(float));
+    internal static FieldControl Of<TRecord, TNumber>(FieldMember<TRecord, TNumber> member, Field field, int start = 0) where TRecord : unmanaged where TNumber : unmanaged {
+        Type number = typeof(TNumber);
+        return new(new FieldPart.Following(start + Field.Offset(member), field, number.IsEnum ? Enum.GetUnderlyingType(number) : number, Unsafe.SizeOf<TNumber>() / sizeof(float), Once: false));
+    }
 }
 
 [Description("Fields a caller reads itself, by their numbers from 1, and fields that numbers of its record follow")]
@@ -60,18 +65,18 @@ internal sealed record FieldGraph(params Seq<Field> Results) {
 
     internal Fin<FieldChain> Lowered(ReadOnlyMemory<byte> record = default)
         => Results.IsEmpty && Controls.IsEmpty ? new FieldChain(record, default, [])
-            : Fault.Unless(!Field.Ordered(Results + Controls.Map(static control => control.Field)).Exists(static field => field.Parts.Exists(static part => part is FieldPart.Showing { Resource.IsSome: true, Picture.IsNone: true })),
+            : Fault.Unless(!Field.Ordered(Results + Controls.Map(static control => control.Part.Field)).Exists(static field => field.Parts.Exists(static part => part is FieldPart.Showing { Resource.IsSome: true, Picture.IsNone: true })),
                 MetalReason.Unsupported, nameof(KernelVolume)).Bind(_ => Chained(record));
 
     private unsafe Fin<FieldChain> Chained(ReadOnlyMemory<byte> record) {
         List<object> held = [];
         List<Picture> sources = [];
         Seq<Field> results = Results.Map(static field => field.Shown).Strict();
-        List<Field> fields = [.. Field.Ordered(results + Controls.Map(static control => control.Field))];
+        List<Field> fields = [.. Field.Ordered(results + Controls.Map(static control => control.Part.Field))];
         byte[] answered = Pinned(record.Span);
         field_graph graph = new() {
             fields = Rows(toSeq(fields).Map(Node)), field_count = (nuint)fields.Count,
-            controls = Rows(Controls.Map(control => Control(new FieldPart.Following(control.Offset, control.Field, typeof(float), control.Lanes, Once: false)) with { reach = control.Reach })), control_count = (nuint)Controls.Count,
+            controls = Rows(Controls.Map(control => Control(control.Part) with { reach = control.Reach })), control_count = (nuint)Controls.Count,
             results = Rows(results.Map(Number)), result_count = (nuint)results.Count,
             added = (field_type*)Added.Types, added_count = (nuint)Added.Count,
             extent = Extent, time = Time, shutter = Shutter,
@@ -152,7 +157,7 @@ internal static class FollowedNumbers {
     extension(FieldGraph graph) {
         [Description("The graph with a number of a record that varies with a picture")]
         internal FieldGraph Following<TRecord>(VaryingNumber number, FieldMember<TRecord, float> member, int start = 0, FieldReach reach = FieldReach.Texel) where TRecord : unmanaged
-            => number.Followed.Fold(graph, (held, follows) => held with { Controls = held.Controls.Add(FieldControl.Of(member, follows) with { Offset = start + Field.Offset(member), Reach = reach }) });
+            => number.Followed.Fold(graph, (held, follows) => held with { Controls = held.Controls.Add(FieldControl.Of(member, follows, start) with { Reach = reach }) });
     }
 
     extension(BoundRecord record) {

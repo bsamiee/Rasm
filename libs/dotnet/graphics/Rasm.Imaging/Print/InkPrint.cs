@@ -4,6 +4,7 @@ using System.Numerics;
 using Rasm.Editing.Properties;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 
 namespace Rasm.Imaging.Print;
@@ -16,6 +17,7 @@ public sealed record InkPrint(
         DomainRule.Of(static (InkPrint state) => state.Toner, static state => (Copiers.Map(static copier => copier.Value) + state.Toner.ToSeq()).Distinct()),
         DomainRule.Of(static (InkPrint state) => state.Relief, static _ => EffectFiles.Picture),
         DomainRule.Of(static (InkPrint state) => state.ScreenPicture, static _ => EffectFiles.Picture),
+        DomainRule.Of(static (InkPrint state) => state.Dryness, static _ => EffectFiles.Picture),
         DomainRule.Of(static (InkPrint state) => state.Bends, static _ => EffectFiles.Picture),
         DomainRule.Of(static (InkPrint state) => state.Artwork, static _ => EffectFiles.Picture),
         DomainRule.Of(static (InkPrint state) => state.Back, static _ => EffectFiles.Picture),
@@ -84,6 +86,12 @@ public sealed record InkPrint(
     [Description("Image whose dark parts print first in every cell, in place of the drawn mark")]
     public Option<string> ScreenPicture { get; init; }
 
+    [Description("Choose a screen by the object number at each point. Zero keeps the plate's own screen and 1 takes the first other screen")]
+    public bool ObjectScreens { get; init; }
+
+    [Description("Image whose red channel gives the ink spent on every plate, from 0 for a full brush to 1 for dry")]
+    public Option<string> Dryness { get; init; }
+
     [Description("Image of shifts that push the rows of a straight screen aside, across in red and down in green, in meters")]
     public Option<string> Bends { get; init; }
 
@@ -94,7 +102,7 @@ public sealed record InkPrint(
 
     public EffectNeeds Needs
         => Clock.Reseeding + Form.Map(static guides => guides.Needs).IfNone(EffectNeeds.None)
-            + new EffectNeeds { Images = Relief.ToSeq() + ScreenPicture.ToSeq() + Bends.ToSeq() + Artwork.ToSeq() + Back.ToSeq() };
+            + new EffectNeeds { Guides = ObjectScreens ? [PlaneRole.ObjectId] : [], Images = Relief.ToSeq() + Dryness.ToSeq() + ScreenPicture.ToSeq() + Bends.ToSeq() + Artwork.ToSeq() + Back.ToSeq() };
 
     public Option<EffectReach> Reach(EffectContext context)
         => Original.IsNone && Capture.IsNone ? Printed(new Picture.Frame(), context).ToOption().Bind(sheet => sheet.Reach(context)) : None;
@@ -109,8 +117,15 @@ public sealed record InkPrint(
         Vector2 whole = context.Canvas.Point(Vector2.One) * texel;
         PrintProof followed = Form.IsSome ? Print.AlongForm() : Print;
         PrintProof print = Fitted ? followed with { Sheet = followed.Sheet.Sized(UnitsNet.Length.FromMeters(whole.X), UnitsNet.Length.FromMeters(whole.Y)) } : followed;
-        uint impression = unchecked((uint)Impression + Clock.At(context).Period);
+        (_, NodaTime.Duration time, uint period) = Clock.At(context);
+        uint impression = unchecked((uint)Impression + period);
         return from valid in Fault.Unless(width is > 0d and < double.PositiveInfinity, ImagingReason.Range, width)
+               from objects in ObjectScreens ? context.Required(PlaneRole.ObjectId).Map(Some) : Fin.Succ(Option<Picture>.None)
+               from dryness in Dryness.Traverse(context.Image).As()
+               let fields = new PlateFields {
+                   Choice = objects.Map(static picture => Field.Of(Some(picture), Sampling.Nearest).X),
+                   Dryness = dryness.Map(frame => Field.Of(Some(Laid(frame))).X),
+               }
                from pattern in ScreenPicture.Traverse(context.Image).As()
                from bends in Bends.Traverse(context.Image).As()
                from relief in Relief.Traverse(context.Image).As()
@@ -121,6 +136,8 @@ public sealed record InkPrint(
                from led in Form.IfNone(static () => new FormGuides()).Lead(sheet with {
                    Picture = original,
                    Impression = impression,
+                   Time = time,
+                   Fields = objects.IsSome || dryness.IsSome ? print.Plates.Map(_ => fields).Strict() : [],
                    Toner = Toner.Map(glass => Passed(glass, original, sheet)),
                    ScreenPicture = pattern.Map(static frame => Picture.Of(frame)),
                    Bends = bends.Map(Laid),

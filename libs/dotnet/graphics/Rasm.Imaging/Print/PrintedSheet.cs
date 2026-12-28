@@ -8,6 +8,7 @@ using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Media;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using Rasm.Imaging.Warping;
@@ -73,6 +74,30 @@ public closed record SheetCapture {
     public Picture Of(SheetSurface sheet, PixelExtent pixels, Vector2 size, uint page = 0u) => new Picture.Generated(pixels, new Printing.Captured(sheet, size, this, page));
 }
 
+[Description("Numbers of one plate that vary over the picture in meters. The plate supplies each number left out")]
+public sealed record PlateFields {
+    [Description("Screen by object number, 0 for this plate's own, 1 for the first other screen. Read in steps")]
+    public Option<Field> Choice { get; init; }
+
+    [Description("Ink spent, from a full brush at 0 to dry at 1")]
+    public Option<Field> Dryness { get; init; }
+
+    [Description("Origin of the chosen screen in meters right and down from the middle of the sheet")]
+    public Option<Field> Center { get; init; }
+
+    [Description("Direction of the chosen screen in radians")]
+    public Option<Field> Angle { get; init; }
+
+    [Description("Mark outline by number, read in steps at its middle")]
+    public Option<Field> Outline { get; init; }
+
+    [Description("Width and height in pitches at the middle of each mark")]
+    public Option<Field> Size { get; init; }
+
+    [Description("Turn in radians from the rows at the middle of each mark")]
+    public Option<Field> Turn { get; init; }
+}
+
 [Description("A picture in linear Rec.709 light printed on paper. It covers the whole printed size, given in meters")]
 public sealed record PrintedSheet(Picture Picture, PixelExtent Pixels, Vector2 Size, PrintProof Print) {
     private static readonly PixelContent s_values = new PixelContent.Values();
@@ -84,6 +109,12 @@ public sealed record PrintedSheet(Picture Picture, PixelExtent Pixels, Vector2 S
             Middle = (origin - context.Canvas.Point(Vector2.One) / 2f) * texel + size / 2f,
         };
     }
+
+    [Description("Numbers that vary, in plate order")]
+    public Seq<PlateFields> Fields { get; init; }
+
+    [Description("When the plate fields are read")]
+    public NodaTime.Duration Time { get; init; }
 
     [Description("Middle of the picture in meters from the middle of the sheet")]
     public Vector2 Middle { get; init; }

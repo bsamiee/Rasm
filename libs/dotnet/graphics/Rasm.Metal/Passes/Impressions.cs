@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Drawing;
 using System.IO.Hashing;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using Metal;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
@@ -23,28 +24,28 @@ namespace Rasm.Metal.Passes;
 internal static unsafe class Impressions {
     internal static Fin<Work> Encode(Printing field, PixelExtent extent)
         => field switch {
-            Printing.Stage { Sheet: var sheet, Wanted: var stage } => Staged(sheet, stage, extent),
-            Printing.Rows { Sheet: var sheet, Field: var solved } => Laid(sheet, First(solved)),
-            Printing.Bits bits => Exposed(bits, extent),
-            Printing.Overprints { Print: var print } => Drawn(Printed(new PrintedSheet(new Picture.Frame(), extent, Vector2.One, print), [], [imaging_print_role.chart]), extent),
+            Printing.Stage { Sheet: var sheet, Wanted: var stage } => Followed(sheet).Map(chain => Staged(sheet, chain, stage, extent)),
+            Printing.Rows { Sheet: var sheet, Field: var solved } => Followed(sheet).Map(chain => Laid(sheet, chain, First(solved))),
+            Printing.Bits bits => Followed(bits.Sheet).Map(chain => Exposed(bits, chain, extent)),
+            Printing.Overprints { Print: var print } => Drawn(Printed(new PrintedSheet(new Picture.Frame(), extent, Vector2.One, print), new(default, default, []), [], [imaging_print_role.chart]), extent),
             Printing.Captured capture => Captured(capture, extent),
             Printing.Form form => Formed(form, extent),
         };
 
     // --- [STAGES]
 
-    private static Work Staged(PrintedSheet sheet, PrintStage stage, PixelExtent extent) {
+    private static Work Staged(PrintedSheet sheet, FieldChain chain, PrintStage stage, PixelExtent extent) {
         int groups = (sheet.Print.Plates.Count + 3) / 4;
         return stage switch {
-            PrintStage.Separations => Drawn(Printed(sheet with { Window = None }, Pictured(sheet), [imaging_print_role.separations]), extent, groups),
-            PrintStage.Plates => Drawn(Printed(sheet, Plates(sheet), [imaging_print_role.edges]), extent, groups),
-            PrintStage.Impressions => Drawn(Printed(sheet, Plates(sheet), [imaging_print_role.impressions]), extent, 2 * groups),
-            PrintStage.Relief => Drawn(Printed(sheet, Plates(sheet), [imaging_print_role.relief]), extent),
-            PrintStage.Stock => Drawn(Printed(sheet, [], [imaging_print_role.bare_sheet, imaging_print_role.place, imaging_print_role.stain]), extent),
-            PrintStage.Passed => Drawn(Printed(sheet, Plates(sheet), [imaging_print_role.passed]), extent),
-            PrintStage.Surface => Drawn(Printed(sheet, Plates(sheet) + Ground(sheet), [imaging_print_role.reflectance, imaging_print_role.surface, imaging_print_role.specular, imaging_print_role.transmission]), extent),
-            PrintStage.Emission => Drawn(Printed(sheet, Plates(sheet) + Ground(sheet), [imaging_print_role.emission]), extent),
-            PrintStage.Proof => Drawn(Printed(sheet, Plates(sheet) + Ground(sheet), [imaging_print_role.sheet]), extent),
+            PrintStage.Separations => Drawn(Printed(sheet with { Window = None }, chain, Pictured(sheet), [imaging_print_role.separations]), extent, groups),
+            PrintStage.Plates => Drawn(Printed(sheet, chain, Plates(sheet), [imaging_print_role.edges]), extent, groups),
+            PrintStage.Impressions => Drawn(Printed(sheet, chain, Plates(sheet), [imaging_print_role.impressions]), extent, 2 * groups),
+            PrintStage.Relief => Drawn(Printed(sheet, chain, Plates(sheet), [imaging_print_role.relief]), extent),
+            PrintStage.Stock => Drawn(Printed(sheet, chain, [], [imaging_print_role.bare_sheet, imaging_print_role.place, imaging_print_role.stain]), extent),
+            PrintStage.Passed => Drawn(Printed(sheet, chain, Plates(sheet), [imaging_print_role.passed]), extent),
+            PrintStage.Surface => Drawn(Printed(sheet, chain, Plates(sheet) + Ground(sheet), [imaging_print_role.reflectance, imaging_print_role.surface, imaging_print_role.specular, imaging_print_role.transmission]), extent),
+            PrintStage.Emission => Drawn(Printed(sheet, chain, Plates(sheet) + Ground(sheet), [imaging_print_role.emission]), extent),
+            PrintStage.Proof => Drawn(Printed(sheet, chain, Plates(sheet) + Ground(sheet), [imaging_print_role.sheet]), extent),
         };
     }
 
@@ -71,14 +72,14 @@ internal static unsafe class Impressions {
 
     [Description("How far a proof reads around each pixel. Asking for the separations includes the pixels read for trapping")]
     internal static Fin<EffectReach> Reach(PrintedSheet sheet, PixelExtent whole)
-        => Printed(sheet, Plates(sheet), [imaging_print_role.sheet, imaging_print_role.separations]).Operation.Reach(whole, typeof(PrintedSheet));
+        => Followed(sheet).Bind(chain => Printed(sheet, chain, Plates(sheet), [imaging_print_role.sheet, imaging_print_role.separations]).Operation.Reach(whole, typeof(PrintedSheet)));
 
     // --- [ROWS]
 
     private static uint First(int field) => (uint)imaging_print_role.rows + 2u * (uint)field;
 
-    private static Work Laid(PrintedSheet sheet, uint first) {
-        (PlannedOperation operation, object settings) = Printed(sheet, Pictured(sheet) + Guides(sheet), [(imaging_print_role)first, (imaging_print_role)(first + 1u)]);
+    private static Work Laid(PrintedSheet sheet, FieldChain chain, uint first) {
+        (PlannedOperation operation, object settings) = Printed(sheet, chain, Pictured(sheet) + Guides(sheet), [(imaging_print_role)first, (imaging_print_role)(first + 1u)]);
         return new Work.Render(hash => hash.Appended((new XxHash128(), []), (settings, operation.Written, operation.Read)), (scope, node) =>
             (from made in scope.Record(operation, sheet.View.Extent)
              from planes in IO.lift(operation.Written.Traverse(role => made.Find(role).Bind(static held => held.As<IMTLTexture>()).ToFin(Fault.Of(MetalReason.Missing, (imaging_print_role)role))).As())
@@ -90,9 +91,9 @@ internal static unsafe class Impressions {
 
     // --- [PLATES]
 
-    private static Work Exposed(Printing.Bits bits, PixelExtent extent) {
+    private static Work Exposed(Printing.Bits bits, FieldChain chain, PixelExtent extent) {
         int count = bits.Sheet.Print.Plates.Count;
-        (PlannedOperation operation, object settings) = Printed(bits.Sheet, Plates(bits.Sheet).Add((imaging_print_role.labels, Stacked(bits.Labels))), [imaging_print_role.bits], Some((bits.Setter, bits.First, extent.Height / count)));
+        (PlannedOperation operation, object settings) = Printed(bits.Sheet, chain, Plates(bits.Sheet).Add((imaging_print_role.labels, Stacked(bits.Labels))), [imaging_print_role.bits], Some((bits.Setter, bits.First, extent.Height / count)));
         return Work.Draw((settings, operation.Read, count), extent, (scope, _, destination) =>
             (from size in IO.lift(PixelExtent.Validated(extent.Width, extent.Height / count))
              from planes in scope.Scratch(size, 4 * count)
@@ -138,22 +139,54 @@ internal static unsafe class Impressions {
              from made in scope.Record(stated.Operation, extent, textures.Map(static texture => new PlannedSource(Some(texture))).Strict())
              select unit).Bracket(), 4 * stack.IfNone(stated.Operation.Written.Count));
 
+    private static Fin<FieldChain> Followed(PrintedSheet sheet) {
+        FieldGraph graph = new() {
+            Extent = sheet.Size, Time = (float)sheet.Time.TotalSeconds,
+            Controls = sheet.Fields.Take(sheet.Print.Plates.Count).Map(Controls).Bind(static controls => controls).Strict(),
+        };
+        return graph.Lowered(graph.Controls.IsEmpty ? default : MemoryMarshal.AsBytes<imaging_print_plate>([
+            .. sheet.Print.Plates.Map(static plate => plate.Parameters(working: Gamut.StandardRgb)),
+        ]).ToArray());
+
+        static Seq<FieldControl> Controls(PlateFields fields, int index) {
+            return [
+                .. At(fields.Choice, static (ref imaging_print_plate plate) => ref plate.choice),
+                .. At(fields.Dryness, static (ref imaging_print_plate plate) => ref plate.press.dryness),
+                .. At(fields.Center, static (ref imaging_print_plate plate) => ref plate.screen.center),
+                .. At(fields.Angle, static (ref imaging_print_plate plate) => ref plate.screen.angle),
+                .. At(fields.Outline, static (ref imaging_print_plate plate) => ref plate.screen.mark.outline),
+                .. At(fields.Size, static (ref imaging_print_plate plate) => ref plate.screen.mark.size),
+                .. At(fields.Turn, static (ref imaging_print_plate plate) => ref plate.screen.mark.turn),
+            ];
+
+            Seq<FieldControl> At<T>(Option<Field> field, FieldMember<imaging_print_plate, T> member) where T : unmanaged
+                => field.Map(value => FieldControl.Of(member, value, index * sizeof(imaging_print_plate))).ToSeq();
+        }
+    }
+
     [Description("The operation of a print with the settings that tell it from others")]
     private static (PlannedOperation Operation, object Settings) Printed(
-        PrintedSheet sheet, Seq<(imaging_print_role Role, PlannedSource Source)> read, Seq<imaging_print_role> written, Option<(PlateSetter Setter, Point First, int Rows)> exposed = default) {
+        PrintedSheet sheet, FieldChain chain, Seq<(imaging_print_role Role, PlannedSource Source)> read, Seq<imaging_print_role> written, Option<(PlateSetter Setter, Point First, int Rows)> exposed = default) {
         (SheetView view, PrintProof print) = (sheet.View, sheet.Print);
         (float seconds, shading_motion_field field) = sheet.Motion.Map(static motion => (motion.Seconds, motion.Field)).IfNone((0f, default(shading_motion_field)));
-        return (PlannedOperation.Of(nameof(Planners.imaging_print_plan), pins => print.Parameters(
-            process_count: 0u, process_texel_size: view.TexelSize, process_center: view.Center, process_place: sheet.Middle, process_size: sheet.Size, process_paper: default,
-            process_registration: Seeded(print.Process.Registration, 0u, nameof(PrintProcess.Registration)), process_screen: Seeded(print.Process.Screen, 0u, nameof(PrintProcess.Screen)),
-            process_press: Seeded(print.Process.Press, 0u, nameof(PrintProcess.Press)), process_alternatives: 0u, process_time: 0f,
-            pins: pins, working: Gamut.StandardRgb, impression: sheet.Impression,
-            columns: (uint)sheet.Pixels.Width, rows: (uint)sheet.Pixels.Height, exposed_rows: exposed.Map(static held => (uint)held.Rows).IfNone(0u),
-            head_marks_origin: default, sheet_paper_seed: Seeded(print.Sheet.Paper.Seed, 0u, nameof(WholeSheet.Paper)),
-            interval: seconds, motion: field, time: 0f) with {
-            setter = pins.Of(exposed.Map(static held => held.Setter.Parameters(first_column: (uint)held.First.X, first_row: (uint)held.First.Y))),
-        }, written, read).Following(sheet.Motion.IsSome && print.Slack > 0f && !sheet.Rows.IsEmpty) with { Size = view.Extent },
-            (print, view, sheet.Middle, sheet.Size, sheet.Pixels, sheet.Impression, (seconds, field), exposed));
+        float time = (float)sheet.Time.TotalSeconds;
+        PrintProof stated = chain.Record.IsEmpty ? print : print with { Plates = [] };
+        return (PlannedOperation.Of(nameof(Planners.imaging_print_plan), pins => {
+            imaging_print_proof proof = stated.Parameters(
+                process_count: (uint)print.Plates.Count, process_texel_size: view.TexelSize, process_center: view.Center, process_place: sheet.Middle, process_size: sheet.Size, process_paper: default,
+                process_registration: Seeded(print.Process.Registration, 0u, nameof(PrintProcess.Registration)), process_screen: Seeded(print.Process.Screen, 0u, nameof(PrintProcess.Screen)),
+                process_press: Seeded(print.Process.Press, 0u, nameof(PrintProcess.Press)), process_alternatives: (uint)print.Screens.Count, process_time: time,
+                pins: pins, working: Gamut.StandardRgb, impression: sheet.Impression,
+                columns: (uint)sheet.Pixels.Width, rows: (uint)sheet.Pixels.Height, exposed_rows: exposed.Map(static held => (uint)held.Rows).IfNone(0u),
+                head_marks_origin: default, sheet_paper_seed: Seeded(print.Sheet.Paper.Seed, 0u, nameof(WholeSheet.Paper)),
+                interval: seconds, motion: field, time: time);
+            return proof with {
+                plates = chain.Record.IsEmpty ? proof.plates : new() { first = (imaging_print_plate*)pins.Of(chain.Record), count = (uint)print.Plates.Count },
+                fields = chain.Bytes.IsEmpty ? null : pins.Of(chain.Bytes),
+                setter = pins.Of(exposed.Map(static held => held.Setter.Parameters(first_column: (uint)held.First.X, first_row: (uint)held.First.Y))),
+            };
+        }, written, read + chain.Pictures.Map(static (picture, index) => (imaging_print_role.followed + (uint)index, new PlannedSource(picture)))).Following(sheet.Motion.IsSome && print.Slack > 0f && !sheet.Rows.IsEmpty) with { Size = view.Extent },
+            (print, view, sheet.Middle, sheet.Size, sheet.Pixels, sheet.Impression, (seconds, field), exposed, time, chain.Record, chain.Bytes));
     }
 
     private static shading_random_seed Seeded(int seed, uint draw, string stream) => new HashSeed(seed, draw, HashSeed.Named(stream)).Parameters();

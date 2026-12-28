@@ -49,7 +49,7 @@ public sealed record Halftone(
         float ruling = Print.Plates.Head.Map(static plate => plate.Screen.Ruling).IfNone(0f);
         float texel = s_inch / (ruling * (float)Size.Pixels(context.Canvas));
         Vector2 whole = context.Canvas.Point(Vector2.One) * texel;
-        PrintProof marked = Mark.Fold(Print, static (held, mark) => held.EachPlate(plate => plate with { Screen = plate.Screen with { Mark = mark } })).Colored(Inks);
+        PrintProof marked = Mark.Fold(Print, static (held, mark) => held.EachScreen(screen => screen with { Mark = mark })).Colored(Inks);
         PrintProof inked = Paper.Fold(marked, static (held, paper) => held.On(paper)).Faultless();
         PrintProof followed = Form.IsSome ? inked.AlongForm() : inked;
         return from valid in Fault.Unless(float.IsNormal(texel) && texel > 0f, ImagingReason.Range, (Size, ruling))

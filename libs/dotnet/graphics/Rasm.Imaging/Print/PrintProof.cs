@@ -51,7 +51,7 @@ public sealed partial record PrintScreen {
             .Map(marks => Angle.FromRadians(ScreenTypes.imaging_screen_turn(marks * (float)UnitsNet.Length.FromInches(1m).Meters, (float)figure.Meters)));
 
     private Option<imaging_print_screen> Straight
-        => this is { Layout: ScreenLayout.Rows, Ruling: > 0f } ? Some(new imaging_print_screen {
+        => this is { Layout: ScreenLayout.Rows, Ruling: > 0f } && Drops.Size == UnitsNet.Length.Zero ? Some(new imaging_print_screen {
             ruling = Ruling,
             angle = (float)Angle.Radians,
             run = Run,
@@ -206,14 +206,19 @@ public sealed partial record PrintProof {
 
     // --- [FORM]
 
+    private Seq<PrintScreen> AllScreens => Plates.Map(static plate => plate.Screen) + Screens;
+
+    internal PrintProof EachScreen(Func<PrintScreen, PrintScreen> change)
+        => EachPlate(plate => plate with { Screen = change(plate.Screen) }) with { Screens = Screens.Map(change).Strict() };
+
     [Description("Rows of every screen along the form of what is drawn. Plates of one ruling share their rows and so begin and end them together. The leading plate runs along the form, and each other plate keeps its angle to it as nearly as whole steps of those rows allow, so the rosette holds where they bend")]
     public PrintProof AlongForm(int lead = 0) {
-        HashMap<float, int> fields = toHashMap(Plates.Map(static plate => plate.Screen).Filter(Straight).Map(static screen => screen.Ruling).Distinct()
+        HashMap<float, int> fields = toHashMap(AllScreens.Filter(Straight).Map(static screen => screen.Ruling).Distinct()
             .Map(static (ruling, index) => (ruling, int.Min(index, (int)imaging_screen_tile.fields - 1))));
-        Angle leading = Plates.Skip(lead).Map(static plate => plate.Screen).Find(Straight).Map(static screen => screen.Angle).IfNone(Angle.Zero);
-        return EachPlate(plate => Straight(plate.Screen) ? plate with { Screen = Followed(plate.Screen) } : plate);
+        Angle leading = AllScreens.Skip(lead).Find(Straight).Map(static screen => screen.Angle).IfNone(Angle.Zero);
+        return EachScreen(screen => Straight(screen) ? Followed(screen) : screen);
 
-        static bool Straight(PrintScreen screen) => screen is { Layout: not ScreenLayout.Form, Ruling: > 0f };
+        static bool Straight(PrintScreen screen) => screen is { Layout: not ScreenLayout.Form, Ruling: > 0f } && screen.Drops.Size == UnitsNet.Length.Zero;
 
         PrintScreen Followed(PrintScreen screen) {
             float turned = (float)(screen.Angle - leading).Radians;
@@ -230,7 +235,7 @@ public sealed partial record PrintProof {
     }
 
     [Description("Fields of rows the screens follow, none where every screen stands straight")]
-    internal Seq<int> Fields => Plates.Map(static plate => plate.Screen).Filter(static screen => screen is { Layout: ScreenLayout.Form, Ruling: > 0f }).Map(static screen => screen.Field).Distinct().Strict();
+    internal Seq<int> Fields => AllScreens.Filter(static screen => screen is { Layout: ScreenLayout.Form, Ruling: > 0f }).Map(static screen => screen.Field).Distinct().Strict();
 
     // --- [CHARTS]
 
