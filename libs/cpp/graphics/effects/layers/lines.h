@@ -191,7 +191,7 @@ template <typename Ink>
 }
 #endif
 
-// --- [PRESETS] -------------------------------------------------------------------------
+// --- [PRESETS]
 
 #define PAINTED(rest) .width = {1.0F, 1.0F}, .opacity = {rest, 1.0F}, .light = {1.0F, 1.0F}
 #define HALO .glow = {3.0F, 3.0F, 1.0F}

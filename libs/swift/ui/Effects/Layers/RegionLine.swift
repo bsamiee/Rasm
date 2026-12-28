@@ -1,6 +1,7 @@
 public import Color
 public import CoreGraphics
 public import EffectsLayout
+public import Rendering
 internal import ShadingLayout
 public import SwiftUI
 
@@ -96,7 +97,7 @@ extension LayerStyle {
 
 // --- [WAVES]
 
-extension effect_layer_line {
+extension effect_layer_line: NativeRecord {
     public static let solid = effect_layer_line_solid
     public static let glow = effect_layer_line_glow
     public static let rotating = effect_layer_line_rotating
@@ -117,8 +118,6 @@ extension effect_layer_line {
         line.wave.turns.z = Float(1 / (2 * max(dash, .ulpOfOne)))
         return line
     }
-
-    public static func == (left: Self, right: Self) -> Bool { identical(left, right) }
 }
 
 extension [LayerStyle] {
