@@ -307,7 +307,7 @@ glazed(const Surface_state held, const Surface_state pane, const float cavity) -
         const Clear_matter far = Clear_matter::of(behind);
         const float sunk = near.thickness + cavity;
         const Dual<2> beads = metric_relief(held.site, held.coat - held.height);
-        const auto joined = [&] {
+        const auto joined = [&]() __attribute__((always_inline)) {
             const float beyond = far.thickness * behind.opacity;
             const float whole = sunk + beyond;
             const float rate = safe_div(1.0F, whole);
@@ -323,7 +323,7 @@ glazed(const Surface_state held, const Surface_state pane, const float cavity) -
         const auto solid = with<&shading_surface_properties::transmission, &shading_surface_properties::opacity>(behind, float4(behind.transmission.rgb, 0.0F), 1.0F);
         const auto over = near.medium.over(solid, near.thickness, near.roughness);
         const Dual<2> inside = unit_coverage(held.edge) * float(near.thickness > 0.0F);
-        const Dual<2> top = max((metal::isfinite(held.bed.value) ? held.bed : Dual<2>()) + pane.coat + (near.thickness + cavity), held.coat);
+        const Dual<2> top = max((metal::isfinite(held.bed.value) ? held.bed : Dual<2>()) + pane.coat + sunk, held.coat);
         const Dual<2> face = mix(held.coat, top, inside);
         const bool fronted = inside.value > 0.5F;
         const Surface_wall first = pane.pieces.wall();
@@ -371,7 +371,7 @@ glazed(const Surface_state held, const Surface_state pane, const float cavity) -
         });
         const Dual<2> figure = roller(at.stock, at.period) + own(at.stock, at.period) + trails(at.stock, at.period);
         const Surface_state made = body.formed(at, turned ? Dual<2>() : figure);
-        const auto thickened = [&] { return material_constituent::of(made.surface).filling(made.surface, metal::max(made.surface.thickness + figure.value, 0.0F)); };
+        const auto thickened = [&]() __attribute__((always_inline)) { return material_constituent::of(made.surface).filling(made.surface, metal::max(made.surface.thickness + figure.value, 0.0F)); };
         const auto shown = turned && figure.value != 0.0F ? thickened() : made.surface;
         const auto cased = stack.front > 0.0F ? overlaid(shown, metal::exp(-2.0F * stack.tint), shown.ior, body.faces[0].roughness, stack.front) : shown;
         return made.with<&Surface_state::surface, &Surface_state::height>(cased, made.height - stack.front).raised(mold(at.stock, branch(mold.seed, 1U)));

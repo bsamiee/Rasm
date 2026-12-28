@@ -189,15 +189,19 @@ struct Surface_wall {
     MEANING("Meters to it, and farther where a view from 45 degrees passes above or below the depths it stands at") auto away() const -> float {
         constexpr float aside = 0.5F;
         constexpr float hiding = 8.0F;
-        return distance.value + hiding * metal::max3(aside * from - distance.value, distance.value - aside * metal::min(depth, FLT_MAX), 0.0F);
-    }
-
-    auto besides(const Surface_wall met) const -> Surface_wall {
-        return from == met.from && depth == met.depth && distance.value == met.distance.value && metal::all(float2(distance.slope) == float2(met.distance.slope)) && lean == met.lean ? Surface_wall{}
-                                                                                                                                                                                      : *this;
+        return share > 0.0F ? distance.value + hiding * metal::max3(aside * from - distance.value, distance.value - aside * metal::min(depth, FLT_MAX), 0.0F) : INFINITY;
     }
 
     auto nearer(const Surface_wall other) const -> Surface_wall { return other.away() < away() ? other : *this; }
+
+    auto following(const Surface_wall candidate, const Surface_wall first) const -> Surface_wall {
+        const bool same = candidate.from == first.from && candidate.depth == first.depth && candidate.distance.value == first.distance.value && candidate.lean == first.lean
+                          && metal::all(float2(candidate.distance.slope) == float2(first.distance.slope));
+        const bool apart = candidate.depth <= first.from || candidate.from >= first.depth;
+        const bool separate = depth <= first.from || from >= first.depth;
+        const bool preferred = apart == separate ? candidate.away() < away() : apart || !metal::isfinite(away());
+        return !same && preferred && metal::isfinite(candidate.away()) ? candidate : *this;
+    }
 
     MEANING("The same wall once the face stands that much higher, as under a pane laid in front, or lower below 0. Its plane meets the new face at another place where it leans") auto raised(
         const float rise) const -> Surface_wall {
@@ -234,7 +238,6 @@ struct Surface_pieces {
     Surface_piece through MEANING("Between the cracks and cuts that part the whole body"){};
     Surface_piece within MEANING("Between those that end inside the body"){};
     Surface_wall crack MEANING("Middle of the nearest crack that stands open"){};
-
     Surface_wall next MEANING("Second open wall, including a break in a different ply"){};
 
     auto finest() const -> Surface_piece { return within.key != 0U ? within : through; }
@@ -253,14 +256,16 @@ struct Surface_pieces {
     [[gnu::always_inline]] auto parted(const uint name, const float depth) const -> Surface_pieces { return parted(Surface_piece{name, depth}); }
 
     [[gnu::always_inline]] auto cracked(const Surface_wall another) const -> Surface_pieces {
-        const Surface_wall first = crack.nearer(another);
-        const Surface_wall second = next.besides(first).nearer(crack.besides(first)).nearer(another.besides(first));
+        const Surface_wall first = crack.nearer(next).nearer(another);
+        const Surface_wall second = Surface_wall{}.following(crack, first).following(next, first).following(another, first);
         return with<&Surface_pieces::crack, &Surface_pieces::next>(*this, first, second);
     }
 
     auto wall() const -> Surface_wall { return through.wall.nearer(within.wall).nearer(crack).nearer(next); }
 
-    auto other_wall(const Surface_wall first) const -> Surface_wall { return through.wall.besides(first).nearer(within.wall.besides(first)).nearer(crack.besides(first)).nearer(next.besides(first)); }
+    auto other_wall(const Surface_wall first) const -> Surface_wall {
+        return Surface_wall{}.following(through.wall, first).following(within.wall, first).following(crack, first).following(next, first);
+    }
 
     MEANING("The same pieces once the face stands that much higher, or lower below 0") [[gnu::always_inline]] auto raised(const float rise) const -> Surface_pieces {
         return {with<&Surface_piece::wall>(through, through.wall.raised(rise)), within.raised(rise), crack.raised(rise), next.raised(rise)};

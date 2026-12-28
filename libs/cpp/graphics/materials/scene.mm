@@ -97,16 +97,10 @@ namespace {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+constexpr auto wall_rows = material_stored_rows(material_property_wall, material_property_wall_depth, material_property_second_wall, material_property_second_wall_depth, material_property_drop_slope);
 constexpr auto wanted_rows = (material_stored_rows(material_property_pores) - 1U)
-                             | material_stored_rows(material_property_glint_density,
-                                 material_property_coarse_glint_density,
-                                 material_property_slope_covariance,
-                                 material_property_sky,
-                                 material_property_wall,
-                                 material_property_wall_depth,
-                                 material_property_second_wall,
-                                 material_property_second_wall_depth,
-                                 material_property_drop_slope);
+                             | material_stored_rows(material_property_glint_density, material_property_coarse_glint_density, material_property_slope_covariance, material_property_sky)
+                             | wall_rows;
 constexpr auto coat_row = material_row(material_property_coat_height);
 constexpr auto usual_texels = 1024U;
 constexpr auto most_usual_cells = 1024U;
@@ -687,12 +681,13 @@ auto opened(const material_surface& surface, const material_domain& domain, cons
 auto delivered(const graphics::scheduling::Memory& memory, material_bake& bake, const material_domain& domain, const Progress& progress) -> std::expected<Surface_rows, Failure> {
     const auto texel = domain.placement.texel;
     return bake.measure(wanted_rows, progress).and_then([&](const std::optional<material_measure>& measure) -> std::expected<Surface_rows, Failure> {
+        const auto varying = measure->most.surface.transmission.w > 0.0F ? measure->varying : measure->varying & ~wall_rows;
         const auto described = [&](id<MTLTexture> _Nullable image) {
-            return Surface_rows{.texel = measure->least, .row_mask = measure->varying, .rows = image, .extent = {texel * static_cast<float>(domain.width), texel * static_cast<float>(domain.height)}};
+            return Surface_rows{.texel = measure->least, .row_mask = varying, .rows = image, .extent = {texel * static_cast<float>(domain.width), texel * static_cast<float>(domain.height)}};
         };
-        const auto slices = static_cast<std::size_t>(std::popcount(measure->varying));
+        const auto slices = static_cast<std::size_t>(std::popcount(varying));
         const Shape shape{.format = MTLPixelFormatRGBA32Float, .extent = MTLSizeMake(domain.width, domain.height, 1U), .slices = slices};
-        const auto written = [&](id<MTLTexture> image) { return bake.write({.rows = (__bridge void*)image, .row_mask = measure->varying}, progress).transform([&] { return described(image); }); };
+        const auto written = [&](id<MTLTexture> image) { return bake.write({.rows = (__bridge void*)image, .row_mask = varying}, progress).transform([&] { return described(image); }); };
         return slices == 0U ? std::expected<Surface_rows, Failure>{described(nil)} : texture(memory, shape).and_then(written);
     });
 }

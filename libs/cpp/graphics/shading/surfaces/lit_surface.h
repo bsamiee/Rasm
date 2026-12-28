@@ -81,12 +81,17 @@ struct Glass_ray {
     float variance = 0.0F;
     uint met = 0U;
 
+    auto continues(const float3 upright) const -> bool { return metal::dot(way, upright) < 0.0F; }
+
     auto advanced(const float3 upright, const float depth) const -> Glass_ray {
         const float run = safe_div(depth + metal::dot(place, upright), -metal::dot(way, upright));
         return with<&Glass_ray::place>(*this, place + run * way);
     }
 
-    auto bent(const float3 normal, const float index) const -> Glass_ray { return with<&Glass_ray::way, &Glass_ray::share>(*this, refracted(way, normal, index), 1.0F); }
+    auto bent(const float3 normal, const float index, const bool liquid = false) const -> Glass_ray {
+        const float3 transmitted = metal::any(way != 0.0F) ? refracted(way, normal, index) : float3(0.0F);
+        return with<&Glass_ray::way, &Glass_ray::share>(*this, transmitted, liquid && met == 0U ? 1.0F : share);
+    }
 };
 
 struct Glass_wall {
@@ -100,7 +105,7 @@ struct Glass_wall {
     auto crossing(const Glass_ray ray, const float3 upright, const float end) const -> float {
         const float run = safe_div(distance - metal::dot(ray.place, normal), metal::dot(ray.way, normal), -1.0F);
         const float depth = -metal::dot(ray.place + run * ray.way, upright);
-        return run > 0.0F && depth >= from && depth < metal::min(to, end) && metal::dot(ray.way, upright) < 0.0F ? run : INFINITY;
+        return run > 0.0F && depth >= from && depth < metal::min(to, end) && ray.continues(upright) ? run : INFINITY;
     }
 
     auto reflected(const Glass_ray ray, const float run, const float index, const uint bit) const -> Glass_ray {
@@ -191,14 +196,16 @@ struct Lit_surface {
                 const float3 drop = side * plane.tilted(relief.drop_slope);
                 const bool wet = relief.drop_index > 1.0F && metal::any(relief.drop_slope != 0.0F);
                 const Glass_ray at = pane.advanced(upright, near);
-                const auto dry = [&](const Glass_ray ray, const float ratio) { return with<&Glass_ray::way>(ray, refracted(ray.way, upright, ratio)); };
-                const Glass_ray gas = wet && behind ? at.bent(upright, relief.drop_index / index).bent(drop, 1.0F / relief.drop_index) : dry(at, 1.0F / index);
-                const Glass_ray far = gas.advanced(upright, near + relief.cavity);
-                const Glass_ray entered = wet && !behind ? far.bent(drop, relief.drop_index).bent(upright, index / relief.drop_index) : dry(far, index);
-                return through(entered, thickness);
+                const Glass_ray gas = wet && behind ? at.bent(upright, relief.drop_index / index).bent(drop, 1.0F / relief.drop_index, true) : at.bent(upright, 1.0F / index);
+                const auto across = [&] {
+                    const Glass_ray far = gas.advanced(upright, near + relief.cavity);
+                    const Glass_ray entered = wet && !behind ? far.bent(drop, relief.drop_index, true).bent(upright, index / relief.drop_index) : far.bent(upright, index);
+                    return through(entered, thickness);
+                };
+                return gas.continues(upright) ? across() : gas;
             };
-            const Glass_ray ray = separated && metal::dot(pane.way, upright) < 0.0F ? crossed() : pane;
-            const float3 out = walks ? ray.way : refracted(ray.way, upright, 1.0F / index);
+            const Glass_ray ray = separated && pane.continues(upright) ? crossed() : pane;
+            const float3 out = walks || !ray.continues(upright) ? ray.way : refracted(ray.way, upright, 1.0F / index);
             const float scale = walks ? 2.0F / (1.0F - 1.0F / Interface::bending(index)) : index;
             const float3 turn = (walks ? inside : toward) + out;
             return {safe_normalize(turn), ray.share, float(metal::dot(out, upright) < 0.0F), ray.variance * scale * scale, separated ? near / (thickness - relief.cavity) : 0.0F};
