@@ -34,9 +34,17 @@ typedef enum __attribute__((enum_extensibility(closed))) material_role : uint32_
 struct Surface_state;
 #define STAGE auto operator()(const Surface_state held) const->Surface_state;
 #define JOIN auto operator()(const Surface_state held, const Surface_state second, const Dual<2> area) const->Surface_state;
+#define WEAR \
+    auto lost(const Surface_state held) const -> Dual<2>; \
+    auto operator()(const Surface_state held, const Dual<2> taken) const->Surface_state;
+#define BREAK \
+    auto lost(const Surface_state held) const -> Surface_loss; \
+    auto operator()(const Surface_state held, const Surface_state found) const->Surface_state;
 #else
 #define STAGE
 #define JOIN
+#define WEAR
+#define BREAK
 #endif
 
 #ifdef __METAL_VERSION__

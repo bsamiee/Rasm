@@ -10,6 +10,7 @@
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/instantiation.h"
 #include "graphics/shading/kernel.h"
+#include "loss.h"
 #include "stage.h"
 #endif
 
@@ -144,17 +145,26 @@ struct Stage_parameters {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-template <typename Stage>
+template <typename Stage, uint Loss = material_loss_none>
 [[kernel]] void material_formed(const device Stage& record [[buffer(0)]],
     const device material_varying* controls [[buffer(1), function_constant(material_is_varied)]],
     constant Material_region& region [[buffer(2)]],
     const device Surface_state* before [[buffer(3)]],
     device Surface_state* after [[buffer(4)]],
-    const device uint* values [[buffer(7), function_constant(material_is_varied)]]) {
+    const device uint* values [[buffer(7), function_constant(material_is_varied)]],
+    constant Material_history& history [[buffer(material_history_slot), function_constant(material_has_losses)]]) {
     const uint index = Bake_pixel{region}.index;
     const Stage own = material_is_varied ? Stage_parameters<Stage>{record, controls, values}.at(region, index) : Stage{};
     const Stage* const active = material_is_varied ? static_cast<const Stage*>(&own) : static_cast<const Stage*>(&record);
-    after[index] = (*active)(before[index]);
+    const auto past = [&] { return Stage_history{history, index}; };
+    const auto form = [&]() __attribute__((always_inline)) {
+        const Surface_location stock = before[index].stock;
+        const Surface_state held = material_has_losses ? past().given(before[index]) : before[index];
+        after[index] = formed_after<Loss>(*active, held, past);
+        material_has_losses ? past().settle(stock, held.stock, after[index]) : void();
+    };
+    const bool skips = material_has_losses ? past().skipped() : false;
+    skips ? void() : form();
 }
 
 template <typename Stage, auto Own, uint... Second>
@@ -165,11 +175,36 @@ template <typename Stage, auto Own, uint... Second>
     device Surface_state* after [[buffer(4)]],
     const device Surface_state* second [[buffer(5)]],
     const device Dual<2>* shares [[buffer(6), function_constant(material_is_varied)]],
+    const device uint* values [[buffer(7), function_constant(material_is_varied)]],
+    constant Material_history& history [[buffer(material_history_slot), function_constant(material_has_losses)]]) {
+    const uint index = Bake_pixel{region}.index;
+    const Stage own = material_is_varied ? Stage_parameters<Stage>{record, controls, values}.at(region, index) : Stage{};
+    const Stage* const active = material_is_varied ? static_cast<const Stage*>(&own) : static_cast<const Stage*>(&record);
+    const auto past = [&] { return Stage_history{history, index}; };
+    const auto form = [&]() __attribute__((always_inline)) {
+        const Surface_location stock = before[index].stock;
+        const Surface_state held = material_has_losses ? past().given(before[index]) : before[index];
+        after[index] = (*active)(held, second[index + Second]..., material_is_varied && region.led != 0U ? shares[index] : Dual<2>(record.*Own));
+        material_has_losses ? past().settle(stock, held.stock, after[index]) : void();
+    };
+    const bool skips = material_has_losses ? past().skipped() : false;
+    skips ? void() : form();
+}
+
+template <typename Stage>
+[[kernel]] void material_lost(const device Stage& record [[buffer(0)]],
+    const device material_varying* controls [[buffer(1), function_constant(material_is_varied)]],
+    constant Material_region& region [[buffer(2)]],
+    const device Surface_state* before [[buffer(3)]],
+    device Differential* losses [[buffer(4)]],
+    device Surface_location* places [[buffer(5)]],
     const device uint* values [[buffer(7), function_constant(material_is_varied)]]) {
     const uint index = Bake_pixel{region}.index;
     const Stage own = material_is_varied ? Stage_parameters<Stage>{record, controls, values}.at(region, index) : Stage{};
     const Stage* const active = material_is_varied ? static_cast<const Stage*>(&own) : static_cast<const Stage*>(&record);
-    after[index] = (*active)(before[index], second[index + Second]..., material_is_varied && region.led != 0U ? shares[index] : Dual<2>(record.*Own));
+    const auto loss = active->lost(before[index]);
+    losses[index] = depth_in(loss);
+    keep_place(loss, places, index);
 }
 
 #define MATERIAL_STAGE(stage) INSTANTIATE_KERNEL(#stage, material_formed, stage)
@@ -178,6 +213,14 @@ template <typename Stage, auto Own, uint... Second>
 
 #define MATERIAL_JOIN(stage) INSTANTIATE_KERNEL(#stage, material_led, stage, &stage::share, 0U)
 
+#define MATERIAL_WEAR(stage) \
+    INSTANTIATE_KERNEL(#stage, material_formed, stage, material_loss_worn); \
+    INSTANTIATE_KERNEL(#stage "_worn", material_lost, stage)
+
+#define MATERIAL_BREAK(stage) \
+    INSTANTIATE_KERNEL(#stage, material_formed, stage, material_loss_broken); \
+    INSTANTIATE_KERNEL(#stage "_broken", material_lost, stage)
+
 #else
 
 #define MATERIAL_STAGE(stage) typedef stage material_formed_##stage
@@ -185,5 +228,9 @@ template <typename Stage, auto Own, uint... Second>
 #define MATERIAL_FIELD_STAGE(stage) MATERIAL_STAGE(stage)
 
 #define MATERIAL_JOIN(stage) typedef stage material_joined_##stage
+
+#define MATERIAL_WEAR(stage) typedef stage material_worn_##stage
+
+#define MATERIAL_BREAK(stage) typedef stage material_broken_##stage
 
 #endif

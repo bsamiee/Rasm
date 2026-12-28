@@ -18,6 +18,12 @@ static auto formed(const Stage& stage, const Surface_state before) -> Surface_st
     return stage(before);
 }
 
+template <typename Event>
+    requires requires(const Event& event, const Surface_state before) { event.lost(before); }
+static auto formed(const Event& event, const Surface_state before) -> Surface_state {
+    return worn_by(before, event);
+}
+
 template <typename Stage>
 static auto form(const std::span<const std::byte> record, const Site& site, const std::span<float> texel) -> void {
     const Stage& stage = *reinterpret_cast<const Stage*>(record.data());
@@ -34,8 +40,12 @@ auto texel_lanes() -> std::size_t { return sizeof(material_texel) / sizeof(float
 
 #undef MATERIAL_STAGE
 #undef MATERIAL_JOIN
+#undef MATERIAL_WEAR
+#undef MATERIAL_BREAK
 #define MATERIAL_STAGE(stage) static_assert(sizeof(stage) > 0U)
 #define MATERIAL_JOIN(stage) static_assert(sizeof(stage) > 0U)
+#define MATERIAL_WEAR(stage) static_assert(sizeof(stage) > 0U)
+#define MATERIAL_BREAK(stage) static_assert(sizeof(stage) > 0U)
 
 #include ROWS
 
