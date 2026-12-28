@@ -138,13 +138,14 @@ inline auto rank_in_row(const Source orders, const uint2 position, const float l
     const uint3 position = grid_index();
     const float texel = process.texel_size;
     const float2 point = Sheet_window{float2(process.center), float2(texture_extent(output)) * texel}.place(position.xy, texel);
-    const Screen_bend bend = screen_bend(bends, float2(process.size), point);
+    const float2 pictured = point - float2(process.place);
+    const Screen_bend bend = screen_bend(bends, float2(process.size), pictured);
     const auto exposed = [&](const uint lane) {
         const uint index = 4U * position.z + lane;
         const auto toned = [&](const float2 at) { return separations.sample(smooth, picture_place(process, at), position.z)[lane]; };
         const auto printed = [&] {
             const device Print_plate& plate = print_plates(process)[index];
-            const Screen_bend followed{bend.shift, bend.rates, screen_rows(plate.screen, stripes, waves, float2(process.size), point)};
+            const Screen_bend followed{bend.shift, bend.rates, screen_rows(plate.screen, stripes, waves, float2(process.size), pictured)};
             return exposed_edge(plate, thresholds, index, toned, point, texel, branch(seeded(process.screen), index), followed);
         };
         return index < metal::min(process.count, uint(plate_limit_count)) ? printed() : 0.5F;

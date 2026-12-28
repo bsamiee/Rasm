@@ -89,8 +89,13 @@ static inline auto saunderson_internal(const T seen, const float index, const fl
 // --- [TWO_FLUX]
 
 template <typename T>
+static inline auto attainable(const T reflectance) -> T {
+    return metal::clamp(reflectance, 1.0e-3F, 1.0F);
+}
+
+template <typename T>
 static inline auto kubelka_munk_ratio(const T reflectance) -> T {
-    const T bounded = metal::clamp(reflectance, 1.0e-3F, 1.0F);
+    const T bounded = attainable(reflectance);
     return (1.0F - bounded) * (1.0F - bounded) / (2.0F * bounded);
 }
 
@@ -118,12 +123,16 @@ static inline auto kubelka_munk_transmittance(const T absorption, const T scatte
 
 template <typename T>
 static inline auto reflectance_scaled(const T color, const T absorption, const T scattering = T(1.0F)) -> T {
-    return metal::select(kubelka_munk_reflectance(kubelka_munk_ratio(color) * absorption, scattering), color, absorption == scattering);
+    return metal::select(kubelka_munk_reflectance(kubelka_munk_ratio(color) * absorption, scattering) + (color - attainable(color)), color, absorption == scattering);
 }
 
 static inline auto pigment_mix(const float3 from, const float3 to, const float share) -> float3 {
-    const auto mixed = [&] { return mix(Pigment::from(from), Pigment::from(to), share).opaque().color(); };
-    return share <= 0.0F ? from : share >= 1.0F ? to : mixed();
+    const float stirred = metal::saturate(share);
+    const auto mixed = [&](const float4 a, const float4 b) {
+        const float4 beyond = metal::mix(a - attainable(a), b - attainable(b), stirred);
+        return kubelka_munk_reflectance(metal::mix(kubelka_munk_ratio(a), kubelka_munk_ratio(b), stirred), float4(1.0F)) + beyond;
+    };
+    return Band_spectrum::reflecting(from).mapped(Band_spectrum::reflecting(to), mixed).color();
 }
 
 // --- [GRAINS]
@@ -202,7 +211,7 @@ static inline auto scattering_ratio(const float grain, const float before, const
     const float filled = open * metal::saturate(moisture);
     const float bridged = metal::smoothstep(1.0F - open, 1.0F, moisture);
     const float remaining = metal::max(metal::mix(1.0F, scattering_ratio(surface.ior, 1.0F, liquid), filled), clearest);
-    const auto soaked = [&](const float4 dry) { return float4(kubelka_munk_reflectance(kubelka_munk_ratio(dry.rgb), float3(remaining)), dry.a); };
+    const auto soaked = [&](const float4 dry) { return float4(reflectance_scaled(dry.rgb, float3(1.0F), float3(remaining)), dry.a); };
     return with<&metal_surface_properties::base,
         &metal_surface_properties::subsurface,
         &metal_surface_properties::subsurface_radius,

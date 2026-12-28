@@ -22,7 +22,7 @@ struct BackgroundEffectTests {
 
     @Test func aPlasmaThatRanForDaysStepsEvenly() {
         let (day, frame) = (10.0 * 86_400, 1.0 / 120)
-        let plasma = WarpEffect.Noise(basis: .magic(depth: 3), evolution: 1.4)
+        let plasma = Noise(basis: .magic(depth: 3), evolution: 1.4)
         let phases = (0..<120).map { index in plasma.layout(cell: CGSize(width: 1, height: 1), rise: 0, evolution: 0, time: day + Double(index) * frame).evolution }
         #expect(phases.allSatisfy { phase in (0...(2 * .pi)).contains(phase) })
         expectNoDifference(Set(phases).count, 120)

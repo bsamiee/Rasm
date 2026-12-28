@@ -5,12 +5,12 @@
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/cellular.h"
 #include "graphics/shading/fields/noise.h"
-#include "graphics/shading/filter.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/surfaces/layers.h"
+#include "graphics/shading/textures.h"
 #include "view.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

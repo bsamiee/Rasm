@@ -6,13 +6,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <iterator>
 #include <limits>
 #include <ranges>
 #include <utility>
 #include <vector>
 
 #include "graphics/imaging/analysis/pyramids.h"
+#include "graphics/imaging/analysis/pyramids.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/kernel.h"
@@ -22,7 +22,6 @@ namespace graphics::effects {
 namespace {
 
 using scheduling::as_role;
-using scheduling::buffer;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
@@ -90,28 +89,10 @@ auto occupancy(Plan& plan, const Cascade& cascade, Resource matter) -> Resource 
     auto tiles = plane(scheduling_format_rgba16_float, pyramid_level_side(width, tile_halvings), pyramid_level_side(height, tile_halvings));
     tiles.levels = std::min(static_cast<std::uint32_t>(std::bit_width(std::max(tiles.extent[0], tiles.extent[1]))), pyramid_tile_levels - tile_halvings + 1U);
     const auto greatest = plan.scratch(tiles);
-    const auto totals = plan.scratch(buffer(pyramid_scratch_bytes(width, height), true));
-    const auto written = [&](std::uint32_t step) {
-        return scheduling_argument{
-            .kind = scheduling_argument_kind_texture,
-            .slot = (step + 1U) * tile_halvings,
-            .resource = std::to_underlying(greatest),
-            .access = scheduling_access_written,
-            .level = (step * tile_halvings) + 1U
-        };
-    };
-    std::vector<scheduling_argument> arguments{
-        {.kind = scheduling_argument_kind_texture, .slot = pyramid_level_slots, .resource = std::to_underlying(matter)},
-        {.kind = scheduling_argument_kind_buffer, .slot = 2U, .resource = std::to_underlying(totals), .access = scheduling_access_updated},
-        {.kind = scheduling_argument_kind_memory, .slot = 0U, .size = pyramid_tile_bytes()}
-    };
-    std::ranges::transform(std::views::indices((tiles.levels + tile_halvings - 1U) / tile_halvings), std::back_inserter(arguments), written);
-    plan.add({.function = "imaging_pyramid",
-                 .grid = {pyramid_level_side(width, pyramid_tile_levels), pyramid_level_side(height, pyramid_tile_levels), 1U},
-                 .unit = scheduling_unit_groups,
-                 .group = {pyramid_tile_threads, pyramid_tile_threads, 1U}},
-        std::move(arguments),
-        {.records = {Record{Imaging_pyramid{.reduction = pyramid_reduction_greatest, .reading = pyramid_reading_picture, .restraint = 0.0F}}}});
+    const auto written = std::views::indices((tiles.levels + tile_halvings - 1U) / tile_halvings)
+                         | std::views::transform([&](std::uint32_t step) { return imaging::Pyramid_level{.halvings = (step + 1U) * tile_halvings, .target = greatest, .mip = step * tile_halvings}; })
+                         | std::ranges::to<std::vector>();
+    imaging::fill_levels(plan, matter, plane(scheduling_format_rgba16_float, width, height), written, {.reduction = pyramid_reduction_greatest, .reading = pyramid_reading_picture, .restraint = 0.0F});
     return greatest;
 }
 

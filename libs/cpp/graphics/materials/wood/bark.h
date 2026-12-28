@@ -255,7 +255,7 @@ inline auto material_bark_rings::around(const Strata_point stem, const float pix
 
 inline auto material_climbers::over(const Surface_state held, const Surface_location stem) const -> Surface_state {
     const auto climbed = [&] {
-        const Strand_sample vine = stems.drawn<material_strand_tooled>(straight_guide(stem, 0.0F));
+        const Strand_sample vine = stems.sampled(straight_guide(stem, 0.0F));
         const Dual<2> share = saturate(vine.area());
         const float shade = metal::exp(variety * triangular_quantile(unit_draws(uint2(vine.element)).x));
         const auto rind = dielectric_surface(kubelka_munk_reflectance(kubelka_munk_ratio(float3(color)) * shade, float3(1.0F)), roughness);
@@ -289,7 +289,7 @@ inline auto material_bark::operator()(const Surface_state held) const -> Surface
     const Dual<3> loss = split ? fallen.depth + seated(furrowed(crack, cork_split) + dropped()) : fallen.depth;
     const Shed_bark scale = scales.shed(with<&Strata_point::depth>(fallen, loss), plate, branch(seed, 2U));
     const Dual<2> ring = rings.around({seated(point[1]), seated(point[0]), seated(point[2]), 0.0F, pixel}, crack.stock.footprint(), branch(seed, 4U));
-    const Strand_sample string = strings.active() ? strings.drawn<material_strand_tooled>(straight_guide(crack.stock, 0.0F)) : empty_strands();
+    const Strand_sample string = strings.active() ? strings.sampled(straight_guide(crack.stock, 0.0F)) : empty_strands();
     const Dual<2> swell = crack.lift(motion, 1.0F - open) + scar.rise + ring * rings.rise + string.height * (1.0F - open);
 
     // --- [COLOR]

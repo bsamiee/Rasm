@@ -46,6 +46,8 @@ typedef struct graphics_operation {
     scheduling_request request MEANING("What the planner is asked. The library sets kept from the stream");
     graphics_resource* _Nullable resources MEANING("One for each role, at the value its enumeration gives it");
     size_t resource_count;
+    METAL_OBJECT(MTLResource) _Nonnull const* _Nullable reached MEANING("Textures and buffers the passes read through an ID or an address inside a buffer, which no role names");
+    size_t reached_count;
     graphics_stream* _Nullable stream MEANING("Frames this operation follows, null where it stands alone");
 } graphics_operation;
 

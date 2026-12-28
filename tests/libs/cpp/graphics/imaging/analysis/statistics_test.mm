@@ -15,7 +15,6 @@
 #include "testing/tolerance.hpp"
 
 extern "C" {
-#include "graphics/imaging/analysis/scopes.h"
 #include "graphics/imaging/analysis/statistics.h"
 }
 
@@ -77,31 +76,6 @@ TEST_CASE("Chromatic bands accumulate straight RGB and its weight in the same un
             const auto w = weights[x];
             CHECK_THAT(band, Catch::Matchers::RangeEquals(std::array{input[x][0] * w, input[x][1] * w, input[x][2] * w, w}, test::Tolerance{2e-6}));
         });
-    });
-}
-
-TEST_CASE("Histogram accumulation and readback preserve odd integer counts above float precision", "[gpu][analysis]") {
-    constexpr std::uint32_t boundary = 1U << static_cast<unsigned>(std::numeric_limits<float>::digits);
-    constexpr std::array source{std::array{1.0F, 2.0F, 4.0F, 0.5F}, std::array{4.0F, 1.0F, 2.0F, 0.75F}, std::array{1.0F, 4.0F, 1.0F, 0.0F}, std::array{2.0F, 1.0F, 2.0F, 1.0F}};
-    constexpr std::array initial{boundary, 2U, 6U, 11U, boundary, 17U, 23U, 25U, boundary, 31U, boundary + 1U, 37U};
-    constexpr std::array expected{std::array{boundary + 1U, 13U, 23U, 32U}, std::array{3U, boundary + 1U, 27U, boundary + 3U}, std::array{7U, 17U, boundary + 1U, 37U}};
-    constexpr Histogram_accumulate settings{
-        .luminance = {.x = 0.5F, .y = 0.25F, .z = 0.25F}, .bins_per_stop = 1, .bins = expected.size(), .floor = 0.5F, .reference = 1, .origin = 0, .linear_span = 0, .alpha = metal_pixel_alpha_straight
-    };
-    with_image(expected.size(), 1, [&](const Image& image) {
-        const auto output = checked(image.gpu.texture(image.extent, MTLPixelFormatRGBA32Uint, MTLTextureUsageShaderWrite));
-        const auto counters = checked(image.gpu.upload(initial));
-        const std::array steps{
-            Step{test::metal::Dispatch{
-                .entry = "histogram_accumulate",
-                .grid = MTLSizeMake(source.size(), 1, 1),
-                .buffers = {{.index = 0, .buffer = image.uniform(settings)}, {.index = 2, .buffer = counters}},
-                .textures = {{.index = 0, .texture = image.plane(source, source.size())}}
-            }},
-            Step{test::metal::Dispatch{.entry = "histogram_integer_counts", .grid = image.extent, .buffers = {{.index = 2, .buffer = counters}}, .textures = {{.index = 0, .texture = output}}}}
-        };
-        const auto actual = image.read<std::array<std::uint32_t, 4>>(output, steps);
-        CHECK_THAT(actual, Catch::Matchers::RangeEquals(expected));
     });
 }
 

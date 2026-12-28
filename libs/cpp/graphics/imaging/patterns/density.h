@@ -4,13 +4,12 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
-#include "graphics/shading/varying.h"
+#include "graphics/shading/textures.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/imaging/color/program.h"
 #include "graphics/shading/light/media.h"
 #include "graphics/shading/numerics/special_functions.h"
-#include "graphics/shading/textures.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

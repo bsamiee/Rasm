@@ -2,7 +2,6 @@
 
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/textures.h"
-#include "graphics/shading/varying.h"
 #include "maps.h"
 #include "strokes.h"
 
@@ -35,7 +34,7 @@
         };
         return weight > 0.0F ? laid() : before;
     });
-    const auto earlier = [&] { return clamped_bilinear(held, brushed.at / extent * float2(texture_extent(held))).xy; };
+    const auto earlier = [&] { return bilinear(held, brushed.at / extent * float2(texture_extent(held))).xy; };
     const float kept = metal::is_null_texture(held) ? 0.0F : brushed.kept * brushwork.kept;
     const float2 way = brushed.way / side + (kept > 0.0F ? kept * earlier() : float2(0.0F));
     output.write(float4(way, 0.0F, 1.0F), pixel);

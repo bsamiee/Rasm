@@ -66,7 +66,7 @@ inline auto material_strand_board::operator()(const Surface_state held) const ->
         const float heading = crossing * float(int(layer) & 1);
         const auto strands = with<&material_strands::length, &material_strands::width, &material_strands::seed>(chips, chips.length * scale, chips.width * scale, branch(chips.seed, uint(layer)));
         const Strand_guide guide = straight_guide(at, heading);
-        const Strand_sample flake = strands(guide);
+        const Strand_sample flake = strands.sampled<4U * material_strand_visits>(guide);
         const auto exposed = [&] {
             const float4 draw = unit_draws(flake.element, wood.seed);
             const Dual<2> along = flake.half_length > 0.0F ? flake.run() * flake.half_length : guide.along;

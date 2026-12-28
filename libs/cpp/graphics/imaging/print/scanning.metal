@@ -3,7 +3,6 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/noise.h"
-#include "graphics/shading/filter.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"

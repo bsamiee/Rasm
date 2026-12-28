@@ -18,7 +18,6 @@
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
-#include "graphics/shading/varying.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -100,10 +99,7 @@ struct Texture_layer {
 
     auto soft(const float2 position, const float texels) const -> float4 {
         constexpr metal::sampler trilinear(metal::coord::normalized, metal::filter::linear, metal::mip_filter::linear, metal::address::clamp_to_edge);
-        constexpr float box_variance = 1.0F / 12.0F;
-        constexpr float spline_variance = 1.0F / 3.0F;
-        const float wanted = 0.5F * metal::log2(metal::max((texels * texels + box_variance) / (spline_variance + box_variance), 1.0F));
-        const float level = metal::min(wanted, float(levels.get_num_mip_levels() - 1U));
+        const float level = metal::min(cubic_bspline_level(texels * texels), float(levels.get_num_mip_levels() - 1U));
         const float2 size = float2(texture_extent(levels, uint(metal::ceil(level))));
         const auto read = [&](const float2 texel, const float weight) { return levels.sample(trilinear, texel / size, metal::level(level)) * weight; };
         return cubic_bspline_taps(read, position * scale * size - 0.5F, bool2(true));
@@ -185,9 +181,9 @@ template <typename Layer>
     const Steps<effect_most_reads> steps(metal::max(at.site.reads, 1U));
     const auto turned = spread * rotation(math_tau * sample_sequence(as_type<uint2>(int2(metal::floor(at.site.texel()))), 0U, 0U)(0U).scalar());
     const float evened = metal::rsqrt(1.0F - 0.5F * M_LN2_F / float(steps.count));
-    const auto taps = disc_taps(steps, [=](const float share) { return evened * metal::sqrt(-2.0F * metal::log(1.0F - share)); });
     const auto tap = at.clamped_linear();
-    return taps(float4(0.0F), [&](const float2 offset, const float4 held) { return held + tap(place + turned * offset); }) / float(steps.count);
+    const auto spot = [&](const uint index) { return evened * fibonacci_point(index, steps.count).gaussian(); };
+    return fold(steps, float4(0.0F), [&](const uint index, const float4 held) { return held + tap(place + turned * spot(index)); }) / float(steps.count);
 }
 
 template <typename Layer>

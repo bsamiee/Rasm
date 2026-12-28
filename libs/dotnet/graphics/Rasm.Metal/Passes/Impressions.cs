@@ -132,7 +132,7 @@ internal static class Impressions {
         IO<Unit> Marked((MPSImage Dots, MPSImage Tones, MPSImage Plate, uint Index) half)
             => scope.Dispatch(
                    Parameters.Of(raster.Diffusion with { seed = unchecked(raster.Diffusion.seed + half.Index) })
-                       .Called(PixelKernel.DefaultEntry<Plate_diffusion>(), (long)Diffusion_tile.span * (long)Diffusion_tile.rows) with {
+                       .Called("imaging_plate_diffusion", (long)Diffusion_tile.span * (long)Diffusion_tile.rows) with {
                        Collective = Some(new ThreadgroupShape(new MTLSize((nint)Diffusion_tile.rows, 1, 1))),
                        Block = ((int)Diffusion_tile.width, (int)Diffusion_tile.height),
                    }, half.Dots, [half.Tones])

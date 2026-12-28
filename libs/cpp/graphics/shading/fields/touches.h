@@ -6,6 +6,7 @@
 #include "rows.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "sample.h"
 #include "site.h"
 #endif
@@ -68,7 +69,7 @@ template <typename Read>
             const Dual<2> lasting = max(since - attack, 0.0F);
             const auto waved = [&] {
                 const Dual<2> turns = since * (speed / wavelength);
-                const float2 seen = metal::max(wave_response(turns.slope), 0.0F);
+                const float2 seen = metal::max(sinc(turns.slope), 0.0F);
                 const float angle = 2.0F * turns.value;
                 const float kept = seen.x * seen.y;
                 const float sine = metal::sinpi(angle);

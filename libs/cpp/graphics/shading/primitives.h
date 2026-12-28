@@ -305,11 +305,7 @@ static inline auto cone_sample(const metal::float3x3 frame, const float cosine, 
 
 }
 
-// --- [RESOURCES]
-
-static inline auto table_size(const metal_table_texture table) -> uint { return table.get_width() * table.get_height(); }
-
-static inline auto table_entry(const metal_table_texture table, const uint index) -> float4 { return table.read(uint2(index % table.get_width(), index / table.get_width())); }
+// --- [BUFFERS]
 
 template <typename Parameters>
 [[gnu::always_inline]] static inline auto parameters_of(const device uchar* const record) -> Parameters {

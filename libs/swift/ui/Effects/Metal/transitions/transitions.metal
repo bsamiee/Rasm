@@ -30,7 +30,7 @@ struct Value_grid {
         return index + 1U < count ? float4(values[index], values[index + 1U], 0.0F, 1.0F) : float4(0.0F);
     }
 
-    auto operator()(const float2 uv) const -> float4 { return count != 0U ? bilinear(*this, uv * float2(extent), metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp) : float4(0.0F); }
+    auto operator()(const float2 uv) const -> float4 { return count != 0U ? bilinear(*this, uv * float2(extent)) : float4(0.0F); }
 };
 
 struct Layer_picture {

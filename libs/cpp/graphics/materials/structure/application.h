@@ -121,7 +121,7 @@ static inline auto shape_stipple(const Dual<2> standard, const float peaking) ->
         const Dual<2> lumps = ruggedness(Surface_location{run.point, run.dx * scale, run.dy * scale}, pitch, persistence, branch(seed, key));
         return shape_stipple((scale > 1.0F ? lumps.without_unresolved_variance() : lumps).pulled_back(metal::float2x2(1.0F / scale)), peaking) * relief;
     };
-    const auto drawn = [&] { return with<&material_strands::seed>(marks, branch(marks.seed, key)).relief<material_strand_tooled / 2U>(along); };
+    const auto drawn = [&] { return with<&material_strands::seed>(marks, branch(marks.seed, key)).relief<material_strand_visits / 2U>(along); };
     const Dual<2> grooves = marks.active() ? drawn() : Dual<2>();
     const float kept = leveling_response(leveling, 2.0F * marks.width);
     const bool lumpy = relief > 0.0F && metal::all(float2(stipple) > 0.0F);

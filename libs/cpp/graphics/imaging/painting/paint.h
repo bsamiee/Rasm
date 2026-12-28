@@ -7,6 +7,7 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/surfaces/substances.h"
 #ifdef __METAL_VERSION__
+#include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
 #else
 #include "graphics/scheduling/plan.h"
@@ -22,6 +23,7 @@ typedef enum imaging_paint_limit : uint32_t {
     imaging_paint_limit_pigments = 8U,
     imaging_paint_limit_planes MEANING("Planes of four pigments") = 2U,
     imaging_paint_limit_scales = 14U,
+    imaging_paint_limit_levels = 16U,
     imaging_paint_limit_rounds = 8U,
     imaging_paint_limit_drawings = 16U
 } imaging_paint_limit;
@@ -112,15 +114,6 @@ typedef struct imaging_paint_view {
     float binder;
     float roughness;
 } imaging_paint_view;
-
-typedef struct imaging_paint_work {
-    imaging_paint_palette palette;
-    imaging_paint_sheet sheet;
-    imaging_paint_water water;
-    Sheet_light light MEANING("Lamp over the finished sheet, all ambient for its color alone");
-    float depth PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Deepest water still on a painting it goes on from");
-    uint32_t labeled MEANING("1 where the picture of regions holds integers, 0 where it holds numbers");
-} imaging_paint_work;
 
 typedef enum imaging_paint_role : uint32_t {
     imaging_paint_role_shown MEANING("The finished picture, premultiplied linear Rec.709"),
@@ -342,15 +335,20 @@ static inline auto paint_contact(const float prominence, const float reach) -> f
 
 #else
 
+typedef struct imaging_paint_work {
+    imaging_paint_palette palette;
+    imaging_paint_sheet sheet;
+    imaging_paint_water water;
+    Sheet_light light MEANING("Lamp over the finished sheet, all ambient for its color alone");
+    float depth PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Deepest water still on a painting it goes on from");
+    uint32_t labeled MEANING("1 where the picture of regions holds integers, 0 where it holds numbers");
+    const imaging_paint_step* _Nullable steps MEANING("What is done to the sheet, in order");
+    uint32_t step_count;
+} imaging_paint_work;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-size_t imaging_paint_plan(const imaging_paint_work* _Nonnull work,
-    const imaging_paint_step* _Nonnull steps,
-    size_t count,
-    const scheduling_request* _Nonnull request,
-    void* _Nullable storage,
-    size_t size,
-    scheduling_refusal* _Nullable refusal);
+size_t imaging_paint_plan(const imaging_paint_work* _Nonnull work, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus
 }

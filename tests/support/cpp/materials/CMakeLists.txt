@@ -8,7 +8,8 @@ target_sources(rasm-test-materials PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES ap
 target_link_libraries(rasm-test-materials PUBLIC rasm-materials rasm-test-metal-compute)
 target_compile_definitions(
     rasm-test-materials
-    PUBLIC "MATERIAL_SHADERS=\"$<TARGET_FILE_DIR:rasm-materials>/rasm-materials.metallib\"" "MATERIAL_REFERENCES=\"${CMAKE_CURRENT_SOURCE_DIR}/references.json\""
+    PRIVATE "MATERIAL_SHADERS=\"$<TARGET_FILE_DIR:rasm-materials>/rasm-materials.metallib\""
+    PUBLIC "MATERIAL_REFERENCES=\"${CMAKE_CURRENT_SOURCE_DIR}/references.json\""
 )
 target_frameworks(rasm-test-materials PRIVATE ImageIO)
 

@@ -21,7 +21,7 @@
             "pointing": {
                 "mortar": {
                     "sand": { "color": [0.3915, 0.377, 0.329], "dark": [0.1215, 0.117, 0.1057], "opacity": 0.75, "size": 0.0022, "share": 0.5, "relief": 0.3, "raggedness": 0.25, "roughness": 0.88, "halvings": 2 },
-                    "color": [0.27, 0.26, 0.235],
+                    "body": { "color": [0.27, 0.26, 0.235], "roughness": 0.9, "ior": 1.5 },
                     "porosity": 0.3,
                     "relief": 0.0011,
                     "pitch": 0.03,
@@ -29,7 +29,6 @@
                     "mottle": 0.12,
                     "patch": 0.08,
                     "marbling": 0.7,
-                    "roughness": 0.9,
                     "seed": 14
                 },
                 "joint": { "recess": 0.007, "hollow": -0.003, "fullness": 2.0, "shed": 1.5708, "feather": 1.2 },
@@ -58,7 +57,7 @@
             "pointing": {
                 "mortar": {
                     "sand": { "color": [0.29, 0.1711, 0.1036], "dark": [0.09, 0.0531, 0.0333], "opacity": 0.75, "size": 0.0022, "share": 0.5, "relief": 0.3, "raggedness": 0.25, "roughness": 0.88, "halvings": 2 },
-                    "color": [0.2, 0.118, 0.074],
+                    "body": { "color": [0.2, 0.118, 0.074], "roughness": 0.9, "ior": 1.5 },
                     "porosity": 0.3,
                     "relief": 0.0011,
                     "pitch": 0.03,
@@ -66,7 +65,6 @@
                     "mottle": 0.12,
                     "patch": 0.08,
                     "marbling": 0.7,
-                    "roughness": 0.9,
                     "seed": 14
                 },
                 "joint": { "recess": 0.005, "fullness": 2.0, "shed": 1.5708, "feather": 0.55 },
@@ -126,7 +124,7 @@
             "pointing": {
                 "mortar": {
                     "sand": { "color": [0.3915, 0.3117, 0.196], "dark": [0.1215, 0.09675, 0.063], "opacity": 0.75, "size": 0.0022, "share": 0.5, "relief": 0.3, "raggedness": 0.25, "roughness": 0.88, "halvings": 2 },
-                    "color": [0.27, 0.215, 0.14],
+                    "body": { "color": [0.27, 0.215, 0.14], "roughness": 0.9, "ior": 1.5 },
                     "porosity": 0.3,
                     "relief": 0.0011,
                     "pitch": 0.03,
@@ -134,7 +132,6 @@
                     "mottle": 0.12,
                     "patch": 0.08,
                     "marbling": 0.7,
-                    "roughness": 0.9,
                     "seed": 14
                 },
                 "joint": { "recess": 0.012, "hollow": 0.002, "fullness": 2.0, "shed": 1.5708, "feather": 1.4 },

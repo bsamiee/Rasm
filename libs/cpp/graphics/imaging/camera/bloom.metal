@@ -72,7 +72,7 @@ constexpr constant uint ghost_limit = 64U;
     const uint2 position = grid_position();
     const float2 scale = float2(texture_extent(coarse)) / float2(texture_extent(output));
     const float4 kept = record.weight < 1.0F ? fine.read(position) : float4(0.0F);
-    const auto spread = [&] { return float4(float3(record.tint), 1.0F) * cubic_bspline_pixel(coarse, (float2(position) + 0.5F) * scale, scale != 1.0F); };
+    const auto spread = [&] { return float4(float3(record.tint), 1.0F) * cubic_bspline(coarse, (float2(position) + 0.5F) * scale, scale != 1.0F); };
     output.write(record.weight > 0.0F ? metal::mix(kept, spread(), record.weight) : kept, position);
 }
 

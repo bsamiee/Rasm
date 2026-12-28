@@ -101,7 +101,7 @@ struct Field_reading {
 
     // --- [RESULTS]
 
-    auto linked() const -> bool { return step().linked != 0U; }
+    auto linked() const -> bool { return (step().flags & field_step_flags_linked) != 0U; }
 
     auto before(const uint place) const -> Field_sample { return place != 0U ? held[place - 1U] : Field_sample(); }
 

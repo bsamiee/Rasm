@@ -45,6 +45,6 @@ endif()
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 function(add_benchmark target)
-    add_folder_executable(${target} SOURCES "*.cpp" "*.mm" ${ARGN})
+    add_folder_executable(${target} ${ARGN})
     target_link_libraries(${target} PRIVATE rasm-bench)
 endfunction()

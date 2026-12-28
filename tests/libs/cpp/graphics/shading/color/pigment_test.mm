@@ -99,6 +99,24 @@ TEST_CASE_METHOD(shading::Probes, "Whiting covers as distemper and clears in oil
     });
 }
 
+TEST_CASE_METHOD(shading::Probes, "A mix leaves from and arrives at its two colors, outside the gamut too", "[gpu][shading][pigment]") {
+    constexpr packed_float4 gold{1.02F, 0.7F, 0.3F, 1.0F};
+    constexpr packed_float4 chrome{0.7F, 0.21F, -0.03F, 1.0F};
+    constexpr float trace = 1.0e-6F;
+    const std::array mixes{
+        shading_mix_input{.from = gold, .to = chrome, .amount = 0.0F},
+        shading_mix_input{.from = gold, .to = chrome, .amount = trace},
+        shading_mix_input{.from = chrome, .to = gold, .amount = trace},
+        shading_mix_input{.from = chrome, .to = gold, .amount = 1.0F}
+    };
+    const std::array ends{gold, gold, chrome, gold};
+    const auto result = probe<std::array<float, 4>>("pigment_mix_probe", mixes.size(), mixes);
+    std::ranges::for_each(std::views::zip(ends, result), [](const auto& entry) static {
+        const auto& [end, actual] = entry;
+        CHECK_THAT(actual, Catch::Matchers::RangeEquals(std::bit_cast<std::array<float, 4>>(end), test::Tolerance{3e-3}));
+    });
+}
+
 TEST_CASE_METHOD(shading::Probes, "A deep film of one pigment in oil shows the color published for it", "[gpu][shading][pigment]") {
     const std::array pigments{pigment_lead_white, pigment_vermilion, pigment_burnt_umber, pigment_chrome_oxide_green, pigment_phthalo_blue};
     const auto films = pigments | std::views::transform([](const metal_pigment& pigment) static {

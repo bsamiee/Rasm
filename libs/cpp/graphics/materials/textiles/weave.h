@@ -315,7 +315,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
                     .pitch = step.y},
                 footprint);
         };
-        const auto sections = collected(laid, metal::make_integer_sequence<uint, 2U * neighbors>{});
+        const auto sections = collected<2U * neighbors>(laid);
         const auto local = metal::transpose(metal::float2x2(point[0].slope, point[1].slope)) * footprint;
         const float in_figure = drawn ? motif.inside(point.value(), metal::max(metal::length(local[0]), metal::length(local[1]))).value : 0.0F;
         return composite_yarn_sections(
@@ -494,7 +494,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
         return {laid_in(ground_layer, cloth, opacity), mix(backing, 1.0F, opacity)};
     };
     const Cloth_layer layer = backing > 0.0F ? lined() : Cloth_layer{cloth, opacity};
-    return hairs.brushed<material_strand_tooled / (Embedded ? 2U : 1U)>(layer.state, layer.opacity);
+    return hairs.brushed<material_strand_visits / (Embedded ? 2U : 1U)>(layer.state, layer.opacity);
 }
 
 inline auto material_weave::operator()(const Surface_state held) const -> Surface_state { return woven<false>(held).state; }

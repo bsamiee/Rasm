@@ -28,6 +28,8 @@ static inline auto layer_worked(const Site at, const shader_color_view view, con
     return display_encoded_premultiplied(metal::mix(light, applied(light, point, encoding), view.share), encoding);
 }
 
+static inline auto site_of(const Site at) -> Step_site { return {(at.position - at.bounds.xy) / at.pixel, at.bounds.zw / at.pixel}; }
+
 // --- [VIEWS]
 
 template <auto&... Applied>
@@ -40,7 +42,7 @@ struct Color_view {
         return map_unpremultiplied(at.color, [&](const float3 stored) {
             const float3 light = display_decoded(stored, encoding);
             const float3 entered = logarithmic ? agx_log<false>(light) : light;
-            const float3 worked = run<Applied...>(float4(entered, 1.0F), float2(0.0F), at.payload).rgb;
+            const float3 worked = run<Applied...>(float4(entered, 1.0F), site_of(at), at.payload).rgb;
             return display_encoded(metal::mix(light, logarithmic ? agx_log<true>(worked) : worked, view.share), encoding);
         });
     }
@@ -54,7 +56,7 @@ struct Layer_view {
         const bool logarithmic = view.space == shader_working_space_logarithmic;
         return layer_worked(at, view, at.color, [&](const float4 light, const float2 point, const metal_display_encoding) {
             const float4 entered = logarithmic ? map_unpremultiplied(light, [](const float3 rgb) { return agx_log<false>(rgb); }) : light;
-            const float4 worked = run<Applied>(entered, point, at.payload);
+            const float4 worked = run<Applied>(entered, {point, site_of(at).extent}, at.payload);
             return logarithmic ? map_unpremultiplied(worked, [](const float3 rgb) { return agx_log<true>(rgb); }) : worked;
         });
     }

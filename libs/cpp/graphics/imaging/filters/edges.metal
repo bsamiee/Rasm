@@ -5,12 +5,10 @@
 #include "graphics/imaging/analysis/structure_tensor.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/filter.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
-#include "graphics/shading/varying.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

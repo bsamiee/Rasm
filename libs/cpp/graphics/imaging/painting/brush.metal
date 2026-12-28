@@ -6,7 +6,9 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/kernel.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
+#include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
 #include "paint.h"
 
@@ -208,7 +210,7 @@ inline auto stroke_order(const uint turn) -> int2 {
         const float pickup = metal::mix(brush.pickup[0], brush.pickup[1], pressed);
         const float mingling = metal::mix(brush.mingling[0], brush.mingling[1], pressed);
         const Taken carried = pickup * mingling > 0.0F ? taken() : Taken{{}, 0.0F};
-        const float returned = pickup * mingling * (1.0F - metal::exp(-mark.along / brush.carrying)) * ploughed;
+        const float returned = pickup * mingling * -expm1(-mark.along / brush.carrying) * ploughed;
         const float kept = 1.0F - pickup * touching;
         const float buried = brush.stacking * touching;
         const Paint_film above = held.paint.floating * kept;

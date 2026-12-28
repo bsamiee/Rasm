@@ -1,3 +1,4 @@
+#include "abrasion.h"
 #include "damp.h"
 #include "exposure.h"
 #include "fading.h"
@@ -13,6 +14,7 @@
 
 // --- [HANDLING]
 
+MATERIAL_WEAR(material_abrasion);
 MATERIAL_STAGE(material_scratches);
 MATERIAL_JOIN(material_stripping);
 MATERIAL_STAGE(material_fingerprints);

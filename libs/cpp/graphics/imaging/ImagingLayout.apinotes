@@ -6,10 +6,6 @@ Tags:
     - { Name: Imaging_blur_opening, EnumKind: CFClosedEnum }
     - { Name: defocus_role, EnumKind: CFClosedEnum }
     - { Name: Imaging_blur_role, EnumKind: CFClosedEnum }
-    - { Name: Imaging_blur_edge, EnumKind: CFClosedEnum }
-    - { Name: Imaging_blur_opening, EnumKind: CFClosedEnum }
-    - { Name: defocus_role, EnumKind: CFClosedEnum }
-    - { Name: Imaging_blur_role, EnumKind: CFClosedEnum }
     - { Name: Diffusion_tile, EnumKind: CFClosedEnum }
     - { Name: Screen_tile, EnumKind: CFClosedEnum }
     - { Name: Mark_outline, EnumKind: CFClosedEnum }
@@ -34,11 +30,6 @@ Tags:
     - { Name: Pyramid_reading, EnumKind: CFClosedEnum }
     - { Name: Channel_source_code, EnumKind: CFClosedEnum }
     - { Name: Layer_limit, EnumKind: CFClosedEnum }
-    - { Name: Color_program_limit, EnumKind: CFClosedEnum }
-    - { Name: Grading_limit, EnumKind: CFClosedEnum }
-    - { Name: Grading_style_code, EnumKind: CFClosedEnum }
-    - { Name: Zone_curve_code, EnumKind: CFClosedEnum }
-    - { Name: Hue_curve_kind_code, EnumKind: CFClosedEnum }
     - { Name: Lut_interpolation_code, EnumKind: CFClosedEnum }
     - { Name: Color_planes_limit, EnumKind: CFClosedEnum }
     - { Name: Lower_segment_code, EnumKind: CFClosedEnum }
@@ -66,6 +57,11 @@ Tags:
     - { Name: Video_color_system, EnumKind: CFClosedEnum }
     - { Name: Video_wiring, EnumKind: CFClosedEnum }
     - { Name: Video_scan_mode, EnumKind: CFClosedEnum }
+    - { Name: Video_role, EnumKind: CFClosedEnum }
+    - { Name: Video_pair, EnumKind: CFClosedEnum }
+    - { Name: Video_drive, EnumKind: CFClosedEnum }
+    - { Name: Display_role, EnumKind: CFClosedEnum }
+    - { Name: Display_pair, EnumKind: CFClosedEnum }
     - { Name: Coordinate_map_code, EnumKind: CFClosedEnum }
     - { Name: Warp_map_code, EnumKind: CFClosedEnum }
     - { Name: Warp_reading, EnumKind: CFClosedEnum }
@@ -109,7 +105,6 @@ Enumerators:
     - { Name: fourier_samples_per_lane, SwiftName: Fourier_tiles.samplesPerLane }
     - { Name: fourier_lines_per_group, SwiftName: Fourier_tiles.linesPerGroup }
     - { Name: convolution_tap_limit, SwiftName: Convolution.tapLimit }
-    - { Name: imaging_blur_most_reads, SwiftName: Imaging_blur_frame.mostReads }
     - { Name: imaging_blur_most_reads, SwiftName: Imaging_blur_frame.mostReads }
     - { Name: warp_sample_limit, SwiftName: Warped_parameters.sampleLimit }
     - { Name: warp_map_limit, SwiftName: Warped_parameters.mapLimit }
@@ -339,6 +334,31 @@ Globals:
     - { Name: video_path_vhs_long_play, SwiftName: Video_path.vhsLongPlay }
     - { Name: video_path_super_vhs, SwiftName: Video_path.superVhs }
     - { Name: video_path_betacam_sp, SwiftName: Video_path.betacamSp }
+    - { Name: video_camera_studio, SwiftName: Video_camera.studio }
+    - { Name: video_camera_vidicon, SwiftName: Video_camera.vidicon }
+    - { Name: video_camera_camcorder, SwiftName: Video_camera.camcorder }
+    - { Name: video_patch_inverted, SwiftName: Video_patch.inverted }
+    - { Name: video_patch_folded, SwiftName: Video_patch.folded }
+    - { Name: video_patch_smeared, SwiftName: Video_patch.smeared }
+    - { Name: video_patch_ringing, SwiftName: Video_patch.ringing }
+    - { Name: video_patch_oscillating, SwiftName: Video_patch.oscillating }
+    - { Name: video_patch_pulled, SwiftName: Video_patch.pulled }
+    - { Name: video_patch_feedback, SwiftName: Video_patch.feedback }
+    - { Name: video_channel_long_cable, SwiftName: Video_channel.longCable }
+    - { Name: video_decoder_trap, SwiftName: Video_decoder.trap }
+    - { Name: video_decoder_comb, SwiftName: Video_decoder.comb }
+    - { Name: video_decoder_delay_line, SwiftName: Video_decoder.delayLine }
+    - { Name: video_decoder_studio, SwiftName: Video_decoder.studio }
+    - { Name: video_path_taped_broadcast, SwiftName: Video_path.tapedBroadcast }
+    - { Name: video_path_third_generation, SwiftName: Video_path.thirdGeneration }
+    - { Name: video_path_inverted_sync, SwiftName: Video_path.invertedSync }
+    - { Name: video_path_feedback, SwiftName: Video_path.feedback }
+    - { Name: display_layout_ribs, SwiftName: Display_layout.ribs }
+    - { Name: display_layout_mirrors, SwiftName: Display_layout.mirrors }
+    - { Name: display_panel_television_lcd, SwiftName: Display_panel.televisionLcd }
+    - { Name: display_panel_plasma, SwiftName: Display_panel.plasma }
+    - { Name: display_panel_projector_mirrors, SwiftName: Display_panel.projectorMirrors }
+    - { Name: display_panel_projector_crystals, SwiftName: Display_panel.projectorCrystals }
 Functions:
     - { Name: film_frame_index, SwiftName: 'Film_gauge.index(self:at:)' }
     - { Name: film_frame_shown, SwiftName: 'Film_gauge.frame(self:width:height:at:)' }

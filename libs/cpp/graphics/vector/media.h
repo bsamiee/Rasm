@@ -162,12 +162,12 @@ struct Deposit {
     return Contact_relief::of(noise(placed(place.at, place.step)), whole, deviation * metal::rsqrt(whole.variance), lead);
 }
 
-template <typename Shape>
-[[gnu::always_inline]] static inline auto ruled_relief(const Profile<Shape> valley, const float2 rate, const Page_place place, const float depth, const float2 lead) -> Contact_relief {
-    const float4 cycle = valley.shape.integral(1.0F);
+template <typename Section>
+[[gnu::always_inline]] static inline auto ruled_relief(const Section valley, const float2 rate, const Page_place place, const float depth, const float2 lead) -> Contact_relief {
+    const Response<float> cycle = valley.whole();
     const Dual<2> seen = placed(place.at, place.step).averaged(valley, Dual<2>(metal::dot(rate, place.at), rate));
-    const Dual<2> whole(0.0F, float2(0.0F), metal::float2x2(0.0F), cycle.y - cycle.x * cycle.x, Dual<2>::outer(rate, rate * valley.shape.steepness(1.0F)));
-    return Contact_relief::of(cycle.x - seen, whole, depth, lead);
+    const Dual<2> whole(0.0F, float2(0.0F), metal::float2x2(0.0F), cycle.variance, Dual<2>::outer(rate, rate * cycle.slope_variance));
+    return Contact_relief::of(cycle.level - seen, whole, depth, lead);
 }
 
 [[gnu::always_inline]] static inline auto pictured_relief(const metal::texture2d<float> heights, const float2 size, const Page_place place, const float deviation, const float2 lead)
@@ -212,7 +212,7 @@ inline auto vector_page::relief(const Page_place place, const float2 lead, const
     const auto felted = [&] {
         return pictured ? pictured_relief(heights, repeat, place, tooth, lead) : grained_relief(seed, float2(felt), {detail, roughness, lacunarity, 0.0F, 0.0F, octave_turn}, place, tooth, lead);
     };
-    const auto ribbed = [&] { return ruled_relief(Profile<Sine_shape>{}, float2(0.0F, 1.0F / laid), place, mark, lead); };
+    const auto ribbed = [&] { return ruled_relief(Repeated<Profile<Sine_shape>>{}, float2(0.0F, 1.0F / laid), place, mark, lead); };
     const auto chained = [&] {
         const float slope = metal::clamp(laid / chain, 0x1p-5F, 0.5F);
         return ruled_relief(wave_form(slope, 0.0F, slope), float2(1.0F / chain, 0.0F), place, mark, lead);

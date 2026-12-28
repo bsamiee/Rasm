@@ -128,4 +128,32 @@ TEST_CASE_METHOD(shading::Probes, "A stroke reads the corner ahead and the lengt
     CHECK(matches(read(6, field_stroke_reading_place)[2], {1.1, 1, 1, 1}));
 }
 
+TEST_CASE_METHOD(shading::Probes, "A point beside the border two units share lies inside its own", "[gpu][shading][paths]") {
+    std::vector<field_tree_leaf> leaves;
+    std::ranges::for_each(std::views::indices(2U), [&](std::uint32_t unit) {
+        const auto left = static_cast<float>(unit);
+        const std::array<simd_float2, 5> corners{{{left, 0}, {left + 1, 0}, {left + 1, 1}, {left, 1}, {left, 0}}};
+        std::ranges::for_each(std::views::indices(8U), [&](std::uint32_t half) {
+            const auto at = [&](float share) {
+                const simd_float2 place = simd_mix(corners[half / 2U], corners[half / 2U + 1U], simd_float2{share, share});
+                return packed_float3{place.x, place.y, 0};
+            };
+            const float start = 0.5F * static_cast<float>(half % 2U);
+            leaves.push_back(
+                {.start = at(start), .start_along = 0, .control = at(start + 0.25F), .end_along = 0, .end = at(start + 0.5F), .source = unit, .widths = {}, .shares = {0, 1}, .contour = field_none});
+        });
+    });
+    const auto count = static_cast<std::uint32_t>(leaves.size());
+    std::vector<std::uint32_t> tree(field_outline_tree_size(count) / sizeof(std::uint32_t));
+    field_outline_tree_write(leaves.data(), count, 1e-6F, reinterpret_cast<field_tree*>(tree.data()));
+    const std::vector points{packed_float3{0.9F, 0.5F, 0}, packed_float3{1.1F, 0.5F, 0}};
+    const auto found = probe<field_nearest>("nearest_probe", points.size(), tree, points, std::views::single(packed_float2{INFINITY, 0}));
+    std::ranges::for_each(std::views::zip(std::views::indices(2U), found), [](const auto& pair) static {
+        const auto& [unit, answer] = pair;
+        CAPTURE(unit);
+        CHECK(answer.source == unit);
+        CHECK(Tolerance{.absolute = 1e-5}(static_cast<double>(answer.distance), -0.1));
+    });
+}
+
 }

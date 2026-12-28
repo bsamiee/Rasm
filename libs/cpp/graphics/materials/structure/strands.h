@@ -172,35 +172,6 @@ struct Strand_section {
     auto whole() const -> float2 { return float2((16.0F / 15.0F) * (1.0F - shoulder / conserving), (256.0F / 105.0F) * (1.0F + shoulder * shoulder / 11.0F + (17.0F / 429.0F) * bias * bias)); }
 };
 
-template <typename Shape>
-struct Repeated_section {
-    Shape shape;
-    float start;
-    float period;
-
-    auto feature() const -> float { return shape.feature(); }
-
-    auto turns(const float x) const -> float { return metal::floor(safe_div(x - start, period)); }
-
-    auto integral(const float x) const -> float4 {
-        const float count = turns(x);
-        const float2 area = shape.integral(start + period).xy - shape.integral(start).xy;
-        return shape.integral(x - count * period) + float4(count * area, 0.0F, 0.0F);
-    }
-
-    auto steepness(const float x) const -> float {
-        const float count = turns(x);
-        return shape.steepness(x - count * period) + count * (shape.steepness(start + period) - shape.steepness(start));
-    }
-
-    auto bend(const float x) const -> float { return shape.bend(x - turns(x) * period); }
-
-    auto operator()(const Dual<2> x) const -> Dual<2> {
-        const Dual<2> local = x - turns(x.value) * period;
-        return placed(local.value, 1.0F).averaged(Profile<Repeated_section>{*this}, local);
-    }
-};
-
 struct Crease_profile {
     float width;
     float repeat = 0.0F;
@@ -222,7 +193,7 @@ struct Crease_profile {
     auto operator()(const Dual<2> across) const -> Dual<2> {
         const float radius = repeat > 0.0F ? metal::min(width, 0.5F * repeat) : width;
         const float period = safe_div(repeat, radius);
-        return radius > 0.0F ? Repeated_section<Crease_profile>{*this, -0.5F * period, period}(across / radius) : Dual<2>();
+        return radius > 0.0F ? Repeated<Profile<Crease_profile>>{{*this}, period, -0.5F * period}(across / radius) : Dual<2>();
     }
 };
 

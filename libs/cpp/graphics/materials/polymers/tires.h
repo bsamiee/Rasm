@@ -33,7 +33,7 @@ typedef struct material_mold_vents {
 } material_mold_vents;
 
 typedef struct ROLE(finish, 0.2F) material_tire_face {
-    material_tire_tread tread;
+    material_tread tread;
     float turn PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction the tire rolls in");
     material_tire_sipes sipes;
     material_wear_bars bars;

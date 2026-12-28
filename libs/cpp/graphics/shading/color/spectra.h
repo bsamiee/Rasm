@@ -745,8 +745,7 @@ static inline auto reflecting(const float3 color, const metal_working_gamut gamu
     const metal::array<metal::float4x3, bundles> matched{{weighed(0U), weighed(1U), weighed(2U), weighed(3U)}};
     const float3 balance = white / ((matched[0] + matched[1] + matched[2] + matched[3]) * float4(1.0F));
     const metal::float3x3 weighing(shown[0] * balance.x, shown[1] * balance.y, shown[2] * balance.z);
-    const float3 target = metal::clamp(color, reserve, 1.0F - reserve);
-    const float gray = metal::dot(target, float3(1.0F / 3.0F));
+    const float gray = metal::dot(metal::clamp(color, reserve, 1.0F - reserve), float3(1.0F / 3.0F));
     const float contrast = 2.0F * gray - 1.0F;
     const auto refined = [&](const uint step, const Fitted_color held) {
         const auto summed = [&](const uint bundle, const metal::float4x3 sum) {
@@ -759,8 +758,8 @@ static inline auto reflecting(const float3 color, const metal_working_gamut gamu
         };
         const metal::float4x3 sums = weighing * fold(Steps<bundles>(), metal::float4x3(0.0F), summed);
         const metal::float3x3 slope(sums[0], sums[1], sums[2]);
-        const float error = metal::length_squared(sums[3] - target);
-        const float3 aim = metal::mix(float3(gray), target, metal::saturate(float(step + 1U) / float(steps - settling)));
+        const float error = metal::length_squared(sums[3] - color);
+        const float3 aim = metal::mix(float3(gray), color, metal::saturate(float(step + 1U) / float(steps - settling)));
         const metal::float3x3 normal = metal::transpose(slope) * slope;
         const float3 raised = damping * float3(normal[0].x, normal[1].y, normal[2].z);
         const metal::float3x3 damped(normal[0] + float3(raised.x, 0.0F, 0.0F), normal[1] + float3(0.0F, raised.y, 0.0F), normal[2] + float3(0.0F, 0.0F, raised.z));

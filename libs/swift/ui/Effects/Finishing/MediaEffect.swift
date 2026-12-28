@@ -144,18 +144,18 @@ public enum MediaEffect: Sendable {
         }
     }
 
-    @MemberwiseInit(.public) public struct GateWeave: CoordinateWarp {
+    @MemberwiseInit(.public) public struct GateWeave: WarpStep {
         public var amount: CGFloat = 0.0006
         public var rate: Double = 3
         public var seed: UInt32 = 0
 
         public var drivers: EffectDriver { rate > 0 && amount > 0 ? .clock : [] }
 
-        public func warp(in frame: EffectFrame, pointLength _: CGFloat) -> WarpDrawing? {
+        public func maps(in frame: EffectFrame) -> [WarpMap] {
             let turn = frame.context.time * max(0, rate)
             let share = Float(max(0, amount)) * frame.bounds.size.extent.min() / simd_max(frame.bounds.size.extent, .one)
             let offset = share * SIMD2(Float(sin(turn + Double(seed))), Float(sin(turn * 0.73 - Double(seed))) / 2)
-            return WarpDrawing(offset: offset, extent: frame.bounds.size.extent)
+            return [WarpMap(unit: simd_float3x3(SIMD3(1, 0, 0), SIMD3(0, 1, 0), SIMD3(offset, 1)), in: frame)]
         }
     }
 

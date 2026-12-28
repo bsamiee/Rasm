@@ -3,7 +3,7 @@
 #include "graphics/imaging/masks/keying.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/varying.h"
+#include "graphics/shading/textures.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/spaces.h"

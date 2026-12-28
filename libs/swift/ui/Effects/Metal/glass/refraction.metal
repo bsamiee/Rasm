@@ -202,9 +202,7 @@ struct Glazed {
         const float share = pane.form.coverage * held.opacity;
         const float shadow = held.shadow > 0.0F ? held.opacity * blurred_coverage(pane.form.distance, held.shadow) * (1.0F - pane.form.coverage) : 0.0F;
         const auto glazed = [&]() __attribute__((always_inline)) {
-            const Glass glass{
-                held, {held.room, site.items<shader_finish_light>()}, collected([&](const uint name) { return site.linear(site.colors[name]); }, metal::make_integer_sequence<uint, glass_ink_count>{})
-            };
+            const Glass glass{held, {held.room, site.items<shader_finish_light>()}, collected<glass_ink_count>([&](const uint name) { return site.linear(site.colors[name]); })};
             const float4 ground = site.linear(at.center());
             const float4 shade = glass.inks[shader_glass_ink_shadow];
             const float3 tint = float3(held.transmittance) / metal::max(metal::max3(held.transmittance.x, held.transmittance.y, held.transmittance.z), FLT_MIN);

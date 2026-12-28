@@ -259,8 +259,8 @@ static_assert(sizeof(shading_film_input) == 144 && sizeof(shading_lamp_input) ==
     metal::texture2d<float, metal::access::read> image [[texture(0)]],
     uint index [[thread_position_in_grid]]) {
     const auto item = descriptors[index];
-    const Texture_filter filter{item.sampling, item.reach, item.wrap, item.wrap};
-    output[index] = packed_float4(shading_sample_case(probe_case) == shading_sample_case_straight ? sampled(image, float2(item.point), filter) : sampled_associated(image, float2(item.point), filter));
+    const Texture_filter filter{item.sampling, item.reach, item.wrap, item.wrap, shading_sample_case(probe_case) == shading_sample_case_associated};
+    output[index] = packed_float4(sampled(image, float2(item.point), filter));
 }
 
 [[kernel]] void association_probe(device packed_float4* output [[buffer(0)]], const device packed_float4* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
@@ -335,6 +335,8 @@ static_assert(sizeof(shading_film_input) == 144 && sizeof(shading_lamp_input) ==
     const uint4 fields = uint4(places[index].xyxy);
     output[index] = packed_float2(sample_sequence(item.xy, fields.x, fields.y, item.w)(item.z).square);
 }
+
+[[kernel]] void golden_probe(device float* output [[buffer(0)]], const device uint* indices [[buffer(1)]], uint index [[thread_position_in_grid]]) { output[index] = golden_sequence(indices[index]); }
 
 [[kernel]] void quantized_probe(device packed_float2* output [[buffer(0)]], const device packed_float2* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
     constexpr uint draws = 1U << 12U;
@@ -450,6 +452,15 @@ static_assert(sizeof(shading_film_input) == 144 && sizeof(shading_lamp_input) ==
 [[kernel]] void two_flux_probe(device packed_float2* output [[buffer(0)]], const device packed_float3* films [[buffer(1)]], uint index [[thread_position_in_grid]]) {
     const float3 film = films[index];
     output[index] = packed_float2(kubelka_munk_reflectance(film.x, film.y, film.z), kubelka_munk_transmittance(film.x, film.y));
+}
+
+[[kernel]] void color_spectrum_probe(device packed_float4* output [[buffer(0)]], const device packed_float4* colors [[buffer(1)]], uint index [[thread_position_in_grid]]) {
+    output[index] = packed_float4(observed(visible_light, illuminant_d65, reflecting(float4(colors[index]).xyz)).reflectance(), 1.0F);
+}
+
+[[kernel]] void pigment_mix_probe(device packed_float4* output [[buffer(0)]], const device shading_mix_input* mixes [[buffer(1)]], uint index [[thread_position_in_grid]]) {
+    const shading_mix_input held = mixes[index];
+    output[index] = packed_float4(pigment_mix(float4(held.from).xyz, float4(held.to).xyz, held.amount), 1.0F);
 }
 
 [[kernel]] void film_probe(device packed_float4* output [[buffer(0)]], const device shading_film_input* films [[buffer(1)]], uint index [[thread_position_in_grid]]) {

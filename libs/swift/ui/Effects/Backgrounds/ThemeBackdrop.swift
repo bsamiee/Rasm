@@ -19,7 +19,7 @@ public import SwiftUI
     public func drawing(in frame: EffectFrame) -> ColorDrawing {
         let canvas = frame.context.theme.canvas
         let glow = canvas + Float(accentStrength.unit) * (frame.context.theme.accent - canvas)
-        let noise = WarpEffect.Noise(octaves: .init(detail: 2, roughness: 0.5, lacunarity: 2), evolution: speed)
+        let noise = Noise(octaves: .init(detail: 2, roughness: 0.5, lacunarity: 2), evolution: speed)
         return NoiseField(
             noise: noise, cell: CGSize(width: cloudSize, height: cloudSize), opacity: opacity, colors: [canvas, glow].map(EffectContext.color(inLinearDisplayP3:)), center: center,
             envelope: CGSize(width: spread, height: spread), seed: seed

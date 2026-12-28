@@ -7,10 +7,10 @@
 #include <stdint.h>
 #endif
 
+#include "graphics/effects/layers/regions.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "illumination.h"
-#include "layers/regions.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

@@ -17,11 +17,10 @@ struct Strand_guide {
     auto metric() const -> metal::float2x2 { return {along.slope * (closed ? math_tau * across.value : 1.0F), across.slope}; }
 
     auto location() const -> Surface_location {
-        const float2 outward = bearing(math_tau * along.value);
-        const metal::float2x2 axes = closed ? metal::float2x2(float2(-outward.y, outward.x), outward) : metal::float2x2(1.0F);
-        const metal::float2x2 steps = axes * metal::transpose(metric());
-        const float2 point = closed ? outward * across.value : float2(along.value, across.value);
-        return {float3(point, 0.0F), float3(steps[0], 0.0F), float3(steps[1], 0.0F)};
+        const Dual<2> x = closed ? across * cospi(along * 2.0F) : along;
+        const Dual<2> y = closed ? across * cospi(along * 2.0F - 0.5F) : across;
+        const auto bend = [&](const int right, const int down) { return float3(x.curvature[right][down], y.curvature[right][down], 0.0F); };
+        return {float3(x.value, y.value, 0.0F), float3(x.slope.x, y.slope.x, 0.0F), float3(x.slope.y, y.slope.y, 0.0F), metal::float3x3(bend(0, 0), bend(0, 1), bend(1, 1))};
     }
 
     auto footprint() const -> Dual_vector<2, 2> {

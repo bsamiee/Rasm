@@ -39,16 +39,14 @@
         "width": 0.2,
         "formed": [
             {
-                "stage": "material_translucent",
+                "stage": "material_solid",
                 "base": "resin",
-                "body": {
-                    "matrix": { "absorption": [9000, 2200, 420], "scattering": [2600, 2600, 2600], "ior": 1.49 },
-                    "zoning": { "second": { "absorption": [1500, 700, 260], "scattering": [6000, 6000, 6000], "ior": 1.49 }, "share": 0.35, "clouding": 2.6, "cloud": 0.012, "stretch": 0.0, "hurst": 0.25 },
-                    "inclusions": [{ "content": 0.0 }, { "content": 0.0 }],
-                    "cords": { "height": 0.0, "width": 0.0 },
-                    "faces": [{ "swell": { "height": 0.0, "width": 0.0 }, "roughness": 0.48 }, { "swell": { "height": 0.0, "width": 0.0 } }],
-                    "thickness": 0.012
-                }
+                "matrix": { "absorption": [9000, 2200, 420], "scattering": [2600, 2600, 2600], "ior": 1.49 },
+                "zoning": { "second": { "absorption": [1500, 700, 260], "scattering": [6000, 6000, 6000], "ior": 1.49 }, "share": 0.35, "clouding": 2.6, "cloud": 0.012, "stretch": 0.0, "hurst": 0.25 },
+                "inclusions": [{ "content": 0.0 }, { "content": 0.0 }],
+                "cords": { "height": 0.0, "width": 0.0 },
+                "faces": [{ "swell": { "height": 0.0, "width": 0.0 }, "roughness": 0.48 }, { "swell": { "height": 0.0, "width": 0.0 } }],
+                "thickness": 0.012
             }
         ]
     }

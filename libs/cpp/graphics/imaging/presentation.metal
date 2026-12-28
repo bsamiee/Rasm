@@ -150,8 +150,7 @@ auto sample_image(const metal::texture2d<float> source, const float2 at, constan
         const auto transfer = transfer_only(color.source);
         const auto decode = [&](const float4 stored) { return display_decoded(stored, transfer); };
         const bool texels = uniforms.software_linear != 0U || transferred(transfer.encoding) || transfer.alpha == metal_pixel_alpha_straight;
-        const float4 light = texels ? bilinear(source, at * float2(texture_extent(source)), metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp, float2(0.0F), decode)
-                                    : decode(source.sample(linear, at, metal::level(0.0F)));
+        const float4 light = texels ? bilinear(source, at * float2(texture_extent(source)), decode) : decode(source.sample(linear, at, metal::level(0.0F)));
         return mapped_color(light, color, uniforms.opacity, pixel);
     };
     return uniforms.opacity > 0.0F ? shown() : float4(0.0F, 0.0F, 0.0F, float(target_alpha(color) == metal_pixel_alpha_opaque));

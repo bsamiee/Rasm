@@ -13,7 +13,8 @@
 #include <utility>
 #include <vector>
 
-#include "graphics/imaging/filters/downsampling.hpp"
+#include "graphics/imaging/analysis/pyramids.h"
+#include "graphics/imaging/analysis/pyramids.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "region_mask.h"
@@ -192,7 +193,10 @@ auto carried(const imaging_paint_work& work, std::span<const imaging_paint_step>
 
 // --- [PLAN]
 
-auto planned(const imaging_paint_work& work, std::span<const imaging_paint_step> steps, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+auto planned(const imaging_paint_work& work, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+#pragma clang unsafe_buffer_usage begin
+    const std::span<const imaging_paint_step> steps{work.steps, work.step_count};
+#pragma clang unsafe_buffer_usage end
     Plan plan{request, imaging_paint_role_shown};
     return carried(work, steps, plan.holds(imaging_paint_role_picture)).transform([&] {
         const auto supplied = [&](std::uint32_t role) { return plan.supplied(role, plane(scheduling_format_any, request.width, request.height)); };
@@ -214,7 +218,7 @@ auto planned(const imaging_paint_work& work, std::span<const imaging_paint_step>
         const bool places_strokes = std::ranges::any_of(steps, [](const imaging_paint_step& step) static { return step.kind == imaging_paint_step_kind_brush && step.drawing == 0U; });
         const auto reduced = [&] {
             const auto content = plane(scheduling_format_rgba16_float, request.width, request.height);
-            return downsampled(plan, picture, content, most_levels(content));
+            return leveled(plan, picture, content, imaging_paint_limit_levels, {.reduction = pyramid_reduction_mean, .reading = pyramid_reading_picture, .restraint = 0.0F});
         };
         const Studio studio{
             .work = work,
@@ -277,11 +281,6 @@ auto planned(const imaging_paint_work& work, std::span<const imaging_paint_step>
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-extern "C" auto imaging_paint_plan(
-    const imaging_paint_work* work, const imaging_paint_step* steps, std::size_t count, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal)
-    -> std::size_t {
-#pragma clang unsafe_buffer_usage begin
-    const std::span stated{steps, count};
-#pragma clang unsafe_buffer_usage end
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*work, stated, *request); }, storage, size, refusal);
+extern "C" auto imaging_paint_plan(const imaging_paint_work* work, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) -> std::size_t {
+    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*work, *request); }, storage, size, refusal);
 }

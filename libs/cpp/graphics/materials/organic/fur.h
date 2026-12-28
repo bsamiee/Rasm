@@ -289,7 +289,7 @@ inline auto material_fur::operator()(const Surface_state held) const -> Surface_
     const Surface_state bare = held.with<&Surface_state::surface>(dielectric_surface(float3(skin), 0.6F));
 
     const auto wooled = [&] {
-        const Strand_sample found = wool.drawn<material_strand_tooled>(straight_guide(at, lie.direction), undercoat.fiber);
+        const Strand_sample found = wool.sampled(straight_guide(at, lie.direction), undercoat.fiber);
         const float seen = found.order > 0.0F ? frequency_clamp(pixel / wool.width) : 0.0F;
         const float place = 0.5F + 0.5F * found.place.x;
         const float3 body = undercoat.dyed(undercoat.sections, [&](const float end) { return metal::mix(1.0F - end, undercoat.reached(place, end), seen); });
@@ -373,7 +373,7 @@ inline auto material_fur::operator()(const Surface_state held) const -> Surface_
             const float2 heading = lie(at.point.xy, lying);
             const auto reached = [&](const float end) { return safe_div(1.0F - coat.beneath(end), 1.0F - hidden_share); };
             const float3 body = metal::mix(guard.dyed(guard.sections, reached), guard.dyed(markings.sections, reached), marked(at.point.xy - 0.4F * extent * heading));
-            return over.over(1.0F - metal::exp(-density), guard.grown(body, 0U, 0.0F), metric_relief(at, plane_axis(at, heading)).slope, 1.0F - 0.25F * guard.hollow, 0U);
+            return over.over(-expm1(-density), guard.grown(body, 0U, 0.0F), metric_relief(at, plane_axis(at, heading)).slope, 1.0F - 0.25F * guard.hollow, 0U);
         };
         const float missing = coat.layers * (1.0F - standing);
         const Coat_sample near = resolution > 0.0F && missing > 0.0F ? distant(tops, missing) : tops;

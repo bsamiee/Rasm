@@ -265,7 +265,8 @@ inline auto material_litter::operator()(const Surface_state ground) const -> Sur
     const float halo = leaching > 0.0F ? metal::exp(-metal::max(heap.edge, 0.0F) / leaching) : float(heap.edge < 0.0F);
     const float soaked = metal::max(halo, hidden_area);
     const auto stained = [&] {
-        const float3 color = kubelka_munk_reflectance(kubelka_munk_ratio(ground.surface.base.rgb) + kubelka_munk_ratio(float3(tannin)) * (staining * soaked), float3(1.0F));
+        const Pigment dissolved{Pigment::from(float3(tannin)).absorption * (staining * soaked), 0.0F};
+        const float3 color = (Pigment::from(ground.surface.base.rgb) + dissolved).opaque().color();
         return with<&metal_surface_properties::base>(ground.surface, float4(color, ground.surface.base.a));
     };
     const Surface_state damp =

@@ -3,6 +3,7 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
 #include "scopes.h"
 
@@ -10,8 +11,172 @@
 
 constexpr constant uint histogram_planes = 4U;
 constexpr constant uint histogram_capacity = 256U;
+constexpr constant uint scope_planes = imaging_scope_planes;
+constexpr constant uint grouped_bins = scope_planes * histogram_capacity;
+
+namespace {
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto scope_color(const thread imaging_scope& scope, const float4 stored) -> float4 {
+    switch (scope.alpha) {
+    case metal_pixel_alpha_premultiplied:
+        return unpremultiply_translucent(stored);
+    case metal_pixel_alpha_straight:
+        return stored;
+    case metal_pixel_alpha_opaque:
+        return float4(stored.rgb, 1.0F);
+    }
+}
+
+auto scope_level(const imaging_scope_levels levels, const float value) -> float {
+    const auto logarithmic = [&] {
+        const float positive = metal::max(value, 0.0F);
+        return metal::fma(levels.toe, metal::min(positive, levels.start) / levels.start, metal::log2(metal::max(positive, levels.start)) - metal::log2(levels.start));
+    };
+    return present(levels.bins * (levels.stops != 0U ? logarithmic() : value - levels.start), !metal::isnan(value));
+}
+
+auto scope_place(const thread imaging_scope& scope, const float3 color, const float2 share, const uint plane) -> float2 {
+    const float2 bins(uint2(scope.columns, scope.rows));
+    const float level = scope_level(scope.levels, plane < 3U ? color[plane] : scope.light(color));
+    const auto mapped = [&] {
+        const float4 at = transform(scope.to_plane) * float4(color, 1.0F);
+        return present(bins * at.xy / at.w, at.w > 0.0F);
+    };
+    switch (scope.kind) {
+    case imaging_scope_kind_histogram:
+        return float2(level, (1.0F - share.y) * bins.y);
+    case imaging_scope_kind_waveform:
+        return float2(share.x * bins.x, level);
+    case imaging_scope_kind_plane:
+        return mapped();
+    }
+}
+
+auto scope_bin(const thread imaging_scope& scope, const float4 color, const float2 share, const uint plane) -> int {
+    const float2 bins(uint2(scope.columns, scope.rows));
+    const float2 place = color.a > 0.0F ? scope_place(scope, color.rgb, share, plane) : float2(NAN);
+    const bool plotted = !metal::any(metal::isnan(place)) && (scope.kind != imaging_scope_kind_plane || (plane == 0U && metal::all(place >= 0.0F && place <= bins)));
+    const uint2 bin = plotted ? uint2(metal::clamp(metal::floor(place), float2(0.0F), bins - 1.0F)) : uint2(0U);
+    return plotted ? int(bin.y * scope.columns + bin.x) : -1;
+}
+
+}
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+// --- [TALLIES]
+
+[[kernel]] void imaging_scope_tally(metal::texture2d<float, metal::access::read> picture [[texture(0)]],
+    metal::texture2d<float, metal::access::sample> selection [[texture(1)]],
+    constant imaging_scope& settings [[buffer(0)]],
+    device metal::atomic_uint* const bins [[buffer(2)]],
+    const uint index [[thread_index_in_threadgroup]],
+    const uint2 size [[threads_per_threadgroup]]) {
+    constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
+    threadgroup metal::atomic_uint held[grouped_bins];
+    const imaging_scope scope = settings;
+    const uint2 position = grid_position();
+    const float2 share = shading::sample_position(position) / float2(texture_extent(picture));
+    const float4 color = scope_color(scope, picture.read(position));
+    const float kept = metal::is_null_texture(selection) ? 1.0F : selection.sample(linear, share).r;
+    const bool counted = metal::isfinite(color.a) && kept > unit_draws(position.x, position.y, scope.seed).x;
+    const uint cells = scope.columns * scope.rows;
+    const auto voted = [&](const auto tallies) {
+        return each(Steps<scope_planes>(), [&](const uint plane) {
+            const int bin = counted ? scope_bin(scope, color, share, plane) : -1;
+            return bin >= 0 ? histogram_vote(tallies, plane * cells + uint(bin), 1U) : 0U;
+        });
+    };
+    scope_planes* cells <= grouped_bins ? add_tallies(bins, held, scope_planes * cells, {index, size.x * size.y}, voted) : voted(bins);
+}
+
+[[kernel]] void imaging_scope_cells(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> picture [[texture(1)]], constant imaging_scope& settings [[buffer(0)]]) {
+    const uint2 position = grid_position();
+    const imaging_scope scope = settings;
+    const float2 share = shading::sample_position(position) / float2(texture_extent(picture));
+    const float4 color = scope_color(scope, picture.read(position));
+    const auto cell = [&](const uint plane) { return float(scope_bin(scope, color, share, plane)); };
+    output.write(float4(cell(0U), cell(1U), cell(2U), cell(3U)), position);
+}
+
+template <typename Channel>
+[[kernel]] void scope_tallies(metal::texture2d<Channel, metal::access::write> output [[texture(0)]], constant imaging_scope& scope [[buffer(0)]], const device uint* const bins [[buffer(2)]]) {
+    const uint2 position = grid_position();
+    const uint4 slots = uint4(0U, 1U, 2U, 3U) * (scope.columns * scope.rows) + position.y * scope.columns + position.x;
+    const uint4 tallies(bins[slots.x], bins[slots.y], bins[slots.z], bins[slots.w]);
+    output.write(metal::vec<Channel, 4>(tallies), position);
+}
+
+INSTANTIATE("imaging_scope_tallies", kernel, scope_tallies, float);
+INSTANTIATE("imaging_scope_integer_tallies", kernel, scope_tallies, uint);
+
+// --- [DRAWING]
+
+[[kernel]] void imaging_scope_drawn(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    constant imaging_scope_drawing& drawing [[buffer(0)]],
+    constant imaging_scope_mark* const marks [[buffer(1)]],
+    const device uint* const tallies [[buffer(2)]]) {
+    constexpr uint most_bins = 2U * uint(imaging_scope_most_overlap) + 1U;
+    const imaging_scope scope = drawing.scope;
+    const uint2 position = grid_position();
+    const uint2 bins(scope.columns, scope.rows);
+    const uint cells = bins.x * bins.y;
+    const uint planes = scope.kind == imaging_scope_kind_plane ? 1U : scope_planes;
+    const auto inked = [&](const uint plane) { return plane < planes && drawing.inks[plane][3] > 0.0F; };
+    const uint4 used(uint(inked(0U)), uint(inked(1U)), uint(inked(2U)), uint(inked(3U)));
+    const uint4 before(0U, used.x, used.x + used.y, used.x + used.y + used.z);
+    const uint panels = drawing.apart != 0U ? metal::max(before.w + used.w, 1U) : 1U;
+    const float2 panel(float(output.get_width()) / float(panels), float(output.get_height()));
+    const float2 point(shading::sample_position(position).x, panel.y - shading::sample_position(position).y);
+    const uint place = metal::min(uint(point.x / panel.x), panels - 1U);
+    const float2 inside(point.x - float(place) * panel.x, point.y);
+    const float2 density = float2(bins) / panel;
+    const float even = metal::max(drawing.pixels, 1.0F) / float(cells);
+    const auto spread = [&](const uint plane, const float2 at, const bool2 axes) {
+        const float2 reach = metal::min(metal::max(density, 1.0F), float(imaging_scope_most_overlap));
+        const int2 first = int2(metal::ceil(at - 0.5F - reach));
+        const uint2 count = metal::select(uint2(1U), uint2(int2(metal::floor(at - 0.5F + reach)) - first) + 1U, axes);
+        const auto summed = [&](const uint index, const float2 held) {
+            const int2 bin = metal::select(int2(0), first + int2(uint2(index % count.x, index / count.x)), axes);
+            const float2 share = metal::select(float2(1.0F), metal::max(1.0F - metal::abs(float2(bin) + 0.5F - at) / reach, 0.0F), axes);
+            const bool counted = metal::all(bin >= 0 && bin < int2(bins));
+            return counted ? held + share.x * share.y * float2(float(tallies[plane * cells + uint(bin.y) * bins.x + uint(bin.x)]), 1.0F) : held;
+        };
+        const float2 sum = fold(Steps<most_bins * most_bins>(count.x * count.y), float2(0.0F), summed);
+        return safe_div(sum.x, sum.y) / even;
+    };
+    const auto traced = [&](const uint plane) { return 1.0F - metal::exp(-drawing.gain * spread(plane, inside * density, bool2(true))); };
+    const auto curved = [&](const uint plane) {
+        const auto height = [&](const float across) { return panel.y * metal::saturate(drawing.gain * spread(plane, float2(across * density.x, 0.0F), bool2(true, false))); };
+        const float2 ends(height(inside.x - 0.5F), height(inside.x + 0.5F));
+        const float low = metal::min(ends.x, ends.y) - 0.5F * drawing.width;
+        const float high = metal::max(ends.x, ends.y) + 0.5F * drawing.width;
+        const float line = drawing.width > 0.0F ? metal::saturate(metal::min(high, inside.y + 0.5F) - metal::max(low, inside.y - 0.5F)) : 0.0F;
+        return metal::max(line, drawing.fill * metal::saturate(0.5F * (ends.x + ends.y) - inside.y + 0.5F));
+    };
+    const auto over = [](const float4 under, const float4 ink) { return ink + (1.0F - ink.a) * under; };
+    const auto added = [](const float4 under, const float4 ink) { return float4(under.rgb + ink.rgb, ink.a + (1.0F - ink.a) * under.a); };
+    const float4 trace = fold(Steps<scope_planes>(planes), float4(0.0F), [&](const uint plane, const float4 held) {
+        const bool shown = inked(plane) && (drawing.apart == 0U || before[plane] == place);
+        return shown ? added(held, (scope.kind == imaging_scope_kind_histogram ? curved(plane) : traced(plane)) * float4(drawing.inks[plane])) : held;
+    });
+    const uint own = drawing.apart != 0U
+                         ? fold(Steps<scope_planes>(planes), scope_planes - 1U, [&](const uint plane, const uint held) { return inked(plane) && before[plane] == place ? plane : held; })
+                         : scope_planes - 1U;
+    const auto marked = [&](const uint index, const float4 under) {
+        const imaging_scope_mark mark = marks[index];
+        const float2 from = scope_place(scope, float3(mark.from), float2(mark.from_place), own) / density;
+        const float2 to = scope_place(scope, float3(mark.to), float2(mark.to_place), own) / density;
+        const float reach = 0.5F * mark.width - metal::length(segment_offset(inside, from, to));
+        const float covered = present(from) && present(to) ? metal::saturate(metal::min(reach + 0.5F, mark.width)) : 0.0F;
+        return over(under, covered * float4(mark.ink));
+    };
+    const float4 plot = over(float4(drawing.ground), trace);
+    output.write(fold(Steps<uint(imaging_scope_most_marks)>(drawing.marks), plot, marked), position);
+}
 
 // --- [PLACEMENT]
 

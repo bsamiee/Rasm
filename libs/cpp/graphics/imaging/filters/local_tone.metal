@@ -15,7 +15,7 @@ constexpr metal::sampler half_step(metal::coord::pixel, metal::address::clamp_to
 namespace {
 
 auto air_toward(const metal::texture2d<float, metal::access::sample> measured, const float2 uv, const Haze haze) -> float3 {
-    return metal::is_null_texture(measured) ? float3(haze.air) : cubic_bspline(measured, uv).rgb;
+    return metal::is_null_texture(measured) ? float3(haze.air) : cubic_bspline(measured, uv * float2(texture_extent(measured))).rgb;
 }
 
 auto base_offset(const metal::texture2d_array<float, metal::access::sample> level, const float2 at, const float own, const Local_tone_pass pass) -> float {

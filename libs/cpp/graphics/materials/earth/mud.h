@@ -24,7 +24,6 @@ typedef struct ROLE(substance, 0.5F) material_mud {
     material_matrix mix MEANING("Clay, silt and sand, its grit the gravel left in the soil and its skin what a mold or a wet hand smoothed");
     material_embedded_fibers fibers MEANING("Straw or chaff trodden into it");
     material_shrinkage drying MEANING("Water it lost, which parts it by its depth and the clay in it");
-    float hardness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Mohs over 10 of the dry mud") USUAL(0.08F, 0.25F);
     STAGE
 } material_mud;
 
@@ -43,16 +42,16 @@ typedef struct ROLE(substance, 1.0F) material_mud_wall {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto material_mud::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_mud::operator()(const Surface_state held) const -> Surface_state {
     const Dual<2> lost = max(held.surroundings.worn, 0.0F);
-    const Surface_state wall = drying.parted(held, 1.0F, [&](const Surface_state host, const Fractured&) {
-        const Surface_state plain = mix.formed(host, 1.0F - exp(-lost / metal::max(mix.relief, finest_relief)));
+    return drying.parted(held, 1.0F, [&](const Surface_state host, const Fractured&) {
+        const Surface_state plain = mix.formed(host, {.wear = 1.0F - exp(-lost / metal::max(mix.relief, finest_relief))}).surface();
         return fibers.bared(plain, straight_guide(host.stock, 0.0F), lost);
     });
-    return wall.with<&Surface_state::hardness>(hardness);
 }
 
 inline auto material_mud_wall::operator()(const Surface_state held) const -> Surface_state {
+    const material_mud pointing = mortar.mix.body.stated() ? mortar : body;
     const auto masonry = [&] {
         const Surface_state block = blocks.laid(held);
         const float tone = lognormal(variety, normal_quantile(unit_draws(block.element, 1U).x));
@@ -60,7 +59,7 @@ inline auto material_mud_wall::operator()(const Surface_state held) const -> Sur
         const Surface_state unit = molded.with<&Surface_state::surface, &Surface_state::element, &Surface_state::edge, &Surface_state::constituent>(
             recolored(molded.surface, molded.surface.base.rgb * tone), block.element, block.edge, held.constituent);
         const Surface_state bed = joint.bedded(block).with<&Surface_state::constituent>(held.constituent + 1U);
-        return pierced(pointed(unit, mortar.hardness > 0.0F ? mortar(bed) : body(bed)));
+        return pierced(pointed(unit, pointing(bed)));
     };
     const Surface_state wall = metal::all(blocks.size > 0.0F) ? masonry() : body(held) >> courses;
     return wall >> paring;

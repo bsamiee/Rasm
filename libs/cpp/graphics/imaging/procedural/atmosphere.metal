@@ -14,7 +14,6 @@
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/stars.h"
 #include "graphics/shading/textures.h"
-#include "graphics/shading/varying.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

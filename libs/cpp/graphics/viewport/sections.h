@@ -7,6 +7,7 @@
 #endif
 
 #include "graphics/shading/camera.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "view.h"
@@ -37,6 +38,12 @@ static_assert(__builtin_offsetof(viewport_section, planes) == 176U && __builtin_
 namespace viewport {
 
 static inline auto beyond(const viewport_plane plane, const float3 point) -> float { return metal::dot(plane.normal(), point - float3(plane.origin)); }
+
+static inline auto taken(constant viewport_section& section, const float3 point, const bool notched) -> bool {
+    const Steps<viewport_section_most_planes> planes(section.count);
+    const uint passed = fold(planes, 0U, [&](const uint index, const uint held) { return held + uint(beyond(section.planes[index], point) > -section.tolerance); });
+    return planes.count > 0U && passed >= (notched ? planes.count : 1U);
+}
 
 }
 #endif

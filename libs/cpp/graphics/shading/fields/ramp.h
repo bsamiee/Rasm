@@ -85,8 +85,8 @@ template <typename Read>
         const bool mirrored = past == field_repeat_mirrored;
         const auto periods = mirrored ? share * 0.5F : share;
         const Blur blur = Blur::of(periods.slope, periods.variance);
-        const auto seen = past == field_repeat_held ? Profile<Ramp_shape>{}.averaged(periods.value, blur)
-                                                    : Profile<Wave_shape>{{.rise = mirrored ? 0.5F : 1.0F, .hold = 0.0F, .fall = mirrored ? 0.5F : 0.0F}}.averaged(periods.value, blur);
+        const auto seen =
+            past == field_repeat_held ? Profile<Ramp_shape>{}.averaged(periods.value, blur) : wave_form(mirrored ? 0.5F : 1.0F, 0.0F, mirrored ? 0.5F : 0.0F).averaged(periods.value, blur);
         const Dual<2> found = seen.applied(periods);
         return with<&Dual<2>::variance>(found, metal::fdim(found.variance, metal::length_squared(found.slope) / 12.0F));
     };

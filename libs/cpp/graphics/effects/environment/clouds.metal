@@ -1,6 +1,5 @@
 #include "clouds.h"
 #include "graphics/reconstruction/accumulation.h"
-#include "graphics/shading/instantiation.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
@@ -145,10 +144,10 @@ template <typename Depth>
     write_bound(sunlight, float4(!metal::is_null_texture(sunlight) && metal::isfinite(distance) ? lit() : float3(0.0F), 1.0F), pixel);
 }
 
-INSTANTIATE_KERNEL("cloud_layer", clouds_drawn, metal::texture2d<float, metal::access::read>);
-INSTANTIATE_KERNEL("cloud_layer_depth", clouds_drawn, metal::depth2d<float, metal::access::read>);
-INSTANTIATE_KERNEL("air_layer", air_drawn, metal::texture2d<float, metal::access::read>);
-INSTANTIATE_KERNEL("air_layer_depth", air_drawn, metal::depth2d<float, metal::access::read>);
+INSTANTIATE("cloud_layer", kernel, clouds_drawn, metal::texture2d<float, metal::access::read>);
+INSTANTIATE("cloud_layer_depth", kernel, clouds_drawn, metal::depth2d<float, metal::access::read>);
+INSTANTIATE("air_layer", kernel, air_drawn, metal::texture2d<float, metal::access::read>);
+INSTANTIATE("air_layer_depth", kernel, air_drawn, metal::depth2d<float, metal::access::read>);
 
 [[kernel]] void cloud_history(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> current [[texture(1)]],

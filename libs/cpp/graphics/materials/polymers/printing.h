@@ -85,7 +85,7 @@ struct Bead_course {
 // --- [COURSES]
 
 static inline auto coursed(const Dual<2> across, const float pitch, const float tread, const float fall, const float swell) -> Dual<2> {
-    return Repeated_section<Bead_course>{{tread, fall / pitch, swell / pitch}, 0.0F, 1.0F}(across / pitch) * pitch;
+    return Repeated<Profile<Bead_course>>{{{tread, fall / pitch, swell / pitch}}}(across / pitch) * pitch;
 }
 
 static inline auto terraced(const Dual<2> across, const float layer, const float incline, const float bulge) -> Dual<2> {
@@ -144,8 +144,7 @@ inline auto material_printing::operator()(const Surface_state held) const -> Sur
         return so.with<&Surface_state::surface>(turbid(so.surface, float3(0.0F), paling * torn.pressed.value)).raised(torn.rise);
     };
     const auto strung = [&](const Surface_state so) {
-        const Tooled_relief hairs = strings.drawn<material_strand_tooled, Tooled_relief>(path);
-        return so.with<&Surface_state::surface>(roughened(so.surface, hairs.spread, at)).raised(hairs.height);
+        return so.raised(strings.relief(path));
     };
     const Dual<2> built = (pitch > 0.0F ? layered() + strayed() : Dual<2>()) + (cell > 0.0F && facing > 0.0F ? terraced(path.along, cell, facing, 0.0F) : Dual<2>())
                           + (loop * ringing.height > 0.0F ? rung() : Dual<2>());

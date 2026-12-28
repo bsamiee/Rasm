@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.ComponentModel.DataAnnotations;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
@@ -12,18 +11,17 @@ namespace Rasm.Imaging.Effects.Video;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record AnalogVideo(
-    [property: Description("Standard, wires, channel, tape and receiver the picture passes")] Video_path Path,
-    [property: Description("Tape copies made one from another before the receiver, none where the path has no tape")][property: Range(0, 16)] int Copies = 1) : IEffect<AnalogVideo> {
+    [property: Description("Camera, wires, tapes and set the picture passes, with what bends the signal between them")] Video_path Path) : IEffect<AnalogVideo> {
     public static AnalogVideo Default { get; } = new(video_path_vhs);
 
-    public static Seq<EffectLook<AnalogVideo>> Looks { get; } = MediaRecords.Looks(static (Video_path path) => new AnalogVideo(path)).Add(new("third_generation", Default with { Copies = 3 }));
+    public static Seq<EffectLook<AnalogVideo>> Looks { get; } = MediaRecords.Looks(static (Video_path path) => new AnalogVideo(path));
 
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
     public EffectNeeds Needs => Clock.Needs;
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
-        => Path.Samples().Map(size => Some<EffectResult>(input.Recolored(context.Encoded(new PixelPass.Filtered(
-            new PixelPass.Generated(size, new ProceduralField.VideoReception(context.Decoded(input), Path.After(Clock.At(context).Held), Copies)),
+        => Path.Shown.Map(size => Some<EffectResult>(input.Recolored(context.Encoded(new PixelPass.Filtered(
+            new PixelPass.Generated(size, new ProceduralField.VideoReception(context.Decoded(input), Path.After(Clock.At(context).Held))),
             new ImageFilter.Scale(context.Extent, Sampling.Cubic))))));
 }

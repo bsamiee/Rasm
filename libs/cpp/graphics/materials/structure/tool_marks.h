@@ -396,7 +396,7 @@ static inline auto rolled(const Surface_location at, const material_lay lay) -> 
             grit.curvature_spread / scale,
             grit.density * (grade > 0U ? metal::powr(pattern.abundance, float(grade)) : 1.0F),
             pcg(uint3(grit.seed, path.key, grade)).x);
-        const Strand_contact marks = grooves.template drawn<material_strand_tooled / material_scratch_grades, Strand_contact, true>(path.guide);
+        const Strand_contact marks = grooves.template contact<material_strand_visits / material_scratch_grades>(path.guide);
         const Dual<2> erased = grit.effaced * (1.0F - held.untouched);
         const Dual<2> retained = 1.0F - erased;
         const float variance = erased.value * grit.effaced * held.untouched.value;

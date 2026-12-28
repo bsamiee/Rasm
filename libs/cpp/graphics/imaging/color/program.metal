@@ -20,49 +20,49 @@
 [[stitchable]] auto next_step(const device uchar* const step) -> const device uchar* { return next_record(step); }
 
 template <auto& Applied>
-[[stitchable]] auto color_step(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 {
-    return run<Applied>(color, shading::sample_position(position), step);
+[[stitchable]] auto color_step(const float4 color, const uint2 position, const uint2 extent, const device uchar* const step) -> float4 {
+    return run<Applied>(color, {shading::sample_position(position), float2(extent)}, step);
 }
 
-#define STEP(name) \
-    [[stitchable]] auto name(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 { \
-        return run<name##_applied>(color, shading::sample_position(position), step); \
-    }
+#define INSTANTIATE_COLOR_STEP(name) INSTANTIATE(#name, stitchable, color_step, name##_applied)
 #define INSTANTIATE_TONE_CURVE(name, parameters) INSTANTIATE(#name, stitchable, color_step, tone_curve_applied<name##_shown, name##_restored, parameters>)
 
-STEP(cube)
-STEP(channel_curve)
-STEP(range)
-STEP(cdl)
-STEP(affine)
-STEP(log)
-STEP(exponent)
-STEP(transfer_gamma)
-STEP(transfer_pq)
-STEP(transfer_hlg)
-STEP(transfer_aces_cc)
-STEP(transfer_log)
-STEP(gamut_compression)
-STEP(gamut_check)
-STEP(primary)
-STEP(tone)
-STEP(rgb_curve)
-STEP(hue_curve)
-STEP(hue_range)
-STEP(hue_weight)
-STEP(selective_color)
-STEP(wheels)
-STEP(ramp)
-STEP(eetf)
-STEP(negative_desaturation)
-STEP(photoreceptor)
-STEP(aces)
-STEP(chroma_key)
-STEP(threshold_matte)
-STEP(color_fill)
-STEP(night_sight)
-STEP(quantized)
-STEP(halftone)
+INSTANTIATE_COLOR_STEP(cube);
+INSTANTIATE_COLOR_STEP(channel_curve);
+INSTANTIATE_COLOR_STEP(range);
+INSTANTIATE_COLOR_STEP(cdl);
+INSTANTIATE_COLOR_STEP(affine);
+INSTANTIATE_COLOR_STEP(log);
+INSTANTIATE_COLOR_STEP(exponent);
+INSTANTIATE_COLOR_STEP(transfer_gamma);
+INSTANTIATE_COLOR_STEP(transfer_pq);
+INSTANTIATE_COLOR_STEP(transfer_hlg);
+INSTANTIATE_COLOR_STEP(transfer_aces_cc);
+INSTANTIATE_COLOR_STEP(transfer_log);
+INSTANTIATE_COLOR_STEP(gamut_compression);
+INSTANTIATE_COLOR_STEP(gamut_check);
+INSTANTIATE_COLOR_STEP(primary);
+INSTANTIATE_COLOR_STEP(tone);
+INSTANTIATE_COLOR_STEP(rgb_curve);
+INSTANTIATE_COLOR_STEP(hue_curve);
+INSTANTIATE_COLOR_STEP(hue_range);
+INSTANTIATE_COLOR_STEP(hue_weight);
+INSTANTIATE_COLOR_STEP(selective_color);
+INSTANTIATE_COLOR_STEP(wheels);
+INSTANTIATE_COLOR_STEP(ramp);
+INSTANTIATE_COLOR_STEP(eetf);
+INSTANTIATE_COLOR_STEP(negative_desaturation);
+INSTANTIATE_COLOR_STEP(photoreceptor);
+INSTANTIATE_COLOR_STEP(aces);
+INSTANTIATE_COLOR_STEP(chroma_key);
+INSTANTIATE_COLOR_STEP(threshold_matte);
+INSTANTIATE_COLOR_STEP(color_fill);
+INSTANTIATE_COLOR_STEP(night_sight);
+INSTANTIATE_COLOR_STEP(quantized);
+INSTANTIATE_COLOR_STEP(halftone);
+INSTANTIATE("imaging_selective_grade", stitchable, color_step, selective_grade_applied);
+INSTANTIATE("imaging_color_moves", stitchable, color_step, color_moves_applied);
+INSTANTIATE("imaging_gamut_fit", stitchable, color_step, gamut_fit_applied);
 INSTANTIATE_TONE_CURVE(tone_curve_sigmoid, Tone_curve_sigmoid_parameters);
 INSTANTIATE_TONE_CURVE(tone_curve_rational, Tone_curve_rational_parameters);
 INSTANTIATE_TONE_CURVE(tone_curve_segmented, Tone_curve_segmented_parameters);

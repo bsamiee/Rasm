@@ -21,7 +21,7 @@ struct EffectBudgetTests {
     @Test func aCountOfACallerStaysWithinWhatEachPixelHasTimeToRead() {
         let regions = (0..<5_000).map { index in SurfaceRegion(CGRect(x: 10 * index, y: 0, width: 8, height: 8), radius: 2) }
         let counts = [
-            EffectBudget(maxBlurTaps: .max).maxBlurTaps, Int(WarpEffect.WaveEquation(waves: WarpEffect.Wave(count: .max), rate: 1).layout(at: 0).count),
+            EffectBudget(maxBlurTaps: .max).maxBlurTaps, Int(Warp.Waves(count: .max, rate: 1).record(at: 0).count),
             Int(Self.field(\shader_spotlight.regions, of: InterfaceEffect.Spotlight(regions: regions))),
             Int(Self.field(\shader_control_merge.regions, of: InterfaceEffect.MergedContent(regions: regions))),
             Int(Self.field(\shader_color_field.points, of: PointGradient(points: regions.map { _ in .init(position: .zero, color: .red) })))

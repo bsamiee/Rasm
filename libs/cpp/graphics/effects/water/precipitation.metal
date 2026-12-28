@@ -1,6 +1,7 @@
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/light/transport.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/textures.h"
 #include "precipitation.h"
 
@@ -108,7 +109,7 @@ struct Flake {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto melted_width(const constant effect_precipitation_population& drops, const float draw) -> float {
-    const float span = 1.0F - metal::exp(-drops.slope * (drops.widths.y - drops.widths.x));
+    const float span = -expm1(-drops.slope * (drops.widths.y - drops.widths.x));
     return drops.widths.x - metal::log(1.0F - draw * span) / drops.slope;
 }
 

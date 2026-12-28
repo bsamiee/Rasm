@@ -55,9 +55,7 @@
     };
     const auto weight = [&](const Path path) { return metal::exp(-safe_div(path.length, settings.decay, INFINITY)); };
     const auto sampled = [&](const uint plane, const Path path) { return domain_sample(sources[plane], domain, path.at, path.level); };
-    const auto planes = [&](const auto plane) {
-        return collected([&](const uint index) { return metal::is_null_texture(outputs[index]) ? float4(0.0F) : plane(index); }, metal::make_integer_sequence<uint, relief_planes>{});
-    };
+    const auto planes = [&](const auto plane) { return collected<relief_planes>([&](const uint index) { return metal::is_null_texture(outputs[index]) ? float4(0.0F) : plane(index); }); };
     const auto here = planes([&](const uint plane) { return sources[plane].read(pixel); });
     const Path start{shading::sample_position(pixel), 0.0F, 0.0F};
     const auto averaged = [&] {

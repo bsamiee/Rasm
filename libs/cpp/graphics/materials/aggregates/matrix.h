@@ -39,6 +39,7 @@ struct Particle_bed {
     float grain_tone = 1.0F;
     Dual<2> compaction = 0.0F;
     Bedding bedding = {state.stock.normal()};
+    float3 host MEANING("Dry color of the matter bodies lie in, without the tone between its grains") = state.surface.base.rgb;
 
     auto surface() const -> Surface_state { return state.raised(grains); }
 };
@@ -188,10 +189,12 @@ inline auto material_matrix::crest() const -> float { return body.relief + farth
     const auto set = [&]() -> Particle_bed {
         const Dual<2> rubbed = max(face.wear, held.wear);
         const Relief_bands bands = (relief + speckle) * pitch > 0.0F ? relief_bands(at, pitch, persistence, branch(seed, 1U), face.diameter, face.bend) : Relief_bands{};
-        const float grain_tone = speckle * pitch > 0.0F ? uneven(bands.height, speckle * face.openness.value).value : 1.0F;
+        const bool speckled = speckle * pitch > 0.0F;
+        const float grain_tone = speckled ? uneven(bands.height, speckle * face.openness.value).value : 1.0F;
         const float place_tone = mottle * patch > 0.0F ? uneven(ruggedness(at, patch, marbling, branch(seed, 2U), face.bend), mottle).value : 1.0F;
         const auto even = body.surface();
-        const auto dry = with<&metal_surface_properties::diffuse_roughness>(recolored(even, tinted(even.base.rgb, float3(grain_tone * place_tone))), body.roughness);
+        const float3 host = tinted(even.base.rgb, float3(place_tone));
+        const auto dry = with<&metal_surface_properties::diffuse_roughness>(recolored(even, speckled ? tinted(host, float3(grain_tone)) : host), body.roughness);
         const Dual<2> amplitude = face.standing * (relief * (1.0F - skin * (1.0F - rubbed)));
         const Surface_state laid = held.with<&Surface_state::surface, &Surface_state::pores, &Surface_state::moisture, &Surface_state::hardness, &Surface_state::wear>(
                                            dry, porosity * face.openness, max(held.moisture.field(), moisture), body.hardness > 0.0F ? Dual<2>(body.hardness) : held.hardness, rubbed.value)
@@ -201,7 +204,8 @@ inline auto material_matrix::crest() const -> float { return body.relief + farth
             .state = spotted.with<&Surface_state::height, &Surface_state::coat>(laid.height, laid.coat),
             .grains = (bands.height - bands.support) * amplitude + spotted.height,
             .grain_tone = grain_tone,
-            .bedding = {at.normal(), face.bend}
+            .bedding = {at.normal(), face.bend},
+            .host = host
         };
     };
     return body.stated() ? set() : Particle_bed{.state = held, .bedding = {at.normal(), face.bend}};

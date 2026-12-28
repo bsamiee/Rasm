@@ -109,7 +109,7 @@ static inline auto indirect_light_crossed(const float4 matter, const float lengt
     const auto through = [&] {
         const float gain = held < faint ? 1.0F + held * (0.5F + held / 3.0F) : -metal::log(1.0F - held) / held;
         const float density = gain * held;
-        return float4(matter.rgb * (gain * length * shading::survival_integral((density + falloff) * length)), metal::exp(-density * length));
+        return float4(matter.rgb * (gain * length * exprel(-(density + falloff) * length)), metal::exp(-density * length));
     };
     return held == 1.0F ? float4(matter.rgb, 0.0F) : through();
 }

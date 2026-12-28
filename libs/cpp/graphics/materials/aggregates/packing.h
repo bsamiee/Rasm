@@ -10,6 +10,7 @@
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "matrix.h"
 #endif
 
@@ -771,7 +772,7 @@ inline auto material_packing::operator()(const Surface_location cast_face, const
     const Dual<2> paths = dot(sections, float4(1.0F)) * path_length;
     const Dual<2> remaining = saturate(1.0F - dot(behind, float4(1.0F)));
     const float clear = metal::exp(-paths.value);
-    const float mean = shading::survival_integral(paths.value, clear);
+    const float mean = exprel(-paths.value, clear);
     const auto shallow = [&] {
         constexpr int terms = 7;
         return unrolled<0, terms>(0.0F, [&](const int term, const float higher) { return metal::fma(paths.value, higher, clear) / float(terms + 2 - term); });

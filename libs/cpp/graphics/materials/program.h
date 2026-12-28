@@ -8,7 +8,6 @@
 #include "bake.h"
 #include "graphics/imaging/relief/domain.h"
 #include "graphics/shading/fields/noise.h"
-#include "graphics/shading/instantiation.h"
 #include "graphics/shading/kernel.h"
 #include "loss.h"
 #include "stage.h"
@@ -207,19 +206,19 @@ template <typename Stage>
     keep_place(loss, places, index);
 }
 
-#define MATERIAL_STAGE(stage) INSTANTIATE_KERNEL(#stage, material_formed, stage)
+#define MATERIAL_STAGE(stage) INSTANTIATE(#stage, kernel, material_formed, stage)
 
-#define MATERIAL_FIELD_STAGE(stage) INSTANTIATE_KERNEL(#stage, material_led, stage, &stage::height)
+#define MATERIAL_FIELD_STAGE(stage) INSTANTIATE(#stage, kernel, material_led, stage, &stage::height)
 
-#define MATERIAL_JOIN(stage) INSTANTIATE_KERNEL(#stage, material_led, stage, &stage::share, 0U)
+#define MATERIAL_JOIN(stage) INSTANTIATE(#stage, kernel, material_led, stage, &stage::share, 0U)
 
 #define MATERIAL_WEAR(stage) \
-    INSTANTIATE_KERNEL(#stage, material_formed, stage, material_loss_worn); \
-    INSTANTIATE_KERNEL(#stage "_worn", material_lost, stage)
+    INSTANTIATE(#stage, kernel, material_formed, stage, material_loss_worn); \
+    INSTANTIATE(#stage "_worn", kernel, material_lost, stage)
 
 #define MATERIAL_BREAK(stage) \
-    INSTANTIATE_KERNEL(#stage, material_formed, stage, material_loss_broken); \
-    INSTANTIATE_KERNEL(#stage "_broken", material_lost, stage)
+    INSTANTIATE(#stage, kernel, material_formed, stage, material_loss_broken); \
+    INSTANTIATE(#stage "_broken", kernel, material_lost, stage)
 
 #else
 

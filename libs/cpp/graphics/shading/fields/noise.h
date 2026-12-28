@@ -232,27 +232,20 @@ template <metal_wave_profile_code Code>
 struct Wave_profile {
     static constexpr constant bool square = Code == metal_wave_profile_code_square;
 
-    static constexpr auto profile() {
+    static auto profile() {
         if constexpr (Code == metal_wave_profile_code_sine) {
-            return Profile<Sine_shape>{};
+            return Repeated<Profile<Sine_shape>>{};
         } else {
             constexpr float rise = Code == metal_wave_profile_code_saw ? 1.0F : square ? 0.0F : 0.5F;
-            return Profile<Wave_shape>{{.rise = rise, .hold = square ? 0.5F : 0.0F, .fall = Code == metal_wave_profile_code_triangle ? 0.5F : 0.0F}};
+            return wave_form(rise, square ? 0.5F : 0.0F, Code == metal_wave_profile_code_triangle ? 0.5F : 0.0F);
         }
     }
 
     static auto phase(const float x) -> float { return x - metal::rint(x) - (square ? 0.5F : 0.0F); }
 
-    auto level(const float x) const -> float { return profile().shape.integral(phase(x)).z; }
+    auto level(const float x) const -> float { return profile().at(phase(x)).height; }
 
-    auto averaged(const float x, const Blur blur) const -> Response<float> {
-        constexpr float widest = 0x1p8F;
-        const auto whole = [&] {
-            const auto cycle = profile().shape.integral(1.0F);
-            return Response<float>{cycle.x, 0.0F, 0.0F, metal::fdim(cycle.y, cycle.x * cycle.x), profile().shape.steepness(1.0F)};
-        };
-        return blur.width >= widest ? whole() : profile().averaged(phase(x), blur);
-    }
+    auto averaged(const float x, const Blur blur) const -> Response<float> { return profile().averaged(phase(x), blur); }
 };
 
 struct Relief_bands {

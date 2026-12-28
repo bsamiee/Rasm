@@ -170,8 +170,6 @@ struct Stone_tool {
     }
 };
 
-static inline auto bruised(const float3 color, const float bruising) -> float3 { return bruising > 0.0F ? kubelka_munk_reflectance(kubelka_munk_ratio(color), float3(1.0F + bruising)) : color; }
-
 static inline auto planed(const Surface_state held, const Dual<2> retained, const Dual<2> rise) -> Surface_state {
     const Dual<2> thickness = held.coat.without_unresolved_variance() - held.height.without_unresolved_variance();
     return held.with<&Surface_state::height, &Surface_state::coat>(held.height * retained + rise, mix(thickness, held.coat, retained) + rise);
@@ -194,7 +192,7 @@ inline auto material_stone_finish::abraded(const float own, const float contact)
 
 inline auto material_stone_finish::dressed(const Surface_state held, const Dual<2> recession, const Dual<2> retained) const -> Surface_state {
     constexpr uint blades = 2U;
-    const auto crushed = [&](const float4 color) { return float4(bruised(color.rgb, bruising), color.a); };
+    const auto crushed = [&](const float4 color) { return float4(reflectance_scaled(color.rgb, float3(1.0F), float3(1.0F + bruising)), color.a); };
     const auto surface = with<&metal_surface_properties::base, &metal_surface_properties::subsurface, &metal_surface_properties::subsurface_radius>(
         held.surface, crushed(held.surface.base), crushed(held.surface.subsurface), held.surface.subsurface_radius / float4(float3(1.0F + bruising), 1.0F));
     const auto swelled = [&] { return along(broken_face({.amplitude = swell, .reach = swell_pitch, .hurst = 1.0F, .ductility = 1.0F}, held.stock, seed), held.stock); };
