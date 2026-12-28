@@ -87,9 +87,9 @@ def receiving_maps(layout: bpy.types.UILayout, context: bpy.types.Context, holde
 
 
 def _read(addon: Addon, item: bpy.types.Object, chosen: Callable[[bpy.types.Material], bool] | None = None, /) -> Outcome[ObjectBake]:
-    """Reads an object with everything it wears, or with the materials chosen, and opens the shader library where a design needs it."""
+    """Reads an object with everything it wears, or with the materials chosen, going on from its live preview, and opens the shader library where a design needs it."""
     library: Outcome[MaterialLibrary | None] = LIBRARY[addon]() if worn_designs(item) else Ok(None)
-    return library.bind(lambda held: ObjectBake.of(bpy.context, item, held, slots=chosen))
+    return library.bind(lambda held: ObjectBake.of(bpy.context, item, held, slots=chosen, earlier=LIVE[addon].read(item)))
 
 
 def _shown(shown: ShownMaps, losses: tuple[Fault, ...] = (), /) -> OperatorResult:
@@ -133,6 +133,7 @@ def bake_materials(call: Call[BakeChoices]) -> Generator[float, None, Outcome[Op
         identity = whole.identity().map(draft_of if draft else str).default_value("")
         if stale and live.shows(item) == identity:
             return Ok(Finished())
+        live.keep(whole)
         shown = yield from bake.show()
         for held in shown.to_option().to_list() if identity else ():
             live.note(item, held, identity, in_place=bake.filed)

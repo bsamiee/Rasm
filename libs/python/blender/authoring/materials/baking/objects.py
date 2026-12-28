@@ -47,7 +47,7 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """An object read once as it renders, with what each of its material slots wears.
 
     Every tile takes the controls of a design and the shader nodes as they stand when it is reached.
-    After any other change `of` reads the object again, and takes over from an `earlier` bake what still holds.
+    After any other change `of` reads the object again, and goes on from what an `earlier` bake measured and formed as far as that still holds.
 
     - `unwrapped`: The object, which holds until its mesh, its paint or what stands around it changes
     - `surfaces`: Surface of each slot that has a design or was given one
@@ -75,6 +75,7 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         slots: Collection[int] | Callable[[bpy.types.Material], bool] | None = None,
         surfaces: Mapping[int, Surface] = MappingProxyType({}),
         earlier: Self | None = None,
+        unchanged: bool = False,
     ) -> Outcome[Self]:
         """Reads an object and what it wears: a slot by the surface given for it, else by its design, else by its shader nodes.
 
@@ -82,7 +83,8 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
         - `settings`: By default those of the design in the active slot, or in the first slot that has one, else of the material there
         - `slots`: Slots to bake by number or by what they wear, by default all of them, those a modifier fills included
-        - `earlier`: A bake of the object since which neither its mesh and paint nor what stands around it changed
+        - `earlier`: A bake of the object. Where its mesh lies the same, its texels and the relief of its designs go on, with the sky where something moved
+        - `unchanged`: Whether neither its mesh, its paint and its place nor what stands around it changed since that bake, so the object need not be read again
 
         Returns:
             The bake, or a fault for an object that wears nothing, for a design without a library, or for designs on several UV maps.
@@ -100,7 +102,7 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         excluded = frozenset(() if stated is None or stated.excluded is None else stated.excluded.all_objects)
         weights = frozenset(group.name for group in item.vertex_groups)
         groups = None if surfaces else weights.intersection(name for tree in (bpy.data.node_groups if weights else ()) if isinstance(tree, DesignTree) for name in tree.attributes)
-        asked = (item, sampled.uv_map, sampled.space, sampled.surroundings, excluded, groups, len(own))
+        asked = (item, context.scene, context.view_layer, unit, sampled.uv_map, sampled.space, sampled.surroundings, excluded, groups, len(own))
 
         def dressed(held: UnwrappedObject, /) -> Outcome[Self]:
             worn = {slot: material for slot, material in held.wearing.items() if slot not in surfaces and wanted(slot, material)}
@@ -115,9 +117,10 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             made = cls(context=context, library=library, settings=sampled, unwrapped=held, surfaces={**formed, **surfaces}, origins=origins, asked=asked)
             return Ok(made) if made.tiles else Error(Fault.of(Reason.ABSENT, item, member="material to bake"))
 
-        if earlier is not None and earlier.asked == asked:
+        before = None if earlier is None else earlier.unwrapped
+        if unchanged and earlier is not None and earlier.asked == asked:
             return dressed(earlier.unwrapped)
-        return UnwrappedObject.read(context, item, uv_map=sampled.uv_map, space=sampled.space, reach=sampled.surroundings, excluded=excluded, groups=groups).bind(dressed)
+        return UnwrappedObject.read(context, item, uv_map=sampled.uv_map, space=sampled.space, reach=sampled.surroundings, excluded=excluded, groups=groups, earlier=before).bind(dressed)
 
     @property
     def draft(self) -> Self:
