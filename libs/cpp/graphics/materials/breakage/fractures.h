@@ -738,7 +738,7 @@ struct Filled {
 
 [[gnu::always_inline]] inline auto Fracture_frame::of(const material_fractures& cracks, const Fracture_ground ground, const float depth, const float footprint, const Dual<2> scale) -> Fracture_frame {
     return by_reference([&]() __attribute__((always_inline)) -> Fracture_frame {
-        const Surface_location stock = ground.stock;
+        const Surface_location location = ground.stock;
         const auto& set = cracks.network;
 
         enum Stream : uint { walls = 1U, zones = 2U, textures = 3U, bands = 4U, arrests = 5U, beads = 6U, mismatches = 7U };
@@ -748,20 +748,20 @@ struct Filled {
         constexpr float widest_standard = 3.0F;
         constexpr float keeping = 0.06F;
         const material_fracture_filling& filling = cracks.filling;
-        const float pixel = stock.footprint();
-        const float blur = metal::max(pixel, footprint);
-        const float broad = safe_div(blur, pixel, 1.0F);
-        const Surface_location sample = stock.widened(broad);
+        const float pixel = location.footprint();
+        const float resolution = metal::max(pixel, footprint);
+        const float broad = safe_div(resolution, pixel, 1.0F);
+        const Surface_location sample = location.widened(broad);
         const metal::float2x2 step(1.0F / broad);
-        const auto reciprocal = reciprocal_steps(stock);
+        const auto reciprocal = reciprocal_steps(location);
         const float3 indoors = safe_normalize(reciprocal * -ground.edge.slope);
         const bool fringed = set.fringe > 0.0F && metal::isfinite(ground.edge.value) && metal::any(indoors != 0.0F);
         const auto bordering = [&] {
-            const float3 outward = stock.normal();
+            const float3 outward = location.normal();
             return metal::float3x3(indoors, metal::cross(indoors, outward), -outward);
         };
-        const auto axes = fringed ? bordering() : set.attitude();
-        const auto across = metal::transpose(axes);
+        const auto orientation = fringed ? bordering() : set.attitude();
+        const auto across = metal::transpose(orientation);
         const auto strayed = Dual_vector<3, 3>::made([&](const int axis) { return set.walls.volume(sample, branch(branch(set.seed, walls), uint(axis))); });
         const Dual<2> uneven_wall =
             set.walls.wavelength > 0.0F ? rough<4U>(sample, set.walls.wavelength / patch_distance, set.walls.hurst, branch(branch(set.seed, walls), 3U)).pulled_back(step) : Dual<2>();
@@ -773,26 +773,26 @@ struct Filled {
         const auto bent = [&](const int axis) { return float3(int3(0, 1, 2) == axis) + float3(strayed[0].slope[axis], strayed[1].slope[axis], strayed[2].slope[axis]); };
         const auto strung = [&] {
             const Dual<2> swell = saturate(undulation(sample, float3(filling.bead), branch(set.seed, beads)).pulled_back(step) + 1.0F);
-            const float seen = metal::saturate(metal::log2(filling.bead / metal::max(blur, FLT_MIN)) - 1.0F);
+            const float seen = metal::saturate(metal::log2(filling.bead / metal::max(resolution, FLT_MIN)) - 1.0F);
             return ((1.0F - swell * swell * (3.0F - 2.0F * swell)) * seen + mean_gap * (1.0F - seen)) * filling.beading;
         };
         const Surface_piece met = set.arrest > 0.0F ? ground.pieces.met(set.bottom(1.0F)) : Surface_piece{};
         const bool stopped = met.key != 0U && set.arrest >= 1.0F;
         const float3 stepping = met.key != 0U && !stopped ? set.arrest * set.size() * (unit_draws(met.key, set.seed, arrests).xyz - 0.5F) : float3(0.0F);
-        const float3 aside = fringed ? stepping - float3(ground.edge.value + metal::dot(indoors, stock.point), 0.0F, 0.0F) : stepping;
-        const float3 density = safe_div(float3(1.0F), set.size());
+        const float3 shift = fringed ? stepping - float3(ground.edge.value + metal::dot(indoors, location.point), 0.0F, 0.0F) : stepping;
+        const float3 frequency = safe_div(float3(1.0F), set.size());
         const uint drawn = stopped ? branch(set.seed, met.key) : fringed ? branch(set.seed, ground.unit.own.element) : set.seed;
         const float faded = metal::max3(filling.alteration_reach, filling.clarity, cracks.motion.curl_reach * float(cracks.motion.curl * scale.value != 0.0F));
-        const auto bend = [&](const int axis) { return strayed[axis].curvature * metal::float2x3(stock.dx, stock.dy); };
+        const auto curvature = [&](const int axis) { return strayed[axis].curvature * metal::float2x3(location.dx, location.dy); };
 
         const float2 swerve = stopped ? set.swerved(metal::max(met.wall.distance.value, 0.0F)) : float2(0.0F);
         const float3 inside = safe_normalize(across * (reciprocal * float2(met.wall.distance.slope)));
         const auto remaining = [&]() __attribute__((always_inline)) {
-            const metal::float2x2 steps((density * (across * stock.dx)).xy, (density * (across * stock.dy)).xy);
+            const metal::float2x2 steps((frequency * (across * location.dx)).xy, (frequency * (across * location.dy)).xy);
             const metal::float2x2 breadths(float2(met.spread[0], met.spread[2]), float2(met.spread[2], met.spread[1]));
             const float share = Piece::box * metal::abs(metal::determinant(steps)) * metal::sqrt(metal::max(metal::determinant(breadths), 0.0F));
-            const float upright = float(density.z > 0.0F);
-            const float3 middle = density * (across * (stock.point + stock.dx * met.middle[0] + stock.dy * met.middle[1]));
+            const float upright = float(frequency.z > 0.0F);
+            const float3 middle = frequency * (across * (location.point + location.dx * met.middle[0] + location.dy * met.middle[1]));
             const auto spread = steps * breadths * metal::transpose(steps);
             const metal::float3x3 breadth(float3(spread[0], 0.0F), float3(spread[1], 0.0F), float3(0.0F, 0.0F, upright / Piece::box));
             return Piece::undivided({float3(middle.xy, upright * (metal::floor(middle.z) + 0.5F)), drawn, share}, breadth, set);
@@ -804,17 +804,17 @@ struct Filled {
         const bool beside = laid.neighbor.element != 0U;
         const bool rounds = (set.sheets > 0U || set.divides()) && laid.own.element != 0U && (metal::any(adhesion.xy < 1.0F) || (beside && metal::any(adhesion.zw < 1.0F)));
         const auto unit_at = [&](const float3 center, const float3 half_extent, const float3 along, const float2 strength) {
-            const float2 period = stock.period().xy;
-            const float2 away = float2(center.x, -center.y) - stock.point.xy;
-            const float3 middle(stock.point.xy + away - period * metal::rint(safe_div(away, period)), stock.point.z);
+            const float2 period = location.period().xy;
+            const float2 away = float2(center.x, -center.y) - location.point.xy;
+            const float3 middle(location.point.xy + away - period * metal::rint(safe_div(away, period)), location.point.z);
             const float3 lengthwise(along.x, -along.y, 0.0F);
             const float reach = metal::max(half_extent.x, half_extent.y);
             const auto swayed = [&] {
-                const Surface_location whole = with<&Surface_location::point>(stock, middle).widened(safe_div(metal::max(blur, reach), pixel, 1.0F));
+                const Surface_location whole = with<&Surface_location::point>(location, middle).widened(safe_div(metal::max(resolution, reach), pixel, 1.0F));
                 return lanes_of<3, float>([&](const int axis) { return set.walls.volume(whole, branch(branch(set.seed, walls), uint(axis))).value; });
             };
             return Unit{
-                across * (set.walls.active() ? middle + swayed() : middle) + aside,
+                across * (set.walls.active() ? middle + swayed() : middle) + shift,
                 across * (lengthwise * half_extent.x),
                 across * (float3(-lengthwise.y, lengthwise.x, 0.0F) * half_extent.y),
                 strength
@@ -822,21 +822,21 @@ struct Filled {
         };
         const Unit own = rounds ? unit_at(float3(laid.center), float3(laid.half_extent), float3(laid.along), adhesion.xy) : Unit{};
         const Unit other = rounds && beside ? unit_at(float3(laid.neighbor_center), float3(laid.neighbor_half_extent), float3(laid.neighbor_along), adhesion.zw) : own;
-        const Dual<2> joint = rounds ? 0.5F * (ground.gap - max(ground.edge, 0.0F) - ground.edge) : Dual<2>();
+        const Dual<2> seam = rounds ? 0.5F * (ground.gap - max(ground.edge, 0.0F) - ground.edge) : Dual<2>();
 
-        const float3 straight = across * (stock.point + strayed.value()) + aside;
+        const float3 straight = across * (location.point + strayed.value()) + shift;
         const Dual<2> bordered = fringed ? (ground.edge.value < 0.0F ? exp(ground.edge * (1.0F / set.fringe)) : Dual<2>()) : Dual<2>(1.0F);
         const Fracture_frame frame{
             .at = straight - inside * swerve.x,
-            .aside = aside,
+            .aside = shift,
             .rate = (metal::float3x3(1.0F) - Dual<3>::outer(inside, inside * swerve.y)) * across * metal::float3x3(bent(0), bent(1), bent(2)),
-            .bend = {{bend(0), bend(1), bend(2)}},
+            .bend = {{curvature(0), curvature(1), curvature(2)}},
             .unseen_slope = broad > 1.0F ? 0.0F : strayed[0].slope_variance() / 3.0F,
-            .axes = axes,
-            .stock = stock,
+            .axes = orientation,
+            .stock = location,
             .texture = set.zone > 0.0F ? drawn_over(textures) : Dual<2>(),
             .gathering = uneven_wall,
-            .density = density,
+            .density = frequency,
             .likely = bordered * set.share * (set.zoning * set.zone > 0.0F ? uneven(drawn_over(zones), set.zoning * swing) : Dual<2>(1.0F)),
             .aperture = set.aperture * scale,
             .parting = unmatched > 0.0F ? pinched() * scale : Dual<2>(),
@@ -844,7 +844,7 @@ struct Filled {
             .widest = metal::exp(widest_standard * set.aperture_spread) * (1.0F + filling.feathered_share()),
             .blur = pixel,
             .influence = metal::max3(-metal::log(least_share) * faded, depth, cracks.chips.reach()) + filling.widest_margin() + (filling.asymmetry > 0.0F ? filling.fade : 0.0F)
-                         + widest_standard * unmatched + blur,
+                         + widest_standard * unmatched + resolution,
             .gap = filling.beading * filling.bead > 0.0F ? strung() : 0.0F,
             .seed = drawn,
             .worn = ground.worn,
@@ -852,14 +852,14 @@ struct Filled {
             .left = resumed.own.share > 0.0F && resumed.own.share <= (set.maturity > 0.0F ? 1.0F : 2.0F) ? resumed : Piece{},
             .units = {{own, other}},
             .detour = rounds ? metal::max(metal::length(own.place - straight), metal::length(other.place - straight)) : 0.0F,
-            .joint = joint,
+            .joint = seam,
             .stray = rounds ? uneven_wall * (ground.gap + min(ground.edge, 0.0F)) * keeping : Dual<2>(),
-            .inward = rounds ? safe_normalize(reciprocal * joint.slope) : float3(0.0F),
-            .sides = fringed ? metal::float2x2(0.0F) : (across * stock).tile()
+            .inward = rounds ? safe_normalize(reciprocal * seam.slope) : float3(0.0F),
+            .sides = fringed ? metal::float2x2(0.0F) : (across * location).tile()
         };
         const auto banded = [&]() __attribute__((always_inline)) {
             const auto places = with<&material_patches::seed>(set.bands, branch(branch(set.seed, bands), set.bands.seed));
-            return places(metal::transpose(metal::float3x3(axes[1], axes[0], axes[2])) * sample).pulled_back(step);
+            return places(metal::transpose(metal::float3x3(orientation[1], orientation[0], orientation[2])) * sample).pulled_back(step);
         };
         const auto selected = [&]() __attribute__((always_inline)) {
             return max(set.shortest * set.finest * exp(M_LN2_F * (set.coarsening * saturate(0.5F + 0.5F * frame.gathering) + ground.sparser)), FLT_EPSILON);
