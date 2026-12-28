@@ -74,7 +74,7 @@ internal static class AppleMovies {
                 }, track.TimeRange.Start.Seconds, rate, int.Max(1, (int)double.Round(track.TimeRange.Duration.Seconds * rate, MidpointRounding.ToEven)),
                     toSeq(track.FormatDescriptions).Head.Map(Stated).IfNone(FileMetadata.Empty));
             });
-        }).Run().Bind(static movie => movie);
+        }).Run();
 
     private static IO<PixelFrame> Decoded(Movie movie, int index, string path)
         => (from drawn in use(IO.liftAsync(environment => {
