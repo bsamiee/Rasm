@@ -54,7 +54,6 @@ public sealed record NodeGraph(Bound<Graph> Graph, Vector2 Cell, Part.Navigate N
     private static readonly Messages s_messages = Messages.Of(typeof(NodeGraph).Assembly);
 
     public Option<GraphLayoutSession> Session { get; init; }
-    public Option<Action> OnLayoutSolved { get; init; }
     public GraphLayoutOptions Layout { get; init; } = GraphLayoutOptions.Default;
     public GraphPolicy Policy { get; init; } = new();
     public Option<Bound<HashMap<Key, Vector2>>> Positions { get; init; }
@@ -85,10 +84,11 @@ public sealed record NodeGraph(Bound<Graph> Graph, Vector2 Cell, Part.Navigate N
 
     public SolvedGraphLayout Solve() {
         LayoutRequest request = new(Shown, Cell, Plane, Flow, Positions.Bind(static positions => positions.Value), Layout);
-        return Session.Match(Some: session => session.Resolve(request, OnLayoutSolved), None: () => request.Solve());
+        return Session.Match(Some: session => session.Resolve(request), None: () => request.Solve());
     }
 
-    public Option<GraphFocus> StepFocus(SolvedGraphLayout solved, int delta) {
+    public Option<GraphFocus> StepFocus(int delta) {
+        SolvedGraphLayout solved = Solve();
         Graph graph = solved.Snapshot;
         Seq<Wire> wires = Focused.Map(target => target switch {
             GraphFocus.Node node => graph.ConnectedTo(node.NodeKey),
@@ -337,17 +337,14 @@ public sealed record NodeGraph(Bound<Graph> Graph, Vector2 Cell, Part.Navigate N
         (float clearance, float width) = Layout.WireSize(Cell);
         Option<Socket> snapped = solved.HitPort(pointer, float.Max(clearance, width)).Filter(target => target != slot.Socket || Policy.AllowSelfLinks);
         Graph graph = solved.Snapshot;
-        Option<RoutedWire> planned = from target in snapped
-                                     from link in Linked(graph, slot.Socket, lifted, target).ToOption()
-                                     from next in Policy.Connected(graph, link.Wire, link.Replacing).ToOption()
-                                     from wire in next.Wires.Last
-                                     from start in solved.Ports.Find(wire.From)
-                                     from end in solved.Ports.Find(wire.To)
-                                     select GraphRouter.RouteOne(wire with { Id = s_previewWire }, start, end, solved.ObstacleIndex,
-                                         Layout.Routing, clearance, width, Layout.Curve, CancellationToken.None);
+        Option<Wire> planned = from target in snapped
+                               from link in Linked(graph, slot.Socket, lifted, target).ToOption()
+                               from next in Policy.Connected(graph, link.Wire, link.Replacing).ToOption()
+                               from wire in next.Wires.Last
+                               select wire with { Id = s_previewWire };
         Socket source = lifted.Bind(graph.FindWire).Map(static wire => wire.From).IfNone(slot.Socket);
-        RoutedWire routed = planned.IfNone(() => solved.RoutePreview(s_previewWire, source, pointer, snapped,
-            Layout.Routing, clearance, width, Layout.Curve, CancellationToken.None));
+        RoutedWire routed = solved.Route(planned.IfNone(() => new Wire(source, snapped.IfNone(source)) { Id = s_previewWire }),
+            snapped.IsSome ? None : Some(pointer));
         return WireView(graph, culture, routed, slot.Port.Type, None,
             snapped.IsSome && planned.IsNone ? [StyleState.Refused] : [StyleState.Highlighted]);
     }
