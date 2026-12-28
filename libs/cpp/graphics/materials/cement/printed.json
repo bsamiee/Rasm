@@ -9,19 +9,7 @@
             "drag": { "amplitude": 0.0003, "wavelength": 0.004, "hurst": 0.86, "ductility": 0.5, "stretch": 8.0 },
             "seed": 2,
             "paste": {
-                "matrix": {
-                    "body": { "color": [0.77, 0.768, 0.71], "roughness": 0.8, "ior": 1.52, "hardness": 0.45 },
-                    "speckle": 0.05,
-                    "pitch": 0.0008,
-                    "relief": 5e-05,
-                    "hurst": 0.86,
-                    "mottle": 0.045,
-                    "patch": 0.6,
-                    "mottle_hurst": 0.51,
-                    "porosity": 0.14,
-                    "seed": 1,
-                    "skin": { "thickness": 0.0004, "leveling": 0.5 }
-                }
+                "matrix": { "body": { "color": [0.77, 0.768, 0.71], "roughness": 0.8, "ior": 1.52, "hardness": 0.45 }, "speckle": 0.05, "pitch": 0.0008, "relief": 5e-5, "hurst": 0.86, "mottle": 0.045, "patch": 0.6, "mottle_hurst": 0.51, "porosity": 0.14, "seed": 1, "skin": { "thickness": 0.0004, "leveling": 0.5 } }
             }
         },
         "restarted": { "base": "walled", "run": 0.72, "splice": 0.025, "stagger": 0.65, "waits": 0.12 },
@@ -78,14 +66,7 @@
             "drag": { "amplitude": 0.00015, "wavelength": 0.006, "stretch": 30.0 },
             "seed": 5
         },
-        "knitted": {
-            "base": "fine_mortar",
-            "source": "A path that swings half a step from bead to bead. Amplitude and length are a designer's choice",
-            "weave": 0.012,
-            "wavelength": 0.05,
-            "shift": 0.5,
-            "seed": 6
-        },
+        "knitted": { "base": "fine_mortar", "source": "A path that swings half a step from bead to bead. Amplitude and length are a designer's choice", "weave": 0.012, "wavelength": 0.05, "shift": 0.5, "seed": 6 },
         "clay": {
             "base": "fine_mortar",
             "source": "Clay in a fine bead. No source opened gives a bare clay bead, so its size is an estimate. Color studies/evidence/masonry/cement.md, Munsell 5YR 4/4",
@@ -93,15 +74,10 @@
             "bulge": 0.0025,
             "fullness": 2.0,
             "sag": 0.25,
-            "drag": { "amplitude": 6e-05, "wavelength": 0.0012 },
+            "drag": { "amplitude": 6e-5, "wavelength": 0.0012 },
             "seed": 7,
             "paste": { "matrix": { "body": { "color": [0.211, 0.096, 0.05], "roughness": 0.9, "hardness": 0.12 }, "porosity": 0.35 } }
         },
-        "washed_concrete": {
-            "base": "coarse_concrete",
-            "source": "studies/evidence/masonry/cement.md, Stone of 2 to 5 mm washed 1 to 2 mm deep with a retarder, here over a bead with stone up to 10 mm",
-            "seed": 8,
-            "paste": { "exposure": { "recess": 0.0018, "fillet": 0.0004 } }
-        }
+        "washed_concrete": { "base": "coarse_concrete", "source": "studies/evidence/masonry/cement.md, Stone of 2 to 5 mm washed 1 to 2 mm deep with a retarder, here over a bead with stone up to 10 mm", "seed": 8, "paste": { "exposure": { "recess": 0.0018, "fillet": 0.0004 } } }
     }
 }
