@@ -106,28 +106,20 @@ public sealed class MaterialPainter : ISurfacePainter {
             select unit).OnMainThread;
 
     private IO<Seq<ShadedSurface>> Shaded(Subject subject)
-        => from shift in IO.lift(() => Shift(subject.Projection))
-           from boxed in subject.Projection is TextureProjection.Mapped ? IO.pure(Option<TextureMapping>.None) : TexturePlacement.WorldBox().Map(static made => Some(made))
+        => from shift in IO.lift(() => subject.Projection.Local(_document))
            let width = subject.Domain.Width.IfNone(subject.Design.Width).Meters.ToDouble()
            let placed = Transform.Translation(0d, width, 0d) * Transform.Diagonal(width, -width, 1d) * shift
-           from rows in subject.Surfaces.Rows.Filter(IsDrawn).Strict().MapM(row => Mapped(subject, row, boxed).Map(mapping => new ShadedSurface(row, mapping, placed, subject.Translucent)))
-           select rows;
+           let rows = subject.Surfaces.Rows.Filter(IsDrawn).Strict()
+           from mappings in toSeq(rows.Map(static row => row.Placed.Object).DistinctBy(static owner => owner.Id)).Strict().MapM(owner => Mapped(subject, owner).Map(mapping => (owner.Id, Mapping: mapping)))
+           let mapped = mappings.ToFrozenDictionary(static row => row.Id, static row => row.Mapping)
+           select rows.Map(row => new ShadedSurface(row, mapped[row.Placed.Object.Id], placed, subject.Translucent)).Strict();
 
-    private Transform Shift(TextureProjection projection) {
-        LengthUnit units = _document.ModelUnits;
-        using SimulatedTexture placement = new(_document);
-        projection.Place(placement, LengthUnit.Scale(in units, in LengthUnit.Meters));
-        using Texture picture = placement.Texture();
-        return picture.UvwTransform;
-    }
-
-    private static IO<TextureMapping> Mapped(Subject subject, ReachedSurface row, Option<TextureMapping> boxed)
-        => (subject.Surfaces.Mappings.Find(row.Placed.Object.Id).Map(static laid => laid.Mapping) || boxed).Match(
+    private static IO<TextureMapping> Mapped(Subject subject, RhinoObject owner)
+        => subject.Surfaces.Mappings.Find(owner.Id).Map(static laid => laid.Mapping).Match(
             Some: IO.pure,
-            None: () => TexturePlacement.Read(row.Placed.Object)
-                .Bind(held => held.Find(placed => subject.Projection is TextureProjection.Mapped { Channel: var channel } && placed.Channel == channel).Match(
-                    Some: static placed => IO.lift(() => Standing(placed)),
-                    None: static () => Scopes.Acquired(Calls.Of(TextureMapping.CreateSurfaceParameterMapping)))));
+            None: () => TexturePlacement.Of(owner, subject.Projection is TextureProjection.Mapped { Channel: var channel } ? channel : 0).Bind(static found => found.Match(
+                Some: static laid => IO.lift(() => Standing(laid)),
+                None: static () => Scopes.Acquired(Calls.Of(TextureMapping.CreateSurfaceParameterMapping)))));
 
     private static Fin<TextureMapping> Standing(TexturePlacement placed) {
         Transform moved = placed.Local.IfNone(Transform.Identity);

@@ -1,6 +1,8 @@
+using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
@@ -42,13 +44,28 @@ public sealed record TexturePlacement(int Channel, TextureMapping Mapping) {
             RhinoReason.Mismatched, (Mapping.MappingType, Channel)))
             .Bind(_ => Calls.Accepted(() => rhinoObject.SetTextureMapping(Channel, Mapping, Moved) is not 0)).OnMainThread;
 
-    public static IO<TextureMapping> WorldBox(double repeat = 1d)
-        => Scopes.Acquired(Calls.Of(static () => TextureMapping.CreateBoxMapping(Plane.WorldXY, new Interval(-1d, 1d), new Interval(-1d, 1d), new Interval(-1d, 1d), capped: true)))
-            .Bind(mapping => IO.lift(() => {
-                mapping.Projection = Projection.ClosestPoint;
-                mapping.UvwTransform = Transform.Diagonal(1d / repeat, 1d / repeat, 1d) * Transform.Translation(-1d, -1d, 0d) * Transform.Diagonal(2d, 2d, 1d);
-                return mapping;
-            }));
+    [Description("""
+        How a material lies on an object, for points of the object itself: by the mapping of a channel, or for channel zero by the box of the model, turned with the frame the object was given.
+        None where the channel holds nothing, as Rhino then reads the parameters of the surface. The repeat is in units of the model
+        """)]
+    public static IO<Option<TexturePlacement>> Of(PlacedObject placed, int channel, double repeat = 1d) {
+        Interval side = new(-1d, 1d);
+        return Read(placed.Object).Bind(held => channel > 0
+            ? IO.pure(held.Find(row => row.Channel == channel))
+            : from local in IO.lift(Fin<Transform> () => Frame(held).IfNone(placed.Placement).TryGetInverse(out Transform back) ? back : Fault.Of(RhinoReason.Invalid, placed.Path))
+              from box in Scopes.Acquired(Calls.Of(() => TextureMapping.CreateBoxMapping(Plane.WorldXY, side, side, side, capped: true)))
+              from laid in IO.lift(() => {
+                  box.Projection = Projection.ClosestPoint;
+                  box.UvwTransform = Transform.Diagonal(1d / repeat, 1d / repeat, 1d) * Transform.Translation(-1d, -1d, 0d) * Transform.Diagonal(2d, 2d, 1d);
+                  return new TexturePlacement(1, box) { Local = Some(local) };
+              })
+              select Some(laid)).OnMainThread;
+    }
+
+    [Description("Takes points of an object to the frame it was given, where it has one. Rhino keeps a frame as a box from 0 to 1 along each axis, which its mapping takes to -1 to 1")]
+    public static Option<Transform> Frame(Seq<TexturePlacement> held)
+        => held.Find(static row => row.Channel == ObjectAttributes.OCSMappingChannelId).Bind(static row => Conversions.Present(row.Moved.TryGetInverse(out Transform back),
+            Transform.Translation(0.5d, 0.5d, 0.5d) * Transform.Diagonal(0.5d, 0.5d, 0.5d) * row.Mapping.PrimitiveTransform * back));
 
     public static IO<Unit> Framed(RhinoObject owner, Plane frame)
         => Scopes.Acquired(Calls.Of(() => TextureMapping.CreateOcsMapping(frame)))

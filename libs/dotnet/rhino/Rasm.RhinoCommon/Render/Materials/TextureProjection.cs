@@ -101,7 +101,7 @@ public closed record TextureProjection(TextureWrapType Wrap) {
         })));
 
     [Description("Takes coordinates of a mapping, or points of the model, to repeats of the picture")]
-    internal Transform Local(RhinoDoc doc) {
+    public Transform Local(RhinoDoc doc) {
         using SimulatedTexture placement = new(doc);
         Place(placement, LengthUnit.Scale(doc.ModelUnits, in LengthUnit.Meters));
         return placement.LocalMappingTransform;

@@ -70,17 +70,14 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
     [Description("Coordinates of the finish at the corners of flat triangles of an object, counted in repeats. Each is read inside its borders, as two that share an edge can lie in different places of the material")]
     internal IO<Seq<Point3d>> Repeats(RhinoDoc doc, PlacedObject placed, Seq<Point3d> triangles) {
         const double Inset = 0.1d;
-        Transform standing = IsMapped ? Transform.Identity : placed.Placement;
-        Seq<(Point3d, Vector3d)> samples = toSeq(triangles.Chunk(3)).Bind(corners => {
-            Seq<Point3d> at = toSeq(corners).Map(corner => standing * corner).Strict();
-            Vector3d sum = (Vector3d)at[0] + (Vector3d)at[1] + (Vector3d)at[2];
-            Vector3d normal = Vector3d.CrossProduct(at[1] - at[0], at[2] - at[0]) * double.Sign(standing.Determinant);
+        Seq<(Point3d, Vector3d)> samples = toSeq(triangles.Chunk(3)).Bind(static corners => {
+            Vector3d sum = (Vector3d)corners[0] + (Vector3d)corners[1] + (Vector3d)corners[2];
+            Vector3d normal = Vector3d.CrossProduct(corners[1] - corners[0], corners[2] - corners[0]);
             _ = normal.Unitize();
-            return at.Map(corner => (Point3d.Origin + ((1d - (3d * Inset)) * (Vector3d)corner) + (Inset * sum), normal)).Strict();
+            return toSeq(corners).Map(corner => (Point3d.Origin + ((1d - (3d * Inset)) * (Vector3d)corner) + (Inset * sum), normal)).Strict();
         }).Strict();
-        return (from placement in IsMapped
-                    ? TexturePlacement.Read(placed.Object).Bind(held => IO.lift(held.Find(row => row.Channel == MappingChannel).ToFin(Fault.Of(RhinoReason.Missing, MappingChannel))))
-                    : TexturePlacement.WorldBox().Map(static mapping => new TexturePlacement(1, mapping))
+        return (from laid in TexturePlacement.Of(placed, MappingChannel)
+                from placement in IO.lift(laid.ToFin(Fault.Of(RhinoReason.Missing, MappingChannel)))
                 from local in IO.lift(() => Projected(Formed).Local(doc)).OnMainThread
                 from found in placement.Evaluate(samples)
                 select toSeq(found.Chunk(3)).Bind(read => {
