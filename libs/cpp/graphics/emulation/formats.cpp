@@ -57,7 +57,6 @@ constexpr auto formats = std::to_array<Format>(
         {.number = 45U, .layout = {.scalar = Image_scalar::unorm8, .lanes = 3U}},
         {.number = 30U, .layout = {.scalar = Image_scalar::unorm8, .lanes = 2U}},
         {.number = 10U, .layout = {.scalar = Image_scalar::unorm8, .lanes = 1U}},
-        {.number = 0U, .layout = {.scalar = Image_scalar::float32, .lanes = 4U}},
         {.number = 92U, .layout = {.scalar = Image_scalar::float16, .lanes = 4U}},
         {.number = 252U, .layout = {.scalar = Image_scalar::float32, .lanes = 1U}}});
 
