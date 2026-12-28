@@ -784,6 +784,36 @@
                 { "stage": "material_metal_finish", "base": "buff" }
             ]
         },
+        "mail_collar": {
+            "synonyms": ["standard of mail", "mail over a shoulder"],
+            "source": "A piece in front of a neck of 80 mm radius, its hem 50 mm out. Rows run round the neck and close toward the hem, and as many links stand in the last row as in the first, so they spread. Sizes are estimates",
+            "width": 0.06,
+            "fields": { "neck": { "stage": "field_ramp", "shape": "radial", "start": [0.03, -0.078, 0.0], "end": [0.23, -0.078, 0.0] }, "round": { "stage": "field_ramp", "shape": "conic", "start": [0.03, -0.078, 0.0], "end": [0.03, -1.0, 0.0] } },
+            "stages": [
+                {
+                    "stage": "material_mail",
+                    "base": "collar",
+                    "hem": {
+                        "field": "neck",
+                        "knots": [
+                            [0.0, 0.13],
+                            [0.2, -0.07]
+                        ],
+                        "blend": "linear"
+                    },
+                    "around": {
+                        "field": "round",
+                        "knots": [
+                            [0.0, 0.0],
+                            [1.0, 0.65945]
+                        ],
+                        "blend": "linear"
+                    }
+                },
+                { "stage": "material_alloy", "base": "carbon_steel" },
+                { "stage": "material_metal_finish", "base": "buff" }
+            ]
+        },
         "soldered_copper": { "synonyms": ["soldered copper vessel"], "width": 0.2, "stages": [{ "chain": "hammered_copper" }, { "stage": "material_seam", "base": "soft_solder" }] },
         "rolled_copper": {
             "synonyms": ["mill finish copper", "copper sheet"],

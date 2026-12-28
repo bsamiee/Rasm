@@ -198,11 +198,10 @@ static inline auto grooved(const Crystallite crystal, const float size, const fl
         const auto flat = phase_mixed(bright, toned(held.surface, float3(dull_tint), dull_roughness), face.dull);
         const Dual<2> sunk = with<&Dual<2>::slope_covariance>(face.groove, metal::float2x2(0.0F));
         const auto cut = [&] {
-            const Worked_relief before = Worked_relief::found(held);
             const auto walls = widened(flat, metric_relief(at, face.groove).slope_covariance * (1.0F / face.grooved));
-            return before.marked(before.height + sunk, 0.0F, 0.0F, groove, groove_width).left(held).with<&Surface_state::surface>(phase_mixed(flat, walls, face.grooved));
+            return Worked_relief::sunk(held, sunk, groove, groove_width).with<&Surface_state::surface>(phase_mixed(flat, walls, face.grooved));
         };
-        return (face.grooved > 0.0F ? cut() : held.with<&Surface_state::surface>(flat)).with<&Surface_state::element>(face.key).raised(face.relief + sunk);
+        return (face.grooved > 0.0F ? cut() : held.with<&Surface_state::surface>(flat)).with<&Surface_state::element>(face.key).raised(face.relief);
     };
     return habit.size > 0.0F ? formed() : held;
 }
@@ -212,14 +211,13 @@ static inline auto grooved(const Crystallite crystal, const float size, const fl
 static inline auto rippled(const Dual<2> turns, const float height) -> Dual<2> { return Profile<Sine_shape>{}(turns) * (2.0F * height) - height; }
 
 inline auto material_pool::waved(const Dual_vector<2, 2> place) const -> Dual<2> {
-    constexpr float gravity = 9.80665F;
     const Steps<material_pool_waves> count(steepness > 0.0F ? waves : 0.0F);
     const float slope = steepness * metal::sqrt(2.0F / metal::max(float(count.count), 1.0F));
     return fold(count, Dual<2>(), [&](const uint index, const Dual<2> sum) {
         const float4 draw = unit_draws(index, seed);
         const float number = math_tau / wavelength * metal::powr(shortening, float(index) + draw.y);
         const float bound = number * capillary;
-        const float rate = metal::sqrt(gravity * number * (1.0F + bound * bound) * metal::precise::tanh(number * depth));
+        const float rate = metal::sqrt(standard_gravity * number * (1.0F + bound * bound) * metal::precise::tanh(number * depth));
         const float passed = rate > 0.0F ? coordinate_remainder(time, math_tau / rate) * rate : 0.0F;
         const Dual<2> phase = dot(place, bearing(direction + turning * (2.0F * draw.x - 1.0F))) * number - passed;
         return sum + rippled(phase / math_tau + draw.z, slope / number);

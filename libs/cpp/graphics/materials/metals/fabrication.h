@@ -125,7 +125,7 @@ inline auto material_profile::rib(const Dual<2> across) const -> Section_sample 
         const float2 half_extent = float3(held.unit.half_extent).xy;
         const bool laid = present(half_extent);
         const float turn = laid ? angle : angle + M_PI_2_F;
-        const Repeating_guide ribs = straight_guide(held.stock, turn, float2(0.0F, pitch), laid ? Pattern_period() : held.period);
+        const Repeating_guide ribs = straight_guide(held.stock, turn, float2(0.0F, pitch), held.period);
         const auto cornered = [&] {
             const metal::float2x2 axes = metal::transpose(rotation(turn));
             const metal::float2x2 reach(metal::abs(axes[0]), metal::abs(axes[1]));
@@ -152,8 +152,7 @@ inline auto material_profile::rib(const Dual<2> across) const -> Section_sample 
             Dual_vector<3, 2>{{{ribs.path.along, across.mapped(corner.y + formed.girth, formed.stretch), held.stock.along(float3(0.0F, 0.0F, 1.0F))}}}, held.stock.outward, {{edge(0), edge(1)}});
         const bool lapped = laid && held.gap_depth == 0.0F;
         return held.raised(formed.height + (canning * buckle * formed.flat > 0.0F ? buckled() : Dual<2>()))
-            .with<&Surface_state::stock, &Surface_state::period, &Surface_state::contact>(
-                stock, Pattern_period(float2(0.0F), held.period.stretch), lapped ? metal::min(held.contact, metal::abs(held.edge.value)) : held.contact);
+            .with<&Surface_state::stock, &Surface_state::contact>(stock, lapped ? metal::min(held.contact, metal::abs(held.edge.value)) : held.contact);
     };
     return pitch > 0.0F ? rolled() : held;
 }
@@ -190,7 +189,7 @@ inline auto material_seam::spacings() const -> metal::array<Pattern_steps, 1> { 
 [[gnu::always_inline]] inline auto material_seam::operator()(const Surface_state held) const -> Surface_state {
     const auto joined = [&] {
         const auto offset = in_plane(held.site) - float2(center);
-        const float2 from = (length > 0.0F ? from_nearest(offset, held.period.length) : offset).value();
+        const float2 from = (length > 0.0F ? from_nearest(offset, held.period.on(held.site).length) : offset).value();
         const Surface_location at = with<&Surface_location::point>(held.site, float3(from, held.site.point.z));
         const Repeating_guide run = straight_guide(at, direction, float2(0.0F, turns() * spacing), held.period);
         const float apart = run.step.y / turns();

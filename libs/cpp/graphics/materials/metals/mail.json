@@ -75,6 +75,26 @@
             "coil": 6.0,
             "seed": 2
         },
+        "collar": { "source": "Rows close up to 0.72 of their pitch at the hem of a mail collar, the Met 24177, CC0. How fast they open above it is an estimate", "base": "riveted", "opening": [0.72, 1.0], "hanging": 0.04 },
+        "lacquered_collar": {
+            "source": "Collar of a half mask, 1615 to 1868, the Met 24177, CC0: butted links 6.5 to 7.2 mm wide of round wire 1.05 to 1.2 mm, each through four others, every 7.9 mm along a row. Rows lie 4.6 mm apart at the top and 3.3 mm near the hem",
+            "links": [
+                { "name": "proud", "base": "butted_ring", "wire": { "width": 0.00112, "thickness": 0.00112 }, "radius": 0.00287 },
+                { "name": "shy", "base": "butted_ring", "wire": { "width": 0.00112, "thickness": 0.00112 }, "radius": 0.00287, "place": [0.75, 0.75], "lean": -0.55 }
+            ],
+            "cell": [0.0079, 0.0046],
+            "opening": [0.72, 1.0],
+            "hanging": 0.04,
+            "tolerance": 8e-5,
+            "slack": 0.04,
+            "irregularity": 0.008,
+            "drift": 0.0002,
+            "reach": 0.05,
+            "worn": 0.3,
+            "rub": 0.0003,
+            "coil": 6.0,
+            "seed": 13
+        },
         "butted": {
             "source": "Links of 1.6 mm wire wound on an 8 mm rod and pressed shut, four through one",
             "links": [

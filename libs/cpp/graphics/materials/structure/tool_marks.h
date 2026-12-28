@@ -155,7 +155,7 @@ typedef struct SUBJECT(relief) material_tool_marks {
     auto along(const struct Drawn_stroke way, const Surface_location at, const uint32_t field) const -> struct Tool_path;
 
     MEANING("Way of the tool over the frame its work lies in, which closes on a tile of its own, or along a drawing, which lies over the whole work") auto path(
-        const Surface_state held, const Surface_location ground, const Pattern_period tile, const uint32_t field) const -> struct Tool_path;
+        const Surface_state held, const Surface_location ground, const uint32_t field) const -> struct Tool_path;
 
     auto reached(const struct Tool_contact met, const struct Tool_path path, const Dual<2> load, const Surface_location at) const -> Reach;
 
@@ -276,6 +276,12 @@ struct Worked_relief {
     static auto found(const Surface_state held) -> Worked_relief { return {-held.recess, 0.0F, held.recess_extent.x, held.recess_extent.y}; }
 
     auto left(const Surface_state held) const -> Surface_state { return held.with<&Surface_state::recess, &Surface_state::recess_extent>(crest - height, float2(depth, breadth)); }
+
+    MEANING("A surface with marks of that depth and breadth sunk into its face, or matter raised on it") static auto sunk(
+        const Surface_state held, const Dual<2> rise, const float deep, const float wide) -> Surface_state {
+        const Worked_relief met = found(held);
+        return met.marked(met.height + rise, 0.0F, 0.0F, deep, wide).left(held).raised(rise);
+    }
 
     auto followed(const float span) const -> float {
         constexpr float widest = 16.0F;
@@ -516,10 +522,10 @@ material_tool_marks::along(const Drawn_stroke way, const Surface_location at, co
     return cut.feed > 0.0F ? edged() : rubbed();
 }
 
-[[gnu::always_inline]] inline auto material_tool_marks::path(const Surface_state held, const Surface_location ground, const Pattern_period tile, const uint field) const -> Tool_path {
+[[gnu::always_inline]] inline auto material_tool_marks::path(const Surface_state held, const Surface_location ground, const uint field) const -> Tool_path {
     const bool following = lay.path.waypoints.count > 0U;
     const Surface_location at = following ? held.site : ground;
-    const Pattern_period period = tile.on(at);
+    const Pattern_period period = held.period.on(at);
     const float seen = lay.pitch > 0.0F ? frequency_clamp(at.footprint() / lay.pitch) : 1.0F;
     const auto leaning = [&](const Surface_location own, const uint key) -> Dual<2> {
         const float4 draw = unit_draws(key, field, 0U, 1U);
@@ -857,7 +863,7 @@ MEANING("Face a list of tools leaves, each cutting through the marks before it, 
     return fold(Steps<field_rows_limit>(tools.count), met.relief, [&](const uint index, const Worked_relief before) -> Worked_relief {
         const material_tool_marks stated = tools.first[index];
         const auto led = with<&material_tool_marks::lay>(stated, with<&material_lay::direction>(stated.lay, stated.lay.direction + turn));
-        return stated.share > 0.0F ? led.over(with<&Tool_contact::relief>(met, before), led.path(held, frame, held.period, branch(seed, index)), frame).relief : before;
+        return stated.share > 0.0F ? led.over(with<&Tool_contact::relief>(met, before), led.path(held, frame, branch(seed, index)), frame).relief : before;
     });
 }
 
@@ -947,7 +953,7 @@ MEANING("Face a list of tools leaves, each cutting through the marks before it, 
         const material_tool_marks tool = pass.tool;
         const auto passed = [&]() -> Abraded {
             const Tool_contact contact = with<&Tool_contact::relief>(met, before.relief);
-            const Tool_path path = tool.path(held, held.site, held.period, branch(seed, index));
+            const Tool_path path = tool.path(held, held.site, branch(seed, index));
             const material_tool_marks::Reach reach = tool.reached(contact, path, whole, held.site);
             const Dual<2> gone = (before.relief.height - reach.face()).without_unresolved_variance();
             const float depth = safe_div(gone.value, reach.plane.reached);
@@ -1041,7 +1047,7 @@ MEANING("Face a list of tools leaves, each cutting through the marks before it, 
     const material_tool_marks tool = scored ? scratcher() : material_tool_marks{};
     const float sinking = scored ? -own.scratch / tool.grit.scored().depth : 0.0F;
     const auto drawn = [&] {
-        const Tool_path path = tool.path(held, held.site, held.period, branch(seed, own.scratcher));
+        const Tool_path path = tool.path(held, held.site, branch(seed, own.scratcher));
         const material_tool_marks::Scratches marks = tool.scratched<material_strand_visits>(path, 0.0F, path.weight, sinking);
         return with<&material_tool_marks::Scratches::relief>(marks, path.gathered(marks.relief, held.site));
     };
@@ -1066,7 +1072,7 @@ MEANING("Face a list of tools leaves, each cutting through the marks before it, 
 inline auto material_scratches::cut(const Surface_state held) const -> Strand_sample {
     constexpr float sinking = 0.85F;
     const material_tool_marks tool{.grit = {.grooves = strokes, .grades = 1U}, .lay = lay};
-    const Tool_path path = tool.path(held, held.site, held.period, strokes.seed);
+    const Tool_path path = tool.path(held, held.site, strokes.seed);
     const Strand_sample marks = strokes.sampled(path.guide);
     return with<&Strand_sample::height>(marks, path.gathered(marks.height, held.site) * path.weight * yielding(held.hardness.without_unresolved_variance(), reference, sinking));
 }
