@@ -4,6 +4,7 @@
 #include <magic_enum/magic_enum.hpp>
 #include <magic_enum/magic_enum_flags.hpp>
 
+#include <bit>
 #include <concepts>
 #include <cstdint>
 #include <expected>
@@ -19,7 +20,10 @@
 #include "rhino/arguments.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/errors.hpp"
+#include "rhino/geometry.h"
 #include "rhino/geometry.hpp"
+#include "rhino/guides.h"
+#include "rhino/identities.hpp"
 #include "rhino/widgets/lists.h"
 #include "rhino/widgets/lists/readers.hpp"
 
@@ -58,12 +62,15 @@ struct Guide {
     std::vector<ON_3dPoint> snap_points{};
     std::vector<ON_3dPoint> construction_points{};
     std::vector<CRhinoObjRef> previews{};
-    rhino_drag_flags flags{};
+    rhino_guide_flags flags{};
+    rhino_drag_flags drag_flags{};
     int elevator{};
     unsigned int viewport{};
     std::optional<ON_3dPoint> anchor{};
 
-    auto sets(rhino_drag_flags bit) const -> bool { return magic_enum::enum_flags_test(flags, bit); }
+    auto sets(rhino_guide_flags bit) const -> bool { return magic_enum::enum_flags_test(flags, bit); }
+
+    auto sets(rhino_drag_flags bit) const -> bool { return magic_enum::enum_flags_test(drag_flags, bit); }
 
     auto fixed_distance() const -> std::optional<double> { return base && distance > 0.0 ? distance : std::nullopt; }
 };
@@ -105,6 +112,26 @@ auto constraint_of(const rhino_constraint& stated, std::invocable auto geometry)
                 return values::plane_of(stated.data.plane).transform([](const ON_Plane& plane) static { return Virtual_plane{.plane = plane}; });
             }
         });
+}
+
+auto guide_of(const rhino_guide& stated, std::invocable auto geometry) -> std::expected<Guide, values::Rhino_error> {
+    const auto bounds = magic_enum::enum_flags_test(stated.flags, rhino_guide_flags_draw_bounds) ? std::optional<const rhino_bounding_box&>{stated.draw_bounds} : std::nullopt;
+    return values::build_from(
+        [&stated](Constraint constraint, std::optional<CRhinoObjRef> base_object, std::optional<ON_BoundingBox> drawn, rhino_guide_flags flags) {
+            const auto excluded = std::bit_cast<ON_UUID>(stated.excluded.id);
+            return Guide{
+                .constraint = std::move(constraint),
+                .base_object = std::move(base_object),
+                .excluded = ON_UuidIsNil(excluded) ? std::nullopt : std::optional{CRhinoObjRef{stated.excluded.document, excluded}},
+                .draw_bounds = drawn,
+                .flags = flags,
+                .elevator = stated.elevator
+            };
+        },
+        constraint_of(stated.constraint, std::move(geometry)),
+        values::reference_of(stated.base_object),
+        values::decode_optional(bounds, values::bounding_box_of),
+        values::flag_set_of(stated.flags));
 }
 
 auto guide_of(const Reader& reader, std::span<const Motion_start> starts, const ON_Xform& motions, const ON_3dPoint& start, std::uint32_t document) -> std::expected<Guide, values::Rhino_error>;

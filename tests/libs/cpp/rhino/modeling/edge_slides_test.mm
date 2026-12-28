@@ -19,7 +19,7 @@
 
 #include "rhino/errors.h"
 #include "rhino/geometry.h"
-#include "rhino/input/guides.h"
+#include "rhino/modeling/meshes.h"
 #include "testing/tolerance.hpp"
 
 namespace {
@@ -150,16 +150,15 @@ TEMPLATE_LIST_TEST_CASE("Sliding a released mesh or SubD measures each side agai
             return std::views::repeat(elevation, ring.size());
         }) | std::views::join | std::ranges::to<std::vector>();
         const auto amount = [&](bool absolute) {
-            rhino_edge_slide_track tracked{};
-            const auto tracking = rhino_edge_slider_track(slider.get(), point, {.amount = 0.0, .smoothness = 0.0, .across = true, .absolute = absolute, .reserved = {}}, &tracked);
-            const std::unique_ptr<ON_Geometry> slid{static_cast<ON_Geometry*>(tracked.geometry)};
-            REQUIRE(tracking == rhino_status_done);
+            rhino_edge_slide_result followed{};
+            const auto status = rhino_edge_slider_slide(slider.get(), {.amount = 0.0, .smoothness = 0.0, .across = true, .absolute = absolute, .reserved = {}}, &point, &followed);
+            const std::unique_ptr<ON_Geometry> slid{static_cast<ON_Geometry*>(followed.geometry)};
+            REQUIRE(status == rhino_status_done);
             const auto* const geometry = TestType::Cast(slid.get());
             REQUIRE(geometry != nullptr);
             CHECK(geometry->IsValid());
             CHECK_THAT(elevations(*geometry), Catch::Matchers::UnorderedRangeEquals(settled, test::Tolerance{tolerance}));
-            CHECK(tracked.slide.absolute == absolute);
-            return tracked.slide.amount;
+            return followed.amount;
         };
         return std::array{amount(true), amount(false)};
     };

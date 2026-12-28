@@ -1,6 +1,7 @@
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Input.Gumballs;
+using Rasm.RhinoCommon.Modeling.Deformation;
 using Rhino.DocObjects;
 using Xunit;
 

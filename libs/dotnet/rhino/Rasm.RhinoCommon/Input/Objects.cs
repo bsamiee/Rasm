@@ -79,12 +79,9 @@ public sealed record ObjectRequest(ObjectType Geometry) : Request<Seq<ObjRef>> {
 
     private IO<GetResult> Read(GetObject getter, (int Minimum, int Maximum) range)
         => from configured in IO.lift(() => Configure(getter))
-           let flags = (IgnoresHistoryDependents ? rhino_guide_flags.ignores_history_dependents : rhino_guide_flags.none)
-               | (TimesOutAtOnce ? rhino_guide_flags.immediate_timeout : rhino_guide_flags.none)
-           from guided in when(flags is not rhino_guide_flags.none, IO.lift(() => Guide.Guided(getter, new rhino_getter_guide {
-               flags = flags,
-               kind = rhino_getter_kind.@object,
-           }))).As()
+           let flags = (IgnoresHistoryDependents ? rhino_getter_flags.ignores_history_dependents : rhino_getter_flags.none)
+               | (TimesOutAtOnce ? rhino_getter_flags.immediate_timeout : rhino_getter_flags.none)
+           from timed in when(flags is not rhino_getter_flags.none, IO.lift(() => Guide.Configured(getter, new rhino_getter_settings { flags = flags }))).As()
            from result in IO.lift(() => getter.GetMultiple(range.Minimum, range.Maximum) switch {
                GetResult.Object when HoldsPreselectedObjects && getter.ObjectsWerePreselected => Held(getter, range),
                var got => got,

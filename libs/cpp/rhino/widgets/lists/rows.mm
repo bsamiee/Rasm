@@ -248,9 +248,11 @@ auto check(const Rows& rows, const rhino_snap_curve& curve) -> std::expected<voi
     return values::all(within(rows.rails.size(), curve.rail), values::enumerator_of(curve.extent), values::flag_set_of(curve.flags), values::flag_set_of(curve.inference));
 }
 
+auto check(const Rows& rows, const rhino_guide& guide) -> std::expected<void, values::Rhino_error> { return values::all(check(rows, guide.constraint), values::flag_set_of(guide.flags)); }
+
 auto check(const Rows& rows, const rhino_drag& drag) -> std::expected<void, values::Rhino_error> {
     const std::size_t scalars = rows.scalars.size();
-    return values::all(check(rows, drag.constraint),
+    return values::all(check(rows, drag.guide),
         either(scalars, drag.base, coordinates),
         either(scalars, drag.distance, 1U),
         within(rows.motions.size(), drag.motions),

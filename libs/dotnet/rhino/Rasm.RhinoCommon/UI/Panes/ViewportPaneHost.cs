@@ -69,8 +69,8 @@ internal sealed class ViewportPaneHost : IPaneHost {
         NSEventModifierMask modifiers = pressed.ModifierFlags & (NSEventModifierMask.AlternateKeyMask | NSEventModifierMask.CommandKeyMask
             | NSEventModifierMask.ControlKeyMask | NSEventModifierMask.ShiftKeyMask);
         return AppKitPaneHost.OutsideText(pressed, responder) && pressed.CharactersIgnoringModifiers is [var key, ..]
-            && Native.Value<rhino_input_state_flags>(document, state => HostNative.rhino_input_state_read(document.RuntimeSerialNumber, state))
-                is Fin<rhino_input_state_flags>.Succ(var flags) && Accepts(flags, modifiers, key);
+            && Native.Value<rhino_input_state>(document, state => HostNative.rhino_input_state_read(document.RuntimeSerialNumber, state))
+                is Fin<rhino_input_state>.Succ({ flags: var flags }) && Accepts(flags, modifiers, key);
     };
 
     [SupportedOSPlatform("macos")]

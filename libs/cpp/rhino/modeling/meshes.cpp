@@ -19,7 +19,9 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <type_traits>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
@@ -36,15 +38,59 @@
 #include "rhino/pixels.h"
 #include "rhino/pixels.hpp"
 #include "rhino/text.hpp"
+#include "rhino/threads.hpp"
 
 using data::outcomes::borrowed;
 using data::outcomes::Overloaded;
 
-namespace rhino::modeling {
-
 namespace {
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+template <typename Geometry>
+struct Edge_slider {
+    Geometry geometry;
+    std::conditional_t<std::same_as<Geometry, ON_Mesh>, RhinoMeshEdgeSlider, RhinoSubDEdgeSlider> slider;
+
+    Edge_slider(std::reference_wrapper<const Geometry> source, const ON_SimpleArray<std::int32_t>& edges, const ON_SimpleArray<std::int32_t>& vertices, double minimum)
+        : geometry{source.get()}, slider{geometry, edges, vertices, minimum} {
+        Geometry primed;
+        static_cast<void>(slider.Slide(primed, true, true, 0.0, 0.0));
+    }
+
+    Edge_slider(Edge_slider&&) = delete("the slider refers to its geometry");
+    auto operator=(Edge_slider&&) -> Edge_slider& = delete("the slider refers to its geometry");
+
+    auto slide(rhino_edge_slide by, std::optional<ON_3dPoint> toward) -> std::expected<rhino_edge_slide_result, rhino::values::Rhino_error> {
+        const auto apply = [&](rhino_edge_slide_result to) {
+            return rhino::values::require(ON_IsValid(to.amount) && by.smoothness >= 0.0 && by.smoothness <= 1.0, rhino::values::Rhino_error::out_of_range).and_then([&] {
+                return rhino::values::modify(std::make_unique<Geometry>(), [&](Geometry& slid) {
+                    return slider.Slide(slid, by.across, by.absolute, to.amount, by.smoothness);
+                }).transform([to](std::unique_ptr<ON_Geometry> slid) { return rhino_edge_slide_result{.point = to.point, .amount = to.amount, .geometry = slid.release()}; });
+            });
+        };
+        const auto follow = [&](const ON_3dPoint& point) {
+            bool positive{};
+            double length{};
+            double offset{};
+            const ON_3dPoint closest = slider.ClosestPickPoint(point, by.across, positive, length, offset);
+            return rhino::values::require(closest.IsValid() && ON_IsValid(offset) && (by.absolute || (length > 0.0 && ON_IsValid(length))), rhino::values::Rhino_error::declined).and_then([&] {
+                return apply({.point = std::bit_cast<rhino_point>(closest), .amount = std::copysign(by.absolute ? offset : offset / length, positive ? 1.0 : -1.0), .geometry = nullptr});
+            });
+        };
+        return toward ? follow(*toward) : apply({.point = std::bit_cast<rhino_point>(ON_3dPoint::UnsetPoint), .amount = by.amount, .geometry = nullptr});
+    }
+};
+
+}
+
+struct rhino_edge_slider final : std::variant<Edge_slider<ON_Mesh>, Edge_slider<ON_SubD>> {
+    using variant::variant;
+};
+
+namespace rhino::modeling {
+
+namespace {
 
 struct Boolean_output {
     Geometry_output<ON_Mesh> meshes{};
@@ -129,7 +175,7 @@ auto perform_edit(const ON_Mesh& mesh, const rhino_mesh_edit& edit) -> std::expe
 extern "C" rhino_status rhino_mesh_edit_apply(const void* mesh, const rhino_mesh_edit* edit, void* _Nullable* _Nonnull result) noexcept {
     return values::boundary(
         borrowed(result),
-        [mesh](const rhino_mesh_edit& request) { return values::as<ON_Mesh>(mesh).and_then([&request](const ON_Mesh& source) { return perform_edit(source, request); }); },
+        [mesh](const rhino_mesh_edit& request) { return piece_of<ON_Mesh>(mesh).and_then([&request](const ON_Mesh& source) { return perform_edit(source, request); }); },
         borrowed(edit));
 }
 
@@ -331,12 +377,12 @@ auto read_laplacian(const ON_Mesh& mesh, std::span<const double> field, const rh
 
 extern "C" rhino_status rhino_mesh_field_read(const void* mesh, rhino_mesh_field field, rhino_rows samples) noexcept {
     return values::boundary(
-        [=](const rhino_rows& receiver) { return values::as<ON_Mesh>(mesh).and_then([&](const ON_Mesh& source) { return read_field(source, field, receiver); }); }, values::receiver_of(samples));
+        [=](const rhino_rows& receiver) { return piece_of<ON_Mesh>(mesh).and_then([&](const ON_Mesh& source) { return read_field(source, field, receiver); }); }, values::receiver_of(samples));
 }
 
 extern "C" rhino_status rhino_mesh_laplacian_read(const void* mesh, const double* _Nullable input, size_t count, rhino_rows samples) noexcept {
     return values::boundary(
-        [=](const rhino_rows& receiver) { return values::build_from(std::bind_back(read_laplacian, std::cref(receiver)), values::as<ON_Mesh>(mesh), values::elements_of(input, count)); },
+        [=](const rhino_rows& receiver) { return values::build_from(std::bind_back(read_laplacian, std::cref(receiver)), piece_of<ON_Mesh>(mesh), values::elements_of(input, count)); },
         values::receiver_of(samples));
 }
 
@@ -378,7 +424,7 @@ auto closest(const ON_Mesh& first, const ON_Mesh& second, double limit, bool thr
         });
 }
 
-auto build_tree(const ON_Object& geometry, values::Cancellation& cancellation) -> std::expected<bool, values::Rhino_error> {
+auto build_tree(const ON_Geometry& geometry, values::Cancellation& cancellation) -> std::expected<bool, values::Rhino_error> {
     const auto stop = cancellation.terminator();
     auto* const cancel = stop ? &*stop : nullptr;
     return values::as<ON_Mesh>(geometry)
@@ -391,18 +437,79 @@ auto build_tree(const ON_Object& geometry, values::Cancellation& cancellation) -
 
 extern "C" rhino_status rhino_meshes_closest_points_read(const void* first, const void* second, double limit, bool threaded, rhino_mesh_proximity* pair) noexcept {
     return values::boundary(borrowed(pair), [=] {
-        return values::build_from([&](const ON_Mesh& mesh_a, const ON_Mesh& mesh_b) { return closest(mesh_a, mesh_b, limit, threaded); }, values::as<ON_Mesh>(first), values::as<ON_Mesh>(second));
+        return values::build_from([&](const ON_Mesh& mesh_a, const ON_Mesh& mesh_b) { return closest(mesh_a, mesh_b, limit, threaded); }, piece_of<ON_Mesh>(first), piece_of<ON_Mesh>(second));
     });
 }
 
 extern "C" rhino_status rhino_search_tree_build(const void* geometry, rhino_cancellation cancellation) noexcept {
+    return values::boundary([=] {
+        values::Cancellation asked{cancellation};
+        const auto active = [&asked](bool built) { return values::require(built && !asked.requested(), values::Rhino_error::declined); };
+        return piece_of<ON_Geometry>(geometry).and_then([&](const ON_Geometry& lent) { return active(true).and_then([&] { return build_tree(lent, asked); }); }).and_then(active);
+    });
+}
+
+// --- [EDGE_SLIDING]
+
+namespace {
+
+auto has_components(const ON_Mesh& mesh, std::span<const std::int32_t> edges, std::span<const std::int32_t> vertices) -> bool {
+    const ON_MeshTopology& topology = mesh.Topology();
+    const auto below = [](int count) { return [count](std::int32_t index) { return index >= 0 && index < count; }; };
+    return std::ranges::all_of(edges, below(topology.TopEdgeCount())) && std::ranges::all_of(vertices, below(topology.TopVertexCount()));
+}
+
+auto has_components(const ON_SubD& subd, std::span<const std::int32_t> edges, std::span<const std::int32_t> vertices) -> bool {
+    return std::ranges::all_of(edges, [&subd](std::int32_t id) { return id > 0 && subd.EdgeFromId(static_cast<std::uint32_t>(id)) != nullptr; })
+           && std::ranges::all_of(vertices, [&subd](std::int32_t id) { return id > 0 && subd.VertexFromId(static_cast<std::uint32_t>(id)) != nullptr; });
+}
+
+auto create_slider(const ON_Geometry& geometry, std::span<const std::int32_t> edges, std::span<const std::int32_t> vertices, double minimum_edge_length)
+    -> std::expected<std::unique_ptr<rhino_edge_slider>, values::Rhino_error> {
+    const auto create = [&]<typename Geometry>(std::reference_wrapper<const Geometry> source) {
+        const auto build = [&](const ON_SimpleArray<std::int32_t>& edge_ids, const ON_SimpleArray<std::int32_t>& vertex_ids) {
+            return std::make_unique<rhino_edge_slider>(std::in_place_type<Edge_slider<Geometry>>, source, edge_ids, vertex_ids, minimum_edge_length);
+        };
+        return values::require(has_components(source.get(), edges, vertices), values::Rhino_error::out_of_range).and_then([&] {
+            return values::build_from(build, values::simple_array_of(edges), values::simple_array_of(vertices));
+        });
+    };
+    return values::require(
+        minimum_edge_length >= 0.0 && (!edges.empty() || !vertices.empty()) && std::in_range<int>(edges.size()) && std::in_range<int>(vertices.size()), values::Rhino_error::out_of_range)
+        .and_then([&] {
+            const auto mesh = values::as<ON_Mesh>(geometry);
+            return mesh ? mesh.and_then(create) : values::as<ON_SubD>(geometry).and_then(create);
+        });
+}
+
+}
+
+extern "C" rhino_status rhino_edge_slider_create(const void* geometry,
+    const int32_t* _Nullable edges,
+    size_t edge_count,
+    const int32_t* _Nullable vertices,
+    size_t vertex_count,
+    double minimum_edge_length,
+    rhino_edge_slider* _Nullable* _Nonnull slider) noexcept {
+    return values::boundary(borrowed(slider), [geometry, edges, edge_count, vertices, vertex_count, minimum_edge_length] {
+        return values::require_main_thread().and_then([&] {
+            return values::build_from(
+                create_slider, values::as<ON_Geometry>(geometry), values::elements_of(edges, edge_count), values::elements_of(vertices, vertex_count), values::valid(minimum_edge_length));
+        });
+    });
+}
+
+extern "C" void rhino_edge_slider_destroy(rhino_edge_slider* _Nullable slider) noexcept { values::Release_on_main_thread<rhino_edge_slider>{}(slider); }
+
+extern "C" rhino_status rhino_edge_slider_slide(rhino_edge_slider* slider, rhino_edge_slide slide, const rhino_point* _Nullable toward, rhino_edge_slide_result* result) noexcept {
     return values::boundary(
-        [=](const ON_Object& lent) {
-            values::Cancellation asked{cancellation};
-            const auto active = [&asked](bool built) { return values::require(built && !asked.requested(), values::Rhino_error::declined); };
-            return active(true).and_then([&] { return build_tree(lent, asked); }).and_then(active);
+        borrowed(result),
+        [slide, toward](rhino_edge_slider& held) {
+            return values::require_main_thread().and_then([toward] { return values::decode_optional(borrowed(toward), values::point_of); }).and_then([&](std::optional<ON_3dPoint> at) {
+                return held.visit([&](auto& active) { return active.slide(slide, at); });
+            });
         },
-        borrowed(static_cast<const ON_Object*>(geometry)));
+        borrowed(slider));
 }
 
 }

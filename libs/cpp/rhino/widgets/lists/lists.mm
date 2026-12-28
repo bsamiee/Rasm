@@ -118,6 +118,12 @@ auto same_constraint(const Rows& prior, const rhino_constraint& from, const Rows
     return from.kind == to.kind && same_shape();
 }
 
+auto same_guide(const Rows& prior, const rhino_guide& from, const Rows& next, const rhino_guide& to) -> bool {
+    const auto same_object = [](const rhino_object& object, const rhino_object& other) static { return object.document == other.document && identical(object.id, other.id); };
+    return from.flags == to.flags && from.elevator == to.elevator && identical(from.draw_bounds, to.draw_bounds) && same_object(from.base_object.object, to.base_object.object)
+           && identical(from.base_object.component, to.base_object.component) && same_object(from.excluded, to.excluded) && same_constraint(prior, from.constraint, next, to.constraint);
+}
+
 auto same_input(const Rows& prior, std::uint32_t from, const Rows& next, std::uint32_t to) -> bool {
     const auto& first = prior.parts[from];
     const auto& second = next.parts[to];
@@ -132,14 +138,12 @@ auto same_input(const Rows& prior, std::uint32_t from, const Rows& next, std::ui
         });
     };
     const auto dragged = [&](const rhino_drag& left, const rhino_drag& right) {
-        const auto same_object = [](const rhino_object& object, const rhino_object& other) static { return object.document == other.document && identical(object.id, other.id); };
         const auto snap = [&](const rhino_snap_curve& before, const rhino_snap_curve& after) {
             return before.extent == after.extent && before.flags == after.flags && before.inference == after.inference && same(prior, prior.rails[before.rail], next, next.rails[after.rail]);
         };
-        return left.flags == right.flags && left.elevator == right.elevator && range_key(left.pressure) == range_key(right.pressure) && identical(left.draw_bounds, right.draw_bounds)
-               && same_object(left.base_object.object, right.base_object.object) && identical(left.base_object.component, right.base_object.component) && same_object(left.excluded, right.excluded)
-               && same_constraint(prior, left.constraint, next, right.constraint) && scalars(left.base, right.base) && scalars(left.distance, right.distance)
-               && scalars(left.snap_points, right.snap_points) && scalars(left.construction_points, right.construction_points) && motions(left.motions, right.motions) && joins(left.joins, right.joins)
+        return left.flags == right.flags && range_key(left.pressure) == range_key(right.pressure) && same_guide(prior, left.guide, next, right.guide) && scalars(left.base, right.base)
+               && scalars(left.distance, right.distance) && scalars(left.snap_points, right.snap_points) && scalars(left.construction_points, right.construction_points)
+               && motions(left.motions, right.motions) && joins(left.joins, right.joins)
                && std::ranges::equal(slice(prior.snap_curves, left.snap_curves), slice(next.snap_curves, right.snap_curves), snap)
                && std::ranges::equal(slice(prior.objects, left.previews), slice(next.objects, right.previews));
     };

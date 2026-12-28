@@ -198,15 +198,9 @@ public sealed record MeshingRequest(MeshingAnswer Initial) : Request<MeshingAnsw
 public sealed record WorkRequest<T>(Func<WorkProgress<T>, IO<T>> Work) : Request<T> where T : notnull {
     public Option<string> Meter { get; init; }
     public long Total { get; init; } = 1;
-    public Option<(int Count, TimeProvider Clock)> ConcurrentTasks { get; init; }
 
     public override IO<TOut> Ask<TOut>(RhinoDoc doc, Prompt<TOut> prompt, Func<T, IO<TOut>> answered)
-        => ConcurrentTasks.Match(Some: concurrency => Queued(doc, prompt.Shown, concurrency), None: () => Waited(doc, prompt.Shown)).Bind(answered).OnMainThread;
-
-    private IO<T> Queued(RhinoDoc doc, string prompt, (int Count, TimeProvider Clock) concurrency) {
-        IO<T> Run(WorkProgress<T> progress) => BackgroundWork.Run(doc, prompt, concurrency.Count, concurrency.Clock, IO.lift(() => Work(progress)).Flatten());
-        return Meter.Match(Some: meter => WorkProgress.Metered<T>(meter, Total, Run, doc), None: () => Run(new WorkProgress<T>(Total)));
-    }
+        => Waited(doc, prompt.Shown).Bind(answered).OnMainThread;
 
     private IO<T> Waited(RhinoDoc doc, string prompt)
         => (from getter in use(() => new GetCancel {

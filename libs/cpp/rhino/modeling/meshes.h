@@ -152,6 +152,24 @@ typedef struct rhino_mesh_proximity {
     rhino_mesh_location b;
 } rhino_mesh_proximity;
 
+// --- [EDGE_SLIDING]
+
+typedef struct rhino_edge_slider rhino_edge_slider;
+
+typedef struct rhino_edge_slide {
+    double amount;
+    double smoothness;
+    bool across;
+    bool absolute;
+    uint8_t reserved[6];
+} rhino_edge_slide;
+
+typedef struct rhino_edge_slide_result {
+    rhino_point point;
+    double amount;
+    void* _Nullable geometry;
+} rhino_edge_slide_result;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::nothrow]] rhino_status rhino_mesh_edit_apply(const void* mesh, const rhino_mesh_edit* edit, void* _Nullable* _Nonnull result);
@@ -168,6 +186,18 @@ typedef struct rhino_mesh_proximity {
 [[gnu::nothrow]] rhino_status rhino_meshes_closest_points_read(const void* first, const void* second, double limit, bool threaded, rhino_mesh_proximity* pair);
 
 [[gnu::nothrow]] rhino_status rhino_search_tree_build(const void* geometry, rhino_cancellation cancellation);
+
+[[gnu::nothrow]] rhino_status rhino_edge_slider_create(const void* geometry,
+    const int32_t* _Nullable edges,
+    size_t edge_count,
+    const int32_t* _Nullable vertices,
+    size_t vertex_count,
+    double minimum_edge_length,
+    rhino_edge_slider* _Nullable* _Nonnull slider);
+
+[[gnu::nothrow]] void rhino_edge_slider_destroy(rhino_edge_slider* _Nullable slider);
+
+[[gnu::nothrow]] rhino_status rhino_edge_slider_slide(rhino_edge_slider* slider, rhino_edge_slide slide, const rhino_point* _Nullable toward, rhino_edge_slide_result* result);
 
 #pragma clang assume_nonnull end
 

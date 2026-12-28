@@ -706,7 +706,7 @@ private:
             .base = center,
             .construction_points = {center},
             .previews = {subjects_.begin(), subjects_.end()},
-            .flags = flags,
+            .drag_flags = flags,
             .viewport = held.viewport,
             .anchor = held.anchor
         };

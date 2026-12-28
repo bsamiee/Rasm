@@ -6,6 +6,7 @@
 #include "rhino/buffers.h"
 #include "rhino/errors.h"
 #include "rhino/geometry.h"
+#include "rhino/guides.h"
 #include "rhino/identities.h"
 #include "rhino/pixels.h"
 #include "rhino/views.h"
@@ -221,39 +222,6 @@ typedef struct rhino_motion {
     rhino_motion_flags flags;
 } rhino_motion;
 
-typedef enum rhino_constraint_kind : uint32_t {
-    rhino_constraint_kind_none,
-    rhino_constraint_kind_line,
-    rhino_constraint_kind_arc,
-    rhino_constraint_kind_circle,
-    rhino_constraint_kind_plane,
-    rhino_constraint_kind_sphere,
-    rhino_constraint_kind_cylinder,
-    rhino_constraint_kind_geometry,
-    rhino_constraint_kind_construction_plane,
-    rhino_constraint_kind_target_plane,
-    rhino_constraint_kind_virtual_plane
-} rhino_constraint_kind;
-
-typedef union rhino_constraint_data {
-    rhino_line line;
-    rhino_arc arc;
-    rhino_circle circle;
-    rhino_plane plane;
-    rhino_sphere sphere;
-    rhino_cylinder cylinder;
-    uint32_t geometry;
-} rhino_constraint_data;
-
-typedef struct rhino_constraint {
-    rhino_constraint_data data;
-    double offset;
-    int32_t wire_density;
-    int32_t face;
-    rhino_constraint_kind kind;
-    uint32_t reserved;
-} rhino_constraint;
-
 typedef enum rhino_snap_curve_extent : uint32_t { rhino_snap_curve_extent_segment, rhino_snap_curve_extent_infinite, rhino_snap_curve_extent_ray } rhino_snap_curve_extent;
 
 typedef enum __attribute__((flag_enum)) rhino_snap_curve_flags : uint32_t {
@@ -264,17 +232,6 @@ typedef enum __attribute__((flag_enum)) rhino_snap_curve_flags : uint32_t {
     rhino_snap_curve_flags_quadrant = 1U << 3U,
     rhino_snap_curve_flags_drawn = 1U << 4U
 } rhino_snap_curve_flags;
-
-typedef enum __attribute__((flag_enum)) rhino_inference_flags : uint32_t {
-    rhino_inference_flags_none = 0U,
-    rhino_inference_flags_ortho = 1U << 0U,
-    rhino_inference_flags_tangent = 1U << 1U,
-    rhino_inference_flags_perpendicular = 1U << 2U,
-    rhino_inference_flags_tangent_parallel = 1U << 3U,
-    rhino_inference_flags_perpendicular_parallel = 1U << 4U,
-    rhino_inference_flags_guide = 1U << 5U,
-    rhino_inference_flags_constraint = 1U << 6U
-} rhino_inference_flags;
 
 typedef struct rhino_snap_curve {
     uint32_t rail;
@@ -291,22 +248,15 @@ typedef enum __attribute__((flag_enum)) rhino_drag_flags : uint32_t {
     rhino_drag_flags_from = 1U << 3U,
     rhino_drag_flags_tab = 1U << 4U,
     rhino_drag_flags_curve_marks = 1U << 5U,
-    rhino_drag_flags_through_base = 1U << 6U,
-    rhino_drag_flags_projects_snaps = 1U << 7U,
-    rhino_drag_flags_off_object = 1U << 8U,
-    rhino_drag_flags_draw_bounds = 1U << 9U,
-    rhino_drag_flags_shaded_meshes = 1U << 10U,
-    rhino_drag_flags_scrub = 1U << 11U,
-    rhino_drag_flags_grid_snap = 1U << 12U,
-    rhino_drag_flags_ruler_snap = 1U << 13U,
-    rhino_drag_flags_free_ruler = 1U << 14U,
-    rhino_drag_flags_portable = 1U << 15U
+    rhino_drag_flags_scrub = 1U << 6U,
+    rhino_drag_flags_grid_snap = 1U << 7U,
+    rhino_drag_flags_ruler_snap = 1U << 8U,
+    rhino_drag_flags_free_ruler = 1U << 9U,
+    rhino_drag_flags_portable = 1U << 10U
 } rhino_drag_flags;
 
 typedef struct rhino_drag {
-    rhino_constraint constraint;
-    rhino_bounding_box draw_bounds;
-    rhino_object_component base_object;
+    rhino_guide guide;
     rhino_range base;
     rhino_range distance;
     rhino_range motions;
@@ -316,9 +266,8 @@ typedef struct rhino_drag {
     rhino_range construction_points;
     rhino_range previews;
     rhino_range pressure;
-    int32_t elevator;
     rhino_drag_flags flags;
-    rhino_object excluded;
+    uint32_t reserved;
 } rhino_drag;
 
 typedef enum rhino_input_kind : uint32_t {
