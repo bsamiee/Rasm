@@ -295,7 +295,7 @@
                     ]
                 },
                 { "stage": "material_eaves", "base": "cornice", "height": 0.0 },
-                { "stage": "material_weathering", "base": "wall_rain", "weather": { "storm": { "slant": "storm", "rain": { "field": "storm", "lane": "w" }, "storms": { "field": "years", "lane": "z" } }, "ground": { "drying": { "field": "storm", "lane": "z" } } } },
+                { "stage": "material_weathering", "base": "wall_rain", "weather": { "storm": { "slant": "storm", "rain": { "field": "storm", "lane": "w" }, "storms": { "field": "years", "lane": "z" }, "behind": 0.595 }, "ground": { "drying": { "field": "storm", "lane": "z" } } } },
                 { "stage": "material_leaks", "base": "sill", "springs": [{ "place": ["half_bay", { "field": { "stage": "field_combination", "operation": "apart", "first": "spring_line", "share": 1.0 } }], "size": 1.0, "load": 1.0, "length": "panel_width", "piece": 0.5, "band": 0.05, "fall": "springing_over_dado" }] },
                 { "chain": "aged_face", "fields": { "foot": "height", "damp_years": "years", "thickness": "thickness", "years": "years", "rain": "rain", "drying": "drying", "air": "air", "frost": "frost", "light": "light", "growing_light": "growing_light", "fallout": "fallout" } },
                 {
@@ -506,8 +506,8 @@
                                             { "span": [1, 0, 0], "size": "across", "inside": "leaves" }
                                         ],
                                         "last": [
-                                            { "span": [0, 1, 0], "size": "across", "kind": "window" },
-                                            { "span": [0, 1, 0], "size": "ends", "inside": "leaves" }
+                                            { "span": [0, 1, 0], "size": "ends", "inside": "leaves" },
+                                            { "span": [0, 1, 0], "size": "across", "kind": "window" }
                                         ]
                                     },
                                     {

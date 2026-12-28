@@ -111,7 +111,7 @@ ROWS(material_row_ending);
 typedef struct SUBJECT(pattern) material_division {
     material_division_unit_rows first MEANING("Units laid once where the row begins, as a quoin header and its closer. Without a first end they drop out");
     material_division_unit_rows units MEANING("Units laid again and again, in order");
-    material_division_unit_rows last MEANING("Units laid once where the row ends");
+    material_division_unit_rows last MEANING("Units laid once where the row ends, from the end inward");
     material_row_ending_rows endings MEANING("Units laid in place of those where the end of a wall names them");
     material_axis axis;
     material_row_cut cut MEANING("Where a row is cut that its joints cannot bring out whole");
@@ -361,7 +361,6 @@ private:
     struct Row_end {
         material_division_unit_rows units;
         Row_sum sum MEANING("Units as laid there, less those a slanted corner leaves no room for");
-        bool folded MEANING("They run from that end inward") = false;
         float own MEANING("Distance the first of them takes at a square corner") = 0.0F;
         float flare MEANING("Distance more it takes at this one") = 0.0F;
         bool given MEANING("The other wall owns it") = false;
@@ -504,26 +503,24 @@ public:
         const float2 give = parting.give() + float2(-slack, slack);
         const float least = spanned(float3(row.least));
 
-        const auto ended = [&](const bool stands, const Bond_corner corner, const material_division by, const material_division_unit_rows defaults, const bool inward) -> Row_end {
+        const auto ended = [&](const bool stands, const Bond_corner corner, const material_division by, const material_division_unit_rows defaults) -> Row_end {
             const bool meets = lane == 0 && outer;
             const uint named = meets && corner.ending != 0U ? row_named<&material_row_ending::name>(by.endings, corner.ending) : by.endings.count;
-            const bool replaced = named < by.endings.count;
-            const material_division_unit_rows units = replaced ? by.endings.first[named].units : defaults;
+            const material_division_unit_rows units = named < by.endings.count ? by.endings.first[named].units : defaults;
             const auto cornered = [&]() -> Row_end {
                 const material_division_unit shared = units.first[0];
                 const float own = spanned(shared);
                 const bool given = spanned(float3(shared.around)) > own;
                 const float flare = given ? corner.flare * shared.span[2] * pitch.z : 0.0F;
                 const float beside = units.count > 1U ? spanned(units.first[1]) : 0.0F;
-                return {units, flare > 0.0F && beside <= 2.0F * flare ? Row_sum{own + flare, 1U, own, 0U} : summed(units), true, own, flare, given};
+                return {units, flare > 0.0F && beside <= 2.0F * flare ? Row_sum{own + flare, 1U, own, 0U} : summed(units), own, flare, given};
             };
-            const bool folded = inward || replaced;
-            return !stands ? Row_end{} : meets && folded && corner.turns != 0U && units.count > 0U ? cornered() : Row_end{units, summed(units), folded};
+            return !stands ? Row_end{} : meets && corner.turns != 0U && units.count > 0U ? cornered() : Row_end{units, summed(units)};
         };
         const material_division turned = row_at(bond.divisions, held.opposite);
         const material_division other = turned.units.count > 0U && turned.axis == row.axis ? turned : row;
-        const Row_end near = ended(ends.x, corners.low, row, row.first, true);
-        const Row_end far = ended(ends.y, corners.high, other, mirrors ? other.first : other.last, mirrors);
+        const Row_end near = ended(ends.x, corners.low, row, row.first);
+        const Row_end far = ended(ends.y, corners.high, other, mirrors ? other.first : other.last);
         const Row_sum again = summed(row.units);
         const float left = high - low + parting.width - near.sum.laid(stated) - far.sum.laid(stated);
         const float closers = metal::max(float(near.sum.count + far.sum.count) - 1.0F, 1.0F);
@@ -616,8 +613,8 @@ public:
         const float reached = (back ? till - x : x - from) + half_gap;
         const bool past = set.length >= 0.0F && reached >= set.cut.start;
         const bool cuts = repeated && past && set.pieces > 0 && reached < set.cut.start + set.length;
-        const bool mirrored = late ? far.folded : repeated && (back || (halves > 1.0F && past && !cuts));
-        const float base = early ? low : late ? (far.folded ? high : high + set.gap - closure) : mirrored ? till : from;
+        const bool mirrored = late || (repeated && (back || (halves > 1.0F && past && !cuts)));
+        const float base = early ? low : late ? high : mirrored ? till : from;
         const float offset = metal::max(((mirrored ? base - x : x - base) + half_gap) / set.scale, repeated ? -INFINITY : 0.0F);
         const float cut_share = set.length / float(metal::max(set.pieces, 1));
         const auto cut = [&] {
@@ -648,7 +645,7 @@ public:
         const Row_unit unit = cuts ? cut() : !repeated ? once() : endless ? Row_unit{} : farthest > 0.0F ? scattered() : searched(offset, set.spread, set.turns);
         const bool strays = repeated && !cuts && !endless;
         const float2 strayed(strays ? astray(unit.place, unit.start) : 0.0F, strays ? astray(unit.place + 1, unit.start + unit.span) : 0.0F);
-        const int before = early || (late && far.folded) ? 0 : late ? -int(closing.count) : int(mirrored ? closing.count : begun.count) + set.led;
+        const int before = repeated ? int(mirrored ? closing.count : begun.count) + set.led : 0;
         const int place = mirrored ? -1 - (unit.place + before) : unit.place + before;
         const bool beside = !repeated && !shares && end.flare > 0.0F;
         const float2 between_ends(ends.x ? low + opening : low, ends.y ? high - closure : high);
