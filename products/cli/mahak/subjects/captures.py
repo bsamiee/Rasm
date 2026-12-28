@@ -140,9 +140,3 @@ class Evidence(msgspec.Struct, frozen=True, kw_only=True):
     faults: tuple[str, ...] = ()
     omitted: tuple[str, ...] = ()
     motion: Mapping[str, float] = {}
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-
-__all__ = ()
