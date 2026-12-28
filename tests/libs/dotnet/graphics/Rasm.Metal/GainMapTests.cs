@@ -10,8 +10,6 @@ using Rasm.Testing;
 using UniformTypeIdentifiers;
 using Xunit;
 
-[assembly: AssemblyFixture(typeof(Fixtures))]
-
 namespace Rasm.Metal.Tests;
 
 // --- [FIXTURES] ------------------------------------------------------------------------

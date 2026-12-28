@@ -19,7 +19,6 @@ namespace Rasm.Grasshopper.Tests.Files;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-[Collection(typeof(Grasshopper2PlugIn))]
 public sealed class SummaryTests(Fixtures fixtures) {
     [Fact]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]

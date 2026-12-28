@@ -91,11 +91,13 @@
     <ItemGroup Label="Packages">
         <PackageReference Include="Microsoft.Extensions.Logging.Abstractions;Microsoft.VisualStudio.Threading.Only;Rhino.Inside;System.Runtime.Serialization.Formatters" />
         <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" Condition="'$(TargetPlatformIdentifier)' == ''" />
-        <PackageReference Include="Thinktecture.Runtime.Extensions" Condition="'$(IsTestApplication)' != 'true'" />
     </ItemGroup>
 
     <ItemGroup Label="Projects">
         <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" Exclude="@(ProjectReference->'%(FullPath)')" /> <!-- Host sources open sessions and documents through this package and the ones it references -->
+        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.Grasshopper/Rasm.Grasshopper.csproj" Exclude="@(ProjectReference->'%(FullPath)')" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'Grasshopper2'))" />
+        <ProjectReference Update="$(RepositoryRoot)products/apps/rhino/*/*.csproj" OutputItemType="RhinoPlugIn" ReferenceOutputAssembly="false" Private="false" /> <!-- Suites load the shell Rhino loads and compile against its body -->
+        <ProjectReferenceTargets Include="Build" Targets="GetPlugInBody" SkipNonexistentTargets="true" Condition="@(ProjectReference->AnyHaveMetadataValue('OutputItemType', 'RhinoPlugIn'))" />
     </ItemGroup>
 
     <ItemGroup Label="Host">
@@ -295,6 +297,30 @@
             <_StaleRhinoCopy Include="@(_RhinoSuppliedFile->'$(TargetDir)%(Filename)%(Extension)'->Exists())" />
         </ItemGroup>
         <Error Condition="'@(_StaleRhinoCopy)' != ''" Text="Rebuild $(MSBuildProjectName) with Rhino installed at '$(_RhinoApplicationPath)' to remove host assemblies from its output (@(_StaleRhinoCopy->'%(Filename)%(Extension)', ', '))" />
+    </Target>
+
+    <Target Name="ReferencePlugInBody" BeforeTargets="ResolveAssemblyReferences" DependsOnTargets="ResolveProjectReferences;ResolvePackageAssets" Condition="@(ProjectReference->AnyHaveMetadataValue('OutputItemType', 'RhinoPlugIn'))">
+        <ItemGroup>
+            <_PlugInBodyProject Include="@(_MSBuildProjectReferenceExistent->WithMetadataValue('OutputItemType', 'RhinoPlugIn'))" />
+        </ItemGroup>
+        <MSBuild Projects="@(_PlugInBodyProject)" Targets="GetPlugInBody" BuildInParallel="$(BuildInParallel)"
+            Properties="%(_PlugInBodyProject.SetConfiguration);%(_PlugInBodyProject.SetPlatform);%(_PlugInBodyProject.SetTargetFramework)"
+            RemoveProperties="%(_PlugInBodyProject.GlobalPropertiesToRemove)$(_GlobalPropertiesToRemoveFromProjectReferences)">
+            <Output TaskParameter="TargetOutputs" ItemName="_PlugInBody" />
+        </MSBuild>
+        <ItemGroup>
+            <_PlugInBodyNative Include="@(_PlugInBody->WithMetadataValue('AssetType', 'native'))" />
+        </ItemGroup>
+        <SelectRuntimeIdentifierSpecificItems TargetRuntimeIdentifier="$(RuntimeIdentifier)" Items="@(_PlugInBodyNative)" RuntimeIdentifierGraphPath="$(RuntimeIdentifierGraphPath)"
+            Condition="'@(_PlugInBodyNative)' != '' and '$(RuntimeIdentifier)' != ''">
+            <Output TaskParameter="SelectedItems" ItemName="_PlugInBodyRuntimeNative" />
+        </SelectRuntimeIdentifierSpecificItems>
+        <ItemGroup>
+            <_PlugInBodyRuntimeNative Update="@(_PlugInBodyRuntimeNative)" Source="%(FullPath)" />
+            <_PlugInBodyAbsentNative Include="@(_PlugInBodyRuntimeNative->'%(Filename)%(Extension)')" Exclude="@(NativeCopyLocalItems->'%(Filename)%(Extension)')" />
+            <Reference Include="@(_PlugInBody)" Exclude="@(_PlugInBodyNative)" Private="true" />
+            <ReferenceCopyLocalPaths Include="@(_PlugInBodyAbsentNative->'%(Source)')" DestinationSubDirectory="" />
+        </ItemGroup>
     </Target>
 
     <Target Name="ResolveRhinoPlugIn" AfterTargets="ResolveProjectReferences" Condition="'$(_IsHostTargetFramework)' == 'true' and '$(DesignTimeBuild)' != 'true' and @(ProjectReference->AnyHaveMetadataValue('OutputItemType', 'RhinoPlugIn'))">

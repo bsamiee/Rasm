@@ -7,8 +7,6 @@ using Rasm.Storage.Files;
 using Rasm.Testing;
 using Xunit;
 
-[assembly: AssemblyFixture(typeof(Fixtures))]
-
 namespace Rasm.RhinoCommon.Pure.Tests.Settings;
 
 // --- [TESTS] ---------------------------------------------------------------------------

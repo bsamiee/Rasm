@@ -28,7 +28,6 @@ internal sealed class Counter : IDefined<ObjectDefinition> {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-[Collection(typeof(Grasshopper2PlugIn))]
 public sealed class GestureTests {
     [Fact]
     public Task RadioChoicesFollowTheStoredEnumAcrossUndoEvenWhenTheMenuOrderDiffers()

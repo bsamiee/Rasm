@@ -15,7 +15,6 @@ namespace Rasm.Grasshopper.Tests.Canvases;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-[Collection(typeof(Grasshopper2PlugIn))]
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
 public sealed class ExtensionTests {
     [Fact]

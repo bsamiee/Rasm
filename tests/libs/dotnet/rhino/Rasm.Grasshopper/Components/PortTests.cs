@@ -120,7 +120,6 @@ internal sealed class Stack : IDefined<ObjectDefinition> {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-[Collection(typeof(Grasshopper2PlugIn))]
 public sealed class PortTests {
     [Fact]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]

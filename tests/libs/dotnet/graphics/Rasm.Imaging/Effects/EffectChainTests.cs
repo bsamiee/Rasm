@@ -17,8 +17,6 @@ using Rasm.Testing;
 using Wacton.Unicolour;
 using Xunit;
 
-[assembly: AssemblyFixture(typeof(Fixtures))]
-
 namespace Rasm.Imaging.Tests.Effects;
 
 // --- [TESTS] ---------------------------------------------------------------------------

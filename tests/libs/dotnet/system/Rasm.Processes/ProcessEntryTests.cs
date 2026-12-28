@@ -9,8 +9,6 @@ using Rasm.Telemetry;
 using Rasm.Testing;
 using Xunit;
 
-[assembly: AssemblyFixture(typeof(Fixtures))]
-
 namespace Rasm.Processes.Tests;
 
 // --- [TESTS] ---------------------------------------------------------------------------

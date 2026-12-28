@@ -3,12 +3,13 @@ using Rasm.Traversals;
 using Xunit;
 using Xunit.v3;
 
+[assembly: AssemblyFixture(typeof(Grasshopper2PlugIn))]
+
 namespace Rasm.RhinoCommon.Host;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-[CollectionDefinition]
-public sealed class Grasshopper2PlugIn : ICollectionFixture<Grasshopper2PlugIn>, INotifyTestLifecycleAsync {
+public sealed class Grasshopper2PlugIn : INotifyTestLifecycleAsync {
     private readonly AsyncLazy<Unit> _startup = new(StartAsync);
 
     public ValueTask OnTestStartingAsync(IXunitTest test) => new(_startup.GetValueAsync(CancellationToken.None));

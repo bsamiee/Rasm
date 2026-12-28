@@ -8,7 +8,6 @@ namespace Rasm.Grasshopper.Tests.PlugIns;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-[Collection(typeof(Grasshopper2PlugIn))]
 public sealed class SettingsTests(Fixtures fixtures) {
     [Fact]
     public async Task ANameGrasshopperRefusesInASettingsFileStoresAndANewerValueIsNeverReplaced() {

@@ -16,7 +16,6 @@ using Xunit.Sdk;
 using Xunit.v3;
 
 [assembly: AssemblyFixture(typeof(RhinoHost))]
-[assembly: AssemblyFixture(typeof(Fixtures))]
 [assembly: Parallelization(Mode = ParallelMode.None)]
 [assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
 

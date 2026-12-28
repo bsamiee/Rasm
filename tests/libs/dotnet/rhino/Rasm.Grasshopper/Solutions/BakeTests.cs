@@ -20,7 +20,6 @@ namespace Rasm.Grasshopper.Tests.Solutions;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-[Collection(typeof(Grasshopper2PlugIn))]
 public sealed class BakeTests(Fixtures fixtures) {
     private static readonly ComponentIndex s_top = new(ComponentIndexType.BrepFace, 5);
 

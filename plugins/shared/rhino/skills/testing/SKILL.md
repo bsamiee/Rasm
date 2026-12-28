@@ -289,7 +289,8 @@ In workspaces with a `RhinoHost` harness, run suites locally through Nx.
 - On the matching framework, `ResolveRhinoSuppliedFiles` lists assemblies Rhino supplies and both filters drop their copies
 - `MirrorRhinoRuntimeOptions` imports Rhino's runtime settings from the installed application
 - Give each inserted library, including the background library, a `NativeLibrary` item with `Inserted="true"`. Its native project builds it
-- Set `OutputItemType="RhinoPlugIn"` on the plug-in reference. `ResolveRhinoPlugIn` passes the built path as the `RhinoPlugIn` runtime option
+- Reference the plug-in under test as any other project. The harness sets `OutputItemType="RhinoPlugIn"` on it, compiles the suite against its body and passes the built path as the `RhinoPlugIn` runtime option
+- Reference the package `Grasshopper2` in suites of components, and the harness loads Grasshopper 2 before their first case
 - Set `RhinoInProcess=false` for installed-app drivers. They share app discovery and profile seeding and start desktop Rhino themselves
 - Name a suite `<Assembly>.Pure.Tests`, or set `RhinoRuntimeAssetsOnly=true`, to read Rhino assemblies without starting Rhino
 
