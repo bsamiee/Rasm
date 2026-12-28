@@ -41,16 +41,6 @@ namespace rhino::modeling {
 
 namespace {
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr values::Correspondence crossing_kinds{
-    values::Row{.encoded = ON_SSX_EVENT::TYPE::transverse, .decoded = rhino_surface_crossing_kind_transverse},
-    values::Row{.encoded = ON_SSX_EVENT::TYPE::tangent, .decoded = rhino_surface_crossing_kind_tangent},
-    values::Row{.encoded = ON_SSX_EVENT::TYPE::overlap, .decoded = rhino_surface_crossing_kind_overlap},
-    values::Row{.encoded = ON_SSX_EVENT::TYPE::transverse_point, .decoded = rhino_surface_crossing_kind_transverse_point},
-    values::Row{.encoded = ON_SSX_EVENT::TYPE::tangent_point, .decoded = rhino_surface_crossing_kind_tangent_point}
-};
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 template <typename Geometry>
@@ -449,7 +439,7 @@ auto crossing_of(ON_SSX_EVENT& event, std::vector<std::unique_ptr<ON_Curve>>& cu
         .point = is_point ? std::bit_cast<rhino_point>(event.m_point3d) : rhino_point{},
         .uv_a = is_point ? rhino_vector2d{.x = event.m_pointA.x, .y = event.m_pointA.y} : rhino_vector2d{},
         .uv_b = is_point ? rhino_vector2d{.x = event.m_pointB.x, .y = event.m_pointB.y} : rhino_vector2d{},
-        .kind = crossing_kinds.decode(event.m_type).value_or(rhino_surface_crossing_kind_unknown),
+        .kind = values::enumerator_of(static_cast<rhino_surface_crossing_kind>(event.m_type)).value_or(rhino_surface_crossing_kind_unknown),
         .curve_3d = harvest(event.m_curve3d),
         .curve_a = harvest(event.m_curveA),
         .curve_b = harvest(event.m_curveB)
