@@ -102,9 +102,13 @@ public sealed record SnapshotDefinition(Guid Client, string Name, Func<string> C
 
 file sealed class DefinedSnapshotClient(SnapshotDefinition definition, Guid plugIn) : SnapShotsClient {
     private sealed class Animation {
-        internal Option<SnapshotFrames<RhinoDoc>> Document { get; set; }
+        internal Option<SnapshotFrames<RhinoDoc>> Document { get; private set; }
 
-        internal HashMap<Guid, SnapshotFrames<SnapshotObject>> Objects { get; set; }
+        internal HashMap<Guid, SnapshotFrames<SnapshotObject>> Objects { get; private set; }
+
+        internal Unit Prepare(Option<SnapshotFrames<RhinoDoc>> frames) => ignore(Document = frames);
+
+        internal Unit Prepare(Guid id, SnapshotFrames<SnapshotObject> frames) => ignore(Objects = Objects.AddOrUpdate(id, frames));
     }
 
     // --- [IDENTITY]
@@ -160,7 +164,7 @@ file sealed class DefinedSnapshotClient(SnapshotDefinition definition, Guid plug
     public override void AnimationStart(RhinoDoc doc, int iFrames) => ignore(doc.RuntimeData.Remove(this));
 
     public override bool PrepareForDocumentAnimation(RhinoDoc doc, BinaryArchiveReader archive_start, BinaryArchiveReader archive_stop)
-        => Ran(definition.Document, storage => storage.Animate.Traverse(animate => animate(doc, archive_start, archive_stop)).As().Map(frames => ignore(Running(doc).Document = frames)));
+        => Ran(definition.Document, storage => storage.Animate.Traverse(animate => animate(doc, archive_start, archive_stop)).As().Map(frames => Running(doc).Prepare(frames)));
 
     public override void ExtendBoundingBoxForDocumentAnimation(RhinoDoc doc, BinaryArchiveReader archive_start, BinaryArchiveReader archive_stop, ref BoundingBox bbox)
         => bbox = Running(doc).Document.Bind(static frames => frames.Extent).Fold(bbox, BoundingBox.Union);
@@ -171,7 +175,7 @@ file sealed class DefinedSnapshotClient(SnapshotDefinition definition, Guid plug
     public override bool PrepareForObjectAnimation(RhinoDoc doc, RhinoObject doc_object, ref Transform transform, BinaryArchiveReader archive_start, BinaryArchiveReader archive_stop) {
         SnapshotObject subject = new(doc_object, transform);
         return Ran(definition.Objects, objects => objects.Storage.Animate.Traverse(animate => animate(subject, archive_start, archive_stop)).As()
-            .Map(found => found.Iter(frames => Running(doc).Objects = Running(doc).Objects.AddOrUpdate(doc_object.Id, frames))));
+            .Map(found => found.Iter(frames => Running(doc).Prepare(doc_object.Id, frames))));
     }
 
     public override void ExtendBoundingBoxForObjectAnimation(
