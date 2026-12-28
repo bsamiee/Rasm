@@ -142,16 +142,10 @@ class TextureFile(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True,
         """Whether a channel states a property of the surface."""
         return any(lane.stored[0] == name for lane in self.lanes)
 
-    @property
-    def settled(self) -> Self:
-        """The same layout with nothing left open."""
-        return msgspec.structs.replace(self, assumed=())
-
-    @property
-    def turned(self) -> Self:
-        """The same layout with the lanes left open running the other way."""
-        channels = (channel if channel not in self.assumed else channel.removeprefix("-") if channel.startswith("-") else f"-{channel}" for channel in self.channels)
-        return msgspec.structs.replace(self, channels=tuple(channels), assumed=())
+    def settled(self, *, turned: bool = False) -> Self:
+        """The same layout with nothing left open, the lanes that were running the other way where they are `turned`."""
+        flipped = {channel: channel.removeprefix("-") if channel.startswith("-") else f"-{channel}" for channel in self.assumed if turned}
+        return msgspec.structs.replace(self, channels=tuple(flipped.get(channel, channel) for channel in self.channels), assumed=())
 
 
 class _Kind(msgspec.Struct, frozen=True, kw_only=True):
@@ -486,9 +480,9 @@ def upright(path: Path, file: TextureFile, /) -> Outcome[TextureFile]:
         across, down = _slopes(normal)[..., 0], _slopes(normal)[..., 1]
         first, second = numpy.gradient(across, axis=0), numpy.gradient(down, axis=1)
         spread = float(numpy.sqrt((first**2).mean() * (second**2).mean()))
-        return file.turned if float((first * second).mean()) < -0.02 * spread else file.settled
+        return file.settled(turned=float((first * second).mean()) < -0.02 * spread)
 
-    return read_plane(path, color=False).map(seen) if file.assumed else Ok(file.settled)
+    return read_plane(path, color=False).map(seen) if file.assumed else Ok(file.settled())
 
 
 @cache
@@ -619,8 +613,7 @@ def _surface(lanes: Mapping[Lane, Plane], planes: Mapping[str, Plane], brightnes
     strongest = {name: numpy.maximum.reduce([plane for lane, plane in straight.items() if lane.name == name]) for name in unweighed if listing.channels[name].unformed[3] == 0.0}
     weights = {Lane(name, 3): strongest.get(name, one) * numpy.float32(brightness if name == "emission_color" else 1.0) for name in unweighed}
     tints = {lane: numpy.divide(plane, strongest[lane.name], out=numpy.ones_like(plane), where=strongest[lane.name] > 0.0) for lane, plane in straight.items() if lane.name in strongest}
-    inner = {Lane(name): Lane(parent, held.start) for name, (parent, held) in listing.subchannels.items()}
-    whole = _planes({inner.get(lane, lane): plane for lane, plane in (weights | metal | straight | tints).items()}, listing)
+    whole = _planes({Lane(*lane.whole(listing)): plane for lane, plane in (weights | metal | straight | tints).items()}, listing)
 
     def moment(axis: Plane, /) -> Plane:
         """Turns the strength and angle of a stretched highlight, y up, into the moment of its slopes, y down."""
