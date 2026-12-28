@@ -29,7 +29,7 @@ extension light_rig {
             own.withUnsafeBufferPointer { rows in
                 var rig = unsafe stated
                 unsafe rig.lamps.first = rows.baseAddress
-                return unsafe withUnsafePointer(to: rig) { rig in
+                return withUnsafePointer(to: rig) { rig in
                     withUnsafePointer(to: daylight) { daylight in
                         unsafe withUnsafePointer(to: imaging_rig_picture(rig: rig, daylight: daylight)) { picture in unsafe imaging_rig_picture_plan(picture, request, storage, size, refusal) }
                     }

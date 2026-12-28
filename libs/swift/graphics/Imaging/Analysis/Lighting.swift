@@ -67,7 +67,7 @@ extension imaging_light {
         var (lamps, cards) = unsafe (Array(repeating: light_rig_lamp(), count: most), Array(repeating: light_rig_card(), count: Int(rig.cards.count)))
         return lamps.withUnsafeMutableBufferPointer { lamps in
             cards.withUnsafeMutableBufferPointer { cards in
-                unsafe withUnsafePointer(to: rig) { rig in
+                withUnsafePointer(to: rig) { rig in
                     withUnsafePointer(to: self) { light in
                         accents.withUnsafeBufferPointer { accents in
                             unsafe body(imaging_rig_follow(rig, light, accents.baseAddress, accents.count, UInt32(clamping: most), lamps.baseAddress, cards.baseAddress))
