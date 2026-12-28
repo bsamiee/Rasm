@@ -56,8 +56,9 @@ static inline auto plane_depth(const metal_camera_parameters camera, const float
 
     // --- [OBJECT]
 
-    const uint object = objects_move ? identifiers.read(id).r : UINT_MAX;
-    const bool moves = objects_move && object < record.objects;
+    const uint number = objects_move ? identifiers.read(id).r : 0U;
+    const uint object = (objects_move ? partition_point(0U, record.objects, [&](const uint row) { return objects[row].first <= number; }) : 0U) - 1U;
+    const bool moves = objects_move && object < record.objects && number - objects[object].first < objects[object].count;
     const metal::float4x4 carried = moves ? transform(objects[object].previous_from_current) : metal::float4x4(1.0F);
     const auto stood = [&](const float3 point) { return moves ? (carried * float4(point, 1.0F)).xyz : point; };
     const auto turned = [&](const float3 axis) { return moves ? safe_normalize((carried * float4(axis, 0.0F)).xyz) : axis; };

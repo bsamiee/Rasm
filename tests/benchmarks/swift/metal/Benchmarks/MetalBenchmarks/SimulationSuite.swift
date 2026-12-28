@@ -281,7 +281,7 @@ internal enum SimulationSuite {
                 return WorkloadDescriptor(label: "Sim.frameInputs", outputTexture: motion, inputs: depths + [ids, reactive]) { frame, graph throws(RenderingError) in
                     try PlatformImagePass.frameInputs(
                         depth: depths[frame], objectIDs: ids, motion: motion, reactive: reactive, camera: current, previous: previous,
-                        objects: Array(repeating: Object_motion(previousFromCurrent: matrix_identity_float4x4, reactivity: 0.25), count: 10), into: &graph)
+                        objects: (UInt32(0)..<10).map { number in Object_motion(number..<number + 1, previousFromCurrent: matrix_identity_float4x4, reactivity: 0.25) }, into: &graph)
                 }
             }
         }
