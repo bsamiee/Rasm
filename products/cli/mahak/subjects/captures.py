@@ -256,9 +256,8 @@ def read(capture: Capture, folder: Path, cache: Path, /) -> Outcome[tuple[Captur
         """Finds the tint of a recorded picture that holds no color, over five pictures of a clip."""
         if not held.provenance.route.recorded:
             return Ok((held, frames))
-        size, whole = (frames[0].columns, frames[0].rows), frames[0].native
-        small = tuple(max(1, count * 512 // max(*size, 512)) for count in size)
-        parts = (Part(path=Path(held.file), picture=frame.index, region=whole, size=(small[0], small[1])) for frame in frames[:: len(frames) // 5 + 1])
+        few = frames[:: len(frames) // 5 + 1]
+        parts = (Part(path=Path(held.file), picture=frame.index, region=frame.native, size=(min(frame.columns, 512), min(frame.rows, 512))) for frame in few)
         seen = read_parts(parts, lambda _, codes: Ok(codes.reshape(-1, 3)), clip=clip_of).map(lambda codes: gray_tint(numpy.concatenate(codes)))
         return seen.map(lambda gray: (held, tuple(copy.replace(frame, gray=gray) for frame in frames)))
 
