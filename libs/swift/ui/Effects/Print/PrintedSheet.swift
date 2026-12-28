@@ -15,6 +15,14 @@ internal import ShadingLayout
         case scan(_ scan: imaging_scan, moved: [imaging_scan_key] = [], printing: imaging_photocopier? = nil, times: Int = 1, onto: ImagePrint? = nil)
         case photograph(_ photograph: imaging_page_photograph)
 
+        fileprivate var plates: [ImagePrint.Plate] {
+            switch self {
+            case .print(let print, _): print.plates
+            case .scan(_, _, _, _, let sheet): sheet?.plates ?? []
+            case .photograph: []
+            }
+        }
+
         fileprivate var refusals: [RenderingError.Refusal] {
             switch self {
             case .print(let print, _): print.refusals
@@ -78,9 +86,12 @@ internal import ShadingLayout
     public var sheetsPerSecond: Double = 0
     public var redrawn: [Draw]? = nil
 
-    public var drivers: EffectDriver { steps.flatMap(\.pictures.values).drivers.union(sheetsPerSecond > 0 ? .clock : []) }
+    public var drivers: EffectDriver {
+        let plates = EffectDriver(steps.flatMap(\.plates).flatMap { $0.members.map(\.part.drivers) })
+        return steps.flatMap(\.pictures.values).drivers.union(plates).union(sheetsPerSecond > 0 ? .clock : [])
+    }
 
-    public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { steps.flatMap(\.refusals) }
+    public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { steps.flatMap(\.refusals) + steps.flatMap(\.plates).flatMap { $0.members.compactMap(\.part.read).flatMap(\.refusals) } }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let (picture, encoding) = try textures.working(in: shading_color_encoding(primaries: .rec709, transfer: .linear), of: frame, into: &graph)
@@ -98,7 +109,7 @@ internal import ShadingLayout
         let drawn = try zip(steps, zip(given, pages)).enumerated().map { index, work throws(RenderingError) in
             let measured = Dictionary(uniqueKeysWithValues: reads(after: index).compactMap { read, made in work.1.1.planes[read].map { (made, $0) } })
             let planes = measured.merging([index == steps.count - 1 ? .sheet : .reflectance: work.1.1.picture]) { _, picture in picture }
-            return try passes(of: work.0, from: work.1.0, into: work.1.1, reading: stated[index], writing: planes, on: streams[index], in: run, into: &graph)
+            return try passes(of: work.0, from: work.1.0, into: work.1.1, reading: stated[index], writing: planes, on: streams[index], in: run, over: textures, in: frame, into: &graph)
         }
         try graph.encode(drawn.flatMap(\.self))
         try textures.present(pages.last?.picture ?? picture, as: encoding, in: frame, into: &graph)
@@ -122,15 +133,21 @@ internal import ShadingLayout
 
     private func passes(
         of step: Step, from page: Page, into next: Page, reading pictures: [imaging_print_role: any MTLTexture], writing planes: [imaging_print_role: any MTLTexture], on stream: Pass.Plan.Stream,
-        in run: Run, into graph: inout PassGraph
+        in run: Run, over textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph
     ) throws(RenderingError) -> [Pass] {
+        func printed(_ print: ImagePrint, of picture: (any MTLTexture)? = nil, reading inputs: [imaging_print_role: any MTLTexture]) throws(RenderingError) -> [Pass] {
+            let plan = try dealt(print, in: run).plan(of: picture, reading: inputs, writing: planes, on: stream, time: frame.context.time) { source throws(RenderingError) in
+                try graph.standing(for: source, in: textures, of: frame)
+            }
+            return [.plan(plan)]
+        }
         switch step {
-        case .print(let print, _): return [.plan(dealt(print, in: run).plan(of: page.picture, reading: pictures, writing: planes, on: stream))]
+        case .print(let print, _): return try printed(print, of: page.picture, reading: pictures)
         case .scan(var scan, let keys, let copier, let times, let sheet):
             (scan.texel_size, scan.size, scan.seed.draw) = (run.texel, run.size, scan.seed.draw &+ run.draw &* UInt32(clamping: times))
             let copy = try sheet.map { _ throws(RenderingError) in try graph.effectTexture(like: page.picture, format: .rgba16Float, label: "Effects.Copy") } ?? next.picture
-            let printed = sheet.map { [Pass.plan(dealt($0, in: run).plan(reading: [.toner: copy], writing: planes))] } ?? []
-            return [.plan(scan.held.plan(of: page.picture, relief: page.planes[.relief], moved: keys.map(\.held), printing: copier?.held, copies: times, into: copy))] + printed
+            let laid = try sheet.map { sheet throws(RenderingError) in try printed(sheet, reading: [.toner: copy]) } ?? []
+            return [.plan(scan.held.plan(of: page.picture, relief: page.planes[.relief], moved: keys.map(\.held), printing: copier?.held, copies: times, into: copy))] + laid
         case .photograph(var photograph):
             photograph.size = run.size
             return [.plan(photograph.held.plan(of: page.picture, planes: page.planes, into: next.picture))]

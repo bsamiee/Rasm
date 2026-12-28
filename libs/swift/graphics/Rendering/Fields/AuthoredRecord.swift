@@ -116,8 +116,8 @@ public struct AuthoredRecord: Equatable, Sendable {
 
     package func followed(by rows: RecordRows) -> Self { rows.bytes.isEmpty ? self : followed(by: Self(name, layout, rows.bytes, [], own: rows.refusals)) }
 
-    package func followed(by next: Self) -> Self {
-        let start = RecordArena.aligned(bytes.count)
+    package func followed(by next: Self, alignment: Int = RecordArena.alignment) -> Self {
+        let start = RecordArena.aligned(bytes.count, alignment: alignment)
         return Self(name, layout, bytes + Data(count: start - bytes.count) + next.bytes, members + next.members.map { member in member.moved(by: start) }, own: own + next.own)
     }
 

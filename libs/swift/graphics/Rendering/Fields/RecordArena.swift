@@ -12,7 +12,7 @@ package import Foundation
 
     package func keep(_ object: AnyObject) { objects.append(object) }
 
-    package static func aligned(_ count: Int) -> Int { (count + alignment - 1) / alignment * alignment }
+    package static func aligned(_ count: Int, alignment: Int = RecordArena.alignment) -> Int { (count + alignment - 1) / alignment * alignment }
 
     @unsafe package func room(_ count: Int) -> UnsafeMutableRawPointer {
         let block = UnsafeMutableRawBufferPointer.allocate(byteCount: max(count, 1), alignment: Self.alignment)

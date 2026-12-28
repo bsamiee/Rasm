@@ -10,9 +10,10 @@ public import ShadingLayout
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @DefaultedCodable @MemberwiseInit(.public) public struct ImagePrint: Ranged, RecordGroup, Sendable {
-    @DefaultedCodable @MemberwiseInit(.public) public struct Plate: Sendable {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Plate: FieldFollower, Sendable {
         public var name: String
         public var record: imaging_print_plate
+        public var members: [FieldMember<imaging_print_plate>] = []
     }
 
     @DefaultedCodable @MemberwiseInit(.public) public struct Sheet: RecordGroup, Sendable {
@@ -101,8 +102,9 @@ public import ShadingLayout
 
     public func plan(
         of picture: (any MTLTexture)? = nil, reading held: [imaging_print_role: any MTLTexture] = [:], writing planes: [imaging_print_role: any MTLTexture], window: SIMD2<Int>? = nil,
-        on stream: Pass.Plan.Stream? = nil
-    ) -> Pass.Plan {
+        on stream: Pass.Plan.Stream? = nil, time: Double = 0,
+        made: (any PictureSource) throws(RenderingError) -> any MTLTexture = { _ throws(RenderingError) in throw .unmet(.requiredInput) }
+    ) throws(RenderingError) -> Pass.Plan {
         let own: [imaging_print_role: any MTLTexture] = picture.map { picture in [.picture: picture] } ?? [:]
         let reading = held.merging(own) { stated, _ in stated }
         let drawn = [imaging_print_role.picture, .toner, .separations, .artwork, .form, .bends].lazy.compactMap { role in reading[role] ?? planes[role] }.first
@@ -110,13 +112,30 @@ public import ShadingLayout
         let shown = planes.filter { role, _ in sheets.contains(role.rawValue) && role != .inks }.first?.value ?? drawn
         let extent = SIMD2<Int>(shown?.width ?? 1, shown?.height ?? 1)
         let (columns, rows) = (drawn?.width ?? 1, drawn?.height ?? 1)
-        return Pass.Plan(size: window ?? extent, reading: reading.mapValues { .texture($0) }, writing: planes.mapValues { .texture($0) }, stream: stream, library: .imaging) {
+        let content = reading[.picture] ?? reading[.toner]
+        let conditions = FieldConditions(extent: process.size, time: time, content: content.map { .texture($0, holds: .color) })
+        let authored = plates.contains { !$0.members.isEmpty } ? plates.map { AuthoredRecord($0.record, $0.members) } : []
+        let lowered = try authored.first.map { first throws(RenderingError) in
+            let records = authored.dropFirst().reduce(first) { held, next in held.followed(by: next, alignment: MemoryLayout<imaging_print_plate>.alignment) }
+            return try records.lowered(under: conditions)
+        }
+        let pictures = try (lowered?.pictures ?? []).map { picture throws(RenderingError) in
+            try RenderingError.require(picture.region == nil, .region)
+            switch shown ?? planes.values.first {
+            case let target?: return try picture.texture(on: target.device, made: made)
+            case nil: throw .unmet(.requiredInput)
+            }
+        }
+        let inputs = try imaging_print_role.followed.resources(following: pictures, beside: reading, limit: UInt64.bitWidth - Int(imaging_print_role.followed.rawValue))
+        return Pass.Plan(size: window ?? extent, reading: inputs, writing: planes.mapValues { .texture($0) }, stream: stream, library: .imaging) {
             [self] request, storage, size, refusal in
             let arena = RecordArena()
+            let records = unsafe lowered.map { record in unsafe arena.copy(record.bytes).bindMemory(to: imaging_print_plate.self, capacity: plates.count) } ?? arena.list(plates.map(\.record))
             let proof = unsafe imaging_print_proof(
-                process: process, plates: .init(first: arena.list(plates.map(\.record)), count: UInt32(clamping: plates.count), offset: 0), impression: UInt32(clamping: impression),
+                process: process, plates: .init(first: records, count: UInt32(clamping: plates.count), offset: 0), impression: UInt32(clamping: impression),
                 columns: UInt32(clamping: columns), rows: UInt32(clamping: rows), exposed_rows: UInt32(clamping: exposedRows), head: head ?? imaging_print_head(),
-                setter: arena.list([setter].compactMap(\.self)), lamp: lamp, light: light, sheet: sheet.whole(in: arena), slack: slack, interval: interval, motion: motion)
+                setter: arena.list([setter].compactMap(\.self)), lamp: lamp, light: light, sheet: sheet.whole(in: arena), slack: slack, interval: interval, motion: motion,
+                fields: lowered.flatMap { record in unsafe record.chain.isEmpty ? nil : UnsafeRawPointer(arena.copy(record.chain)) }, time: Float(time))
             return withExtendedLifetime(arena) { withUnsafePointer(to: proof) { proof in unsafe imaging_print_plan(proof, request, storage, size, refusal) } }
         }
     }

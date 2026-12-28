@@ -68,6 +68,7 @@ constexpr auto longest_side = static_cast<float>(shading_grid_longest_side);
 struct Shop {
     imaging_print_proof proof;
     std::vector<imaging_print_plate> plates;
+    scheduling::Field_chain fields;
     std::uint32_t groups;
 };
 
@@ -180,7 +181,7 @@ auto shop_of(imaging_print_proof proof, const scheduling_request& request) -> Sh
     process.texel_size = process.texel_size > 0.0F ? process.texel_size : process.size.x / static_cast<float>(request.width);
     process.stock.flecks = includes(request.held, imaging_print_role_stock) ? imaging_paper_marks{} : process.stock.flecks;
     proof.sheet.paper.seed = process.paper;
-    return {.proof = proof, .plates = std::move(plates), .groups = (process.count + 3U) / 4U};
+    return {.proof = proof, .plates = std::move(plates), .fields = scheduling::chain_of(proof.fields), .groups = (process.count + 3U) / 4U};
 }
 
 auto job_of(const Shop& shop, imaging_print_process process, auto kept) -> Record {
@@ -335,9 +336,11 @@ auto stays_bare(const scheduling_request& request) -> bool {
 
 auto carried(const Shop& shop, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     const auto& proof = shop.proof;
+    constexpr double most_pictures = std::numeric_limits<std::uint64_t>::digits - imaging_print_role_followed;
     constexpr double most_charted = 20.0;
     const auto accepted = std::expected<void, scheduling_refusal>{};
-    return every(within("plate_count", static_cast<double>(shop.plates.size()), 1.0, includes(request.wanted, imaging_print_role_chart) ? most_charted : double{imaging_plate_limit_count}),
+    return every(within("fields", shop.fields.pictures, 0.0, most_pictures),
+        within("plate_count", static_cast<double>(shop.plates.size()), 1.0, includes(request.wanted, imaging_print_role_chart) ? most_charted : double{imaging_plate_limit_count}),
         within("columns", proof.columns, 1.0, shading_grid_longest_side),
         within("rows", proof.rows, 1.0, shading_grid_longest_side),
         within("process.size", std::min(shop.proof.process.size.x, shop.proof.process.size.y), least_normal, greatest_finite),
@@ -610,11 +613,14 @@ auto pressed(Plan& plan, const Shop& shop, const Exposing& from, const Sheet_vie
     const auto edges = laid_down(imaging_plate_exposure_own, [](const imaging_print_plate&) static { return true; });
     const auto ghosts = laid_down(imaging_plate_exposure_ghost, [](const imaging_print_plate& plate) static { return plate.press.ghost > 0.0F; });
     const auto tracks = laid_down(imaging_plate_exposure_track, [](const imaging_print_plate& plate) static { return plate.press.feed.lift > 0.0F; });
+    const float brush = 0.5F * tallest(plates | std::views::transform([](const imaging_print_plate& plate) static { return plate.press.brush; }));
     const auto impressions = plan.run({.function = "imaging_impressions", .grid = {0U, 0U, shop.groups}, .weight = weight},
         finished ? as_role(imaging_print_role_impressions, films) : films,
         {.resources = {edges, plated ? from.tones : Resource::none, finished || std::min(picture.x, picture.y) > 0.0F ? from.tooth : Resource::none, ghosts, tracks, place, from.toner},
-            .records = {seen(shop, view)},
-            .reach = {Reach{}, near_plate(shop, view), scheduling::around(1U), Reach{}, Reach{}, Reach{}, bends(shop) ? everywhere : toner}});
+            .records = {seen(shop, view), Record{shop.fields.bytes}, Record{shop.proof.time}},
+            .constants = {shop.fields.form},
+            .handles = shop.fields.handles(plan, imaging_print_role_followed, 1U),
+            .reach = {Reach{}, near_plate(shop, view, brush / shop.proof.process.texel_size), scheduling::around(1U), Reach{}, Reach{}, Reach{}, bends(shop) ? everywhere : toner}});
     const auto refuses = [&](const imaging_print_plate& plate) { return !(finished && plan.holds(imaging_print_role_impressions)) && plate.ink.refusal > 0.0F; };
     std::ranges::for_each(plates | std::views::filter(refuses) | std::views::take(1), [&](const imaging_print_plate&) {
         plan.update({.function = "imaging_film_refusal", .grid = {view.columns, view.rows, 1U}, .cut = scheduling_axis_flags_all, .weight = weight},

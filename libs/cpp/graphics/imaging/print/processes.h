@@ -37,6 +37,11 @@ typedef struct SUBJECT(age) imaging_feed_roller {
     float circumference PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Length of sheet one turn covers");
 } imaging_feed_roller;
 
+typedef struct SUBJECT(variation) imaging_brush_profile {
+    packed_float4 sides PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Paper showing in successive fifths of the half stroke, from the edge inward");
+    float middle PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Paper showing in the central fifth of the stroke");
+} imaging_brush_profile;
+
 typedef struct SUBJECT(variation) imaging_print_press {
     float film PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Thickness of the dry film of a solid, 0 for a die that carries no ink") USUAL(5.0e-7F, 3.0e-5F);
     float depth PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a tone the depth of the film carries in place of its area, 0 for dots of one film and near 1 for photogravure");
@@ -71,6 +76,9 @@ typedef struct SUBJECT(variation) imaging_print_press {
     imaging_film_variation chatter MEANING("Ridges a gouge leaves standing in cleared ground");
     imaging_ink_wash wash MEANING("Pools of thin ink in place of an even film");
     imaging_scattered_marks splatter MEANING("Drops thrown beside the picture");
+    float brush PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Width of the stroke across the streaks, 0 for a roller with even ink loss") USUAL(0.0F, 0.03F);
+    imaging_brush_profile thinning MEANING("First gaps at the sides as a loaded brush spends its ink");
+    imaging_brush_profile depleted MEANING("Gaps across the whole stroke when little ink is left");
 
 #ifdef __METAL_VERSION__
     auto area(float tone) const -> float;
@@ -207,8 +215,8 @@ typedef struct SUBJECT(tone) imaging_halftone {
 } imaging_halftone;
 
 static_assert(sizeof(imaging_ink_wash) == 24U && sizeof(imaging_feed_roller) == 16U);
-static_assert(
-    sizeof(imaging_print_press) == 248U && alignof(imaging_print_press) == 4U && __builtin_offsetof(imaging_print_press, mottle) == 116U && __builtin_offsetof(imaging_print_press, wash) == 164U);
+static_assert(sizeof(imaging_brush_profile) == 20U && sizeof(imaging_print_press) == 292U && alignof(imaging_print_press) == 4U && __builtin_offsetof(imaging_print_press, mottle) == 116U
+              && __builtin_offsetof(imaging_print_press, wash) == 164U);
 static_assert(sizeof(imaging_print_plate) == sizeof(imaging_ink) + sizeof(imaging_print_screen) + sizeof(imaging_print_press) + 64U && alignof(imaging_print_plate) == 4U);
 static_assert(sizeof(imaging_plate_curve) == 12U && sizeof(imaging_plate_marks) == 24U && sizeof(imaging_plate_setter) == 52U && __builtin_offsetof(imaging_plate_setter, marks) == 28U);
 static_assert(sizeof(imaging_print_separation) == 20U && alignof(imaging_print_separation) == 4U);

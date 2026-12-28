@@ -25,7 +25,7 @@ extern "C" {
 
 // --- [PRINT]
 
-typedef enum __attribute__((enum_extensibility(closed))) imaging_print_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(open))) imaging_print_role : uint32_t {
     imaging_print_role_picture MEANING("Linear Rec.709 color to print, premultiplied with coverage in alpha, over the whole printed size"),
     imaging_print_role_artwork MEANING("Channels drawn for plates of their own, four to a plane, over the same size"),
     imaging_print_role_toner
@@ -73,7 +73,8 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_print_role : ui
             "its own takes it off that color and adds it by their light at that wavelength"),
     imaging_print_role_swells MEANING("Waves counted along the rows of a screen that swings, which the plan keeps from frame to frame"),
     imaging_print_role_rows MEANING("Rows of the first solved field. Each of the eight takes two roles, its rows and then their waves. A caller that draws one sheet in windows takes them once "
-                                    "and holds them. Where slack and interval are above 0 the plan keeps them from frame to frame")
+                                    "and holds them. Where slack and interval are above 0 the plan keeps them from frame to frame"),
+    imaging_print_role_followed MEANING("First picture the plate fields read, in the order they occur in the chain") = imaging_print_role_rows + 2U * imaging_screen_tile_fields
 } imaging_print_role;
 
 typedef struct imaging_print_head {
@@ -101,9 +102,12 @@ typedef struct imaging_print_proof {
         USUAL(0.3F, 0.6F);
     float interval SUPPLIED("Seconds since the frame before");
     shading_motion_field motion SUPPLIED("What the picture of motion holds");
+    const void* _Nullable fields
+        MEANING("Chain lowered for the contiguous array of plates. A control starts at the plate index times the plate size plus its member offset. The frame covers the picture in meters");
+    float time SUPPLIED("Seconds at which the plate fields are read");
 } imaging_print_proof;
 
-static_assert(imaging_print_role_rows + 2U * imaging_screen_tile_fields <= 64U);
+static_assert(imaging_print_role_followed < 64U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

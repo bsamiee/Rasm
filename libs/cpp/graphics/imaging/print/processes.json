@@ -136,6 +136,7 @@
         "mezzotint": { "base": "engraving", "process": { "stock": "soft_plate_paper" }, "plates": [{ "name": "black", "ink": "bone_black", "screen": "mezzotint", "press": "mezzotint" }] },
         "photogravure": { "base": "engraving", "process": { "separation": "uncorrected" }, "plates": [{ "name": "black", "ink": "bone_black", "screen": "photogravure", "press": "photogravure" }] },
         "crayon_lithograph": { "source": "Estimated", "process": { "separation": "uncorrected", "stock": "plate_paper" }, "sheet": "flat", "light": "window", "plates": [{ "name": "black", "ink": "offset_black", "screen": "crayon", "press": "crayon_lithograph", "neutral": 1.0 }] },
+        "dry_brush": { "source": "Cleveland Museum of Art 2003.353, CC0. Paper and film estimated", "process": { "separation": "uncorrected", "stock": "plate_paper" }, "sheet": "flat", "light": "window", "plates": [{ "name": "black", "ink": "carbon_black", "press": "dry_brush", "neutral": 1.0 }] },
         "spattered_lithograph": { "source": "Rounding of its brush estimated", "process": { "separation": "uncorrected", "stock": "plate_paper" }, "sheet": "flat", "light": "window", "plates": [{ "name": "black", "ink": "offset_black", "screen": { "tool": 0.00015 }, "press": "spattered_lithograph", "neutral": 1.0 }] },
         "spattered_tones": { "title": "Lithograph in spattered tones", "source": "The screen of that kind on the stone of a crayon lithograph", "base": "crayon_lithograph", "plates": [{ "name": "black", "screen": "spatter" }] },
         "linocut": {
@@ -194,6 +195,17 @@
         }
     },
     "imaging_print_press": {
+        "dry_brush": {
+            "source": "Yueshan Daozong, Cleveland Museum of Art 2003.353, CC0. Five bands over strokes 5 to 10 mm wide. Gap scales estimated from the upper bounds of the medians, film and finish estimated",
+            "film": 1e-6,
+            "roughness": 0.8,
+            "absorbed": 1.0,
+            "dryness": 0.058,
+            "brush": 0.005,
+            "thinning": { "sides": [0.19, 0.06, 0.02, 0.01], "middle": 0.01 },
+            "depleted": { "sides": [0.42, 0.26, 0.2, 0.17], "middle": 0.16 },
+            "streaks": { "amount": 0.08, "width": 0.0002, "length": 0.0004, "angle": 1.570796 }
+        },
         "offset": {
             "source": "Misregistration puts two colors 0.05 mm apart in the mean and 4 % of sheets past 0.10 mm, the aim and the limit of a printer working to ISO 12647-2, typos.cz QM-005-2019. The rest estimated",
             "film": 1e-6,
