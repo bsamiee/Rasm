@@ -41,8 +41,8 @@ from rasm.render.resolution.controls import FrameSize
 from rasm.render.view_layers.controls import LayerControls
 from rasm.review.history import HISTORY
 
-from ..catalog import effect_chain
-from ..views import rendered
+from .catalog import effect_chain
+from .views import rendered
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums

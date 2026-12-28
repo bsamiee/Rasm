@@ -29,8 +29,8 @@ from rasm.render.sets.controls import RenderSet
 from rasm.render.sets.members import Members
 from rasm.review.history import HISTORY
 
+from . import queue
 from .catalog import effect_chain
-from .render import queue
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

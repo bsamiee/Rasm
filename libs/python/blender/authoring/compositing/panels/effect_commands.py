@@ -22,7 +22,7 @@ from rasm.addons.menus import Append, Menu
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.dialogs import Popup
 from rasm.addons.operators.files import FileHandler, OpenFiles
-from rasm.addons.operators.operator import Call, Operator, OperatorType
+from rasm.addons.operators.operator import Call, Draw, Operator, OperatorType
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.registration.declarations import Declarations, declared_by
 from rasm.addons.settings.definitions import PropertyCallbacks, with_callbacks
@@ -219,6 +219,20 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             groups[bpy.path.display_name(self.catalog.phase(effect).key) if effect.category is None else effect.category].append(partial(searchable, effect, target(effect)))
         submenus = tuple(Menu(key=f"{key}_{'_'.join(map(str.lower, words(name)))}", title=name, description=f"{name}: {description}", items=tuple(items)) for name, items in groups.items())
         return Menu(key=key, title=title, description=description, items=submenus[0].items if len(submenus) == 1 else tuple(map(Button, submenus)), search=True)
+
+    def slider[R: CompositorRecord](self, title: str, effect: CompositorEffect[R], control: Callable[[Entry[R]], object], /) -> Draw[BpyStruct]:
+        """Returns one control of the first effect of a kind as a slider under a title of its own, or a button that adds the effect while the scene has none."""
+
+        def drawn(layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, addon: Addon) -> None:
+            for scene in context_member(context, bpy.types.Scene).to_option().to_list():
+                held = option.of_optional(next(iter(self.on(addon, scene).entries(effect)), None)).bind(lambda placed: placed.input(control).to_option())
+                match held:
+                    case Some(value):
+                        layout.prop(value, "value", text=title, slider=True)
+                    case _:
+                        Button(OperatorCall(self.adding, {"kind": effect.kind}), text=f"Add {title}", icon="ADD").draw(layout, context, addon)
+
+        return drawn
 
     # --- [REGISTRATION]
 

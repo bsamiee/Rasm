@@ -25,6 +25,8 @@ from rasm.addons.panels import EditorRegion, Panel
 from rasm.addons.registration.declarations import Declaration
 from rasm.addons.screens.areas import EditorArea
 from rasm.addons.screens.arrangements import Arrangement, EditorPlacement, EditorState
+from rasm.compositing.effects.color.exposure import exposure
+from rasm.compositing.effects.color.primary import tonal_zones, white_balance
 from rasm.compositing.effects.declaration import Entry
 from rasm.datablocks.rna.conditions import Count, Equals
 from rasm.datablocks.rna.descriptors import Descriptor
@@ -45,11 +47,10 @@ from rasm.review.instruments import Difference, difference
 from rasm.review.readings import cycle_loupe, PICTURE
 from rasm.review.viewer import hold_original, IMAGE_SPACE
 
+from . import queue
 from .catalog import effect_chain
+from .export import delivery, single, slots
 from .looks.commands import apply_film_stock, look_files
-from .quick_grade import quick_grade
-from .render import queue
-from .render.export import delivery, single, slots
 from .review import comparison, history, meter, proof, scopes
 from .views import copy_grade, HAS_VIEWS, views
 
@@ -131,7 +132,7 @@ def toggle_difference(call: Call) -> Outcome[OperatorResult]:
         effects = effect_chain.commands.on(call.addon, scene)
         match effects.entries(difference):
             case (*_, held):
-                return held.enabled().bind(lambda flags: held.enable((flags or frozenset()) ^ {Enabled.PREVIEW})).map(lambda _: Finished())
+                return held.enabled().bind(lambda flags: held.enable(None if flags is None else flags ^ {Enabled.PREVIEW})).map(lambda _: Finished())
             case _:
                 return effects.place(Entry(Difference())).map(lambda _: Finished())
 
@@ -146,13 +147,6 @@ EDITORS: Final = (
     EditorRegion(space=NODE_HT_header.bl_space_type, category=CATEGORY, condition=COMPOSITOR),
 )
 sky, lights, rig, mesh_lights, light_groups = lighting = (SceneSun(), LightList(), LightRig(), MeshLights(), LightGroups())
-sun: Final = Panel(
-    key="sun_and_sky",
-    data=lambda addon: queue.sets.bound(addon).map(lambda members: lambda context, _data: tuple(source for source in members.source(context).to_option().to_list() if source == context.scene)),
-    items=(sky.panel, sky.environment.panel),
-    absent=(Label(light_owner),),
-    default_closed=True,
-)
 declarations: Final[tuple[Declaration, ...]] = (
     views.placed(*EDITORS, subpanels=(queue.queue,)),
     Panel(
@@ -196,7 +190,13 @@ declarations: Final[tuple[Declaration, ...]] = (
     Panel(
         key="grade",
         items=(
-            quick_grade,
+            Layout.column(
+                effect_chain.commands.slider("Exposure", exposure, lambda entry: entry.record.stops),
+                effect_chain.commands.slider("Temperature", white_balance, lambda entry: entry.record.source.temperature),
+                effect_chain.commands.slider("Contrast", tonal_zones, lambda entry: entry.record.contrast),
+                align=True,
+                use_property_split=True,
+            ),
             effect_chain.stack_editor.look,
             Layout.row(
                 Button(look_files.opening, text="Open Look..."), Button(look_files.saving, text="Save Look..."), Button(apply_film_stock, enum="stock", expand=False, text="Film Stock"), align=True
@@ -225,7 +225,24 @@ declarations: Final[tuple[Declaration, ...]] = (
     delivery.panel.placed(*EDITORS, subpanels=(msgspec.structs.replace(proof.panel, condition=PICTURE), msgspec.structs.replace(single, condition=PICTURE))),
     *lighting,
     LightLinks(),
-    lights.panel.placed(EDITORS[0], subpanels=(sun, rig.panel, rig.references, mesh_lights.panel, light_groups.panel)),
+    lights.panel.placed(
+        EDITORS[0],
+        subpanels=(
+            Panel(
+                key="sun_and_sky",
+                data=lambda addon: queue.sets.bound(addon).map(
+                    lambda members: lambda context, _data: tuple(source for source in members.source(context).to_option().to_list() if source == context.scene)
+                ),
+                items=(sky.panel, sky.environment.panel),
+                absent=(Label(light_owner),),
+                default_closed=True,
+            ),
+            rig.panel,
+            rig.references,
+            mesh_lights.panel,
+            light_groups.panel,
+        ),
+    ),
     effect_chain.stack_editor.panel().placed(EditorRegion.of(SCENE_PT_compositor_effects)),
     node_previews,
     msgspec.structs.replace(node_previews.panel(), icon="IMAGE_DATA").placed(EditorRegion(space=NODE_HT_header.bl_space_type, category=CATEGORY, condition=node_previews.condition)),

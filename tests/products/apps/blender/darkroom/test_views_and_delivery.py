@@ -64,7 +64,7 @@ def test_a_grade_copied_again_keeps_the_three_views_corrected_since(extension: E
 
 def test_each_view_shows_its_own_render_and_is_delivered_for_print_and_web(extension: Extension, addon: Addon, camera_scene: bpy.types.Scene, tmp_path: Path, render_output_directory: Path) -> None:
     """Two views of one lit wall are rendered. Each comes up in the editor with its view, and is written as a 16-bit TIFF and a smaller 8-bit JPEG."""
-    views, delivery = extension.module("views"), extension.module("render.export").delivery
+    views, delivery = extension.module("views"), extension.module("export").delivery
     camera = camera_scene.camera
     assert camera is not None
     camera.location.z = 6.0
@@ -113,7 +113,7 @@ def test_each_view_shows_its_own_render_and_is_delivered_for_print_and_web(exten
 
 def test_a_queued_render_is_delivered_and_one_started_by_a_script_is_not(extension: Extension, addon: Addon, camera_scene: bpy.types.Scene, tmp_path: Path, render_output_directory: Path) -> None:
     """The queue names the file a scene was copied from on the scene it renders. A render without that name writes no deliverable."""
-    views, delivery = extension.module("views"), extension.module("render.export").delivery
+    views, delivery = extension.module("views"), extension.module("export").delivery
     use_cycles(camera_scene, resolution=(8, 8))
     camera_scene.frame_end = camera_scene.frame_start
     source = tmp_path / "building.blend"

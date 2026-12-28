@@ -5,10 +5,9 @@ from rasm.addons.registration.declarations import Registration
 from rasm.addons.settings.preferences import PreferencesPage
 from rasm.render.execution.slots import RENDER_HISTORY
 
-from . import review, sidebar, viewport, views
+from . import export, queue, review, sidebar, viewport, views
 from .catalog import effect_chain
 from .looks import commands
-from .render import export, queue
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 

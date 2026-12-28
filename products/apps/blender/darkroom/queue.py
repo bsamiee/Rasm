@@ -7,7 +7,6 @@ from typing import Final, TYPE_CHECKING
 from bl_ui.properties_render import RENDER_PT_color_management
 from bl_ui.space_topbar import TOPBAR_MT_render
 import bpy
-from cycles.presets import AddPresetIntegrator, AddPresetPerformance, AddPresetSampling, AddPresetViewportSampling
 from expression import Option, option
 
 from rasm.addons.addon import Addon
@@ -22,12 +21,11 @@ from rasm.render.execution.preflight import Preflight
 from rasm.render.paths.templates import ScenePaths
 from rasm.render.queues.commands import QueueRun
 from rasm.render.queues.temporal import temporal_denoise
-from rasm.render.resolution.regions import Framing
+from rasm.render.sets.categories import CATEGORIES
 from rasm.render.sets.controls import RenderSet
-from rasm.render.sets.members import Category
 from rasm.render_jobs.queues.progress import Ending, JobPhase
 
-from ..catalog import effect_chain
+from .catalog import effect_chain
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -78,62 +76,7 @@ def draw_run(layout: bpy.types.UILayout, context: bpy.types.Context, data: BpySt
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-_render_members: Final = bpy.types.RenderSettings.bl_rna.properties
-sets: Final = RenderSet(
-    capture=EffectSetups(catalog=effect_chain.catalog, tile=effect_chain.tiles.icon),
-    categories=(
-        Category(
-            key="sampling",
-            settings=(
-                "render.engine",
-                "cycles.device",
-                *AddPresetSampling.preset_values,
-                *AddPresetViewportSampling.preset_values,
-                "cycles.denoising_use_gpu",
-                "cycles.preview_denoising_use_gpu",
-                "eevee",
-            ),
-        ),
-        Category(key="light_paths", settings=(*AddPresetIntegrator.preset_values, "cycles.sample_clamp_direct", "cycles.sample_clamp_indirect")),
-        Category(
-            key="simplify",
-            settings=(
-                "render.use_simplify",
-                "render.simplify_subdivision_render",
-                "render.simplify_child_particles_render",
-                "render.simplify_volumes",
-                "cycles.dicing_rate",
-                "cycles.preview_dicing_rate",
-                "cycles.offscreen_dicing_scale",
-                "cycles.max_subdivisions",
-            ),
-        ),
-        Category(key="motion_blur", settings=tuple(f"render.{prop.identifier}" for prop in _render_members if "motion_blur" in prop.identifier)),
-        Category(
-            key="film",
-            settings=(
-                "render.film_transparent",
-                "render.filter_size",
-                "cycles.film_exposure",
-                "cycles.film_transparent_glass",
-                "cycles.film_transparent_roughness",
-                "cycles.pixel_filter_type",
-                "cycles.filter_width",
-            ),
-        ),
-        Category(
-            key="performance",
-            settings=(
-                *AddPresetPerformance.preset_values,
-                "cycles.use_auto_tile",
-                *(f"render.{prop.identifier}" for prop in _render_members if prop.identifier.startswith("compositor_") and not prop.identifier.startswith("compositor_proxy_")),
-            ),
-        ),
-        Category(key="color_management", settings=("display_settings", "view_settings", "sequencer_colorspace_settings")),
-        Category(key="resolution", settings=tuple(f"render.{member}" for member in Framing.native)),
-        Category(key="output_format", settings=("render.image_settings",)),
-    ),
-)
+sets: Final = RenderSet(capture=EffectSetups(catalog=effect_chain.catalog, tile=effect_chain.tiles.icon), categories=CATEGORIES)
 batch: Final = QueueRun(sets=sets, render=effect_chain.render, temporal=temporal_denoise)
 items: Final = (Button(batch.send, text="Render in Background..."), Layout(draw_run, prerequisites=(batch,)))
 queue: Final = Panel(
