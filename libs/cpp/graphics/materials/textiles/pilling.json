@@ -1,1 +1,12 @@
-{ "material_pilling": { "worn": { "pills": { "share": 0.017, "size": 0.0018, "least": 0.25, "abundance": 1.0, "depth": -0.4, "easing": 0.55, "seed": 1 }, "raggedness": 0.35, "fiber": 2e-5, "pale": 0.15 } } }
+{
+    "material_pilling": {
+        "worn": {
+            "source": "Woven cloth under a Martindale tester (doi 10.3390/fib14020021, tables 7 and 9): pills of 0.31 mm2 on average with a deviation of 0.19, as polyamide and viscose form, over 1.7% of the cloth, where the fibers tested reach 0.4 to 4.2%. Height, raggedness, fiber and fading are choices",
+            "pills": { "share": 0.017, "size": 0.00095, "least": 0.25, "abundance": 1.0, "depth": -0.4, "easing": 0.55, "seed": 1 },
+            "raggedness": 0.35,
+            "fiber": 2e-5,
+            "pale": 0.15
+        },
+        "worn_knit": { "source": "Estimate, as no size for knitwear was found", "base": "worn", "pills": { "size": 0.0018 } }
+    }
+}
