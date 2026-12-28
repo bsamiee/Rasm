@@ -34,7 +34,7 @@ internal sealed record FieldChain(ReadOnlyMemory<byte> Record, ReadOnlyMemory<by
         int stride = Unsafe.SizeOf<shading_texture_table>();
         byte[] bytes = [.. Record.Span, .. new byte[start - Record.Length], .. Bytes.Span, .. new byte[Pictures.Count * stride]];
         offset.Iter(at => MemoryMarshal.Write(bytes.AsSpan(at), (uint)start));
-        return Bytes.IsEmpty ? new(Record, handles) : new(bytes, handles + Pictures.Map((picture, index) => (start + Bytes.Length + index * stride, (KernelResource)picture)).Strict());
+        return Bytes.IsEmpty ? new(Record, handles) : new(bytes, handles + Pictures.Map((picture, index) => (Offset: start + Bytes.Length + index * stride, Source: (KernelResource)picture)).Strict());
     }
 }
 
@@ -168,8 +168,8 @@ internal static class FollowedNumbers {
 
         [Description("The bytes of the record with the handle of each texture where it names its picture")]
         internal Fin<ReadOnlyMemory<byte>> Named(Func<Picture, Fin<IMTLTexture>> textures)
-            => record.Handles.TraverseM(Fin<(int Offset, ulong Handle)> (handle) => handle.Source is Picture picture
-                ? textures(picture).Map(texture => (handle.Offset, texture.GpuResourceId.Impl)) : Fault.Of(ImagingReason.Unsupported, handle.Source.GetType()))
+            => record.Handles.Traverse(Fin<(int Offset, ulong Handle)> (handle) => handle.Source is Picture picture
+                ? textures(picture).Map(texture => (handle.Offset, Handle: texture.GpuResourceId.Impl)) : Fault.Of(ImagingReason.Unsupported, handle.Source.GetType()))
                 .As().Map(ReadOnlyMemory<byte> (named) => {
                     byte[] bytes = record.Bytes.ToArray();
                     ignore(named.Iter(row => BinaryPrimitives.WriteUInt64LittleEndian(bytes.AsSpan(row.Offset), row.Handle)));
