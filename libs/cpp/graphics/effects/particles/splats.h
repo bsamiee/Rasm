@@ -18,16 +18,16 @@ typedef struct effect_splat {
     packed_float3 axes MEANING("Deviations along three directions in meters, the columns of a root of the covariance")[3];
 } effect_splat;
 
-typedef struct effect_splats {
+typedef struct SUBJECT(form) effect_splats {
     uint32_t capacity SUPPLIED("Splats the buffer holds");
     uint32_t degree PARAMETER(parameter_unit_one, 0, 3, "Highest band of the harmonics, by which a splat changes color with the side it is seen from");
     float variance PARAMETER(
         parameter_unit_one, 0.0F, INFINITY, "Least variance in squared pixels, which keeps thin splats from flickering. Their light stays the same. Below 0.2 the pixel itself blurs as much")
         USUAL(0.2F, 0.5F);
-    packed_float3 lower PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Corner of the box outside of which no splat is drawn");
-    packed_float3 upper PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Corner across from it");
+    packed_float3 lower PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Corner of the box outside of which no splat is drawn") SUPPLIED("Lower corner of the scan window");
+    packed_float3 upper PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Corner across from it") SUPPLIED("Upper corner of the scan window");
     shading_camera_view view SUPPLIED("Camera the splats are seen by, which the drawing of their sprites takes too");
-    viewport_cut cut MEANING("Planes that take a splat away by its middle, as they cut the model beside it");
+    viewport_cut cut SUPPLIED("Planes that take a splat away by its middle, as they cut the model beside it");
 } effect_splats;
 
 typedef enum __attribute__((enum_extensibility(closed))) effect_splats_role : uint32_t {

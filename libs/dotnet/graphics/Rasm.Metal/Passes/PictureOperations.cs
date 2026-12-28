@@ -303,7 +303,7 @@ internal static class PictureOperations {
                 domain = mask.Domain, frames = (uint)mask.Frames, seed = mask.Seed, spread = mask.Deviation, persistence = mask.Persistence,
             }, imaging_noise_mask_role.mask),
             DrawnIsolines or Matching or Printing or Tiling or VectorView or DepthMeters or UnitNormals
-                or TableSlice or StarfieldLayer or PopulationLayer or ReferencePicture
+                or TableSlice or StarfieldLayer or PopulationLayer or SplatPicture or ReferencePicture
                 or DensityLayer or ColorFieldLayer or DamagedSignal or STMap or CameraVelocity or SurfacePlane => Fault.Of(ImagingReason.Unsupported, generator.GetType()),
         };
 

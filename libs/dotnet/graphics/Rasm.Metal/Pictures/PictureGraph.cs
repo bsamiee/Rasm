@@ -428,6 +428,11 @@ internal sealed class PictureGraph {
                 from keeps in known ? Streams.Counted(frame, generated.Extent).Map(static plan => plan is not { Earlier: 1u, Carried: 0UL }) : frame.Runs
                 from digest in Lower(generated, Streams.Shown(frame, generated.Extent, keeps, stable: known || !keeps))
                 select known && keeps ? Replayed(generated, frame, digest) : digest,
+            Picture.Generated { Generator: SplatPicture scan } generated =>
+                from sized in Fault.Unless(generated.Extent == scan.Camera.Lens.Extent, ImagingReason.Mismatch, (generated.Extent, scan.Camera.Lens.Extent))
+                from sprites in SpriteScene.Projected(scan)
+                from drawn in Walked(sprites.Picture)
+                select drawn,
             Picture.Generated { Generator: SurfacePlane plane } generated => Models.Encode(plane, generated.Extent).Bind(work => Lower(generated, work))
                 .Bind(drawn => Lower(generated, new Work.Output(drawn, (int)plane.Role, Textured: true))),
             Picture.Generated generated => Generated(generated).Bind(work => Lower(generated, work)),

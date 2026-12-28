@@ -4,6 +4,7 @@ using Rasm.Imaging;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Skies;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Passes;
 using Rasm.Metal.Pipelines;
@@ -47,6 +48,16 @@ public sealed record SpriteScene(Camera Camera, KernelRows Rows) {
     public Option<SurroundingVolumes> Volumes { get; init; }
 
     public Picture Picture => Run(SpriteReading.Picture).Picture();
+
+    [Description("Project a Gaussian scan into sprites, retaining the order of its rows for identity, motion and depth readings")]
+    public static Fin<SpriteScene> Projected(SplatPicture scan)
+        => from section in Models.Sectioned(scan.Section)
+           let bounds = scan.Bounds.IfNone((new Vector3(float.NegativeInfinity), new Vector3(float.PositiveInfinity)))
+           let settings = scan.Projection.Parameters(capacity: (uint)scan.Rows.Count, lower: bounds.Lower, upper: bounds.Upper, view: scan.Camera.Metric(), cut: Models.Cut(scan.Section, scan.Origin))
+           let rows = PlannedOperation.Of(nameof(Planners.effect_splat_sprites_plan), settings, effect_splats_role.sprites,
+               [(effect_splats_role.splats, scan.Rows), (effect_splats_role.harmonics, scan.Harmonics)])
+               .Run(scan.Camera.Lens.Extent, version: None, KernelOutput.Rows.Of<effect_sprite>(scan.Rows.Count)).Rows()
+           select new SpriteScene(scan.Camera, rows) { Drawing = scan.Drawing, Depth = scan.Depth, Scene = scan.Scene };
 
     [Description("One drawing with what is asked of it, an output for each reading in their order")]
     public KernelRun Run(params Seq<SpriteReading> readings)

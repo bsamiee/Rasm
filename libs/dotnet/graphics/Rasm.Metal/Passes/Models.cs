@@ -31,8 +31,10 @@ internal static class Models {
                     Seq(viewport_terrain_role.positions, viewport_terrain_role.normals, viewport_terrain_role.identities), [(viewport_terrain_role.heights, seen.Terrain.Heights)]))),
         };
 
-    internal static Fin<Unit> Sectioned(Model model)
-        => Fault.Unless(model.Section.ForAll(static section => section.Planes.Count <= InternalMetalTypes.viewport_section_most_planes), ImagingReason.Miscounted, model.Section);
+    internal static Fin<Unit> Sectioned(Model model) => Sectioned(model.Section);
+
+    internal static Fin<Unit> Sectioned(Option<ModelSection> cut)
+        => Fault.Unless(cut.ForAll(static section => section.Planes.Count <= InternalMetalTypes.viewport_section_most_planes), ImagingReason.Miscounted, cut);
 
     private static Work Planes<T>(T state, PixelExtent extent, MTLTextureUsage usage, Func<CommandScope, T, Fin<PlannedOperation>> stated)
         => new Work.Render(hash => hash.Appended((new XxHash128(), []), (state, extent)), (scope, _) =>
@@ -73,16 +75,17 @@ internal static class Models {
         };
     }
 
-    internal static viewport_section Cut(Model model, Camera camera) {
-        Seq<ScenePlane> planes = model.Section.Map(static section => section.Planes).IfNone([]);
-        viewport_section section = new() {
+    internal static viewport_section Cut(Model model, Camera camera)
+        => new() {
             camera = camera.Metric() with { depth = DepthRange.Around(camera, model.Bounds.IfNone((-Vector3.One, Vector3.One))).Parameters(camera.Lens) },
-            tolerance = model.Section.Map(static section => (float)section.Tolerance.Meters).IfNone(0f),
+            tolerance = model.Section.Map(static section => (float)section.Tolerance.Meters).IfNone(0f), cut = Cut(model.Section, model.Place),
         };
-        planes.Map(plane => Surfaces.Placed(plane, model.Place)).ToArray().CopyTo(section.cut.planes);
-        section.cut.count = (uint)planes.Count;
-        section.cut.notched = model.Section.Exists(static section => section.Notched) ? 1u : 0u;
-        return section;
+
+    internal static viewport_cut Cut(Option<ModelSection> section, (double X, double Y, double Z) origin) {
+        Seq<ScenePlane> planes = section.Map(static held => held.Planes).IfNone([]);
+        viewport_cut cut = new() { count = (uint)planes.Count, notched = section.Exists(static held => held.Notched).Flag };
+        planes.Map(plane => Surfaces.Placed(plane, origin)).ToArray().CopyTo(cut.planes);
+        return cut;
     }
 
     // --- [LAYERS]
