@@ -29,6 +29,7 @@ public class CollectionViewBenchmarks : IDisposable {
     private MountedPanel? _panel;
     private Mount? _start;
     private Seq<Key> _materials;
+    private ImmutableArray<string> _names = [];
     private ulong _expected;
 
     [Params(200, 2_000)]
@@ -43,6 +44,7 @@ public class CollectionViewBenchmarks : IDisposable {
             MountedPanel panel = MountedPanel.Open(TextScript.Latin, MountedPanel.Viewport);
             _panel = panel;
             _materials = toSeq(Enumerable.Range(0, Materials)).Map(static Key (index) => new Key.Ordinal((uint)index)).Strict();
+            _names = [.. Enumerable.Range(0, Materials).Select(static index => MountedPanel.Prose(TextScript.Latin, words: 2, index))];
             Mount start = panel.Mount.Show(Library(), NodaTime.Duration.Zero).ThrowIfFail().Next;
             _start = start;
             (Mount next, Dispatch output) = Shown();
@@ -71,7 +73,7 @@ public class CollectionViewBenchmarks : IDisposable {
     // --- [CONTENT]
 
     private Seq<PaneContent> Library() {
-        CollectionView<Key> gallery = new(new Bound<Seq<Key>>(new Key.Named("materials"), "Materials", Some(_materials), static _ => unitIO), key => Faced(key, Materials), identity) {
+        CollectionView<Key> gallery = new(new Bound<Seq<Key>>(new Key.Named("materials"), "Materials", Some(_materials), static _ => unitIO), Faced, identity) {
             Arrangement = new Arrangement.Gallery { Tile = new Sizing.Fixed(new StyleLength(96f)), FillOdd = false },
             Indexed = Some<Func<Key, IndexEntry>>(static key => new IndexEntry([key.Identifier]) { Section = $"Shelf {IndexOf(key) / Shelf}" }),
             Matched = Regime switch {
@@ -84,9 +86,9 @@ public class CollectionViewBenchmarks : IDisposable {
 
     private static uint IndexOf(Key key) => ((Key.Ordinal)key).Index;
 
-    private static Item<Key> Faced(Key key, int count)
-        => new(MountedPanel.Prose(TextScript.Latin, words: 2, DeterministicLcg.DefaultSeed + IndexOf(key) * 17u)) {
-            Note = $"{IndexOf(key) + 1u} of {count}",
+    private Item<Key> Faced(Key key)
+        => new(_names[(int)IndexOf(key)]) {
+            Note = $"{IndexOf(key) + 1u} of {Materials}",
             Actions = [Row.Run<Key>("Apply", static _ => unitIO), Row.Run<Key>("Compare", static _ => unitIO), Row.Run<Key>("Select Its Uses", static _ => unitIO)],
         };
 

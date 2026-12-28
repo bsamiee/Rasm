@@ -55,9 +55,9 @@ public class DisplayListBenchmarks {
 
     [GlobalSetup]
     public void Prepare() {
-        ImmutableArray<double> initialOffsets = new DeterministicLcg(352u).Generate(Grips, static (rng, _) => rng.NextRange(1d, 2.5d)).Items;
-        _initialOffset = initialOffsets[0];
-        BaySpan initial = new(toSeq(initialOffsets).Map(static offset => new BaySlot(offset)).Strict());
+        Random random = new(352);
+        BaySpan initial = new(toSeq(Enumerable.Range(0, Grips)).Map(_ => new BaySlot(double.Lerp(1d, 2.5d, random.NextDouble()))).Strict());
+        _initialOffset = initial.Slots[0].Offset;
         _scope = RhinoBenchHost.OpenSession(
             DisplayBenchHarness.InDocument(document =>
                 from source in IO.lift(() => StateSource.Held(initial))

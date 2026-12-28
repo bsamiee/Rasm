@@ -27,11 +27,9 @@ public class SceneChangesBenchmarks {
 
     [GlobalSetup]
     public void Prepare() {
-        ImmutableArray<(uint Id, Transform Pose, uint Material)> rows = new DeterministicLcg(351u).Generate(Instances, static (rng, index) => {
-            (Point3d origin, DeterministicLcg next) = rng.NextTriple(-120d, 120d, static (x, y, z) => new Point3d(x, y, z));
-            (int material, DeterministicLcg after) = next.NextInt(0, 64);
-            return (((uint)index, Transform.Translation(origin.X, origin.Y, origin.Z), (uint)material), after);
-        }).Items;
+        Random random = new(351);
+        ImmutableArray<(uint Id, Transform Pose, uint Material)> rows = [.. Enumerable.Range(0, Instances).Select(index =>
+            ((uint)index, Transform.Translation(Drawn(), Drawn(), Drawn()), (uint)random.Next(64)))];
         _pending = new SceneChanges {
             Transforms = toHashMap(rows.Select(static row => (row.Id, row.Pose))),
             Materials = toHashMap(rows.Select(static row => (row.Id, row.Material))),
@@ -44,6 +42,8 @@ public class SceneChangesBenchmarks {
             },
         };
         _expected = Digest(Combine());
+
+        double Drawn() => double.Lerp(-120d, 120d, random.NextDouble());
     }
 
     [Benchmark]

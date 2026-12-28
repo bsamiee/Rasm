@@ -23,7 +23,7 @@ public class QuantizationBenchmarks : FramePassBenchmarks {
     private protected override Picture PassAt(int slot)
         => new Picture.Quantized(new Picture.Frame(), new QuantizationScheme.Uniform(s_uint8, DiffusesError ? Dither.FloydSteinberg : Dither.BlueNoise, 1f));
 
-    private protected override FramePixels Source(uint seed)
+    private protected override FramePixels Source(int seed)
         => Plates.Hdr(Extent, new PixelContent.Colors(AlphaConvention.Associated), seed,
             static pixel => new Vector4(Vector3.Clamp(pixel.AsVector3() / (Vector3.One + pixel.AsVector3()), Vector3.Zero, Vector3.One), 1f));
 

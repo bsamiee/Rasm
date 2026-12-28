@@ -27,7 +27,7 @@ tests/
 └── support/dotnet/
     ├── Harness.props                     # BenchmarkDotNet, Rasm.Benchmarking, and the harness of the host a project names
     ├── ConsoleBenchHost.cs               # Entry point of projects outside a host application
-    ├── Rasm.Benchmarking/                # Profiles, diagnosers, seeded generator, digest validator
+    ├── Rasm.Benchmarking/                # Profiles, diagnosers, digest validator
     ├── RhinoHost/                        # Rhino startup, display harness, Grasshopper 2 plug-in
     └── MacOSHost/                        # macOS app on Apple silicon, unhosted library elsewhere
 ```
@@ -48,7 +48,7 @@ tests/
 
 ## [03]-[CASES]
 
-`DeterministicLcg` seeds inputs, and `DigestValidator.RequireEqual` compares result digests:
+Inputs draw from `new Random(seed)`, as both builds of a comparison run on one runtime, and `DigestValidator.RequireEqual` compares result digests:
 - Runs fail without a case, which includes a filter that matches nothing
 - Metal and Rhino projects refuse a runtime or toolchain option, as they run inside their host
 - Jobs force tier 1, run one launch of at most 20 iterations at 250 ms, and warm up on Metal alone

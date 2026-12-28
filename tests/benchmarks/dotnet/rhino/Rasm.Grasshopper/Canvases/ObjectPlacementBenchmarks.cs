@@ -63,18 +63,17 @@ public class ObjectPlacementBenchmarks {
             let tail = Hosting.Create<SumStage, Component>().ThrowIfFail()
             let chains = toSeq(Range(0, Rows)).Map(_ => toSeq(Range(0, Columns)).Map(static _ => Hosting.Create<AffineStage, Component>().ThrowIfFail()).Strict()).Strict()
             let stages = Seq(head) + chains.Flatten() + tail
-            let edits = new DeterministicLcg(371u).Generate<DocumentEdit>(stages.Count, (rng, index) => {
-                (double dx, DeterministicLcg next) = rng.NextRange(-40d, 40d);
-                (double dy, DeterministicLcg after) = next.NextRange(-20d, 20d);
+            let random = new Random(371)
+            let edits = toSeq(Enumerable.Range(0, stages.Count)).Map(index => {
                 (int column, int row) = index switch {
                     0 => (0, Rows / 2),
                     var last when last == stages.Count - 1 => (Columns + 1, Rows / 2),
                     _ => (1 + (index - 1) % Columns, (index - 1) / Columns),
                 };
-                PointF pivot = new((float)(column * 160d + dx), (float)(row * 70d + dy));
-                return (DocumentEdit.Place(stages[index], pivot), after);
-            })
-            from placed in document.Edit(new VerbNoun("Place", "Components"), toSeq(edits.Items))
+                PointF pivot = new((float)(column * 160d + double.Lerp(-40d, 40d, random.NextDouble())), (float)(row * 70d + double.Lerp(-20d, 20d, random.NextDouble())));
+                return DocumentEdit.Place(stages[index], pivot);
+            }).Strict()
+            from placed in document.Edit(new VerbNoun("Place", "Components"), edits)
             let links = chains.Map(chain => Link(head, chain[0], 0))
                 + chains.Bind(static chain => chain.Zip(chain.Tail)).Map(static pair => Link(pair.First, pair.Second, 0))
                 + chains.Zip(chains.Tail).Bind(static pair => pair.First.Zip(pair.Second.Tail)).Map(static pair => Link(pair.First, pair.Second, 1))
