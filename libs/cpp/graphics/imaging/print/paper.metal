@@ -643,9 +643,9 @@ template <typename Reached>
     const float2 facing = front ? float2(1.0F) : turned;
     const float kept = (1.0F - origin.z) * (front ? 1.0F : sheet.duplex);
 
-    const float2 films_extent = float2(texture_extent(surroundings));
     const auto films_at = [&](const float2 at, const uint group) { return plate_films(surroundings, smooth, sheet_window(around, texture_extent(surroundings))(at), group, groups); };
     const auto strayed = [&](const uint group) {
+        const float2 films_extent = float2(texture_extent(surroundings));
         const float2 at = sheet_window(around, texture_extent(surroundings))(facing * point) * films_extent;
         return cubic_bspline_taps([&](const float2 tap, const float weight) { return plate_films(surroundings, smooth, tap / films_extent, group, groups) * weight; }, at - 0.5F, bool2(true));
     };
