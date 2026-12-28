@@ -4,28 +4,31 @@
         "reference": "Grass 004_ambientCG#procedural",
         "width": 1.4,
         "formed": [
-            { "stage": "material_bed", "base": "loose_earth", "fines": { "body": { "color": [0.066, 0.037, 0.018] }, "relief": 0.00064, "pitch": 0.009, "speckle": 0.26 }, "stones": { "exposure": { "recess": 0.001 } } },
+            { "stage": "material_bed", "base": "silt", "fines": { "body": { "color": [0.081, 0.058, 0.014] }, "pitch": 0.006, "relief": 0.00096, "mottle": 0.22, "patch": 0.19, "speckle": 0.18 }, "swell": { "amplitude": 0.0017, "wavelength": 0.44, "finest": 0.018 } },
             {
                 "stage": "material_litter",
                 "base": "grass",
                 "leaves": {
                     "blade": {
-                        "heap": { "share": 2.8, "depth": 0.005, "clustering": { "reach": [0.148, 0.148, 0], "contrast": 0.31 }, "blades": 11, "least": 0.65 },
-                        "leaf": { "form": { "length": 0.044, "width": 0.0047, "bow": 0.0042, "cup": 0.00027 }, "living": { "chlorophyll": 0.00049, "air": 0.169, "browning": 0.25, "anthocyanin": 0.000013 }, "young": { "chlorophyll": 0.00033, "air": 0.184, "browning": 0.133, "anthocyanin": 0.000013 } },
-                        "lift": 0.21,
-                        "porosity": 0.26,
-                        "variety": 1.32,
-                        "turned": 0.49
-                    },
-                    "[1]": {
-                        "name": "shoots",
-                        "base": "ryegrass",
-                        "heap": { "share": 0.812, "depth": 0.005, "blades": 7, "least": 0.74, "seed": 51 },
-                        "leaf": { "living": { "air": 0.24, "chlorophyll": 0.00044, "browning": 0.21, "carotenoid": 0.000091 }, "form": { "length": 0.049, "width": 0.0049, "bow": 0.004, "cup": 0.0002 } },
-                        "lift": 0.19,
-                        "turned": 0.29,
-                        "porosity": 0.36
+                        "heap": { "share": 2.85, "depth": 0.00085, "blades": 6, "seed": 6, "clustering": { "reach": [0.091, 0.091, 0], "contrast": 0.28 } },
+                        "leaf": {
+                            "form": { "length": 0.034, "width": 0.005, "bow": 0.0054, "cup": 0.00015 },
+                            "living": { "air": 0.13, "chlorophyll": 0.00046, "browning": 0.085, "carotenoid": 0.000041 },
+                            "young": { "air": 0.461, "chlorophyll": 0.000098, "browning": 0.03, "carotenoid": 0.000027 },
+                            "upper": { "roughness": 0.215 },
+                            "lower": { "roughness": 0.23 },
+                            "wood": { "air": 0.251, "chlorophyll": 0.000231, "browning": 0.13, "carotenoid": 0.000047 },
+                            "youth": 0.92
+                        },
+                        "lift": 0.069
                     }
+                }
+            },
+            {
+                "stage": "material_litter",
+                "base": "straw",
+                "debris": {
+                    "straw": { "heap": { "share": 0.066, "depth": 0.0007, "clustering": { "contrast": 0.72 }, "draping": 0.86 }, "piece": { "length": 0.029, "width": 0.057, "thickness": 0.00045, "tilt": 0.017 }, "matrix": { "body": { "roughness": 0.38 } }, "color": [[0, [0.228, 0.134, 0.026]]], "variety": 0.48 }
                 }
             }
         ]
@@ -35,12 +38,50 @@
         "reference": "Sparse Grass_Poly Haven",
         "width": 2,
         "formed": [
-            { "stage": "material_bed", "base": "loose_earth", "fines": { "body": { "color": [0.066, 0.037, 0.018] }, "relief": 0.00064, "pitch": 0.009, "speckle": 0.26 }, "stones": { "exposure": { "recess": 0.001 } } },
-            { "stage": "material_litter", "base": "straw", "debris": { "straw": { "heap": { "share": 0.094, "depth": 0.0015 } } } },
+            { "stage": "material_bed", "base": "silt", "fines": { "body": { "color": [0.071, 0.032, 0.009], "roughness": 0.95 }, "pitch": 0.006, "relief": 0.0009, "mottle": 0.18, "patch": 0.15, "speckle": 0.41 }, "swell": { "amplitude": 0.0035, "wavelength": 0.44, "finest": 0.018 } },
             {
                 "stage": "material_litter",
-                "base": "sparse_grass",
-                "leaves": { "blade": { "heap": { "share": 0.36, "depth": 0.002, "clustering": { "reach": [0.145, 0.145, 0], "contrast": 0.45 } }, "leaf": { "form": { "length": 0.065, "width": 0.0032 }, "living": { "chlorophyll": 0.00057 } }, "lift": 0.41, "porosity": 0.39 } }
+                "base": "straw",
+                "debris": { "straw": { "heap": { "share": 0.153, "depth": 0.0012, "clustering": { "contrast": 0.72 } }, "piece": { "length": 0.054, "width": 0.038, "thickness": 0.00052, "tilt": 0.012 }, "matrix": { "body": { "roughness": 0.83 } }, "color": [[0, [0.13, 0.073, 0.024]]] } }
+            },
+            {
+                "stage": "material_litter",
+                "base": "grass",
+                "leaves": {
+                    "blade": {
+                        "heap": { "share": 0.17, "depth": 0.00114, "blades": 4, "seed": 26, "clustering": { "reach": [0.213, 0.213, 0], "contrast": 0.96 } },
+                        "leaf": {
+                            "form": { "length": 0.036, "width": 0.0036, "bow": 0.00367, "cup": 0.000102 },
+                            "living": { "air": 0.104, "chlorophyll": 0.00051, "browning": 0.26 },
+                            "young": { "air": 0.212, "chlorophyll": 0.000169, "browning": 0.156 },
+                            "upper": { "roughness": 0.86 },
+                            "lower": { "roughness": 0.86 },
+                            "wood": { "air": 0.204, "chlorophyll": 0.000347, "browning": 0.161 },
+                            "youth": 0.92
+                        },
+                        "lift": 0.097
+                    }
+                }
+            },
+            {
+                "stage": "material_litter",
+                "base": "seedlings",
+                "leaves": {
+                    "seedling": {
+                        "leaf": {
+                            "form": { "length": 0.011, "width": 0.005, "cup": 0.0004, "ripple": 0.0002, "quilting": 0.00018, "stalk": 0.0021 },
+                            "living": { "base": "thin_green", "chlorophyll": 0.00037, "air": 0.28, "carotenoid": 0.000082 },
+                            "youth": 0.61,
+                            "upper": { "roughness": 0.85 },
+                            "young": { "base": "thin_green", "chlorophyll": 0.00026, "air": 0.29, "carotenoid": 0.000065 },
+                            "spongy": 0.777,
+                            "palisade": 0.56
+                        },
+                        "heap": { "share": 0.103, "depth": 0.00117, "clustering": { "reach": [0.138, 0.138, 0], "contrast": 0.86 }, "blades": 3 },
+                        "lift": 0.073,
+                        "curl": 0.13
+                    }
+                }
             }
         ]
     },
@@ -49,14 +90,88 @@
         "reference": "Leafy Grass_Poly Haven",
         "width": 2,
         "formed": [
-            { "stage": "material_bed", "base": "loose_earth", "fines": { "body": { "color": [0.294, 0.184, 0.103] }, "relief": 0.00064, "pitch": 0.009, "speckle": 0.26 }, "stones": { "exposure": { "recess": 0.001 } } },
-            { "stage": "material_litter", "base": "straw", "debris": { "straw": { "heap": { "share": 0.094, "depth": 0.0015 } } } },
+            { "stage": "material_bed", "base": "silt", "fines": { "body": { "color": [0.277, 0.142, 0.074], "roughness": 0.95 }, "pitch": 0.006, "relief": 0.0012, "mottle": 0.18, "patch": 0.19, "speckle": 0.41 }, "swell": { "amplitude": 0.0035, "wavelength": 0.44, "finest": 0.018 } },
             {
                 "stage": "material_litter",
-                "base": "sparse_grass",
-                "leaves": { "blade": { "heap": { "share": 0.74, "depth": 0.004, "clustering": { "reach": [0.145, 0.145, 0], "contrast": 0.45 } }, "leaf": { "form": { "length": 0.052, "width": 0.0032 }, "living": { "chlorophyll": 0.00035 } }, "lift": 0.41, "porosity": 0.39 } }
+                "base": "dry_leaves",
+                "age": 0.47,
+                "moisture": 0.1,
+                "leaves": {
+                    "oak": {
+                        "heap": { "share": 0.336, "depth": 0.0034, "draping": 0.7 },
+                        "leaf": {
+                            "form": { "length": 0.050876, "width": 0.0307, "cup": 0.00122, "ripple": 0.00068, "quilting": 0.00033, "pleats": 0.00052 },
+                            "spongy": 0.81,
+                            "palisade": 0.54,
+                            "lower": { "covered": 0 },
+                            "changes": { "death": { "tissue": { "base": "brown", "air": 0.68, "browning": 0.95, "anthocyanin": 0.000044, "carotenoid": 0.000061 } } },
+                            "upper": { "roughness": 0.84 }
+                        },
+                        "curl": 0.23,
+                        "lift": 0.045,
+                        "turned": 0.039
+                    },
+                    "beech": {
+                        "heap": { "share": 0.752, "depth": 0.0034, "draping": 0.65 },
+                        "leaf": {
+                            "form": { "length": 0.04048, "width": 0.0237, "cup": 0.00068, "ripple": 0.000476, "quilting": 0.00024, "pleats": 0.00052 },
+                            "spongy": 0.81,
+                            "palisade": 0.54,
+                            "lower": { "covered": 0 },
+                            "living": { "base": "tan", "air": 0.42, "browning": 1.27 },
+                            "changes": { "death": { "tissue": { "base": "brown", "air": 0.68, "browning": 0.95, "anthocyanin": 0.000044, "carotenoid": 0.000061 } } },
+                            "upper": { "roughness": 0.84 }
+                        },
+                        "curl": 0.14,
+                        "lift": 0.036,
+                        "turned": 0.039
+                    }
+                }
             },
-            { "stage": "material_litter", "base": "dry_leaves", "moisture": 0.35, "age": 1.24, "leaves": { "oak": { "heap": { "share": 0.019, "depth": 0.0017 } }, "beech": { "heap": { "share": 0.017, "depth": 0.0013 } } } }
+            {
+                "stage": "material_litter",
+                "base": "straw",
+                "debris": { "straw": { "heap": { "share": 0.35, "depth": 0.0012, "clustering": { "contrast": 0.72 } }, "piece": { "length": 0.044, "width": 0.062, "thickness": 0.00083, "tilt": 0.017 }, "matrix": { "body": { "roughness": 0.83 } }, "color": [[0, [0.358, 0.197, 0.103]]] } }
+            },
+            {
+                "stage": "material_litter",
+                "base": "grass",
+                "leaves": {
+                    "blade": {
+                        "heap": { "share": 0.62, "depth": 0.00148, "blades": 5, "seed": 49, "clustering": { "reach": [0.146, 0.146, 0], "contrast": 0.83 } },
+                        "leaf": {
+                            "form": { "length": 0.031, "width": 0.0034, "bow": 0.00316, "cup": 0.000109 },
+                            "living": { "air": 0.234, "chlorophyll": 0.00033, "browning": 0.15 },
+                            "young": { "air": 0.552, "chlorophyll": 0.000109, "browning": 0.09 },
+                            "upper": { "roughness": 0.68 },
+                            "lower": { "roughness": 0.68 },
+                            "wood": { "air": 0.35, "chlorophyll": 0.000224, "browning": 0.093 },
+                            "youth": 0.92
+                        },
+                        "lift": 0.097
+                    }
+                }
+            },
+            {
+                "stage": "material_litter",
+                "base": "seedlings",
+                "leaves": {
+                    "seedling": {
+                        "leaf": {
+                            "form": { "length": 0.0145, "width": 0.0076, "cup": 0.0004, "ripple": 0.0002, "quilting": 0.00018, "stalk": 0.0021 },
+                            "living": { "base": "thin_green", "chlorophyll": 0.000194, "air": 0.61, "carotenoid": 0.000066 },
+                            "youth": 0.61,
+                            "upper": { "roughness": 0.85 },
+                            "young": { "base": "thin_green", "chlorophyll": 0.000112, "air": 0.59, "carotenoid": 0.00007 },
+                            "spongy": 0.777,
+                            "palisade": 0.56
+                        },
+                        "heap": { "share": 0.156, "depth": 0.0018, "clustering": { "reach": [0.138, 0.138, 0], "contrast": 0.86 }, "blades": 3 },
+                        "lift": 0.073,
+                        "curl": 0.13
+                    }
+                }
+            }
         ]
     },
     {
@@ -64,30 +179,31 @@
         "reference": "Grass 1_Textures",
         "width": 2,
         "formed": [
-            { "stage": "material_bed", "base": "loose_earth", "fines": { "body": { "color": [0.066, 0.037, 0.018] }, "relief": 0.00064, "pitch": 0.009, "speckle": 0.26 }, "stones": { "exposure": { "recess": 0.001 } } },
-            { "stage": "material_litter", "base": "straw", "debris": { "straw": { "heap": { "share": 0.094, "depth": 0.0015 } } } },
+            { "stage": "material_bed", "base": "silt", "fines": { "body": { "color": [0.031, 0.025, 0.012] }, "pitch": 0.0065, "relief": 0.00091, "mottle": 0.22, "patch": 0.19, "speckle": 0.18 }, "swell": { "amplitude": 0.0034, "wavelength": 0.44, "finest": 0.015 } },
             {
                 "stage": "material_litter",
                 "base": "grass",
-                "age": 0.04,
                 "leaves": {
                     "blade": {
-                        "heap": { "share": 2.415, "depth": 0.003, "clustering": { "reach": [0.148, 0.148, 0], "contrast": 0.31 }, "blades": 11, "least": 0.65 },
-                        "leaf": { "form": { "length": 0.057, "width": 0.0058, "bow": 0.0042, "cup": 0.00027 }, "living": { "chlorophyll": 0.00076, "air": 0.083, "browning": 0.55, "anthocyanin": 0.000031 }, "young": { "chlorophyll": 0.0005, "air": 0.092, "browning": 0.36, "anthocyanin": 0.000031 } },
-                        "lift": 0.16,
-                        "porosity": 0.26,
-                        "variety": 1.32,
-                        "turned": 0.49
-                    },
-                    "[1]": {
-                        "name": "shoots",
-                        "base": "ryegrass",
-                        "heap": { "share": 0.7, "depth": 0.003, "blades": 7, "least": 0.74, "seed": 51 },
-                        "leaf": { "living": { "air": 0.137, "chlorophyll": 0.00044, "browning": 0.21, "carotenoid": 0.000091 }, "form": { "length": 0.049, "width": 0.0049, "bow": 0.004, "cup": 0.0002 } },
-                        "lift": 0.19,
-                        "turned": 0.29,
-                        "porosity": 0.36
+                        "heap": { "share": 3.35, "depth": 0.00198, "blades": 8, "seed": 24, "clustering": { "reach": [0.212, 0.212, 0], "contrast": 0.39 }, "draping": 0.45 },
+                        "leaf": {
+                            "form": { "length": 0.068, "width": 0.0047, "bow": 0.011, "cup": 0.000144 },
+                            "living": { "air": 0.082, "chlorophyll": 0.00064, "browning": 0.45, "carotenoid": 0.000024, "anthocyanin": 0.00003 },
+                            "young": { "air": 0.237, "chlorophyll": 0.00028, "browning": 0.27, "carotenoid": 0.000014, "anthocyanin": 0.000022 },
+                            "upper": { "roughness": 0.77 },
+                            "lower": { "roughness": 0.77 },
+                            "wood": { "air": 0.136, "chlorophyll": 0.000435, "browning": 0.279, "carotenoid": 0.000016, "anthocyanin": 0.000021 },
+                            "youth": 0.92
+                        },
+                        "lift": 0.084
                     }
+                }
+            },
+            {
+                "stage": "material_litter",
+                "base": "straw",
+                "debris": {
+                    "straw": { "heap": { "share": 0.028, "depth": 0.00045, "clustering": { "contrast": 1.19 }, "draping": 0.78 }, "piece": { "length": 0.074, "width": 0.021, "thickness": 0.00045, "tilt": 0.017 }, "matrix": { "body": { "roughness": 0.83 } }, "color": [[0, [0.217, 0.134, 0.073]]], "variety": 0.53 }
                 }
             }
         ]
@@ -97,30 +213,31 @@
         "reference": "Grass 2_Textures",
         "width": 2,
         "formed": [
-            { "stage": "material_bed", "base": "loose_earth", "fines": { "body": { "color": [0.066, 0.037, 0.018] }, "relief": 0.00064, "pitch": 0.009, "speckle": 0.26 }, "stones": { "exposure": { "recess": 0.001 } } },
-            { "stage": "material_litter", "base": "straw", "debris": { "straw": { "heap": { "share": 0.094, "depth": 0.0015 } } } },
+            { "stage": "material_bed", "base": "silt", "fines": { "body": { "color": [0.065, 0.046, 0.025] }, "pitch": 0.0065, "relief": 0.00091, "mottle": 0.28, "patch": 0.25, "speckle": 0.18 }, "swell": { "amplitude": 0.0034, "wavelength": 0.44, "finest": 0.015 } },
             {
                 "stage": "material_litter",
                 "base": "grass",
-                "age": 0.18,
                 "leaves": {
                     "blade": {
-                        "heap": { "share": 2.31, "depth": 0.005, "clustering": { "reach": [0.148, 0.148, 0], "contrast": 0.31 }, "blades": 11, "least": 0.65 },
-                        "leaf": { "form": { "length": 0.051, "width": 0.0047, "bow": 0.0042, "cup": 0.00027 }, "living": { "chlorophyll": 0.00062, "air": 0.169, "browning": 0.25, "anthocyanin": 0.000013 }, "young": { "chlorophyll": 0.00033, "air": 0.184, "browning": 0.133, "anthocyanin": 0.000013 } },
-                        "lift": 0.21,
-                        "porosity": 0.26,
-                        "variety": 1.32,
-                        "turned": 0.49
-                    },
-                    "[1]": {
-                        "name": "shoots",
-                        "base": "ryegrass",
-                        "heap": { "share": 0.67, "depth": 0.005, "blades": 7, "least": 0.74, "seed": 51 },
-                        "leaf": { "living": { "air": 0.24, "chlorophyll": 0.00044, "browning": 0.21, "carotenoid": 0.000091 }, "form": { "length": 0.049, "width": 0.0049, "bow": 0.004, "cup": 0.0002 } },
-                        "lift": 0.19,
-                        "turned": 0.29,
-                        "porosity": 0.36
+                        "heap": { "share": 2.18, "depth": 0.00125, "blades": 7, "seed": 3, "clustering": { "reach": [0.185, 0.185, 0], "contrast": 0.49 }, "draping": 0.45 },
+                        "leaf": {
+                            "form": { "length": 0.052, "width": 0.0037, "bow": 0.008, "cup": 0.000115 },
+                            "living": { "air": 0.108, "chlorophyll": 0.00054, "browning": 0.43, "carotenoid": 0.000024, "anthocyanin": 0.00003 },
+                            "young": { "air": 0.29, "chlorophyll": 0.00021, "browning": 0.258, "carotenoid": 0.000014, "anthocyanin": 0.000022 },
+                            "upper": { "roughness": 0.82 },
+                            "lower": { "roughness": 0.82 },
+                            "wood": { "air": 0.183, "chlorophyll": 0.000367, "browning": 0.267, "carotenoid": 0.000016, "anthocyanin": 0.000021 },
+                            "youth": 0.92
+                        },
+                        "lift": 0.054
                     }
+                }
+            },
+            {
+                "stage": "material_litter",
+                "base": "straw",
+                "debris": {
+                    "straw": { "heap": { "share": 0.147, "depth": 0.00045, "clustering": { "contrast": 1.19 }, "draping": 0.78 }, "piece": { "length": 0.059, "width": 0.027, "thickness": 0.00045, "tilt": 0.017 }, "matrix": { "body": { "roughness": 0.83 } }, "color": [[0, [0.184, 0.117, 0.069]]], "variety": 0.53 }
                 }
             }
         ]
@@ -130,30 +247,31 @@
         "reference": "Grass 3_Textures",
         "width": 2,
         "formed": [
-            { "stage": "material_bed", "base": "loose_earth", "fines": { "body": { "color": [0.066, 0.037, 0.018] }, "relief": 0.00064, "pitch": 0.009, "speckle": 0.26 }, "stones": { "exposure": { "recess": 0.001 } } },
-            { "stage": "material_litter", "base": "straw", "debris": { "straw": { "heap": { "share": 0.094, "depth": 0.0015 } } } },
+            { "stage": "material_bed", "base": "silt", "fines": { "body": { "color": [0.031, 0.026, 0.011] }, "pitch": 0.0065, "relief": 0.00091, "mottle": 0.22, "patch": 0.19, "speckle": 0.18 }, "swell": { "amplitude": 0.0034, "wavelength": 0.44, "finest": 0.015 } },
             {
                 "stage": "material_litter",
                 "base": "grass",
-                "age": 0.09,
                 "leaves": {
                     "blade": {
-                        "heap": { "share": 2.8, "depth": 0.002, "clustering": { "reach": [0.148, 0.148, 0], "contrast": 0.31 }, "blades": 11, "least": 0.65 },
-                        "leaf": { "form": { "length": 0.033, "width": 0.0047, "bow": 0.0042, "cup": 0.00027 }, "living": { "chlorophyll": 0.00067, "air": 0.169, "browning": 0.25, "anthocyanin": 0.000013 }, "young": { "chlorophyll": 0.00033, "air": 0.184, "browning": 0.133, "anthocyanin": 0.000013 } },
-                        "lift": 0.21,
-                        "porosity": 0.26,
-                        "variety": 1.32,
-                        "turned": 0.49
-                    },
-                    "[1]": {
-                        "name": "shoots",
-                        "base": "ryegrass",
-                        "heap": { "share": 0.812, "depth": 0.002, "blades": 7, "least": 0.74, "seed": 51 },
-                        "leaf": { "living": { "air": 0.24, "chlorophyll": 0.00044, "browning": 0.21, "carotenoid": 0.000091 }, "form": { "length": 0.049, "width": 0.0049, "bow": 0.004, "cup": 0.0002 } },
-                        "lift": 0.19,
-                        "turned": 0.29,
-                        "porosity": 0.36
+                        "heap": { "share": 2.7, "depth": 0.0032, "blades": 6, "seed": 19, "clustering": { "reach": [0.075, 0.075, 0], "contrast": 0.41 }, "draping": 0.45 },
+                        "leaf": {
+                            "form": { "length": 0.029, "width": 0.0046, "bow": 0.005, "cup": 0.000131 },
+                            "living": { "air": 0.078, "chlorophyll": 0.00052, "browning": 0.37, "carotenoid": 0.000024, "anthocyanin": 0.00003 },
+                            "young": { "air": 0.255, "chlorophyll": 0.000195, "browning": 0.222, "carotenoid": 0.000014, "anthocyanin": 0.000022 },
+                            "upper": { "roughness": 0.77 },
+                            "lower": { "roughness": 0.77 },
+                            "wood": { "air": 0.16, "chlorophyll": 0.000354, "browning": 0.229, "carotenoid": 0.000016, "anthocyanin": 0.000021 },
+                            "youth": 0.92
+                        },
+                        "lift": 0.169
                     }
+                }
+            },
+            {
+                "stage": "material_litter",
+                "base": "straw",
+                "debris": {
+                    "straw": { "heap": { "share": 0.023, "depth": 0.00045, "clustering": { "contrast": 1.19 }, "draping": 0.78 }, "piece": { "length": 0.038, "width": 0.033, "thickness": 0.00045, "tilt": 0.017 }, "matrix": { "body": { "roughness": 0.83 } }, "color": [[0, [0.129, 0.085, 0.041]]], "variety": 0.53 }
                 }
             }
         ]
@@ -164,31 +282,30 @@
         "width": 1,
         "source": "Width estimated in the reference study",
         "formed": [
-            { "stage": "material_bed", "base": "loose_earth", "fines": { "body": { "color": [0.066, 0.037, 0.018] }, "relief": 0.00064, "pitch": 0.009, "speckle": 0.26 }, "stones": { "exposure": { "recess": 0.001 } } },
-            { "stage": "material_litter", "base": "straw", "debris": { "straw": { "heap": { "share": 0.094, "depth": 0.0015 } } } },
+            { "stage": "material_bed", "base": "silt", "fines": { "body": { "color": [0.079, 0.074, 0.014] }, "pitch": 0.01, "relief": 0.00059, "mottle": 0.25, "patch": 0.14, "speckle": 0.18 }, "swell": { "amplitude": 0.00066, "wavelength": 0.44, "finest": 0.018 } },
             {
                 "stage": "material_litter",
                 "base": "grass",
-                "age": 0.32,
                 "leaves": {
                     "blade": {
-                        "heap": { "share": 2.73, "depth": 0.006, "clustering": { "reach": [0.148, 0.148, 0], "contrast": 0.31 }, "blades": 11, "least": 0.65 },
-                        "leaf": { "form": { "length": 0.061, "width": 0.0047, "bow": 0.0042, "cup": 0.00027 }, "living": { "chlorophyll": 0.00051, "air": 0.169, "browning": 0.25, "anthocyanin": 0.000013 }, "young": { "chlorophyll": 0.00033, "air": 0.184, "browning": 0.133, "anthocyanin": 0.000013 } },
-                        "lift": 0.21,
-                        "porosity": 0.26,
-                        "variety": 1.32,
-                        "turned": 0.49
-                    },
-                    "[1]": {
-                        "name": "shoots",
-                        "base": "ryegrass",
-                        "heap": { "share": 0.792, "depth": 0.006, "blades": 7, "least": 0.74, "seed": 51 },
-                        "leaf": { "living": { "air": 0.24, "chlorophyll": 0.00044, "browning": 0.21, "carotenoid": 0.000091 }, "form": { "length": 0.049, "width": 0.0049, "bow": 0.004, "cup": 0.0002 } },
-                        "lift": 0.19,
-                        "turned": 0.29,
-                        "porosity": 0.36
+                        "heap": { "share": 2.86, "depth": 0.00066, "blades": 8, "seed": 5, "clustering": { "reach": [0.094, 0.094, 0], "contrast": 0.37 } },
+                        "leaf": {
+                            "form": { "length": 0.042, "width": 0.0037, "bow": 0.0074, "cup": 0.0000896 },
+                            "living": { "air": 0.133, "chlorophyll": 0.00059, "browning": 0.14 },
+                            "young": { "air": 0.418, "chlorophyll": 0.000174, "browning": 0.084, "carotenoid": 0.000051 },
+                            "upper": { "roughness": 0.78 },
+                            "lower": { "roughness": 0.78 },
+                            "wood": { "air": 0.26, "chlorophyll": 0.000258, "browning": 0.0868 },
+                            "youth": 0.92
+                        },
+                        "lift": 0.035
                     }
                 }
+            },
+            {
+                "stage": "material_litter",
+                "base": "straw",
+                "debris": { "straw": { "heap": { "share": 0.117, "depth": 0.00024, "clustering": { "contrast": 1.4 }, "draping": 0.72 }, "piece": { "length": 0.041, "width": 0.048, "thickness": 0.00045, "tilt": 0.017 }, "matrix": { "body": { "roughness": 0.83 } }, "color": [[0, [0.238, 0.187, 0.094]]] } }
             }
         ]
     }
