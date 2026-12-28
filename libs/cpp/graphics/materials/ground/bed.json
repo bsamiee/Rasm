@@ -178,6 +178,25 @@
             },
             "source": "studies/evidence/masonry/ground.md [03]: stones to 20 mm in 5 to 20 percent of clay"
         },
+        "stony_earth": {
+            "base": "hoggin",
+            "synonyms": ["pit run", "stony soil", "glacial earth", "dug earth"],
+            "stones": {
+                "aggregate": {
+                    "packing": {
+                        "grading": {
+                            "sieves": [{ "opening": 0.056, "passing": 1.0 }, { "opening": 0.04, "passing": 0.945 }, { "opening": 0.0315, "passing": 0.821 }, { "opening": 0.02, "passing": 0.476 }, { "opening": 0.014, "passing": 0.331 }, { "opening": 0.01, "passing": 0.249 }, { "opening": 0.005, "passing": 0.119 }, { "opening": 0.0025, "passing": 0.023 }, { "opening": 0.002 }]
+                        },
+                        "shape": "crushed",
+                        "volume": 0.5,
+                        "seed": 121
+                    },
+                    "parts": [{ "name": "sandstone" }, { "name": "quartz" }, { "name": "ironstone" }, { "name": "crumb", "kind": "clod", "share": 1.2, "fining": 0.8 }]
+                },
+                "exposure": { "cut": 0.0, "recess": 0.006, "residue": 0.95 }
+            },
+            "source": "Mean of eight sieve curves over 2 mm, Photogranulometry v1.0, https://doi.org/10.20383/103.01316, whose finer third is the bed. Its soils dried with their own dust over every stone and crumb, all but the sharpest corners. How much it covers, the share of crumbs and the color are estimates"
+        },
         "desert_pavement": {
             "base": "compacted_gravel",
             "fines": { "body": { "color": [0.536, 0.402, 0.259], "roughness": 0.94, "hardness": 0.18 }, "pitch": 0.002, "relief": 0.0002, "hurst": 0.74, "speckle": 0.06, "mottle": 0.06, "porosity": 0.42, "seed": 69 },
