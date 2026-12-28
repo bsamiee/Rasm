@@ -192,6 +192,8 @@ auto blank(const Definition& definition) -> Record;
 
 auto node_of(const Catalog& catalog, const Record& record, const std::string& place, const Numbering& numbering) -> std::expected<Node, Refusal>;
 
+auto rows_of(std::span<const Record> rows, const std::string& place, const Numbering& numbering) -> std::expected<Record_bytes, Refusal>;
+
 auto json_of(const Step& step) -> glz::generic;
 
 auto json_of(const field_control& control, const Source& source) -> glz::generic;

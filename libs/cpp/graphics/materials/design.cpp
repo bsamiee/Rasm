@@ -14,6 +14,7 @@
 #include <set>
 #include <span>
 #include <string_view>
+#include <tuple>
 #include <utility>
 
 #include "data/outcomes/borrowed.hpp"
@@ -49,6 +50,11 @@ struct Laying {
 struct Spot {
     std::reference_wrapper<Step> step;
     std::size_t used;
+};
+
+struct Member {
+    const material_parameter* parameter;
+    std::size_t offset;
 };
 
 struct Change {
@@ -1108,6 +1114,67 @@ struct Editor {
     }
 };
 
+// --- [GIVEN]
+
+auto member_at(const Definition& definition, std::span<const std::string> steps, std::size_t offset) -> std::optional<Member> {
+    const auto& parameters = definition.parameters;
+    const auto found =
+        steps.empty() ? parameters.end() : std::ranges::find(parameters, std::string_view{steps.front()}, [](const material_parameter& held) static { return std::string_view{held.name}; });
+    const auto deeper = [&] {
+        const auto* const part = definition.parts[static_cast<std::size_t>(found - parameters.begin())];
+        const auto index = found->count > 0U && steps.size() > 1U ? index_of(steps[1]) : std::nullopt;
+        const auto rest = steps.subspan(index ? 2U : 1U);
+        const bool inside = part != nullptr && found->kind == material_parameter_kind_part && index.value_or(0U) < std::max(1U, found->count);
+        return rest.empty() ? std::optional{Member{.parameter = &*found, .offset = offset + found->offset}}
+               : inside     ? member_at(*part, rest, offset + found->offset + index.value_or(0U) * part->size)
+                            : std::nullopt;
+    };
+    return found != parameters.end() ? deeper() : std::nullopt;
+}
+
+auto succeeding(Record_bytes before, Record_bytes next) -> Record_bytes {
+    const auto follow = [&](std::vector<field_control>& controls, std::vector<std::size_t>& targets) {
+        std::ranges::for_each(targets | std::views::filter([](std::size_t target) static { return target != 0U; }), [&](std::size_t& target) {
+            next.lists.push_back(std::move(before.lists[target - 1U]));
+            target = next.lists.size();
+        });
+        return std::pair{std::move(controls), std::move(targets)};
+    };
+    std::ranges::for_each(std::views::zip(before.pictures, next.pictures), [&](const auto& pair) {
+        const auto& [prior, later] = pair;
+        auto slot = got<field_picture_slot>(next.at(later.at));
+        slot.texture = slot.texture != nullptr ? slot.texture : got<field_picture_slot>(before.at(prior.at)).texture;
+        put(next.at(later.at), slot);
+    });
+    std::tie(next.controls, next.control_lists) = follow(before.controls, before.control_lists);
+    std::tie(next.held, next.held_lists) = follow(before.held, before.held_lists);
+    next.linked();
+    return next;
+}
+
+auto supply_rows(Record_bytes& held, std::size_t offset, Record_bytes rows, std::size_t count) -> void {
+    const auto link = std::ranges::find_if(held.links, [&](const List_link& known) { return known.block == 0U && known.offset == offset; });
+    const auto target = link != held.links.end() ? link->target : held.lists.size() + 1U;
+    held.links.insert(held.links.end(), link != held.links.end() ? 0U : 1U, List_link{.block = 0U, .offset = offset, .target = target});
+    held.lists.resize(std::max(held.lists.size(), target));
+    held.lists[target - 1U] = std::move(rows.record);
+    const auto slots = std::views::zip(held.pictures, held.texts)
+                       | std::views::filter([&](const auto& pair) { return std::get<0>(pair).at.list != target; })
+                       | std::ranges::to<std::vector<std::pair<Picture_slot, std::string>>>();
+    held.pictures.assign_range(slots | std::views::keys);
+    held.texts.assign_range(slots | std::views::values);
+    std::erase_if(held.links, [&](const List_link& known) { return known.block == target; });
+    const auto base = held.lists.size();
+    const auto block = [&](std::size_t list) { return list == 0U ? target : base + list; };
+    held.lists.append_range(rows.lists | std::views::as_rvalue);
+    held.texts.append_range(rows.texts | std::views::as_rvalue);
+    held.links.append_range(rows.links | std::views::transform([&](const List_link& known) { return List_link{.block = block(known.block), .offset = known.offset, .target = base + known.target}; }));
+    held.pictures.append_range(
+        rows.pictures | std::views::transform([&](const Picture_slot& known) { return Picture_slot{.place = known.place, .at = {.list = block(known.at.list), .offset = known.at.offset}}; }));
+    put(held.at({.offset = offset + sizeof(void*)}), static_cast<std::uint32_t>(count));
+    held.linked();
+}
+
 // --- [CHANGES]
 
 auto differences(const glz::generic& one, const glz::generic& other, const std::string& place, std::vector<std::string>& made) -> void {
@@ -1168,29 +1235,58 @@ auto bound(const material_design& design, std::span<void* _Nullable const> textu
                  });
 }
 
-auto composed(const Catalog& catalog, std::span<const material_node> fields) -> std::expected<std::vector<Node>, Refusal> {
-    const auto numbers = std::views::indices(fields.size()) | std::views::transform([](std::size_t index) static { return std::to_string(index + 1U); }) | std::ranges::to<std::vector>();
-    const auto number = [&](const Source& held) { return static_cast<std::size_t>(std::ranges::find(numbers, held.name) - numbers.begin()); };
+auto composed(const Catalog& catalog, Built made, std::span<const material_node> given) -> std::expected<Built, Refusal> {
+    const auto numbers = std::views::indices(given.size()) | std::views::transform([](std::size_t index) static { return std::to_string(index + 1U); }) | std::ranges::to<std::vector>();
+    const auto place_in = [](const material_node& node) static { return std::string{node.place != nullptr ? node.place : ""}; };
+    const auto entry = [&](const Source& held) -> const material_node& { return given[static_cast<std::size_t>(std::ranges::find(numbers, held.name) - numbers.begin())]; };
     const Numbering numbering{
-        .field = [&](const Source& held, const std::string&) { return std::expected<std::uint32_t, Refusal>{static_cast<std::uint32_t>(number(held) + 1U)}; },
+        .field = [&](const Source& held, const std::string& place) -> std::expected<std::uint32_t, Refusal> {
+            const auto known = std::ranges::find(made.fields, place_in(entry(held)), &Node::place);
+            return known != made.fields.end() ? std::expected<std::uint32_t, Refusal>{static_cast<std::uint32_t>(known - made.fields.begin() + 1)}
+                                              : refused(material_refusal_unfit, place, std::format("follows \"{}\", no field of the design", place_in(entry(held))));
+        },
         .surface = [](const std::string&, const std::string&) static { return std::expected<std::uint32_t, Refusal>{0U}; },
-        .even = [&](const Source& held) { return std::string_view{fields[number(held)].stage} == constant_field; },
+        .even = [&](const Source& held) { return std::string_view{entry(held).stage} == constant_field; },
     };
-    return data::outcomes::traverse(std::views::indices(fields.size()), [&](std::size_t index) {
-        const auto& node = fields[index];
-        const auto place = node.place != nullptr ? std::string{node.place} : indexed("fields", index);
-        const Importer reader{.catalog = catalog, .added = std::span{numbers}.first(index)};
-        const auto keep = [&](const Step& step) {
-            return step.record.definition->role != material_role_field ? refused(material_refusal_unfit, place, std::format("is {}, no field", node.stage))
-                   : node.before > index || node.second > index        ? refused(material_refusal_malformed, place, "reads a field after it")
-                                                                       : node_of(catalog, step.record, place, numbering).transform([&](Node made) {
-                                                                      made.before = node.before;
-                                                                      made.second = node.second;
-                                                                      return made;
-                                                                         });
+    const Importer reader{.catalog = catalog, .added = numbers};
+    const auto replace = [&](Node& held, const material_node& node, const std::string& place) {
+        return reader.step(node, place).and_then([&](const Step& step) {
+            return step.record.definition->name != held.stage
+                       ? refused(material_refusal_unfit, place, std::format("is a {}, and a {} was given", held.stage, node.stage))
+                       : node_of(catalog, step.record, place, numbering).transform([&](Node next) { held.made = succeeding(std::move(held.made), std::move(next.made)); });
+        });
+    };
+    const auto supply = [&](const material_node& node, const std::string& place) -> std::expected<void, Refusal> {
+        const auto part = catalog.record(node.stage);
+        const auto stride = part ? part->size : 1UZ;
+        const auto lies = [&](const Node& held) { return place.starts_with(held.place + "."); };
+        const auto owners = std::views::concat(made.nodes, made.fields) | std::views::filter(lies) | std::views::transform([](Node& held) static { return &held; }) | std::ranges::to<std::vector>();
+        const auto owner = std::ranges::max_element(owners, {}, [](const Node* held) static { return held->place.size(); });
+        const auto spot = owner != owners.end() ? member_at(*catalog.record((*owner)->stage), tokens(std::string_view{place}.substr((*owner)->place.size() + 1U)), 0U) : std::nullopt;
+        const auto fill = [&] {
+            const auto bytes = viewed(static_cast<const std::byte*>(node.record), node.size);
+            return data::outcomes::traverse(std::views::indices(bytes.size() / stride), [&](std::size_t index) {
+                return reader.step({.stage = node.stage, .record = bytes.subspan(index * stride).data(), .size = stride}, indexed(place, index)).transform([](Step step) static {
+                    return std::move(step.record);
+                });
+            }).and_then([&](const std::vector<Record>& rows) {
+                  return rows_of(rows, place, numbering);
+              }).transform([&](Record_bytes rows) { supply_rows((*owner)->made, spot->offset, std::move(rows), bytes.size() / stride); });
         };
-        return reader.step(node, place).and_then(keep);
-    });
+        return !spot ? refused(material_refusal_absent, place, "names no member of a stage or field of the design")
+               : (spot->parameter->flags & material_parameter_flags_supplied) == 0U || spot->parameter->kind != material_parameter_kind_rows
+                   ? refused(material_refusal_unfit, place, "is no list its caller supplies")
+               : std::string_view{spot->parameter->part} != node.stage ? refused(material_refusal_unfit, place, std::format("lists {}, and {} was given", spot->parameter->part, node.stage))
+               : node.size % stride != 0U                              ? refused(material_refusal_malformed, place, std::format("holds {} bytes, no whole number of {}", node.size, node.stage))
+                                                                       : fill();
+    };
+    return each(given, [&](const material_node& node) -> std::expected<void, Refusal> {
+        const auto place = place_in(node);
+        const auto held = std::ranges::find(made.fields, place, &Node::place);
+        return place.empty()               ? refused(material_refusal_malformed, {}, std::format("was given a {} without its place", node.stage))
+               : held != made.fields.end() ? replace(*held, node, place)
+                                           : supply(node, place);
+    }).transform([&] { return std::move(made); });
 }
 
 }

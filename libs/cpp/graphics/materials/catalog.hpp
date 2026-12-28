@@ -53,6 +53,18 @@ struct List_link {
 };
 
 struct Record_bytes {
+    Record_bytes() = default;
+
+    Record_bytes(const Record_bytes& other);
+
+    Record_bytes(Record_bytes&&) = default;
+
+    auto operator=(const Record_bytes& other) -> Record_bytes& { return *this = Record_bytes{other}; }
+
+    auto operator=(Record_bytes&&) -> Record_bytes& = default;
+
+    ~Record_bytes() = default;
+
     std::vector<std::byte> record{};
     std::deque<std::vector<std::byte>> lists{};
     std::deque<std::string> texts{};
@@ -61,6 +73,9 @@ struct Record_bytes {
     std::vector<field_control> controls{};
     std::vector<std::size_t> control_lists{};
     std::vector<field_control> held{};
+    std::vector<std::size_t> held_lists{};
+
+    auto linked() -> void;
 
     auto at(const Address& place) [[clang::lifetimebound]] -> std::span<std::byte>;
     auto at(const Address& place) const [[clang::lifetimebound]] -> std::span<const std::byte>;

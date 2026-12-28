@@ -142,6 +142,39 @@ auto channel_of(std::deque<std::string>& texts, const glz::generic& row) -> mate
 
 // --- [GRAPHS]
 
+Record_bytes::Record_bytes(const Record_bytes& other)
+    : record{other.record},
+      lists{other.lists},
+      texts{other.texts},
+      links{other.links},
+      pictures{other.pictures},
+      controls{other.controls},
+      control_lists{other.control_lists},
+      held{other.held},
+      held_lists{other.held_lists} {
+    linked();
+}
+
+auto Record_bytes::linked() -> void {
+    const auto follow = [&](std::vector<field_control>& rows, const std::vector<std::size_t>& targets) {
+        std::ranges::for_each(std::views::zip(rows, targets), [&](const auto& pair) {
+            const auto& [control, target] = pair;
+            const void* const first = target != 0U ? lists[target - 1U].data() : nullptr;
+            control.response.knots.first = static_cast<const field_knot*>(first);
+        });
+    };
+    std::ranges::for_each(links, [&](const List_link& link) {
+        const void* const first = lists[link.target - 1U].data();
+        put(at({.list = link.block, .offset = link.offset}), first);
+    });
+    std::ranges::for_each(std::views::zip(pictures, texts), [&](const auto& pair) {
+        const auto& [slot, path] = pair;
+        put(at({.list = slot.at.list, .offset = slot.at.offset + __builtin_offsetof(field_picture_slot, path)}), path.c_str());
+    });
+    follow(controls, control_lists);
+    follow(held, held_lists);
+}
+
 auto Record_bytes::at(const Address& place) -> std::span<std::byte> { return std::span{place.list == 0U ? record : lists[place.list - 1U]}.subspan(place.offset); }
 
 auto Record_bytes::at(const Address& place) const -> std::span<const std::byte> { return std::span{place.list == 0U ? record : lists[place.list - 1U]}.subspan(place.offset); }

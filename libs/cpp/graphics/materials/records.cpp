@@ -1035,7 +1035,7 @@ struct Writer {
                 return knots(follower.response, parameter, follower.lanes, joined(spot, "knots")).transform([&](const std::vector<field_knot>& rows) {
                     const auto bytes = std::as_bytes(std::span{rows});
                     const void* const first = rows.empty() ? nullptr : made.lists.emplace_back(bytes | std::ranges::to<std::vector>()).data();
-                    made.control_lists.insert(made.control_lists.end(), follower.follows ? 1U : 0U, rows.empty() ? 0UZ : made.lists.size());
+                    (follower.follows ? made.control_lists : made.held_lists).push_back(rows.empty() ? 0UZ : made.lists.size());
                     (follower.follows ? made.controls : made.held)
                         .push_back({
                             .response =
@@ -1102,7 +1102,7 @@ struct Writer {
             };
             const auto picture = [&](const Picture& slot) {
                 const auto& text = made.texts.emplace_back(slot.path);
-                put(made.at(own), field_picture_slot{.texture = slot.texture, .path = text.c_str(), .content = slot.content, .reserved = 0U});
+                put(made.at(own), field_picture_slot{.texture = slot.texture, .path = text.c_str(), .content = slot.content, .slot = 0U});
                 made.pictures.push_back({.place = spot, .at = own});
                 return std::expected<void, Refusal>{};
             };
@@ -1791,6 +1791,15 @@ auto node_of(const Catalog& catalog, const Record& record, const std::string& pl
                 .stated = stated_in(record),
             };
         });
+    });
+}
+
+auto rows_of(std::span<const Record> rows, const std::string& place, const Numbering& numbering) -> std::expected<Record_bytes, Refusal> {
+    const auto stride = rows.empty() ? 0UZ : rows.front().definition->size;
+    Writer writer{.numbering = numbering};
+    writer.made.record.resize(rows.size() * stride);
+    return each(std::views::indices(rows.size()), [&](std::size_t index) { return writer.record(rows[index], indexed(place, index), {.offset = index * stride}, {}, nullptr); }).transform([&] {
+        return std::move(writer.made);
     });
 }
 
