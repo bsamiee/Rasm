@@ -203,7 +203,7 @@ def _rendered(
                 for cycles in struct_at(scene, ("cycles",), bpy.types.PropertyGroup).to_list():
                     temporary(scope, cycles, samples=item.field_samples, use_adaptive_sampling=False, film_exposure=1.0, sample_clamp_direct=0.0, sample_clamp_indirect=0.0)
             route = field_tree(scope, source) if isinstance(source, ShaderField) else Ok(source)
-            routed = route.bind(lambda binding: completed(route_signal(scope, tree, material, binding, ports, name) for material, tree in sampled.items()))
+            routed = route.bind(lambda binding: completed(route_signal(scope, tree, material, binding, ports, name, displaced=item.displaced) for material, tree in sampled.items()))
             if isinstance(routed, Error):
                 return routed
         for tree, node in targets:

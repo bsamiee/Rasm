@@ -1,12 +1,12 @@
 """Bake passes, shader signals and projection settings."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import NotRequired, TYPE_CHECKING, TypedDict
 
 import bpy
 import msgspec
 
-from rasm.nodes.expressions.terms import Term
+from rasm.nodes.expressions.terms import Scalar, Term
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -14,7 +14,7 @@ if TYPE_CHECKING:
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Signal = bpy.types.NodeSocket | Channel | tuple[Channel, Channel, Channel]
-type Source = rna_enums.BakePassTypeItems | ShaderField | Normals | Mapping[bpy.types.Material, Signal]
+type Source = rna_enums.BakePassTypeItems | ShaderField | Normals | Closures | Displacement | Mapping[bpy.types.Material, Signal]
 
 
 class Channel(msgspec.Struct, frozen=True, kw_only=True):
@@ -35,6 +35,20 @@ class ShaderField(msgspec.Struct, frozen=True, kw_only=True):
     """A shader term evaluated on all sampled material slots."""
 
     value: Term
+
+
+class Closures(msgspec.Struct, frozen=True, kw_only=True):
+    """Three values of every closure of the sampled materials, each closure giving its own from the inputs it is wired to.
+
+    The shaders that mix and add closures weigh the values as they weigh the closures. An input holds
+    its number, or an expression where something is linked to it, and `None` where it has neither.
+    """
+
+    lanes: Callable[[bpy.types.Node, Mapping[str, Term]], tuple[Scalar, Scalar, Scalar]]
+
+
+class Displacement(msgspec.Struct, frozen=True, kw_only=True):
+    """The offset each sampled material asks of the mesh, in scene units along the axes of the world, 0 without one."""
 
 
 class Projection(msgspec.Struct, frozen=True, kw_only=True):
@@ -58,8 +72,10 @@ class Bake(msgspec.Struct, frozen=True, kw_only=True):
     Deterministic fields sample once to avoid accumulating identical float32
     values. Increase `field_samples` for stochastic nodes such as occlusion.
     Native passes retain the scene's sample count.
-    An unset margin or pass filter inherits the scene setting. Clearing affects
-    every tile. Cycles uses Extend margins for tangent normals and UV passes.
+    `displaced` keeps the mesh as the materials displace it while a field is
+    baked. Turn it off for the shape before displacement, as rays that measure
+    the object need. An unset margin or pass filter inherits the scene setting.
+    Clearing affects every tile. Cycles uses Extend margins for tangent normals and UV passes.
     """
 
     image: bpy.types.Image | tuple[int, int]
@@ -72,6 +88,7 @@ class Bake(msgspec.Struct, frozen=True, kw_only=True):
     pass_filter: "frozenset[rna_enums.BakePassFilterTypeItems] | None" = None
     is_data: bool = True
     field_samples: int = 1
+    displaced: bool = True
 
     @property
     def kind(self) -> "rna_enums.BakePassTypeItems":
@@ -79,7 +96,7 @@ class Bake(msgspec.Struct, frozen=True, kw_only=True):
         match self.source:
             case Normals():
                 return "NORMAL"
-            case None | ShaderField() | Mapping():
+            case None | ShaderField() | Closures() | Displacement() | Mapping():
                 return "EMIT"
             case native:
                 return native
@@ -97,4 +114,4 @@ class BakeOptions(TypedDict):
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Bake", "BakeOptions", "Channel", "Normals", "Projection", "ShaderField", "Signal", "Source"]
+__all__ = ["Bake", "BakeOptions", "Channel", "Closures", "Displacement", "Normals", "Projection", "ShaderField", "Signal", "Source"]
