@@ -61,20 +61,15 @@ const gathered = (shaders: readonly { readonly unit: string; readonly findings: 
 
 const analysis = Effect.fnUntraced(function* (root: string) {
     const { capacity, xcrun, sidecar, compile, analyze } = yield* MetalCompiler(root);
-    const inspection = [import.meta.url, import.meta.resolve('#/executors/analyze/air')].map((url) => hashFile(fileURLToPath(url)));
-    const inspected = Effect.fnUntraced(function* (unit: string, instructions: number, at: string) {
+    const inspection = hashObject([import.meta.url, import.meta.resolve('#/executors/analyze/air')].map((url) => hashFile(fileURLToPath(url))));
+    const inspected = Effect.fnUntraced(function* (unit: string, at: string) {
         const air = yield* xcrun(['metal-opt', '-S', at, '-o', '-']);
-        const counted = air.hasExitCode(0) ? yield* xcrun(['metal-opt', ...Air.counting], { stdin: Stream.encodeText(Stream.make(Air.native(air.stdout))) }) : air;
-        const failed = !counted.hasExitCode(0);
-        const { recursive, excess, oversized } = failed ? { recursive: [], excess: [], oversized: [] } : Air.inspect(counted.stdout, counted.stderr, instructions);
+        const stack = air.hasExitCode(0) ? yield* xcrun(['metal-opt', ...Air.passes], { stdin: Stream.encodeText(Stream.make(Air.layout(air.stdout))) }) : air;
+        const failed = !stack.hasExitCode(0);
+        const { recursive, oversized } = failed ? { recursive: [], oversized: [] } : Air.inspect(air.stdout, stack.stderr);
         const place = ({ path = unit, line = '1' }: { readonly path?: string | undefined; readonly line?: string | undefined }) => `${relative(root, resolve(root, path))}:${line}:1: error:`;
         const refused = [
             ...recursive.map((held) => ({ key: `${place(held)} recursion`, text: `${place(held)} recursion survives compilation and can exceed maxCallStackDepth. Return a scalar or vector from the fold or move the final transformation into its terminal branch.\n`, headroom: 0 })),
-            ...excess.map((held) => ({
-                key: `${place(held)} instructions`,
-                text: `${place(held)} one thread can run ${held.instructions.toLocaleString('en-US')} instructions in ${held.rounds.toLocaleString('en-US')} rounds here and ${held.entry.instructions.toLocaleString('en-US')} in all of ${held.entry.name}, above the estimated budget of ${instructions.toLocaleString('en-US')}. Bound the work per thread or split it across dispatches.\n`,
-                headroom: instructions / held.entry.instructions,
-            })),
             ...oversized.map((held) => {
                 const heading = place(held);
                 const directions = [
@@ -89,14 +84,14 @@ const analysis = Effect.fnUntraced(function* (root: string) {
                 };
             }),
         ];
-        return { text: yield* encodeFindings(failed ? diagnosed(root, unit, { text: counted.stderr, failed }) : refused), failed };
+        return { text: yield* encodeFindings(failed ? diagnosed(root, unit, { text: stack.stderr, failed }) : refused), failed };
     });
-    const check = Effect.fnUntraced(function* <S extends { readonly unit: string; readonly words: readonly string[]; readonly instructions: number; readonly textures: string | undefined }>(shader: S) {
-        const { unit, words, instructions, textures } = shader;
+    const check = Effect.fnUntraced(function* <S extends { readonly unit: string; readonly words: readonly string[]; readonly textures: string | undefined }>(shader: S) {
+        const { unit, words, textures } = shader;
         const compiled = yield* compile(unit, words, textures);
         const read = Effect.gen(function* () {
-            const [counted, analyzed] = yield* Effect.all([sidecar(compiled.at, hashObject([inspection, instructions]), inspected(unit, instructions, compiled.at)), analyze(unit, words)], { concurrency: 'unbounded' });
-            return [...(yield* decodeFindings(counted.text)), ...diagnosed(root, unit, analyzed)];
+            const [inspectedAir, analyzed] = yield* Effect.all([sidecar(compiled.at, inspection, inspected(unit, compiled.at)), analyze(unit, words)], { concurrency: 'unbounded' });
+            return [...(yield* decodeFindings(inspectedAir.text)), ...diagnosed(root, unit, analyzed)];
         });
         const findings = compiled.failed ? [] : yield* read;
         return { ...shader, reused: compiled.reused, findings: [...diagnosed(root, unit, compiled), ...findings] };
@@ -112,7 +107,6 @@ const analyzeExecutor = executor.batch(
         textures: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Workspace-relative folder of the module map and header precompiled once for every shader' }),
         groups: Schema.Array(Group).annotate({ description: 'Shader translation unit groups analyzed with their include paths' }),
         cmake: Schema.optionalKey(Schema.Struct({ tree: Schema.String, preset: Schema.NonEmptyString, units: Schema.Array(Schema.String) })).annotate({ description: 'CMake tree and preset supplying commands for selected shaders' }),
-        instructions: executor.withDefault(Schema.Finite, 21_300_000, 'Estimated per-thread AIR instruction budget. The count follows the longest path one thread can take. Groups can execute several divergent arms'),
     }).annotate({ description: 'Compiles shaders, inspects LLVM AIR, and runs Metal static analysis. Paths select shaders below them and shaders that include a file there. An explicitly named header is also analyzed in each selected reader context' }),
     (batch, { root, projectGraph, requested, parallel }) =>
         Effect.gen(function* () {
@@ -159,7 +153,7 @@ const analyzeExecutor = executor.batch(
             });
             const sources = yield* Effect.forEach(
                 batch,
-                Effect.fnUntraced(function* ({ id, options: { cmake, config, groups, instructions, textures, __unparsed__ } }) {
+                Effect.fnUntraced(function* ({ id, options: { cmake, config, groups, textures, __unparsed__ } }) {
                     const commands = cmake === undefined ? [] : yield* native(cmake);
                     const compiled = new Set(commands.map(Struct.get('unit')));
                     const folder = UndefinedOr.map(textures, (path) => resolve(root, path));
@@ -172,7 +166,7 @@ const analyzeExecutor = executor.batch(
                             return remaining.map((unit) => ({ unit, words }));
                         }),
                     );
-                    return { id, paths: __unparsed__.map((path) => relative(root, resolve(root, path))), shaders: [...commands, ...fallback.flat()].map((shader) => ({ ...shader, instructions, textures: folder })) };
+                    return { id, paths: __unparsed__.map((path) => relative(root, resolve(root, path))), shaders: [...commands, ...fallback.flat()].map((shader) => ({ ...shader, textures: folder })) };
                 }),
                 each,
             );

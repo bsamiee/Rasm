@@ -192,8 +192,8 @@ Owners in order: compiler warnings of root `CMakeLists.txt`, clang-tidy check, `
 - `AttributeMacros` in `.clang-format` lists each macro annotating the declaration after it (`MEANING`), as a blank line otherwise parts the two
 - `clang-format` takes a statement opening with `name && other` for a declaration and writes `name&& other`. Put such a condition in parentheses
 - After each successful shader compile, `nx check` runs static analysis and AIR inspection
-- AIR reports recursion, estimated instruction counts over budget, and out-of-line calls passing over 128 bytes by value, a limit this project sets
-- Measure execution time on the device, as AIR only estimates it
+- AIR inspection reports recursion and out-of-line calls that pass or return more than 128 bytes by value
+- Measure execution time on the device. A loop bound says how many iterations are possible. The input determines how many run
 - `nx run-many -t check--metal -- <path>` selects shaders below the path and shaders including a file there
 - Naming a header runs it in each distinct context that reads it
 - Ninja's compilation database supplies compiler arguments per build of each CMake shader. Swift shader groups use their package contexts

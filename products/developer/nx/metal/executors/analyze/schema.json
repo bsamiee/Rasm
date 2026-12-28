@@ -27,7 +27,6 @@
             "additionalProperties": true,
             "description": "CMake tree and preset supplying commands for selected shaders"
         },
-        "instructions": { "type": "number", "description": "Estimated per-thread AIR instruction budget. The count follows the longest path one thread can take. Groups can execute several divergent arms", "default": 21300000 },
         "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
     },
     "required": ["config", "groups"],

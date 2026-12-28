@@ -126,25 +126,6 @@ build ${unit}.air: CUSTOM_COMMAND ${unit}
 });
 const raisedThreshold = (unit: string, source: string) => native(unit, source, 'metal --config .config/metal.cfg -mllvm -inline-threshold=1000000');
 
-const swept = (rows: string, columns: string) => ({
-    'shaders/swept.metal': `#include <metal_stdlib>
-struct Record { uint count; uint inner; };
-[[gnu::always_inline]] static inline float swept(uint count, float held) { for (uint index = 0U; index < count; ++index) { held = metal::sin(held + float(index)); } return held; }
-[[kernel]] void swept_grid(constant Record& record [[buffer(0)]], device float* output [[buffer(1)]], uint at [[thread_position_in_grid]]) {
-    float held = float(at);
-    for (uint row = 0U; row < ROWS; ++row) { held = swept(COLUMNS, held); }
-    output[at] = held;
-}
-[[kernel]] void followed(const device uint* links [[buffer(0)]], device uint* output [[buffer(1)]], uint at [[thread_position_in_grid]]) {
-    uint link = at;
-    for (uint step = 0U; step < 64U && link != ~0U; ++step) { link = links[link]; }
-    output[at] = link;
-}
-`
-        .replace('ROWS', rows)
-        .replace('COLUMNS', columns),
-});
-
 const it = Workspace.it
     .extend('store', ({ scratch }) => scratch('store-'))
     .extend('analyzing', ({ workspace, store }) => {
@@ -234,14 +215,6 @@ describe('analyze executor', () => {
     });
 
     it.for([
-        { case: 'nested counts from memory that end at a constant', rows: 'metal::min(record.count, 64U)', columns: 'metal::min(metal::max(record.inner, 1U), 256U)' },
-        { case: 'a count chosen between two constants', rows: '(record.count > 1U ? 8U : 4U)', columns: '4U' },
-        { case: 'a count converted from a float before its limit', rows: 'metal::min(uint(as_type<float>(record.count)), 64U)', columns: '4U' },
-    ])('passes $case, beside a walk that ends early', async ({ rows, columns }, { analyzing }) => {
-        await expect(analyzing(swept(rows, columns))).resolves.toMatchObject({ success: true });
-    });
-
-    it.for([
         { case: 'an inlined helper passing and returning a large struct by value', files: { 'shaders/inlined.metal': INLINED_LARGE } },
         { case: 'an out-of-line helper passing large structs by thread reference', files: { 'shaders/reference.metal': REFERENCE_LARGE } },
         { case: 'an out-of-line helper at the 128-byte project limit and with vectors', files: { 'shaders/small.metal': SMALL_BOUND } },
@@ -265,8 +238,6 @@ describe('analyze executor', () => {
     it.for([
         { case: 'a shader that does not compile', files: { 'shaders/broken.metal': BROKEN }, diagnostic: /shaders\/broken\.metal:1:\d+: error: use of undeclared identifier 'undeclared'/v },
         { case: 'a recursion the compiler keeps', files: { 'shaders/recursive.metal': RECURSIVE }, diagnostic: /shaders\/recursive\.metal:1:1: error: recursion survives compilation/v },
-        { case: 'a loop whose count comes from memory', files: swept('record.count', '1U'), diagnostic: /shaders\/swept\.metal:6:1: error: one thread can run ∞ instructions/v },
-        { case: 'nested loops with a small limit each and a product no command finishes', files: swept('metal::min(record.count, 16384U)', 'metal::min(record.inner, 16384U)'), diagnostic: /shaders\/swept\.metal:6:1: error: one thread can run \d[\d,]* instructions/v },
         { case: 'an out-of-line helper taking a large struct by value', files: { 'shaders/large_param.metal': LARGE_PARAM }, diagnostic: /shaders\/large_param\.metal:3:1: error: out-of-line call passes 192 bytes by value[^\n]*const thread T&[^\n]*thread T&[^\n]*inline/v },
         { case: 'an out-of-line helper returning a large struct by value', files: { 'shaders/large_return.metal': LARGE_RETURN }, diagnostic: /shaders\/large_return\.metal:3:1: error: out-of-line call returns 208 bytes by value[^\n]*thread T&[^\n]*inline/v },
         { case: 'an out-of-line helper taking flattened structs past 128 bytes', files: { 'shaders/flattened.metal': FLATTENED_PARAMS }, diagnostic: /shaders\/flattened\.metal:3:1: error: out-of-line call passes 160 bytes by value[^\n]*const thread T&[^\n]*thread T&[^\n]*inline/v },
