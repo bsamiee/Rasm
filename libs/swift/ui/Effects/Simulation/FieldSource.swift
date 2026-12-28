@@ -24,19 +24,21 @@ internal struct FieldReading: PictureSource {
         let reading: ConcurrencyExtras.AnyHashableSendable
     }
 
-    let isMoving: Bool
+    let drivers: EffectDriver
     let cells: Int
     let kind: Kind
     private let subject: ConcurrencyExtras.AnyHashableSendable
     private let solve: @Sendable (EffectTextures, EffectFrame, inout PassGraph) throws(RenderingError) -> Field
 
     init<Source: FieldSource>(_ source: Source, _ reading: Source.Reading, cells: Int) {
-        isMoving = source.drivers.contains(.clock)
+        drivers = source.drivers
         kind = Kind(source: ObjectIdentifier(Source.self), reading: ConcurrencyExtras.AnyHashableSendable(reading))
         self.cells = cells
         subject = ConcurrencyExtras.AnyHashableSendable(Subject(source: source, reading: reading))
         solve = { textures, frame, graph throws(RenderingError) in try source.field(reading, of: textures, in: frame, into: &graph) }
     }
+
+    var isMoving: Bool { drivers.contains(.clock) }
 
     static func == (left: Self, right: Self) -> Bool { left.subject == right.subject && left.cells == right.cells }
 
@@ -52,6 +54,20 @@ extension FieldSource {
         .picture(.made(FieldReading(self, reading, cells: cells), holds: .data), unit: unit)
     }
 }
+
+extension AuthoredRecord {
+    internal var drivers: EffectDriver {
+        let asked = pictures.map { picture -> EffectDriver in
+            switch picture.source {
+            case .made(let reading as FieldReading): reading.drivers
+            case .content, .texture, .file, .image, .made: []
+            }
+        }
+        return EffectDriver(asked + (fields + controls.map(\.following.field)).map(\.drivers))
+    }
+}
+
+extension Field { public var drivers: EffectDriver { record.drivers.union(isMoving ? .clock : []) } }
 
 extension PassGraph {
     internal mutating func standing(for made: any PictureSource, in textures: EffectTextures, of frame: EffectFrame) throws(RenderingError) -> any MTLTexture {

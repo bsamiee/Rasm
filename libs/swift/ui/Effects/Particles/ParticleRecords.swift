@@ -101,6 +101,8 @@ public struct ParticleLook: Equatable, Sendable {
         record = AuthoredRecord(look, members)
     }
 
+    internal var drivers: EffectDriver { record.drivers }
+
     internal func drawn(in context: EffectContext, as space: PixelColorSpace) -> AuthoredRecord {
         colors.map { ramps in
             let inks = (ramps.isEmpty ? [[]] : ramps).map { ramp in

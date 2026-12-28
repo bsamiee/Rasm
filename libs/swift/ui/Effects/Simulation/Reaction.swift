@@ -46,7 +46,7 @@ public import SwiftUI
     public var clock: SimulationClock = SimulationClock()
     public var id: Int = 0
 
-    public var drivers: EffectDriver { .clock }
+    public var drivers: EffectDriver { EffectDriver([raised, quieted, rates, pace, grain, walls].compactMap { field in field?.drivers }).union([.clock, spots.drivers]) }
     public var authoredColors: Set<Color> { Set([primaryColor, secondaryColor].compactMap(\.self)) }
 
     public func hash(into hasher: inout Hasher) {
