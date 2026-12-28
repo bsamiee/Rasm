@@ -388,7 +388,7 @@
         },
         "weathered_board_formed_wall": {
             "synonyms": ["repaired board-formed concrete", "pointed foot of a concrete wall"],
-            "source": "The same boards, their wall mended: a foot of half a meter pointed by hand from the ground, a top ground back as far as an arm reaches down, joints that leaked and some of the torn places patched. Heights and shares of the work are designed",
+            "source": "The same boards, their wall mended: a foot of half a meter pointed by hand from the ground, a top ground back as far as an arm reaches down, joints that leaked and some of the torn places patched. The points took the foot back by 10 mm and their pits go up to 12 mm below that, by studies/evidence/masonry/cement.md, Blasted, hammered and ribbed faces. Heights and shares of the work are designed",
             "width": 2.4,
             "fields": {
                 "down": { "stage": "field_ramp", "start": [0.0, 0.0, 0.0], "end": [0.0, 1.0, 0.0] },
@@ -417,6 +417,7 @@
                 {
                     "stage": "material_dressing",
                     "base": "pointed",
+                    "depth": 0.01,
                     "place": {
                         "share": {
                             "field": "down",
