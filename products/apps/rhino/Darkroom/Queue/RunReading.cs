@@ -113,7 +113,7 @@ internal sealed record RunReading(Option<ViewRun> Work, Seq<RenderFinding> Findi
         => toHashMap(Work.ToSeq().Bind(static run => run.Jobs).Map(job => (job.Entry.Id, FramesOf(job))));
 
     internal HashMap<int, KeptGeneration> FramesOf(ViewJob job)
-        => Chosen.Find(job.Entry.Id).IfNone([]).Fold(job.Committed, static (frames, chosen) => frames.ContainsKey(chosen.Key) ? frames.SetItem(chosen.Key, chosen.Value) : frames);
+        => Chosen.Find(job.Entry.Id).IfNone([]).AsIterable().Fold(job.Committed, static (frames, chosen) => frames.TrySetItem(chosen.Key, chosen.Value));
 
     public Option<KeptGeneration> Generation(Guid entry, int moment) => JobOf(entry).Bind(job => FramesOf(job).Find(moment));
 
