@@ -32,8 +32,8 @@ typedef struct settings { const medium* layers; size_t layer_count; } settings;
 typedef struct test_world { double share; } test_world;
 typedef struct shaders { const char* path; } shaders;
 typedef struct memory { uint64_t (*room)(void*, uint64_t); void* context; } memory;
-typedef struct opening { const char* archives; uint64_t kept; memory memory; } opening;
-typedef struct test_library { uint64_t queue; uint64_t room; uint64_t kept; uint64_t shaders; } test_library;
+typedef struct opening { const char* archives; const char* shipped; uint64_t kept; memory memory; } opening;
+typedef struct test_library { uint64_t queue; uint64_t room; uint64_t kept; uint64_t shaders; uint64_t compiled; } test_library;
 
 static uint32_t living;
 static const char refusal[] = "too thick";
@@ -49,7 +49,7 @@ uint32_t test_interface_verify(uint64_t digest) { return digest == 0xfffffffffff
 
 uint32_t test_library_open(void* queue, const shaders* given, size_t count, const opening* asked, test_library** library, void** error) {
     *library = malloc(sizeof(test_library));
-    **library = (test_library){(uintptr_t)queue, asked->memory.room(asked->memory.context, 1), asked->kept, count};
+    **library = (test_library){(uintptr_t)queue, asked->memory.room(asked->memory.context, 1), asked->kept, count, asked->shipped != 0};
     return 0;
 }
 
@@ -116,7 +116,8 @@ def built(tmp_path_factory: pytest.TempPathFactory) -> Path:
     path = tmp_path_factory.mktemp("library") / "test"
     path.with_suffix(".c").write_text(SOURCE, encoding="utf-8")
     subprocess.run(("clang", "-std=c23", "-shared", "-fPIC", "-o", path.with_name("libtest.so"), path.with_suffix(".c")), check=True)
-    path.with_suffix(".metallib").touch()
+    for suffix in (".metallib", ".mtl4archive"):
+        path.with_suffix(suffix).touch()
     path.with_suffix(".json").write_bytes(listing("ffffffffffffff01"))
     return path
 
@@ -129,8 +130,8 @@ def listing(digest: str) -> bytes:
             "settings": "medium* layers; size_t layer_count",
             "shaders": "char* path",
             "memory": "void* room; void* context",
-            "opening": "char* archives; uint64_t kept; memory memory",
-            "test_library": "uint64_t queue; uint64_t room; uint64_t kept; uint64_t shaders",
+            "opening": "char* archives; char* shipped; uint64_t kept; memory memory",
+            "test_library": "uint64_t queue; uint64_t room; uint64_t kept; uint64_t shaders; uint64_t compiled",
             "test_world": "",
             "pair": "float x; float y",
         },
@@ -157,8 +158,8 @@ def listing(digest: str) -> bytes:
 
 
 def test_a_library_opens_by_its_name_on_the_queue_and_in_the_memory_it_shares(library: NativeLibrary[Queue]) -> None:
-    """Its shaders are those beside it, and it asks the queue for room and keeps what the caller said."""
-    assert to_builtins(library.read("test_library_read", library.handle)) == {"queue": 7, "room": 3, "kept": 5, "shaders": 1}
+    """Its shaders and compiled pipelines are those beside it, and it asks the queue for room and keeps what the caller said."""
+    assert to_builtins(library.read("test_library_read", library.handle)) == {"queue": 7, "room": 3, "kept": 5, "shaders": 1, "compiled": 1}
 
 
 def test_values_reach_the_layout_of_the_compiler_and_handles_end_with_their_last_holder(library: NativeLibrary[Queue]) -> None:
