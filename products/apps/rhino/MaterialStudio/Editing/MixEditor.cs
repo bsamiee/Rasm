@@ -245,17 +245,18 @@ internal sealed record Blend(MaterialControl<material_units> Units, Option<(Mate
     private IO<Unit> Matched(StudioState state, Unicolour color)
         => Matched(state, "Add a Clay", [(color, 1d)], alone: false);
 
-    internal IO<Unit> Matched(StudioState state, string label, Seq<(Unicolour Color, double Share)> wanted, bool alone)
+    internal IO<Unit> Matched(StudioState state, string label, Seq<(Unicolour Color, double Share)> wanted, bool alone, Option<WallMatch> wall = default)
         => from now in StudioState.Read(state.Document)
            from same in IO.lift(Fault.Unless(now.Identity == state.Identity, RhinoReason.Missing, state.Title))
            from finish in IO.lift(now.Finish.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFinish))))
            from kiln in IO.lift(Kiln.ToFin(Fault.Of(RhinoReason.Missing, nameof(material_clay))))
            from shares in IO.lift(alone ? Shares.Of(wanted.Map(static lot => lot.Share).Strict()) : Read(now).ToFin(Fault.Of(RhinoReason.Missing, Lots.Step)).Bind(static held => held.Added(Started)))
-           from start in IO.lift(Lotted(finish.Design, kiln, wanted.Map(static lot => lot.Color).Strict(), shares, alone))
+           from start in IO.lift(Lotted(wall.IsSome ? finish.Design.Whole() : finish.Design, kiln, wanted.Map(static lot => lot.Color).Strict(), shares, alone))
            from fitted in DesignMaterial.Forming.Match(
                Succ: _ => toSeq(Range(0, Fittings)).FoldM(start.Design, (design, _) => Fitted(state.Document, finish with { Design = design }, kiln.Clays, start.Made)),
                Fail: _ => IO.pure(start.Design)).As()
-           from written in StudioState.Source(state.Document).Write(new Commit<StudioState>(label, held => StudioState.Designed.Written(held, fitted)
+           from matched in IO.lift(() => wall.Match(Some: match => match.Applied(fitted, this, start.Made.Map(static made => made.Clay).Strict()), None: () => Fin.Succ(fitted)))
+           from written in StudioState.Source(state.Document).Write(new Commit<StudioState>(label, held => StudioState.Designed.Written(held, matched)
                .Map(next => alone ? next.With(static bench => bench with { Locked = [] }) : next)) { Selection = Some(HashSet(state.Identity)) })
            select written;
 

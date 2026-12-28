@@ -174,7 +174,7 @@ internal static class MaterialGallery {
         Row.Run<StudioState>("Mix From This Photo…", static state => state.Finish.Bind(static finish => Blend.Of(finish.Design).Find(static blend => blend.Kiln.IsSome))
             .Map(blend => PhotoLots.Ask(state, blend)).ToFin(Fault.Of(RhinoReason.Missing, nameof(Blend)))) with {
             Shown = static state => state.Gallery.Photo.IsSome && HasPhoto(state) && state.Finish.Exists(static finish => Blend.Of(finish.Design).Exists(static blend => blend.Kiln.IsSome)),
-            Help = "Makes the lots of the material in hand from the colors of the marked wall. The mortar is left out.",
+            Help = "Mark several courses and measure one known length to match the bricks, bond, mortar and grain for a repair. Without a scale, match the lots and their shares.",
         },
         Row.Change<StudioState>("Stop Looking for the Photo", static state => Asked(state, static query => query.By(None))) with { Shown = HasPhoto },
         Row.Of<StudioState, Seq<PaletteColor>>("Colors", static state => Query(state).Colors.Map(static palette => palette.Colors),
