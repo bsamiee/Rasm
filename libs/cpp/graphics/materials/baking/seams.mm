@@ -56,8 +56,8 @@ auto Seams::copies(const Tile& tile) const -> std::ptrdiff_t {
 }
 
 auto Seams::stays(const Program& earlier, std::size_t unchanged) const -> bool {
-    const auto formed = stages.program->surfaces.formed;
-    return !std::isfinite(pitch()) || (earlier.surfaces.formed == formed && unchanged >= formed);
+    const auto formed = stages.program->surfaces.graph.formed;
+    return !std::isfinite(pitch()) || (earlier.surfaces.graph.formed == formed && unchanged >= formed);
 }
 
 // --- [CLOSING]
@@ -111,7 +111,7 @@ auto Seams::find(std::uint32_t axis, metal_grid_origin cut) -> void {
     settings.margin = static_cast<std::uint32_t>(std::ceil(settings.feather / texel[axis]));
     stages.bare = true;
     std::ranges::for_each(tiles_in(Window{.size = strip}, strip, stages.side), [&](const Tile& tile) {
-        const auto formed = stages.program->surfaces.formed;
+        const auto formed = stages.program->surfaces.graph.formed;
         const id<MTLBuffer> own = across(tile, 0U, formed);
         const id<MTLBuffer> continuation = axis == 0U ? stages.form(tile, {.x = 1U}, formed) : across(tile, 1U, formed);
         auto placed = settings;
