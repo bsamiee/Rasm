@@ -29,7 +29,7 @@ public sealed record ImageLocation(string Name, Option<ReadOnlyMemory<byte>> Dat
         => new XxHash128().Text(Name).Integer(Page).Flag(reading.Values).Flag(reading.Partial)
             .Optional(reading.Layer, static (digest, layer) => digest.Text(layer))
             .Optional(Data, static (digest, data) => digest.Bytes(data.Span))
-            .Optional(Data.IsSome ? None : FileGeneration.At(Name), static (digest, stamp) => digest.Integer(stamp.Length).Integer(stamp.Created.Ticks).Integer(stamp.Written.Ticks))
+            .Optional(Data.IsSome ? None : FileStamp.At(Name), static (digest, stamp) => stamp.AppendDigest(digest))
             .GetCurrentHashAsUInt128();
 
     public static implicit operator ImageLocation(string path) => new(path);

@@ -24,7 +24,7 @@ namespace Rasm.RhinoCommon.Render.Frames;
 public sealed class FrameFile(FilePath path, Size size, Seq<EffectEntry> effects) : IRenderedFrame, IDisposable {
     private readonly AsyncSemaphore _gate = new(1);
     private FileStream? Source { get; init; }
-    private DateTime Written { get; init; }
+    private Option<FileStamp> Stamp { get; init; }
     public static FileExtension Extension { get; } = FileExtension.Create(".rimage");
     public FilePath Path { get; } = path;
     public Size Size { get; } = size;
@@ -95,7 +95,7 @@ public sealed class FrameFile(FilePath path, Size size, Seq<EffectEntry> effects
 
     public static IO<FrameFile> Open(FilePath path)
         => Scopes.Transfer(() => new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 0, FileOptions.RandomAccess), file => IO.lift(() => {
-            DateTime written = File.GetLastWriteTimeUtc(file.SafeFileHandle);
+            Fin<FileStamp> stamp = FileStamp.Of(file.SafeFileHandle, path);
             Span<byte> lead = stackalloc byte[StartMark.Length + 2 * sizeof(int)];
             file.ReadExactly(lead);
             int version = BinaryPrimitives.ReadInt32LittleEndian(lead[StartMark.Length..]);
@@ -107,7 +107,7 @@ public sealed class FrameFile(FilePath path, Size size, Seq<EffectEntry> effects
                     using MemoryOwner<byte> header = MemoryOwner<byte>.Allocate(length + trailer);
                     file.ReadExactly(header.Span);
                     return Fault.Unless(Ascii.Equals(header.Span[^BodyMark.Length..], BodyMark), RhinoReason.Missing, BodyMark)
-                        .Bind(Fin<FrameFile> (Unit _) => Decoded(path, XElement.Parse(Encoding.Unicode.GetString(header.Span[..length])), file, written));
+                        .Bind(Fin<FrameFile> (Unit _) => Decoded(path, XElement.Parse(Encoding.Unicode.GetString(header.Span[..length])), file, stamp));
                 });
         })).MapFail(error => error.IsExceptional ? Fault.Of(RhinoReason.Unreadable, path, inner: error) : error);
 
@@ -121,7 +121,7 @@ public sealed class FrameFile(FilePath path, Size size, Seq<EffectEntry> effects
         => (from entered in use(IO.liftAsync(scope => _gate.EnterAsync(scope.Token)))
             from file in Source is { } held ? IO.pure(held) : use(() => File.OpenRead(Path))
             from result in read(file)
-            from current in IO.lift(() => Fault.Unless(Source is null || File.GetLastWriteTimeUtc(file.SafeFileHandle) == Written, RhinoReason.Unreadable, Path))
+            from current in IO.lift(() => Stamp.Traverse(held => FileStamp.Of(file.SafeFileHandle, Path).Bind(now => Fault.Unless(now == held, RhinoReason.Unreadable, Path))).As())
             select result).Bracket().MapFail(error => error.IsExceptional ? Fault.Of(RhinoReason.Unreadable, Path, inner: error) : error);
 
     public void Dispose() {
@@ -131,8 +131,9 @@ public sealed class FrameFile(FilePath path, Size size, Seq<EffectEntry> effects
 
     // --- [XML]
 
-    private static Fin<FrameFile> Decoded(FilePath path, XElement xml, FileStream file, DateTime written)
-        => from size in (Value<int>(xml, "width"), Value<int>(xml, "height")).Apply(static (width, height) => new Size(width, height)).As()
+    private static Fin<FrameFile> Decoded(FilePath path, XElement xml, FileStream file, Fin<FileStamp> stamp)
+        => from stated in stamp
+           from size in (Value<int>(xml, "width"), Value<int>(xml, "height")).Apply(static (width, height) => new Size(width, height)).As()
            from sized in Fault.Unless(size is { Width: > 0, Height: > 0 } && (long)size.Width * size.Height <= System.Array.MaxLength / 4, RhinoReason.OutOfRange, size)
            from effects in Optional(xml.Element("post-effects-new")).Traverse(Stages).As().Map(static found => found.IfNone([]))
            let body = file.Position
@@ -143,7 +144,7 @@ public sealed class FrameFile(FilePath path, Size size, Seq<EffectEntry> effects
                    .Bind(plane => Fault.Unless(plane.Start >= 0 && plane.Start <= long.MaxValue - body, RhinoReason.OutOfRange, plane, index)
                        .Map(_ => (plane.Id, (At: body + plane.Start, PixelBytes: plane.Bytes)))))
            select new FrameFile(path, size, effects.Map(static row => row.Effect)) {
-               Source = file, Written = written,
+               Source = file, Stamp = stated,
                Parameters = toHashMap(effects.Map(static row => (row.Effect.Id, row.Fields))),
                Planes = toHashMap(planes),
            };

@@ -284,7 +284,7 @@ public sealed class PropertyPlane {
 
 internal sealed unsafe class MappedLanes {
     private readonly string _path;
-    private readonly (DateTime Written, long Length) _state;
+    private readonly Option<FileStamp> _stamp;
     private readonly Func<int, ReadOnlySpan<byte>> _start;
     private readonly FrozenDictionary<(MaterialProperty Property, int Lane), (ImmutableArray<long> Starts, Func<int, ReadOnlySpan<float>> Rows)> _lanes;
 
@@ -292,10 +292,10 @@ internal sealed unsafe class MappedLanes {
     internal Map<string, string> Fields { get; }
 
     internal MappedLanes(string path, Point displayOrigin, Map<string, string> fields, int width, Seq<(MaterialProperty Property, int Lane, ImmutableArray<long> Starts)> lanes) {
-        FileInfo state = new(path);
+        Option<FileStamp> stamp = FileStamp.At(path);
         using MemoryMappedFile file = MemoryMappedFile.CreateFromFile(path, FileMode.Open, mapName: null, capacity: 0L, MemoryMappedFileAccess.Read);
         MemoryMappedViewAccessor view = file.CreateViewAccessor(0L, 0L, MemoryMappedFileAccess.Read);
-        (_path, _state, DisplayOrigin, Fields) = (path, (state.LastWriteTimeUtc, state.Length), displayOrigin, fields);
+        (_path, _stamp, DisplayOrigin, Fields) = (path, stamp, displayOrigin, fields);
         _start = length => new ReadOnlySpan<byte>((byte*)view.SafeMemoryMappedViewHandle.DangerousGetHandle(), length);
         _lanes = lanes.ToFrozenDictionary(static lane => (lane.Property, lane.Lane), lane => (lane.Starts,
             (Func<int, ReadOnlySpan<float>>)(row => new ReadOnlySpan<float>((byte*)view.SafeMemoryMappedViewHandle.DangerousGetHandle() + lane.Starts[row], width))));
@@ -309,7 +309,7 @@ internal sealed unsafe class MappedLanes {
             None: () => new LaneSamples(lane, window.Location, [window], float.NegativeInfinity, float.PositiveInfinity, _lanes[(channel.Property, lane)].Rows).Measured()))]);
 
     internal bool Holds(Seq<PropertyPlane> planes)
-        => new FileInfo(_path) is { Exists: true } file && (file.LastWriteTimeUtc, file.Length) == _state
+        => _stamp.IsSome && FileStamp.At(_path) == _stamp
             && planes.Bind(static plane => toSeq(plane.Samples).Map(samples => (plane.Property, samples.Lane))).ToFrozenSet().SetEquals(_lanes.Keys);
 
     internal IO<Unit> Save(FilePath target, Seq<PropertyPlane> planes, (string Held, string Next) header) => IO.lift(() => {
