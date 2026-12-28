@@ -66,12 +66,15 @@ public sealed class DesignMaps(Func<MaterialDesign, IO<MaterialLibrary>> library
     [SupportedOSPlatform("macos")]
     private static IO<Unit> Formed(MaterialLibrary library, MaterialProgram program, LaidObject surface, PixelExtent extent, LaidChart chart, Seq<material_property> properties, Stream stream)
         => (from points in use(library.Texture(chart.Extent))
-            from shape in use(library.Texture(chart.Extent))
-            from supply in use(library.Texture(chart.Extent, lanes: 2))
-            from laid in chart.Write(new ChartRows(points.Texels<Vector4>, shape.Texels<Vector4>, supply.Texels<Vector2>))
+            from laid in chart.Write(points.Texels<Vector4>)
+            from known in chart.Known.MapM(plane => use(library.Texture(plane.Values)).Map(texture => (Plane: plane, Texture: texture)))
             from raster in use(program.Raster(new MaterialDomain.Object(new MaterialAtlas(points, surface.Texel(extent))) {
                 Instance = chart.Instance,
-                Surroundings = new() { Mesh = Some(shape), Supply = Some(supply) },
+                Surroundings = new() {
+                    Supplies = known.Map(static row => new MaterialSupply(row.Texture, row.Plane.Property) {
+                        Radius = Some(UnitsNet.Length.FromMeters(row.Plane.Radius)), Basis = material_supply_basis.@object,
+                    }).Strict(),
+                },
             }))
             from written in raster.Archive(stream, properties, s_kept)
             select written).Bracket();
