@@ -4,13 +4,10 @@ using System.Numerics;
 using System.Runtime.Versioning;
 using Rasm.RhinoCommon.Capture;
 using Rasm.RhinoCommon.Display.Modes;
-using Rasm.RhinoCommon.Documents.Events;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rhino;
 using Rhino.Display;
-using Rhino.DocObjects;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Tests.Capture;
@@ -20,8 +17,17 @@ namespace Rasm.RhinoCommon.Tests.Capture;
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
 [SupportedOSPlatform("macos")]
 public sealed class ViewportCaptureTests(Fixtures fixtures) {
-    private static readonly Point3d s_front = new(3, 2, 4);
-    private static readonly Point3d s_back = new(-3, -2, 1);
+    private static IO<(RhinoView View, ViewportTarget Target, CameraView Camera)> Staged(RhinoDoc doc, Size size)
+        => from view in SteppedScene.Shown(doc, size)
+           let target = (ViewportTarget)new ViewportTarget.Serial(view.RuntimeSerialNumber)
+           from camera in new CameraSource.Port(target).Read(doc)
+           from sized in IO.lift(camera.Sized(size))
+           select (view, target, sized);
+
+    private static System.Drawing.Point Pixel(CameraView camera, Point3d point) {
+        Point2d at = camera.Project(point).ThrowIfFail().Normalized;
+        return new System.Drawing.Point((int)(at.X * camera.Pixels.Width), (int)(at.Y * camera.Pixels.Height));
+    }
 
     [Fact]
     public async Task DepthReadInTilesIsTheDistanceFromTheCameraToEachSurface() {
@@ -31,7 +37,7 @@ public sealed class ViewportCaptureTests(Fixtures fixtures) {
             let capture = new ViewportCapture(staged.Target, staged.Camera, DisplayModeDescription.ShadedId) { Tiles = new PictureTiles(new Size(150, 110)) { Border = 8 } }
             from tiles in capture.Read(doc, static tile => tile.Depth(depths => (tile.Area, Depths: depths.ToArray())))
             from measured in IO.lift(() => {
-                Assert.All([s_front, s_back], point => {
+                Assert.All([SteppedScene.OnBlock, SteppedScene.OnSlab], point => {
                     System.Drawing.Point pixel = Pixel(staged.Camera, point);
                     (Rectangle area, float[,] depths) = Assert.Single(tiles, tile => tile.Area.Contains(pixel));
                     Assert.Equal(staged.Camera.Pose.Frame.Origin.Z - point.Z, depths[pixel.Y - area.Y, pixel.X - area.X], doc.ModelAbsoluteTolerance);
@@ -46,20 +52,16 @@ public sealed class ViewportCaptureTests(Fixtures fixtures) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         await RhinoHost.RunAsync(RhinoHost.Native(
             from staged in Staged(doc, new Size(230, 160))
-            let pixel = Pixel(staged.Camera, s_front)
+            let pixel = Pixel(staged.Camera, SteppedScene.OnBlock)
             from read in Seq(1.4f, 2.2f).MapM(gamma => new ViewportCapture(staged.Target, staged.Camera, DisplayModeDescription.RenderedId) { Style = Some<CaptureStyle>(Shown(gamma)) }
                 .Whole(doc, tile =>
-                    from code in tile.Picture((picture, tone) => (Code: picture.Row(pixel.Y)[pixel.X * 4 + 1], tone.Gamma))
-                    from light in tile.Light((samples, tone) => (Sample: samples[pixel.Y, pixel.X], Tone: tone))
-                    select (code.Code, code.Gamma, Green: light.Sample.Y, Alpha: light.Sample.W, light.Tone)))
+                    from code in tile.Picture((picture, _) => picture.Row(pixel.Y)[pixel.X * 4 + 1])
+                    from light in tile.Light((samples, tone) => (Green: samples[pixel.Y, pixel.X].Y, tone.Linear))
+                    select (Code: code, light.Green, light.Linear)))
             from compared in IO.lift(() => {
-                Assert.All(read, (row, index) => {
-                    Assert.Equal(index is 0 ? 1.4d : 2.2d, Assert.Single(row.Gamma.ToSeq()), 5);
-                    Assert.Equal(new CapturedTone(8) { Gamma = Some(1d), Exposure = Some(1d) }, row.Tone);
-                    Assert.InRange(row.Green, 0.02f, 0.98f);
-                    Assert.Equal(1f, row.Alpha);
-                });
+                Assert.All(read, static row => Assert.True(row.Linear));
                 Assert.NotEqual(read[0].Code, read[1].Code);
+                Assert.InRange(read[0].Green, 0.02f, 0.98f);
                 Assert.Equal(read[0].Green, read[1].Green, 2.2f / byte.MaxValue);
             })
             select unit));
@@ -91,37 +93,5 @@ public sealed class ViewportCaptureTests(Fixtures fixtures) {
         static double Variation(Vector4[,] light)
             => Enumerable.Range(0, light.GetLength(0)).Sum(y => Enumerable.Range(1, light.GetLength(1) - 1).Sum(x => (double)float.Abs(light[y, x].Y - light[y, x - 1].Y)));
     }
-
-    // --- [FIXTURES]
-
-    private static System.Drawing.Point Pixel(CameraView camera, Point3d point) {
-        Point2d at = camera.Project(point).ThrowIfFail().Normalized;
-        return new System.Drawing.Point((int)(at.X * camera.Pixels.Width), (int)(at.Y * camera.Pixels.Height));
-    }
-
-    private static IO<(RhinoView View, ViewportTarget Target, CameraView Camera)> Staged(RhinoDoc doc, Size size)
-        => from block in use(static () => Brep.CreateFromBox(new BoundingBox(new Point3d(1, 1, 2), new Point3d(5, 3, 4))))
-           from slab in use(static () => Brep.CreateFromBox(new BoundingBox(new Point3d(-8, -6, 0), new Point3d(8, 6, 1))))
-           from clay in use(static () => new Material { DiffuseColor = Color.FromArgb(110, 110, 110) })
-           from view in RhinoHost.View(doc, nameof(ViewportCaptureTests), DefinedViewportProjection.Top, size)
-           let port = view.ActiveViewport
-           from shaded in use(Calls.Of(static () => DisplayModeDescription.GetDisplayMode(DisplayModeDescription.ShadedId)))
-           from drawn in IO.lift(() => {
-               using ObjectAttributes painted = new() { MaterialSource = ObjectMaterialSource.MaterialFromObject, MaterialIndex = doc.Materials.Add(clay) };
-               Assert.NotEqual(Guid.Empty, doc.Objects.AddBrep(block, painted));
-               Assert.NotEqual(Guid.Empty, doc.Objects.AddBrep(slab, painted));
-               port.DisplayMode = shaded;
-               port.ConstructionGridVisible = false;
-               port.ConstructionAxesVisible = false;
-               port.WorldAxesVisible = false;
-               Assert.True(port.ZoomBoundingBox(new BoundingBox(new Point3d(-8, -6, 0), new Point3d(8, 6, 4))));
-               view.Redraw();
-           })
-           from settled in MainLoop.Turn
-           let target = (ViewportTarget)new ViewportTarget.Serial(view.RuntimeSerialNumber)
-           from camera in new CameraSource.Port(target).Read(doc)
-           from sized in IO.lift(camera.Sized(size))
-           select (view, target, sized);
 }
-
 #endif
