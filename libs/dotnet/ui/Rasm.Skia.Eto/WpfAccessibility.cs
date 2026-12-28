@@ -8,7 +8,7 @@ using Rasm.Skia.Accessibility;
 using Rasm.Skia.Input;
 using SkiaSharp;
 
-namespace Rasm.Skia.Eto.Accessibility;
+namespace Rasm.Skia.Eto;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
