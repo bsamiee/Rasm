@@ -25,9 +25,10 @@ let package = Package(
         .executableTarget(
             name: "MetalBenchmarks",
             dependencies: [
-                .product(name: "Benchmark", package: "benchmark"), .product(name: "BenchmarkSupport", package: "BenchmarkSupport"), .product(name: "Effects", package: workspaceIdentity),
-                .product(name: "EffectsLayout", package: workspaceIdentity), .product(name: "Fixtures", package: workspaceIdentity), .product(name: "Imaging", package: workspaceIdentity),
-                .product(name: "Rendering", package: workspaceIdentity), .product(name: "ShadingLayout", package: workspaceIdentity), .product(name: "VectorLayout", package: workspaceIdentity)
+                .product(name: "Benchmark", package: "benchmark"), .product(name: "BenchmarkSupport", package: "BenchmarkSupport"), .product(name: "Color", package: workspaceIdentity),
+                .product(name: "Effects", package: workspaceIdentity), .product(name: "EffectsLayout", package: workspaceIdentity), .product(name: "Fixtures", package: workspaceIdentity),
+                .product(name: "Imaging", package: workspaceIdentity), .product(name: "Rendering", package: workspaceIdentity), .product(name: "ShadingLayout", package: workspaceIdentity),
+                .product(name: "VectorLayout", package: workspaceIdentity)
             ], path: "Benchmarks/MetalBenchmarks",
             swiftSettings: [
                 .defaults,

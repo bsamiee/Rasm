@@ -37,14 +37,20 @@ private let bodies = [
 
 // --- [LIGHT]
 
+private let wash = LightingEffect.AmbientWash()
+
 private let lights = [
     EffectCase(LightingEffect.RimLight(), over: .cutout, answer: changes(light: 1.0005...1.1, detail: 0.9...1.3, touched: 0.0005...0.02)),
     EffectCase(
         LightingEffect.LayerStyles(outerGlow: .init(radius: 6, opacity: 0.65), innerGlow: .init(radius: 6, opacity: 0.25)), over: .cutout,
         answer: changes(light: 1.0005...1.1, detail: 0.9...1.3, touched: 0.002...0.05)),
     EffectCase(LightingEffect.BacklitIconTile(), over: .cutout, answer: changes(light: 1...3, detail: 0.8...1.2, touched: 0.3...0.8, balance: nil)),
-    EffectCase(LightingEffect.AmbientWash(), answer: changes(light: 0.6...1.4, detail: 0.6...1, touched: 0.8...1, balance: nil)),
-    EffectCase(LightingEffect.RadianceCascades(), answer: changes(light: 1.001...3, detail: 0.9...1.6, touched: 0.1...1)),
+    EffectCase(wash) { source, output in
+        let kept = 1 - Float(wash.intensity)
+        return changes(light: 0.75...1.4, detail: 0.7...0.8, touched: 0.8...1, balance: nil)(source, output) + [
+            Claim("share of the picture's texture under the wash", output.kept(of: source), in: (kept - 0.02)...(kept + 0.02))
+        ]
+    }, EffectCase(LightingEffect.RadianceCascades(), answer: changes(light: 1.001...3, detail: 0.9...1.6, touched: 0.1...1)),
     EffectCase(LightingEffect.IndirectLighting(), answer: changes(light: 1.001...3, detail: 0.9...1.6, touched: 0.1...1))
 ]
 
@@ -56,10 +62,17 @@ private let foils = reliefs.map { name, relief in
     EffectCase(SurfaceFinishEffect.Foil(relief: relief, stars: .foilStars), ["pattern": name], answer: changes(light: 0.7...3, detail: 0.4...4, touched: 0.2...1, balance: nil))
 }
 
+private let coat = SurfaceFinishEffect.MetallicCoat(.brushedAluminum)
+
 private let finishes = [
     EffectCase(SurfaceFinishEffect.Glitter(), answer: changes(light: 1.0001...1.8, detail: 0.95...3, touched: 0.002...0.8)),
-    EffectCase(SurfaceFinishEffect.MetallicCoat(.brushedAluminum), ["preset": "brushedAluminum"], answer: changes(light: 0.2...4, detail: 0...3, touched: 0.9...1, balance: nil)),
-    EffectCase(SurfaceFinishEffect.SpecularSweep(), answer: changes(light: 1.001...1.6, touched: 0.02...0.95, balance: nil)),
+    EffectCase(coat, ["preset": "brushedAluminum"]) { source, output in
+        let kept = 1 - coat.highlightStrength
+        return [
+            Claim("share of the picture's texture under the coat", output.kept(of: source), in: (kept - 0.02)...(kept + 0.02)),
+            Claim("light of the coat", (output.light - kept * source.light) / coat.highlightStrength, in: 0.02...3)
+        ]
+    }, EffectCase(SurfaceFinishEffect.SpecularSweep(), answer: changes(light: 1.001...1.6, touched: 0.02...0.95, balance: nil)),
     EffectCase(SurfaceFinishEffect.PointGlare(), answer: changes(light: 1.0001...1.2, detail: 0.9...1.2, touched: 0.001...0.4))
 ]
 

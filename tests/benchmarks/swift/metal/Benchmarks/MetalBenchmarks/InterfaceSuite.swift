@@ -5,7 +5,6 @@ internal import Effects
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
 internal import SwiftUI
-internal import simd
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -54,7 +53,7 @@ internal func registerInterface() {
             return try await LumaProbe(sensor: sensor, textures: resolution.preparedSources(on: device), sampling: row.sampling)
         }?.afterMeasuring(LumaProbe.self) { probe in
             func luminance(of step: Int) async throws(any Error) -> Claim {
-                let expected = simd_dot(try Picture(probe.textures[step]).mean(), SIMD4(0.2126, 0.7152, 0.0722, 0))
+                let expected = try Picture(probe.textures[step]).mean().rgb.luminance
                 let measured = try await probe.sensor.measureLuminance(of: probe.textures[step], sampling: probe.sampling)
                 return Claim("luminance of picture \(step)", measured.map { value in Float(value) } ?? .nan, in: (expected - row.tolerance)...(expected + row.tolerance))
             }
