@@ -31,7 +31,7 @@ internal sealed class VectorRows {
     private const int LevelSteps = 1 << 8;
 
     private static readonly vector_node s_plain = new() { transform = Matrix3x2.Identity, opacity = 1f };
-    private static readonly vector_group s_open = new() { clip = VectorTypes.vector_none, mask_backdrop = Vector4.UnitW };
+    private static readonly vector_group s_open = new() { clip = NativeMethods.vector_none, mask_backdrop = Vector4.UnitW };
 
     private static readonly VectorPaint s_solid = Css.Black;
 
@@ -199,7 +199,7 @@ internal sealed class VectorRows {
             (VectorInk.Fill fill, VectorPaint.Repeated pattern) => Repeated(node, s_open with { clip = Outlined(path), clip_rule = fill.Rule.Code }, None, pattern, inside),
             (VectorInk.Stroke stroke, VectorPaint.Repeated pattern) => Repeated(node, s_open with { clip = Outlined(Around(path, Reach(stroke, inside))) },
                 new VectorMask(new VectorDrawing.Shape(path, stroke with { Paint = Css.White })), pattern, inside),
-            (VectorInk.Fill fill, var paint) => Shaped(node, new vector_shape { stroke = VectorTypes.vector_none, fill_rule = fill.Rule.Code }, path, paint),
+            (VectorInk.Fill fill, var paint) => Shaped(node, new vector_shape { stroke = NativeMethods.vector_none, fill_rule = fill.Rule.Code }, path, paint),
             (VectorInk.Stroke stroke, var paint) => Shaped(node, new vector_shape { stroke = Stroked(stroke, inside) }, path, paint),
         };
 

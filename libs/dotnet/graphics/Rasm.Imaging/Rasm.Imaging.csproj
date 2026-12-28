@@ -53,7 +53,7 @@
 
     <ItemGroup Label="Bindings">
         <BindingHeader Include="$(NativeSources)scheduling/pace.h;$(NativeSources)scheduling/queue.h" MethodClassName="PaceTypes" Access="Public" />
-        <BindingHeader Include="$(NativeSources)vector/paths.h" MethodClassName="VectorTypes" Access="Public" Using="$(RootNamespace).Shading" />
+        <BindingHeader Include="$(NativeSources)vector/outlines.h" MethodClassName="VectorTypes" Access="Public" Using="$(RootNamespace).Shading" />
         <BindingHeader Include="$(NativeSources)shading/**/*.h" Exclude="$(NativeSources)shading/fields/lowering.h;$(NativeSources)shading/surfaces/fiber.h;$(NativeSources)shading/surfaces/properties.h" MethodClassName="ShadingTypes" Access="Public" Layout="true" Bodies="true" Namespace="$(RootNamespace).Shading" Presets="false" />
         <BindingHeader Include="$(NativeSources)shading/surfaces/fiber.h;$(NativeSources)shading/surfaces/properties.h" MethodClassName="ShadingTypes" Access="Public" Layout="true" Bodies="true" Namespace="$(RootNamespace).Shading" />
         <BindingHeader Include="@(ImageRecord->WithMetadataValue('MethodClassName', 'CameraTypes'))" Access="Public" Layout="true" Bodies="true" Namespace="$(RootNamespace).Shading" Presets="false" />
