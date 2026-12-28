@@ -151,7 +151,10 @@ Python 3.15 stores annotations as code and evaluates them when something reads t
 
 - `TypeIs[T]` promises that exactly the values of `T` pass. A predicate accepting some of them (positive integers) returns `bool` or `TypeGuard[T]`
 - Narrowing holds until something else can write. Bind the narrowed value to a name before a callback or an `await`
+- Test a union of a value and a callable for the value (`isinstance(held, tuple)`), as `callable` narrows to a callable without a known signature
+- Write an answer that changes between two reads as a method. Checkers take a property that answered once to answer the same again
 - Type parameters a class returns alone are covariant, those it accepts alone are contravariant, and the rest are invariant
+- Declare a field of a generic record `Final` (`form: Final[type[G]]`) where `Attached[Sun]` should pass as `Attached`. Records take their fields again in `__replace__`, which makes the parameter of a plain field invariant
 - Take `Sequence`, `Mapping` or `Iterable` in parameters, so a caller's narrower element type fits
 - `isinstance` against a `runtime_checkable` protocol tests that names exist, and reads neither signatures nor meaning
 - Constrained parameters (`[T: (str, bytes)]`) pick one listed type. Bounds keep the caller's subtype

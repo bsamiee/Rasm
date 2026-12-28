@@ -211,6 +211,7 @@ def textured(target: IdReference[bpy.types.Material], planes: Mapping[str, NDArr
 - Edit under one scope and report once. Operators, scripts and commands call the same function and differ in how they show its result
 - Read `bpy.context` and `bpy.data` inside functions, as both are restricted while Blender imports and registers an extension
 - Read and write arrays of elements with `foreach_get` and `foreach_set`
+- Unpack a `mathutils` vector or matrix row (`(*row,)`) or read it in a comprehension. Its type has no `__iter__`, so `tuple(row)` and `map` fail the type check
 
 ## [08]-[DENSITY]
 
