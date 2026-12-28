@@ -25,15 +25,15 @@ struct ReflectedArguments: Sendable {
             default: binding.isUsed
             }
         }
-        buffers =
-            (active.lazy.filter { binding in
-                switch binding.type {
-                case .buffer, .tensor, .primitiveAccelerationStructure, .instanceAccelerationStructure, .visibleFunctionTable, .intersectionFunctionTable: true
-                default: false
-                }
-            }.map(\.index).max() ?? -1) + 1
-        textures = active.lazy.filter { $0.type == .texture }.map { $0.index + Self.textureCount($0 as? any MTLTextureBinding) }.max() ?? 0
-        samplers = (active.lazy.filter { binding in binding.type == .sampler }.map(\.index).max() ?? -1) + 1
+        func slots(_ end: (any MTLBinding) -> Int?) -> Int { active.reduce(0) { most, binding in max(most, end(binding) ?? 0) } }
+        buffers = slots { binding in
+            switch binding.type {
+            case .buffer, .tensor, .primitiveAccelerationStructure, .instanceAccelerationStructure, .visibleFunctionTable, .intersectionFunctionTable: binding.index + 1
+            default: nil
+            }
+        }
+        textures = slots { binding in binding.type == .texture ? binding.index + Self.textureCount(binding as? any MTLTextureBinding) : nil }
+        samplers = slots { binding in binding.type == .sampler ? binding.index + 1 : nil }
         bindings = try active.map { binding throws(RenderingError) in
             switch arguments[binding] ?? shared[binding] ?? Self.implied(by: binding) {
             case let argument?: try Self.bind(argument, to: binding, stages: stages, device: device)
@@ -82,6 +82,7 @@ struct ReflectedArguments: Sendable {
     private static func implied(by binding: any MTLBinding) -> Pass.Argument? { binding.type == .buffer && binding.index == Int(grid_origin_slot) ? .value(SIMD3<UInt32>.zero) : nil }
 
     private static func bind(_ argument: Pass.Argument, to binding: any MTLBinding, stages: MTLStages, device: any MTLDevice) throws(RenderingError) -> Binding {
+        func refusal() -> RenderingError.Requirement { .binding(name: binding.name, index: binding.index) }
         let bufferBinding = binding as? any MTLBufferBinding
         let alignment = max(bufferBinding?.bufferAlignment ?? 1, 1)
         let requiredBytes = bufferBinding?.bufferDataSize ?? 0
@@ -113,14 +114,13 @@ struct ReflectedArguments: Sendable {
                 (stages == .dispatch || stages == .object) && length >= max((binding as? any MTLThreadgroupBinding)?.threadgroupMemoryDataSize ?? 0, 1) && length <= device.maxThreadgroupMemoryLength
             default: false
             }
-        try RenderingError.require(valid, .binding(name: binding.name, index: binding.index))
+        try RenderingError.require(valid, refusal())
         let references = argument.references
         let indirect = try bufferBinding.map { buffer throws(RenderingError) in try Self.references(argument, in: buffer) } ?? []
         switch (argument, references.accesses?.isEmpty) {
-        case (_, nil) where indirect.contains(.allocation), (.bytes, true?) where indirect.contains(.allocation): throw .unmet(.binding(name: binding.name, index: binding.index))
-        case _ where indirect.contains(.sampler) && references.samplers.isEmpty: throw .unmet(.binding(name: binding.name, index: binding.index))
-        case _ where indirect.contains(.unreflected) && references.accesses == nil && references.samplers.isEmpty: throw .unmet(.binding(name: binding.name, index: binding.index))
-        case _ where binding.type == .instanceAccelerationStructure && references.accesses == nil: throw .unmet(.binding(name: binding.name, index: binding.index))
+        case (_, nil) where indirect.contains(.allocation) || binding.type == .instanceAccelerationStructure || (indirect.contains(.unreflected) && references.samplers.isEmpty),
+            (.bytes, true?) where indirect.contains(.allocation), _ where indirect.contains(.sampler) && references.samplers.isEmpty:
+            throw .unmet(refusal())
         case _ where references.samplers.contains(where: { $0.device !== device }): throw .unmet(.sameDevice)
         default: ()
         }
