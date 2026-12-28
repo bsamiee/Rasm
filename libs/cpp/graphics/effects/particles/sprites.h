@@ -43,7 +43,7 @@ typedef struct SUBJECT(form) effect_sprite {
 } effect_sprite;
 
 typedef struct SUBJECT(form) effect_sprites {
-    uint32_t capacity MEANING("Most sprites the buffer holds");
+    uint32_t capacity SUPPLIED("Most sprites the buffer holds");
     uint32_t tiles PARAMETER(parameter_unit_one,
         4,
         effect_sprite_tile_limit,
@@ -56,9 +56,9 @@ typedef struct SUBJECT(form) effect_sprites {
     float finished PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of light from behind at which a pixel is done") USUAL(0.0F, 0.01F);
     float contact PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance before a surface over which a sprite fades into it. 0 for a sharp cut") USUAL(0.0F, 0.5F);
     float fill PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light on a sphere that comes from every side") USUAL(0.1F, 0.6F);
-    packed_float3 sun MEANING("Unit direction from a sphere to its light: right, up and toward the eye");
-    shading_camera_view view MEANING("Camera the sprites were placed by, and how the depth already drawn is stored");
-    effect_froxels froxels MEANING("How the slices of the volumes the sprites stand in are cut");
+    packed_float3 sun SUPPLIED("Unit direction from a sphere to its light: right, up and toward the eye");
+    shading_camera_view view SUPPLIED("Camera the sprites were placed by, and how the depth already drawn is stored");
+    effect_froxels froxels SUPPLIED("How the slices of the volumes the sprites stand in are cut");
 } effect_sprites;
 
 typedef enum __attribute__((enum_extensibility(closed))) effect_sprites_role : uint32_t {

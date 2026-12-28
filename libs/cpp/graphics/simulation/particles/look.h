@@ -16,9 +16,9 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct SUBJECT(light) simulation_particle_look {
-    packed_float3 albedo PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light on a particle it sends back");
+    packed_float3 albedo COLOR("Share of the light on a particle it sends back");
     float emissivity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light of a black body it gives off as it is hot");
-    packed_float3 light PARAMETER(parameter_unit_candela_per_square_meter, 0.0F, INFINITY, "Light it gives off whatever its temperature");
+    packed_float3 light PARAMETER(parameter_unit_candela_per_square_meter, 0.0F, INFINITY, "Light it gives off whatever its temperature") LANES("red", "green", "blue");
     float opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of what lies behind that it covers. 0 adds its light alone");
     float softness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the way in from its rim over which it fades");
     float size PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Width it is drawn at over its own");
@@ -26,7 +26,7 @@ typedef struct SUBJECT(light) simulation_particle_look {
     float turn PARAMETER(parameter_unit_radian, 0.0F, INFINITY, "Farthest it has turned about each axis, each particle by a share of its own. Where it follows age or life, pieces tumble")
         USUAL(0.0F, 60.0F);
     float stretch PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time of its travel its length grows by") USUAL(0.0F, 0.2F);
-    uint32_t faces MEANING("1 turns its upper side along its way");
+    uint32_t faces PARAMETER(parameter_unit_one, 0, 1, "1 turns its upper side along its way");
     effect_sprite_shape shape;
     uint16_t picture MEANING("Place in the caller's pictures, for a picture or an outline");
 } simulation_particle_look;
@@ -37,6 +37,7 @@ typedef struct SUBJECT(light) simulation_particle_sight {
     shading_camera_view opened MEANING("Camera as the shutter opens, that of the close where it stands still. Particles at rest then streak as it moves");
     metal_distant_light sun;
     metal_dome_light dome;
+    packed_float3 up MEANING("Direction in the scene the upper light comes from. All zeros for its second axis");
     effect_froxels froxels MEANING("How the slices of the volumes around the particles are cut");
     float shutter PARAMETER(parameter_unit_second, 0.0F, 10.0F, "Time the picture is exposed, which draws a moving particle as a streak") USUAL(0.0F, 0.04F);
     float ahead PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time by which the state lies past the moment drawn, for a picture between two steps");
@@ -51,7 +52,7 @@ typedef struct simulation_particle_shown {
 } simulation_particle_shown;
 
 static_assert(sizeof(simulation_particle_look) == 60U && alignof(simulation_particle_look) == 4U);
-static_assert(sizeof(simulation_particle_sight) == 436U && alignof(simulation_particle_sight) == 4U && sizeof(simulation_particle_shown) == 508U);
+static_assert(sizeof(simulation_particle_sight) == 448U && alignof(simulation_particle_sight) == 4U && sizeof(simulation_particle_shown) == 520U);
 
 // --- [PRESETS]
 
@@ -86,7 +87,7 @@ typedef enum __attribute__((enum_extensibility(closed))) simulation_particle_spr
     simulation_particle_sprites_role_pictures MEANING("The first of the pictures and volumes that fields read, one role each")
 } simulation_particle_sprites_role;
 
-static_assert(sizeof(simulation_particle_drawing) == 480U);
+static_assert(sizeof(simulation_particle_drawing) == 496U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

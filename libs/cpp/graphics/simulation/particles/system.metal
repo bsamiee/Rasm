@@ -168,7 +168,8 @@ template <typename State, typename Step>
     };
     const auto flat = [&] {
         const float3 seen = metal::dot(normal, toward) > 0.0F ? -normal : normal;
-        return M_1_PI_F * metal::saturate(metal::dot(sun, seen)) * float3(sight.sun.irradiance) + metal::mix(float3(sight.dome.below), float3(sight.dome.above), 0.5F + 0.5F * seen.y);
+        const float3 up = metal::any(float3(sight.up) != 0.0F) ? metal::normalize(float3(sight.up)) : float3(0.0F, 1.0F, 0.0F);
+        return M_1_PI_F * metal::saturate(metal::dot(sun, seen)) * float3(sight.sun.irradiance) + metal::mix(float3(sight.dome.below), float3(sight.dome.above), 0.5F + 0.5F * metal::dot(up, seen));
     };
     const auto open = [&] { return metal::any(normal != 0.0F) ? flat() : round(); };
     return metal::is_null_texture(arriving.fluence) ? open() : shading::isotropic_phase * arriving(screen, distance).rgb;

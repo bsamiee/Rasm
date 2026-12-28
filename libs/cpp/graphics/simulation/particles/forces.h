@@ -156,12 +156,12 @@ typedef struct SUBJECT(motion) simulation_particle_turbulence {
 typedef struct SUBJECT(motion) simulation_particle_attraction {
     packed_float3 center PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Place it pulls toward");
     float pull PARAMETER(parameter_unit_meter_per_second_squared, -INFINITY, INFINITY, "Acceleration toward it at its core. Below 0 it pushes away") USUAL(-20.0F, 20.0F);
-    packed_float3 axis MEANING("Direction the swirl turns about. With line it is also the line the particles are drawn to");
+    packed_float3 axis PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Direction the swirl turns about. With line it is also the line the particles are drawn to");
     float swirl PARAMETER(parameter_unit_meter_per_second_squared, -INFINITY, INFINITY, "Acceleration around that axis at the core") USUAL(-20.0F, 20.0F);
     float core PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance within which both ease to nothing at the middle") USUAL(0.01F, 1.0F);
     float falloff PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Power of distance by which both fade past the core. 0 is even, 1 a line, 2 a point") USUAL(0.0F, 2.0F);
     float reach PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance past which nothing is felt");
-    uint32_t line MEANING("1 for a line along the axis, 0 for a point");
+    uint32_t line PARAMETER(parameter_unit_one, 0, 1, "1 for a line along the axis, 0 for a point");
     FORCE
 } simulation_particle_attraction;
 
@@ -179,7 +179,7 @@ typedef struct SUBJECT(motion) simulation_particle_flock {
 typedef struct SUBJECT(motion) simulation_particle_limit {
     float least PARAMETER(parameter_unit_meter_per_second, 0.0F, INFINITY, "Least speed");
     float most PARAMETER(parameter_unit_meter_per_second, 0.0F, INFINITY, "Greatest speed");
-    packed_float3 normal MEANING("Direction in which nothing moves, which keeps particles in a plane. All zeros for none");
+    packed_float3 normal PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Direction in which nothing moves, which keeps particles in a plane. All zeros for none");
     FORCE
 } simulation_particle_limit;
 
@@ -278,6 +278,18 @@ PRESET simulation_particle_heat simulation_particle_heat_iron = {.surroundings =
 PRESET simulation_particle_heat simulation_particle_heat_char = {.surroundings = 293.0F, .capacity = 1500.0F, .emissivity = 0.9F};
 
 PRESET simulation_particle_move simulation_particle_move_plain = {.pace = 1.0F};
+
+PRESET simulation_particle_attraction simulation_particle_attraction_point = {.pull = 9.8F, .axis = {0.0F, 0.0F, 1.0F}, .core = 0.1F, .falloff = 2.0F, .reach = INFINITY};
+
+PRESET simulation_particle_attraction simulation_particle_attraction_vortex = {.pull = 2.0F, .axis = {0.0F, 0.0F, 1.0F}, .swirl = 8.0F, .core = 0.2F, .falloff = 1.0F, .reach = INFINITY, .line = 1U};
+
+PRESET simulation_particle_flock simulation_particle_flock_birds = {.reach = 1.0F, .separation = 1.0F, .alignment = 2.0F, .cohesion = 1.0F, .core = 0.05F, .sight = 2.4F};
+
+PRESET simulation_particle_limit simulation_particle_limit_cruising = {.least = 2.0F, .most = 8.0F};
+
+PRESET simulation_particle_collision simulation_particle_collision_ground = {.bounce = 0.3F, .grip = 0.2F};
+
+PRESET simulation_particle_end simulation_particle_end_always = {.when = 1.0F};
 
 #ifdef __METAL_VERSION__
 
