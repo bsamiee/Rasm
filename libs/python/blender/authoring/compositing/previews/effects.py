@@ -28,7 +28,6 @@ from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.image_data.color import display_view
-from rasm.nodes.groups.graphs import Graph
 from rasm.rasters.color.viewing import captured_scene_source, converted_image, DisplayView
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.frames import Raster, Rectangle
@@ -232,7 +231,7 @@ def schedule_tiles(tiles: TileRenderer, addon: Addon, /) -> Outcome[tuple[Previe
     def input_at(source: IdReference[bpy.types.Scene], side: int, scale: EffectScale, crop: Option[Rectangle]) -> Outcome[Option[Proxy]]:
         return prepare_proxy(config, sources[source].proxy, side, scale=scale, crop=crop)
 
-    def job(request: RequestedTile, demand: Hashable, world: Graph) -> tuple[PreviewJob, ...]:
+    def job(request: RequestedTile, demand: Hashable) -> tuple[PreviewJob, ...]:
         (source, rank, slot), side, scale, crop, token, plan, (_, view, *_remaining) = request
         state = sources[source]
         scene = live[source]
@@ -256,9 +255,7 @@ def schedule_tiles(tiles: TileRenderer, addon: Addon, /) -> Outcome[tuple[Previe
                     return Ok(None)
 
         def run() -> Outcome[None]:
-            return input_at(source, side, scale, crop).bind(
-                lambda proxy: tiles.render_plan(addon, plan, side, scene, proxy, lighting, world).bind(lambda read: tiles.displayed(config, view, read)).bind(lambda plane: published(plane, proxy))
-            )
+            return input_at(source, side, scale, crop).bind(lambda proxy: tiles.render_plan(addon, plan, side, scene, proxy, view).bind(lambda plane: published(plane, proxy)))
 
         match tile_key.bind(lambda key: option.of_optional(state.cache.get(key))), state.requests.held[location][2]:
             case Some(cached), _:
@@ -272,7 +269,7 @@ def schedule_tiles(tiles: TileRenderer, addon: Addon, /) -> Outcome[tuple[Previe
             case _:
                 return (PreviewJob(place=(source, rank, slot), key=shown, rank=rank, run=run),)
 
-    def keyed(plans: tuple[RequestedTile, ...], entries: tuple[bpy.types.SceneCompositorEffect, ...], world: Graph, read: tuple[Option[ContentHash], ...]) -> tuple[PreviewJob, ...]:
+    def keyed(plans: tuple[RequestedTile, ...], entries: tuple[bpy.types.SceneCompositorEffect, ...], read: tuple[Option[ContentHash], ...]) -> tuple[PreviewJob, ...]:
         hashes = dict(zip(entries, read[: len(entries)], strict=True))
         images = read[len(entries) :]
 
@@ -285,13 +282,13 @@ def schedule_tiles(tiles: TileRenderer, addon: Addon, /) -> Outcome[tuple[Previe
                 if len(routes) == len(plan.routed) and len(environment) == len(images)
                 else token
             )
-            return job(plan_request, demand, world)
+            return job(plan_request, demand)
 
         return tuple(itertools.chain.from_iterable(map(requested, plans)))
 
-    def scheduled(plans: tuple[RequestedTile, ...], prepared: tuple[Graph, tuple[bpy.types.Image, ...]]) -> Outcome[tuple[PreviewJob, ...]]:
+    def scheduled(plans: tuple[RequestedTile, ...], light: bpy.types.Image | None) -> Outcome[tuple[PreviewJob, ...]]:
         entries = tuple(dict.fromkeys(item.entry for _slot, _side, _scale, _crop, _token, plan, _context in plans for item in plan.routed))
-        return content_fingerprint((*entries, *prepared[1])).map(partial(keyed, plans, entries, prepared[0]))
+        return content_fingerprint((*entries, *option.of_optional(light).to_list())).map(partial(keyed, plans, entries))
 
     def planned(slot: TileSlot, record: Tiled, side: int, scale: EffectScale, crop: Option[Rectangle], token: object) -> tuple[Outcome[RequestedTile], tuple[PreviewJob, ...]]:
         result = context(slot[0]).bind(lambda captured_ctx: tiles.planned_tile(addon, live[slot[0]], record, routes(slot[0])).map(lambda plan: (slot, side, scale, crop, token, plan, captured_ctx)))
@@ -300,7 +297,7 @@ def schedule_tiles(tiles: TileRenderer, addon: Addon, /) -> Outcome[tuple[Previe
     results = tuple(itertools.starmap(planned, requested))
     plans = tuple(plan for result, _ in results for plan in result.to_option().to_list())
     failed = tuple(job_item for _, jobs in results for job_item in jobs)
-    return (combined(erased, lighting.prepared()).bind(lambda _erased, staged: scheduled(plans, staged)) if plans else erased.map(lambda _: ())).map(lambda jobs: (*jobs, *failed))
+    return (combined(erased, lighting.image()).bind(lambda _erased, light: scheduled(plans, light)) if plans else erased.map(lambda _: ())).map(lambda jobs: (*jobs, *failed))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

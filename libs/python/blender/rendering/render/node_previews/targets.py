@@ -1,10 +1,11 @@
 """Geometry nodes a thumbnail can show, their paths through nested groups, and the preferences that choose among them."""
 
+from collections.abc import Mapping
 from enum import auto, Enum
 from functools import partial, reduce
 import itertools
 import math
-from typing import Annotated, Final, Protocol, Self
+from typing import Annotated, Final, Self
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
@@ -12,7 +13,7 @@ import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.rectangles import Rect
-from rasm.addons.screens.areas import AreaQuery
+from rasm.addons.screens.areas import AreaQuery, EditorArea
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.preferences import Preference
 from rasm.addons.theme import Metrics, Spacing
@@ -24,8 +25,8 @@ from rasm.datablocks.rna.structs import struct_at
 from rasm.nodes.trees.editing import group_tree
 from rasm.nodes.trees.traversal import successors
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
-from rasm.records.iterables import reachable
-from rasm.render.previews.studio import Ambient, PreviewLighting, PreviewMesh, Studio
+from rasm.records.iterables import grouped, reachable
+from rasm.render.previews.studio import PreviewLighting, PreviewMesh
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -37,14 +38,6 @@ NODE_EDITOR: Final = Equals(descriptor=Descriptor.of(bpy.types.SpaceNodeEditor, 
 NODE_EDITORS: Final = AreaQuery(space=bpy.types.SpaceNodeEditor, shows=NODE_EDITOR)
 
 # --- [TYPES] ----------------------------------------------------------------------------
-
-
-class TargetFilter(Protocol):
-    """Settings protocol controlling which geometry node outputs produce preview targets."""
-
-    scope: str
-    every: bool
-    fields: bool
 
 
 class PreviewScope(Enum):
@@ -127,6 +120,15 @@ class PreviewTarget(msgspec.Struct, frozen=True, kw_only=True):
     valued: bool
 
 
+class NodeView(msgspec.Struct, frozen=True, kw_only=True, eq=False):
+    """Node tree being edited and the window regions showing it."""
+
+    scene: bpy.types.Scene
+    space: bpy.types.SpaceNodeEditor
+    tree: bpy.types.NodeTree
+    regions: tuple[bpy.types.Region, ...]
+
+
 class Position(Enum):
     """Side of a node its thumbnails sit on."""
 
@@ -146,8 +148,7 @@ class NodePreviews(bpy.types.PropertyGroup):
     frames: Annotated[bool, bpy.props.BoolProperty(name="Follow Frame", description="Render again on frame change and during playback")]
     fields: Annotated[bool, bpy.props.BoolProperty(name="Field Nodes", description="Shader nodes of geometry trees as swatches", default=True)]
     surface: Annotated[str, bpy.props.EnumProperty(name="Surface", description="Shader preview surface", items=SURFACES, default=DEFAULT_LIGHTING.surface.name)]
-    ambient: Annotated[str, bpy.props.EnumProperty(name="Ambient", description="Shader preview ambient light", items=enum_items(Ambient), default=Studio.__name__)]
-    world: Annotated[str, bpy.props.StringProperty(name="World", description="Studio light environment", default=Studio().name)]
+    world: Annotated[str, bpy.props.StringProperty(name="World", description="World studio light around shader previews, uniform white when empty", default=str(DEFAULT_LIGHTING.ambient))]
     strength: Annotated[float, bpy.props.FloatProperty(name="World Light", description="Ambient light strength", min=0.0, max=10.0, default=DEFAULT_LIGHTING.strength)]
     key: Annotated[float, bpy.props.FloatProperty(name="Key Light", description="Key sun strength", min=0.0, max=20.0, default=DEFAULT_LIGHTING.key)]
     scale: Annotated[float, bpy.props.FloatProperty(name="Thumbnail Size", description="Share of node width", subtype="FACTOR", min=0.25, max=3.0, default=1.0)]
@@ -179,8 +180,7 @@ class NodePreviews(bpy.types.PropertyGroup):
     @property
     def lighting(self) -> PreviewLighting:
         """Shader preview lighting."""
-        ambient = msgspec.convert({"kind": self.ambient, "name": self.world}, Ambient.__value__)
-        return PreviewLighting(surface=PreviewMesh[self.surface], ambient=ambient, strength=self.strength, key=self.key)
+        return PreviewLighting(surface=PreviewMesh[self.surface], ambient=self.world or None, strength=self.strength, key=self.key)
 
 
 NODE_PREVIEWS: Final = Preference("node_previews", NodePreviews)
@@ -188,7 +188,7 @@ NODE_PREVIEWS: Final = Preference("node_previews", NodePreviews)
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def targets(addon: Addon, editor: Editor, tree: bpy.types.NodeTree, settings: TargetFilter) -> Outcome[tuple[tuple[bpy.types.Node, bpy.types.NodeSocket, PreviewTarget], ...]]:
+def targets(addon: Addon, editor: Editor, tree: bpy.types.NodeTree, settings: NodePreviews) -> Outcome[tuple[tuple[bpy.types.Node, bpy.types.NodeSocket, PreviewTarget], ...]]:
     """Returns in-scope tree nodes outside zones with the targets their outputs and setting choose."""
     scope = PreviewScope[settings.scope]
     following = successors(tree, accepts=lambda link: link.is_valid and not link.is_muted)
@@ -229,6 +229,24 @@ def targets(addon: Addon, editor: Editor, tree: bpy.types.NodeTree, settings: Ta
     return SETTING.bound(addon).map(
         lambda attached: tuple((node, socket, target) for node in candidates if shown(node) for socket in chosen(node, attached.struct(node)) for target in isolated(node, socket).to_list())
     )
+
+
+def node_views(addon: Addon, /) -> Mapping[Editor, NodeView]:
+    """Finds the previewed node editors on screen, logging one whose modifier or group path is ambiguous."""
+
+    def read(at: EditorArea) -> tuple[tuple[Editor, NodeView], ...]:
+        match at.area.spaces.active:
+            case bpy.types.SpaceNodeEditor(edit_tree=bpy.types.NodeTree() as tree) as space:
+                scene = at.window.scene
+                editors = addon.log.to_option(Editor.of(space, scene)).to_list()
+                return tuple(
+                    (editor, NodeView(scene=scene, space=space, tree=tree, regions=(region,))) for found in editors for editor in found.to_list() for region in at.region_of().to_option().to_list()
+                )
+            case _:
+                return ()
+
+    shown = grouped(itertools.chain.from_iterable(map(read, NODE_EDITORS.areas())))
+    return {editor: msgspec.structs.replace(views[0], regions=tuple(region for view in views for region in view.regions)) for editor, views in shown.items()}
 
 
 def enclosing(space: bpy.types.SpaceNodeEditor) -> Outcome[tuple[bpy.types.Node, ...]]:
