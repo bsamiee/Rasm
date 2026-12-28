@@ -148,7 +148,7 @@ public closed record TimingCurve {
 
     public TimingCurve WithVelocity(double velocity)
         => (this, double.IsFinite(velocity) ? velocity : 0d) switch {
-            ({ Animates: false }, _) => this,
+            ( { Animates: false }, _) => this,
             (Spring spring, var initial) => spring with { Initial = initial },
             (Decay decay, var initial) => decay with { Initial = initial },
             (Eased eased, var initial) => eased with { Initial = Some(initial).Filter(static rate => rate is not 0d) },
