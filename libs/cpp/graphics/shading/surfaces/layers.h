@@ -1,14 +1,13 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
-#include "diffuse.h"
 #include "flakes.h"
 #include "graphics/shading/color/spaces.h"
+#include "graphics/shading/light/media.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/light/surroundings.h"
 #include "graphics/shading/numerics/dual.h"
 #include "lobes.h"
-#include "microflake.h"
 #include "properties.h"
 
 namespace shading {
@@ -508,12 +507,9 @@ struct Base {
     metal::float3x3 frame;
     float3 hidden = 0.0F;
 
-    auto flesh() const -> Scattering_body {
-        const float forward = surface.subsurface_radius.a;
-        return {1.0F / metal::max(surface.subsurface_radius.rgb, FLT_EPSILON), scattering_albedo(surface.subsurface.rgb, forward), forward};
-    }
+    auto flesh() const -> Medium<> { return extinguishing(1.0F / metal::max(surface.subsurface_radius.rgb, FLT_EPSILON), scattering_albedo(surface.subsurface.rgb, surface.subsurface_radius.a)); }
 
-    auto glass() const -> Scattering_body { return {tint_depth() * safe_div(1.0F, surface.transmission_depth), metal::saturate(surface.scattering.rgb), surface.scattering.a}; }
+    auto glass() const -> Medium<> { return extinguishing(tint_depth() * safe_div(1.0F, surface.transmission_depth), metal::saturate(surface.scattering.rgb)); }
 
     auto tint_depth() const -> float3 { return -metal::log(metal::max(surface.transmission.rgb, FLT_MIN)); }
 
@@ -534,15 +530,15 @@ struct Base {
         const float3 detail = hidden + passage.tangent_covariance(frame);
         const float ratio = surface.ior / passage.ior;
         const float4 indices = dispersed ? bending(refractive_index(surface.ior, surface.dispersion)(interface.light.at) / passage.ior) : float4(bending(ratio));
-        const Sheet leaf = flesh().leaf() * (thin * fleshy() * surface.subsurface.rgb);
-        const Sheet body = solid > 0.0F ? flesh().sheet(metal::select(INFINITY, thickness, thickness > 0.0F)) * solid : Sheet{};
-        const Scattering_body medium = glass();
-        const Sheet cloud = thickness > 0.0F && surface.transmission.a > 0.0F && metal::any(medium.albedo > 0.0F) ? medium.cloud(thickness) : Sheet{};
+        const Sheet leaf = Sheet::leaf(surface.subsurface_radius.a) * (thin * fleshy() * surface.subsurface.rgb);
+        const Sheet body = solid > 0.0F ? flesh().reduced(surface.subsurface_radius.a).sheet(metal::select(INFINITY, thickness, thickness > 0.0F)) * solid : Sheet{};
+        const Medium medium = glass();
+        const Sheet cloud = thickness > 0.0F && surface.transmission.a > 0.0F && metal::any(medium.scattering > 0.0F) ? medium.cloud(surface.scattering.a, thickness) : Sheet{};
         const Conductor conductor{surface.conductor.rgb, float3(surface.edge)};
         return {
             .tint = surface.specular.rgb,
             .buried = body.reflected * float(passage.walked),
-            .depth = surface.transmission_depth > 0.0F ? medium.extinction * thickness : tint_depth() * metal::mix(0.5F, 1.0F, walled),
+            .depth = surface.transmission_depth > 0.0F ? medium.extinction() * thickness : tint_depth() * metal::mix(0.5F, 1.0F, walled),
             .indices = metal::select(indices, 1.0F / indices, bool4(within)),
             .conductor = conductor,
             .conductor_index = surface.film_weight * surface.film_thickness * surface.conductor.a > 0.0F ? conductor.refractive_index(interface.light.at) : Phasor(1.0F),

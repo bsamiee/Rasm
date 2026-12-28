@@ -14,10 +14,10 @@
 #include "graphics/materials/composition.h"
 #include "graphics/materials/layouts/joints.h"
 #include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/light/media.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
-#include "graphics/shading/surfaces/diffuse.h"
 #include "graphics/shading/surfaces/location.h"
 #endif
 

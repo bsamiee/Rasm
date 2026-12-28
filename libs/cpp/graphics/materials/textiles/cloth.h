@@ -9,8 +9,8 @@
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/surfaces/lobes.h"
 #include "graphics/shading/surfaces/location.h"
-#include "graphics/shading/surfaces/microflake.h"
 #include "graphics/shading/surfaces/properties.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------

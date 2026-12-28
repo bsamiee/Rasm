@@ -7,10 +7,10 @@
 #include "graphics/materials/stage.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/light/media.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
-#include "graphics/shading/surfaces/diffuse.h"
 #include "graphics/shading/surfaces/properties.h"
 #include "graphics/shading/surfaces/sheets.h"
 
@@ -53,7 +53,9 @@ typedef struct material_constituent {
     auto attenuating(const float3 absorbed, const float3 scattered, const float forward) const -> material_constituent;
     auto toned(const float3 tint) const -> material_constituent;
 
-    auto matter() const -> shading::Scattering_body { return {1.0F / metal::max(float3(free_path), FLT_EPSILON), shading::scattering_albedo(float3(color), asymmetry), asymmetry}; }
+    auto matter() const -> shading::Medium<> {
+        return shading::extinguishing(1.0F / metal::max(float3(free_path), FLT_EPSILON), shading::scattering_albedo(float3(color), asymmetry)).reduced(asymmetry);
+    }
 
     auto matching(const shading::Sheet light, const float thickness, const float3 path) const -> material_constituent;
     auto extinction() const -> float3;
@@ -199,22 +201,22 @@ static inline auto tinted(const float3 color, const float3 tint) -> float3 {
     const bool crossed = transmission_depth > 0.0F;
     const bool weighed = crossed && metal::any(float3(reflection) > 0.0F);
     const auto piece = [&] {
-        return weighed ? shading::Scattering_body::of({float3(reflection), passed}, transmission_depth, asymmetry)
-                       : shading::Scattering_body::through(metal::min(float3(color), whitest), passed, transmission_depth, asymmetry);
+        return weighed ? shading::medium_of(shading::Sheet{float3(reflection), passed}, transmission_depth, asymmetry)
+                       : shading::medium_of(metal::min(float3(color), whitest), passed, transmission_depth, asymmetry);
     };
-    const auto slab = crossed ? piece() : shading::Scattering_body{float3(0.0F), float3(0.0F), asymmetry};
-    const float3 returned = weighed ? slab.color() : float3(color);
+    const auto slab = crossed ? piece() : shading::Medium<>{};
+    const float3 returned = weighed ? slab.reduced(asymmetry).color() : float3(color);
     const bool seen = metal::any(returned > 0.0F);
     const bool absorbing = metal::any(absorbed > 0.0F);
     const bool turning = metal::any(scattered > 0.0F);
     const bool walked = metal::any(path > 0.0F);
     const float3 albedo = shading::scattering_albedo(metal::min(returned, whitest), asymmetry);
-    const float3 lost = crossed ? slab.extinction : walked ? safe_div(float3(1.0F), path, float3(opaque_extinction)) : float3(seen ? opaque_extinction : 0.0F);
+    const float3 lost = crossed ? slab.extinction() : walked ? safe_div(float3(1.0F), path, float3(opaque_extinction)) : float3(seen ? opaque_extinction : 0.0F);
     const auto remaining = [&](const float3 known) { return metal::max(lost - resolution * metal::max(known, clearest_extinction), 0.0F); };
     const float3 taken = absorbing ? absorbed : !turning ? lost * (1.0F - albedo) : seen ? safe_div(scattered * (1.0F - albedo), albedo, float3(opaque_extinction)) : remaining(scattered);
     const float3 turned = turning ? scattered : !absorbing ? lost * albedo : seen ? absorbed * albedo / metal::max(1.0F - albedo, 1.0F - whitest) : remaining(absorbed);
     const float3 whole = taken + turned;
-    const auto deep = [&] { return shading::Scattering_body{whole, safe_div(turned, whole), asymmetry}.color(); };
+    const auto deep = [&] { return shading::Medium{taken, turned}.reduced(asymmetry).color(); };
     return with<&material_constituent::color,
         &material_constituent::transmission_depth,
         &material_constituent::free_path,
@@ -232,10 +234,10 @@ inline auto material_constituent::toned(const float3 tint) const -> material_con
 
 inline auto material_constituent::matching(const shading::Sheet light, const float thickness, const float3 path) const -> material_constituent {
     constexpr float faintest = 0x1p-14F;
-    const auto body = shading::Scattering_body::of(light, metal::max(thickness, FLT_EPSILON), asymmetry);
+    const auto body = shading::medium_of(light, metal::max(thickness, FLT_EPSILON), asymmetry);
     const bool3 crossed = light.transmitted > (thickness > 0.0F ? faintest : INFINITY);
     return with<&material_constituent::color, &material_constituent::free_path>(
-        *this, metal::select(light.reflected, body.color(), crossed), metal::select(path, 1.0F / metal::max(body.extinction, clearest_extinction), crossed));
+        *this, metal::select(light.reflected, body.reduced(asymmetry).color(), crossed), metal::select(path, 1.0F / metal::max(body.extinction(), clearest_extinction), crossed));
 }
 
 inline auto material_constituent::attenuating(const float3 absorbed, const float3 scattered, const float forward) const -> material_constituent {
@@ -445,7 +447,7 @@ template <typename Below>
 
 [[gnu::always_inline]] static inline auto sheeted(const metal_surface_properties body) -> metal_surface_properties {
     const float forward = body.subsurface_radius.a;
-    const shading::Scattering_body flesh{1.0F / metal::max(body.subsurface_radius.rgb, FLT_EPSILON), shading::scattering_albedo(body.subsurface.rgb, forward), forward};
+    const auto flesh = shading::extinguishing(1.0F / metal::max(body.subsurface_radius.rgb, FLT_EPSILON), shading::scattering_albedo(body.subsurface.rgb, forward)).reduced(forward);
     const shading::Sheet covered{body.base.rgb * (body.base.a * (1.0F - body.subsurface.a)), float3(0.0F)};
     const auto light = flesh.sheet(body.thickness > 0.0F ? body.thickness : INFINITY) * float3(body.subsurface.a) + covered;
     return shading::lit_through(with<&metal_surface_properties::thin_wall>(body, 1.0F), light);

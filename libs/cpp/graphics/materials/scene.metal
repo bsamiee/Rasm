@@ -15,7 +15,6 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/random/sequences.h"
-#include "graphics/shading/surfaces/diffuse.h"
 #include "graphics/shading/surfaces/fiber.h"
 #include "graphics/shading/surfaces/flakes.h"
 #include "graphics/shading/surfaces/layers.h"
@@ -37,7 +36,6 @@ using shading::cap_direction;
 using shading::cone_sample;
 using shading::diffusion_of;
 using shading::Environment;
-using shading::extinguishing;
 using shading::Fiber;
 using shading::Flakes;
 using shading::Glints;
@@ -55,7 +53,6 @@ using shading::Received;
 using shading::sample_position;
 using shading::Sampled;
 using shading::Scattered;
-using shading::Scattering_body;
 using shading::Seen_lamp;
 using shading::Seen_light;
 using shading::slab_of;
@@ -162,9 +159,9 @@ struct Shading_point {
             return enters ? base.flesh() : base.glass();
         };
         const auto within = [&] {
-            const Scattering_body body = open ? Scattering_body{} : crossed();
-            const Medium medium = extinguishing(body.extinction, body.albedo);
-            return with<&material_path::absorption, &material_path::scattering, &material_path::asymmetry>(path, medium.absorption, medium.scattering, body.asymmetry);
+            const Medium medium = open ? Medium<>{} : crossed();
+            const float asymmetry = open ? 0.0F : enters ? texel.surface.subsurface_radius.a : texel.surface.scattering.a;
+            return with<&material_path::absorption, &material_path::scattering, &material_path::asymmetry>(path, medium.absorption, medium.scattering, asymmetry);
         };
         return open || enters || passes ? within() : path;
     }
@@ -447,7 +444,7 @@ auto diffuse_exit_surface() -> metal_surface_properties { return with<&metal_sur
 
 // --- [PATH_TRACING]
 
-auto path_medium(const material_path path) -> Medium<> { return {float3(path.absorption), float3(path.scattering), float3(0.0F)}; }
+auto path_medium(const material_path path) -> Medium<> { return {float3(path.absorption), float3(path.scattering)}; }
 
 auto peak(const float3 light) -> float {
     const float3 magnitude = metal::abs(light);
