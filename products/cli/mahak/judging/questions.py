@@ -270,8 +270,8 @@ def closer(comparison: Comparison, seen: Iterable[tuple[Session, Recognition]], 
 def _rated(comparison: Comparison, pairs: tuple[tuple[Frame, ...], ...], among: frozenset[Attribute] = frozenset(Attribute), /, *, lead: str = "", again: bool = False) -> Session:
     """Asks for ratings of both sides of matched pictures, or of the only one, in what they show `among` some attributes, and in what the loss of a calibration takes from them. The candidate stands on a side drawn by what the question is about, and on the other where it comes `again`."""
     about, positions = f"{lead}{' '.join(pair[0].match for pair in pairs)}", tuple(Position)[: len(pairs[0])]
-    lost = () if comparison.anchor is None else comparison.anchor.attributes
-    shown = among.intersection(chain(lost, *(pair[0].attributes for pair in pairs)))
+    lost = frozenset[Attribute]() if comparison.anchor is None else comparison.anchor.attributes
+    shown = among & lost.union(*(pair[0].attributes for pair in pairs))
     attributes = tuple(item for item in Attribute if item in shown)
     candidate = positions[(int(comparison.draw(about).integers(len(positions))) + again) % len(positions)]
     captions = _numbered(comparison, (fitted(pair[0]) for pair in pairs))
