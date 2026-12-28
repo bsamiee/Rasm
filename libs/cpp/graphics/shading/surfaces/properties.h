@@ -119,9 +119,7 @@ static inline auto mixed_roughness(const float first, const float second, const 
     return variance_roughness(metal::mix(roughness_variance(first), roughness_variance(second), share));
 }
 
-static inline auto slope_moment(const float anisotropy, const float angle) -> float2 {
-    return surface_anisotropy_stretch(anisotropy) * bearing(2.0F * angle);
-}
+static inline auto slope_moment(const float anisotropy, const float angle) -> float2 { return surface_anisotropy_stretch(anisotropy) * bearing(2.0F * angle); }
 
 static inline auto dielectric_surface(const float3 color = metal_surface_properties_dielectric.base.rgb, const float roughness = metal_surface_properties_dielectric.roughness)
     -> metal_surface_properties {
