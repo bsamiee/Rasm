@@ -16,18 +16,13 @@ constexpr constant uint noise_side = 32U;
 constexpr constant uint noise_cells = noise_side * noise_side;
 constexpr constant uint noise_window = 8U;
 constexpr constant int noise_spacing = 2;
-constexpr constant metal::float3x3 rgb_to_opponent(float3(1.0F / 3.0F, 0.5F, 0.25F), float3(1.0F / 3.0F, 0.0F, -0.5F), float3(1.0F / 3.0F, -0.5F, 0.25F));
-constexpr constant metal::float3x3 opponent_to_rgb(float3(1.0F), float3(1.0F, 0.0F, -1.0F), float3(2.0F / 3.0F, -4.0F / 3.0F, 2.0F / 3.0F));
-
-constexpr constant float3 opponent_variance(1.0F / 3.0F, 1.0F / 2.0F, 3.0F / 8.0F);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 namespace {
 
 auto profiled(const Noise_reduction settings, const metal::texture2d<float, metal::access::read> measured) -> Noise_profile {
-    const float2 found = settings.measured != 0U ? measured.read(uint2(0U)).xy : float2(settings.noise.shot, settings.noise.read);
-    return {metal::max(found.x, 0.0F), metal::max(found.y, FLT_EPSILON * FLT_EPSILON)};
+    return noise_bounded(settings.measured != 0U ? measured.read(uint2(0U)).xy : float2(settings.noise.shot, settings.noise.read));
 }
 
 auto window_texel(const uint2 cell, const uint tap, const uint2 extent) -> int2 {
@@ -35,13 +30,11 @@ auto window_texel(const uint2 cell, const uint tap, const uint2 extent) -> int2 
     return int2(cell * metal::subsat(extent, uint2(covered)) / (noise_side - 1U) + uint2(tap % noise_window, tap / noise_window)) + noise_spacing;
 }
 
-auto stabilized(const float3 light, const Noise_profile noise) -> float3 { return 2.0F * light / (metal::sqrt(noise.shot * metal::abs(light) + noise.read) + metal::sqrt(noise.read)); }
-
 auto restored(const float3 level, const float kept, const Noise_profile noise) -> float3 {
     constexpr float onset = 1.16F;
     constexpr float excess = 1.53F;
     constexpr float masking = 27.0F;
-    const float3 light = level * (0.25F * noise.shot * metal::abs(level) + metal::sqrt(noise.read));
+    const float3 light = unstabilized(level, noise);
     const float3 signal = metal::max(light, 0.0F);
     const float photon = noise.shot * noise.shot;
     const float3 few = excess * photon / (photon + signal * signal + masking * noise.read);

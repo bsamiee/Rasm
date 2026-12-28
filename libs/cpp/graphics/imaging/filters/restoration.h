@@ -24,7 +24,7 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum : uint32_t { edge_search_limit = 255U };
+enum : uint32_t { edge_search_limit = 255U, noise_most_sizes = 12U };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -66,7 +66,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_noise_role : ui
 typedef struct SUBJECT(quality) imaging_noise {
     Noise_reduction reduction;
     Noise_measurement measurement;
-    uint32_t levels PARAMETER(parameter_unit_one, 1, 12, "Sizes of grain treated, each twice as coarse as the one before") USUAL(3, 6);
+    uint32_t levels PARAMETER(parameter_unit_one, 1, noise_most_sizes, "Sizes of grain treated, each twice as coarse as the one before") USUAL(3, 6);
 } imaging_noise;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_defects_role : uint32_t {
@@ -176,6 +176,18 @@ static_assert(sizeof(Flicker_removal) == 24U && alignof(Flicker_removal) == 4U);
 }
 #endif
 #else
+
+// --- [NOISE]
+
+constexpr constant metal::float3x3 rgb_to_opponent(float3(1.0F / 3.0F, 0.5F, 0.25F), float3(1.0F / 3.0F, 0.0F, -0.5F), float3(1.0F / 3.0F, -0.5F, 0.25F));
+constexpr constant metal::float3x3 opponent_to_rgb(float3(1.0F), float3(1.0F, 0.0F, -1.0F), float3(2.0F / 3.0F, -4.0F / 3.0F, 2.0F / 3.0F));
+constexpr constant float3 opponent_variance(1.0F / 3.0F, 1.0F / 2.0F, 3.0F / 8.0F);
+
+static inline auto noise_bounded(const float2 found) -> Noise_profile { return {metal::max(found.x, 0.0F), metal::max(found.y, FLT_EPSILON * FLT_EPSILON)}; }
+
+static inline auto stabilized(const float3 light, const Noise_profile noise) -> float3 { return 2.0F * light / (metal::sqrt(noise.shot * metal::abs(light) + noise.read) + metal::sqrt(noise.read)); }
+
+static inline auto unstabilized(const float3 level, const Noise_profile noise) -> float3 { return level * (0.25F * noise.shot * metal::abs(level) + metal::sqrt(noise.read)); }
 
 // --- [ALIASING]
 

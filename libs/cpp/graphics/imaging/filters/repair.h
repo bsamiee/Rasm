@@ -5,6 +5,7 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
+#include "restoration.h"
 
 #ifndef __METAL_VERSION__
 #include <stddef.h>
@@ -35,7 +36,10 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_repair_role : u
     imaging_repair_role_places MEANING("Displacement to the patch found for each pixel, with 1 in the third lane where there is one"),
     imaging_repair_role_repaired MEANING("The finished picture"),
     imaging_repair_role_evidence
-    MEANING("Shares of each pixel that are its own, recorded at another moment, copied from another place, and left to the light around it. The last lane marks what another repair still has to fill")
+    MEANING("Shares of each pixel that are its own, recorded at another moment, copied from another place, and left to the light around it. The last lane marks what another repair still has to fill"),
+    imaging_repair_role_noise
+    MEANING("The noise of the picture in one row, as imaging_noise measures it, for any other picture or part with the same noise. Measured in the picture where nobody supplies "
+            "it")
 } imaging_repair_role;
 
 // --- [DONORS]
@@ -75,7 +79,7 @@ typedef struct SUBJECT(quality) Patch_search {
     uint32_t radius PARAMETER(parameter_unit_one, 1, repair_most_radius, "Texels from the middle of a patch to its side") USUAL(2, 4);
     float faith PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Say of a texel already filled beside a recorded one where patches are compared") USUAL(0.05F, 0.4F);
     float spread PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Mismatch above that of the best patch, as a share of it, at which another keeps 1 / e of its say") USUAL(0.2F, 1.0F);
-    uint32_t seed;
+    uint32_t seed MEANING("Another number tries other places and lays other grain");
 } Patch_search;
 
 typedef struct Patch_pass {
@@ -85,6 +89,21 @@ typedef struct Patch_pass {
     uint32_t step MEANING("Texels to the neighbors whose places are tried. 0 starts a level, from the places of the coarser one where they are bound");
     uint32_t draw MEANING("Number of the pass, which draws other places each time");
 } Patch_pass;
+
+// --- [GRAIN]
+
+typedef struct SUBJECT(quality) Repair_grain {
+    float amount PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Strength of the grain laid where only the light around fills a hole, 1 as strong as that of the picture, 0 for none")
+        USUAL(0.0F, 1.0F);
+    uint32_t sizes PARAMETER(parameter_unit_one, 0, noise_most_sizes, "Sizes of grain measured, each twice as coarse as the one before, 0 for all") USUAL(3, 6);
+    Noise_measurement measurement;
+} Repair_grain;
+
+typedef struct Repair_grain_pass {
+    float amount;
+    uint32_t seed;
+    metal_grid_origin origin;
+} Repair_grain_pass;
 
 typedef struct SUBJECT(quality) Picture_repair {
     Imaging_repair repair;
@@ -96,13 +115,15 @@ typedef struct SUBJECT(quality) Picture_repair {
         "Pixels across the widest hole, which decides how coarse a search starts and how far the light around a hole counts. 0 where nobody tells, for all of the picture") USUAL(0.0F, 512.0F);
     uint32_t rounds PARAMETER(parameter_unit_one, 1, 8, "Rounds of search at each size") USUAL(2, 4);
     metal_grid_origin origin MEANING("Pixel of the whole picture at the first pixel of this one, so that a part of it draws the places it tries as the whole does");
+    Repair_grain grain;
 } Picture_repair;
 
 static_assert(sizeof(Repair_donor) == 48U && alignof(Repair_donor) == 4U);
 static_assert(sizeof(Imaging_repair) == 112U && alignof(Imaging_repair) == 4U);
 static_assert(sizeof(Patch_search) == 32U && alignof(Patch_search) == 4U);
 static_assert(sizeof(Patch_pass) == 52U && alignof(Patch_pass) == 4U);
-static_assert(sizeof(Picture_repair) == 164U && alignof(Picture_repair) == 4U);
+static_assert(sizeof(Repair_grain) == 16U && sizeof(Repair_grain_pass) == 16U);
+static_assert(sizeof(Picture_repair) == 180U && alignof(Picture_repair) == 4U);
 static_assert(__builtin_offsetof(Imaging_repair, donor) == 16U && __builtin_offsetof(Repair_donor, seconds) == 32U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

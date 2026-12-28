@@ -15,6 +15,7 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "morphology.hpp"
+#include "restoration.hpp"
 
 namespace graphics::imaging {
 
@@ -41,26 +42,15 @@ using scheduling::within_limits;
 
 auto over_cells(const char* function) -> scheduling_pass { return {.function = function, .grid = {1U, 1U, 1U}, .unit = scheduling_unit_groups, .group = {32U, 32U, 1U}}; }
 
-auto quieted(Plan& plan, const imaging_noise& settings, Resource noisy, const scheduling_resource& content, Resource measured, Resource profile) -> Resource {
+auto quieted(Plan& plan, const Noise_reduction& reduction, const Noise_seen& seen) -> Resource {
     constexpr Reach beside{.across = 1U, .down = 1U};
     constexpr Reach patches{.across = 3U, .down = 3U};
-    const auto count = std::min(settings.levels, most_levels(content));
-    const auto levels = std::views::indices(count) | std::views::transform([&](std::uint32_t level) { return level_of(content, level); }) | std::ranges::to<std::vector>();
-    const auto coarser = std::views::iota(1U, count)
-                         | std::views::transform([&](std::uint32_t halvings) { return Pyramid_level{.halvings = halvings, .target = plan.scratch(levels[halvings]), .mip = 0U}; })
-                         | std::ranges::to<std::vector>();
-    fill_levels(plan, noisy, content, coarser, {.reduction = pyramid_reduction_mean});
-    std::vector noisier{noisy};
-    noisier.append_range(coarser | std::views::transform(&Pyramid_level::target));
-    std::ranges::for_each(std::views::zip(std::views::iota(0U), noisier), [&](const auto& row) {
-        const auto& [grain, seen] = row;
-        plan.update(over_cells("imaging_noise_deviations"), measured, {.resources = {seen}, .records = {Record{settings.measurement}, Record{grain}}});
-    });
-    const auto smoothed = [&](std::uint32_t grain, Resource seen, const scheduling_resource& level) {
+    const auto& levels = seen.contents;
+    const auto smoothed = [&](std::uint32_t grain, Resource noisy, const scheduling_resource& level) {
         return plan.run(
-            {.function = "imaging_noise_filtered", .weight = 49.0F}, level, {.resources = {seen, profile}, .records = {Record{settings.reduction}, Record{grain}}, .reach = {patches, Reach{}}});
+            {.function = "imaging_noise_filtered", .weight = 49.0F}, level, {.resources = {noisy, seen.profile}, .records = {Record{reduction}, Record{grain}}, .reach = {patches, Reach{}}});
     };
-    const auto filtered = std::views::zip_transform(smoothed, std::views::iota(0U), noisier, levels) | std::ranges::to<std::vector>();
+    const auto filtered = std::views::zip_transform(smoothed, std::views::iota(0U), seen.levels, levels) | std::ranges::to<std::vector>();
     return std::ranges::fold_left(std::views::iota(1UZ, levels.size()) | std::views::reverse, filtered.back(), [&](Resource quieter, std::size_t coarse) {
         const auto finer = filtered[coarse - 1U];
         return plan.run({.function = "imaging_noise_merged"},
@@ -77,17 +67,11 @@ auto planned(const imaging_noise& settings, const scheduling_request& request) -
         .transform([&] {
             Plan plan{request, imaging_noise_role_quiet};
             const auto any = plan.picture(scheduling_format_any);
-            const auto light = plan.picture(scheduling_format_rgba32_float);
             const auto picture = plan.required(imaging_noise_role_picture, any);
-            const Record record{reduction};
-            const auto measured = plan.scratch(plane(scheduling_format_rgba32_float, 1U + levels, 1U));
-            const auto profile = plan.delivered(imaging_noise_role_profile, measured);
-            std::ranges::for_each(std::views::repeat(Record{measurement}, unknown ? 1 : 0),
-                [&](const Record& asked) { plan.update(over_cells("imaging_noise_measurement"), measured, {.resources = {picture}, .records = {asked}}); });
-            const auto noisy = plan.run({.function = "imaging_noise_stabilized"}, light, {.resources = {picture, profile}, .records = {record}, .reach = {Reach{}, Reach{}}});
+            const auto seen = noise_seen(plan, settings, picture, imaging_noise_role_profile);
             plan.output({.function = "imaging_noise_restored"},
                 as_role(imaging_noise_role_quiet, any),
-                {.resources = {quieted(plan, settings, noisy, light, measured, profile), profile, picture}, .records = {record}, .reach = {Reach{}, Reach{}, Reach{}}});
+                {.resources = {quieted(plan, reduction, seen), seen.profile, picture}, .records = {Record{reduction}}, .reach = {Reach{}, Reach{}, Reach{}}});
             return plan;
         });
 }
@@ -193,6 +177,29 @@ auto planned(const Flicker_removal& flicker, const scheduling_request& request) 
         });
 }
 
+}
+
+auto noise_seen(Plan& plan, const imaging_noise& settings, Resource picture, std::uint32_t profile) -> Noise_seen {
+    const auto& [reduction, measurement, sizes] = settings;
+    const auto content = plan.picture(scheduling_format_rgba32_float);
+    const auto count = std::min(sizes, most_levels(content));
+    const auto measured = plan.scratch(standing_whole(plane(scheduling_format_rgba32_float, 1U + sizes, 1U)));
+    const auto row = plan.delivered(profile, measured);
+    std::ranges::for_each(std::views::repeat(Record{measurement}, reduction.measured != 0U ? 1 : 0),
+        [&](const Record& asked) { plan.update(over_cells("imaging_noise_measurement"), measured, {.resources = {picture}, .records = {asked}}); });
+    const auto noisy = plan.run({.function = "imaging_noise_stabilized"}, content, {.resources = {picture, row}, .records = {Record{reduction}}, .reach = {Reach{}, Reach{}}});
+    const auto levels = std::views::indices(count) | std::views::transform([&](std::uint32_t level) { return level_of(content, level); }) | std::ranges::to<std::vector>();
+    const auto coarser = std::views::iota(1U, count)
+                         | std::views::transform([&](std::uint32_t halvings) { return Pyramid_level{.halvings = halvings, .target = plan.scratch(levels[halvings]), .mip = 0U}; })
+                         | std::ranges::to<std::vector>();
+    fill_levels(plan, noisy, content, coarser, {.reduction = pyramid_reduction_mean});
+    std::vector noisier{noisy};
+    noisier.append_range(coarser | std::views::transform(&Pyramid_level::target));
+    std::ranges::for_each(std::views::zip(std::views::iota(0U), noisier), [&](const auto& level) {
+        const auto& [grain, seen] = level;
+        plan.update(over_cells("imaging_noise_deviations"), measured, {.resources = {seen}, .records = {Record{measurement}, Record{grain}}});
+    });
+    return {.contents = levels, .levels = noisier, .profile = row};
 }
 
 // --- [INTERFACE]
