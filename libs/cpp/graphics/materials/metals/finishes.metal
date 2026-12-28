@@ -4,7 +4,7 @@
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-MATERIAL_STAGE(material_metal_finish);
+MATERIAL_LOSS(material_metal_finish);
 MATERIAL_STAGE(material_parting_line);
 MATERIAL_STAGE(material_finish);
 MATERIAL_SPACINGS(material_metal_finish);

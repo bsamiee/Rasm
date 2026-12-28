@@ -28,7 +28,7 @@ typedef struct ROLE(finish, 0.1F) material_metal_finish {
 
     auto spacings() const -> metal::array<Pattern_steps, 1> { return {{tool.steps()}}; }
 #endif
-    STAGE
+    WEAR
 } material_metal_finish;
 
 ROWS(material_metal_finish);
@@ -45,6 +45,8 @@ typedef struct ROLE(finish, 0.1F) material_parting_line {
     auto rise() const -> float { return width > 0.0F ? height : 0.0F; }
 
     auto flash(const struct Surface_location at, const Pattern_period period) const -> Dual<2>;
+
+    auto over(const struct Worked_relief met, const Dual<2> standing) const -> struct Worked_relief;
 
     auto spacings() const -> metal::array<Pattern_steps, 1> { return {{Pattern_steps{float2(rise() > 0.0F ? pitch : 0.0F, 0.0F), float2(0.0F), direction + M_PI_2_F}}}; }
 #endif
@@ -72,7 +74,7 @@ struct Finished_face {
     float clean MEANING("Share of its light the bare metal returns") = 1.0F;
     float grain MEANING("Facets the face showed before the first pass, as roughness squared") = 0.0F;
     float open MEANING("Share of the grain relief left open") = 1.0F;
-    float taken MEANING("Meters the tools took off") = 0.0F;
+    Dual<2> taken MEANING("Meters the tools took off, dents left out, as they push metal down and take none") = 0.0F;
     float intact MEANING("Share of the film left") = 1.0F;
     float untouched MEANING("Share of the face no tool reached") = 1.0F;
     float facets MEANING("Dents that can flash, per square meter") = 0.0F;
@@ -81,7 +83,7 @@ struct Finished_face {
     static auto of(const Surface_state held, const float grain) -> Finished_face {
         return {
             .surface = held.surface,
-            .relief = {.height = -held.recess},
+            .relief = Worked_relief::found(held),
             .metal = held.surface.conductor.rgb,
             .bare = held.conductor,
             .conductor = held.conductor,
@@ -92,19 +94,14 @@ struct Finished_face {
         };
     }
 
-    auto applied(const Surface_state held) const -> Surface_state {
+    auto applied(const Surface_state held, const Dual<2> lowered = Dual<2>()) const -> Surface_state {
         const float removed = held.surface.conductor.a > 0.0F ? (1.0F - intact) * metal::min(held.oxide, 1.0F - held.surface.conductor.a) : 0.0F;
         const auto shown = with<&metal_surface_properties::conductor>(surface, float4(surface.conductor.rgb, held.surface.conductor.a + removed));
-        const Dual<2> moved = (form + relief.height + held.recess).without_unresolved_variance();
+        const Dual<2> moved = (form + relief.height + held.recess + lowered).without_unresolved_variance();
         const float hidden = metal::max(form.variance + relief.height.variance - held.recess.variance, 0.0F);
-        return held
-            .with<&Surface_state::surface,
-                &Surface_state::conductor,
-                &Surface_state::oxide,
-                &Surface_state::recess,
-                &Surface_state::taken,
-                &Surface_state::glint_density,
-                &Surface_state::glint_roughness>(shown, conductor, held.oxide - removed, relief.crest - relief.height, held.taken + taken, facets, facet_roughness)
+        return relief.left(held)
+            .with<&Surface_state::surface, &Surface_state::conductor, &Surface_state::oxide, &Surface_state::taken, &Surface_state::glint_density, &Surface_state::glint_roughness>(
+                shown, conductor, held.oxide - removed, held.taken + taken.value - lowered.value, facets, facet_roughness)
             .raised(with<&Dual<2>::variance>(moved, hidden));
     }
 };
@@ -157,17 +154,20 @@ struct Worked_metal {
     };
     const float smooth = mottle > 0.0F && mottle_size > 0.0F ? mottled() : roughness;
     const float bared = met.grain * etch;
-    const float deepening = 1.0F + rebound * trapped;
+    const float uncoated = 1.0F - met.surface.coat.a;
+    const float deepening = 1.0F + rebound * trapped * uncoated;
     const Dual<2> relief = contact.relief.height + struck.rise * landing;
     const auto tooled = with<&metal_surface_properties::conductor,
         &metal_surface_properties::roughness,
+        &metal_surface_properties::coat_roughness,
         &metal_surface_properties::anisotropy,
         &metal_surface_properties::conductor_weight,
         &metal_surface_properties::film_weight>(met.surface,
         float4(metal::powr(metal::max(met.metal, 0.0F), deepening), met.surface.conductor.a),
+        mixed_roughness(met.surface.roughness, smooth, uncoated),
         smooth,
         float2(0.0F),
-        met.clean * (met.surface.conductor.a > 0.0F ? 1.0F - loss * trapped : 1.0F),
+        met.clean * (met.surface.conductor.a > 0.0F ? 1.0F - loss * trapped * uncoated : 1.0F),
         met.surface.film_weight * metal::saturate(1.0F - safe_div(1.0F - intact, area)));
     const auto finished = hazed(widened(tooled, hidden(relief.slope_covariance * safe_div(1.0F, area)) + at.hidden(bared * bared), at), haze, haze_spread);
     const Dual<2> bare(relief.value, relief.slope, relief.curvature, relief.variance);
@@ -183,7 +183,7 @@ struct Worked_metal {
         .clean = met.clean,
         .grain = met.grain,
         .open = metal::mix(met.open, etch, area),
-        .taken = met.taken + met.relief.height.value - contact.relief.height.value,
+        .taken = met.taken + (met.relief.height - contact.relief.height).without_unresolved_variance(),
         .intact = met.intact * intact,
         .untouched = met.untouched * (1.0F - area),
         .facets = metal::mix(met.facets, blows.facets, area),
@@ -191,9 +191,17 @@ struct Worked_metal {
     };
 }
 
-inline auto material_metal_finish::operator()(const Surface_state held) const -> Surface_state {
+inline auto material_metal_finish::lost(const Surface_state held) const -> Dual<2> {
+    const auto cut = [&] {
+        const Worked_relief met = Worked_relief::found(held);
+        return max(met.height - tool.over(met, held.stock, seed, 0.0F, 1.0F, held.period).relief.height, 0.0F).without_unresolved_variance();
+    };
+    return tool.share > 0.0F ? cut() : Dual<2>();
+}
+
+inline auto material_metal_finish::operator()(const Surface_state held, const Dual<2> taken) const -> Surface_state {
     const float grain = held.surface.roughness * held.surface.roughness * held.surface.conductor.a;
-    return tool.share > 0.0F ? over(Finished_face::of(held, grain), held.stock, held.surface.film_thickness * 1.0e-6F, held.period).applied(held) : held;
+    return tool.share > 0.0F ? over(Finished_face::of(held, grain), held.stock, held.surface.film_thickness * 1.0e-6F, held.period).applied(held, taken) : held;
 }
 
 [[gnu::always_inline]] inline auto material_metal_finish::through(const Surface_state coated, const Surface_state ground, const float thickness) const -> Surface_state {
@@ -205,7 +213,7 @@ inline auto material_metal_finish::operator()(const Surface_state held) const ->
         coated.surface, dull(coated.surface.roughness), dull(coated.surface.haze_roughness), dull(coated.surface.coat_roughness));
     return coated
         .with<&Surface_state::surface, &Surface_state::conductor, &Surface_state::oxide, &Surface_state::recess, &Surface_state::taken>(
-            rubbed, made.conductor, metal::mix(coated.oxide, ground.oxide, opened), made.relief.crest - made.relief.height, coated.taken + made.taken)
+            rubbed, made.conductor, metal::mix(coated.oxide, ground.oxide, opened), made.relief.crest - made.relief.height, coated.taken + made.taken.value)
         .replaced(made.surface, opened, ground.constituent)
         .raised(made.relief.height);
 }
@@ -221,9 +229,13 @@ inline auto material_parting_line::flash(const Surface_location at, const Patter
     return rise() > 0.0F ? flashed() : Dual<2>();
 }
 
+inline auto material_parting_line::over(const Worked_relief met, const Dual<2> standing) const -> Worked_relief {
+    return met.marked(met.height + standing.without_unresolved_variance(), 0.0F, rise(), rise(), width);
+}
+
 inline auto material_parting_line::operator()(const Surface_state held) const -> Surface_state {
     const Dual<2> standing = flash(held.stock, held.period);
-    return held.with<&Surface_state::recess>(held.recess + (rise() - standing)).raised(standing);
+    return over(Worked_relief::found(held), standing).left(held).raised(standing);
 }
 
 // --- [FINISH]
@@ -231,8 +243,7 @@ inline auto material_parting_line::operator()(const Surface_state held) const ->
 [[gnu::always_inline]] inline auto material_finish::worked(const Surface_state held, const float grain) const -> Worked_metal {
     const float film = held.surface.film_thickness * 1.0e-6F;
     const Finished_face met = Finished_face::of(held, grain);
-    const Dual<2> cast = met.relief.height + parting.flash(held.stock, held.period).without_unresolved_variance();
-    const Finished_face stock = with<&Finished_face::relief>(met, met.relief.marked(cast, 0.0F, parting.rise(), parting.rise(), parting.width));
+    const Finished_face stock = with<&Finished_face::relief>(met, parting.over(met.relief, parting.flash(held.stock, held.period)));
     const Finished_face made = fold(Steps<field_rows_limit>(passes.count), stock, [&](const uint index, const Finished_face before) -> Finished_face {
         const material_metal_finish pass = passes.first[index];
         return pass.tool.share > 0.0F ? pass.over(before, held.stock, film, held.period) : before;
