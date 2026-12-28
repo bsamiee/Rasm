@@ -47,43 +47,40 @@ public sealed class PaneRenderer(PaintDevice device, SKImageInfo target, SKSurfa
     // --- [DRAWING]
 
     public IO<ResourceLease> Render(SKCanvas canvas, Painting painting, PaneBackdrop backdrop, Option<Seq<SKRect>> damage = default, float opacity = 1f)
-        => IO.lift(() => Retaining(resources => float.Clamp(opacity, 0f, 1f) switch {
+        => Retaining(resources => float.Clamp(opacity, 0f, 1f) switch {
             > 0f and var alpha => Painted(canvas, _cache, resources, painting, backdrop.Native ? None : Some(backdrop.Behind.Match(
                 Some: static held => (Image: Some(held.Picture), held.Frame),
                 None: () => (Image: Option<SKImage>.None, Frame: painting.Bounds))), alpha, damage, finished: backdrop.Drawn),
             _ => unit,
-        }));
+        });
 
     public IO<ResourceLease> Render(SKCanvas canvas, Seq<PresentedPane> panes, SKRect bounds, Option<SKImage> behind = default)
-        => IO.lift(() => Retaining(resources => Painted(canvas, _cache, resources, panes, bounds, behind)));
+        => Retaining(resources => Painted(canvas, _cache, resources, panes, bounds, behind));
 
-    private Fin<ResourceLease> Retaining(Func<ResourceLease, Fin<Unit>> draw) {
-        lock (_drawGate) {
-            _cache.RequireLive();
-            ResourceLease lease = new();
-            return Try.lift(() => draw(lease)).Run().BiMap(Succ: _ => lease, Fail: error => lease.Using(_ => error));
-        }
-    }
+    private IO<ResourceLease> Retaining(Func<ResourceLease, Fin<Unit>> draw)
+        => (from lease in use(static () => new ResourceLease())
+            from drawn in IO.lift(() => {
+                lock (_drawGate) {
+                    _cache.RequireLive();
+                    return draw(lease);
+                }
+            })
+            select lease).BracketFail();
 
     public void Prefetch(Painting painting, float scale, Action invalidate, Action<Error> faulted, CancellationToken token) {
-        ResourceLease lease = painting.Retain();
         EnvIO scope = EnvIO.New(token: token);
-        _ = IO.liftAsync(async env => {
+        _ = use(painting.Retain).Bind(lease => IO.liftAsync(async env => {
             await _cache.PrefetchAsync(painting, scale, invalidate, env.Token).ConfigureAwait(false);
             return unit;
         }).Try().Run().As()
             .Map(result => result.IfFail(error => fun(() => faulted(error))()))
-            .Ensuring(IO.lift(Released))
-            .Fork().RunSafe(scope)
+            .Ensuring(IO.lift(lease.Dispose))
+            .Ensuring(IO.lift(scope.Dispose))
+            .Fork()).BracketFail().RunSafe(scope)
             .IfFail(error => {
-                Released();
+                scope.Dispose();
                 faulted(error);
             });
-
-        void Released() {
-            lease.Dispose();
-            scope.Dispose();
-        }
     }
 
     // --- [PANES]
