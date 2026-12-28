@@ -127,7 +127,7 @@ def toggle_render_view(call: Call) -> Outcome[OperatorResult]:
 
 @Operator.of(icon="OVERLAY")
 def toggle_difference(call: Call) -> Outcome[OperatorResult]:
-    """Preview what the effects change, leaving the render as it is."""
+    """Preview what the effects on scene light change, leaving the render as it is."""
 
     def toggled(scene: bpy.types.Scene) -> Outcome[OperatorResult]:
         effects = effect_chain.commands.on(call.addon, scene)

@@ -86,7 +86,7 @@ class SceneLook[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=T
             placed = effects.write(self.effects, scope=rollback).bind(lambda wrote: layered().map(lambda changed: wrote or changed))
             done = commit(placed, rollback, scope)
         leaving = tuple(held.owner.name for held in effects.entries() if held.owner.name not in self.effects)
-        return done.bind(lambda wrote: accumulated(map(effects.remove, leaving)).map(lambda _: wrote or bool(leaving)))
+        return done.bind(lambda wrote: effects.clear(leaving).map(lambda gone: wrote or gone))
 
 
 @final
