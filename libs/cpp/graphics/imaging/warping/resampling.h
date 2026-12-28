@@ -87,8 +87,7 @@ typedef struct Warp_sampling {
     metal_grid_origin origin SUPPLIED("First pixel of the result in the whole one, for a part of it. Fields, fringes and the rows of the shutter lie over the whole");
     metal_grid_origin whole SUPPLIED("Pixels of the whole result, 0 where the result is all of it");
     Sample_region region SUPPLIED(
-        "Texels of the whole source, all 0 for every one. Where the pictures hold a part of it, as imaging_warp_reach names it, the region is the whole and reaches past the texels at hand. Places and "
-        "regions need it stated");
+        "Texels of the whole source, all 0 for every one. Pictures can hold the part imaging_warp_reach names, and the region then reaches past their texels. Places and regions need it stated");
 #ifdef __METAL_VERSION__
     auto filter(bool colored = true) const -> Texture_filter;
     auto period(float2 extent) const -> float2;
@@ -134,7 +133,7 @@ static_assert(sizeof(Warp_placement) == 12U && sizeof(Warp_regions) == 8U && siz
 typedef enum __attribute__((enum_extensibility(open))) imaging_warp_role : uint32_t {
     imaging_warp_role_plane MEANING("The first plane, moved. Those of the others take the roles after it, in their order") = 0U,
     imaging_warp_role_places MEANING("Where in the source each pixel comes from, right and down as shares of it, then frames back and coverage") = warp_most_planes,
-    imaging_warp_role_regions MEANING("What each tile of the result reads, as the least and greatest pixels of the source right and down. Least above greatest where it reads nothing") = warp_most_planes + 1,
+    imaging_warp_role_regions MEANING("Pixels of the source each tile reads, the least right and down, then the greatest. Least above greatest where it reads none") = warp_most_planes + 1,
     imaging_warp_role_delays MEANING("Least and greatest frames back each tile reads") = warp_most_planes + 2
 } imaging_warp_role;
 
@@ -180,13 +179,14 @@ MEANING("Pixels around a place that its filter reads") static inline float warp_
 extern "C" {
 #endif
 
-[[gnu::nothrow]] MEANING("Passes that move every plane of a picture through a chain in one reading, and write its places and the regions it reads. The reach of the plan is what imaging_warp_reach answers")
+[[gnu::nothrow]]
+MEANING("Passes that move every plane of a picture through a chain in one reading, and write its places and the regions it reads. The reach of the plan is what imaging_warp_reach answers")
 size_t imaging_warp_plan(const imaging_warp* _Nonnull warp, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 [[gnu::nothrow]] MEANING("Bound of what a part of the result reads, from the bytes the kernel takes: the chains of every moment after their sampling. The part is stated in pixels of the source, onto "
                          "which the result is "
-                         "scaled. A number that follows a field stands at the value that moves farthest")
-Warp_reach imaging_warp_reach(const Warp_sampling* _Nonnull sampling, const void* _Nonnull moments, size_t bytes, packed_float2 extent, Warp_box part);
+                         "scaled. A number that follows a field stands at the value that moves farthest") Warp_reach
+imaging_warp_reach(const Warp_sampling* _Nonnull sampling, const void* _Nonnull moments, size_t bytes, packed_float2 extent, Warp_box part);
 
 [[gnu::nothrow]] MEANING("Farthest strokes move a point of the picture, in short sides right and down, for the picture map that reads their plane") packed_float2 imaging_warp_strokes_farthest(
     const Warp_brushing* _Nonnull brushing);
