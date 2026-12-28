@@ -30,7 +30,7 @@ public sealed record AnimationTimeline {
     public static Fin<AnimationTimeline> Create(Guid animation, int frameCount, double frameRate, bool cyclic = false)
         => from count in Fault.Unless(frameCount is >= Animation.MinimumFrameCount and <= Animation.MaximumFrameCount,
                RhinoReason.OutOfRange, frameCount)
-           from rate in Fault.Unless(double.IsFinite(frameRate) && frameRate is >= Animation.MinimumFrameRate and <= Animation.MaximumFrameRate,
+           from rate in Fault.Unless(frameRate is >= Animation.MinimumFrameRate and <= Animation.MaximumFrameRate,
                RhinoReason.OutOfRange, frameRate)
            select new AnimationTimeline(animation, frameCount, frameRate, cyclic);
 
@@ -123,7 +123,7 @@ public sealed class AnimationEvaluation {
         Seq<AnimationBinding> bindings = toSeq(animation.Bindings).Filter(static binding => binding.Enabled).Strict();
         ILookup<Guid, AnimationKey> keyed = keys.ToLookup(static key => key.ObjectId);
         return from unique in Conversions.Unique(bindings, static binding => binding.ObjectId)
-               from matched in Fault.Unless(keyed.All(tracks => unique.Exists(binding => binding.ObjectId == tracks.Key)), RhinoReason.Missing, animation.Id)
+               from matched in Fault.Unless(keyed.Count is 0 || unique.Count(binding => keyed.Contains(binding.ObjectId)) == keyed.Count, RhinoReason.Missing, animation.Id)
                from tracks in unique.Traverse(binding => Track.Open(graph, timeline, binding, keyed[binding.ObjectId])).As()
                select new AnimationEvaluation(graph, timeline, model, mode, tracks.Strict(), serialize);
     }

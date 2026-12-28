@@ -277,9 +277,8 @@ internal sealed class PinHost<TMarker, T> : Pin<T>, GrasshopperIO.ICustomIoId, I
     }
 
     public override void Store(GrasshopperIO.IWriter writer) {
-        _ = Optional(TypeAssistant).Filter(static assistant => assistant.ZupportsReadWrite).Match(
-            Some: static _ => unit,
-            None: () => StoredForm.Of<T>().Write(writer, s_value, toSeq(PersistentData.NonNullItems).Head.IfNone(Fallback)).IfFail(static error => Session.Failed(error)));
+        _ = TypeAssistant is { ZupportsReadWrite: true } ? unit
+            : StoredForm.Of<T>().Write(writer, s_value, PersistentData.NonNullItems.FirstOrDefault(Fallback)).IfFail(static error => Session.Failed(error));
         base.Store(writer);
         _ = _stored.Iter(stored => stored.Restore(writer, PersistentData));
     }
@@ -288,9 +287,7 @@ internal sealed class PinHost<TMarker, T> : Pin<T>, GrasshopperIO.ICustomIoId, I
 internal sealed class TypeParameter<TMarker, T> : IDefined<ObjectDefinition> where TMarker : IDefined<TypeDefinition> where T : notnull {
     private static readonly TypeDefinition<T> s_type = (TypeDefinition<T>)TypeDefinition.Binding<TMarker>.Definition;
 
-    internal static ParameterDefinition<T> Definition { get; } = s_type.Parameter(new ParameterDefinition<T>(s_type.Id));
-
-    static ObjectDefinition IDefined<ObjectDefinition>.Definition => Definition;
+    static ObjectDefinition IDefined<ObjectDefinition>.Definition { get; } = s_type.Parameter(new ParameterDefinition<T>(s_type.Id));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -69,17 +69,13 @@ public sealed record Tagged<T, TMeta>(T Value, TMeta Meta) where T : notnull whe
 
 public static class Tagged {
     internal static class Fields<TMeta> where TMeta : notnull {
-        internal static Seq<(StateMember Member, MetaField<object> Field)> All { get; } = StateShape.Of<TMeta>() switch {
+        internal static Fin<Seq<(StateMember Member, MetaField<object> Field)>> Validated { get; } = Conversions.Unique(StateShape.Of<TMeta>() switch {
             StateShape.Record { Members: var members } => members.Choose(static member => member.Key switch {
-                Key.Named { Name: var name } when string.Equals(member.Name, StateShape.Worded(name),
-                    StringComparison.Ordinal) => Some((Member: member, Field: new MetaField<object>(name))),
-                Key.Named => Some((Member: member, Field: new MetaField<object>(member.Name))),
+                Key.Named { Name: var name } => Some((Member: member, Field: new MetaField<object>(member.Name == StateShape.Worded(name) ? name : member.Name))),
                 Key.Ordinal or Key.Position or Key.Slot or Key.Path => None,
             }).Strict(),
             StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => [],
-        };
-
-        internal static Fin<Seq<(StateMember Member, MetaField<object> Field)>> Validated { get; } = Conversions.Unique(All, static row => row.Field.Name);
+        }, static row => row.Field.Name);
     }
 
     public static Fin<Tagged<T, TMeta>> Of<T, TMeta>(Pear<T> pear) where T : notnull where TMeta : notnull
@@ -87,7 +83,7 @@ public static class Tagged {
            from decoded in fields.Traverse(row => row.Field.DecodeEntry(pear.Meta,
                    row.Member.Shape is StateShape.Maybe { Inner: var inner } ? inner.Type : row.Member.Shape.Type)
                .Map(value => value.Map(held => (row.Member.Key, held)))).As()
-           let byKey = toHashMap(decoded.Choose(static row => row))
+           let byKey = toHashMap(decoded.Somes())
            from meta in StateShape.Of<TMeta>().Built<TMeta>(member => byKey.Find(member.Key))
            select new Tagged<T, TMeta>(pear.Item, meta) { Kept = pear.Meta ?? MetaData.Empty };
 }

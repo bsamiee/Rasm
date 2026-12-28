@@ -66,11 +66,7 @@ internal sealed class ComponentHost {
     private Unit Declared(Type marker, bool created) {
         _ = _definition.Renamed(Owner, marker);
         (Owner.Threading, Owner.IconMode) = (_definition.Threading, _definition.IconMode);
-        Seq<IParameter> parameters = [.. Owner.Parameters.Inputs, .. Owner.Parameters.Outputs];
-        return created
-            ? _definition.Mixing.Applied(Owner, key => parameters.Find(parameter => PortCodec.Keyed(parameter) == key)
-                .Map(static parameter => parameter.InstanceId).IfNone(Guid.Empty))
-            : unit;
+        return created ? _definition.Mixing.Applied(Owner, key => Owner.Parameters.FirstOrDefault(parameter => PortCodec.Keyed(parameter) == key)?.InstanceId ?? Guid.Empty) : unit;
     }
 
     // --- [CHOICES]
@@ -182,7 +178,7 @@ internal sealed class ComponentHost {
         });
 
     internal Unit Ran(IDataAccess[] iterations, Action<IDataAccess[], CancellationToken> process, CancellationToken token)
-        => toSeq(iterations).Head.Bind(first => Live(first.Solution)).Filter(static run => run.Ready).Iter(run => {
+        => (iterations is [var first, ..] ? Live(first.Solution) : None).Filter(static run => run.Ready).Iter(run => {
             _ = run.Prepare(iterations.Length, _kept.Map(kept => kept.Started(iterations.Length, SharedInputs(run, iterations))));
             Unit Process() => Ports.IsWhole ? Whole(run, iterations) : fun(process)(iterations, token);
             _ = Owner.Threading is ThreadingState.UiSingleThreaded && (Ports.IsWhole || iterations.Length is 1)
@@ -235,7 +231,7 @@ internal sealed class ComponentHost {
 
     internal bool Displays(bool native) => native || _definition.Display.IsSome || !Widgets.IsEmpty;
 
-    internal bool Shades => toSeq(Widgets.Values).Exists(static widget => widget is SolvedPreview);
+    internal bool Shades => Widgets.Values.Any(static widget => widget is SolvedPreview);
 
     internal BoundingBox Bounds(BoundingBox shown)
         => toSeq(Widgets.Values).Fold(BoundingBox.Union(shown, Owner.DisplayCache?.Clipping ?? BoundingBox.Empty),
@@ -345,7 +341,7 @@ internal sealed class ComponentHost {
 
     // --- [ANIMATION]
 
-    internal bool Animates => Owner.Activity is ObjectActivity.Enabled && (Ports.Timed || toSeq(Widgets.Values).Exists(static widget => widget.Animates));
+    internal bool Animates => Owner.Activity is ObjectActivity.Enabled && (Ports.Timed || Widgets.Values.Any(static widget => widget.Animates));
 
     private Fin<Seq<Knob>> Knobs(Option<PoseFrame> frame = default)
         => toSeq(Enumerable.OrderBy(Widgets.AsIterable(), static row => row.Key, StringComparer.Ordinal))

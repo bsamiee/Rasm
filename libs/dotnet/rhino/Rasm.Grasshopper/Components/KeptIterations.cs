@@ -60,7 +60,8 @@ internal sealed class KeptCall(IterationResult result) {
     private readonly Atom<(IterationResult Latest, int Steps)> _state = Atom((result, 0));
 
     internal IterationResult Latest => _state.Value.Latest;
-    internal int Steps => _state.Value.Steps;
+    internal (int Steps, Option<(KeptCall Call, IO<IterationResult> Finer)> Next) Pending
+        => _state.Value switch { var (latest, steps) => (steps, latest.Finer.Map(finer => (this, finer))) };
 
     internal Unit Advance(Option<IterationResult> finer) => ignore(_state.Swap(held => (finer.IfNone(() => held.Latest with { Finer = None }), held.Steps + 1)));
 
@@ -88,18 +89,20 @@ internal sealed class KeptGeneration {
 
     internal KeptGeneration(KeptIterations owner, IterationInputs shared, ImmutableArray<KeptIteration?> prior, int count) {
         (_owner, _shared, _prior, _answered) = (owner, shared, prior, new bool[count]);
-        _entries = [.. Enumerable.Range(0, count).Select(index => prior.ElementAtOrDefault(index))];
-        _moved = new(() => Conversions.Rows(prior).ToLookup(static entry => entry.Inputs));
+        _entries = new KeptIteration?[count];
+        prior.AsSpan(0, int.Min(count, prior.Length)).CopyTo(_entries);
+        _moved = new(() => prior.OfType<KeptIteration>().ToLookup(static entry => entry.Inputs));
     }
 
     internal KeptGeneration Next(int count, IterationInputs shared) => new(_owner, shared, _shared == shared ? [.. _entries] : [], count);
 
     // --- [LOOKUP]
 
-    internal bool HasNewer => Conversions.Rows(_entries).Exists(static entry => entry.IsNewer);
+    internal bool HasNewer => System.Array.Exists(_entries, static entry => entry is { IsNewer: true });
 
     internal Option<(KeptCall Call, IO<IterationResult> Finer)> Pending
-        => toSeq(Conversions.Rows(_entries).Choose(static entry => entry.Call.Latest.Finer.Map(finer => (entry.Call, Finer: finer))).OrderBy(static row => row.Call.Steps)).Head;
+        => _entries.OfType<KeptIteration>().Select(static entry => entry.Call.Pending)
+            .Where(static row => row.Next.IsSome).DefaultIfEmpty().MinBy(static row => row.Steps).Next;
 
     internal bool Holds(KeptCall call) => System.Array.Exists(_entries, held => ReferenceEquals(held?.Call, call));
 

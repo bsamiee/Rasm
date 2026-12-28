@@ -143,12 +143,12 @@ internal static class DerivedConversions {
     // --- [REACH]
 
     private static Seq<Conversion> Reached<T>(Seq<Conversion> listed, Seq<ConversionAction> actions)
-        => from conversion in listed
-           where conversion.Target == typeof(T) && conversion.Source != typeof(string)
-           from action in actions
-           where action is { Merit: Merit.Direct, Derived: false } && action.TargetType == conversion.Source
-               && action.SourceType != typeof(T) && !action.SourceType.IsAssignableTo(conversion.Source)
-           select StateShape.Of(action.SourceType).Read(new Following(conversion));
+        => toSeq(from conversion in listed.AsEnumerable()
+                 where conversion.Target == typeof(T) && conversion.Source != typeof(string)
+                 join action in actions.Filter(static action => action is { Merit: Merit.Direct, Derived: false } && action.SourceType != typeof(T))
+                     on conversion.Source equals action.TargetType
+                 where !action.SourceType.IsAssignableTo(conversion.Source)
+                 select StateShape.Of(action.SourceType).Read(new Following(conversion)));
 
     private sealed record Following(Conversion Next) : IShapeReader<Conversion> {
         public Conversion Read<TFirst>() where TFirst : notnull => Next.After<TFirst>();

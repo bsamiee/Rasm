@@ -29,7 +29,7 @@ internal sealed record Instance<TState>(WidgetItem<TState> Item, TState Linked, 
     internal Key Selection { get; } = Item.Target.Under(new Key.Named(Guid.NewGuid().ToString("D")));
     internal Option<ParameterBinding> Origin { get; init; }
     internal HashMap<Key, ParameterBinding> Bindings { get; init; }
-    internal Seq<ParameterBinding> Inputs => Origin.ToSeq() + toSeq(Bindings.Values);
+    internal bool InputsMatch(Func<ParameterBinding, bool> matches) => Origin.ForAll(matches) && Bindings.Values.All(matches);
     internal Option<TState> Pose { get; init; }
     internal Option<NodaTime.Duration> Playback { get; init; }
     internal TState State => Pose.IfNone(Linked);
@@ -182,7 +182,7 @@ internal sealed class WidgetInstances<TState>(
         => result.CustomData.Get(nameof(WidgetInstances), out HashMap<WidgetInstances, Seq<object>> index)
             ? toSeq(index.Find(this).IfNone([])
                 .Choose(held => held is Instance<TState> row && row.Revision == result.Id
-                    && row.Inputs.ForAll(binding => binding.Captured(parameter => result.Tree(parameter.InstanceId))) ? Some(row) : None)
+                    && row.InputsMatch(binding => binding.Captured(parameter => result.Tree(parameter.InstanceId))) ? Some(row) : None)
                 .GroupBy(static row => row.Identity))
                 .Choose(static rows => Optional(rows.MinBy(static row => (row.Item.Ordinal.TwigIndex, row.Item.Ordinal.ItemIndex, row.Item.Iteration)))
                     .Filter(first => rows.All(first.Same)))
@@ -437,7 +437,7 @@ internal sealed class WidgetInstances<TState>(
 
     private bool Current(Instance<TState> row, ObjectSolutionState state)
         => Live(row.Graph, state) && Owner.Activity is ObjectActivity.Enabled && state.Phase is Grasshopper2.Doc.Phase.Completed && state.CurrentId == row.Revision
-            && row.Inputs.ForAll(binding => binding.Attached(Owner));
+            && row.InputsMatch(binding => binding.Attached(Owner));
 
     private bool Ready(Instance<TState> row)
         => !Playing && row.Pose.IsNone && row.Playback.IsNone && _presented.Value.Exists(view => Current(row, view.State)
