@@ -12,6 +12,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.Traversals;
 using Rhino;
+using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.Render;
 
@@ -39,7 +40,7 @@ public sealed record ObjectMaps([property: Description("Texels on the longer sid
                 Some: IO.pure,
                 None: () => own.Bind(static held => Optional(held as FormedMaterial)).Filter(static held => held.Shown.IsSome).Match(
                     Some: held => Saved(doc, found, held, properties),
-                    None: () => from maps in Pictured(found, material, properties)
+                    None: () => from maps in Pictured(doc, found, material, properties)
                                 from shape in Shape(doc, found, None)
                                 select (maps, shape)))
             select read).Bracket();
@@ -61,8 +62,8 @@ public sealed record ObjectMaps([property: Description("Texels on the longer sid
            from shape in Shape(doc, found, placed.Find(row => material.MappingChannel == Some(row.Channel)))
            select (laid, shape);
 
-    private IO<MaterialMaps> Pictured(RhinoObject found, RenderMaterial material, Seq<material_property> properties)
-        => from held in Slots(material)
+    private IO<MaterialMaps> Pictured(RhinoDoc doc, RhinoObject found, RenderMaterial material, Seq<material_property> properties)
+        => from held in Slots(doc, material)
            let bake = new TextureBake(new BakeSurface(found) { Material = Some(material) }, new Size(Side, Side), Face) { AllowCancel = true }
            from maps in MaterialSampling.Restored(held.Slots, slot => slot.Textured ? Baked(bake, slot.Role).Map(static picture => Some(picture)) : IO.pure(Option<PixelFrame>.None), held.Spans, properties)
            select maps with { Placement = new MapPlacement.Unwrapped(Some("1")) };
@@ -75,16 +76,45 @@ public sealed record ObjectMaps([property: Description("Texels on the longer sid
             BakedTexture.Submitted => IO.fail<PixelFrame>(Fault.Of(RhinoReason.Declined, role)),
         });
 
-    private static IO<(Seq<MaterialSlot> Slots, (double Emission, double Relief, double Radius) Spans)> Slots(RenderMaterial material)
+    private static IO<(Seq<MaterialSlot> Slots, (double Emission, double Relief, double Radius) Spans)> Slots(RhinoDoc doc, RenderMaterial material)
         => material switch {
             DesignMaterial design => from finish in IO.lift(design.Binding.Read).OnMainThread
                                      from bake in design.Baked()
                                      select (bake.Lit(bake.SlotsFor(finish)), (bake.Emission, bake.Relief * finish.Scale, bake.ScatteringRadius * finish.Scale)),
-            _ => (from surface in Scopes.Acquired(Calls.Of(() => material.ToMaterial(RenderTexture.TextureGeneration.Allow)))
-                  from textures in Scopes.Acquired(IO.lift(() => Conversions.Rows(surface.GetTextures())))
-                  select (Slots: textures.Filter(static texture => texture.Enabled).Map(static texture => texture.TextureType).Distinct()
-                      .Map(static role => new MaterialSlot(role, [], Textured: true)).Strict(), Spans: (Emission: 1d, Relief: 0d, Radius: 0d))).Bracket().OnMainThread,
+            _ => (from gamma in MaterialBake.Decoding(doc)
+                  from simulation in Scopes.Acquired(Calls.Of(() => material.ToMaterial(RenderTexture.TextureGeneration.Allow)))
+                  from textures in Scopes.Acquired(IO.lift(() => Conversions.Rows(simulation.GetTextures())))
+                  from surface in material.TypeId == ContentUuids.PhysicallyBasedMaterialType ? PhysicalMaterial.Read(material) : IO.lift(() => {
+                      simulation.ToPhysicallyBased();
+                      return PhysicalMaterial.Surface(simulation.PhysicallyBased, material.ModelUnits, 1d, []);
+                  })
+                  let slots = Stated(surface, textures.Filter(static texture => texture.Enabled).Map(static texture => texture.TextureType).Distinct().Strict())
+                  select (new MaterialBake([], 0d) { Gamma = gamma }.Lit(slots), (surface.EmissionMultiplier, 0d, surface.SubsurfaceScatteringRadius.Meters.ToDouble()))).Bracket().OnMainThread,
         };
+
+    private static Seq<MaterialSlot> Stated(PhysicalMaterial surface, Seq<TextureType> pictured) {
+        (bool coated, bool scatters) = (Shows(TextureType.PBR_Clearcoat, surface.Clearcoat > 0d), Shows(TextureType.PBR_Subsurface, surface.Subsurface > 0d));
+        Seq<(TextureType Role, Color4f Level, bool Shown)> stated = [
+            (TextureType.PBR_BaseColor, surface.BaseColor, true),
+            (TextureType.PBR_Metallic, Even(surface.Metallic), true),
+            (TextureType.PBR_Roughness, Even(surface.Roughness), true),
+            (TextureType.PBR_Alpha, Even(surface.Alpha), surface.Alpha < 1d),
+            (TextureType.Opacity, Even(surface.Opacity), surface.Opacity < 1d),
+            (TextureType.PBR_Emission, surface.Emission, surface.Emission is { R: > 0f } or { G: > 0f } or { B: > 0f }),
+            (TextureType.PBR_Clearcoat, Even(surface.Clearcoat), coated),
+            (TextureType.PBR_ClearcoatRoughness, Even(surface.ClearcoatRoughness), coated),
+            (TextureType.PBR_Sheen, Even(surface.Sheen), surface.Sheen > 0d),
+            (TextureType.PBR_Subsurface, Even(surface.Subsurface), scatters),
+            (TextureType.PBR_SubsurfaceScattering, surface.SubsurfaceScatteringColor, scatters),
+            (TextureType.PBR_SubsurfaceScatteringRadius, Even(1d), scatters),
+        ];
+        return (stated.Filter(row => Shows(row.Role, row.Shown)) + pictured.Filter(role => !stated.Exists(row => row.Role == role)).Map(static role => (Role: role, Level: Even(1d), Shown: true)))
+            .Map(row => new MaterialSlot(row.Role, [row.Level.R, row.Level.G, row.Level.B], pictured.Contains(row.Role))).Strict();
+
+        bool Shows(TextureType role, bool shown) => shown || pictured.Contains(role);
+
+        static Color4f Even(double value) => new((float)value, (float)value, (float)value, 1f);
+    }
 
     // --- [MESH]
 
