@@ -72,14 +72,14 @@ public sealed record DocumentSave(uint Document, Option<FilePath> Path) {
 
     // --- [WRITES]
 
-    internal static IO<DocumentSave> Written(
-        RhinoDoc doc, FilePath path, DocumentFile file, Func<FileWriteOptions, Fin<(rhino_write_flags Stated, rhino_write_flags Values)>> state)
+    internal static IO<DocumentSave> Written(RhinoDoc doc, FilePath path, DocumentFile file, Func<FileWriteOptions, Fin<Unit>> state)
         => (from options in use(() => new FileWriteOptions {
             SuppressDialogBoxes = !file.Dialogs,
             AllowUserInterfaceWithHeadlessDocument = file.Dialogs,
             UpdateDocumentPath = file.Saves,
         })
-            from flags in IO.lift(() => state(options))
+            from flags in IO.lift(() => file.Format.Flags)
+            from stated in IO.lift(() => state(options))
             from written in IO.lift(() => Native.Available
                 ? Sent(doc, path, options, flags)
                 : Fault.Unless(doc.WriteFile(path, options), RhinoReason.Unwritable, path).Map(_ => Succeeded(doc, path, file)))
