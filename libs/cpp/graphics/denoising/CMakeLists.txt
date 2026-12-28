@@ -1,6 +1,8 @@
-project(rasm-denoising VERSION 0.1.0 DESCRIPTION "Offline and per-frame denoising with Open Image Denoise, MPSSVGF and MetalFX through a C23 interface" LANGUAGES C OBJCXX)
+project(rasm-denoising VERSION 0.1.0 DESCRIPTION "Take the noise out of rendered pictures, lightmaps and guides with Open Image Denoise through a C23 interface" LANGUAGES C CXX)
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
+
+set(package_dependencies rasm-scheduling rasm-shading)
 
 # --- [DISCOVERY]
 
@@ -25,11 +27,11 @@ cmake_path(RELATIVE_PATH oidn_rpath BASE_DIRECTORY "${CMAKE_INSTALL_FULL_LIBDIR}
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
-add_library(${PROJECT_NAME} SHARED denoiser.mm illumination.mm scaler_descriptors.mm)
+add_library(${PROJECT_NAME} SHARED denoising.mm)
 target_interface(${PROJECT_NAME})
-target_link_libraries(${PROJECT_NAME} PRIVATE ${oidn_api} rasm-outcomes rasm-scheduling)
-target_exports(${PROJECT_NAME} metal_)
-target_frameworks(${PROJECT_NAME} PRIVATE Foundation Metal MetalFX MetalPerformanceShaders)
+target_link_libraries(${PROJECT_NAME} PUBLIC rasm-scheduling-abi rasm-shading PRIVATE ${oidn_api} rasm-outcomes rasm-scheduling)
+target_exports(${PROJECT_NAME} denoising_)
+target_frameworks(${PROJECT_NAME} PRIVATE Foundation Metal)
 set_target_properties(${PROJECT_NAME} PROPERTIES BUILD_WITH_INSTALL_RPATH ON INSTALL_RPATH @loader_path)
 if(NOT oidn_rpath STREQUAL ".")
     set_property(TARGET ${PROJECT_NAME} APPEND PROPERTY INSTALL_RPATH "@loader_path/${oidn_rpath}")
