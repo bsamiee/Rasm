@@ -547,22 +547,30 @@ auto replace_lights(CRhinoDisplayEngine& engine, const std::ranges::sized_range 
 
 auto replace_clipping(rhino_prior_frame& frame, CRhinoDisplayPipeline& pipeline, std::invocable<const Clipping&> auto next) -> void {
     const auto prior = Clipping::of(pipeline);
-    frame.remember([&pipeline, prior] {
-        prior.apply(pipeline);
-        return all<values::Rhino_error>();
+    const Clipping clipping = std::invoke(next, prior);
+    const auto changed = borrowed(clipping.same_planes(prior) ? nullptr : &clipping);
+    std::ranges::for_each(changed, [&](const Clipping& held) {
+        frame.remember([&pipeline, prior] {
+            prior.apply(pipeline);
+            return all<values::Rhino_error>();
+        });
+        held.apply(pipeline);
     });
-    std::invoke(next, prior).apply(pipeline);
 }
 
-auto path_of(const CRhinoDisplayPipeline& pipeline, std::span<const rhino_uuid> path) -> std::expected<std::vector<std::reference_wrapper<const CRhinoObject>>, values::Rhino_error> {
+auto clip_as(rhino_prior_frame& frame, CRhinoDisplayPipeline& pipeline, std::span<const rhino_uuid> path) -> void {
     const auto document = borrowed(pipeline.GeometrySource()).transform([](const CRhinoDoc& held) static { return held.RuntimeSerialNumber(); }).value_or(CRhinoDoc::NullRuntimeSerialNumber);
-    return traverse(path, [document](const rhino_uuid& id) { return present(CRhinoObject::FromId(document, std::bit_cast<ON_UUID>(id)), values::Rhino_error::missing); });
-}
-
-auto clip_as(rhino_prior_frame& frame, CRhinoDisplayPipeline& pipeline, std::span<const std::reference_wrapper<const CRhinoObject>> path) -> void {
-    replace_clipping(frame, pipeline, [path](const Clipping& prior) {
-        const auto inner = [](const Object_clipping& held, const CRhinoObject& member) static { return held.within(member); };
-        return std::ranges::fold_left(path | std::views::drop(1), Object_clipping::of(prior, path.front()), inner).clipping;
+    const auto objects = path
+                         | std::views::transform([document](const rhino_uuid& id) { return borrowed(CRhinoObject::FromId(document, std::bit_cast<ON_UUID>(id))); })
+                         | std::views::join
+                         | std::views::transform([](const CRhinoObject& held) static { return std::cref(held); })
+                         | std::ranges::to<std::vector>();
+    const auto standing = borrowed(objects.empty() || objects.size() != path.size() ? nullptr : &objects);
+    std::ranges::for_each(standing, [&](const auto& found) {
+        replace_clipping(frame, pipeline, [&found](const Clipping& prior) {
+            const auto inner = [](const Object_clipping& held, const CRhinoObject& member) static { return held.within(member); };
+            return std::ranges::fold_left(found | std::views::drop(1), Object_clipping::of(prior, found.front()), inner).clipping;
+        });
     });
 }
 
@@ -594,7 +602,7 @@ auto push_frame(CRhinoDisplayPipeline& pipeline, const rhino_frame_projection& c
     const bool saves_depth = set(rhino_frame_push_flags_clears_depth);
     const bool clears_in_place = set(rhino_frame_push_flags_clears_depth_in_place);
     return build_from(
-        [&](CRhinoDisplayEngine& engine, const auto& replacement, const std::optional<Side>& side, const auto& path) {
+        [&](CRhinoDisplayEngine& engine, const auto& replacement, const std::optional<Side>& side, std::span<const rhino_uuid> path) {
             auto frame = std::make_unique<rhino_prior_frame>(pipeline);
             frame->saves_back = saves_back;
             frame->saves_depth = saves_depth;
@@ -670,7 +678,7 @@ auto push_frame(CRhinoDisplayPipeline& pipeline, const rhino_frame_projection& c
             .and_then([&] { return present(pipeline.Engine(), values::Rhino_error::declined); }),
         decode_optional(borrowed(change.lights), [&change](const auto&) { return values::elements_of(change.lights, change.light_count).and_then(values::light_list_of); }),
         decode_optional(borrowed(change.side), &Side::of),
-        values::elements_of(change.stands_for_outermost_first, change.stands_for_count).and_then([&pipeline](std::span<const rhino_uuid> path) { return path_of(pipeline, path); }));
+        values::elements_of(change.stands_for_outermost_first, change.stands_for_count));
 }
 
 }
