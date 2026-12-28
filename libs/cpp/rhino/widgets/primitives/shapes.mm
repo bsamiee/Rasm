@@ -444,7 +444,7 @@ auto cache_of(const Reader& reader, const Primitive& row) -> Primitive_cache {
         [&](const rhino_sector& sector) { return build_sector(reader, sector); },
         [&](const rhino_path& path) { return build_path(reader, path); },
         [&reader](const rhino_ruler& ruler) {
-            const auto track = track_of(reader, ruler.rail);
+            const auto track = track_of(reader, ruler.track);
             return Primitive_cache{.strokes = gathered(stroke_of(track ? ruler_curve_of(reader, ruler, *track) : nullptr))};
         },
         [](const rhino_shape& shape) static { return build_shape(shape); },

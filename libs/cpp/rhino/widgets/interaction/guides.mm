@@ -230,7 +230,7 @@ auto guide_of(const Reader& reader, std::span<const Motion_start> starts, const 
 auto snap_tracks_of(const Reader& reader, const ON_Xform& motions) -> std::vector<Snap_track> {
     const Rows& rows = reader.rows();
     const auto placed = [&, world = reader.in_world()](const rhino_snap_curve& row) {
-        return track_of(world, row.rail).and_then([&](const Track& track) {
+        return track_of(world, row.track).and_then([&](const Track& track) {
             Snap_track held{.row = row, .track = track};
             held.form = track.curve->GetNurbForm(held.placed);
             const bool moved = held.form != 0 && held.placed.ChangeDimension(3) && held.placed.Transform(motions);

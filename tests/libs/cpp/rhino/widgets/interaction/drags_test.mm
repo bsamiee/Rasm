@@ -41,8 +41,8 @@ TEST_CASE("Components solved from a drag place their part where the drag took it
         drag.initials.assign_range(initial);
         drag.motions = {Motion_start::at(reader, motion, drag.initials)};
         auto requested = drag.initials;
-        std::array<std::optional<Rail_position>, 1> rail_candidates{};
-        REQUIRE(invert(reader, drag, sample, drag.initials, requested, {{0U, increment}}, rail_candidates).has_value());
+        std::array<std::optional<Track_position>, 1> track_candidates{};
+        REQUIRE(invert(reader, drag, sample, drag.initials, requested, {{0U, increment}}, track_candidates).has_value());
         drag.base.snapshot.values.assign_range(requested | std::views::transform([](double value) static { return Value{}.rested(value); }));
         return part_frame_of(reader, {}).xform;
     };

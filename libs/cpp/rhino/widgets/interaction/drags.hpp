@@ -46,7 +46,7 @@ struct Motion_axes {
     auto axes() const [[clang::lifetimebound]] -> std::span<const std::size_t> { return std::span{slots}.first(count); }
 };
 
-struct Rail_position {
+struct Track_position {
     double parameter;
     double fraction;
 };
@@ -57,7 +57,7 @@ struct Motion_start {
     ON_3dPoint station;
     std::optional<Track> track{};
     std::optional<double> length{};
-    std::optional<Rail_position> rail_position{};
+    std::optional<Track_position> track_position{};
 
     static auto at(const Reader& reader, const rhino_motion& motion, std::span<const double> initials) -> Motion_start;
 };
@@ -117,7 +117,7 @@ struct Drag {
     std::vector<double> initials;
     std::vector<double> workspace;
     std::vector<Motion_start> motions;
-    std::vector<std::optional<Rail_position>> rail_candidates{};
+    std::vector<std::optional<Track_position>> track_candidates{};
     std::vector<rhino_motion> outer;
     std::vector<rhino_range> frames;
     std::vector<std::uint32_t> order;
@@ -193,7 +193,7 @@ auto invert(const Reader& reader,
     std::span<const double> currents,
     std::span<double> requested,
     const std::flat_map<std::uint32_t, double>& increments,
-    std::span<std::optional<Rail_position>> rail_candidates) -> std::expected<void, values::Rhino_error>;
+    std::span<std::optional<Track_position>> track_candidates) -> std::expected<void, values::Rhino_error>;
 
 // --- [SNAPS]
 

@@ -258,7 +258,7 @@ auto workspace(List& list, unsigned int viewport, bool complete, bool measuring)
         working.placements.assign(rows.parts.size(), Placement{});
         working.standings.clear();
         working.built.resize(rows.primitives.size());
-        working.tracks.resize(rows.rails.size());
+        working.tracks.resize(rows.tracks.size());
         working.readouts.resize(rows.parts.size());
         return working;
     };

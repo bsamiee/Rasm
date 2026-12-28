@@ -64,7 +64,7 @@ struct Attract_probe {
         .origin = {},
         .spans = {},
         .components = {.first = 0U, .count = component_count},
-        .rail = 0U,
+        .track = 0U,
         .axes = (1U << component_count) - 1U,
         .kind = rhino_motion_kind_translate,
         .flags = rhino_motion_flags_none

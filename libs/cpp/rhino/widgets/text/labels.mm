@@ -58,7 +58,7 @@ struct Share {
     std::array<std::size_t, 2> between;
 };
 
-struct Flat_rail {
+struct Flat_track {
     ON_PolylineCurve path;
     double station;
 
@@ -365,38 +365,38 @@ auto options_around(const Reader& reader, const View& view, ON_2dPoint origin, c
     return rings | std::views::transform(around) | std::views::join | std::ranges::to<std::vector>();
 }
 
-auto lettered(const Reader& reader, std::optional<Text>& held, rhino_range readout, const Resolved_style& style, rhino_style_state state, const View& view, bool railed = false)
+auto lettered(const Reader& reader, std::optional<Text>& held, rhino_range readout, const Resolved_style& style, rhino_style_state state, const View& view, bool on_track = false)
     -> const std::optional<Run>& {
     const double dpi = reader.evaluation().dpi;
     const rhino_style& row = style.row;
     const Text_key key{.lettering = lettering_of(reader), .values = readout_digest_of(reader, readout), .sizes = {style.font_size, dpi}, .font = font_of(row, state)};
     return current(held, key, [&](const Text_key& authored) {
         const std::vector<Word> words = readout_words_of(reader, readout, authored.font, document_of(view), format_space(view.serial));
-        auto run = measure(words, reader.rows(), row, style.font_size, dpi, railed);
+        auto run = measure(words, reader.rows(), row, style.font_size, dpi, on_track);
         return std::ranges::any_of(run.lines, [](const Line& line) static { return line.shape != nullptr; }) ? std::optional{std::move(run)} : std::nullopt;
     }).run;
 }
 
-auto flat_rail_of(const Track& rail, const View& placed, const ON_2dPoint& origin, std::span<const ON_PlaneEquation> sections) -> std::optional<Flat_rail> {
-    const auto sampled = polyline_of(*rail.curve, rail.curve->Domain());
+auto flat_track_of(const Track& track, const View& placed, const ON_2dPoint& origin, std::span<const ON_PlaneEquation> sections) -> std::optional<Flat_track> {
+    const auto sampled = polyline_of(*track.curve, track.curve->Domain());
     const auto segment_at = [&](int index) { return clipped_line(placed, sampled->m_pline.Segment(index), sections).and_then(valid<ON_Line>); };
     auto segments = std::views::indices(sampled ? sampled->m_pline.SegmentCount() : 0) | std::views::transform(segment_at) | std::ranges::to<std::vector>();
     const auto adjacent = [](const std::optional<ON_Line>& left, const std::optional<ON_Line>& right) static { return left && right && left->to.DistanceTo(right->from) <= ON_ZERO_TOLERANCE; };
-    const auto chain = [&](const auto& connected) -> std::optional<Flat_rail> {
+    const auto chain = [&](const auto& connected) -> std::optional<Flat_track> {
         const auto project = [&] {
             ON_3dPointArray points;
             points.Append(connected.front()->from);
             std::ranges::for_each(connected, [&](const auto& line) { points.Append(line->to); });
-            Flat_rail flat{.path = ON_PolylineCurve{points}, .station = 0.0};
+            Flat_track flat{.path = ON_PolylineCurve{points}, .station = 0.0};
             flat.path.SetArcLengthParameterization(ON_ZERO_TOLERANCE);
             return flat.path.IsValid() && flat.path.GetClosestPoint(ON_3dPoint{origin}, &flat.station) ? std::optional{std::move(flat)} : std::nullopt;
         };
         return connected.front() ? project() : std::nullopt;
     };
-    const auto distance = [&origin](const Flat_rail& flat) { return flat.path.PointAt(flat.station).DistanceTo(ON_3dPoint{origin}); };
+    const auto distance = [&origin](const Flat_track& flat) { return flat.path.PointAt(flat.station).DistanceTo(ON_3dPoint{origin}); };
     return std::ranges::fold_left(segments | std::views::chunk_by(adjacent) | std::views::transform(chain) | std::views::join | std::views::as_rvalue,
-        std::optional<Flat_rail>{},
-        [&](std::optional<Flat_rail> best, Flat_rail next) { return !best || distance(next) < distance(*best) ? std::optional{std::move(next)} : std::move(best); });
+        std::optional<Flat_track>{},
+        [&](std::optional<Flat_track> best, Flat_track next) { return !best || distance(next) < distance(*best) ? std::optional{std::move(next)} : std::move(best); });
 }
 
 auto label_of(const Reader& reader, const View& view, std::uint32_t primitive, std::uint32_t copy, const rhino_label& label, Clock::time_point now, const CRhinoDisplayPipeline& pipeline)
@@ -422,12 +422,12 @@ auto label_of(const Reader& reader, const View& view, std::uint32_t primitive, s
         const auto [first_base, first_top] = band(rows.front());
         const auto [last_base, last_top] = band(rows.back());
         const std::array heights{run.min.y, run.max.y, first_base, first_top, last_base, last_top};
-        const auto rail =
-            label.rail.count != 0U ? track_of(reader, label.rail.first).and_then([&](const Track& track) { return flat_rail_of(track, placed, origin, std::span{sections}); }) : std::nullopt;
+        const auto flat =
+            label.track.count != 0U ? track_of(reader, label.track.first).and_then([&](const Track& track) { return flat_track_of(track, placed, origin, std::span{sections}); }) : std::nullopt;
         const auto option_at = [&](const rhino_label_place& stated) {
             const ON_2dVector shift = (dpi * std::bit_cast<ON_2dVector>(stated.offset)) + alignment_of({run.min.x, run.max.x}, heights, stated);
             return Option{
-                .anchor = rail ? rail->anchor_of(run, origin, shift, dpi * std::bit_cast<ON_2dVector>(style.inset), dpi) : anchor_of(run, shifted(origin, angle, shift), angle, style, dpi),
+                .anchor = flat ? flat->anchor_of(run, origin, shift, dpi * std::bit_cast<ON_2dVector>(style.inset), dpi) : anchor_of(run, shifted(origin, angle, shift), angle, style, dpi),
                 .cost = stated.cost
             };
         };
@@ -442,7 +442,7 @@ auto label_of(const Reader& reader, const View& view, std::uint32_t primitive, s
                 .priority = label.priority,
                 .claim = Claim::label});
     };
-    const std::optional<Run>& written = lettered(reader, reader.cache(primitive).text, label.readout, resolved, reader.placement().state, view, label.rail.count != 0U);
+    const std::optional<Run>& written = lettered(reader, reader.cache(primitive).text, label.readout, resolved, reader.placement().state, view, label.track.count != 0U);
     return written && shows_panel(resolved) ? screen_at(placed, at, std::span{sections}).and_then([&](const ON_2dPoint& origin) { return place(*written, origin); }) : std::nullopt;
 }
 

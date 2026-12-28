@@ -102,7 +102,7 @@ TEST_CASE("A ruler is picked only on the copy that draws it while a path is pick
         .kind = ruler ? rhino_primitive_kind_ruler : rhino_primitive_kind_path
     };
     const std::array grips{test::Placed_primitive{.offset = ON_3dVector{5.0, 0.0, 0.0}, .primitive = primitive, .copies = 2U}};
-    const auto hit = picked(grips, ON_3dPoint{along, 0.0, 0.0}, {.scalars = {{}, {}, {}, end, {}, {}}, .rails = {{.to = end, .path = line}}});
+    const auto hit = picked(grips, ON_3dPoint{along, 0.0, 0.0}, {.scalars = {{}, {}, {}, end, {}, {}}, .tracks = {{.to = end, .path = line}}});
     CHECK(hit.has_value() == expected);
 }
 

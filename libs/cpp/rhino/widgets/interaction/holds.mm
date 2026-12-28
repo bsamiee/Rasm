@@ -74,7 +74,7 @@ struct Resolution {
     std::span<double> resolved;
     std::optional<Held_snap> snap{};
     std::optional<Drag_position> position{};
-    std::span<const std::optional<Rail_position>> rails{};
+    std::span<const std::optional<Track_position>> track_positions{};
     bool clamped{};
 };
 
@@ -96,16 +96,16 @@ auto grid_of(const Drag& drag, const Reader& reader, const ON_Xform& outer, cons
     };
     const auto axis = [&] -> std::optional<ON_Line> {
         const Motion_start& start = drag.motions.front();
-        const auto rail = [&] { return ON_Line{outer * start.track->curve->PointAtStart(), outer * start.track->curve->PointAtEnd()}; };
+        const auto chord = [&] { return ON_Line{outer * start.track->curve->PointAtStart(), outer * start.track->curve->PointAtEnd()}; };
         const auto translated = [&] {
             const ON_3dPoint origin = drag.guide.base.value_or(drag.start);
             return ON_Line{origin, origin + outer * start.frame.directions[start.frame.slots.front()]};
         };
-        return start.track && start.track->curve->IsLinear()                                    ? std::optional{rail()}
+        return start.track && start.track->curve->IsLinear()                                    ? std::optional{chord()}
                : motions.front().kind == rhino_motion_kind_translate && start.frame.count == 1U ? std::optional{translated()}
                                                                                                 : std::nullopt;
     };
-    const auto rail = [&](const ON_Line& line) -> std::optional<Snap_grid> {
+    const auto linear_grid = [&](const ON_Line& line) -> std::optional<Snap_grid> {
         const ON_3dVector direction = line.Direction().UnitVector();
         const auto parallel = [&direction](const ON_Plane& frame) { return direction.IsParallelTo(frame.xaxis) || direction.IsParallelTo(frame.yaxis) || direction.IsParallelTo(frame.zaxis); };
         const bool construction = parallel(grid.m_plane);
@@ -116,7 +116,7 @@ auto grid_of(const Drag& drag, const Reader& reader, const ON_Xform& outer, cons
     };
     const bool enabled = !motions.empty() && drag.guide.sets(rhino_drag_flags_grid_snap) && RhinoApp().AppSettings().GridSnap() && grid.m_snap_spacing > 0.0 && ON_IsValid(grid.m_snap_spacing);
     const auto planar = [&] { return motions.size() > 1U || (motions.front().kind == rhino_motion_kind_translate && drag.motions.front().frame.count == 2U); };
-    return !enabled ? std::nullopt : planar() ? planar_grid() : axis().and_then(rail);
+    return !enabled ? std::nullopt : planar() ? planar_grid() : axis().and_then(linear_grid);
 }
 
 auto can_acquire(const std::shared_ptr<Authority>& authority, const std::shared_ptr<List>& list, std::uint32_t document) -> bool {
@@ -157,14 +157,14 @@ auto press(
             auto workspace = std::views::concat(initials, initials, initials) | std::ranges::to<std::vector>();
             const bool scrubs = viewport && guide.sets(rhino_drag_flags_scrub);
 
-            std::vector<std::optional<Rail_position>> rail_candidates(starts.size());
+            std::vector<std::optional<Track_position>> track_candidates(starts.size());
             Drag drag{
                 .guide = std::move(guide),
                 .base = base_of(target, evaluation),
                 .initials = std::move(initials),
                 .workspace = std::move(workspace),
                 .motions = std::move(starts),
-                .rail_candidates = std::move(rail_candidates),
+                .track_candidates = std::move(track_candidates),
                 .outer = std::move(carriers),
                 .frames = motions | std::views::filter(moves_plane) | std::views::transform(&rhino_motion::components) | std::ranges::to<std::vector>(),
                 .order = std::move(order),
@@ -342,9 +342,9 @@ auto apply_resolution(const Reader& reader, Holding& held, std::uint32_t primary
             track(list, component, value, request);
             resolution.currents[component] = value;
         });
-        std::ranges::for_each(std::views::zip(drag.motions, resolution.rails), [](auto motion) static {
+        std::ranges::for_each(std::views::zip(drag.motions, resolution.track_positions), [](auto motion) static {
             auto&& [start, candidate] = motion;
-            start.rail_position = candidate;
+            start.track_position = candidate;
         });
         std::ranges::for_each(resolution.position, [&](const Drag_position& position) {
             drag.sampled = position.pointer;
@@ -390,9 +390,9 @@ auto follow_motion(const Reader& reader, Holding& held, const Pointer& pointer, 
             .snapped = precise,
             .reacquire = pointer.snap.has_value()
         };
-        resolution.rails = drag.rail_candidates;
+        resolution.track_positions = drag.track_candidates;
         const auto restore = boost::scope::make_scope_exit([&drag, before = std::exchange(drag.geared, aimed)] noexcept { drag.geared = before; });
-        return invert(base, drag, sample, resolution.currents, requested, held.increments, drag.rail_candidates).transform([&drag] {
+        return invert(base, drag, sample, resolution.currents, requested, held.increments, drag.track_candidates).transform([&drag] {
             return Sampled{.components = drag.order, .frames = drag.frames};
         });
     };

@@ -282,12 +282,12 @@ auto same_group(const Rows& prior, std::uint32_t from, const Rows& next, std::ui
     return (first == from && second == to) || next.part_index(prior.parts[first].id) == second;
 }
 
-auto same(const Rows& prior, const rhino_rail& from, const Rows& next, const rhino_rail& to) -> bool {
+auto same(const Rows& prior, const rhino_track& from, const Rows& next, const rhino_track& to) -> bool {
     return from.path.degree == to.path.degree && from.path.flags == to.path.flags && from.by_length == to.by_length && identical(from.curve, to.curve) && same_scalar(prior, from.from, next, to.from)
            && same_scalar(prior, from.to, next, to.to) && same_scalars(prior, from.path.places, next, to.path.places)
-           && std::ranges::equal(slice(prior.rail_maps, from.mappings),
-               slice(next.rail_maps, to.mappings),
-               [&](const rhino_rail_map& before, const rhino_rail_map& after) {
+           && std::ranges::equal(slice(prior.track_maps, from.mappings),
+               slice(next.track_maps, to.mappings),
+               [&](const rhino_track_map& before, const rhino_track_map& after) {
                    return identical(before.curve, after.curve) && identical(before.domain, after.domain) && same_scalar(prior, before.from, next, after.from)
                           && same_scalar(prior, before.to, next, after.to);
                })
@@ -296,7 +296,7 @@ auto same(const Rows& prior, const rhino_rail& from, const Rows& next, const rhi
 
 auto same(const Rows& prior, const rhino_motion& from, const Rows& next, const rhino_motion& to) -> bool {
     return alike(from, to) && from.flags == to.flags && identical(from.plane, to.plane) && same_place(prior, from.origin, next, to.origin) && same_scalars(prior, from.spans, next, to.spans)
-           && (!rides(from) || same(prior, prior.rails[from.rail], next, next.rails[to.rail]));
+           && (!rides(from) || same(prior, prior.tracks[from.track], next, next.tracks[to.track]));
 }
 
 auto same_component(const rhino_component& before, const rhino_component& after) -> bool {
@@ -353,7 +353,7 @@ auto same_input(const Rows& prior, std::uint32_t from, const Rows& next, std::ui
     };
     const auto dragged = [&](const rhino_drag& left, const rhino_drag& right) {
         const auto snap = [&](const rhino_snap_curve& before, const rhino_snap_curve& after) {
-            return before.extent == after.extent && before.flags == after.flags && before.inference == after.inference && same(prior, prior.rails[before.rail], next, next.rails[after.rail]);
+            return before.extent == after.extent && before.flags == after.flags && before.inference == after.inference && same(prior, prior.tracks[before.track], next, next.tracks[after.track]);
         };
         return left.flags == right.flags && range_key(left.pressure) == range_key(right.pressure) && same_guide(prior, left.guide, next, right.guide) && scalars(left.base, right.base)
                && scalars(left.distance, right.distance) && scalars(left.snap_points, right.snap_points) && scalars(left.construction_points, right.construction_points)
@@ -390,7 +390,7 @@ auto same_input(const Rows& prior, std::uint32_t from, const Rows& next, std::ui
 
 auto same(const Rows& rows, const rhino_motion& left, const rhino_motion& right) -> bool { return same(rows, left, rows, right); }
 
-auto same(const Rows& rows, const rhino_rail& from, const rhino_rail& to) -> bool { return same(rows, from, rows, to); }
+auto same(const Rows& rows, const rhino_track& from, const rhino_track& to) -> bool { return same(rows, from, rows, to); }
 
 // --- [REDEFINITION]
 

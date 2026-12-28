@@ -155,7 +155,7 @@ constexpr auto font_of(const rhino_style& style, rhino_style_state state) noexce
 
 // --- [DRAWING]
 
-auto measure(std::span<const Word> words, const Rows& rows, const rhino_style& row, double size, double dpi, bool railed = false) -> Run;
+auto measure(std::span<const Word> words, const Rows& rows, const rhino_style& row, double size, double dpi, bool on_track = false) -> Run;
 
 auto write(CRhinoDisplayPipeline& pipeline, Run& run, const Anchor& anchor, const Resolved_style& style) -> void;
 

@@ -33,7 +33,7 @@ namespace rhino::widgets {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [RAILS]
+// --- [SCALES]
 
 auto Scale::warped(double value, bool inverse) const -> double {
     switch (curve.kind) {
@@ -56,33 +56,33 @@ auto valid_number(double value) -> std::optional<double> { return ON_IsValid(val
 
 }
 
-auto Rail_map::fraction_of(double station) const -> std::optional<double> {
+auto Track_map::fraction_of(double station) const -> std::optional<double> {
     const auto domain = input.reach();
     const auto fraction = domain.NormalizedParameterAt(input.warped(station));
     return std::isnormal(domain.Length()) && std::isnormal(output.Length()) && ON_IsValid(fraction) ? valid_number(output.ParameterAt(fraction)) : std::nullopt;
 }
 
-auto Rail_map::station_at(double fraction) const -> std::optional<double> {
+auto Track_map::station_at(double fraction) const -> std::optional<double> {
     return std::isnormal(output.Length()) ? input.value_at(output.NormalizedParameterAt(fraction)).and_then(valid_number) : std::nullopt;
 }
 
 auto Track::fraction_of(double station) const -> std::optional<double> {
-    return std::ranges::fold_left(maps, valid_number(station), [](std::optional<double> value, const Rail_map& map) static {
-        return value.and_then(std::bind_front(&Rail_map::fraction_of, std::cref(map)));
+    return std::ranges::fold_left(maps, valid_number(station), [](std::optional<double> value, const Track_map& map) static {
+        return value.and_then(std::bind_front(&Track_map::fraction_of, std::cref(map)));
     }).and_then([this](double mapped) { return valid_number(scale.fraction_of(mapped)); });
 }
 
 auto Track::station_at(double fraction) const -> std::optional<double> {
-    return std::ranges::fold_left(maps | std::views::reverse, scale.value_at(fraction).and_then(valid_number), [](std::optional<double> value, const Rail_map& map) static {
-        return value.and_then(std::bind_front(&Rail_map::station_at, std::cref(map)));
+    return std::ranges::fold_left(maps | std::views::reverse, scale.value_at(fraction).and_then(valid_number), [](std::optional<double> value, const Track_map& map) static {
+        return value.and_then(std::bind_front(&Track_map::station_at, std::cref(map)));
     });
 }
 
 namespace {
 
-auto station_maps(const Reader& reader, const rhino_rail& rail) -> std::vector<Rail_map> {
-    return slice(reader.rows().rail_maps, rail.mappings) | std::views::transform([&](const rhino_rail_map& map) {
-        return Rail_map{.input = {.range = ON_Interval{map.domain.t0, map.domain.t1}, .curve = map.curve}, .output = ON_Interval{evaluate(reader, map.from), evaluate(reader, map.to)}};
+auto station_maps(const Reader& reader, const rhino_track& track) -> std::vector<Track_map> {
+    return slice(reader.rows().track_maps, track.mappings) | std::views::transform([&](const rhino_track_map& map) {
+        return Track_map{.input = {.range = ON_Interval{map.domain.t0, map.domain.t1}, .curve = map.curve}, .output = ON_Interval{evaluate(reader, map.from), evaluate(reader, map.to)}};
     }) | std::ranges::to<std::vector>();
 }
 
@@ -90,9 +90,9 @@ auto station_maps(const Reader& reader, const rhino_rail& rail) -> std::vector<R
 
 // --- [CURVES]
 
-auto curve_of(const Reader& reader, const rhino_rail& rail) -> std::shared_ptr<const ON_Curve> {
-    return rail.path.places.count != 0U ? std::shared_ptr<const ON_Curve>{curve_through(places_of(reader, rail.path.places), rail.path)}
-                                        : reader.rows().geometries[rail.geometry].visit<std::shared_ptr<const ON_Curve>>(
+auto curve_of(const Reader& reader, const rhino_track& track) -> std::shared_ptr<const ON_Curve> {
+    return track.path.places.count != 0U ? std::shared_ptr<const ON_Curve>{curve_through(places_of(reader, track.path.places), track.path)}
+                                        : reader.rows().geometries[track.geometry].visit<std::shared_ptr<const ON_Curve>>(
                                               Overloaded{[](const std::shared_ptr<const ON_Curve>& curve) static { return curve; }, [](const auto&) static { return nullptr; }});
 }
 
@@ -125,25 +125,25 @@ auto point_at(const ON_Curve& curve, double parameter) -> ON_3dPoint { return ON
 }
 
 auto track_of(const Reader& reader [[clang::lifetimebound]], std::uint32_t index) -> std::optional<const Track&> {
-    const rhino_rail& rail = reader.rows().rails[index];
+    const rhino_track& track = reader.rows().tracks[index];
     const auto built = [&](const Track_key&) {
-        auto curve = curve_of(reader, rail);
+        auto curve = curve_of(reader, track);
         const bool closed = curve && curve->IsClosed();
         return curve ? std::optional{Track{
                            .curve = std::move(curve),
-                           .scale = {.range = ON_Interval{evaluate(reader, rail.from), evaluate(reader, rail.to)}, .curve = rail.curve},
-                           .maps = station_maps(reader, rail),
-                           .by_length = rail.by_length,
+                           .scale = {.range = ON_Interval{evaluate(reader, track.from), evaluate(reader, track.to)}, .curve = track.curve},
+                           .maps = station_maps(reader, track),
+                           .by_length = track.by_length,
                            .closed = closed
                        }}
                      : std::nullopt;
     };
-    const Rail_track& held = current(reader.evaluation().tracks[index][std::to_underlying(reader.source())], Track_key{.defined = reader.list().defined, .values = digest_of(reader, rail)}, built);
+    const Keyed_track& held = current(reader.evaluation().tracks[index][std::to_underlying(reader.source())], Track_key{.defined = reader.list().defined, .values = digest_of(reader, track)}, built);
     return held.track ? std::optional<const Track&>{*held.track} : std::nullopt;
 }
 
-auto sample(const Reader& reader, std::uint32_t rail, std::span<const double> values, std::span<ON_3dPoint> points, std::span<ON_3dVector> tangents) -> void {
-    const std::optional<const Track&> track = track_of(reader, rail);
+auto sample(const Reader& reader, std::uint32_t row, std::span<const double> values, std::span<ON_3dPoint> points, std::span<ON_3dVector> tangents) -> void {
+    const std::optional<const Track&> track = track_of(reader, row);
     const auto batch = track && values.size() > 1U ? parameters_of(*track, values) : std::vector<double>{};
     std::ranges::for_each(std::views::zip(std::views::indices(values.size()), points, tangents), [&](const auto& entry) {
         auto [index, point, tangent] = entry;
@@ -176,7 +176,7 @@ auto motion_at(const Reader& reader, const rhino_motion& motion, std::invocable<
     const auto carried = [&] {
         std::array<ON_3dPoint, 1> points{};
         std::array<ON_3dVector, 1> tangents{};
-        sample(reader, motion.rail, std::array{value(0U)}, points, tangents);
+        sample(reader, motion.track, std::array{value(0U)}, points, tangents);
         return valid(points.front())
             .transform([&](const ON_3dPoint& point) {
                 const ON_Xform shift = ON_Xform::TranslationTransformation(point - plane.origin);
@@ -269,7 +269,7 @@ auto motion_value_of(const Reader& reader, const rhino_motion& motion, std::size
 
 auto station_of(const Reader& reader, const rhino_motion& motion) -> ON_Plane {
     const ON_Plane stated = frame_at(reader, motion);
-    return track_of(reader.in_world(), motion.rail)
+    return track_of(reader.in_world(), motion.track)
         .transform([&](const Track& track) {
             const ON_Curve& curve = *track.curve;
             const ON_3dPoint anchor = reader.list().interaction.station.value_or(stated.origin);
@@ -315,7 +315,7 @@ auto faces_eye(const Reader& reader) -> bool {
     const std::span<const rhino_motion> motions = drag_motions(reader.rows(), reader.part());
     const auto turning_along = [&](const rhino_motion& motion) -> std::optional<ON_3dVector> {
         ON_Arc arc;
-        return track_of(reader.in_world(), motion.rail).and_then([&arc](const Track& track) { return track.curve->IsArc(nullptr, &arc) ? std::optional{arc.plane.zaxis} : std::nullopt; });
+        return track_of(reader.in_world(), motion.track).and_then([&arc](const Track& track) { return track.curve->IsArc(nullptr, &arc) ? std::optional{arc.plane.zaxis} : std::nullopt; });
     };
     const auto axis_of = [&](const rhino_motion& motion) {
         const ON_Plane plane = motion.kind == rhino_motion_kind_outward ? station_of(reader, motion) : frame_of(motion.plane);

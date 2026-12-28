@@ -251,17 +251,17 @@ auto check(const Rows&, const rhino_label_place& place) -> std::expected<void, v
         require(std::isfinite(place.cost), values::Rhino_error::invalid));
 }
 
-auto check(const Rows&, const rhino_rail_map& map) -> std::expected<void, values::Rhino_error> { return check(map.curve); }
+auto check(const Rows&, const rhino_track_map& map) -> std::expected<void, values::Rhino_error> { return check(map.curve); }
 
 auto check(const Rows& rows, const rhino_curve& curve) -> std::expected<void, values::Rhino_error> {
     return all(within(rows.scalars.size(), curve.places, coordinates), values::flag_set_of(curve.flags));
 }
 
-auto check(const Rows& rows, const rhino_rail& rail) -> std::expected<void, values::Rhino_error> {
-    return all(check(rows, rail.path), within(rows.rail_maps.size(), rail.mappings), check(rail.curve)).and_then([&rows, &rail] {
-        return rail.path.places.count != 0U ? require(rail.path.places.count >= pair * coordinates && rail.path.degree >= 1, values::Rhino_error::invalid)
-                                            : within(rows.geometries.size(), rail.geometry).and_then([&rows, &rail] {
-                                                  return require(as<ON_Curve>(rows.geometries[rail.geometry]).has_value(), values::Rhino_error::mismatched);
+auto check(const Rows& rows, const rhino_track& track) -> std::expected<void, values::Rhino_error> {
+    return all(check(rows, track.path), within(rows.track_maps.size(), track.mappings), check(track.curve)).and_then([&rows, &track] {
+        return track.path.places.count != 0U ? require(track.path.places.count >= pair * coordinates && track.path.degree >= 1, values::Rhino_error::invalid)
+                                            : within(rows.geometries.size(), track.geometry).and_then([&rows, &track] {
+                                                  return require(as<ON_Curve>(rows.geometries[track.geometry]).has_value(), values::Rhino_error::mismatched);
                                               });
     });
 }
@@ -274,7 +274,7 @@ auto check(const Rows& rows, const rhino_motion& motion) -> std::expected<void, 
         values::plane_of(motion.plane),
         values::flag_set_of(motion.flags),
         values::enumerator_of(motion.kind).and_then([&rows, &motion](rhino_motion_kind kind) {
-            return rides(motion) ? within(rows.rails.size(), motion.rail)
+            return rides(motion) ? within(rows.tracks.size(), motion.track)
                                  : require(std::cmp_less_equal(std::popcount(motion.axes), motion.components.count) || (kind == rhino_motion_kind_scale && motion.components.count == 1U),
                                        values::Rhino_error::invalid);
         }));
@@ -289,7 +289,7 @@ auto check(const Rows& rows, const rhino_constraint& constraint) -> std::expecte
 }
 
 auto check(const Rows& rows, const rhino_snap_curve& curve) -> std::expected<void, values::Rhino_error> {
-    return all(within(rows.rails.size(), curve.rail), values::enumerator_of(curve.extent), values::flag_set_of(curve.flags), values::flag_set_of(curve.inference));
+    return all(within(rows.tracks.size(), curve.track), values::enumerator_of(curve.extent), values::flag_set_of(curve.flags), values::flag_set_of(curve.inference));
 }
 
 auto check(const Rows& rows, const rhino_guide& guide) -> std::expected<void, values::Rhino_error> { return all(check(rows, guide.constraint), values::flag_set_of(guide.flags)); }
@@ -342,7 +342,7 @@ auto check(const Rows& rows, const rhino_ruler& ruler) -> std::expected<void, va
                         && finite_positive(ruler.minor_reach)),
             values::Rhino_error::invalid),
         within(rows.graduations.size(), ruler.graduations),
-        within(rows.rails.size(), ruler.rail),
+        within(rows.tracks.size(), ruler.track),
         check_style(rows, ruler.label_style),
         values::positive(ruler.spacing),
         values::positive(ruler.tick_spacing),
@@ -361,7 +361,7 @@ auto check(const Rows&, const rhino_shape& shape) -> std::expected<void, values:
 auto check(const Rows& rows, const rhino_label& label) -> std::expected<void, values::Rhino_error> {
     return all(within(rows.readout_runs.size(), label.readout),
         either(rows.scalars.size(), label.along, coordinates),
-        either(rows.rails.size(), label.rail, 1U),
+        either(rows.tracks.size(), label.track, 1U),
         within(rows.label_places.size(), label.places),
         require(label.places.count != 0U && !std::isnan(label.most), values::Rhino_error::invalid));
 }
@@ -603,7 +603,7 @@ constexpr std::array columns{
     column<rhino_display_pool_styles, &Rows::styles>,
     column<rhino_display_pool_readout_runs, &Rows::readout_runs>,
     column<rhino_display_pool_label_places, &Rows::label_places>,
-    column<rhino_display_pool_rails, &Rows::rails>,
+    column<rhino_display_pool_tracks, &Rows::tracks>,
     column<rhino_display_pool_motions, &Rows::motions>,
     column<rhino_display_pool_joins, &Rows::joins>,
     column<rhino_display_pool_snap_curves, &Rows::snap_curves>,
@@ -615,7 +615,7 @@ constexpr std::array columns{
     column<rhino_display_pool_inset_layers, &Rows::inset_layers>,
     column<rhino_display_pool_inset_geometry, &Rows::inset_geometry>,
     column<rhino_display_pool_dashes, &Rows::dashes>,
-    column<rhino_display_pool_rail_maps, &Rows::rail_maps>
+    column<rhino_display_pool_track_maps, &Rows::track_maps>
 };
 
 auto ranges_of(const Rows& rows, std::span<const rhino_font> fonts) -> std::vector<rhino_range> {
@@ -842,16 +842,16 @@ auto drawn_of(const Rows& rows, const Programs& programs, const rhino_part& part
     const auto add = [&](auto... values) { digest = std::ranges::fold_left(std::array{word(values)...}, digest, mixed); };
     const auto form = [&](const auto& row) { digest = std::ranges::fold_left(words_of(row), digest, mixed); };
     const auto geometry = [&](std::uint32_t index) { add(rows.geometries[index].content()); };
-    const auto rail = [&](const rhino_rail& track) {
-        add(track.path.degree,
-            track.by_length,
-            track.path.flags,
-            track.curve.kind,
-            track.curve.parameter,
-            track.mappings.count,
-            track.path.places.count,
-            track.path.places.count == 0U ? rows.geometries[track.geometry].content() : 0U);
-        std::ranges::for_each(slice(rows.rail_maps, track.mappings), [&](const rhino_rail_map& map) { add(map.curve.kind, map.curve.parameter, map.domain.t0, map.domain.t1); });
+    const auto track = [&](const rhino_track& row) {
+        add(row.path.degree,
+            row.by_length,
+            row.path.flags,
+            row.curve.kind,
+            row.curve.parameter,
+            row.mappings.count,
+            row.path.places.count,
+            row.path.places.count == 0U ? rows.geometries[row.geometry].content() : 0U);
+        std::ranges::for_each(slice(rows.track_maps, row.mappings), [&](const rhino_track_map& map) { add(map.curve.kind, map.curve.parameter, map.domain.t0, map.domain.t1); });
     };
     const Scalar_walk walk{rows, [&](const rhino_scalar& scalar) { add(scalar.constant, programs.reads.at(std::bit_cast<std::uint64_t>(scalar.program)).digest); }};
     const auto text = [&](rhino_range range) { add(text_of(rows, range).DataCRC(0U)); };
@@ -897,7 +897,7 @@ auto drawn_of(const Rows& rows, const Programs& programs, const rhino_part& part
                 shape.minor_width,
                 shape.major_reach,
                 shape.minor_reach);
-            rail(rows.rails[shape.rail]);
+            track(rows.tracks[shape.track]);
             std::ranges::for_each(slice(rows.graduations, shape.graduations), [&](const rhino_graduation& stop) { add(stop.step, stop.marks.count); });
         },
         [&](const One_of<rhino_shape, rhino_uuid> auto& shape) { form(shape); },
@@ -905,7 +905,7 @@ auto drawn_of(const Rows& rows, const Programs& programs, const rhino_part& part
             add(shape.leads, shape.priority, shape.most);
             placements(shape.places);
             label_runs(shape.readout);
-            std::ranges::for_each(slice(rows.rails, shape.rail), rail);
+            std::ranges::for_each(slice(rows.tracks, shape.track), track);
         },
         [&](const rhino_image& shape) { add(shape.image.pool, shape.image.index, shape.image.generation); },
         [&](const rhino_field& shape) {
@@ -945,7 +945,7 @@ auto drawn_of(const Rows& rows, const Programs& programs, const rhino_part& part
             const auto id = rows.components[index].id;
             add(id != 0U, id == 0U ? index : id);
         });
-        std::ranges::for_each(rail_of(rows, motion), rail);
+        std::ranges::for_each(stated_track_of(rows, motion), track);
     });
     std::ranges::for_each(slice(rows.primitives, part.primitives), [&](const Primitive& primitive) {
         add(primitive.shape.index(), primitive.hatch_pitch, primitive.hatch_angle);

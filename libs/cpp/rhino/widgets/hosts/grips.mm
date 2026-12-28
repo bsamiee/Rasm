@@ -408,7 +408,7 @@ private:
         const auto align = [&] {
             std::array<ON_3dPoint, 1> points{};
             std::array<ON_3dVector, 1> tangents{};
-            sample(reader, motion.rail, std::array{reader.value(motion.components.first)}, points, tangents);
+            sample(reader, motion.track, std::array{reader.value(motion.components.first)}, points, tangents);
             const auto rotate = [&] {
                 ON_Xform adapted;
                 adapted.Rotation(plane.xaxis, tangents.front(), plane.origin);
@@ -501,7 +501,7 @@ public:
 
 private:
     auto adjacent_to(int index, bool wrap, Clock::time_point now, std::same_as<int> auto... directions) const -> std::array<CRhinoGripObject*, sizeof...(directions)> {
-        struct Rail_position {
+        struct Placed_grip {
             double parameter;
             int grip;
         };
@@ -518,23 +518,23 @@ private:
             };
             const auto target = part_of(list, grips_[slot]);
             return target.and_then(along).and_then([&](const rhino_motion& motion)->std::optional<std::array<CRhinoGripObject*, sizeof...(directions)>> {
-                const rhino_rail& rail = rows.rails[motion.rail];
-                const auto position = [&](const auto& bound) -> std::optional<Rail_position> {
+                const rhino_track& track = rows.tracks[motion.track];
+                const auto position = [&](const auto& bound) -> std::optional<Placed_grip> {
                     const auto [grip, part] = bound;
                     const auto next = along(part);
-                    return next && !grip.get().IsHidden() && same(rows, rail, rows.rails[next->rail])
-                               ? std::optional{Rail_position{.parameter = list.values[next->components.first].current, .grip = grip.get().m_grip_index}}
+                    return next && !grip.get().IsHidden() && same(rows, track, rows.tracks[next->track])
+                               ? std::optional{Placed_grip{.parameter = list.values[next->components.first].current, .grip = grip.get().m_grip_index}}
                                : std::nullopt;
                 };
                 auto ordered = live(list) | std::views::transform(position) | std::views::join | std::ranges::to<std::vector>();
-                std::ranges::sort(ordered, {}, [](const Rail_position& row) { return std::pair{row.parameter, row.grip}; });
-                const auto at = std::ranges::find(ordered, index, &Rail_position::grip);
+                std::ranges::sort(ordered, {}, [](const Placed_grip& row) { return std::pair{row.parameter, row.grip}; });
+                const auto at = std::ranges::find(ordered, index, &Placed_grip::grip);
                 const auto count = std::ssize(ordered);
                 const auto neighbors = [&] {
                     const auto offset = at - ordered.begin();
                     const auto outside = [count](std::ptrdiff_t neighbor) { return neighbor < 0 || neighbor >= count; };
                     const auto closed = [&] {
-                        const auto curve = curve_of(Reader{list, viewless(list, now), *target}, rail);
+                        const auto curve = curve_of(Reader{list, viewless(list, now), *target}, track);
                         return curve && curve->IsClosed();
                     };
                     const bool wraps = wrap && (outside(offset + directions) || ...) && closed();

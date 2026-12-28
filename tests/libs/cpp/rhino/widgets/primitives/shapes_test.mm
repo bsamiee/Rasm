@@ -43,7 +43,7 @@ TEST_CASE("A fill gradient reaches the strokes of every outline, and a closed on
     rows.scalars[0].constant = from.x;
     rows.scalars[4].constant = 3.0;
     rows.scalars[6].constant = to.x;
-    rows.rails = {{.to = {.constant = 1.0}, .path = {.places = {.count = 9U}, .degree = degree}}};
+    rows.tracks = {{.to = {.constant = 1.0}, .path = {.places = {.count = 9U}, .degree = degree}}};
     rows.stops = {{.color = {.argb = 0xFF002040U}}, {.position = {.constant = 1.0}, .color = {.argb = 0x40FF8000U}}};
     rows.gradients = {{.from = {.x = {.constant = from.x}}, .to = {.x = {.constant = to.x}}, .repeat = {.constant = 2.5}, .stops = {.count = 2U}, .type = static_cast<rhino_gradient_type>(type)}};
     rows.primitives = {{.fill = {.count = 1U}, .shape = shape}};

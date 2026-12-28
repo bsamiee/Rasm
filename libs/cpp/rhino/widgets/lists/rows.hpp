@@ -145,8 +145,8 @@ struct Rows {
     std::vector<Style_spans> style_spans;
     std::vector<rhino_readout_run> readout_runs;
     std::vector<rhino_label_place> label_places;
-    std::vector<rhino_rail> rails;
-    std::vector<rhino_rail_map> rail_maps;
+    std::vector<rhino_track> tracks;
+    std::vector<rhino_track_map> track_maps;
     std::vector<rhino_motion> motions;
     std::vector<rhino_join> joins;
     std::vector<rhino_snap_curve> snap_curves;
@@ -329,7 +329,7 @@ auto prepare_list_parts(Rows rows) -> std::expected<Rows, Refusal>;
 
 auto same(const Rows& rows, const rhino_motion& left, const rhino_motion& right) -> bool;
 
-auto same(const Rows& rows, const rhino_rail& from, const rhino_rail& to) -> bool;
+auto same(const Rows& rows, const rhino_track& from, const rhino_track& to) -> bool;
 
 // --- [STATES]
 

@@ -431,7 +431,7 @@ auto rule_ticks(const Ruler_context& context, const Ranking& ranking, Marks& mar
 auto rung_of(const Reader& reader, const rhino_ruler& ruler, const rhino_graduation& graduation) -> std::function<std::optional<double>(double)> {
     return [marks = slice(reader.rows().scalars, graduation.marks) | std::views::transform([&reader](const rhino_scalar& mark) { return evaluate(reader, mark); }) | std::ranges::to<std::vector>(),
                step = graduation.step,
-               start = track_of(reader, ruler.rail).and_then([](const Track& track) { return track.station_at(0.0); })](double value) {
+               start = track_of(reader, ruler.track).and_then([](const Track& track) { return track.station_at(0.0); })](double value) {
         const auto marked = [&] {
             const auto found = std::ranges::find_if(marks, [value](double mark) { return equal(mark, value); });
             return found == marks.end() ? std::nullopt : std::optional{static_cast<double>(found - marks.begin())};
@@ -508,7 +508,7 @@ auto rule_labels(const Ruler_context& context, const Rank& rank, std::span<const
 
 auto rule(const Reader& reader, const rhino_ruler& ruler, const View& view, const Marks_key& key, Primitive_cache& built) -> void {
     const ON_Interval drawn{evaluate(reader, ruler.drawn_from), evaluate(reader, ruler.drawn_to)};
-    const auto sighted = track_of(reader, ruler.rail).and_then([&](const Track& track) {
+    const auto sighted = track_of(reader, ruler.track).and_then([&](const Track& track) {
         return fractions_of(track, drawn).and_then([&](const ON_Interval& fractions) {
             const auto visible = drawn.IsSingleton()     ? std::optional{Sight{.range = drawn, .length = 0.0}}
                                  : built.strokes.empty() ? std::nullopt

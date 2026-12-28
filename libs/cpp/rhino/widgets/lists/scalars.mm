@@ -299,7 +299,7 @@ auto measure_programs(Rows& rows) -> std::expected<Programs, Refusal> {
     rows.stack = 0U;
     rows.tracks_pointer = false;
     const Scalar_walk walk{rows, [&programs](const rhino_scalar& scalar) { programs.reads.try_emplace(std::bit_cast<std::uint64_t>(scalar.program)); }};
-    walk(rows.scalars, rows.stops, rows.gradients, rows.styles, rows.readout_runs, rows.rails, rows.motions, rows.joins, rows.primitives, rows.parts);
+    walk(rows.scalars, rows.stops, rows.gradients, rows.styles, rows.readout_runs, rows.tracks, rows.motions, rows.joins, rows.primitives, rows.parts);
     return each(programs.reads, [&](auto& entry) {
         auto& [key, reads] = entry;
         const auto program = std::bit_cast<rhino_range>(key);

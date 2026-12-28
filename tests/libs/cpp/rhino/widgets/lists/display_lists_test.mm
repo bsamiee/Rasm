@@ -69,7 +69,7 @@ struct Statement {
         {.weight = std::to_underlying(ON_Font::Default.FontWeight()), .style = std::to_underlying(ON_Font::Default.FontStyle()), .stretch = std::to_underlying(ON_Font::Default.FontStretch())}
     };
     std::vector<rhino_readout_run> runs{{.format = max_index, .kind = rhino_readout_kind_text}};
-    std::vector<rhino_rail> rails{{.path = {.places = {.count = 6U}, .degree = 1}}};
+    std::vector<rhino_track> tracks{{.path = {.places = {.count = 6U}, .degree = 1}}};
     std::vector<rhino_motion> motions{
         {.plane = rhino::values::plane_record(ON_xy_plane), .spans = {.count = 6U}, .components = {.count = 3U}, .axes = 7U, .kind = rhino_motion_kind_translate},
         {.plane = rhino::values::plane_record(ON_xy_plane), .components = {.count = 1U}, .axes = 7U, .kind = rhino_motion_kind_scale}
@@ -106,7 +106,7 @@ struct Statement {
         test::set_pool(spec, rhino_display_pool_styles, styles);
         test::set_pool(spec, rhino_display_pool_fonts, fonts);
         test::set_pool(spec, rhino_display_pool_readout_runs, runs);
-        test::set_pool(spec, rhino_display_pool_rails, rails);
+        test::set_pool(spec, rhino_display_pool_tracks, tracks);
         test::set_pool(spec, rhino_display_pool_motions, motions);
         test::set_pool(spec, rhino_display_pool_joins, joins);
         test::set_pool(spec, rhino_display_pool_drags, drags);
@@ -216,11 +216,11 @@ TEST_CASE_METHOD(Display, "A unit conversion needs a normal factor and a dimensi
 
 // --- [MOTIONS]
 
-TEST_CASE_METHOD(Display, "A rail with explicit places requires at least two complete points and a positive degree", "[rhino][lists]") {
+TEST_CASE_METHOD(Display, "A track with explicit places requires at least two complete points and a positive degree", "[rhino][lists]") {
     const auto [count, degree, want] =
         GENERATE(table<std::uint32_t, std::int32_t, rhino_status>({{6U, 1, rhino_status_done}, {3U, 1, rhino_status_invalid}, {6U, 0, rhino_status_invalid}, {0U, 1, rhino_status_out_of_range}}));
     CAPTURE(count, degree);
-    stated.rails.front().path = {.places = {.count = count}, .degree = degree};
+    stated.tracks.front().path = {.places = {.count = count}, .degree = degree};
     expect(want);
 }
 

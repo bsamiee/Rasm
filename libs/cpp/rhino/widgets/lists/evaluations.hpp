@@ -114,7 +114,7 @@ struct Evaluation {
     std::vector<Primitive_cache> ghosted{};
     std::vector<Surface_depth> surface_order{};
     std::vector<Staged> staged{};
-    std::vector<std::array<std::optional<Rail_track>, magic_enum::enum_count<Source>()>> tracks{};
+    std::vector<std::array<std::optional<Keyed_track>, magic_enum::enum_count<Source>()>> tracks{};
     std::vector<std::optional<Text>> readouts{};
     std::vector<Candidate> candidates{};
     std::vector<Cover> covers{};

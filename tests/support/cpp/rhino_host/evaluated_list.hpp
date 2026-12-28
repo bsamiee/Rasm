@@ -83,7 +83,7 @@ struct Evaluated_list {
     rhino_presence_flags presence{};
     double dpi{1.0};
     std::vector<rhino_scalar> scalars{};
-    std::vector<rhino_rail> rails{};
+    std::vector<rhino_track> tracks{};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -142,7 +142,7 @@ inline auto evaluated_list(const CRhinoViewport& viewport, double pickbox_radius
         set_pool(spec, rhino_display_pool_primitives, primitives);
         set_pool(spec, rhino_display_pool_parts, parts);
         set_pool(spec, rhino_display_pool_scalars, options.scalars);
-        set_pool(spec, rhino_display_pool_rails, options.rails);
+        set_pool(spec, rhino_display_pool_tracks, options.tracks);
         const decltype(rhino::viewport::Displays::drawings) drawings{1U};
         return rhino::widgets::validate_list_rows(drawings, spec, std::nullopt);
     };

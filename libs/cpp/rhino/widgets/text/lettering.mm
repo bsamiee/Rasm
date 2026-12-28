@@ -129,7 +129,7 @@ auto rasterized(std::span<const Line> lines, const Raster_key& key) -> std::shar
             });
         });
     };
-    const auto along_rail = [&] {
+    const auto along_track = [&] {
         auto placed = key.glyphs.begin();
         std::ranges::for_each(lines, [&](const Line& line) {
             std::ranges::for_each(line.glyphs, [&](const Glyph& glyph) {
@@ -144,7 +144,7 @@ auto rasterized(std::span<const Line> lines, const Raster_key& key) -> std::shar
     const auto render = [&] {
         const vImage_Buffer image{.data = pixels.data(), .height = height, .width = width, .rowBytes = width * channels};
         CGContextSetShouldSmoothFonts(context.get(), false);
-        key.glyphs.empty() ? straight() : along_rail();
+        key.glyphs.empty() ? straight() : along_track();
         CGContextFlush(context.get());
         return vImageUnpremultiplyData_RGBA8888(&image, &image, kvImageNoFlags) == kvImageNoError;
     };
@@ -153,7 +153,7 @@ auto rasterized(std::span<const Line> lines, const Raster_key& key) -> std::shar
 
 }
 
-auto measure(std::span<const Word> words, const Rows& rows, const rhino_style& row, double size, double dpi, bool railed) -> Run {
+auto measure(std::span<const Word> words, const Rows& rows, const rhino_style& row, double size, double dpi, bool on_track) -> Run {
     const bool uppercase = magic_enum::enum_flags_test(row.flags, rhino_style_flags_uppercase);
     const auto joined = [](wchar_t left, wchar_t right) static { return !ends_line(left) || ON_FontGlyph::IsCarriageReturnAndLineFeed(static_cast<ON__UINT32>(left), static_cast<ON__UINT32>(right)); };
 
@@ -189,7 +189,7 @@ auto measure(std::span<const Word> words, const Rows& rows, const rhino_style& r
             held.run.max = ON_2dPoint{std::max(held.run.max.x, box.m_max.x), std::max(held.run.max.y, box.m_max.y)};
             held.run.lines.push_back(Line{
                 .shape = shape,
-                .glyphs = railed && shape ? glyphs_of(shape.get()) : std::vector<Glyph>{},
+                .glyphs = on_track && shape ? glyphs_of(shape.get()) : std::vector<Glyph>{},
                 .origin = origin,
                 .box = box,
                 .field = word.field,

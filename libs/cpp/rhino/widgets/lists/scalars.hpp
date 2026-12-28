@@ -60,7 +60,7 @@ struct Scalar_walk {
 
     auto operator()(const rhino_range& scalars) const -> void { (*this)(slice(rows_.get().scalars, scalars)); }
 
-    auto operator()(const data::outcomes::One_of<rhino_place, rhino_join, rhino_part, rhino_readout_run, rhino_state_style, rhino_sector, rhino_burst, rhino_image, rhino_rail_map> auto& row) const
+    auto operator()(const data::outcomes::One_of<rhino_place, rhino_join, rhino_part, rhino_readout_run, rhino_state_style, rhino_sector, rhino_burst, rhino_image, rhino_track_map> auto& row) const
         -> void {
         fields_of<rhino_place, rhino_paint>(row);
     }
@@ -69,9 +69,9 @@ struct Scalar_walk {
 
     auto operator()(const rhino_path& path) const -> void { (*this)(path.curve.places, path.samples, path.spans); }
 
-    auto operator()(const rhino_rail& rail) const -> void { (*this)(rail.from, rail.to, rail.path.places, slice(rows_.get().rail_maps, rail.mappings)); }
+    auto operator()(const rhino_track& track) const -> void { (*this)(track.from, track.to, track.path.places, slice(rows_.get().track_maps, track.mappings)); }
 
-    auto operator()(const rhino_motion& motion) const -> void { (*this)(motion.origin, motion.spans, rail_of(rows_.get(), motion)); }
+    auto operator()(const rhino_motion& motion) const -> void { (*this)(motion.origin, motion.spans, stated_track_of(rows_.get(), motion)); }
 
     auto operator()(const rhino_paint& paint) const -> void { (*this)(paint.at, paint.color_components, slice(rows_.get().stops, paint.stops)); }
 
@@ -79,9 +79,9 @@ struct Scalar_walk {
 
     auto operator()(const rhino_style& style) const -> void { (*this)(style.preview, style.states); }
 
-    auto operator()(const rhino_ruler& ruler) const -> void { (*this)(ruler.drawn_from, ruler.drawn_to, rows_.get().rails[ruler.rail], slice(rows_.get().graduations, ruler.graduations)); }
+    auto operator()(const rhino_ruler& ruler) const -> void { (*this)(ruler.drawn_from, ruler.drawn_to, rows_.get().tracks[ruler.track], slice(rows_.get().graduations, ruler.graduations)); }
 
-    auto operator()(const rhino_label& label) const -> void { (*this)(label.at, label.along, slice(rows_.get().rails, label.rail), slice(rows_.get().readout_runs, label.readout)); }
+    auto operator()(const rhino_label& label) const -> void { (*this)(label.at, label.along, slice(rows_.get().tracks, label.track), slice(rows_.get().readout_runs, label.readout)); }
 
     auto operator()(const rhino_inset& inset) const -> void {
         (*this)(inset.center, inset.anchor, inset.zoom, inset.radius);

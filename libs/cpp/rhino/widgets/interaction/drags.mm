@@ -77,7 +77,7 @@ struct Inversion {
 struct Solution {
     std::size_t count{};
     std::array<double, plane_components> values{};
-    std::optional<Rail_position> rail{};
+    std::optional<Track_position> position{};
 };
 
 struct Calibration {
@@ -350,7 +350,7 @@ auto continue_on(const ON_Curve& curve, const ON_3dPoint& target, double seed, b
     });
 }
 
-auto measure_on(const Motion_start& pressed, double parameter, double previous) -> std::optional<Rail_position> {
+auto measure_on(const Motion_start& pressed, double parameter, double previous) -> std::optional<Track_position> {
     const Track& track = *pressed.track;
     const ON_Curve& curve = *track.curve;
     const ON_Interval domain = curve.Domain();
@@ -362,7 +362,7 @@ auto measure_on(const Motion_start& pressed, double parameter, double previous) 
     const auto fraction = track.by_length ? pressed.length.and_then(measure) : std::optional{domain.NormalizedParameterAt(parameter)};
     return fraction.and_then([&](double turn) {
         const double unwrapped = track.closed ? turn + std::round(previous - turn) : turn;
-        return ON_IsValid(unwrapped) ? std::optional{Rail_position{.parameter = parameter, .fraction = unwrapped}} : std::nullopt;
+        return ON_IsValid(unwrapped) ? std::optional{Track_position{.parameter = parameter, .fraction = unwrapped}} : std::nullopt;
     });
 }
 
@@ -376,13 +376,13 @@ auto solve_along(const Inversion& inversion) -> Solution {
             const ON_Interval domain = track.curve->Domain();
             return track.curve->GetClosestPoint(pointer, &parameter, 0.0, &domain) && domain.Includes(parameter) ? std::optional{parameter} : std::nullopt;
         };
-        const auto continuation = [&](const Rail_position& prior) { return continue_on(*track.curve, pointer, prior.parameter, track.closed); };
-        const auto parameter = reacquire ? nearest() : pressed.rail_position.and_then(continuation);
+        const auto continuation = [&](const Track_position& prior) { return continue_on(*track.curve, pointer, prior.parameter, track.closed); };
+        const auto parameter = reacquire ? nearest() : pressed.track_position.and_then(continuation);
         return parameter
-            .and_then([&](double at) { return measure_on(pressed, at, pressed.rail_position.transform(&Rail_position::fraction).value_or(track.curve->Domain().NormalizedParameterAt(at))); })
-            .and_then([&](const Rail_position& at) {
+            .and_then([&](double at) { return measure_on(pressed, at, pressed.track_position.transform(&Track_position::fraction).value_or(track.curve->Domain().NormalizedParameterAt(at))); })
+            .and_then([&](const Track_position& at) {
                 return track.station_at(at.fraction).and_then([&](double station) { return motion_input_of(inversion.reader, inversion.motion, 0U, station); }).transform([&](double value) {
-                    return Solution{.count = 1U, .values = {value}, .rail = at};
+                    return Solution{.count = 1U, .values = {value}, .position = at};
                 });
             });
     };
@@ -447,11 +447,11 @@ auto invert(const Reader& reader,
     std::span<const double> currents,
     std::span<double> requested,
     const std::flat_map<std::uint32_t, double>& increments,
-    std::span<std::optional<Rail_position>> rail_candidates) -> std::expected<void, values::Rhino_error> {
+    std::span<std::optional<Track_position>> track_candidates) -> std::expected<void, values::Rhino_error> {
     const std::span<const rhino_motion> motions = drag_motions(reader.rows(), reader.part());
     const ON_Xform into = motion_xform_of(reader, drag.outer, currents).Inverse();
     Carry carry{.pointer = into, .start = into};
-    return each(std::views::zip(motions, drag.motions, rail_candidates), [&](auto entry) {
+    return each(std::views::zip(motions, drag.motions, track_candidates), [&](auto entry) {
         auto&& [motion, pressed, candidate] = entry;
         const Inversion inversion{
             .reader = reader,
@@ -469,8 +469,8 @@ auto invert(const Reader& reader,
         };
         const auto next = slice(requested, motion.components);
         const Solution solved = solve(inversion, increments);
-        return require(motion.kind != rhino_motion_kind_along || solved.rail, values::Rhino_error::declined).transform([&] {
-            candidate = solved.rail;
+        return require(motion.kind != rhino_motion_kind_along || solved.position, values::Rhino_error::declined).transform([&] {
+            candidate = solved.position;
             std::ranges::copy(std::span{solved.values}.first(solved.count), next.begin());
             carry = Carry{.pointer = motion_of(reader, motion, next).Inverse() * carry.pointer, .start = pressed.inverse * carry.start};
         });
@@ -510,27 +510,27 @@ auto Motion_start::at(const Reader& reader, const rhino_motion& motion, std::spa
     const ON_Plane plane = local ? held() : motion.kind == rhino_motion_kind_outward ? station_of(reader, motion) : frame_at(reader, motion);
     Motion_axes frame{.plane = plane, .directions = axes_of(plane), .slots = {}, .count = static_cast<std::size_t>(std::popcount(motion.axes))};
     std::ranges::copy(std::views::indices(frame.slots.size()) | std::views::filter([axes = motion.axes](std::size_t axis) { return (axes & (1U << axis)) != 0U; }), frame.slots.begin());
-    auto track = motion.kind == rhino_motion_kind_along ? track_of(reader.in_world(), motion.rail).transform([](const Track& rail) static { return rail; }) : std::nullopt;
-    const auto length = track.and_then([](const Track& rail) {
+    auto track = motion.kind == rhino_motion_kind_along ? track_of(reader.in_world(), motion.track).transform([](const Track& along) static { return along; }) : std::nullopt;
+    const auto length = track.and_then([](const Track& along) {
         double measured{};
-        return rail.by_length && rail.curve->GetLength(&measured) && std::isnormal(measured) ? std::optional{measured} : std::nullopt;
+        return along.by_length && along.curve->GetLength(&measured) && std::isnormal(measured) ? std::optional{measured} : std::nullopt;
     });
-    const auto position = track.and_then([&](const Track& rail) {
-        return rail.fraction_of(motion_value_of(reader, motion, 0U, components.front())).and_then([&](double fraction) {
-            const double within = rail.closed ? fraction - std::floor(fraction) : std::clamp(fraction, 0.0, 1.0);
-            const ON_Interval domain = rail.curve->Domain();
+    const auto position = track.and_then([&](const Track& along) {
+        return along.fraction_of(motion_value_of(reader, motion, 0U, components.front())).and_then([&](double fraction) {
+            const double within = along.closed ? fraction - std::floor(fraction) : std::clamp(fraction, 0.0, 1.0);
+            const ON_Interval domain = along.curve->Domain();
             double parameter = domain.ParameterAt(within);
-            const bool found = !rail.by_length || rail.curve->GetNormalizedArcLengthPoint(within, &parameter);
-            return found && domain.Includes(parameter) ? std::optional{Rail_position{.parameter = parameter, .fraction = rail.closed ? fraction : within}} : std::nullopt;
+            const bool found = !along.by_length || along.curve->GetNormalizedArcLengthPoint(within, &parameter);
+            return found && domain.Includes(parameter) ? std::optional{Track_position{.parameter = parameter, .fraction = along.closed ? fraction : within}} : std::nullopt;
         });
     });
     return {
         .frame = frame,
         .inverse = motion_of(reader, motion, components).Inverse(),
-        .station = position.transform([&](const Rail_position& at) { return track->curve->PointAt(at.parameter); }).value_or(ON_3dPoint::UnsetPoint),
+        .station = position.transform([&](const Track_position& at) { return track->curve->PointAt(at.parameter); }).value_or(ON_3dPoint::UnsetPoint),
         .track = std::move(track),
         .length = length,
-        .rail_position = position
+        .track_position = position
     };
 }
 
@@ -539,7 +539,7 @@ auto Motion_start::at(const Reader& reader, const rhino_motion& motion, std::spa
 namespace {
 
 auto carries(const rhino_motion& motion, const rhino_ruler& ruler, std::uint32_t component) -> bool {
-    return motion.kind == rhino_motion_kind_along && motion.rail == ruler.rail && contains(motion.components, component);
+    return motion.kind == rhino_motion_kind_along && motion.track == ruler.track && contains(motion.components, component);
 }
 
 auto rulers_of(const Rows& rows [[clang::lifetimebound]], std::uint32_t part, std::uint32_t component) {
@@ -751,7 +751,7 @@ auto tick_value_of(const Reader& reader, std::uint32_t component, double value, 
     const auto closer = [](std::optional<Tick> nearest, const Tick& tick) static { return !nearest || tick.distance < nearest->distance ? std::optional{tick} : nearest; };
     auto candidates = measured_rulers(reader, component) | std::views::transform([&](const Measured_ruler& measured) -> std::optional<Tick> {
         const auto ruler = reader.at(measured.owner);
-        return track_of(ruler, measured.ruler.get().rail).and_then([&](const Track& track) {
+        return track_of(ruler, measured.ruler.get().track).and_then([&](const Track& track) {
             return track.fraction_of(measured.calibration.station_of(value)).and_then([&](double sought) {
                 const auto station = [&](const Ruler_station& tick) {
                     return track.fraction_of(tick.value).and_then([&](double fraction) {
@@ -838,9 +838,9 @@ auto stepped_component(const List& list, std::uint32_t part) -> std::optional<st
 
 auto Snap_grid::snapped(const ON_3dPoint& point) const -> ON_3dPoint {
     return visit(Overloaded{
-        [&point](const ON_Line& rail) {
+        [&point](const ON_Line& line) {
             double location{};
-            return rail.ClosestPointTo(point, &location) ? point + (std::round(location) - location) * rail.Direction() : point;
+            return line.ClosestPointTo(point, &location) ? point + (std::round(location) - location) * line.Direction() : point;
         },
         [&point](const Planar_grid& grid) {
             const ON_3dVector from_grid = point - grid.plane.origin;

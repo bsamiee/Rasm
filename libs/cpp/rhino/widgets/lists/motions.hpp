@@ -72,7 +72,7 @@ struct Scale {
     }
 };
 
-struct Rail_map {
+struct Track_map {
     Scale input;
     ON_Interval output;
 
@@ -83,7 +83,7 @@ struct Rail_map {
 struct Track {
     std::shared_ptr<const ON_Curve> curve;
     Scale scale;
-    std::vector<Rail_map> maps{};
+    std::vector<Track_map> maps{};
     bool by_length;
     bool closed;
 
@@ -105,7 +105,7 @@ struct Track_key {
     auto operator==(const Track_key&) const -> bool = default;
 };
 
-struct Rail_track {
+struct Keyed_track {
     Track_key key;
     std::optional<Track> track;
 };
@@ -135,7 +135,7 @@ inline auto scale_of(const rhino_component& component) -> Scale {
     return {.range = std::bit_cast<ON_Interval>(component.range), .curve = component.curve, .mirrored = magic_enum::enum_flags_test(component.flags, rhino_component_flags_mirrored)};
 }
 
-auto sample(const Reader& reader, std::uint32_t rail, std::span<const double> values, std::span<ON_3dPoint> points, std::span<ON_3dVector> tangents) -> void;
+auto sample(const Reader& reader, std::uint32_t row, std::span<const double> values, std::span<ON_3dPoint> points, std::span<ON_3dVector> tangents) -> void;
 
 auto track_of(const Reader& reader [[clang::lifetimebound]], std::uint32_t index) -> std::optional<const Track&>;
 
@@ -149,8 +149,8 @@ inline auto frame_of(const rhino_plane& plane) -> ON_Plane {
 
 constexpr auto rides(const rhino_motion& motion) noexcept -> bool { return motion.kind == rhino_motion_kind_along || motion.kind == rhino_motion_kind_outward; }
 
-inline auto rail_of(const Rows& rows [[clang::lifetimebound]], const rhino_motion& motion) -> std::optional<const rhino_rail&> {
-    return data::outcomes::borrowed(rides(motion) ? &rows.rails[motion.rail] : nullptr);
+inline auto stated_track_of(const Rows& rows [[clang::lifetimebound]], const rhino_motion& motion) -> std::optional<const rhino_track&> {
+    return data::outcomes::borrowed(rides(motion) ? &rows.tracks[motion.track] : nullptr);
 }
 
 constexpr auto moves_plane(const rhino_motion& motion) noexcept -> bool { return !rides(motion) && motion.components.count >= plane_components; }
@@ -190,7 +190,7 @@ auto faces_eye(const Reader& reader) -> bool;
 
 // --- [PRIMITIVES]
 
-auto curve_of(const Reader& reader, const rhino_rail& rail) -> std::shared_ptr<const ON_Curve>;
+auto curve_of(const Reader& reader, const rhino_track& track) -> std::shared_ptr<const ON_Curve>;
 
 // --- [CURVES]
 

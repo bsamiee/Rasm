@@ -185,14 +185,14 @@ typedef struct rhino_curve {
     rhino_curve_flags flags;
 } rhino_curve;
 
-typedef struct rhino_rail_map {
+typedef struct rhino_track_map {
     rhino_scale_curve curve;
     rhino_interval domain;
     rhino_scalar from;
     rhino_scalar to;
-} rhino_rail_map;
+} rhino_track_map;
 
-typedef struct rhino_rail {
+typedef struct rhino_track {
     rhino_scale_curve curve;
     rhino_scalar from;
     rhino_scalar to;
@@ -201,7 +201,7 @@ typedef struct rhino_rail {
     uint32_t geometry;
     bool by_length;
     uint8_t reserved[3];
-} rhino_rail;
+} rhino_track;
 
 typedef enum rhino_motion_kind : uint32_t { rhino_motion_kind_translate, rhino_motion_kind_rotate, rhino_motion_kind_scale, rhino_motion_kind_along, rhino_motion_kind_outward } rhino_motion_kind;
 
@@ -217,7 +217,7 @@ typedef struct rhino_motion {
     rhino_place origin;
     rhino_range spans;
     rhino_range components;
-    uint32_t rail;
+    uint32_t track;
     uint32_t axes;
     rhino_motion_kind kind;
     rhino_motion_flags flags;
@@ -235,7 +235,7 @@ typedef enum __attribute__((flag_enum)) rhino_snap_curve_flags : uint32_t {
 } rhino_snap_curve_flags;
 
 typedef struct rhino_snap_curve {
-    uint32_t rail;
+    uint32_t track;
     rhino_snap_curve_extent extent;
     rhino_snap_curve_flags flags;
     rhino_inference_flags inference;
@@ -457,7 +457,7 @@ typedef struct rhino_ruler {
     double reach;
     double length;
     double strength;
-    uint32_t rail;
+    uint32_t track;
     uint32_t label_style;
     rhino_interval across;
     double minor_width;
@@ -565,7 +565,7 @@ typedef struct rhino_label {
     rhino_place at;
     rhino_range readout;
     rhino_range along;
-    rhino_range rail;
+    rhino_range track;
     rhino_range places;
     double most;
     int32_t priority;
@@ -794,7 +794,7 @@ typedef enum rhino_display_pool : uint32_t {
     rhino_display_pool_fonts,
     rhino_display_pool_readout_runs,
     rhino_display_pool_label_places,
-    rhino_display_pool_rails,
+    rhino_display_pool_tracks,
     rhino_display_pool_motions,
     rhino_display_pool_joins,
     rhino_display_pool_snap_curves,
@@ -808,7 +808,7 @@ typedef enum rhino_display_pool : uint32_t {
     rhino_display_pool_inset_layers,
     rhino_display_pool_inset_geometry,
     rhino_display_pool_dashes,
-    rhino_display_pool_rail_maps
+    rhino_display_pool_track_maps
 } rhino_display_pool;
 
 typedef struct rhino_span {
@@ -817,7 +817,7 @@ typedef struct rhino_span {
 } rhino_span;
 
 typedef struct rhino_display_list {
-    rhino_span pools[rhino_display_pool_rail_maps + 1];
+    rhino_span pools[rhino_display_pool_track_maps + 1];
     double scale;
     rhino_range singular;
     rhino_range plural;
