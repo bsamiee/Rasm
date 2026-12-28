@@ -749,7 +749,7 @@ auto draw_labels(const List_snapshot& list, Evaluation& evaluation, CRhinoDispla
     std::ranges::for_each(drawn(Claim::tick), [&](std::span<const Candidate> ticks) {
         const Candidate& first = ticks.front();
         const Reader reader{list, evaluation, first.part};
-        const Marks& marks = reader.cache(first.primitive).marks;
+        Marks& marks = reader.cache(first.primitive).marks;
         const Resolved_style style = resolved_style_of(reader, as<rhino_ruler>(reader.rows().primitives[first.primitive])->label_style, reader.placement().state, now);
         std::ranges::for_each(ticks | visible_candidates | std::views::filter([&marks](const Candidate& tick) { return tick.run < marks.labels.size(); }), [&](const Candidate& tick) {
             const Mark& mark = marks.labels[tick.run];
@@ -765,7 +765,7 @@ auto draw_labels(const List_snapshot& list, Evaluation& evaluation, CRhinoDispla
 
 // --- [DRAWING]
 
-auto label(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor, const Resolved_style& style, bool focused, std::optional<const Rows&> rows) -> void {
+auto label(CRhinoDisplayPipeline& pipeline, Run& run, const Anchor& anchor, const Resolved_style& style, bool focused, std::optional<const Rows&> rows) -> void {
     const ON_4fRect box = rectangle_of(anchor.box);
     draw_panel(pipeline, box, style, rows);
     draw_rounded_rectangle(pipeline, box, focused ? std::optional{style.inner} : std::nullopt, style);
@@ -774,7 +774,7 @@ auto label(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor
 
 // --- [CAPTIONS]
 
-auto measured(std::optional<Caption>& held, const Caption_key& caption) -> const Run& {
+auto measured(std::optional<Caption>& held, const Caption_key& caption) -> Run& {
     return current(held, caption, [](const Caption_key& key) {
         return measure(std::array{Word{.text = key.text, .font = key.style->font}}, *key.rows, *key.style, key.measures[0], key.measures[1]);
     }).run;

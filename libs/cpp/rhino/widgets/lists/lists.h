@@ -627,8 +627,7 @@ typedef struct rhino_inset_model {
 typedef struct rhino_inset_drawing {
     rhino_vector2d sample;
     rhino_handle drawing;
-    bool associated_alpha;
-    uint8_t reserved[3];
+    uint32_t reserved;
 } rhino_inset_drawing;
 
 typedef struct rhino_inset_texture {

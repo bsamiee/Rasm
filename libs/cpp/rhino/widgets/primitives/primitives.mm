@@ -1297,7 +1297,7 @@ auto draw(const Draw_pass& target, const Reader& reader, std::uint32_t primitive
             const auto siblings = reader.rows().facts[reader.part()].primitives_on(copy);
             const bool backed = std::ranges::any_of(siblings, [&](std::uint32_t sibling) { return fills(reader.cache(sibling), style); });
             std::ranges::for_each(reader.accepted(primitive, Claim::label) | std::views::filter([copy](const Candidate& held) { return held.run == copy; }), [&](const Candidate& candidate) {
-                const Run& run = *built.text->run;
+                Run& run = *built.text->run;
                 const ON_BoundingBox& box = candidate.anchor.box;
                 const auto led = candidate.origin.and_then(
                     [&](const ON_2dPoint& origin) { return box.MinimumDistanceTo(ON_3dPoint{origin}) > style.row.get().gap * style.dpi ? painted(style.ink, 0.55 * style.opacity) : std::nullopt; });

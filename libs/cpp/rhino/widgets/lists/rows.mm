@@ -33,6 +33,7 @@
 #include "rhino/arguments.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/errors.hpp"
+#include "rhino/geometry.h"
 #include "rhino/geometry.hpp"
 #include "rhino/identities.h"
 #include "rhino/text.hpp"

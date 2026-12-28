@@ -647,11 +647,6 @@ auto image_of(Capture& capture, const Reader& reader, const rhino_inset& inset, 
             return texture.device == device ? std::optional{Inset_image{.texture = texture, .overlay = texture, .bottom_up = bitmap.bottom_up}} : std::nullopt;
         });
     };
-    const auto pictured = [](Inset_image image, const auto& picture) {
-        image.sample = {picture.sample.x, image.bottom_up ? 1.0 - picture.sample.y : picture.sample.y};
-        image.associated_alpha = picture.associated_alpha;
-        return std::optional{image};
-    };
     return visit_source(inset,
         Overloaded{
             [&](const rhino_inset_model& model) {
@@ -665,10 +660,17 @@ auto image_of(Capture& capture, const Reader& reader, const rhino_inset& inset, 
                     return model.annotations == rhino_handle{} ? std::optional{image} : drawn(model.annotations).transform(annotated);
                 });
             },
-            [&](const rhino_inset_drawing& picture) { return drawn(picture.drawing).and_then([&](const Inset_image& image) { return pictured(image, picture); }); },
+            [&](const rhino_inset_drawing& picture) {
+                return drawn(picture.drawing).transform([&picture](Inset_image image) {
+                    image.sample = {picture.sample.x, image.bottom_up ? 1.0 - picture.sample.y : picture.sample.y};
+                    return image;
+                });
+            },
             [&](const rhino_inset_texture& picture) {
                 const auto texture = (__bridge id<MTLTexture>)picture.texture;
-                return texture.device == device ? pictured({.texture = texture, .overlay = texture}, picture) : std::nullopt;
+                return texture.device == device
+                           ? std::optional{Inset_image{.texture = texture, .overlay = texture, .sample = {picture.sample.x, picture.sample.y}, .associated_alpha = picture.associated_alpha}}
+                           : std::nullopt;
             }
         });
 }
@@ -743,7 +745,7 @@ auto caption_of(const Lens& lens, const Reader& reader, const Calibration& ruler
     return resolved.font_size > 0.0 ? lettered() : std::nullopt;
 }
 
-auto draw_caption(const Scale_caption& caption, const Resolved_style& style, const ON_Color& ink, CRhinoDisplayPipeline& pipeline) -> void {
+auto draw_caption(Scale_caption& caption, const Resolved_style& style, const ON_Color& ink, CRhinoDisplayPipeline& pipeline) -> void {
     Resolved_style plain = style;
     plain.ink = ink;
     plain.fill = style.halo;
@@ -804,7 +806,7 @@ auto draw_inset(const Draw_pass& target, const Reader& reader, const rhino_inset
                 std::ranges::for_each(leader_of(lens, candidate, style), [&](const ON_Line& leader) { draw_lines(std::span{&leader, 1UZ}, style, rim, style.width * style.dpi, pipeline); });
                 std::ranges::for_each(ruler, [&](const Calibration& placed) {
                     draw_lines(scale_bar(lens, placed, style.dpi), style, ink, 2.0 * style.dpi, pipeline);
-                    std::ranges::for_each(caption_of(lens, reader, placed, style, view), [&](const Scale_caption& caption) { draw_caption(caption, style, ink, pipeline); });
+                    std::ranges::for_each(caption_of(lens, reader, placed, style, view), [&](Scale_caption& caption) { draw_caption(caption, style, ink, pipeline); });
                 });
             });
         })

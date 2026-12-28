@@ -219,7 +219,7 @@ private:
         std::ranges::for_each(named(), [&](const ON_3dPoint& pixel) {
             const Resolved_style style = resolved_style_of(reader, now);
             const double dpi = dpi_of(pipeline);
-            const Run& run = measured(caption_, {.text = snap.name, .rows = list_->rows, .style = &style.row.get(), .measures = {style.font_size, dpi}});
+            Run& run = measured(caption_, {.text = snap.name, .rows = list_->rows, .style = &style.row.get(), .measures = {style.font_size, dpi}});
             label(pipeline, run, anchor_of(run, ON_2dPoint{pixel.x + (style.extent * dpi), pixel.y}, 0.0, style.row, dpi), style, false, *list_->rows);
         });
     }

@@ -99,7 +99,7 @@ constexpr auto candidate_key_of(const Candidate& held) noexcept -> Candidate_key
 
 auto resolve_candidates(std::span<Label_slot> board, std::span<const Cover> covers, std::span<const Panel_footprint> panels, const View& view) -> void;
 
-auto measured(std::optional<Caption>& held [[clang::lifetimebound]], const Caption_key& caption) -> const Run&;
+auto measured(std::optional<Caption>& held [[clang::lifetimebound]], const Caption_key& caption) -> Run&;
 
 // --- [DRAWING]
 
@@ -109,6 +109,6 @@ auto declutter(const Scene& state, List& drawing, Evaluation& evaluation, CRhino
 
 auto draw_labels(const List_snapshot& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline, const Selection& selection, Clock::time_point now) -> void;
 
-auto label(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor, const Resolved_style& style, bool focused, std::optional<const Rows&> rows) -> void;
+auto label(CRhinoDisplayPipeline& pipeline, Run& run, const Anchor& anchor, const Resolved_style& style, bool focused, std::optional<const Rows&> rows) -> void;
 
 }
