@@ -395,7 +395,7 @@ public static class MaterialDrawings {
             get {
                 MaterialControl<uint> step = drawing.Control(static (ref held) => ref held.step);
                 MaterialControl<uint> columns = drawing.Control(static (ref held) => ref held.columns);
-                return new(step.Property.Key, nameof(drawing.Shift), design => step.Read(design).Map(static held => -(int)held)) {
+                return new(step.Property.Key, "Shift", design => step.Read(design).Map(static held => -(int)held)) {
                     Section = [drawing.Step],
                     Write = Some<Func<MaterialDesign, int, Fin<MaterialDesign>>>((design, right) => {
                         int wide = int.Max(1, columns.Read(design).Map(static held => (int)held).IfNone(1));
