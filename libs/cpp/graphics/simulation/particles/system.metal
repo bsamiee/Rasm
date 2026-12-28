@@ -83,6 +83,11 @@ struct Cradle {
     float width MEANING("Width over which its controls read a picture, 0 for a point") = 0.0F;
 };
 
+struct Newborn {
+    simulation_particle particle;
+    simulation_particle_home home;
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::always_inline]] inline auto forced(const uint type, const Row_words row, const Particle_flight held, const thread Particle_surroundings& around) -> Particle_flight {
@@ -101,7 +106,8 @@ struct Cradle {
     const Particle_rows rows, const uint count, const simulation_particle particle, const simulation_particle_home home, const float interval, const thread Particle_surroundings& around)
     -> simulation_particle {
     const Grid sides = around.flow.grid;
-    const Particle_flight start{.particle = particle, .acceleration = 0.0F, .air = 0.0F, .drag = 0.0F, .warming = 0.0F, .interval = interval};
+    const float flying = metal::clamp(particle.life - particle.age, 0.0F, interval);
+    const Particle_flight start{.particle = particle, .acceleration = 0.0F, .air = 0.0F, .drag = 0.0F, .warming = 0.0F, .interval = flying};
     const Particle_flight end = fold_chain<simulation_particle_row_limit>(rows.first, count, start, [&](const device uchar* const row, const Particle_flight held) __attribute__((always_inline)) {
         const auto passed = [&]() __attribute__((always_inline)) {
             return forced(reinterpret_cast<const device simulation_row*>(row)->type, rows.taken(row, held.particle, home, rows.box).record, held, around);
@@ -110,10 +116,11 @@ struct Cradle {
     });
     const float3 place = float3(end.particle.position) - sides.origin;
     const bool left = metal::any(((place < 0.0F) & sides.open_below) | ((place > around.size) & sides.open_above));
+    const bool ends = end.done() && !start.done();
     simulation_particle next = end.particle;
     next.position = sides.origin + metal::select(place, place - around.size * metal::floor(place / around.size), sides.joined);
     next.age = particle.age + interval;
-    next.life = left || !present(place) ? -1.0F : end.particle.life;
+    next.life = left || !present(place) ? -1.0F : ends ? particle.age + flying : end.particle.life;
     return next;
 }
 
@@ -145,6 +152,13 @@ inline auto rows_at(constant simulation_particle_frame& frame, const device ucha
     return {parent, held.taken(held.first, parent, home, held.box).record.at<simulation_particle_child_source>(), frame.interval};
 }
 
+[[gnu::always_inline]] inline auto travelled(const simulation_particle particle, const simulation_domain domain, const float interval) -> float3 {
+    const float3 size(domain.size);
+    const float3 passed = float3(particle.position) - float3(particle.before);
+    const float3 turns = metal::rint(safe_div(particle.flown(interval) * float3(particle.velocity) - passed, size));
+    return passed + metal::select(float3(0.0F), size, Grid::of(domain, int3(2)).joined) * turns;
+}
+
 template <typename State, typename Step>
 [[gnu::always_inline]] inline auto fold_sources_of(const uint sources, const State initial, const Step step) -> State {
     struct Rest {
@@ -154,6 +168,26 @@ template <typename State, typename Step>
 
     const auto next = [&](const uint, const Rest held) __attribute__((always_inline)) { return Rest{step(metal::ctz(held.sources), held.state), held.sources & (held.sources - 1U)}; };
     return fold(Steps<simulation_particle_source_limit>(metal::popcount(sources)), Rest{initial, sources}, next).state;
+}
+
+[[gnu::always_inline]] inline auto offspring_of(constant simulation_particle_frame& frame, const device uchar* const rows, const simulation_particle parent, const simulation_particle_home home)
+    -> uint {
+    const auto given = [&](const uint source, const uint sum) __attribute__((always_inline)) { return metal::addsat(sum, occasions(frame, rows, source, parent, home).count()); };
+    return metal::min(fold_sources_of(frame.offspring, 0U, given), 0xFFFFFFFFU / frame.capacity);
+}
+
+inline auto free_place(const device simulation_particle_births& births, const device uint* const kept, const uint birth) -> uint {
+    return birth < births.living - births.survivors ? partition_point(0U, births.living, [&](const uint at) { return at + 1U - kept[at + 1U] <= birth; }) : births.survivors + birth;
+}
+
+[[gnu::always_inline]] inline auto borne(constant simulation_particle_frame& frame, const device uchar* const rows, const Cradle cradle, const thread Particle_surroundings& around) -> Newborn {
+    const Particle_rows held = rows_at(frame, rows, frame.sources[cradle.source].row);
+    const auto births_of = [&](const Row_words& row) { return Particle_births{row.at<simulation_particle_birth>(cradle.birth), branch(cradle.seed, cradle.number), frame.flat != 0U}; };
+    const auto born = [&](const Particle_births given) { return with<&simulation_particle::number>(given.born(cradle.origin, cradle.source), cradle.number); };
+    const Particle_births plain = births_of(row_record<Row_words>(held.first));
+    const Particle_births followed = births_of(held.taken(held.first, born(plain), plain.home(cradle.origin), cradle.shape, cradle.width).record);
+    const simulation_particle_home home = followed.home(cradle.origin);
+    return {flown(rows_at(frame, rows, 0U), frame.forces, born(followed), home, cradle.left, around), home};
 }
 
 }
@@ -256,14 +290,12 @@ inline auto glowing(const float temperature) -> float3 {
         const simulation_particle before = particles[order[index]];
         const simulation_particle_home home = homes[order[index]];
         const simulation_particle held = with<&simulation_particle::before>(before, before.position);
-        const simulation_particle moved = flown(rows_at(frame, rows, 0U), frame.forces, held, home, frame.interval, around);
-        const bool lives = moved.life > moved.age;
-        const auto given = [&](const uint source, const uint sum) __attribute__((always_inline)) { return metal::addsat(sum, occasions(frame, rows, source, held, home).count(!lives)); };
-        const uint wanted = moved.life < 0.0F ? 0U : fold_sources_of(frame.offspring, 0U, given);
+        const auto passing = [&]() __attribute__((always_inline)) { return flown(rows_at(frame, rows, 0U), frame.forces, held, home, frame.interval, around); };
+        const simulation_particle moved = before.ended() ? with<&simulation_particle::life>(held, -1.0F) : passing();
         next[index] = moved;
         next_homes[index] = home;
-        alive[index] = uint(lives);
-        frame.offspring != 0U ? void(children[index] = metal::min(wanted, 0xFFFFFFFFU / frame.capacity)) : void();
+        alive[index] = uint(moved.life >= 0.0F);
+        frame.offspring != 0U ? void(children[index] = offspring_of(frame, rows, moved, home)) : void();
     };
     index < living ? stepped() : void();
 }
@@ -304,13 +336,11 @@ inline auto glowing(const float temperature) -> float3 {
         next.waiting[asked.source] = metal::addsat(next.waiting[asked.source], waits ? asked.count - taken : 0U);
         return before + taken;
     });
-    const uint loosened = admitted + metal::min(cells, free - admitted);
-    const uint count = loosened + metal::min(offspring, free - loosened);
+    const uint count = admitted + metal::min(cells, free - admitted);
     births.starts[entries] = admitted;
-    births.starts[entries + 1U] = loosened;
-    births.starts[entries + 2U] = count;
+    births.starts[entries + 1U] = count;
     births.count = count;
-    births.entries = entries + 2U;
+    births.entries = entries + 1U;
     births.living = store.living;
     births.survivors = survivors;
     births.number = store.number;
@@ -328,32 +358,26 @@ inline auto glowing(const float temperature) -> float3 {
     device simulation_particle_home* const next_homes [[buffer(1)]],
     device uint* const order [[buffer(2)]],
     const device simulation_particle_births& births [[buffer(3)]],
-    const device uint* const sums [[buffer(4)]],
-    const device uint* const kept [[buffer(5)]],
-    const device uint* const children [[buffer(6)]],
-    const device uint* const leaving [[buffer(7)]],
-    const device float* const moments [[buffer(8)]],
-    const device uint* const weights [[buffer(9)]],
-    const device simulation_particle* const particles [[buffer(10)]],
-    const device simulation_particle_home* const homes [[buffer(11)]],
-    const device uint* const before [[buffer(12)]],
-    const device uint* const starts [[buffer(13)]],
-    const device uint2* const placed [[buffer(14)]],
-    constant uint& count [[buffer(15)]],
-    const device uchar* const rows [[buffer(16)]],
-    constant simulation_particle_frame& frame [[buffer(17)]],
+    const device uint* const kept [[buffer(4)]],
+    const device uint* const leaving [[buffer(5)]],
+    const device float* const moments [[buffer(6)]],
+    const device uint* const weights [[buffer(7)]],
+    const device simulation_particle* const particles [[buffer(8)]],
+    const device uint* const starts [[buffer(9)]],
+    const device uint2* const placed [[buffer(10)]],
+    constant uint& count [[buffer(11)]],
+    const device uchar* const rows [[buffer(12)]],
+    constant simulation_particle_frame& frame [[buffer(13)]],
     const metal::texture3d<float> velocity [[texture(0)]],
     const metal::texture3d<float> faces [[texture(1)]],
     const metal::texture3d<float> walls [[texture(2)]],
     const uint index [[thread_position_in_grid]]) {
-    const auto borne = [&] {
+    const auto given = [&] {
         const Particle_surroundings around = surroundings(frame, {starts, placed, particles}, velocity, faces, walls);
-        const Particle_rows forces = rows_at(frame, rows, 0U);
         const uint entry = partition_point(0U, births.entries, [&](const uint at) { return births.starts[at + 1U] <= index; });
         const uint within = index - births.starts[entry];
         const uint number = births.number + index;
-        const uint ended = births.living - births.survivors;
-        const uint slot = index < ended ? partition_point(0U, births.living, [&](const uint at) { return at + 1U - kept[at + 1U] <= index; }) : births.survivors + index;
+        const uint slot = free_place(births, kept, index);
 
         const auto emitted = [&]() __attribute__((always_inline)) {
             const simulation_particle_batch batch = births.batches[entry];
@@ -392,48 +416,91 @@ inline auto glowing(const float temperature) -> float3 {
                 lattice.width(source.shape)
             };
         };
-        const auto handed = [&]() __attribute__((always_inline)) {
-            struct Asked {
-                Occasions occasion;
-                uint source;
-                uint child;
-                bool found;
-            };
-
-            const uint rank = partition_point(0U, births.living, [&](const uint at) { return children[at + 1U] <= within; });
-            const simulation_particle known = particles[before[rank]];
-            const simulation_particle_home home = homes[before[rank]];
-            const simulation_particle parent = with<&simulation_particle::before>(known, known.position);
-            const bool ends = sums[rank + 1U] == sums[rank];
-            const auto sought = [&](const uint source, const Asked held) __attribute__((always_inline)) {
-                const Occasions occasion = held.found ? held.occasion : occasions(frame, rows, source, parent, home);
-                const uint given = occasion.count(ends);
-                return held.found ? held : held.child < given ? Asked{occasion, source, held.child, true} : Asked{occasion, source, held.child - given, false};
-            };
-            const Asked asked = fold_sources_of(frame.offspring, Asked{{}, 0U, within - children[rank], false}, sought);
-            const float at = asked.occasion.moment(asked.child);
-            return Cradle{
-                asked.occasion.origin(flown(forces, frame.forces, parent, home, at, around), float4(home.color)),
-                forces.box,
-                asked.source,
-                asked.occasion.source.seed,
-                __builtin_offsetof(simulation_particle_child_source, birth),
-                number,
-                frame.interval - at
-            };
-        };
-        const Cradle cradle = entry + 2U < births.entries ? emitted() : entry + 1U < births.entries ? loosened() : handed();
-        const Particle_rows held = rows_at(frame, rows, frame.sources[cradle.source].row);
-        const auto births_of = [&](const Row_words& row) { return Particle_births{row.at<simulation_particle_birth>(cradle.birth), branch(cradle.seed, cradle.number), frame.flat != 0U}; };
-        const auto born = [&](const Particle_births given) { return with<&simulation_particle::number>(given.born(cradle.origin, cradle.source), cradle.number); };
-        const Particle_births plain = births_of(row_record<Row_words>(held.first));
-        const Particle_births followed = births_of(held.taken(held.first, born(plain), plain.home(cradle.origin), cradle.shape, cradle.width).record);
-        const simulation_particle_home home = followed.home(cradle.origin);
-        next[slot] = flown(forces, frame.forces, born(followed), home, cradle.left, around);
-        next_homes[slot] = home;
+        const Newborn born = borne(frame, rows, entry + 1U < births.entries ? emitted() : loosened(), around);
+        next[slot] = born.particle;
+        next_homes[slot] = born.home;
         order[births.survivors + index] = slot;
     };
-    index < count ? borne() : void();
+    index < count ? given() : void();
+}
+
+// --- [CHILDREN]
+
+[[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void simulation_particles_give(device uint* const owed [[buffer(0)]],
+    const device simulation_particle* const particles [[buffer(1)]],
+    const device simulation_particle_home* const homes [[buffer(2)]],
+    const device uint* const order [[buffer(3)]],
+    constant simulation_particle_brood& before [[buffer(4)]],
+    constant uint& living [[buffer(5)]],
+    const device uchar* const rows [[buffer(6)]],
+    constant simulation_particle_frame& frame [[buffer(7)]],
+    const uint index [[thread_position_in_grid]]) {
+    const auto asked = [&] { return index < before.elders ? 0U : offspring_of(frame, rows, particles[order[index]], homes[order[index]]); };
+    index < living ? void(owed[index] = asked()) : void();
+}
+
+[[kernel]] void simulation_particles_share(device simulation_particle_brood& brood [[buffer(0)]],
+    device simulation_particle_store& store [[buffer(1)]],
+    const device uint* const owed [[buffer(2)]],
+    constant simulation_particle_frame& frame [[buffer(3)]]) {
+    const uint living = store.living;
+    const uint count = metal::min(owed[living], frame.capacity - living);
+    brood = {count, living};
+    store.living = living + count;
+    store.number += count;
+}
+
+[[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void simulation_particles_hand(device simulation_particle* const next [[buffer(0)]],
+    device simulation_particle_home* const next_homes [[buffer(1)]],
+    device uint* const order [[buffer(2)]],
+    const device simulation_particle_births& births [[buffer(3)]],
+    const device uint* const kept [[buffer(4)]],
+    const device uint* const owed [[buffer(5)]],
+    const device simulation_particle* const particles [[buffer(6)]],
+    const device uint* const starts [[buffer(7)]],
+    const device uint2* const placed [[buffer(8)]],
+    constant simulation_particle_brood& brood [[buffer(9)]],
+    const device uchar* const rows [[buffer(10)]],
+    constant simulation_particle_frame& frame [[buffer(11)]],
+    const metal::texture3d<float> velocity [[texture(0)]],
+    const metal::texture3d<float> faces [[texture(1)]],
+    const metal::texture3d<float> walls [[texture(2)]],
+    const uint index [[thread_position_in_grid]]) {
+    const auto handed = [&] {
+        struct Asked {
+            Occasions occasion;
+            uint source;
+            uint child;
+            bool found;
+        };
+
+        const uint rank = partition_point(0U, brood.elders, [&](const uint at) { return owed[at + 1U] <= index; });
+        const simulation_particle parent = next[order[rank]];
+        const simulation_particle_home home = next_homes[order[rank]];
+        const auto sought = [&](const uint source, const Asked held) __attribute__((always_inline)) {
+            const Occasions occasion = held.found ? held.occasion : occasions(frame, rows, source, parent, home);
+            const uint given = occasion.count();
+            return held.found ? held : held.child < given ? Asked{occasion, source, held.child, true} : Asked{occasion, source, held.child - given, false};
+        };
+        const Asked asked = fold_sources_of(frame.offspring, Asked{{}, 0U, index - owed[rank], false}, sought);
+        const float at = asked.occasion.moment(asked.child);
+        const uint birth = brood.elders - births.survivors + index;
+        const uint slot = free_place(births, kept, birth);
+        const Cradle cradle{
+            asked.occasion.origin(at, travelled(parent, frame.domain, frame.interval), float4(home.color)),
+            domain_shape(frame.domain),
+            asked.source,
+            asked.occasion.source.seed,
+            __builtin_offsetof(simulation_particle_child_source, birth),
+            births.number + birth,
+            metal::max(parent.age - parent.began(frame.interval) - at, 0.0F)
+        };
+        const Newborn born = borne(frame, rows, cradle, surroundings(frame, {starts, placed, particles}, velocity, faces, walls));
+        next[slot] = born.particle;
+        next_homes[slot] = born.home;
+        order[brood.elders + index] = slot;
+    };
+    index < brood.count ? handed() : void();
 }
 
 // --- [SPRITES]
@@ -455,16 +522,16 @@ inline auto glowing(const float temperature) -> float3 {
         const device uchar* const row = rows + shown.first[metal::min(uint(particle.source), shown.looks - 1U)];
         const auto look = Particle_rows{rows, box, shown.time, sight.shutter}.taken(row, particle, homes[order[index]], box).record.at<simulation_particle_look>();
 
-        const Grid sides = Grid::of(sight.domain, int3(2));
-        const float lived = metal::min(sight.interval, particle.age);
-        const float3 passed = float3(particle.position) - float3(particle.before);
-        const float3 wrapped =
-            passed + metal::select(float3(0.0F), float3(sight.domain.size), sides.joined) * metal::rint(safe_div(lived * float3(particle.velocity) - passed, float3(sight.domain.size)));
-        const float3 speed = safe_div(wrapped, float3(lived));
-        const float exposed = metal::min(sight.shutter, metal::max(particle.age - sight.ahead, 0.0F));
+        const float lived = particle.flown(sight.interval);
+        const float3 speed = safe_div(travelled(particle, sight.domain, sight.interval), float3(lived));
+        const float closes = particle.age - sight.ahead;
+        const float opens = metal::max(closes - sight.shutter, 0.0F);
+        const float until = metal::min(closes, particle.life);
+        const float exposed = metal::max(until - opens, 0.0F);
+        const float share = safe_div(exposed, sight.shutter, 1.0F);
 
         const metal::float4x4 eye = transform(sight.view.camera.view_to_world);
-        const float3 here = float3(particle.position) - sight.ahead * speed;
+        const float3 here = float3(particle.position) - (metal::min(particle.age, particle.life) - until) * speed;
         const auto seen = [&](const shading_camera_view view, const float3 place) { return camera_pixel(view, float4(place, 1.0F)); };
         const auto moved = [&](const Projected now, const Projected then) { return present(then.point) && then.depth > 0.0F ? now.point - then.point : float2(0.0F); };
         const Projected closed = seen(sight.view, here);
@@ -496,8 +563,7 @@ inline auto glowing(const float temperature) -> float3 {
         const float2 screen = closed.point / extent_of(sight.view.camera.lens);
         const float3 light = float3(look.albedo) * scattered(sight, {fluence, sight.froxels}, screen, metal::distance(here, toward.origin), toward.direction, normal)
                              + look.emissivity * glowing(particle.temperature) + float3(look.light);
-        const float age = particle.age - sight.ahead;
-        const bool shows = age >= 0.0F && age < particle.life;
+        const bool shows = closes >= 0.0F && opens < particle.life;
         return effect_sprite{
             .place = closed.point,
             .depth = closed.depth,
@@ -509,8 +575,8 @@ inline auto glowing(const float temperature) -> float3 {
             .travel = float3(travel, metal::any(travel != 0.0F) ? closed.depth - opened.depth : 0.0F),
             .shape = look.shape,
             .picture = look.picture,
-            .light = shows ? light : float3(0.0F),
-            .opacity = shows ? look.opacity : 0.0F
+            .light = shows ? share * light : float3(0.0F),
+            .opacity = shows ? share * look.opacity : 0.0F
         };
     };
     index < living ? void(sprites[index] = drawn()) : void();

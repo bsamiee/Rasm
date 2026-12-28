@@ -307,6 +307,26 @@ auto lowered(const simulation_particle_step& step) -> std::expected<Lowered, sch
         });
 }
 
+auto generations(const Lowered& made) -> std::uint32_t {
+    struct Walk {
+        std::uint32_t parents;
+        std::uint32_t found;
+    };
+
+    const auto children_of = [&](std::uint32_t parents) {
+        const auto lattices = std::span{made.frame.sources};
+        const auto descends = [&](std::size_t source) {
+            return (made.frame.offspring >> source & 1U) != 0U && (made.rows.at<simulation_particle_child_source>(lattices[source].row).parents & parents) != 0U;
+        };
+        return std::ranges::fold_left(std::views::indices(lattices.size()) | std::views::filter(descends), 0U, [](std::uint32_t held, std::size_t source) static { return held | 1U << source; });
+    };
+    const auto further = [&](Walk walk, int) {
+        const auto children = children_of(walk.parents);
+        return Walk{.parents = children, .found = walk.found + (children != 0U ? 1U : 0U)};
+    };
+    return std::ranges::fold_left(std::views::indices(std::popcount(made.frame.offspring)), Walk{.parents = std::numeric_limits<std::uint32_t>::max(), .found = 0U}, further).found;
+}
+
 // --- [PASSES]
 
 auto pictures_of(const Lowered& made) -> std::vector<field_picture_slot> {
@@ -403,7 +423,19 @@ auto planned(const simulation_particle_step& step, const scheduling_request& req
             const auto survivors = scheduling::kept(plan, kept, step.capacity, held_store, order);
             plan.update(over_each("simulation_particles_bear", births),
                 std::array{next, next_homes, survivors},
-                reads({births, sums, kept, children, leaving, moments, weights, held, held_homes, held_order, company.starts, company.sorted}, births));
+                reads({births, kept, leaving, moments, weights, held, company.starts, company.sorted}, births));
+
+            const auto broods = std::views::indices(generations(made) + 1U)
+                                | std::views::transform([&](std::uint32_t) { return plan.scratch(buffer(sizeof(simulation_particle_brood), true)); })
+                                | std::ranges::to<std::vector>();
+            std::ranges::for_each(broods | std::views::pairwise, [&](const auto& generation) {
+                const auto& [before, brood] = generation;
+                const auto asked =
+                    plan.run(over_each("simulation_particles_give", next_store), places, {.resources = {next, next_homes, order, before, next_store}, .records = settings, .handles = handles});
+                const auto owed = scheduling::summed(plan, asked, step.capacity, next_store);
+                plan.update(once("simulation_particles_share"), std::array{brood, next_store}, {.resources = {owed}, .records = {Record{made.frame}}});
+                plan.update(over_each("simulation_particles_hand", brood), std::array{next, next_homes, order}, reads({births, kept, owed, held, company.starts, company.sorted}, brood));
+            });
             return plan;
         });
 }
