@@ -366,11 +366,7 @@
             "base": "silt",
             "fines": { "body": { "color": [0.251, 0.167, 0.081] }, "pitch": 0.002, "hurst": 0.62, "speckle": 0.1, "mottle": 0.08, "patch": 0.17, "porosity": 0.42, "seed": 4 },
             "swell": { "amplitude": 0.0025, "wavelength": 0.4 },
-            "stones": {
-                "aggregate": { "base": "sand", "packing": { "grading": { "sieves": [{ "opening": 0.009, "passing": 1.0 }, { "opening": 0.0006 }] }, "volume": 0.05, "clustering": { "reach": [0.3, 0.3, 0.3], "contrast": 0.13 }, "seed": 5 } },
-                "exposure": { "recess": 0.002, "residue": 0.25 },
-                "roughness": 0.8
-            },
+            "stones": { "aggregate": { "base": "sand", "packing": { "grading": { "sieves": [{ "opening": 0.009, "passing": 1.0 }, { "opening": 0.0006 }] }, "volume": 0.05, "clustering": { "reach": [0.3, 0.3, 0.3], "contrast": 0.13 }, "seed": 5 } }, "exposure": { "recess": 0.002, "residue": 0.25 }, "roughness": 0.8 },
             "source": "studies/evidence/masonry/ground.md [02]: color of salty lake clay loam 79P1530. A few stones up to 9 mm that floods washed in are assumed"
         },
         "pasture_soil": {
