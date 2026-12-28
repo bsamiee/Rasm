@@ -128,7 +128,9 @@ public sealed class EffectCatalog {
         Registered<Liquify>("liquify", EffectStage.SceneLight, EffectFamily.Warping, ["push", "smudge", "forward warp", "brush"]),
         Registered("edge-curl", EffectStage.SceneLight, EffectFamily.Warping,
             ["scroll", "roll", "curled paper"], static (EdgeCurl state) => state.Curl),
-        Registered<MapDisplacement>("map-displacement", EffectStage.SceneLight, EffectFamily.Warping, ["displace", "stmap", "uv map", "refract", "motion", "optical flow", "slit scan"]),
+        Registered<MapDisplacement>("map-displacement", EffectStage.SceneLight, EffectFamily.Warping, ["displace", "stmap", "uv map", "refract", "motion", "optical flow"]),
+        Registered("color-offset", EffectStage.SceneLight, EffectFamily.Warping, ["color separation", "chromatic", "focus", "motion trail"], static (ColorOffset state) => state.Limit),
+        Registered("slit-scan", EffectStage.SceneLight, EffectFamily.Warping, ["slit scan", "time", "strips", "streak"], static (SlitScan state) => state.Speed),
         Registered("glass", EffectStage.SceneLight, EffectFamily.Warping,
             ["fluted", "reeded", "frosted", "pressed", "blocks", "refraction", "window"], static (Glass state) => state.Distance),
         Registered("kaleidoscope", EffectStage.SceneLight, EffectFamily.Warping, ["mirror", "symmetry", "prism"], static (RadialWarp state) => state.Mirrors) with {

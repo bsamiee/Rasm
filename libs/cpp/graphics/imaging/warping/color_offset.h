@@ -34,7 +34,7 @@ typedef struct SUBJECT(motion) imaging_color_offset {
     float focus PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Length of that way in radii of the blur, so what is sharp keeps its colors together") USUAL(0.0F, 2.0F);
     float trail PARAMETER(parameter_unit_second, -1000.0F, 1000.0F, "Seconds of its own motion a point goes besides. Below 0 it goes back to where it came from") USUAL(-0.1F, 0.1F);
     float limit PARAMETER(parameter_unit_short_side, 0.0F, 1.0F, "Farthest a color lies from its point, at most 2,048 pixels") USUAL(0.005F, 0.05F);
-    shading_motion_field motion MEANING("How the picture of motion states it");
+    shading_motion_field motion SUPPLIED("How the picture of motion states it");
     shading_kernel_origin origin SUPPLIED("First pixel of the picture in the whole one, for a part of it");
     shading_kernel_origin whole SUPPLIED("Pixels of the whole picture, 0 where the picture is all of it");
 } imaging_color_offset;

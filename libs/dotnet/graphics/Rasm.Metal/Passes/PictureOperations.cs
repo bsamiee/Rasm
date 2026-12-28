@@ -44,6 +44,12 @@ internal static class PictureOperations {
                 static (held, source) => Fault.Unless(new Rectangle(0, 0, source.Width, source.Height).Contains(held.Region), ImagingReason.Range, (held.Region, source))
                     .Bind(_ => PixelExtent.Validated(held.Region.Width, held.Region.Height))),
             TracedWarp traced => WarpMaps.Traced(pass.Input, traced.Warp),
+            SeparatedColors colors => Work.Transform(pass.Input, colors, static (scope, held, source, destination) =>
+                (from size in IO.lift(source.Dimensions)
+                 from radii in held.Blur.Traverse(lens => scope.Record(Lenses.Stated(lens, None, size), size)).As()
+                 let radius = radii.Bind(static made => made.Find((uint)imaging_defocus_role.radius)).Bind(static plane => plane.As<IMTLTexture>())
+                 from shown in scope.Record(Lenses.Stated(held, source, radius), size, destination)
+                 select unit).Bracket()),
             LocalToneFilter { Whole.IsSome: true, SurveysWholePicture: true } tone => LocalContrast.Parted(pass.Input, tone),
             ReliefMap { Measure.Halved: not 0 } relief => Reliefs.Leveled(pass.Input, relief),
             var filter => Work.Operation((Content: pass.Input.Content, Pass: pass), pass.Input, static (held, size, textures) => Stated(held.Pass.Filter, held.Pass.Input, size, textures),
@@ -92,7 +98,8 @@ internal static class PictureOperations {
             FilmWearFilter worn => Films.Stated(worn, input),
             CaptureFilter captured => Sensors.Stated(captured, input),
             BrightPass bright => Lenses.Stated(bright, input),
-            DefocusFilter lens => Lenses.Stated(lens, input, size),
+            DefocusFilter lens => Lenses.Stated(lens, Some(input), size),
+            SeparatedColors colors => Lenses.Stated(colors, input, colors.Blur.Bind(static lens => lens.Depth)),
             GlareFilter glare => Lenses.Stated(glare, input),
             Brushwork brushwork => WarpMaps.Brushed(brushwork, size),
             GlassFilter glazed => Panes.Stated(glazed, input, size),

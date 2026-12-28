@@ -7,6 +7,7 @@ using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Warping;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pipelines;
 
@@ -15,7 +16,7 @@ namespace Rasm.Metal.Passes;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Lenses {
-    internal static PlannedOperation Stated(DefocusFilter pass, Picture input, PixelExtent size) {
+    internal static PlannedOperation Stated(DefocusFilter pass, Option<Picture> input, PixelExtent size) {
         float radius = (float)(pass.Radius / pass.Window.Map(static held => held.Extent).IfNone(size).Height);
         return PlannedOperation.Of(nameof(Planners.imaging_defocus_plan), new imaging_defocus_shot {
             defocus = new imaging_defocus {
@@ -30,11 +31,19 @@ internal static class Lenses {
                 detail = pass.Detail, highlight_detail = pass.HighlightDetail, border = pass.Border,
             },
             halvings = (uint)pass.Halvings, origin = pass.Window.Corner, whole = pass.Window.Size,
-        }, pass.Gives.Map(Spread).IfNone(imaging_defocus_role.picture), [
+        }, input.IsNone ? imaging_defocus_role.radius : pass.Gives.Map(Spread).IfNone(imaging_defocus_role.picture), [
             (imaging_defocus_role.scene, input), (imaging_defocus_role.depth, pass.Depth), (imaging_defocus_role.radius, pass.Radii), (imaging_defocus_role.share, pass.Share),
             (imaging_defocus_role.behind, pass.Behind), (imaging_defocus_role.aperture, pass.Opening), .. pass.Far.AsIterable().Map(static row => (Spread(row.Key), new PlannedSource(row.Value))),
         ]).Asking(beside: [imaging_defocus_role.aperture]) with { Resizes = pass.Gives.IsSome };
     }
+
+    internal static PlannedOperation Stated(SeparatedColors pass, PlannedSource input, PlannedSource radius)
+        => PlannedOperation.Of(nameof(Planners.imaging_color_offset_plan), pass.Settings.Parameters(
+            motion: pass.Motion.Map(static held => ShadingTypes.shading_motion_field_displacement(held.Span)).IfNone(default(shading_motion_field)),
+            origin: pass.Window.Corner, whole: pass.Window.Size), imaging_color_offset_role.shown, [
+                (imaging_color_offset_role.picture, input), (imaging_color_offset_role.radius, radius),
+                (imaging_color_offset_role.motion, pass.Motion.Map(static held => held.Vectors)), (imaging_color_offset_role.share, pass.Share),
+            ]);
 
     private static imaging_defocus_role Spread((bool Front, bool Radius) far)
         => far switch {

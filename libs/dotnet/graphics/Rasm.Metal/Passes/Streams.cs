@@ -8,6 +8,7 @@ using Rasm.Imaging.Filters;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Skies;
 using Rasm.Imaging.Video;
+using Rasm.Imaging.Warping;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
@@ -56,6 +57,7 @@ internal static class Streams {
                 CodedFrame coded => (object)(coded.Motion, coded.Drag, coded.Older),
                 PlayedFrame played => (played.Settings, (played.Time, played.Held, played.Period.IsSome ? NodaTime.Duration.Zero : played.Since, played.Interval), played.Later, played.Drives, (played.Wall, played.Tile, played.Window)),
                 PaneFrame pane => (pane.Settings, (pane.Time, pane.Interval, pane.Passing), pane.Whole, pane.Form, pane.Window),
+                SlitFrame scan => (scan.Settings, scan.Time, scan.Interval),
                 PartedFrame parted => (parted.Settings, (parted.Time, parted.Interval, parted.Passing), parted.Motion),
             })),
             (scope, node) => (frame is PlayedFrame { Period.IsSome: true } live ? Watched(scope, node, live, extent) : Continued(scope, node, frame, extent, keeps)).Bracket(), Stable: stable);
@@ -101,7 +103,7 @@ internal static class Streams {
                           from placed in scope.Copy(kept, shown)
                           select placed,
             PaneFrame { Passing.IsSome: true } or PartedFrame { Passing.IsSome: true } => scope.Record(operation, extent).Map(static _ => unit),
-            PlayedFrame or PaneFrame or PartedFrame => scope.Record(operation, extent, shown).Map(static _ => unit),
+            PlayedFrame or PaneFrame or PartedFrame or SlitFrame => scope.Record(operation, extent, shown).Map(static _ => unit),
         };
 
     private static double Interval(StreamFrame frame) => frame.Interval.Map(static held => held.TotalSeconds).IfNone(0d);
@@ -113,6 +115,8 @@ internal static class Streams {
             CodedFrame coded => Videos.Stated(coded, interval),
             PlayedFrame played => Videos.Stated(played, given.IfNone(extent), interval),
             PaneFrame pane => Storms.Stated(pane, extent, interval),
+            SlitFrame scan => PlannedOperation.Of(nameof(Planners.imaging_slit_scan_plan), scan.Settings.Parameters((float)scan.Time.TotalSeconds, (float)interval),
+                imaging_slit_scan_role.shown, [(imaging_slit_scan_role.picture, scan.Picture)]),
             PartedFrame parted => Selections.Stated(parted.Settings, parted.Picture, parted.Motion, interval) with { Size = given },
         };
     }
@@ -128,6 +132,7 @@ internal static class Streams {
             CodedFrame coded => coded.Number,
             PlayedFrame played => (object)(played.Settings, played.Interval),
             PaneFrame pane => (pane.Settings, pane.Interval),
+            SlitFrame scan => (scan.Settings, scan.Interval),
             PartedFrame parted => (parted.Settings.Edge, parted.Interval),
         }, static (_, asked) => Counted(asked.Frame, asked.Extent), (Frame: frame, Extent: extent));
     }

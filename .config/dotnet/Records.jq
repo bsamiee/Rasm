@@ -22,8 +22,6 @@ def plain: sub("^(imaging|effect|shading|metal|simulation)_"; ""; "i") | sub("_p
 
 def bare: $renamed[.] // (plain as $name | ($name | sub("_code$"; "") | pascal) as $short | if ($name | endswith("_code")) and any($records[]; .name | plain | pascal == $short) then $name | pascal else $short end);
 
-def look($record): .name | pascal | if test("^\\d") then ($record | bare | [scan("[A-Z][^A-Z]*")][-1]) + . else . end;
-
 def typed: $types[.] // "\($spaces[.] // error("\(.) stands in a header no RecordHeader row names")).\(bare)";
 
 def bound: . as $name | if $types[$name] // "" | endswith(".\($name)") then $types[$name] elif $spaces[$name] | IN($namespace, ($references | split(";")[-1])) then "\($spaces[$name]).\($name)" else "Rasm.Imaging.Shading.\($name)" end;
@@ -95,6 +93,9 @@ def properties: . as $record | choices as $choices | .parameters[] | select((giv
       elif $member.count != null then error("\($record.name).\($member.path) lists vectors of \($shape.type), which no property states")
       else ($member | lanes | to_entries[]) as $lane | .name = $name + ($lane.value | pascal) | .lane = $lane.key | .title = null end
     | if follows($record) then .follows = true | .type = "Followed<\(.type)>" else . end;
+
+def look($record): .name | pascal | if test("^\\d") then ($record | bare | [scan("[A-Z][^A-Z]*")][-1]) + . else . end
+    | . as $look | if IN("Default", "Presets") or ($types[$record] == null and any($records[$record] | properties; .name == $look)) then . + "Look" else . end;
 
 # --- [VALUES]
 
