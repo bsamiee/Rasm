@@ -280,9 +280,7 @@ def schedule_tiles(tiles: TileRenderer, addon: Addon, /) -> Outcome[tuple[Previe
             routes = tuple((key, item.values) for item in plan.routed for key in hashes[item.entry].to_list())
             environment = tuple(key for image in images for key in image.to_list())
             demand = (
-                content_hash(
-                    type(tiles), tuple(entry for _, entry in plan.offered), plan.stack, engine, view.content_key, fields, side, scale, crop, config_key, working_space, lighting, environment, routes
-                )
+                content_hash(type(tiles), plan.offered, plan.stack, engine, view.content_key, fields, side, scale, crop, config_key, working_space, lighting, environment, routes)
                 if len(routes) == len(plan.routed) and len(environment) == len(images)
                 else token
             )
