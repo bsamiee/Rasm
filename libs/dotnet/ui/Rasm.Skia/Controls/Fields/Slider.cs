@@ -100,7 +100,7 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component, ISlider where T
         };
         ValueTrack track = Track.IfNone(Kind == ControlKind.Dial ? ValueTrack.Dial : ValueTrack.Bar) switch {
             ValueTrack.Arc when measured.Scale.Curve is ScaleCurve.Periodic => ValueTrack.Ring,
-            var stated => stated,
+            var chosen => chosen,
         };
         View face = Kind.SwitchPartially(
             (Slider: this, Measured: measured, Style: style, Track: track, Context: context),
