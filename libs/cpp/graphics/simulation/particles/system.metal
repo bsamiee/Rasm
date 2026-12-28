@@ -32,8 +32,6 @@ struct Particle_fields {
     auto picture(const uint slot) const { return within.picture(slot); }
 
     [[gnu::always_inline]] auto placed(const Field_site at, const field_basis basis) const -> Field_site { return within.placed(at, basis); }
-
-    auto surface(const uint number) const { return within.surface(number); }
 };
 
 static inline auto textures_of(const thread Particle_fields& host) -> Field_textures { return host.within.textures; }
