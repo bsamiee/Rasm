@@ -22,6 +22,7 @@ public sealed class FaultsTests {
             CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("de-DE");
 
             Assert.Equal("-1.5 must be positive at index 0", Fault.Of(ValidationReason.Positive, -1.5d, 0).Message);
+            Assert.Equal("((-1.5, 2.75), 0.125) must be positive", Fault.Of(ValidationReason.Positive, ((-1.5d, 2.75d), 0.125d)).Message);
         } finally {
             CultureInfo.CurrentCulture = previous;
         }
