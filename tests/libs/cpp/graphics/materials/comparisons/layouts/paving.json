@@ -14,19 +14,30 @@
     {
         "name": "polyhaven-medieval-blocks-05",
         "reference": "Medieval Blocks 05_Poly Haven",
-        "width": 2.0,
+        "width": 2,
         "formed": [
-            { "stage": "material_units", "base": "random_ashlar", "size": [0.42, 0.36], "joint": [0.038, 0.038], "edge": "hammer_dressed", "tolerance": { "base": "salvaged", "tilt": [0.09, 0.09], "thickness": 0.016 }, "crown": "split_sandstone" },
+            {
+                "stage": "material_units",
+                "base": "random_rubble",
+                "size": [0.322, 0.245],
+                "joint": [0.032, 0.032],
+                "edge": { "base": "hammer_dressed", "width": 0.008, "corner": 0.032, "depth": 0.004 },
+                "tolerance": { "base": "rubble", "tilt": [0.023, 0.023], "thickness": 0.004, "wander": 0.007 },
+                "crown": { "base": "split_sandstone", "rise": [0.005, 0.005] }
+            },
             {
                 "stage": "material_rock",
                 "base": "sandstone",
                 "minerals": { "quartz": { "body": { "color": [0.45, 0.29, 0.155] } }, "iron": { "body": { "color": [0.214, 0.138, 0.074] } }, "clay": { "body": { "color": [0.257, 0.166, 0.089] } }, "feldspar": { "body": { "color": [0.643, 0.415, 0.222] } } },
-                "strata": { "sand": { "content": [0.24, 0.07, 0.18] } }
+                "strata": { "sand": { "content": [0.079, 0.08, 0.14] } },
+                "mottle": { "contrast": 0.15 },
+                "layering": { "attitude": { "lean": 1.38 }, "laminae": { "thickness": 0.0016 } },
+                "veils": { "size": 0.014, "stretch": 1.7, "contrast": 0.77, "hurst": 0.41 }
             },
-            { "stage": "material_dressing", "base": "split", "depth": 0.0 },
-            { "stage": "material_rind", "base": "patina", "tint": [1.32, 1.75, 2.9], "loss": { "torn": { "share": 0.76 } } },
+            { "stage": "material_dressing", "base": "split", "depth": 0, "breaking": { "amplitude": 0.0015, "wavelength": 0.15, "hurst": 0.53 }, "splitting": 0.047, "bruising": 0.186 },
+            { "stage": "material_rind", "base": "patina", "tint": [0.71, 0.69, 0.57], "loss": { "torn": { "share": 0.76 } } },
             { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.24, 0.24, 0.24] } } },
-            { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.24, 0.14, 0.066] } } }, "joint": { "recess": 0.027 } }
+            { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.24, 0.14, 0.066] } } }, "joint": { "recess": 0.006 } }
         ]
     },
     {
@@ -50,9 +61,12 @@
                 "stage": "material_rock",
                 "base": "sandstone",
                 "minerals": { "quartz": { "body": { "color": [0.378, 0.352, 0.294] } }, "iron": { "body": { "color": [0.18, 0.168, 0.14] } }, "clay": { "body": { "color": [0.216, 0.201, 0.168] } }, "feldspar": { "body": { "color": [0.54, 0.503, 0.42] } } },
-                "strata": { "sand": { "content": [0.24, 0.07, 0.18] } }
+                "strata": { "sand": { "content": [0.018, 0.04, 0.07] } },
+                "mottle": { "contrast": 0.042 },
+                "layering": { "attitude": { "lean": 1.38 }, "laminae": { "thickness": 0.0016 } },
+                "veils": { "size": 0.014, "stretch": 1.7, "contrast": 0.77, "hurst": 0.41 }
             },
-            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.28, 0.27, 0.26] } } }
+            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.27, 0.265, 0.26] } } }
         ]
     },
     {
@@ -60,47 +74,83 @@
         "reference": "Cobblestone Floor 04_Poly Haven",
         "width": 1.5,
         "formed": [
-            { "stage": "material_units", "base": "cobbles", "size": [0.1067, 0.0858], "joint": [0.0233, 0.0233] },
             {
-                "stage": "material_rock",
-                "base": "sandstone",
-                "minerals": { "quartz": { "body": { "color": [0.357, 0.294, 0.21] } }, "iron": { "body": { "color": [0.17, 0.14, 0.1] } }, "clay": { "body": { "color": [0.204, 0.168, 0.12] } }, "feldspar": { "body": { "color": [0.51, 0.42, 0.3] } } },
-                "strata": { "sand": { "content": [0.24, 0.07, 0.18] } }
+                "stage": "material_units",
+                "base": "cobbles",
+                "size": [0.123, 0.093],
+                "joint": [0.011, 0.011],
+                "edge": { "width": 0.005, "depth": 0.002, "corner": 0.018 },
+                "crown": { "rise": [0.004, 0.003] },
+                "tolerance": { "thickness": 0.002, "tilt": [0.016, 0.014], "wander": 0.0026, "reach": 0.043, "drift": 0.004 },
+                "depth": 0.012
             },
-            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.22, 0.22, 0.24] } } },
-            { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.09, 0.07, 0.03] } } }, "joint": { "recess": 0.007 } },
-            { "stage": "material_growth", "base": "moss" }
+            {
+                "stage": "material_granite",
+                "base": "bianco_sardo",
+                "phases": {
+                    "plagioclase": { "mineral": { "body": { "color": [0.4096, 0.3538, 0.2394] }, "core": [0.4342, 0.375, 0.2538], "spread": 0.13 }, "growth": { "habit": { "size": 0.00082, "spread": 0.49 } } },
+                    "orthoclase": { "mineral": { "body": { "color": [0.3727, 0.3219, 0.2178] }, "core": [0.395, 0.3412, 0.2309], "spread": 0.13 }, "growth": { "habit": { "size": 0.00135, "spread": 0.49 } } },
+                    "quartz": { "mineral": { "body": { "color": [0.2094, 0.1809, 0.1224] }, "core": [0.222, 0.1917, 0.1297], "spread": 0.13 }, "growth": { "habit": { "size": 0.00067, "spread": 0.49 } } },
+                    "mica": { "growth": { "habit": { "size": 0.00038 }, "population": { "share": 0.055 } }, "mineral": { "body": { "color": [0.061, 0.056, 0.043] } } }
+                },
+                "growth": { "domain": 0.022, "clustering": 1.34 }
+            },
+            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.46, 0.354, 0.243] } } },
+            { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.039, 0.029, 0.018] }, "pitch": 0.006, "speckle": 0.42, "relief": 0.00068, "patch": 0.047, "mottle": 0.41 } }, "joint": { "recess": 0.007 } },
+            {
+                "stage": "material_growth",
+                "base": "moss",
+                "cover": {
+                    "fronts": { "preference": { "seam": 4.37, "pit": 0.38, "moisture": 0.16, "soil": 0.13, "reach": 0.003, "least": 2.82, "cluster": 0.132, "clustering": 1.84 }, "sites": { "spacing": 0.017, "delay": 46, "speed": 0.0019 } },
+                    "thickness": 0.002,
+                    "matter": { "fresh": { "color": [0.146, 0.194, 0.023] }, "aged": { "color": [0.088, 0.096, 0.013] } }
+                }
+            }
         ]
     },
     {
         "name": "polyhaven-cobblestone-floor-08",
         "reference": "Cobblestone Floor 08_Poly Haven",
-        "width": 2.0,
+        "width": 2,
         "formed": [
-            { "stage": "material_units", "base": "cobbles", "size": [0.15, 0.135], "joint": [0.02, 0.02] },
             {
-                "stage": "material_rock",
-                "base": "sandstone",
-                "minerals": { "quartz": { "body": { "color": [0.347, 0.32, 0.273] } }, "iron": { "body": { "color": [0.165, 0.152, 0.13] } }, "clay": { "body": { "color": [0.198, 0.183, 0.156] } }, "feldspar": { "body": { "color": [0.495, 0.458, 0.39] } } },
-                "strata": { "sand": { "content": [0.24, 0.07, 0.18] } }
+                "stage": "material_units",
+                "base": "cobbles",
+                "size": [0.186, 0.166],
+                "joint": [0.013, 0.014],
+                "edge": { "width": 0.005, "depth": 0.002, "corner": 0.018 },
+                "crown": { "rise": [0.004, 0.003] },
+                "tolerance": { "thickness": 0.002, "tilt": [0.016, 0.014], "wander": 0.0026, "reach": 0.043, "drift": 0.004 },
+                "depth": 0.012
             },
-            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.2, 0.24, 0.3] } } },
+            {
+                "stage": "material_granite",
+                "base": "bianco_sardo",
+                "phases": {
+                    "plagioclase": { "mineral": { "body": { "color": [0.4163, 0.3923, 0.3604] }, "core": [0.4413, 0.4159, 0.3821], "spread": 0.13 }, "growth": { "habit": { "size": 0.00082, "spread": 0.49 } } },
+                    "orthoclase": { "mineral": { "body": { "color": [0.3787, 0.3569, 0.3279] }, "core": [0.4015, 0.3784, 0.3476], "spread": 0.13 }, "growth": { "habit": { "size": 0.00135, "spread": 0.49 } } },
+                    "quartz": { "mineral": { "body": { "color": [0.2128, 0.2006, 0.1843] }, "core": [0.2256, 0.2126, 0.1953], "spread": 0.13 }, "growth": { "habit": { "size": 0.00067, "spread": 0.49 } } },
+                    "mica": { "growth": { "habit": { "size": 0.00038 }, "population": { "share": 0.055 } }, "mineral": { "body": { "color": [0.061, 0.056, 0.043] } } }
+                },
+                "growth": { "domain": 0.022, "clustering": 1.34 }
+            },
+            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.46, 0.354, 0.243] } } },
             { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.15, 0.125, 0.095] } } }, "joint": { "recess": 0.006 } }
         ]
     },
     {
         "name": "medieval-cobblestone",
         "reference": "Medieval Cobblestone Pavement_Textures",
-        "width": 3.0,
+        "width": 3,
         "formed": [
             {
                 "stage": "material_bed",
                 "base": "river_pebbles",
-                "fines": { "body": { "color": [0.132, 0.092, 0.061] } },
+                "fines": { "body": { "color": [0.112, 0.086, 0.061] } },
                 "stones": {
                     "aggregate": {
                         "packing": {
-                            "volume": 0.81,
+                            "volume": 0.62,
                             "grading": {
                                 "sieves": [
                                     { "opening": 0.193, "passing": 1 },
@@ -110,9 +160,10 @@
                                 ]
                             },
                             "shape": { "base": "river", "roundness": 0.5, "roundness_spread": 0.26 }
-                        }
+                        },
+                        "parts": { "sandstone": { "share": 0.52 }, "verona": { "share": 0.052 }, "granite": { "share": 0.19 }, "basalt": { "share": 0.32 } }
                     },
-                    "exposure": { "recess": 0.041, "residue": 0.19 }
+                    "exposure": { "recess": 0.012, "cut": 0.038, "residue": 0.27 }
                 }
             },
             { "stage": "material_abrasion", "base": "trodden" }
@@ -121,18 +172,40 @@
     {
         "name": "polyhaven-mossy-cobblestone",
         "reference": "Mossy Cobblestone_Poly Haven",
-        "width": 2.0,
+        "width": 2,
         "formed": [
-            { "stage": "material_units", "base": "cobbles", "size": [0.148, 0.0983], "joint": [0.0304, 0.0304] },
             {
-                "stage": "material_rock",
-                "base": "sandstone",
-                "minerals": { "quartz": { "body": { "color": [0.252, 0.2, 0.131] } }, "iron": { "body": { "color": [0.12, 0.095, 0.062] } }, "clay": { "body": { "color": [0.144, 0.114, 0.075] } }, "feldspar": { "body": { "color": [0.36, 0.285, 0.188] } } },
-                "strata": { "sand": { "content": [0.24, 0.07, 0.18] } }
+                "stage": "material_units",
+                "base": "cobbles",
+                "size": [0.169, 0.116],
+                "joint": [0.014, 0.014],
+                "edge": { "width": 0.005, "depth": 0.002, "corner": 0.018 },
+                "crown": { "rise": [0.004, 0.003] },
+                "tolerance": { "thickness": 0.002, "tilt": [0.016, 0.014], "wander": 0.0026, "reach": 0.043, "drift": 0.004 },
+                "depth": 0.012
             },
-            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.35, 0.35, 0.36] } } },
-            { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.07, 0.065, 0.02] } } }, "joint": { "recess": 0.0045 } },
-            { "stage": "material_growth", "base": "moss" }
+            {
+                "stage": "material_granite",
+                "base": "bianco_sardo",
+                "phases": {
+                    "plagioclase": { "mineral": { "body": { "color": [0.3125, 0.2447, 0.1835] }, "core": [0.3313, 0.2594, 0.1946], "spread": 0.13 }, "growth": { "habit": { "size": 0.00082, "spread": 0.49 } } },
+                    "orthoclase": { "mineral": { "body": { "color": [0.2843, 0.2226, 0.167] }, "core": [0.3014, 0.236, 0.177], "spread": 0.13 }, "growth": { "habit": { "size": 0.00135, "spread": 0.49 } } },
+                    "quartz": { "mineral": { "body": { "color": [0.1598, 0.1251, 0.0938] }, "core": [0.1694, 0.1326, 0.0995], "spread": 0.13 }, "growth": { "habit": { "size": 0.00067, "spread": 0.49 } } },
+                    "mica": { "growth": { "habit": { "size": 0.00038 }, "population": { "share": 0.055 } }, "mineral": { "body": { "color": [0.061, 0.056, 0.043] } } }
+                },
+                "growth": { "domain": 0.022, "clustering": 1.34 }
+            },
+            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.46, 0.354, 0.243] } } },
+            { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.039, 0.029, 0.018] }, "pitch": 0.006, "speckle": 0.42, "relief": 0.00068, "patch": 0.047, "mottle": 0.41 } }, "joint": { "recess": 0.0045 } },
+            {
+                "stage": "material_growth",
+                "base": "moss",
+                "cover": {
+                    "fronts": { "preference": { "seam": 4.37, "pit": 0.38, "moisture": 0.16, "soil": 0.13, "reach": 0.003, "least": 2.82, "cluster": 0.132, "clustering": 1.84 }, "sites": { "spacing": 0.017, "delay": 46, "speed": 0.0019 } },
+                    "thickness": 0.002,
+                    "matter": { "fresh": { "color": [0.146, 0.194, 0.023] }, "aged": { "color": [0.088, 0.096, 0.013] } }
+                }
+            }
         ]
     }
 ]
