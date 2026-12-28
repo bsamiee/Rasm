@@ -1,10 +1,9 @@
 """Renders of any part of a scene, the files each one wrote, and what may take the place of Blender alone for them."""
 
 from collections.abc import Callable, Generator, Mapping
-from contextlib import closing, contextmanager, ExitStack
+from contextlib import contextmanager, ExitStack
 from contextvars import Context, ContextVar, copy_context
 from functools import partial
-from inspect import GEN_CLOSED, getgeneratorstate
 from itertools import chain, pairwise
 import os
 from typing import Final, override, Protocol, TYPE_CHECKING, TypeGuard
@@ -24,7 +23,7 @@ from rasm.datablocks.snapshots.records import Snapshot
 from rasm.rasters.frames import Rectangle
 from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason
 from rasm.records.iterables import reachable
-from rasm.records.progress import continued, each, within
+from rasm.records.progress import continued, each, replied, run_steps, within
 from rasm.render.compositor_effects import render_trees
 from rasm.render.execution.replay import hold_settings, LayerPasses, PassSource, replaying, ScenePasses
 from rasm.render.files.written import frame_files, movie_files, Written
@@ -95,12 +94,11 @@ class NativeRender(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     properties: Mapping[str, OperatorValue]
     instant: bool = False
 
-    def run(self, context: "rna_enums.OperatorContextItems" = "EXEC_DEFAULT") -> Outcome[object]:
-        """Renders inside the call."""
+    def _run(self, context: "rna_enums.OperatorContextItems") -> Outcome[object]:
         return call_operator(self.operator, self.properties, context=context, override=placed(self.scene))
 
-    def awaited(self) -> Generator[float, None, Outcome[object]]:
-        """Renders as a job of Blender's, which draws its windows meanwhile and ends on Escape.
+    def answered(self, *, job: bool) -> Generator[float, None, Outcome[object]]:
+        """Renders inside the call, or as a `job` of Blender's, which draws its windows meanwhile and ends on Escape.
 
         Returns:
             What the operator answered, or a fault where the render was cancelled.
@@ -108,8 +106,8 @@ class NativeRender(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         Yields:
             Nothing done yet, for as long as the job runs.
         """
-        if self.instant:
-            return self.run()
+        if self.instant or not job:
+            return self._run("EXEC_DEFAULT")
         cancelled = list[bpy.types.Scene]()
 
         def heard(scene: bpy.types.Scene) -> Outcome[None]:
@@ -117,7 +115,7 @@ class NativeRender(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             return Ok(None)
 
         with listening(self.scene, (bpy.app.handlers.render_cancel, heard)):
-            started = self.run("INVOKE_DEFAULT")
+            started = self._run("INVOKE_DEFAULT")
             while bpy.app.is_job_running("RENDER"):
                 yield 0.0
         return Error(Fault.of(BlenderReason.CANCELLED, self.scene)) if cancelled else started
@@ -191,14 +189,9 @@ def render_steps(scene: bpy.types.Scene, call: RenderCall | None = None, /, *, n
 
 def driven[T](steps: RenderSteps[T], /) -> Outcome[T]:
     """Runs a render to its end inside the call, as a script and a Blender without a window do."""
-    with closing(steps):
-        try:
-            asked = next(steps)
-            while True:
-                asked = steps.send(asked.run())
-        except StopIteration as ended:
-            returned: Outcome[T] = ended.value
-            return returned
+    answer = list[Outcome[T]]()
+    run_steps(replied(steps, partial(NativeRender.answered, job=False), answer))
+    return answer[0]
 
 
 def awaited[T](steps: RenderSteps[T], /) -> Generator[float, None, Outcome[T]]:
@@ -212,25 +205,18 @@ def awaited[T](steps: RenderSteps[T], /) -> Generator[float, None, Outcome[T]]:
     Yields:
         Nothing done yet, for as long as Blender renders.
     """
-    events, title = bpy.app.handlers, "Render"
+    events, answer = bpy.app.handlers, list[Outcome[T]]()
+    going = replied(steps, partial(NativeRender.answered, job=True), answer)
 
     def undone(*_: object) -> None:
-        steps.close()
+        going.close()
 
-    with closing(steps), ExitStack() as scope:
+    with ExitStack() as scope:
         for event in (events.undo_pre, events.redo_pre):
             event.append(undone)
             scope.callback(event.remove, undone)
-        try:
-            asked = next(steps)
-            while True:
-                answer = yield from asked.awaited()
-                if getgeneratorstate(steps) == GEN_CLOSED:
-                    return Error(Fault.of(BlenderReason.CANCELLED, title))
-                asked = steps.send(answer)
-        except StopIteration as ended:
-            returned: Outcome[T] = ended.value
-            return returned
+        yield from going
+    return answer[0] if answer else Error(Fault.of(BlenderReason.CANCELLED, "Render"))
 
 
 def _replayed(scene: bpy.types.Scene, passes: PassSource, namespace: str, run: Callable[[range | None], RenderSteps[tuple[Written, ...]]], span: range | None, /) -> RenderSteps[tuple[Written, ...]]:

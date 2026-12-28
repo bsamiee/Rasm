@@ -3,7 +3,7 @@
 from collections import deque
 from collections.abc import Callable, Generator, Iterable
 from concurrent.futures import ThreadPoolExecutor, wait
-from contextlib import AbstractContextManager, closing
+from contextlib import AbstractContextManager, closing, suppress
 from contextvars import copy_context
 from threading import Event
 
@@ -13,6 +13,20 @@ from expression.collections import seq
 from rasm.records.faults import Outcome
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def replied[Y, S, T, Z](steps: Generator[Y, S, T], reply: Callable[[Y], Generator[Z, None, S]], answer: list[T], /) -> Generator[Z]:
+    """Runs an operation that asks for something at each step, and goes on with what `reply` returns for it.
+
+    What the operation returns goes into the list, which stays empty where it is closed before its end.
+
+    Yields:
+        What each reply yields.
+    """
+    with closing(_answering(steps, answer)) as running, suppress(StopIteration):
+        asked = next(running)
+        while True:
+            asked = running.send((yield from reply(asked)))
 
 
 def portion[T](steps: Generator[float, None, T], /, *, start: float, share: float, stopped: Callable[[T], object] | None = None) -> Generator[float, None, T]:
@@ -84,19 +98,19 @@ def within[Y, S, R](place: Callable[[], AbstractContextManager[object]], steps: 
     Raises:
         GeneratorExit: When it is closed, once the operation has closed in such a context too.
     """
-    answer: S | None = None
+    answer, sent = list[R](), list[S]()
+    running = _answering(steps, answer)
     try:
-        while True:
-            with place():
-                asked = next(steps) if answer is None else steps.send(answer)
-            answer = yield asked
-    except StopIteration as ended:
-        returned: R = ended.value
-        return returned
+        with suppress(StopIteration):
+            while True:
+                with place():
+                    asked = running.send(sent.pop()) if sent else next(running)
+                sent.append((yield asked))
     except GeneratorExit:
         with place():
-            steps.close()
+            running.close()
         raise
+    return answer[0]
 
 
 def chained[A, B](steps: Generator[float, None, Outcome[A]], then: Callable[[A], Generator[float, None, Outcome[B]]], /, *, share: float) -> Generator[float, None, Outcome[B]]:
@@ -154,11 +168,11 @@ def run_steps[T](steps: Generator[float, None, T], /) -> T:
     return answer[0]
 
 
-def _answering[T](steps: Generator[float, None, T], answer: list[T], /) -> Generator[float]:
-    """Yields the share done after each step, and puts what the steps return into a list."""
+def _answering[Y, S, T](steps: Generator[Y, S, T], answer: list[T], /) -> Generator[Y, S]:
+    """Yields what an operation yields, and puts what it returns into a list, which stays empty where it is closed before its end."""
     answer.append((yield from steps))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["chained", "continued", "each", "portion", "run_steps", "threaded", "within"]
+__all__ = ["chained", "continued", "each", "portion", "replied", "run_steps", "threaded", "within"]
