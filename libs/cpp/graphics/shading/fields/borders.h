@@ -4,6 +4,7 @@
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/dual.h"
+#include "repeats.h"
 #include "signed_distance.h"
 #endif
 
@@ -64,7 +65,7 @@ template <int N>
 
     const float2 half_size(half_extent);
     const float2 place = at.value();
-    const auto whole = [&](const float length) { return metal::max(metal::rint(safe_div(length, period)), 1.0F); };
+    const auto whole = [&](const float length) { return metal::max(Lattice_repeat::fitted(float2(length, 0.0F), float2(period)).count.x, 1.0F); };
     const auto boxed = [&] {
         const bool level = half_size.y - metal::abs(place.y) < half_size.x - metal::abs(place.x);
         const int lane = int(level);

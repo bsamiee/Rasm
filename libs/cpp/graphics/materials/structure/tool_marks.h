@@ -115,19 +115,13 @@ struct Tool_frame {
     int2 count MEANING("Times each step is taken before the tile comes round, 0 where it never does") = 0;
 
     static auto fitted(const Pattern_steps steps, const Pattern_period period) -> Tool_frame {
-        const auto crossed = [&]() -> Tool_frame {
+        const auto fitting = [&]() -> Tool_frame {
             const Repeating_lattice tile = repeating(steps, period);
-            return {tile.stated, int2(int(shared_step(uint2(metal::abs(int2(tile.steps[0].x, tile.steps[1].x))))), tile.rows())};
-        };
-        const auto lined = [&]() -> Tool_frame {
-            const Repeating_lines lines = repeating_lines(steps.along.x, period, steps.angle);
-            return {lines.stated, int2(lines.count, 0)};
+            return {tile.stated, int2(tile.columns(), tile.rows())};
         };
         const bool closing = metal::any(period.length > 0.0F) && steps.along.x > 0.0F;
-        return !closing ? Tool_frame{metal::transpose(rotation(steps.angle))} : steps.up.y > 0.0F ? crossed() : lined();
+        return closing ? fitting() : Tool_frame{metal::transpose(rotation(steps.angle))};
     }
-
-    static auto wrapped(const float index, const int count) -> int { return Repeating_lines{metal::float2x2(1.0F), count}.wrapped(int(index)); }
 };
 
 struct Tool_path {
@@ -199,12 +193,6 @@ struct Worked_face {
 
 // --- [RELIEF]
 
-static inline auto even_spread(const Surface_location at, const float power) -> float3 {
-    return 0.5F * power * float3(metal::length_squared(at.dx), metal::length_squared(at.dy), metal::dot(at.dx, at.dy));
-}
-
-static inline auto directional_spread(const float2 slope, const float power) -> float3 { return power * float3(slope * slope, slope.x * slope.y); }
-
 static inline auto hidden_across(const Strand_guide guide, const float power) -> Dual<2> {
     const auto metric = guide.metric();
     const float inside = (metal::length_squared(metric[0]) + metal::length_squared(metric[1])) / 12.0F;
@@ -230,10 +218,8 @@ static inline auto undulating(const Strand_guide lay, const material_waviness wa
         const metal::float2x2 axes = metal::transpose(tile.inverse);
         const int2 taken = metal::abs(tile.steps[0]) + metal::abs(tile.steps[1]);
         const int area = metal::abs(tile.steps[0].x * tile.steps[1].y - tile.steps[0].y * tile.steps[1].x);
-        const int2 columns = metal::abs(int2(tile.steps[0].x, tile.steps[1].x));
-        const int2 rows = metal::abs(int2(tile.steps[0].y, tile.steps[1].y));
         const int2 alone = metal::any(taken == 0) ? taken : int2(0);
-        const int2 cells = area > 0 ? area / int2(shared_step(uint2(rows)), shared_step(uint2(columns))) : alone;
+        const int2 cells = area > 0 ? area / int2(tile.rows(), tile.columns()) : alone;
         const Dual_vector<2, 2> point{{{plane_axis(at, axes[0]), plane_axis(at, axes[1])}}};
         return gradient_noise(field)(placed(float2(0.0F), 1.0F).tiled(cells).moved(point));
     };
@@ -370,7 +356,7 @@ inline auto material_tool_marks::steps() const -> Pattern_steps { return share >
         const int2 cuts = int(metal::max(cut.teeth, 1U)) * (steps.up.x < 0.0F ? frame.count : frame.count.xx);
         const auto laned = [&]() -> Tool_path {
             const float lane = lay.pitch > 0.0F ? metal::floor(feed.across.value / lay.pitch) : 0.0F;
-            const uint key = branch(field, as_type<uint>(Tool_frame::wrapped(lane, cut.feed > 0.0F ? frame.count.y : frame.count.x)));
+            const uint key = branch(field, as_type<uint>(wrapped_index(int(lane), cut.feed > 0.0F ? frame.count.y : frame.count.x)));
             const Surface_location local = beside(feed.location(), float2(lay.sweep * unit_draws(key).x, lay.pitch * (lane + 0.5F)));
             const float half_width = metal::min(0.5F * lay.pitch / lay.sweep, 1.0F);
             return {
@@ -422,12 +408,12 @@ inline auto material_tool_marks::steps() const -> Pattern_steps { return share >
         const uint set = index / (3U * runs);
         const Strand_guide guide = guide_of(set);
         const float line = metal::floor(guide.across.value / cut.feed) + float(index / runs % 3U) - 1.0F;
-        const int whole = Tool_frame::wrapped(line, set == 1U ? path.cuts.y : path.cuts.x);
+        const int whole = wrapped_index(int(line), set == 1U ? path.cuts.y : path.cuts.x);
         const uint own = as_type<uint>(whole);
         const Dual<2> side = guide.across - (line + 0.5F) * cut.feed;
         const auto edged = [&](const Dual<2> beside) { return (sqrt(squared(beside) + tip * tip) - tip) * cut.flank; };
         const auto toothed = [&] {
-            const auto turned = [&](const uint count) { return Tool_frame::wrapped(float(whole), int(count)); };
+            const auto turned = [&](const uint count) { return wrapped_index(whole, int(count)); };
             const float runout = cut.runout > 0.0F ? cut.runout * unit_draws(as_type<uint>(turned(teeth)), set, path.key).x : 0.0F;
             return edged(side) + (runout - (cut.interval > 0U && turned(cut.interval) == 0 ? cut.proud : 0.0F));
         };

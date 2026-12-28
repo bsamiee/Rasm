@@ -10,6 +10,7 @@
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
 #include "noise.h"
+#include "repeats.h"
 #include "symmetry.h"
 #endif
 
@@ -141,7 +142,7 @@ struct Outline_place {
     float2 slope;
     float length;
 
-    auto period(const float wanted) const -> float { return length / metal::max(metal::rint(length / wanted), 1.0F); }
+    auto period(const float wanted) const -> float { return Lattice_repeat::fitted(float2(length, 0.0F), float2(wanted)).pitch.x; }
 };
 
 struct Shape_identity {

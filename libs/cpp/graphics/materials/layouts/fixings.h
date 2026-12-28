@@ -191,12 +191,12 @@ struct Fixing_rows {
         const float facing = safe_div(wedge(along, step), rise);
         const bool level = metal::abs(facing) > M_SQRT1_2_F;
         const float2 heading = level ? float2(step.y, -step.x) * (metal::sign(facing) / rise) : along;
-        const Repeating_lines lines = repeating_lines(spacing.x, Pattern_period(period, held.period.stretch), metal::precise::atan2(heading.y, heading.x));
+        const Repeating_lattice lines = repeating(metal::float2x2(float2(spacing.x, 0.0F), float2(0.0F)), Pattern_period(period, held.period.stretch), metal::precise::atan2(heading.y, heading.x));
         const float stretch = 1.0F / (lines.stated * heading).x;
         return {
             float2(stretch, 1.0F),
             -stretch * (lines.stated * float3(held.unit.center).xy).x,
-            int2(lines.count, int(metal::rint(safe_div(metal::dot(metal::abs(step), period), rise * rise)))),
+            int2(lines.columns(), int(metal::rint(safe_div(metal::dot(metal::abs(step), period), rise * rise)))),
             level ? metal::copysign(rise, facing) : 0.0F
         };
     };

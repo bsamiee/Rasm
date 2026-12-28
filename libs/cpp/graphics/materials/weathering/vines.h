@@ -95,7 +95,8 @@ struct Vine_stems {
     const Dual<2> climbed(standing, -gravity * float2(metal::length(at.dx), metal::length(at.dy)));
     const float planted = metal::min(age, held.age);
     const auto grown = [&] {
-        const Repeating_lines strips = repeating_lines(spacing, held.period, 0.0F);
+        const Repeating_lattice strips = repeating(metal::float2x2(float2(spacing, 0.0F), float2(0.0F)), held.period);
+        const int count = strips.columns();
         const Dual<2> place = plane_axis(at, float2(strips.stated[0].x, strips.stated[1].x)) + (pull > 0.0F ? pull * held.shape(reach).slope.x : 0.0F);
         const float times = safe_div(climbed.value, forking);
         const int fork = int(metal::min(uint(times), metal::min(forks, uint(material_vine_forks))));
@@ -104,7 +105,7 @@ struct Vine_stems {
         const float rate = along < 1.0F ? 30.0F * along * along * (1.0F - along) * (1.0F - along) * safe_div(1.0F, forking) : 0.0F;
         const auto words = [&](const int strip, const int after) {
             const int first = strip >> after;
-            return pcg(uint4(as_type<uint>(strip - (first - strips.wrapped(first)) * (1 << after)), uint(after), seed, 0U));
+            return pcg(uint4(as_type<uint>(strip - (first - wrapped_index(first, count)) * (1 << after)), uint(after), seed, 0U));
         };
         const auto middle = [&](const int strip, const int after) { return (float(strip) + 0.5F + wander * (unit_draws(words(strip, after)).x - 0.5F)) * metal::ldexp(spacing, -after); };
         const int parent = int(metal::floor(place.value / metal::ldexp(spacing, -metal::max(fork - 1, 0)))) - 1;

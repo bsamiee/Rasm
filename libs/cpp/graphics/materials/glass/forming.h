@@ -198,7 +198,7 @@ inline auto material_glass_trails::operator()(const Surface_location at, const P
         const metal::float2x2 axes = metal::transpose(tile.stated);
         const Dual<2> across = plane_axis(at, axes[1]);
         const float line = metal::floor(across.value / spacing);
-        const uint filament = pcg(uint3(as_type<uint>(Repeating_lines{tile.stated, tile.rows()}.wrapped(int(line))), seed, 1U)).x;
+        const uint filament = pcg(uint3(as_type<uint>(wrapped_index(int(line), tile.rows())), seed, 1U)).x;
         const auto swayed = [&] {
             const Place<2, 2, true> place{{{{plane_axis(at, float2(1.0F, 0.0F)), plane_axis(at, float2(0.0F, 1.0F))}}}, metal::float2x2(1.0F), int2(0), 0U, 0U};
             return gradient_noise(filament).repeating(period.length, reach)(place) * (wander / noise_deviation);

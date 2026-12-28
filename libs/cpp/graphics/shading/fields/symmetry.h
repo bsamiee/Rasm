@@ -183,49 +183,11 @@ struct Repeating_pattern {
     [[gnu::always_inline]] auto cell(const Pattern_figure figure, const float2 point) const -> Pattern_cell {
         const Home at = home(point);
         const Spot own = closest(figure, at.own);
-        const auto nearer = [](const Wall held, const Wall next) { return next.distance < held.distance ? next : held; };
-        return bounded(at, own, walled<false>(figure, at.own, own, Wall{own, float2(0.0F), INFINITY, INFINITY}, nearer));
+        const Wall wall = walled(figure, at.own, own);
+        return {lifted(at, own), lifted(at, wall.spot), lattice.cell * float2(at.site) + lattice.laid * own.middle, wall.facing, wall.reach};
     }
 
     [[gnu::always_inline]] auto cell(const float2 middle, const float2 point) const -> Pattern_cell { return cell(figure(middle), point); }
-
-    template <typename T, typename Visit>
-    [[gnu::always_inline]] auto neighbors(const Pattern_figure figure, const float2 point, const float reach, const T start, const Visit visit) const -> T {
-        const Home at = home(point);
-        const Spot own = closest(figure, at.own);
-        return walled<true>(
-            figure, at.own, own, start, [&](const T state, const Wall wall) __attribute__((always_inline)) { return wall.distance <= reach ? visit(state, bounded(at, own, wall)) : state; });
-    }
-
-    [[gnu::always_inline]] auto course(const float2 point) const -> Pattern_cell {
-        const Home at = home(point);
-        const float width = metal::length(steps[0]);
-        const float2 along = steps[0] / width;
-        const float area = wedge(steps[0], steps[1]);
-        const float2 up = float2(-along.y, along.x) * metal::sign(area);
-        const float2 size(width, missing.y ? 0.0F : metal::abs(area) / width);
-        const float risen = missing.y ? 0.0F : wedge(steps[0], at.own) / area;
-        const float row = metal::floor(risen);
-        const auto passed = [&](const float level) { return metal::dot(at.own - level * steps[1], along) / width; };
-        const float column = metal::floor(passed(row));
-        const float2 inside(passed(row) - column, risen - row);
-        const float2 toward = metal::select(float2(-1.0F), float2(1.0F), inside > 0.5F);
-        const metal::float2x2 facing(toward.x * along * lattice.stated, toward.y * up * lattice.stated);
-        const float2 steepness(metal::length(facing[0]), metal::length(facing[1]));
-        const float2 reach = 0.5F * size / steepness;
-        const float2 distance = metal::min(inside, 1.0F - inside) * size / steepness;
-        const bool beside = missing.y || distance.x <= distance.y;
-        const int lane = int(!beside);
-        const float2 next = beside ? float2(column + toward.x, row) : float2(metal::floor(passed(row + toward.y)), row + toward.y);
-        const float2 middle = row * steps[1] + (column + 0.5F) * steps[0] + 0.5F * size.y * up;
-        return {
-            copy(stated(), at.site + int2(int(column), int(row))),
-            copy(stated(), at.site + int2(next)),
-            lattice.cell * float2(at.site) + lattice.laid * middle,
-            facing[lane] / steepness[lane],
-            reach[lane]
-        };
-    }
 
     // --- [COPIES]
 
@@ -319,10 +281,6 @@ private:
 
     auto lifted(const Home at, const Spot spot) const -> Pattern_copy { return copy(move(spot.turn), at.site + counted(spot.times)); }
 
-    [[gnu::always_inline]] auto bounded(const Home at, const Spot own, const Wall wall) const -> Pattern_cell {
-        return {lifted(at, own), lifted(at, wall.spot), lattice.cell * float2(at.site) + lattice.laid * own.middle, wall.facing, wall.reach};
-    }
-
     auto closest(const Pattern_figure figure, const float2 own) const -> Spot {
         struct Reached {
             Pattern_move made;
@@ -351,47 +309,45 @@ private:
         return rosette() ? fold(Steps<2U>(figure.moves / figure.turns), start, turned).spot : fold(Steps<pattern_most_moves>(figure.moves), start, stepped).spot;
     }
 
-    template <bool Every, typename T, typename Step>
-    [[gnu::always_inline]] auto walled(const Pattern_figure figure, const float2 point, const Spot own, const T start, const Step step) const -> T {
+    auto walled(const Pattern_figure figure, const float2 point, const Spot own) const -> Wall {
         struct Around {
             Pattern_move made;
-            T state;
+            Wall wall;
         };
 
-        const auto met = [&](const uint turn, const float2 times, const float2 middle, const T state) __attribute__((always_inline)) {
+        const auto met = [&](const uint turn, const float2 times, const float2 middle, const Wall held) {
             const float2 apart = middle - own.middle;
             const float2 facing = apart * lattice.stated;
             const float steepness = metal::length(facing);
             const float reach = 0.5F * metal::length_squared(apart);
-            return step(state, Wall{{turn, times, middle}, facing / steepness, reach / steepness, (reach - metal::dot(apart, point - own.middle)) / steepness});
+            const float distance = (reach - metal::dot(apart, point - own.middle)) / steepness;
+            return distance < held.distance ? Wall{{turn, times, middle}, facing / steepness, reach / steepness, distance} : held;
         };
-        const float diagonal = -metal::sign(metal::dot(shortest[0], shortest[1]));
-        const auto stepped = [&](const uint index, const T state) __attribute__((always_inline)) {
-            const uint pair = index % 3U;
-            const float2 way = pair == 0U ? float2(1.0F, 0.0F) : pair == 1U ? float2(0.0F, 1.0F) : float2(1.0F, diagonal);
-            const bool back = Every ? index >= 3U : metal::dot(shortest * way, point - own.middle) < 0.0F;
-            const float2 times = back ? -way : way;
-            const bool walls = !metal::any(open && way != 0.0F) && (pair < 2U || diagonal != 0.0F);
-            return walls ? met(own.turn, own.times + times, own.middle + shortest * times, state) : state;
+        const float diagonal = metal::dot(shortest[0], shortest[1]) > 0.0F ? -1.0F : 1.0F;
+        const auto stepped = [&](const uint index, const Wall held) {
+            const float2 way = index == 0U ? float2(1.0F, 0.0F) : index == 1U ? float2(0.0F, 1.0F) : float2(1.0F, diagonal);
+            const float2 times = metal::dot(shortest * way, point - own.middle) < 0.0F ? -way : way;
+            return metal::any(open && way != 0.0F) ? held : met(own.turn, own.times + times, own.middle + shortest * times, held);
         };
-        const auto turned = [&](const uint, const Around held) __attribute__((always_inline)) {
+        const auto turned = [&](const uint, const Around held) {
             const float2 begun = held.made(figure.middle);
             const float2 near = rounded(own.middle - begun);
-            const auto beside = [&](const uint index, const T state) __attribute__((always_inline)) {
+            const auto beside = [&](const uint index, const Wall kept) {
                 const float2 way = float2(uint2(index % 3U, index / 3U)) - 1.0F;
                 const float2 times = near + way;
-                return metal::any(open && way != 0.0F) ? state : met(held.made.turn, times, begun + shortest * times, state);
+                return metal::any(open && way != 0.0F) ? kept : met(held.made.turn, times, begun + shortest * times, kept);
             };
-            return Around{following(figure.turns, held.made), held.made.turn == own.turn ? held.state : fold(Steps<9U>(), held.state, beside)};
+            return Around{following(figure.turns, held.made), held.made.turn == own.turn ? held.wall : fold(Steps<9U>(), held.wall, beside)};
         };
-        const auto swept = [&](const uint index, const T state) __attribute__((always_inline)) {
+        const auto swept = [&](const uint index, const Wall held) {
             const Pattern_move made = index < 3U ? stated() : reflected();
             const uint past = index % 3U;
             const uint turn = made.turn + (sector(made(figure.middle), own.middle) + (past < 2U ? past : turns() - 1U)) % turns();
-            return past < turns() && turn != own.turn ? met(turn, float2(0.0F), move(turn)(figure.middle), state) : state;
+            return past < turns() && turn != own.turn ? met(turn, float2(0.0F), move(turn)(figure.middle), held) : held;
         };
+        const Wall start{own, float2(0.0F), INFINITY, INFINITY};
         const auto sectors = [&] { return fold(Steps<6U>(figure.turns > 1U || figure.moves > 1U ? 3U * (figure.moves / figure.turns) : 0U), start, swept); };
-        const auto lattices = [&] { return fold(Steps<pattern_most_moves>(figure.moves), Around{stated(), fold(Steps<(Every ? 6U : 3U)>(), start, stepped)}, turned).state; };
+        const auto lattices = [&] { return fold(Steps<pattern_most_moves>(figure.moves), Around{stated(), fold(Steps<3U>(), start, stepped)}, turned).wall; };
         return rosette() ? sectors() : lattices();
     }
 };
