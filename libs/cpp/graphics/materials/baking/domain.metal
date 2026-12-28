@@ -41,7 +41,12 @@
     const uint2 raster = seat.texel(region.domain, extent_of(region));
     const auto rise = [&] { return spanning_duals(relief, seat, region)[0]; };
     const auto named = [&] { return regions.read(Raster_place{seat.at * float2(texture_extent(regions)) / float2(extent_of(region))}.texel(region.domain, texture_extent(regions))).x; };
-    const Surface_surroundings around{.sky = float3(0.0F, 0.0F, 1.0F), .visibility = Dual<2>(1.0F), .region = metal::is_null_texture(regions) ? 0U : named(), .rightward = !metal::is_null_texture(positions) && chart_mirrored(read_or(charts, texel.pixel, uint4(0U)).x) ? -1.0F : 1.0F};
+    const Surface_surroundings around{
+        .sky = float3(0.0F, 0.0F, 1.0F),
+        .visibility = Dual<2>(1.0F),
+        .region = metal::is_null_texture(regions) ? 0U : named(),
+        .rightward = !metal::is_null_texture(positions) && chart_mirrored(read_or(charts, texel.pixel, uint4(0U)).x) ? -1.0F : 1.0F
+    };
     const Pattern_period period = period_of(region);
     const auto owner = [&] {
         const Material_point own = points[texel.index];
