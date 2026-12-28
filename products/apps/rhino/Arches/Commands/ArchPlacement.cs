@@ -141,31 +141,24 @@ internal static class ArchPlacement {
         bool review = run.Mode is RunMode.Interactive && (stage.Stones || stage.CuttingWall.IsSome);
         QuantityFormat format = RhinoQuantities.Of(run.Document);
         return (review, refusals.ForAll(static refusal => refusal.Adjustment.IsSome)) switch {
-            (_, false) => Retrying(Error.New(string.Join(System.Environment.NewLine, refusals.Map(refusal => refusal.Written(format))))),
+            (_, false) => IO.fail<StageStep<PlacementSession, PlacedArch>>(Error.New(string.Join(System.Environment.NewLine, refusals.Map(refusal => refusal.Written(format))))),
             (false, true) => Finished(run.Document, stage, final.Arch, refusals),
-            (true, true) => (from valid in IO.lift(() => final.Arch.Accepted(run.Document.ModelAbsoluteTolerance))
-                             let shown = final.With(valid)
-                             let opening = stage.CuttingWall.IsSome
-                             let uncut = opening && stage.Stones ? (stage with { Opening = false }).Proportioned(state.Arch).State.Arch : valid
-                             let draft = new PlacementSite.Review(ground, shown, StateSource.Held(shown), refusals) {
-                                 FreeDepth = uncut.Ring.Map(ring => (ring.Depth, uncut.OutwardDepth)),
-                             }
-                             select (StageStep<PlacementSession, PlacedArch>)new StageStep<PlacementSession, PlacedArch>.Next(stage with { Site = draft }))
-                | @catch(Refusible, Retrying),
+            (true, true) => from valid in IO.lift(() => final.Arch.Accepted(run.Document.ModelAbsoluteTolerance))
+                            let shown = final.With(valid)
+                            let opening = stage.CuttingWall.IsSome
+                            let uncut = opening && stage.Stones ? (stage with { Opening = false }).Proportioned(state.Arch).State.Arch : valid
+                            let draft = new PlacementSite.Review(ground, shown, StateSource.Held(shown), refusals) {
+                                FreeDepth = uncut.Ring.Map(ring => (ring.Depth, uncut.OutwardDepth)),
+                            }
+                            select (StageStep<PlacementSession, PlacedArch>)new StageStep<PlacementSession, PlacedArch>.Next(stage with { Site = draft }),
         };
     }
-
-    private static bool Refusible(Error error) => error.IsExpected && !error.IsCancellation && !error.EndsCommand;
-
-    private static IO<StageStep<PlacementSession, PlacedArch>> Retrying(Error error)
-        => IO.pure<StageStep<PlacementSession, PlacedArch>>(new StageStep<PlacementSession, PlacedArch>.Retry(error));
 
     private static IO<StageStep<PlacementSession, PlacedArch>> Finished(RhinoDoc doc, PlacementSession stage, Arch candidate, Seq<PlacementRefusal> notes)
         => stage.CuttingWall.Match(
             Some: wall => WallAt(doc, wall).Bind(found => WallOpening.Check(doc, found, candidate)),
             None: () => IO.lift(() => (candidate with { Wall = None }).Accepted(doc.ModelAbsoluteTolerance)))
-            .Map(arch => (StageStep<PlacementSession, PlacedArch>)new StageStep<PlacementSession, PlacedArch>.Done(new PlacedArch(stage, arch, notes)))
-            | @catch(Refusible, Retrying);
+            .Map(arch => (StageStep<PlacementSession, PlacedArch>)new StageStep<PlacementSession, PlacedArch>.Done(new PlacedArch(stage, arch, notes)));
 
     private static IO<ArchState> Current(PlacementSite.Review review)
         => review.Source.Read.Bind(static snapshot => IO.lift(snapshot.Head.ToFin(Fault.Of(RhinoReason.Missing, nameof(PlacementSite.Review)))));

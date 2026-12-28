@@ -40,6 +40,11 @@ public abstract record Request<TAnswer> {
     internal abstract IO<T> Ask<T>(RhinoDoc doc, Asked<T> asked, Func<TAnswer, IO<T>> answered);
 }
 
+internal sealed record OptionRequest : Request<Unit> {
+    internal override IO<T> Ask<T>(RhinoDoc doc, Asked<T> asked, Func<Unit, IO<T>> answered)
+        => asked.Run(doc, static () => new GetOption(), static (getter, _) => IO.lift(getter.Get), static _ => []);
+}
+
 public sealed record PromptOptions<T> {
     internal Seq<Func<GetBaseClass, RhinoDoc, IO<PromptOption<T>>>> Rows { get; init; }
 
@@ -169,6 +174,11 @@ public static class Prompt {
     public static Prompt<TAnswer, TAnswer> Of<TAnswer>(string text, Request<TAnswer> request) => new(text, request, static answer => IO.pure(answer));
 
     public static Prompt<TAnswer, T> Of<TAnswer, T>(string text, Request<TAnswer> request, Func<TAnswer, IO<T>> answered) => new(text, request, answered);
+
+    public static Prompt<T> Choose<T>(string text, IO<T> entered, Option<PromptOptions<T>> options = default)
+        => new Prompt<Unit, T>(text, new OptionRequest(), _ => entered) {
+            Options = options, Accepts = new() { Nothing = new NothingEntry<T>(None, entered) },
+        };
 
     internal static nint Pointer(GetBaseClass getter) => getter is GetPoint point ? Interop.NativeNonConstPointer(point) : BorrowedPointer(getter);
 

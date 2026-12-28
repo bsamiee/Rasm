@@ -5,7 +5,6 @@ using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Quantities;
 using Rhino;
 
@@ -22,16 +21,13 @@ internal sealed record ArchIncrements(bool Enabled = true, bool PartsOfSpan = fa
     internal static CommandDefinition Definition { get; } = new(nameof(ArchIncrements), new CommandInput.Document(static run =>
         from store in Store
         from current in store.Read
-        from next in (Prompt.Of("Arch increments", new ValueRequest<Unit>(new Domain<Unit>.Any()), _ => IO.pure(current)) with {
-            Options = PromptOptions.Choose([
-                ("Units", static _ => IO.pure(new ArchIncrements())),
-                ("Span", static _ => IO.pure(new ArchIncrements(PartsOfSpan: true))),
-                ("Off", _ => IO.pure(current with { Enabled = false })),
-                ("Toggle", _ => IO.pure(current with { Enabled = !current.Enabled })),
-                ("ChangeUnits", _ => IO.pure(new ArchIncrements(PartsOfSpan: !current.PartsOfSpan))),
-            ]),
-            Accepts = new() { Nothing = new NothingEntry<ArchIncrements>(None, IO.pure(current with { Enabled = !current.Enabled })) },
-        }).Ask(run.Document)
+        from next in Prompt.Choose("Arch increments", IO.pure(current with { Enabled = !current.Enabled }), PromptOptions.Choose([
+            ("Units", static _ => IO.pure(new ArchIncrements())),
+            ("Span", static _ => IO.pure(new ArchIncrements(PartsOfSpan: true))),
+            ("Off", _ => IO.pure(current with { Enabled = false })),
+            ("Toggle", _ => IO.pure(current with { Enabled = !current.Enabled })),
+            ("ChangeUnits", _ => IO.pure(new ArchIncrements(PartsOfSpan: !current.PartsOfSpan))),
+        ])).Ask(run.Document)
         from saved in store.Write(next)
         from changed in Applied(next)
         from told in CommandRun.Tell((next.Enabled, next.PartsOfSpan) switch {

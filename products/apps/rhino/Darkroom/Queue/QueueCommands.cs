@@ -42,10 +42,7 @@ internal static class QueueCommands {
            from quality in RenderQuality.Of(doc)
            from environments in Contents.Rows(doc, RenderContentKind.Environment)
            from act in new Stages<Menu, RunAct>(menu, static _ =>
-                   Prompt.Of(Wording.Write(LocalText.Culture, "Queue.Prompt"), new ValueRequest<Unit>(new Domain<Unit>.Any()),
-                       static _ => IO.fail<StageStep<Menu, RunAct>>(Errors.Cancelled)) with {
-                       Accepts = new() { Nothing = Some(new NothingEntry<StageStep<Menu, RunAct>>(None, IO.fail<StageStep<Menu, RunAct>>(Errors.Cancelled))) },
-                   }) {
+                   Prompt.Choose(Wording.Write(LocalText.Culture, "Queue.Prompt"), IO.fail<StageStep<Menu, RunAct>>(Errors.Cancelled))) {
                Properties = [
                    Property.Of(static (Menu menu) => menu.Draft.Label,
                        static (menu, label) => menu with { Draft = menu.Draft with { Name = Conversions.Present(label) } }) with {

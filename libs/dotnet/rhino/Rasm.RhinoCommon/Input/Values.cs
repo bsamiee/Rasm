@@ -48,7 +48,6 @@ public sealed record ValueRequest<T>(Domain<T> Allowed) : Request<Entered<T>> wh
 
     internal override IO<TOut> Ask<TOut>(RhinoDoc doc, Asked<TOut> asked, Func<Entered<T>, IO<TOut>> answered)
         => (Allowed, this, answered) switch {
-            (Domain<Unit>.Any, _, _) => asked.Run(doc, static () => new GetOption(), static (getter, _) => IO.lift(getter.Get), static _ => []),
             (Domain<T>.Measured { Scale: { Notation: Notation.Spatial { Power: 1 } } scale }, _, _) when asked.Bare
                 => ActiveSpace(doc).Bind(space => DocumentUnits.Read(doc, space).Bind(units =>
                    asked.Closed(doc, IO.lift(() => (RhinoGet.GetDistance(asked.Shown,

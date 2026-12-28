@@ -14,7 +14,6 @@ using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Views;
 using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Mounting;
@@ -97,10 +96,7 @@ public sealed class StudioPanel(RhinoDoc document) : DefinedPanel<StudioPanel>(d
     internal static CommandDefinition Command { get; } = Interface.Open with {
         Input = new CommandInput.Document(static run => run.Mode switch {
             RunMode.Interactive => Toggle(run.Document),
-            RunMode.Scripted => (Prompt.Of("Tool to open", new ValueRequest<Unit>(new Domain<Unit>.Any()), static _ => IO.fail<Unit>(Errors.Cancelled)) with {
-                Options = Some(PromptOptions.Choose(Options)),
-                Accepts = new() { Nothing = Some(new NothingEntry<Unit>(None, Toggle(run.Document))) },
-            }).Ask(run.Document),
+            RunMode.Scripted => Prompt.Choose("Tool to open", Toggle(run.Document), PromptOptions.Choose(Options)).Ask(run.Document),
         }),
     };
 

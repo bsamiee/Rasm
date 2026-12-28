@@ -12,9 +12,8 @@ public closed record StageStep<TState, T> {
     public sealed record Next(TState State) : StageStep<TState, T> {
         public bool Undoable { get; init; } = true;
         internal bool Rewound { get; init; }
+        internal Option<Error> Refusal { get; init; }
     }
-
-    public sealed record Retry(Error Reason) : StageStep<TState, T>;
 
     public sealed record Done(T Value) : StageStep<TState, T>;
 }
@@ -41,18 +40,15 @@ public sealed record Stages<TState, T>(TState Start, Func<TState, Prompt<StageSt
             Accepts = asked.Accepts with {
                 Undo = asked.Accepts.Undo || trail.Earlier.Head.Map(earlier =>
                     IO.lift<StageStep<TState, T>>(() => new StageStep<TState, T>.Next(Rewind(trail.Current, earlier)) { Rewound = true })),
-                Refused = asked.Accepts.Refused
-                    || Some<Func<Error, IO<StageStep<TState, T>>>>(static reason => IO.pure<StageStep<TState, T>>(new StageStep<TState, T>.Retry(reason))),
+                Refused = asked.Accepts.Refused || Some<Func<Error, IO<StageStep<TState, T>>>>(reason =>
+                    IO.pure<StageStep<TState, T>>(new StageStep<TState, T>.Next(trail.Current) { Undoable = false, Refusal = Some(reason) })),
             },
         }).Ask(doc).Bind(step => step switch {
             StageStep<TState, T>.Next { Rewound: true } undone
                 => IO.pure(Next.Loop<(TState Current, Seq<TState> Earlier), T>((undone.State, trail.Earlier.Tail))),
             StageStep<TState, T>.Next next
-                => IO.pure(Next.Loop<(TState Current, Seq<TState> Earlier), T>((next.State, next.Undoable ? trail.Current.Cons(trail.Earlier) : trail.Earlier))),
-            StageStep<TState, T>.Retry { Reason: var reason } when RhinoApp.IsRunningUnattended
-                => IO.fail<Next<(TState Current, Seq<TState> Earlier), T>>(reason),
-            StageStep<TState, T>.Retry { Reason: var reason }
-                => IO.lift(() => RhinoApp.WriteLine(reason.Message)).Map(_ => Next.Loop<(TState Current, Seq<TState> Earlier), T>(trail)),
+                => next.Refusal.Map(static reason => RhinoApp.IsRunningUnattended ? IO.fail<Unit>(reason) : IO.lift(() => RhinoApp.WriteLine(reason.Message))).IfNone(unitIO)
+                    .Map(_ => Next.Loop<(TState Current, Seq<TState> Earlier), T>((next.State, next.Undoable ? trail.Current.Cons(trail.Earlier) : trail.Earlier))),
             StageStep<TState, T>.Done { Value: var value } => IO.pure(Next.Done<(TState Current, Seq<TState> Earlier), T>(value)),
         });
     }
@@ -62,10 +58,5 @@ public sealed record Stages<TState, T>(TState Start, Func<TState, Prompt<StageSt
 
 public static class Stages {
     public static Stages<TState, T> Edit<TState, T>(TState start, string prompt, Func<TState, T> accepted) where TState : notnull
-        => new(start, state => {
-            IO<StageStep<TState, T>> done = IO.pure<StageStep<TState, T>>(new StageStep<TState, T>.Done(accepted(state)));
-            return Prompt.Of(prompt, new ValueRequest<Unit>(new Domain<Unit>.Any()), _ => done) with {
-                Accepts = new() { Nothing = new NothingEntry<StageStep<TState, T>>(None, done) },
-            };
-        });
+        => new(start, state => Prompt.Choose(prompt, IO.pure<StageStep<TState, T>>(new StageStep<TState, T>.Done(accepted(state)))));
 }

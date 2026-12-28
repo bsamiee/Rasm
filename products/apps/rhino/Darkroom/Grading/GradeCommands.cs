@@ -225,8 +225,5 @@ internal static class GradeCommands {
         }).Ask(doc);
 
     private static Prompt<T> Menu<T>(string prompt)
-        => Prompt.Of(prompt, new ValueRequest<Unit>(new Domain<Unit>.Any()), static _ => IO.fail<T>(Errors.Cancelled)) with {
-            Accepts = new() { Nothing = new NothingEntry<T>(None, IO.fail<T>(Errors.Cancelled)) },
-            TransparentCommands = false,
-        };
+        => Prompt.Choose(prompt, IO.fail<T>(Errors.Cancelled)) with { TransparentCommands = false };
 }

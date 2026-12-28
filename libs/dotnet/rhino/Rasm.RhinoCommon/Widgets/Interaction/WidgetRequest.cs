@@ -63,7 +63,7 @@ public sealed record WidgetRequest<TState>(WidgetDefinition<TState> Definition, 
                        IO.pure(prompt.Run(doc, static () => new GetNumber(), static (getter, _) => IO.lift(getter.Get), static _ => [])))
            from routed in (begin >> run).Ensuring(outcome => outcome is Fin<Option<T>>.Succ({ IsNone: true })
                ? unitIO : shown.Together(target.Part.Moved(scope, anchor, EditPhase.Cancel))).Ensuring(release)
-           from answer in routed.Match(Some: IO.pure, None: () => Now.Bind(answered))
+           from answer in routed.Match(Some: IO.pure, None: () => asked.Refused(Now.Bind(answered)))
            select answer;
 
     private sealed record Typing<T>(Bound Value, Func<double, IO<T>> Accept) : IShapeReader<Seq<AcceptedValue<T>>> {
@@ -85,7 +85,7 @@ public sealed record WidgetRequest<TState>(WidgetDefinition<TState> Definition, 
     private IO<Next<Unit, T>> Awaiting<T>(RhinoDoc doc, Asked<T> asked, Func<TState, IO<T>> answered, ShownWidget shown) {
         Asked<IO<Next<Unit, T>>> routes = asked.Bind(static result => IO.pure(IO.pure(Next.Done<Unit, T>(result))));
         return new WindowRequest(WindowShape.Point) { Point = new PointRequest { On = PickMoment.Release } }.Ask(doc, routes with {
-            Accepts = routes.Accepts with { Nothing = new NothingEntry<IO<Next<Unit, T>>>(None, IO.pure(Now.Bind(answered).Map(Next.Done<Unit, T>))) },
+            Accepts = routes.Accepts with { Nothing = new NothingEntry<IO<Next<Unit, T>>>(None, IO.pure(asked.Refused(Now.Bind(answered)).Map(Next.Done<Unit, T>))) },
         }, pick => IO.pure(Pressed(doc, shown, pick).Map(static _ => Next.Loop<Unit, T>(unit)))).Bind(identity);
     }
 
