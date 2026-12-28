@@ -12,6 +12,7 @@ using Grasshopper2.UI.Icon;
 using Grasshopper2.UI.InputPanel;
 using Grasshopper2.UI.Toolbar;
 using Grasshopper2.Undo;
+using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Solutions;
 using Rasm.RhinoCommon.Documents;
@@ -78,9 +79,16 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
 
     public override bool DisplayCapable => s_definition.Display.IsSome || TypeAssistant is { ZupportsDraw: true };
 
-    protected override void CreateDisplayFromTree(Tree<T> tree, DisplayBag bag, CancellationToken token)
-        => s_definition.Display.IfNone((items, target, cancellation) => Optional(TypeAssistant).Filter(static assistant => assistant.ZupportsDraw)
-            .Iter(assistant => toSeq(items.NonNullPears).TakeWhile(_ => !cancellation.IsCancellationRequested).Iter(pear => assistant.Draw(pear, target))))(tree, bag, token);
+    public bool Shades => s_definition.Display.IsNone && TypeAssistant is IModelParts { Shades: true };
+
+    protected override void CreateDisplayFromTree(Tree<T> tree, DisplayBag bag, CancellationToken token) => s_definition.Display.IfNone(Drawn)(tree, bag, token);
+
+    private void Drawn(Tree<T> tree, DisplayBag bag, CancellationToken token) {
+        bool shaded = Shades && Kind is Kind.Output && FoundingObject is IDeclaredHost { Host.Shades: true };
+        _ = Optional(TypeAssistant).Filter(static assistant => assistant.ZupportsDraw)
+            .Map<Action<Pear<T>>>(assistant => assistant is DeclaredAssistant<T> declared ? pear => declared.Drawn(pear, bag, shaded) : pear => assistant.Draw(pear, bag))
+            .Iter(draw => toSeq(tree.NonNullPears).TakeWhile(_ => !token.IsCancellationRequested).Iter(draw));
+    }
 
     public override void AppendToInputPanel(InputPanel panel) {
         base.AppendToInputPanel(panel);

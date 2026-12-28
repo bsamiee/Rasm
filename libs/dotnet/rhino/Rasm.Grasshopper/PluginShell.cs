@@ -28,16 +28,14 @@ public sealed record PluginMembers(Action OnLoaded, IIcon Icon, Func<Assembly[]>
 public closed record Hosted(Type Marker) {
     internal sealed record Plugin(Type Marker, Func<GrasshopperPluginDefinition> Definition) : Hosted(Marker);
 
-    internal sealed record Data(Type Marker, IO<(Type Host, Guid Id)> Registered) : Hosted(Marker) {
-        internal Func<TypeDefinition>? Definition { get; init; }
-    }
+    internal sealed record Data(Type Marker, IO<(Type Host, Guid Id)> Registered, Func<Fin<Unit>> Checked) : Hosted(Marker);
 
     internal sealed record Object(Type Marker, Func<Fin<ObjectFactory>> Host) : Hosted(Marker);
 
     public Fin<Unit> Check()
         => Try.lift(() => this switch {
             Plugin { Definition: var declared } => Fin.Succ(ignore(declared())),
-            Data { Definition: var declared } => Fin.Succ(ignore(declared?.Invoke())),
+            Data { Checked: var valid } => valid(),
             Object { Host: var host } => host().Map(static _ => unit),
         }).Run();
 }
@@ -70,7 +68,7 @@ public static class Hosting {
     public static Hosted Plugin<TMarker>() where TMarker : IDefined<GrasshopperPluginDefinition> => new Hosted.Plugin(typeof(TMarker), static () => TMarker.Definition);
 
     public static Hosted Data<TMarker>() where TMarker : IDefined<TypeDefinition>
-        => new Hosted.Data(typeof(TMarker), IO.lift(TypeDefinition.Binding<TMarker>.Register)) { Definition = static () => TypeDefinition.Binding<TMarker>.Definition };
+        => new Hosted.Data(typeof(TMarker), IO.lift(TypeDefinition.Binding<TMarker>.Register), TypeDefinition.Binding<TMarker>.Check);
 
     public static Hosted Object<TMarker>() where TMarker : IDefined<ObjectDefinition> => new Hosted.Object(typeof(TMarker), ObjectDeclaration<TMarker>.Factory);
 

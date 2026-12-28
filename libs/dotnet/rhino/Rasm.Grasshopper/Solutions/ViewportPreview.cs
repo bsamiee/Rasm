@@ -208,7 +208,7 @@ public static class ViewportPreview {
     private static bool Visible(Document document, RhinoDoc model)
         => !model.IsClosing && !model.IsHeadless && DocumentVisibility.Enabled(document.Display);
 
-    private static IEnumerable<IParameter> DisplayParameters(Component component) {
+    internal static IEnumerable<IParameter> DisplayParameters(Component component) {
         (IEnumerable<IParameter> inputs, IEnumerable<IParameter> outputs) = component switch {
             ModularComponent { ModularInputs: null } => ([], []),
             ModularComponent modular => (modular.ModularInputs.VisibleParameters, modular.ModularOutputs.VisibleParameters),
