@@ -40,7 +40,7 @@ internal sealed class RingLines {
 
     public RingLines(ArchShape shape, ArchRing ring) {
         (_profile, _aim, _corner) = (shape.Profile, shape.Type.Aim(ring.Slope), ring.Corner);
-        _level = ring.Level > 0d && _profile.Bedding.Outward(0d).Imaginary <= ArchProfile.Tolerance ? Some(Leveled(ring.Level)) : None;
+        _level = ring.Level > 0d && SpringsLevel ? Some(Leveled(ring.Level)) : None;
         _soffit = _profile is { Foiled: true, Line: ProfileLine.Struck { Half: var arcs } } ? Foiled(arcs, ring.Count) : identity;
         _edges = new ConcurrentLruBuilder<RingDistance, Edge>().WithCapacity(2 * ring.Orders.Sum(static order => order.Headers) + 3).WithAtomicGetOrAdd().Build();
     }
@@ -60,6 +60,21 @@ internal sealed class RingLines {
         (Complex at, Complex outward, _) = _profile.Bedding.Bed(along);
         return new(along, at, along is 1d ? Complex.ImaginaryOne
             : _aim.Map(aim => (at - aim) / Complex.Abs(at - aim)).IfNone(() => outward * Complex.FromPolarCoordinates(1d, along < 1d ? Lag(along) : -Lag(2d - along))));
+    }
+
+    private bool SpringsLevel => _profile.Bedding.Outward(0d).Imaginary <= ArchProfile.Tolerance;
+
+    [Description("Shares of the rise up to which whole courses can lie level in a ring so many stones wide, from the first course up, each with its station. None on an arch that springs from a sloped bed")]
+    public Seq<(double Share, double Station)> Levels(double widths) {
+        return !SpringsLevel ? [] : toSeq(Range(1, int.Max(0, (int)double.Ceiling(widths / 2d) - 1))).Map(course => {
+            double limit = Brent.FindRoot(along => Lying(along) - 2d * course / widths, 0d, 1d, ArchProfile.Tolerance);
+            return (Share: _profile.Bedding.At(limit).Imaginary / _profile.Bedding.At(1d).Imaginary, Station: limit);
+        }).Filter(static level => level.Share < 1d - ArchProfile.Tolerance).Strict();
+
+        double Lying(double limit) {
+            double height = _profile.Bedding.At(limit).Imaginary;
+            return height / (height + _profile.Bedding.Length * (1d - limit) * Trig.Sinc(Square(limit) / double.Pi));
+        }
     }
 
     private (double Limit, double Tilt) Leveled(double level) {

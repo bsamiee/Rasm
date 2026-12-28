@@ -25,6 +25,7 @@ public sealed class RingSection {
     private readonly (RingDistance Low, RingDistance High) _bearing;
     private readonly Lazy<Seq<(double At, Joint Joint)>> _sections;
     private readonly Lazy<Seq<MasonryUnit>> _stones;
+    private readonly Lazy<Seq<(double Share, double Station)>> _levels;
     private readonly Lazy<Seq<Complex>> _roof;
     private readonly ICache<double, Seq<MasonryUnit>> _laid = new ConcurrentLruBuilder<double, Seq<MasonryUnit>>().WithCapacity(3).WithAtomicGetOrAdd().Build();
 
@@ -69,6 +70,7 @@ public sealed class RingSection {
 
         _sections = new(() => toSeq((ProfileLine.Sampling(0d, 2d, Profile.Bedding) + Beds).Distinct().Order()).Map(at => (At: at, Joint: Across(at))).Strict());
         _stones = new(() => Spans.Map((_, stone) => Stone(stone)).Strict());
+        _levels = new(() => _lines.Levels(Ring.Widths));
         _roof = new(() => RoofParts.Bind(part => Extrados(part.From, part.To, part.Raised)).Strict());
     }
 
@@ -172,6 +174,9 @@ public sealed class RingSection {
     }
 
     // --- [BEDS]
+
+    [Description("Shares of the rise up to which whole courses can lie level, from the first course up, each with its station. None on an arch that springs from a sloped bed")]
+    public Seq<(double Share, double Station)> LevelCourses => _levels.Value;
 
     public (Complex At, Complex Outward) Bed(double along) {
         RingBed bed = _lines.Bed(along);

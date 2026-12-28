@@ -34,6 +34,21 @@ internal sealed record RingOrders(int Rings, [property: Description("How far eac
 
     internal Seq<ArchOrder> Laid => (Strip.ToSeq() + ArchOrder.Recessed(Rings, RingStep, Bearing)).Strict();
 
+    [Description("Thickness a ring comes to with these orders, its bricks as thick as they are now")]
+    internal static double Thickness(ArchRing ring, Seq<ArchOrder> orders) {
+        ((int held, double share), (int wanted, double wider)) = (Summed(ring.Orders), Summed(orders));
+        return (ring.Crown - (held - 1) * ring.Joint) / share * wider + (wanted - 1) * ring.Joint;
+
+        static (int Headers, double Share) Summed(Seq<ArchOrder> laid) => (laid.Sum(static order => order.Headers), laid.Sum(static order => order.Headers * order.Thickness));
+    }
+
+    [Description("How far out of the soffit a count of orders reaches: where none would stand, and how much each one adds")]
+    internal static (double Rest, double Pace) Reach(ArchRing ring, Func<int, RingOrders> counted) {
+        double first = Thickness(ring, counted(1).Laid);
+        double pace = Thickness(ring, counted(2).Laid) - first;
+        return (first - pace, pace);
+    }
+
     internal static RingOrders Of(ArchRing ring) {
         Seq<ArchOrder> bearing = ring.Orders.Filter(static order => order.Pieces.IsNone).Strict();
         return new(bearing.Count, bearing is [var inner, var outer, ..] ? outer.Kind.Projection - inner.Kind.Projection : 0d, bearing[^1],
@@ -340,18 +355,39 @@ internal static class ArchParameters {
 
     private static double Thinnest(ArchState state) => 0.05 * state.Metre;
 
-    private static Property<ArchState, T> Laid<T>(Expression<Func<RingOrders, T>> member) where T : notnull
+    private static Property<ArchState, T> Laid<T>(Expression<Func<RingOrders, T>> member, bool pulled = false) where T : notnull
         => Property.Of(member).Under<ArchState>(static state => state.Arch.Ring.Map(RingOrders.Of),
-            static (state, orders) => state.Fitted(state.Arch with { Ring = state.Arch.Ring.Map(ring => ring with { Orders = orders.Laid }) }));
+            (state, orders) => state.Fitted(state.Arch with {
+                Ring = state.Arch.Ring.Map(ring => ring with { Orders = orders.Laid, Crown = pulled ? RingOrders.Thickness(ring, orders.Laid) : ring.Crown }),
+            }));
+
+    [Description("A count of orders as it is pulled out of a ring, which grows by bricks as thick as it has. A typed count shares out the thickness the ring has")]
+    private static Property<ArchState, int> Pulled(Expression<Func<RingOrders, int>> member, Func<RingOrders, int, RingOrders> counted, Func<ArchState, Limit> most) {
+        Property<ArchState, int> laid = Laid(member, pulled: true);
+        return Beside(Ruled(laid, state => {
+            RingOrders orders = RingOrders.Of(state.Stone);
+            (double rest, double pace) = RingOrders.Reach(state.Stone, count => counted(orders, count));
+            Limit room = Widest(state, state.Stone.Taper);
+            double now = laid.Read(state).IfNone(1);
+            return Scale.Count.Within(1d, Seq(
+                room with { At = double.Max(now, double.Floor((room.At - rest) / pace + ArchProfile.Tolerance)) },
+                Limit.Of(double.Max(now, double.Floor(now * state.Arch.RowCapacity / state.Bays)), ArchReason.TooManyArches),
+                most(state)).Reduce(static (one, next) => next.At < one.At ? next : one));
+        }), 0.5d);
+    }
+
+    private static Limit Recess(ArchState state)
+        => RingOrders.Of(state.Stone).RingStep is > 0d and var step
+            ? Limit.Of(1d + double.Max(0d, double.Floor((state.Stone.Depth - Thinnest(state)) / step)), ArchReason.OrdersDeep) : (Limit)double.PositiveInfinity;
 
     private static double Headers(ArchState state) => double.Max(1d, double.Floor((state.Stone.Crown + state.Stone.Joint) / (Thinnest(state) + state.Stone.Joint)));
 
     public static Property<ArchState, int> Rings { get; } = Ruled(Laid(static orders => orders.Rings), static state => {
-        (RingOrders orders, double room) = (RingOrders.Of(state.Stone), state.Stone.Depth - Thinnest(state));
-        double thick = double.Max(1d, double.Floor(Headers(state) / orders.HeadersDeep));
-        double deep = orders.RingStep > 0d ? 1d + double.Max(0d, double.Floor(room / orders.RingStep)) : double.PositiveInfinity;
-        return Scale.Count.Within(1d, deep < thick ? Limit.Of(deep, ArchReason.OrdersDeep) : Limit.Of(thick, MasonryReason.RingsThin));
+        (Limit deep, double thick) = (Recess(state), double.Max(1d, double.Floor(Headers(state) / RingOrders.Of(state.Stone).HeadersDeep)));
+        return Scale.Count.Within(1d, deep.At < thick ? deep : Limit.Of(thick, MasonryReason.RingsThin));
     });
+
+    public static Property<ArchState, int> RingsOut { get; } = Pulled(static orders => orders.Rings, static (orders, count) => orders with { Rings = count }, Recess);
 
     public static Property<ArchState, double> RingStep { get; } = Length(Laid(static orders => orders.RingStep), static state =>
         Scale.Length.Within(0d, Limit.Of(double.Max(0d, state.Stone.Depth - Thinnest(state)) / int.Max(1, RingOrders.Of(state.Stone).Rings - 1), ArchReason.OrdersDeep)));
@@ -359,15 +395,33 @@ internal static class ArchParameters {
     public static Property<ArchState, int> HeadersDeep { get; } = Ruled(Laid(static orders => orders.HeadersDeep), static state =>
         Scale.Count.Within(1d, Limit.Of(double.Max(1d, double.Floor(Headers(state) / RingOrders.Of(state.Stone).Rings)), MasonryReason.RingsThin)));
 
+    public static Property<ArchState, int> HeadersOut { get; } = Pulled(static orders => orders.HeadersDeep, static (orders, count) => orders with { HeadersDeep = count },
+        static _ => double.PositiveInfinity);
+
     public static Property<ArchState, bool> WholeBricks { get; } = Laid(static orders => orders.WholeBricks);
 
     public static Property<ArchState, bool> EdgeStrip { get; } = Laid(static orders => orders.EdgeStrip);
+
+    public static Property<ArchState, bool> StripOut { get; } = Beside(Laid(static orders => orders.EdgeStrip, pulled: true), 0.5d);
 
     public static Property<ArchState, double> LevelCourses { get; } = Ruled(Stone(static ring => ring.Level), static _ =>
         Scale.Percent.Within(0d, Limit.Of(1d, MasonryReason.CoursesLevel) with { Excluded = true }) with { Detents = [new(0d, "None"), new(1d / 3d, "The lowest third")] }) with {
         Key = new Key.Named(nameof(LevelCourses)),
         Help = "Share of the rise laid in level courses that step out before the joints start to tilt",
     };
+
+    private static Seq<(double Share, double Station)> Levels(ArchState state)
+        => state.Arch.Standard.Bind(static bay => bay.Section).Map(static section => section.LevelCourses).IfNone([]);
+
+    [Description("Whole courses that lie level from the foot up. A share typed for them can end within one")]
+    public static Property<ArchState, int> CoursesUp { get; } = Beside(Ruled(
+        new Property<ArchState, int>(LevelCourses.Key, LevelCourses.Name, static state => state.Arch.Ring.Map(ring =>
+            Levels(state).Filter(level => level.Share <= ring.Level + ArchProfile.Tolerance).Count)) {
+            Write = Some<Func<ArchState, int, Fin<ArchState>>>(static (state, courses) => state.Fitted(state.Arch with {
+                Ring = state.Arch.Ring.Map(ring => ring with { Level = courses > 0 ? Levels(state).At(courses - 1).Map(static level => level.Share).IfNone(ring.Level) : 0d }),
+            })),
+        },
+        static state => Scale.Count.Within(0d, Limit.Of(Levels(state).Count, MasonryReason.CoursesLevel))), 0.5d);
 
     public static Domain<double>.Measured Skewback { get; } = new(
         Scale.Angle.Within(Limit.Of(double.Pi / 4d, MasonryReason.AbutmentFlat), Limit.Of(17d * double.Pi / 36d, MasonryReason.AbutmentSteep)) with {
