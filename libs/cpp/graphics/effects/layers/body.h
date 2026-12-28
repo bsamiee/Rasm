@@ -20,6 +20,7 @@
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/surfaces/lit_surface.h"
 #include "graphics/shading/surfaces/lobes.h"
+#include "graphics/shading/surfaces/tile.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -64,6 +65,8 @@ typedef struct SUBJECT(light) effect_layer_body {
     uint32_t styles PARAMETER(parameter_unit_one, 0U, effect_layer_most_styles, "effect_layer_style rows after the regions, drawn in order from the bottom up");
     uint32_t lines MEANING("effect_layer_line rows after the styles, before the lamps. The knots of the styles follow the lamps");
     packed_float2 lean MEANING("Slope the whole sheet leans by, right and down, as a card turned in the hand") USUAL(-0.5F, 0.5F);
+    uint32_t tile MEANING("Place of the metal_surface_tile behind all other rows, in steps of 16 bytes from the first row, counted from 1. 0 for an even material");
+    float rise MEANING("Greatest slope in that tile, by which the host knows how far it bends the view");
 } effect_layer_body;
 
 typedef struct effect_layer_styles {
@@ -222,6 +225,7 @@ static inline auto slope_moments(const Dual<2> height) -> shading::Slope_moments
 
 template <typename Content>
 [[gnu::always_inline]] static inline auto lit_body(const thread effect_layer_body& body,
+    const thread metal_surface_properties& worn,
     const device metal_light* const lamps,
     const Layer_form form,
     const Shape_contour wall,
@@ -235,8 +239,7 @@ template <typename Content>
     const shading::Tangent_plane plane{float3(1.0F, 0.0F, 0.0F), float3(0.0F, -1.0F, 0.0F), toward};
     const float smoothed = metal::sqrt(plain);
     const auto backing = with<&effect_layer_backing::distance, &effect_layer_backing::roughness>(body.backing, plain * body.backing.distance, smoothed * body.backing.roughness);
-    const auto placed =
-        with<&metal_surface_properties::thickness, &metal_surface_properties::thin_wall, &metal_surface_properties::roughness>(body.material, form.depth(), 1.0F, smoothed * body.material.roughness);
+    const auto placed = with<&metal_surface_properties::thickness, &metal_surface_properties::thin_wall, &metal_surface_properties::roughness>(worn, form.depth(), 1.0F, smoothed * worn.roughness);
     const auto painted = [&](const float4 color) { return float4(metal::mix(color.rgb, own.rgb, own.a), color.a); };
     const auto pictured = [&]() -> metal_surface_properties {
         switch (body.content) {
@@ -378,10 +381,12 @@ template <bool Bodied, typename Layer, typename Finish = Unfinished>
             const effect_layer_backing backing = body.backing;
             const float plain = backing.legibility > 0.0F ? 1.0F - backing.legibility * lettered(backing, point, site.pixel, sharp) : 1.0F;
             const Layer_form raised = formed(body.outline, body.front, body.back, backing.thickness, edge.contour, edge.corner, edge.plate, layer_place(point, site.pixel), read, site.payload);
+            const auto varied = [&]() __attribute__((always_inline)) { return tiled(body.material, reinterpret_cast<const device metal_surface_tile*>(site.payload + 16U * (body.tile - 1U)), point); };
+            const Tiled_surface worn = body.tile != 0U ? varied() : Tiled_surface{body.material, float2(0.0F)};
             const Dual<2> lean(0.0F, float2(body.lean));
-            const Layer_form form{flattened(raised.front, plain) + lean, flattened(raised.back, plain) - lean, raised.shown};
+            const Layer_form form{flattened(raised.front + Dual<2>(0.0F, worn.slope), plain) + lean, flattened(raised.back, plain) - lean, raised.shown};
             const auto bodied = [&]() __attribute__((always_inline)) {
-                return lit_body(body, rows.lamps, form, edge.contour, plain, point, site.pixel, float4(unpremultiply(under).rgb, own ? 1.0F : under.a), content);
+                return lit_body(body, worn.surface, rows.lamps, form, edge.contour, plain, point, site.pixel, float4(unpremultiply(under).rgb, own ? 1.0F : under.a), content);
             };
             const Lit_layer seen = Bodied && share * form.shown > 0.0F ? bodied() : Lit_layer{};
             const float2 corner = float2(body.light.origin) + point;

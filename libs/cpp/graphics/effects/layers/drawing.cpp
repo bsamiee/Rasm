@@ -33,6 +33,7 @@
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/section.h"
 #include "graphics/shading/light/sources.h"
+#include "graphics/shading/surfaces/tile.h"
 #include "graphics/shading/textures.h"
 #include "graphics/shading/vectors.h"
 #include "lines.h"
@@ -47,6 +48,7 @@ using data::outcomes::borrowed;
 using scheduling::any_size;
 using scheduling::as_role;
 using scheduling::each_row;
+using scheduling::every;
 using scheduling::Plan;
 using scheduling::Reach;
 using scheduling::Record;
@@ -68,6 +70,9 @@ struct Rows {
     std::span<const field_section_corner> rim;
     std::span<const effect_layer_side> sides;
     std::span<const simd_half4> colors;
+    std::span<const std::byte> tile;
+
+    static constexpr auto tile_step = 16UZ;
 
     static auto of(const effect_layer& layer) -> Rows {
         return {
@@ -80,8 +85,13 @@ struct Rows {
             .back = borrowed(layer.body.back.pressing.corners.first, layer.body.back.pressing.corners.count),
             .rim = borrowed(layer.body.outline.corners.first, layer.body.outline.corners.count),
             .sides = borrowed(layer.sides, layer.side_count),
-            .colors = borrowed(layer.colors, layer.color_count)
+            .colors = borrowed(layer.colors, layer.color_count),
+            .tile = borrowed(static_cast<const std::byte*>(static_cast<const void*>(layer.tile)), layer.tile != nullptr ? size_of(*layer.tile) : 0UZ)
         };
+    }
+
+    static auto size_of(const metal_surface_tile& tile) -> std::size_t {
+        return sizeof(metal_surface_tile) + (tile.lanes * (sizeof(std::uint32_t) + (sizeof(std::uint16_t) * std::size_t{tile.columns} * tile.rows)));
     }
 
     auto outlined_by(const effect_layer_region& region [[clang::lifetimebound]]) const -> Rows {
@@ -102,20 +112,27 @@ struct Rows {
         body.styles = static_cast<std::uint32_t>(styles.size());
         body.lines = static_cast<std::uint32_t>(lines.size());
         body.light.lamps = static_cast<std::uint32_t>(lamps.size());
+        body.tile = tile.empty() ? 0U : static_cast<std::uint32_t>(steps(before_tile(), tile_step)) + 1U;
         return body;
     }
 
+    static constexpr auto steps(std::size_t bytes, std::size_t step) -> std::size_t { return (bytes + step - 1U) / step; }
+
     auto before_corners() const -> std::size_t { return regions.size_bytes() + styles.size_bytes() + lines.size_bytes() + lamps.size_bytes() + knots.size_bytes(); }
 
+    auto before_sides() const -> std::size_t { return before_corners() + front.size_bytes() + back.size_bytes() + rim.size_bytes(); }
+
+    auto before_tile() const -> std::size_t { return sides.empty() ? before_sides() : (steps(before_sides(), sizeof(effect_layer_side)) * sizeof(effect_layer_side)) + sides.size_bytes(); }
+
     auto behind(const auto& record) const -> Record {
-        const auto before = before_corners() + front.size_bytes() + back.size_bytes() + rim.size_bytes();
-        const auto place = (before + sizeof(effect_layer_side) - 1U) / sizeof(effect_layer_side);
-        const std::vector<std::byte> gap(sides.empty() ? 0U : (place * sizeof(effect_layer_side)) - before);
+        const auto place = steps(before_sides(), sizeof(effect_layer_side));
+        const std::vector<std::byte> gap(before_tile() - before_sides() - sides.size_bytes());
+        const std::vector<std::byte> last(tile.empty() ? 0U : (steps(before_tile(), tile_step) * tile_step) - before_tile());
         const auto counted = regions | std::views::transform([&](effect_layer_region region) {
             region.first_side += static_cast<std::uint32_t>(place);
             return region;
         }) | std::ranges::to<std::vector>();
-        return Record{record, counted, styles, lines, lamps, knots, front, back, rim, gap, sides};
+        return Record{record, counted, styles, lines, lamps, knots, front, back, rim, gap, sides, last, tile};
     }
 
     auto shown() const {
@@ -240,7 +257,7 @@ auto crossing_of(const effect_layer_body& body) -> Crossing {
     const auto& outline = body.outline;
     const auto ior = std::max(material.ior, 1.0F);
     const auto index = ior + (violet_over_abbe * (ior - 1.0F) * std::max(material.dispersion, 0.0F));
-    const auto front = figure_of(body.front);
+    const auto front = figure_of(body.front) + Figure{.height = 0.0F, .slope = body.rise};
     const auto back = figure_of(body.back);
     const auto lean = std::hypot(body.lean.x, body.lean.y);
     const auto depth = backing.thickness + std::abs(outline.dome) + std::max(-outline.rise, 0.0F) + front.height + back.height;
@@ -265,6 +282,11 @@ auto crossing_of(const effect_layer_body& body) -> Crossing {
         .blurred = std::max(rough, clouded ? way / std::numbers::sqrt2_v<float> : 0.0F),
         .bounded = bounded
     };
+}
+
+auto sloped(effect_layer_drawing drawing) -> effect_layer_drawing {
+    drawing.layer.body.rise = drawing.layer.tile != nullptr ? drawing.layer.tile->steepest : drawing.layer.body.rise;
+    return drawing;
 }
 
 auto passes(const effect_layer_body& body) -> bool { return effect_layer_passes(body.material, body.content); }
@@ -351,9 +373,17 @@ auto carried(const effect_layer& layer) -> std::expected<void, scheduling_refusa
             .and_then([&] { return within_list("styles.knot_count", style.first_knot, style.knot_count, rows.knots.size(), row); })
             .and_then([&] { return within_list("styles.first_color", style.first_color, style.ink == effect_layer_ink_regions ? rows.regions.size() : 0U, rows.colors.size(), row); });
     };
+    const auto tiled = [&] {
+        const auto& [origin, extent, columns, down, lanes, steepest] = *layer.tile;
+        return every(within("tile.extent", std::min(extent.x, extent.y), least_normal, greatest_finite),
+            within("tile.columns", columns, 1U, greatest_finite),
+            within("tile.rows", down, 1U, greatest_finite),
+            within("tile.lanes", lanes, 1U, metal_surface_tile_lanes));
+    };
     const auto drawn = [&](const effect_layer_region& region, std::uint32_t row) { return within_list("regions.sides", region.first_side, region.sides, rows.sides.size(), row); };
     return within("side_count", layer.side_count, 0.0, effect_layer_most_sides)
         .and_then([&] { return within_limits(layer, layer.body.regions, layer.body.styles, layer.body.light.lamps); })
+        .and_then([&] { return layer.tile != nullptr ? tiled() : std::expected<void, scheduling_refusal>{}; })
         .and_then([&] { return each_row(rows.regions, drawn); })
         .and_then([&] { return each_row(rows.styles, styled); })
         .and_then([&] {
@@ -555,7 +585,7 @@ extern "C" auto effect_layer_body_reach(const effect_layer_body* body) noexcept 
 }
 
 extern "C" auto effect_layer_plan(const effect_layer_drawing* drawing, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*drawing, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(sloped(*drawing), *request); }, storage, size, refusal);
 }
 
 extern "C" auto effect_layer_sheet_plan(const effect_layer_sheet* sheet, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {

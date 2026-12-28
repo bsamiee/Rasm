@@ -15,6 +15,7 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/light/sources.h"
+#include "graphics/shading/surfaces/tile.h"
 #include "lines.h"
 #include "regions.h"
 #include "styles.h"
@@ -68,6 +69,7 @@ typedef struct effect_layer {
     const field_knot* _Nullable knots MEANING("Knots of the curves of all styles in one list");
     const effect_layer_side* _Nullable sides MEANING("Sides of the drawn outlines of all regions in one list");
     const simd_half4* _Nullable colors MEANING("Colors the regions and lines name by their place, premultiplied and encoded as the layer is");
+    const metal_surface_tile* _Nullable tile MEANING("Cells of a material that varies, with their lanes behind the record. Null for an even one");
     uint32_t knot_count;
     uint32_t side_count;
     uint32_t color_count;
