@@ -164,6 +164,24 @@ public sealed class DictionaryCodecTests(Fixtures fixtures) {
         Follows(s_painted, outer, Assert.Single(pieces).Value);
     }
 
+    [Fact]
+    public async Task ExplodingGivesEachPieceWhatTheInstanceKeptForItInTheSameUndoStep() {
+        using Point mark = new(Point3d.Origin);
+        (Seq<int> given, int steps) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            from definition in Definitions.Add(doc, new DefinitionMetadata("Brick"), Point3d.Origin, [new GeometryPair(mark, None)])
+            from placed in Instances.Place(doc, definition, [Transform.Identity, Transform.Translation(7, 11, 13)])
+            from first in s_count.Save(doc, new ObjectTarget.Ids([placed[0]]), 18)
+            from second in s_count.Save(doc, new ObjectTarget.Ids([placed[1]]), 37)
+            let before = doc.GetUndoRecords().Length
+            from exploded in Instances.Explode(doc, new ObjectTarget.Ids(placed), attributes: static piece =>
+                s_count.Read(piece.Owner).Map(static kept => kept.ToSeq().Map(static value => s_count.Save<ObjectAttributes>(value)).Strict()))
+            from read in s_count.Read(doc, new ObjectTarget.Ids(exploded))
+            select (read.Map(static row => row.Value.ThrowIfFail()).Strict(), doc.GetUndoRecords().Length - before)));
+
+        Assert.Equal([18, 37], given);
+        Assert.Equal(1, steps);
+    }
+
     // --- [OWNERSHIP]
 
     [Fact]

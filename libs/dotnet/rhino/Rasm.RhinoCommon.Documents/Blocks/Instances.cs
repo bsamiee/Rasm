@@ -193,7 +193,8 @@ public static partial class Instances {
     // --- [EXPLODING]
 
     public static IO<Seq<Guid>> Explode(
-        RhinoDoc doc, ObjectTarget instances, bool nested = false, Option<PieceVisibility> visibility = default, bool deleteInstances = true)
+        RhinoDoc doc, ObjectTarget instances, bool nested = false, Option<PieceVisibility> visibility = default, bool deleteInstances = true,
+        Func<PlacedObject, Fin<Seq<Step<ObjectAttributes>>>>? attributes = null)
         => (from viewport in IO.lift(() => visibility.Traverse(held => held switch {
             PieceVisibility.Shown => Fin.Succ(Option<Guid>.None),
             PieceVisibility.InViewport { Viewport: var id } => Optional(RhinoViewport.FromId(id))
@@ -208,13 +209,13 @@ public static partial class Instances {
                 (_, _, false) => BlockEntry.Skip,
             })
             from baked in Commits.Write(doc,
-                (from added in pieces.Map(static (piece, index) => (Piece: piece, Index: index)).Strict().MapM(row => Baked(doc, row.Piece, row.Index).Bracket())
+                (from added in pieces.Map(static (piece, index) => (Piece: piece, Index: index)).Strict().MapM(row => Baked(doc, row.Piece, row.Index, attributes ?? (static _ => Seq<Step<ObjectAttributes>>())).Bracket())
                  from removed in when(deleteInstances, ObjectEdits.Remove(doc, new ObjectTarget.Ids(found.Map(static item => item.Id).Strict()), Prune.Delete).Map(unit)).As()
                  select added))
             select baked).OnMainThread;
 
-    private static IO<Guid> Baked(RhinoDoc doc, PlacedObject piece, int index)
-        => piece.Attributes(doc).Bind(attributes => piece.Object switch {
+    private static IO<Guid> Baked(RhinoDoc doc, PlacedObject piece, int index, Func<PlacedObject, Fin<Seq<Step<ObjectAttributes>>>> edits)
+        => IO.lift(() => edits(piece)).Bind(steps => piece.Attributes(doc).Bind(held => EditStage.InPlace<ObjectAttributes>().Apply(held, steps))).Bind(attributes => piece.Object switch {
             InstanceObject { InstanceDefinition: { } definition } instance => IO.lift(() => Conversions.Required(
                 Conversions.Present(doc.Objects.AddInstanceObject(definition.Index, piece.Placement * instance.InstanceXform, attributes)), index, piece.Owner.Id)),
             var item => from shape in IO.lift(() => Conversions.Required(item.Geometry, index, item.Id))
