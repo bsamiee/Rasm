@@ -119,13 +119,13 @@ extension ChartPage {
         return (records, [knots] + channels.flatMap(\.column.buffers))
     }
 
-    func pass(_ vertex: String, _ fragment: String, _ corners: Pass.Draw, bindings: [Pass.Binding: Pass.Argument], constants: FunctionConstants = [:], label: String) -> Pass {
+    func pass(_ vertex: String, _ fragment: String, _ corners: Pass.Draw, bindings: [Pass.Binding: Pass.Argument], constants: [Int: FunctionConstantValue] = [:], label: String) -> Pass {
         let descriptor = MTL4RenderPassDescriptor.color(target, load: .load)
         descriptor.colorAttachments[1]?.texture = numbers
         (descriptor.colorAttachments[1]?.loadAction, descriptor.colorAttachments[1]?.storeAction) = numbers == nil ? (.dontCare, .dontCare) : (.load, .store)
         let shader = Pass.RenderShader.functions(
             vertex: vertex, fragment: fragment, library: .bundle(EffectLibrary.bundle),
-            constants: FunctionConstants(constants.values.merging([Int(chart_constant.identified.rawValue): .bool(isNumbered)]) { stated, _ in stated }), blendModes: [.premultipliedAlpha, .disabled])
+            constants: constants.merging([Int(chart_constant.identified.rawValue): .bool(isNumbered)]) { stated, _ in stated }, blendModes: [.premultipliedAlpha, .disabled])
         return .render(descriptor: descriptor, label: label) { Pass.RenderCommand.draw(shader, corners, sharedBindings: bindings) }
     }
 

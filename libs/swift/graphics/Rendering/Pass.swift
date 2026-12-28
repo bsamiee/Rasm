@@ -115,18 +115,33 @@ public struct Pass: Sendable {
     }
 
     public enum RenderShader: Sendable {
-        case functions(
-            vertex: String, fragment: String, library: Library? = nil, constants: FunctionConstants = [:], vertexConstants: FunctionConstants? = nil, linkage: FunctionLinkage = FunctionLinkage(),
-            blendModes: [PipelineBlendMode] = [], writeMasks: [MTLColorWriteMask] = [])
-        case mesh(
-            String, object: String? = nil, fragment: String? = nil, library: Library? = nil, constants: FunctionConstants = [:], linkage: FunctionLinkage = FunctionLinkage(),
-            blendModes: [PipelineBlendMode] = [], writeMasks: [MTLColorWriteMask] = [])
+        case request(RenderRequest, library: Library? = nil)
         case compiled(any MTLRenderPipelineState)
+
+        public static func functions(
+            vertex: String, fragment: String, library: Library? = nil, constants: [Int: FunctionConstantValue] = [:], vertexConstants: [Int: FunctionConstantValue]? = nil,
+            linkage: FunctionLinkage = FunctionLinkage(), blendModes: [PipelineBlendMode] = [], writeMasks: [MTLColorWriteMask] = []
+        ) -> Self {
+            let attachments = RenderRequest.Attachment.listed(blendModes, writeMasks)
+            return .request(
+                RenderRequest(.vertex(vertex), fragment: fragment, attachments: attachments, constants: constants, geometryConstants: vertexConstants, linkage: linkage), library: library)
+        }
+
+        public static func mesh(
+            _ mesh: String, object: String? = nil, fragment: String? = nil, library: Library? = nil, constants: [Int: FunctionConstantValue] = [:], linkage: FunctionLinkage = FunctionLinkage(),
+            blendModes: [PipelineBlendMode] = [], writeMasks: [MTLColorWriteMask] = []
+        ) -> Self {
+            let attachments = RenderRequest.Attachment.listed(blendModes, writeMasks)
+            return .request(RenderRequest(.mesh(mesh, object: object), fragment: fragment, attachments: attachments, constants: constants, linkage: linkage), library: library)
+        }
+
+        public static func tile(_ function: String, library: Library? = nil, constants: [Int: FunctionConstantValue] = [:]) -> Self {
+            .request(RenderRequest(.tile(function), constants: constants), library: library)
+        }
 
         var label: String {
             switch self {
-            case .functions(let vertex, let fragment, _, _, _, _, _, _): "\(vertex)+\(fragment)"
-            case .mesh(let mesh, _, _, _, _, _, _, _): mesh
+            case .request(let request, _): request.label
             case .compiled(let pipeline): pipeline.label ?? "Compiled draw"
             }
         }
@@ -162,41 +177,43 @@ public struct Pass: Sendable {
         }
 
         enum Invocation: Sendable {
-            case draw(RenderShader, Draw)
-            case mesh(RenderShader, MeshGrid, meshThreads: MTLSize?, objectThreads: MTLSize?)
-            case tile(String, library: Library?, constants: FunctionConstants, threads: MTLSize?)
-        }
+            case draw(Draw)
+            case mesh(MeshGrid, meshThreads: MTLSize?, objectThreads: MTLSize?)
+            case tile(MTLSize?)
 
-        let invocation: Invocation
-        let stageArguments: [Stage: [Binding: Argument]]
-        let sharedArguments: [Binding: Argument]
-        let state: RenderState
-        var allowsSpareArguments = false
-
-        var label: String {
-            switch invocation {
-            case .draw(let shader, _), .mesh(let shader, _, _, _): shader.label
-            case .tile(let function, _, _, _): function
+            var stages: [Stage] {
+                switch self {
+                case .draw: [.vertex, .fragment]
+                case .mesh: [.object, .mesh, .fragment]
+                case .tile: [.tile]
+                }
             }
         }
+
+        let shader: RenderShader
+        let invocation: Invocation
+        let stageArguments: [Stage: [Binding: Argument]]
+        var sharedArguments: [Binding: Argument] = [:]
+        let state: RenderState
+        var allowsSpareArguments = false
 
         public static func draw(
             _ shader: RenderShader, _ geometry: Draw, vertexBindings: [Binding: Argument] = [:], fragmentBindings: [Binding: Argument] = [:], sharedBindings: [Binding: Argument] = [:],
             state: RenderState = RenderState()
-        ) -> Self { Self(invocation: .draw(shader, geometry), stageArguments: [.vertex: vertexBindings, .fragment: fragmentBindings], sharedArguments: sharedBindings, state: state) }
+        ) -> Self { Self(shader: shader, invocation: .draw(geometry), stageArguments: [.vertex: vertexBindings, .fragment: fragmentBindings], sharedArguments: sharedBindings, state: state) }
 
         public static func mesh(
             _ shader: RenderShader, _ grid: MeshGrid, meshThreads: MTLSize? = nil, objectThreads: MTLSize? = nil, objectBindings: [Binding: Argument] = [:], meshBindings: [Binding: Argument] = [:],
             fragmentBindings: [Binding: Argument] = [:], sharedBindings: [Binding: Argument] = [:], state: RenderState = RenderState()
         ) -> Self {
             Self(
-                invocation: .mesh(shader, grid, meshThreads: meshThreads, objectThreads: objectThreads), stageArguments: [.object: objectBindings, .mesh: meshBindings, .fragment: fragmentBindings],
-                sharedArguments: sharedBindings, state: state)
+                shader: shader, invocation: .mesh(grid, meshThreads: meshThreads, objectThreads: objectThreads),
+                stageArguments: [.object: objectBindings, .mesh: meshBindings, .fragment: fragmentBindings], sharedArguments: sharedBindings, state: state)
         }
 
-        public static func tile(
-            _ function: String, bindings: [Binding: Argument] = [:], library: Library? = nil, constants: FunctionConstants = [:], threads: MTLSize? = nil, state: RenderState = RenderState()
-        ) -> Self { Self(invocation: .tile(function, library: library, constants: constants, threads: threads), stageArguments: [.tile: bindings], sharedArguments: [:], state: state) }
+        public static func tile(_ shader: RenderShader, threads: MTLSize? = nil, bindings: [Binding: Argument] = [:], state: RenderState = RenderState()) -> Self {
+            Self(shader: shader, invocation: .tile(threads), stageArguments: [.tile: bindings], state: state)
+        }
     }
 
     final class Render: Sendable {
@@ -214,7 +231,7 @@ public struct Pass: Sendable {
     }
 
     enum ComputeShader: Sendable {
-        case function(String, FunctionConstants, Library?, FunctionLinkage)
+        case request(ComputeRequest, library: Library?)
         case compiled(any MTLComputePipelineState)
     }
 
@@ -235,9 +252,13 @@ public struct Pass: Sendable {
     let cut: scheduling_axis_flags
 
     public init(
-        _ shader: String, bindings: [Binding: Argument] = [:], library: Library? = nil, constants: FunctionConstants = [:], linkage: FunctionLinkage = FunctionLinkage(), grid: Grid? = nil,
+        _ shader: String, bindings: [Binding: Argument] = [:], library: Library? = nil, constants: [Int: FunctionConstantValue] = [:], linkage: FunctionLinkage = FunctionLinkage(), grid: Grid? = nil,
         cut: scheduling_axis_flags = [], weight: Double = 1
-    ) { self.init(.compute(.function(shader, constants, library, linkage), bindings, grid: grid), cut: cut, weight: weight) }
+    ) { self.init(ComputeRequest(shader, constants: constants, linkage: linkage), bindings: bindings, library: library, grid: grid, cut: cut, weight: weight) }
+
+    public init(
+        _ request: ComputeRequest, bindings: [Binding: Argument] = [:], library: Library? = nil, grid: Grid? = nil, cut: scheduling_axis_flags = [], weight: Double = 1
+    ) { self.init(.compute(.request(request, library: library), bindings, grid: grid), cut: cut, weight: weight) }
 
     public init(pipeline: any MTLComputePipelineState, bindings: [Binding: Argument] = [:], grid: Grid? = nil, cut: scheduling_axis_flags = [], weight: Double = 1) {
         self.init(.compute(.compiled(pipeline), bindings, grid: grid), cut: cut, weight: weight)
@@ -253,7 +274,7 @@ public struct Pass: Sendable {
         weight: Double = 1, @ListBuilder<RenderCommand> _ commands: () -> [RenderCommand] = { [] }
     ) -> Self {
         let commands = commands()
-        return render(descriptor: .color(target, load: load, clear: clear, resolvingTo: resolve), label: label ?? commands.first?.label ?? "Render", weight: weight, { commands })
+        return render(descriptor: .color(target, load: load, clear: clear, resolvingTo: resolve), label: label ?? commands.first?.shader.label ?? "Render", weight: weight, { commands })
     }
 
     public static func render(
@@ -363,6 +384,12 @@ public struct Pass: Sendable {
             }
         }
         return Dictionary(uniqueKeysWithValues: chain(inputs, arguments))
+    }
+}
+
+extension RenderRequest.Attachment {
+    fileprivate static func listed(_ blends: [PipelineBlendMode], _ masks: [MTLColorWriteMask]) -> [Self] {
+        (0..<max(blends.count, masks.count)).map { index in Self(blend: index < blends.count ? blends[index] : .disabled, writeMask: index < masks.count ? masks[index] : .all) }
     }
 }
 

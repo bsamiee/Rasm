@@ -256,7 +256,7 @@ public final class Renderer: Sendable {
         let bindings: [any MTLBinding] =
             switch library.library.reflection(functionName: name) {
             case let reflection?: reflection.bindings
-            case nil: try await library.machineLearningPipeline(functionName: name, inputDimensions: dimensions).reflection.bindings(\.bindings)
+            case nil: try await library.pipeline(for: ModelRequest(name, inputDimensions: dimensions)).reflection.bindings(\.bindings)
             }
         let shapes = bindings.compactMap { binding -> (index: Int, actual: [Int], reflected: [Int]?)? in
             switch (binding as? any MTLTensorBinding, binding.access, arguments[binding]) {
@@ -267,7 +267,7 @@ public final class Renderer: Sendable {
         let actual = Dictionary(uniqueKeysWithValues: shapes.map { ($0.index, $0.actual) })
         try RenderingError.require(dimensions.allSatisfy { index, stated in actual[index] == stated }, .parameters)
         let specialized = Dictionary(uniqueKeysWithValues: shapes.filter { $0.reflected != $0.actual }.map { ($0.index, $0.actual) }).merging(dimensions) { _, stated in stated }
-        let pipeline = try await library.machineLearningPipeline(functionName: name, inputDimensions: specialized)
+        let pipeline = try await library.pipeline(for: ModelRequest(name, inputDimensions: specialized))
         let bound = try ReflectedArguments(pipeline.reflection.bindings(\.bindings), arguments: arguments, stages: .machineLearning, device: device)
         return PreparedPass(name) { graph throws(RenderingError) in
             let table = try bound.makeTable(in: &graph)
