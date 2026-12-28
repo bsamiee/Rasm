@@ -152,7 +152,7 @@ internal static class CommandInvocation {
             from submitted in submit | @catch(_ => state.Value is Correlation.Closed, static _ => unitIO)
             from result in IO.lift(Fin<Result> () => state.Value switch {
                 Correlation.Closed => Fault.Of(RhinoReason.Unavailable, open.RuntimeSerialNumber),
-                Correlation.Finished { Result: var result } => result,
+                Correlation.Finished { Result: var outcome } => outcome,
                 Correlation.Tracking => Fault.Of(RhinoReason.Unfinished, name),
             })
             select result).Bracket();
