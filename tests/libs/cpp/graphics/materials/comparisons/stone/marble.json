@@ -9,39 +9,52 @@
                 "base": "nero_marquina",
                 "veins": {
                     "veins": {
-                        "length": 2.3,
-                        "spacing": 0.39,
-                        "width": 0.0051,
+                        "length": 1.85,
+                        "spacing": 0.48,
+                        "width": 0.0056,
                         "fractures": {
                             "network": {
-                                "walls": { "amplitude": 0.013, "wavelength": 0.28, "hurst": 0.73, "finest": 0.003 },
-                                "bend": 0.072,
+                                "walls": { "amplitude": 0.003, "wavelength": 0.47, "hurst": 0.72, "finest": 0.003 },
+                                "bend": 0.11,
                                 "mismatch": 0.0018,
-                                "turn": 0.31,
-                                "branches": 2,
-                                "branch_angle": 0.47,
-                                "branch_length": 0.59,
-                                "aperture_spread": 0.71,
-                                "share": 0.8,
+                                "turn": 0.92,
+                                "branches": 3,
+                                "branch_angle": 0.49,
+                                "branch_length": 0.36,
+                                "aperture_spread": 1.04,
+                                "share": 0.79,
                                 "step": 0.013,
                                 "segment": 0.36,
-                                "taper": 0.68
+                                "taper": 0.82,
+                                "sheets": 3,
+                                "ratio": 0.48,
+                                "zoning": 0.62,
+                                "attitude": { "strike": -0.34 },
+                                "seed": 53
                             },
-                            "filling": { "opacity": 0.75, "bead": 0.019, "beading": 0.61, "alteration_reach": 0.003, "alteration_strength": 0.33 }
+                            "filling": { "opacity": 0.9, "bead": 0.019, "beading": 0.61, "alteration_reach": 0.003, "alteration_strength": 0.33 }
                         }
                     },
-                    "threads": { "length": 0.47, "width": 0.001, "fractures": { "network": { "walls": { "amplitude": 0.003, "wavelength": 0.24, "hurst": 0.73 }, "bend": 0.23, "turn": 0.77, "share": 0.9, "branch_length": 0.5 }, "filling": { "opacity": 0.59 } }, "spacing": 0.062 },
-                    "left_gashes": { "fractures": { "network": { "share": 0.41 }, "filling": { "opacity": 0.62 } } },
-                    "right_gashes": { "fractures": { "network": { "share": 0.32 }, "filling": { "opacity": 0.62 } } }
+                    "threads": {
+                        "length": 0.73,
+                        "width": 0.00118,
+                        "fractures": {
+                            "network": { "walls": { "amplitude": 0.00084, "wavelength": 0.31, "hurst": 0.73 }, "bend": 0.067, "turn": 1.36, "share": 0.9, "branch_length": 0.32, "sheets": 3, "ratio": 0.4, "branch_angle": 0.48, "arrest": 0.66, "branches": 2, "taper": 0.62 },
+                            "filling": { "opacity": 0.74 }
+                        },
+                        "spacing": 0.06
+                    },
+                    "left_gashes": { "fractures": { "network": { "share": 0.64, "bands": { "share": 0.117 } }, "filling": { "opacity": 0.62 } } },
+                    "right_gashes": { "fractures": { "network": { "share": 0.62, "bands": { "share": 0.091 } }, "filling": { "opacity": 0.62 } } }
                 },
                 "inclusions": {
-                    "rudists": { "bodies": { "volume": 0.011, "shape": { "wall": 0.48, "elongation": 0.32, "raggedness": 0.26 }, "grading": { "sieves": [{ "opening": 0.036, "passing": 1 }, { "opening": 0.017, "passing": 0.44 }, { "opening": 0.006 }] } }, "concentration": 0.98 },
+                    "rudists": { "bodies": { "volume": 0.017, "shape": { "wall": 0.48, "elongation": 0.32, "raggedness": 0.26 }, "grading": { "sieves": [{ "opening": 0.036, "passing": 1 }, { "opening": 0.017, "passing": 0.44 }, { "opening": 0.006 }] } }, "concentration": 0.98 },
                     "hash": {
                         "concentration": 0.951,
                         "bodies": {
                             "grading": { "sieves": [{ "opening": 0.012, "passing": 1 }, { "opening": 0.004, "passing": 0.55 }, { "opening": 0.001 }] },
                             "shape": { "elongation": 0.45, "flatness": 0.58, "roundness": 0.72, "raggedness": 0.23 },
-                            "volume": 0.035,
+                            "volume": 0.048,
                             "clustering": { "reach": [0.19, 0.096, 0.21], "contrast": 1.18 }
                         }
                     }
@@ -64,20 +77,56 @@
                 "veins": {
                     "cement": {
                         "fractures": {
-                            "network": { "walls": { "amplitude": 0.003, "wavelength": 0.31, "hurst": 0.71 }, "rounding": 0.006, "division": 0.42, "maturity": 0.94, "aperture": 0.0045, "taper": 0.8, "share": 0.63, "aperture_spread": 1.34, "zoning": 1.1, "zone": 0.5 },
-                            "filling": { "opacity": 0.59, "bead": 0.015, "beading": 0.68, "body": { "color": [0.416, 0.397, 0.36] }, "core": { "color": [0.58, 0.55, 0.49] }, "margin_width": 0.0004 }
+                            "network": {
+                                "walls": { "amplitude": 0.0057, "wavelength": 0.19, "hurst": 0.71 },
+                                "rounding": 0.006,
+                                "division": 0.75,
+                                "maturity": 0.86,
+                                "aperture": 0.0033,
+                                "taper": 0.8,
+                                "share": 0.89,
+                                "aperture_spread": 1.34,
+                                "zoning": 0.91,
+                                "zone": 0.61,
+                                "finest": 0.014,
+                                "turn": 1.04,
+                                "spread": 0.89
+                            },
+                            "filling": { "opacity": 0.52, "bead": 0.015, "beading": 0.68, "body": { "color": [0.416, 0.397, 0.36] }, "core": { "color": [0.58, 0.55, 0.49] }, "margin_width": 0.0004 }
                         }
                     },
                     "venules": {
-                        "width": 0.0029,
-                        "fractures": { "network": { "attitude": { "strike": -0.82 }, "walls": { "amplitude": 0.003, "wavelength": 0.26, "hurst": 0.73 }, "bend": 0.065, "branches": 2, "branch_angle": 0.36, "branch_length": 0.3, "taper": 1.12, "seed": 21, "turn": 0.32 }, "filling": { "opacity": 0.63 } },
-                        "length": 2.38,
-                        "spacing": 0.13
+                        "width": 0.0019,
+                        "fractures": {
+                            "network": {
+                                "attitude": { "strike": -0.82 },
+                                "walls": { "amplitude": 0.003, "wavelength": 0.26, "hurst": 0.73 },
+                                "bend": 0.11,
+                                "branches": 3,
+                                "branch_angle": 0.48,
+                                "branch_length": 0.3,
+                                "taper": 1.12,
+                                "seed": 21,
+                                "turn": 1.03,
+                                "sheets": 3,
+                                "ratio": 0.49,
+                                "arrest": 0.76,
+                                "aperture_spread": 1.2,
+                                "step": 0.0032
+                            },
+                            "filling": { "opacity": 0.63 }
+                        },
+                        "length": 0.61,
+                        "spacing": 0.072
                     },
                     "reddish": {
-                        "fractures": { "network": { "attitude": { "strike": 0.61 }, "walls": { "amplitude": 0.005, "wavelength": 0.31, "hurst": 0.61 }, "bend": 0.073, "branches": 2, "branch_angle": 0.36, "branch_length": 0.3, "taper": 1.12, "seed": 43 }, "filling": { "opacity": 0.39 } },
-                        "length": 2.4,
-                        "width": 0.003
+                        "fractures": {
+                            "network": { "attitude": { "strike": 0.61 }, "walls": { "amplitude": 0.005, "wavelength": 0.31, "hurst": 0.61 }, "bend": 0.073, "branches": 2, "branch_angle": 0.46, "branch_length": 0.32, "taper": 1.12, "seed": 43, "sheets": 3, "ratio": 0.55, "turn": 0.77 },
+                            "filling": { "opacity": 0.39 }
+                        },
+                        "length": 1.63,
+                        "width": 0.0027,
+                        "spacing": 0.24
                     }
                 }
             },
@@ -169,27 +218,58 @@
                     "network": {
                         "fractures": {
                             "network": {
-                                "attitude": { "strike": -0.68 },
-                                "spacing": 0.169,
-                                "length": 0.38,
-                                "finest": 0.081,
+                                "attitude": { "strike": -1.19 },
+                                "spacing": 0.274,
+                                "length": 0.36,
+                                "finest": 0.073,
                                 "walls": { "amplitude": 0.006, "wavelength": 0.21, "hurst": 0.72, "finest": 0.003 },
                                 "rounding": 0.021,
-                                "maturity": 0.87,
-                                "aperture": 0.0075,
+                                "maturity": 0.94,
+                                "aperture": 0.0063,
                                 "taper": 0.65,
-                                "seed": 93,
-                                "turn": 0.89,
-                                "division": 0.41
+                                "seed": 171,
+                                "turn": 1.18,
+                                "division": 0.54,
+                                "bend": 0.16,
+                                "branches": 2,
+                                "branch_angle": 0.46,
+                                "branch_length": 0.54,
+                                "sheets": 2,
+                                "ratio": 0.55,
+                                "zone": 0.43,
+                                "zoning": 0.33,
+                                "share": 0.94
                             },
-                            "filling": { "body": { "color": [0.255, 0.097, 0.042] }, "core": { "color": [0.662, 0.39, 0.159] }, "margin": { "base": "dense", "color": [0.06, 0.027, 0.014] }, "margin_width": 0.0009, "alteration": [0.56, 0.32, 0.28], "alteration_reach": 0.008, "beading": 0.32 }
+                            "filling": {
+                                "body": { "color": [0.295, 0.159, 0.065] },
+                                "core": { "color": [0.75, 0.501, 0.207] },
+                                "margin": { "base": "dense", "color": [0.06, 0.027, 0.014] },
+                                "margin_width": 0.0009,
+                                "alteration": [0.56, 0.32, 0.28],
+                                "alteration_reach": 0.008,
+                                "beading": 0.32,
+                                "opacity": 0.95
+                            }
                         }
                     },
                     "long_veins": {
-                        "width": 0.006,
+                        "width": 0.0068,
                         "spacing": 0.57,
                         "fractures": {
-                            "network": { "attitude": { "strike": 0.33 }, "walls": { "amplitude": 0.007, "wavelength": 0.29, "hurst": 0.76, "finest": 0.003 }, "bend": 0.06, "branches": 3, "branch_angle": 0.36, "branch_length": 0.3, "taper": 0.72, "seed": 94, "turn": 0.42 },
+                            "network": {
+                                "attitude": { "strike": 0.65 },
+                                "walls": { "amplitude": 0.007, "wavelength": 0.29, "hurst": 0.76, "finest": 0.003 },
+                                "bend": 0.127,
+                                "branches": 3,
+                                "branch_angle": 0.36,
+                                "branch_length": 0.3,
+                                "taper": 0.72,
+                                "seed": 94,
+                                "turn": 0.75,
+                                "sheets": 3,
+                                "ratio": 0.46,
+                                "arrest": 0.25
+                            },
                             "filling": { "body": { "color": [0.324, 0.121, 0.044] }, "core": { "color": [0.719, 0.39, 0.13] }, "margin": { "base": "dense", "color": [0.093, 0.027, 0.009] }, "banding": 0.84, "band": 0.002, "bead": 0.044, "beading": 0.34, "feathering": 0.08 }
                         },
                         "length": 2.86
@@ -370,24 +450,39 @@
                 "base": "ming",
                 "minerals": { "dolomite": { "body": { "color": [0.234, 0.253, 0.22] } }, "chlorite": { "body": { "color": [0.063, 0.078, 0.058] } } },
                 "layering": { "attitude": { "strike": 1.73 } },
-                "veils": { "size": 0.008, "stretch": 4, "contrast": 0.73, "hurst": 0.52 },
+                "veils": { "size": 0.008, "stretch": 1.5, "contrast": 0.73, "hurst": 0.52 },
                 "veins": {
                     "hairlines": {
                         "length": 1.9,
-                        "width": 0.017,
-                        "spacing": 0.28,
+                        "width": 0.0062,
+                        "spacing": 0.14,
                         "fractures": {
-                            "network": { "attitude": { "strike": 0.26 }, "walls": { "amplitude": 0.009, "wavelength": 0.4, "hurst": 0.72 }, "bend": 0.049, "branches": 2, "branch_angle": 0.36, "branch_length": 0.3, "taper": 1.12, "seed": 11, "turn": 0.3 },
+                            "network": { "attitude": { "strike": -0.41 }, "walls": { "amplitude": 0.009, "wavelength": 0.4, "hurst": 0.72 }, "bend": 0.049, "branches": 2, "branch_angle": 0.36, "branch_length": 0.3, "taper": 1.12, "seed": 11, "turn": 1.03, "sheets": 3, "ratio": 0.48 },
                             "filling": { "body": { "color": [0.056, 0.048, 0.067] }, "opacity": 0.72, "margin": { "base": "dense", "color": [0.45, 0.447, 0.419] }, "margin_width": 0.0013 }
                         }
                     },
                     "white": {
                         "length": 1.4,
-                        "width": 0.008,
+                        "width": 0.0037,
                         "fractures": {
-                            "network": { "attitude": { "strike": -0.86 }, "walls": { "amplitude": 0.008, "wavelength": 0.36, "hurst": 0.69 }, "bend": 0.19, "branches": 2, "branch_angle": 0.36, "branch_length": 0.3, "taper": 1.12, "seed": 25, "turn": 0.46, "segment": 0.26, "step": 0.011 },
-                            "filling": { "opacity": 0.39 }
-                        }
+                            "network": {
+                                "attitude": { "strike": 0.31 },
+                                "walls": { "amplitude": 0.008, "wavelength": 0.36, "hurst": 0.69 },
+                                "bend": 0.19,
+                                "branches": 2,
+                                "branch_angle": 0.36,
+                                "branch_length": 0.3,
+                                "taper": 1.12,
+                                "seed": 25,
+                                "turn": 0.5,
+                                "segment": 0.26,
+                                "step": 0.011,
+                                "sheets": 3,
+                                "ratio": 0.53
+                            },
+                            "filling": { "opacity": 0.53 }
+                        },
+                        "spacing": 0.28
                     }
                 },
                 "strata": { "marble": { "content": [0.185, 0, 0] } }
@@ -657,7 +752,7 @@
                 "stage": "material_rock",
                 "base": "white_marble",
                 "minerals": { "calcite": { "body": { "color": [0.759, 0.673, 0.555] } }, "impurity": { "body": { "color": [0.51, 0.448, 0.384] } } },
-                "mottle": { "size": 0.44, "stretch": 1.24, "contrast": 0.39, "hurst": 0.52 },
+                "mottle": { "size": 0.44, "stretch": 1.24, "contrast": 0.27, "hurst": 0.52 },
                 "veils": { "size": 0.08, "stretch": 1.2, "contrast": 0.17, "hurst": 0.52 },
                 "veins": [
                     {
@@ -665,57 +760,76 @@
                         "base": "net",
                         "fractures": {
                             "network": {
-                                "attitude": { "strike": -0.81, "lean": 0.05 },
-                                "walls": { "amplitude": 0.0064, "wavelength": 0.55, "hurst": 0.69 },
-                                "bend": 0.051,
+                                "attitude": { "strike": -0.94, "lean": 0.05 },
+                                "walls": { "amplitude": 0.012, "wavelength": 0.37, "hurst": 0.69 },
+                                "bend": 0.072,
                                 "branches": 2,
-                                "branch_angle": 0.36,
-                                "branch_length": 0.3,
+                                "branch_angle": 0.68,
+                                "branch_length": 0.32,
                                 "taper": 1.12,
-                                "seed": 61,
-                                "turn": 0.17,
-                                "aperture_spread": 0.82,
+                                "seed": 33,
+                                "turn": 0.545,
+                                "aperture_spread": 0.32,
                                 "sheets": 2,
-                                "spacing": 0.677,
-                                "length": 1.15,
+                                "spacing": 0.88,
+                                "length": 1.38,
                                 "depth": 0.9,
-                                "finest": 0.32,
+                                "finest": 0.405,
                                 "rounding": 0.027,
-                                "division": 0.297,
-                                "aperture": 0.042,
-                                "maturity": 0.72,
-                                "bias": 0.65
+                                "division": 0.13,
+                                "aperture": 0.076,
+                                "maturity": 0.88,
+                                "bias": 0.65,
+                                "ratio": 0.46,
+                                "zoning": 0.42,
+                                "share": 1
                             },
                             "filling": {
                                 "base": "streaked_calcite",
-                                "body": { "color": [0.364, 0.224, 0.116] },
-                                "core": { "color": [0.706, 0.548, 0.388] },
-                                "margin": { "color": [0.206, 0.13, 0.087] },
-                                "band": 0.004,
-                                "banding": 0.73,
+                                "body": { "color": [0.472, 0.303, 0.17] },
+                                "core": { "color": [0.85, 0.78, 0.69] },
+                                "margin": { "color": [0.118, 0.085, 0.06] },
+                                "band": 0.009,
+                                "banding": 0.83,
                                 "asymmetry": 0.86,
-                                "fade": 0.017,
+                                "fade": 0.005,
                                 "feathering": 0.27,
-                                "margin_width": 0.00286,
+                                "margin_width": 0.009,
                                 "alteration": [0.661, 0.418, 0.242],
-                                "alteration_strength": 0.45,
-                                "alteration_reach": 0.043,
-                                "opacity": 0.91
+                                "alteration_strength": 0.32,
+                                "alteration_reach": 0.032,
+                                "opacity": 0.94,
+                                "beading": 0.045,
+                                "bead": 0.093
                             }
                         }
                     },
                     {
                         "name": "threads",
                         "base": "wide_veins",
-                        "width": 0.021,
-                        "spacing": 0.841,
+                        "width": 0.012,
+                        "spacing": 0.42,
                         "fractures": {
-                            "network": { "attitude": { "strike": -0.29 }, "walls": { "amplitude": 0.009, "wavelength": 0.31, "hurst": 0.61 }, "bend": 0.19, "branches": 2, "branch_angle": 0.36, "branch_length": 0.3, "taper": 1.12, "seed": 67, "sheets": 2, "turn": 0.12 },
-                            "filling": { "body": { "base": "clouded_calcite", "color": [0.178, 0.136, 0.098] }, "opacity": 0.91, "fade": 0.006, "asymmetry": 0.53 }
+                            "network": {
+                                "attitude": { "strike": -0.91 },
+                                "walls": { "amplitude": 0.0035, "wavelength": 0.31, "hurst": 0.61 },
+                                "bend": 0.19,
+                                "branches": 2,
+                                "branch_angle": 0.41,
+                                "branch_length": 0.34,
+                                "taper": 1.12,
+                                "seed": 67,
+                                "sheets": 2,
+                                "turn": 0.36,
+                                "ratio": 0.51,
+                                "arrest": 0.32
+                            },
+                            "filling": { "body": { "base": "clouded_calcite", "color": [0.169, 0.15, 0.128] }, "opacity": 0.51, "fade": 0.006, "asymmetry": 0.53 }
                         },
-                        "length": 1.26
+                        "length": 1.43
                     }
-                ]
+                ],
+                "strata": { "marble": { "lamination": 0.17 } }
             },
             { "stage": "material_abrasion", "base": "polished" }
         ]
@@ -725,18 +839,19 @@
         "reference": "Marble 01_Poly Haven",
         "width": 1.5,
         "formed": [
-            { "stage": "material_units", "base": "random_ashlar", "size": [0.48, 0.32], "joint": [0.002, 0.002] },
+            { "stage": "material_units", "base": "wall_tile", "size": [0.43, 0.33], "joint": [0.003, 0.003], "bond": { "base": "running", "divisions": { "stretchers": { "scatter": [0.43, 0, 0] }, "lapped": { "scatter": [0.43, 0, 0] } } }, "turns": 1, "depth": 0.009 },
             {
                 "stage": "material_rock",
                 "base": "white_marble",
-                "minerals": { "calcite": { "body": { "color": [0.56, 0.495, 0.37] } }, "impurity": { "body": { "color": [0.313, 0.248, 0.158] } } },
-                "veils": { "size": 0.005, "stretch": 1.13, "contrast": 0.14, "hurst": 0.36 },
+                "minerals": { "calcite": { "body": { "color": [0.62, 0.501, 0.326] } }, "impurity": { "body": { "color": [0.313, 0.248, 0.158] } } },
+                "veils": { "size": 0.012, "stretch": 1.2, "contrast": 0.72, "hurst": 0.36 },
                 "veins": [],
-                "variety": 0.51,
-                "mottle": { "contrast": 0.19 }
+                "variety": 0.23,
+                "mottle": { "contrast": 0.31 },
+                "strata": { "marble": { "lamination": 0.064, "content": [0.13, 0, 0], "grain": { "size": 0.0011, "shade": 0.2 } } }
             },
             { "stage": "material_abrasion", "base": "polished" },
-            { "stage": "material_pointing", "base": "lime" }
+            { "stage": "material_pointing", "base": "cement", "joint": { "recess": 0.0011 } }
         ]
     }
 ]
