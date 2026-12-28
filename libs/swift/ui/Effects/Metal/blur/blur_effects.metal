@@ -89,7 +89,7 @@ struct Blur_surface {
         const float lod = metal::min(frame.max_lod, 0.5F * metal::log2(metal::max(1.0F, (variance + box_variance) / (spline_variance + box_variance))));
         const uint lower = uint(lod);
         const float2 interval = texel();
-        const float2 axis(interval < interval.yx);
+        const float2 axis = metal::select(float2(0.0F), float2(1.0F), interval < interval.yx);
         const float ratio = metal::min(interval.x, interval.y) / frame.pixel_length;
         const float residual = radius * metal::sqrt(metal::saturate(1.0F - ratio * ratio));
         const bool stretched = interval.x != interval.y && residual > 0.0F && metal::all(texture_extent(input) > 1U);
