@@ -150,6 +150,9 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(pattern) material_units {
 
     auto module(const Pattern_period period) const -> struct Unit_module;
 
+    MEANING("Brick of a ring, standing as proud as its kind and out of the lots of that") auto voussoir(
+        const Placed_zone zone, const uint index, const Zone_rings rings, const uint ring, const uint number, const uint count, const uint brick) const -> struct Unit_place;
+
     MEANING("Section of the kind of that name") auto molding(const uint kind) const -> field_section { return row_at(bond.kinds, row_named<&material_unit_kind::name>(bond.kinds, kind) + 1U).section; }
 
     auto zone(const uint index, const material_unit_object wall, const float2 from, const float2 near, const struct Unit_module grid) const -> Placed_zone;
@@ -345,6 +348,8 @@ private:
         metal::packed_float4 set_out
             MEANING("Low and high corner of its place with half of each joint, infinite where the wall ends and empty where its sides are not square to its courses"){0.0F, 0.0F, 0.0F, 0.0F};
         bool quoin MEANING("Laid at a corner, where both walls find it in its own frame alone") = false;
+        float thickness MEANING("Of the ring it stands in, 0 for one outside a ring") = 0.0F;
+        Dual<2> outward MEANING("Meters out from the middle of that ring, whose section follows its curve") = 0.0F;
     };
 
     struct Unit_pair {
@@ -508,9 +513,10 @@ public:
         const Dual<2> arris = arris_fall(found.turn, plane_axis(local, float2(1.0F, 0.0F)), along);
         const Dual<2> leaned = plane_axis(local, units.lap * float2(1.0F, -1.0F) + pose.lean) + pose.proud - arris;
         const bool fronted = lanes.x == 0 && lanes.y == 1;
-        const field_section molded = found.address[2] != material_leaf_voussoir ? units.molding(found.own.kind) : field_section{};
-        const float tall = 2.0F * spanned(axes, half_extent).y;
-        const Dual<2> fallen = molded.stated() && lanes.y != 2 ? molded(plane_axis(local, float2(0.0F, 1.0F)), tall) : Dual<2>();
+        const field_section molded = units.molding(found.own.kind);
+        const bool ringed = found.thickness > 0.0F;
+        const float tall = ringed ? found.thickness : 2.0F * spanned(axes, half_extent).y;
+        const Dual<2> fallen = molded.stated() && lanes.y != 2 ? molded(ringed ? found.outward : plane_axis(local, float2(0.0F, 1.0F)), tall) : Dual<2>();
         const Dual<2> face = fronted ? leaned * visible + hidden(leaned, 1.0F, visible) + found.rise + fallen : Dual<2>();
         const auto carved = [&] {
             const int deep = lanes.x == 2 ? 0 : 1;
@@ -519,7 +525,7 @@ public:
             const Dual<2> past = -(level + found.rise) - abs(square.along(float3(0.0F, 0.0F, 1.0F)));
             return front <= finest_relief ? past * metal::rsqrt(metal::max(metal::length_squared(metric_relief(at, past).slope), 1.0F)) : Dual<2>(-INFINITY);
         };
-        const Dual<2> gone = molded.stated() && !fronted ? carved() : Dual<2>(-INFINITY);
+        const Dual<2> gone = molded.stated() && !fronted && !ringed ? carved() : Dual<2>(-INFINITY);
         const float3 whole(2.0F * half_extent, found.depth);
         const uint facing = side_in_view(metal::abs(square.normal()));
         const float2 shown = facing == 0U ? whole.xy : facing == 1U ? whole.zy : whole.xz;
@@ -798,8 +804,9 @@ public:
                 const uint count = cut.rings.voussoirs(ring, found.turned);
                 const float step = found.length / float(count);
                 const float2 joint(units.bond.between(zone.rings.first[ring].joint, units.joint).width);
-                const float inner = cut.rings.built(ring, found.along.value);
-                const float share = safe_div(found.outward.value - inner, cut.rings.built(ring + 1U, found.along.value) - inner);
+                const Dual<2> soffit = cut.rings.built(ring, found.along);
+                const Dual<2> back = cut.rings.built(ring + 1U, found.along);
+                const float share = safe_div(found.outward.value - soffit.value, back.value - soffit.value);
                 const int nearest = int(metal::clamp(metal::floor(found.along.value / step), 0.0F, float(count - 1U)));
                 return fold(Steps<6U>(), before, [&](const uint visit, const Unit_pair last) __attribute__((always_inline)) {
                     const int next = nearest + int(visit / 2U) - 1;
@@ -808,8 +815,13 @@ public:
                     const uint brick = bricks[visit % 2U];
                     const bool once = (zone.closed != 0U ? visit / 2U < count : next == int(voussoir)) && (visit % 2U == 0U || bricks.y != bricks.x);
                     const Unit_wedge wedge = cut.rings.brick(ring, voussoir, count, brick, grid.tile.stated);
-                    const Unit_place unit{.address = cut.rings.address(own.apart(index), ring, voussoir, count, brick), .zone = own.numbered(index)};
-                    return once && near(wedge.middle, wedge.half_box) ? last.met(contact(unit, cut.rings.kind(ring, voussoir, count), wedge, joint, -INFINITY, zone.rings.first[ring].joint)) : last;
+                    const Unit_place unit = units.voussoir(own, index, cut.rings, ring, voussoir, count, brick);
+                    const auto laid = [&] {
+                        return with<&Unit_contact::thickness, &Unit_contact::outward>(contact(unit, cut.rings.kind(ring, voussoir, count), wedge, joint, -INFINITY, zone.rings.first[ring].joint),
+                            back.value - soffit.value,
+                            found.outward - 0.5F * (soffit + back));
+                    };
+                    return once && near(wedge.middle, wedge.half_box) ? last.met(laid()) : last;
                 });
             };
             const Unit_pair pair = cut.band.value < margin ? fold(Steps<field_rows_limit>(zone.rings.count), held.pair, ringed) : held.pair;
@@ -929,6 +941,11 @@ inline auto material_units::batch(const material_lot_rows from, const uint eleme
 [[gnu::always_inline]] inline auto material_units::batched(const Surface_state held) const -> Unit_identity {
     const Unit_draw drawn = batch(lots, held.unit.own.element, named(held.object.object, held.object.instance), float3(held.unit.center).xy / pitch() - 0.5F, held.period.length);
     return with<&Unit_identity::lot, &Unit_identity::standing>(held.unit.own, drawn.lot, drawn.standing);
+}
+
+inline auto material_units::voussoir(const Placed_zone zone, const uint index, const Zone_rings rings, const uint ring, const uint number, const uint count, const uint brick) const -> Unit_place {
+    const uint kind = row_named<&material_unit_kind::name>(bond.kinds, rings.kind(ring, number, count)) + 1U;
+    return {.address = rings.address(zone.apart(index), ring, number, count, brick), .kind = kind, .zone = zone.numbered(index), .projection = row_at(bond.kinds, kind).projection};
 }
 
 MEANING("Corner a unit stands at, 0 for none") [[gnu::always_inline]] inline auto material_units::quoin(const int4 place, const material_unit_object wall) const -> uint {
