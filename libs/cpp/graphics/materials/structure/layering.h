@@ -310,12 +310,6 @@ struct Strata_point {
 
     auto position() const -> float3 { return origin + float3(along.value, depth.value, strike.value); }
 
-    auto lattice(const float3 pitch) const -> Lattice<3> {
-        const float3 local(along.value, depth.value, strike.value);
-        const float3 first = metal::floor(origin / pitch);
-        return Lattice<3>::at(first).shifted((metal::fma(-first, pitch, origin) + local) / pitch);
-    }
-
     auto place() const -> Place<3, 3, true> { return {{{{along + origin.x, depth + origin.y, strike + origin.z}}}, pixel, int3(0), 0U, 0U}; }
 
     auto surface(const uint field) const -> Place<2, 3, true> { return {{{{along + origin.x, strike + origin.z}}}, pixel, int2(0), field, 0U}; }

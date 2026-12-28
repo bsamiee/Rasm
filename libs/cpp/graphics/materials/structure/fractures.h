@@ -47,11 +47,9 @@ typedef struct SUBJECT(pattern) material_fracture_filling {
     float alteration_scaling PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Exponent of its reach and strength against the opening of a generation over that of the oldest, 0 for walls altered alike")
         USUAL(0.0F, 1.5F);
     float open PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the section left empty above the filling, 0 filled to the face and 1 an open crack");
-    float adhesion PARAMETER(parameter_unit_one,
-        0.0F,
-        4.0F,
-        "Toughness of the filling where it holds the walls, over that of the body. A later crack runs on through it from a quarter up, and ends on it below that, as on soot, silt, snow or a soft "
-        "sealant") USUAL(0.0F, 1.0F);
+    float adhesion PARAMETER(
+        parameter_unit_one, 0.0F, 4.0F, "Toughness of its hold on the walls over that of the body. A later crack ends on it below a quarter, as on soot, and runs on through it above")
+        USUAL(0.0F, 1.0F);
     float clarity PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Depth below the surface at which a filling still shows through its host");
     float batter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the opening its sloping walls take");
     float feathering PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Share of the opening over which the bands split around slivers of the host");
@@ -547,15 +545,9 @@ inline auto material_fracture_network::spaced(const float scale) const -> materi
     const auto rougher =
         with<&material_roughness::amplitude, &material_roughness::wavelength, &material_roughness::finest>(walls, scale * walls.amplitude, scale * walls.wavelength, scale * walls.finest);
     const auto wider = with<&material_patches::size, &material_patches::finest, &material_patches::border>(bands, scale * bands.size, scale * bands.finest, scale * bands.border);
-    return with<&material_fracture_network::walls,
-        &material_fracture_network::bands,
-        &material_fracture_network::spacing,
-        &material_fracture_network::length,
-        &material_fracture_network::depth,
-        &material_fracture_network::finest,
-        &material_fracture_network::step,
-        &material_fracture_network::segment,
-        &material_fracture_network::fringe>(*this, rougher, wider, scale * spacing, scale * length, scale * depth, scale * finest, scale * step, scale * segment, scale * fringe);
+    const auto apart = with<&material_fracture_network::spacing, &material_fracture_network::length, &material_fracture_network::depth>(*this, scale * spacing, scale * length, scale * depth);
+    const auto finer = with<&material_fracture_network::finest, &material_fracture_network::step, &material_fracture_network::segment>(apart, scale * finest, scale * step, scale * segment);
+    return with<&material_fracture_network::walls, &material_fracture_network::bands, &material_fracture_network::fringe>(finer, rougher, wider, scale * fringe);
 }
 
 [[gnu::always_inline]] inline auto Fracture_frame::of(const material_fractures& cracks, const Fracture_ground ground, const float depth, const float footprint, const Dual<2> scale) -> Fracture_frame {

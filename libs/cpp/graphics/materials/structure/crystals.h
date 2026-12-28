@@ -394,16 +394,17 @@ private:
                 const float share = phase.population.share;
                 const float single = drawn(phase);
                 const auto weight = share * enriched(phase.population.affinity, richness);
-                return with<&Generation::share, &Generation::finest, &Generation::raggedness, &Generation::apart, &Generation::hidden, &Generation::richness, &Generation::last, &Generation::fine>(
-                    held,
-                    held.share + share,
-                    share > 0.0F ? metal::min(held.finest, phase.habit.size) : held.finest,
-                    metal::max(held.raggedness, phase.habit.raggedness),
-                    held.apart + single * weight.value,
-                    held.hidden + float(single <= 0.0F) * weight.value,
-                    held.richness + weight,
-                    held.last + 1U,
-                    share > 0.0F && single < 1.0F ? held.last + 1U : held.fine);
+                return Generation{
+                    .share = held.share + share,
+                    .finest = share > 0.0F ? metal::min(held.finest, phase.habit.size) : held.finest,
+                    .raggedness = metal::max(held.raggedness, phase.habit.raggedness),
+                    .apart = held.apart + single * weight.value,
+                    .hidden = held.hidden + float(single <= 0.0F) * weight.value,
+                    .richness = held.richness + weight,
+                    .first = first,
+                    .last = held.last + 1U,
+                    .fine = share > 0.0F && single < 1.0F ? held.last + 1U : held.fine
+                };
             },
             [&](const Generation held) { return phases(held.last).generation == order; });
         const bool confluent = kin.last == count && crystals.confluent != 0U;
