@@ -4,6 +4,7 @@ using System.Numerics;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Masks;
@@ -156,4 +157,17 @@ public sealed record Ghosts(
             from narrow in Bokeh.Uniform(bright, context.Extent, new BokehShape(Aperture), new VaryingNumber(radius), WrapMode.Black)
             from wide in Copies is 1 || Spread is 1f ? narrow : Bokeh.Uniform(bright, context.Extent, new BokehShape(Aperture), new VaryingNumber(radius * Spread), WrapMode.Black)
             select Some<EffectResult>(new EffectResult.Layer(new Picture.Filtered(narrow, new ImageFilter.Ghosts(wide, Copies, First, Last, Modulation, ColorShift))) { AddsLight = true });
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+internal static class Glare {
+    internal static Picture Bright(Picture input, float threshold, float knee, Seq<Mask> from) {
+        Picture light = new Picture.Positional(input, new PositionalOperation.BrightPass(threshold, knee));
+        return from.IsEmpty ? light : BlendingMode.Normal.Composite(light, light.Opaque, 1f, from, AlphaComposition.DestIn);
+    }
+
+    internal static Picture Dirt(Picture light, Picture texture, float gain)
+        => BlendingMode.Multiply.Composite(
+            light.Opaque, new Picture.Point(texture.Opaque, new ColorTransform.Affine(Matrix4x4.CreateScale(gain) with { Translation = Vector3.One })), 1f, []);
 }
