@@ -158,8 +158,7 @@ struct Grip_replacement {
     }
 
     auto installed(bool copy, std::invocable<const CRhinoObject&> auto restore) -> std::optional<rhino_status> {
-        const auto document = values::document_of(source.document);
-        return document && !document->get().IsClosing() ? installed(document->get(), copy, restore) : std::optional{rhino_status_missing};
+        return values::open_document(source.document).transform([&](CRhinoDoc& document) { return installed(document, copy, restore); }).value_or(std::optional{rhino_status_missing});
     }
 
 private:

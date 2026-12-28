@@ -907,11 +907,7 @@ auto handle_mouse_down(
     };
     const auto pressed = acceptable && vacate(overlay, now) && hit ? overlay.part_of(hit->target) : std::nullopt;
     std::ranges::for_each(pressed, [&](const Held_part& held) {
-        const auto live_document = [model] {
-            auto* const found = CRhinoDoc::FromRuntimeSerialNumber(model);
-            return borrowed(found != nullptr && !found->IsClosing() ? found : nullptr);
-        };
-        std::ranges::for_each(live_document(), [&](CRhinoDoc& live) {
+        return values::open_document(model).and_then([&](CRhinoDoc& live) {
             take_focus(overlay, live, held.part(), CRhinoUserInterfaceObject::FocusReason::Pointer, now, serial);
             return build_from(
                 [&](CRhinoDoc& document, const CRhinoViewport& viewport) {
@@ -921,7 +917,7 @@ auto handle_mouse_down(
                                        && !magic_enum::enum_flags_test(current->rows->presence, rhino_presence_flags_hidden) && (!hit->pictured || hit->target.defined == current->defined);
                     return require(keeps, values::Rhino_error::declined).and_then([&] { return act(*current, document, viewport); });
                 },
-                present(live_document(), values::Rhino_error::declined),
+                values::open_document(model),
                 present(viewport::viewport_of(serial), values::Rhino_error::declined));
         });
     });
