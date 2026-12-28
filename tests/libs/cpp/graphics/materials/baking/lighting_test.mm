@@ -235,6 +235,34 @@ TEST_CASE("A sun drawn into a panorama leaves it as a lamp, with the light it ha
     CHECK_THAT(lit(60, 0)[0], WithinRel(std::numbers::pi_v<float> * aeronet_sun_over_sky, 0.05F));
 }
 
+TEST_CASE("Frost leaves the same clay pattern in a camera view and in a whole tile bake", "[gpu][materials][lighting]") {
+    const auto design = GENERATE("material_fired_clay/weathered_clamp+material_frost_damage/soft_brick", "material_fired_clay/weathered_clamp+failed_gutter");
+    CAPTURE(design);
+    const Bench bench;
+    const auto program = checked(bench.library.program(checked(bench.library.chain(design))));
+    constexpr test::material::Region tile{.texel = 1.0F / 128, .width = 64, .height = 64};
+    constexpr float width = tile.width * tile.texel;
+    constexpr float flat = 0;
+    const auto rows =
+        checked(bench.gpu.texture(MTLSizeMake(tile.width, tile.height, 1U), MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite, {}, {.slices = material_texel_rows}));
+    checked(test::material::bake(*program, tile, rows));
+    const shading_light sun{.shape = shading_light_shape_distant, .center = {.x = 1, .y = 0, .z = 1}, .angular_radius = 0.02F, .radiance = {.x = 1, .y = 1, .z = 1}};
+    const auto room = bench.lighting({.lights = {.first = &sun, .count = 1U}, .backdrop = {.horizon_width = 0.1F, .softbox_width = 0.1F}});
+    auto shot = shot_from(simd_float3{0, 0, 1}, 0.5F * Bench::side * tile.texel, 1);
+    shot.sampling.method = material_method_shaded;
+    shot.centered = 1;
+    const auto lit = [&](const material_surface& surface) { return bench.lit(shape_of(material_form_plane, surface, width), *room, shot); };
+    const auto baked = lit({.rows = rows, .row_mask = tile.row_mask, .depth = &flat});
+    const auto seen = lit({.program = program.get(), .texels = tile.width, .depth = &flat});
+    const auto red = [](const auto& pixel) static { return double{pixel[0]}; };
+    const auto sum = [&](auto term) { return std::ranges::fold_left(std::views::indices(baked.size()) | std::views::transform(term), 0.0, std::plus{}); };
+    const double mean = sum([&](std::size_t at) { return red(baked[at]); }) / static_cast<double>(baked.size());
+    const double contrast = sum([&](std::size_t at) { return std::abs(red(baked[at]) - mean); });
+    const double difference = sum([&](std::size_t at) { return std::abs(red(baked[at]) - red(seen[at])); });
+    REQUIRE(contrast > 0.01 * mean * static_cast<double>(baked.size()));
+    CHECK(difference < 0.5 * contrast);
+}
+
 TEST_CASE("Every view shows a formed material, traced or shaded, and a picture its shots cannot share is refused", "[gpu][materials][lighting]") {
     const std::array views{material_view_face, material_view_grazing, material_view_close, material_view_corner};
     const auto method = GENERATE(material_method_traced, material_method_shaded);
