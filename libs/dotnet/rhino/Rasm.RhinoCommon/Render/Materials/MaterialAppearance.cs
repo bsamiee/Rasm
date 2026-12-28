@@ -2,6 +2,7 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Content;
 using Rhino;
+using Rhino.DocObjects;
 using Rhino.Render;
 
 namespace Rasm.RhinoCommon.Render.Materials;
@@ -16,6 +17,8 @@ public interface IAppearanceContent {
     public IO<Unit> Prepare();
 
     public IO<RenderMaterial> Physical(RhinoDoc doc, RenderTexture.TextureGeneration textures);
+
+    public Seq<IO<Material>> Simulated(RhinoDoc doc, MaterialAppearance stated);
 }
 
 public abstract record MaterialAppearance {
@@ -28,6 +31,9 @@ public abstract record MaterialAppearance {
     public abstract IO<Unit> Write(RenderMaterial material);
 
     public abstract MaterialAppearance Mapped(int channel, Option<UnitsNet.Length> width);
+
+    public virtual Seq<IO<Material>> Simulated(RhinoDoc doc)
+        => [Contents.Pending(Create(doc)).Bind(static content => Scopes.Acquired(Calls.Of(() => content.ToMaterial(RenderTexture.TextureGeneration.Allow)))).OnMainThread];
 
     public static implicit operator MaterialAppearance(RenderMaterial material) => new StoredMaterial(material);
 

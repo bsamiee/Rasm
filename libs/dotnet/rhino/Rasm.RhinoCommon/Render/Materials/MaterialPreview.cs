@@ -8,7 +8,6 @@ using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
-using Rhino.Render;
 
 namespace Rasm.RhinoCommon.Render.Materials;
 
@@ -63,28 +62,22 @@ public sealed class MaterialPreview {
             None: () => Scopes.Clear(_work) >> Scopes.Clear(_drawn)).Scoped(Some(_scope));
 
     private IO<Unit> Drawn(Request request)
-        => from stated in request.Appearance is StoredMaterial { Content: IAppearanceContent held } ? held.Appearance : IO.pure(request.Appearance)
+        => from content in IO.lift(() => request.Appearance is StoredMaterial { Content: IAppearanceContent stored } ? Some(stored) : None)
+           from stated in content.Match(Some: static stored => stored.Appearance, None: () => IO.pure(request.Appearance))
            let placement = request.Placement.Map(static place => place.OnMesh)
            let shown = placement.Map(place => place.Applied(stated, channel: 1)).IfNone(stated)
-           from drawn in shown switch {
-               MaterialFinish finish => Seq(MaterialDetail.Moving, MaterialDetail.Resting).IterM(detail =>
-                   MaterialBake.Of(finish, detail, Some(_document)).Bind(bake => Replaced(request, shown, placement, Some(bake)))),
-               _ => Replaced(request, shown, placement, None),
-           }
+           from drawn in content.Match(Some: stored => stored.Simulated(_document, shown), None: () => shown.Simulated(_document))
+               .IterM(stage => stage.Bind(surface => Replaced(request, shown, placement, surface)))
            select unit;
 
-    private IO<Unit> Replaced(Request request, MaterialAppearance appearance, Option<MaterialPlacement> placement, Option<MaterialBake> bake)
+    private IO<Unit> Replaced(Request request, MaterialAppearance appearance, Option<MaterialPlacement> placement, Material simulated)
         => when(IO.lift(() => _requested.Value == Some(request)),
-            Scopes.Replace(_drawn, Worn(request.Target, appearance, placement, bake)).Map(unit).Scoped(Some(_scope))).As().OnMainThread;
+            Scopes.Replace(_drawn, Worn(request.Target, appearance, placement, simulated)).Map(unit).Scoped(Some(_scope))).As().OnMainThread;
 
-    private IO<HashSet<Guid>> Worn(MaterialTarget target, MaterialAppearance appearance, Option<MaterialPlacement> placement, Option<MaterialBake> bake)
+    private IO<HashSet<Guid>> Worn(MaterialTarget target, MaterialAppearance appearance, Option<MaterialPlacement> placement, Material simulated)
         => from reached in target.Reached(_document)
            from mapping in placement.Traverse(place => place.Mapping(appearance.Repeat, _document.ModelUnits, channel: 1)).As().Map(static found => found.Bind(identity))
-           from surface in appearance switch {
-               MaterialFinish finish => use(static () => new Material()).Bind(made => IO.lift(() => bake.Iter(held => ignore(held.Written(made, _document, finish)))).Map(_ => made)),
-               _ => Contents.Pending(appearance.Create(_document)).Bind(static content =>
-                   Scopes.Acquired(Calls.Of(() => content.ToMaterial(RenderTexture.TextureGeneration.Allow)))),
-           }
+           from surface in use(() => new Material(simulated))
            from shading in use(() => new DisplayMaterial(surface))
            let whole = reached.Filter(row => mapping.IsNone && row.Faces.IsEmpty && row.Within.IsNone).Map(static row => row.Object.Id).Distinct().Strict()
            from figures in reached.Filter(row => mapping.IsSome || !row.Faces.IsEmpty || row.Within.IsSome).MapM(row => Shaded(row, shading, mapping))
