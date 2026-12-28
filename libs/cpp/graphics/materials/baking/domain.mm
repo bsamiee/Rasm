@@ -55,12 +55,14 @@ auto map_mask(Recorder& recorder, const material_outline& outline) -> Placement_
     const MTLTextureSwizzleChannels channels{.red = static_cast<MTLTextureSwizzle>(MTLTextureSwizzleRed + outline.channel)};
     const id<MTLTexture> mask = recorder.storing.kept([&] { return scheduling::required(levels_of(borrowed(outline.mask), 0U, 1U, channels), "the mask has no view of its channel"); });
     const imaging_outline drawn{.domain = recorder.domain.relief, .boundary = {.level = level}};
-    const auto edges = recorder.run<imaging_outline_plan>(drawn,
+    const auto edges = recorder.run(imaging_outline_plan,
+        drawn,
         raster,
         {{imaging_outline_role_mask, mask}, {imaging_outline_role_coverage, borrowed(bounds.positions)}, {imaging_outline_role_charts, borrowed(bounds.charts)}},
         {{imaging_outline_role_distance, nil}});
     const auto search = region_search(recorder.domain, {.low = level, .high = INFINITY, .diagonal = outline.diagonal, .capacity = outline.capacity});
-    const auto found = recorder.run<imaging_regions_plan>(search,
+    const auto found = recorder.run(imaging_regions_plan,
+        search,
         raster,
         {{imaging_region_role_values, mask}, {imaging_region_role_elements, borrowed(bounds.charts)}, {imaging_region_role_coverage, borrowed(bounds.positions)}},
         {{imaging_region_role_numbers, nil}, {imaging_region_role_regions, nil}});
@@ -80,7 +82,7 @@ auto heights_from(Recorder& recorder, id<MTLTexture> normals, const Relief_relax
     const auto& [texel, across, down] = recorder.domain.relief;
     const simd_float2 extent{static_cast<float>(normals.width), static_cast<float>(normals.height)};
     const imaging_relief asked{.domain = {.texel_size = recorder.domain.size() / extent, .across = across, .down = down}, .relaxation = relaxation};
-    return recorder.run<imaging_relief_plan>(asked, MTLSizeMake(normals.width, normals.height, 1U), {{imaging_relief_role_normals, normals}}, {{imaging_relief_role_heights, nil}})
+    return recorder.run(imaging_relief_plan, asked, MTLSizeMake(normals.width, normals.height, 1U), {{imaging_relief_role_normals, normals}}, {{imaging_relief_role_heights, nil}})
         .texture(imaging_relief_role_heights);
 }
 
