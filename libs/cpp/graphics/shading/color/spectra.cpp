@@ -69,9 +69,9 @@ auto primaries(float wavelength) -> simd_float3 {
 }
 
 auto visible(const shading_lamp& lamp) -> float {
-    constexpr auto samples = shading_spectrum_samples_visible;
-    constexpr auto observer = shading_spectrum_observer_cie_1931;
-    constexpr float step = (samples.longest - samples.shortest) / static_cast<float>(samples.count);
+    const auto& samples = shading_spectrum_samples_visible;
+    const auto& observer = shading_spectrum_observer_cie_1931;
+    const float step = (samples.longest - samples.shortest) / static_cast<float>(samples.count);
     return std::ranges::fold_left(std::views::indices(samples.count), 0.0F, [&](float sum, std::uint32_t index) {
         const float wavelength = samples.shortest + step * (static_cast<float>(index) + samples.offset);
         const auto curves = std::span{observer.matching};
@@ -91,7 +91,7 @@ auto shading_lamp_response(float temperature, std::size_t count, const float* _N
         std::ranges::copy(columns, borrowed(colors, columns.size()).begin());
     });
     const float level = temperature > 0.0F ? visible(lamp) : 1.0F;
-    constexpr auto rgb = shading_color_gamut_rec709.to_xyz;
+    const auto& rgb = shading_color_gamut_rec709.to_xyz;
     const simd_float3 weights = simd_float3{rgb.c0.y, rgb.c1.y, rgb.c2.y} / (level > 0.0F ? level : 1.0F);
     const auto power = [&](float wavelength) {
         const float energy = shading_lamp_power(lamp, wavelength);
