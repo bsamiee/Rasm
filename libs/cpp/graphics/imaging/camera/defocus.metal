@@ -466,7 +466,6 @@ static inline auto gather_defocus_layers(const metal::texture2d<float, metal::ac
     const float4 half_texels = 2.0F * spread * float(fine.get_height());
     const float4 sharp = metal::exp2(-half_texels * half_texels);
     const auto enlarged = [&](const metal::texture2d<float, metal::access::sample> level) { return cubic_bspline(level, uv * float2(texture_extent(level))); };
-    const auto enlarged = [&](const metal::texture2d<float, metal::access::sample> level) { return cubic_bspline(level, uv * float2(texture_extent(level))); };
     const auto focused = [&] {
         const float4 front = own >= 0.0F && !metal::is_null_texture(foreground) ? enlarged(foreground) : float4(0.0F);
         return front + (1.0F - front.a) * source.read(position);

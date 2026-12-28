@@ -8,6 +8,7 @@
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
+#include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
 #include "paint.h"
 

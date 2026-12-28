@@ -7,6 +7,7 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/surfaces/substances.h"
 #ifdef __METAL_VERSION__
+#include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
 #else
 #include "graphics/scheduling/plan.h"
