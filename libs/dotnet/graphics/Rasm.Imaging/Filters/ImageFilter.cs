@@ -54,7 +54,6 @@ public closed record ImageFilter {
     public sealed record Correlation(int Width, int Height, ImmutableArray<float> Weights, WrapMode Border) : ImageFilter;
     public sealed record Box(int Width, int Height) : ImageFilter;
     public sealed record Integral(bool Squares) : ImageFilter;
-    public sealed record Slopes(float Reach = 1f) : ImageFilter;
     public sealed record AdaptiveSharpen(float Amount, float Radius, float Onset, float Ceiling, Gamut Working) : ImageFilter;
     public sealed record Dilate(int Width, int Height, ImmutableArray<float> Probe) : ImageFilter;
     public sealed record Crop(Rectangle Region) : ImageFilter;
@@ -62,7 +61,6 @@ public closed record ImageFilter {
     public sealed record Residual(Picture Reference, Picture Estimate) : ImageFilter;
     public sealed record Transpose : ImageFilter;
     public sealed record CumulativeSum(int Axis, bool Exclusive) : ImageFilter;
-    public sealed record RowMinimum : ImageFilter;
     public sealed record NormalScores : ImageFilter;
     public sealed record Bloom(int Levels, float Core = 1f, float Falloff = 0f) : ImageFilter {
         internal const int InitialOutlierSuppressionLevels = 1;

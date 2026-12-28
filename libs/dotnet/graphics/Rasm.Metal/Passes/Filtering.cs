@@ -61,9 +61,6 @@ internal static class Filtering {
                     : Separate(target, new ImageFilter.Separable([.. Enumerable.Repeat(1d / window.Width, window.Width)],
                         [.. Enumerable.Repeat(1d / window.Height, window.Height)], WrapMode.Clamp)))),
             ImageFilter.Integral integral => Pass(target => Integral(target, integral.Squares)),
-            ImageFilter.Slopes slopes => Pass(target =>
-                IO.lift(Fault.Unless(slopes.Reach > 0f && float.IsNormal(slopes.Reach), ImagingReason.Range, slopes))
-                .Bind(_ => target.Scope.Dispatch(KernelRecord.Of(new Relief_slopes { reach = slopes.Reach }), target.Destination, [target.Source]))),
             ImageFilter.AdaptiveSharpen sharpen => Pass(target =>
                 IO.lift(Fault.Unless(
                     sharpen.Amount is >= 0f and < float.PositiveInfinity && sharpen.Radius is >= 0f and < float.PositiveInfinity
@@ -84,8 +81,6 @@ internal static class Filtering {
                 static source => source.Transposed),
             ImageFilter.CumulativeSum sum => Pass(target => IO.lift(Fault.Unless(sum.Axis is 0 or 1, ImagingReason.Range, sum.Axis)).Bind(_ =>
                 Answered(target, imaging_measurement_role.sums, new imaging_running_sum { upright = (uint)sum.Axis, exclusive = sum.Exclusive.Flag }))),
-            ImageFilter.RowMinimum => Pass(static target => target.Scope.Encode(MPSImageEdgeMode.Zero, static device => new MPSImageReduceRowMin(device), target.Source, target.Destination),
-                static source => PixelExtent.Validated(2, source.Height)),
             ImageFilter.Film film => Pass(target => Films.Photographed(target, film)),
             ImageFilter.FilmGate gate => Pass(target => Films.Gated(target, gate)),
             ImageFilter.Captured captured => Pass(target => Sensors.Captured(target, captured)),
