@@ -57,11 +57,11 @@ typedef struct scheduling_resource {
     scheduling_source source;
     scheduling_format format;
     uint32_t role MEANING("What it holds, by the operation's enumeration, for one the caller supplies or reads. A caller reads a kept one from the stream that owns it");
-    uint32_t extent MEANING("Width, height, and depth or planes")[3];
+    uint32_t extent MEANING("Width, height, and depth or planes. 0 for a previous resource of any size, which its reader measures")[3];
     uint32_t levels MEANING("Mip levels, 0 or 1 for a full-size image alone");
     uint64_t bytes MEANING("Length of a buffer");
-    uint64_t identity MEANING("For a prepared resource, digest of every setting that decides what it holds. For a kept pair, digest of what makes an earlier state unusable, as its size, format and "
-                              "seed. A pair whose identity changed starts again");
+    uint64_t identity MEANING("For a prepared resource, digest of every setting that decides what it holds. For a kept pair, digest of what its reader needs of an earlier state, as its format, "
+                              "seed and size. A pair whose identity changed starts again");
     const scheduling_plan* _Nullable made MEANING("Passes that make a prepared resource. They write the caller's resource of the same role and may read the caller's others");
     uint32_t zeroed MEANING("1 for a buffer that starts as zeros, as a counter does");
     uint32_t pair MEANING("Number of the pair for one kept between frames");
