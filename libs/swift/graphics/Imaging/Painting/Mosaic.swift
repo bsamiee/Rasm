@@ -1,0 +1,60 @@
+public import ImagingLayout
+@unsafe @preconcurrency public import Metal
+public import Rendering
+public import ShadingLayout
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [TESSERAE]
+
+extension imaging_mosaic_setting {
+    public init(grout: SIMD4<Float> = SIMD4(0, 0, 0, 1), joint: Float = 0, bevel: Float = 0, incline: Float = 0.5, from light: SIMD2<Float> = .zero) {
+        self.init()
+        (self.grout, self.joint, self.bevel, self.incline) = (grout, joint, bevel, incline)
+        (joint_roughness, stone.roughness, gold.roughness) = (1, 1, 1)
+        lamp = Sheet_light(toward: .init(x: light.x, y: light.y, z: 1), ambient: 0.2, spread: 0, polarized: 1, behind: 0)
+    }
+}
+
+extension imaging_mosaic_work {
+    public init(piece: SIMD2<Float>, cuts: imaging_mosaic_cuts = .init(), setting: imaging_mosaic_setting = .init()) {
+        self.init()
+        (arrangement, self.piece, self.cuts, self.setting) = (.lattice, piece, cuts, setting)
+    }
+
+    public func plan(
+        of picture: any MTLTexture, reading laid: [imaging_mosaic_role: any MTLTexture] = [:], into shown: (any MTLTexture)? = nil, writing results: [imaging_mosaic_role: any MTLTexture] = [:]
+    ) -> Pass.Plan {
+        var record = self
+        (laid[.tesserae] ?? laid[.points]).map { table in record.texels = (UInt32(table.width), UInt32(table.height)) }
+        let written = shown.map { target in results.merging([.shown: target]) { _, target in target } } ?? results
+        return Pass.Plan(
+            imaging_mosaic_plan, record, size: SIMD2(picture.width, picture.height), reading: laid.merging([.picture: picture]) { _, picture in picture }.mapValues { .texture($0) },
+            writing: written.mapValues { .texture($0) }, library: .imaging)
+    }
+}
+
+// --- [CHARACTERS]
+
+extension imaging_glyph_page {
+    public init(
+        text: SIMD4<Float> = .one, paper: SIMD4<Float> = SIMD4(0, 0, 0, 1), luminance: packed_float3, coloring: Glyph_coloring_code = .glyph_coloring_code_input, cell: SIMD2<Float>, areas: UInt32 = 4,
+        shaping: Float = 1, evenness: Float = 0, follow: Float = 0
+    ) {
+        self.init()
+        (self.text, self.paper, self.luminance, self.coloring, self.cell) = (text, paper, luminance, coloring, cell)
+        (self.areas, self.shaping, self.evenness, self.follow) = (areas, shaping, evenness, follow)
+    }
+
+    public func plan(
+        of picture: any MTLTexture, setting count: Int, from sheet: any MTLTexture, side: Int, reading laid: [imaging_glyph_role: any MTLTexture] = [:], into shown: (any MTLTexture)? = nil,
+        writing results: [imaging_glyph_role: any MTLTexture] = [:]
+    ) -> Pass.Plan {
+        var record = self
+        (record.count, record.side) = (UInt32(clamping: count), UInt32(clamping: side))
+        let written = shown.map { target in results.merging([.shown: target]) { _, target in target } } ?? results
+        return Pass.Plan(
+            imaging_glyph_plan, record, size: SIMD2(picture.width, picture.height), reading: laid.merging([.picture: picture, .sheet: sheet]) { _, given in given }.mapValues { .texture($0) },
+            writing: written.mapValues { .texture($0) }, library: .imaging)
+    }
+}

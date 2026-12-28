@@ -36,7 +36,7 @@ typedef struct effect_display {
 
 typedef struct effect_mosaic {
     float block PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Side of a tile, evened out so whole tiles fill the layer") USUAL(4.0F, 64.0F);
-    Mosaic_finish finish MEANING("Joint, bevel and light of a tile, in points. The first color of the effect fills the joints");
+    imaging_mosaic_setting setting MEANING("Joint, rim and lamp of the tiles. The first color of the effect fills the joints");
 } effect_mosaic;
 
 typedef struct effect_glyph_mosaic {
@@ -48,7 +48,7 @@ typedef struct effect_glyph_mosaic {
 static_assert(sizeof(effect_image) == 4U && alignof(effect_image) == 2U);
 static_assert(sizeof(effect_grade) == 4U && alignof(effect_grade) == 4U);
 static_assert(sizeof(effect_display) == 88U && alignof(effect_display) == 4U);
-static_assert(sizeof(effect_mosaic) == 20U && alignof(effect_mosaic) == 4U);
+static_assert(sizeof(effect_mosaic) == 144U && alignof(effect_mosaic) == 4U);
 static_assert(sizeof(effect_glyph_mosaic) == 12U && alignof(effect_glyph_mosaic) == 4U);
 
 #ifdef __METAL_VERSION__
@@ -208,12 +208,21 @@ template <uint Most, typename Layer>
 }
 
 template <typename Layer>
-[[gnu::always_inline]] static inline auto drawn(const effect_mosaic record, const Layer_site<Layer> at) -> float4 {
+[[gnu::always_inline]] static inline auto drawn(const thread effect_mosaic& record, const Layer_site<Layer> at) -> float4 {
     const Site site = at;
     const Mosaic_cell cell = Mosaic_cell::of(site, record.block);
-    const Mosaic_finish finish{record.finish.grout / site.pixel, record.finish.bevel / site.pixel, record.finish.light};
-    const auto grout = [&] { return site.ink(0U); };
-    const auto tiled = [&] { return site.shown(tiled_color(site.linear(site.color), area_mean<6U>(at, cell.center, cell.pitch), grout, cell_seam(cell.local, cell.pitch / site.pixel), finish)); };
+    const float2 size = cell.pitch / site.pixel;
+    const float2 edge = (0.5F - metal::abs(cell.local)) * size;
+    const float2 inward = -metal::copysign(float2(1.0F), cell.local);
+    const auto tiled = [&] {
+        const bool beside = edge.x < edge.y;
+        const uint2 number = uint2((cell.center - site.bounds.xy) / cell.pitch);
+        const float2 slope = Mosaic_piece::visibility(metal::min(size.x, size.y)) * (beside ? float2(inward.x, 0.0F) : float2(0.0F, inward.y));
+        const Mosaic_piece piece{1U + number.y * uint(metal::rint(site.extent().x / cell.pitch.x)) + number.x, beside ? edge.x : edge.y, slope, 0.0F};
+        const imaging_mosaic_setting setting = with<&imaging_mosaic_setting::grout>(record.setting, packed_float4(site.ink(0U)));
+        const float4 mean = unpremultiply(area_mean<6U>(at, cell.center, cell.pitch));
+        return site.shown(associated(float4(Set_piece::of(piece, setting, float4(mean.rgb, setting.metal), site.side() / site.pixel, site.centered() / site.side()).light(), site.color.a)));
+    };
     return site.color.a > 0.0F ? tiled() : site.color;
 }
 

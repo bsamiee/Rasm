@@ -8,7 +8,6 @@
 #include "graphics/shading/fields/cellular.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/kernel.h"
-#include "graphics/shading/light/optics.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/primitives.h"
@@ -172,37 +171,6 @@ struct Tessera_field {
     }
 };
 
-struct Placed_lamp {
-    Sheet_light lamp;
-    float light;
-
-    [[gnu::always_inline]] static auto over(const imaging_mosaic_setting setting, const float2 place) -> Placed_lamp {
-        const auto near = [&] {
-            const float3 way = setting.distance * setting.lamp.direction() - float3(place, 0.0F);
-            const float falloff = metal::powr(setting.distance / metal::length(way), 3.0F);
-            const float light = metal::mix(falloff, 1.0F, setting.lamp.ambient);
-            return Placed_lamp{with<&Sheet_light::toward, &Sheet_light::ambient>(setting.lamp, packed_float3(way), safe_div(setting.lamp.ambient, light)), light};
-        };
-        return setting.distance > 0.0F ? near() : Placed_lamp{setting.lamp, 1.0F};
-    }
-
-    auto operator()(const float3 color, const float2 slope, const float roughness, const float metallic) const -> float3 {
-        constexpr float binder = 1.5F;
-        const auto mirror = [&](const float cosine) {
-            return metal::mix(float3(dielectric_fresnel(cosine, binder)), color + (1.0F - color) * metal::powr(1.0F - metal::saturate(cosine), 5.0F), metallic);
-        };
-        return light * ((1.0F - metallic) * lamp.shade(slope) * color + lamp.highlight(slope, roughness, mirror));
-    }
-};
-
-struct Mosaic_relief {
-    float mortar;
-    float2 face;
-    float2 bed;
-    float height;
-    float light;
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto mean_color(const float4 stored) -> float4 { return stored.a > 0.0F ? float4(stored.rgb, metal::saturate(stored.a)) : float4(0.0F); }
@@ -215,30 +183,6 @@ inline auto place_in(const imaging_mosaic_laying record, const uint2 position) -
 
 inline auto summed(const device imaging_mosaic_sum& sum) -> float4 {
     return float4(float(wide_sum(sum.lanes[0])), float(wide_sum(sum.lanes[1])), float(wide_sum(sum.lanes[2])), float(wide_sum(sum.lanes[3])));
-}
-
-[[gnu::always_inline]] inline auto set_face(const imaging_mosaic_setting setting, const float mirrored) -> imaging_mosaic_face {
-    const imaging_mosaic_face stone = setting.stone;
-    const imaging_mosaic_face gold = setting.gold;
-    const float3 shares = metal::mix(float3(stone.facing, stone.tilt, stone.roughness), float3(gold.facing, gold.tilt, gold.roughness), mirrored);
-    return {packed_float2(metal::mix(float2(stone.lean), float2(gold.lean), mirrored)), shares.x, shares.y, shares.z};
-}
-
-[[gnu::always_inline]] inline auto set_relief(const Mosaic_piece piece, const imaging_mosaic_setting setting, const imaging_mosaic_face held, const float side, const float2 place) -> Mosaic_relief {
-    const float half_joint = 0.5F * side * setting.joint;
-    const float bevel = side * setting.bevel;
-    const float room = half_joint + 0.5F * piece.band;
-    const float from = piece.distance + 0.5F * piece.band;
-    const float mortar = room > 0.0F ? metal::saturate(metal::min(0.5F, room - from) + metal::min(0.5F, room + from)) : 0.0F;
-    const float across = room > 0.0F ? metal::saturate(from / room) : 1.0F;
-    const float rim = bevel > 0.0F ? metal::saturate((piece.distance - half_joint) / bevel) : 1.0F;
-    const float3 draws = normal_draws(int2(int(piece.number), 0), setting.seed).xyz;
-    const float2 mirroring = normal_slope(safe_normalize(float3(setting.hung) - float3(place, 0.0F)) + float3(0.0F, 0.0F, 1.0F));
-    const float2 set = float2(held.lean) + held.facing * mirroring + held.tilt * draws.xy;
-    const float2 face = metal::saturate(metal::length(piece.slope)) * set + setting.incline * (1.0F - rim * rim * (3.0F - 2.0F * rim)) * piece.slope;
-    const float raised = setting.incline * bevel * rim * (1.0F - rim * rim * (1.0F - 0.5F * rim));
-    const float crowned = setting.crown * room * (1.0F - across * across);
-    return {mortar, face, -2.0F * setting.crown * across * piece.slope, metal::mix(raised, crowned, mortar), setting.variation * draws.z};
 }
 
 }
@@ -734,16 +678,8 @@ inline auto summed(const device imaging_mosaic_sum& sum) -> float4 {
     const float4 source = picture.read(position);
     const Mosaic_piece piece = Mosaic_piece::read(pieces, edges, position);
     const auto set = [&] {
-        const imaging_mosaic_setting setting = settings;
-        const float4 grout = setting.grout;
-        const float4 color = table_entry(colors, piece.number - 1U);
-        const imaging_mosaic_face held = set_face(setting, color.a);
-        const float2 place = place_in(record, position);
-        const Mosaic_relief relief = set_relief(piece, setting, held, metal::min(record.extent.x, record.extent.y), place);
-        const Placed_lamp lit = Placed_lamp::over(setting, place);
-        const auto face = [&] { return lit(metal::exp2(relief.light) * color.rgb, relief.face, held.roughness, color.a); };
-        const auto bed = [&] { return lit(metal::mix(color.rgb, grout.rgb, grout.a), relief.bed, setting.joint_roughness, setting.joint_metal); };
-        return associated(float4(relief.mortar <= 0.0F ? face() : relief.mortar >= 1.0F ? bed() : metal::mix(face(), bed(), relief.mortar), source.a));
+        const Set_piece held = Set_piece::of(piece, settings, table_entry(colors, piece.number - 1U), metal::min(record.extent.x, record.extent.y), place_in(record, position));
+        return associated(float4(held.light(), source.a));
     };
     output.write(source.a > 0.0F && piece.number != 0U ? set() : source, position);
 }
@@ -757,10 +693,8 @@ inline auto summed(const device imaging_mosaic_sum& sum) -> float4 {
     const uint2 position = grid_position();
     const Mosaic_piece piece = Mosaic_piece::read(pieces, edges, position);
     const auto set = [&] {
-        const imaging_mosaic_setting setting = settings;
-        const imaging_mosaic_face held = set_face(setting, table_entry(colors, piece.number - 1U).a);
-        const Mosaic_relief relief = set_relief(piece, setting, held, metal::min(record.extent.x, record.extent.y), place_in(record, position));
-        return float4(relief.height, metal::mix(relief.face, relief.bed, relief.mortar), 1.0F - relief.mortar);
+        const Set_piece held = Set_piece::of(piece, settings, table_entry(colors, piece.number - 1U), metal::min(record.extent.x, record.extent.y), place_in(record, position));
+        return float4(held.height, metal::mix(held.face, held.bed, held.mortar), 1.0F - held.mortar);
     };
     surface.write(piece.number != 0U ? set() : float4(0.0F), position);
 }

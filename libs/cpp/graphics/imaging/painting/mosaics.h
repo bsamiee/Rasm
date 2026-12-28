@@ -11,6 +11,7 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/spaces.h"
+#include "graphics/shading/light/optics.h"
 #else
 #include "graphics/scheduling/plan.h"
 
@@ -218,5 +219,77 @@ struct Mosaic_piece {
     }
 
     static auto visibility(const float side) -> float { return metal::smoothstep(1.0F, 2.0F, side); }
+};
+
+// --- [SETTING]
+
+struct Placed_lamp {
+    Sheet_light lamp;
+    float light;
+
+    [[gnu::always_inline]] static auto over(const imaging_mosaic_setting setting, const float2 place) -> Placed_lamp {
+        const auto near = [&] {
+            const float3 way = setting.distance * setting.lamp.direction() - float3(place, 0.0F);
+            const float falloff = metal::powr(setting.distance / metal::length(way), 3.0F);
+            const float light = metal::mix(falloff, 1.0F, setting.lamp.ambient);
+            return Placed_lamp{with<&Sheet_light::toward, &Sheet_light::ambient>(setting.lamp, packed_float3(way), safe_div(setting.lamp.ambient, light)), light};
+        };
+        return setting.distance > 0.0F ? near() : Placed_lamp{setting.lamp, 1.0F};
+    }
+
+    auto operator()(const float3 color, const float2 slope, const float roughness, const float metallic) const -> float3 {
+        constexpr float binder = 1.5F;
+        const auto mirror = [&](const float cosine) {
+            return metal::mix(float3(dielectric_fresnel(cosine, binder)), color + (1.0F - color) * metal::powr(1.0F - metal::saturate(cosine), 5.0F), metallic);
+        };
+        return light * ((1.0F - metallic) * lamp.shade(slope) * color + lamp.highlight(slope, roughness, mirror));
+    }
+};
+
+struct Set_piece {
+    imaging_mosaic_setting setting;
+    Placed_lamp lit;
+    float4 color;
+    float roughness;
+    float mortar;
+    float2 face;
+    float2 bed;
+    float height;
+
+    [[gnu::always_inline]] static auto of(const Mosaic_piece piece, const imaging_mosaic_setting setting, const float4 color, const float side, const float2 place) -> Set_piece {
+        const imaging_mosaic_face stone = setting.stone;
+        const imaging_mosaic_face gold = setting.gold;
+        const float3 shares = metal::mix(float3(stone.facing, stone.tilt, stone.roughness), float3(gold.facing, gold.tilt, gold.roughness), color.a);
+        const float half_joint = 0.5F * side * setting.joint;
+        const float bevel = side * setting.bevel;
+        const float room = half_joint + 0.5F * piece.band;
+        const float from = piece.distance + 0.5F * piece.band;
+        const float mortar = room > 0.0F ? metal::saturate(metal::min(0.5F, room - from) + metal::min(0.5F, room + from)) : 0.0F;
+        const float across = room > 0.0F ? metal::saturate(from / room) : 1.0F;
+        const float rim = bevel > 0.0F ? metal::saturate((piece.distance - half_joint) / bevel) : 1.0F;
+        const float3 draws = normal_draws(int2(int(piece.number), 0), setting.seed).xyz;
+        const float2 mirroring = normal_slope(safe_normalize(float3(setting.hung) - float3(place, 0.0F)) + float3(0.0F, 0.0F, 1.0F));
+        const float2 set = metal::mix(float2(stone.lean), float2(gold.lean), color.a) + shares.x * mirroring + shares.y * draws.xy;
+        const float2 face = metal::saturate(metal::length(piece.slope)) * set + setting.incline * (1.0F - rim * rim * (3.0F - 2.0F * rim)) * piece.slope;
+        const float raised = setting.incline * bevel * rim * (1.0F - rim * rim * (1.0F - 0.5F * rim));
+        const float crowned = setting.crown * room * (1.0F - across * across);
+        return {
+            setting,
+            Placed_lamp::over(setting, place),
+            float4(metal::exp2(setting.variation * draws.z) * color.rgb, color.a),
+            shares.z,
+            mortar,
+            face,
+            -2.0F * setting.crown * across * piece.slope,
+            metal::mix(raised, crowned, mortar)
+        };
+    }
+
+    auto light() const -> float3 {
+        const float4 grout(setting.grout);
+        const auto faced = [&] { return lit(color.rgb, face, roughness, color.a); };
+        const auto bedded = [&] { return lit(metal::mix(color.rgb, grout.rgb, grout.a), bed, setting.joint_roughness, setting.joint_metal); };
+        return mortar <= 0.0F ? faced() : mortar >= 1.0F ? bedded() : metal::mix(faced(), bedded(), mortar);
+    }
 };
 #endif

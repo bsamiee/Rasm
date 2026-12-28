@@ -418,7 +418,7 @@ let layouts: [Target] = [
             "film/stocks.json", "filters/antialiasing.metal", "filters/blur.metal", "filters/convolution.metal", "filters/debanding.metal",
             "filters/distance_transform.metal", "filters/downsampling.metal", "filters/edges.metal", "filters/guided.metal", "filters/local_tone.metal", "filters/morphology.metal",
             "filters/neural_network.metal", "filters/repair.metal", "filters/restoration.metal", "filters/sharpening.metal", "masks/foreground.metal", "masks/keying.metal", "masks/selection.metal",
-            "masks/sky_segmentation.metal", "painting/brush.metal", "painting/glyphs.metal", "painting/hatching.metal", "painting/kuwahara.metal", "painting/mosaics.metal", "painting/paint.json",
+            "masks/sky_segmentation.metal", "painting/brush.metal", "painting/glyphs.json", "painting/glyphs.metal", "painting/hatching.metal", "painting/kuwahara.metal", "painting/mosaics.json", "painting/mosaics.metal", "painting/paint.json",
             "painting/paint.metal", "painting/stippling.metal", "painting/watercolor.metal", "patterns/density.metal", "patterns/ornament.metal", "patterns/patches.metal", "presentation.metal",
             "print/copying.json", "print/copying.metal", "print/halftones.metal", "print/inks.metal", "print/paper.json", "print/paper.metal", "print/processes.metal",
             "print/proof.json", "print/tearing.json", "procedural/atmosphere.metal", "procedural/embers.metal", "procedural/fields.metal", "procedural/normals.metal",

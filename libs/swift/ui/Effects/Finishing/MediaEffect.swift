@@ -209,24 +209,22 @@ public enum MediaEffect: Sendable {
 
         public var authoredColors: Set<Color> { [grout] }
 
-        private func record(shortSide: Float, pixel: Float) -> effect_mosaic {
-            let share = shortSide / 1080
-            return effect_mosaic(
-                block: max(pixel, Float(blockSize) * share), finish: Mosaic_finish(grout: Float(max(0, groutWidth)) * share, bevel: Float(max(0, bevel)) * share, light: light.direction * 0.65))
+        private func setting(grout: SIMD4<Float>) -> imaging_mosaic_setting {
+            imaging_mosaic_setting(grout: grout, joint: Float(max(0, groutWidth)) / 1080, bevel: Float(max(0, bevel)) / 1080, from: light.direction)
         }
 
         public func draw(in frame: EffectFrame) -> EffectDraw {
-            let record = record(shortSide: frame.bounds.size.shortSide, pixel: Float(frame.context.pixelLength))
-            return EffectDraw(MediaFunction.mosaic, record, colors: [frame.context.resolveRGBA(grout)], reach: frame.bounds.size.cellReach(record.block))
+            let joint = frame.context.resolveRGBA(grout)
+            let block = max(Float(frame.context.pixelLength), Float(blockSize) * frame.bounds.size.shortSide / 1080)
+            return EffectDraw(MediaFunction.mosaic, effect_mosaic(block: block, setting: setting(grout: joint)), colors: [joint], reach: frame.bounds.size.cellReach(block))
         }
 
         public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
             let source = try textures.content()
-            let record = record(shortSide: Float(min(source.width, source.height)), pixel: 1)
             let joint = EffectContext.convertLinearDisplayP3(frame.context.resolveRGBA(grout), to: frame.context.destination.stored(in: source.pixelFormat).linear)
-            let tiles = ImageMosaic.grid(cell: SIMD2(repeating: record.block), finish: record.finish, grout: joint)
+            let work = imaging_mosaic_work(piece: SIMD2(repeating: source.cell(Float(blockSize))), setting: setting(grout: joint))
             try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
-                input, output, _ throws(RenderingError) in try tiles.passes(from: input, into: output)
+                input, output, _ throws(RenderingError) in [.plan(work.plan(of: input, into: output))]
             }
         }
     }
@@ -240,15 +238,13 @@ public enum MediaEffect: Sendable {
 
         public var authoredColors: Set<Color> { .stated(foregroundTint, background) }
 
-        private func pitch(shortSide: Float, pixel: Float) -> Float { max(pixel, Float(cellSize) * shortSide / 1080) }
-
         private func colors(in context: EffectContext) -> [SIMD4<Float>] {
             [foregroundTint.map { tint in context.resolveColor(tint, fallback: \.accent, opacity: min(max(tintOpacity, 0), 1)) } ?? .one, background.map(context.resolveRGBA) ?? .zero]
         }
 
         public func draw(in frame: EffectFrame) -> EffectDraw {
             let record = effect_glyph_mosaic(
-                pitch: pitch(shortSide: frame.bounds.size.shortSide, pixel: Float(frame.context.pixelLength)), follow: unit(followEdges), tinted: foregroundTint == nil ? 0 : 1)
+                pitch: max(Float(frame.context.pixelLength), Float(cellSize) * frame.bounds.size.shortSide / 1080), follow: unit(followEdges), tinted: foregroundTint == nil ? 0 : 1)
             let atlas = MediaEffect.glyphs.map { Image(decorative: $0, scale: 1) }
             return EffectDraw(MediaFunction.glyphs, record, colors: colors(in: frame.context), images: [atlas], reach: frame.bounds.size.cellReach(record.pitch, follow: record.follow))
         }
@@ -267,15 +263,13 @@ public enum MediaEffect: Sendable {
                 allocator.track(texture)
                 return texture
             }
-            let palette = try GeneratedLayer.table(colors(in: frame.context), in: frame.context, for: source.pixelFormat, on: atlas.device)
-            let settings = Glyph_tiles(
-                luminance: .init(frame.context.destination.gamut.luminanceWeights), coloring: foregroundTint == nil ? .glyph_coloring_code_input : .glyph_coloring_code_text, saturation: 0, jitter: 0,
-                side: UInt32(atlas.height), seed: .init(seed: 0, draw: 0, stream: Glyph_tiles.self), alignment: .init())
-            let effect = try ImageMosaic.glyphs(
-                atlas: atlas, glyphCount: atlas.width / atlas.height, cell: SIMD2(repeating: pitch(shortSide: Float(min(source.width, source.height)), pixel: 1)), colors: palette, settings: settings,
-                followEdges: unit(followEdges))
+            let space = frame.context.destination.stored(in: source.pixelFormat).linear
+            let inks = colors(in: frame.context).map { color in EffectContext.convertLinearDisplayP3(color, to: space) }
+            let page = imaging_glyph_page(
+                text: inks[0], paper: inks[1], luminance: .init(space.gamut.luminanceWeights), coloring: foregroundTint == nil ? .glyph_coloring_code_input : .glyph_coloring_code_text,
+                cell: SIMD2(repeating: source.cell(Float(cellSize))), areas: 1, shaping: 0, evenness: 1, follow: unit(followEdges))
             try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
-                input, output, _ throws(RenderingError) in try effect.passes(from: input, into: output)
+                input, output, _ throws(RenderingError) in [.plan(page.plan(of: input, setting: atlas.width / atlas.height, from: atlas, side: atlas.height, into: output))]
             }
         }
     }
@@ -321,6 +315,8 @@ public enum MediaEffect: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 private func unit(_ value: CGFloat) -> Float { Float(min(max(value, 0), 1)) }
+
+extension MTLTexture { fileprivate func cell(_ points: Float) -> Float { max(points / 1080, 1 / Float(min(width, height))) } }
 
 extension CGSize {
     fileprivate var shortSide: Float { Float(max(1, min(width, height))) }
