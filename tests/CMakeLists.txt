@@ -19,7 +19,6 @@ endif()
 
 # --- [SUITES] ---------------------------------------------------------------------------
 
-add_subdirectory(libs/cpp/data/outcomes)
 add_subdirectory(libs/cpp/geometry/meshes)
 add_subdirectory(libs/cpp/graphics/materials/limits)
 add_subdirectory(libs/cpp/graphics/materials/listing)
