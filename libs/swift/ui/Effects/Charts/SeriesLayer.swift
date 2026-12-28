@@ -4,6 +4,7 @@ internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 public import Rendering
 internal import ShadingLayout
+internal import Vector
 internal import VectorLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -133,7 +134,7 @@ extension SeriesLayer {
             Int(vector_ribbon_constant_inked.rawValue): .bool(false)
         ]
         let shader = Pass.RenderShader.mesh(
-            "vector_ribbon_mesh", object: "vector_ribbon_object", fragment: "vector_ribbon_fragment", library: .rendering, constants: constants,
+            "vector_ribbon_mesh", object: "vector_ribbon_object", fragment: "vector_ribbon_fragment", library: .bundle(VectorScene.shaders), constants: constants,
             blendModes: [gathers ? .disabled : .premultipliedAlpha, .disabled, .disabled])
         let shared: [Pass.Binding: Pass.Argument] = [slot(vector_ribbon_slot_strokes): .array(strokes), slot(vector_ribbon_slot_view): .value(page.record.view(nearest: 0x1p-20))]
         let shaped: [Pass.Binding: Pass.Argument] = [
