@@ -193,7 +193,7 @@ internal static class Starfields {
         imaging_diffraction star = new() {
             iris = ((telescope.Edges is 0 ? Iris.Round : Iris.Round with { Blades = telescope.Edges, Roundness = 0f, Rotation = telescope.EdgeAngle }) with { Obstruction = telescope.Obstruction }).Parameters(),
             glass = new imaging_lens_glass { vanes = (uint)telescope.Vanes, vane_width = (float)(telescope.VaneWidth.Meters.ToDouble() / aperture), vane_turn = (float)telescope.VaneAngle.Radians },
-            radius = (float)telescope.Airy, dispersion = 1f, bands = 1e-3f * telescope.Bands, bandwidth = telescope.Bandwidth, samples = (uint)telescope.Samples, gamut = Gamut.StandardRgb.Parameters(),
+            radius = (float)(telescope.Airy / telescope.Resolution), scale = telescope.Resolution, dispersion = 1f, bands = 1e-3f * telescope.Bands, bandwidth = telescope.Bandwidth, samples = (uint)telescope.Samples, gamut = Gamut.StandardRgb.Parameters(),
         };
         return PlannedOperation.Of(nameof(Planners.imaging_diffraction_plan), _ => star, [imaging_diffraction_role.picture, imaging_diffraction_role.reach])
             .Run(tile, Some(XxHash128.HashToUInt128(MemoryMarshal.AsBytes<imaging_diffraction>([star]))), new KernelOutput.Picture(tile), new KernelOutput.Picture(rings, Channels: 1));
