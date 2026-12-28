@@ -84,8 +84,27 @@ internal static class BrickSolids {
             .Map(piece => (piece, piece.Kind.Bind(kind => Optional(sections.GetValueOrDefault(kind.Number))).Filter(static section => !section.IsEmpty)
                 .Match(Some: section => Molded(piece, section, Upward(piece, part.Pieces)), None: () => Plain(piece, piece.Projection))))).Strict());
 
-        Func<Conditions, IO<Brep>> Plain(MaterialPiece piece, double front)
-            => conditions => new OutlineSolid(frame, new Interval(-outward * Inward(piece), outward * front)) { Scale = laid.PerMeter }.Run(conditions, piece.Outline);
+        Func<Conditions, IO<Brep>> Plain(MaterialPiece piece, double front) {
+            double depth = Inward(piece);
+            OutlineSolid solid = new(frame, new Interval(outward * (piece.Projection - depth), outward * front)) {
+                Scale = laid.PerMeter,
+                Drafted = piece.Splay is (0d, 0d, 0d, 0d) ? None : Some<Func<ArcPolygon, double, ArcPolygon>>(Draft),
+            };
+            return conditions => solid.Run(conditions, piece.Outline);
+
+            ArcPolygon Draft(ArcPolygon outline, double distance) {
+                double share = (piece.Projection - distance / outward) / (piece.Size.Depth > 0d ? piece.Size.Depth : depth);
+                (double left, double right, double foot, double head) = piece.Splay;
+                return new(Moved(outline.Shell), outline.Holes.Map(Moved));
+
+                Seq<ArcVertex> Moved(Seq<ArcVertex> ring) => ring.Map(vertex => {
+                    Complex local = (vertex.Position - piece.Middle) / piece.Along;
+                    Complex shift = new(double.Lerp(-left, right, local.Real / piece.Size.Length + 0.5d),
+                        double.Lerp(-foot, head, local.Imaginary / piece.Size.Height + 0.5d));
+                    return vertex with { Position = vertex.Position + share * piece.Along * shift };
+                }).Strict();
+            }
+        }
 
         Func<Conditions, IO<Brep>> Molded(MaterialPiece piece, Seq<ArcVertex> section, (Complex Middle, Complex Way, double Tall) up) {
             double most = section.Map(static corner => corner.Position.Imaginary).Max(0d) + Clear;
