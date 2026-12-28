@@ -6,6 +6,7 @@
 #include "graphics/shading/primitives.h"
 #include "pictures.h"
 #include "preparation.h"
+#include "response.h"
 
 #ifndef __METAL_VERSION__
 #include <stddef.h>
@@ -103,7 +104,7 @@ typedef struct field_storage {
     size_t list_count;
     void* _Nullable bytes MEANING("Room for the chain. Null to learn its length");
     size_t capacity;
-    const field_picture_slot* _Nullable* _Nullable pictures MEANING("Takes the slot each picture number stands for, from 1 on");
+    field_picture_slot* _Nullable pictures MEANING("Takes the pictures and volumes to bind, in the order of their numbers");
     size_t picture_capacity;
 } field_storage;
 
@@ -139,9 +140,9 @@ static_assert(sizeof(field_made) == 24U && sizeof(field_list) == 24U && sizeof(f
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const field_type* field_kind_type(field_kind kind);
+[[gnu::nothrow]] const field_type* field_kind_type(field_kind kind);
 
-field_lowered field_graph_lower(const field_graph* graph, const field_storage* storage);
+[[gnu::nothrow]] field_lowered field_graph_lower(const field_graph* graph, const field_storage* storage);
 
 #pragma clang assume_nonnull end
 

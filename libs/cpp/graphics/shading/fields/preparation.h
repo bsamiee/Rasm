@@ -75,9 +75,9 @@ static_assert(sizeof(field_distribution) == 16U + 4U * field_distribution_bins &
 extern "C" {
 #endif
 
-packed_float2 field_distribution_range(const field_distribution* _Nonnull distribution);
+[[gnu::nothrow]] packed_float2 field_distribution_range(const field_distribution* _Nonnull distribution);
 
-float field_distribution_value(const field_distribution* _Nonnull distribution, float share);
+[[gnu::nothrow]] float field_distribution_value(const field_distribution* _Nonnull distribution, float share);
 
 #ifdef __cplusplus
 }

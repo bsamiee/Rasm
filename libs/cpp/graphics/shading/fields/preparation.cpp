@@ -1,6 +1,7 @@
 #include "preparation.h"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstddef>
@@ -8,7 +9,8 @@
 #include <functional>
 #include <iterator>
 #include <numeric>
-#include <vector>
+
+#include "graphics/shading/primitives.h"
 
 namespace {
 
@@ -23,13 +25,13 @@ auto number_of(std::uint32_t order) -> float {
 
 // --- [EXPORTED]
 
-auto field_distribution_range(const field_distribution* const distribution) -> packed_float2 {
+auto field_distribution_range(const field_distribution* const distribution) noexcept -> packed_float2 {
     return distribution->count != 0U ? packed_float2{number_of(~distribution->below), number_of(distribution->above)} : packed_float2{0.0F, 0.0F};
 }
 
-auto field_distribution_value(const field_distribution* const distribution, const float share) -> float {
+auto field_distribution_value(const field_distribution* const distribution, const float share) noexcept -> float {
     const auto range = field_distribution_range(distribution);
-    std::vector<std::uint64_t> through(field_distribution_bins);
+    std::array<std::uint64_t, field_distribution_bins> through{};
     std::inclusive_scan(std::begin(distribution->bins), std::end(distribution->bins), through.begin(), std::plus{}, std::uint64_t{});
     const double wanted = std::clamp(static_cast<double>(share), 0.0, 1.0) * static_cast<double>(through.back());
     const auto bin = static_cast<std::size_t>(std::ranges::distance(through.begin(), std::ranges::lower_bound(through, wanted, {}, [](std::uint64_t held) { return static_cast<double>(held); })));
