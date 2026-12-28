@@ -139,13 +139,9 @@ __all__ = ["app"]
 
 Folders are packages of one subject, each with an `__init__.py`.
 
-- Keep a data file beside the module reading it through `importlib.resources`, and a set of one kind in a folder named by its plural
+- Keep a data file beside the module reading it through `importlib.resources`, never in a mixed `data/`, `assets/` or `resources/` folder
+- Put a set of data files of one kind in a folder named by its plural
 - Test doubles callers use implement the package's `Protocol` and take the name of what they are (`memory.py`)
-
-| [INDEX] | [SMELL]                                                      | [REBUILD]                                            |
-| :-----: | :----------------------------------------------------------- | :--------------------------------------------------- |
-|  [01]   | `data/`, `assets/` or `resources/` folder of mixed files     | Files beside their reader, one kind under its plural |
-|  [02]   | `<concept>.py` beside `<concept>/`, which Python never loads | Module inside the folder                             |
 
 ## [06]-[MODULES]
 
