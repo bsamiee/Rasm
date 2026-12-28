@@ -30,12 +30,15 @@ public sealed partial record Gamut : IConvertible<string> {
         _native = Configuration.Xyz.WhitePoint == rgb.WhitePoint ? Configuration : new(rgb, new XyzConfiguration(rgb.WhitePoint));
         Matrix4x4 native = _native == Configuration ? ToXyz : Columns(_native, ColourSpace.RgbLinear, _native, ColourSpace.Xyz);
         Luminance = new Vector3(native.M12, native.M22, native.M32);
-        _primaries = Primaries(rgb.ChromaticityR, rgb.ChromaticityG, rgb.ChromaticityB, rgb.WhitePoint.Chromaticity);
+        _primaries = Placed(rgb.ChromaticityR, rgb.ChromaticityG, rgb.ChromaticityB, rgb.WhitePoint.Chromaticity);
     }
 
     private Gamut(Chromaticity red, Chromaticity green, Chromaticity blue, WhitePoint white, Option<string> name = default)
         : this(new RgbConfiguration(red, green, blue, white, identity, identity, name.IfNone(() =>
             string.Join(':', PrimariesForm.Cons(Seq(red, green, blue, white.Chromaticity).Bind(static point => Seq(point.X, point.Y)).Map(static coordinate => coordinate.ToString(CultureInfo.InvariantCulture))))))) { }
+
+    private Gamut(Primaries published, string name)
+        : this(new(published.RedX, published.RedY), new(published.GreenX, published.GreenY), new(published.BlueX, published.BlueY), s_d65, name) { }
 
     public Configuration Configuration { get; }
     public Matrix4x4 ToXyz { get; }
@@ -56,7 +59,7 @@ public sealed partial record Gamut : IConvertible<string> {
     public override int GetHashCode() => _primaries.GetHashCode();
 
     public static Fin<Gamut> Of(Chromaticity red, Chromaticity green, Chromaticity blue, WhitePoint white) {
-        Vector256<float> stated = Primaries(red, green, blue, white.Chromaticity);
+        Vector256<float> stated = Placed(red, green, blue, white.Chromaticity);
         return Known.Find(known => Vector256.Sum(Vector256.Abs(known._primaries - stated)) < 1e-3f).Match(Some: Fin.Succ, None: () => Validated(red, green, blue, white));
     }
 
@@ -94,7 +97,7 @@ public sealed partial record Gamut : IConvertible<string> {
                ImagingReason.Degenerate, (red, green, blue, white))
            select stated;
 
-    private static Vector256<float> Primaries(Chromaticity red, Chromaticity green, Chromaticity blue, Chromaticity white)
+    private static Vector256<float> Placed(Chromaticity red, Chromaticity green, Chromaticity blue, Chromaticity white)
         => Vector256.Create((float)red.X, (float)red.Y, (float)green.X, (float)green.Y, (float)blue.X, (float)blue.Y, (float)white.X, (float)white.Y);
 
     // --- [CATALOG]
@@ -103,7 +106,7 @@ public sealed partial record Gamut : IConvertible<string> {
     public static Gamut DisplayP3 { get; } = new(RgbConfiguration.DisplayP3) { Key = "display-p3", InteropId = "lin_p3d65_scene", Cicp = CicpColorPrimaries.SmpteEg432_1 };
     public static Gamut Rec2020 { get; } = new(RgbConfiguration.Rec2020) { Key = "rec2020", InteropId = "lin_rec2020_scene", Cicp = CicpColorPrimaries.ItuRBt2020_2 };
     public static Gamut Acescg { get; } = new(RgbConfiguration.Acescg) { Key = "acescg", InteropId = "lin_ap1_scene" };
-    public static Gamut EGamut { get; } = new(new(0.8, 0.3177), new(0.18, 0.9), new(0.065, -0.0805), s_d65, "E-Gamut") { Key = "e-gamut", InteropId = "blender:lin_egamut_scene" };
+    public static Gamut EGamut { get; } = new(Primaries.FilmlightEgamut, "E-Gamut") { Key = "e-gamut", InteropId = "blender:lin_egamut_scene" };
 
     public static Seq<Gamut> Known { get; } = [
         StandardRgb, DisplayP3, Rec2020,
@@ -118,20 +121,20 @@ public sealed partial record Gamut : IConvertible<string> {
         new(RgbConfiguration.Aces20651) { Key = "aces20651", InteropId = "lin_ap0_scene" },
         new(RgbConfiguration.ProPhoto) { Key = "pro-photo" },
         EGamut,
-        new(new(0.684, 0.313), new(0.221, 0.848), new(0.0861, -0.102), s_d65, "ARRI Wide Gamut 3") { Key = "arri-wide-gamut-3" },
-        new(new(0.7347, 0.2653), new(0.1424, 0.8576), new(0.0991, -0.0308), s_d65, "ARRI Wide Gamut 4") { Key = "arri-wide-gamut-4" },
-        new(new(0.73, 0.28), new(0.14, 0.855), new(0.1, -0.05), s_d65, "S-Gamut3") { Key = "s-gamut3" },
-        new(new(0.766, 0.275), new(0.225, 0.8), new(0.089, -0.087), s_d65, "S-Gamut3.Cine") { Key = "s-gamut3-cine" },
-        new(new(0.740464264304292, 0.27936437475066), new(0.089241145423286, 0.893809528608105), new(0.110488236673827, -0.052579333080476), s_d65, "Venice S-Gamut3") { Key = "venice-s-gamut3" },
-        new(new(0.775901871567345, 0.274502392854799), new(0.188682902773355, 0.828684937020288), new(0.101337382499301, -0.089187517306263), s_d65, "Venice S-Gamut3.Cine") { Key = "venice-s-gamut3-cine" },
-        new(new(0.74, 0.27), new(0.17, 1.14), new(0.08, -0.1), s_d65, "Cinema Gamut") { Key = "cinema-gamut" },
-        new(new(0.780308, 0.304253), new(0.121595, 1.493994), new(0.095612, -0.084589), s_d65, "REDWideGamutRGB") { Key = "red-wide-gamut-rgb" },
-        new(new(0.73, 0.28), new(0.165, 0.84), new(0.1, -0.03), s_d65, "V-Gamut") { Key = "v-gamut" },
-        new(new(0.71, 0.31), new(0.21, 0.88), new(0.09, -0.08), s_d65, "D-Gamut") { Key = "d-gamut" },
-        new(new(0.698480461493841, 0.193026445370121), new(0.329555378387345, 1.024596624134644), new(0.108442631407675, -0.034678569754016), s_d65, "Protune Native") { Key = "protune-native" },
-        new(new(0.7177215, 0.3171181), new(0.228041, 0.861569), new(0.1005841, -0.0820452), s_d65, "Blackmagic Wide Gamut") { Key = "blackmagic-wide-gamut" },
-        new(new(0.8, 0.313), new(0.1682, 0.9877), new(0.079, -0.1155), s_d65, "DaVinci Wide Gamut") { Key = "davinci-wide-gamut" },
-        new(new(0.725, 0.301), new(0.221, 0.814), new(0.068, -0.076), s_d65, "Apple Wide Gamut") { Key = "apple-wide-gamut" },
+        new(Primaries.ArriWideGamut3, "ARRI Wide Gamut 3") { Key = "arri-wide-gamut-3" },
+        new(Primaries.ArriWideGamut4, "ARRI Wide Gamut 4") { Key = "arri-wide-gamut-4" },
+        new(Primaries.SonySgamut3, "S-Gamut3") { Key = "s-gamut3" },
+        new(Primaries.SonySgamut3Cine, "S-Gamut3.Cine") { Key = "s-gamut3-cine" },
+        new(Primaries.SonyVeniceSgamut3, "Venice S-Gamut3") { Key = "venice-s-gamut3" },
+        new(Primaries.SonyVeniceSgamut3Cine, "Venice S-Gamut3.Cine") { Key = "venice-s-gamut3-cine" },
+        new(Primaries.CanonCinemaGamut, "Cinema Gamut") { Key = "cinema-gamut" },
+        new(Primaries.RedWideGamut, "REDWideGamutRGB") { Key = "red-wide-gamut-rgb" },
+        new(Primaries.PanasonicVgamut, "V-Gamut") { Key = "v-gamut" },
+        new(Primaries.DjiDgamut, "D-Gamut") { Key = "d-gamut" },
+        new(Primaries.GoproProtune, "Protune Native") { Key = "protune-native" },
+        new(Primaries.BlackmagicWideGamut, "Blackmagic Wide Gamut") { Key = "blackmagic-wide-gamut" },
+        new(Primaries.DavinciWideGamut, "DaVinci Wide Gamut") { Key = "davinci-wide-gamut" },
+        new(Primaries.AppleWideGamut, "Apple Wide Gamut") { Key = "apple-wide-gamut" },
     ];
 
     internal Option<string> InteropId { get; private init; }
