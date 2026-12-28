@@ -5,37 +5,13 @@
             "source": "Constants ARRI publishes for exposure index 800",
             "law": "logarithmic",
             "logarithm": {
-                "log2_slope": [
-                    0.0744114958,
-                    0.0744114958,
-                    0.0744114958
-                ],
-                "log_side_offset": [
-                    0.385536999,
-                    0.385536999,
-                    0.385536999
-                ],
-                "linear_side_slope": [
-                    5.55555556,
-                    5.55555556,
-                    5.55555556
-                ],
-                "linear_side_offset": [
-                    0.052272275,
-                    0.052272275,
-                    0.052272275
-                ],
+                "log2_slope": [0.0744114958, 0.0744114958, 0.0744114958],
+                "log_side_offset": [0.385536999, 0.385536999, 0.385536999],
+                "linear_side_slope": [5.55555556, 5.55555556, 5.55555556],
+                "linear_side_offset": [0.052272275, 0.052272275, 0.052272275],
                 "has_camera": 1,
-                "linear_side_break": [
-                    0.0105909905,
-                    0.0105909905,
-                    0.0105909905
-                ],
-                "linear_slope": [
-                    5.3676548,
-                    5.3676548,
-                    5.3676548
-                ]
+                "linear_side_break": [0.0105909905, 0.0105909905, 0.0105909905],
+                "linear_slope": [5.3676548, 5.3676548, 5.3676548]
             }
         },
         "arri_logc4": {
@@ -43,37 +19,13 @@
             "source": "Constants ARRI publishes",
             "law": "logarithmic",
             "logarithm": {
-                "log2_slope": [
-                    0.0647954196,
-                    0.0647954196,
-                    0.0647954196
-                ],
-                "log_side_offset": [
-                    -0.295908393,
-                    -0.295908393,
-                    -0.295908393
-                ],
-                "linear_side_slope": [
-                    2231.82631,
-                    2231.82631,
-                    2231.82631
-                ],
-                "linear_side_offset": [
-                    64.0,
-                    64.0,
-                    64.0
-                ],
+                "log2_slope": [0.0647954196, 0.0647954196, 0.0647954196],
+                "log_side_offset": [-0.295908393, -0.295908393, -0.295908393],
+                "linear_side_slope": [2231.82631, 2231.82631, 2231.82631],
+                "linear_side_offset": [64.0, 64.0, 64.0],
                 "has_camera": 1,
-                "linear_side_break": [
-                    -0.0180569961,
-                    -0.0180569961,
-                    -0.0180569961
-                ],
-                "linear_slope": [
-                    8.80303321,
-                    8.80303321,
-                    8.80303321
-                ]
+                "linear_side_break": [-0.0180569961, -0.0180569961, -0.0180569961],
+                "linear_slope": [8.80303321, 8.80303321, 8.80303321]
             }
         },
         "sony_slog2": {
@@ -81,37 +33,13 @@
             "source": "Constants Sony publishes, for light as reflectance",
             "law": "logarithmic",
             "logarithm": {
-                "log2_slope": [
-                    0.11153833,
-                    0.11153833,
-                    0.11153833
-                ],
-                "log_side_offset": [
-                    0.616244473,
-                    0.616244473,
-                    0.616244473
-                ],
-                "linear_side_slope": [
-                    0.786402841,
-                    0.786402841,
-                    0.786402841
-                ],
-                "linear_side_offset": [
-                    0.037584,
-                    0.037584,
-                    0.037584
-                ],
+                "log2_slope": [0.11153833, 0.11153833, 0.11153833],
+                "log_side_offset": [0.616244473, 0.616244473, 0.616244473],
+                "linear_side_slope": [0.786402841, 0.786402841, 0.786402841],
+                "linear_side_offset": [0.037584, 0.037584, 0.037584],
                 "has_camera": 1,
-                "linear_side_break": [
-                    0.0,
-                    0.0,
-                    0.0
-                ],
-                "linear_slope": [
-                    3.36698165,
-                    3.36698165,
-                    3.36698165
-                ]
+                "linear_side_break": [0.0, 0.0, 0.0],
+                "linear_slope": [3.36698165, 3.36698165, 3.36698165]
             }
         },
         "sony_slog3": {
@@ -119,188 +47,53 @@
             "source": "Constants Sony publishes",
             "law": "logarithmic",
             "logarithm": {
-                "log2_slope": [
-                    0.0769495052,
-                    0.0769495052,
-                    0.0769495052
-                ],
-                "log_side_offset": [
-                    0.410557185,
-                    0.410557185,
-                    0.410557185
-                ],
-                "linear_side_slope": [
-                    5.26315789,
-                    5.26315789,
-                    5.26315789
-                ],
-                "linear_side_offset": [
-                    0.0526315789,
-                    0.0526315789,
-                    0.0526315789
-                ],
+                "log2_slope": [0.0769495052, 0.0769495052, 0.0769495052],
+                "log_side_offset": [0.410557185, 0.410557185, 0.410557185],
+                "linear_side_slope": [5.26315789, 5.26315789, 5.26315789],
+                "linear_side_offset": [0.0526315789, 0.0526315789, 0.0526315789],
                 "has_camera": 1,
-                "linear_side_break": [
-                    0.01125,
-                    0.01125,
-                    0.01125
-                ],
-                "linear_slope": [
-                    6.62194371,
-                    6.62194371,
-                    6.62194371
-                ]
+                "linear_side_break": [0.01125, 0.01125, 0.01125],
+                "linear_slope": [6.62194371, 6.62194371, 6.62194371]
             }
         },
         "canon_log2": {
             "title": "Canon Log 2",
             "source": "Constants Canon publishes",
             "law": "logarithmic",
-            "logarithm": {
-                "log2_slope": [
-                    0.0726568315,
-                    0.0726568315,
-                    0.0726568315
-                ],
-                "log_side_offset": [
-                    0.092864125,
-                    0.092864125,
-                    0.092864125
-                ],
-                "linear_side_slope": [
-                    96.7770833,
-                    96.7770833,
-                    96.7770833
-                ],
-                "linear_side_offset": [
-                    1.0,
-                    1.0,
-                    1.0
-                ]
-            },
+            "logarithm": { "log2_slope": [0.0726568315, 0.0726568315, 0.0726568315], "log_side_offset": [0.092864125, 0.092864125, 0.092864125], "linear_side_slope": [96.7770833, 96.7770833, 96.7770833], "linear_side_offset": [1.0, 1.0, 1.0] },
             "segment": "logarithmic",
             "joint": 0.0,
-            "lower": {
-                "log2_slope": [
-                    -0.0726568315,
-                    -0.0726568315,
-                    -0.0726568315
-                ],
-                "log_side_offset": [
-                    0.092864125,
-                    0.092864125,
-                    0.092864125
-                ],
-                "linear_side_slope": [
-                    -96.7770833,
-                    -96.7770833,
-                    -96.7770833
-                ],
-                "linear_side_offset": [
-                    1.0,
-                    1.0,
-                    1.0
-                ]
-            }
+            "lower": { "log2_slope": [-0.0726568315, -0.0726568315, -0.0726568315], "log_side_offset": [0.092864125, 0.092864125, 0.092864125], "linear_side_slope": [-96.7770833, -96.7770833, -96.7770833], "linear_side_offset": [1.0, 1.0, 1.0] }
         },
         "canon_log3": {
             "title": "Canon Log 3",
             "source": "Constants Canon publishes",
             "law": "logarithmic",
             "logarithm": {
-                "log2_slope": [
-                    0.11055882,
-                    0.11055882,
-                    0.11055882
-                ],
-                "log_side_offset": [
-                    0.12240537,
-                    0.12240537,
-                    0.12240537
-                ],
-                "linear_side_slope": [
-                    16.6480556,
-                    16.6480556,
-                    16.6480556
-                ],
-                "linear_side_offset": [
-                    1.0,
-                    1.0,
-                    1.0
-                ],
+                "log2_slope": [0.11055882, 0.11055882, 0.11055882],
+                "log_side_offset": [0.12240537, 0.12240537, 0.12240537],
+                "linear_side_slope": [16.6480556, 16.6480556, 16.6480556],
+                "linear_side_offset": [1.0, 1.0, 1.0],
                 "has_camera": 1,
-                "linear_side_break": [
-                    0.0126,
-                    0.0126,
-                    0.0126
-                ],
-                "linear_slope": [
-                    2.19497756,
-                    2.19497756,
-                    2.19497756
-                ]
+                "linear_side_break": [0.0126, 0.0126, 0.0126],
+                "linear_slope": [2.19497756, 2.19497756, 2.19497756]
             },
             "segment": "logarithmic",
             "joint": -0.0126,
-            "lower": {
-                "log2_slope": [
-                    -0.11055882,
-                    -0.11055882,
-                    -0.11055882
-                ],
-                "log_side_offset": [
-                    0.12783901,
-                    0.12783901,
-                    0.12783901
-                ],
-                "linear_side_slope": [
-                    -16.6480556,
-                    -16.6480556,
-                    -16.6480556
-                ],
-                "linear_side_offset": [
-                    1.0,
-                    1.0,
-                    1.0
-                ]
-            }
+            "lower": { "log2_slope": [-0.11055882, -0.11055882, -0.11055882], "log_side_offset": [0.12783901, 0.12783901, 0.12783901], "linear_side_slope": [-16.6480556, -16.6480556, -16.6480556], "linear_side_offset": [1.0, 1.0, 1.0] }
         },
         "red_log3g10": {
             "title": "RED Log3G10",
             "source": "Constants RED publishes",
             "law": "logarithmic",
             "logarithm": {
-                "log2_slope": [
-                    0.0675156095,
-                    0.0675156095,
-                    0.0675156095
-                ],
-                "log_side_offset": [
-                    0.0,
-                    0.0,
-                    0.0
-                ],
-                "linear_side_slope": [
-                    155.975327,
-                    155.975327,
-                    155.975327
-                ],
-                "linear_side_offset": [
-                    2.55975327,
-                    2.55975327,
-                    2.55975327
-                ],
+                "log2_slope": [0.0675156095, 0.0675156095, 0.0675156095],
+                "log_side_offset": [0.0, 0.0, 0.0],
+                "linear_side_slope": [155.975327, 155.975327, 155.975327],
+                "linear_side_offset": [2.55975327, 2.55975327, 2.55975327],
                 "has_camera": 1,
-                "linear_side_break": [
-                    -0.01,
-                    -0.01,
-                    -0.01
-                ],
-                "linear_slope": [
-                    15.1926886,
-                    15.1926886,
-                    15.1926886
-                ]
+                "linear_side_break": [-0.01, -0.01, -0.01],
+                "linear_slope": [15.1926886, 15.1926886, 15.1926886]
             }
         },
         "panasonic_vlog": {
@@ -308,37 +101,13 @@
             "source": "Constants Panasonic publishes",
             "law": "logarithmic",
             "logarithm": {
-                "log2_slope": [
-                    0.0727029584,
-                    0.0727029584,
-                    0.0727029584
-                ],
-                "log_side_offset": [
-                    0.598206,
-                    0.598206,
-                    0.598206
-                ],
-                "linear_side_slope": [
-                    1.0,
-                    1.0,
-                    1.0
-                ],
-                "linear_side_offset": [
-                    0.00873,
-                    0.00873,
-                    0.00873
-                ],
+                "log2_slope": [0.0727029584, 0.0727029584, 0.0727029584],
+                "log_side_offset": [0.598206, 0.598206, 0.598206],
+                "linear_side_slope": [1.0, 1.0, 1.0],
+                "linear_side_offset": [0.00873, 0.00873, 0.00873],
                 "has_camera": 1,
-                "linear_side_break": [
-                    0.01,
-                    0.01,
-                    0.01
-                ],
-                "linear_slope": [
-                    5.60001054,
-                    5.60001054,
-                    5.60001054
-                ]
+                "linear_side_break": [0.01, 0.01, 0.01],
+                "linear_slope": [5.60001054, 5.60001054, 5.60001054]
             }
         },
         "fujifilm_flog": {
@@ -346,37 +115,13 @@
             "source": "Constants Fujifilm publishes",
             "law": "logarithmic",
             "logarithm": {
-                "log2_slope": [
-                    0.103757815,
-                    0.103757815,
-                    0.103757815
-                ],
-                "log_side_offset": [
-                    0.790453,
-                    0.790453,
-                    0.790453
-                ],
-                "linear_side_slope": [
-                    0.555556,
-                    0.555556,
-                    0.555556
-                ],
-                "linear_side_offset": [
-                    0.009468,
-                    0.009468,
-                    0.009468
-                ],
+                "log2_slope": [0.103757815, 0.103757815, 0.103757815],
+                "log_side_offset": [0.790453, 0.790453, 0.790453],
+                "linear_side_slope": [0.555556, 0.555556, 0.555556],
+                "linear_side_offset": [0.009468, 0.009468, 0.009468],
                 "has_camera": 1,
-                "linear_side_break": [
-                    0.00089,
-                    0.00089,
-                    0.00089
-                ],
-                "linear_slope": [
-                    8.735631,
-                    8.735631,
-                    8.735631
-                ]
+                "linear_side_break": [0.00089, 0.00089, 0.00089],
+                "linear_slope": [8.735631, 8.735631, 8.735631]
             }
         },
         "fujifilm_flog2": {
@@ -384,37 +129,13 @@
             "source": "Constants Fujifilm publishes",
             "law": "logarithmic",
             "logarithm": {
-                "log2_slope": [
-                    0.0738369384,
-                    0.0738369384,
-                    0.0738369384
-                ],
-                "log_side_offset": [
-                    0.384316,
-                    0.384316,
-                    0.384316
-                ],
-                "linear_side_slope": [
-                    5.555556,
-                    5.555556,
-                    5.555556
-                ],
-                "linear_side_offset": [
-                    0.064829,
-                    0.064829,
-                    0.064829
-                ],
+                "log2_slope": [0.0738369384, 0.0738369384, 0.0738369384],
+                "log_side_offset": [0.384316, 0.384316, 0.384316],
+                "linear_side_slope": [5.555556, 5.555556, 5.555556],
+                "linear_side_offset": [0.064829, 0.064829, 0.064829],
                 "has_camera": 1,
-                "linear_side_break": [
-                    0.000889,
-                    0.000889,
-                    0.000889
-                ],
-                "linear_slope": [
-                    8.799461,
-                    8.799461,
-                    8.799461
-                ]
+                "linear_side_break": [0.000889, 0.000889, 0.000889],
+                "linear_slope": [8.799461, 8.799461, 8.799461]
             }
         },
         "dji_dlog": {
@@ -422,170 +143,46 @@
             "source": "Constants DJI publishes",
             "law": "logarithmic",
             "logarithm": {
-                "log2_slope": [
-                    0.077263253,
-                    0.077263253,
-                    0.077263253
-                ],
-                "log_side_offset": [
-                    0.584555049,
-                    0.584555049,
-                    0.584555049
-                ],
-                "linear_side_slope": [
-                    0.9892,
-                    0.9892,
-                    0.9892
-                ],
-                "linear_side_offset": [
-                    0.0108,
-                    0.0108,
-                    0.0108
-                ],
+                "log2_slope": [0.077263253, 0.077263253, 0.077263253],
+                "log_side_offset": [0.584555049, 0.584555049, 0.584555049],
+                "linear_side_slope": [0.9892, 0.9892, 0.9892],
+                "linear_side_offset": [0.0108, 0.0108, 0.0108],
                 "has_camera": 1,
-                "linear_side_break": [
-                    0.00758078675,
-                    0.00758078675,
-                    0.00758078675
-                ],
-                "linear_slope": [
-                    6.02568346,
-                    6.02568346,
-                    6.02568346
-                ]
+                "linear_side_break": [0.00758078675, 0.00758078675, 0.00758078675],
+                "linear_slope": [6.02568346, 6.02568346, 6.02568346]
             }
         },
-        "gopro_protune": {
-            "title": "GoPro Protune",
-            "source": "Constants GoPro publishes",
-            "law": "logarithmic",
-            "logarithm": {
-                "log2_slope": [
-                    0.146623718,
-                    0.146623718,
-                    0.146623718
-                ],
-                "log_side_offset": [
-                    0.0,
-                    0.0,
-                    0.0
-                ],
-                "linear_side_slope": [
-                    112.0,
-                    112.0,
-                    112.0
-                ],
-                "linear_side_offset": [
-                    1.0,
-                    1.0,
-                    1.0
-                ]
-            }
-        },
+        "gopro_protune": { "title": "GoPro Protune", "source": "Constants GoPro publishes", "law": "logarithmic", "logarithm": { "log2_slope": [0.146623718, 0.146623718, 0.146623718], "log_side_offset": [0.0, 0.0, 0.0], "linear_side_slope": [112.0, 112.0, 112.0], "linear_side_offset": [1.0, 1.0, 1.0] } },
         "nikon_nlog": {
             "title": "Nikon N-Log",
             "source": "Constants Nikon publishes",
             "law": "logarithmic",
-            "logarithm": {
-                "log2_slope": [
-                    0.101634484,
-                    0.101634484,
-                    0.101634484
-                ],
-                "log_side_offset": [
-                    0.605083089,
-                    0.605083089,
-                    0.605083089
-                ],
-                "linear_side_slope": [
-                    1.0,
-                    1.0,
-                    1.0
-                ],
-                "linear_side_offset": [
-                    0.0,
-                    0.0,
-                    0.0
-                ]
-            },
+            "logarithm": { "log2_slope": [0.101634484, 0.101634484, 0.101634484], "log_side_offset": [0.605083089, 0.605083089, 0.605083089], "linear_side_slope": [1.0, 1.0, 1.0], "linear_side_offset": [0.0, 0.0, 0.0] },
             "segment": "power",
             "joint": 0.328,
-            "power": [
-                0.635386119,
-                0.0075,
-                0.333333333
-            ]
+            "power": [0.635386119, 0.0075, 0.333333333]
         },
         "apple_log": {
             "title": "Apple Log",
             "source": "Constants Apple publishes",
             "law": "logarithmic",
-            "logarithm": {
-                "log2_slope": [
-                    0.08550479,
-                    0.08550479,
-                    0.08550479
-                ],
-                "log_side_offset": [
-                    0.69336945,
-                    0.69336945,
-                    0.69336945
-                ],
-                "linear_side_slope": [
-                    1.0,
-                    1.0,
-                    1.0
-                ],
-                "linear_side_offset": [
-                    0.00964052,
-                    0.00964052,
-                    0.00964052
-                ]
-            },
+            "logarithm": { "log2_slope": [0.08550479, 0.08550479, 0.08550479], "log_side_offset": [0.69336945, 0.69336945, 0.69336945], "linear_side_slope": [1.0, 1.0, 1.0], "linear_side_offset": [0.00964052, 0.00964052, 0.00964052] },
             "segment": "power",
             "joint": 0.01,
-            "power": [
-                47.2871124,
-                0.05641088,
-                2.0
-            ]
+            "power": [47.2871124, 0.05641088, 2.0]
         },
         "blackmagic_film_gen5": {
             "title": "Blackmagic Film, generation 5",
             "source": "Constants Blackmagic Design publishes",
             "law": "logarithmic",
             "logarithm": {
-                "log2_slope": [
-                    0.0602544254,
-                    0.0602544254,
-                    0.0602544254
-                ],
-                "log_side_offset": [
-                    0.530013339,
-                    0.530013339,
-                    0.530013339
-                ],
-                "linear_side_slope": [
-                    1.0,
-                    1.0,
-                    1.0
-                ],
-                "linear_side_offset": [
-                    0.00549407243,
-                    0.00549407243,
-                    0.00549407243
-                ],
+                "log2_slope": [0.0602544254, 0.0602544254, 0.0602544254],
+                "log_side_offset": [0.530013339, 0.530013339, 0.530013339],
+                "linear_side_slope": [1.0, 1.0, 1.0],
+                "linear_side_offset": [0.00549407243, 0.00549407243, 0.00549407243],
                 "has_camera": 1,
-                "linear_side_break": [
-                    0.005,
-                    0.005,
-                    0.005
-                ],
-                "linear_slope": [
-                    8.28360593,
-                    8.28360593,
-                    8.28360593
-                ]
+                "linear_side_break": [0.005, 0.005, 0.005],
+                "linear_slope": [8.28360593, 8.28360593, 8.28360593]
             }
         },
         "davinci_intermediate": {
@@ -593,37 +190,13 @@
             "source": "Constants Blackmagic Design publishes",
             "law": "logarithmic",
             "logarithm": {
-                "log2_slope": [
-                    0.07329248,
-                    0.07329248,
-                    0.07329248
-                ],
-                "log_side_offset": [
-                    0.51304736,
-                    0.51304736,
-                    0.51304736
-                ],
-                "linear_side_slope": [
-                    1.0,
-                    1.0,
-                    1.0
-                ],
-                "linear_side_offset": [
-                    0.0075,
-                    0.0075,
-                    0.0075
-                ],
+                "log2_slope": [0.07329248, 0.07329248, 0.07329248],
+                "log_side_offset": [0.51304736, 0.51304736, 0.51304736],
+                "linear_side_slope": [1.0, 1.0, 1.0],
+                "linear_side_offset": [0.0075, 0.0075, 0.0075],
                 "has_camera": 1,
-                "linear_side_break": [
-                    0.00262409,
-                    0.00262409,
-                    0.00262409
-                ],
-                "linear_slope": [
-                    10.4442686,
-                    10.4442686,
-                    10.4442686
-                ]
+                "linear_side_break": [0.00262409, 0.00262409, 0.00262409],
+                "linear_slope": [10.4442686, 10.4442686, 10.4442686]
             }
         },
         "filmlight_tlog": {
@@ -631,37 +204,13 @@
             "source": "Constants FilmLight publishes",
             "law": "logarithmic",
             "logarithm": {
-                "log2_slope": [
-                    0.063997604,
-                    0.063997604,
-                    0.063997604
-                ],
-                "log_side_offset": [
-                    0.552012657,
-                    0.552012657,
-                    0.552012657
-                ],
-                "linear_side_slope": [
-                    1.0,
-                    1.0,
-                    1.0
-                ],
-                "linear_side_offset": [
-                    0.0057048244,
-                    0.0057048244,
-                    0.0057048244
-                ],
+                "log2_slope": [0.063997604, 0.063997604, 0.063997604],
+                "log_side_offset": [0.552012657, 0.552012657, 0.552012657],
+                "linear_side_slope": [1.0, 1.0, 1.0],
+                "linear_side_offset": [0.0057048244, 0.0057048244, 0.0057048244],
                 "has_camera": 1,
-                "linear_side_break": [
-                    0.0,
-                    0.0,
-                    0.0
-                ],
-                "linear_slope": [
-                    16.1843765,
-                    16.1843765,
-                    16.1843765
-                ]
+                "linear_side_break": [0.0, 0.0, 0.0],
+                "linear_slope": [16.1843765, 16.1843765, 16.1843765]
             }
         },
         "acescct": {
@@ -669,37 +218,13 @@
             "source": "Academy S-2016-001",
             "law": "logarithmic",
             "logarithm": {
-                "log2_slope": [
-                    0.0570776256,
-                    0.0570776256,
-                    0.0570776256
-                ],
-                "log_side_offset": [
-                    0.554794521,
-                    0.554794521,
-                    0.554794521
-                ],
-                "linear_side_slope": [
-                    1.0,
-                    1.0,
-                    1.0
-                ],
-                "linear_side_offset": [
-                    0.0,
-                    0.0,
-                    0.0
-                ],
+                "log2_slope": [0.0570776256, 0.0570776256, 0.0570776256],
+                "log_side_offset": [0.554794521, 0.554794521, 0.554794521],
+                "linear_side_slope": [1.0, 1.0, 1.0],
+                "linear_side_offset": [0.0, 0.0, 0.0],
                 "has_camera": 1,
-                "linear_side_break": [
-                    0.0078125,
-                    0.0078125,
-                    0.0078125
-                ],
-                "linear_slope": [
-                    10.5402377,
-                    10.5402377,
-                    10.5402377
-                ]
+                "linear_side_break": [0.0078125, 0.0078125, 0.0078125],
+                "linear_slope": [10.5402377, 10.5402377, 10.5402377]
             }
         }
     }
