@@ -98,6 +98,7 @@ auto mean(std::ranges::input_range auto&& values) -> double {
 auto over_texels(benchmark::State& state, const std::expected<Bake, mesh_status>& bake, const std::invocable<const Bake&> auto& work, double tolerance, const std::invocable<const Bake&> auto& error)
     -> void {
     const auto timed = [&](const Bake& held) {
+        verify(state, mesh_status_done, std::invoke(work, held));
         const auto status = measure(state, [&] { return std::invoke(work, held); });
         verify(state, mesh_status_done, status);
         verify(state, 0.0, std::invoke(error, held), tolerance);
@@ -144,14 +145,36 @@ auto curvature_case(benchmark::State& state) -> void {
         return mesh_curvature_measure(bake.stage.scene.get(), bake.sites.data(), bake.sites.size(), radii.data(), radii.size(), mesh_space_scene, found.data(), nullptr);
     };
     const auto error = [&](const Bake& bake) {
-        return mean(std::views::indices(bake.sites.size()) | std::views::transform([&](std::size_t index) { return std::abs(found[index].x + found[index].y - ground.curvature(bake.column(index))); }))
+        return mean(std::views::indices(found.size()) | std::views::transform([&](std::size_t index) { return std::abs(found[index].x + found[index].y - ground.curvature(bake.column(index))); }))
                / ground.curvature(0.0F);
     };
     over_texels(state, baked(solids, state.range(1)), bend, 0.1, error);
 }
 
+auto clusters_case(benchmark::State& state) -> void {
+    constexpr Ground ground{.rise = 0.25F, .wave = 0.1F};
+    constexpr auto radius = 0.04F;
+    const std::array solids{ground.solid(cells_of(state))};
+    const mesh_site site{.body = 0U, .triangle = 0U, .weights = {.x = 0.3F, .y = 0.3F}, .coverage = 1.0F};
+    packed_float2 found{};
+    std::expected<test::meshes::Stage, mesh_status> stage{std::unexpected{mesh_status_failed}};
+    const auto status = measure(
+        state,
+        [&] {
+            return stage.transform([&](const test::meshes::Stage& held) { return mesh_curvature_measure(held.scene.get(), &site, 1UZ, &radius, 1UZ, mesh_space_scene, &found, nullptr); })
+                .value_or(mesh_status_failed);
+        },
+        [&] { stage = test::meshes::staged(solids); });
+    verify(state, mesh_status_done, status);
+    verify(state, 1.0, static_cast<double>((found.x + found.y) / ground.curvature(0.0F)), 0.1);
+    processed(state, state.range(0), state.range(0) * static_cast<std::int64_t>(3UZ * sizeof(packed_float3)));
+}
+
 auto openness_case(benchmark::State& state) -> void {
-    const std::array solids{Ground{.rise = 0.0F, .wave = 0.0F}.solid(cells_of(state)), test::meshes::box({.x = -1.0F, .y = -400.0F, .z = 0.0F}, {.x = 0.0F, .y = 400.0F, .z = shelter})};
+    const auto cells = cells_of(state);
+    const std::array solids{
+        Ground{.rise = 0.0F, .wave = 0.0F}.solid(1U), test::meshes::sheet(cells, cells, [](float u, float v) static { return packed_float3{.x = 0.0F, .y = 80.0F * u - 40.0F, .z = shelter * v}; })
+    };
     const mesh_openness sky{.toward = {.z = 1.0F}, .spread = 0.5F * std::numbers::pi_v<float>, .reach = 0.0F, .samples = 32U, .space = mesh_space_scene};
     std::vector<packed_float4> open(static_cast<std::size_t>(state.range(1)));
     std::vector<float> received(open.size());
@@ -188,7 +211,11 @@ auto drainage_case(benchmark::State& state) -> void {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 auto register_benchmarks() -> void {
-    benchmark::RegisterBenchmark("meshes/shape", shape_case)->ArgName("triangles")->ArgsProduct({triangles | std::ranges::to<std::vector>()})->Unit(benchmark::kMillisecond)->UseRealTime();
+    const auto whole = [](benchmark::Benchmark& registered) {
+        registered.ArgName("triangles")->ArgsProduct({triangles | std::ranges::to<std::vector>()})->Unit(benchmark::kMillisecond)->UseRealTime();
+    };
+    whole(*benchmark::RegisterBenchmark("meshes/shape", shape_case));
+    whole(*benchmark::RegisterBenchmark("meshes/clusters", clusters_case));
     const auto sized = [](benchmark::Benchmark& registered) {
         registered.ArgNames({"triangles", "sites"})
             ->ArgsProduct({triangles | std::ranges::to<std::vector>(), {sites[1]}})

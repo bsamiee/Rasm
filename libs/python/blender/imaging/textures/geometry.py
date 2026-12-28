@@ -362,11 +362,16 @@ class MeshScene(msgspec.Struct, frozen=True, eq=False, weakref=True):
         call = self.library.mesh_openness_measure
         return self._measured("openness", call(self.handle, _packed(sites, SITE).ctypes, sites.size, ctypes.byref(stated), planes[0].ctypes, planes[1].ctypes), planes)
 
-    def thickness(self, sites: NDArray[numpy.void], /, *, spread: float = 0.5, reach: float = 0.0, samples: int = 16) -> Outcome[NDArray[numpy.float32]]:
-        """Measures the meters of body behind each site, 0 where it has no far side."""
+    def thickness(self, sites: NDArray[numpy.void], /, *, spread: float = 0.5, reach: float = 0.0, samples: int = 16) -> Outcome[tuple[NDArray[numpy.float32], NDArray[numpy.void]]]:
+        """Measures the meters of body behind each site, 0 where it has no far side.
+
+        Returns:
+            Meters, and the `SITE` the shortest way out ends at, body `EVERY` where none was found.
+        """
         stated = _Thickness(spread, reach, samples)
-        depths = numpy.empty(sites.shape, numpy.float32)
-        return self._measured("thickness", self.library.mesh_thickness_measure(self.handle, _packed(sites, SITE).ctypes, sites.size, ctypes.byref(stated), depths.ctypes), depths)
+        depths, ends = numpy.empty(sites.shape, numpy.float32), numpy.empty(sites.shape, SITE)
+        call = self.library.mesh_thickness_measure
+        return self._measured("thickness", call(self.handle, _packed(sites, SITE).ctypes, sites.size, ctypes.byref(stated), depths.ctypes, ends.ctypes), (depths, ends))
 
     def drained(self, atlas: MeshAtlas, rain: Rain, /, *, body: int = 0, progress: Progress | None = None) -> Outcome[Drainage]:
         """Follows drops from the sky over every body until they fall off, soak in or come to rest, and reads them on the body `atlas` is laid over."""
@@ -429,7 +434,7 @@ def _library(path: Path, /) -> ctypes.CDLL:
         "mesh_atlas_continue": (pointer, pointer, number, pointer),
         "mesh_curvature_measure": (pointer, pointer, count, pointer, count, number, pointer, pointer),
         "mesh_openness_measure": (pointer, pointer, count, pointer, pointer, pointer),
-        "mesh_thickness_measure": (pointer, pointer, count, pointer, pointer),
+        "mesh_thickness_measure": (pointer, pointer, count, pointer, pointer, pointer),
         "mesh_lines_create": (pointer, count, pointer),
         "mesh_lines_find": (pointer, pointer, pointer, pointer, pointer),
         "mesh_lines_measure": (pointer, pointer, pointer, count, real, _Vector, pointer),

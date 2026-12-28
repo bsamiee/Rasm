@@ -49,9 +49,14 @@ TEST_CASE("a plate gives its own thickness at any spread, and an open sheet none
     const std::array sites{site_near(*stage.scene, {.z = 0.04F}), site_near(*stage.scene, {.x = 100.5F, .y = 0.5F}, 1U)};
     const mesh_thickness asked{.spread = spread, .reach = 0.0F, .samples = 32U};
     std::array<float, 2> depths{};
-    REQUIRE(mesh_thickness_measure(stage.scene.get(), sites.data(), sites.size(), &asked, depths.data()) == mesh_status_done);
+    std::array<mesh_site, 2> ends{};
+    REQUIRE(mesh_thickness_measure(stage.scene.get(), sites.data(), sites.size(), &asked, depths.data(), ends.data()) == mesh_status_done);
     CHECK_THAT(depths[0], Catch::Matchers::WithinRel(0.04, 0.001));
     CHECK(depths[1] == 0.0F);
+    CHECK(ends[1].body == none);
+    packed_float4 across{};
+    REQUIRE(mesh_sites_read(stage.scene.get(), ends.data(), 1UZ, mesh_space_scene, &across, nullptr, nullptr) == mesh_status_done);
+    CHECK_THAT(across.z, Catch::Matchers::WithinAbs(0.0, 1.0e-5));
 }
 
 }

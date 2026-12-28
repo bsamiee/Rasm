@@ -37,8 +37,9 @@ static_assert(sizeof(mesh_openness) == 28U && sizeof(mesh_thickness) == 12U);
     "Mean open direction with the share of the searched directions left open, weighed as they strike the site. Received compares what arrives with a surface facing the center in the open") mesh_status
     mesh_openness_measure(const mesh_scene* scene, const mesh_site* _Nullable sites, size_t count, const mesh_openness* openness, packed_float4* _Nullable open, float* _Nullable received);
 
-[[gnu::nothrow]] MEANING("Meters of the body behind each site, where thin ways out count most. A plate gives its own thickness at any spread") mesh_status
-    mesh_thickness_measure(const mesh_scene* scene, const mesh_site* _Nullable sites, size_t count, const mesh_thickness* thickness, float* _Nullable depths);
+[[gnu::nothrow]] MEANING("Meters of the body behind each site, where thin ways out count most, and the site its shortest way out ends at. A plate gives its own thickness at any spread. Null for "
+                         "what is not wanted") mesh_status
+    mesh_thickness_measure(const mesh_scene* scene, const mesh_site* _Nullable sites, size_t count, const mesh_thickness* thickness, float* _Nullable depths, mesh_site* _Nullable ends);
 
 #pragma clang assume_nonnull end
 
