@@ -279,7 +279,7 @@ material_mail::taken_in(const Dual<2> down, const float2 spread) const -> Dual<2
 }
 
 inline auto material_mail::rows(const Dual<2> fallen, const float2 spread) const -> Dual<2> {
-    const Dual<2> down = closing > 0.0F ? taken_in(fallen, spread) : fallen;
+    const Dual<2> down = closing * float(links.count) > 0.0F ? taken_in(fallen, spread) : fallen;
     const float2 ends = metal::select(float2(opening), float2(1.0F), float2(opening) <= 0.0F);
     const float above = length - down.value;
     const float height = metal::max(above, 0.0F);
