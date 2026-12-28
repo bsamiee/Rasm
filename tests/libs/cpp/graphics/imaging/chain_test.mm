@@ -40,8 +40,6 @@ using graphics::scheduling::planner_of;
 using test::metal::Operation_stage;
 using test::metal::Picture_size;
 
-using Texel = std::array<float, 4>;
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Bound {
@@ -58,9 +56,9 @@ struct Step {
 };
 
 struct Seen {
-    Texel light;
+    std::array<float, 4> light;
     float meters;
-    Texel place{};
+    std::array<float, 4> place{};
 };
 
 struct Street {
@@ -74,9 +72,9 @@ struct Street {
         const auto meters = 2.1F - 0.012F * std::cos(turn);
         const auto cloth = 0.05F + 0.09F * (1.0F + std::sin(turn));
         return std::hypot((across + 0.06F) / 0.034F, (up - 0.075F) / 0.048F) < 1.0F ? Seen{{0.3F, 0.22F, 0.17F, 1.0F}, 2.0F}
-               : coat                                                              ? Seen{{cloth, cloth, cloth, 1.0F}, meters, {across * meters, up * meters, -meters, 1.0F}}
-               : std::hypot(across - 0.19F, up - 0.13F) < 0.0022F                  ? Seen{{400.0F, 300.0F, 180.0F, 1.0F}, 25.0F}
-                                                                                   : Seen{{0.012F, 0.01F, 0.008F, 1.0F}, 40.0F};
+               : coat                                                               ? Seen{{cloth, cloth, cloth, 1.0F}, meters, {across * meters, up * meters, -meters, 1.0F}}
+               : std::hypot(across - 0.19F, up - 0.13F) < 0.0022F                   ? Seen{{400.0F, 300.0F, 180.0F, 1.0F}, 25.0F}
+                                                                                    : Seen{{0.012F, 0.01F, 0.008F, 1.0F}, 40.0F};
     }
 };
 
@@ -90,7 +88,9 @@ constexpr Lens_prescription bare_glass{
     .count = 3U
 };
 
-constexpr Film_marks scratch{.shape = film_mark_code_stroke, .place = film_place_code_strip, .span = {.count = 1U}, .size = 21000.0F, .width = 60.0F, .depth = 12.0F, .opacity = 0.9F, .across = 5200.0F};
+constexpr Film_marks scratch{
+    .shape = film_mark_code_stroke, .place = film_place_code_strip, .span = {.count = 1U}, .size = 21000.0F, .width = 60.0F, .depth = 12.0F, .opacity = 0.9F, .across = 5200.0F
+};
 
 auto handed(std::uint32_t number) -> graphics_resource { return {.passed = number, .format = scheduling_format_rgba16_float}; }
 
@@ -105,11 +105,13 @@ auto run(const Operation_stage& stage, std::span<const Step> steps) -> void {
     }) | std::ranges::to<std::vector>();
     const auto operations = std::views::zip_transform(
                                 [&](const Step& step, std::vector<graphics_resource>& table) {
-                                    return graphics_operation{.planner = step.planner,
+                                    return graphics_operation{
+                                        .planner = step.planner,
                                         .record = step.record,
                                         .request = {.width = step.size.width, .height = step.size.height, .held = bits(step.reads), .wanted = bits(step.fills)},
                                         .resources = table.data(),
-                                        .resource_count = table.size()};
+                                        .resource_count = table.size()
+                                    };
                                 },
                                 steps,
                                 tables)
@@ -122,15 +124,17 @@ auto run(const Operation_stage& stage, std::span<const Step> steps) -> void {
     REQUIRE(status == scheduling_status_done);
 }
 
-auto texels_of(id<MTLTexture> picture) -> std::vector<Texel> {
-    std::vector<Texel> texels(picture.width * picture.height);
-    [picture getBytes:texels.data() bytesPerRow:picture.width * sizeof(Texel) fromRegion:MTLRegionMake2D(0U, 0U, picture.width, picture.height) mipmapLevel:0U];
+auto texels_of(id<MTLTexture> picture) -> std::vector<std::array<float, 4>> {
+    std::vector<std::array<float, 4>> texels(picture.width * picture.height);
+    [picture getBytes:texels.data() bytesPerRow:picture.width * sizeof(std::array<float, 4>) fromRegion:MTLRegionMake2D(0U, 0U, picture.width, picture.height) mipmapLevel:0U];
     return texels;
 }
 
 auto greatest_difference(id<MTLTexture> first, id<MTLTexture> second) -> float {
     return std::ranges::max(std::views::zip_transform(
-        [](const Texel& one, const Texel& other) static { return std::ranges::max(std::views::zip_transform([](float left, float right) static { return std::abs(left - right); }, one, other)); },
+        [](const std::array<float, 4>& one, const std::array<float, 4>& other) static {
+            return std::ranges::max(std::views::zip_transform([](float left, float right) static { return std::abs(left - right); }, one, other));
+        },
         texels_of(first),
         texels_of(second)));
 }
@@ -140,9 +144,11 @@ auto exposed(const Operation_stage& stage, const Street& street) -> id<MTLTextur
     const auto size = street.size;
     const auto wide = 1.0e-6F * film_gauge_still35.picture.x;
     const auto height = wide * static_cast<float>(size.height) / static_cast<float>(size.width);
-    const Lens lens{.projection = {.width = size.width, .height = size.height, .size = {wide / focal_length, height / focal_length}},
+    const Lens lens{
+        .projection = {.width = size.width, .height = size.height, .size = {wide / focal_length, height / focal_length}},
         .focus = {.focal_length = focal_length, .f_number = 2.0F, .sensor_height = height, .distance = 2.0F},
-        .pupil = {.iris = {.blades = 9, .roundness = 0.3F, .squeeze = 1.0F}}};
+        .pupil = {.iris = {.blades = 9, .roundness = 0.3F, .squeeze = 1.0F}}
+    };
     const imaging_defocus_shot shot{
         .defocus = {.lens = lens, .strength = {1.0F, 1.0F}, .channel_scale = {1.0F, 1.0F, 1.0F, 1.0F}, .limit = 0.06F, .detail = 8.0F, .border = metal_wrap_mode_code_clamp}
     };
@@ -156,17 +162,21 @@ auto exposed(const Operation_stage& stage, const Street& street) -> id<MTLTextur
     };
     const imaging_flare_scene ghosts{.flare = {.lens = lens, .reflected = 1.0F}, .lamps = {.first = &lamp, .count = 1U}, .glass = bare_glass};
     const auto scene = stage.plane([&](std::uint32_t x, std::uint32_t y) { return street(x, y).light; });
-    const auto depth = stage.plane([&](std::uint32_t x, std::uint32_t y) { return Texel{street(x, y).meters, 0.0F, 0.0F, 1.0F}; });
+    const auto depth = stage.plane([&](std::uint32_t x, std::uint32_t y) { return std::array<float, 4>{street(x, y).meters, 0.0F, 0.0F, 1.0F}; });
     const auto light = stage.plane(size);
     run(stage,
         std::array{
-            Step{planner_of<imaging_defocus_plan>,
+            Step{
+                planner_of<imaging_defocus_plan>,
                 &shot,
                 size,
                 {{imaging_defocus_role_scene, {.object = scene}}, {imaging_defocus_role_depth, {.object = depth}}},
-                {{imaging_defocus_role_picture, handed(1U)}}},
+                {{imaging_defocus_role_picture, handed(1U)}}
+            },
             Step{planner_of<imaging_glare_plan>, &glare, size, {{imaging_glare_role_scene, handed(1U)}, {imaging_glare_role_distance, {.object = depth}}}, {{imaging_glare_role_picture, handed(2U)}}},
-            Step{planner_of<imaging_flare_plan>, &ghosts, size, {{imaging_flare_role_before, handed(2U)}, {imaging_flare_role_depth, {.object = depth}}}, {{imaging_flare_role_light, {.object = light}}}}
+            Step{
+                planner_of<imaging_flare_plan>, &ghosts, size, {{imaging_flare_role_before, handed(2U)}, {imaging_flare_role_depth, {.object = depth}}}, {{imaging_flare_role_light, {.object = light}}}
+            }
         });
     return light;
 }
@@ -218,16 +228,20 @@ TEST_CASE("A street at night goes through a lens, a film, a press and a camera, 
         run(stage,
             std::array{
                 Step{planner_of<imaging_film_plan>, &photograph, size, {{film_role_scene, {.object = light}}}, {{film_role_picture, {.object = print}}}},
-                Step{planner_of<imaging_print_plan>,
+                Step{
+                    planner_of<imaging_print_plan>,
                     &proof,
                     size,
                     {{print_role_picture, {.object = print}}, {print_role_positions, {.object = places}}},
-                    {{print_role_reflectance, handed(1U)}, {print_role_surface, handed(2U)}}},
-                Step{planner_of<imaging_page_photograph_plan>,
+                    {{print_role_reflectance, handed(1U)}, {print_role_surface, handed(2U)}}
+                },
+                Step{
+                    planner_of<imaging_page_photograph_plan>,
                     &page,
                     shot,
                     {{imaging_scan_role_reflectance, handed(1U)}, {imaging_scan_role_relief, handed(2U)}},
-                    {{imaging_scan_role_picture, {.object = shown}}}}
+                    {{imaging_scan_role_picture, {.object = shown}}}
+                }
             });
         const auto enlarged = texels_of(print);
         const auto tone = [&](float across, float down) { return enlarged[static_cast<std::size_t>(down * size.height) * size.width + static_cast<std::size_t>(across * size.width)][1]; };
