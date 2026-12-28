@@ -55,11 +55,11 @@ auto drawn(const Operation_stage& stage,
     const imaging_flare_scene scene{
         .flare = flare_of(f_number, static_cast<std::uint32_t>(elements.size())),
         .lamps = lamps.data(),
-        .lamp_count = lamps.size(),
         .elements = elements.data(),
         .colors = colors.data(),
-        .color_count = colors.size(),
-        .glass = glass
+        .glass = glass,
+        .lamp_count = static_cast<std::uint32_t>(lamps.size()),
+        .color_count = static_cast<std::uint32_t>(colors.size())
     };
     return stage.picture(imaging_flare_plan, scene, imaging_flare_role_light);
 }

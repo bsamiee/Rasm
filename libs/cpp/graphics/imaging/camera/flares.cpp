@@ -105,7 +105,7 @@ auto planned(const imaging_flare_scene& scene, const scheduling_request& request
         const auto source = plan.supplied(imaging_flare_role_source, picture);
         const auto depth = plan.supplied(imaging_flare_role_depth, picture);
         const auto seen = plan.supplied(imaging_flare_role_scene, picture);
-        const auto count = static_cast<std::uint32_t>(scene.lamp_count);
+        const auto count = scene.lamp_count;
         const auto strip = as_role(imaging_flare_role_lamps, plane(scheduling_format_rgba32_float, count, 1U));
         const void* const tints = scene.colors;
         const Record lamps{listed(scene.lamps, scene.lamp_count)};

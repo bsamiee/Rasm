@@ -34,20 +34,20 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_glare_role : ui
 
 typedef struct SUBJECT(light) imaging_glare_lobe {
     packed_float3 share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Red, green and blue light the lobe takes from the place it was headed for");
-    float core MEANING("Distance over which the lobe is even, in the unit of the spread");
+    float core PARAMETER(parameter_unit_one, 1.0e-9F, 1.0e+9F, "Distance over which the lobe is even, in the unit of the spread");
     float slope PARAMETER(parameter_unit_one,
         0.0F,
         64.0F,
         "Power by which light falls beyond the core. 0 is an even disc, 2 holds as much light in each doubling, 3 is haze and the eye, 4 the back of a film, and 16 and more come close to a Gaussian")
         USUAL(0.0F, 6.0F);
-    float hole MEANING("Distance within which the lobe holds no light");
-    float reach MEANING("Distance that ends the lobe, 0 for none. A slope of 2 or less has no end of its own and needs one");
+    float hole PARAMETER(parameter_unit_one, 0.0F, 1.0e+9F, "Distance within which the lobe holds no light");
+    float reach PARAMETER(parameter_unit_one, 0.0F, 1.0e+9F, "Distance that ends the lobe, 0 for none. A slope of 2 or less has no end of its own and needs one");
 } imaging_glare_lobe;
 
 typedef struct imaging_glare_spread {
-    imaging_glare_lobe lobes[imaging_glare_lobe_limit];
-    float scale MEANING("Pixels of the picture for each unit of the lobes");
-    uint32_t count;
+    imaging_glare_lobe lobes MEANING("Lobes, which add")[imaging_glare_lobe_limit];
+    float scale SUPPLIED("Pixels of the picture for each unit of the lobes");
+    uint32_t count COUNTS("lobes");
 } imaging_glare_spread;
 
 typedef struct SUBJECT(light) imaging_glare_air {
@@ -55,7 +55,7 @@ typedef struct SUBJECT(light) imaging_glare_air {
         USUAL(0.0F, 0.1F);
     float distance PARAMETER(parameter_unit_meter, 0.0F, 1.0e+6F, "Distance to the lamps where no picture states it") USUAL(1.0F, 1000.0F);
     float asymmetry PARAMETER(parameter_unit_one, 0.05F, 0.999F, "Mean cosine of the angle light turns by, near 1 for the droplets of a fog") USUAL(0.5F, 0.99F);
-    float scale MEANING("Pixels of the picture for each radian, the focal length over the pitch of a pixel");
+    float scale SUPPLIED("Pixels of the picture for each radian, the focal length over the pitch of a pixel");
 } imaging_glare_air;
 
 typedef struct SUBJECT(light) imaging_glare {
