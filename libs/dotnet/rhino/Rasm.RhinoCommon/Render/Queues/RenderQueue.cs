@@ -64,14 +64,14 @@ public sealed record RenderQueue(StoreAddress Address, FolderPath Folder, IO<Ins
            from folder in IO.lift(() => Directory.CreateDirectory(model.Folder.To()))
            from written in when(copied, doc.Write([new DocumentFile(model, ModelFormat.Default)], FileWriteMode.CreateNew).Map(unit)).As()
            from outcomes in Use(store => Enqueued(store, stated))
-               .Ensuring(result => unless(result.Exists(static rows => rows.Exists(static row => row is WriteOutcome<Guid>.Created)), IO.lift(() => File.Delete(model.To()))).As())
+               .Ensuring(result => unless(result.Exists(static rows => rows.Exists(static row => !row.Deduplicated)), IO.lift(() => File.Delete(model.To()))).As())
            select stated.Zip(outcomes).Map(static row => row.First with { Id = row.Second.Value }).Strict();
 
     private IO<Seq<WriteOutcome<Guid>>> Enqueued(Store store, Seq<QueuedJob> jobs)
         => jobs.FoldM(Seq<WriteOutcome<Guid>>(), (held, job) =>
             store.Run(Work.Enqueue(Name, RenderProgram.Partition(job.Program, job.Version), Encoded(job), Codec, int.MaxValue, job.Priority,
                     Some(job.Delay + NodaTime.Duration.FromTicks(10L * held.Count)), job.Key.Map(static key => new Dedupe(key)))).Map(held.Add)
-            | @catch(error => held.Filter(static done => done is WriteOutcome<Guid>.Created)
+            | @catch(error => held.Filter(static done => !done.Deduplicated)
                 .IterM(done => store.Run(Work.Release(Name, done.Value, new ReleaseAction.Cancel())).Map(unit)) >> IO.fail<Seq<WriteOutcome<Guid>>>(error))).Uninterrupted;
 
     // --- [READS]

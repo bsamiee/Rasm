@@ -24,7 +24,7 @@ internal sealed class FolderQueues(FolderAddress address, IO<Instant> now) {
                 Some: stated => Rows(folder).Map(rows => rows.Find(row => Reserves(row, partition, stated.Key))),
                 None: static () => IO.pure(Option<WorkRow>.None))
             .Bind(holder => holder.Filter(row => row.Holds(at)).Match(
-                Some: static row => IO.pure<WriteOutcome<Guid>>(new WriteOutcome<Guid>.Deduplicated(row.Id)),
+                Some: static row => IO.pure(new WriteOutcome<Guid>(row.Id, Deduplicated: true)),
                 None: () => Created(folder, holder, id => new WorkRow(queue, id, partition, WorkStatus.Ready, priority, at + delay.IfNone(NodaTime.Duration.Zero), at,
                     data.Kind, data.Bytes.ToArray(), maxAttempts) {
                     DedupeKey = dedupe.Map(static stated => stated.Key).ValueUnsafe(),
@@ -36,7 +36,7 @@ internal sealed class FolderQueues(FolderAddress address, IO<Instant> now) {
         => from id in IO.lift(Guid () => Guid.CreateVersion7(Instant.Max(at, NodaConstants.UnixEpoch).ToDateTimeOffset()))
            from released in spent.Traverse(row => Written(folder, row with { HeldKey = null })).As()
            from written in Written(folder, stated(id))
-           select (WriteOutcome<Guid>)new WriteOutcome<Guid>.Created(id);
+           select new WriteOutcome<Guid>(id);
 
     // --- [LEASES]
 

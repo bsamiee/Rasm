@@ -81,6 +81,9 @@ public sealed record ViewSurface(Camera Camera, [property: Description("Meters t
     public Picture Drawn(SurfaceWork work, Option<Picture> scene = default, Option<Picture> table = default)
         => work switch {
             DepthRelight relight => scene.Map(input => relight.Lit(input, this)).IfNone(() => Field(work)),
+            SurfaceReading.Shade => (this with { Points = Distances, Located = false, Frame = 0u }).Field(work),
+            SurfaceTexture { Picture.Content: PixelContent.Colors { Alpha: var alpha } } texture when alpha == AlphaConvention.Associated =>
+                Drawn(texture with { Picture = new Picture.Positional(texture.Picture, new PositionalOperation.Alpha(AlphaConvention.Straight)) }, scene),
             AmbientOcclusion or SunShadow when Before.IsSome => scene.Match(Some: input => input.Weighed(Gathered(work), start: 1f, red: -1f), None: () => Gathered(work)),
             AmbientOcclusion or SunShadow => Field(work, scene),
             SurfaceReading.Openness or SurfaceReading.Bounce => Gathered(work),

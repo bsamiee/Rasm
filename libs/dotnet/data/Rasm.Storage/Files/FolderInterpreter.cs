@@ -131,15 +131,9 @@ internal sealed class FolderInterpreter : StoreInterpreter {
         => from matched in IO.lift(Fault.Unless(revision.ForAll(expected => expected == held.Revision), StorageReason.Conflict, (Key: key, Expected: revision, held.Revision)))
            from current in revision.IsNone ? unitIO : FolderEntries.HashedStream(content, held.Digest.Kind)
                .Bind(actual => IO.lift(Fault.Unless(actual.Digest == held.Digest && actual.ByteCount == held.ByteCount, StorageReason.Conflict, (Key: key, Revision: revision))))
-           from offset in IO.lift(Fin<long> () => read switch {
-               BlobRead.Range { Offset: var start } when start >= held.ByteCount => Fault.Of(StorageReason.RangeNotSatisfiable, (Key: key, Offset: start, held.ByteCount)),
-               BlobRead.Range { Offset: var start } => start,
-               BlobRead.Full or BlobRead.Verified => 0L,
-           })
-           from positioned in IO.lift(() => content.Position = offset)
-           select (Meta: held.Describe(key), Content: read is BlobRead.Range { Length: var length }
-               ? length.Fold<Stream>(content, static (opened, count) => new RangeStream(opened, count))
-               : content);
+           from within in IO.lift(Fault.Unless(!read.IsPart || read.Offset < held.ByteCount, StorageReason.RangeNotSatisfiable, (Key: key, read.Offset, held.ByteCount)))
+           from positioned in IO.lift(() => content.Position = read.Offset)
+           select (Meta: held.Describe(key), Content: read.Length.Fold<Stream>(content, static (opened, count) => new RangeStream(opened, count)));
 
     protected internal override Fin<Execution<WriteOutcome<FileReceipt>>> WriteBlob(BlobTarget target, BlobSource source, BlobHeaders headers, Option<Precondition> when)
         => from destination in target switch {
@@ -152,7 +146,7 @@ internal sealed class FolderInterpreter : StoreInterpreter {
     private Fin<IO<WriteOutcome<FileReceipt>>> PlanWrite(BlobDestination destination, BlobSource source, BlobHeaders headers, Option<Precondition> when) {
         return source switch {
             BlobSource.Stored stored => _address.ResolvedFile(stored.Key).Map(path => _entries.ReadCopy(path, stored.Key, (encode, inherited) => Write(encode, headers.Over(inherited)))),
-            BlobSource.Bytes or BlobSource.Writer or BlobSource.File or BlobSource.Input or BlobSource.PathWriter => source.Encoder.Map(encode => Write(encode, headers)),
+            BlobSource.Bytes or BlobSource.Writer or BlobSource.File or BlobSource.PathWriter => source.Encoder.Map(encode => Write(encode, headers)),
         };
 
         IO<WriteOutcome<FileReceipt>> Write(Func<Stream, IO<Unit>> encode, BlobHeaders effective)
@@ -170,7 +164,7 @@ internal sealed class FolderInterpreter : StoreInterpreter {
         IO<WriteOutcome<FileReceipt>> At(string key, FilePath path, (FilePath Path, ContentDigest Digest, long ByteCount) staged,
             Option<Precondition> condition, BlobHeaders effective)
             => _entries.Placed(staged, path, _entries.Probed(Seq(path)), condition, None, effective, key: key)
-                .Map<WriteOutcome<FileReceipt>>(entry => new WriteOutcome<FileReceipt>.Created(entry.Receipt(key)));
+                .Map(entry => new WriteOutcome<FileReceipt>(entry.Receipt(key)));
     }
 
     private IO<WriteOutcome<FileReceipt>> Deduplicated(FilePath path, string key, (FilePath Path, ContentDigest Digest, long ByteCount) staged, Error error)
@@ -180,7 +174,7 @@ internal sealed class FolderInterpreter : StoreInterpreter {
                 from after in FilePublication.Identity(path)
                 from stable in IO.lift(Fault.Unless(pinned.FileId.IsSome && pinned.FileId == after, StorageReason.PreconditionFailed, key))
                 from outcome in IO.lift(Fault.Unless(actual.Digest == staged.Digest && actual.ByteCount == staged.ByteCount, StorageReason.Corrupt, key))
-                select (WriteOutcome<FileReceipt>)new WriteOutcome<FileReceipt>.Deduplicated(pinned.Entry.Receipt(key) with { Digest = actual.Digest }))
+                select new WriteOutcome<FileReceipt>(pinned.Entry.Receipt(key) with { Digest = actual.Digest }, Deduplicated: true))
             .Bind(found => IO.lift(found.ToFin(Fault.Of(StorageReason.PreconditionFailed, key, inner: error))));
 
     protected internal override Fin<Execution<bool>> DeleteBlob(string key, Option<Precondition> when)
