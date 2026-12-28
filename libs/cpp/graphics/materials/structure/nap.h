@@ -254,6 +254,7 @@ struct Tuft_growth {
     float length MEANING("Meters from foot to tip, or half the yarn of a loop");
     float looped MEANING("Chance that the tuft closes into a loop");
     float standing MEANING("Share of the strands that stand, the rest lying trodden");
+    float cut MEANING("Meters along its strands at which shears or feet took their tips, each keeping its course") = INFINITY;
 };
 
 struct Tuft {
@@ -454,7 +455,7 @@ struct Tuft_search {
             const uint yarn = looped ? grid.key(float2(place.x, 0.0F), seed, 6U).x : key.x;
             const float length = growth.length * metal::max(1.0F + material_tufts::strayed(tufts.unevenness, unit_draws(key).z), 0.0F);
             const Tuft_growth own = with<&Tuft_growth::length>(growth, length);
-            return {length > 0.0F ? uint(metal::ceil(drawn)) : 0U, index, key, yarn, place, center, bearing(M_PI_2_F + tufts.turn * (2.0F * turned - 1.0F)), own, looped};
+            return {metal::min(length, growth.cut) > 0.0F ? uint(metal::ceil(drawn)) : 0U, index, key, yarn, place, center, bearing(M_PI_2_F + tufts.turn * (2.0F * turned - 1.0F)), own, looped};
         };
         return metal::all(center >= low && center <= high) ? rooted() : Tuft{};
     }

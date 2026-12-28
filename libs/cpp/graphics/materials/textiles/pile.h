@@ -217,10 +217,12 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
         const float pixel = metal::max(metal::length(footprint[0]), metal::length(footprint[1]));
         const auto grown = [&](const float2 at, const uint4 key) {
             const Cut cut = worked_at(at, pixel);
-            return combed.rooted({stock_at(at, pixel)}, key, longest * cut.length.value, looped(cut));
+            const Tuft_growth whole = combed.rooted({stock_at(at, pixel)}, key, longest * tallest, looped(cut));
+            return with<&Tuft_growth::cut>(whole, cut.length.value < tallest ? longest * cut.length.value : INFINITY);
         };
         const auto shorn = [&](const Tuft tuft, const Tuft_strand strand) __attribute__((always_inline)) -> Tuft_strand {
-            return walled ? strand.shortened(metal::saturate(safe_div(longest * ridging(strand.planted(tuft), pixel).value, tuft.growth.length))) : strand;
+            const float level = metal::min(tuft.growth.cut, walled ? longest * ridging(strand.planted(tuft), pixel).value : INFINITY);
+            return level < strand.length ? strand.shortened(metal::max(level, 0.0F) / strand.length) : strand;
         };
         const Tuft_search search = searched(point, pixel);
         const Tuft_layers<> layers = search.highest(point, grown, shorn);
@@ -285,7 +287,7 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
         const Cut cut{whole_cut.length * safe_div(1.0F, grown), whole_cut.inside, whole_cut.spent};
         const Dual<2> upright = tuft.lie.upright();
         const Dual<2> crown = longest * cut.length * upright;
-        const Tuft_growth growth = combed.averaged(tuft.lie, frequency_clamp(width / nap.clump), longest * cut.length.value, looped(cut));
+        const Tuft_growth growth = combed.averaged(tuft.lie, frequency_clamp(width / nap.clump), longest * tallest, looped(cut));
         const Tuft_canopy canopy = trod.canopy(center, metal::float2x2(held.stock.dx.xy, held.stock.dy.xy), grid, growth, crown, spun);
         const auto variation = [&](const uint stream, const float size, const float deviation) {
             const Dual<2> dye = gradient_noise(branch(seed, stream)).repeating(held.period.length, float2(size))(center, width);
