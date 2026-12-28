@@ -10,7 +10,7 @@ from expression import Ok
 import msgspec
 
 from rasm.bindings.library import Handle, NativeLibrary, Progress
-from rasm.bindings.listing import Field, named
+from rasm.bindings.listing import named
 from rasm.bindings.metal import Queue, Volume
 from rasm.bindings.values import Records, to_builtins
 from rasm.records.faults import keyed, Outcome, present
@@ -73,20 +73,21 @@ class Frame(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         records, queue, function = self.library.records, self.library.queue, f"simulation_{solver.kind}_{name}_read"
         layouts = records.listing.interface.records
 
-        def shown(member: Field, value: object, /) -> Outcome[object]:
-            if member.type != "void" or not isinstance(value, int):
+        def shown(kind: str, row: str | None, value: object, /) -> Outcome[object]:
+            if kind != "void" or not isinstance(value, int):
                 return Ok(to_builtins(value))
-            return queue.texture(value, keeper=self) if member.record is None else Ok(queue.rows(value, records.rows(member.record), keeper=self))
+            return queue.texture(value, keeper=self) if row is None else Ok(queue.rows(value, records.rows(row), keeper=self))
 
-        def answered(outputs: tuple[Field, ...], /) -> Outcome[Mapping[str, object]]:
-            filled = {given.name: records.types.structure(given.type)() for given in outputs if given.type in layouts}
-            pictures = {given.name: ctypes.c_void_p() for given in outputs if given.type not in layouts}
-            held = ((member, getattr(record, member.name)) for given in outputs if (record := filled.get(given.name)) is not None for member in layouts[given.type].members.values())
-            addresses = ((Field(name=name), picture.value) for name, picture in pictures.items())
-            read = self.library.call(function, solver.kind, solver.native, frame=self, **filled, **pictures)
-            return read.bind(lambda _: keyed((member.name, shown(member, value)) for member, value in chain(held, addresses)))
+        def answered(outputs: Mapping[str, str], /) -> Outcome[Mapping[str, object]]:
+            filled = {name: records.types.structure(kind)() if kind in layouts else ctypes.c_void_p() for name, kind in outputs.items()}
+            held = (
+                (member.name, shown(member.type, member.record, getattr(filled[name], member.name))) for name, kind in outputs.items() if kind in layouts for member in layouts[kind].members.values()
+            )
+            pictures = ((name, shown("void", None, picture.value)) for name, picture in filled.items() if isinstance(picture, ctypes.c_void_p))
+            return self.library.call(function, solver.kind, solver.native, frame=self, **filled).bind(lambda _: keyed(chain(held, pictures)))
 
-        return named(records.listing.interface.functions, function, solver.kind).bind(lambda signature: answered(signature.parameters[2:-1]))
+        signature = named(records.listing.interface.functions, function, solver.kind)
+        return signature.bind(lambda signature: answered({given.name: given.type for given in signature.parameters[2:-1]}))
 
 
 class Simulation(msgspec.Struct, frozen=True, kw_only=True, eq=False):
