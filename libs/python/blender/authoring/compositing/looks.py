@@ -68,7 +68,7 @@ class SavedView(msgspec.Struct, frozen=True, kw_only=True):
     settings: Snapshot
 
 
-class LookFile[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
+class LookFile[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, forbid_unknown_fields=True):
     """The look of a scene with the view it is shown through, where none of its effects forms the picture, and the files its effects and layers read."""
 
     look: Look[SceneLook[R]]
@@ -190,7 +190,7 @@ class LookFiles(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         def tabled(file: LookFile, recipe: bytes) -> Outcome[tuple[str, ...]]:
             look = file.look.content
-            single = {name: entry for name, entry in look.effects.items() if self.pointwise(entry) and Enabled.RENDER in (entry.enables or ())}
+            single = {name: entry for name, entry in look.effects.items() if self.pointwise(entry) and (entry.enables is None or Enabled.RENDER in entry.enables)}
             owners, stack = tuple(scene.compositor_effects[name] for name in single), None if look.stack is None else narrowed(look.stack, self.pointwise)
             ran = (*single.values(), *(() if stack is None else (entry for layer in stack.layers for entry in layer.effects)))
             has_view = self.chain.catalog.forms(ran)

@@ -136,8 +136,7 @@ class TilePlan(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     routed: tuple[RoutedEntry, ...]
     offered: tuple[Entry, ...]
     stack: LayerStack | None = None
-    pictures: tuple[PackedImage, ...] = ()
-    blocks: tuple[PackedBlock, ...] = ()
+    blocks: tuple[PackedImage | PackedBlock, ...] = ()
 
 
 class TileAsk(msgspec.Struct, frozen=True, kw_only=True):
@@ -269,9 +268,7 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
 
                 return self.catalog.find(type(entry.record)).bind(tried)
             case Look() as look:
-                return (
-                    look.converted().bind(lambda content: self.planned_tile(addon, scene, content, routed)).map(lambda plan: msgspec.structs.replace(plan, pictures=look.pictures, blocks=look.blocks))
-                )
+                return look.converted().bind(lambda content: self.planned_tile(addon, scene, content, routed)).map(lambda plan: msgspec.structs.replace(plan, blocks=look.blocks))
             case SceneLook(stack=stack) as finish:
 
                 def joined(last: LastLook, wanted: SceneLook) -> Outcome[TilePlan]:
@@ -309,7 +306,7 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
             missing = tuple(layer.name for layer in stack.walked() if isinstance(layer.source, RenderPass | Recombined))
             if missing:
                 return Error(Fault.of(Reason.ABSENT, target, member=f"preview render passes for {', '.join(missing)}"))
-            opened = msgspec.structs.replace(Look.of(stack), pictures=plan.pictures, blocks=plan.blocks).opened(scope=scope)
+            opened = msgspec.structs.replace(Look.of(stack), blocks=plan.blocks).opened(scope=scope)
             added = opened.bind(lambda held: SceneStacks(effects).add(held, files=False, scope=scope))
             return added.bind(lambda held: move_effect(target, held.owner, int(has_input))).map(lambda _: None)
 
@@ -359,8 +356,8 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
                         environment = engine, view.content_key, fields, ask.side, ask.scale, ask.crop, colors, lighting
                         known = tuple(key for held in content for key in held.to_list())
                         key = (
-                            content_hash(EffectTiles, plan.offered, plan.stack, tuple(held.identity for held in (*plan.pictures, *plan.blocks)), environment, routed, known)
-                            if len(known) == len(content) and all(block.content is not None for block in plan.blocks)
+                            content_hash(EffectTiles, plan.offered, plan.stack, tuple(held.identity for held in plan.blocks), environment, routed, known)
+                            if len(known) == len(content) and all(isinstance(block, PackedImage) or block.content is not None for block in plan.blocks)
                             else token
                         )
                         icon = PreviewKey.read(key, ask.side) if place[1] is PreviewPriority.SHOWN else None

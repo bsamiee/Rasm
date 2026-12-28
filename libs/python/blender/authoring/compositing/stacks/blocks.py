@@ -20,6 +20,7 @@ from rasm.records.faults import Outcome, present
 from rasm.records.files import read_bytes
 from rasm.records.hashes import content_hash, ContentHash
 from rasm.records.iterables import reachable
+from rasm.records.structs import Case
 from rasm.records.transactions import commit, remove_on_exit, unwrap
 from rasm.render.dependencies import content_fingerprint
 
@@ -30,14 +31,14 @@ _ORIGIN: Final = "packed_from"
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class PackedBlock(msgspec.Struct, frozen=True, kw_only=True, dict=True):
+class PackedBlock(Case, dict=True, forbid_unknown_fields=True):
     """A data-block whole, its keyframes and all it refers to with it, as a blend file that holds nothing else.
 
     `content` is absent where Blender cannot tell all it holds, as for a mask with keyed shapes. `origin` identifies the original even after edits. A movie stays where it lies.
     """
 
     block: IdName
-    kind: str
+    id_type: str
     data: bytes
     content: ContentHash | None
     origin: ContentHash | None = None
@@ -50,7 +51,7 @@ class PackedBlock(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             with TemporaryDirectory(dir=bpy.app.tempdir) as folder:
                 path = Path(folder, "block.blend")
                 wrote = bpy_call(block, lambda: bpy.data.libraries.write(str(path), {held}, path_remap="ABSOLUTE", compress=True))
-                return wrote.bind(lambda _: read_bytes(path)).map(lambda data: cls(block=IdName.of(block), kind=type(block).__name__, data=data, content=content.to_optional()))
+                return wrote.bind(lambda _: read_bytes(path)).map(lambda data: cls(block=IdName.of(block), id_type=type(block).__name__, data=data, content=content.to_optional()))
 
         def packed(held: bpy.types.ID) -> Outcome[bpy.types.ID]:
             if isinstance(held, bpy.types.VectorFont) and held.packed_file is None and not held.is_property_readonly("filepath"):
@@ -93,7 +94,7 @@ class PackedBlock(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             found = min(marked, key=lambda block: IdName.of(block) != self.block, default=None)
             return Ok(found) if found is not None or not compare else alike(tuple(block for block in getattr(bpy.data, collection_name(kind)) if block.library is None))
 
-        return bpy_type(bpy.types.ID, self.kind).bind(searched)
+        return bpy_type(bpy.types.ID, self.id_type).bind(searched)
 
     def placed(self, *, scope: ExitStack | None = None) -> Outcome[bpy.types.ID]:
         """Returns the data-block `found` does, else a new one with all it refers to, which the scope removes."""
@@ -110,10 +111,10 @@ class PackedBlock(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 linked = {library for block in bpy.data.all_ids if (library := block.library) is not None}
                 used = reachable(linked, lambda library: (parent for parent in (library.parent, library.archive_parent_library) if parent is not None))
                 empty = tuple(library for library in bpy.data.libraries if library.session_uid in added and library not in used)
-                block = made.bind(lambda held: present(self.kind, self.block.name, next(iter(held), None)))
+                block = made.bind(lambda held: present(self.id_type, self.block.name, next(iter(held), None)))
                 return commit(block.bind(self._mark).bind(lambda held: remove_ids(empty).map(lambda _: held)), rollback, scope)
 
-        return self.found().bind(lambda held: Ok(held) if held is not None else bpy_type(bpy.types.ID, self.kind).bind(appended))
+        return self.found().bind(lambda held: Ok(held) if held is not None else bpy_type(bpy.types.ID, self.id_type).bind(appended))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

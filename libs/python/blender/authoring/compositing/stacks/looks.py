@@ -223,17 +223,16 @@ class SceneLook[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=T
 
 
 @final
-class Look[T: Finish](msgspec.Struct, frozen=True, kw_only=True):
+class Look[T: Finish](msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=True):
     """The finish of a scene, a stack, a layer or an effect with every value it holds, as a file or a preset keeps it.
 
-    `working_space` is the interop ID of the colorspace its colors are in, linear Rec.709 unless stated. `pictures` are those of its layers that no file of their own holds,
-    and `blocks` the masks, movie clips and fonts its layers show, which `packed` reads from the open file and `opened` brings into another one.
+    `working_space` is the interop ID of the colorspace its colors are in, linear Rec.709 unless stated. `blocks` holds the pictures, masks, movie clips and fonts
+    that `packed` reads from the open file and `opened` brings into another one.
     """
 
     content: T
     working_space: str = "lin_rec709_scene"
-    pictures: tuple[PackedImage, ...] = ()
-    blocks: tuple[PackedBlock, ...] = ()
+    blocks: tuple[PackedImage | PackedBlock, ...] = ()
 
     @classmethod
     def of(cls, content: T, /) -> Self:
@@ -256,12 +255,17 @@ class Look[T: Finish](msgspec.Struct, frozen=True, kw_only=True):
 
     def packed(self) -> Outcome[Self]:
         """Packs generated, painted and embedded pictures, masks, clips and fonts for another file to open."""
-        held = {(bpy.types.Image.__name__, picture.image) for picture in self.pictures} | {(block.kind, block.block) for block in self.blocks}
+        kinds: dict[str, type[bpy.types.ID]] = {kind.__name__: kind for kind in (bpy.types.Image, bpy.types.Mask, bpy.types.MovieClip, bpy.types.VectorFont)}
+        held = {(block.id_type, block.block) for block in self.blocks}
         named = dict.fromkeys(found for layer in stack_of(self.content).walked() for found in held_blocks(layer).values() if found not in held)
-        images = accumulated(name.resolve(bpy.types.Image) for kind, name in named if kind == bpy.types.Image.__name__)
-        pictures = images.bind(lambda found: accumulated(PackedImage.of(image) for image in found if image.source != "VIEWER"))
-        shown = accumulated(name.resolve(kind).bind(PackedBlock.of) for kind in (bpy.types.Mask, bpy.types.MovieClip, bpy.types.VectorFont) for held_kind, name in named if held_kind == kind.__name__)
-        return combined(pictures, shown).map(lambda added, blocks: msgspec.structs.replace(self, pictures=(*self.pictures, *added), blocks=(*self.blocks, *blocks)))
+        resolved = accumulated(name.resolve(kinds[kind]) for kind, name in named if kind in kinds)
+
+        def packed(blocks: tuple[bpy.types.ID, ...]) -> Outcome[tuple[PackedImage | PackedBlock, ...]]:
+            return accumulated(
+                PackedImage.of(block) if isinstance(block, bpy.types.Image) else PackedBlock.of(block) for block in blocks if not isinstance(block, bpy.types.Image) or block.source != "VIEWER"
+            )
+
+        return resolved.bind(packed).map(lambda added: msgspec.structs.replace(self, blocks=(*self.blocks, *added)))
 
     def converted(self) -> Outcome[T]:
         """Returns the finish in the working space of the open file, with the local name of each data-block it already has."""
@@ -274,8 +278,7 @@ class Look[T: Finish](msgspec.Struct, frozen=True, kw_only=True):
 
     def _read(self, brought: Callable[[PackedImage | PackedBlock], Outcome[bpy.types.ID | None]], /) -> Outcome[T]:
         colored = converted(self.content, self.working_space, bpy.data.colorspace.working_space_interop_id, PyOpenColorIO.GetCurrentConfig())
-        carried = (*(((bpy.types.Image.__name__, picture.image), picture) for picture in self.pictures), *(((block.kind, block.block), block) for block in self.blocks))
-        names = accumulated(brought(held).map(lambda found, key=key: (key, key[1] if found is None else IdName.of(found))) for key, held in carried)
+        names = accumulated(brought(held).map(lambda found, block=held: ((block.id_type, block.block), block.block if found is None else IdName.of(found))) for held in self.blocks)
         return combined(colored, names).bind(lambda content, rows: typed(type(content), Look, renamed(content, dict(rows))) if rows else Ok(content))
 
     def graded(self, image: ImageFile, catalog: EffectCatalog, /, *, namespace: str, frame: int = 1) -> Outcome[ImageFile]:

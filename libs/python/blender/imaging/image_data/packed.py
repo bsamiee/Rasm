@@ -4,7 +4,7 @@ from contextlib import ExitStack
 from functools import cached_property
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Self
+from typing import ClassVar, Self
 
 import bpy
 from expression import Ok
@@ -26,14 +26,16 @@ from rasm.rasters.files.images import ImageFile
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.files import read_bytes
 from rasm.records.hashes import content_hash, ContentHash
+from rasm.records.structs import Case
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class PackedImage(msgspec.Struct, frozen=True, kw_only=True, dict=True):
-    """A picture a blend file holds itself, as the file another one packs. `image` names it where it comes from."""
+class PackedImage(Case, dict=True, forbid_unknown_fields=True):
+    """A picture a blend file holds itself, as the file another one packs. `block` names it where it comes from."""
 
-    image: IdName
+    id_type: ClassVar[str] = bpy.types.Image.__name__
+    block: IdName
     data: bytes
     settings: ImageSettings
 
@@ -48,7 +50,7 @@ class PackedImage(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         tiles = sorted(image.packed_files, key=lambda held: held.tile_number)
         packed = next((held.packed_file for held in tiles if held.packed_file is not None), None)
         if packed is not None and not image.is_dirty:
-            return Ok(cls(image=name, data=bytes(packed.data), settings=settings))
+            return Ok(cls(block=name, data=bytes(packed.data), settings=settings))
         config, floats = PyOpenColorIO.GetCurrentConfig(), image.is_float
         association = image.alpha_mode if image.alpha_mode in {"CHANNEL_PACKED", "NONE"} else "PREMUL" if floats else "STRAIGHT"
 
@@ -57,7 +59,7 @@ class PackedImage(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             file, storage = ImageFile(pixels=numpy.ascontiguousarray(values), colorspace=space.getName()), Storage(depth=Depth.FLOAT if floats else Depth.UINT8)
             with TemporaryDirectory(dir=bpy.app.tempdir) as folder:
                 wrote = file.written(Path(folder, "picture.exr" if floats else "picture.png"), storage, {}, config, straight=not floats)
-                return wrote.bind(read_bytes).map(lambda data: cls(image=name, data=data, settings=read))
+                return wrote.bind(read_bytes).map(lambda data: cls(block=name, data=data, settings=read))
 
         return combined(buffer_space(image, config), read_pixels(image)).bind(filed)
 
@@ -82,7 +84,7 @@ class PackedImage(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             packed = bpy_call(image, image.pack, data=self.data, data_len=len(self.data)).bind(lambda _: write(image, {"source": "FILE"}))
             return packed.bind(lambda _: self.settings.apply(image)).map(lambda _: image)
 
-        return self.found().bind(lambda held: Ok(held) if held is not None else build_id(bpy_call(self.image.name, bpy.data.images.new, self.image.name, 1, 1), filled, scope))
+        return self.found().bind(lambda held: Ok(held) if held is not None else build_id(bpy_call(self.block.name, bpy.data.images.new, self.block.name, 1, 1), filled, scope))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
