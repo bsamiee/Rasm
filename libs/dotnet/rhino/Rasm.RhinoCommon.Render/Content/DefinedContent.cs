@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
-using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using Rasm.Editing;
@@ -376,13 +375,10 @@ internal sealed class DefinedContentSerializer(ContentSerializer row)
 
     // --- [CALLBACKS]
 
-    [UnsafeAccessor(UnsafeAccessorKind.Field)]
-    private static extern ref int RuntimeSerialNumber(RenderContent content);
-
     public override RenderContent? Read(string pathToFile)
         => Session.Run(row.Read.Traverse(read => OnFile(pathToFile, RhinoReason.Unreadable, file => Scopes.Transfer(() => read(file), static created =>
-            IO.lift(() => Fault.Unless(RuntimeSerialNumber(created) > 0 && created.CppPointer != nint.Zero, RhinoReason.Invalid, created.Id).Map(_ => {
-                Contents.SetOwnership(created, owned: false);
+            IO.lift(() => Fault.Unless(created.RuntimeSerialNumber > 0 && created.CppPointer != nint.Zero, RhinoReason.Invalid, created.Id).Map(_ => {
+                created.AutoDelete = false;
                 return created;
             }))))).As()).IfFail(Option<RenderContent>.None).ValueUnsafe();
 
@@ -403,7 +399,7 @@ internal sealed class DefinedContentSerializer(ContentSerializer row)
 
         static IO<Unit> Handoff(RenderContent content, string path, Action<RenderContent, string, int> report) => IO.lift(() => {
             report(content, path, 0);
-            Contents.SetOwnership(content, owned: false);
+            content.AutoDelete = false;
         });
     }
 

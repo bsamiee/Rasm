@@ -2,7 +2,6 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing;
 using System.Globalization;
-using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
 using CommunityToolkit.HighPerformance;
 using Metal;
@@ -199,7 +198,7 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
 
         private unsafe Fin<Unit> Reported(int rows)
             => Native.Available
-                ? Native.Value<bool>(pipeline, proceed => RenderNative.rhino_post_effect_report((IRhRdkPostEffectPipeline*)Pipelines.Pointer(pipeline), rows, proceed), pipeline)
+                ? Native.Value<bool>(pipeline, proceed => RenderNative.rhino_post_effect_report((IRhRdkPostEffectPipeline*)pipeline.CppPointer, rows, proceed), pipeline)
                     .Bind(static resumed => resumed ? Fin.Succ(unit) : Errors.Cancelled)
                 : Try.lift(() => ((IProgress<int>)pipeline).Report(rows)).Run();
     }
@@ -267,8 +266,8 @@ internal sealed class EffectSection<TState> : EtoPostEffectCollapsibleSection, I
 
     private Option<(HostView.Section View, HostedSection Hosted)> Resolved()
         => Session.Run(IO.lift(() => Conversions.Required(
-                Optional(ViewModel?.GetData(ProviderIds.RdkRendering, bForWrite: false, bAutoChangeBracket: false))
-                    .Bind(static rendering => Optional(RhinoDoc.FromRuntimeSerialNumber(Pipelines.RhinoDocumentId(rendering)))),
+                Optional(ViewModel?.GetData(ProviderIds.RdkRendering, bForWrite: false, bAutoChangeBracket: false) as Rendering)
+                    .Bind(static rendering => Optional(RhinoDoc.FromRuntimeSerialNumber(rendering.RhinoDocumentId()))),
                 subject: (PostEffectId, typeof(RhinoDoc)))))
             .ToOption()
             .Map(doc => (Document: doc, View: _build(doc, State)))
@@ -356,14 +355,5 @@ file static class Pipelines {
     }
 
     public static unsafe rhino_channel_source Source(PostEffectChannel channel)
-        => new() { source = (void*)ChannelPointer(channel), channel = channel.Id, kind = rhino_channel_source_kind.effect };
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_CppPointer")]
-    public static extern nint Pointer(PostEffectPipeline pipeline);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_CppPointer")]
-    private static extern nint ChannelPointer(PostEffectChannel channel);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method)]
-    public static extern uint RhinoDocumentId([UnsafeAccessorType("Rhino.Render.Rendering, RhinoCommon")] object rendering);
+        => new() { source = (void*)channel.CppPointer, channel = channel.Id, kind = rhino_channel_source_kind.effect };
 }

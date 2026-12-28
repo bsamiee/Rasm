@@ -241,12 +241,9 @@ public sealed class SceneQueue : ChangeQueue {
         : Shown(plane)));
 
     protected override void ApplyDisplayPipelineAttributesChanges(DisplayPipelineAttributes displayPipelineAttributes)
-        => Collect(use(() => Copied(displayPipelineAttributes)).Map(static copy => new SceneChanges { Display = Some(copy) }));
+        => Collect(use(() => new DisplayPipelineAttributes(displayPipelineAttributes)).Map(static copy => new SceneChanges { Display = Some(copy) }));
 
     // --- [COLLECTION]
-
-    [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
-    internal static extern DisplayPipelineAttributes Copied(DisplayPipelineAttributes source);
 
     private bool Shown(ClippingPlane plane) => _viewed.ForAll(viewed => plane.ViewIds.Contains(viewed.Viewport));
 

@@ -123,9 +123,6 @@ public static class Contents {
     [Description("How many objects and layers wear a material, or one that takes its look from it. It is right as soon as an edit is made, where Rhino counts the uses of a content later. A face painted on its own is not counted")]
     public static IO<int> Uses(RhinoDoc doc, Guid material) => IO.lift(() => Assigned(doc, [material]).Sum(static row => row.UseCount)).OnMainThread;
 
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_AutoDelete")]
-    internal static extern void SetOwnership(RenderContent content, bool owned);
-
     // --- [CHANGES]
 
     private static readonly HostEvent<ContentChange> s_described =
@@ -205,7 +202,7 @@ public static class Contents {
             ContentSource.Type { TypeId: var id } => Calls.Of(() => RenderContentType.NewContentFromTypeId(id, doc)),
             ContentSource.Library { File: var file } => Calls.Of(() => RenderContent.LoadFromFile(file.To())),
             ContentSource.Xml { Text: var text } => Calls.Of(() => RenderContent.FromXml(text, doc)).Map(static content => {
-                SetOwnership(content, owned: true);
+                content.AutoDelete = true;
                 return content;
             }),
             ContentSource.Copy { Content: var content } => Calls.Of(content.MakeCopy),
@@ -398,7 +395,7 @@ public static class Contents {
     private static Fin<RenderContent> Swapped(RhinoDoc doc, RenderContent content, RenderContent by) {
         Guid id = content.Id;
         return Fault.Unless(Adopted(by, content.Replace(by)), RhinoReason.Declined, id).Bind(_ => {
-            SetOwnership(by, owned: false);
+            by.AutoDelete = false;
             return Live<RenderContent>(doc, id).ToFin(Fault.Of(RhinoReason.Missing, id));
         });
     }

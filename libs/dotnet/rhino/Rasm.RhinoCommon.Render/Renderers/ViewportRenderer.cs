@@ -53,7 +53,7 @@ internal sealed class ViewportRenderer<TEngine> : RealtimeDisplayMode where TEng
     public override bool UseFastDraw() => Mode.FastDraw;
 
     public override void CreateWorld(RhinoDoc doc, ViewInfo viewInfo, DisplayPipelineAttributes displayPipelineAttributes)
-        => ignore(Session.Run(Scopes.Replace(_attributes, use(() => SceneQueue.Copied(displayPipelineAttributes))).Scoped()));
+        => ignore(Session.Run(Scopes.Replace(_attributes, use(() => new DisplayPipelineAttributes(displayPipelineAttributes))).Scoped()));
 
     public override bool StartRenderer(int w, int h, RhinoDoc doc, ViewInfo view, ViewportInfo viewportInfo, bool forCapture, RenderWindow renderWindow) {
         Option<DisplayPipelineAttributes> attributes = _attributes.Value.Map(static held => held.Value);

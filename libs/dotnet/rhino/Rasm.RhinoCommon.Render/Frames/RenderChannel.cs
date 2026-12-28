@@ -184,10 +184,7 @@ public closed record RenderChannel {
         return unit;
     }
 
-    [UnsafeAccessor(UnsafeAccessorKind.Method)]
-    private static extern nint ConstPointer(RenderWindow.Channel channel);
-
-    private static unsafe rhino_channel_source Borrowed(RenderWindow.Channel channel) => new() { kind = rhino_channel_source_kind.channel, source = (void*)ConstPointer(channel) };
+    private static unsafe rhino_channel_source Borrowed(RenderWindow.Channel channel) => new() { kind = rhino_channel_source_kind.channel, source = (void*)channel.ConstPointer() };
 
     private static unsafe rhino_status Received(rhino_channel_source source, rhino_pixels* pixels) => RenderNative.rhino_channel_read(&source, pixels);
 

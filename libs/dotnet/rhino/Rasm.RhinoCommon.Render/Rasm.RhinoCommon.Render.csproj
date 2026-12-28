@@ -43,9 +43,18 @@
     </ItemGroup>
 
     <ItemGroup Label="Rhino SDK Internals">
+        <Publicize Include="RhinoCommon:Rhino.Display.DisplayPipelineAttributes..ctor" />
+        <Publicize Include="RhinoCommon:Rhino.Render.FreeFloatingBase.CppPointer" />
+        <Publicize Include="RhinoCommon:Rhino.Render.PostEffects.PostEffectChannel.CppPointer" />
+        <Publicize Include="RhinoCommon:Rhino.Render.PostEffects.PostEffectCollection.FindPostEffect" />
+        <Publicize Include="RhinoCommon:Rhino.Render.PostEffects.PostEffectPipeline.CppPointer" />
+        <Publicize Include="RhinoCommon:Rhino.Render.RenderContent.AutoDelete" />
+        <Publicize Include="RhinoCommon:Rhino.Render.RenderContent.RuntimeSerialNumber" />
         <Publicize Include="RhinoCommon:Rhino.Render.RenderPanelData" />
         <Publicize Include="RhinoCommon:Rhino.Render.RenderPanelInstances" />
         <Publicize Include="RhinoCommon:Rhino.Render.RenderPanels.FindExistingPanelData" />
+        <Publicize Include="RhinoCommon:Rhino.Render.RenderWindow+Channel.ConstPointer" />
+        <Publicize Include="RhinoCommon:Rhino.Render.Rendering" />
         <Publicize Include="RhinoCommon:Rhino.Render.Variant" />
     </ItemGroup>
 </Project>

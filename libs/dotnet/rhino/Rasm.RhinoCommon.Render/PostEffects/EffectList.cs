@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.Reflection;
-using System.Runtime.CompilerServices;
 using Rasm.Editing;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -194,7 +193,7 @@ public static class EffectList {
                 RenderSettingsSource.Changed(before.Effects[id].On, written.Effects[id].On, row.On).Iter(on => row.On = on);
                 RenderSettingsSource.Changed(before.Effects[id].Shown, written.Effects[id].Shown, row.Shown).Iter(shown => row.Shown = shown);
                 return Native.Available ? Native.Value<byte>(id, _ => RenderNative.rhino_post_effect_parameters_restore(
-                    (ON_PostEffects*)CollectionPointer(Collection), (ON_PostEffects*)CollectionPointer(before.Collection), (ON_PostEffects*)CollectionPointer(written.Collection), id),
+                    (ON_PostEffects*)Collection.CppPointer, (ON_PostEffects*)before.Collection.CppPointer, (ON_PostEffects*)written.Collection.CppPointer, id),
                     Collection, before.Collection, written.Collection).Map(static _ => unit) : unit;
             }));
     }
@@ -220,11 +219,8 @@ public static class EffectList {
                         PostEffectType.Late => rhino_post_effect_stage.late,
                     },
                 };
-                return RenderNative.rhino_post_effect_parameter_write((ON_PostEffects*)CollectionPointer(effects), &written);
+                return RenderNative.rhino_post_effect_parameter_write((ON_PostEffects*)effects.CppPointer, &written);
             }))), effects)));
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_CppPointer")]
-    private static extern nint CollectionPointer(DocumentOrFreeFloatingBase collection);
 
     // --- [TONE_MAPPING]
 
@@ -285,11 +281,8 @@ public static class EffectList {
 
     private static IO<T> Collected<T>(RenderSettings settings, Func<PostEffectCollection, IO<T>> body) => use(Calls.Of(() => settings.PostEffects)).Bind(body).Bracket();
 
-    [UnsafeAccessor(UnsafeAccessorKind.Method)]
-    private static extern nint FindPostEffect(PostEffectCollection collection, Guid id);
-
     private static IO<Option<PostEffectData>> Found(PostEffectCollection effects, Guid id)
-        => Scopes.Acquired(Calls.Maybe(() => FindPostEffect(effects, id) == 0 ? null : effects.PostEffectDataFromId(id)));
+        => Scopes.Acquired(Calls.Maybe(() => effects.FindPostEffect(id) == 0 ? null : effects.PostEffectDataFromId(id)));
     private static IO<PostEffectData> Data(PostEffectCollection effects, Guid id) => Found(effects, id).Bind(found => IO.lift(Conversions.Required(found, subject: id)));
 
     private static IO<Option<T>> Parameter<T>(PostEffectCollection effects, Guid id, string name) where T : notnull
