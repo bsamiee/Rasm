@@ -228,6 +228,7 @@ static_assert(sizeof(material_survey) == sizeof(material_texel) + 16U && __built
 
 // --- [PROPERTIES]
 
+#ifdef __cplusplus
 static inline bool material_property_is_identity(const uint32_t property) { return property >= material_property_element && property <= material_property_part; }
 
 static inline bool material_property_is_measured(const uint32_t property) {
@@ -235,6 +236,7 @@ static inline bool material_property_is_measured(const uint32_t property) {
 }
 
 static inline bool material_property_is_split(const uint32_t property) { return property >= material_property_element && property < material_property_constituent; }
+#endif
 
 // --- [DERIVED]
 
