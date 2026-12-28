@@ -18,8 +18,8 @@
             "sieves": [{ "opening": 0.0375, "passing": 1.0 }, { "opening": 0.019, "passing": 0.71 }, { "opening": 0.0095, "passing": 0.377 }, { "opening": 0.00475, "passing": 0.174 }, { "opening": 0.00236 }]
         },
         "stone_mastic": {
-            "source": "studies/evidence/masonry/ground.md [04]: stone mastic of 12.5 mm stone, over what passes 1.2 mm",
-            "sieves": [{ "opening": 0.0125, "passing": 0.95 }, { "opening": 0.0095, "passing": 0.52 }, { "opening": 0.00475, "passing": 0.24 }, { "opening": 0.00236, "passing": 0.2 }, { "opening": 0.0012 }]
+            "source": "studies/evidence/masonry/ground.md [04]: stone mastic of 12.5 mm stone, over the 17 percent that pass 1.2 mm. Hardly any stone lies between 1.2 and 4.75 mm",
+            "sieves": [{ "opening": 0.019, "passing": 1.0 }, { "opening": 0.0125, "passing": 0.94 }, { "opening": 0.0095, "passing": 0.422 }, { "opening": 0.00475, "passing": 0.084 }, { "opening": 0.00236, "passing": 0.036 }, { "opening": 0.0012 }]
         },
         "fine_stone_mastic": {
             "source": "studies/evidence/masonry/ground.md [04], Red cycleway: stone mastic of 6 mm stone in the middle of its limits, over the 32.5 percent that pass 2 mm",
@@ -397,8 +397,8 @@
         "stone_mastic_asphalt": {
             "base": "new_asphalt",
             "fines": { "seed": 92 },
-            "stones": { "aggregate": { "packing": { "grading": "stone_mastic", "volume": 0.76, "seed": 93 } }, "exposure": { "recess": 0.0032 } },
-            "source": "studies/evidence/masonry/ground.md [04]: stone mastic of 12.5 mm stone, 24 percent under 4.75 mm, texture 2.25 mm deep"
+            "stones": { "aggregate": { "packing": { "grading": "stone_mastic", "volume": 0.68, "seed": 93 } }, "exposure": { "recess": 0.0032 } },
+            "source": "studies/evidence/masonry/ground.md [04]: stone mastic of 12.5 mm stone, texture 2.25 mm deep. With 5.8 percent of binder by mass and 5 of air, stone over 1.2 mm fills 0.68 of it"
         },
         "porous_asphalt": {
             "base": "stone_mastic_asphalt",
@@ -414,8 +414,8 @@
             "base": "stone_mastic_asphalt",
             "synonyms": ["red asphalt", "red bike lane", "cycle path"],
             "fines": { "body": { "color": [0.3, 0.12, 0.085] }, "skin": { "tint": [0.696, 0.446, 0.377] }, "seed": 99 },
-            "stones": { "aggregate": { "packing": { "grading": "fine_stone_mastic", "volume": 0.66, "seed": 100 }, "parts": { "granite": { "kind": { "body": { "color": [0.3, 0.1, 0.06] } } } } }, "exposure": { "cut": 0.002, "recess": 0.0015 } },
-            "source": "studies/evidence/masonry/ground.md [04], Red cycleway: stone mastic of 6 mm stone, 25 to 40 percent under 2 mm, with iron oxide in its binder. Its texture is that of the 12.5 mm mix made less by the size of its stone. Red stone and both colors are choices"
+            "stones": { "aggregate": { "packing": { "grading": "fine_stone_mastic", "volume": 0.55, "seed": 100 }, "parts": { "granite": { "kind": { "body": { "color": [0.3, 0.1, 0.06] } } } } }, "exposure": { "cut": 0.002, "recess": 0.0015 } },
+            "source": "studies/evidence/masonry/ground.md [04], Red cycleway: stone mastic of 6 mm stone, 25 to 40 percent under 2 mm, with iron oxide in its binder. Its stone over 2 mm fills 0.55 of the mix, by 5.8 percent of binder and 5 of air. Its texture is that of the 12.5 mm mix made less by the size of its stone. Red stone and both colors are choices"
         },
         "tar_macadam": {
             "base": "old_asphalt",
