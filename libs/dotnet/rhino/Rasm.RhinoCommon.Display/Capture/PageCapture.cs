@@ -31,10 +31,15 @@ public closed record PageMark {
     public sealed record Line((UnitsNet.Length X, UnitsNet.Length Y) Start, (UnitsNet.Length X, UnitsNet.Length Y) Next, Color Stroke, UnitsNet.Length Width) : PageMark {
         public Seq<(UnitsNet.Length X, UnitsNet.Length Y)> Rest { get; init; }
         public Option<Color> Fill { get; init; }
+
+        internal PointF[] Points(PagePrint print, double dots) => [print.At(Start, dots), print.At(Next, dots), .. Rest.Map(place => print.At(place, dots))];
     }
 
     public sealed record Image(Bitmap Bitmap, (UnitsNet.Length X, UnitsNet.Length Y) Corner, (UnitsNet.Length Width, UnitsNet.Length Height) Extent) : PageMark {
         public double Rotation { get; init; }
+
+        internal RectangleF Bounds(PagePrint print, double dots)
+            => new(print.At((Corner.X, Corner.Y + Extent.Height), dots), new SizeF(print.Across(Extent.Width, dots), print.Up(Extent.Height, dots)));
     }
 }
 
@@ -212,14 +217,13 @@ internal sealed record PrintedPage(PageCapture Capture, PagePrint Print, Func<st
                 from drawn in IO.lift(() => pdf.DrawText(number, words, at.X, at.Y, ink.Up(text.Height, PagePrint.PointsPerInch), text.Font, text.Fill, edge.Color,
                     ink.Up(edge.Width, PagePrint.PointsPerInch), (float)double.RadiansToDegrees(text.Rotation), text.Horizontal, text.Vertical))
                 select drawn,
-            PageMark.Line { Rest.IsEmpty: true, Fill.IsNone: true } line => IO.lift(() => pdf.DrawLine(
+            PageMark.Line { Rest.IsEmpty: true } line => IO.lift(() => pdf.DrawLine(
                 number, ink.At(line.Start, dots), ink.At(line.Next, dots), line.Stroke, ink.Up(line.Width, dots))),
             PageMark.Line line => IO.lift(() => pdf.DrawPolyline(
-                number, [ink.At(line.Start, dots), ink.At(line.Next, dots), .. line.Rest.Map(place => ink.At(place, dots))], Conversions.Unset(line.Fill), line.Stroke, ink.Up(line.Width, dots))),
+                number, line.Points(ink, dots), Conversions.Unset(line.Fill), line.Stroke, ink.Up(line.Width, dots))),
             PageMark.Image image => IO.lift(() => {
-                PointF at = ink.At((image.Corner.X, image.Corner.Y + image.Extent.Height), dots);
-                pdf.DrawBitmap(number, image.Bitmap, at.X, at.Y,
-                    ink.Across(image.Extent.Width, dots), ink.Up(image.Extent.Height, dots), (float)double.RadiansToDegrees(image.Rotation));
+                RectangleF bounds = image.Bounds(ink, dots);
+                pdf.DrawBitmap(number, image.Bitmap, bounds.X, bounds.Y, bounds.Width, bounds.Height, (float)double.RadiansToDegrees(image.Rotation));
             }),
         };
     }

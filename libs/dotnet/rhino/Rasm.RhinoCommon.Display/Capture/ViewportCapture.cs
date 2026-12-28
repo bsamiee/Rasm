@@ -125,7 +125,8 @@ public sealed record ViewportCapture(ViewportSet Views) {
             select drawn).Bracket().OnMainThread;
 
     private IO<(Seq<CameraView> Cameras, Guid Mode, bool Renders)> Shown(RhinoDoc doc, Guid view)
-        => from stated in Viewports.With(doc, view, row => IO.lift(() =>
+        => from sampled in IO.lift(Fault.Unless(Samples.ForAll(static count => count > 0), RhinoReason.OutOfRange, Samples))
+           from stated in Viewports.With(doc, view, row => IO.lift(() =>
                from mode in (Mode || Style.Map(static style => style.Definition.Base) || Viewports.Mode(row.Viewport)).ToFin(Fault.Of(RhinoReason.Missing, row.Id))
                from cameras in Cameras.IsEmpty ? CameraView.Of(row.Viewport, doc).Map(static own => Seq(own)) : Fin.Succ(Cameras.Map(camera => camera.In(Viewports.Units(doc, row.Viewport))).Strict())
                from sized in cameras.Traverse(camera => Pixels.Map(size => camera.Sized(size)).IfNone(camera)).As()
@@ -135,8 +136,7 @@ public sealed record ViewportCapture(ViewportSet Views) {
 
     [SupportedOSPlatform("macos")]
     private IO<Seq<T>> Drawn<T>(RhinoDoc doc, Guid view, Func<ViewTile, IO<T>> read)
-        => (from sampled in IO.lift(Fault.Unless(Samples.ForAll(static count => count > 0), RhinoReason.OutOfRange, Samples))
-            from shown in Shown(doc, view)
+        => (from shown in Shown(doc, view)
             from parts in IO.lift(shown.Cameras.Traverse(camera => Tiles.Of(camera.Pixels).Map(tiles => tiles.Map(part => (Camera: camera, Part: part)).Strict())).As()).Map(static rows => rows.Flatten().Strict())
             let lasting = shown.Renders || parts.Count > 1
             from kept in lasting || Scene.IsSome ? Marked(doc, view).Map(Some) : IO.pure(Option<(DocumentMark Mark, ViewportScene Scene)>.None)
@@ -181,7 +181,7 @@ public sealed record ViewportCapture(ViewportSet Views) {
             select value).Bracket();
 
     private static float Enlarged(Size picture, Size shown)
-        => ((float)picture.Width / shown.Width, (float)picture.Height / shown.Height) switch {
+        => shown is not { Width: > 0, Height: > 0 } ? 1f : ((float)picture.Width / shown.Width, (float)picture.Height / shown.Height) switch {
             ( > 1f and var across, > 1f and var down) => float.Min(across, down),
             ( < 1f and var across, < 1f and var down) => float.Max(across, down),
             _ => 1f,
@@ -203,7 +203,6 @@ public sealed record ViewportCapture(ViewportSet Views) {
 
     private IO<Bitmap> Hosted(ViewportRef row, Guid mode, CameraView camera)
         => (from possible in IO.lift(Fault.Unless(IncludesPlugInDrawing, RhinoReason.Unsupported, nameof(IncludesPlugInDrawing)))
-            from sampled in IO.lift(Fault.Unless(Samples.ForAll(static count => count > 0), RhinoReason.OutOfRange, Samples))
             from picture in Styled(mode, draft =>
                 from id in draft is null ? IO.pure(mode) : Scopes.Acquired(IO.lift(() => {
                     draft.InMenu = false;
@@ -242,6 +241,7 @@ public sealed class ViewTile {
     public Size FrameSize { get; }
     public CameraView Camera { get; }
     public Rectangle Area => _part.Area;
+    private Rectangle Crop => new(Area.X - _part.Drawn.X, Area.Y - _part.Drawn.Y, Area.Width, Area.Height);
 
     // --- [LAYERS]
 
@@ -268,10 +268,13 @@ public sealed class ViewTile {
             : read(Measured(image.distances, (float)LengthUnit.Scale(Camera.Unit, in unit))));
 
     private unsafe ReadOnlySpan2D<float> Measured(float* distances, float scale) {
-        float[] depths = GC.AllocateUninitializedArray<float>(_part.Drawn.Width * _part.Drawn.Height);
-        for (int index = 0; index < depths.Length; index++)
-            depths[index] = distances[index] * scale;
-        return new ReadOnlySpan2D<float>(depths, _part.Drawn.Height, _part.Drawn.Width).Slice(Area.Y - _part.Drawn.Y, Area.X - _part.Drawn.X, Area.Height, Area.Width);
+        Rectangle crop = Crop;
+        ReadOnlySpan2D<float> shown = new ReadOnlySpan2D<float>(distances, _part.Drawn.Height, _part.Drawn.Width, 0).Slice(crop.Y, crop.X, crop.Height, crop.Width);
+        if (scale is 1f) return shown;
+        float[] depths = GC.AllocateUninitializedArray<float>(int.CreateChecked(shown.Length));
+        shown.CopyTo(depths.AsSpan());
+        foreach (ref float depth in depths.AsSpan()) depth *= scale;
+        return new ReadOnlySpan2D<float>(depths, crop.Height, crop.Width);
     }
 
     private IO<T> Drawn<T>(rhino_view_capture request, Func<rhino_view_image, Fin<T>> read) => IO.lift(() => Image(Area, _view, request, read, _draft)).OnMainThread;
@@ -286,7 +289,7 @@ public sealed class ViewTile {
     private static Option<int> Taken(rhino_view_image image) => Conversions.Present(image.samples > 0, image.samples);
 
     private Fin<T> Kept<T>(rhino_view_image image, Func<PixelView, T> read)
-        => PixelView.Read(image.pixels, drawn => read(drawn.Cropped(new Rectangle(Area.X - _part.Drawn.X, Area.Y - _part.Drawn.Y, Area.Width, Area.Height))));
+        => PixelView.Read(image.pixels, drawn => read(drawn.Cropped(Crop)));
 
     // --- [HOST]
 
@@ -310,7 +313,7 @@ public sealed class ViewTile {
             select value).Bracket();
 
     internal static unsafe Fin<T> Laid<T>(Size size, ViewInfo view, rhino_view_capture request, Option<ReadOnlyMemory2D<byte>> over, Func<PixelView, T> read) {
-        byte[] copied = GC.AllocateUninitializedArray<byte>(over.Match(Some: static picture => (int)picture.Length, None: static () => 0));
+        byte[] copied = GC.AllocateUninitializedArray<byte>(over.Match(Some: static picture => int.CreateChecked(picture.Length), None: static () => 0));
         over.Iter(picture => picture.Span.CopyTo(copied));
         fixed (byte* data = copied) {
             rhino_pixels picture = new() {

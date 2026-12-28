@@ -11,7 +11,7 @@ public sealed record PictureTiles(Size Largest) {
 
     public int Border { get; init; } = 64;
 
-    public static PictureTiles Within(long bytes, int pixelBytes) => new(int.CreateSaturating(double.Sqrt((double)bytes / pixelBytes)));
+    public static PictureTiles Within(long bytes, int pixelBytes) => new(bytes > 0 && pixelBytes > 0 ? int.CreateSaturating(double.Sqrt((double)bytes / pixelBytes)) : 0);
 
     public Fin<Seq<PictureTile>> Of(Size picture)
         => from valid in Fault.Unless(Border >= 0 && picture is { Width: > 0, Height: > 0 }, RhinoReason.OutOfRange, (this, picture))
@@ -20,7 +20,8 @@ public sealed record PictureTiles(Size Largest) {
            select rows.Bind(row => columns.Map(column => Tile(Rectangle.FromLTRB(column.From, row.From, column.To, row.To), picture))).Strict();
 
     private PictureTile Tile(Rectangle area, Size picture)
-        => new(area, Rectangle.Intersect(Rectangle.Inflate(area, Border, Border), new Rectangle(System.Drawing.Point.Empty, picture)));
+        => new(area, Rectangle.FromLTRB(int.Max(0, area.Left - Border), int.Max(0, area.Top - Border),
+            area.Right + int.Min(Border, picture.Width - area.Right), area.Bottom + int.Min(Border, picture.Height - area.Bottom)));
 
     private Fin<Seq<(int From, int To)>> Cut(int length, int side)
         => Fault.Unless(length <= side || side > 2L * Border, RhinoReason.OutOfRange, (this, length)).Map(_ => {

@@ -100,16 +100,15 @@ internal static partial class GdiPrinting {
 
     private static Unit Draw(Graphics ink, PagePrint print, PageMark mark, string words) {
         return mark switch {
-            PageMark.Text text => Turned(Placed(text.Anchor), text.Rotation, () => {
+            PageMark.Text text => Turned(print.At(text.Anchor, PerInch), text.Rotation, () => {
                 FontStyle style = (text.Font.Bold ? FontStyle.Bold : FontStyle.Regular) | (text.Font.Italic ? FontStyle.Italic : FontStyle.Regular);
                 using FontFamily family = new(text.Font.FamilyName);
-                using StringFormat format = new(StringFormat.GenericTypographic) {
-                    Alignment = text.Horizontal switch { TextHorizontalAlignment.Center => StringAlignment.Center, TextHorizontalAlignment.Right => StringAlignment.Far, _ => StringAlignment.Near },
-                    LineAlignment = text.Vertical switch {
-                        TextVerticalAlignment.Top or TextVerticalAlignment.MiddleOfTop or TextVerticalAlignment.BottomOfTop => StringAlignment.Near,
-                        TextVerticalAlignment.Middle => StringAlignment.Center,
-                        _ => StringAlignment.Far,
-                    },
+                using StringFormat format = StringFormat.GenericTypographic;
+                format.Alignment = text.Horizontal switch { TextHorizontalAlignment.Center => StringAlignment.Center, TextHorizontalAlignment.Right => StringAlignment.Far, _ => StringAlignment.Near };
+                format.LineAlignment = text.Vertical switch {
+                    TextVerticalAlignment.Top or TextVerticalAlignment.MiddleOfTop or TextVerticalAlignment.BottomOfTop => StringAlignment.Near,
+                    TextVerticalAlignment.Middle => StringAlignment.Center,
+                    _ => StringAlignment.Far,
                 };
                 using GraphicsPath letters = new();
                 letters.AddString(words, family, (int)style, Up(text.Height), PointF.Empty, format);
@@ -121,20 +120,19 @@ internal static partial class GdiPrinting {
                 });
             }),
             PageMark.Line line => fun(() => {
-                PointF[] points = [Placed(line.Start), Placed(line.Next), .. line.Rest.Map(Placed)];
-                _ = line.Fill.Iter(color => {
+                PointF[] points = line.Points(print, PerInch);
+                _ = line.Fill.Filter(_ => points.Length >= 3).Iter(color => {
                     using SolidBrush fill = new(color);
                     ink.FillPolygon(fill, points);
                 });
                 using Pen pen = new(line.Stroke, Up(line.Width));
                 ink.DrawLines(pen, points);
             })(),
-            PageMark.Image image => Turned(Placed((image.Corner.X, image.Corner.Y + image.Extent.Height)), image.Rotation, () => ink.DrawImage(image.Bitmap, new RectangleF(0f, 0f, Across(image.Extent.Width), Up(image.Extent.Height)))),
+            PageMark.Image image => Picture(image, image.Bounds(print, PerInch)),
         };
 
-        PointF Placed((UnitsNet.Length X, UnitsNet.Length Y) at) => print.At(at, PerInch);
-
-        float Across(UnitsNet.Length length) => print.Across(length, PerInch);
+        Unit Picture(PageMark.Image image, RectangleF bounds)
+            => Turned(bounds.Location, image.Rotation, () => ink.DrawImage(image.Bitmap, new RectangleF(PointF.Empty, bounds.Size)));
 
         float Up(UnitsNet.Length length) => print.Up(length, PerInch);
 
