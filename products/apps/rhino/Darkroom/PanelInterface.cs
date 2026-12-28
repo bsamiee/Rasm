@@ -339,16 +339,17 @@ internal static class PanelInterface {
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [Guid("4ec27339-5b71-4c7e-91f0-86a34cf050d3")]
-public sealed class FinishingPanel(RhinoDoc document) : DefinedPanel<FinishingPanel>(document), IDefined<HostView.Panel> {
+internal static class FinishingPanel {
     internal static PanelDefinition<Workspace> Interface { get; } =
-        new(typeof(FinishingPanel), PanelInterface.Definition, Workspace.Mounted) {
+        new(PanelInterface.Definition, Workspace.Mounted) {
+            Identity = typeof(FinishingPanel),
             Presentation = new(nameof(Darkroom)),
             Placement = new DockPlacement.Beside(Rhino.UI.PanelIds.Layers),
             Clock = DarkroomPlugIn.Clock, Model = ViewportHandles.Of,
             Observe = static (doc, shown) => Scopes.Released(OutputProof.Cancel(doc)) >> DeliveryReading.Observe(doc, shown),
         };
 
-    public static HostView.Panel Definition { get; } = Interface.Panel;
+    internal static HostView.Panel Definition { get; } = Interface.Panel;
 
     internal static IO<Unit> Page(Workspace workspace, Key page, Func<WorkspaceView, WorkspaceView>? change = null)
         => from shown in Interface.Show(workspace.Document, expand: true)

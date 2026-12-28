@@ -70,8 +70,8 @@ internal static class StudioTools {
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [Guid("1d198876-8f59-4244-8826-48cca927f102")]
-public sealed class StudioPanel(RhinoDoc document) : DefinedPanel<StudioPanel>(document), IDefined<HostView.Panel> {
-    internal static PanelDefinition<StudioState> Interface { get; } = new(typeof(StudioPanel), new Interface<StudioState>(StudioTools.All) {
+internal static class StudioPanel {
+    internal static PanelDefinition<StudioState> Interface { get; } = new(new Interface<StudioState>(StudioTools.All) {
         Switcher = new Arrangement.Tabs(),
         Collapses = false,
         WhileHeld = Some(Fraction.MinValue),
@@ -90,6 +90,7 @@ public sealed class StudioPanel(RhinoDoc document) : DefinedPanel<StudioPanel>(d
         },
         Theme = StudioTheme.Themed,
     }, StudioState.Source) {
+        Identity = typeof(StudioPanel),
         Presentation = new(nameof(MaterialStudio)) { Caption = "Material Studio" },
         Clock = TimeProvider.System,
         Placement = new DockPlacement.Beside(Rhino.UI.PanelIds.Materials),
@@ -99,7 +100,7 @@ public sealed class StudioPanel(RhinoDoc document) : DefinedPanel<StudioPanel>(d
         Observe = StudioState.Observe,
     };
 
-    public static HostView.Panel Definition { get; } = Interface.Panel;
+    internal static HostView.Panel Definition { get; } = Interface.Panel;
 
     internal static CommandDefinition Command { get; } = Interface.Open with {
         Input = new CommandInput.Document(static run => run.Mode switch {
@@ -115,7 +116,7 @@ public sealed class StudioPanel(RhinoDoc document) : DefinedPanel<StudioPanel>(d
     // --- [TOOLS]
 
     internal static IO<Unit> Open(RhinoDoc doc, Key tool)
-        => from docked in new HostPanel(typeof(StudioPanel).GUID).Visible(doc, isSelectedTab: false)
+        => from docked in Definition.Host.Visible(doc, isSelectedTab: false)
            from opened in Arranged(doc, layout => layout with { Tool = tool, Panel = docked ? PanelState.Docked : PanelState.Undocked })
            select opened;
 

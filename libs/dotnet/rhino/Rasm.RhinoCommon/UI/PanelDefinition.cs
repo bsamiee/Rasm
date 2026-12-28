@@ -17,12 +17,15 @@ using Rasm.Traversals;
 using Rhino;
 using Rhino.Commands;
 using Rhino.Display;
+using Rhino.UI;
 
 namespace Rasm.RhinoCommon.UI;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record PanelDefinition<TState>(Type Identity, Interface<TState> Interface, Func<RhinoDoc, StateSource<TState>> State) where TState : notnull {
+public sealed record PanelDefinition<TState>(Interface<TState> Interface, Func<RhinoDoc, StateSource<TState>> State) where TState : notnull {
+    public Type Identity { get; init; } = typeof(TState);
+    public PanelType Kind { get; init; } = PanelType.PerDoc;
     public Func<WidgetState<TState>, Widget> Model { get; init; } = static _ => Widget.Empty;
     public Option<Func<RhinoDoc, Option<(Option<HashSet<Key>> Selection, TState Value)>, IO<Unit>>> Drafted { get; init; }
     public Func<RhinoDoc, StateReading<Option<SessionView>>, IO<Unit>> Observe { get; init; } = static (_, _) => unitIO;
@@ -40,6 +43,7 @@ public sealed record PanelDefinition<TState>(Type Identity, Interface<TState> In
     public HostView.Panel Panel
         => new() {
             Identity = Identity,
+            Kind = Kind,
             Placement = Placement,
             Presentation = Presentation with { Icon = Presentation.Icon | IconResource.PlugIn(Identity.Assembly) },
             Children = [scope => scope.DocumentIO.Bind(doc => Show(doc)).Map(static shown => new Mounted(shown.Control) { Fills = true })],

@@ -49,7 +49,7 @@ public closed record HostView {
         public Option<Size> MinimumSize { get; init; }
         public Func<RhinoDoc, PanelClose, IO<Unit>> Closing { get; init; } = static (_, _) => unitIO;
 
-        public HostPanel Host => new(Identity.GUID) { Kind = Kind, Placement = Placement };
+        public HostPanel Host => new(Id) { Kind = Kind, Placement = Placement };
 
         public CommandDefinition Command
             => new(Presentation.Name, run => run.Mode switch {

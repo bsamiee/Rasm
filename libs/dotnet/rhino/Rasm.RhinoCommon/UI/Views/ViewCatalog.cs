@@ -27,7 +27,6 @@ public sealed record ViewCatalog(Seq<HostView> Rows) {
 
     internal static IO<Unit> Load(ViewCatalog catalog)
         => IO.lift(static () => Session.Current).Bind(session => Scopes.Replace(Registration(session),
-            from identified in IO.lift(toSeq(catalog.Rows.OfType<HostView.Panel>()).Traverse(static panel => Conversions.Identified(panel.Identity)).As())
             from registered in unless(RhinoApp.IsRunningHeadless, catalog.Registered).As()
             select catalog)).Map(unit).Scoped().OnMainThread;
 
@@ -39,22 +38,27 @@ public sealed record ViewCatalog(Seq<HostView> Rows) {
     private static IO<Seq<T>> Loaded<T>() where T : HostView => IO.lift(static () => Current.Map(static catalog => catalog.Listed<T>()));
 
     private IO<Unit> Registered
-        => from panels in IO.lift(() => Conversions.Unique(Listed<HostView.Panel>(), static panel => panel.Identity.GUID))
+        => from panels in IO.lift(() => Conversions.Unique(Listed<HostView.Panel>(), static panel => panel.Id))
            from fallback in iff(panels.Exists(static panel => panel.Presentation.Icon.IsNone),
                IO.lift(static () => Session.Assembly.Map(IconResource.PlugIn)), IO.pure(Option<IconResource>.None)).As()
-           from registered in RegisterAll(panels, (panel, plugIn) => (panel.Presentation.Icon | fallback).Match(
-               Some: art => art switch {
-                   IconResource.Embedded embedded => Register(panel, () => Panels.RegisterPanel(plugIn, panel.Identity, panel.Presentation.Text, embedded.Assembly, embedded.Id, panel.Kind)),
-                   IconResource.Host or IconResource.Inline => Icons.DrawingIcon(art, IconSlot.PanelTab)
-                       .Bind(drawn => Register(panel, () => Panels.RegisterPanel(plugIn, panel.Identity, panel.Presentation.Text, drawn, panel.Kind))),
-               },
-               None: () => Register(panel, () => Panels.RegisterPanel(plugIn, panel.Identity, panel.Presentation.Text, icon: null, panelType: panel.Kind))))
-           let byId = toHashMap(panels.Map(static panel => (panel.Identity.GUID, panel)))
+           from registered in RegisterAll(panels, (panel, plugIn) => Placed(panel, panel.Presentation.Icon | fallback, plugIn))
+           let byId = toHashMap(panels.Map(static panel => (panel.Id, panel)))
            from notifications in Optional(Application.Instance).Filter(_ => !byId.IsEmpty).Traverse(app =>
                HostEvent.Of<NotificationEventArgs>(h => app.NotificationActivated += h, h => app.NotificationActivated -= h)
                    .Choose(args => parseGuid(args.UserData).Bind(byId.Find))
                    .Within(static panel => panel.Show(Panels.FloatPanelMode.Show), Delivery.Posted)).As()
            select unit;
+
+    private static IO<Unit> Placed(HostView.Panel panel, Option<IconResource> icon, Rhino.PlugIns.PlugIn plugIn) {
+        Type control = HostTypes.Identified<PanelControl>(panel.Id, panel.Identity.Name, panel);
+        return icon.Match(
+            Some: art => art switch {
+                IconResource.Embedded embedded => Register(panel, () => Panels.RegisterPanel(plugIn, control, panel.Presentation.Text, embedded.Assembly, embedded.Id, panel.Kind)),
+                IconResource.Host or IconResource.Inline => Icons.DrawingIcon(art, IconSlot.PanelTab)
+                    .Bind(drawn => Register(panel, () => Panels.RegisterPanel(plugIn, control, panel.Presentation.Text, drawn, panel.Kind))),
+            },
+            None: () => Register(panel, () => Panels.RegisterPanel(plugIn, control, panel.Presentation.Text, icon: null, panelType: panel.Kind)));
+    }
 
     internal static IO<Unit> Pages(PageDialog dialog, Option<RhinoDoc> document, ICollection<OptionsDialogPage> pages)
         => Loaded<HostView.Page>()

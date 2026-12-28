@@ -75,7 +75,7 @@ public static class Notice {
            from banner in Scopes.Acquired(IO.lift(() => new Notification {
                Title = raised.Title,
                Message = (Conversions.Present(raised.Description) | Optional(raised.Message)).ValueUnsafe(),
-               UserData = Conversions.Unset(reveals.Map(static panel => panel.Identity.GUID.ToString("D", CultureInfo.InvariantCulture))),
+               UserData = Conversions.Unset(reveals.Map(static panel => panel.Id.ToString("D", CultureInfo.InvariantCulture))),
                ContentImage = image.ValueUnsafe(),
            }), static notice => IO.lift(notice.Dispose).OnMainThread)
            from shown in IO.lift(() => banner.Show())
