@@ -69,6 +69,8 @@
                 "coarse_glint_roughness": [{ "fidelity": "dropped", "reason": "Flakes don't flash on their own here, so metallic paint, granite or glitter looks even" }],
                 "coarse_glint_share": [{ "fidelity": "dropped", "reason": "Flakes don't flash on their own here, so metallic paint, granite or glitter looks even" }],
                 "wall": [{ "fidelity": "dropped", "reason": "A crack, a cleft or a cut edge inside a clear body catches no light here" }],
+                "wall_lean": [{ "fidelity": "dropped", "reason": "A crack, a cleft or a cut edge inside a clear body catches no light here" }],
+                "wall_roughness": [{ "fidelity": "dropped", "reason": "A crack, a cleft or a cut edge inside a clear body catches no light here" }],
                 "wall_depth": [{ "fidelity": "dropped", "reason": "A crack, a cleft or a cut edge inside a clear body catches no light here" }],
                 "wall_share": [{ "fidelity": "dropped", "reason": "A crack, a cleft or a cut edge inside a clear body catches no light here" }],
                 "spread_slope": [{ "fidelity": "dropped", "reason": "Relief beneath a waxy surface looks as sharp here as the surface itself" }]
@@ -154,6 +156,8 @@
                 "coarse_glint_roughness": [{ "fidelity": "dropped", "reason": "Flakes don't flash on their own here, so metallic paint, granite or glitter looks even" }],
                 "coarse_glint_share": [{ "fidelity": "dropped", "reason": "Flakes don't flash on their own here, so metallic paint, granite or glitter looks even" }],
                 "wall": [{ "fidelity": "dropped", "reason": "A crack, a cleft or a cut edge inside a clear body catches no light here" }],
+                "wall_lean": [{ "fidelity": "dropped", "reason": "A crack, a cleft or a cut edge inside a clear body catches no light here" }],
+                "wall_roughness": [{ "fidelity": "dropped", "reason": "A crack, a cleft or a cut edge inside a clear body catches no light here" }],
                 "wall_depth": [{ "fidelity": "dropped", "reason": "A crack, a cleft or a cut edge inside a clear body catches no light here" }],
                 "wall_share": [{ "fidelity": "dropped", "reason": "A crack, a cleft or a cut edge inside a clear body catches no light here" }],
                 "spread_slope": [{ "fidelity": "dropped", "reason": "Relief beneath a waxy surface looks as sharp here as the surface itself" }]
@@ -266,6 +270,8 @@
                 "coarse_glint_roughness": [{ "fidelity": "dropped", "reason": "Flakes don't flash on their own here, so metallic paint, granite or glitter looks even" }],
                 "coarse_glint_share": [{ "fidelity": "dropped", "reason": "Flakes don't flash on their own here, so metallic paint, granite or glitter looks even" }],
                 "wall": [{ "fidelity": "dropped", "reason": "A crack, a cleft or a cut edge inside a clear body catches no light here" }],
+                "wall_lean": [{ "fidelity": "dropped", "reason": "A crack, a cleft or a cut edge inside a clear body catches no light here" }],
+                "wall_roughness": [{ "fidelity": "dropped", "reason": "A crack, a cleft or a cut edge inside a clear body catches no light here" }],
                 "wall_depth": [{ "fidelity": "dropped", "reason": "A crack, a cleft or a cut edge inside a clear body catches no light here" }],
                 "wall_share": [{ "fidelity": "dropped", "reason": "A crack, a cleft or a cut edge inside a clear body catches no light here" }],
                 "spread_slope": [{ "fidelity": "dropped", "reason": "Relief beneath a waxy surface looks as sharp here as the surface itself" }]
