@@ -471,21 +471,21 @@ static inline auto property_value(const Row row, const uint property) -> float4 
         return float4(lane(0U), lane(1U), lane(2U), lane(3U));
     };
     const auto normal = [&](const uint slope) { return float4(float3(material_slope_normal(packed_float2(held(slope).xy))), 0.0F); };
-    const auto highlight = [&](const uint roughness, const uint moment) { return material_highlight{held(roughness).x, packed_float2(held(moment).xy)}; };
-    const auto roughened = [&](const material_highlight own, const uint variance) {
-        return float4(material_highlight_resolved(own, held(variance).x, packed_float2(0.0F)).roughness, 0.0F, 0.0F, 0.0F);
-    };
-    const auto directed = [&](const material_highlight own, const uint variance, const uint covariance) {
-        const auto found = material_highlight_resolved(own, held(variance).x, packed_float2(held(covariance).xy));
-        return float4(float2(material_moment_direction(found.moment)), 0.0F, 0.0F);
-    };
+    const auto moment = [&](const uint named) { return packed_float2(held(named).xy); };
+    const auto highlight = [&](const uint roughness, const uint anisotropy) { return material_highlight{held(roughness).x, moment(anisotropy)}; };
+    const auto resolved = [&](const material_highlight own) { return material_highlight_resolved(own, held(material_property_slope_variance).x, moment(material_property_slope_covariance)); };
     const auto core = [&] { return highlight(material_property_specular_roughness, material_property_anisotropy); };
-    const auto coat = [&] { return highlight(material_property_coat_roughness, material_property_coat_anisotropy); };
     const auto broad = [&] { return highlight(material_property_haze_roughness, material_property_haze_anisotropy); };
     const auto joined = [&] {
         const float4 haze = held(material_property_haze);
         return material_highlight_joined(core(), broad(), haze.a * metal::dot(haze.rgb, float3(1.0F / 3.0F)));
     };
+    const auto coat = [&] {
+        return material_highlight_resolved(
+            highlight(material_property_coat_roughness, material_property_coat_anisotropy), held(material_property_coat_slope_variance).x, moment(material_property_coat_slope_covariance));
+    };
+    const auto width = [](const material_highlight seen) { return float4(seen.roughness, 0.0F, 0.0F, 0.0F); };
+    const auto direction = [](const material_highlight seen) { return float4(float2(material_moment_direction(seen.moment)), 0.0F, 0.0F); };
     switch (property) {
     case material_property_color:
         return float4(float3(surface_color(packed_float4(held(material_property_base)), packed_float4(held(material_property_conductor)), held(material_property_conductor_weight).x)),
@@ -495,21 +495,21 @@ static inline auto property_value(const Row row, const uint property) -> float4 
     case material_property_geometry_coat_normal:
         return normal(material_property_coat_slope);
     case material_property_resolved_roughness:
-        return roughened(core(), material_property_slope_variance);
+        return width(resolved(core()));
     case material_property_coat_resolved_roughness:
-        return roughened(coat(), material_property_coat_slope_variance);
+        return width(coat());
     case material_property_haze_resolved_roughness:
-        return roughened(broad(), material_property_slope_variance);
+        return width(resolved(broad()));
     case material_property_direction:
-        return directed(core(), material_property_slope_variance, material_property_slope_covariance);
+        return direction(resolved(core()));
     case material_property_coat_direction:
-        return directed(coat(), material_property_coat_slope_variance, material_property_coat_slope_covariance);
+        return direction(coat());
     case material_property_haze_direction:
-        return directed(broad(), material_property_slope_variance, material_property_slope_covariance);
+        return direction(resolved(broad()));
     case material_property_joined_roughness:
-        return roughened(joined(), material_property_slope_variance);
+        return width(resolved(joined()));
     case material_property_joined_direction:
-        return directed(joined(), material_property_slope_variance, material_property_slope_covariance);
+        return direction(resolved(joined()));
     }
     return held(property);
 }
