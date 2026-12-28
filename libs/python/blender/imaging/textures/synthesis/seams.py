@@ -1,6 +1,6 @@
 """Least visible lines along which one patch meets another."""
 
-from collections.abc import Sequence
+from collections.abc import Generator, Sequence
 import math
 from typing import Self
 
@@ -12,7 +12,7 @@ from scipy.sparse import coo_array
 from scipy.sparse.csgraph import breadth_first_order, maximum_flow
 
 from rasm.textures.materials.listing import Plane
-from rasm.textures.synthesis.placements import Grid, Placement
+from rasm.textures.synthesis.exemplars import Grid, Placement
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -60,8 +60,8 @@ class Patchwork(msgspec.Struct, frozen=True, eq=False):
         placement = self.placements[patch]
         return self.grids[placement.source].under(placement.located(rows, columns, self.pitch, self.period) + numpy.asarray(shift)[:, None])
 
-    def aligned(self, owners: NDArray[numpy.int32], fixed: frozenset[int], generator: numpy.random.Generator, /, *, relief: bool) -> Self:
-        """Slides each patch by at most one texel to where it agrees best with those it meets."""
+    def aligned(self, owners: NDArray[numpy.int32], fixed: frozenset[int], generator: numpy.random.Generator, /, *, relief: bool) -> Generator[float, None, Self]:
+        """Slides each patch by at most one texel to where it agrees best with those it meets, yielding the share done."""
         seams = Seams.of(owners)
         rows, columns = seams.rows.T.ravel(), seams.columns.T.ravel()
         sides = numpy.concatenate((seams.patches, seams.patches))
@@ -96,6 +96,7 @@ class Patchwork(msgspec.Struct, frozen=True, eq=False):
         held = self
         for patch in range(len(self.placements)):
             held = slid(held, patch)
+            yield (patch + 1) / len(self.placements)
         return held
 
     def raised(self, owners: NDArray[numpy.int32], fixed: frozenset[int], /) -> NDArray[numpy.float64]:
@@ -118,13 +119,15 @@ class Patchwork(msgspec.Struct, frozen=True, eq=False):
         aims = numpy.concatenate(([offset * weight for offset, weight in steps], numpy.zeros(count)))
         return numpy.asarray(numpy.linalg.lstsq(system, aims)[0], numpy.float64)
 
-    def traced(self, owners: NDArray[numpy.int32], fixed: NDArray[numpy.bool], /, *, relief: bool, reach: int = 3) -> NDArray[numpy.int32]:
-        """Moves each seam by up to `reach` texels to where the two patches it joins differ least."""
+    def traced(self, owners: NDArray[numpy.int32], fixed: NDArray[numpy.bool], /, *, relief: bool, reach: int = 3) -> Generator[float, None, NDArray[numpy.int32]]:
+        """Moves each seam by up to `reach` texels to where the two patches it joins differ least, yielding the share done."""
         shape = owners.shape
         seams = Seams.of(owners)
         disk = numpy.asarray([(down, across) for down in range(-reach, reach + 1) for across in range(-reach, reach + 1) if down**2 + across**2 <= reach**2])
         found = owners.copy()
-        for (first, second), part in seams.grouped():
+        pairs = seams.grouped()
+        for index, ((first, second), part) in enumerate(pairs):
+            yield index / len(pairs)
             down = (seams.rows[part, :1] + disk[:, 0]) % shape[0]
             across = (seams.columns[part, :1] + disk[:, 1]) % shape[1]
             band = numpy.unique(down * shape[1] + across)
@@ -215,8 +218,8 @@ def cut_window(
     forced, barred = (numpy.bincount(block, marked, count) > 0.0 for marked in (new, old))
     outward = block[begins] != block[ends]
     pairs, member = numpy.unique(block[begins[outward]] * count + block[ends[outward]], return_inverse=True)
-    apart, entered, left = (numpy.bincount(member, cost[outward], len(pairs)) for cost in (kept, entering, leaving))
-    leaning = numpy.bincount(block, lean, count) - numpy.bincount(block[begins[~outward]], kept[~outward], count)
+    apart, entered, left = (numpy.bincount(member, cost[outward], len(pairs)).astype(numpy.float64) for cost in (kept, entering, leaving))
+    leaning = (numpy.bincount(block, lean, count) - numpy.bincount(block[begins[~outward]], kept[~outward], count)).astype(numpy.float64)
     rough = cut_window(half, forced, barred & ~forced, pairs // count, pairs % count, apart, entered, left, leaning)[block].reshape(shape)
     near = binary_dilation(rough, iterations=3) & ~binary_erosion(rough, iterations=3, border_value=1)
     settled = ~near.ravel() & ~(new | old)
