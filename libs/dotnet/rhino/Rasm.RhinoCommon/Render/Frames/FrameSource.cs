@@ -22,7 +22,6 @@ using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Traversals;
 using Rhino;
-using Rhino.DocObjects;
 using Rhino.Render;
 using Wacton.Unicolour;
 
