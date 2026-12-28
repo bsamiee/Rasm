@@ -89,10 +89,7 @@ public sealed class CanvasHost(HostAppearance appearance, TimeProvider clock) : 
             return Shown.Animates;
         }).Bind(animates => when(animates, Sent(clock.GetElapsedTime(0L).ToDuration()).Map(static _ => unit)).As())
             .Bind(_ => Renderer.Render(canvas, Layers, _stage.Bounds, behind))
-            .Bind(lease => IO.lift(() => {
-                _drawn?.Dispose();
-                _drawn = lease;
-            }))
+            .Bind(lease => IO.lift(() => Interlocked.Exchange(ref _drawn, lease)?.Dispose()))
             .Ensuring(IO.lift(() => {
                 _drawing = false;
                 if (Shown.Animates) Invalidated();
@@ -133,9 +130,6 @@ public sealed class CanvasHost(HostAppearance appearance, TimeProvider clock) : 
     public void Dispose() {
         if (_disposed) return;
         _disposed = true;
-        _prefetching.Cancel();
-        _prefetching.Dispose();
-        _drawn?.Dispose();
-        _renderer?.Dispose();
+        Disposables.DisposeAll([_prefetching.Cancel, _prefetching.Dispose, () => _drawn?.Dispose(), () => _renderer?.Dispose()]);
     }
 }
