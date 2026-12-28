@@ -115,6 +115,8 @@ typedef struct SUBJECT(age) Paper_rip {
     float straying PARAMETER(parameter_unit_meter, 1.0e-4F, 0.1F, "Distance from the drawn line at which the hand pulls the rip back to it") USUAL(1.0e-3F, 0.01F);
     float core PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Mean width of the inner layer left bare where the sheet split through its thickness") USUAL(3.0e-4F, 5.0e-3F);
     float splitting PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the area torn away where the face alone came off and the inner layer stayed on what it was pasted to");
+    float ply PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Mean distance past the border of the print at which the back of a pasted sheet tears off in its turn, by a border of its own. 0 takes face and back at once")
+        USUAL(0.0F, 0.04F);
     float lift PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Height the lip of the tear stands off") USUAL(0.0F, 2.0e-3F);
 } Paper_rip;
 
@@ -223,7 +225,7 @@ typedef struct Whole_sheet {
 } Whole_sheet;
 
 static_assert(sizeof(Paper_marks) == 88U && sizeof(Paper_stock) == 272U && alignof(Paper_stock) == 4U);
-static_assert(sizeof(Rip_point) == 8U && alignof(Rip_point) == 4U && sizeof(Paper_tear) == 24U && sizeof(Paper_rip) == 36U && sizeof(Paper_fastener) == 48U && alignof(Paper_fastener) == 4U);
+static_assert(sizeof(Rip_point) == 8U && alignof(Rip_point) == 4U && sizeof(Paper_tear) == 24U && sizeof(Paper_rip) == 40U && sizeof(Paper_fastener) == 48U && alignof(Paper_fastener) == 4U);
 static_assert(sizeof(Paper_curl) == 28U && sizeof(Paper_waves) == 20U && sizeof(Paper_plate_mark) == 36U && sizeof(Paper_rubbing) == 16U);
 static_assert(sizeof(Paper_burn) == 68U && sizeof(Paper_age) == 32U && sizeof(Paper_punches) == 16U);
 static_assert(sizeof(Paper_sheet) == 256U && alignof(Paper_sheet) == 4U && sizeof(Whole_sheet) == 368U && alignof(Whole_sheet) == 8U);
