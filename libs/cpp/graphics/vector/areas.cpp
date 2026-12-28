@@ -346,7 +346,7 @@ struct Hatcher {
         return std::ranges::fold_left(lengths(), 0.0, [](double sum, float length) static { return sum + std::abs(double{length}); });
     }
 
-    auto pitch() const -> double { return double{hatch_pitch(hatch.family.marks)} * spacing; }
+    auto pitch() const -> double { return double{shading_hatch_pitch(hatch.family.marks)} * spacing; }
 
     auto most() const -> double {
         const auto run = along().length();

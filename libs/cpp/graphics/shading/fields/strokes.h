@@ -83,7 +83,7 @@ static_assert(sizeof(hatch_start) == 24U && alignof(hatch_start) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-MEANING("Spacings from one loose stroke of a row to the next") static inline float hatch_pitch(const Stroke_marks marks) {
+MEANING("Spacings from one loose stroke of a row to the next") static inline float shading_hatch_pitch(const Stroke_marks marks) {
     const float run = 0.85F * marks.length;
     return run > 1.0F ? run : 1.0F;
 }
@@ -183,7 +183,7 @@ static inline auto hatch_grown(const hatch_start start, const float grown, const
     const float2 down = along(step[1]);
     const float2 across(right.y, down.y);
     const auto run = [&] { return fold(Steps<hatch_most_dashes>(family.dashes), 0.0F, [&](const uint index, const float sum) { return sum + metal::abs(family.lengths[index]); }) / family.spacing; };
-    const float repeat = family.dashes > 0U ? run() : hatch_pitch(family.marks);
+    const float repeat = family.dashes > 0U ? run() : shading_hatch_pitch(family.marks);
     const float skew = family.shift / family.spacing;
     const auto wandered = [&] {
         const float wave = metal::max(family.wave, FLT_EPSILON);

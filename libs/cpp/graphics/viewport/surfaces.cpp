@@ -213,7 +213,7 @@ auto seated(const viewport_marking& marking) -> Seat {
 auto repeat_of(const hatch_family& family) -> double {
     const auto lengths = std::span{family.lengths}.first(std::min(family.dashes, std::uint32_t{hatch_most_dashes}));
     const auto dashed = std::ranges::fold_left(lengths, 0.0, [](double sum, float length) static { return sum + std::abs(double{length}); });
-    return family.dashes > 0U ? dashed : double{hatch_pitch(family.marks)} * double{family.spacing};
+    return family.dashes > 0U ? dashed : double{shading_hatch_pitch(family.marks)} * double{family.spacing};
 }
 
 auto start_of(const hatch_family& family, simd_double2 from, double largest) -> hatch_start {
