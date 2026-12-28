@@ -357,7 +357,7 @@ class PreparedStages:
                     .map(lambda group: msgspec.structs.replace(group, single=False, saved=Persistence.RUNTIME))
                     .bind(lambda group: group.install(namespace, of=Some(self.staging.scene)))
                     .map(owned_tree)
-                    .bind(lambda tree: PlacedEffect.stored(namespace, effect.record).write(tree, record).map(lambda _: tree))
+                    .bind(lambda tree: PlacedEffect(effect=effect, scene=self.staging.scene, owner=owner, namespace=namespace).codec.write(tree, record).map(lambda _: tree))
                 )
 
             with bpy.context.temp_override(scene=self.staging.scene):

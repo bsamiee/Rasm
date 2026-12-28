@@ -188,9 +188,9 @@ def copy_layers(source: SceneStacks, target: SceneStacks, stack: LayerStack, ena
         def noded(tree: bpy.types.NodeTree, prior: LayerStack, sources: bpy.types.NodeTree | None) -> Outcome[tuple[bool, ...]]:
             known = frozenset(layer.key for layer in prior.layers)
             fresh = tuple(layer.node for layer in stack.layers if isinstance(layer.source, NodeSource) and layer.key not in known)
-            return accumulated(copy_node(sources, tree, key, key, held.namespace, scope=rollback) for key in (() if sources is None else fresh))
+            return Ok(()) if sources is None else accumulated(copy_node(sources, tree, key, key, held.namespace, scope=rollback) for key in fresh)
 
-        nodes = combined(held.tree, held.structure(), Ok(None) if origin is None else origin.tree).bind(noded)
+        nodes = combined(held.group, held.structure(), Ok(None) if origin is None else origin.group).bind(noded)
         return nodes.bind(lambda _: held.write(stack, scope=rollback)).bind(lambda _: Enabled.write(held.owner, enables))
 
     with ExitStack() as rollback:

@@ -38,7 +38,7 @@ def document(stack: PlacedStack, config: PyOpenColorIO.Config, view: DisplayView
     )
 
     def layered[O: bpy.types.SceneCompositorEffect | bpy.types.CompositorNodeGroup](held: PlacedStack[O], at: int) -> Outcome[tuple[DocumentLayers, NDArray[numpy.float32]]]:
-        return combined(held.tree, held.read(), held.nested()).bind(partial(filed, at, held.namespace))
+        return combined(held.group, held.read(), held.nested()).bind(partial(filed, at, held.namespace))
 
     def filed(
         at: int, namespace: str, tree: bpy.types.NodeTree, record: LayerStack, nested: tuple[PlacedStack[bpy.types.CompositorNodeGroup], ...]

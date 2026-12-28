@@ -4,9 +4,10 @@ from abc import abstractmethod
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import ExitStack
 from functools import cached_property, partial, reduce
+from itertools import starmap
 from operator import or_
 from types import MappingProxyType
-from typing import ClassVar, final, override
+from typing import final, overload, override, TypeGuard
 
 import bpy
 from expression import Error, Ok, option
@@ -14,10 +15,9 @@ import msgspec
 from typing_extensions import TypeForm
 
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Entry, FromFile, Mix
-from rasm.compositing.effects.entries import add_group, Pinned, PlacedEffect, StackEnd, tagged, Toward
+from rasm.compositing.effects.entries import Pinned, place_group, PlacedEffect, tagged, Toward
 from rasm.compositing.effects.scene_settings import hold_settings
 from rasm.compositing.operations.blending import Blend
-from rasm.datablocks.animation.curves import copy_animation
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.blocks import remove_ids
 from rasm.datablocks.ids.ownership import OwnershipTag
@@ -26,7 +26,7 @@ from rasm.datablocks.rna.values import storable_text
 from rasm.nodes.interfaces.controls import controls, item_key, replace_controls
 from rasm.nodes.trees.keys import GroupUser
 from rasm.nodes.trees.traversal import nested
-from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, completed, Fault, Outcome, Reason
 from rasm.records.fields import Identifier, Name
 from rasm.records.transactions import commit
 from rasm.render.compositor_effects import add_effect, duplicate_effect, Enabled, keeping_active, move_effect, remove_effect
@@ -73,15 +73,15 @@ class EffectCatalog(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         slots = ((phase, member, effects) for phase in self.phases for member, effects in zip(phase.members, phase.ranked, strict=True))
         return MappingProxyType({effect.kind: (index, phase, isinstance(member, tuple)) for index, (phase, member, effects) in enumerate(slots) for effect in effects})
 
-    def rank(self, effect: CompositorEffect, /) -> int:
+    def rank[R: CompositorRecord](self, effect: CompositorEffect[R], /) -> int:
         """Place of an effect in processing order, one number for effects that take turns."""
         return self._ranks[effect.kind][0]
 
-    def phase(self, effect: CompositorEffect, /) -> Phase:
+    def phase[R: CompositorRecord](self, effect: CompositorEffect[R], /) -> Phase:
         """Phase that holds an effect."""
         return self._ranks[effect.kind][1]
 
-    def exclusive(self, effect: CompositorEffect, /) -> bool:
+    def exclusive[R: CompositorRecord](self, effect: CompositorEffect[R], /) -> bool:
         """Whether a stack holds one effect of this rank at a time."""
         return self._ranks[effect.kind][2]
 
@@ -90,10 +90,17 @@ class EffectCatalog(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Union of the record types, for a decoder."""
         return reduce(or_, (effect.record for effect in self.effects))
 
-    def find(self, kind: Identifier | type[CompositorRecord], /) -> Outcome[CompositorEffect]:
+    @overload
+    def find[R: CompositorRecord](self, kind: type[R], /) -> Outcome[CompositorEffect[R]]: ...
+    @overload
+    def find(self, kind: Identifier, /) -> Outcome[CompositorEffect]: ...
+    def find[R: CompositorRecord](self, kind: Identifier | type[R], /) -> Outcome[CompositorEffect] | Outcome[CompositorEffect[R]]:
         """Returns the effect of a record class or its key."""
         key = kind if isinstance(kind, str) else item_key(kind)
-        return option.of_optional(self.keyed.get(key)).to_result_with(partial(Fault.of, Reason.ABSENT, tuple(self.keyed), member=key))
+        held = self.keyed.get(key)
+        if isinstance(kind, str):
+            return option.of_optional(held).to_result_with(partial(Fault.of, Reason.ABSENT, tuple(self.keyed), member=key))
+        return Ok(held) if held is not None and _offers(held, kind) else Error(Fault.of(Reason.ABSENT, tuple(self.keyed), member=key))
 
     def running(self, owner: GroupUser, namespace: str, /) -> CompositorEffect | None:
         """Returns the effect whose group a scene effect, strip or modifier runs, nothing for any other group."""
@@ -109,9 +116,9 @@ class EffectCatalog(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     @cached_property
     def _tail(self) -> frozenset[Identifier]:
-        return frozenset(pinned.ownership.key for pinned in self.pinned if pinned.edge is StackEnd.TAIL)
+        return frozenset(pinned.ownership.key for pinned in self.pinned if pinned.last)
 
-    def position(self, order: Sequence[Identifier | None], effect: CompositorEffect, /) -> int:
+    def position[R: CompositorRecord](self, order: Sequence[Identifier | None], effect: CompositorEffect[R], /) -> int:
         """Returns the index an effect takes among others: ahead of the first later rank and of the groups that keep the end.
 
         `order` holds the key of each effect, `None` for one that belongs to nobody here.
@@ -144,7 +151,6 @@ class EffectSequence[O: bpy.types.Scene | bpy.types.Strip](msgspec.Struct, froze
     too when it closes, except the removal of an effect, which Blender cannot take back.
     """
 
-    form: ClassVar[type[PlacedEffect]] = PlacedEffect
     holder: O
     catalog: EffectCatalog
     namespace: str
@@ -162,13 +168,17 @@ class EffectSequence[O: bpy.types.Scene | bpy.types.Strip](msgspec.Struct, froze
 
     @property
     @abstractmethod
-    def _slots(self) -> bpy.types.bpy_prop_collection:
+    def _slots(self) -> bpy.types.SceneCompositorEffects | bpy.types.StripModifiers:
         """Collection an edit adds to, moves in and removes from."""
 
+    @abstractmethod
+    def _held[R: CompositorRecord](self, effect: CompositorEffect[R], owner: GroupUser, /) -> PlacedEffect[R]:
+        """The effect a slot runs."""
+
     @property
+    @abstractmethod
     def _users(self) -> Iterable[GroupUser]:
         """Everything that can run an effect, in the order it runs."""
-        return self._slots
 
     @property
     def _order(self) -> tuple[Identifier | None, ...]:
@@ -196,19 +206,18 @@ class EffectSequence[O: bpy.types.Scene | bpy.types.Strip](msgspec.Struct, froze
 
     # --- [READS]
 
-    def entries[R: CompositorRecord](self, effect: CompositorEffect[R] | None = None, /) -> tuple[PlacedEffect[R], ...]:
+    @overload
+    def entries[R: CompositorRecord](self, effect: CompositorEffect[R], /) -> tuple[PlacedEffect[R], ...]: ...
+    @overload
+    def entries(self) -> tuple[PlacedEffect, ...]: ...
+    def entries[R: CompositorRecord](self, effect: CompositorEffect[R] | None = None, /) -> tuple[PlacedEffect[R], ...] | tuple[PlacedEffect, ...]:
         """Returns the effects of the catalog in the order they run, those of one kind when given."""
-        return tuple(
-            self.form(effect=held, scene=self.scene, owner=owner, namespace=self.namespace)
-            for owner in self._users
-            for held in option.of_optional(self.catalog.running(owner, self.namespace)).to_list()
-            if effect is None or held.kind == effect.kind
-        )
+        running = tuple((held, owner) for owner in self._users for held in option.of_optional(self.catalog.running(owner, self.namespace)).to_list())
+        return tuple(starmap(self._held, running)) if effect is None else tuple(self._held(effect, owner) for held, owner in running if held.kind == effect.kind)
 
-    def find[R: CompositorRecord](self, name: str, effect: CompositorEffect[R] | None = None, /) -> Outcome[PlacedEffect[R]]:
-        """Returns the effect of a name, which has to be of one kind when given."""
-        found = next((held for held in self.entries(effect) if held.owner.name == name), None)
-        return option.of_optional(found).to_result_with(partial(Fault.of, Reason.ABSENT, self.holder, member=name))
+    def find(self, name: str, /) -> Outcome[PlacedEffect]:
+        """Returns the effect of a name."""
+        return option.of_optional(next((held for held in self.entries() if held.owner.name == name), None)).to_result_with(partial(Fault.of, Reason.ABSENT, self.holder, member=name))
 
     @property
     def _slotted(self) -> tuple[PlacedEffect, ...]:
@@ -226,6 +235,14 @@ class EffectSequence[O: bpy.types.Scene | bpy.types.Strip](msgspec.Struct, froze
         """Writes the hidden inputs of every effect, from an evaluated copy of the scene when one is given, answering whether one changed."""
         return accumulated(held.refresh(evaluated) for held in self.entries()).map(any)
 
+    def repair(self) -> Outcome[bool]:
+        """Gives each effect a group of its own again, as Blender's own copies share one, answering whether any did not have one."""
+
+        def isolated(held: PlacedEffect) -> Outcome[bool]:
+            return held.group.bind(lambda before: held.isolate().map(lambda tree: tree != before))
+
+        return completed(map(isolated, self.entries())).map(any)
+
     # --- [EDITS]
 
     def place[R: CompositorRecord](self, entry: Entry[R], /, *, name: str | None = None, scope: ExitStack | None = None) -> Outcome[PlacedEffect[R]]:
@@ -239,13 +256,15 @@ class EffectSequence[O: bpy.types.Scene | bpy.types.Strip](msgspec.Struct, froze
         """
 
         def placed(effect: CompositorEffect[R]) -> Outcome[PlacedEffect[R]]:
-            rival = next((held for held in self._slotted if self.catalog.exclusive(effect) and self.catalog.rank(held.effect) == self.catalog.rank(effect)), None)
+            rivals = (held for held in self._slotted if self.catalog.exclusive(effect) and self.catalog.rank(held.effect) == self.catalog.rank(effect))
+            rival = next(rivals, None)
             if rival is None:
                 index = self.catalog.position(self._order, effect)
                 order = (*self._order[:index], effect.kind, *self._order[index:])
                 return self.catalog.check_order(order, effect.title).bind(lambda _: self._added(effect, entry, index, name, scope))
             if rival.effect.kind == effect.kind:
-                return rival.write(entry, scope=scope).map(lambda _: rival)
+                same = self._held(effect, rival.owner)
+                return same.write(entry, scope=scope).map(lambda _: same)
             return self._replaced(rival, effect, entry, name, scope)
 
         return self.catalog.find(type(entry.record)).bind(placed).bind(lambda held: self.settle(scope=scope).map(lambda _: held))
@@ -256,8 +275,8 @@ class EffectSequence[O: bpy.types.Scene | bpy.types.Strip](msgspec.Struct, froze
             return msgspec.structs.replace(entry, blend=blend, enables=prior.enables if entry.enables is None else entry.enables)
 
         def animated(made: PlacedEffect[R], wanted: Entry[R]) -> Outcome[PlacedEffect[R]]:
-            kept = () if entry.blend is not None or wanted.blend is None else tuple(key for key, _ in controls(wanted.blend, Entry.blend))
-            return accumulated(combined(rival.input(key), made.input(key)).bind(copy_animation) for key in kept).map(lambda _: made)
+            kept = () if entry.blend is not None or wanted.blend is None else (key for key, _ in controls(wanted.blend, Entry.blend))
+            return made.copy_keyframes(rival, {key: key for key in kept}).map(lambda _: made)
 
         index = self._slots.find(rival.owner.name)
         with ExitStack() as rollback:
@@ -282,8 +301,20 @@ class EffectSequence[O: bpy.types.Scene | bpy.types.Strip](msgspec.Struct, froze
 
         return self._slot(name).bind(moved)
 
-    def duplicate(self, name: str, /, *, scope: ExitStack | None = None) -> Outcome[PlacedEffect]:
-        """Adds a copy after an effect, with a group, values, keyframes and drivers of its own."""
+    def duplicate(self, source: str | PlacedEffect, /, *, scope: ExitStack | None = None) -> Outcome[PlacedEffect]:
+        """Adds a copy after an effect of a name, or places one of an effect that runs elsewhere, with a group, values, keyframes and drivers of its own.
+
+        An effect of another scene, a strip or a layer takes its place in the processing order. The nodes an artist put in its group stay there.
+
+        Returns:
+            The copy.
+        """
+
+        def brought(origin: PlacedEffect, entry: Entry) -> Outcome[PlacedEffect]:
+            with ExitStack() as rollback:
+                leads = {key: key for key in origin.effect.controls(entry)}
+                made = self.place(entry, scope=rollback).bind(lambda held: held.copy_keyframes(origin, leads).map(lambda _: held))
+                return commit(made, rollback, scope)
 
         def copied(held: PlacedEffect) -> Outcome[PlacedEffect]:
             if self.catalog.exclusive(held.effect):
@@ -292,7 +323,7 @@ class EffectSequence[O: bpy.types.Scene | bpy.types.Strip](msgspec.Struct, froze
                 made = self._copied(held, rollback).map(lambda owner: msgspec.structs.replace(held, owner=owner))
                 return commit(made.bind(lambda copy: copy.isolate(scope=rollback).map(lambda _: copy)), rollback, scope)
 
-        return self._slot(name).bind(copied)
+        return self._slot(source).bind(copied) if isinstance(source, str) else source.read().bind(partial(brought, source))
 
     def remove(self, name: str, /) -> Outcome[None]:
         """Removes an effect with its keyframes, drivers and group, and gives back the settings it held."""
@@ -308,8 +339,17 @@ class SceneEffects(EffectSequence[bpy.types.Scene], frozen=True, dict=True):
 
     @property
     @override
-    def _slots(self) -> bpy.types.bpy_prop_collection:
+    def _slots(self) -> bpy.types.SceneCompositorEffects:
         return self.holder.compositor_effects
+
+    @property
+    @override
+    def _users(self) -> Iterable[GroupUser]:
+        return self.holder.compositor_effects
+
+    @override
+    def _held[R: CompositorRecord](self, effect: CompositorEffect[R], owner: GroupUser, /) -> PlacedEffect[R]:
+        return PlacedEffect(effect=effect, scene=self.holder, owner=owner, namespace=self.namespace)
 
     @property
     @override
@@ -319,7 +359,12 @@ class SceneEffects(EffectSequence[bpy.types.Scene], frozen=True, dict=True):
 
     @override
     def _added[R: CompositorRecord](self, effect: CompositorEffect[R], entry: Entry[R], index: int, name: str | None, scope: ExitStack | None, /) -> Outcome[PlacedEffect[R]]:
-        return add_group(effect, entry, self.scene, self.namespace, name=name, index=index, scope=scope)
+        def attached(tree: bpy.types.NodeTree, rollback: ExitStack) -> Outcome[PlacedEffect[R]]:
+            enables = effect.enables if entry.enables is None else entry.enables
+            made = add_effect(self.scene, tree, name=effect.title if name is None else name, index=index, enables=enables, scope=rollback)
+            return made.map(lambda owner: self._held(effect, owner))
+
+        return place_group(effect, entry, self.scene, self.namespace, attached, scope=scope)
 
     @override
     def _moved(self, name: str, index: int, /) -> Outcome[bool]:
@@ -327,11 +372,11 @@ class SceneEffects(EffectSequence[bpy.types.Scene], frozen=True, dict=True):
 
     @override
     def _copied(self, held: PlacedEffect, rollback: ExitStack, /) -> Outcome[GroupUser]:
-        return duplicate_effect(self.scene, held.owner, scope=rollback)
+        return duplicate_effect(self.scene, self._slots[held.owner.name], scope=rollback)
 
     @override
     def _removed(self, held: PlacedEffect, /) -> Outcome[None]:
-        return remove_effect(self.scene, held.owner)
+        return remove_effect(self.scene, self._slots[held.owner.name])
 
     # --- [RECIPES]
 
@@ -392,24 +437,25 @@ class SceneEffects(EffectSequence[bpy.types.Scene], frozen=True, dict=True):
         used = self.catalog.used(self.scene, self.namespace) if self.scene.is_editable else ()
         return hold_settings(self.scene, self.namespace, (effect.holds for effect in used), scope=scope)
 
+    @override
     def repair(self) -> Outcome[bool]:
         """Gives each effect a group of its own again, and puts back a group that keeps an end of the stack, answering whether anything changed."""
-
-        def isolated(held: PlacedEffect) -> Outcome[bool]:
-            before = held.owner.node_group
-            return held.isolate().map(lambda tree: tree != before)
 
         def restored(pinned: Pinned) -> Outcome[bool]:
             groups = tuple(group for group, _ in pinned.ownership.blocks(self.namespace, source=self.scene))
             if not groups or any(effect.node_group in groups for effect in self.scene.compositor_effects):
                 return Ok(False)
             with keeping_active(self.scene):
-                return add_effect(self.scene, groups[0], name=pinned.named, index=0 if pinned.edge is StackEnd.HEAD else None, enables=pinned.enables).map(lambda _: True)
+                return add_effect(self.scene, groups[0], name=pinned.named, index=None if pinned.last else 0, enables=pinned.enables).map(lambda _: True)
 
-        return completed((*map(isolated, self.entries()), *map(restored, self.catalog.pinned))).map(any)
+        return super().repair().bind(lambda isolated: completed(map(restored, self.catalog.pinned)).map(lambda found: isolated or any(found)))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _offers[R: CompositorRecord](effect: CompositorEffect, kind: type[R], /) -> TypeGuard[CompositorEffect[R]]:
+    return effect.record is kind
 
 
 def merged(current: Mapping[Name, Entry], recipe: Mapping[Name, Entry], locks: Mapping[Name, frozenset[str]] = MappingProxyType({}), /) -> dict[Name, Entry]:
