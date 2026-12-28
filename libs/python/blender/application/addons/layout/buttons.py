@@ -7,11 +7,9 @@ from functools import partial
 from typing import Final, Literal, TYPE_CHECKING, TypeIs
 
 import bpy
-from expression import Error, Ok, option
 
 from rasm.addons.addon import Addon
-from rasm.addons.icons import Icon, icon_declarations
-from rasm.addons.layout.items import LayoutIcon
+from rasm.addons.icons import Icon, icon_declarations, LayoutIcon
 from rasm.addons.layout.properties import label_keywords, LabelKeywords
 from rasm.addons.operators.calls import OperatorCall, PopupClass, PopupKind, PopupTarget, ResolvedCall
 from rasm.addons.operators.operator import Draw, Operator, OperatorType
@@ -61,25 +59,17 @@ class Button:
 
     def declarations(self, _addon: Addon, /) -> Declarations:
         """Acquires the packaged icon and the command, menu, panel or shelf the button names."""
-        return (*icon_declarations(option.of_optional(self.icon)), *declared_by(held.opened if isinstance(held, PopupClass) else held for held in (self.target, self.hold)))
+        return (*icon_declarations(self.icon), *declared_by(held.opened if isinstance(held, PopupClass) else held for held in (self.target, self.hold)))
 
     def drawn(self, addon: Addon, /) -> Outcome[Draw[BpyStruct]]:
         """Resolves the button's name, values and icon once."""
-        return LayoutIcon.of(addon, self._symbol).map(partial(self._draw, addon))
+        operator = self.target.operator if isinstance(self.target, OperatorCall) else self.target
+        return LayoutIcon.of(addon, operator.icon if self.icon is None and isinstance(operator, OperatorType) else self.icon).map(partial(self._draw, addon))
 
     def draw(self, layout: bpy.types.UILayout, context: bpy.types.Context, addon: Addon, /) -> None:
         """Draws a button made during this redraw, logging a refusal."""
-        symbol = self._symbol
-        match Ok(LayoutIcon(symbol)) if symbol is None or isinstance(symbol, str) else LayoutIcon.of(addon, symbol):
-            case Ok(icon):
-                self._draw(addon, icon)(layout, context, context, addon)
-            case Error(faults):
-                addon.log.record(faults)
-
-    @property
-    def _symbol(self) -> Icon | None:
-        operator = self.target.operator if isinstance(self.target, OperatorCall) else self.target
-        return self.icon if self.icon is not None or not isinstance(operator, OperatorType) else operator.icon
+        for drawn in addon.log.to_option(self.drawn(addon)).to_list():
+            drawn(layout, context, context, addon)
 
     def _draw(self, addon: Addon, icon: LayoutIcon, /) -> Draw[BpyStruct]:
         label = label_keywords(self.text, self.text_ctxt, translate=self.translate)

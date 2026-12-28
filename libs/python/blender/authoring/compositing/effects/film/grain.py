@@ -16,7 +16,7 @@ from rasm.compositing.effects.declaration import CompositorEffect, CompositorRec
 from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.filters import tiled
 from rasm.compositing.operations.masks import luminance
-from rasm.compositing.operations.motion import Clock, origin
+from rasm.compositing.operations.motion import RandomPattern
 from rasm.compositing.panels.fields import FilePath
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.image_data.generated import GeneratedImage
@@ -26,7 +26,7 @@ from rasm.nodes.expressions.values import clamp, Expr, Input, math, mix, vector_
 from rasm.nodes.settings.images import image_texture
 from rasm.rasters.color.processors import GRAY, Stops
 from rasm.rasters.files.images import read_file
-from rasm.rasters.sampling.noise import blue_noise_tile, correlated, normal_scores, Seed, stream
+from rasm.rasters.sampling.noise import blue_noise_tile, correlated, normal_scores, stream
 from rasm.records.faults import combined, Outcome
 from rasm.records.fields import NonNegative, Positive, Unit
 from rasm.records.hashes import content_hash, ContentHash
@@ -69,16 +69,15 @@ class FilmGrain(CompositorRecord, frozen=True, kw_only=True):
     color: Annotated[Input[Unit], msgspec.Meta(description="Grain of its own in each channel as in color film, none as in black and white")] = 0.0
     scan: Annotated[FilePath | None, msgspec.Meta(description="Scan of real grain to tile over the frame in place of the synthetic field")] = None
     scan_width: Annotated[Input[Positive], msgspec.Meta(description="Width of one scan over greater frame side")] = 1.0
-    seed: Input[Seed] = 0
     tones: Tones = Tones()
-    clock: Clock = Clock(speed=24.0)
+    pattern: RandomPattern = RandomPattern()
 
     requested = PassRequest(precise=True)
 
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
-        """Multiplies light by a lognormal factor of mean 1, read from a tile of normal scores that moves with every step of the clock."""
-        phase = vector_math("FRACTION", origin(self.seed, float(stream(FilmGrain)), math("FLOOR", self.clock.time())))
+        """Multiplies light by a lognormal factor of mean 1, read from a tile of normal scores that moves with every new pattern."""
+        phase = vector_math("FRACTION", self.pattern.offset(stream(FilmGrain)))
         own, shared = math("SQRT", self.color), math("SQRT", math("SUBTRACT", 1.0, self.color))
 
         def developed(field: tuple[NDArray[numpy.float32], ContentHash, str, Input[float]], space: str) -> Expr:
@@ -103,7 +102,7 @@ class FilmGrain(CompositorRecord, frozen=True, kw_only=True):
                 key = content_hash(FilmGrain, path.encode())
                 scores = (
                     TILES
-                    .find(inputs.addon.manifest.id, content=key)
+                    .find(inputs.namespace, content=key)
                     .map(lambda image: read_image(image, inputs.config).map(lambda file: file.pixels))
                     .default_with(lambda: read_file(Path(bpy.path.abspath(path)), inputs.config, colorspace=Some(PyOpenColorIO.ROLE_DATA)).map(lambda file: scanned_field(file.pixels)))
                 )

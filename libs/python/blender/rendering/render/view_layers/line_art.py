@@ -17,6 +17,7 @@ from rasm.datablocks.ids.blocks import remove_ids
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.objects.state import ObjectState, StackEntry
 from rasm.datablocks.rna.descriptors import Descriptor
+from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
 from rasm.nodes.expressions.conditions import compare, switch
@@ -82,7 +83,7 @@ class Pen(msgspec.Struct, frozen=True, kw_only=True):
     def modifiers(self, ink: bpy.types.Material, tree: bpy.types.NodeTree, /, *, first: bool) -> dict[str, StackEntry["rna_enums.ObjectModifierTypeItems"]]:
         """Returns the modifiers that draw its lines, by name."""
         fewest, most = self.hidden
-        lines: dict[str, Value | bpy.types.bpy_struct] = {
+        lines: dict[str, Value | BpyStruct] = {
             **SCENE,
             **self.values,
             **{kind: kind in self.kinds for kind in KINDS},

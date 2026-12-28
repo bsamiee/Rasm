@@ -13,7 +13,6 @@ import msgspec
 import PyOpenColorIO
 
 from rasm.addons.addon import Addon
-from rasm.addons.icons import icon_value
 from rasm.addons.layout.buttons import Button
 from rasm.addons.layout.items import Content, Layout, separator
 from rasm.addons.layout.presets import PresetList
@@ -28,7 +27,6 @@ from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.definitions import PropertyCallbacks, Update
 from rasm.addons.settings.presets import Preset
-from rasm.addons.theme import CLEAR
 from rasm.compositing.effects.declaration import Entry
 from rasm.compositing.effects.entries import PlacedEffect
 from rasm.compositing.panels.effect_commands import EffectCommands
@@ -39,7 +37,7 @@ from rasm.compositing.stacks.layers import LayerStack, OWNERSHIP, StackLayer, St
 from rasm.compositing.stacks.looks import Look
 from rasm.compositing.stacks.store import lead, PlacedStack, SceneStacks
 from rasm.datablocks.ids.references import IdReference
-from rasm.datablocks.rna.enums import IconedItem
+from rasm.datablocks.rna.enums import EnumItem, IconedItem
 from rasm.datablocks.rna.structs import BpyStruct, context_member, owning_id
 from rasm.datablocks.rna.writes import write
 from rasm.image_data.color import display_view
@@ -102,7 +100,7 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     # --- [PRESETS]
 
     def _preset[T: LayerStack | StackLayer | Entry](self, key: Identifier, content: type[T], stock: Mapping[str, Look[T]] = MappingProxyType({})) -> Preset[Look[T]]:
-        return Preset(key=key, decoder=msgspec.json.Decoder(Look.form(self.commands.catalog, content)), stock=stock)
+        return Preset(key=key, decoder=Look.decoder(self.commands.catalog, content), stock=stock)
 
     @cached_property
     def preset(self) -> Preset[Look[LayerStack]]:
@@ -161,10 +159,8 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Gallery of the looks, then the strength of the one picked."""
         return Layout(Property(DataPath(self.looking, "look"), draw=icon_view), Property(DataPath(self.looking, "strength"), slider=True))
 
-    def _offered(self, addon: Addon, owner: StackLook, _context: bpy.types.Context | None) -> tuple[IconedItem, ...]:
+    def _offered(self, addon: Addon, owner: StackLook, _context: bpy.types.Context | None) -> tuple[EnumItem | IconedItem, ...]:
         sources, scene = self.preset.listed(addon), owning_id(owner, bpy.types.Scene).to_optional()
-        clear = icon_value(addon, Some("X")).default_value(NOTHING).map(lambda value: value(CLEAR)).default_value(0)
-        unpicked = (UNPICKED, "None", "Layer stack as it stands, with no look over it", clear, 0)
 
         def icon(stem: str) -> int:
             tile = self.tile
@@ -172,8 +168,8 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 return 0
             return self.preset.read(sources[stem]).to_option().bind(lambda look: tile(addon, scene, stem, look)).default_value(0)
 
-        items = self.preset.entries(sources, prefix=(unpicked,))
-        return tuple((stem, name, description, held if isinstance(held, int) else icon(stem), number) for stem, name, description, held, number in items)
+        unpicked = (UNPICKED, "None", "Layer stack as it stands, with no look over it", "X", 0)
+        return (unpicked, *((stem, name, description, icon(stem), number) for stem, name, description, _, number in self.preset.entries(sources)))
 
     def pick(self, addon: Addon, scene: bpy.types.Scene, key: str, strength: int, /) -> Outcome[bool]:
         """Shows which look the stack of a scene came from, without applying it."""

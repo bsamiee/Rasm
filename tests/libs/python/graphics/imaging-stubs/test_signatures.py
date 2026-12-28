@@ -69,9 +69,10 @@ def test_color_lookups_answer_none_where_the_native_ones_do(members: Mapping[str
 
 
 def test_signatures_read_as_python(members: Mapping[str, tuple[ast.FunctionDef, ...]]) -> None:
-    """A default printed with commas and brackets stays one value, None can be passed where it is the default, and a class pybind11 names in C++ reads by its Python name."""
+    """A default printed with commas and brackets stays one value, None can be passed where it is the default and nowhere else, and a class pybind11 names in C++ reads by its Python name."""
     *_, curves = members["PyOpenColorIO:GradingRGBCurve.__init__"]
     assert ast.unparse(curves.args) == f"self, {', '.join(f'{name}: GradingBSplineCurve=...' for name in ('red', 'green', 'blue', 'master'))}"
     (named,) = members["PyOpenColorIO:NamedTransform.__init__"][-1:]
     assert {ast.unparse(argument.annotation) for argument in named.args.args if argument.annotation is not None and argument.arg.endswith("Transform")} == {"Transform | None"}
+    assert {ast.unparse(node.args) for node in members["PyOpenColorIO:Config.getColorSpace"]} == {"self, name: str"}
     assert results(members["MaterialX:Element.getDocument"]) == {"Document"}

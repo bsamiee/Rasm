@@ -58,7 +58,7 @@ def test_image_no_editor_has_shown_is_drawn_with_its_straight_alpha(tmp_path: Pa
     """An image loaded from a PNG file, whose alpha is straight, covers an empty target by its alpha."""
     texel = numpy.asarray((200, 100, 50, 128), dtype=numpy.float32) / 255.0
     made = bpy.data.images.new("Leaf", 4, 4, alpha=True)
-    made.pixels.foreach_set(numpy.tile(texel, 16))
+    made.pixels.foreach_set(memoryview(numpy.tile(texel, 16)))
     made.filepath_raw, made.file_format = str(tmp_path / "leaf.png"), "PNG"
     made.save()
     image = bpy.data.images.load(made.filepath_raw)
@@ -120,8 +120,7 @@ def test_drawing_under_the_pointer_survives_file_reload(registered: Registered, 
 
     def pointed() -> None:
         drawn.clear()
-        _, region = window.area()
-        window.native.event_simulate(type="MOUSEMOVE", value="NOTHING", x=region.x + region.width // 2, y=region.y + region.height // 2)
+        window.send("MOUSEMOVE")
         window.until(lambda: bool(drawn))
 
     pointed()

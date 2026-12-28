@@ -51,7 +51,7 @@ from rasm.render.view_layers.selection import layer_of
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-RENDER_HISTORY: Final = Preference(key="render_history", form=RetentionSettings)
+RENDER_HISTORY: Final = Preference("render_history", RetentionSettings)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

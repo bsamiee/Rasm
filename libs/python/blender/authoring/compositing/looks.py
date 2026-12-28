@@ -6,9 +6,10 @@ from functools import cached_property, partial
 from itertools import starmap
 from pathlib import Path
 from types import GenericAlias
-from typing import ClassVar, Final, Self
+from typing import ClassVar, Final, Self, TYPE_CHECKING
 import zlib
 
+from bl_ui.space_topbar import TOPBAR_MT_file_export, TOPBAR_MT_file_import
 import bpy
 from expression import Error, Ok, option
 from expression.extra.result import catch
@@ -18,26 +19,37 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.addons.addon import Addon
+from rasm.addons.layout.buttons import Button
+from rasm.addons.menus import Append
+from rasm.addons.operators.files import FileHandler, OpenFiles, SaveFile
+from rasm.addons.operators.operator import Call, Operator
+from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.registration.declarations import Declarations
 from rasm.compositing.color.luts import reloaded
 from rasm.compositing.color.working_space import converted
+from rasm.compositing.effects.color.colorspace import LUT
 from rasm.compositing.effects.declaration import CompositorRecord, Entry
 from rasm.compositing.panels.fields import holds_file
 from rasm.compositing.previews.rendering import TilePlan
 from rasm.compositing.registration import EffectChain
 from rasm.compositing.stacks.layers import Adjustment, LayerStack
 from rasm.compositing.stacks.store import PlacedStack, SceneStacks
+from rasm.datablocks.rna.conditions import JobRunning
+from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.image_data.color import display_view, working_space
 from rasm.rasters.color.lattices import Lattice, Logarithmic
 from rasm.rasters.color.processors import called
 from rasm.rasters.files.luts import LutOutput
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Faults, Outcome, Reason
 from rasm.records.fields import Name
 from rasm.records.files import atomic_write, read_bytes
 from rasm.records.hashes import content_hash
 from rasm.render.compositor_effects import Enabled
+
+if TYPE_CHECKING:
+    from bpy.stub_internal import rna_enums
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -82,10 +94,57 @@ class LookFiles(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     To other programs the file is a table from scene-linear light to the display. It leaves out
     effects that read neighboring pixels, and names them in its description.
+    Declaring it puts both commands in the File menus and takes a file dropped on an editor.
     """
 
     chain: EffectChain
     suffix: ClassVar[str] = ".clf"
+
+    # --- [COMMANDS]
+
+    @cached_property
+    def saving(self) -> Operator:
+        """Command writing the look of the scene."""
+
+        def save_look(call: Call) -> Outcome[OperatorResult]:
+            """Save the look of this scene to a file that opens here with every effect, and in other programs as a color table."""
+
+            def told(left: tuple[str, ...]) -> Finished:
+                without = (("INFO", f"Other programs show it without {', '.join(left)}"),) if left else ()
+                return Finished(reports=(*Finished.wrote(call.paths).reports, *without))
+
+            return context_member(call.context, bpy.types.Scene).bind(lambda scene: self.write(call.addon, scene, call.paths[0])).map(told)
+
+        return Operator.of(condition=~JobRunning(kind="RENDER"), invoke=SaveFile(extensions=lambda _: (self.suffix,)), options=frozenset(), icon="EXPORT")(save_look)
+
+    @cached_property
+    def opening(self) -> Operator:
+        """Command giving the scene a saved look."""
+
+        def open_look(call: Call) -> Outcome[OperatorResult]:
+            """Give this scene a saved look in place of its own. A file without one is added as a LUT."""
+            path = call.paths[0]
+
+            def given(look: SceneLook | None, scene: bpy.types.Scene) -> Outcome[OperatorResult]:
+                if look is not None:
+                    return self.give(call.addon, scene, look).map(lambda _: Finished(reports=(("INFO", f"Look {path.stem}"),)))
+                placed = self.chain.commands.on(call.addon, scene).place(Entry(LUT(file=str(path))))
+                return placed.map(lambda held: Finished(reports=(("INFO", f"Added {held.owner.name}, as {path.name} holds a table alone"),)))
+
+            return combined(self.read(path), context_member(call.context, bpy.types.Scene)).bind(given)
+
+        return Operator.of(condition=~JobRunning(kind="RENDER"), invoke=OpenFiles(extensions=lambda _: (self.suffix,)), icon="IMPORT")(open_look)
+
+    def declarations(self, _addon: Addon, /) -> Declarations:
+        """Returns the menu entries of both commands and the handler of dropped files, which takes the suffix from the LUT effect."""
+        spaces: frozenset[rna_enums.SpaceTypeItems] = frozenset({"IMAGE_EDITOR", "NODE_EDITOR", "VIEW_3D"})
+        return (
+            FileHandler(key="look", extensions=(self.suffix,), importing=self.opening, drop=spaces, exclusive=True),
+            Append(target=TOPBAR_MT_file_import, items=(Button(self.opening, text=f"Look ({self.suffix})"),)),
+            Append(target=TOPBAR_MT_file_export, items=(Button(self.saving, text=f"Look ({self.suffix})"),)),
+        )
+
+    # --- [RECIPES]
 
     @cached_property
     def decoder(self) -> msgspec.json.Decoder[SceneLook]:
@@ -132,7 +191,7 @@ class LookFiles(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 .map(lambda _: None)
             )
 
-        def recovered(prior: SceneLook, faults: tuple[Fault, ...]) -> Outcome[None]:
+        def recovered(prior: SceneLook, faults: Faults) -> Outcome[None]:
             addon.log.faults(placed(prior))
             return Error(faults)
 

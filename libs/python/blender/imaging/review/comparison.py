@@ -167,7 +167,7 @@ class ImageComparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     # --- [COMMANDS]
 
     def _changed[T: bpy.types.PropertyGroup](self, call: Call[T], path: str, value: Callable[[ComparisonSettings], Value]) -> Outcome[OperatorResult]:
-        return context_member(call.context, bpy.types.Screen).bind(lambda screen: self.settings.read(call.addon, screen)).bind(lambda held: write(held, {path: value(held)})).map(lambda _: Finished())
+        return self.settings.read(call.addon, call.context).bind(lambda held: write(held, {path: value(held)})).map(lambda _: Finished())
 
     def show_compare(self, call: Call[LayoutChoice]) -> Outcome[OperatorResult]:
         """Show the before frame in a layout, hiding it while it shows in that layout."""

@@ -16,7 +16,7 @@ from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.coordinates import dimensions, uv_mapped, WarpSampling
 from rasm.compositing.operations.filters import blurred, gradient
 from rasm.compositing.operations.masks import luminance
-from rasm.compositing.operations.motion import Clock, hashed, Oscillation
+from rasm.compositing.operations.motion import Clock, Oscillation, random_values
 from rasm.compositing.operations.procedural import Perlin, TextureBasis
 from rasm.compositing.panels.fields import FilePath
 from rasm.datablocks.rna.enums import DescribedEnum
@@ -116,7 +116,7 @@ class WaveWarp(CompositorRecord, frozen=True, kw_only=True):
         several, others = math("GREATER_THAN", self.count, 1.0), math("MAXIMUM", math("SUBTRACT", self.count, 1.0), 1.0)
 
         def crest(index: Expr, held: Crests) -> Crests:
-            draw = hashed(self.seed, float(stream(WaveWarp)), 0.0, index)
+            draw = random_values(self.seed, float(stream(WaveWarp)), 0.0, index)
             wavelength = (1.0 - draw["Red"] * self.variation.wavelength) * self.wavelength
             amplitude = (1.0 - draw["Green"] * self.variation.amplitude) * self.amplitude / self.count
             heading = math("MULTIPLY_ADD", (index / others - 0.5) * several, self.spread, self.direction)

@@ -124,11 +124,11 @@ class LayerCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     # --- [SELECTION]
 
-    def stacks(self, call: Call, /) -> Outcome[SceneStacks]:
+    def stacks[F: bpy.types.PropertyGroup](self, call: Call[F], /) -> Outcome[SceneStacks]:
         """Returns the stacks of the context scene."""
         return self.commands.called(call).map(SceneStacks)
 
-    def running(self, call: Call, /) -> Outcome[PlacedStack]:
+    def running[F: bpy.types.PropertyGroup](self, call: Call[F], /) -> Outcome[PlacedStack]:
         """Returns the stack that runs in the context scene."""
         return self.stacks(call).bind(SceneStacks.find)
 
@@ -136,7 +136,7 @@ class LayerCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         scenes = (SceneStacks(SceneEffects(scene, self.commands.catalog, namespace)) for scene in bpy.data.scenes)
         return {f"{stack.scene.name_full}/{stack.owner.name}": stack for stacks in scenes for stack in stacks.entries()}
 
-    def chosen(self, call: Call[StackChoice], /) -> Outcome[PlacedStack]:
+    def chosen[F: StackChoice](self, call: Call[F], /) -> Outcome[PlacedStack]:
         """Returns the stack a form names."""
         found = self._every(call.addon.manifest.id).get(call.properties.stack)
         return option.of_optional(found).to_result_with(partial(Fault.of, Reason.ABSENT, "layer stacks", member=call.properties.stack))
@@ -176,7 +176,7 @@ class LayerCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     # --- [SOURCES]
 
-    def _added(self, call: Call, layer: StackLayer, setup: Callable[[PlacedStack, StackLayer, ExitStack], Outcome[StackLayer]] = lambda _stack, made, _scope: Ok(made), /) -> Outcome[OperatorResult]:
+    def _added[F: bpy.types.PropertyGroup](self, call: Call[F], layer: StackLayer, setup: Callable[[PlacedStack, StackLayer, ExitStack], Outcome[StackLayer]] = lambda _stack, made, _scope: Ok(made), /) -> Outcome[OperatorResult]:
         def added(stack: PlacedStack) -> Outcome[OperatorResult]:
             def grown(held: LayerStack, after: str | None, rollback: ExitStack) -> Outcome[None]:
                 before = frozenset(found.key for found in held.layers)
@@ -190,7 +190,7 @@ class LayerCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         return self.running(call).bind(added)
 
-    def _noded(self, call: Call, kind: type[bpy.types.Node], fill: Callable[[bpy.types.Node], Outcome[object]] = Ok, /) -> Outcome[OperatorResult]:
+    def _noded[F: bpy.types.PropertyGroup](self, call: Call[F], kind: type[bpy.types.Node], fill: Callable[[bpy.types.Node], Outcome[object]] = Ok, /) -> Outcome[OperatorResult]:
         def placed(stack: PlacedStack, layer: StackLayer, scope: ExitStack) -> Outcome[StackLayer]:
             def ready(node: bpy.types.Node) -> Outcome[StackLayer]:
                 output = next((socket.name for socket in node.outputs if socket.enabled), None)
@@ -203,7 +203,7 @@ class LayerCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         return self._added(call, StackLayer(name=kind.__name__, source=NodeSource(node=kind.__name__, output=IMAGE_OUTPUT)), placed)
 
-    def _sourced(self, call: Call, name: str, source: Source, /) -> Outcome[OperatorResult]:
+    def _sourced[F: bpy.types.PropertyGroup](self, call: Call[F], name: str, source: Source, /) -> Outcome[OperatorResult]:
         return self._added(call, StackLayer(name=name, source=source))
 
     def add_adjustment_layer(self, call: Call) -> Outcome[OperatorResult]:
@@ -220,7 +220,7 @@ class LayerCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def add_node_layer(self, call: Call[NodeKind]) -> Outcome[OperatorResult]:
         """Add source node at its first output."""
-        return bpy_type(bpy.types.Node, call.properties.node).bind(partial(self._noded, call))
+        return bpy_type(bpy.types.Node, call.properties.node).bind(lambda kind: self._noded(call, kind))
 
     def add_nested_stack(self, call: Call[StackChoice]) -> Outcome[OperatorResult]:
         """Add stack as source, with the values it has now."""
@@ -251,7 +251,7 @@ class LayerCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         copied = self.chosen(call).bind(lambda origin: origin.read().bind(lambda held: completed(self._copied(call, origin, layer) for layer in held.layers)))
         return copied.map(lambda made: Finished() if made else Cancelled(reason=f"{call.properties.stack} holds no layers"))
 
-    def _copied(self, call: Call, origin: PlacedStack, layer: StackLayer, /) -> Outcome[OperatorResult]:
+    def _copied[F: bpy.types.PropertyGroup](self, call: Call[F], origin: PlacedStack, layer: StackLayer, /) -> Outcome[OperatorResult]:
         def noded(stack: PlacedStack, made: StackLayer, scope: ExitStack) -> Outcome[StackLayer]:
             return combined(origin.tree, stack.tree).bind(lambda source, target: copy_node(source, target, layer.node, made.node, stack.namespace, scope=scope)).map(lambda _: made)
 
@@ -380,7 +380,7 @@ def selected_layer(stack: PlacedStack, /) -> Outcome[StackLayer]:
     """Returns the layer whose panel, or an item in it, is active in the interface of the stack's group, the top one otherwise."""
 
     def found(tree: bpy.types.NodeTree, held: LayerStack, panels: Mapping[str, bpy.types.NodeTreeInterfacePanel]) -> Outcome[StackLayer]:
-        lineage = ancestry(None if tree.interface is None else tree.interface.active)
+        lineage = ancestry(tree.interface.active)
         layer = next((layer for layer in held.layers if panels.get(layer.key) in lineage), held.layers[-1] if held.layers else None)
         return option.of_optional(layer).to_result_with(partial(Fault.of, Reason.ABSENT, tree.name, member="layers"))
 
@@ -396,7 +396,7 @@ def select_layer(stack: PlacedStack, key: str, /) -> Outcome[None]:
     """Makes the panel of a layer the active one of the stack's group."""
 
     def selected(tree: bpy.types.NodeTree, panels: Mapping[str, bpy.types.NodeTreeInterfacePanel]) -> Outcome[None]:
-        return Ok(None) if tree.interface is None or key not in panels else write(tree.interface, {"active": panels[key]}).map(lambda _: None)
+        return Ok(None) if key not in panels else write(tree.interface, {"active": panels[key]}).map(lambda _: None)
 
     return combined(stack.tree, stack.panels()).bind(selected)
 

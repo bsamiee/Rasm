@@ -5,6 +5,7 @@ from functools import cached_property
 from graphlib import TopologicalSorter
 import hashlib
 from heapq import heappop, heappush
+from itertools import pairwise
 import math
 from pathlib import Path
 from typing import Annotated, Final, Self
@@ -42,8 +43,9 @@ class MarkedCamera(Case, frozen=True, kw_only=True):
 
     @property
     def cuts(self) -> frozenset[int]:
-        """Frames a marker switches the camera at. The first marker's camera shows before it too, so it cuts nothing."""
-        return frozenset(sorted({marker.frame for marker in self.markers})[1:])
+        """Frames a marker switches the camera at. The first marker's camera shows before it too, so it cuts nothing, nor does one that names the camera already shown."""
+        shown = sorted({marker.frame: marker.camera for marker in reversed(self.markers)}.items())
+        return frozenset(frame for (_, before), (frame, camera) in pairwise(shown) if camera != before)
 
     def at(self, frame: int) -> Option[str]:
         """Returns camera of last marker reached, else first marker, else scene camera."""

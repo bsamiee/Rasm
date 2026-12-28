@@ -13,14 +13,14 @@ from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.coordinates import dimensions, shorter, uv_mapped
 from rasm.compositing.operations.filters import block_mean
 from rasm.compositing.operations.masks import grayscale
-from rasm.compositing.operations.motion import Clock, origin
+from rasm.compositing.operations.motion import RandomPattern
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.nodes.expressions.conditions import menu_switch
 from rasm.nodes.expressions.textures import Voronoi, WhiteNoise
-from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, mix, set_alpha, vector_math
+from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, mix, vector_math
 from rasm.nodes.interfaces.sockets import Fixed, NodeInput
-from rasm.rasters.sampling.noise import Seed, stream
+from rasm.rasters.sampling.noise import stream
 from rasm.records.faults import Outcome
 from rasm.records.fields import Unit
 from rasm.render.view_layers.passes import PassRequest
@@ -51,14 +51,13 @@ class Pixelate(CompositorRecord, frozen=True, kw_only=True):
     size: Annotated[Input[float], msgspec.Meta(ge=1e-6, description="Width of a block or cell over greater frame side", extra={"usual": (0.002, 0.05)})] = 0.01
     structure: Input[PixelStructure] = PixelStructure.BLOCKS
     cells: Cells = Cells()
-    seed: Input[Seed] = 0
-    redraw: Clock = Clock(speed=0.0)
+    pattern: RandomPattern = RandomPattern(hold=0)
 
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
         """Averages each block, and samples each cell at its site."""
         frame, middle = inputs.space, inputs.space.extent * 0.5
-        shuffled = vector_math("FLOOR", origin(self.seed, stream(Pixelate), math("FLOOR", self.redraw.time())))
+        shuffled = vector_math("FLOOR", self.pattern.offset(stream(Pixelate)))
         texture = Voronoi(voronoi_dimensions="2D", distance=self.cells.metric, scale=1.0, randomness=self.cells.irregularity, exponent=self.cells.exponent)
         site = texture.node((frame.point - middle) / self.size + shuffled, socket="Position")
         at = vector_math("MULTIPLY_ADD", site - shuffled, self.size, middle) / frame.extent
@@ -85,8 +84,7 @@ class ASCIIArt(CompositorRecord, frozen=True, kw_only=True):
     saturation: Annotated[Input[Unit], msgspec.Meta(description="Strength of the random hues")] = 1.0
     paper: Annotated[Input[DisplayColor], msgspec.Meta(description="Display color behind the characters")] = (0.0, 0.0, 0.0, 1.0)
     irregularity: Annotated[Input[Unit], msgspec.Meta(description="Random change of each cell's lightness before its character is chosen")] = 0.0
-    seed: Input[Seed] = 0
-    redraw: Clock = Clock(speed=0.0)
+    pattern: RandomPattern = RandomPattern(hold=0)
     characters: Annotated[str, Fixed, msgspec.Meta(min_length=1, description="Characters from the least to the most covering")] = " .:-=+*#%@"
 
     @override
@@ -100,7 +98,7 @@ class ASCIIArt(CompositorRecord, frozen=True, kw_only=True):
         index, within = vector_math("FLOOR", frame.point / cell), vector_math("FRACTION", frame.point / cell)
         middle = uv_mapped(source, frame.sampled(vector_math("ADD", index, (0.5, 0.5, 0.0)) * cell / frame.extent), extension=("Extend", "Extend"))
 
-        shuffled = vector_math("FLOOR", origin(self.seed, stream(ASCIIArt), math("FLOOR", self.redraw.time())))
+        shuffled = vector_math("FLOOR", self.pattern.offset(stream(ASCIIArt)))
         draw = WhiteNoise().node(index + shuffled)
         tone = math("MULTIPLY_ADD", draw - 0.5, self.irregularity, grayscale(middle), clamp=True)
         place = (count - 1) - math("MINIMUM", math("FLOOR", tone * count), count - 1)
@@ -113,7 +111,7 @@ class ASCIIArt(CompositorRecord, frozen=True, kw_only=True):
             socket_type=bpy.types.NodeSocketColor,
         )
         color = menu_switch(self.coloring, {CharacterColoring.PICTURE: middle, CharacterColoring.INK: self.ink, CharacterColoring.RANDOM: hue})
-        return Ok(set_alpha(mix(covered, self.paper, color), covered))
+        return Ok(mix(covered, self.paper, color))
 
     requested = PassRequest(precise=True)
 

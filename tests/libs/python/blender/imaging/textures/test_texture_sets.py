@@ -43,6 +43,17 @@ def listing(tmp_path_factory: pytest.TempPathFactory) -> Listing:
     return settled(Listing.read([material_listing(tmp_path_factory.mktemp("listing") / "materials.json")]))
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def straight(plane: NDArray[numpy.float64], /) -> OpenImageIO.ImageBuf:
+    """States the last of two or four channels as an alpha the others are not multiplied by."""
+    image = OpenImageIO.ImageBuf(numpy.ascontiguousarray(plane, numpy.float32))
+    image.specmod().alpha_channel = plane.shape[-1] - 1 if plane.shape[-1] in {2, 4} else -1
+    image.specmod().attribute("oiio:UnassociatedAlpha", 1)
+    return image
+
+
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
@@ -138,6 +149,34 @@ def test_a_sheen_and_a_clear_coat_reach_the_surface_through_their_own_files(list
     numpy.testing.assert_allclose((maps["coat_color"][0, 0, 3], maps["coat_roughness"][0, 0, 0], maps["geometry_opacity"][0, 0, 0]), (0.7, 0.1, 0.25), atol=1e-3)
 
 
+@pytest.mark.parametrize("names,opacity", [(("leaf_color",), 0.25), (("leaf_color", "leaf_opacity"), 0.75)])
+@pytest.mark.parametrize("bands", [1, 3])
+def test_a_color_is_clear_where_no_other_file_says_how_clear(names: tuple[str, ...], opacity: float, bands: int, listing: Listing, tmp_path: Path) -> None:
+    """Take the alpha of a gray or a colored picture for the opacity, unless a file of its own holds that."""
+    planes = {"leaf_color": numpy.dstack((numpy.full((4, 4, bands), 0.5), numpy.full((4, 4), 0.25))), "leaf_opacity": numpy.full((4, 4, 1), 0.75)}
+    for name in names:
+        assert straight(planes[name]).write(str(tmp_path / f"{name}.png"), "uint16")
+    maps = settled(settled(TextureSet.read(sorted(tmp_path.iterdir()), listing=listing)).maps(listing=listing))
+    numpy.testing.assert_allclose(maps["geometry_opacity"], [[[opacity]]], atol=1e-4)
+
+
+def test_a_cut_read_again_holds_what_its_set_states(listing: Listing, tmp_path: Path) -> None:
+    """Keep the relief, the size and an even property of a written set in one part of it, and metalness beside smoothness in alpha."""
+    down, across = (numpy.indices((64, 64), numpy.float32) + 0.5) / 64
+    heights = (0.004 * numpy.sin(math.tau * down) * (across > 0.5) + 0.0005 * numpy.sin(math.tau * 8 * across))[..., None]
+    surface = MaterialMaps.of(listing, {"height": heights, "specular_ior": numpy.array([[[1.7]]], numpy.float32), "base_metalness": 0.8 * down[..., None]}.items(), pitch=0.002)
+    delivery = settled(run_steps(TextureProfile.named(listing)["unity"].write(surface, tmp_path / "set", "Wave")))
+    whole = settled(TextureSet.read(delivery.paths, listing=listing))
+    (part,) = settled(whole.cut({tmp_path / "part": Window(0, 0, 24, 24)}))
+    again = settled(TextureSet.read(part.files, listing=listing))
+    for depth in (None, float(numpy.ptp(heights))):
+        maps = settled(again.maps(depth=depth, listing=listing))
+        assert numpy.ptp(maps["height"]) == pytest.approx(numpy.ptp(heights[:24, :24]), abs=1e-6)
+    numpy.testing.assert_allclose(maps["specular_ior"], [[[1.7]]], atol=1e-6)
+    numpy.testing.assert_allclose(maps["base_metalness"], surface["base_metalness"][:24, :24], atol=3e-3)
+    assert (again.size, maps.repeats) == (pytest.approx((0.048, 0.048)), (False, False))
+
+
 @pytest.mark.parametrize("name", ["gltf", "unreal", "unity", "separate"])
 def test_a_set_reads_back_as_the_surface_it_was_written_from(name: str, listing: Listing, tmp_path: Path) -> None:
     """Keep size, relief, normals, light and one highlight through a set written in bands, and what is the same everywhere beside it."""
@@ -167,7 +206,9 @@ def test_a_set_reads_back_as_the_surface_it_was_written_from(name: str, listing:
     assert (returned.pitch, returned.uv_map, returned.repeats) == (pytest.approx(0.002), None, (True, True))
     expected = {"base_color": color, "specular_roughness": whole["joined_roughness"], "geometry_normal": whole["geometry_normal"], "specular_ior": values["specular_ior"]}
     for held, plane in (expected | ({"height": heights} if "height" in profile.properties else {})).items():
-        numpy.testing.assert_allclose(*numpy.broadcast_arrays(returned[held], plane), atol=1e-6 if held == "height" else 8e-3, err_msg=held)
+        read, stated = numpy.broadcast_arrays(returned[held], plane)
+        numpy.testing.assert_allclose(read, stated, atol=1e-6 if held == "height" else 8e-3, err_msg=held)
     if "emission_color" in profile.properties:
-        numpy.testing.assert_allclose(*(light["emission_color"][..., :3] * light["emission_color"][..., 3:] for light in (returned, whole)), atol=0.5)
+        read, stated = (light["emission_color"][..., :3] * light["emission_color"][..., 3:] for light in (returned, whole))
+        numpy.testing.assert_allclose(read, stated, atol=0.5)
     assert not returned["haze"][..., 3].any()

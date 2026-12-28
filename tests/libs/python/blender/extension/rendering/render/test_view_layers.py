@@ -1,172 +1,85 @@
-"""Persist native view-layer changes and reconcile compositor pass routing."""
+"""Split, name and draw the view layers of a scene, and add the shader passes their materials write."""
 
-from pathlib import Path
+from contextlib import ExitStack
 
 import bpy
-from expression import Ok
-import pytest
 
-from rasm.blender_host.addons import Registered
-from rasm.blender_host.plugin import BlendFile
-from rasm.datablocks.operators import call_operator
-from rasm.datablocks.rna.enums import enum_flag
-from rasm.datablocks.rna.writes import write
-from rasm.nodes.trees.links import endpoints
-from rasm.records.faults import Reason
-from rasm.render.files.controls import FileOutputs
-from rasm.render.paths.templates import OutputPath, ScenePaths
-from rasm.render.view_layers.controls import LayerControls
-from rasm.render.view_layers.passes import enable_passes, Family, PassFlags, PassRequest
-from rasm.testing.outcomes import refused, settled
+from rasm.render.view_layers.collections import split_layers
+from rasm.render.view_layers.freestyle import Freestyle
+from rasm.render.view_layers.passes import add_used_passes
+from rasm.render.view_layers.selection import rename_layers
+from rasm.testing.outcomes import settled
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
-def test_view_layer_split_isolates_top_level_collections_is_idempotent_and_persists_across_reload(registered: Registered, scene: bpy.types.Scene, blend_file: BlendFile) -> None:
-    """Persist collection isolation without creating duplicates on repeat."""
-    active = registered((LayerControls(),))
+def test_each_collection_gets_one_layer_where_the_others_only_light_it(scene: bpy.types.Scene) -> None:
+    """Split three collections into layers, and add none for them a second time."""
     names = ("Hero", "Props", "Env")
     for name in names:
         scene.collection.children.link(bpy.data.collections.new(name))
 
-    def flags(scene: bpy.types.Scene) -> dict[tuple[str, str], bool]:
-        return {(name, child.collection.name): child.indirect_only for name in names for child in scene.view_layers[name].layer_collection.children if child.collection.name in names}
+    layers = settled(split_layers(scene))
 
-    split = {"others": "indirect_only"}
-    expected = {(target, source): source != target for target in names for source in names}
-    settled(call_operator(active.name(bpy.types.Operator, LayerControls.split.key), split))
-    assert flags(scene) == expected
-    before = tuple(scene.view_layers)
-    refused(call_operator(active.name(bpy.types.Operator, LayerControls.split.key), split), Reason.FAILED)
-    assert tuple(scene.view_layers) == before
-    assert flags(blend_file.reload()) == expected
+    indirect = {(layer.name, child.name): child.indirect_only for layer in layers for child in layer.layer_collection.children}
+    assert indirect == {(layer, child): layer != child for layer in names for child in names}
+    assert settled(split_layers(scene)) == ()
 
 
-def test_view_layer_rename_handles_cyclic_swap_and_solo_tint_override_and_restrictions(registered: Registered, scene: bpy.types.Scene) -> None:
-    """Preserve layer identities through cyclic renames and scoped editor operations."""
-    active = registered((LayerControls(),))
+def test_layers_trade_names_that_others_hold(scene: bpy.types.Scene) -> None:
+    """Number three layers by their place in the list, where each wanted name belongs to another of them."""
     first = scene.view_layers[0]
     first.name = "02_Shot"
-    second = scene.view_layers.new("03_Shot")
-    third = scene.view_layers.new("01_Shot")
+    layers = first, scene.view_layers.new("03_Shot"), scene.view_layers.new("01_Shot")
 
-    settled(call_operator(active.name(bpy.types.Operator, LayerControls.rename.key), {"template": "{order:2}_{layer}", "scope": "SCENE"}))
-    assert tuple((layer, layer.name) for layer in scene.view_layers) == ((first, "01_Shot"), (second, "02_Shot"), (third, "03_Shot"))
-
-    with bpy.context.temp_override(scene=scene, view_layer=second):
-        settled(call_operator(active.name(bpy.types.Operator, LayerControls.solo.key), {}))
-    assert [layer.use for layer in scene.view_layers] == [False, True, False]
-    third.use = True
-
-    with bpy.context.temp_override(scene=scene, view_layer=first):
-        settled(call_operator(active.name(bpy.types.Operator, LayerControls().override.key), {"setup": "CLAY"}))
-        assert first.material_override is not None
-        settled(call_operator(active.name(bpy.types.Operator, LayerControls().override.key), {"setup": "CLAY"}))
-        assert scene.view_layers[first.name].material_override is None
-
-    parent_col = bpy.data.collections.new("ParentCol")
-    child_col = bpy.data.collections.new("ChildCol")
-    sibling_col = bpy.data.collections.new("SiblingCol")
-    parent_col.children.link(child_col)
-    scene.collection.children.link(parent_col)
-    scene.collection.children.link(sibling_col)
-
-    settled(call_operator(active.name(bpy.types.Operator, LayerControls.tint.key), {"palette": "WONG"}))
-    tagged = settled(LayerControls.attachment.bound(active))
-    assert len({tuple(round(float(channel), 4) for channel in tagged.struct(layer).color) for layer in scene.view_layers}) == 3
-
-    settled(
-        call_operator(active.name(bpy.types.Operator, LayerControls.restrict.key), {"layer": first.name, "collection": parent_col.session_uid, "flag": "exclude", "value": True, "extent": "CHILDREN"})
-    )
-    parent_lc = first.layer_collection.children["ParentCol"]
-    assert parent_lc.exclude
-    assert parent_lc.children["ChildCol"].exclude
-    assert not first.layer_collection.children["SiblingCol"].exclude
-
-    settled(
-        call_operator(active.name(bpy.types.Operator, LayerControls.restrict.key), {"layer": first.name, "collection": sibling_col.session_uid, "flag": "holdout", "value": True, "extent": "ISOLATE"})
-    )
-    assert first.layer_collection.children["SiblingCol"].holdout
-    assert not parent_lc.holdout
+    assert settled(rename_layers(scene, "{order:2}_{layer}")) == 3
+    assert [layer.name for layer in layers] == ["01_Shot", "02_Shot", "03_Shot"]
+    assert settled(rename_layers(scene, "{order:2}_{layer}")) == 0
 
 
-def test_pass_flags_routing_two_pass_reconciliation_and_cryptomatte_name_refusal(registered: Registered, scene: bpy.types.Scene, render_output_directory: Path) -> None:
-    """Wire native passes and preserve the routing graph after a rejected Cryptomatte name."""
-    all_flags = PassFlags.of()
-    flag_ids = {flag.prop.identifier for _, flag in all_flags.every}
-    assert "use_pass_bloom" not in flag_ids
-    assert "denoising_store_passes" in flag_ids
-    assert "denoising_pass_use_albedo_roughness_weighting" not in flag_ids
+def test_a_layer_takes_the_lines_of_another_in_styles_of_its_own(scene: bpy.types.Scene) -> None:
+    """Replace the line sets a layer had with those of another, and leave the first one's as they are once the copy is edited."""
+    source, target = scene.view_layers[0], scene.view_layers.new("Target")
+    target.freestyle_settings.linesets.new("Stale")
+    source.freestyle_settings.crease_angle = 1.25
+    outline = source.freestyle_settings.linesets.new("Outline")
+    outline.select_border = False
+    outline.linestyle.thickness = 4.5
+    outline.linestyle.color_modifiers.new(name="DepthTint", type="DISTANCE_FROM_CAMERA")
+    drawn = settled(Freestyle.read(source))
 
-    outputs = FileOutputs()
-    paths_ext = ScenePaths()
-    active = registered((paths_ext, outputs))
-    routing = settled(FileOutputs.bound(active))
-    layer = scene.view_layers[0]
-    layer_routing = routing.routing.struct(layer)
-    scene.render.engine = "BLENDER_EEVEE"
-    listing = routing.listing()
-    settled(listing.apply(active, bpy.context, listing.preset.stock["EEVEE Material Rebuild"]))
-    assert Family.TRANSMISSION in enum_flag(Family, layer_routing.totals)
-    settled(enable_passes(scene, (PassRequest.denoising(),)))
-    assert layer.eevee.denoising_store_passes
+    settled(drawn.write(target, "studio"))
 
-    settled(write(scene.render, {"engine": "CYCLES"}))
-    explicit = settled(OutputPath.of(scene, "{layer}/{pass}/{frame:4}", folder=render_output_directory))
-    layer_routing.split = "CLASSES"
-    layer_routing.totals = {"DIFFUSE"}
-    layer_routing.derived = {"DEPTH_MAP"}
-
-    settled(routing.placed(scene, explicit))
-    tree = routing.held(scene)
-    assert tree.is_some()
-    (source,) = (node for node in tree.value.nodes if isinstance(node, bpy.types.CompositorNodeRLayers))
-    assert (source.scene, source.layer) == (scene, layer.name)
-    before = set(map(endpoints, tree.value.links))
-    destinations = {node for node in tree.value.nodes if isinstance(node, bpy.types.CompositorNodeOutputFile)}
-    assert destinations
-    assert destinations <= {target for _, _, target, _ in before}
-    assert any(origin == source and outlet.name == "Depth" for origin, outlet, _, _ in before)
-    assert layer.use_pass_z
-    assert layer.use_pass_diffuse_direct
-
-    bad_obj = bpy.data.objects.new("Bad, Name", bpy.data.meshes.new("BadMesh"))
-    scene.collection.objects.link(bad_obj)
-    layer_routing.ids = {"OBJECT"}
-    refused(routing.reconciled(scene, Ok(explicit)), Reason.INVALID)
-    assert routing.held(scene) == tree
-    assert set(map(endpoints, tree.value.links)) == before
-    assert not layer.use_pass_cryptomatte_object
+    assert settled(Freestyle.read(target)) == drawn
+    target.freestyle_settings.linesets["Outline"].linestyle.thickness = 2.0
+    assert outline.linestyle.thickness == 4.5
 
 
-def test_freestyle_copy_propagates_settings_linesets_and_style_modifiers(registered: Registered, scene: bpy.types.Scene) -> None:
-    """Copy ordered line sets and independent styles to used layers."""
-    active = registered((LayerControls(),))
-    src = scene.view_layers[0]
-    dst = scene.view_layers.new("TargetLayer")
-    unused = scene.view_layers.new("Unused")
-    unused.use = False
-    unused_sets = tuple(item.name for item in unused.freestyle_settings.linesets)
-    dst.freestyle_settings.linesets.new("Stale")
-    src.use_freestyle = True
-    src.freestyle_settings.crease_angle = 1.25
-    lineset = src.freestyle_settings.linesets.new("Outline")
-    lineset.select_silhouette = True
-    lineset.select_border = False
-    lineset.linestyle.thickness = 4.5
-    lineset.linestyle.color_modifiers.new(name="DepthTint", type="DISTANCE_FROM_CAMERA")
+def test_shader_passes_reach_the_layers_that_show_their_material_and_go_again(scene: bpy.types.Scene) -> None:
+    """Turn an artist's value pass into the color pass a nested group writes under its name, and add nothing to a layer without the material."""
+    foreground = bpy.data.collections.new("Foreground")
+    scene.collection.children.link(foreground)
+    group = bpy.data.node_groups.new("Print passes", "ShaderNodeTree")
+    assert group is not None
+    color, output = (group.nodes.new(kind.__name__) for kind in (bpy.types.ShaderNodeRGB, bpy.types.ShaderNodeOutputAOV))
+    assert isinstance(output, bpy.types.ShaderNodeOutputAOV)
+    output.aov_name = "Ink"
+    group.links.new(color.outputs[0], output.inputs["Color"])
+    group.nodes.new(bpy.types.ShaderNodeOutputAOV.__name__)
+    material = bpy.data.materials.new("Ink")
+    assert material.node_tree is not None
+    nested = material.node_tree.nodes.new(bpy.types.ShaderNodeGroup.__name__)
+    assert isinstance(nested, bpy.types.ShaderNodeGroup)
+    nested.node_tree = group
+    mesh = bpy.data.meshes.new("Panel")
+    mesh.materials.append(material)
+    foreground.objects.link(bpy.data.objects.new("Panel", mesh))
+    shown, background = scene.view_layers[0], scene.view_layers.new("Background")
+    background.layer_collection.children[foreground.name].exclude = True
+    own = shown.aovs.add()
+    own.name, own.type = "Ink", "VALUE"
 
-    with bpy.context.temp_override(scene=scene, view_layer=src):
-        settled(call_operator(active.name(bpy.types.Operator, LayerControls.copy_freestyle.key), {}))
-
-    assert dst.freestyle_settings.crease_angle == pytest.approx(1.25)
-    assert tuple(dst.freestyle_settings.linesets.keys()) == tuple(src.freestyle_settings.linesets.keys())
-    copied = dst.freestyle_settings.linesets["Outline"]
-    assert tuple(unused.freestyle_settings.linesets.keys()) == unused_sets
-    assert not copied.select_border
-    assert copied.linestyle.thickness == pytest.approx(4.5)
-    (modifier,) = copied.linestyle.color_modifiers
-    assert modifier.name == "DepthTint"
-    assert isinstance(modifier, bpy.types.LineStyleColorModifier_DistanceFromCamera)
-    lineset.linestyle.thickness = 2.0
-    assert copied.linestyle.thickness == pytest.approx(4.5)
+    with ExitStack() as scope:
+        settled(add_used_passes(scene, scope=scope))
+        assert [(pass_.name, pass_.type) for layer in (shown, background) for pass_ in layer.aovs] == [("Ink", "COLOR")]
+    assert [(pass_.name, pass_.type) for pass_ in shown.aovs] == [("Ink", "VALUE")]

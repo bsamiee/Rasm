@@ -55,7 +55,7 @@ class Mix(Enum):
     RESULT = auto()
     """Associated color with an alpha of its own."""
     STRAIGHT = auto()
-    """Straight color, associated again under the alpha of the picture."""
+    """Straight color, associated again under the alpha of the picture. Light at zero alpha loses what the effect adds to black."""
     REPLACE = auto()
     """No mix: the result takes the place of the picture."""
 

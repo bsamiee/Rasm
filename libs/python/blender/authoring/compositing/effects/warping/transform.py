@@ -14,7 +14,7 @@ from rasm.compositing.effects.declaration import CompositorEffect, CompositorRec
 from rasm.compositing.effects.entries import PlacedEffect
 from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.coordinates import Border, dimensions, extended, FrameSpace, PIN_ROWS, pin_rows, pinned
-from rasm.compositing.operations.motion import Clock, origin, SHUTTER, ShutterPoses, trailed
+from rasm.compositing.operations.motion import Clock, random_offset, SHUTTER, ShutterPoses, trailed
 from rasm.compositing.operations.optics import camera_info, turned_camera
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.expressions.conditions import switch
@@ -152,7 +152,7 @@ class Transform(CompositorRecord, frozen=True, kw_only=True):
         """
         placed, shake, blur = self.placement, self.shake, self.motion_blur
         time = math("MULTIPLY_ADD", seconds, shake.clock.speed, shake.clock.time())
-        x, y, angle, stops = (shake.noise.evolving(combine_xyz(time + origin(shake.seed, float(stream(CameraShake, axis)))["X"]), 0.0) * 2.0 - 1.0 for axis in range(4))
+        x, y, angle, stops = (shake.noise.evolving(combine_xyz(time + random_offset(shake.seed, float(stream(CameraShake, axis)))["X"]), 0.0) * 2.0 - 1.0 for axis in range(4))
         shaken = frame.placement(
             switch(shake.use, (0.0, 0.0, 0.0), vector_math("DIVIDE", vector_math("MULTIPLY", combine_xyz(x, y), shake.position), frame.extent)),
             switch(shake.use, 0.0, angle * shake.rotation),

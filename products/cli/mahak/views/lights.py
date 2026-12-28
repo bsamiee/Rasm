@@ -13,12 +13,16 @@ from rasm.records.structs import FieldEnum
 
 
 class Lamp(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, forbid_unknown_fields=True):
-    """One lamp by its angles in degrees: height above the plane, turn around it from the camera's right, and the width it spans seen from the thing."""
+    """One lamp by its angles in degrees: height above the plane, turn around it from the camera's right, and the width it spans seen from the thing.
+
+    `edge` is its light at the rim over that in the middle, half for a softbox behind one cloth.
+    """
 
     elevation: Annotated[float, msgspec.Meta(ge=-90.0, le=90.0)]
     azimuth: float = 0.0
     width: Positive
     share: Unit = 1.0
+    edge: Positive = 1.0
     kelvin: Positive
 
     @property
@@ -29,10 +33,14 @@ class Lamp(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, forbid
 
 
 class Rig(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, forbid_unknown_fields=True):
-    """One light: lux on the thing, the share an even sky gives with its color temperature, lamps for the rest and a black flag in a dark room."""
+    """One light: lux on the thing, the share a sky gives with its color temperature, lamps for the rest and a black flag in a dark room.
+
+    `horizon` is the light of the sky at the horizon over that overhead, 1 for an even one.
+    """
 
     illuminance: Positive
     sky: Unit = 0.0
+    horizon: Positive = 1.0
     kelvin: Positive = 6500.0
     lamps: tuple[Lamp, ...] = ()
     flag: Lamp | None = None
@@ -54,13 +62,13 @@ class Rig(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, forbid_
 class Light(FieldEnum):
     """The five lights a view is drawn in, each with its rig."""
 
-    OVERCAST = "overcast", Rig(illuminance=10_000.0, sky=1.0)
+    OVERCAST = "overcast", Rig(illuminance=10_000.0, sky=1.0, horizon=1.0 / 3.0)
     SUN = "sun", Rig(illuminance=100_000.0, sky=0.15, kelvin=12_000.0, lamps=(Lamp(elevation=45.0, azimuth=60.0, width=0.53, share=0.85, kelvin=5600.0),))
     STUDIO = (
         "studio",
         Rig(
             illuminance=2_000.0,
-            lamps=(Lamp(elevation=50.0, azimuth=135.0, width=40.0, share=0.7, kelvin=5000.0), Lamp(elevation=35.0, azimuth=20.0, width=40.0, share=0.3, kelvin=5000.0)),
+            lamps=(Lamp(elevation=50.0, azimuth=135.0, width=40.0, share=0.7, edge=0.5, kelvin=5000.0), Lamp(elevation=35.0, azimuth=20.0, width=40.0, share=0.3, edge=0.5, kelvin=5000.0)),
             flag=Lamp(elevation=30.0, azimuth=270.0, width=60.0, share=0.0, kelvin=5000.0),
         ),
     )

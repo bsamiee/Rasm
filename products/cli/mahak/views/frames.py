@@ -11,7 +11,7 @@ import msgspec
 from rasm.mahak.rubric.attributes import Attribute
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.views.lights import Light, Rig
-from rasm.mahak.views.shots import Conditions, CROP, Form, Scale, SPAN, STILL, View
+from rasm.mahak.views.shots import Conditions, CROP, Form, Scale, SPAN, STILL, taken_in, View
 from rasm.records.fields import Unit
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -345,6 +345,6 @@ def requested(side: Side, views: Iterable[View], /, *, thickness: float | None =
         for view in views
         for count in (max(1, round(view.shot.seconds * (view.shot.rate or 0.0))),)
         for place in range(view.shot.places)
-        for stated in view.conditions(opaque=thickness is None)
+        for stated in taken_in(view, opaque=thickness is None)
         for index in range(count)
     )

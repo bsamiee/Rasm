@@ -3,7 +3,7 @@
 from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import AbstractContextManager, contextmanager, ExitStack
 import datetime
-from functools import cached_property, partial
+from functools import partial
 import inspect
 from itertools import pairwise
 from types import MappingProxyType
@@ -190,9 +190,10 @@ class Attachment[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
     """Settings of one form on every data-block, or other owner, of a Blender type.
 
     `seed` supplies values for owners in a file that hold none, `update` runs when any setting changes, and `callbacks` gives named settings their own.
+    `text` keeps settings of the window manager, which hold for a whole file and which Blender saves apart from it, in a text block of the file.
     """
 
-    __slots__ = ("_callbacks", "form", "key", "owner", "seed", "update")
+    __slots__ = ("_callbacks", "form", "key", "owner", "seed", "text", "update")
 
     def __init__(
         self,
@@ -203,6 +204,7 @@ class Attachment[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
         seed: Callable[[Addon], Outcome[Snapshot]] | None = None,
         update: Callable[[Addon], AbstractContextManager[Update]] | None = None,
         callbacks: Callable[[Addon], Mapping[str, PropertyCallbacks[G]] | AbstractContextManager[Mapping[str, PropertyCallbacks[G]]]] | None = None,
+        text: bool = False,
     ) -> None:
         """Attach a form to its owner type under a key."""
         self.key: Final = key
@@ -210,6 +212,7 @@ class Attachment[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
         self.owner: Final = owner
         self.seed: Final = seed
         self.update: Final = update
+        self.text: Final = text
         self._callbacks: Final[Callable[[Addon], Mapping[str, PropertyCallbacks[Never]] | AbstractContextManager[Mapping[str, PropertyCallbacks[Never]]]] | None] = callbacks
 
     def bound(self, addon: Addon) -> Outcome[Attached[G]]:
@@ -230,16 +233,16 @@ class Attachment[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
 
         return Descriptor.resolve(self.owner, name, bpy.types.PointerProperty).bind(attached)
 
-    def read(self, addon: Addon, host: PropertyOwner) -> Outcome[G]:
-        """Return the settings an owner holds."""
+    def read(self, addon: Addon, host: PropertyOwner | bpy.types.Context) -> Outcome[G]:
+        """Return the settings an owner holds, or the owner of the type in a context."""
 
-        def read(attached: Attached[G]) -> Outcome[G]:
+        def read(attached: Attached[G], owner: PropertyOwner) -> Outcome[G]:
             try:
-                return Ok(attached.struct(host))
+                return Ok(attached.struct(owner))
             except (TypeError, ReferenceError) as error:
-                return Error(Fault.of(BlenderReason.REFUSED, host, error, member=attached.name))
+                return Error(Fault.of(BlenderReason.REFUSED, owner, error, member=attached.name))
 
-        return self.bound(addon).bind(read)
+        return combined(self.bound(addon), context_member(host, self.owner) if isinstance(host, bpy.types.Context) else Ok(host)).bind(read)
 
     @contextmanager
     def declarations(self, addon: Addon) -> Generator[Declarations]:
@@ -260,60 +263,28 @@ class Attachment[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
             overridable: set[rna_enums.PropertyOverrideFlagItems] = {"LIBRARY_OVERRIDABLE"}
             pointer = bpy.props.PointerProperty(type=form, override=overridable, description=inspect.getdoc(self.form) or "")
             attached, seed = Attached(name=addon.identifier(self.key), owner=self.owner, form=form), self.seed
-            yield (*groups, attached_property(self.owner, attached.name, pointer), *((Startup(lambda: seed(addon).bind(attached.seeded)),) if seed is not None else ()))
+            seeding = (Startup(lambda: seed(addon).bind(attached.seeded)),) if seed is not None else ()
+            yield (*groups, attached_property(self.owner, attached.name, pointer), *seeding, *(self._kept(addon, attached) if self.text else ()))
 
+    def _kept(self, addon: Addon, attached: Attached[G], /) -> Declarations:
+        """Saves the settings into a text block with the file, and reads them back when one opens."""
+        ownership, title = Ownership(kind=bpy.types.Text, key=self.key, persistence=Persistence.FAKE_USER), f"{addon.manifest.name} {label(self.key)}"
 
-class TextRecord[G: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True, dict=True):
-    """Settings on the window manager that save into a text block of the file and return when it opens."""
+        def loaded(host: PropertyOwner) -> Outcome[None]:
+            found = ownership.find(addon.manifest.id).map(lambda text: Snapshot.parsed(text, text.as_string()).bind(lambda held: held.apply(attached.struct(host)).outcome))
+            return found.default_value(Ok(None))
 
-    key: Identifier
-    form: type[G]
+        def saved(host: PropertyOwner) -> Outcome[None]:
+            text = ownership.acquire(addon.manifest.id, lambda: bpy_call(title, bpy.data.texts.new, title))
+            return combined(Snapshot.capture(attached.struct(host)), text).map(lambda held, block: block.from_string(held.text))
 
-    @cached_property
-    def attachment(self) -> Attachment[G]:
-        """Attach the working copy to the window manager, one attachment for every reader, as Blender takes its name once."""
-        return Attachment(key=self.key, form=self.form, owner=bpy.types.WindowManager)
+        def started(host: PropertyOwner) -> Outcome[None]:
+            return Ok(None) if attached.stored(host) else loaded(host)
 
-    @property
-    def ownership(self) -> Ownership[bpy.types.Text]:
-        """Identify the saved text data-block for this record."""
-        return Ownership(kind=bpy.types.Text, key=self.key, persistence=Persistence.FAKE_USER)
+        def run(step: Callable[[PropertyOwner], Outcome[None]]) -> Outcome[None]:
+            return context_member(bpy.context, self.owner).bind(step)
 
-    def loaded(self, addon: Addon, attached: Attached[G], manager: bpy.types.WindowManager) -> Outcome[None]:
-        """Applies the snapshot of the owned text block, defaults kept when absent."""
-        return (
-            self.ownership
-            .find(addon.manifest.id)
-            .map(lambda text: Snapshot.parsed(text, text.as_string()).bind(lambda snapshot: snapshot.apply(attached.struct(manager)).outcome))
-            .default_value(Ok(None))
-        )
-
-    def saved(self, addon: Addon, attached: Attached[G], manager: bpy.types.WindowManager) -> Outcome[None]:
-        """Saves the window manager group snapshot into the owned text block, created on first save."""
-        title = f"{addon.manifest.name} {label(self.key)}"
-
-        def written(snapshot: Snapshot) -> Outcome[None]:
-            return self.ownership.acquire(addon.manifest.id, lambda: bpy_call(title, bpy.data.texts.new, title)).map(lambda text: text.from_string(snapshot.text))
-
-        return Snapshot.capture(attached.struct(manager)).bind(written)
-
-    def declarations(self, addon: Addon) -> Declarations:
-        """Keep the working copy synchronized across file loads and saves."""
-        attachment = self.attachment
-
-        def session(operation: Callable[[Attached[G], bpy.types.WindowManager], Outcome[None]], /) -> Outcome[None]:
-            return combined(attachment.bound(addon), context_member(bpy.context, bpy.types.WindowManager)).bind(operation)
-
-        def started(attached: Attached[G], manager: bpy.types.WindowManager) -> Outcome[None]:
-            return Ok(None) if attached.stored(manager) else self.loaded(addon, attached, manager)
-
-        return (
-            attachment,
-            self.ownership,
-            Handler(bpy.app.handlers.load_post, partial(session, partial(self.loaded, addon))),
-            Handler(bpy.app.handlers.save_pre, partial(session, partial(self.saved, addon))),
-            Timer(partial(session, started)),
-        )
+        return (ownership, Handler(bpy.app.handlers.load_post, partial(run, loaded)), Handler(bpy.app.handlers.save_pre, partial(run, saved)), Timer(partial(run, started)))
 
 
 DEFAULTS = Retention()
@@ -362,4 +333,4 @@ def attached_property(owner: type[BpyStruct], name: str, definition: bpy.props._
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Attached", "Attachment", "RetentionSettings", "TextRecord"]
+__all__ = ["Attached", "Attachment", "RetentionSettings"]

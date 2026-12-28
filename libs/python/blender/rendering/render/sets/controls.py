@@ -26,7 +26,7 @@ from rasm.addons.operators.operator import Call, Operator, with_service
 from rasm.addons.operators.results import OperatorResult
 from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declaration, Declarations
-from rasm.addons.settings.attachments import Attachment, TextRecord
+from rasm.addons.settings.attachments import Attachment
 from rasm.datablocks.evaluation.updates import when_updated
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import context_member
@@ -67,7 +67,7 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
     """
 
     key: ClassVar[Identifier] = KEY
-    record: ClassVar[TextRecord[Sets]] = TextRecord(key="render_set", form=Sets)
+    shared: ClassVar[Attachment[Sets]] = Attachment(key="render_set", form=Sets, owner=bpy.types.WindowManager, text=True)
     scenes: ClassVar[Attachment[SceneMembership]] = Attachment(key="render_set", form=SceneMembership, owner=bpy.types.Scene)
     layers: ClassVar[Attachment[Membership]] = Attachment(key="render_set", form=Membership, owner=bpy.types.ViewLayer)
     capture: Capture[C]
@@ -83,7 +83,7 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
         selections = accumulated(
             accumulated(Descriptor.resolve(category.root, setting, bpy.types.Property) for setting in category.settings).map(lambda found: (category, found)) for category in self.categories
         )
-        return combined(self.record.attachment.bound(addon), self.scenes.bound(addon), self.layers.bound(addon), selections).map(
+        return combined(self.shared.bound(addon), self.scenes.bound(addon), self.layers.bound(addon), selections).map(
             lambda sets, scenes, layers, selected: Members(
                 addon=addon, sets=sets, scenes=scenes, layers=layers, categories=MappingProxyType(dict(selected)), recovery=RevertibleEdit.of(addon.manifest.id, "render_set_sync")
             )
@@ -234,7 +234,7 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
     @cached_property
     def controls(self) -> Resource[Outcome[tuple[Members, tuple[Content, ...]]]]:
         """Holds the same bound controls during registration and drawing."""
-        return Resource(made=lambda addon: nullcontext(self._resolve(addon).map(lambda members: (members, self.rows(members)))), prerequisites=(self.record, self.scenes, self.layers))
+        return Resource(made=lambda addon: nullcontext(self._resolve(addon).map(lambda members: (members, self.rows(members)))), prerequisites=(self.shared, self.scenes, self.layers))
 
     @property
     def prerequisites(self) -> tuple[Declaration, ...]:

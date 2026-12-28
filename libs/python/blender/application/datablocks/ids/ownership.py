@@ -1,24 +1,26 @@
 """Data-blocks an extension owns, tagged so later calls and saved files find them again."""
 
+from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import ExitStack
 from enum import auto, Enum
 from functools import partial
-from itertools import chain
+import hashlib
+from itertools import chain, filterfalse
 from typing import Protocol, runtime_checkable, Self, TypedDict, Unpack
+from uuid import uuid4
 
 import bpy
-from expression import NOTHING, Ok, Option, option
+from expression import NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
-import idprop
+from idprop.types import IDPropertyGroup
 import msgspec
-from typing_extensions import TypeForm
 
 from rasm.datablocks.errors import BlenderReason, bpy_call
-from rasm.datablocks.ids.blocks import build_id, remove_ids, rename_id
+from rasm.datablocks.ids.blocks import build_id, hierarchy_members, remove_ids
 from rasm.datablocks.ids.references import collection_name
 from rasm.datablocks.rna.values import custom_read
-from rasm.records.faults import converted_value, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, completed, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.hashes import ContentHash
 from rasm.records.transactions import commit
@@ -27,7 +29,10 @@ from rasm.records.transactions import commit
 
 
 class Persistence(Enum):
-    """What a saved file keeps of an owned data-block: nothing, the block while it has users, or the block always through a fake user."""
+    """What a saved file keeps of an owned data-block: nothing, the block while it has users, or the block always through a fake user.
+
+    The tag of a linked data-block or an override is a user of it, so the file keeps one that nothing else uses until `Ownership.remove` takes the unused.
+    """
 
     RUNTIME = auto()
     USED = auto()
@@ -47,7 +52,7 @@ class OwnershipTag(msgspec.Struct, frozen=True, kw_only=True):
 
     A local data-block and a node hold their tag in a custom property, which a copy takes along.
     Blender builds a linked data-block and an override again whenever their library loads, without custom properties the library lacks.
-    Their tags are on a hidden collection of this file, beside a pointer that follows renames and resyncs.
+    Their tags are on a hidden collection of this file, beside a pointer that follows renames, resyncs and a change to local data.
     """
 
     key: Identifier
@@ -57,36 +62,34 @@ class OwnershipTag(msgspec.Struct, frozen=True, kw_only=True):
 
     @classmethod
     def read(cls, namespace: str, holder: bpy.types.ID | bpy.types.Node, /) -> Option[Self]:
-        """Reads the namespace's tag, the one a library saved where this file has none of its own. A missing or invalid key yields Nothing. Optional fields decode independently."""
-        match custom_read(holder, namespace):
-            case Ok(own):
-                kept = (entry for block, entry in _library_tags(bpy.data, namespace) if block == holder) if _reloads(holder) else iter(())
-                return cls._decoded(next(kept, own))
-            case _:
-                return NOTHING
+        """Reads the namespace's tag, the one this file keeps before one the holder's library saved. A tag without a key yields Nothing, and a field of another type stays empty."""
+        kept = _library_tag(_library_tags(bpy.data, namespace), holder) if isinstance(holder, bpy.types.ID) else None
+        return cls._decoded(custom_read(holder, namespace).default_value(None) if kept is None else kept[1])
 
     def write(self, namespace: str, holder: bpy.types.ID | bpy.types.Node, /, *, data: bpy.types.BlendData | None = None) -> Outcome[None]:
         """Writes the tag where it lasts as long as its holder does."""
         fields = {name: value for name, value in msgspec.structs.asdict(self).items() if value is not None}
-        if isinstance(holder, bpy.types.ID) and _reloads(holder):
-            return bpy_call(holder, _keep_library_tag, bpy.data if data is None else data, namespace, holder, fields)
+        if isinstance(holder, bpy.types.ID):
+            database = bpy.data if data is None else data
+            if _reloads(holder):
+                return bpy_call(holder, _keep_library_tag, database, namespace, holder, fields)
+            _drop_library_tag(_library_tags(database, namespace), holder)
         return catch(holder.__setitem__, exception=TypeError)(namespace, fields).map_error(partial(Fault.of, BlenderReason.REFUSED, namespace))
 
     @classmethod
     def local[T: bpy.types.ID](cls, data: bpy.types.BlendData, namespace: str, kind: type[T], /) -> Iterator[tuple[T, Self]]:
-        """Yields the tagged data-blocks of a kind this file owns, local ones in collection order, then the linked ones and overrides tagged here."""
-        own = ((block, block.get(namespace)) for block in getattr(data, collection_name(kind)) if isinstance(block, kind) and not _reloads(block))
-        kept = ((block, entry) for block, entry in _library_tags(data, namespace) if isinstance(block, kind))
-        return ((block, tag) for block, held in chain(own, kept) for tag in cls._decoded(held).to_list())
+        """Yields the tagged data-blocks of a kind this file owns, local ones in collection order, then those whose tag the file keeps for them."""
+        kept = {block: entry for block, (_, entry) in _entries(_library_tags(data, namespace)).items() if isinstance(block, kind)}
+        own = ((block, block.get(namespace)) for block in getattr(data, collection_name(kind)) if isinstance(block, kind) and block not in kept and not _reloads(block))
+        return ((block, tag) for block, held in chain(own, kept.items()) for tag in cls._decoded(held).to_list())
 
     @classmethod
     def _decoded(cls, held: object, /) -> Option[Self]:
         match held:
-            case idprop.types.IDPropertyGroup() as group:
-                return _field(group, "key", Identifier).map(
-                    lambda key: cls(
-                        key=key, source=_field(group, "source", bpy.types.ID).to_optional(), content=_field(group, "content", ContentHash).to_optional(), slot=_field(group, "slot", int).to_optional()
-                    )
+            case IDPropertyGroup() if isinstance(key := held.get("key"), str):
+                source, content, slot = map(held.get, ("source", "content", "slot"))
+                return Some(
+                    cls(key=key, source=source if isinstance(source, bpy.types.ID) else None, content=content if isinstance(content, bytes) else None, slot=slot if isinstance(slot, int) else None)
                 )
             case _:
                 return NOTHING
@@ -137,7 +140,10 @@ class Ownership[T: bpy.types.ID](msgspec.Struct, frozen=True, kw_only=True):
     single: bool = True
 
     def blocks(self, namespace: str, /, *, source: bpy.types.ID | None = None, data: bpy.types.BlendData | None = None) -> tuple[tuple[T, OwnershipTag], ...]:
-        """Returns the data-blocks of this purpose with their tags, those made for the source alone when one is given."""
+        """Returns the data-blocks of this purpose with their tags, those made for the source alone when one is given.
+
+        One call reads every tag, so a script that looks for many keeps the answer in place of asking `find` for each.
+        """
         held = OwnershipTag.local(bpy.data if data is None else data, namespace, self.kind)
         return tuple((block, tag) for block, tag in held if tag.key == self.key and (source is None or tag.source == source))
 
@@ -179,40 +185,48 @@ class Ownership[T: bpy.types.ID](msgspec.Struct, frozen=True, kw_only=True):
 
         return build_id(Ok(block), lambda held: tag.write(namespace, held, data=data).bind(lambda _: bpy_call(held, persist)).bind(lambda _: fill(held)), scope, data=data)
 
-    def replace(self, namespace: str, held: T, build: Callable[[], Outcome[T]], /, *, data: bpy.types.BlendData | None = None) -> Outcome[T]:
-        """Puts a new data-block in the held one's place, under its name, tag and users, and removes the held one. A fault leaves the held one as it was."""
-        name = held.name
+    def replace(self, namespace: str, successors: Mapping[T, Callable[[], Outcome[T]]], /, *, data: bpy.types.BlendData | None = None) -> Outcome[tuple[T, ...]]:
+        """Puts a new data-block in the place of each held one, under its name, tag and users, and removes the held ones, an override with its hierarchy.
 
-        def renamed(block: T) -> Outcome[T]:
-            return (
-                rename_id(block, name, mode="ALWAYS" if held.library is None else "NEVER")
-                .filter_with(lambda _: block.name == name, lambda _: Fault.of(BlenderReason.TAKEN, name, member=collection_name(self.kind)))
-                .map(lambda _: block)
-            )
+        Members of a hierarchy are listed before a remap, as that moves the pointer each has to its root along with the users.
+
+        Returns:
+            The new data-blocks in order. A fault leaves every held one as it was.
+        """
+        database = bpy.data if data is None else data
+        leaving = tuple(hierarchy_members(tuple(successors), database))
+
+        def succeeded(held: T, build: Callable[[], Outcome[T]], tag: OwnershipTag) -> Outcome[T]:
+            name = held.name
+
+            def adopted(block: T) -> Outcome[T]:
+                return (
+                    bpy_call(block, block.rename, name, mode="ALWAYS" if held.library is None else "NEVER")
+                    .filter_with(lambda _: block.name == name, lambda _: Fault.of(BlenderReason.TAKEN, name, member=collection_name(self.kind)))
+                    .bind(lambda _: self.adopt(namespace, block, data=data, source=tag.source, content=tag.content, slot=tag.slot))
+                )
+
+            def remapped(block: T) -> Outcome[T]:
+                rollback.callback(remove_ids, tuple(hierarchy_members((block,), database)), data=data)
+                return bpy_call(held, held.user_remap, block).map(lambda _: rollback.callback(block.user_remap, held)).map(lambda _: block)
+
+            _drop_library_tag(_library_tags(database, namespace), held)
+            rollback.callback(tag.write, namespace, held, data=data)
+            rollback.callback(lambda: held.rename(name, mode="ALWAYS") if held.name != name else None)
+            return build_id(build(), adopted, rollback, data=data).bind(remapped)
 
         with ExitStack() as rollback:
-            rollback.callback(lambda: rename_id(held, name, mode="ALWAYS") if held.name != name else None)
-            placed = (
-                self
-                .tag(namespace, held)
-                .to_result_with(lambda: Fault.of(Reason.ABSENT, held, member=namespace))
-                .bind(lambda tag: build().bind(lambda block: self.adopt(namespace, block, fill=renamed, scope=rollback, data=data, source=tag.source, content=tag.content, slot=tag.slot)))
-                .bind(lambda block: bpy_call(held, held.user_remap, block).map(lambda _: block))
-            )
-            return commit(placed, rollback).bind(lambda block: remove_ids((held,), data=data).map(lambda _: block))
+            tags = accumulated(self.tag(namespace, held).to_result_with(partial(Fault.of, Reason.ABSENT, held, member=namespace)) for held in successors)
+            made = tags.bind(lambda found: completed(succeeded(held, build, tag) for (held, build), tag in zip(successors.items(), found, strict=True)))
+            return commit(made, rollback).bind(lambda blocks: remove_ids((*successors, *leaving), data=data).map(lambda _: blocks))
 
     def remove(self, namespace: str, /, *, source: bpy.types.ID | None = None, unused: bool = False, data: bpy.types.BlendData | None = None) -> Outcome[int]:
         """Removes the data-blocks `blocks` lists, an override with its hierarchy, only those without users when `unused` is set, and returns how many went."""
         database = bpy.data if data is None else data
-        stores = tuple(store for store, _ in _tag_collections(database, namespace))
-
-        def emptied(count: int) -> Outcome[int]:
-            return remove_ids(stores if next(_library_tags(database, namespace), None) is None else (), data=data).map(lambda _: count)
-
-        owned = tuple(block for block, _ in self.blocks(namespace, source=source, data=data) if not unused or block.users == sum(store.user_of_id(block) for store in stores))
-        roots = frozenset(block for block in owned if block.override_library is not None)
-        members = (block for block in (database.all_ids if roots else ()) if (override := block.override_library) is not None and override.hierarchy_root in roots)
-        return remove_ids((*owned, *members), data=data).bind(emptied)
+        store = _library_tags(database, namespace)
+        pointers = Counter(pointer for _, entry in _entries(store).values() for pointer in (entry.get("block"), entry.get("source")))
+        owned = tuple(block for block, _ in self.blocks(namespace, source=source, data=data) if not unused or block.users == pointers[block])
+        return remove_ids(owned, data=data).bind(lambda count: Ok(count) if store is None else bpy_call(store, _prune_library_tags, database, store).map(lambda _: count))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -223,41 +237,63 @@ def property_identifier(namespace: str, key: str, /) -> str:
     return f"{namespace.lower()}_{key}"
 
 
-def _field[V](held: idprop.types.IDPropertyGroup, name: str, kind: TypeForm[V], /) -> Option[V]:
-    """Returns a stored tag field as kind, Nothing for an absent or invalid field."""
-    value: object = held.get(name)
-    return option.of_optional(value).bind(lambda stored: converted_value(kind, name, stored).to_option())
-
-
 # --- [LIBRARY_DATA]
 
 
-def _reloads(holder: bpy.types.ID | bpy.types.Node, /) -> bool:
+def _reloads(holder: bpy.types.ID, /) -> bool:
     """Whether Blender takes the holder's custom properties from a library each time it loads."""
-    return isinstance(holder, bpy.types.ID) and (holder.library is not None or holder.override_library is not None)
+    return holder.library is not None or holder.override_library is not None
 
 
-def _tag_collections(data: bpy.types.BlendData, namespace: str, /) -> Iterator[tuple[bpy.types.Collection, idprop.types.IDPropertyGroup]]:
-    identifier = property_identifier(namespace, "library_tags")
-    return ((store, entries) for store in data.collections if not _reloads(store) and isinstance(entries := store.get(identifier), idprop.types.IDPropertyGroup))
+def _library_tags(data: bpy.types.BlendData, namespace: str, /) -> bpy.types.Collection | None:
+    """Returns the hidden collection whose custom properties are the tags of a namespace, by name, as Blender passes over thousands of names faster than a script reads one property."""
+    return data.collections.get((f".{property_identifier(namespace, 'library_tags')}", None))
 
 
-def _library_tags(data: bpy.types.BlendData, namespace: str, /) -> Iterator[tuple[bpy.types.ID, idprop.types.IDPropertyGroup]]:
-    return (
-        (block, entry)
-        for _, entries in _tag_collections(data, namespace)
-        for entry in entries.values()
-        if isinstance(entry, idprop.types.IDPropertyGroup) and isinstance(block := entry.get("block"), bpy.types.ID)
-    )
+def _address(holder: bpy.types.ID, /) -> str:
+    """Returns the property a tag is kept under, short whatever the name of the data-block."""
+    return hashlib.blake2b(f"{holder.id_type} {holder.name_full}".encode(), digest_size=16).hexdigest()
+
+
+def _entries(store: bpy.types.Collection | None, /) -> dict[bpy.types.ID, tuple[str, IDPropertyGroup]]:
+    """Reads every tag of a namespace, with the property it is kept under."""
+    held = () if store is None else store.items()
+    return {block: (name, entry) for name, entry in held if isinstance(entry, IDPropertyGroup) and isinstance(block := entry.get("block"), bpy.types.ID)}
+
+
+def _library_tag(store: bpy.types.Collection | None, holder: bpy.types.ID, /) -> tuple[str, IDPropertyGroup] | None:
+    """Finds the tag of one data-block under its name, and among all of them once it or its library was renamed."""
+    if store is None:
+        return None
+    match store.get(name := _address(holder)):
+        case IDPropertyGroup() as entry if entry.get("block") == holder:
+            return name, entry
+        case _:
+            return _entries(store).get(holder) if store.user_of_id(holder) else None
+
+
+def _drop_library_tag(store: bpy.types.Collection | None, holder: bpy.types.ID, /) -> None:
+    if store is not None and (kept := _library_tag(store, holder)) is not None:
+        del store[kept[0]]
 
 
 def _keep_library_tag(data: bpy.types.BlendData, namespace: str, holder: bpy.types.ID, fields: Mapping[str, object], /) -> None:
-    store = next((held for held, _ in _tag_collections(data, namespace)), None)
-    entries = (*(entry.to_dict() for block, entry in _library_tags(data, namespace) if block != holder), {**fields, "block": holder})
-    if store is None:
-        store = data.collections.new(f".{namespace}")
+    """Writes the tag of one data-block and no other, beside one kept under its name for a data-block that had the name before."""
+    if (store := _library_tags(data, namespace)) is None:
+        store = data.collections.new(f".{property_identifier(namespace, 'library_tags')}")
         store.use_fake_user = True
-    store[property_identifier(namespace, "library_tags")] = {str(index): entry for index, entry in enumerate(entries)}
+    _drop_library_tag(store, holder)
+    there = store.get(name := _address(holder))
+    store[uuid4().hex if isinstance(there, IDPropertyGroup) and there.get("block") is not None else name] = {**fields, "block": holder}
+
+
+def _prune_library_tags(data: bpy.types.BlendData, store: bpy.types.Collection, /) -> None:
+    """Drops the tags of data-blocks that are gone, and the collection with the last one."""
+    kept = frozenset(name for name, _ in _entries(store).values())
+    for name in tuple(filterfalse(kept.__contains__, store.keys())):
+        del store[name]
+    if not kept:
+        data.collections.remove(store)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

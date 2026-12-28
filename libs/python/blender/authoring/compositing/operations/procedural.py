@@ -7,7 +7,7 @@ from typing import Annotated
 
 import msgspec
 
-from rasm.compositing.operations.motion import origin
+from rasm.compositing.operations.motion import random_offset
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.nodes.expressions import textures
 from rasm.nodes.expressions.conditions import menu_switches, switch
@@ -111,7 +111,7 @@ class TextureBasis(msgspec.Struct, frozen=True, kw_only=True):
         Returns:
             Density from 0 to 1 and tone of each pattern.
         """
-        cases = {kind: tuple(part for stream in streams for part in drawn(texture, point, time, origin(seed, float(stream)), loss)) for kind, texture in self.textures.items()}
+        cases = {kind: tuple(part for stream in streams for part in drawn(texture, point, time, random_offset(seed, float(stream)), loss)) for kind, texture in self.textures.items()}
         columns = menu_switches(self.kind, cases)
         return tuple(zip(columns[::2], columns[1::2], strict=True))
 

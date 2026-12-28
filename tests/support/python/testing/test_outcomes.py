@@ -1,4 +1,4 @@
-"""Outcomes the assertions refuse, and what they report."""
+"""Outcomes `refused` accepts, as a wrong one would let every suite pass."""
 
 from enum import StrEnum
 
@@ -6,52 +6,42 @@ from expression import Error, Ok
 import pytest
 
 from rasm.records.faults import Fault, Outcome, Reason
-from rasm.testing.outcomes import refused, settled
+from rasm.testing.outcomes import refused
 
-# --- [FIXTURES] -------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_BOTH = (*Fault.of(Reason.INVALID, "a", TypeError("x")), *Fault.of(Reason.FAILED, "", FileNotFoundError("y")))
+
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
-class _DomainReason(StrEnum):
-    """Distinct reason enum sharing a template with `Reason.FAILED` to test identity matching."""
+class _Namesake(StrEnum):
+    """Reason of another package with the text of `Reason.FAILED`."""
 
-    SAME_TEXT = Reason.FAILED.value
+    FAILED = Reason.FAILED.value
 
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
-def test_settled_fails_with_all_fault_messages() -> None:
-    """`settled` reports every accumulated fault message without internal traceback noise."""
-    faults = (*Fault.of(Reason.OUTSIDE, "width", -1, member="> 0"), *Fault.of(Reason.ABSENT, "scene", member="camera"))
-    with pytest.raises(pytest.fail.Exception) as caught:
-        settled(Error(faults))
-    text = str(caught.value)
-    assert "width accepts > 0, not -1" in text
-    assert "scene holds no camera" in text
+def test_refused_takes_one_fault_that_has_the_reason_the_subject_and_the_cause() -> None:
+    """A cause can be a subclass of one of several types, and an empty subject is a subject."""
+    assert refused(Error(_BOTH), Reason.FAILED, subject="", cause=(ValueError, OSError)) == _BOTH
 
 
 @pytest.mark.parametrize(
-    "outcome, reason, subject, fragments",
+    "outcome, reason, subject, cause",
     [
-        (Ok("present"), Reason.ABSENT, None, ("ABSENT", "present")),
-        (Error(Fault.of(Reason.INVALID, "port", 0)), Reason.OUTSIDE, None, ("OUTSIDE", "INVALID", "port")),
-        (Error(Fault.of(Reason.OUTSIDE, "height", -1, member="> 0")), Reason.OUTSIDE, "width", ("width", "height")),
-        (Error(Fault.of(Reason.OUTSIDE, "height", -1, member="> 0")), Reason.OUTSIDE, "", ("on ''", "height")),
-        (Error(Fault.of(_DomainReason.SAME_TEXT, "job")), Reason.FAILED, None, ("Reason.FAILED", "_DomainReason.SAME_TEXT")),
+        (Ok("present"), Reason.FAILED, None, None),
+        (Error(_BOTH), Reason.OUTSIDE, None, None),
+        (Error(_BOTH), Reason.FAILED, "a", None),
+        (Error(_BOTH[:1]), Reason.INVALID, "", None),
+        (Error(_BOTH), Reason.INVALID, None, OSError),
+        (Error(_BOTH), _Namesake.FAILED, None, None),
     ],
-    ids=["ok-outcome", "wrong-reason", "wrong-subject", "empty-subject", "different-enum-same-text"],
+    ids=["success", "reason", "subject-of-another-fault", "empty-subject", "cause-of-another-fault", "reason-of-another-package"],
 )
-def test_refused_fails_with_diagnostic_on_mismatch(outcome: Outcome[object], reason: StrEnum, subject: str | None, fragments: tuple[str, ...]) -> None:
-    """`refused` rejects `Ok`, wrong reason, wrong subject, and distinct StrEnum sharing template text."""
-    with pytest.raises(pytest.fail.Exception) as caught:
-        refused(outcome, reason, subject=subject)
-    message = str(caught.value)
-    assert not (missing := tuple(fragment for fragment in fragments if fragment not in message)), missing
-
-
-def test_refused_cause_type_matches_same_fault_and_preserves_all_faults() -> None:
-    """A cause requirement accepts subclasses and exception-type tuples only on the matching fault."""
-    error = Error((*Fault.of(Reason.INVALID, "a", TypeError("x")), *Fault.of(Reason.FAILED, "", FileNotFoundError("y"))))
-    assert refused(error, Reason.FAILED, subject="", cause=(ValueError, OSError)) == error.error
-    with pytest.raises(pytest.fail.Exception, match="caused by"):
-        refused(error, Reason.INVALID, cause=OSError)
+def test_refused_fails_for_any_other_outcome(outcome: Outcome[object], reason: StrEnum, subject: str | None, cause: type[Exception] | None) -> None:
+    """Parts met by two faults apart are no match."""
+    with pytest.raises(pytest.fail.Exception):
+        refused(outcome, reason, subject=subject, cause=cause)

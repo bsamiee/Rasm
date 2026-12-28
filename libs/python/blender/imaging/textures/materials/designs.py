@@ -3,7 +3,7 @@
 from collections.abc import Iterator, Mapping
 import ctypes
 from enum import auto, StrEnum
-from functools import cache, cached_property, partial, reduce
+from functools import cached_property, partial, reduce
 from itertools import chain
 from os.path import relpath
 from pathlib import Path
@@ -11,25 +11,24 @@ import re
 from types import MappingProxyType
 from typing import Self
 
-from expression import Ok, Some
+from expression import Ok
 from expression.extra.result import catch
 import msgspec
 import numpy
 import OpenImageIO
-import PyOpenColorIO
 
 from rasm.bindings.library import Handle
 from rasm.bindings.listing import named
 from rasm.bindings.metal import Texture
-from rasm.rasters.color.processors import space_processor
 from rasm.rasters.files.formats import Storage
-from rasm.rasters.files.images import ImageFile, read_file
+from rasm.rasters.files.images import ImageFile
 from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason
 from rasm.records.files import atomic_write
 from rasm.records.hashes import content_hash, ContentHash, file_hash
-from rasm.textures.materials.library import Device, MaterialLibrary
+from rasm.textures.materials.library import MaterialLibrary
 from rasm.textures.materials.listing import Control, joined, Part, Plane, Role, SlotKind, Stage, Value
 from rasm.textures.materials.programs import Program
+from rasm.textures.materials.texture_sets import color_config, read_plane
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -258,7 +257,7 @@ class Design(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         """Reads a design from its file, its text or a mapping of the same form, `folder` holding the images it names.
 
         A mapping takes a plane wherever the text takes the path of an image, and a `Varying` in place
-        of a control's value.
+        of a control's value. A weaving file (WIF) or its text is read as a cloth of its draft and yarns.
 
         Returns:
             Design, or a fault naming the place refused and what it accepts.
@@ -321,7 +320,9 @@ class Design(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         or field opens a place too, and `formed[]` adds to a list. A number ends what a control followed. A mapping
         changes the members it states, one with a `stage` replaces what stands there, a plane stands for an
         image, and `None` removes an entry or restores its preset value. Another `Design` is laid with its
-        fields, and `Moved`, `Copied`, `Variant` and `PresetValues` say what else happens at a place.
+        fields, and `Moved`, `Copied`, `Variant` and `PresetValues` say what else happens at a place. Text of
+        several lines is that of a file, so the text of a weaving file gives a weave its draft and stripes
+        and leaves its yarns.
 
         Returns:
             The edited design, or a fault at the first refused change with none of them made.
@@ -345,6 +346,8 @@ class Design(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
                 case Design():
                     planes.update(value.planes)
                     return "design", None, ctypes.c_void_p.from_buffer_copy(value.handle).value
+                case str() if "\n" in value:
+                    return "text", value.encode(), None
                 case _:
                     text, supplied = _encoded(value)
                     planes.update(supplied)
@@ -357,7 +360,7 @@ class Design(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
                 for place, kind, text, address in rows
             )
         )
-        return native.create("design_edit", "design", self.handle, edits, len(rows)).map(partial(self._opened, self.library, self.folder, planes))
+        return native.create("material_design_edit", "design", self.handle, edits, len(rows)).map(partial(self._opened, self.library, self.folder, planes))
 
     def moved(self, place: str, offset: int, /) -> Outcome[Self]:
         """Moves a stage within its list, preserving the relative order of its siblings."""
@@ -372,14 +375,19 @@ class Design(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 
     def lifted(self, place: str, /) -> Outcome[Self]:
         """Makes a design of the stage or list at a place, with the fields and chains it uses."""
-        lifted = self.library.native.create("design_lift", "design", self.handle, place.encode())
+        lifted = self.library.native.create("material_design_lift", "design", self.handle, place.encode())
         return lifted.map(partial(self._opened, self.library, self.folder, self.planes))
+
+    def weaving(self, place: str, /) -> Outcome[str]:
+        """States the weave at a place as the text of a weaving file, which weaving programs and looms open, over one repeat of its draft and stripes."""
+        native, text = self.library.native, ctypes.c_char_p()
+        return native.call("material_design_weave_read", "design", self.handle, place.encode(), ctypes.byref(text)).map(lambda _: (text.value or b"").decode())
 
     def changes(self, other: Self | None = None, /) -> tuple[str, ...]:
         """Lists the places where another design differs, or those that differ from the presets this one stands on."""
         if other is None:
             return tuple(dict.fromkeys(f"{step.place}.{path}" for step in (*self.fields.values(), *self.steps) for path in sorted(step.changed)))
-        read = self.library.native.functions["design_changes_read"]
+        read = self.library.native.functions["material_design_changes_read"]
         count = msgspec.convert(read(self.handle, other.handle, None, 0), int)
         places = (ctypes.c_char_p * count)()
         read(self.handle, other.handle, places, count)
@@ -392,7 +400,8 @@ class Design(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 
         def divided(boundary: int, /) -> Outcome[Self]:
             stages = tuple(stage for _, stage in order)
-            return self._restated({**self.document, "formed": stages[:boundary], "weathered": stages[boundary:]}, self.folder)
+            stated = msgspec.json.encode({**self.document, "formed": stages[:boundary], "weathered": stages[boundary:]})
+            return self._read(self.library, stated, self.folder, self.planes)
 
         return named({name: index for index, (name, _) in enumerate(order, 1)}, place, "design").bind(divided)
 
@@ -401,23 +410,23 @@ class Design(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     def program(self) -> Outcome[Program]:
         """Compiles the design with its images, each read once for as long as a program that shows it lives."""
 
-        def texture(device: Device, image: Picture, /) -> Outcome[Texture | None]:
+        def texture(image: Picture, /) -> Outcome[Texture | None]:
             path, plane = self.folder / image.path, self.planes.get(image.path)
             if not image.path:
                 return Ok(None)
             if plane is not None:
-                return device.picture(image.path, lambda: Ok(plane))
+                return self.library.picture(image.path, lambda: Ok(plane))
             written = catch(Path.stat, exception=OSError)(path).map_error(partial(Fault.of, Reason.UNREADABLE, path))
-            return written.bind(lambda file: device.picture((path.resolve(), file.st_mtime_ns, file.st_size, image.color), lambda: _pixels(path, color=image.color)))
+            return written.bind(lambda file: self.library.picture((path.resolve(), file.st_mtime_ns, file.st_size, image.color), lambda: read_plane(path, color=image.color)))
 
-        def compiled(device: Device, pictures: tuple[Texture | None, ...], /) -> Outcome[Program]:
+        def compiled(pictures: tuple[Texture | None, ...], /) -> Outcome[Program]:
             name = "design" if self.substance is None else self.substance.name
             addresses = (ctypes.c_void_p * len(pictures))(*(None if picture is None else picture.native for picture in pictures))
-            made = self.library.native.create("design_compile", name, self.handle, addresses, len(addresses), None)
+            made = self.library.native.create("material_design_compile", name, self.handle, addresses, len(addresses), None)
             held, places = tuple(picture for picture in pictures if picture is not None), tuple(image.place for image in self.images)
-            return made.map(lambda handle: Program(library=self.library, device=device, name=name, width=self.width, places=places, pictures=held, handle=handle))
+            return made.map(lambda handle: Program(library=self.library, name=name, width=self.width, places=places, pictures=held, handle=handle))
 
-        return self.library.device.bind(lambda device: completed(texture(device, image) for image in self.images).bind(lambda pictures: compiled(device, pictures)))
+        return self.library.device.bind(lambda _: completed(map(texture, self.images))).bind(compiled)
 
     def write(self, path: Path, /) -> Outcome[Path]:
         """Writes the design for any machine, its image paths relative to the new folder and supplied planes saved in `textures` there.
@@ -434,7 +443,7 @@ class Design(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
             lanes = pixels.size // (rows * columns)
             header = OpenImageIO.ImageSpec(columns, rows, lanes, OpenImageIO.FLOAT)
             image = ImageFile(pixels=pixels.reshape(rows, columns, lanes), colorspace="lin_rec709", header=header)
-            stored = Ok(target) if target.is_file() else image.written(target, Storage(), {}, _color_config(), straight=True)
+            stored = Ok(target) if target.is_file() else image.written(target, Storage(), {}, color_config(), straight=True)
             return stored.map(lambda _: (name, f"textures/{name}"))
 
         def rebased(files: tuple[tuple[str, str], ...], /) -> Outcome[Self]:
@@ -447,19 +456,16 @@ class Design(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 
     # --- [NATIVE]
 
-    def _restated(self, document: Mapping[str, object], folder: Path, /) -> Outcome[Self]:
-        return self._read(self.library, msgspec.json.encode(document), folder, self.planes)
-
     @classmethod
     def _read(cls, library: MaterialLibrary, text: bytes, folder: Path, planes: Mapping[str, Plane] = MappingProxyType({}), /) -> Outcome[Self]:
-        return library.native.create("design_read", "design", library.handle, text, len(text)).map(partial(cls._opened, library, folder, planes))
+        return library.native.create("material_design_read", "design", library.native.handle, text, len(text)).map(partial(cls._opened, library, folder, planes))
 
     @classmethod
     def _opened(cls, library: MaterialLibrary, folder: Path, planes: Mapping[str, Plane], handle: Handle, /) -> Self:
         """Reads what an immutable native design holds, and none of its image files."""
         native, stages = library.native, library.listing.stages
-        graph = native.read("design_graph_read", handle)
-        text = msgspec.convert(native.functions["design_text_read"](handle), bytes).decode()
+        graph = native.read("material_design_graph_read", handle)
+        text = msgspec.convert(native.functions["material_design_text_read"](handle), bytes).decode()
         document = msgspec.json.decode(text, type=dict[str, object])
 
         def step(node: ctypes.Structure, /) -> Step:
@@ -529,34 +535,12 @@ def _encoded(value: object, /) -> tuple[bytes, Mapping[str, Plane]]:
     return msgspec.json.encode(value, enc_hook=named), planes
 
 
-# --- [IMAGES]
-
-
 def _between(target: Path, folder: Path, /) -> str:
     """Returns the path to a file from a folder as every machine reads it, whole where they lie on two Windows drives."""
     try:
         return Path(relpath(target, folder)).as_posix()
     except ValueError:
         return target.resolve().as_posix()
-
-
-@cache
-def _color_config() -> PyOpenColorIO.Config:
-    return PyOpenColorIO.Config.CreateFromBuiltinConfig("cg-config-latest")
-
-
-def _pixels(path: Path, /, *, color: bool) -> Outcome[Plane]:
-    """Reads an image as a plane, converted to linear Rec.709 where it holds a color and as stored where it holds data."""
-    config = _color_config()
-
-    def converted(image: ImageFile, /) -> Outcome[Plane]:
-        return space_processor(config, image.colorspace, "lin_rec709").map(lambda cpu: image.transformed(cpu, "lin_rec709", straight=True).pixels)
-
-    if not color:
-        return read_file(path, config, colorspace=Some(PyOpenColorIO.ROLE_DATA)).map(lambda image: image.pixels)
-    options = OpenImageIO.ImageSpec()
-    options.attribute("oiio:UnassociatedAlpha", 1)
-    return read_file(path, config, options=Some(options)).bind(converted)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

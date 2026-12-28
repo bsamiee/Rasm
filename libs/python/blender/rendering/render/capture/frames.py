@@ -261,7 +261,8 @@ def source_image(file: Multilayer, config: PyOpenColorIO.Config, raw: RenderSour
         layer
         .or_else_with(lambda: option.of_optional(raw.layer))
         .to_result_with(partial(Fault.of, Reason.UNMET, file.path, member="raw render view layer"))
-        .bind(lambda name: combined_part(file, config, layer=Some(name), view=view))
+        .bind(lambda name: combined_layer(file, layer=Some(name), view=view))
+        .bind(partial(combined_image, file, config))
         .map(lambda image: msgspec.structs.replace(image, colorspace=raw.space))
     )
 
@@ -275,16 +276,6 @@ def owners_of(file: Multilayer) -> Mapping[str, tuple[Layer, ...]]:
 def combined_channels(available: tuple[str, ...]) -> tuple[str, ...]:
     """Selects the native Combined color channels with alpha when present."""
     return "R", "G", "B", *(channel for channel in available if channel == "A")
-
-
-def combined_pass(path: str, config: PyOpenColorIO.Config, layer: Option[str] = NOTHING, *, view: Option[str] = NOTHING) -> Outcome[ImageFile]:
-    """Reads associated Combined RGBA and requires a view when the selected layer is multiview."""
-    return Multilayer.read(Path(path)).bind(lambda file: combined_part(file, config, layer=layer, view=view))
-
-
-def combined_part(file: Multilayer, config: PyOpenColorIO.Config, *, layer: Option[str] = NOTHING, view: Option[str] = NOTHING, preferred: Option[str] = NOTHING) -> Outcome[ImageFile]:
-    """Selects the Combined owner, then its native camera-view part."""
-    return combined_layer(file, layer=layer, view=view, preferred=preferred).bind(partial(combined_image, file, config))
 
 
 def combined_image(file: Multilayer, config: PyOpenColorIO.Config, layer: Layer, /) -> Outcome[ImageFile]:

@@ -9,15 +9,14 @@ from types import MappingProxyType
 from typing import Final, final, Literal, override, TYPE_CHECKING, TypeIs
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some
+from expression import Error, NOTHING, Ok, Option, Some
 import mathutils
 from mathutils.geometry import intersect_point_line_segment, intersect_point_tri_2d
 import msgspec
 
 from rasm.addons.addon import Addon
-from rasm.addons.icons import Icon, icon_declarations
+from rasm.addons.icons import Icon, icon_declarations, LayoutIcon
 from rasm.addons.keymaps import Location, nesting
-from rasm.addons.layout.items import LayoutIcon
 from rasm.addons.layout.properties import DataPath, Finder
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.operators.calls import OperatorCall
@@ -281,7 +280,7 @@ class GizmoGroup[S](Keyed, frozen=True, kw_only=True):
             held
             for gizmo in self.gizmos
             for held in (
-                *icon_declarations(option.of_optional(gizmo.icon)),
+                *icon_declarations(gizmo.icon),
                 gizmo.kind,
                 *(gizmo.target if isinstance(gizmo.target, tuple) else gizmo.target.values() if isinstance(gizmo.target, Mapping) else (gizmo.target,)),
             )
@@ -404,8 +403,9 @@ class _LiveGizmo[S]:
     def invoked(self, addon: Addon, context: bpy.types.Context, state: Option[S]) -> None:
         self.attach(addon, context)
         self.position(addon, state)
-        for held in state.to_list() if self.model.invoke_prepare is not None else ():
-            addon.log.faults(self.model.invoke_prepare(context, self.gizmo, held, self.operators))
+        if (prepare := self.model.invoke_prepare) is not None:
+            for held in state.to_list():
+                addon.log.faults(prepare(context, self.gizmo, held, self.operators))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

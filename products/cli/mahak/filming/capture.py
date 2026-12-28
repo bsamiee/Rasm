@@ -122,20 +122,21 @@ def staged(stage: Stage, setting: Setting, take: Take, folder: Path, piece: int,
 
 def began(playback: Playback, take: Take, progress: Progress, /) -> Outcome[float]:
     """Solves a scene to the moment a take begins, in seconds."""
-    match take.begins:
-        case Reached() as reached:
-            held = SolverField(solver=reached.solver, field=reached.field)
-        case float(seconds) | int(seconds):
-            return Ok(float(seconds))
+    if not isinstance(take.begins, Reached):
+        return Ok(take.begins)
+    reached = take.begins
 
     def passed(volume: Volume, /) -> bool:
         box, values = volume.native, volume.read()
         first = math.floor((reached.height - box.place.origin.y) / box.extent.y * values.shape[1])
         return bool(numpy.any(values[:, max(first, 0) :] > reached.level))
 
-    moments = (index * take.step for index in range(1, math.ceil(reached.within / take.step) + 1))
-    found = (outcome.map(lambda _, moment=moment: moment) for moment in moments if (outcome := playback.field(moment, held, progress=progress).map(passed)).default_with(bool))
-    return next(found, Error(Fault.of(Reason.ABSENT, f"{reached.within:g} s of {reached.solver}", member=f"{reached.field} over {reached.level:g} above {reached.height:g} m")))
+    def sought(index: int, /) -> Outcome[float] | None:
+        outcome = playback.field(index * take.step, SolverField(solver=reached.solver, field=reached.field), progress=progress).map(passed)
+        return outcome.map(lambda _: index * take.step) if outcome.default_with(bool) else None
+
+    absent = Fault.of(Reason.ABSENT, f"{reached.within:g} s of {reached.solver}", member=f"{reached.field} over {reached.level:g} above {reached.height:g} m")
+    return next(filter(None, map(sought, range(1, math.ceil(reached.within / take.step) + 1))), Error(absent))
 
 
 # --- [GROUNDS]
@@ -244,7 +245,7 @@ def taken(stage: Stage, source: Path, setting: Setting, named: str, take: Take, 
             return combined(identity, pieces).bind(lambda identity, pieces: ledger.write(msgspec.structs.replace(told(identity, digest, runs[0]), captures=tuple(chain.from_iterable(pieces)))))
 
         libraries = filter(None, (stage.effects, runs[0].solvers))
-        identity = accumulated(library.identity for library in libraries).map(lambda hashes: "-".join(held.hex()[:12] for held in hashes))
+        identity = accumulated(library.native.identity for library in libraries).map(lambda hashes: "-".join(held.hex()[:12] for held in hashes))
         return atomic_write(folder, whole).map(lambda path: Clips(subject=setting.name, take=named, manifest=path / MANIFEST, clips=sum(len(run.clips) for run in runs), pictures=take.count))
 
     runs = (

@@ -2,7 +2,7 @@
 
 from enum import auto
 from functools import reduce
-from math import pi, prod, radians
+from math import pi, radians
 from typing import Annotated, Final, override
 
 from expression import Ok
@@ -14,11 +14,11 @@ from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.coordinates import shorter, uv_mapped
 from rasm.compositing.operations.halftones import Dot, screen, separated
 from rasm.compositing.operations.masks import grayscale
-from rasm.compositing.operations.motion import Clock, origin
+from rasm.compositing.operations.motion import RandomPattern
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.nodes.expressions.conditions import menu_switch
-from rasm.nodes.expressions.values import clamp, Component, Expr, Input, math, mix, set_alpha, vector_math
-from rasm.rasters.sampling.noise import Seed, stream
+from rasm.nodes.expressions.values import clamp, Component, Expr, Input, math, mix, vector_math
+from rasm.rasters.sampling.noise import stream
 from rasm.records.faults import Outcome
 from rasm.records.fields import Unit
 from rasm.render.view_layers.passes import PassRequest
@@ -84,10 +84,9 @@ class Halftone(CompositorRecord, frozen=True, kw_only=True):
     paper: Annotated[Input[DisplayColor], msgspec.Meta(description="Paper display color")] = (1.0, 1.0, 1.0, 1.0)
     ink_lift: Annotated[Input[Unit], msgspec.Meta(description="Share of the paper's color that shows through solid ink")] = 0.0
     irregularity: Annotated[Input[Unit], msgspec.Meta(description="Random shift of each dot from its place")] = 0.0
-    seed: Input[Seed] = 0
     mono: Mono = Mono()
     process: Process = Process()
-    redraw: Clock = Clock(speed=0.0)
+    pattern: RandomPattern = RandomPattern(hold=0)
 
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
@@ -98,7 +97,7 @@ class Halftone(CompositorRecord, frozen=True, kw_only=True):
 
         def printed(tone: Expr, instance: int, gain: Input[float], *, phase: Input = (0.0, 0.0, 0.0), scale: Input[float] = 1.0, turn: Input[float] = 0.0) -> Expr:
             """Coverage of one plate."""
-            shuffled = vector_math("FLOOR", origin(self.seed, stream(Halftone), math("FLOOR", self.redraw.time()), instance))
+            shuffled = vector_math("FLOOR", self.pattern.offset(stream(Halftone), instance))
             return screen(
                 centered,
                 vector_math("ADD", shuffled, phase),
@@ -111,7 +110,7 @@ class Halftone(CompositorRecord, frozen=True, kw_only=True):
             )
 
         inked = printed(1.0 - clamp(grayscale(source)), 0, self.mono.dot_gain)
-        single = set_alpha(mix(inked, self.paper, mix(self.ink_lift, self.mono.color, self.paper)), inked)
+        single = mix(inked, self.paper, mix(self.ink_lift, self.mono.color, self.paper))
 
         plates = separated(source, process.black_generation, process.total_ink)
         inks: tuple[tuple[Component, ProcessInk], ...] = (("Red", process.cyan), ("Green", process.magenta), ("Blue", process.yellow), ("Alpha", process.black))
@@ -122,8 +121,8 @@ class Halftone(CompositorRecord, frozen=True, kw_only=True):
 
         coverage = tuple(printed(registered(channel, ink), instance, ink.dot_gain, phase=ink.phase, scale=ink.scale, turn=ink.angle) for instance, (channel, ink) in enumerate(inks))
         overprint = reduce(lambda stock, layer: mix(layer[0], stock, layer[1].color, blend="MULTIPLY"), zip(coverage, (ink for _, ink in inks), strict=True), self.paper)
-        proof = set_alpha(mix(self.ink_lift, overprint, self.paper), 1.0 - prod(1.0 - plate for plate in coverage))
-        shown = menu_switch(process.plate, dict(zip(HalftonePlate, (proof, *(set_alpha(1.0 - plate, plate) for plate in coverage)), strict=True)))
+        proof = mix(self.ink_lift, overprint, self.paper)
+        shown = menu_switch(process.plate, dict(zip(HalftonePlate, (proof, *(1.0 - plate for plate in coverage)), strict=True)))
         return Ok(menu_switch(self.inks, {HalftoneInks.MONO: single, HalftoneInks.PROCESS: shown}))
 
     requested = PassRequest(precise=True)

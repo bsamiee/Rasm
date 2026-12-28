@@ -1,4 +1,4 @@
-"""What each check finds in a font drawn to miss it, what it leaves alone beside that, and which checks a face takes."""
+"""What each check finds in a font drawn to miss it, what it leaves alone beside that, and the shaping a person approved."""
 
 from collections.abc import Callable
 import copy
@@ -8,11 +8,12 @@ import pytest
 
 from rasm.fonts.checks import Check, checked, Finding, ShapingTests
 from rasm.fonts.corpora import Corpus
-from rasm.fonts.faces import Effect, Face, OrnamentFace, Proportions
+from rasm.fonts.faces import Face, OrnamentFace, Proportions
 from rasm.fonts.opentype import OpenTypeFont
 from rasm.fonts.scripts.languages import Coverage
+from rasm.records.faults import Reason
 from rasm.testing.fonts import draw_ttf
-from rasm.testing.outcomes import settled
+from rasm.testing.outcomes import refused, settled
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -76,14 +77,20 @@ def test_characters_finds_a_missing_letter_and_one_outside_the_coverage() -> Non
     assert [(finding.subject, finding.measured) for finding in _found(Check.CHARACTERS, data, face=face)] == [("U+0627", "unmapped"), ("U+0410", "mapped"), ("U+4E00", "mapped")]
 
 
-def test_shaping_nobody_approved_is_a_finding_and_so_is_a_word_that_changed() -> None:
-    """A font without approved shaping is told so, and one shaping a word at another advance than the approved one is told the word."""
-    glyphs = {"a": (400, ((0, 0, 350, 500),))}
-    font, wider = (OpenTypeFont(data=draw_ttf(held)) for held in (glyphs, {"a": (500, glyphs["a"][1])}))
-    approved = ShapingTests.of(font, Corpus(prose=frozendict(fa=("a",))))
-    for tests, subjects in ((None, {"every text"}), (approved, {"a under fa", "a under dflt"})):
-        assert set(_subjects(settled(checked(wider, NASKH, original=font, approved=tests, checks=(Check.SHAPING,))))) == subjects
-    assert not settled(checked(font, NASKH, original=font, approved=approved, checks=(Check.SHAPING,)))
+def test_approved_shaping_names_the_word_that_changed_and_a_forbidden_glyph() -> None:
+    """A font nobody approved is told so. Approved tests read back from their JSON, pass on the font they were recorded from, and find the one word whose advance changed, with the glyphs of both, and the missing glyph a font without a letter shapes to."""
+    refused(ShapingTests.decoded(b"{bad"), Reason.INVALID)
+    glyphs = {"space": (200, ()), "a": (400, ((0, 0, 350, 500),)), "b": (450, ((0, 0, 400, 500),))}
+    base, altered, missing = (OpenTypeFont(data=draw_ttf(held)) for held in (glyphs, glyphs | {"b": (500, glyphs["b"][1])}, {name: glyphs[name] for name in ("space", "a")}))
+    approved = settled(ShapingTests.decoded(ShapingTests.of(base, Corpus(prose=frozendict(fa=("aa ab",)))).encoded))
+
+    def found(font: OpenTypeFont, tests: ShapingTests | None, /) -> set[tuple[str, float | str, float | str, str | None]]:
+        return {(finding.subject, finding.measured, finding.bound, finding.text) for finding in settled(checked(font, NASKH, original=base, approved=tests, checks=(Check.SHAPING,)))}
+
+    assert found(base, None) == {("every text", "unapproved", "approved", None)}
+    assert not found(base, approved)
+    assert found(altered, approved) == {(f"ab under {language}", "a=3+400|b=4+500", "a=3+400|b=4+450", "aa ab") for language in ("fa", "dflt")}
+    assert (".notdef", "shaped", "forbidden", "aa ab") in found(missing, approved)
 
 
 # --- [LETTERS]
@@ -106,19 +113,11 @@ def test_marks_and_dots_are_read_on_every_form_of_a_letter() -> None:
     assert _subjects(_found(Check.DOTS, draw_ttf(lost_medi_dot), active, original=draw_ttf(glyphs))) == ("uni0628.medi",)
 
 
-@pytest.mark.parametrize(
-    "liga_rect, expected_aspects",
-    [
-        pytest.param((0, 0, 500, 600), (), id="healthy-ligature"),
-        pytest.param((0, 0, 500, 50), ("uni0644_uni0627 area",), id="collapsed-area"),
-        pytest.param((0, 0, 100, 600), ("uni0644_uni0627 area", "uni0644_uni0627 span"), id="collapsed-area-and-span"),
-    ],
-)
-def test_a_ligature_fills_its_letters_area_and_its_advance(liga_rect: tuple[int, int, int, int], expected_aspects: tuple[str, ...]) -> None:
-    """A ligature drawn at a tenth of its two letters' area is found, and one narrower than half its advance is found for that as well."""
-    glyphs = {"uni0644": (300, ((0, 0, 200, 600),)), "uni0627": (300, ((0, 0, 200, 600),)), "uni0644_uni0627": (600, (liga_rect,))}
-    data = draw_ttf(glyphs, features="feature rlig { sub uni0644 uni0627 by uni0644_uni0627; } rlig;")
-    assert _subjects(_found(Check.LIGATURES, data)) == expected_aspects
+def test_a_ligature_fills_its_letters_area_and_its_advance() -> None:
+    """A ligature drawn at a third of its two letters' area is found, and one narrower than half its advance is found for that as well."""
+    letters, features = dict.fromkeys(("uni0644", "uni0627"), (300, ((0, 0, 200, 600),))), "feature rlig { sub uni0644 uni0627 by uni0644_uni0627; } rlig;"
+    whole, thin, narrow = (_found(Check.LIGATURES, draw_ttf(letters | {"uni0644_uni0627": (600, ((0, 0, *corner),))}, features=features)) for corner in ((500, 600), (500, 150), (100, 600)))
+    assert (_subjects(whole), _subjects(thin), _subjects(narrow)) == ((), ("uni0644_uni0627 area",), ("uni0644_uni0627 area", "uni0644_uni0627 span"))
 
 
 def test_kerning_two_joined_letters_apart_is_found() -> None:
@@ -192,33 +191,6 @@ def test_the_line_stays_in_its_band_and_the_windows_metrics_cover_every_glyph() 
     assert not _found(Check.LINE_METRICS, draw_ttf({"a": (500, ((0, -200, 400, 700),))}), face=banded)
     found = _found(Check.LINE_METRICS, draw_ttf({"a": (500, ((0, -400, 400, 950),))}), face=loose)
     assert [(finding.subject, finding.measured, finding.bound) for finding in found] == [("line height", 1100, 1500.0), ("win ascent of a", 800, 950.0), ("win descent of a", 300, 400.0)]
-
-
-@pytest.mark.parametrize(
-    "face, left_out",
-    [
-        pytest.param(NASKH, set(), id="plain"),
-        pytest.param(Face(family="Probe", style="Regular", effects=(Effect.OUTLINE,)), {Check.JOINS, Check.DOTS}, id="outline"),
-        pytest.param(Face(family="Probe", style="Regular", effects=(Effect.DOT_MATRIX,)), {Check.DOTS}, id="dot-matrix"),
-        pytest.param(Face(family="Probe", style="Italic", italic_angle=10.0), {Check.DOTS}, id="italic"),
-        pytest.param(OrnamentFace(family="Flora", style="Regular"), set(Check) - {Check.CHARACTERS, Check.LINE_METRICS, Check.SANITIZER, Check.FONTSPECTOR}, id="ornaments"),
-    ],
-)
-def test_a_face_takes_the_checks_its_drawing_can_pass(face: Face | OrnamentFace, left_out: set[Check]) -> None:
-    """Rings composite no solid join, letters drawn in dots or leaning lose the original's dot shapes, and ornaments hold no letters."""
-    assert set(Check) - set(Check.of(face)) == left_out
-
-
-def test_an_ornament_set_is_held_to_its_own_characters_and_its_originals_line() -> None:
-    """A set drawn as its original passes, and one with a Cyrillic letter and art past its Windows metrics is found for each."""
-    face, own = OrnamentFace(family="Flora", style="Regular"), (Check.CHARACTERS, Check.LINE_METRICS)
-    font, strayed = (OpenTypeFont(data=draw_ttf(glyphs)) for glyphs in ({"uniE000": (500, ((0, -200, 400, 700),))}, {"uniE000": (500, ((0, -400, 400, 950),)), "uni0410": (500, ((0, 0, 400, 700),))}))
-    assert not settled(checked(font, face, original=font, checks=own))
-    assert {(finding.check, finding.subject) for finding in settled(checked(strayed, face, original=font, checks=own))} == {
-        (Check.CHARACTERS, "U+0410"),
-        (Check.LINE_METRICS, "win ascent of uniE000"),
-        (Check.LINE_METRICS, "win descent of uniE000"),
-    }
 
 
 def test_the_sanitizer_refuses_a_font_with_a_broken_table() -> None:

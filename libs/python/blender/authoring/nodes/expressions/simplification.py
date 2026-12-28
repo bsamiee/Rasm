@@ -1,6 +1,8 @@
-"""What an expression comes to once constants are computed and terms that decide nothing are left out."""
+"""What an expression comes to once constants are computed and terms that decide nothing are left out, over the values it reads or over others."""
 
 from collections.abc import Callable, Mapping
+from functools import cache
+from graphlib import TopologicalSorter
 from types import MappingProxyType
 from typing import Final
 
@@ -11,6 +13,8 @@ from numpy.typing import NDArray
 
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.expressions.values import broadcast, combine_color, combine_xyz, Expr, Input, math, SCALAR_OPERANDS
+from rasm.records.fields import Identifier
+from rasm.records.iterables import reachable
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -22,6 +26,7 @@ CALCULATIONS: Final[Mapping[object, numpy.ufunc]] = MappingProxyType({
     "CEIL": numpy.ceil,
     "COSINE": numpy.cos,
     "DIVIDE": numpy.divide,
+    "DOT_PRODUCT": numpy.vecdot,
     "EXPONENT": numpy.exp,
     "FLOOR": numpy.floor,
     "GREATER_THAN": numpy.greater,
@@ -31,11 +36,14 @@ CALCULATIONS: Final[Mapping[object, numpy.ufunc]] = MappingProxyType({
     "MULTIPLY": numpy.multiply,
     "POWER": numpy.power,
     "SCALE": numpy.multiply,
+    "SIGN": numpy.sign,
     "SINE": numpy.sin,
     "SQRT": numpy.sqrt,
     "SUBTRACT": numpy.subtract,
 })
 CHANNELS: Final[Mapping[str | int, int]] = MappingProxyType({"X": 0, "Y": 1, "Z": 2, "Red": 0, "Green": 1, "Blue": 2, "Alpha": 3, 0: 0, 1: 1, 2: 2, 3: 3})
+KEEPING_BLACK: Final = frozenset({bpy.types.CompositorNodeBlur, bpy.types.CompositorNodeDisplace, bpy.types.CompositorNodeExposure, bpy.types.CompositorNodeMapUV})
+MEASURING: Final = frozenset({bpy.types.CompositorNodeImageCoordinates, bpy.types.CompositorNodeImageInfo, bpy.types.CompositorNodeRelativeToPixel})
 NEUTRAL: Final[Mapping[numpy.ufunc, float]] = MappingProxyType({numpy.add: 0.0, numpy.divide: 1.0, numpy.multiply: 1.0, numpy.power: 1.0, numpy.subtract: 0.0})
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -51,6 +59,52 @@ def simplified(expr: Expr, /) -> Input:
     """Constant or operand a shader expression comes to by its own terms, else the expression."""
     found = shorter(expr, lambda held: held.inputs, shader=True)
     return expr if found is None else found
+
+
+def substituted(expr: Expr, held: Expr, value: Input, suffix: Identifier, /) -> Input:
+    """What an expression comes to over another value in place of one it reads.
+
+    Returns:
+        A constant, or an expression that shares with the first every node the value does not reach
+        and every node that only measures an image. The others add the suffix to their keys, so that
+        both can stand in one graph. A constant takes no canvas from what it replaced.
+    """
+
+    def followed(node: Expr, address: str | int) -> bool:
+        return address != "Image" or node.kind not in MEASURING
+
+    def sources(node: Expr) -> tuple[Expr, ...]:
+        terms = (term for address, term in node.inputs if isinstance(term, Expr) and followed(node, address))
+        return () if node is held else (*terms, *node.paired.to_list())
+
+    order = tuple(TopologicalSorter({node: sources(node) for node in reachable((expr,), sources)}).static_order())
+
+    def reached(seeds: frozenset[Expr]) -> frozenset[Expr]:
+        """Nodes that read a seed. A zone one of them ends is reached as a whole."""
+
+        @cache
+        def reads(node: Expr) -> bool:
+            return node in seeds or any(map(reads, sources(node)))
+
+        found = frozenset(filter(reads, order))
+        zones = {entry.region for node in found for entry in node.paired.to_list()}
+        opened = frozenset(node for node in order if node.region in zones)
+        return found if opened <= found else reached(seeds | opened)
+
+    changed, region = reached(frozenset({held})), cache(lambda _: object())
+
+    @cache
+    def rebuilt(node: Expr) -> Expr:
+        inputs = ((address, fitted(over(term), input_shape(node, address)) if isinstance(term, Expr) and followed(node, address) else term) for address, term in node.inputs)
+        return msgspec.structs.replace(
+            node, inputs=tuple(inputs), key=node.key.map(lambda key: f"{key}_{suffix}"), kept=(), paired=node.paired.map(rebuilt), region=None if node.region is None else region(node.region)
+        )
+
+    @cache
+    def over(node: Expr) -> Input:
+        return value if node is held else simplified(rebuilt(node)) if node in changed else node
+
+    return tuple(map(over, order))[-1]
 
 
 def shorter(expr: Expr, operands: Inputs, /, *, shader: bool) -> Input:
@@ -96,6 +150,8 @@ def shorter(expr: Expr, operands: Inputs, /, *, shader: bool) -> Input:
         case bpy.types.ShaderNodeMix, "ADD" | "SUBTRACT" | "MULTIPLY" | "DIVIDE" as blend, (factor, a, b) if uniform(factor) == 1.0:
             found = computed(blend, shape, a, b, shader=shader)
             return found if shader or found is a else None
+        case bpy.types.ShaderNodeMix, "MULTIPLY" | "DIVIDE", (factor, a, b) if uniform(a) == 0.0 and spare(factor, shader=shader) and spare(b, shader=shader):
+            return a
         case bpy.types.ShaderNodeSeparateXYZ | bpy.types.ShaderNodeSeparateColor, "RGB", (source,):
             lanes = channels(source)
             found = lanes.pop(CHANNELS[expr.socket], None)
@@ -104,6 +160,10 @@ def shorter(expr: Expr, operands: Inputs, /, *, shader: bool) -> Input:
             lanes = channels(expr)
             numbers = tuple(term for term in (*(lanes.get(index, 0.0) for index in range(3)), lanes.get(3, 1.0)) if isinstance(term, int | float))
             return broadcast(numbers, shape) if len(numbers) == 4 else None
+        case kind, _, _ if kind in KEEPING_BLACK:
+            image, others = inputs.get("Image"), (term for address, term in inputs.items() if address != "Image")
+            lanes = channels(image)
+            return image if all(lanes.get(index) == 0.0 for index in range(3)) and all(spare(term, shader=shader) for term in others) else None
         case _:
             return None
 
@@ -137,7 +197,7 @@ def computed(name: Value, shape: type[bpy.types.NodeSocket], /, *terms: Input, s
             return b
         case (Expr() as a, Expr() as b) if name == "SUBTRACT" and a.occurrence is b.occurrence and a.socket == b.socket and spare(a, shader=shader):
             return broadcast(0.0, shape)
-        case a, b if (name in {"MULTIPLY", "SCALE"} or (name == "DIVIDE" and shape is not bpy.types.NodeSocketColor)) and 0.0 in {uniform(a), uniform(b)}:
+        case a, b if (name in {"DOT_PRODUCT", "MULTIPLY", "SCALE"} or (name == "DIVIDE" and shape is not bpy.types.NodeSocketColor)) and 0.0 in {uniform(a), uniform(b)}:
             return broadcast(0.0, shape) if spare(a, shader=shader) and spare(b, shader=shader) else None
         case _:
             return None
@@ -213,4 +273,4 @@ def uniform(term: Input, /) -> float | None:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["simplified"]
+__all__ = ["simplified", "substituted"]

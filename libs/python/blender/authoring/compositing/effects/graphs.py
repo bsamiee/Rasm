@@ -20,6 +20,7 @@ from rasm.compositing.operations.coordinates import FrameSpace, PixelGrid, uv_ma
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.rna.values import length_scale, Value
+from rasm.nodes.expressions.simplification import substituted
 from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, set_alpha, vector_math
 from rasm.nodes.groups.definitions import group_input, NodeGroup
 from rasm.nodes.interfaces.controls import controls, item_key, replace_controls
@@ -236,7 +237,7 @@ def _built[R: CompositorRecord](effect: CompositorEffect[R], entry: Entry[R], co
 
     def output(key: Identifier, expression: Expr, alpha: Expr, *, association: Identifier) -> Outcome[Expr]:
         converted = Ok(expression) if space is None else matrix(key, space, linear, expression)
-        return converted.map(lambda term: associated_color(association, term, alpha["Alpha"])) if straight else converted
+        return converted.map(lambda term: associated_color(association, term, alpha["Alpha"], black=substituted(term, source, (0.0, 0.0, 0.0, 0.0), "black"))) if straight else converted
 
     def mixing(held: Entry[R], graphed: Expr | ResultOverBase) -> Outcome[Expr]:
         match graphed:

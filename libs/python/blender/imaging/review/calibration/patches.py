@@ -33,7 +33,6 @@ from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.frames import Homography, Quad
 from rasm.records.faults import combined, Fault, Outcome
 from rasm.render.previews.fingerprints import REVISIONS
-from rasm.render.previews.queue import PreviewQueue
 from rasm.review.errors import ReviewReason
 from rasm.review.history import HISTORY
 
@@ -121,7 +120,7 @@ class Charting(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def prerequisites(self) -> tuple[Declaration, ...]:
         """Chart attachment, patch cache, and recorded render sources."""
-        return self.charts, PATCHES, PreviewQueue(), HISTORY
+        return self.charts, PATCHES, REVISIONS, HISTORY
 
     def declarations(self, addon: Addon) -> Declarations:
         """Returns chart views and the cached patch overlay."""

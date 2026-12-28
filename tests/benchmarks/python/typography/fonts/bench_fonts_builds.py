@@ -1,4 +1,4 @@
-"""`rasm.fonts.builds`: a face built from its original through import, every step, its UFO, and ufo2ft compilation."""
+"""`rasm.fonts.builds`: a face built from its original through import, every step, its UFO, and ufo2ft compilation, which a designer waits for after an edit."""
 
 from io import BytesIO
 
@@ -23,8 +23,6 @@ def test_built(benchmark: BenchmarkFixture, probe: tuple[OpenTypeFont, Face], bu
     result = benchmark(run)
     assert result == build.font.data
     with TTFont(BytesIO(result)) as font:
-        cmap = font.getBestCmap()
-        assert cmap is not None
-        assert set(face.coverage.corpus.letters) <= cmap.keys()
-        assert {"GDEF", "GPOS", "GSUB", "STAT"} <= set(font.keys())
-    benchmark.extra_info |= {"digest": digest_bytes(result), "font_bytes": len(result), **traced(run)}
+        assert {*face.coverage.corpus.letters} <= (font.getBestCmap() or {}).keys()
+        assert {"GDEF", "GPOS", "GSUB", "STAT"} <= {*font.keys()}
+    benchmark.extra_info |= {"digest": digest_bytes(result), **traced(run)}

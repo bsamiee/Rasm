@@ -14,7 +14,7 @@ from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.compositing.color import transforms
 from rasm.compositing.color.luts import reloaded, TILES
 from rasm.compositing.color.transform_nodes import transform_nodes
-from rasm.compositing.color.transforms import converted_color
+from rasm.compositing.color.transforms import converted_color, pointwise_color
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, FromFile, Mix
 from rasm.compositing.effects.entries import PlacedEffect
 from rasm.compositing.effects.graphs import GraphInputs
@@ -40,7 +40,8 @@ class ConvertColorspace(CompositorRecord, frozen=True, kw_only=True):
 
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
-        return converted_color("conversion", inputs.config, self.source, self.target, inputs.color)
+        """Encodes straight color. Light at zero alpha keeps its encoding too, so that converting back returns it."""
+        return pointwise_color("conversion_scope", inputs.color, partial(converted_color, "conversion", inputs.config, self.source, self.target))
 
 
 class CompressionLimits(StrEnum):
@@ -141,7 +142,7 @@ def reload_lut(call: Call[EffectForm]) -> Outcome[OperatorResult]:
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-convert_colorspace: Final = CompositorEffect(ConvertColorspace, mix=Mix.STRAIGHT, pointwise=True, synonyms=("colorspace", "color space", "convert", "ocio", "interop", "gamut", "transform"))
+convert_colorspace: Final = CompositorEffect(ConvertColorspace, pointwise=True, synonyms=("colorspace", "color space", "convert", "ocio", "interop", "gamut", "transform"))
 
 gamut_compression: Final = CompositorEffect(
     GamutCompression,

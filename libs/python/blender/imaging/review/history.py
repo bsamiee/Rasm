@@ -1,10 +1,11 @@
 """Render history: stores each render as it finishes, and finds it again from the image or render slot that shows it."""
 
-from collections.abc import Generator
+from collections.abc import Generator, Mapping
 from contextlib import contextmanager, ExitStack
 from dataclasses import dataclass, field
 import datetime
 from functools import partial
+from itertools import starmap
 from pathlib import Path
 from typing import ClassVar, Final, Self
 from uuid import uuid4
@@ -21,11 +22,13 @@ from rasm.addons.icons import PreviewKey, PREVIEWS
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.screens.areas import EditorArea
 from rasm.addons.screens.arrangements import EditorState
-from rasm.addons.screens.image_editor import reveal_render, shown_image
-from rasm.datablocks.ids.blocks import remove_ids, rename_id
+from rasm.addons.screens.image_editor import image_editors, reveal_render, shown_image
+from rasm.datablocks.errors import bpy_call
+from rasm.datablocks.ids.blocks import remove_ids
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.structs import context_member
+from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.image_data.color import display_view
 from rasm.image_data.images import load_image, read_image
@@ -40,8 +43,9 @@ from rasm.records.hashes import content_hash, ContentHash
 from rasm.render.capture.frames import CompletedRender, Consume, picture_hash
 from rasm.render.capture.results import Queued, RENDERS, ResultRead
 from rasm.render.capture.slots import holds_picture, shown_slot
+from rasm.render.delivery.deliverables import FinishedPicture
 from rasm.render.execution.slots import RENDER_HISTORY
-from rasm.render.previews.queue import PreviewFeed, PreviewJob, PreviewPriority, PreviewQueue
+from rasm.render.previews.feeds import PictureFeed, PreviewPriority
 from rasm.review.stored_renders import RenderFiles, RenderOrigin, StoredRender, StoredRenders
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -119,6 +123,11 @@ class RenderHistory:
 
         return shown_image(context.space_data).bind(self._tagged).or_else_with(produced).bind(self.stored.get)
 
+    def latest(self, scene: bpy.types.Scene, /) -> Option[StoredRender]:
+        """Returns the last render of a scene through its camera, made by this session or a queue."""
+        origin = self.origin(scene)
+        return option.of_optional(next((render for render in self.stored.latest(origin) if render.origin.camera_name == origin.camera_name), None))
+
     def displayed(self, context: bpy.types.Context, /) -> Outcome[tuple[bpy.types.Image, CompletedRender]]:
         """Returns the editor's image and its stored render for drawing over it. Commands writing or measuring the picture read `selected`."""
         missing = partial(Fault.of, Reason.ABSENT, context.space_data, member="stored render")
@@ -135,6 +144,18 @@ class RenderHistory:
         missing = partial(Fault.of, Reason.ABSENT, context.space_data, member="stored render")
         same = self.shown(context).to_result_with(missing).bind(confirmed)
         return same.filter_with(bool, lambda _: Fault.of(Reason.UNMET, context.space_data, member="the picture its stored render holds")).bind(lambda _: self.displayed(context))
+
+    def finished(self, render: StoredRender, /) -> FinishedPicture:
+        """Returns a stored render to deliver under the scene, camera, version and frame it was made with."""
+        origin, frame = render.origin, None if render.sample is None else render.sample.frame
+        return FinishedPicture.of(lambda: self.completed(render, PyOpenColorIO.GetCurrentConfig()), scene=origin.scene_name, camera=origin.camera_name, version=origin.version, frame=frame)
+
+    def delivered(self, context: bpy.types.Context, /) -> Outcome[tuple[FinishedPicture, ...]]:
+        """Returns the render an Image Editor shows to deliver, or the latest of the scene from any other editor."""
+        missing = partial(Fault.of, Reason.ABSENT, context.space_data, member="stored render")
+        shown = self.selected(context).bind(lambda _: self.shown(context).to_result_with(missing))
+        latest = shown.or_else_with(lambda faults: context_member(context, bpy.types.Scene).bind(lambda scene: self.latest(scene).to_result_with(lambda: faults)))
+        return latest.map(lambda render: (self.finished(render),))
 
     def image(self, image: bpy.types.Image, config: PyOpenColorIO.Config, /, *, raw: bool = False) -> Outcome[ImageFile]:
         """Reads scene-linear pixels of an image opened from the history or any other, `raw` for a render before its effects."""
@@ -155,7 +176,7 @@ class RenderHistory:
         opened = self.images.acquire(
             self.addon.manifest.id,
             lambda: load_image(self.stored.files(render.key).frame, settings, check_existing=False),
-            fill=lambda image: rename_id(image, render.title).map(lambda _: image),
+            fill=lambda image: bpy_call(image, image.rename, render.title).map(lambda _: image),
             content=render.key,
         )
 
@@ -164,6 +185,21 @@ class RenderHistory:
             return combined(EditorState.of(bpy.types.SpaceImageEditor, {"image": IdName.of(image)}), editor).bind(EditorState.applied).map(lambda _: image)
 
         return opened.bind(shown)
+
+    def follow(self) -> Outcome[None]:
+        """Shows each editor of renders the latest one of the scene in its window, nothing while that scene has none."""
+
+        def followed(at: EditorArea, space: bpy.types.SpaceImageEditor) -> Outcome[object]:
+            with at.override:
+                match self.latest(at.window.scene):
+                    case Some(render) as found:
+                        return Ok(None) if self.shown(bpy.context) == found else self.show(bpy.context, render)
+                    case _:
+                        return write(space, {"image": at.window.scene.render_image})
+
+        held = tuple((at, space) for at in image_editors().areas() if isinstance(space := at.area.spaces.active, bpy.types.SpaceImageEditor))
+        shows = ((at, space) for at, space in held if space.image is not None and (space.image.type == "RENDER_RESULT" or self._tagged(space.image).is_some()))
+        return accumulated(starmap(followed, shows)).map(lambda _: None)
 
     def _tagged(self, image: bpy.types.Image, /) -> Option[ContentHash]:
         return self.images.tag(self.addon.manifest.id, image).bind(lambda mark: option.of_optional(mark.content))
@@ -220,26 +256,31 @@ class RenderHistory:
 
     # --- [SESSION]
 
-    def pictures(self, _addon: Addon, context: bpy.types.Context, /) -> Outcome[tuple[PreviewJob, ...]]:
-        """Returns the gallery pictures that do not match the view or theme, to draw after every other preview."""
+    def pictures(self, context: bpy.types.Context, /) -> Outcome[Mapping[ContentHash, tuple[ContentHash, PreviewKey]]]:
+        """Returns the renders whose gallery picture does not match the view or theme, each with the picture it needs."""
         previews, config = PREVIEWS[self.addon], PyOpenColorIO.GetCurrentConfig()
 
-        def drawn(render: StoredRender, shown: PreviewKey, view: DisplayView) -> Outcome[None]:
-            pixels = read_file(self.stored.files(render.key).picture, config, colorspace=Some(render.space)).bind(lambda file: view.form(config, file.rgba(), file.colorspace))
-            return pixels.bind(lambda plane: previews.written(render.key.hex(), shown, Some(shown.checkered(plane)))).map(lambda _: None)
-
-        def queued(view: DisplayView) -> tuple[PreviewJob, ...]:
+        def stale(view: DisplayView) -> Mapping[ContentHash, tuple[ContentHash, PreviewKey]]:
             shown = PreviewKey.read(content_hash(RenderHistory, view.content_key, config.getCacheID(config.getCurrentContext())))
-            stale = (render for render in self.stored.renders if previews.read(render.key.hex(), shown).is_none())
-            return tuple(PreviewJob(place=render.key, key=shown, rank=PreviewPriority.REST, run=partial(drawn, render, shown, view)) for render in stale)
+            return {render.key: (render.key, shown) for render in self.stored.renders if previews.read(render.key.hex(), shown).is_none()}
 
-        return context_member(context, bpy.types.Scene).map(display_view).map(queued)
+        return context_member(context, bpy.types.Scene).map(display_view).map(stale)
+
+    def draw_picture(self, key: ContentHash, shown: PreviewKey, /) -> Outcome[None]:
+        """Draws the gallery picture of a render through the view of the scene in the window."""
+        previews, config = PREVIEWS[self.addon], PyOpenColorIO.GetCurrentConfig()
+
+        def formed(render: StoredRender, view: DisplayView) -> Outcome[None]:
+            pixels = read_file(self.stored.files(key).picture, config, colorspace=Some(render.space)).bind(lambda file: view.form(config, file.rgba(), file.colorspace))
+            return pixels.bind(lambda plane: previews.written(key.hex(), shown, Some(shown.checkered(plane)))).map(lambda _: None)
+
+        return self.stored.get(key).map(lambda render: context_member(bpy.context, bpy.types.Scene).map(display_view).bind(partial(formed, render))).default_value(Ok(None))
 
     def release(self, gone: frozenset[ContentHash], /) -> Outcome[Option[str]]:
         """Lets go of the icon, image and frame of each render that is gone, and redraws what lists the others."""
         seq.iter(self._opened.__delitem__)(self._opened.keys() & gone)
         images = tuple(image for image, tag in self.images.blocks(self.addon.manifest.id) if tag.content in gone)
-        PreviewQueue.invalidate(self.addon, feed=self.pictures)
+        GALLERY.refresh(self.addon)
         return combined(accumulated(PREVIEWS[self.addon].dropped(key.hex()) for key in gone), remove_ids(images), self.changed.fired()).map(lambda *_: NOTHING)
 
     def renewed(self) -> Self:
@@ -281,13 +322,15 @@ def _history(addon: Addon, /) -> Generator[RenderHistory]:
         changed = scope.enter_context(addon.scheduler.deferred(released, captured=lambda _gone: None))
         history = RenderHistory(addon=addon, stored=StoredRenders(folder=addon.folder / "history", log=addon.log, changed=changed))
         scope.enter_context(ResultRead(capture=history.prepare, codes=True, queued=Queued.STILLS).declarations(addon))
-        scope.enter_context(PreviewFeed(feed=history.pictures).declarations(addon))
         yield history
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-HISTORY: Final = Resource[RenderHistory](made=_history, renewed=RenderHistory.renewed, prerequisites=(RENDER_HISTORY, RENDERS, PREVIEWS, PreviewQueue(), RenderHistory.images))
+GALLERY: Final = PictureFeed[ContentHash, tuple[ContentHash, PreviewKey], None](
+    wanted=lambda addon, context: HISTORY[addon].pictures(context), make=lambda addon, _key, request: HISTORY[addon].draw_picture(*request), rank=lambda _key: PreviewPriority.REST
+)
+HISTORY: Final = Resource[RenderHistory](made=_history, renewed=RenderHistory.renewed, prerequisites=(RENDER_HISTORY, RENDERS, PREVIEWS, GALLERY, RenderHistory.images))
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

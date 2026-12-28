@@ -185,7 +185,7 @@ class Scopes(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     @staticmethod
     def _while[S](addon: Addon, read: Callable[[ScopeSettings], Outcome[Option[S]]], /) -> Outcome[Option[S]]:
-        return context_member(bpy.context, bpy.types.Screen).bind(partial(SETTINGS.read, addon)).bind(read)
+        return SETTINGS.read(addon, bpy.context).bind(read)
 
     def tints(self, addon: Addon, held: ScopeSettings) -> Outcome[Option[tuple[tuple[gpu.types.GPUTexture, Color], ...]]]:
         """Returns the clipping and contour masks a screen has on, each with its color."""

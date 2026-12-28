@@ -18,7 +18,7 @@ from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.blending import Blend
 from rasm.compositing.operations.filters import bilateral
 from rasm.compositing.operations.masks import luminance
-from rasm.compositing.operations.motion import Clock, origin
+from rasm.compositing.operations.motion import Clock, random_offset
 from rasm.compositing.panels.viewers import READ
 from rasm.datablocks.animation.curves import Keyframes, numeric_value, sample
 from rasm.datablocks.evaluation.depsgraph import evaluate_frames, SceneFrame
@@ -60,16 +60,15 @@ class Flicker(CompositorRecord, frozen=True, kw_only=True):
     """Unsteady light over the whole picture, as from a lamp or old film."""
 
     amplitude: Annotated[Input[NonNegative], msgspec.Meta(description="Largest change in stops, brighter or darker", extra={"usual": (0.02, 0.3)})] = 0.05
-    rate: Annotated[Input[NonNegative], msgspec.Meta(description="Changes of the light per clock unit")] = 2.5
     seed: Input[Seed] = 0
-    clock: Clock = Clock(speed=24.0)
+    clock: Clock = Clock(speed=60.0)
 
     requested = PassRequest(precise=True)
 
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
         """Exposes by a noise wave along the clock."""
-        phase = self.clock.time() * self.rate + origin(self.seed, float(stream(Flicker)))["X"]
+        phase = self.clock.time() + random_offset(self.seed, float(stream(Flicker)))["X"]
         wave = Noise(noise_dimensions="1D", scale=1.0).node((0.0, 0.0, 0.0), phase)
         return Ok(exposed(inputs.color, math("MULTIPLY_ADD", wave, 2.0, -1.0) * self.amplitude))
 

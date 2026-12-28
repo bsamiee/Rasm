@@ -247,7 +247,8 @@ class StagedScene:
         """Retains execution flags and temporary native data across all contributing scenes."""
         with self.scope as scope:
             scope.enter_context(staged(*self.sources))
-            seq.iter(lambda scene: unwrap(write(scene.render, {"use_lock_interface": True}, scope=scope)))(self.sources)
+            for scene in self.sources:
+                unwrap(write(scene.render, {"use_lock_interface": True}, scope=scope))
             yield scope
 
     def prefix(self, target: Preparation, path: Path, camera: CameraFrame, /) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
@@ -255,7 +256,8 @@ class StagedScene:
         entry, (nodes, _, _, _) = target
         with ExitStack() as scope, bpy.context.temp_override(scene=self.scene):
             entries = tuple(self.scene.compositor_effects)
-            seq.iter(lambda later: unwrap(write(later, {"enable_for_render": False}, scope=scope)))(entries[entries.index(entry) + 1 :])
+            for later in entries[entries.index(entry) + 1 :]:
+                unwrap(write(later, {"enable_for_render": False}, scope=scope))
             return (
                 self
                 .isolated(scope)

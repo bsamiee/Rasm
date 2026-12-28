@@ -1,8 +1,8 @@
-"""Attributes of a geometry, the fields over them, and fields evaluated as lists and grids."""
+"""Attributes of a geometry, in geometry nodes and in a shader, and fields evaluated as lists and grids."""
 
 from collections.abc import Callable, Mapping
 from types import MappingProxyType
-from typing import Final, TYPE_CHECKING
+from typing import Final, Literal, TYPE_CHECKING
 
 import bpy
 from expression import Some
@@ -42,6 +42,12 @@ def named_attribute(name: Input, socket_type: type[bpy.types.NodeSocket] | None 
     return field if default is None else switch(field.at("Exists", bpy.types.NodeSocketBool), default, field)
 
 
+def shader_attribute(name: str, socket_type: type[bpy.types.NodeSocket] = bpy.types.NodeSocketFloat, /, *, source: Literal["GEOMETRY", "OBJECT", "INSTANCER", "VIEW_LAYER"] = "GEOMETRY") -> Expr:
+    """Reads an attribute of the mesh, the object, its instance or the view layer in a shader, zero where that lacks it."""
+    outputs = {bpy.types.NodeSocketFloat: "Fac", bpy.types.NodeSocketVector: "Vector", bpy.types.NodeSocketColor: "Color"}
+    return Expr(kind=bpy.types.ShaderNodeAttribute, members={"attribute_type": source, "attribute_name": name}, socket=outputs[socket_type], socket_type=socket_type)
+
+
 INDEX: Final = Expr.of(bpy.types.GeometryNodeInputIndex, socket_type=bpy.types.NodeSocketInt, structure_type="FIELD")
 POSITION: Final = named_attribute("position", bpy.types.NodeSocketVector)
 
@@ -79,4 +85,4 @@ def field_to_grid[S: InputRecord](topology: Input, fields: S, /) -> S:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["INDEX", "POSITION", "capture_attribute", "closure_to_list", "field_to_grid", "field_to_list", "named_attribute"]
+__all__ = ["INDEX", "POSITION", "capture_attribute", "closure_to_list", "field_to_grid", "field_to_list", "named_attribute", "shader_attribute"]

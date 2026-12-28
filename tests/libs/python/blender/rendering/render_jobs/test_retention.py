@@ -63,14 +63,13 @@ def test_frames_of_a_queue_inside_anothers_folder_outlast_it(snapshot_queue: Ren
 def test_clear_deletes_a_runs_inventory_and_folder_alone(snapshot_queue: RenderQueue, host: HostCommands) -> None:
     """Clearing a run takes every machine's logs with it and leaves other runs and files standing."""
     file = settled(host.files.record(snapshot_queue))
-    scene, kept = file.path.with_suffix(".blend"), host.files.queue("a" * 32).log("A")
-    scene.write_bytes(b"artist scene")
-    for path in (file.log("A"), file.log("B").with_name("render.log.2026-12-01_12-30-00.2.gz"), kept):
-        path.parent.mkdir(parents=True)
+    beside = file.path.with_suffix(".blend"), host.files.queue("a" * 32).log("A")
+    for path in (*beside, file.log("A"), file.log("B")):
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.touch()
 
     assert host.files.clear(file.key) == Ok(None)
-    assert (file.path.exists(), file.folder.exists(), scene.read_bytes(), kept.is_file()) == (False, False, b"artist scene", True)
+    assert (file.path.exists(), file.folder.exists(), [path.is_file() for path in beside]) == (False, False, [True, True])
 
 
 def test_pruning_offers_the_last_written_run_first_and_leaves_one_a_machine_renders(snapshot_queue: RenderQueue, host: HostCommands) -> None:
@@ -79,7 +78,7 @@ def test_pruning_offers_the_last_written_run_first_and_leaves_one_a_machine_rend
     folder = host.files.path(stale, RunFile.SENT).parent
     folder.mkdir()
     os.utime(folder, (0, 0))
-    offered: list[tuple[str, ...]] = []
+    offered = list[tuple[str, ...]]()
 
     def none(keys: tuple[str, ...]) -> tuple[str, ...]:
         offered.append(keys)
@@ -92,11 +91,10 @@ def test_pruning_offers_the_last_written_run_first_and_leaves_one_a_machine_rend
 
 def test_a_finished_queue_with_more_frames_asks_for_those_alone(snapshot_queue: RenderQueue, host: HostCommands) -> None:
     """The run counts as stopped until someone resumes it."""
-    file = settled(host.files.record(snapshot_queue))
-    tasks = snapshot_queue.tasks()
-    settled(
-        file.progress.update(lambda held: Ok(held.advanced(snapshot_queue, "A", rendered={task: Rendered(frame=task.frame, tile=None, elapsed=timedelta(seconds=1), machine="A") for task in tasks})))
-    )
-    longer = settled(file.edit(lambda held: Ok(msgspec.structs.replace(held, jobs=tuple(msgspec.structs.replace(job, frames=msgspec.structs.replace(job.frames, end=11)) for job in held.jobs)))))
+    file, (job,) = settled(host.files.record(snapshot_queue)), snapshot_queue.jobs
+    finished = {task: Rendered(frame=task.frame, tile=None, elapsed=timedelta(seconds=1), machine="A") for task in snapshot_queue.tasks()}
+    assert settled(file.progress.update(lambda held: Ok(held.advanced(snapshot_queue, "A", rendered=finished)))).after.ending is Ending.SUCCEEDED
+    longer = msgspec.structs.replace(snapshot_queue, jobs=(msgspec.structs.replace(job, frames=msgspec.structs.replace(job.frames, end=11)),))
+    settled(file.edit(lambda _held: Ok(longer)))
     progress = settled(file.progress.read())
     assert (progress.ending, [task.frame for task in progress.remaining(longer)]) == (None, [11])

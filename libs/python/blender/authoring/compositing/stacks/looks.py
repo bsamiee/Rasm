@@ -10,7 +10,6 @@ from typing import Final, final, Self
 
 import bpy
 from expression import Error, Ok
-from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 import numpy
@@ -62,14 +61,14 @@ class Look[T: LayerStack | StackLayer | Entry](msgspec.Struct, frozen=True, kw_o
         return cls(content=content, working_space=bpy.data.colorspace.working_space_interop_id)
 
     @staticmethod
-    def form(catalog: EffectCatalog, content: type[T], /) -> GenericAlias:
-        """Returns the type a decoder reads a look of a catalog's effects as."""
-        return GenericAlias(Look, (GenericAlias(content, (catalog.form,)),))
+    def decoder[C: LayerStack | StackLayer | Entry](catalog: EffectCatalog, content: type[C], /) -> "msgspec.json.Decoder[Look[C]]":
+        """Returns the decoder of looks over a catalog's effects, which presets take as it is."""
+        return msgspec.json.Decoder(GenericAlias(Look, (GenericAlias(content, (catalog.form,)),)))
 
-    @classmethod
-    def decode(cls, raw: bytes, catalog: EffectCatalog, content: type[T], /) -> Outcome[Self]:
+    @staticmethod
+    def decode[C: LayerStack | StackLayer | Entry](raw: bytes, catalog: EffectCatalog, content: type[C], /) -> "Outcome[Look[C]]":
         """Reads the JSON `encode` wrote, a fault for text no look of these effects has."""
-        return catch(msgspec.json.Decoder(cls.form(catalog, content)).decode, exception=msgspec.DecodeError)(raw).map_error(partial(Fault.of, Reason.UNREADABLE, cls))
+        return catch(Look.decoder(catalog, content).decode, exception=msgspec.DecodeError)(raw).map_error(partial(Fault.of, Reason.UNREADABLE, Look))
 
     def encode(self) -> bytes:
         """Writes the look as JSON that a caller can put inside a file of its own."""
@@ -140,7 +139,8 @@ def _graded(
         scene, camera = bpy.data.scenes.new(PICTURE), bpy.data.objects.new(PICTURE, bpy.data.cameras.new(PICTURE))
         scene.collection.objects.link(camera)
         scene.view_layers[0].name = names[0]
-        seq.iter(scene.view_layers.new)(names[1:])
+        for name in names[1:]:
+            scene.view_layers.new(name)
         settings: dict[str, Value | BpyStruct] = {
             "camera": camera,
             "frame_current": frame,

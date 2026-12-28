@@ -1,32 +1,25 @@
-"""Light linking of the active object in panels, with Blender's own collection editor."""
+"""Unlinking the selected objects from a light, in the menus beside Blender's lists of what it lights and what casts its shadows."""
 
-from functools import partial
-from types import MappingProxyType
-from typing import Annotated, Final
+from typing import Annotated
 
+from bl_ui.properties_object import OBJECT_MT_light_linking_context_menu, OBJECT_MT_shadow_linking_context_menu
 import bpy
 from expression import Ok
 import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button
-from rasm.addons.layout.items import Layout
+from rasm.addons.menus import Append
 from rasm.addons.operators.calls import OperatorCall
-from rasm.addons.operators.operator import Call, Draw, Operator
+from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.registration.declarations import Declarations
 from rasm.datablocks.ids.scopes import active_object
 from rasm.datablocks.objects.collections import change_members
-from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
-from rasm.datablocks.rna.structs import BpyStruct, context_member, struct_at
-from rasm.lights.linking import BLOCKERS, LINK_SETS, LINK_STATE, RECEIVERS
-from rasm.lights.panels.lists import active_item
+from rasm.datablocks.rna.structs import context_member, struct_at
+from rasm.lights.linking import BLOCKERS, LINK_SETS, RECEIVERS
 from rasm.records.faults import Outcome
-
-# --- [VALUES] ---------------------------------------------------------------------------
-
-LINKERS: Final = MappingProxyType({RECEIVERS: bpy.ops.object.light_linking_receivers_link, BLOCKERS: bpy.ops.object.light_linking_blockers_link})
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -35,33 +28,18 @@ class Unlinking(bpy.types.PropertyGroup):
     """Linking set the selected objects leave."""
 
     collection: Annotated[
-        str, bpy.props.EnumProperty(name="Set", description="Light or shadow linking set", items=enum_items((link.prop.identifier, link.prop.name, link.prop.description) for link in LINKERS))
+        str, bpy.props.EnumProperty(name="Set", description="Light or shadow linking set", items=enum_items((link.prop.identifier, link.prop.name, link.prop.description) for link in LINK_SETS))
     ]
 
 
 class LightLinks(msgspec.Struct, frozen=True, kw_only=True):
-    """Receiver and blocker sets of the active object, each with buttons that link and unlink the selected ones."""
-
-    sets: tuple[Descriptor, ...] = (RECEIVERS, BLOCKERS)
-
-    def declarations(self, _addon: Addon) -> Declarations:
-        """Returns set ownerships and the unlink operator."""
-        return *(LINK_SETS[link] for link in self.sets), light_linking_unlink
-
-    def drawn(self, addon: Addon, /) -> Outcome[Draw[BpyStruct]]:
-        """Returns the draw of every set, one under the other."""
-        return Layout(*(partial(self._draw_set, link) for link in self.sets)).drawn(addon)
+    """Command that unlinks what is selected, in Blender's menu of each linking set."""
 
     @staticmethod
-    def _draw_set(link: Descriptor, layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, addon: Addon) -> None:
-        """Draws the collection of a set on the active object beside the buttons that link and unlink the selected ones."""
-        for emitter in active_item(addon, context).to_list():
-            row = layout.row()
-            row.column().template_light_linking_collection(row, emitter.light_linking, link.prop.identifier)
-            buttons = row.column(align=True)
-            Button(OperatorCall(LINKERS[link], {LINK_STATE.prop.identifier: LINK_STATE.prop.default}), text="", icon="ADD").draw(buttons, context, addon)
-            Button(bpy.ops.object.light_linking_unlink_from_collection, text="", icon="REMOVE").draw(buttons, context, addon)
-            Button(OperatorCall(light_linking_unlink, {"collection": link.prop.identifier})).draw(buttons, context, addon)
+    def declarations(_addon: Addon) -> Declarations:
+        """Returns set ownerships and the menu entries."""
+        menus = ((RECEIVERS, OBJECT_MT_light_linking_context_menu), (BLOCKERS, OBJECT_MT_shadow_linking_context_menu))
+        return (*LINK_SETS.values(), *(Append(target=menu, items=(Button(OperatorCall(light_linking_unlink, {"collection": link.prop.identifier}), text="Unlink Selected"),)) for link, menu in menus))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

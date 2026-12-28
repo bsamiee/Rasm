@@ -4,7 +4,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import bpy
-from expression import NOTHING, Some
+from expression import Error, NOTHING, Ok, Some
 
 from rasm.blender_host.addons import Registered
 from rasm.blender_host.plugin import BlendFile
@@ -13,8 +13,12 @@ from rasm.datablocks.ids.blocks import remove_ids
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.ids.references import IdName, IdReference
 from rasm.datablocks.ids.scopes import Scenes
-from rasm.records.faults import Outcome, Reason
+from rasm.records.faults import Fault, Outcome, Reason
 from rasm.testing.outcomes import refused, settled
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+CHARACTERS = Ownership(kind=bpy.types.Collection, key="character", persistence=Persistence.USED, single=False)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -22,6 +26,30 @@ from rasm.testing.outcomes import refused, settled
 def new_world(name: str) -> Outcome[bpy.types.World]:
     """Make a world Blender names itself when the name is taken."""
     return bpy_call(name, bpy.data.worlds.new, name)
+
+
+def saved_cast(names: tuple[str, ...], detached_library: Callable[[], Path]) -> Path:
+    """Save a character of one object for each name, tagged in its own file, and open an empty one."""
+    for name in names:
+        held = settled(CHARACTERS.adopt("studio", bpy.data.collections.new(name)))
+        held.objects.link(bpy.data.objects.new(f"{name} body", bpy.data.meshes.new(name)))
+        held.use_fake_user = True
+    return detached_library()
+
+
+def character(name: str, path: Path) -> bpy.types.Collection:
+    """Link a character and override it with all it holds."""
+    assert bpy.ops.wm.link(directory=f"{path}/Collection/", filename=name) == {"FINISHED"}
+    shot = bpy.context.scene
+    assert shot is not None
+    made = bpy.data.collections[name, str(path)].override_hierarchy_create(shot, shot.view_layers[0])
+    assert isinstance(made, bpy.types.Collection)
+    return made
+
+
+def bodies() -> list[str]:
+    """Name what each override in the file is of."""
+    return sorted(item.override_library.reference.name for item in bpy.data.objects if item.override_library is not None and item.override_library.reference is not None)
 
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -121,9 +149,10 @@ def test_a_replacement_takes_name_tag_and_users_or_changes_nothing(scene: bpy.ty
     worlds = Ownership(kind=bpy.types.World, key="sky", persistence=Persistence.FAKE_USER)
     original = settled(worlds.acquire("studio", lambda: new_world("Sky")))
     scene.world = original
-    refused(worlds.replace("studio", settled(new_world("Hand made")), lambda: new_world("Fresh")), Reason.ABSENT)
+    refused(worlds.replace("studio", {original: lambda: new_world("Fresh"), settled(new_world("Hand made")): lambda: new_world("Fresh")}), Reason.ABSENT)
+    assert (original.name, scene.world) == ("Sky", original)
 
-    replaced = settled(worlds.replace("studio", original, lambda: new_world("Fresh")))
+    (replaced,) = settled(worlds.replace("studio", {original: lambda: new_world("Fresh")}))
     assert (replaced.name, scene.world, worlds.find("studio")) == ("Sky", replaced, Some(replaced))
     assert {world.name for world in bpy.data.worlds} == {"Hand made", "Sky"}
 
@@ -131,37 +160,46 @@ def test_a_replacement_takes_name_tag_and_users_or_changes_nothing(scene: bpy.ty
     settled(new_world("Sky"))
     assert bpy.ops.wm.link(directory=f"{path}/World/", filename="Sky") == {"FINISHED"}
     assert worlds.find("studio") == NOTHING
-    refused(worlds.replace("studio", bpy.data.worlds["Sky", str(path)], lambda: new_world("Fresh")), BlenderReason.TAKEN)
+    refused(worlds.replace("studio", {bpy.data.worlds["Sky", str(path)]: lambda: new_world("Fresh")}), BlenderReason.TAKEN)
     assert "Fresh" not in bpy.data.worlds
 
 
-def test_an_override_stays_owned_through_a_library_reload(scene: bpy.types.Scene, detached_library: Callable[[], Path]) -> None:
+def test_an_override_stays_owned_through_a_library_reload_a_rename_and_once_it_is_local(detached_library: Callable[[], Path]) -> None:
     """Blender rebuilds overrides from the library, without a property the library lacks and with every one it has, so a person's own override of a tagged character is never the tool's."""
-    characters = Ownership(kind=bpy.types.Collection, key="character", persistence=Persistence.USED)
-    walker = settled(characters.acquire("studio", lambda: bpy_call("Walker", bpy.data.collections.new, "Walker")))
-    walker.objects.link(bpy.data.objects.new("Body", bpy.data.meshes.new("Body")))
-    scene.collection.children.link(walker)
-    path = detached_library()
-    assert bpy.ops.wm.link(directory=f"{path}/Collection/", filename="Walker") == {"FINISHED"}
-    linked = bpy.data.collections["Walker", str(path)]
-    shot = bpy.context.scene
-    assert shot is not None
-    assert linked.library is not None
-    assert characters.blocks("studio") == ()
-
-    own, other = (linked.override_hierarchy_create(shot, shot.view_layers[0]) for _ in range(2))
-    assert isinstance(own, bpy.types.Collection)
-    assert isinstance(other, bpy.types.Collection)
+    path = saved_cast(("Walker",), detached_library)
+    own, other = character("Walker", path), character("Walker", path)
+    assert CHARACTERS.blocks("studio") == ()
+    settled(CHARACTERS.adopt("studio", own, slot=7))
     own.name, other.name = "Tool", "Person"
-    settled(characters.adopt("studio", own, source=shot))
 
-    linked.library.reload()
+    bpy.data.libraries[0].reload()
 
-    ((kept, tag),) = characters.blocks("studio")
-    assert (kept.name, tag.source) == ("Tool", shot)
-    settled(characters.remove("studio"))
-    assert {collection.name for collection in bpy.data.collections if collection.library is None} == {"Person"}
-    assert len([item for item in bpy.data.objects if item.override_library is not None]) == 1
+    ((kept, tag),) = CHARACTERS.blocks("studio")
+    assert (kept.name, tag.slot, CHARACTERS.tag("studio", kept)) == ("Tool", 7, Some(tag))
+    kept.make_local()
+    assert CHARACTERS.tag("studio", kept) == Some(tag)
+    assert CHARACTERS.blocks("studio") == ((kept, tag),)
+
+
+def test_characters_change_costume_together_and_one_purpose_goes_alone(detached_library: Callable[[], Path]) -> None:
+    """Blender takes an override out without the objects it made for it. A swap that is refused puts every character back, and one that is done leaves nothing of the old ones."""
+    path = saved_cast(("Walker", "Guest"), detached_library)
+    seats = Ownership(kind=bpy.types.Collection, key="seat", persistence=Persistence.USED)
+    walkers = tuple(settled(CHARACTERS.adopt("studio", character("Walker", path), slot=slot)) for slot in range(2))
+    seated = settled(seats.adopt("studio", character("Walker", path)))
+    before = [(held.name, tag.slot) for held, tag in CHARACTERS.blocks("studio")]
+
+    refused(CHARACTERS.replace("studio", {walkers[0]: lambda: Ok(character("Guest", path)), walkers[1]: lambda: Error(Fault.of(Reason.ABSENT, "costume"))}), Reason.ABSENT)
+    assert bodies() == ["Walker body"] * 3
+    assert [(held.name, tag.slot) for held, tag in CHARACTERS.blocks("studio")] == before
+
+    settled(CHARACTERS.replace("studio", dict.fromkeys(walkers, lambda: Ok(character("Guest", path)))))
+    assert bodies() == ["Guest body", "Guest body", "Walker body"]
+    assert [(held.name, tag.slot) for held, tag in CHARACTERS.blocks("studio")] == before
+
+    settled(CHARACTERS.remove("studio"))
+    assert bodies() == ["Walker body"]
+    assert [held for held, _ in seats.blocks("studio")] == [seated]
 
 
 def test_an_appended_scene_reuses_the_world_this_file_owns(registered: Registered, scene: bpy.types.Scene, detached_library: Callable[[], Path]) -> None:

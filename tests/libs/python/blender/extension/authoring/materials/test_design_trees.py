@@ -42,7 +42,7 @@ def library(tmp_path_factory: pytest.TempPathFactory) -> MaterialLibrary:
     built = material_library()
     if built is None:
         pytest.skip("No native material library is built here")
-    return settled(MaterialLibrary.open(*built, archives=tmp_path_factory.mktemp("archives")))
+    return settled(MaterialLibrary.open(path=built, archives=tmp_path_factory.mktemp("archives")))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -50,7 +50,9 @@ def library(tmp_path_factory: pytest.TempPathFactory) -> MaterialLibrary:
 
 def measured(listing: Listing) -> tuple[Stage, str]:
     """Find a stage that forms a substance, and a length of it that can follow a field."""
-    return next((stage, control.path) for stage in listing.formations if stage.role is Role.SUBSTANCE for control in stage.controls if control.code == "m" and control.varies and control.lanes == 1)
+    return next(
+        (stage, control.path) for stage in listing.stages.values() if stage.role is Role.SUBSTANCE for control in stage.controls if control.code == "m" and control.varies and control.lanes == 1
+    )
 
 
 def shared_field(tree: DesignTree, name: str, value: float) -> StageNode:

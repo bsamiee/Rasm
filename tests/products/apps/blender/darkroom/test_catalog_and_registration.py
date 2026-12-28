@@ -103,11 +103,11 @@ def test_a_tone_mapper_takes_over_the_place_and_the_keyed_opacity_of_the_one_bef
     effects = place_effect.on(camera_scene)
     exposure = place_effect(camera_scene, extension.module("rasm.compositing.effects.color.exposure").exposure)
     first = place_effect(camera_scene, neutral, values={"blend_opacity": 0.4})
-    settled(place_effect.held(first).input(lambda entry: entry.blend.opacity)).keyframe_insert("value", frame=1)
+    settled(place_effect.held(first).input("blend_opacity")).keyframe_insert("value", frame=1)
     index = camera_scene.compositor_effects.find(first.name)
 
     for effect in (candidate for candidate in extension.module("catalog").tones if candidate is not neutral):
-        opacity = settled(place_effect.held(place_effect(camera_scene, effect)).input(lambda entry: entry.blend.opacity))
+        opacity = settled(place_effect.held(place_effect(camera_scene, effect)).input("blend_opacity"))
         entries = tuple(held for tone in extension.module("catalog").tones for held in effects.entries(tone))
         assert [camera_scene.compositor_effects.find(held.owner.name) for held in entries] == [index], effect.kind
         assert settled(numeric_value(opacity, "value")) == pytest.approx(0.4, abs=1e-6), effect.kind

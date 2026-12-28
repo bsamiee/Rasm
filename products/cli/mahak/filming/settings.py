@@ -224,7 +224,7 @@ class Take(Stated, frozen=True, kw_only=True):
     def behind(self, camera: Camera, piece: int, /) -> Mapping[str, Ground]:
         """What stands behind a camera in one run, counted from 1, by key."""
         held = {**self.grounds, **camera.grounds}
-        return {name: ground[(piece - 1) % len(ground)] if isinstance(ground, tuple) else ground for name, ground in held.items()}
+        return {name: ground if isinstance(ground, int | float | str | Footage) else ground[(piece - 1) % len(ground)] for name, ground in held.items()}
 
 
 class Setting(Stated, frozen=True, kw_only=True):
@@ -238,7 +238,7 @@ class Setting(Stated, frozen=True, kw_only=True):
 
     name: Name
     medium: Medium
-    scene: dict[str, object]
+    scene: Mapping[str, object]
     takes: Annotated[Mapping[str, Take], msgspec.Meta(min_length=1)]
     waits: str = ""
     measured: Mapping[str, object] = {}
@@ -264,7 +264,7 @@ def filled(values: Mapping[str, object], supplies: Mapping[str, Outcome[object]]
             case {"layer": str(name)}:
                 return Ok({**value, "layer": f"{clip}/{name}"})
             case dict():
-                return filled(value, supplies, place, clip)
+                return converted_value(dict[str, object], place, value).bind(lambda members: filled(members, supplies, place, clip))
             case list() | tuple():
                 return accumulated(supplied(part, f"{place}[{index}]") for index, part in enumerate(value))
             case _:

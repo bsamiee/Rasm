@@ -9,6 +9,7 @@ from expression import Error, NOTHING, Ok, option
 from rasm.addons.operators.dialogs import Popup
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
+from rasm.bindings.listing import named
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.conditions import ACTIVE_OBJECT, Condition
 from rasm.datablocks.rna.structs import BpyStruct
@@ -23,7 +24,7 @@ from rasm.records.names import label
 from rasm.records.transactions import commit
 from rasm.textures.materials.designs import Design
 from rasm.textures.materials.library import MaterialLibrary
-from rasm.textures.materials.listing import Listing, named, Role
+from rasm.textures.materials.listing import Listing, Role
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

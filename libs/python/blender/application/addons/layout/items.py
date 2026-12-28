@@ -3,18 +3,16 @@
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, KW_ONLY
 from functools import partial
-from pathlib import Path
 from typing import Final, Literal, Protocol, runtime_checkable, TYPE_CHECKING, TypedDict, Unpack
 
 import bpy
-from expression import Error, Ok, Option, option, Some
+from expression import Error, Ok, Option, Some
 from expression.extra.result import catch
 
 from rasm.addons.addon import Addon
-from rasm.addons.icons import Icon, icon_declarations, icon_value, IconValue
+from rasm.addons.icons import Icon, icon_declarations, IconKeywords, LayoutIcon
 from rasm.addons.operators.operator import documented, Draw
 from rasm.addons.registration.declarations import Declaration, Declarations, declared_by
-from rasm.addons.theme import CLEAR, label_color, WidgetRole
 from rasm.datablocks.errors import report
 from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.structs import BpyStruct
@@ -149,47 +147,6 @@ class Layout:
 # --- [TEXT]
 
 
-class IconKeywords(TypedDict, total=False):
-    """Icon argument of a layout function."""
-
-    icon: "rna_enums.IconItems"
-    icon_value: int
-
-
-@dataclass(frozen=True, slots=True)
-class LayoutIcon:
-    """Icon resolved for one extension and tinted for the control showing it."""
-
-    source: Icon | None
-    value: IconValue | None = None
-
-    @staticmethod
-    def of(addon: Addon, source: Icon | None, /) -> "Outcome[LayoutIcon]":
-        """Resolves the icon, refusing a name Blender lacks or a file the package lacks."""
-        return icon_value(addon, option.of_optional(source)).map(lambda value: LayoutIcon(source, value.to_optional()))
-
-    @property
-    def name(self) -> "rna_enums.IconItems":
-        """Built-in icon for a layout function that takes a name alone, `NONE` for a packaged icon or a data-block."""
-        match self.source:
-            case None | Path() | bpy.types.ID():
-                return "NONE"
-            case name:
-                return name
-
-    def keywords(self, layout: bpy.types.UILayout, context: bpy.types.Context, widget: WidgetRole | None = None, /, *, selected: bool = False) -> IconKeywords:
-        """Keyword showing the icon, a packaged one in the text color of its widget."""
-        match self.source, self.value:
-            case str(), _:
-                return {"icon": self.name}
-            case _, None:
-                return {}
-            case Path(), tinted:
-                return {"icon_value": tinted(label_color(context, layout.emboss, option.of_optional(widget), selected=selected))}
-            case _, value:
-                return {"icon_value": value(CLEAR)}
-
-
 @dataclass(frozen=True, slots=True)
 class Label:
     """Text wrapped to the region's width, or a text or lines read each redraw and drawn untranslated.
@@ -210,7 +167,7 @@ class Label:
     @property
     def prerequisites(self) -> tuple[Declaration, ...]:
         """Packaged icon the text sits beside."""
-        return icon_declarations(option.of_optional(self.icon))
+        return icon_declarations(self.icon)
 
     def drawn(self, addon: Addon, /) -> Outcome[Draw[BpyStruct]]:
         """Resolves the icon once."""

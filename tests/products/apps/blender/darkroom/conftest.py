@@ -50,7 +50,7 @@ def prepare_effect(extension: Extension, addon: Addon, ocio_config: PyOpenColorI
 @pytest.fixture
 def prepare_queue(extension: Extension, addon: Addon, tmp_path: Path) -> Iterator[Callable[[Path, RenderScope, RunSettings], tuple[RenderQueue, Run, HostCommands]]]:
     """Owns the preference mutations and preparation subprocess for one case."""
-    row = extension.module("render.queue").batch
+    row = extension.module("queue").batch
     dispatcher = settled(row.bound(addon))
     run_type: type[Run] = extension.vendored(Run)
     preferences = bpy.context.preferences

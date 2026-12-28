@@ -166,7 +166,7 @@ def mixback() -> Outcome[NodeGroup]:
         group_input(MODE),
         {item: mix(1.0, background, foreground, blend=formula.identifier, socket_type=bpy.types.NodeSocketColor) for formula, item in zip(FORMULAS.enum_items, MODE.items, strict=True)},
     )
-    covered = set_alpha(set_alpha(mix(base["Alpha"], foreground, pure), 1.0), result["Alpha"], mask=True)
+    covered = mix(base["Alpha"], result, set_alpha(set_alpha(pure, 1.0), result["Alpha"], mask=True))
     mixed_result = switch(pure.at(MIX), covered, result)
     interface = Interface(inputs=(MIX_BASE, MIX_RESULT, MODE, MIX_WEIGHT), outputs=(COLOR_INPUT,))
     return NodeGroup.of("mixback", interface, {COLOR_INPUT.key: mix(group_input(MIX_WEIGHT), base, mixed_result)}, bpy.types.CompositorNodeTree, name="Mix Back")

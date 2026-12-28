@@ -122,6 +122,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     icon: Icon
     frames: Frames
     view: Callable[[Addon, bpy.types.Scene], Outcome[DisplayView]] = lambda _addon, scene: Ok(display_view(scene))
+    follow_scene: bool = False
     limit: int = 1 << 30
     tint: int = 2048
     gates: tuple[Threshold, ...] = (
@@ -171,7 +172,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def browsed(self, addon: Addon, context: bpy.types.Context) -> Outcome[Browsing]:
         """Returns the window manager's browser."""
-        return combined(self.browsing.bound(addon), context_member(context, bpy.types.WindowManager)).map(lambda bound, window_manager: bound.struct(window_manager))
+        return self.browsing.read(addon, context)
 
     def chosen(self, addon: Addon, context: bpy.types.Context) -> Outcome[StoredRender]:
         """Returns the stored render the gallery shows and every command reads: the last of the shown one's camera before it, or the picked one."""
@@ -459,6 +460,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             self.compare,
             Subscription(self.compare.settings, ("mode",), refreshed),
             Subscription(self.browsing, None, refreshed),
+            *((Subscription(bpy.types.Window, ("scene",), HISTORY[addon].follow),) if self.follow_scene else ()),
             Overlay(area=image_editors(self.compare.shown), read=partial(self.difference, addon), draw=draw_masks, draw_type="POST_VIEW", triggers=(self.changes.changed(addon),)),
         )
 

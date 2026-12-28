@@ -118,13 +118,11 @@ class UIList[Item: BpyStruct = BpyStruct](Keyed, frozen=True, kw_only=True):
             for place in collection.at(context, data).to_list():
                 items = getattr(*place)
                 index = region_index(context, name, list_id(place)).map(read_index) if active is None else active.at(context, data).map(lambda held: getattr(*held))
-                match index.to_optional():
-                    case int(slot) if len(items) and (active is None or 0 <= slot < len(items)):
-                        return (items[min(max(slot, 0), len(items) - 1)],)
-                    case bpy.types.bpy_struct() as item:
-                        return (item,)
-                    case _:
-                        pass
+                chosen: int | BpyStruct | None = index.to_optional()
+                if isinstance(chosen, bpy.types.bpy_struct):
+                    return (chosen,)
+                if chosen is not None and len(items) and (active is None or 0 <= chosen < len(items)):
+                    return (items[min(max(chosen, 0), len(items) - 1)],)
             return ()
 
         return combined(self.collection.resolved(addon, bpy.types.CollectionProperty), self._active(addon)).map(lambda collection, active: partial(read, collection, active))
@@ -322,8 +320,9 @@ class UIList[Item: BpyStruct = BpyStruct](Keyed, frozen=True, kw_only=True):
             return (Ok(items.move(source, end)) if self.move is None else self.move(addon, context, source, end)).map(lambda _: write_index(index, rows()[target]))
 
         def began(context: bpy.types.Context, _travel: Travel) -> Outcome[_Drag]:
-            ui, owner, active, member = context.ui_list, *(getattr(context, f"{name}{part}", None) for part in ("", "_active", "_index"))
-            index = region_index(context, name, "" if ui is None else ui.list_id).to_optional() if active is None else (active, member)
+            ui, owner, active = context.ui_list, getattr(context, name, None), getattr(context, f"{name}_active", None)
+            stored: Index | None = None if active is None else (active, str(getattr(context, f"{name}_index")))
+            index = region_index(context, name, "" if ui is None else ui.list_id).to_optional() if stored is None else stored
             if ui is None or owner is None or index is None:
                 return Error(Fault.of(Reason.ABSENT, "bpy.context", member="ui_list"))
             items = getattr(owner, prop.identifier)

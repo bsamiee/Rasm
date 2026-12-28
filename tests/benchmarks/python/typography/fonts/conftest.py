@@ -1,11 +1,11 @@
-"""Text Naskh and Persian probe faces, contextual forms, lam-alef ligature, and shaping corpora for the font benchmarks."""
+"""Persian probe face with contextual forms and a lam-alef ligature, and its build."""
 
 import pytest
 
 from rasm.fonts.builds import Build, built
 from rasm.fonts.corpora import Corpus
 from rasm.fonts.faces import Face
-from rasm.fonts.opentype import GlyphRun, OpenTypeFont
+from rasm.fonts.opentype import OpenTypeFont
 from rasm.fonts.scripts.languages import Coverage, Script
 from rasm.testing.fonts import probe_font
 from rasm.testing.outcomes import settled
@@ -15,24 +15,6 @@ from rasm.testing.outcomes import settled
 _WORDS = ("کتاب", "باران", "معلم", "تابلو", "جهان", "سلام", "نگاه", "پیچید")
 
 # --- [FIXTURES] -------------------------------------------------------------------------
-
-
-@pytest.fixture(scope="session")
-def naskh(pytestconfig: pytest.Config) -> OpenTypeFont:
-    """Bawwab Regular, the real Text Naskh original for shaping and geometry."""
-    return OpenTypeFont(data=(pytestconfig.rootpath / "assets/fonts/perso-arabic/naskh/Bawwab/Bawwab-Regular.ttf").read_bytes())
-
-
-@pytest.fixture(scope="session")
-def naskh_texts() -> tuple[tuple[str, str], ...]:
-    """Every line of the Persian and Arabic texts with the language it is written in."""
-    return tuple((text, language.tag) for language in Coverage().languages for text in language.corpus.lines)
-
-
-@pytest.fixture(scope="session")
-def naskh_runs(naskh: OpenTypeFont, naskh_texts: tuple[tuple[str, str], ...]) -> tuple[GlyphRun, ...]:
-    """Shape the corpus before outline workloads start."""
-    return tuple(naskh.shaped(text, language=language) for text, language in naskh_texts)
 
 
 @pytest.fixture(scope="session")

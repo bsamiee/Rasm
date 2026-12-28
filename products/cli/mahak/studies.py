@@ -1,6 +1,5 @@
 """Studies: comparisons kept by a name, each taken from the words that name its sides to a recorded grade."""
 
-from collections import ChainMap
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 import copy
 from dataclasses import dataclass, field, fields, replace
@@ -92,7 +91,7 @@ class Settings:
         return replace(
             self,
             reference=None if self.reference is None else _lasting(self.reference),
-            judge=tuple(self.judge),
+            judge=(*self.judge,),
             sources=replace(sources, library=tuple(map(_placed, sources.library)), source=None if sources.source is None else _placed(sources.source)),
         )
 
@@ -129,7 +128,7 @@ class Study(msgspec.Struct, frozen=True, kw_only=True):
                 case Some(own):
                     judges = settings.judge if isinstance(settings.judge, Typed) or not called else own.settings.judge or settings.judge
                     base = typed.settings if candidates else _over(own.settings, typed.settings)
-                    return Ok(cls(name=own.name, candidates=typed.candidates or own.candidates, settings=replace(base, judge=tuple(judges))))
+                    return Ok(cls(name=own.name, candidates=typed.candidates or own.candidates, settings=replace(base, judge=(*judges,))))
                 case _ if candidates:
                     return Ok(typed)
                 case _:
@@ -173,10 +172,7 @@ class Plan(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
 
 
 class Round(msgspec.Struct, frozen=True, kw_only=True):
-    """One run of a study: its folder and how it is called again, its judges, the grades given so far, the records the next go to and the cache of drawn views.
-
-    A comparison whose pictures are not on this machine takes part as the account the study holds of it, in place of the sides it was made from.
-    """
+    """One run of a study: its folder and how it is called again, its judges, the grades given so far, the records the next go to and the cache of drawn views."""
 
     study: Study
     home: Path
@@ -188,11 +184,11 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
 
     # --- [PLANS]
 
-    async def prepared(self) -> tuple[tuple[tuple[Prepared | Comparison, Plan], ...], tuple[Faults, ...]]:
+    async def prepared(self) -> tuple[tuple[tuple[Prepared | None, Plan, Comparison], ...], tuple[Faults, ...]]:
         """Reads both sides of each comparison and plans what is left to do for it.
 
         Returns:
-            Every comparison that can go on with its plan, and the faults of the rest.
+            Every comparison that can go on, with its sides and its plan, and the faults of the rest. One without its sides has no pictures on this machine, and goes on from the account the study holds of it.
         """
         settings = self.study.settings
         catalog = settings.sources.catalog(self.cache, medium=settings.medium, width=settings.width, rate=settings.rate)
@@ -203,36 +199,31 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
         files = sorted(self.home.glob("comparisons/*/comparison.json"), key=lambda file: file.stat().st_mtime)
         accounts = {outcome.ok.word: copy.replace(outcome.ok, home=str(self.home)) for file in files if isinstance(outcome := Comparison.account(file.parent).read(), Ok)}
 
-        def foreseen(subject: Subject, /) -> Outcome[tuple[Prepared | Comparison, Plan]]:
+        def foreseen(subject: Subject, /) -> Outcome[tuple[Prepared | None, Plan, Comparison]]:
             views, lights = frozenset(settings.view or View), frozenset(settings.light or Light)
             stated = partial(prepared, study=self.study.name, home=self.home, seed=settings.seed, thickness=settings.thickness, views=views, lights=lights, pixels=settings.pixels)
             read = opposed(catalog, subject, settings.reference).bind(lambda held: stated(*held, library))
-            return read.map(lambda row: _resumed(row, accounts.get(subject.word))).map(lambda row: (row, self.planned(row)))
+            return read.map(lambda row: _resumed(row, accounts.get(subject.word))).map(lambda row: (row, self.planned(row.shown, row), row.shown))
 
         with settings.sources.snapshot() as library:
             ready = tuple(zip(subjects, await gathered(*(_apart(subject.name, partial(to_thread.run_sync, foreseen, subject)) for subject in subjects.values())), strict=True))
         rows = {word: outcome.ok for word, outcome in ready if isinstance(outcome, Ok)}
         refused = tuple((word, outcome.error) for word, outcome in (*found, *ready) if isinstance(outcome, Error))
         lost = tuple(own for word, own in accounts.items() if word not in rows and any(word == other or word.startswith((f"{other}#", f"{other}/")) for other, _ in refused))
-        return (*rows.values(), *((own, self.planned(own)) for own in lost)), tuple({tuple(fault.message for fault in faults): faults for _, faults in refused}.values())
+        return (*rows.values(), *((None, self.planned(own), own) for own in lost)), tuple({tuple(fault.message for fault in faults): faults for _, faults in refused}.values())
 
-    def planned(self, row: Prepared | Comparison, /) -> Plan:
-        """Says what is known of a comparison, what is left to draw of it and what is left to ask."""
-        match row:
-            case Prepared(candidate=candidate, reference=reference, shown=shown, lacking=lacking):
-                sides = candidate.source.description, "" if reference is None else reference.source.description
-                captured = sum(len(held.frames) for held in row.captured.values())
-                drawn = sum(len(window.frames) for _, windows in row.drawings.values() for window in windows) if self.draws(row) else 0
-            case shown:
-                sides, captured, drawn, lacking = ("as this study showed it, its pictures not being on this machine", ""), 0, 0, shown.lacking
+    def planned(self, shown: Comparison, row: Prepared | None = None, /) -> Plan:
+        """Says what is known of a comparison, what is left to draw of its sides and what is left to ask."""
         left, independent = {judge.name: workload((shown,), judge) for judge in self.judges}, len({judge.model.casefold() for judge in self.judges})
+        sides = () if row is None else tuple("" if side is None else side.source.description for side in (row.candidate, row.reference))
+        candidate, reference = sides or ("as this study showed it, its pictures not being on this machine", "")
         return Plan(
             subject=shown.subject,
             medium=shown.medium,
-            candidate=sides[0],
-            reference=sides[1],
-            captured=captured,
-            drawn=drawn,
+            candidate=candidate,
+            reference=reference,
+            captured=0 if row is None else sum(len(held.frames) for held in row.captured.values()),
+            drawn=sum(len(window.frames) for _, windows in row.drawings.values() for window in windows) if row is not None and self.draws(row) else 0,
             pairs=shown.beside,
             judges=left,
             available=self.available,
@@ -241,7 +232,7 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
             lacking=(
                 *((f"{shown.medium.judges} judges, each a person or a model of its own, and {independent} named",) if 0 < independent < shown.medium.judges else ()),
                 *self.unable(left),
-                *lacking,
+                *(shown if row is None else row).lacking,
             ),
         )
 
@@ -254,9 +245,9 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
         """Says why judges with questions left cannot be asked."""
         return tuple(fault.message for judge in self.judges if left[judge.name].questions for faults in judge.closed for fault in faults)
 
-    def opening(self, rows: tuple[tuple[Prepared | Comparison, Plan], ...], /) -> tuple[str, ...]:
+    def opening(self, rows: tuple[tuple[Prepared | None, Plan, Comparison], ...], /) -> tuple[str, ...]:
         """Says before anything is drawn or anybody is asked what a run will do and what its judges will get, nothing where no comparison reads."""
-        drawn, shown = sum(plan.drawn for _, plan in rows), tuple(row.shown if isinstance(row, Prepared) else row for row, _ in rows)
+        drawn, shown = sum(plan.drawn for _, plan, _ in rows), tuple(comparison for *_, comparison in rows)
         left = {judge.name: workload(shown, judge) for judge in self.judges}
         nobody = f"nobody is asked without --judge: {' or '.join((*self.available, 'anyone you name'))} would get {_load(workload(shown))}"
         lines = (
@@ -268,25 +259,19 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
 
     # --- [GRADES]
 
-    def draws(self, row: Prepared | Comparison, /) -> bool:
+    def draws(self, row: Prepared, /) -> bool:
         """Whether a machine has to draw for it: nobody has yet, or pictures somebody is still to be asked about are gone."""
-        match row:
-            case Prepared(drawings=drawings) if drawings:
-                return row.kept is None or (not row.whole and any(workload((row.kept,), judge).questions for judge in self.judges))
-            case _:
-                return False
+        return bool(row.drawings) and (row.kept is None or (not row.whole and any(workload((row.kept,), judge).questions for judge in self.judges)))
 
-    async def graded(self, row: Prepared | Comparison, machine: Outcome[Renderer | None], /) -> Outcome[Grade | Measurement]:
+    async def graded(self, row: Prepared | None, shown: Comparison, machine: Outcome[Renderer | None], /) -> Outcome[Grade | Measurement]:
         """Takes one comparison to its grade: drawn where it has to be, kept, judged and recorded, or measured alone where nobody judges."""
-        match row, machine:
-            case Comparison(), _:
-                return await self.judged(row)
-            case Prepared(kept=Comparison() as kept), _ if not self.draws(row):
-                return await self.judged(kept)
-            case Prepared(drawings=drawings), Error(faults) if drawings:
+        if row is None or (row.kept is not None and not self.draws(row)):
+            return await self.judged(shown)
+        match machine:
+            case Ok(Renderer() as renderer):
+                drawn = completed(await gathered(*starmap(renderer.drawn, row.drawings.values())))
+            case Error(faults) if row.drawings:
                 return Error(faults)
-            case Prepared(drawings=drawings), Ok(Renderer() as renderer):
-                drawn = completed(await gathered(*starmap(renderer.drawn, drawings.values())))
             case _:
                 drawn = Ok(())
         return await (await to_thread.run_sync(drawn.bind, row.completed)).abind(self.judged)
@@ -305,10 +290,6 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
                 return Ok(prior)
             case _:
                 return appended(own, *self.records)
-
-    def halted(self, faults: Faults, /) -> Faults:
-        """Ends what keeps a comparison from its grade with what to type once that is mended."""
-        return _followed(faults, f"Once that is mended, `mahak --study {self.call}` goes on with it")
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -354,7 +335,7 @@ async def compare(
     beside = home / "grades.jsonl"
 
     def seated(history: tuple[Grade, ...], opened: Study, /) -> Outcome[Round]:
-        judges = panel(opened.settings.judge, home).map_error(lambda faults: _followed(faults, "`--judge` names others in their place"))
+        judges = panel(opened.settings.judge, home).map_error(partial(_followed, "`--judge` names others in their place"))
         saved = judges.bind(lambda held: Ok(held) if plan else Study.file(home).write(opened).map(lambda _: held))
         return saved.map(lambda held: Round(study=opened, home=home, call=call, judges=held, history=history, records=(given, beside), cache=folders.cache))
 
@@ -365,22 +346,23 @@ async def compare(
         case Ok(run):
             to_thread.current_default_thread_limiter().total_tokens = 8
 
+    halted = partial(_followed, f"Once that is mended, `mahak --study {call}` goes on with it")
     rows, refused = await run.prepared()
     for faults in refused:
-        yield Error(faults if plan else run.halted(faults))
+        yield Error(faults if plan else halted(faults))
     sys.stderr.writelines(f"{line}\n" for line in run.opening(rows))
     if plan:
-        for _, foreseen in rows:
+        for _, foreseen, _ in rows:
             yield Ok(foreseen)
         return
 
-    machine = await (machines or Machines()).opened(folders.cache) if any(run.draws(row) for row, _ in rows) else Ok(None)
+    machine = await (machines or Machines()).opened(folders.cache) if any(row is not None and run.draws(row) for row, *_ in rows) else Ok(None)
 
-    async def reached(row: Prepared | Comparison, name: str, /) -> tuple[str, Outcome[Grade | Measurement]]:
-        return name, (await _apart(name, partial(run.graded, row, machine))).map_error(run.halted)
+    async def reached(row: Prepared | None, shown: Comparison, /) -> tuple[str, Outcome[Grade | Measurement]]:
+        return shown.subject, (await _apart(shown.subject, partial(run.graded, row, shown, machine))).map_error(halted)
 
     left: list[str] = []
-    async with finished(partial(reached, row, foreseen.subject) for row, foreseen in rows) as results:
+    async with finished(partial(reached, row, shown) for row, _, shown in rows) as results:
         async for name, outcome in results:
             waits = any(scores.lacking for scores in outcome.ok.judges.values()) if isinstance(outcome, Ok) and isinstance(outcome.ok, Grade) else isinstance(outcome, Error)
             left.extend((name,) if waits else ())
@@ -414,10 +396,9 @@ def _resumed(row: Prepared, held: Comparison | None, /) -> Prepared:
 
     if row.kept is not None or held is None or stated(held) != stated(now) or not shown(now) <= shown(held) or not all(same(side, held) for side in now.sources):
         return row
+    files = {source: file for evidence in row.captured.values() for source, file in evidence.rasters.items()}
     origins = {**held.origins, **{side: now.origins[side] for side in row.captured}}
-    kept = copy.replace(
-        held, subject=now.subject, families=now.families, missing=now.missing, origins=origins, rasters={**held.rasters, **ChainMap(*(evidence.rasters for evidence in row.captured.values()))}
-    )
+    kept = copy.replace(held, subject=now.subject, families=now.families, missing=now.missing, origins=origins, rasters={**held.rasters, **files})
     seen = all(path.is_file() for session in Questions.of(kept).blind for path in session.files(Path(kept.home) / "pictures").values())
     resumed = copy.replace(row, comparison=kept, kept=kept, drawings={})
     return resumed if seen or resumed.whole else row
@@ -431,7 +412,7 @@ def _load(usage: Usage, /) -> str:
     return f"{usage.questions} questions with {usage.pictures} pictures" if usage.questions else "nothing left to ask"
 
 
-def _followed(faults: Faults, advice: str, /) -> Faults:
+def _followed(advice: str, faults: Faults, /) -> Faults:
     """Ends some faults with what to do next."""
     *most, last = faults
     first, *rest = *most, copy.replace(last, cause=advice if last.cause is None else f"{str(last.cause).rstrip('. ')}. {advice}")

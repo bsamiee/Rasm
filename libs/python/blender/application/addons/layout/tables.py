@@ -115,10 +115,11 @@ class Table(msgspec.Struct, frozen=True, kw_only=True):
                     names.label(text=row.label if isinstance(row.label, str) else "" if named is None else getattr(row.label, named.identifier), icon=row.icon, translate=False)
                     if not isinstance(row.label, str):
                         marks(names, context, row.label, addon)
-                    for draw in () if cells is None else row.cells:
-                        cell = cells.row(align=True)
-                        if draw is not None:
-                            draw(cell)
+                    if cells is not None:
+                        for draw in row.cells:
+                            cell = cells.row(align=True)
+                            if draw is not None:
+                                draw(cell)
             case Error(faults):
                 refusal(addon, faults)(layout, context, data, addon)
 

@@ -50,7 +50,7 @@ from rasm.render.execution.render import private_scenes
 from rasm.render.node_previews.jobs import Cell, schedule_thumbnails, THUMBNAIL_SUFFIX, THUMBNAILS
 from rasm.render.node_previews.rendering import CLAY, lighting_for, rendered, SWATCH
 from rasm.render.node_previews.targets import Editor, NODE_EDITOR, NODE_EDITORS, NODE_PREVIEWS, NodePreviews, PreviewTarget, SETTING, targets
-from rasm.render.previews.queue import PreviewFeed, PreviewJob, PreviewQueue
+from rasm.render.previews.feeds import PreviewFeed, PreviewJob
 from rasm.render.previews.scene import PreviewScene
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -112,7 +112,7 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def flipped(self, call: Call, change: Callable[[NodePreviews], Outcome[object]]) -> Outcome[OperatorResult]:
         """Writes the change into the preference and refreshes thumbnails."""
-        return NODE_PREVIEWS.read(call.addon).bind(change).bind(lambda _: self.signal.fired()).map(lambda _: PreviewQueue.invalidate(call.addon, feed=self.jobs)).map(lambda _: Finished())
+        return NODE_PREVIEWS.read(call.addon).bind(change).bind(lambda _: self.signal.fired()).map(lambda _: PreviewFeed(feed=self.jobs).refresh(call.addon)).map(lambda _: Finished())
 
     def toggle_node_previews(self, call: Call) -> Outcome[OperatorResult]:
         """Toggle node editor thumbnails."""
@@ -179,7 +179,7 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Forgets the shown thumbnails, their failures and their files, or the supplied files, and asks for each again."""
         held = THUMBNAILS[addon]
         files = paths.default_with(lambda: tuple(held.path(key) for key in dict.fromkeys(cell.key for cells in held.cells.values() for cell in cells) if isinstance(key, bytes)))
-        PreviewQueue.forced(addon, held.contents, feed=self.jobs)
+        PreviewFeed(feed=self.jobs).refresh(addon, again=held.contents)
         held.contents.clear()
         held.textures.cleared()
         return accumulated(remove_file(path) for path in files).bind(lambda _: self.signal.fired())

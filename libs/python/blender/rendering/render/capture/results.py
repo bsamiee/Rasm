@@ -9,6 +9,7 @@ from itertools import count
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import current_thread, main_thread
+from types import MappingProxyType
 from typing import Final, Self
 
 import bpy
@@ -149,9 +150,10 @@ class Renders:
     # --- [SLOTS]
 
     @property
-    def held(self) -> frozenset[int]:
-        """Numbers of the captured renders some slot still holds."""
-        return frozenset(number for number in self._live().values() if number is not None)
+    def held(self) -> Mapping[int, FrameCapture]:
+        """What made each captured render some slot still holds, by its number."""
+        self._live()
+        return MappingProxyType(self._captures)
 
     def number(self, slot: bpy.types.RenderSlot, /) -> int | None:
         """Returns the number of the captured render a slot holds, `None` for a picture nobody captured."""

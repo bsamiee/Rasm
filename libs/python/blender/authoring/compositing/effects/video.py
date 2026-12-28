@@ -17,7 +17,7 @@ from rasm.compositing.effects.declaration import CompositorEffect, CompositorRec
 from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.coordinates import Border, extended, FrameSpace
 from rasm.compositing.operations.filters import blurred
-from rasm.compositing.operations.motion import Clock, origin
+from rasm.compositing.operations.motion import Clock, frame_number, random_offset, RandomPattern
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.nodes.expressions import array_api
 from rasm.nodes.expressions.conditions import menu_switch, switch, where
@@ -28,7 +28,7 @@ from rasm.rasters.arithmetic import gaussian
 from rasm.rasters.color.colorimetry import ycbcr_weights
 from rasm.rasters.files.buffers import associated, Depth, located, pixels, rescaled, resized, unassociated
 from rasm.rasters.files.formats import generations, Subsampling
-from rasm.rasters.sampling.noise import Seed, stream
+from rasm.rasters.sampling.noise import stream
 from rasm.records.faults import Outcome
 from rasm.records.fields import Count, NonNegative, Unit
 from rasm.render.view_layers.passes import PassRequest
@@ -88,13 +88,12 @@ class DigitalGlitch(CompositorRecord, frozen=True, kw_only=True):
     displacement: Annotated[Input[NonNegative], msgspec.Meta(description="Farthest sideways shift of a block as a share of the frame", extra={"usual": (0.0, 0.1)})] = 0.02
     split: Annotated[Input[NonNegative], msgspec.Meta(description="Distance between red and blue across the whole picture, as a share of the frame", extra={"usual": (0.0, 0.02)})] = 0.002
     miscolor: Annotated[Input[Unit], msgspec.Meta(description="Change of the colors in damaged blocks")] = 0.6
-    seed: Input[Seed] = 0
-    clock: Clock = Clock(speed=12.0)
+    pattern: RandomPattern = RandomPattern(hold=2)
 
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
-        """Draws which blocks are struck, where each one reads from and how strongly its color bends, anew at each change of the clock."""
-        scan = Scan(frame=inputs.space, seed=self.seed, time=self.clock.time())
+        """Draws which blocks are struck, where each one reads from and how strongly its color bends, anew with every pattern."""
+        scan = Scan(frame=inputs.space, pattern=self.pattern)
         draws = scan.white(DigitalGlitch.block, vector_math("FLOOR", vector_math("DIVIDE", scan.frame.point, self.block)))
         struck, tone = draws < self.coverage, draws.at("Color", bpy.types.NodeSocketColor)
         source = scan.x + math("MULTIPLY_ADD", tone["Red"], 2.0, -1.0) * self.displacement * struck
@@ -117,11 +116,11 @@ class DigitalGlitch(CompositorRecord, frozen=True, kw_only=True):
 
 
 class Scan(msgspec.Struct, frozen=True, kw_only=True, eq=False):
-    """The frame as a video signal reads it: raster lines from the top, and noise drawn anew at each change of the clock."""
+    """The frame as a video signal reads it: raster lines from the top, and noise drawn anew with every pattern."""
 
     frame: FrameSpace
-    seed: Input[int]
-    time: Expr
+    pattern: RandomPattern
+    seconds: Input[float] = 0.0
     lines: Input[int] = 480
 
     @property
@@ -138,11 +137,6 @@ class Scan(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     def line(self) -> Expr:
         """Raster line of each pixel."""
         return math("FLOOR", self.y * self.lines)
-
-    @property
-    def pattern(self) -> Expr:
-        """Count of the clock's changes."""
-        return math("FLOOR", self.time)
 
     @property
     def sample(self) -> Expr:
@@ -163,7 +157,7 @@ class Scan(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     def white(self, part: object, cell: Expr, draw: int = 0) -> Expr:
         """Uniform noise of one part over cells, apart for each draw."""
-        return WhiteNoise(noise_dimensions="4D").node(cell + origin(self.seed, stream(Scan, part, draw)), self.pattern)
+        return WhiteNoise(noise_dimensions="4D").node(cell + random_offset(self.pattern.seed, stream(Scan, part, draw)), self.pattern.index)
 
     def normal(self, part: object, cell: Expr) -> tuple[Expr, Expr]:
         """Two independent normal draws of one part over cells of a plane."""
@@ -183,7 +177,7 @@ class Tape(msgspec.Struct, frozen=True, kw_only=True):
     tracking_height: Annotated[Input[float], msgspec.Meta(ge=1e-6, description="Height of the band that loses tracking as a share of the frame")] = 0.15
     tracking_shift: Annotated[Input[float], msgspec.Meta(description="Sideways pull at its middle as a share of the frame")] = 0.0
     tracking_noise: Annotated[Input[Unit], msgspec.Meta(description="Snow in that band")] = 0.0
-    tracking_rate: Annotated[Input[NonNegative], msgspec.Meta(description="Frame heights the band climbs per clock unit")] = 0.0
+    tracking_rate: Annotated[Input[NonNegative], msgspec.Meta(description="Frame heights the band climbs per second")] = 0.0
     dropouts: Annotated[Input[Unit], msgspec.Meta(description="Share of the tape that has lost its coating, read as white dashes")] = 0.02
     dropout_length: Annotated[Input[float], msgspec.Meta(ge=1e-6, description="Length of a dash as a share of the frame")] = 0.04
 
@@ -200,7 +194,7 @@ class Tape(msgspec.Struct, frozen=True, kw_only=True):
 
         head = scan.y / self.head_switching
         torn = math("MINIMUM", head / 0.9, math("MULTIPLY_ADD", head, -10.0, 10.0)) * ((1.0 - (scan.y < 0.0)) * (scan.y < self.head_switching)) * self.skew
-        climb = math("FRACT", scan.time * self.tracking_rate)
+        climb = math("FRACT", math("MULTIPLY", scan.seconds, self.tracking_rate))
         lost = math("MULTIPLY_ADD", abs(math("WRAP", scan.y - climb, 0.5, -0.5)) / self.tracking_height, -2.0, 1.0, clamp=True)
         jump = math("MULTIPLY_ADD", scan.white(Tape.bounce, combine_xyz()), 2.0, -1.0) * self.bounce
 
@@ -243,7 +237,7 @@ class Reception(msgspec.Struct, frozen=True, kw_only=True):
         width = scan.resolved(self.luma_resolution)
 
         fine = math("SUBTRACT", luma, scan.smoothed(luma, 1.0 / 377.0)["Red"]) * self.cross_color
-        carrier = math("MULTIPLY_ADD", scan.x, 227.5 * 0.8277, (scan.line + scan.pattern) * 0.5) * tau
+        carrier = math("MULTIPLY_ADD", scan.x, 227.5 * 0.8277, (scan.line + frame_number()) * 0.5) * tau
         colored = (
             math("MULTIPLY_ADD", noise, self.chroma_noise, math("MULTIPLY_ADD", fine, wave, difference))
             for difference, wave, noise in ((blue, math("COSINE", carrier), blue_noise), (red, math("SINE", carrier), red_noise))
@@ -258,7 +252,7 @@ class Reception(msgspec.Struct, frozen=True, kw_only=True):
 
         share = math("DIVIDE", self.echo.strength, math("ADD", self.echo.strength, 1.0))
         echoed = switch(self.echo.use, signal, mix(share, signal, scan.sampled(signal, scan.x - self.echo.delay)))
-        bar = 1.0 - math("MULTIPLY_ADD", math("SINE", math("MULTIPLY_ADD", scan.time, -0.002, scan.y) * tau), 0.5, 0.5) * self.hum
+        bar = 1.0 - math("MULTIPLY_ADD", math("SINE", math("MULTIPLY_ADD", scan.seconds, -0.048, scan.y) * tau), 0.5, 0.5) * self.hum
         return from_ycc(echoed["Red"] * bar, echoed["Green"], echoed["Blue"], LUMA)
 
 
@@ -317,7 +311,7 @@ class Scanlines(msgspec.Struct, frozen=True, kw_only=True):
 
     def light(self, scan: Scan, height: Expr, half: Expr) -> Expr:
         """Light of the lines within each pixel, whose mean is one."""
-        field = math("PINGPONG", scan.pattern, 1.0)
+        field = math("PINGPONG", frame_number(), 1.0)
 
         def row(sign: float) -> Expr:
             raster = ((math("MULTIPLY_ADD", half, sign, scan.y) - 0.5) / height + 0.5) * scan.lines
@@ -340,7 +334,7 @@ class Tube(msgspec.Struct, frozen=True, kw_only=True):
 
     use: PanelToggle = True
     curvature: Annotated[Input[NonNegative], msgspec.Meta(description="Bulge of the glass", extra={"usual": (0.0, 0.15)})] = 0.03
-    roll: Annotated[Input[float], msgspec.Meta(description="Frame heights the picture rolls per clock unit once vertical hold is lost")] = 0.0
+    roll: Annotated[Input[float], msgspec.Meta(description="Frame heights the picture rolls per second once vertical hold is lost")] = 0.0
     collapse: Annotated[Input[Unit], msgspec.Meta(description="Switching off, down to a line and then a dot")] = 0.0
     scanlines: Scanlines = Scanlines()
     mask: ShadowMask = ShadowMask()
@@ -350,7 +344,7 @@ class Tube(msgspec.Struct, frozen=True, kw_only=True):
         """Draws the signal on the phosphors and looks at it through the glass."""
         frame, stored = scan.frame, scan.frame.extent * scan.frame.scale
         half = (0.5 / stored["X"], 0.5 / stored["Y"])
-        rolled = scan.sampled(image, scan.x, math("MULTIPLY_ADD", self.roll, scan.time, scan.y), up=Border.PERIODIC)
+        rolled = scan.sampled(image, scan.x, math("MULTIPLY_ADD", self.roll, scan.seconds, scan.y), up=Border.PERIODIC)
 
         least, falling = math("DIVIDE", 1.0, scan.lines), math("MULTIPLY_ADD", self.collapse, -2.0, 1.0)
         height, width = math("MAXIMUM", falling, least), math("MINIMUM", math("MAXIMUM", falling + 1.0, least), 1.0)
@@ -378,13 +372,13 @@ class AnalogDamage(CompositorRecord, frozen=True, kw_only=True):
     tape: Tape = Tape()
     reception: Reception = Reception()
     tube: Tube = Tube()
-    seed: Input[Seed] = 0
-    clock: Clock = Clock(speed=24.0)
+    pattern: RandomPattern = RandomPattern()
+    clock: Clock = Clock()
 
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
         """Runs the picture through the parts in use, in the order a signal meets them."""
-        scan = Scan(frame=inputs.space, seed=self.seed, time=self.clock.time(), lines=self.lines)
+        scan = Scan(frame=inputs.space, pattern=self.pattern, seconds=self.clock.time(), lines=self.lines)
         played = switch(self.tape.use, inputs.color, self.tape.played(inputs.color, scan))
         received = switch(self.reception.use, played, self.reception.received(played, scan))
         return Ok(switch(self.tube.use, received, self.tube.shown(received, scan, inputs.frame.scale)))

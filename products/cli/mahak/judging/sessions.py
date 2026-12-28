@@ -27,10 +27,6 @@ from rasm.records.iterables import grouped
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-_RECOGNIZE: Final = (
-    "Say in one or two sentences what you see in this picture. Then name the physical substance with the most specific ordinary noun you can support, or write 'uncertain'. "
-    "Last, give the center of the one place you would look at closer, in pixels from the top left."
-)
 _PREFER: Final = (
     "Left and right show the same subject under the same conditions. Say in one sentence each what shows on the left and on the right. "
     "Then name the side you would rather have for its quality and coherence, or null if you want neither more. "
@@ -87,7 +83,7 @@ class Session[T: Response](msgspec.Struct, frozen=True, kw_only=True):
 
         def plain(node: object, /) -> object:
             match node:
-                case {"properties": dict() as fields, **rest}:
+                case {"properties": dict(fields), **rest}:
                     kept = {key: plain(value) for key, value in rest.items() if key not in {"title", "description", "required"}}
                     return {**kept, "properties": {key: plain(value) for key, value in fields.items()}, "required": list(fields)}
                 case dict():
@@ -201,7 +197,15 @@ class Questions(msgspec.Struct, frozen=True, kw_only=True):
         asked = tuple(_assessment(comparison, pairs, run=run) for pairs, run in conditions)
         twice = min(zip(conditions, asked, strict=True), key=lambda row: comparison.draw(f"again {_shown(row[0][0])}").random(), default=None)
         return cls(
-            recognitions=tuple(Session(form=Recognition, question=_RECOGNIZE, pictures={"picture.webp": fitted(frame)}) for frame in comparison.neutral),
+            recognitions=tuple(
+                Session(
+                    form=Recognition,
+                    question="Say in one or two sentences what you see in this picture. Then name the physical substance with the most specific ordinary noun you can support, or write 'uncertain'. "
+                    "Last, give the center of the one place you would look at closer, in pixels from the top left.",
+                    pictures={"picture.webp": fitted(frame)},
+                )
+                for frame in comparison.neutral
+            ),
             preferences={
                 pair.file: Session(
                     form=Preference,
@@ -325,7 +329,7 @@ def _shown(pairs: tuple[tuple[Frame, ...], ...], /) -> str:
 
 def closer(comparison: Comparison, seen: Mapping[str, Recognition], /) -> tuple[Session[Assessment], ...]:
     """Shows at full size, on both sides, the places a judge picked in wholes it saw reduced."""
-    chosen = tuple((pair, spot) for file, spot in seen.items() for pair in comparison.views if file in {frame.file for frame in pair} and max(pair[0].columns, pair[0].rows) > WHOLE)
+    chosen = tuple((pair, spot) for file, spot in seen.items() for pair in comparison.views if any(frame.file == file for frame in pair) and max(pair[0].columns, pair[0].rows) > WHOLE)
     places = tuple(tuple(around(frame, spot.x, spot.y) for frame in pair) for pair, spot in chosen)
     return (_assessment(comparison, places),) if places else ()
 

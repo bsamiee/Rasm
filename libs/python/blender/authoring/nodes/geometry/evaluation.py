@@ -17,7 +17,7 @@ from numpy.typing import ArrayLike, NDArray
 
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.evaluation.depsgraph import evaluated_depsgraph
-from rasm.datablocks.evaluation.geometry import attribute_values
+from rasm.datablocks.evaluation.geometry import member_values
 from rasm.datablocks.ids.ownership import Persistence
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.structs import struct_at
@@ -111,7 +111,7 @@ def evaluate_fields(
             return (
                 catch(lambda: points.attributes[name], exception=KeyError)()
                 .map_error(partial(Fault.of, Reason.ABSENT, points.attributes, member=name))
-                .bind(lambda attribute: catch(attribute_values, exception=TypeError)(attribute).map_error(partial(Fault.of, BlenderReason.REFUSED, points, member=name)))
+                .bind(lambda attribute: catch(lambda: member_values(attribute, "data"), exception=TypeError)().map_error(partial(Fault.of, BlenderReason.REFUSED, points, member=name)))
                 .map(lambda values: values if native else values.astype(numpy.float32, copy=False))
             )
 

@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, KW_ONLY
 from functools import partial
 from typing import ClassVar
 
@@ -35,14 +35,20 @@ from rasm.records.names import label
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-@dataclass(frozen=True, slots=True, eq=False, kw_only=True)
+@dataclass(frozen=True, slots=True, eq=False)
 class Preference[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
     """Settings of the extension that hold in every file, a panel of its preferences page with further items after them."""
 
     key: Identifier
-    form: type[G]
+    _form: type[G]
+    _: KW_ONLY
     items: tuple[Content, ...] = ()
     default_closed: bool = False
+
+    @property
+    def form(self) -> type[G]:
+        """Class of the settings."""
+        return self._form
 
     @staticmethod
     def declarations(_addon: Addon, /) -> Declarations:
@@ -74,7 +80,7 @@ class PreferencesPage(msgspec.Struct, frozen=True, kw_only=True):
 
     show: ClassVar[Operator] = show_preferences
 
-    preferences: tuple[Preference[bpy.types.PropertyGroup], ...] = ()
+    preferences: tuple[Declaration, ...] = ()
     panels: tuple[Panel, ...] = ()
     changed: RedrawSignal = msgspec.field(default_factory=RedrawSignal)
 
@@ -85,8 +91,8 @@ class PreferencesPage(msgspec.Struct, frozen=True, kw_only=True):
 
     def gathered(self, addon: Addon, declared: tuple[Declaration | Gathering, ...], /) -> Declarations:
         """Builds the page over everything else the extension registers."""
-        logs = Preference(key="logs", form=addon.log.preferences, default_closed=True) if addon.log.preferences is not None else None
-        stated = dict.fromkeys((*self.preferences, *(row for row in declared if isinstance(row, Preference))))
+        logs = Preference("logs", addon.log.preferences, default_closed=True) if addon.log.preferences is not None else None
+        stated = dict.fromkeys(row for row in (*self.preferences, *declared) if isinstance(row, Preference))
         preferred = (*stated, *((logs,) if logs is not None else ()))
         body: Draw[BpyStruct] | None = None
         previous: object = None

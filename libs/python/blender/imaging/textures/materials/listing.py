@@ -2,7 +2,7 @@
 
 from collections.abc import Iterable, Iterator, Mapping
 from enum import auto, StrEnum
-from functools import cache, cached_property, partial
+from functools import cache, cached_property
 from itertools import batched, chain, count, takewhile
 from pathlib import Path
 import sys
@@ -10,17 +10,19 @@ from types import MappingProxyType
 from typing import Final, Self
 
 from expression import Error, Ok
-from expression.extra.result import catch
 import msgspec
 import numpy
 from numpy.typing import NDArray
 
+import rasm.bindings.listing
 from rasm.bindings.listing import Interface, named
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.files import RecordFile
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-SHIPPED: Final = Path(__file__).parent / "shaders" / "materials.metallib"
+SHIPPED: Final = Path(__file__).parent / "shaders" / "materials"
+"""Folder and name the files of the packaged library share."""
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -30,37 +32,27 @@ type Value = float | str | tuple[float, ...]
 # --- [CONTROLS]
 
 
-class Choice(msgspec.Struct, frozen=True):
-    """A control's exact document key and its native value, which other keys may share."""
+class Control(rasm.bindings.listing.Control, frozen=True, kw_only=True):
+    """One value a stage reads, by its path, with its unit in the Unified Code for Units of Measure and a color in linear Rec.709."""
 
-    name: str
-    value: int
+    kind: str = "number"
+    offset: int = 0
+    scalar: str = "float32"
 
+    @property
+    def color(self) -> bool:
+        """Whether its lanes hold a color."""
+        return self.kind == "color"
 
-class Control(msgspec.Struct, frozen=True, kw_only=True):
-    """One value a stage reads, with its unit in the Unified Code for Units of Measure, a color in linear Rec.709.
+    @property
+    def named(self) -> bool:
+        """Whether it holds a word in place of a number, or the name of an entry of a list."""
+        return self.kind in {"entry", "word"}
 
-    A `named` one holds a word in place of a number, or the name of an entry of the list `entries` places
-    in its record or one around it.
-    """
-
-    path: str
-    offset: int
-    scalar: str
-    lanes: int
-    code: str
-    color: bool
-    named: bool = False
-    entries: str = ""
-    title: str = ""
-    meaning: str = ""
-    subject: str = ""
-    enumeration: str | None = None
-    cases: tuple[Choice, ...] = ()
-    least: float | None = None
-    most: float | None = None
-    usual_least: float | None = None
-    usual_most: float | None = None
+    @property
+    def entries(self) -> str:
+        """Place of the list it names an entry of, in its record or one around it, blank for any other control."""
+        return self.part or "" if self.kind == "entry" else ""
 
     @property
     def varies(self) -> bool:
@@ -82,6 +74,7 @@ class Control(msgspec.Struct, frozen=True, kw_only=True):
 class SlotKind(StrEnum):
     """What a slot holds in place of a number."""
 
+    PART = auto()
     PICTURE = auto()
     GUIDE = auto()
     ROWS = auto()
@@ -91,9 +84,9 @@ class SlotKind(StrEnum):
 
 
 class Slot(msgspec.Struct, frozen=True, kw_only=True):
-    """Place in a record for what is no number: a picture, a prepared field, an answer to a field, a list of any length, or a field or an earlier surface by its name.
+    """Place in a record for what is no number: another record or a list of them, a picture, a prepared field, an answer to a field, or a field or an earlier surface by its name.
 
-    `part` names the record of its entries, which `record` holds.
+    `part` names the record that lies there or that its entries are, which `record` holds.
     """
 
     path: str
@@ -130,27 +123,28 @@ class Preset(msgspec.Struct, frozen=True):
     synonyms: tuple[str, ...] = ()
 
 
-class Member(msgspec.Struct, frozen=True):
-    """Path inside a record where another part lies, `part` naming it in the listing and `record` that part."""
-
-    path: str
-    part: str
-    record: "Part | None" = None
-
-
-class Part(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
-    """A record that stages share, such as a bond or a joint, with settings of its own to put in a stage's record."""
+class Described(msgspec.Struct, frozen=True, kw_only=True):
+    """What a listing says of a record, with the words a person finds it by."""
 
     name: str
     size: int
-    parts: tuple[Member, ...]
-    controls: tuple[Control, ...]
-    settings: tuple[Preset, ...]
-    slots: tuple[Slot, ...] = ()
     title: str = ""
     meaning: str = ""
     family: str = ""
     synonyms: tuple[str, ...] = ()
+
+
+class Part(Described, frozen=True, kw_only=True, eq=False, dict=True):
+    """A record that stages share, such as a bond or a joint, with settings of its own to put in a stage's record.
+
+    - `controls`: Every number, color, choice and name, those of the records inside it included
+    - `parts`, `slots`: Where records lie inside it, and what else holds no number
+    """
+
+    controls: tuple[Control, ...]
+    parts: tuple[Slot, ...] = ()
+    slots: tuple[Slot, ...] = ()
+    settings: tuple[Preset, ...] = ()
 
     @cached_property
     def bases(self) -> Mapping[str, Preset]:
@@ -231,67 +225,57 @@ class Channel(msgspec.Struct, frozen=True, kw_only=True):
     unformed: tuple[float, ...]
 
 
-class Listing(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
-    """Everything a shader library offers.
+class Shipped(msgspec.Struct, frozen=True, kw_only=True):
+    """What a listing states beside its records and properties.
 
-    - `chains`: Stages of materials and histories it ships by name, as a design states them
+    - `chains`: Stages of materials and histories the library ships by name, as a design states them
     - `profiles`: Files each tool or store writes for a material, with the property in every channel
     - `file_names`: Words that name a kind of picture, with the property in every channel
     - `packed_letters`: Property each letter of a packed file name stands for, `-` before one that is inverted
     """
 
-    formations: tuple[Stage, ...] = ()
-    components: tuple[Part, ...] = ()
-    properties: tuple[Channel, ...] = ()
     chains: Mapping[str, object] = MappingProxyType({})
     profiles: Mapping[str, object] = MappingProxyType({})
     file_names: Mapping[str, object] = MappingProxyType({})
     packed_letters: Mapping[str, str] = MappingProxyType({})
     interface: Interface = Interface(digest="", records=MappingProxyType({}), scalars=MappingProxyType({}), cases=MappingProxyType({}))
 
+
+class Listing(Shipped, frozen=True, kw_only=True, eq=False, dict=True):
+    """Everything a shader library offers: its records, those with a role among the stages, and the properties of a baked texel."""
+
+    records: tuple[Part, ...] = ()
+    properties: tuple[Channel, ...] = ()
+
     @classmethod
     def read(cls, paths: Iterable[Path], /) -> Outcome[Self]:
         """Decodes the listing of a shader library and those of libraries whose stages join it."""
 
         def merged(documents: tuple[_Document, ...], /) -> Outcome[Self]:
-            if not documents:
-                return Error(Fault.of(Reason.ABSENT, "shader library", member="listing"))
             records = tuple(record for document in documents for record in document.records)
             listed = {record.name: record for record in records}
-            channels = next((document.channels for document in documents if document.channels), ())
-            interface = next((document.interface for document in documents if document.interface.records), documents[0].interface)
+            channels = tuple(dict.fromkeys(document.channels for document in documents if document.channels))
+            interfaces = tuple(document.interface for document in documents if document.interface.records)
             conflicts = tuple(record.name for record in records if record != listed[record.name])
-            if conflicts or any((document.channels and document.channels != channels) or (document.interface.records and document.interface != interface) for document in documents):
+            if not documents:
+                return Error(Fault.of(Reason.ABSENT, "shader library", member="listing"))
+            if conflicts or len(channels) > 1 or any(interface != interfaces[0] for interface in interfaces):
                 return Error(Fault.of(Reason.INVALID, "shader library", conflicts or "conflicting channel or interface definitions"))
-            parts = _parts(listed)
-            return Ok(
-                cls(
-                    formations=tuple(part for part in parts if isinstance(part, Stage)),
-                    components=tuple(part for part in parts if not isinstance(part, Stage)),
-                    properties=channels,
-                    chains=dict(chain.from_iterable(document.chains.items() for document in documents)),
-                    profiles=dict(chain.from_iterable(document.profiles.items() for document in documents)),
-                    file_names=dict(chain.from_iterable(document.file_names.items() for document in documents)),
-                    packed_letters=dict(chain.from_iterable(document.packed_letters.items() for document in documents)),
-                    interface=interface,
-                )
-            )
+            shipped = {name: dict(chain.from_iterable(getattr(document, name).items() for document in documents)) for name in Shipped.__struct_fields__ if name != "interface"}
+            return Ok(cls(records=_parts(listed), properties=next(iter(channels), ()), interface=next(iter(interfaces), documents[0].interface), **shipped))
 
-        def decoded(path: Path, /) -> Outcome[_Document]:
-            read = catch(Path.read_bytes, exception=OSError)(path)
-            return read.bind(catch(msgspec.json.Decoder(_Document).decode, exception=msgspec.DecodeError)).map_error(partial(Fault.of, Reason.UNREADABLE, path))
-
-        return accumulated(map(decoded, paths)).bind(merged)
+        decoder = msgspec.json.Decoder(_Document)
+        return accumulated(RecordFile(path=path, decoder=decoder).read() for path in paths).bind(merged)
 
     @cached_property
     def stages(self) -> Mapping[str, Stage]:
         """Stages by their declared shader entry names."""
-        return {stage.name: stage for stage in self.formations}
+        return {part.name: part for part in self.records if isinstance(part, Stage)}
 
     @cached_property
     def parts(self) -> Mapping[str, Part]:
         """Every record a stage may hold by name, stages that lie in others included."""
-        return {part.name: part for part in chain(self.components, self.formations)}
+        return {part.name: part for part in self.records}
 
     @cached_property
     def channels(self) -> Mapping[str, Channel]:
@@ -325,57 +309,28 @@ class Listing(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 # --- [DOCUMENTS]
 
 
-class _Parameter(msgspec.Struct, frozen=True, kw_only=True):
+class _Parameter(Control, frozen=True, kw_only=True):
     """A member of a record as the listing states it once, `count` entries `stride` bytes apart."""
 
-    path: str
-    kind: str
-    offset: int
-    count: int | None = None
     stride: int = 0
-    part: str = ""
-    scalar: str = "float32"
-    lanes: int = 1
-    code: str = "1"
-    least: float | None = None
-    most: float | None = None
-    usual_least: float | None = None
-    usual_most: float | None = None
-    enumeration: str | None = None
-    cases: tuple[Choice, ...] = ()
-    supplied: bool = False
-    title: str = ""
-    meaning: str = ""
-    subject: str = ""
 
 
-class _Record(msgspec.Struct, frozen=True, kw_only=True):
+class _Record(Described, frozen=True, kw_only=True):
     """A record as the listing states it, one with a role among the stages."""
 
-    name: str
-    size: int
     parameters: tuple[_Parameter, ...] = ()
     presets: tuple[Preset, ...] = ()
+    subject: str = ""
     role: Role | None = None
     surfaces: int = 0
     width: float = 0.0
     lanes: int = 1
     neighbors: bool = False
-    title: str = ""
-    meaning: str = ""
-    subject: str = ""
-    family: str = ""
-    synonyms: tuple[str, ...] = ()
 
 
-class _Document(msgspec.Struct, frozen=True, kw_only=True):
+class _Document(Shipped, frozen=True, kw_only=True):
     records: tuple[_Record, ...] = ()
     channels: tuple[Channel, ...] = ()
-    chains: Mapping[str, object] = MappingProxyType({})
-    profiles: Mapping[str, object] = MappingProxyType({})
-    file_names: Mapping[str, object] = MappingProxyType({})
-    packed_letters: Mapping[str, str] = MappingProxyType({})
-    interface: Interface = Interface(digest="", records=MappingProxyType({}), scalars=MappingProxyType({}), cases=MappingProxyType({}))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -384,52 +339,32 @@ class _Document(msgspec.Struct, frozen=True, kw_only=True):
 def _parts(records: Mapping[str, _Record], /) -> tuple[Part, ...]:
     """Lays the members of every record out flat, each by its path and place, and joins the parts they are made of."""
 
-    def walked(record: _Record, path: str, base: int, subject: str, /) -> Iterator[tuple[str, int, str, _Parameter]]:
+    def walked(record: _Record, path: str, base: int, subject: str, /) -> Iterator[_Parameter]:
         for member in record.parameters:
             about = member.subject or record.subject or subject
             for index in range(1 if member.count is None else member.count):
                 place, offset = f"{path}{member.path}{'' if member.count is None else f'[{index}]'}", base + member.offset + index * member.stride
-                yield place, offset, about, member
-                if member.kind == "part":
+                yield msgspec.structs.replace(member, path=place, offset=offset, subject=about, count=None, supplied=member.supplied or (member.kind, member.path) == ("word", "name"))
+                if member.kind == SlotKind.PART and member.part is not None:
                     yield from walked(records[member.part], f"{place}.", offset, about)
-
-    def control(place: str, offset: int, subject: str, member: _Parameter, /) -> Control:
-        return Control(
-            path=place,
-            offset=offset,
-            subject=subject,
-            color=member.kind == "color",
-            named=member.kind in {"entry", "word"},
-            entries=member.part if member.kind == "entry" else "",
-            **{name: getattr(member, name) for name in ("scalar", "lanes", "code", "title", "meaning", "enumeration", "cases", "least", "most", "usual_least", "usual_most")},
-        )
 
     @cache
     def part(name: str, /) -> Part:
         record = records[name]
-        rows = tuple(walked(record, "", 0, ""))
+        members = tuple(member for member in walked(record, "", 0, "") if not member.supplied)
         slots = tuple(
-            Slot(path=place, kind=SlotKind(member.kind), part=member.part, title=member.title, meaning=member.meaning, record=part(member.part) if member.part in records else None)
-            for place, _, _, member in rows
-            if member.kind in set(SlotKind) and not member.supplied
+            Slot(path=held.path, kind=SlotKind(held.kind), part=held.part or "", title=held.title, meaning=held.meaning, record=part(held.part) if held.part in records else None)
+            for held in members
+            if held.kind in set(SlotKind)
         )
-        made = Part(
-            name=name,
-            size=record.size,
-            parts=tuple(Member(place, member.part, part(member.part)) for place, _, _, member in rows if member.kind == "part"),
-            controls=tuple(control(*row) for row in rows if row[-1].kind not in {"part", *SlotKind} and not row[-1].supplied and (row[-1].kind, row[-1].path) != ("word", "name")),
-            settings=(),
-            slots=slots,
-            title=record.title,
-            meaning=record.meaning,
-            family=record.family,
-            synonyms=record.synonyms,
+        kind = Part if record.role is None else Stage
+        made = kind(
+            **{field: getattr(record, field) for field in kind.__struct_fields__ if field in _Record.__struct_fields__},
+            controls=tuple(member for member in members if member.kind not in set(SlotKind)),
+            parts=tuple(slot for slot in slots if slot.kind is SlotKind.PART),
+            slots=tuple(slot for slot in slots if slot.kind is not SlotKind.PART),
         )
-        made = msgspec.structs.replace(made, settings=tuple(_settled(preset, made) for preset in record.presets))
-        if record.role is None:
-            return made
-        held = {field: getattr(made, field) for field in made.__struct_fields__}
-        return Stage(**held, surfaces=record.surfaces, role=record.role, width=record.width, lanes=record.lanes, neighbors=record.neighbors)
+        return msgspec.structs.replace(made, settings=tuple(_settled(preset, made) for preset in record.presets))
 
     return tuple(map(part, records))
 
@@ -495,4 +430,4 @@ def packaged_listing() -> Outcome[Listing]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Channel", "Choice", "Control", "Listing", "Part", "Plane", "Preset", "Role", "SlotKind", "Stage", "Transform", "Value", "packaged_listing"]
+__all__ = ["Channel", "Control", "Listing", "Part", "Plane", "Preset", "Role", "SlotKind", "Stage", "Transform", "Value", "packaged_listing"]

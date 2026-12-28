@@ -18,24 +18,31 @@ from rasm.addons.addon import Addon
 from rasm.addons.drawing.canvas import Canvas, Widget
 from rasm.addons.drawing.offscreen import Offscreen, OFFSCREENS
 from rasm.addons.drawing.overlays import Overlay, RedrawSignal
+from rasm.addons.keymaps import Chord, MouseButton
+from rasm.addons.layout.buttons import Button
+from rasm.addons.layout.forms import Form
+from rasm.addons.layout.items import Label
 from rasm.addons.lifecycle.callbacks import Handler, Subscription
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.lifecycle.scheduler import Scheduler
+from rasm.addons.operators.operator import Call, Operator
+from rasm.addons.operators.results import Finished, OperatorResult
+from rasm.addons.panels import Panel
 from rasm.addons.rectangles import Rect
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.screens.areas import AreaQuery, AreaRef, EditorArea
-from rasm.addons.screens.quads import QuadEdit, QuadHandles
+from rasm.addons.screens.quads import PickPoint, QuadEdit, QuadHandles, rectangle_picker
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.theme import display_color, Metrics, Spacing
+from rasm.addons.tools import Tool, Toolbar
 from rasm.compositing.color.baking import ColorChain, ColorState, ColorSteps
 from rasm.compositing.effects.catalog import EffectCatalog
 from rasm.compositing.effects.declaration import CompositorEffect
 from rasm.compositing.effects.entries import placed_effects, PlacedEffect
 from rasm.compositing.panels.viewers import READ
-from rasm.datablocks.evaluation.arrays import matrix_rows
 from rasm.datablocks.evaluation.updates import when_updated
 from rasm.datablocks.ids.references import IdReference
-from rasm.datablocks.rna.conditions import Equals
+from rasm.datablocks.rna.conditions import Equals, JobRunning
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.writes import write
@@ -45,7 +52,7 @@ from rasm.rasters.color.lattices import Lattice, Logarithmic
 from rasm.rasters.color.processors import luma, processor
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.frames import Rectangle
-from rasm.records.faults import accumulated, combined, converted_value, Outcome, typed
+from rasm.records.faults import accumulated, combined, converted_value, Fault, Outcome, Reason, typed
 from rasm.records.fields import Identifier
 from rasm.render.capture.results import RENDERS
 from rasm.render.compositor_effects import Enabled
@@ -161,8 +168,8 @@ class Viewport(msgspec.Struct, frozen=True, kw_only=True):
             shading.type,
             shading.use_compositor,
             projection.view_perspective,
-            matrix_rows(projection.view_matrix),
-            matrix_rows(projection.window_matrix),
+            projection.view_matrix.copy().freeze(),
+            projection.window_matrix.copy().freeze(),
             self.region.width,
             self.region.height,
             metering.meter,
@@ -238,7 +245,7 @@ MEASUREMENTS: Final = Resource[Measurements](made=lambda _addon: nullcontext(Mea
 
 
 class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
-    """Meters the input of the `exposure` effect into its `stops`, or keeps them at what a viewport shows."""
+    """Meters the input of the `exposure` effect into its `stops`, once by a command or for as long as a viewport shows it, over the whole frame or pixels picked in an Image Editor."""
 
     catalog: EffectCatalog
     exposure: CompositorEffect
@@ -246,6 +253,40 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=Tru
     gain: Gain
     title: str = "Meter Exposure"
     attachment: ClassVar[Attachment[Metering]] = Attachment(key="auto_exposure", form=Metering, owner=bpy.types.Scene)
+
+    # --- [COMMANDS]
+
+    @cached_property
+    def metering(self) -> Operator:
+        """Command that meters the picture before the first exposure effect of the scene."""
+
+        def meter_exposure(call: Call) -> Outcome[OperatorResult]:
+            """Set the exposure so the metered picture averages middle gray."""
+
+            def metered(scene: bpy.types.Scene) -> Outcome[None]:
+                placed = option.of_optional(next(iter(placed_effects(scene, self.exposure, call.addon.manifest.id)), None))
+                missing = partial(Fault.of, Reason.ABSENT, scene.compositor_effects, member=self.exposure.title)
+                return placed.to_result_with(missing).bind(lambda held: READ.entering(call.addon, scene, held.owner.name, self.consumed))
+
+            return context_member(call.context, bpy.types.Scene).bind(metered).map(lambda _: Finished(reports=(("INFO", "Metering the picture before its exposure"),)))
+
+        return Operator.of(condition=~JobRunning(kind="RENDER"), options=frozenset())(meter_exposure)
+
+    @cached_property
+    def picking(self) -> Operator[PickPoint]:
+        """Command that takes the metered region from a click on the picture."""
+
+        def pick_meter_region(call: Call[PickPoint], box: Rect) -> Outcome[OperatorResult]:
+            """Meter the pixels you click on."""
+            return self.attachment.read(call.addon, call.context).bind(lambda held: held.framed(box)).map(lambda _: Finished(reports=(("INFO", "Metering the picked region"),)))
+
+        return rectangle_picker("CROSSHAIR", PickPoint, pick_meter_region)
+
+    @property
+    def panel(self) -> Panel:
+        """The commands, what a followed viewport reads, and the settings of the meter."""
+        items = (Button(self.metering, text=self.title), Button(self.picking, text="Pick Region", icon="EYEDROPPER"), Label(self.readout), Form(self.attachment))
+        return Panel(key=self.attachment.key, title="Exposure Meter", items=items, default_closed=True)
 
     # --- [REGISTRATION]
 
@@ -256,7 +297,7 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=Tru
 
     @contextmanager
     def declarations(self, addon: Addon) -> Generator[Outcome[Declarations]]:
-        """Registers viewport metering, the exposure readout, and region editing."""
+        """Registers the commands, the tool that picks a region, viewport metering, the exposure readout, and region editing."""
 
         def read_region(context: bpy.types.Context) -> Outcome[Option[QuadEdit]]:
             def captured(scene: bpy.types.Scene, metering: Metering) -> Option[QuadEdit]:
@@ -292,9 +333,12 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=Tru
                 MEASUREMENTS[addon].expired()
                 return self.followed(addon).map(lambda viewports: seq.iter(lambda scene: schedule(IdReference.of(scene)))(dict.fromkeys(view.scene for view in viewports)))
 
+            tool = Tool(key="meter", operator=self.picking, icon="ops.generic.select_box", bindings=((Chord(type=MouseButton.SELECT), self.picking),))
             yield self.attachment.bound(addon).map(
                 lambda attached: (
                     READ,
+                    self.metering,
+                    Toolbar(space="IMAGE_EDITOR", mode="VIEW", tools=(tool,), separator=True),
                     Handler(bpy.app.handlers.depsgraph_update_post, when_updated((bpy.types.ID,), on_scene)),
                     Handler(bpy.app.handlers.frame_change_pre, framed_pre),
                     Handler(bpy.app.handlers.frame_change_post, on_scene),
