@@ -335,7 +335,7 @@ internal static class Filtering {
 
     private static IO<Unit> Inked(Target target, ImageFilter.CoherentLines lines) {
         Coherent_lines settings = new() {
-            ink = lines.Ink, paper = lines.Paper, width = lines.Width, threshold = lines.Threshold, softness = lines.Softness, coherence = lines.Coherence, fill = lines.Fill,
+            ink = lines.Ink, paper = lines.Paper, light = new Light_weights { rgb = lines.Working.Luminance }, width = lines.Width, threshold = lines.Threshold, softness = lines.Softness, coherence = lines.Coherence, fill = lines.Fill,
         };
         return (from valid in IO.lift(Fault.Unless(
                     lines.Width is > 0f and < float.PositiveInfinity && float.IsFinite(lines.Threshold) && lines.Softness is >= 0f and < float.PositiveInfinity
