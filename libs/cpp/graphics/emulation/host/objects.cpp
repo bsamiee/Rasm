@@ -56,7 +56,7 @@ struct Registry {
 };
 
 auto registry() -> Registry& {
-    static Registry held{};
+    [[clang::no_destroy]] static Registry held{};
     return held;
 }
 
@@ -105,7 +105,7 @@ auto Occupied::overlaps(const Occupied& other) const -> bool {
 }
 
 auto shared_device() -> const id<MTLDevice>& {
-    static const id<MTLDevice> device{std::make_shared<MTLDevice>()};
+    [[clang::no_destroy]] static const id<MTLDevice> device{std::make_shared<MTLDevice>()};
     return device;
 }
 
