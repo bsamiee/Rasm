@@ -73,7 +73,9 @@ public closed record MeshCut : IOperation<Mesh, MeshPieces> {
 
     public sealed record ExtractNonManifoldEdges : MeshCut { public bool HangingOnly { get; init; } }
 
-    public sealed record ExtractDuplicateFaces : MeshCut;
+    public static MeshCut ExtractDuplicateFaces { get; } = new Duplicates();
+
+    private sealed record Duplicates : MeshCut { public override string ToString() => nameof(ExtractDuplicateFaces); }
 
     public sealed record ExtractFaces(Seq<int> Indices) : MeshCut;
 
@@ -81,7 +83,7 @@ public closed record MeshCut : IOperation<Mesh, MeshPieces> {
         => this switch {
             ByMeshes cut => cut.Cutters.Map(static GeometryBase (cutter) => cutter).Strict(),
             ByPolylines cut => cut.Curves.Map(static GeometryBase (curve) => curve).Strict(),
-            BySelf or ByPlane or Plain or Partitioned or Batched or ExtractNonManifoldEdges or ExtractDuplicateFaces or ExtractFaces => [],
+            BySelf or ByPlane or Plain or Partitioned or Batched or ExtractNonManifoldEdges or Duplicates or ExtractFaces => [],
         };
 
     public IO<MeshPieces> Run(Conditions conditions, Mesh mesh)
@@ -117,7 +119,7 @@ public closed record MeshCut : IOperation<Mesh, MeshPieces> {
             Batched { Maximum: <= 0 } batch => IO.fail<MeshPieces>(Fault.Of(RhinoReason.OutOfRange, batch.Maximum)),
             Batched batch => Pieces(() => Mesh.SplitMesh(mesh, batch.Maximum, batch.Sum, batch.Triangles)),
             ExtractNonManifoldEdges edges => Extract(copy => Calls.Maybe(() => copy.ExtractNonManifoldEdges(edges.HangingOnly))),
-            ExtractDuplicateFaces => Extract(static copy => Calls.Maybe(copy.Faces.ExtractDuplicateFaces)),
+            Duplicates => Extract(static copy => Calls.Maybe(copy.Faces.ExtractDuplicateFaces)),
             ExtractFaces faces => Extract(copy => IO.lift(() => copy.Within(ComponentIndexType.MeshFace, faces.Indices))
                 .Bind(held => Calls.Maybe(() => copy.Faces.ExtractFaces(held.Distinct())))),
         };

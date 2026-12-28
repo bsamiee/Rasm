@@ -15,9 +15,10 @@ namespace Rasm.RhinoCommon.Modeling.Drawings;
 public enum SectionView { Direct, Reflected }
 
 public closed record CloudSection {
-    public sealed record Points : CloudSection;
+    public static CloudSection Points { get; } = new Plain(nameof(Points));
+    public static CloudSection Connected { get; } = new Plain(nameof(Connected));
 
-    public sealed record Connected : CloudSection;
+    private sealed record Plain(string Name) : CloudSection { public override string ToString() => Name; }
 
     public sealed record Fitted(double Slab, double Spacing) : CloudSection {
         public bool Open { get; init; }
@@ -90,7 +91,7 @@ public sealed record SectionShapes : Shapes {
 public sealed record Section(FrameArray Planes) : IOperation<Seq<DrawingSubject>, SectionShapes> {
     public bool Join { get; init; } = true;
 
-    public CloudSection Clouds { get; init; } = new CloudSection.Points();
+    public CloudSection Clouds { get; init; } = CloudSection.Points;
 
     public Option<RhinoDoc> Definitions { get; init; }
 
@@ -177,7 +178,7 @@ public sealed record Section(FrameArray Planes) : IOperation<Seq<DrawingSubject>
             _ =>
                 from cache in use(static () => new PlaneIntersectionCache())
                 select new Func<Plane, (bool, Curve[], Point3d[])>(plane => (
-                    Intersection.GeometryPlane(subject.Geometry, plane, tolerance, Join, Clouds is CloudSection.Points,
+                    Intersection.GeometryPlane(subject.Geometry, plane, tolerance, Join, Clouds == CloudSection.Points,
                         HiddenObjects, Definitions.ValueUnsafe(), subject.Xform, cache, token, out Curve[] curves, out Point3d[] points), curves, points)),
         };
 
