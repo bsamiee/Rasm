@@ -21,7 +21,8 @@ typedef enum __attribute__((enum_extensibility(closed))) mesh_status : uint32_t 
     mesh_status_missing,
     mesh_status_out_of_memory,
     mesh_status_cancelled,
-    mesh_status_failed
+    mesh_status_failed,
+    mesh_status_unsupported
 } mesh_status;
 
 typedef enum __attribute__((enum_extensibility(closed))) mesh_space : uint32_t {
@@ -57,7 +58,7 @@ typedef struct mesh_scene mesh_scene;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [FAILURES]
+[[gnu::nothrow]] MEANING("Done where the digest is that of the headers this library was built from") mesh_status mesh_interface_verify(uint64_t digest);
 
 [[gnu::nothrow]] const char* mesh_status_describe(mesh_status status);
 

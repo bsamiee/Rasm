@@ -61,6 +61,8 @@ auto cause_of(mesh_status status) -> Cause {
         return Cause::out_of_memory;
     case mesh_status_cancelled:
         return Cause::cancelled;
+    case mesh_status_unsupported:
+        return Cause::unsupported;
     case mesh_status_done:
     case mesh_status_failed:
         return Cause::failed;
