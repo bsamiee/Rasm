@@ -291,7 +291,7 @@ struct Closest_approach {
 };
 
 template <typename Phase, typename Shadow>
-static inline auto dome_scattering(const shading_dome_light dome, const float3 up, const Phase phase, const float3 origin, const float3 ray, const Shadow shadow) {
+[[gnu::always_inline]] static inline auto dome_scattering(const shading_dome_light dome, const float3 up, const Phase phase, const float3 origin, const float3 ray, const Shadow shadow) {
     return [=](const Medium<> medium, const Segment<> segment) {
         const bool shining = metal::any(medium.scattering * (float3(dome.above) + float3(dome.below)) > 0.0F);
         return shining ? medium.scattering * slab_of(diffusion_of(medium, phase.asymmetry()), shadow(origin + ray * segment.place, up, INFINITY)).lit(dome) * segment.attenuated() : float3(0.0F);
@@ -299,7 +299,7 @@ static inline auto dome_scattering(const shading_dome_light dome, const float3 u
 }
 
 template <typename Phase, typename Shadow>
-static inline auto in_scattering(const Light light, const Phase phase, const uint octaves, const Ray sight, const float2 random, const Shadow shadow) {
+[[gnu::always_inline]] static inline auto in_scattering(const Light light, const Phase phase, const uint octaves, const Ray sight, const float2 random, const Shadow shadow) {
     return [=](const Medium<> medium, const Segment<> segment) {
         const float2 drawn = metal::fract(random + segment.draw);
         const auto arriving = [&](const float3 point, const Light_sample& found, const Segment<> across, const auto glow) {
@@ -350,16 +350,16 @@ template <uint Most, typename State, typename Step, typename Path = Ray_path, ty
     };
 
     const float length = path.length();
-    const auto taken = [&](const uint index, const Reached at) {
+    const auto taken = [&](const uint index, const Reached at) __attribute__((always_inline)) {
         const float next = length * step_edge(float(index + 1U) / float(steps.count), growth, path.focus);
         const float width = next - at.edge;
         return Reached{step(index, at.held, path.at(at.edge), path.at(metal::fma(width, offset, at.edge)), width), next};
     };
-    return fold(length > 0.0F ? steps : Steps<Most>(0U), Reached{initial, 0.0F}, taken, [&](const Reached at) { return (... && continuing(at.held)); }).held;
+    return fold(length > 0.0F ? steps : Steps<Most>(0U), Reached{initial, 0.0F}, taken, [&](const Reached& at) { return (... && continuing(at.held)); }).held;
 }
 
 template <uint Most, typename Media>
-static inline auto optical_depth(const Ray_path path, const Steps<Most> steps, const float growth, const float offset, const Media media) {
+static inline auto optical_depth(const Ray_path path, const Steps<Most> steps, const float growth, const float offset, const Media& media) {
     const auto none = decltype(media(0.0F, 0.0F).extinction())(0.0F);
     return marched(path, steps, growth, offset, none, [&](const uint, const auto held, const float, const float place, const float width) { return held + media(place, width).extinction() * width; });
 }
@@ -374,7 +374,7 @@ static inline auto unfinished(const float cutoff) {
 }
 
 template <typename Media, typename Source, typename... Record>
-static inline auto transported(const Ray_path path, const shading_medium_march march, const float2 draws, const Media media, const Source source, const Record... record) {
+static inline auto transported(const Ray_path path, const shading_medium_march march, const float2 draws, const Media& media, const Source& source, const Record&... record) {
     const auto advance = [&](const uint index, const auto held, const float first, const float place, const float width) {
         const auto passed = held.through(media(place, width), first, place, width, golden_sequence(index, draws.y), source);
         return (record(index, passed.light), ..., passed);
@@ -383,7 +383,7 @@ static inline auto transported(const Ray_path path, const shading_medium_march m
 }
 
 template <uint Most, typename Field, typename Source>
-static inline auto traced(const Field field, const Ray view, const Ray_path path, const Steps<Most> steps, const shading_medium_march march, const float2 draws, const Source source) {
+static inline auto traced(const Field& field, const Ray view, const Ray_path path, const Steps<Most> steps, const shading_medium_march march, const float2 draws, const Source& source) {
     constexpr float least_stride = 0.6F;
 
     struct Traveller {
@@ -407,7 +407,7 @@ static inline auto traced(const Field field, const Ray view, const Ray_path path
 // --- [FIELDS]
 
 template <uint Most, typename Field>
-static inline auto shadowing(const Field field, const Steps<Most> steps, const float growth, const float offset, const bool through) {
+[[gnu::always_inline]] static inline auto shadowing(const Field field, const Steps<Most> steps, const float growth, const float offset, const bool through) {
     return [=](const float3 point, const float3 toward, const float distance) {
         const auto depth = [&](const float3 heading, const float farthest) {
             return optical_depth(field.path(point, heading, farthest), steps, growth, offset, [&](const float place, const float width) { return field(point + heading * place, width); });

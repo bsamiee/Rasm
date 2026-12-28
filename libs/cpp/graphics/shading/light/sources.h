@@ -522,7 +522,7 @@ struct Light {
     // --- [INTEGRATION]
 
     template <typename Response>
-    auto received(const float3 point, const Mirror_lobe lobe, const Response response) const -> Lit {
+    auto received(const float3 point, const Mirror_lobe lobe, const Response& response) const -> Lit {
         const Face face = seen_from(point);
         const Sight sight = sighted(face, lobe);
         const auto shining = [&]() -> Lit {
@@ -561,7 +561,7 @@ struct Light {
 
     MEANING("Light a response around an axis gives back of the whole face. Runs lie square to the way the sine toward that axis changes fastest, as many side by side as its spread needs") template <
         typename Response>
-    auto gathered(const float3 point, const Response response) const -> Lit {
+    auto gathered(const float3 point, const Response& response) const -> Lit {
         constexpr float most_strips = 8.0F;
         const Face face = seen_from(point);
         const float3 whole = area(face);
@@ -835,12 +835,12 @@ struct Lamps {
     // --- [INTEGRATION]
 
     template <typename Response>
-    auto received(const float3 point, const Mirror_lobe& lobe, const Response response, const shading_fluorescence body = {}) const -> Received {
+    auto received(const float3 point, const Mirror_lobe& lobe, const Response& response, const shading_fluorescence body = {}) const -> Received {
         return summed(response.metamerism, body, [&](const Light light) { return light.received(point, lobe, response); });
     }
 
     template <typename Response>
-    auto gathered(const float3 point, const Response response) const -> float3 {
+    auto gathered(const float3 point, const Response& response) const -> float3 {
         return summed(response.metamerism, shading_fluorescence{}, [&](const Light light) { return light.gathered(point, response); }).radiance;
     }
 
@@ -884,12 +884,12 @@ struct Surroundings {
     }
 
     template <typename Response>
-    auto gathered(const Response response) const -> float3 {
+    auto gathered(const Response& response) const -> float3 {
         return lamps.gathered(point, response);
     }
 
     template <typename Response>
-    auto received(const Mirror_lobe lobe, const Response response, const shading_fluorescence body = {}) const -> Received {
+    auto received(const Mirror_lobe lobe, const Response& response, const shading_fluorescence body = {}) const -> Received {
         const Mirror_lobe shown = lobe.leaving();
         const auto around = [&] {
             const float3 mirrored = arriving(shown);
@@ -926,7 +926,7 @@ struct Occluded_surroundings {
     }
 
     template <typename Response>
-    auto received(const Mirror_lobe lobe, const Response response, const shading_fluorescence body = {}) const -> Received {
+    auto received(const Mirror_lobe lobe, const Response& response, const shading_fluorescence body = {}) const -> Received {
         const Foreground seen = front(lobe);
         const auto passed = [&](const Incidence at) { return seen.transmittance * response.value(at); };
         const Light_response passing{seen.transmittance * response.color, passed, response.metamerism, response.fewest, response.flashing};
@@ -942,7 +942,7 @@ Occluded_surroundings(Around, Front) -> Occluded_surroundings<Around, Front>;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Around, typename Beneath>
-static inline auto backed(const Around around, const float3 outward, const Beneath beneath) {
+[[gnu::always_inline]] static inline auto backed(const Around around, const float3 outward, const Beneath beneath) {
     return Occluded_surroundings{around, [=](const Mirror_lobe lobe) -> Foreground {
                                      const Mirror_lobe shown = lobe.leaving();
                                      return metal::dot(shown.axis, outward) < 0.0F ? Foreground{lobe, float3(0.0F), beneath(shown)} : Foreground{lobe};
