@@ -282,6 +282,8 @@ auto Surveys::requests_of(const Relief_survey& survey) const -> Relief_requests 
     return survey.exposure ? process(*survey.exposure) : survey.external ? stated() : Relief_requests{};
 }
 
+auto Surveys::forms(const Relief_survey& survey) const -> bool { return !planes_of(requests_of(survey), survey).empty(); }
+
 auto Surveys::finest() const -> float { return environment.finest > 0.0F ? environment.finest : usual_finest(span); }
 
 auto Surveys::pitch() const -> float {
@@ -335,20 +337,21 @@ auto Surveys::covers(const Relief_survey& survey, const Window& need) const -> b
     return survey.covered && axis(0) && axis(1);
 }
 
-auto Surveys::needs_of(const Window& window, std::size_t count) const -> std::map<std::size_t, Window> {
+auto Surveys::needs_of(const Window& window, std::optional<std::size_t> reader) const -> std::map<std::size_t, Window> {
     std::map<std::size_t, Window> needs{};
-    const auto require = [&](std::size_t before, const Window& need) {
-        const auto surfaces = std::views::concat(std::views::single(0UZ), nodes[before] | std::views::transform([](std::size_t index) static { return index + 1U; }));
+    const auto require = [&](std::optional<std::size_t> reads, const Window& need) {
+        const auto surfaces = std::views::concat(std::views::single(0UZ), nodes[surface_of(reads)] | std::views::transform([](std::size_t index) static { return index + 1U; }));
         std::ranges::for_each(surfaces, [&](std::size_t surface) {
-            std::ranges::for_each(sites[surface].each(), [&](std::size_t survey) {
-                const auto [known, fresh] = needs.try_emplace(survey, need);
-                known->second = fresh ? need : known->second.joined(need);
+            std::ranges::for_each(sites[surface].each() | std::views::filter([&](std::size_t survey) { return reads != survey; }), [&](std::size_t survey) {
+                auto& known = needs.try_emplace(survey, need).first->second;
+                known = known.joined(need);
             });
         });
     };
-    require(count, window);
-    std::ranges::for_each(std::views::indices(held.size()) | std::views::reverse | std::views::filter([&](std::size_t survey) { return needs.contains(survey) && !whole(held[survey]); }),
-        [&](std::size_t survey) { require(held[survey].source, window_over(held[survey], needs[survey])); });
+    require(reader, window);
+    std::ranges::for_each(
+        std::views::indices(held.size()) | std::views::reverse | std::views::filter([&](std::size_t survey) { return needs.contains(survey) && !whole(held[survey]) && forms(held[survey]); }),
+        [&](std::size_t survey) { require(survey, window_over(held[survey], needs[survey])); });
     return needs;
 }
 

@@ -112,9 +112,11 @@ public:
 private:
     auto continues(const Output& wanted) const -> bool { return request_ == wanted && !recorder->tasks.empty(); }
 
-    auto measuring_work(const Window& window, std::size_t surface) const -> double;
-    auto measuring_tasks(const Window& window, std::size_t surface) -> std::vector<Task>;
-    auto window_tasks(const Window& window, std::size_t surface, const std::function<Output()>& into, bool keeps) -> std::vector<Task>;
+    auto measuring_work(const Window& window, std::optional<std::size_t> reader = std::nullopt) const -> double;
+    auto measuring_tasks(const Window& window, std::optional<std::size_t> reader = std::nullopt) -> std::vector<Task>;
+
+    MEANING("Forms the last surface over a window, or the one a survey is taken of, part by part") auto window_tasks(
+        const Window& window, std::optional<std::size_t> survey, const std::function<Output()>& into, bool keeps) -> std::vector<Task>;
 
     auto plan_overview(bool surrounded) -> void;
     auto close(const std::array<Tile_seam, 2U>& cuts) -> void;

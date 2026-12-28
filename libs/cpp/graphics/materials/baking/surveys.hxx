@@ -167,6 +167,8 @@ struct Surveys {
 
     auto whole(const Relief_survey& survey) const -> bool { return survey.entire || requests_of(survey).whole(); }
 
+    MEANING("Whether anything is asked of it that its surface has to be formed for") auto forms(const Relief_survey& survey) const -> bool;
+
     auto finest() const -> float;
 
     auto pitch() const -> float;
@@ -175,8 +177,13 @@ struct Surveys {
 
     auto covers(const Relief_survey& survey, const Window& need) const -> bool;
 
-    MEANING("Surveys a surface over a window reads, each with the texels it has to answer for. One of the whole domain is made ahead of every window, so what lies under it is needed no more") auto
-    needs_of(const Window& window, std::size_t count) const -> std::map<std::size_t, Window>;
+    MEANING("Surface a survey is taken of, or the last one") auto surface_of(std::optional<std::size_t> survey) const -> std::size_t {
+        return at(survey).transform(&Relief_survey::source).value_or(nodes.size() - 1U);
+    }
+
+    MEANING("Surveys read by a window of the last surface, or by another survey, each with the texels it has to answer for. One of the whole domain is made ahead of every window, so what lies under "
+            "it is needed no more") auto
+    needs_of(const Window& window, std::optional<std::size_t> reader = std::nullopt) const -> std::map<std::size_t, Window>;
 
     auto bytes_over(const Relief_survey& survey, const Window& over) const -> Held_bytes;
 

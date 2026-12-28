@@ -75,7 +75,8 @@ auto priced(Formation& formation, const Memory_plan& plan) -> material_cost {
             .value_or(std::numeric_limits<double>::quiet_NaN());
     };
     const auto whole = std::pair{seconds_over(formation.count(), domain.all()), domain.all().texels()};
-    const auto [seconds, texels] = std::ranges::fold_left(surveys.held, whole, [&](std::pair<double, double> held, const Relief_survey& survey) {
+    const auto formed = std::views::filter([&](const Relief_survey& survey) { return surveys.forms(survey); });
+    const auto [seconds, texels] = std::ranges::fold_left(surveys.held | formed, whole, [&](std::pair<double, double> held, const Relief_survey& survey) {
         const bool entire = surveys.whole(survey);
         const auto over = entire ? domain.all() : surveys.window_over(survey, centered(domain, plan.part));
         const auto times = entire ? 1.0 : parts;
@@ -353,23 +354,24 @@ auto Bake::close(const std::array<Tile_seam, 2U>& cuts) -> void {
 
 // --- [TASKS]
 
-auto Bake::measuring_work(const Window& window, std::size_t surface) const -> double {
-    return std::ranges::fold_left(surveys.needs_of(window, surface), 0.0, [this](double held, const auto& entry) {
+auto Bake::measuring_work(const Window& window, std::optional<std::size_t> reader) const -> double {
+    return std::ranges::fold_left(surveys.needs_of(window, reader), 0.0, [this](double held, const auto& entry) {
         const auto& survey = surveys.held[entry.first];
         const auto texels = surveys.window_over(survey, entry.second).texels();
-        return held + (surveys.covers(survey, entry.second) ? 0.0 : work_over(texels, survey.source) + texels);
+        return held + (surveys.covers(survey, entry.second) ? 0.0 : (surveys.forms(survey) ? work_over(texels, survey.source) : 0.0) + texels);
     });
 }
 
-auto Bake::measuring_tasks(const Window& window, std::size_t surface) -> std::vector<Task> {
-    return surveys.needs_of(window, surface)
+auto Bake::measuring_tasks(const Window& window, std::optional<std::size_t> reader) -> std::vector<Task> {
+    return surveys.needs_of(window, reader)
            | std::views::filter([this](const auto& entry) { return !surveys.covers(surveys.held[entry.first], entry.second); })
            | std::views::transform([this](const auto& entry) { return survey_tasks(entry.first, entry.second); })
            | std::views::join
            | std::ranges::to<std::vector>();
 }
 
-auto Bake::window_tasks(const Window& window, std::size_t surface, const std::function<Output()>& into, bool keeps) -> std::vector<Task> {
+auto Bake::window_tasks(const Window& window, std::optional<std::size_t> survey, const std::function<Output()>& into, bool keeps) -> std::vector<Task> {
+    const auto surface = surveys.surface_of(survey);
     const auto tile_task = [this, surface, into, keeps](const Tile& tile) {
         const auto form = [this, surface, into, keeps, tile] {
             stages.keeping = keeps;
@@ -380,13 +382,13 @@ auto Bake::window_tasks(const Window& window, std::size_t surface, const std::fu
         return Task{.run = form, .settled = [this] { stages.settle(); }, .work = work_over(static_cast<double>(tile.width) * tile.height, surface)};
     };
     const auto part_task = [&](const Window& part) {
-        const auto expand = [this, surface, into, part, tile_task] {
+        const auto expand = [this, survey, into, part, tile_task] {
             const auto reduction = into().reduction;
-            auto made = measuring_tasks(part, surface);
+            auto made = measuring_tasks(part, survey);
             made.append_range(tiles_in(part, domain.extent, stages.side / reduction * reduction) | std::views::transform(tile_task));
             recorder->add(std::move(made));
         };
-        return Task{.run = expand, .work = measuring_work(part, surface) + work_over(part.texels(), surface), .expands = true};
+        return Task{.run = expand, .work = measuring_work(part, survey) + work_over(part.texels(), surface), .expands = true};
     };
     return parts_of(window, plan_.part) | std::views::transform(part_task) | std::ranges::to<std::vector>();
 }
@@ -406,7 +408,7 @@ auto Bake::survey_tasks(std::size_t index, const Window& need) -> std::vector<Ta
     };
     const auto undone = [this, index] { surveys.held[index].forget(); };
     std::vector<Task> made{{.run = [this, index, over] { surveys.begin(index, over); }, .undone = undone}};
-    made.append_range(window_tasks(over, surveys.held[index].source, into, false));
+    made.append_range(surveys.forms(surveys.held[index]) ? window_tasks(over, index, into, false) : std::vector<Task>{});
     made.push_back({.run = [this, index, over, need] { surveys.finish(index, over, need); }, .settled = [this, index] { surveys.forming.erase(index); }, .undone = undone, .work = over.texels()});
     return made;
 }
@@ -460,7 +462,7 @@ auto Bake::laid_bytes() const -> Held_bytes { return placement_bytes(domain, env
 auto Bake::planned(double budget, std::uint32_t reduction) const -> Memory_plan {
     constexpr auto smallest_part = std::int64_t{256};
     const auto measured = [&](Texels size) {
-        return std::ranges::fold_left(surveys.needs_of(centered(domain, size), count()), Held_bytes{}, [&](Held_bytes held, const auto& entry) {
+        return std::ranges::fold_left(surveys.needs_of(centered(domain, size)), Held_bytes{}, [&](Held_bytes held, const auto& entry) {
             const auto& survey = surveys.held[entry.first];
             return surveys.whole(survey) || !crosses_ ? held : held.beside(surveys.bytes_over(survey, surveys.window_over(survey, entry.second)));
         });
@@ -541,11 +543,11 @@ auto Bake::begin(const Output& wanted) -> std::expected<void, Failure> {
         keep(wanted.window, wanted.reduction, plan_.part, stages.side);
         delivery.begin(wanted);
         auto made = preparing_tasks();
-        made.append_range(window_tasks(wanted.window, count(), [output = padded ? padded->formed : wanted] { return output; }, true));
+        made.append_range(window_tasks(wanted.window, std::nullopt, [output = padded ? padded->formed : wanted] { return output; }, true));
         std::ranges::for_each(padded, [&](const Padded_output& held) {
             auto bare = held.formed;
             bare.rows = nil;
-            std::ranges::for_each(held.borders, [&](const Window& border) { made.append_range(window_tasks(border, count(), [bare] { return bare; }, false)); });
+            std::ranges::for_each(held.borders, [&](const Window& border) { made.append_range(window_tasks(border, std::nullopt, [bare] { return bare; }, false)); });
             made.push_back({.run = [this, wanted, held] { delivery.pad(wanted, held); }, .work = held.formed.window.texels()});
         });
         recorder->restart(std::move(made));
@@ -627,14 +629,14 @@ auto Bake::compare(const material_program& program, std::optional<const material
         const auto work = [&](const Window& window) { return work_over(window.texels(), count()) + other.work_over(window.texels(), other.count()); };
         const auto part_task = [&](const Window& window) {
             const auto expand = [&, window] {
-                auto made = other.measuring_tasks(window, other.count());
-                made.append_range(measuring_tasks(window, count()));
+                auto made = other.measuring_tasks(window);
+                made.append_range(measuring_tasks(window));
                 made.append_range(tiles_in(window, domain.extent, std::min(stages.side, other.stages.side)) | std::views::transform([&](const Tile& tile) {
                     return Task{.run = std::bind_front(compare_tile, tile), .settled = settled, .work = work({.size = {.x = tile.width, .y = tile.height}})};
                 }));
                 recorder->add(std::move(made));
             };
-            return Task{.run = expand, .work = other.measuring_work(window, other.count()) + measuring_work(window, count()) + work(window), .expands = true};
+            return Task{.run = expand, .work = other.measuring_work(window) + measuring_work(window) + work(window), .expands = true};
         };
         const auto beginning = [&] {
             other.stages.placement = stages.placement;
