@@ -88,7 +88,7 @@ typedef struct SUBJECT(color) material_dyeing {
         return {down ? along.yx : along, down ? beside.yx : beside, angle};
     }
 
-    auto operator()(float3 own, float2 turns, const thread Surface_location& cloth, float2 place, metal::float2x2 way, float number, float span, uint seed) const -> float3;
+    auto operator()(float3 own, float turns, const thread Surface_location& cloth, float2 place, metal::float2x2 way, float number, float span, uint seed) const -> float3;
 #endif
 } material_dyeing;
 
@@ -104,7 +104,11 @@ typedef struct SUBJECT(form) material_yarn {
     float core_share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a crest wear laid bare down to them");
     float dye_depth PARAMETER(parameter_unit_meter, 0.0F, 0.025F, "Depth of the dye ring, 0 where fiber color is uniform through its depth");
     float dye_fade PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far the dye thins toward the bottom of its ring, an even ring at 0") USUAL(0.0F, 1.0F);
-    float abrasion PARAMETER(parameter_unit_meter, 0.0F, 0.025F, "Depth worn from the exposed crest of a yarn, which parts once its whole thickness is gone") USUAL(0.0F, 0.0001F);
+    float abrasion PARAMETER(parameter_unit_meter,
+        0.0F,
+        0.025F,
+        "Depth worn from the exposed crest of a yarn. It frays as it thins, parts once its whole thickness is gone, and at twice that the pieces left between its crests have fallen out")
+        USUAL(0.0F, 0.0001F);
     material_fiber fiber;
     float diameter PARAMETER(parameter_unit_meter, 0.00001F, 0.05F, "Mean diameter of the round, unpressed yarn") USUAL(0.0001F, 0.003F);
     uint32_t plies PARAMETER(parameter_unit_one, 0, material_yarn_plies, "Strands twisted into the yarn, a single one below 2");
@@ -125,7 +129,11 @@ typedef struct SUBJECT(form) material_yarn {
     auto girth(const Strand_sway sway, const Dual<2> distance) const -> Dual<2> { return Unevenness<Dual<2>>{sway.at(distance, 0U)}(unevenness); }
 
     MEANING("Share of its width that wear leaves, whole until half the thickness is gone") auto left(const Dual<2> crest, const Dual<2> thickness) const -> Dual<2> {
-        return abrasion > 0.0F ? 1.0F - smoothstep(0.5F, 1.0F, abrasion * crest / max(thickness, FLT_MIN)) : Dual<2>(1.0F);
+        const auto worn = [&] {
+            const Dual<2> gone = abrasion / max(thickness, FLT_MIN);
+            return 1.0F - smoothstep(0.5F, 1.0F, gone * max(crest, smoothstep(1.0F, 2.0F, gone)));
+        };
+        return abrasion > 0.0F ? worn() : Dual<2>(1.0F);
     }
 
     auto displacement(const Strand_sway sway, const float pitch, const Dual<2> distance) const -> Dual<2> {
@@ -317,8 +325,8 @@ static inline auto order_fold(const material_yarn_order& order, const float2 end
         [&](const State held, const uint index, const float share) { return step(held, order_run(order, index), share); });
 }
 
-template <bool Numbered, typename Pitch>
-static inline auto wound_yarn(const material_yarn_order& order, const Order_extent whole, const float at, const uint seed, const Pitch pitch) -> Wound_yarn {
+MEANING("Yarn of an order at a number or at a place. Round counts the yarns after which a tile holds the same ones again, 0 where it never does") template <typename Pitch>
+static inline auto wound_yarn(const material_yarn_order& order, const Order_extent whole, const float at, const bool numbered, const float round, const uint seed, const Pitch pitch) -> Wound_yarn {
     struct Walk {
         uint run;
         float yarns;
@@ -326,11 +334,11 @@ static inline auto wound_yarn(const material_yarn_order& order, const Order_exte
     };
 
     const uint runs = order_runs(order);
-    const float period = Numbered ? whole.yarns : whole.length;
+    const float period = numbered ? whole.yarns : whole.length;
     const float turn = metal::floor(at / period);
     const float inside = at - period * turn;
     const bool back = order.mirrored != 0U && inside >= 0.5F * period;
-    const float sought = back ? period - inside - float(Numbered) : inside;
+    const float sought = back ? period - inside - float(numbered) : inside;
     const auto passed = [&](const Walk held) -> Walk {
         const material_yarn_run run = order_run(order, held.run);
         return {held.run + 1U, held.yarns + float(run.count), held.length + float(metal::max(run.count, 1U)) * pitch(run)};
@@ -341,12 +349,12 @@ static inline auto wound_yarn(const material_yarn_order& order, const Order_exte
         [&](const uint, const Walk held) { return passed(held); },
         [&](const Walk held) {
             const Walk next = passed(held);
-            return sought >= (Numbered ? next.yarns : next.length);
+            return sought >= (numbered ? next.yarns : next.length);
         });
     const material_yarn_run own = order_run(order, found.run);
     const float step = pitch(own);
     const float count = float(own.count);
-    const float place = metal::clamp(Numbered ? sought - found.yarns : metal::floor((sought - found.length) / step), 0.0F, metal::max(count - 1.0F, 0.0F));
+    const float place = metal::clamp(numbered ? sought - found.yarns : metal::floor((sought - found.length) / step), 0.0F, metal::max(count - 1.0F, 0.0F));
     const float center = found.length + (place + 0.5F) * step;
     const float index = found.yarns + place;
     const float number = turn * whole.yarns + (back ? whole.yarns - 1.0F - index : index);
@@ -357,7 +365,7 @@ static inline auto wound_yarn(const material_yarn_order& order, const Order_exte
     const auto given_way = [&]() -> material_yarn_run {
         const material_yarn_run after = order_run(order, beside(1U, found.run + 1U < runs));
         const material_yarn_run before = order_run(order, beside(runs - 1U, found.run > 0U));
-        const float draw = unit_draws(as_type<uint>(int(number)), seed).x;
+        const float draw = unit_draws(as_type<uint>(int(number - round * metal::floor(safe_div(number, round)))), seed).x;
         const float2 left = 0.5F - (float2(count - place, place + 1.0F) - 0.5F) / metal::max(metal::min(float2(own.fade, before.fade), 2.0F * count), FLT_MIN);
         return draw < left.x ? after : 1.0F - draw < left.y ? before : own;
     };
@@ -444,11 +452,12 @@ static inline auto yarn_section(const material_yarn yarn, const Yarn_path path, 
     const Yarn_slub slub = yarn_slub(yarn, path.key, distance, round);
     const Dual<2> thickness = yarn.girth(changes, distance) * (1.0F + slub.swell);
     const Dual<2> pressed = sqrt(path.flatness);
-    const Dual<2> radius = path.radius * thickness / pressed * yarn.left(path.crest, 2.0F * path.radius * pressed);
+    const Dual<2> kept = yarn.left(path.crest, 2.0F * path.radius * pressed);
+    const Dual<2> radius = path.radius * thickness / pressed * kept;
     const Dual<2> across = path.across - yarn.displacement(changes, path.pitch, distance);
     const Dual<2> reached = length(path.forward, across);
     const Dual<2> pixel = path.projected_width.value > 0.0F ? path.projected_width : strand_width(reached.value > 0.0F ? reached : across, footprint);
-    const Dual<2> fringe = max(yarn.looseness * radius, max(pixel, 0.5F * yarn.fiber.diameter));
+    const Dual<2> fringe = max(mix(1.0F, yarn.looseness, kept) * radius, max(pixel, 0.5F * yarn.fiber.diameter));
 
     const auto spun = [&]() -> Yarn_section {
         const float end_face = path.end_face();
@@ -761,10 +770,9 @@ inline auto material_dyeing::length() const -> float {
     return sequence_length(stretches.count, mirrored != 0U, [&](const uint index) { return run(index); });
 }
 
-MEANING("Color of a yarn out of its dyes where its middle passes a place of the cloth. Turns counts the steps its stretches come round in, and way is where the cloth goes in a meter of yarn and from "
-        "the yarn to the next") inline auto
+MEANING("Color of a yarn out of its dyes at a place. Turns says how often its stretches came round there, way where the cloth goes in a meter of yarn and to the next one") inline auto
 material_dyeing::operator()(
-    const float3 own, const float2 turns, const thread Surface_location& cloth, const float2 place, const metal::float2x2 way, const float number, const float span, const uint seed) const -> float3 {
+    const float3 own, const float turns, const thread Surface_location& cloth, const float2 place, const metal::float2x2 way, const float number, const float span, const uint seed) const -> float3 {
     struct Mixture {
         float3 load;
         float3 light;
@@ -779,7 +787,7 @@ material_dyeing::operator()(
         return metal::dot(normal_quantile(float2(unit_draws(drawn.x, seed, 8U).x, unit_draws(drawn.y, seed, 9U).x)), float2(slip, stray));
     };
     const auto stretched = [&] {
-        const float middle = length() * turns.x - step * metal::fract(turns.y) + fallen();
+        const float middle = length() * turns - step * ((number + 0.5F) / tied - row) + fallen();
         const float width = metal::max(metal::length(float2(span, bleed)), FLT_EPSILON * metal::max(metal::abs(middle), 1.0F));
         const auto passed = [&](const Mixture sum, const uint index, const float share) -> Mixture {
             const material_dye_stretch stretch = stretches.first[index];

@@ -414,7 +414,7 @@ inline auto material_knit::operator()(const Surface_state held) const -> Surface
     const auto dyed = [&](const float2 stitch, const int home, const float width) {
         const metal::float2x2 way(fabric.place(float2(1.0F / loop_length, 0.0F)), fabric.place(float2(0.0F, 1.0F)));
         const float2 place = fabric.place(stitch);
-        return yarn.dyeing(yarn.color, stretches.inverse * place, held.stock, place, way, float(home), width * loop_length / gauge.x, seed);
+        return yarn.dyeing(yarn.color, (stretches.inverse * place).x, held.stock, place, way, float(home), width * loop_length / gauge.x, seed);
     };
 
     const auto near = [&](const float2 point, const metal::float2x2 footprint) {

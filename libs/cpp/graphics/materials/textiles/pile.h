@@ -157,7 +157,7 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
     const auto second_share = [&](const float inside) { return 1.0F - (1.0F - heather_share) * (1.0F - carving.inlaid * inside); };
     const auto spun_at = [&](const float2 at, const float lane, const float width) {
         const metal::float2x2 way(float2(0.0F, 1.0F / fed()), float2(grid.pitch.x, 0.0F));
-        return yarn.dyeing(yarn.color, stretches.inverse * at, held.stock, at, way, grid.wrapped(float2(lane, 0.0F)).x, width * fed(), seed);
+        return yarn.dyeing(yarn.color, (stretches.inverse * at).x, held.stock, at, way, grid.wrapped(float2(lane, 0.0F)).x, width * fed(), seed);
     };
     const auto dyed = [&](const Tuft tuft, const float width) {
         const float2 draw = unit_draws(tuft.key.x, seed, 9U).xy;

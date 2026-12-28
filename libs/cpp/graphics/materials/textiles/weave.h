@@ -152,6 +152,10 @@ typedef struct ROLE(substance, 0.02F) SUBJECT(pattern) material_weave {
     material_guide figure PARAMETER(parameter_unit_meter, -1.0F, 1.0F, "Distance from the edge of the figure, below 0 inside. None where it follows no field");
     material_selvage selvage;
     material_hairs hairs;
+    packed_float2 shrinkage PARAMETER(parameter_unit_one,
+        0.0F,
+        0.9F,
+        "Share of its length along the warp and along the weft the cloth lost off the loom and in the wash, which draws the yarns closer than the pitches they were set at") USUAL(0.0F, 0.15F);
     float rise PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Height a long float gains over its cloth, in yarn diameters per yarn it passes") USUAL(0.0F, 0.4F);
     float lean PARAMETER(parameter_unit_one, -8.0F, 8.0F, "How far a long float falls aside over the height it gains, right or down above 0, as the outer yarns of a honeycomb bow") USUAL(-2.0F, 2.0F);
     float grain PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Angle the cloth lies at, its warp up and down at 0, across at a quarter turn and on the bias between");
@@ -166,10 +170,16 @@ typedef struct ROLE(substance, 0.02F) SUBJECT(pattern) material_weave {
     template <bool Embedded>
     auto woven(const Surface_state held) const -> Cloth_layer;
 
+    auto order(const uint side) const -> const material_yarn_order& { return side == 0U ? ends : picks; }
+
     auto yarns_of(const uint side, const uint yarn) const -> const material_yarns* {
         const material_yarns* const usual = side == 0U ? &warp : &weft;
         const material_yarns* const wound = creel.first + (yarn > 0U ? yarn - 1U : 0U);
         return yarn > 0U && yarn <= creel.count ? wound : usual;
+    }
+
+    MEANING("Meters from a yarn of a run to the next in the finished cloth") auto spaced(const uint side) const {
+        return [this, side](const material_yarn_run run) { return (run.pitch > 0.0F ? run.pitch : yarns_of(side, run.yarn)->pitch) * (1.0F - float2(shrinkage)[1U - side]); };
     }
 
     auto spacings() const -> metal::array<Pattern_steps, 3>;
@@ -267,11 +277,13 @@ static inline auto float_arch(const float cell, const Dual<2> share, const Cross
 // --- [FABRIC]
 
 inline auto material_weave::spacings() const -> metal::array<Pattern_steps, 3> {
-    const auto length = [&](const uint side, const material_yarn_order& order) {
-        const Order_extent extent = order_extent(order, [&](const material_yarn_run run) { return run.pitch > 0.0F ? run.pitch : yarns_of(side, run.yarn)->pitch; });
-        return float(yarn_repeat(ground.repeat()[side], uint(extent.yarns))) * extent.length / extent.yarns;
+    const auto apart = [&](const uint side) {
+        const Order_extent extent = order_extent(order(side), spaced(side));
+        return float2(1.0F, float(yarn_repeat(ground.repeat()[side], uint(extent.yarns)))) * (extent.length / extent.yarns);
     };
-    return {{Pattern_steps{float2(length(0U, ends), 0.0F), float2(0.0F, length(1U, picks)), grain}, warp.yarn.dyeing.steps(warp.pitch, true, grain), weft.yarn.dyeing.steps(weft.pitch, false, grain)}};
+    const float2 warps = apart(0U);
+    const float2 wefts = apart(1U);
+    return {{Pattern_steps{float2(warps.y, 0.0F), float2(0.0F, wefts.y), grain}, warp.yarn.dyeing.steps(warps.x, true, grain), weft.yarn.dyeing.steps(wefts.x, false, grain)}};
 }
 
 template <bool Embedded>
@@ -285,8 +297,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
 
     // --- [LOOM_WIDTH]
 
-    const auto spaced = [this](const uint side) { return [this, side](const material_yarn_run run) { return run.pitch > 0.0F ? run.pitch : yarns_of(side, run.yarn)->pitch; }; };
-    const metal::array<Order_extent, 2> orders{{order_extent(ends, spaced(0U)), order_extent(picks, spaced(1U))}};
+    const metal::array<Order_extent, 2> orders{{order_extent(order(0U), spaced(0U)), order_extent(order(1U), spaced(1U))}};
     const float2 pitch = float2(orders[0].length, orders[1].length) / float2(orders[0].yarns, orders[1].yarns);
     const auto unit = [&](const uint side) {
         const uint plain = yarn_repeat(yarn_repeat(ground.repeat()[side], uint(orders[side].yarns)), side == 1U ? selvage.draft.repeat().y : 1U);
@@ -315,37 +326,27 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
         return plane_field(there, shape_coverage(figure(there))).pulled_back(frame.laid);
     };
 
-    const auto wound = [&](const uint side, const float sought, const auto by) -> Wound_yarn {
-        constexpr bool counted = decltype(by)::value;
-        const auto across = [&](const float at) {
-            const float threads = laps[side].threads;
-            const float turns = metal::floor(safe_div(at, counted ? threads : threads * pitch[side]));
-            const float2 passed = turns * threads * float2(1.0F, pitch[side]);
-            const Wound_yarn own = wound_yarn<counted>(side == 0U ? ends : picks, orders[side], at - (counted ? passed.x : passed.y), branch(seed, 16U + side), spaced(side));
-            return with<&Wound_yarn::number, &Wound_yarn::center>(own, own.number + passed.x, own.center + passed.y);
-        };
+    const auto wound = [&](const uint side, const float sought, const bool numbered) -> Wound_yarn {
+        const auto across = [&](const float at) { return wound_yarn(order(side), orders[side], at, numbered, laps[side].threads, branch(seed, 16U + side), spaced(side)); };
         const auto within = [&]() -> Wound_yarn {
-            const float whole = counted ? every_end : wide;
-            const float margin = counted ? rim.yarns : rim.length;
-            const float place = metal::clamp(sought, counted ? sought : 0.0F, counted ? sought : whole);
-            const float opposite = whole - place - float(counted);
-            const bool right = opposite < margin;
+            const float2 whole = numbered ? float2(every_end, rim.yarns) : float2(wide, rim.length);
+            const float place = numbered ? sought : metal::clamp(sought, 0.0F, wide);
+            const float opposite = whole.x - place - float(numbered);
+            const bool right = opposite < whole.y;
             const auto bound = [&]() -> Wound_yarn {
-                const Wound_yarn own = wound_yarn<counted>(selvage.ends, rim, right ? opposite : place, branch(seed, 18U), spaced(0U));
+                const Wound_yarn own = wound_yarn(selvage.ends, rim, right ? opposite : place, numbered, 0.0F, branch(seed, 18U), spaced(0U));
                 return right ? with<&Wound_yarn::number, &Wound_yarn::center, &Wound_yarn::side>(own, every_end - 1.0F - own.number, wide - own.center, -own.side) : own;
             };
             const auto body = [&]() -> Wound_yarn {
-                const Wound_yarn own = across(place - margin);
+                const Wound_yarn own = across(place - whole.y);
                 return with<&Wound_yarn::number, &Wound_yarn::center>(own, own.number + rim.yarns, own.center + rim.length);
             };
-            return margin > 0.0F && metal::min(place, opposite) < margin ? bound() : body();
+            return whole.y > 0.0F && metal::min(place, opposite) < whole.y ? bound() : body();
         };
         return edged && side == 0U ? within() : across(sought);
     };
-    const auto by_number = metal::integral_constant<bool, true>{};
-    const auto by_place = metal::integral_constant<bool, false>{};
     const auto feed = [&](const uint side, const float number) -> Loom_yarn {
-        const Wound_yarn own = wound(side, number, by_number);
+        const Wound_yarn own = wound(side, number, true);
         const material_yarns* const yarns = yarns_of(side, own.yarn);
         const thread Thread_lap& lap = laps[side];
         const float turns = lap.laps(number);
@@ -374,7 +375,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
     // --- [MEAN_YARNS]
 
     const auto averaged = [&](const uint side) {
-        return order_fold(side == 0U ? ends : picks, float2(0.0F, orders[side].yarns), metal::float2x4(0.0F), [&](const metal::float2x4 sum, const material_yarn_run run, const float share) {
+        return order_fold(order(side), float2(0.0F, orders[side].yarns), metal::float2x4(0.0F), [&](const metal::float2x4 sum, const material_yarn_run run, const float share) {
             return sum + share * yarns_of(side, run.yarn)->form();
         });
     };
@@ -398,7 +399,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
             const float home = number - laps[side].laps(number) * laps[side].threads;
             const float2 place = frame.laid * (across * center + across.yx * along);
             const float2 turns = repeating(dyeing.steps(pitch[side], side == 0U, grain), period).inverse * place;
-            return dyeing(own, turns, held.stock, place, frame.laid * metal::float2x2(across.yx, across * pitch[side]), home, span, branch(seed, 20U + side));
+            return dyeing(own, turns.x, held.stock, place, frame.laid * metal::float2x2(across.yx, across * pitch[side]), home, span, branch(seed, 20U + side));
         };
         return dyeing.stretches.count + dyeing.baths.count > 0U ? laid() : own;
     };
@@ -417,7 +418,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
         return distortion * distortion_reach.x * distortion_reach.y > 0.0F ? strayed() : place;
     };
     const auto puckers = [&](const Dual_vector<2, 2> point) -> Dual<2> {
-        const Wound_yarn own = wound(0U, point[0].value, by_place);
+        const Wound_yarn own = wound(0U, point[0].value, false);
         const material_yarns* const yarns = yarns_of(0U, own.yarn);
         const auto gathered = [&] {
             constexpr float crests = 1.437F;
@@ -436,9 +437,8 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
         return share > 0.0F ? metal::mix(regular, order_color(side == 0U ? figure_ends : figure_picks, regular, dyes, range), share) : regular;
     };
     const auto dyed = [&](const uint side, const float2 range, const float pattern_share) {
-        return order_fold(side == 0U ? ends : picks, range, float3(0.0F), [&](const float3 sum, const material_yarn_run run, const float share) {
-            return sum + share * tinted(side, run.yarn, run.dye, range, pattern_share);
-        });
+        return order_fold(
+            order(side), range, float3(0.0F), [&](const float3 sum, const material_yarn_run run, const float share) { return sum + share * tinted(side, run.yarn, run.dye, range, pattern_share); });
     };
 
     // --- [NEAR]
@@ -446,7 +446,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
     const auto near = [&](const float2 straight, const metal::float2x2 footprint) {
         const auto point = strained(straight);
         const auto beside = [&](const uint side) {
-            const float number = wound(side, point[int(side)].value, by_place).number;
+            const float number = wound(side, point[int(side)].value, false).number;
             return collected<window>([&](const uint index) { return feed(side, number + float(index) - float(middle)); });
         };
         const metal::array<metal::array<Loom_yarn, window>, 2> loom{{beside(0U), beside(1U)}};
@@ -656,7 +656,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
             return abs(dot(rate, held.stock.dx.xy)) + abs(dot(rate, held.stock.dy.xy));
         });
         const auto numbers = Dual_vector<2, 2>::made([&](const int axis) {
-            const Wound_yarn own = wound(uint(axis), strayed[axis], by_place);
+            const Wound_yarn own = wound(uint(axis), strayed[axis], false);
             return (point[axis] - own.center) / own.pitch + (own.number + 0.5F);
         });
         const Dual<2> in_figure = drawn ? composed<2>(drawn_share(strayed, width), point) : Dual<2>();
@@ -735,7 +735,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
             const int axis = 1 - side;
             const float squeezed = bare[side] * (1.0F - means.squeeze[side]);
             const auto left = [&](const material_yarn yarn, const float thickness) { return rubbed(yarn, held.stock.point.xy).left(1.0F, thickness).value; };
-            const float standing = order_fold(side == 0 ? ends : picks, float2(0.0F, orders[uint(side)].yarns), 0.0F, [&](const float sum, const material_yarn_run run, const float part) {
+            const float standing = order_fold(order(uint(side)), float2(0.0F, orders[uint(side)].yarns), 0.0F, [&](const float sum, const material_yarn_run run, const float part) {
                 const material_yarns* const yarns = yarns_of(uint(side), run.yarn);
                 return part > 0.0F ? sum + part * left(yarns->yarn, yarns->form()[0].z) : sum;
             });
@@ -779,7 +779,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
             const float threads = count[side].value;
             const float distance = metal::min(strayed.x, wide - strayed.x);
             const bool bound = edged && side == 0 && distance < rim.length;
-            const material_yarn_order& order = bound ? selvage.ends : side == 0 ? ends : picks;
+            const material_yarn_order& laid = bound ? selvage.ends : order(lane);
             const float number = bound ? metal::min(numbers[0].value, every_end - numbers[0].value) : numbers[side].value - (edged && side == 0 ? rim.yarns : 0.0F);
             const float2 range = number + 0.5F * threads * float2(-1.0F, 1.0F);
             const float3 sett = dyed(lane, range, in_figure.value);
@@ -806,7 +806,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
                 };
                 return share > 0.0F ? sum + seen() : sum;
             };
-            const Cloth_sample average = order_fold(order, range, Cloth_sample{}, spun).resolved();
+            const Cloth_sample average = order_fold(laid, range, Cloth_sample{}, spun).resolved();
             const float3 traded = bound || cloths > 0.0F ? float3(0.0F) : (local.color[side] - local.top[side].value * sett) * safe_div(visible.value * own.upper.value, area.value);
             const float3 color = metal::max(average.color + traded, 0.0F) * own.tone;
             const Dual<2> height = 0.125F * M_PI_F * own.depth + bending * (1.0F - 2.0F * below) + (1.0F - below) * rise * means.diameter[side] * arch[side] + gathers;
