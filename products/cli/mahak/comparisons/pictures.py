@@ -13,7 +13,7 @@ from numpy.typing import NDArray
 
 from rasm.mahak.subjects.captures import Capture, Captures, clip_of, Evidence
 from rasm.mahak.views.frames import Card, Frame, Side
-from rasm.rasters.color.colorimetry import srgb_eotf
+from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, srgb_eotf, srgb_oetf
 from rasm.rasters.files.buffers import reduced
 from rasm.rasters.files.clips import Clip
 from rasm.rasters.files.images import display_size, read_display, write_codes
@@ -143,4 +143,11 @@ def shown(requests: Iterable[Request], /) -> Outcome[None]:
 
 def _cut(frame: Frame, codes: Codes, corner: tuple[int, int], /) -> Outcome[Codes]:
     left, top, width, height = frame.native
-    return reduced(codes, (left - corner[0], top - corner[1], width, height), (frame.columns, frame.rows))
+    held = reduced(codes, (left - corner[0], top - corner[1], width, height), (frame.columns, frame.rows))
+    levels = numpy.rint(255.0 * srgb_oetf(numpy.clip(frame.gain * srgb_eotf(numpy.arange(256) / 255.0), 0.0, 1.0))).astype(numpy.uint8)
+    return held if frame.gain == 1.0 else held.map(lambda shown: levels[shown])
+
+
+def luminance(frame: Frame, source: Path, /) -> Outcome[float]:
+    """Mean light of the part of a picture a frame shows, as the display gives it."""
+    return displayed(frame, source).map(lambda codes: float(srgb_eotf(numpy.arange(256) / 255.0)[codes].mean((0, 1)) @ BT709_RGB_TO_XYZ[1]))

@@ -3,13 +3,18 @@
 from collections.abc import Iterable, Iterator
 from enum import auto, StrEnum
 import math
-from typing import Annotated, Self
+from typing import Annotated, Final, Self
 
 import msgspec
 
+from rasm.mahak.rubric.attributes import Attribute
 from rasm.mahak.views.lights import Light, Rig
-from rasm.mahak.views.shots import Channel, CROP, Form, View
+from rasm.mahak.views.shots import Channel, CROP, Form, SPAN, SURFACES, View
 from rasm.records.fields import Finite, NonNegative, Positive, Unit
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_HORIZON: Final = 4.0
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -40,10 +45,13 @@ class Scale(StrEnum):
 class Conditions(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
     """What decides which pictures may stand beside each other, None for what nobody states.
 
-    `specimen` names the thing a picture shows, which all crops of one photograph share. `index` counts the pictures
-    of a clip, `time` its seconds and `slowdown` how many times slower than life it plays. `width` is the meters its columns span, as `scale` knows them, `distance` those
-    from the camera to its middle and `thickness` those light crosses in it. `elevation` is the camera's height above
-    the surface in degrees, and `rig` states lamps that stand apart from those of its `light`.
+    `specimen` names the piece a picture shows, which all crops of one photograph share. `index` counts the pictures
+    of a clip, `time` its seconds and `slowdown` how many times slower than life it plays. `width` is the meters its
+    columns span, as `scale` knows them, `distance` those from the camera to its middle and `thickness` those light
+    crosses in it. `elevation` is the camera's height above the surface in degrees, and `rig` states lamps that stand
+    apart from those of its `light`. `white` is the linear Rec.709 a white surface reads that lies in the plane of the
+    thing with its face to the lamps, which holds both exposure and color balance. A renderer states it, and a card in
+    a photograph settles it.
     """
 
     specimen: str = ""
@@ -62,18 +70,17 @@ class Conditions(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
     elevation: Annotated[float, msgspec.Meta(ge=-90, le=90)] | None = None
     distance: Positive | None = None
     thickness: Positive | None = None
+    white: tuple[Positive, Positive, Positive] | None = None
     origin: tuple[Finite, Finite] | None = None
 
 
 class Frame(Conditions, frozen=True, kw_only=True):
     """One picture at one pixel for each pixel a judge sees.
 
-    A frame without a view stands beside the reference at the texel size of the coarser of both. `source` names the
-    content of the file it comes from and `content` that of the picture alone. `place` counts the places of one thing
-    and `crop` the crops at full size from 1. `backdrop` is the meters behind the thing at which a ruled grid stands
-    for light to bend. `white` is the linear Rec.709 a white surface square to the light reads, which holds both
-    exposure and color balance. `bounds` is the part of the source it shows, and `resolution` the pixels of the source
-    its shorter side holds.
+    `source` names the content of the file it comes from and `content` that of the picture alone. `place` counts the
+    places of one thing and `crop` the crops of one picture from 1. `backdrop` is the meters behind the thing at which
+    a ruled grid stands for light to bend. `gain` is the light it is shown with for each of its own, `bounds` the part
+    of the source it shows and `resolution` the pixels of the source its shorter side holds.
     """
 
     side: Side
@@ -82,7 +89,7 @@ class Frame(Conditions, frozen=True, kw_only=True):
     place: int = 0
     crop: int = 0
     backdrop: float | None = None
-    white: tuple[float, float, float] | None = None
+    gain: float = 1.0
     columns: int = 0
     rows: int = 0
     resolution: int | None = None
@@ -97,36 +104,42 @@ class Frame(Conditions, frozen=True, kw_only=True):
 
     @property
     def sample(self) -> str:
-        """The thing the frame shows. Pictures of one sample prove no more than one of them."""
+        """The piece of a real thing or the place of a made one it shows. Pictures of one sample prove no more than one of them."""
         return self.specimen or self.source
 
     @property
     def identity(self) -> tuple[object, ...]:
-        """What its pixels follow from: the picture it is cut out of, the part and the size."""
-        return self.content, self.bounds, self.columns, self.rows
+        """What its pixels follow from: the picture it is cut out of, the part, the size and the light it is shown with."""
+        return self.content, self.bounds, self.columns, self.rows, self.gain
 
     @property
-    def condition(self) -> Light | Channel | str | None:
-        """What its view is shown in here, as the view counts it."""
-        match self.view:
-            case View(shot=shot):
-                kind = next(iter(shot.conditions), None)
-            case None:
-                return None
-        match kind:
-            case Light():
-                return self.light
-            case Channel():
-                return self.channel
-            case str():
-                return self.setting or None
-            case None:
-                return None
+    def title(self) -> str:
+        """What a person calls it, by its view, light, map and setting."""
+        return "/".join(filter(None, (self.view, self.light, self.channel, self.setting))) or "pictures without a view"
 
     @property
-    def track(self) -> tuple[str, str, bool, int, str]:
-        """Keeps changes of light and place together for stills and separate for clips."""
-        return self.view or "", self.setting, self.moving, self.place if self.moving else 0, (self.light or self.channel or "") if self.moving else ""
+    def track(self) -> tuple[object, ...]:
+        """What tells one still, crop or clip of a side from its others."""
+        return self.view, self.light, self.channel, self.setting, self.place, self.crop, self.moving
+
+    @property
+    def attributes(self) -> frozenset[Attribute]:
+        """What it can show: what its view does or, square on a surface of known width, what the views from its whole down to its own pixels do.
+
+        Without either it can show all but motion, which a clip alone does.
+        """
+        shot = self.view.shot if self.view is not None else None
+        square = self.form is not Form.OBJECT and self.channel is None and not self.moving and (self.elevation is None or self.elevation >= 75.0)
+        match self.width:
+            case float(width) if square and (shot is None or (shot.lights and shot.elevation == 90.0)):
+                finest = width * min(1.0, CROP / max(self.columns, 1))
+                near = (view.shot for view in SURFACES if finest <= SPAN * (view.shot.across or 0.0) and (view.shot.across or 0.0) <= SPAN * width)
+                own = (shot,) if shot is not None and shot.across is None else ()
+                return frozenset(attribute for held in (*own, *near) for attribute in held.attributes)
+            case _:
+                held = shot.attributes if shot is not None else tuple(Attribute)
+                still = not self.moving and (shot is None or shot.rate is not None)
+                return frozenset(attribute for attribute in held if not (still and attribute is Attribute.MOTION))
 
     @property
     def match(self) -> str:
@@ -158,7 +171,7 @@ class Frame(Conditions, frozen=True, kw_only=True):
         """The lamps and sky it was taken in, those of its light in its view unless stated."""
         match self.rig, self.light:
             case None, Light() as light:
-                return light.rig if self.view is None else self.view.shot.lighting(light, self.time or 0.0)
+                return light.rig if self.view is None else self.view.shot.lighting(light, elevation=self.elevation)
             case rig, _:
                 return rig
 
@@ -168,21 +181,33 @@ class Frame(Conditions, frozen=True, kw_only=True):
         return None if self.width is None else self.width * max(self.columns, self.rows) / self.columns
 
     @property
-    def footprint(self) -> float:
-        """Side in meters of the surface its camera takes in, up to twice what it spans as it looks along the plane, and twice around an object."""
-        match self.elevation:
+    def slanted(self) -> bool:
+        """Whether its camera looks along a plane, which it sees as a trapezoid."""
+        return self.form is not Form.OBJECT and self.elevation is not None and self.elevation < 90.0
+
+    @property
+    def reach(self) -> tuple[float, float, float, float]:
+        """Meters of the surface its camera sees left of the middle of the picture, beyond it, right of it and before it.
+
+        The rays through its corners say so for a camera that looks along the plane, as far as its horizon allows, and
+        an object is laid over twice the meters it spans.
+        """
+        across, down = 0.5 * (self.width or 0.0), 0.5 * (self.width or 0.0) * self.rows / max(self.columns, 1)
+        match self.distance:
+            case float(distance) if self.slanted:
+                turn = math.radians(self.elevation or 90.0)
+                height, back = distance * math.sin(turn), distance * math.cos(turn)
+                far, near = (height / max(height - edge * math.cos(turn), height / _HORIZON) for edge in (down, -down))
+                return far * across, far * (back + down * math.sin(turn)) - back, far * across, back - near * (back - down * math.sin(turn))
             case _ if self.form is Form.OBJECT:
-                share = 2.0
-            case float(angle) if angle < 90.0:
-                share = min(2.0, 1.2 / max(math.sin(math.radians(angle)), 0.1))
+                return (self.span or 0.0,) * 4
             case _:
-                share = 1.0
-        return share * (self.span or 0.0)
+                return across, down, across, down
 
     @property
     def pitch(self) -> float | None:
         """Meters per pixel where the viewing plane admits a uniform scale."""
-        return self.width / self.columns if self.width is not None and self.elevation in {None, 90.0} else None
+        return self.width / self.columns if self.width is not None and not self.slanted and self.form is not Form.OBJECT else None
 
     def position(self, x: float, y: float, /) -> tuple[float, float] | None:
         """Specimen coordinates in meters from a point measured from the top-left edge."""
@@ -223,55 +248,43 @@ class Frame(Conditions, frozen=True, kw_only=True):
             width=self.width * wide / self.columns if self.width is not None else None,
         )
 
-    # --- [STATEMENTS]
-
-    @property
-    def unsettled(self) -> tuple[str, ...]:
-        """What decides its look and neither its producer states nor its pixels settle: a width nobody measured, exposure and lamps under a light, and the distance of a camera that looks along the plane."""
-        lit = self.light is not None
-        held = {
-            "width": self.width is not None and self.scale is not Scale.STATED,
-            "exposure": lit and self.white is None,
-            "lamps": self.light in {Light.SUN, Light.STUDIO, Light.RAKING} and self.rig is None,
-            "camera distance": self.footprint > (self.span or 0.0) and self.distance is None,
-        }
-        return tuple(name for name, open_ in held.items() if open_)
-
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def differences(first: Frame, second: Frame, /) -> tuple[str, ...]:
-    """Names what keeps two pictures from standing beside each other at any scale or crop, leaving what nothing settles on one side to coverage."""
+    """Names what keeps two pictures from standing beside each other at any scale or crop, leaving to coverage what one side states nothing of."""
 
     def alike(left: float | None, right: float | None, /, *, share: float = 0.0, within: float = 0.0) -> bool:
-        return left is right if left is None or right is None else math.isclose(left, right, rel_tol=share, abs_tol=within)
+        return left is None or right is None or math.isclose(left, right, rel_tol=share, abs_tol=within)
 
-    rigs, whites, distances, speeds = (first.rig, second.rig), (first.white, second.white), (first.distance, second.distance), (first.slowdown, second.slowdown)
+    rates = max(first.rate or 1.0, second.rate or 1.0) / min(first.rate or 1.0, second.rate or 1.0) if first.rate and second.rate else 1.0
     held = {
-        "form": first.form is second.form,
+        "form": first.form is None or second.form is None or first.form is second.form,
         "elevation": alike(first.elevation, second.elevation, within=2.0),
-        "distance": None in distances or alike(*distances, share=0.25),
+        "distance": alike(first.distance, second.distance, share=0.25),
         "thickness": alike(first.thickness, second.thickness, share=0.05),
-        "backdrop": alike(first.backdrop, second.backdrop, share=0.05),
-        "light": rigs[0] is None or rigs[1] is None or rigs[0].alike(rigs[1]),
-        "exposure": whites[0] is None or whites[1] is None or all(alike(own, real, share=0.07) for own, real in zip(*whites, strict=True)),
-        "cadence": alike(first.rate, second.rate, share=0.02),
-        "speed": None in speeds or alike(*speeds, share=0.05),
+        "backdrop": (first.backdrop is None) is (second.backdrop is None) and alike(first.backdrop, second.backdrop, share=0.05),
+        "light": first.rig is None or second.rig is None or first.rig.alike(second.rig),
+        "exposure": first.white is None or second.white is None or all(alike(own, real, share=0.07) for own, real in zip(first.white, second.white, strict=True)),
+        "cadence": abs(rates - round(rates)) <= 0.02 * rates,
+        "speed": alike(first.slowdown, second.slowdown, share=0.05),
     }
     return tuple(name for name, same in held.items() if not same)
 
 
 def requested(side: Side, views: Iterable[View], /, *, thickness: float | None = None) -> Iterator[Frame]:
-    """Lists every picture a complete study holds of some views, as a producer without a photograph to follow takes them."""
+    """Lists every picture of some views, as a producer without a photograph to follow takes them."""
 
     def shown(view: View, place: int, condition: Light | Channel | str | None, index: int, /) -> Frame:
         shot = view.shot
         time = index / shot.rate if shot.rate is not None else None
+        share = index / max(shot.seconds * (shot.rate or 0.0) - 1.0, 1.0)
         return Frame(
             side=side,
             view=view,
             light=condition if isinstance(condition, Light) else None,
+            rig=shot.lighting(condition, share) if isinstance(condition, Light) and shot.turn else None,
             channel=condition if isinstance(condition, Channel) else None,
             setting=condition if type(condition) is str else "",
             place=place,
@@ -279,7 +292,7 @@ def requested(side: Side, views: Iterable[View], /, *, thickness: float | None =
             time=time,
             rate=shot.rate,
             form=shot.form,
-            width=None if shot.across is None else shot.across * shot.closing(time or 0.0),
+            width=None if shot.across is None else shot.across * shot.closing(share),
             elevation=shot.elevation,
             thickness=thickness if condition is Light.TRANSMITTED else None,
             columns=shot.pixels[0],

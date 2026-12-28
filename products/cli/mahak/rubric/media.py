@@ -126,6 +126,11 @@ class Medium(StrEnum):
         """Whether a scan or a recording shows the real thing whole, as of film, tape, a sheet or a screen. A scanned surface has lost its light and stands as an opponent."""
         return self not in {Medium.MATERIAL, Medium.SCENE}
 
+    @property
+    def scaled(self) -> bool:
+        """Whether a thing has a size in meters by which its relief, variety and detail are judged, which the frame of a film, a scene or a screen leaves to whoever sees it."""
+        return self in {Medium.MATERIAL, Medium.EFFECT, Medium.PRINT, Medium.PATTERN}
+
     def context(self, attributes: Iterable[Attribute] = tuple(Attribute), /) -> str:
         """Tells a judge what to look at in this medium, what some attributes mean in it and, on a surface, what the steps of each look like."""
         asked = tuple(attributes)

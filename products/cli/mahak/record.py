@@ -17,6 +17,7 @@ from rasm.mahak.judges import certain, Judge, Judged, named, Place, told, unreli
 from rasm.mahak.rubric.attributes import Attribute, Discrimination, FLOOR, HALVES, overall, PASS, Severity, TRIALS, UNNAMED
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.captures import Anchor, Provenance
+from rasm.mahak.views.coverage import Coverage
 from rasm.mahak.views.frames import Frame, Side
 from rasm.mahak.views.shots import CROP
 from rasm.records.faults import completed, Fault, Outcome, Reason
@@ -172,7 +173,7 @@ def grade(kit: Comparison, token: str, families: frozenset[str], judges: tuple[J
     )
     caps = {reason: limit for applies, reason, limit in limits if applies}
     score = min((overall(values.values()), *caps.values())) if values.keys() == set(Attribute) else None
-    gaps = () if kit.anchor is not None else kit.coverage
+    gaps = () if kit.anchor is not None else Coverage.of(kit.medium, kit.matching).lacking
     least = tuple(value for value, given in grades.items() if len(given) < kit.medium.judges)
     expected = max(kit.medium.judges, len(counted)) * TRIALS
     controls = sum(pair.role is Role.REFERENCE for pair in kit.pairs)

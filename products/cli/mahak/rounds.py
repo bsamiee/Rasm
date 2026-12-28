@@ -12,6 +12,7 @@ from expression import Error, Ok
 import msgspec
 
 from rasm.mahak.comparisons.comparison import assembled, Comparison
+from rasm.mahak.comparisons.measurements import measured
 from rasm.mahak.comparisons.pictures import acquired
 from rasm.mahak.judges import consulted, Judge, Judged
 from rasm.mahak.record import Grade, grade
@@ -121,7 +122,7 @@ async def judged(plan: Study, subject: Subject, kit: Comparison, /) -> Outcome[G
     """Releases numerical measurements only after the anonymous judgments are complete."""
 
     def scored(judges: tuple[Judged, ...], /) -> Outcome[Grade]:
-        match kit.measured():
+        match measured(kit):
             case Ok(numbers):
                 measures, values = numbers
                 return grade(kit, subject.word, subject.families, judges, measures, values, at=datetime.now(UTC))
