@@ -15,6 +15,7 @@ using Rasm.RhinoCommon.Widgets.Pictures;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Input;
+using Rasm.Skia.Motion;
 using Rasm.Skia.Styling;
 using Rasm.Typography;
 using Rhino;

@@ -1,4 +1,5 @@
 using System.Numerics;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Styling;
@@ -30,7 +31,7 @@ internal abstract class Outline : IDisposable {
         }
 
         internal override bool Contains(SKPoint at)
-            => float.IsFinite(at.X) && float.IsFinite(at.Y)
+            => Figure.Placeable(at)
                 && _shape.Contains(new SKRect(at.X, at.Y, float.BitIncrement(at.X), float.BitIncrement(at.Y)));
 
         public override void Dispose() => _shape.Dispose();
@@ -57,7 +58,7 @@ internal abstract class Outline : IDisposable {
 
         internal override void Inset(SKCanvas canvas, SKRect reach, SKPaint paint) => canvas.DrawPath(_inverted.Value, paint);
 
-        internal override bool Contains(SKPoint at) => float.IsFinite(at.X) && float.IsFinite(at.Y) && Path.Contains(at.X, at.Y);
+        internal override bool Contains(SKPoint at) => Figure.Placeable(at) && Path.Contains(at.X, at.Y);
 
         public override void Dispose() => Disposables.DisposeAll(_inverted.IsValueCreated ? Seq(_inverted.Value.Dispose, Path.Dispose) : Seq(Path.Dispose));
     }

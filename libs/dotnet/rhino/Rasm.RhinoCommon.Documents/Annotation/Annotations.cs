@@ -200,9 +200,9 @@ public static class Annotations {
                 (RichTextRunKind)row.run_type,
                 Native.Text(row.text),
                 Native.Text(row.display),
-                row.has_font
-                    ? Some(new Font(Native.Text(row.font_family), (Font.FontWeight)row.font_weight, (Font.FontStyle)row.font_style,
-                        (Font.FontStretch)row.font_stretch, row.underlined, row.strikeout))
+                row.typeface.font is not null
+                    ? Some(new Font(Native.Text(row.typeface.family), (Font.FontWeight)row.typeface.weight, (Font.FontStyle)row.typeface.style,
+                        (Font.FontStretch)row.typeface.stretch, row.typeface.underlined, row.typeface.strikeout))
                     : None,
                 row.has_color ? Some(Native.Argb(row.color)) : None,
                 row.text_height,
@@ -239,18 +239,18 @@ public static class Annotations {
                 rhino_text Held(string text) => new() { units = joined.units + starts[text], count = (nuint)text.Length };
 
                 rhino_text_run Lowered(RichTextRun run) {
-                    Font? font = run.Font.ValueUnsafe();
                     rhino_text_run row = new() {
                         text = Held(run.Text),
                         display = run.Kind is RichTextRunKind.Field ? Held(run.Display) : default,
-                        has_font = font is not null,
-                        font_family = font is null ? default : Held(font.FamilyName),
-                        postscript_name = font is null ? default : Held(font.PostScriptName),
-                        font_weight = (uint)(font?.Weight ?? default),
-                        font_style = (uint)(font?.Style ?? default),
-                        font_stretch = (uint)(font?.Stretch ?? default),
-                        underlined = font?.Underlined ?? false,
-                        strikeout = font?.Strikeout ?? false,
+                        typeface = run.Font.Map(font => new rhino_typeface {
+                            family = Held(font.FamilyName),
+                            postscript_name = Held(font.PostScriptName),
+                            weight = (uint)font.Weight,
+                            style = (uint)font.Style,
+                            stretch = (uint)font.Stretch,
+                            underlined = font.Underlined,
+                            strikeout = font.Strikeout,
+                        }).IfNone(default(rhino_typeface)),
                         has_color = run.Color.IsSome,
                         color = Native.Argb(Conversions.Unset(run.Color)),
                         text_height = run.TextHeight,
@@ -298,7 +298,10 @@ public static class Annotations {
                 static row => new FontMetrics(
                     row.ascent, row.descent, row.ascent_of_capital, row.line_space, row.glyph_scale, row.units_per_em, row.managed_font_serial, row.is_substituted,
                     row.is_substituted ? Conversions.Present(Native.Text(row.substitute_name)) : None),
-                rows => DocumentNative.rhino_font_metrics_read((void*)ConstPointer(font), *rows),
+                rows => {
+                    rhino_typeface typeface = new() { font = (void*)ConstPointer(font) };
+                    return DocumentNative.rhino_font_metrics_read(&typeface, *rows);
+                },
                 font)
             .Bind(rows => Conversions.Required(rows.Head, subject: font.FamilyName))).OnMainThread;
 
@@ -324,42 +327,57 @@ public static class Annotations {
 
     public static unsafe IO<(Mesh Geometry, double BoundaryArea, double TriangleArea, uint Errors, uint Warnings)> TextMesh(
         Font font, string text, double height, Tolerances tolerances, bool shaped = true, bool kerning = true, double lineSpaceScale = 1d, Option<uint> managedFontSerial = default)
-        => Scopes.Transfer(static () => new Mesh(), mesh => IO.lift(() => Native.Value<rhino_glyph_mesh_metrics>(text, metrics => Native.Sent(text, sent => {
-            rhino_text_mesh_parameters parameters = new() {
-                height = height,
-                tolerance = tolerances.Absolute,
-                line_space_scale = lineSpaceScale,
-                layout = shaped ? rhino_text_layout.shaped : rhino_text_layout.code_points,
-                managed_font_serial = Conversions.Unset(managedFontSerial),
-                kerning = kerning,
-            };
-            return DocumentNative.rhino_font_mesh_create((void*)ConstPointer(font), sent, &parameters, (void*)Interop.NativeGeometryNonConstPointer(mesh), metrics);
-        }), mesh, font).Map(found => (Geometry: mesh, found.boundary_area, found.triangle_area, found.errors, found.warnings)))).OnMainThread;
+        => IO.lift(() => Native.Sent(text, sent => Native.GeometryRows<rhino_glyph_mesh_metrics, (Mesh Geometry, double BoundaryArea, double TriangleArea, uint Errors, uint Warnings)>(
+                text,
+                (row, made) => Conversions.Required(made, subject: text).Bind(value => Conversions.Cast<Mesh>(value, text))
+                    .Map(mesh => (mesh, row.boundary_area, row.triangle_area, row.errors, row.warnings)),
+                rows => {
+                    rhino_typeface typeface = new() { font = (void*)ConstPointer(font), managed_font_serial = Conversions.Unset(managedFontSerial) };
+                    rhino_text_mesh_parameters parameters = new() {
+                        height = height,
+                        tolerance = tolerances.Absolute,
+                        line_space_scale = lineSpaceScale,
+                        layout = shaped ? rhino_text_layout.shaped : rhino_text_layout.code_points,
+                        kerning = kerning,
+                    };
+                    return DocumentNative.rhino_text_mesh_create(&typeface, sent, &parameters, *rows);
+                },
+                font))
+            .Bind(rows => Conversions.Required(rows.Head, subject: text))).OnMainThread;
 
     // --- [DISPLAY]
 
     public static IO<(Seq<Line> Lines, Seq<Arc> Arcs, Seq<Point3d> Text)> Display(AnnotationBase annotation, DimensionStyle style, double scale)
         => IO.lift(Fin<(Seq<Line> Lines, Seq<Arc> Arcs, Seq<Point3d> Text)> () => {
-            static (Seq<Line> Lines, Seq<Arc> Arcs, Seq<Point3d> Text) Drawing(
-                System.Collections.Generic.IEnumerable<Line> lines, Point3d[] corners, System.Collections.Generic.IEnumerable<Arc> arcs)
-                => (toSeq(lines).Filter(static line => line.IsValid).Strict(), toSeq(arcs).Filter(static arc => arc.IsValid).Strict(), toSeq(corners));
+            static (Seq<Line> Lines, Seq<Arc> Arcs, Seq<Point3d> Text) Drawing(System.Collections.Generic.IEnumerable<Line> lines, Point3d[] corners)
+                => (toSeq(lines).Filter(static line => line.IsValid).Strict(), [], toSeq(corners));
 
             return Fault.Unless(scale is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, scale).Bind(_ => annotation switch {
                 LinearDimension linear when linear.GetTextRectangle(out Point3d[] text) && linear.GetDisplayLines(style, scale, out System.Collections.Generic.IEnumerable<Line> lines)
-                    => Drawing(lines, text, []),
+                    => Drawing(lines, text),
                 RadialDimension radial when radial.GetTextRectangle(out Point3d[] text) && radial.GetDisplayLines(style, scale, out System.Collections.Generic.IEnumerable<Line> lines)
-                    => Drawing(lines, text, []),
-                OrdinateDimension ordinate when ordinate.GetTextRectangle(out Point3d[] text) && ordinate.GetDisplayLines(style, scale, out System.Collections.Generic.IEnumerable<Line> lines)
-                    => Drawing(lines, text, []),
-                Centermark mark when mark.GetDisplayLines(style, scale, out System.Collections.Generic.IEnumerable<Line> lines) => Drawing(lines, [], []),
-                AngularDimension angular when angular.GetTextRectangle(out Point3d[] text) && angular.GetDisplayLines(style, scale, out Line[] lines, out Arc[] arcs)
-                    => Drawing(lines.Where(static line => line.Length > 0d), text, arcs.Where(static arc => arc.Radius > 0d)),
+                    => Drawing(lines, text),
+                Centermark mark when mark.GetDisplayLines(style, scale, out System.Collections.Generic.IEnumerable<Line> lines) => Drawing(lines, []),
+                Dimension dimension and (AngularDimension or OrdinateDimension) => DimensionDisplay(dimension, style, scale),
                 Leader leader => LeaderDisplay(leader, style, scale),
                 TextEntity note => TextDisplay(note),
                 Dimension => Fault.Of(RhinoReason.Declined, annotation.AnnotationType),
                 _ => Fault.Of(RhinoReason.Unsupported, annotation.AnnotationType),
             });
         }).OnMainThread;
+
+    private static unsafe Fin<(Seq<Line> Lines, Seq<Arc> Arcs, Seq<Point3d> Text)> DimensionDisplay(Dimension dimension, DimensionStyle style, double scale)
+        => Native.Value<rhino_dimension_display>(
+                dimension.AnnotationType,
+                display => DocumentNative.rhino_dimension_display_read(
+                    (void*)Interop.NativeGeometryConstPointer(dimension), (void*)Native.ConstPointer(style), scale, display),
+                dimension, style)
+            .Map(static display => (
+                Lines: LanguageExt.Seq.createRange(((ReadOnlySpan<Line>)display.lines)[..checked((int)display.line_count)]),
+                Arcs: LanguageExt.Seq.createRange(((ReadOnlySpan<Arc>)display.arcs)[..checked((int)display.arc_count)]),
+                Text: Conversions.Present(display.has_text, display.text).Map(Corners).IfNone([])));
+
+    private static Seq<Point3d> Corners(rhino_text_corners held) => LanguageExt.Seq.createRange((ReadOnlySpan<Point3d>)held.corners);
 
     private static Fin<(Seq<Line> Lines, Seq<Arc> Arcs, Seq<Point3d> Text)> LeaderDisplay(Leader leader, DimensionStyle style, double scale) {
         Seq<Point3d> points = Conversions.Rows(leader.Points3D);
@@ -385,6 +403,6 @@ public static class Annotations {
                 corners => DocumentNative.rhino_annotation_text_corners_read((void*)Interop.NativeGeometryConstPointer(annotation), corners),
                 annotation)
             .ToOption()
-            .Map(static held => Seq(held.corners[0], held.corners[1], held.corners[2], held.corners[3]).Filter(static point => point.IsValid).Strict())
+            .Map(static held => Corners(held).Filter(static point => point.IsValid).Strict())
             .Filter(static points => points.Count is 4);
 }

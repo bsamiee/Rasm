@@ -1,60 +1,22 @@
 using Eto.Drawing;
-using Grasshopper2.Data;
 using Grasshopper2.Doc;
 using Grasshopper2.Eto.Drawing;
-using Grasshopper2.UI.Canvas;
 using Grasshopper2.UI.Icon;
 using Grasshopper2.UI.InputPanel;
 using Grasshopper2.UI.Skinning;
-using Grasshopper2.Undo;
 using GrasshopperIO;
 using Rasm.Editing;
-using Rasm.Editing.Fields;
 using Rasm.Grasshopper.Documents;
-using Rasm.Grasshopper.Parameters;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Settings;
-using Rasm.Skia.Panels;
 
 namespace Rasm.Grasshopper.Canvases;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record CanvasObjectDefinition<TState>(Guid Id, TState Initial, Func<CanvasObjectScope<TState>, Body> Content) : ObjectDefinition(Id) where TState : notnull {
-    public StoredForm<TState> Storage { get; init; } = StoredForm.Of<TState>();
-
-    public CanvasObjectDefinition(Guid id, TState initial, Interface<TState> controls, TimeProvider clock)
-        : this(id, initial, _ => InterfaceBody.Of(clock, controls)) { }
-
+public sealed record CanvasObjectDefinition<TState>(Guid Id, StoredValueKey<TState> Key, TState Initial) : ObjectDefinition(Id) where TState : notnull {
     internal override (int Inputs, int Outputs) Sides => (0, 0);
 
     internal override Fin<ObjectFactory> Host<TMarker>() => Factory<CanvasObjectHost<TMarker, TState>>();
-}
-
-public sealed class CanvasObjectScope<TState> where TState : notnull {
-    private readonly StoredValueKey<TState> _key;
-    private readonly TState _initial;
-
-    public IDocumentObject Owner { get; }
-    public Preference<TState> State { get; }
-    public StateSource<TState> Source { get; }
-
-    internal CanvasObjectScope(IDocumentObject owner, CanvasObjectDefinition<TState> definition) {
-        _initial = definition.Initial;
-        _key = new(nameof(IStateHost.State)) { Form = definition.Storage };
-        Owner = owner;
-        State = owner.Preference(_key, _initial, owner.Nomen);
-        Source = StateSource.Of(State.Read, State.State.Changed,
-            commit => owner.Revise(_key, _initial, commit.Change, (commit.Name, owner.Nomen.Name))) with { Atomic = true };
-    }
-
-    public IO<Unit> Update(VerbNoun name, Func<TState, TState> change, Guid gesture = default)
-        => Owner.Revise(_key, _initial, prior => Fin.Succ(change(prior)), name, gesture);
-
-    public IO<Unit> Edit(Canvas canvas, RectangleF frame)
-        => (from current in State.Read
-            from edited in canvas.EditInline(Owner, frame, Garden.Pear(current), next => DocumentEdit.SetValue(Owner, _key, next.Item).Map(static edit => Seq(edit)))
-            select unit).OnMainThread;
 }
 
 internal sealed class CanvasObjectHost<TMarker, TState> : DocumentObject, ICustomIoId, IStateHost
@@ -77,9 +39,13 @@ internal sealed class CanvasObjectHost<TMarker, TState> : DocumentObject, ICusto
 
     public Guid CustomIoId => s_definition.Id;
 
-    Fin<StateSource<T>> IStateHost.State<T>() => Conversions.Cast<StateSource<T>>(Scope.Source, typeof(T));
+    private StateSource<TState> Source
+        => field ??= this.Preference(s_definition.Key, s_definition.Initial, Nomen) switch {
+            var held => StateSource.Of(held.Read, held.State.Changed,
+                commit => this.Revise(s_definition.Key, s_definition.Initial, commit.Change, (commit.Name, Nomen.Name))) with { Atomic = true },
+        };
 
-    public CanvasObjectScope<TState> Scope => field ??= new(this, s_definition);
+    Fin<StateSource<T>> IStateHost.State<T>() => Conversions.Cast<StateSource<T>>(Source, typeof(T));
 
     protected override IIcon IconInternal => s_definition.Iconed(typeof(TMarker), () => base.IconInternal);
 
@@ -100,8 +66,5 @@ internal sealed class CanvasObjectHost<TMarker, TState> : DocumentObject, ICusto
         _ = s_definition.Panelled(this, panel, []);
     }
 
-    protected override IAttributes CreateAttributes() {
-        Body content = s_definition.Content(Scope);
-        return new BodyAttributes(new Anchor(this), s_definition.Body.Fold(content, static (body, extra) => body.Then(extra)));
-    }
+    protected override IAttributes CreateAttributes() => new BodyAttributes(new Anchor(this), s_definition.Body);
 }

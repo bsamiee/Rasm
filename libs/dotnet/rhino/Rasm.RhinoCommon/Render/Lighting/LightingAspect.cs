@@ -46,9 +46,14 @@ public sealed partial class LightingAspect {
     public static readonly LightingAspect Reflection = new(Environment(RenderSettings.EnvironmentUsage.Reflection),
         static (view, shown, rendered) => Stated(shown.Reflection != rendered.Reflection, "{0} reflects another environment than the render", view));
 
-    public static readonly LightingAspect Lights = new(
+    public static readonly LightingAspect HiddenLights = new(
+        static _ => new ViewportStyle { Lighting = new ViewportLighting { HiddenLights = false } },
         static (from, to) => IO.lift(() => ignore(to.UseHiddenLights = from.UseHiddenLights)),
-        static (view, shown, rendered) => Stated(shown.Lights != rendered.Lights, "{0} and the render use different lights", view));
+        static (view, shown, rendered) => (shown.Shining == rendered.Shining, shown.HiddenLights) switch {
+            (true, _) => None,
+            (false, true) => Stated("{0} is also lit by hidden lights, which the render leaves out", view),
+            (false, false) => Stated("{0} leaves out hidden lights that the render uses", view),
+        });
 
     public static readonly LightingAspect LightColors = new(
         static _ => new ViewportStyle { Lighting = new ViewportLighting { LightColors = true } },
@@ -70,7 +75,7 @@ public sealed partial class LightingAspect {
 
     public static readonly LightingAspect LightShadows = new(
         static (view, shown, rendered) => Stated(
-            rendered.IgnoresShadowIntensity && !shown.IgnoresShadowIntensity && rendered.Lights.Exists(static light => light.ShadowIntensity < 1d),
+            rendered.IgnoresShadowIntensity && !shown.IgnoresShadowIntensity && rendered.Shining.Exists(static light => light.ShadowIntensity < 1d),
             "{0} lightens the shadows of some lights, and the render casts them in full", view));
 
     // --- [SURROUNDINGS]

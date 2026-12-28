@@ -1,4 +1,3 @@
-using System.Drawing;
 using System.Runtime.CompilerServices;
 using System.Text;
 using Rasm.Storage.Files;
@@ -6,7 +5,6 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
-using Rhino;
 using Rhino.Display;
 using Rhino.Runtime;
 using UUIDNext;
@@ -34,7 +32,7 @@ internal static class ModeStore {
         => Keys(id).Map(Some) | @catch(static error => error.Only(RhinoReason.Missing), IO.pure(Option<ModeTable>.None));
 
     internal static IO<T> WithBasis<T>(Guid id, Option<DisplayModeBasis> basis, Func<DisplayModeDescription, IO<T>> body)
-        => DisplayModes.With(id, draft => Basis(id, basis, unitIO, Defaults(draft)) >> body(draft));
+        => DisplayModes.With(id, draft => Basis(id, basis, unitIO, Adopt(draft)) >> body(draft));
 
     internal static IO<ModeTable> Basis(Guid id, Option<DisplayModeBasis> basis) => WithBasis(id, basis, Rows);
 
@@ -50,15 +48,12 @@ internal static class ModeStore {
                 ? factory | @catch(static error => error.Only(RhinoReason.Missing), registered)
                 : registered);
 
-    private static unsafe IO<Unit> Defaults(DisplayModeDescription draft)
-        => IO.lift(() => Native.Value<Unit>(draft.Id, _ => HostNative.rhino_display_mode_draft_defaults((void*)Pointer(draft)), draft));
-
     internal static unsafe IO<ModeTable> Rows(DisplayModeDescription draft)
         => (Native.Available
             ? IO.lift(() => Native.Rows<rhino_mode_row, (ModeKey Key, string Value)>(
                     draft.Id,
                     static row => (new ModeKey(Conversions.Present(Native.Text(row.section)), Native.Text(row.key)), Native.Text(row.value)),
-                    rows => HostNative.rhino_display_mode_draft_rows_read((void*)Pointer(draft), *rows), draft)
+                    rows => HostNative.rhino_display_mode_rows_read((void*)Pointer(draft), *rows), draft)
                 .Map(static rows => new ModeTable(toHashMap(rows))))
             : Scoped(file => Export(draft, file).Bind(_ => IO.lift(() => ModeTable.Parse(File.ReadAllText(file.To())).Rows)))).OnMainThread;
 
@@ -69,16 +64,15 @@ internal static class ModeStore {
             select style).OnMainThread;
 
     private static IO<ViewportStyle> NativeStyle(DisplayModeDescription draft)
-        => from rendering in IO.lift(() => ReadRendering(draft))
-           from contours in IO.lift(() => ReadIso(draft))
+        => from settings in IO.lift(() => ReadSettings(draft))
            from lights in DisplayModes.LightRig(draft, static held => IO.pure(ViewportLight.Read(held)))
            select new ViewportStyle {
                Lighting = new() { Lights = lights },
-               Contours = contours.IfNone(static () => new ViewportContours { Enabled = false }),
+               Contours = settings.has_iso ? ViewportContours.Read(settings.iso) : new ViewportContours { Enabled = false },
                Rendering = new() {
-                   SsaoRadiusMultiplier = rendering.ssao_radius_multiplier,
-                   CustomRenderMeshes = Some<bool>(rendering.custom_render_meshes),
-                   PostGamma = Some<bool>(rendering.post_gamma),
+                   SsaoRadiusMultiplier = settings.ssao_radius_multiplier,
+                   CustomRenderMeshes = Some<bool>(settings.custom_render_meshes),
+                   PostGamma = Some<bool>(settings.post_gamma),
                },
            };
 
@@ -107,16 +101,23 @@ internal static class ModeStore {
         => style.IsEmpty ? IO.pure(HashMap<ModeKey, ModeValue>()) :
             from held in Style(draft)
             let change = style - ModeSettings.Read(draft.DisplayAttributes, ModeTable.Unconfigured, held, constants: true)
-            from rendered in when(change.Rendering is { SsaoRadiusMultiplier.IsSome: true } or { CustomRenderMeshes.IsSome: true } or { PostGamma.IsSome: true },
-                IO.lift(() => ReadRendering(draft).Bind(settings => WriteRendering(draft, settings with {
-                    ssao_radius_multiplier = change.Rendering.SsaoRadiusMultiplier.IfNone(settings.ssao_radius_multiplier),
-                    custom_render_meshes = change.Rendering.CustomRenderMeshes.IfNone(settings.custom_render_meshes),
-                    post_gamma = change.Rendering.PostGamma.IfNone(settings.post_gamma),
-                })))).As()
-            from contoured in when(change.Contours != new ViewportContours(), IO.lift(() => WriteIso(draft, Contoured(held.Contours, change.Contours)))).As()
+            from settled in when(change.Contours != new ViewportContours()
+                    || change.Rendering is { SsaoRadiusMultiplier.IsSome: true } or { CustomRenderMeshes.IsSome: true } or { PostGamma.IsSome: true },
+                IO.lift(() => ReadSettings(draft).Bind(settings => WriteSettings(draft, Settled(settings, held.Contours, change))))).As()
             from lit in change.Lighting.Lights.Traverse(lights => Lit(draft, lights)).As()
             from rows in IO.lift(() => ModeSettings.Write(draft.DisplayAttributes, change))
             select rows;
+
+    private static rhino_mode_settings Settled(rhino_mode_settings settings, ViewportContours held, ViewportStyle change)
+        => Contoured(held, change.Contours) switch {
+            var contours => settings with {
+                ssao_radius_multiplier = change.Rendering.SsaoRadiusMultiplier.IfNone(settings.ssao_radius_multiplier),
+                custom_render_meshes = change.Rendering.CustomRenderMeshes.IfNone(settings.custom_render_meshes),
+                post_gamma = change.Rendering.PostGamma.IfNone(settings.post_gamma),
+                has_iso = contours.IsSome,
+                iso = contours.Map(static whole => whole.Lowered()).IfNone(settings.iso),
+            },
+        };
 
     private static Option<ViewportContours> Contoured(ViewportContours held, ViewportContours change) {
         ViewportContours basis = held.Enabled == Some(value: true) ? held : ViewportContours.Read(new IsoDrawEffect()) with { Enabled = held.Enabled };
@@ -154,7 +155,7 @@ internal static class ModeStore {
     private static IO<T> Configured<T>(DisplayModeDefinition mode, Option<FolderPath> package, Func<DisplayModeDescription, ModeTable, ModePatch, IO<T>> body)
         => WithBasis(mode.Base, mode.Basis, draft =>
             from required in mode.Pipeline.Traverse(pipeline => Native.Available
-                ? IO.lift(() => Native.Value<Unit>(pipeline.Id, _ => HostNative.rhino_display_pipeline_require(pipeline.Id)))
+                ? IO.lift(() => Native.Value<Unit>(pipeline.Id, _ => HostNative.rhino_display_pipeline_find(pipeline.Id)))
                 : IO.fail<Unit>(Native.Unavailable)).As()
             from staged in Staged(draft, mode.Style.Implied(), mode.Steps, (stated, typed) => mode.Overrides(stated, typed, package))
             from overlaid in Native.Available ? Overlay(draft, staged.Patch.Table) : unitIO
@@ -233,22 +234,15 @@ internal static class ModeStore {
         => IO.lift(() => Fault.Unless(DisplayModeDescription.DeleteDisplayMode(id), RhinoReason.Declined, id)).OnMainThread
             >> s_published.SwapIO(ids => ids.Remove(id)).Map(unit);
 
-    private static unsafe IO<Unit> Adopt(DisplayModeDescription target, DisplayModeDescription source)
-        => IO.lift(() => Native.Value<Unit>(target.Id, _ => HostNative.rhino_display_mode_draft_appearance(
-            (void*)Pointer(target), (void*)Pointer(source)), target, source));
+    private static unsafe IO<Unit> Adopt(DisplayModeDescription target, Option<DisplayModeDescription> source = default)
+        => IO.lift(() => Native.Value<Unit>(target.Id, _ => HostNative.rhino_display_mode_appearance_set(
+            (void*)Pointer(target), (void*)source.Map(Pointer).IfNone(nint.Zero)), target, source));
 
     private static unsafe IO<Option<Guid>> Publish(DisplayModeDescription draft)
-        => (from prior in Pipeline(draft.Id)
-            from published in IO.lift(() => Native.Value<rhino_mode_publication>(draft.Id,
-                value => HostNative.rhino_display_mode_draft_publish((void*)Pointer(draft), value), draft))
+        => (from published in IO.lift(() => Native.Value<rhino_mode_publication>(draft.Id,
+                value => HostNative.rhino_display_mode_publish((void*)Pointer(draft), value), draft))
             from held in s_published.SwapIO(ids => ids.TryAdd(draft.Id))
-            from active in Pipeline(draft.Id)
-            let payload = published is rhino_mode_publication.payload
-            from reset in when(published is not rhino_mode_publication.unchanged, IO.lift(() => {
-                uint activeDocument = RhinoDoc.ActiveDoc?.RuntimeSerialNumber ?? 0u;
-                return Conversions.Rows(RhinoDoc.OpenDocuments()).Filter(doc => payload || active != prior || doc.RuntimeSerialNumber != activeDocument);
-            }).Bind(documents => documents.IterM(DisplayModes.RefreshPipelines))).As()
-            from signaled in when(payload, IO.lift(() => DisplayModes.Raise([draft.Id]))).As()
+            from signaled in when(published is rhino_mode_publication.payload, IO.lift(() => DisplayModes.Raise([draft.Id]))).As()
             select Conversions.Present(published is not rhino_mode_publication.unchanged, draft.Id)).OnMainThread.Uninterrupted;
 
     // --- [FILES]
@@ -296,70 +290,42 @@ internal static class ModeStore {
 
             fixed (rhino_mode_row* pinned = values) {
                 nint written = (nint)pinned;
-                return Native.Value<Unit>(draft.Id, _ => HostNative.rhino_display_mode_draft_rows_write(
-                    (void*)Pointer(draft), draft.Id, (rhino_mode_row*)written, (nuint)values.Length), draft);
+                return Native.Value<Unit>(draft.Id, _ => HostNative.rhino_display_mode_rows_write(
+                    (void*)Pointer(draft), (rhino_mode_row*)written, (nuint)values.Length), draft);
             }
         }
     }
 
     // --- [NATIVE]
 
-    private static nint Pointer(DisplayModeDescription draft) => NonConstPointer(draft);
+    internal static nint Pointer(DisplayModeDescription draft) => NonConstPointer(draft);
 
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = nameof(NonConstPointer))]
     private static extern nint NonConstPointer(DisplayModeDescription draft);
-
-    private static unsafe IO<Guid> Pipeline(Guid mode) => IO.lift(() => Native.Value<Guid>(mode, pipeline => HostNative.rhino_display_mode_pipeline_read(mode, pipeline))).OnMainThread;
 
     internal static unsafe IO<HashSet<Guid>> Pipelines
         => IO.lift(static () => Native.Rows<Guid, Guid>(nameof(Pipelines), static id => id, static rows => HostNative.rhino_display_mode_pipelines_read(*rows))
             .Map(static rows => toHashSet(rows))).OnMainThread;
 
-    private static unsafe Fin<rhino_mode_rendering> ReadRendering(DisplayModeDescription draft)
-        => Native.Value<rhino_mode_rendering>(draft.Id, found => HostNative.rhino_display_mode_draft_rendering_read((void*)Pointer(draft), found), draft);
+    private static unsafe Fin<rhino_mode_settings> ReadSettings(DisplayModeDescription draft)
+        => Native.Value<rhino_mode_settings>(draft.Id, settings => HostNative.rhino_display_mode_settings_read((void*)Pointer(draft), settings), draft);
 
-    private static unsafe Fin<Unit> WriteRendering(DisplayModeDescription draft, rhino_mode_rendering rendering)
-        => Native.Value<Unit>(draft.Id, _ => HostNative.rhino_display_mode_draft_rendering_write((void*)Pointer(draft), rendering), draft);
-
-    private static unsafe Fin<Option<ViewportContours>> ReadIso(DisplayModeDescription draft)
-        => Native.Rows<rhino_mode_iso, rhino_color, Color>(draft.Id, Native.Argb,
-            (settings, bands) => HostNative.rhino_display_mode_draft_iso_read((void*)Pointer(draft), settings, bands), draft)
-            .Map(static held => Some(ViewportContours.Read(held.Value, held.Rows)))
-            .BindFail(static error => error.Only(RhinoReason.Missing) ? Option<ViewportContours>.None : error);
-
-    private static unsafe Fin<Unit> WriteIso(DisplayModeDescription draft, Option<ViewportContours> effect)
-        => Native.Value<Unit>(draft.Id, _ => effect.Match(
-            Some: held => SentIso(draft, held),
-            None: () => HostNative.rhino_display_mode_draft_iso_write((void*)Pointer(draft), iso: null, bands: null, count: 0)), draft);
-
-    private static unsafe rhino_status SentIso(DisplayModeDescription draft, ViewportContours effect) {
-        rhino_color[] colors = [.. effect.Bands.IfNone([]).Map(Native.Argb)];
-        rhino_mode_iso settings = new() {
-            mode = (int)effect.Mode.IfNone(default(IsoDrawMode)),
-            frequency = effect.Frequency.IfNone(0),
-            used_band_count = colors.Length,
-            gap_color = Native.Argb(effect.GapColor.IfNone(Color.Empty)),
-            gap_size = effect.GapSize.IfNone(0d),
-            falloff = effect.Falloff.IfNone(0d),
-            rotation_radians = effect.RotationRadians.IfNone(0d),
-            discard_gap = effect.DiscardGap.IfNone(noneValue: false),
-            point = effect.Point.IfNone(Point3d.Origin),
-            direction = effect.Direction.IfNone(Vector3d.ZAxis),
-        };
-        fixed (rhino_color* bands = colors)
-            return HostNative.rhino_display_mode_draft_iso_write((void*)Pointer(draft), &settings, bands, (nuint)colors.Length);
-    }
+    private static unsafe Fin<Unit> WriteSettings(DisplayModeDescription draft, rhino_mode_settings settings)
+        => Native.Value<Unit>(draft.Id, _ => {
+            rhino_mode_settings stated = settings;
+            return HostNative.rhino_display_mode_settings_write((void*)Pointer(draft), &stated);
+        }, draft);
 
     internal static unsafe Fin<Seq<(Guid Id, Light Light)>> ReadLights(DisplayModeDescription draft)
         => Native.GeometryRows<Guid, (Guid, Light)>(draft.Id,
             static (id, geometry) => geometry.ToFin(Fault.Of(RhinoReason.Missing, id)).Bind(value => Conversions.Cast<Light>(value, id)).Map(light => (id, light)),
-            rows => HostNative.rhino_display_mode_draft_lights_read((void*)Pointer(draft), *rows), draft);
+            rows => HostNative.rhino_display_mode_lights_read((void*)Pointer(draft), *rows), draft);
 
     internal static unsafe Fin<Unit> WriteLights(DisplayModeDescription draft, Seq<Light> lights) {
         nint[] pointers = [.. lights.Map(static light => Interop.NativeGeometryConstPointer(light))];
         return Native.Pinned<nint, Fin<Unit>>(pointers, held => {
             nint rows = (nint)held;
-            return Native.Value<Unit>(draft.Id, _ => HostNative.rhino_display_mode_draft_light_geometry_write(
+            return Native.Value<Unit>(draft.Id, _ => HostNative.rhino_display_mode_lights_write(
                 (void*)Pointer(draft), (void**)rows, (nuint)pointers.Length), draft, lights);
         });
     }

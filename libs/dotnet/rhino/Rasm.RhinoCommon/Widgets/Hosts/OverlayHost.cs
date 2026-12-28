@@ -61,7 +61,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
 
     private OverlayHost(WidgetSource<TState>.State source, RhinoDoc document,
         IO<(Widget Widget, WidgetState<TState> State)> defined, Atom<Seq<CameraPicture>> pictures, Atom<HashMap<CameraPicture.ReadinessKey, CameraPicture.Availability>> readiness,
-        Widget first, WidgetState<TState> state, Func<ThemeKey, Fin<Unicolour>> palette, Paintings paintings, EditSamples edits,
+        Widget first, WidgetState<TState> state, HashMap<ThemeKey, Unicolour> palette, Paintings paintings, EditSamples edits,
         Action<Widget, WidgetState<TState>> adopted) {
         (_source, _document, _defined, _pictures, _readiness, _paintings, _edits) = (source, document, defined, pictures, readiness, paintings, edits);
         _adopted = adopted;
@@ -74,7 +74,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
         _current = Atom(Frame(first, state, palette, new object()));
     }
 
-    private ViewportFrame Frame(Widget widget, WidgetState<TState> state, Func<ThemeKey, Fin<Unicolour>> palette, object request)
+    private ViewportFrame Frame(Widget widget, WidgetState<TState> state, HashMap<ThemeKey, Unicolour> palette, object request)
         => new(_document, widget, state.Presence, palette, Scope, _source.Pointer,
             (viewport, part, style) => Stated(Some(viewport), part, style), state.Theme, state.Fonts, Presented, request);
 
@@ -117,7 +117,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
         EditSamples edits, Action<Widget, WidgetState<TState>> adopted)
         => Scopes.Serialized<(OverlayHost<TState> Host, ShownWidget Shown, IO<Unit> Refreshed)>(serialize =>
            from scope in IO.env
-           from palette in Paletted
+           from palette in RhinoTheme.HostPalette
            let paintings = new Paintings()
            from painted in paintings.Mounted(first.Widget, first.State.Theme, source.Session, readiness.Value)
            let host = new OverlayHost<TState>(source, document, defined, pictures, readiness, painted.Widget, first.State, palette, paintings, edits, adopted)
@@ -218,9 +218,6 @@ internal sealed class OverlayHost<TState> where TState : notnull {
         => IO.lift(() => views.Distinct().Choose(serial => Optional(RhinoView.FromRuntimeSerialNumber(serial)))
             .Iter(static view => view.Redraw())).OnMainThread;
 
-    private static IO<Func<ThemeKey, Fin<Unicolour>>> Paletted
-        => RhinoTheme.HostPalette.Map(static palette => (Func<ThemeKey, Fin<Unicolour>>)(key => palette.Find(key).ToFin(Fault.Of(RhinoReason.Missing, key))));
-
     private bool ActiveView => _source.Host is WidgetHost.Overlay { In: ViewportTarget.Active };
 
     private IO<Unit> Register(UserInterfaceObjectBase item)
@@ -244,7 +241,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
         => (from token in IO.lift(request)
             from defined in _defined
             from painted in _paintings.Mounted(defined.Widget, defined.State.Theme, _source.Session, _readiness.Value)
-            from palette in Paletted
+            from palette in RhinoTheme.HostPalette
             let frame = Frame(painted.Widget, defined.State, palette, token)
             from installed in _current.SwapIO(_ => frame)
             from accepted in IO.lift(() => _adopted(defined.Widget, defined.State))

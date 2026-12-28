@@ -142,8 +142,8 @@ public sealed class ViewRunTests(Studio studio, Fixtures fixtures) {
             from sphere in IO.lift(() => doc.Objects.AddSphere(new Sphere(Point3d.Origin, 5)))
             from saved in LookLibrary.Edit(doc, new LookEdit.Saved(look), "Save Evening")
             from submitted in Submitted(doc, queue, views, new QueueSettings())
-            from reading in queue.Read(ViewRendering.Work)
-            let stored = Assert.Single(ViewRun.Of(reading, ViewRendering.Work))
+            from reading in queue.Read(ViewRendering.Program)
+            let stored = Assert.Single(ViewRun.Of(reading, ViewRendering.Program))
             from model in IO.lift(queue.Model(stored.Jobs[0].Job.Submission))
             from reopened in new DocumentSource.Read(model).Use(copy =>
                 from planned in stored.Jobs.MapM(job => QueuePlan.Inspect(copy, job.Work.Alone, new QueueSettings()))
@@ -184,7 +184,7 @@ public sealed class ViewRunTests(Studio studio, Fixtures fixtures) {
             select (held, scene)).OnMainThread);
         QueuedRender entry = Assert.Single(await fixtures.TakeAsync(Studio.Prints(views.Entries)));
         ConcurrentQueue<QueuedJob> saved = new();
-        RenderWorker worker = new(queue, [ViewRendering.Work]) {
+        RenderWorker worker = new(queue, [ViewRendering.Program]) {
             Clock = TimeProvider.System,
             Report = happened => happened is QueueEvent.Saved { Job: var job }
                 ? IO.lift(() => saved.Enqueue(job)) >> when(job.Saved is 1, RenderWorker.Control(job.Id, SessionControl.Stop).Map(unit)).As() : unitIO,
@@ -208,7 +208,7 @@ public sealed class ViewRunTests(Studio studio, Fixtures fixtures) {
         Assert.True(replaced.IsNone);
         Assert.All(stamps, stamp => Assert.True(Assert.Single(stamp.ToSeq()).Objects.ContainsKey(sphere)));
 
-        async Task<Seq<ViewJob>> JobsAsync() => Assert.Single(ViewRun.Of(await RhinoHost.RunAsync(queue.Read(ViewRendering.Work)), ViewRendering.Work)).Jobs;
+        async Task<Seq<ViewJob>> JobsAsync() => Assert.Single(ViewRun.Of(await RhinoHost.RunAsync(queue.Read(ViewRendering.Program)), ViewRendering.Program)).Jobs;
     }
 
     [Fact]
@@ -223,8 +223,8 @@ public sealed class ViewRunTests(Studio studio, Fixtures fixtures) {
             from print in use(IO.lift(found.ToFin(Error.New("No earlier picture"))))
             from again in KeptFrames.Save(shot.Id, SequenceNumber.MinValue, print, 32)
             from back in KeptFrames.Restore(old)
-            from kept in KeptFrames.Choose(job.Job.Id.To(), back)
-            from read in KeptFrames.Chosen(job.Job.Id.To(), shot.Id)
+            from kept in KeptFrames.Choose(job.Job.Id, back)
+            from read in KeptFrames.Chosen(job.Job.Id, shot.Id)
             from last in KeptFrames.At(shot.Id, 0)
             select (old, again, back, read, last)).OnMainThread);
         RunReading run = new(Some(new ViewRun(job.Work.Run, [job with { Frames = [(0, rendered)] }])), new RenderFindings([]), []);

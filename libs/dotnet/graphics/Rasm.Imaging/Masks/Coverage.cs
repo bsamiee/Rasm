@@ -39,8 +39,8 @@ public sealed record Coverage(params Seq<CoverageLayer> Layers) {
 
     public static implicit operator Coverage(CoverageSource source) => new([new CoverageLayer(source)]);
 
-    public Coverage Edited(Func<CoverageLayer, bool> matches, Func<Option<CoverageLayer>, Option<CoverageLayer>> change)
-        => Layers.Map((layer, index) => (Layer: layer, Index: index)).Find(row => matches(row.Layer)).Match(
+    public Coverage Edited(Func<CoverageLayer, bool> matches, Func<Option<CoverageLayer>, Option<CoverageLayer>> change, int occurrence = 0)
+        => Layers.Map((layer, index) => (Layer: layer, Index: index)).Filter(row => matches(row.Layer)).At(occurrence).Match(
             Some: prior => new Coverage(Layers.Map((layer, index) => index == prior.Index ? change(Some(layer)) : Some(layer)).Somes().Strict()),
             None: () => new Coverage(Layers + change(None).ToSeq()));
 
@@ -81,6 +81,8 @@ public sealed record CoverageLayer(CoverageSource Source) {
     [Description("Curve the coverage passes through")] public ResponseCurve Response { get; init; } = ResponseCurve.Identity;
 
     public static implicit operator CoverageLayer(CoverageSource source) => new(source);
+
+    public Fraction At(Fraction covered) => Inverted ? Response.At(covered).Complement : Response.At(covered);
 
     internal Fin<Option<Mask>> Mask(Picture input, EffectContext context)
         => from found in Source.Plane(input, context with { Stream = s_stream })

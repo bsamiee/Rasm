@@ -201,17 +201,13 @@ auto offset_normal(const ON_NurbsCurve& curve, const rhino_curve_offset& offset,
 }
 
 extern "C" rhino_status rhino_curve_offset_normal(const void* curve, const rhino_curve_offset* offset, rhino_curve_offset_report* report, void* _Nullable* _Nonnull result) noexcept {
-    const auto measured = borrowed(report);
-    std::ranges::for_each(measured, [](rhino_curve_offset_report& out) static noexcept {
-        out = {.sampled_deviation = std::numeric_limits<double>::quiet_NaN(), .spine_control_points = 0, .refinements = 0U, .stop = rhino_curve_offset_stop_unavailable, .reserved = 0U};
-    });
     return values::boundary(
         borrowed(result),
         [curve](const rhino_curve_offset& stated, rhino_curve_offset_report& out) {
             return values::as<ON_NurbsCurve>(curve).and_then([&](const ON_NurbsCurve& source) { return offset_normal(source, stated, out); });
         },
         borrowed(offset),
-        measured);
+        cleared(report, {.sampled_deviation = std::numeric_limits<double>::quiet_NaN(), .spine_control_points = 0, .refinements = 0U, .stop = rhino_curve_offset_stop_unavailable, .reserved = 0U}));
 }
 
 // --- [SYMMETRY]
@@ -231,9 +227,9 @@ auto symmetrize(const ON_NurbsCurve& curve, const rhino_curve_symmetry& symmetry
         values::positive(symmetry.tolerance));
 }
 
-auto reflection_planes(const ON_NurbsCurve& curve, double tolerance, double angle) -> std::expected<ON_SimpleArray<ON_Plane>, values::Rhino_error> {
+auto reflection_planes(const ON_NurbsCurve& curve, double tolerance, double angle_radians) -> std::expected<ON_SimpleArray<ON_Plane>, values::Rhino_error> {
     ON_SimpleArray<ON_PlaneEquation> equations;
-    ON_Symmetry::FindNurbsCurveReflectionSymmetries(curve, tolerance, angle, equations);
+    ON_Symmetry::FindNurbsCurveReflectionSymmetries(curve, tolerance, angle_radians, equations);
     return values::simple_array_of(equations, [](const ON_PlaneEquation& equation) static { return ON_Plane{equation}; });
 }
 
@@ -246,10 +242,10 @@ extern "C" rhino_status rhino_curve_symmetrize(const void* curve, const rhino_cu
         borrowed(symmetry));
 }
 
-extern "C" rhino_status rhino_curve_symmetries_read(const void* curve, double tolerance, double angle_tolerance, rhino_rows planes) noexcept {
+extern "C" rhino_status rhino_curve_symmetries_read(const void* curve, double tolerance, double angle_tolerance_radians, rhino_rows planes) noexcept {
     return values::boundary(
         [=](const rhino_rows& receiver) {
-            return values::build_from(reflection_planes, values::as<ON_NurbsCurve>(curve), values::positive(tolerance), values::positive(angle_tolerance))
+            return values::build_from(reflection_planes, values::as<ON_NurbsCurve>(curve), values::positive(tolerance), values::positive(angle_tolerance_radians))
                 .transform([&receiver](const ON_SimpleArray<ON_Plane>& mirrors) { values::deliver(receiver, mirrors); });
         },
         values::receiver_of(planes));
@@ -394,8 +390,7 @@ auto solve_curve(
 
 extern "C" rhino_status rhino_surface_curve_solve(
     const void* surface, const rhino_surface_node* _Nullable nodes, size_t count, const rhino_surface_curve_options* options, rhino_rows samples, void* _Nullable* _Nullable curve) noexcept {
-    const auto fitted = borrowed(curve);
-    std::ranges::for_each(fitted, [](void*& out) static noexcept { out = nullptr; });
+    const auto fitted = cleared(curve);
     return values::boundary(
         [&, receiver = values::receiver_of(samples)](const rhino_surface_curve_options& request) {
             return values::build_from([&](const ON_Surface& base, std::span<const rhino_surface_node> rough) { return solve_curve(base, rough, request, receiver, fitted); },

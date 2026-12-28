@@ -4,6 +4,7 @@ using System.Text.Json;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
+using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 
 namespace Rasm.Imaging.Effects;
@@ -176,11 +177,14 @@ public sealed record EffectChain {
             from assets in files.Read(Needs with {
                 Images = Needs.Images.Filter(path => !context.Images.ContainsKey(path)),
                 Luts = Needs.Luts.Filter(path => !context.Luts.ContainsKey(path)),
+                Clips = Needs.Clips.Filter(path => !context.Clips.ContainsKey(path)),
             })
             select context with {
                 Images = context.Images.Union(assets.Images),
                 Luts = context.Luts.Union(assets.Luts),
+                Clips = context.Clips.Union(assets.Clips),
                 SourceColor = Some(context.SourceColor.IfNone((input, context.Encoding))),
+                Shot = Some(context.Shot.IfNone(() => new Shot(Clip.PicturesPerSecond, static _ => UInt128.Zero, _ => (input, context)))),
             })
             .Bind(start => IO.lift(EffectGraph.Stepped(new EffectGraph(start, [], input, start) { Chain = Effects }, Effects)));
 

@@ -542,7 +542,7 @@ public sealed class EffectChainTests(Fixtures fixtures) {
 
     public static TheoryData<string, Func<string, IEffect>> Readers { get; } = new() {
         { LutFormat.Cube.Extension, static path => ColorLut.Default with { Lut = Some(path) } },
-        { ".png", static path => new MapDisplacement.Displaced(MapReading.Gradient) { Source = Some(path), Amount = new(0.1f, -0.2f) } },
+        { ".png", static path => new MapDisplacement(MapReading.Gradient) { Source = Some(path), Amount = new(0.1f, -0.2f) } },
     };
 
     [Theory]

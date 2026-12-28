@@ -35,7 +35,7 @@ public sealed class FrameArchiveTests(Fixtures fixtures) {
         PixelFrame ids = Plane(new PixelContent.Values(), static at => new Vector4(new Vector3(at.X < 50 ? 7f : 4011f), 1f));
         Guid owner = Guid.NewGuid();
         FrameSource source = FrameSource.Of(light, [(RenderGuide.ObjectId, ids)], window,
-            HashMap(((RenderWindow.StandardChannels.ObjectIds, (ushort)7), Seq(owner)))).ThrowIfFail();
+            [new RenderOwnerId(RenderWindow.StandardChannels.ObjectIds, 7, [owner])]).ThrowIfFail();
 
         await RhinoHost.RunAsync(RhinoHost.Native(
             from camera in new CameraSource.Port(new ViewportTarget.Active()).Read(doc)

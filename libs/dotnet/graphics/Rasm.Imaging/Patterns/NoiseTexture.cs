@@ -202,9 +202,9 @@ public sealed record NoiseTexture([property: Usual(0d, 0.5d)] float Warp = 0f, i
                    new Vector2(0f, 0.24f * flame.Height), new Vector2(Lean * 1.45f * flame.Height, 1.45f * flame.Height), 0.36f * flame.Width, 0.72f * flame.Width))
                let heat = context.Field(new ProceduralField.Focus(plume, frame, feather, Power: 2, Cap: 1f))
                let air = new NoiseSource(s_shimmer, scaleX, scaleY, noise.DriftX, noise.DriftY + 0.45f, noise.Evolution + 0.55f)
-               select new Picture.Warped(input, [new WarpSample(new CoordinateMap.Displaced(
-                   new Turbulence { Noise = air, Amount = new Vector2(0.006f, 0.0026f) }, context.Extent, time.TotalSeconds, context.Seeded(Seed).Use(3u)), Vector4.One)]) { Share = new VaryingNumber(1f, Coverage: Some(heat)) }).As()
-           select Some(shimmer.Match(
-               Some: backdrop => new EffectResult.Layer(layer) { Backdrop = Some<Picture>(backdrop) },
-               None: EffectResult () => Incandescence.IsSome ? new EffectResult.Light(layer) : new EffectResult.Layer(layer)));
+               select input.Through(new Warp(new WarpMap.Drawn(
+                   new Turbulence { Noise = air, Amount = new Vector2(0.006f, 0.0026f) }, context.Seeded(Seed).Use(3u), time.TotalSeconds) {
+                   Share = new VaryingNumber(1f, Coverage: Some(heat)),
+               }) { Sampler = new(Sampling.Linear, WrapMode.Clamp, WrapMode.Clamp) })).As()
+           select Some<EffectResult>(new EffectResult.Layer(layer) { Backdrop = shimmer, AddsLight = shimmer.IsNone && Incandescence.IsSome });
 }

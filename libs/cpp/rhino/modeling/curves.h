@@ -119,7 +119,7 @@ typedef struct rhino_surface_sample {
 
 [[gnu::nothrow]] rhino_status rhino_curve_symmetrize(const void* curve, const rhino_curve_symmetry* symmetry, void* _Nullable* _Nonnull result);
 
-[[gnu::nothrow]] rhino_status rhino_curve_symmetries_read(const void* curve, double tolerance, double angle_tolerance, rhino_rows planes);
+[[gnu::nothrow]] rhino_status rhino_curve_symmetries_read(const void* curve, double tolerance, double angle_tolerance_radians, rhino_rows planes);
 
 [[gnu::nothrow]] rhino_status rhino_overlaps_read(const void* _Nonnull const* _Nullable geometries, size_t count, const rhino_overlap* options, rhino_rows fates);
 

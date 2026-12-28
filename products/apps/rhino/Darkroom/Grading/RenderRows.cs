@@ -72,7 +72,7 @@ internal static class RenderRows {
         QueuedRender entry = workspace.Now;
         Option<string> span = workspace.Run.Time(entry).Map(time => Wording.FormatSpan(time, culture))
             .Map(text => entry.Clay.IsSome ? Wording.Write(culture, "Picture.ClaySpan", ("span", text)) : text);
-        Option<string> clock = workspace.Run.TakeOf(entry.Id).Bind(static take => take.FinishedAt).Map(at => Wording.FormatClock(at, DarkroomPlugIn.Zone, culture));
+        Option<string> clock = workspace.Run.JobOf(entry.Id).Bind(static job => job.FinishedAt).Map(at => Wording.FormatClock(at, DarkroomPlugIn.Zone, culture));
         return (from length in span
                 from at in clock
                 select Wording.Write(culture, "Picture.SpanClock", ("span", length), ("clock", at))) || span || clock;

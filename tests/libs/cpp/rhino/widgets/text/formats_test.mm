@@ -21,6 +21,7 @@
 #include "rhino/text.hpp"
 #include "rhino/widgets/lists.h"
 #include "rhino/widgets/lists/rows.hpp"
+#include "rhino/widgets/primitives/rulers.hpp"
 #include "rhino/widgets/text/formats.hpp"
 #include "rhino/widgets/text/lettering.hpp"
 #include "rhino_host/headless_document.hpp"

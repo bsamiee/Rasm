@@ -4,8 +4,8 @@
 #import <Foundation/NSString.h>
 #include <os/log.h>
 
+#include <algorithm>
 #include <concepts>
-#include <cstddef>
 #include <exception>
 #include <expected>
 #include <functional>
@@ -100,13 +100,16 @@ constexpr auto receiver_of(const rhino_rows& rows [[clang::lifetimebound]]) noex
     return rows.receive == nullptr ? std::nullopt : std::optional<const rhino_rows&>{rows};
 }
 
-inline auto send(const rhino_rows& receiver, const void* _Nullable rows, std::size_t count, ON_Geometry* _Nullable* _Nullable geometry) -> std::expected<void, Rhino_error> {
-    return receiver.receive == nullptr ? std::expected<void, Rhino_error>{} : outcome_of(receiver.receive(receiver.context, rows, count, geometry));
+template <typename Row>
+auto send(const rhino_rows& receiver, std::span<const Row> rows, std::span<ON_Geometry*> geometry) -> std::expected<void, Rhino_error> {
+    return receiver.receive == nullptr
+               ? std::expected<void, Rhino_error>{}
+               : outcome_of(receiver.receive(receiver.context, static_cast<const void*>(rows.data()), std::max(rows.size(), geometry.size()), geometry.empty() ? nullptr : geometry.data()));
 }
 
 auto deliver(const rhino_rows& receiver, std::ranges::contiguous_range auto&& rows) -> void {
     const std::span held{rows};
-    send(receiver, static_cast<const void*>(held.data()), held.size(), nullptr).value();
+    send(receiver, std::span<const typename decltype(held)::value_type>{held}, {}).value();
 }
 
 }

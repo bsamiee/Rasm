@@ -13,7 +13,6 @@ using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Queues;
 using Rasm.RhinoCommon.UI;
 using Rasm.Storage.Files;
-using Rasm.Storage.Records;
 using Rasm.Storage.Serialization;
 
 namespace Darkroom.Queue.Runs;
@@ -54,7 +53,7 @@ internal sealed record RunReading(Option<ViewRun> Work, RenderFindings Findings,
 
     public Option<Guid> Rendering => Active.Map(static job => job.Entry.Id);
 
-    public Option<SequenceNumber> Position => Active.Bind(static job => job.Job.Frame).Map(static frame => frame.Number);
+    public Option<SequenceNumber> Position => Active.Bind(static job => job.Job.Progress).Bind(static held => held.Frame).Map(static frame => frame.Number);
 
     public Seq<QueuedRender> Entries => Work.Map(static run => run.Entries).IfNone([]);
 
@@ -67,9 +66,9 @@ internal sealed record RunReading(Option<ViewRun> Work, RenderFindings Findings,
 
     internal Option<ViewJob> JobOf(Guid entry) => Work.Bind(run => run.Find(entry));
 
-    public Option<JobProgress> TakeOf(Guid entry) => JobOf(entry).Map(static job => job.Progress);
+    internal Option<JobProgress> ProgressOf(Guid entry) => JobOf(entry).Bind(static job => job.Job.Progress);
 
-    public Option<string> Skipped(Guid entry) => TakeOf(entry).Bind(static take => take.Skipped);
+    public Option<string> Skipped(Guid entry) => JobOf(entry).Bind(static job => job.LeftOut);
 
     public bool CanRetry(Guid entry) => JobOf(entry).Exists(job => job.Unfinished || (job.Job.State is JobState.Finished && !HasKept(entry)));
 
@@ -78,7 +77,7 @@ internal sealed record RunReading(Option<ViewRun> Work, RenderFindings Findings,
     public bool CanCancel(Guid entry) => JobOf(entry).Exists(static job => !job.Job.Ended);
 
     public Option<Progress> Of(Guid entry)
-        => JobOf(entry).Map(static job => job.Progress.Skipped.Match<Progress>(
+        => JobOf(entry).Map(static job => job.LeftOut.Match<Progress>(
             Some: static reason => new Progress.Failed(Error.New(reason)),
             None: () => (job.Active, job.Job.Saved >= job.Job.Frames) switch {
                 (true, _) => new Progress.Running(Some((Done: (long)job.Job.Saved, Total: (long)job.Job.Frames))),
@@ -91,7 +90,7 @@ internal sealed record RunReading(Option<ViewRun> Work, RenderFindings Findings,
 
     public Option<string> Wait(Guid entry, DateTimeZone zone, CultureInfo culture)
         => JobOf(entry).Bind(job => job.Job.State is JobState.Waiting { For: var reason } ? Some(reason switch {
-            JobWait.Turn when job.Deferred => Wording.Write(culture, "Run.RetryAfter", ("reason", job.Progress.PriorFailure.IfNone(""))),
+            JobWait.Turn when job.Deferred => Wording.Write(culture, "Run.RetryAfter", ("reason", job.Failure.IfNone(""))),
             JobWait.Turn { Ahead.IsEmpty: true } => Wording.Write(culture, "Run.First"),
             JobWait.Turn { Ahead.Count: var ahead } => Wording.Write(culture, "Run.Behind", ("count", ahead)),
             JobWait.Start { At: var at } => Wording.Write(culture, "Run.Starts", ("clock", Wording.FormatClock(at, zone, culture)), ("priority", job.Job.Priority)),
@@ -125,8 +124,9 @@ internal sealed record RunReading(Option<ViewRun> Work, RenderFindings Findings,
     internal HashMap<FileIdentity, (FolderPath Folder, OutputTarget Output, FileReceipt Receipt)> Published
         => toHashMap(from run in Work.ToSeq()
                      from job in run.Jobs
-                     from destination in job.Progress.Destination.ToSeq()
-                     from shot in job.Progress.Receipts
+                     from progress in job.Job.Progress.ToSeq()
+                     from destination in progress.Destination.ToSeq()
+                     from shot in progress.Receipts
                      from kept in job.Frames.Find(shot.Number.IfNone(SequenceNumber.MinValue).To()).ToSeq()
                      from pair in job.Work.Output.Targets.Zip(shot.Files)
                      select ((FileIdentity)new FileIdentity.Print(kept, pair.First.Recipe), (destination.Folder, pair.First, pair.Second)));
@@ -180,11 +180,11 @@ internal sealed record RunReading(Option<ViewRun> Work, RenderFindings Findings,
         Seq<RunTimeline.Row> rows = entries.Map(entry => {
             Option<ViewJob> job = run.Bind(held => held.Find(entry.Id));
             int saved = job.Map(static held => held.Job.Saved).IfNone(0);
-            Option<string> reason = job.Bind(static held => held.Progress.Skipped) || Missing(entry.Id);
+            Option<string> reason = job.Bind(static held => held.LeftOut) || Missing(entry.Id);
             int work = !entry.Active || omitted.Contains(entry.Id) ? 0 : reason.IsSome ? saved : entry.Frames;
             RunTimeline.TakeState state = (entry.Active, omitted.Contains(entry.Id), reason.IsSome, job.Exists(static held => held.Active), job.Exists(static held => held.Deferred)) switch {
                 (false, _, _, _, _) => new RunTimeline.TakeState.Off(),
-                (_, true, _, _, _) or (_, _, true, _, _) => new RunTimeline.TakeState.LeftOut(reason, job.Bind(static held => held.Progress.SkippedAt)),
+                (_, true, _, _, _) or (_, _, true, _, _) => new RunTimeline.TakeState.LeftOut(reason, job.Filter(static held => held.LeftOut.IsSome).Bind(static held => held.EndedAt)),
                 (_, _, _, true, _) => new RunTimeline.TakeState.Rendering(),
                 (_, _, _, _, true) => new RunTimeline.TakeState.Deferred(),
                 _ when job.IsSome && saved >= entry.Frames => new RunTimeline.TakeState.Saved(job.Bind(static held => held.EndedAt)),

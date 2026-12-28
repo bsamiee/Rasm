@@ -208,14 +208,6 @@ auto create() noexcept -> ON_Object* _Nullable {
 
 constexpr auto creators = []<std::size_t... Index>(std::index_sequence<Index...>) static { return std::array{&create<Index>...}; }(std::make_index_sequence<slot_count>{});
 
-constexpr auto reset_views = [](CRhinoDoc& document) static { document.ResetViewPipelines(); };
-
-auto reset_pipelines() -> void {
-    ON_SimpleArray<unsigned int> open;
-    CRhinoDoc::GetDocList(open);
-    std::ranges::for_each(open, [](unsigned int serial) static { std::ranges::for_each(borrowed(CRhinoDoc::FromRuntimeSerialNumber(serial)), reset_views); });
-}
-
 auto identity_of(Slot& slot, std::size_t index, const ON_UUID& id) -> const ON_ClassId& {
     const auto claim = [&] -> const ON_ClassId& {
         ON_String text;
@@ -234,6 +226,16 @@ Pipeline::~Pipeline() {
     });
 }
 
+}
+
+auto reset_pipelines(std::optional<const CRhinoDoc&> spared) -> void {
+    ON_SimpleArray<unsigned int> open;
+    CRhinoDoc::GetDocList(open);
+    auto others = open
+                  | std::views::transform([](unsigned int serial) static { return borrowed(CRhinoDoc::FromRuntimeSerialNumber(serial)); })
+                  | std::views::join
+                  | std::views::filter([spared](const CRhinoDoc& document) { return !spared || &*spared != &document; });
+    std::ranges::for_each(others, &CRhinoDoc::ResetViewPipelines);
 }
 
 auto register_pipeline(Displays& displays, const rhino_pipeline& pipeline, rhino_pipeline_callbacks callbacks) -> std::expected<rhino_handle, values::Rhino_error> {
@@ -273,7 +275,7 @@ auto add_frame_start(Displays& displays, rhino_frame_start_callbacks callbacks) 
     });
 }
 
-extern "C" rhino_status rhino_display_pipeline_require(rhino_uuid pipeline) noexcept {
+extern "C" rhino_status rhino_display_pipeline_find(rhino_uuid pipeline) noexcept {
     return values::boundary([pipeline] {
         return values::require_main_thread().and_then([pipeline] {
             RegisteredPipeline found{};
@@ -283,7 +285,7 @@ extern "C" rhino_status rhino_display_pipeline_require(rhino_uuid pipeline) noex
 }
 
 extern "C" rhino_status rhino_display_pipelines_reset(uint32_t document) noexcept {
-    return values::boundary([document] { return values::require_main_thread().and_then([document] { return values::document_of(document); }).transform(reset_views); });
+    return values::boundary([document] { return values::require_main_thread().and_then([document] { return values::document_of(document); }).transform(&CRhinoDoc::ResetViewPipelines); });
 }
 
 }

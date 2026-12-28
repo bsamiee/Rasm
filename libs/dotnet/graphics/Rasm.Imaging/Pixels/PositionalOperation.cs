@@ -112,23 +112,10 @@ public closed record PositionalOperation {
     public sealed record Premultiply : PositionalOperation;
     public sealed record EdgeSource(EdgeChannel Channel, Gamut Working) : PositionalOperation;
     public sealed record BokehDepth(LensFocus Focus, Projection Lens, double Cap, VaryingNumber Scale) : PositionalOperation {
-        [Description("Camera-space normal of the plane that is sharp, through the focus distance on the optical axis")]
-        public Option<Vector3> FocusNormal { get; init; }
         [Description("Distances before and behind the focus that stay sharp")]
         public (UnitsNet.Length Before, UnitsNet.Length Behind) Zone { get; init; }
         [Description("Factors on the blur in front of the focus and behind it")]
         public Vector2 Strength { get; init; } = Vector2.One;
-        [Description("One over the distance by which the sharp surface comes closer toward a corner")]
-        public float Curvature { get; init; }
-
-        public Lens_focus Optics {
-            get {
-                Lens_focus straight = Focus.Optics(Lens) with { curvature = Curvature };
-                return FocusNormal.Fold(straight, static (held, normal) => held with {
-                    tilt = new Vector2(CameraTypes.lens_tilt(held, normal.X, normal.Z), CameraTypes.lens_tilt(held, normal.Y, normal.Z)),
-                });
-            }
-        }
     }
     public sealed record Reciprocal : PositionalOperation;
 }

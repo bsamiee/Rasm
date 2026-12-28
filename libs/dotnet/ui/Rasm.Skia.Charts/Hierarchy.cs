@@ -16,7 +16,7 @@ public sealed record Hierarchy {
     public Key Key { get; init; }
     public string Name { get; }
     public float Weight { get; }
-    public Seq<Hierarchy> Members { get; }
+    public Seq<Hierarchy> Members { get; private init; }
 
     private Hierarchy(string name, float weight, Seq<Hierarchy> members) => (Key, Name, Weight, Members) = (new Key.Named(name), name, weight, members);
 
@@ -24,14 +24,17 @@ public sealed record Hierarchy {
     public static Fin<Hierarchy> Leaf(string name, float weight)
         => Fault.Unless(float.IsFinite(weight) && weight >= 0f, ChartReason.Range, (name, weight)).Map(_ => new Hierarchy(name, weight + 0f, []));
 
-    public static Hierarchy Group(string name, params Seq<Hierarchy> members) => new(name, members.Sum(static member => member.Weight), members);
+    public static Hierarchy Group(string name, params Seq<Hierarchy> members)
+        => new(name, members.Sum(static member => member.Weight), members.Map(member => member.Under(new Key.Named(name))).Strict());
+
+    private Hierarchy Under(Key outer) => this with { Key = Key.Under(outer), Members = Members.Map(member => member.Under(outer)).Strict() };
 
     // --- [TREEMAP]
 
-    internal Fin<Seq<Observation>> Treemap(PlotFrame frame, float inner, float outer)
+    internal Fin<Marks> Treemap(PlotFrame frame, float inner, float outer)
         => Fault.Unless(inner is >= 0f and < float.PositiveInfinity && outer is >= 0f and < float.PositiveInfinity, ChartReason.Range, (inner, outer)).Map(_ => {
             float half = inner / 2f;
-            return toSeq(SuperEnumerable.TraverseDepthFirst((Node: this, Rect: frame.Box), held =>
+            return (Marks)toSeq(SuperEnumerable.TraverseDepthFirst((Node: this, Rect: frame.Box), held =>
                 held.Rect is { Width: > 0f, Height: > 0f }
                     ? held.Node.Members.Filter(static member => member.Weight > 0f).OrderByDescending(static member => member.Weight).ToArray() switch {
                         [] => [],

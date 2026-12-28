@@ -5,7 +5,7 @@ using Rasm.Editing.Fields;
 using Rasm.Skia.Figures;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Mounting;
+using Rasm.Skia.Sessions;
 using SkiaSharp;
 
 namespace Rasm.Skia.Input;
@@ -26,8 +26,8 @@ internal closed record Gesture(KeyModifiers Modifiers = KeyModifiers.None) {
         internal bool Bypasses => Convention.Bypasses(Modifiers);
 
         internal Press Updated(SKPoint at, Option<Stylus> stylus, float slop, NodaTime.Duration now) {
-            bool present = InputCoordinates.IsFinite(at);
-            bool dragging = Dragged.IsSome || (present && at != From && InputCoordinates.IsFinite(From)
+            bool present = Figure.Placeable(at);
+            bool dragging = Dragged.IsSome || (present && at != From && Figure.Placeable(From)
                 && (slop is not > 0f || double.Hypot((double)at.X - From.X, (double)at.Y - From.Y) >= slop));
             Option<SKPoint> dragged = dragging ? Some(at) : None;
             Vector2 position = at;
@@ -125,12 +125,12 @@ internal sealed record HitTarget(PaneTree Tree, InteractionOwner Owner, Seq<Key>
            select placed.Place.Transform.IsIdentity ? frame : frame with { Matrix = frame.Matrix.PostConcat(placed.Place.Transform) };
 
     internal bool Hits(SKPoint at)
-        => InputCoordinates.IsFinite(at)
+        => Figure.Placeable(at)
             && HitMap.Unclipped(Tree, Owner.Path, at)
-            && Tree.At(Owner.Path).Exists(placed => placed.Place.Local(at).Filter(InputCoordinates.IsFinite)
+            && Tree.At(Owner.Path).Exists(placed => placed.Place.Local(at).Filter(static point => Figure.Placeable(point))
                 .Exists(local => HitMap.HitAt(Tree, placed.Layout, placed.Place, local).Exists(path => path.StartsWith(Owner.Path))));
 
-    internal Option<CursorShape> Cursor(SKPoint at) => InputCoordinates.IsFinite(at) ? Owner.Interaction.Cursor(this, at) : None;
+    internal Option<CursorShape> Cursor(SKPoint at) => Figure.Placeable(at) ? Owner.Interaction.Cursor(this, at) : None;
 
     internal Option<Reply> Began(Gesture gesture)
         => (Owner.Interaction, gesture) switch {
@@ -168,7 +168,7 @@ internal sealed record HoverState(PaneTree Tree, LayoutNode Layout, Seq<Seq<Key>
         => from pointer in Pointer
            where Hover.Exists(path => path.StartsWith(Layout.Path))
            from placed in Tree.At(Layout.Path)
-           from local in placed.Place.Local(pointer).Filter(InputCoordinates.IsFinite)
+           from local in placed.Place.Local(pointer).Filter(static point => Figure.Placeable(point))
            from frame in Layout.Plotted(placed.Frame.Location)
            from at in frame.At(local)
            select at;

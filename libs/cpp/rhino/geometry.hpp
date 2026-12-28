@@ -37,7 +37,7 @@ static_assert(Same_layout<rhino_plane, ON_Plane> && offsetof(rhino_plane, xaxis)
               && offsetof(rhino_plane, zaxis) == offsetof(ON_Plane, zaxis) && offsetof(rhino_plane, equation) == offsetof(ON_Plane, plane_equation));
 static_assert(Same_layout<rhino_xform, ON_Xform> && offsetof(rhino_xform, xform) == offsetof(ON_Xform, m_xform));
 static_assert(Same_layout<rhino_circle, ON_Circle> && offsetof(rhino_circle, radius) == offsetof(ON_Circle, radius));
-static_assert(Same_layout<rhino_arc, ON_Arc> && offsetof(rhino_arc, angle) == sizeof(ON_Circle));
+static_assert(Same_layout<rhino_arc, ON_Arc> && offsetof(rhino_arc, angle_radians) == sizeof(ON_Circle));
 static_assert(Same_layout<rhino_sphere, ON_Sphere> && offsetof(rhino_sphere, radius) == offsetof(ON_Sphere, radius));
 static_assert(Same_layout<rhino_cylinder, ON_Cylinder> && offsetof(rhino_cylinder, height1) == offsetof(ON_Cylinder, height)
               && offsetof(rhino_cylinder, height2) == offsetof(ON_Cylinder, height) + sizeof(double));
@@ -148,7 +148,7 @@ inline auto circle_of(const rhino_plane& plane, double radius) -> std::expected<
 inline auto circle_of(const rhino_circle& circle) -> std::expected<ON_Circle, Rhino_error> { return circle_of(circle.plane, circle.radius); }
 
 inline auto arc_of(const rhino_arc& arc) -> std::expected<ON_Arc, Rhino_error> {
-    return circle_of(arc.plane, arc.radius).and_then([angle = std::bit_cast<ON_Interval>(arc.angle)](const ON_Circle& circle) {
+    return circle_of(arc.plane, arc.radius).and_then([angle = std::bit_cast<ON_Interval>(arc.angle_radians)](const ON_Circle& circle) {
         return filled(ON_Arc{}, Rhino_error::invalid, [&](ON_Arc& decoded) { return decoded.Create(circle, angle); });
     });
 }
@@ -241,20 +241,26 @@ inline auto light_list_of(const ON_SimpleArray<ON_Geometry*>& geometry) -> std::
     return data::outcomes::traverse(geometry, [](const ON_Geometry* element) static { return as<ON_Light>(element); });
 }
 
-template <std::derived_from<ON_Geometry> Geometry, std::size_t Extent>
-auto deliver(const rhino_rows& receiver, const void* _Nullable rows, std::span<std::unique_ptr<Geometry>, Extent> made) -> std::expected<void, Rhino_error> {
+template <typename Row, std::derived_from<ON_Geometry> Geometry, std::size_t Extent>
+auto hand_over(const rhino_rows& receiver, std::span<const Row> rows, std::span<std::unique_ptr<Geometry>, Extent> made) -> std::expected<void, Rhino_error> {
     std::vector<ON_Geometry*> slots;
     slots.reserve(made.size());
     std::ranges::for_each(made, [&slots](std::unique_ptr<Geometry>& held) { slots.push_back(held.release()); });
-    const auto sent = send(receiver, rows, slots.size(), slots.data());
+    const auto sent = send(receiver, rows, std::span{slots});
     std::ranges::for_each(slots, std::default_delete<ON_Geometry>{});
     return sent;
 }
 
-template <std::ranges::contiguous_range Rows, std::derived_from<ON_Geometry> Geometry, std::size_t Extent>
-auto deliver(const rhino_rows& receiver, Rows&& rows, std::span<std::unique_ptr<Geometry>, Extent> made) -> std::expected<void, Rhino_error> {
-    const std::span held{rows};
-    return require(held.size() == made.size(), Rhino_error::mismatched).and_then([&] { return deliver(receiver, static_cast<const void*>(held.data()), made); });
+template <std::derived_from<ON_Geometry> Geometry, std::size_t Extent>
+auto deliver(const rhino_rows& receiver, std::span<std::unique_ptr<Geometry>, Extent> made) -> std::expected<void, Rhino_error> {
+    return hand_over(receiver, std::span<const std::byte>{}, made);
+}
+
+template <typename Rows, std::derived_from<ON_Geometry> Geometry, std::size_t Extent>
+    requires std::ranges::contiguous_range<const Rows>
+auto deliver(const rhino_rows& receiver, const Rows& rows, std::span<std::unique_ptr<Geometry>, Extent> made) -> std::expected<void, Rhino_error> {
+    const std::span<const std::ranges::range_value_t<const Rows>> held{rows};
+    return require(held.size() == made.size(), Rhino_error::mismatched).and_then([&] { return hand_over(receiver, held, made); });
 }
 
 // --- [ARCHIVES]

@@ -1,0 +1,69 @@
+using System.Globalization;
+using Rasm.Editing;
+using Rasm.Editing.Values;
+using SkiaSharp;
+
+namespace Rasm.Skia.Layout;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public sealed record Stage(SKRect Bounds, float Scale) {
+    public Option<(UnitPoint Edge, SKRect Frame)> Panel { get; init; }
+    public Seq<StageRegion> Regions { get; init; }
+    public Option<Key> ActiveRegion { get; init; }
+    public HashMap<Key, SKPoint> Targets { get; init; }
+    public bool Moving { get; init; }
+    public bool Holding { get; init; }
+    public bool Window { get; init; }
+    public Activity Activity { get; init; } = Activity.Active;
+
+    public Option<PhysicalAxis> PanelAxis => Panel.Map(static panel => panel.Edge == UnitPoint.Top || panel.Edge == UnitPoint.Bottom ? PhysicalAxis.Horizontal : PhysicalAxis.Vertical);
+
+    public Option<StageRegion> Active => ActiveRegion.Bind(key => Regions.Find(held => held.Key == key)) || Regions.Head;
+
+    public Option<SKRect> Detached(Option<Key> region) => region.Bind(key => Regions.Find(held => held.Key == key)).Bind(static held => held.Window);
+
+    public static Option<(UnitPoint Edge, SKRect Frame)> Edged(SKRect covered, SKRect panel)
+        => panel.IsEmpty || covered.IsEmpty ? None : Some(Seq(
+                (Edge: UnitPoint.Trailing, Exposed: (panel.Right - covered.Right) / panel.Width),
+                (Edge: UnitPoint.Leading, Exposed: (covered.Left - panel.Left) / panel.Width),
+                (Edge: UnitPoint.Bottom, Exposed: (panel.Bottom - covered.Bottom) / panel.Height),
+                (Edge: UnitPoint.Top, Exposed: (covered.Top - panel.Top) / panel.Height))
+            .MaxBy(static side => float.Min(side.Exposed, 1f)))
+            .Filter(static side => side.Exposed > 0f)
+            .Map(side => (side.Edge, SKRect.Create(panel.Left - covered.Left, panel.Top - covered.Top, panel.Width, panel.Height)));
+}
+
+public sealed record StageRegion(Key Key, SKRect Frame) {
+    public Seq<SKRect> Occupied { get; init; }
+    public Seq<SKRect> Subjects { get; init; }
+    public Option<ToneField> Beneath { get; init; }
+    public Option<SKRect> Window { get; init; }
+}
+
+[SmartEnum]
+public sealed partial class Activity {
+    public static readonly Activity Active = new();
+    public static readonly Activity Inactive = new();
+    public static readonly Activity Hidden = new();
+}
+
+[SmartEnum]
+public sealed partial class Side {
+    public static readonly Side Near = new(PhysicalAxis.Horizontal);
+    public static readonly Side Far = new(PhysicalAxis.Horizontal);
+    public static readonly Side Top = new(PhysicalAxis.Vertical);
+    public static readonly Side Bottom = new(PhysicalAxis.Vertical);
+
+    public PhysicalAxis Axis { get; }
+
+    public Side Opposite => Map(near: Far, far: Near, top: Bottom, bottom: Top);
+
+    internal float Share(Stage stage, CultureInfo culture)
+        => Switch(
+            stage.Panel.Map(static panel => (float)panel.Edge.X).Filter(static edge => edge is 0f or 1f).IfNone(culture.TextInfo.IsRightToLeft ? 0f : 1f),
+            near: static near => near,
+            far: static near => 1f - near,
+            top: static _ => 0f,
+            bottom: static _ => 1f);
+}

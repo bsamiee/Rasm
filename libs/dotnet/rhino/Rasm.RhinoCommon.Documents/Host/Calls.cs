@@ -52,7 +52,9 @@ public static class Calls {
         => IO.lift(() => Fault.Unless(call(), RhinoReason.Declined, new HostCall(expression)));
 
     public static IO<T> Copied<T>(T source, Action<T>? prepare = null) where T : GeometryBase
-        => OnGeometry([source], Scopes.Transfer(IO.lift(() => Conversions.Required(source.Duplicate(), subject: source.ObjectType)), copy =>
+        => OnGeometry([source], Scopes.Transfer(IO.lift(() => {
+            lock (source is SubD ? source : new object()) return Conversions.Required(source.Duplicate(), subject: source.ObjectType);
+        }), copy =>
             from typed in IO.lift(Conversions.Cast<T>(copy, source.ObjectType))
             from prepared in IO.lift(() => prepare?.Invoke(typed))
             select typed));

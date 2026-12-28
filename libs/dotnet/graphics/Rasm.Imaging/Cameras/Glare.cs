@@ -155,5 +155,5 @@ public sealed record Ghosts(
             let radius = (float)Softness.Pixels(context.Canvas)
             from narrow in Bokeh.Uniform(bright, context.Extent, new BokehShape(Aperture), new VaryingNumber(radius), WrapMode.Black)
             from wide in Copies is 1 || Spread is 1f ? narrow : Bokeh.Uniform(bright, context.Extent, new BokehShape(Aperture), new VaryingNumber(radius * Spread), WrapMode.Black)
-            select Some<EffectResult>(new EffectResult.Light(new Picture.Filtered(narrow, new ImageFilter.Ghosts(wide, Copies, First, Last, Modulation, ColorShift))));
+            select Some<EffectResult>(new EffectResult.Layer(new Picture.Filtered(narrow, new ImageFilter.Ghosts(wide, Copies, First, Last, Modulation, ColorShift))) { AddsLight = true });
 }

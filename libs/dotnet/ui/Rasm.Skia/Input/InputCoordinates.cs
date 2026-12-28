@@ -1,4 +1,5 @@
 using System.Numerics;
+using Rasm.Skia.Figures;
 using SkiaSharp;
 
 namespace Rasm.Skia.Input;
@@ -10,14 +11,12 @@ internal static class InputCoordinates {
 
     internal static Vector2 Finite(Vector2 vector) => new(Finite(vector.X), Finite(vector.Y));
 
-    internal static bool IsFinite(SKPoint point) => float.IsFinite(point.X) && float.IsFinite(point.Y);
-
     internal static bool IsFinite(SKMatrix matrix)
         => float.IsFinite(matrix.ScaleX) && float.IsFinite(matrix.SkewX) && float.IsFinite(matrix.TransX)
             && float.IsFinite(matrix.SkewY) && float.IsFinite(matrix.ScaleY) && float.IsFinite(matrix.TransY)
             && float.IsFinite(matrix.Persp0) && float.IsFinite(matrix.Persp1) && float.IsFinite(matrix.Persp2);
 
-    internal static Option<SKPoint> OptionalFinite(Option<SKPoint> point) => point.Filter(IsFinite);
+    internal static Option<SKPoint> OptionalFinite(Option<SKPoint> point) => point.Filter(static at => Figure.Placeable(at));
 
     internal static float Added(float held, float delta) => (float)double.Clamp((double)held + delta, float.MinValue, float.MaxValue);
 

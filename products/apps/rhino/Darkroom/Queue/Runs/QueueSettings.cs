@@ -4,7 +4,6 @@ using Rasm.Editing.Properties;
 using Rasm.Imaging.Pixels;
 using Rasm.Processes;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Queues;
 using Rasm.Storage.Files;
 

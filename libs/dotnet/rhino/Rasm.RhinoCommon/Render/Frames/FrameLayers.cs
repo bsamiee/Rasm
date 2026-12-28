@@ -12,7 +12,6 @@ using Rasm.Imaging.Pixels;
 using Rasm.Metal;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Traversals;
 using Rhino;
@@ -35,10 +34,6 @@ public sealed record FramePlane<T>(FramePlaneKind Kind, ExrLayer<T> Layer) where
 public sealed record FrameChannelLayers(RenderChannel.Standard Source, Seq<FramePlane<PixelStream>> Planes, Seq<ExrLayer<PixelStream>> Mattes);
 
 public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
-    internal readonly union Owner(RhinoObject, RenderMaterial, Guid) {
-        internal Guid Id => this switch { RhinoObject item => item.Id, RenderMaterial material => material.Id, Guid id => id };
-    }
-
     public required ChannelNaming Naming { get; init; }
     public bool ViewSpace { get; init; }
     public bool Position { get; init; }
@@ -57,27 +52,19 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
            from window in IO.lift(RenderRegion.Within(size, Region))
            from read in IO.lift(Requested(held, channels))
            from view in IO.lift(Registered(frame.View, size, read))
-           from objects in IO.lift(() => source is not (FrameSource or FrameArchive) && read.Exists(channel => Mattes.Exists(matte => matte == channel.Channel))
-               ? SceneMember.Placed(Document) : Seq<RhinoObject>()).OnMainThread
-           from rendered in read.MapM(channel => ReadChannel(source, channel, window, Camera with { Pixels = size }, view, objects, includes))
+           from owners in RenderOwnerId.Of(source.Owners, Some(Document), Mattes.Filter(matte => read.Exists(channel => channel.Channel == matte)).Strict())
+           from rendered in read.MapM(channel => ReadChannel(source, channel, window, Camera with { Pixels = size }, view, owners.Filter(row => row.Channel == channel.Channel).Strict(), includes))
            select rendered;
 
     private IO<FrameChannelLayers> ReadChannel(IRenderedFrame frame, RenderChannel.Standard channel, Rectangle window, CameraView full, Option<Camera> view,
-        Seq<RhinoObject> objects, Func<RenderChannel.Standard, FramePlaneKind, bool>? includes) {
+        Seq<RenderOwnerId> owners, Func<RenderChannel.Standard, FramePlaneKind, bool>? includes) {
         PixelContent content = channel.Wireframe || channel.Channel is RenderWindow.StandardChannels.AlbedoRGB ? FramePlanes.Light(Working) : new PixelContent.Values();
         float meters = (float)LengthUnit.Scale(Camera.Unit, in LengthUnit.Meters);
-        Option<Seq<RenderOwnerId>> captured = frame switch {
-            FrameSource source => source.CapturedOwnerIds,
-            FrameArchive archive => RenderOwnerId.Of(archive.Owners),
-            _ => None,
-        };
         return from stream in frame.Stream(channel, content)
                let plane = PixelStream.Together(stream.Extent, window, [content], region => stream.Read(region).Map(static part => Seq(part)))[0]
-               from identities in Mattes.Exists(matte => matte == channel.Channel)
-                   ? Present(plane).Bind(present => IO.lift(() => Identified(channel.Channel, captured
-                       .Map(rows => rows.Filter(row => row.Channel == channel.Channel).Bind(static row => row.Owners.Map<(ushort Id, Owner Owner)>(id => (row.Id, id))))
-                       .IfNone(() => Owners(Document, objects, channel.Channel)), present)).OnMainThread)
-                   : IO.pure(Seq<(ushort Id, Option<string> Name, Vector3 Color)>())
+               from identities in owners.IsEmpty
+                   ? IO.pure(Seq<(ushort Id, Option<string> Name, Vector3 Color)>())
+                   : Present(plane).Bind(present => IO.lift(() => Identified(owners, present)).OnMainThread)
                from single in IO.lift(PixelExtent.Validated(1, 1))
                from named in IO.lift(At(new PixelFrame(window.Location, single, plane.Extent, content, static block => block.Clear()), identities))
                select new FrameChannelLayers(channel,
@@ -146,25 +133,9 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
 
     // --- [IDENTITIES]
 
-    internal static Seq<(ushort Id, Owner Owner)> Owners(RhinoDoc doc, Seq<RhinoObject> objects, RenderWindow.StandardChannels channel)
-        => channel switch {
-            RenderWindow.StandardChannels.MaterialIds => toSeq((Conversions.Rows(doc.RenderMaterials)
-                + Conversions.Rows(doc.Layers).Filter(static layer => !layer.IsDeleted).Choose(static layer => Optional(layer.RenderMaterial))
-                + SceneMember.Of(objects).Bind(static row => Contents.Materials(row.Item))).DistinctBy(static material => material.Id))
-                .Map<(ushort, Owner)>(static material => (Channeled(material), material)),
-            RenderWindow.StandardChannels.ObjectIds => objects.Map<(ushort, Owner)>(static found => (Channeled(found.Id), found)),
-            _ => [],
-        };
-
-    internal static ushort Channeled(RhinoDoc doc, Guid owner) => Optional(doc.RenderMaterials.Find(owner)).Map(Channeled).IfNone(() => Channeled(owner));
-
-    private static ushort Channeled(RenderMaterial material) => (ushort)(material.RenderHashExclude(CrcRenderHashFlags.ExcludeLinearWorkflow, "") & short.MaxValue);
-
-    private static ushort Channeled(Guid found) => (ushort)(RhinoMath.CRC32(0u, found.ToByteArray()) & short.MaxValue);
-
-    private Seq<(ushort Id, Option<string> Name, Vector3 Color)> Identified(RenderWindow.StandardChannels channel, Seq<(ushort Id, Owner Owner)> owners, bool[] present)
-        => toSeq(owners.AsEnumerable().Where(owner => present[owner.Id])
-                .GroupBy(static owner => owner.Id, owner => Shown(channel, owner.Owner))
+    private Seq<(ushort Id, Option<string> Name, Vector3 Color)> Identified(Seq<RenderOwnerId> owners, bool[] present)
+        => toSeq(owners.Filter(owner => present[owner.Id]).Bind(owner => owner.Owners.Map(id => (owner.Id, Shown: Shown(owner.Channel, id))))
+                .GroupBy(static owner => owner.Id, static owner => owner.Shown)
                 .OrderBy(static group => group.Key)
                 .Select(static group => (Id: group.Key, Names: group.SelectMany(static shown => shown.Name.ToSeq())
                     .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal), group.First().Color))
@@ -172,15 +143,11 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
                     Color: Working.Linear(new Unicolour(ColourSpace.Rgb255, owner.Color.R, owner.Color.G, owner.Color.B)).AsVector3())))
             .Strict();
 
-    private (Option<string> Name, Color Color) Shown(RenderWindow.StandardChannels channel, Owner owner)
-        => owner switch {
-            RhinoObject item => (SceneMember.Named(item), item.Attributes.DrawColor(Document)),
-            RenderMaterial material => Simulated(material),
-            Guid id => (channel is RenderWindow.StandardChannels.ObjectIds
-                ? Optional(Document.Objects.FindId(id)).Map(item => Shown(channel, item))
-                : Optional(Document.RenderMaterials.Find(id)).Map(Simulated))
-                .IfNone(() => (Some(id.ToString("D", CultureInfo.InvariantCulture)), Color.White)),
-        };
+    private (Option<string> Name, Color Color) Shown(RenderWindow.StandardChannels channel, Guid owner)
+        => (channel is RenderWindow.StandardChannels.ObjectIds
+                ? Optional(Document.Objects.FindId(owner)).Map(item => (SceneMember.Named(item), item.Attributes.DrawColor(Document)))
+                : Optional(Document.RenderMaterials.Find(owner)).Map(Simulated))
+            .IfNone(() => (Some(owner.ToString("D", CultureInfo.InvariantCulture)), Color.White));
 
     private static (Option<string> Name, Color Color) Simulated(RenderMaterial material) {
         using Material simulated = material.ToMaterial(RenderTexture.TextureGeneration.Skip);

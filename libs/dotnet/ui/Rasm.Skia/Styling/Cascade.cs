@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using BitFaster.Caching.Lru;
 using Rasm.Editing.Values;
 using Rasm.Skia.Media;
+using Rasm.Skia.Motion;
 using Rasm.Typography;
 using SkiaSharp;
 using UnitsNet;

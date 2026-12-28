@@ -17,7 +17,7 @@ using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Queues;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Mounting;
+using Rasm.Skia.Sessions;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
 using Rhino;
@@ -64,7 +64,7 @@ public sealed class ResultsTests(Fixtures fixtures) {
         };
 
         Assert.Equal(Some("Missing texture"), run.Skipped(roof.Id));
-        Assert.True(run.TakeOf(Guid.NewGuid()).IsNone);
+        Assert.True(run.JobOf(Guid.NewGuid()).IsNone);
         Assert.Equal(Seq(pool, gate), workspace.CloseSheet().Deliverable);
     }
 

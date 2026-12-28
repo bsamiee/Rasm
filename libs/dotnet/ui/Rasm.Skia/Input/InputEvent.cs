@@ -2,6 +2,7 @@ using System.Numerics;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Values;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
@@ -147,7 +148,7 @@ public closed record InputEvent {
 
         Positioned Reproject(Positioned positioned, Vector4 origin) {
             SKPoint at = InputCoordinates.Projected(origin);
-            return (positioned, InputCoordinates.IsFinite(at)) switch {
+            return (positioned, Figure.Placeable(at)) switch {
                 (Scroll scroll, true) => scroll with { At = at, Delta = InputCoordinates.ProjectedVector(transform, origin, scroll.Delta, !scroll.Precise) },
                 (Pointer pointer, true) => pointer with {
                     At = at,

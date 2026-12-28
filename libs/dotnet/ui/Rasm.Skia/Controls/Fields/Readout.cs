@@ -123,9 +123,9 @@ public sealed record Readout<T>(Bound<T> Value) : View.Component where T : notnu
            let samples = new Samples(values.Map(static held => (float)held).ToArray())
            from extent in samples.Extent
            let plane = new PlotPlane.Cartesian(across, extent)
-           select (View)new Plotted(plane, new Pinned(plane.Center, new Mark(new Figure.Curve(across, samples) { Fill = new Floor.Baseline(extent.Low) }) {
+           select (View)new Plotted(plane, new Mark(new Figure.Curve(across, samples) { Fill = new Floor.Baseline(extent.Low) }) {
                Style = new(StyleRole.Series) { Series = new DataSeries(0) { Color = tint } },
-           })) {
+           }) {
                BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Fill),
            };
 }

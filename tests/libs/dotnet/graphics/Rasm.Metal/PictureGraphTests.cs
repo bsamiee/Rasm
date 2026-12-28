@@ -26,8 +26,7 @@ public sealed class PictureGraphTests {
     public void ACompositeReportsTheRangeFaultOfItsWarpedChild() {
         PixelExtent extent = PixelExtent.Validated(8, 8).ThrowIfFail();
         Picture frame = new Picture.Frame();
-        Picture invalid = frame.Through(new CoordinateMap.Displaced(
-            new Turbulence { Noise = NoiseSource.Default, Amount = Vector2.One }, extent, double.NaN));
+        Picture invalid = frame.Through(new Warp(new WarpMap.Drawn(new Turbulence { Noise = NoiseSource.Default, Amount = Vector2.One }, Time: double.NaN)));
         Picture composited = BlendingMode.Add.Composite(frame, invalid, 1f, []);
 
         Expect.FailedReason(TestHost.Renderer.Rendered(composited, extent).RunSafe(), ImagingReason.Range);

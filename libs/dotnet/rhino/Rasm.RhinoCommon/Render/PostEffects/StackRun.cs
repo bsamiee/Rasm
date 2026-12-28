@@ -25,6 +25,7 @@ using Rasm.RhinoCommon.Viewport.Cameras;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.Render;
+using Rhino.Render.PostEffects;
 
 namespace Rasm.RhinoCommon.Render.PostEffects;
 
@@ -59,6 +60,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
 
     [Description("Renderer that draws the pictures, one that denoises where an effect asks for it. Leave unset for the shared one")]
     public Option<MetalRenderer> Renderer { get; init; }
+    internal IO<MetalRenderer> Drawing => Renderer.Match(Some: IO.pure, None: static () => MetalRenderer.Default);
     [Description("Removes the noise of a finished frame ahead of its effects, unless one of them does")]
     public Option<Denoise> SourceDenoise { get; init; }
     public Option<HashMap<Guid, ushort>> OwnerIds { get; init; }
@@ -113,7 +115,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
             ? IO.pure(HashMap<Guid, ushort>())
             : OwnerIds.Match(
                 Some: captured => IO.pure(toHashMap(owners.Choose(owner => captured.Find(owner).Map(id => (owner, id))))),
-                None: () => IO.lift(() => toHashMap(owners.Choose(owner => Document.Map(doc => (owner, FrameLayers.Channeled(doc, owner)))))).OnMainThread);
+                None: () => IO.lift(() => toHashMap(owners.Choose(owner => Document.Map(doc => (owner, RenderOwnerId.Channeled(doc, owner)))))).OnMainThread);
 
     private static IO<Option<Camera>> Windowed(Option<CameraView> view, PixelExtent source, PixelExtent size, Option<Rectangle> window)
         => IO.lift(view.Traverse(camera => window.Match(
@@ -196,7 +198,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
 
     public IO<PixelFrame> Rendered(IRenderedFrame frame, Option<PixelExtent> size = default)
         => from prepared in Prepared(frame, size)
-           from renderer in Renderer.Match(Some: IO.pure, None: static () => MetalRenderer.Default)
+           from renderer in Drawing
            from rendered in renderer.Rendered(prepared.Graph.Root, prepared.Pixels)
            select rendered;
 
@@ -204,10 +206,11 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
         => OperatingSystem.IsMacOS() && frame is GradedFrame kept ? kept.Prepared(this, size) :
            from chain in IO.lift(Planned)
            from original in IO.lift(() => frame.Source)
-           from source in FrameSource.Capture(original, Working, Some((chain.Needs.RequestedGuides + SourceDenoise.Filter(_ => Cleans).Map(static denoise => denoise.Guides.Roles).IfNone([])).Distinct().Choose(RenderGuide.For)))
+           from source in FrameSource.Capture(original, Working,
+               Some(chain.Guides + SourceDenoise.Filter(_ => Cleans).Map(static denoise => denoise.Guides.Roles.Choose(RenderGuide.For)).IfNone([])))
            let extent = source.Light.Size
            let target = size.Map(extent.Fitted).IfNone(extent)
-           let run = this with { Working = source.Working, OwnerIds = original is FrameSource or FrameArchive ? Some(source.RenderIds) : OwnerIds, Camera = Camera || frame.View }
+           let run = this with { Working = source.Working, OwnerIds = original.Owners.Map(_ => source.RenderIds) || OwnerIds, Camera = Camera || frame.View }
            from clean in Cleans ? run.Cleaned(source) : IO.pure(Option<PixelFrame>.None)
            from graph in run.Graph(chain, extent, target, source.Roles, ForegroundMask.Read(source.Light), input: clean.Map(Picture.Of))
            select (graph, source.Pixels(target));
@@ -227,7 +230,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
             Guides = toHashMap(denoise.Guides.Roles.Filter(source.Planes.ContainsKey).Map(role => (role, role.Measured(new Picture.Guide(role), extent, None)))),
         };
         return from result in IO.lift(denoise.Pass(new Picture.Frame(), context))
-               from renderer in Renderer.Match(Some: IO.pure, None: static () => MetalRenderer.Default)
+               from renderer in Drawing
                from filtered in result.Bind(static effect => effect is EffectResult.Replacement picture ? Some(picture.Pass) : None)
                    .Traverse(pass => renderer.Rendered(pass, source.Pixels(extent)).Map(frame => frame.As(frame.Content.Encoded(source.Light.Content.Encoding)))).As()
                select filtered;
@@ -247,7 +250,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
                let window = view.Window.IfNone(new Rectangle(System.Drawing.Point.Empty, size))
                from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
                from output in IO.lift(PixelExtent.Validated(window.Width, window.Height))
-               from renderer in Renderer.Match(Some: IO.pure, None: static () => MetalRenderer.Default)
+               from renderer in Drawing
                let fits = Fits(renderer, extent)
                from streams in fits && 4L * window.Width * window.Height >= (long)size.Width * size.Height
                    ? run.Whole(renderer, view.Frame, Conversions.Present(window.Size != size, window), output, choose)
@@ -266,7 +269,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
     [Description("Refuses a frame too large to draw at once when an effect, or removing the noise, needs all of it, and names them")]
     public IO<Unit> Drawable(PixelExtent extent)
         => from chain in IO.lift(Planned)
-           from renderer in Renderer.Match(Some: IO.pure, None: static () => MetalRenderer.Default)
+           from renderer in Drawing
            from reached in unless(Fits(renderer, extent), Reached(renderer, chain, extent, chain.Guides).Map(static _ => unit)).As()
            select unit;
 
@@ -291,10 +294,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
            from frame in IO.lift(() => given.Source)
            from channels in frame.Channels
            let held = chain.Guides.Filter(guide => channels.Holds(guide.Channel)).Strict()
-           let run = this with {
-               Working = frame.Working.IfNone(Working),
-               OwnerIds = frame switch { FrameArchive archive => Some(RenderOwnerId.Unique(archive.Owners)), FrameSource source => Some(source.RenderIds), _ => OwnerIds },
-           }
+           let run = this with { Working = frame.Working.IfNone(Working), OwnerIds = frame.Owners.Map(RenderOwnerId.Unique) || OwnerIds }
            from reached in run.Reached(renderer, chain, extent, held)
            from chosen in IO.lift(choose(reached.Graph))
            let drawn = Atom(Option<(Rectangle Part, Seq<PixelFrame> Frames)>.None)
@@ -353,4 +353,34 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
                    new FramePixels(size) { Frame = light.Rebased(), Guides = toHashMap(guides) }, shown))
                select frames;
     }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public static class PipelinePositionImaging {
+    extension(PipelinePosition position) {
+        public bool Forms => position.Stage is not PostEffectType.Early || position.ToneMapper == Some(PostEffectUuids.ToneMapper_Clamp);
+
+        public EffectStage From => position.Stage is PostEffectType.Late ? EffectStage.Display : EffectStage.SceneLight;
+
+        public EffectStage Through => position.Forms ? EffectStage.Display : EffectStage.SceneLight;
+
+        public bool Holds(Effect effect) => effect.Kind.Stage >= position.From && effect.Kind.Stage <= position.Through;
+
+        public Fin<EffectChain> Sliced(EffectChain stack)
+            => stack.Effects.ForAll(effect => position.Holds(effect)) ? stack : EffectChain.Validated(stack.Effects.Filter(effect => position.Holds(effect)).Strict(), stack.Unread);
+
+        public Fin<EffectContext> Entered(EffectContext context)
+            => Signal(position.Applied).Map(applied => applied.Match(
+                Some: signal => context with { Signal = signal, DisplayReferred = true },
+                None: () => context with { DisplayReferred = position.Stage is PostEffectType.Late }));
+
+        public Fin<Picture> Left(EffectGraph graph)
+            => (Signal(position.Applied), Signal(position.Pending)).Apply((applied, pending) => applied.Match(
+                Some: signal => graph.Root.Converted(graph.Context.Encoding, graph.Context.Encoding with { Transfer = signal }),
+                None: () => pending.Filter(_ => graph.Context.Signal is not Transfer.Linear)
+                    .Fold(graph.Root, static Picture (root, gamma) => new Picture.Point(root, gamma.Decode)))).As();
+    }
+
+    private static Fin<Option<Transfer.Gamma>> Signal(Option<float> gamma) => gamma.Traverse(static exponent => Transfer.Gamma.Of(exponent)).As();
 }

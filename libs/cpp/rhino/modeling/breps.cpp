@@ -77,7 +77,7 @@ struct Bend_constraints {
 
 // --- [EDGE_CHAINS]
 
-auto evaluate(const CRhinoPolyEdge& chain, double normalized) -> std::expected<rhino_edge_tangents, values::Rhino_error> {
+auto evaluate(const CRhinoPolyEdge& chain, double normalized) -> std::expected<rhino_edge_chain_sample, values::Rhino_error> {
     const auto parameter = chain.Domain().ParameterAt(normalized);
     ON_3dPoint point{ON_3dPoint::NanPoint};
     std::array<ON_3dVector, 11> vectors{};
@@ -92,7 +92,7 @@ auto evaluate(const CRhinoPolyEdge& chain, double normalized) -> std::expected<r
             const auto uv = chain.SurfaceParameter(parameter);
             const auto face = borrowed(chain.FaceAt(parameter));
             const auto edge = borrowed(chain.EdgeAt(parameter));
-            return rhino_edge_tangents{
+            return rhino_edge_chain_sample{
                 .point = std::bit_cast<rhino_point>(point),
                 .tangent = std::bit_cast<rhino_vector>(tangent),
                 .binormal = std::bit_cast<rhino_vector>(binormal),
@@ -112,11 +112,11 @@ auto evaluate(const CRhinoPolyEdge& chain, double normalized) -> std::expected<r
         });
 }
 
-auto evaluate_chain(const ON_Brep& brep, std::span<const rhino_edge_link> links, rhino_tangent_direction direction, std::span<const double> parameters, rhino_edge_chain_refusal& refusal)
-    -> std::expected<std::vector<rhino_edge_tangents>, values::Rhino_error> {
+auto evaluate_chain(const ON_Brep& brep, std::span<const rhino_edge_chain_link> links, rhino_tangent_direction direction, std::span<const double> parameters, rhino_edge_chain_refusal& refusal)
+    -> std::expected<std::vector<rhino_edge_chain_sample>, values::Rhino_error> {
     CRhinoPolyEdge chain;
     chain.SetSrfTangentMode(static_cast<CRhinoPolyEdge::eTanMode>(direction));
-    const auto append = [&](rhino_edge_link link) {
+    const auto append = [&](rhino_edge_chain_link link) {
         const auto* const trim = brep.Trim(link.trim);
         return values::require(trim != nullptr && trim->Edge() != nullptr, values::Rhino_error::out_of_range).and_then([&] {
             auto segment = std::make_unique<CRhinoPolyEdgeSegment>();
@@ -133,29 +133,27 @@ auto evaluate_chain(const ON_Brep& brep, std::span<const rhino_edge_link> links,
 }
 
 extern "C" rhino_status rhino_edge_chain_evaluate(const void* brep,
-    const rhino_edge_link* _Nullable chain,
+    const rhino_edge_chain_link* _Nullable chain,
     size_t link_count,
     rhino_tangent_direction direction,
     const double* _Nullable parameters,
     size_t sample_count,
-    rhino_rows tangents,
+    rhino_rows samples,
     rhino_edge_chain_refusal* refusal) noexcept {
-    const auto refused = borrowed(refusal);
-    std::ranges::for_each(refused, [](rhino_edge_chain_refusal& out) static noexcept { out = {.link = -1, .sample = -1}; });
     return values::boundary(
         [=](const rhino_rows& receiver, rhino_edge_chain_refusal& named) {
             return values::build_from(
-                [&](const ON_Brep& source, std::span<const rhino_edge_link> links, rhino_tangent_direction mode, std::span<const double> positions) {
+                [&](const ON_Brep& source, std::span<const rhino_edge_chain_link> links, rhino_tangent_direction mode, std::span<const double> positions) {
                     return evaluate_chain(source, links, mode, positions, named);
                 },
-                values::as<ON_Brep>(brep),
+                piece_of<ON_Brep>(brep),
                 values::elements_of(chain, link_count),
                 values::enumerator_of(direction),
                 values::elements_of(parameters, sample_count))
-                .transform([&receiver](const std::vector<rhino_edge_tangents>& samples) { values::deliver(receiver, samples); });
+                .transform([&receiver](const std::vector<rhino_edge_chain_sample>& evaluated) { values::deliver(receiver, evaluated); });
         },
-        values::receiver_of(tangents),
-        refused);
+        values::receiver_of(samples),
+        cleared(refusal, {.link = -1, .sample = -1}));
 }
 
 // --- [EDITS]
@@ -233,13 +231,12 @@ auto perform_edit(const ON_Brep& brep, const rhino_brep_edit& edit, bool& comple
 }
 
 extern "C" rhino_status rhino_brep_edit_apply(const void* brep, const rhino_brep_edit* edit, void* _Nullable* _Nonnull result, bool* _Nullable complete) noexcept {
-    const auto answered = borrowed(complete);
-    std::ranges::for_each(answered, [](bool& out) static noexcept { out = false; });
+    const auto answered = cleared(complete);
     return values::boundary(
         borrowed(result),
         [=](const rhino_brep_edit& stated) {
             bool whole{true};
-            return values::as<ON_Brep>(brep).and_then([&](const ON_Brep& source) { return perform_edit(source, stated, whole); }).transform([&](std::unique_ptr<ON_Geometry> made) {
+            return piece_of<ON_Brep>(brep).and_then([&](const ON_Brep& source) { return perform_edit(source, stated, whole); }).transform([&](std::unique_ptr<ON_Geometry> made) {
                 std::ranges::for_each(answered, [whole](bool& out) { out = whole; });
                 return made;
             });
@@ -403,12 +400,12 @@ extern "C" rhino_status rhino_brep_face_bend(const void* brep, const rhino_face_
         [brep](const rhino_face_bend& stated, std::int32_t& named) {
             return values::build_from(
                 [&](const ON_BrepFace& face, std::span<const rhino_bend_constraint> rows, double tolerance) { return bend_face(face, rows, tolerance, stated, named, std::chrono::steady_clock::now); },
-                values::as<ON_Brep>(brep).and_then([&stated](const ON_Brep& source) { return values::present(source.Face(stated.face), values::Rhino_error::out_of_range); }),
+                piece_of<ON_Brep>(brep).and_then([&stated](const ON_Brep& source) { return values::present(source.Face(stated.face), values::Rhino_error::out_of_range); }),
                 values::elements_of(stated.constraints, stated.constraint_count),
                 values::positive(stated.tolerance));
         },
         borrowed(bend),
-        refusal_slot(refused));
+        cleared(refused, -1));
 }
 
 }

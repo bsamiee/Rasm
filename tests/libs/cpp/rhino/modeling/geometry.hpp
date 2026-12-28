@@ -19,6 +19,10 @@
 
 namespace test {
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+inline constexpr rhino_cancellation cancelled{.context = nullptr, .requested = [](void*) static noexcept { return true; }};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto taking_geometry(std::vector<std::unique_ptr<ON_Geometry>>& output [[clang::lifetimebound]]) noexcept -> rhino_rows {

@@ -125,7 +125,6 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
     private StackRun Grading => _run with { PrintWidth = PrintWidth };
     public Source<Unit> Changed => _changes.Source;
     public Seq<RenderChannel> Channels => Source.Channels;
-    public Seq<RenderOwnerId> CapturedOwnerIds => Source.CapturedOwnerIds;
 
     public bool CanIdentify(PlaneRole role) => RenderGuide.For(role).Exists(guide => Source.Identifiable.Contains(guide.Channel.Channel));
 
@@ -184,14 +183,18 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
            select unit;
 
     public static IO<GradedFrame> Read(StackRun run, FilePath layers)
-        => FrameSource.Open(run, layers).Bind(static kept => Made(kept.Run, kept.Camera, kept.Source, kept.Stamp));
+        => FrameArchive.Open(layers, archive => FrameSource.Capture(archive, archive.Working, window: Some(archive.Window)).Bind(source => Made(run with {
+            Working = archive.Working,
+            Time = run.Time || archive.Time,
+            PreviousCamera = run.PreviousCamera || archive.PreviousCamera,
+        }, archive.Camera, source, archive.Stamp)), run.Camera, run.Document);
 
     public IO<GradedFrame> Patched(IRenderedFrame patch, Rectangle region, int feather, Option<DocumentStamp> stamp = default)
         => IO.lift(() => Source).Bind(source => source.Patched(patch, region, feather, _run.Document, Some(Camera)))
             .Bind(blended => Made(Grading, Camera, blended, stamp));
 
     private static IO<GradedFrame> Made(StackRun run, CameraView camera, FrameSource source, Option<DocumentStamp> stamp, Option<Option<PixelFrame>> clean = default)
-        => run.Renderer.Match(Some: IO.pure, None: static () => MetalRenderer.Default).Bind(renderer => Scopes.Transfer(static () => EnvIO.New(token: CancellationToken.None), scope =>
+        => run.Drawing.Bind(renderer => Scopes.Transfer(static () => EnvIO.New(token: CancellationToken.None), scope =>
                Scopes.Transfer(Exposure.Open(renderer, source, camera.Window.Far), held =>
                    IO.lift(() => new GradedFrame(run, camera, stamp, clean, scope, renderer, held)))));
 
@@ -286,13 +289,11 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
     public IO<Memory2D<float>> Read(RenderWindow.StandardChannels channel, Option<Rectangle> region = default)
         => IO.lift(() => Source).Bind(source => source.Read(channel, region));
 
-    public IO<Unit> Write(FrameSave save, FilePath path) => save.Written(this, path);
-
     // --- [PROXIES]
 
     public IO<T> Proxy<T>(int longSide, Func<GradedFrame, IO<T>> read)
         => (from exposure in IO.lift(() => Current)
-            from size in IO.lift(exposure.Source.Fitted(longSide))
+            from size in IO.lift(FrameArchive.Fitted(exposure.Source.Light.Size, longSide))
             from held in use(IO.liftVAsync(caller => OpenProxyAsync(exposure, size, caller.Token)))
             from printed in held.Value.Print(PrintWidth)
             from value in read(held.Value)
@@ -332,10 +333,6 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
            from clean in Cleaned.Bind(found => found.Traverse(frame => FrameSource.Scaled(frame, size, Sampling.Lanczos)).As())
            from reduced in Made(Grading, Camera, raw, Stamp, Some(clean))
            select reduced;
-
-    public IO<Unit> Keep(TimeProvider clock, FilePath layers, int longSide, Option<DocumentStamp> stamp = default, params Seq<(FilePath Layers, int LongSide)> variants)
-        => IO.lift(() => Rendered).Bind(view => FrameArchive.Keep(view, Working, clock,
-            (Layers: layers, LongSide: longSide).Cons(variants).Map(static file => (file.Layers, Some(file.LongSide))), stamp || Stamp));
 
     // --- [SAMPLES]
 

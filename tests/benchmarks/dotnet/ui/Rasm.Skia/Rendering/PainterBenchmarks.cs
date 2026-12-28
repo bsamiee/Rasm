@@ -1,9 +1,9 @@
 using System.Globalization;
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
-using Rasm.Skia.Benchmarks.Mounting;
-using Rasm.Skia.Mounting;
+using Rasm.Skia.Benchmarks.Sessions;
 using Rasm.Skia.Rendering;
+using Rasm.Skia.Sessions;
 using SkiaSharp;
 
 namespace Rasm.Skia.Benchmarks.Rendering;

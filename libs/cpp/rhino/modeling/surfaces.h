@@ -54,7 +54,7 @@ typedef struct rhino_loft {
     rhino_loft_end start;
     rhino_loft_end end;
     double tolerance;
-    double angle_tolerance;
+    double angle_tolerance_radians;
     double refit_tolerance;
     int32_t rebuild_points;
     rhino_loft_kind kind;
@@ -74,7 +74,7 @@ typedef enum rhino_multi_blend_center_kind : uint32_t {
 
 typedef struct rhino_multi_blend {
     double tolerance;
-    double angle_tolerance;
+    double angle_tolerance_radians;
     int32_t spans;
     int32_t continuity;
     rhino_multi_blend_center_kind kind;
@@ -97,15 +97,12 @@ typedef struct rhino_unroll_result {
 typedef struct rhino_surface_limits {
     rhino_interval u;
     rhino_interval v;
-    bool restrict_u;
-    bool restrict_v;
-    uint8_t reserved[6];
 } rhino_surface_limits;
 
 typedef struct rhino_surface_intersection {
     double tolerance;
-    double overlap;
-    double fitting;
+    double overlap_tolerance;
+    double fitting_tolerance;
     rhino_surface_limits a;
     rhino_surface_limits b;
 } rhino_surface_intersection;

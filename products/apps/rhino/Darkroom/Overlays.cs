@@ -27,8 +27,8 @@ using Rasm.Skia.Figures;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
-using Rasm.Skia.Mounting;
 using Rasm.Skia.Panels;
+using Rasm.Skia.Sessions;
 using Rasm.Skia.Styling;
 using Rhino;
 using Rhino.Render;
@@ -164,7 +164,7 @@ internal static class Overlays {
         Vector2 run = side == UnitPoint.Top || side == UnitPoint.Bottom ? new(0f, end.Y - start.Y) : new(end.X - start.X, 0f);
         Figure.Path path = new(Seq(start, start + 0.36f * run, end - 0.36f * run, end).Map(Unit)) { Interpolation = Interpolation.Natural };
         PlotPlane.Cartesian plane = PlotPlane.Cartesian.Unit;
-        Pinned StrokeOf(StyleRole role) => new(plane.Center, new View.Mark(path) { Style = role });
+        Pinned StrokeOf(StyleRole role) => new View.Mark(path) { Style = role };
         Pinned Ring(StyleRole role) => new(Unit(target), new View.Layers {
             Style = role,
             BoxSizing = new BoxSizing(PanelInterface.Fixed(2f * radius), PanelInterface.Fixed(2f * radius)),
@@ -256,8 +256,8 @@ internal static class Overlays {
             { Plain: true } => Some(Wording.Write(culture, "Picture.AsRhinoMadeIt")),
             _ when workspace.StoppedBanner => workspace.Picture.Stopped.Map(stopped => Wording.Write(culture,
                 "Picture.StoppedElapsed", ("span", Wording.FormatSpan(stopped.State.Elapsed, culture)))),
-            _ when workspace.Run.Running && workspace.Now is { Frames: > 1 } current => workspace.Run.TakeOf(current.Id)
-                .Map(take => Wording.Write(culture, "Run.RowFrame", ("current", int.Min(take.Frames.Count + 1, current.Frames)), ("total", current.Frames))),
+            _ when workspace.Run.Running && workspace.Now is { Frames: > 1 } current => workspace.Run.JobOf(current.Id)
+                .Map(job => Wording.Write(culture, "Run.RowFrame", ("current", int.Min(job.Job.Saved + 1, current.Frames)), ("total", current.Frames))),
             _ when ModelReference(workspace, session) && workspace.View.Proof.IsNone => Some(Wording.Write(culture, "Strip.Model")),
             _ when SceneLighting.HasOlderPicture(workspace) => Some(Wording.Write(culture, "SceneLight.RenderEarlier")),
             _ => None,

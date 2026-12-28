@@ -18,8 +18,8 @@ using Rasm.Skia.Figures;
 using Rasm.Skia.Input;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Mounting;
 using Rasm.Skia.Panels;
+using Rasm.Skia.Sessions;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Tests.Rendering;
 using SkiaSharp;
@@ -92,6 +92,9 @@ public sealed class CatalogTests(RasterFixture raster) {
                 ControlKind.Menu, ControlKind.Text, ControlKind.Radio, ControlKind.Radial),
             .. Kinds(static held => held.Text, static (bound, kind) => new TextField(bound) { Kind = kind, Clears = true },
                 ControlKind.Text, ControlKind.Paragraph, ControlKind.Search, ControlKind.Secret, ControlKind.Code),
+            .. Seq(CellTool.Pen, CellTool.Part).Map((tool, index) => new Exhibit($"Cells {index}", new CellEditor<bool>(
+                Held("Threading", CellGrid.Marked(CellLine.Column, items.Count, items.Map(static (_, at) => Some(at)))),
+                Held("Pen", new CellPen<bool>(Kind: true) { Tool = tool }), Ground: false) { Kinds = Seq(true, false), Alone = CellLine.Column })),
             new("Collapsed search", new TextField(Bind(static held => held.Text)) { Kind = ControlKind.Search, Collapses = true }),
             new("Disclosure", new Disclosure("Grain", Held("Grain", value: true), static () => new View.Text("Rings"))),
             new("Accordion", new Accordion(pages, Held("Sections", HashSet(keys[0])))),
@@ -103,7 +106,7 @@ public sealed class CatalogTests(RasterFixture raster) {
             .. arrangements.Map(arrangement => new Exhibit($"Collection as {arrangement.GetType().Name}", collection with { Arrangement = arrangement })),
             .. modes.Map(mode => new Exhibit($"Comparison as {mode.GetType().Name}", new ImageComparison(items.Map(static item =>
                 new ComparedPicture(new ItemPicture.Drawn(ColorPicker.Patch(s_settings.Color))) { Name = item })) { Shown = mode })),
-            new("Timeline", Timeline.ReadOnly(new Key.Named("Timeline"), "Growth", PlotPlane.Track.Unit(PhysicalAxis.Horizontal), items, Named, static _ => new Cue.Point(0.5f)) with { Chosen = chosen }),
+            new("Timeline", new Timeline<string>(new Key.Named("Timeline"), "Growth", PlotPlane.Track.Unit(PhysicalAxis.Horizontal), items, Named, static _ => new Cue.Point(0.5f)) with { Chosen = chosen }),
         ];
 
         static Key Named(string item) => new Key.Named(item);

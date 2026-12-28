@@ -1,8 +1,11 @@
 using System.Numerics;
+using MetalPerformanceShaders;
 using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
+using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Depth;
 using Rasm.Imaging.Pixels;
+using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
 using Rasm.Metal.Reconstruction;
@@ -13,7 +16,8 @@ namespace Rasm.Metal.Passes;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Reprojections {
-    private static Picture Flat { get; } = Picture.Table([Vector4.One]).ThrowIfFail();
+    private const double PoseStep = double.Pi / 90d;
+    private const int MostPoses = 128;
 
     private static Seq<(int Index, uint Value)> DepthPicture { get; } = [((int)InternalMetalTypes.reprojection_constant_depth_picture, 1u)];
 
@@ -37,24 +41,8 @@ internal static class Reprojections {
                     })])],
                 }, [light.Picture, light.Depth, light.Normal.IfNone(light.Depth), light.Albedo.IfNone(light.Depth)]),
             Reprojection.Blur blur =>
-                from valid in Fault.Unless(blur.Shutter.IsValid && blur.Interval > NodaTime.Duration.Zero && Vector2.AllWhereAllBitsSet(Vector2.IsFinite(blur.Readout)) && blur.Taps is > 0 and <= (int)CameraTypes.metal_motion_most_taps
-                    && blur.Tile is > 0 and <= (int)CameraTypes.metal_motion_most_tile && blur.Discontinuity is > 0f and < float.PositiveInfinity, ImagingReason.Range, blur)
-                let depth = blur.Depth.IfNone(Flat)
-                let record = new Camera_blur {
-                    depth = ShaderTypes.Metered,
-                    discontinuity = blur.Discontinuity,
-                    motion = Tiled(blur.Radius, blur.Tile) with {
-                        shutter = new metal_shutter {
-                            exposure = (float)blur.Shutter.Exposure.TotalSeconds, interval = (float)blur.Interval.TotalSeconds,
-                            opening = blur.Shutter.Opening, closing = blur.Shutter.Closing, phase = blur.Shutter.Phase, readout = blur.Readout,
-                        },
-                        taps = (uint)blur.Taps,
-                    },
-                }
-                from maxima in Fastest(record, blur.Motion, depth)
-                select (Work)(record.motion.reach is 0f || blur.Taps is 1
-                    ? Dispatch(new KernelRecord(ShaderFunction.PresentCopy), [blur.Picture])
-                    : Dispatch(KernelRecord.Of(record).Called(ShaderFunction.CameraMotionBlur) with { Constants = DepthPicture }, [blur.Picture, blur.Motion, maxima, depth])),
+                Fault.Unless(blur.Shutter.IsValid && blur.Interval != NodaTime.Duration.Zero && blur.Discontinuity is > 0f and < float.PositiveInfinity, ImagingReason.Range, blur)
+                    .Map(_ => Work.Draw((blur, extent), extent, Exposed)),
             Reprojection.Velocity moved => Work.Transform(moved.Depth, moved, AccumulatedPicture.Moved),
             Reprojection.Flow { Settings: var settings } flow =>
                 from valid in Fault.Unless(settings is {
@@ -108,18 +96,7 @@ internal static class Reprojections {
                let extremes = Kernel(motion.Field, ShaderFunction.ImagingMotionExtremes).Drawn(tiles, motion.Vectors, KernelRows.Of(followed))
                select Kernel(followed, ShaderFunction.ImagingMotionChoices).Drawn(pairs, extremes);
 
-        metal_motion_blur Tiled(ShortSideLength reach, int tile) {
-            int side = int.Min(tile, int.Max(extent.Width, extent.Height));
-            return new() { reach = float.Min((float)reach.Pixels(extent), side * (int)CameraTypes.metal_motion_most_neighbors), tile = (uint)side };
-        }
-
         Fin<PixelExtent> Tiles(int side) => PixelExtent.Validated((extent.Width - 1) / side + 1, (extent.Height - 1) / side + 1);
-
-        Fin<Picture> Fastest(Camera_blur blur, Picture velocity, Picture depth) {
-            int tile = (int)blur.motion.tile;
-            return from tiles in Tiles(tile)
-                   select (Kernel(blur, ShaderFunction.CameraMotionMaximum) with { Constants = DepthPicture }).Drawn(tiles, velocity, depth);
-        }
 
         Fin<Seq<(Picture Picture, PixelExtent Extent)>> Levels(Picture source, FlowSettings settings) {
             int reductions = int.Clamp((int)double.Ceiling(double.Log2(double.Max(settings.Reach.Pixels(extent), 1d))), 1, int.Max(1, BitOperations.Log2((uint)extent.ShortSide) - 2));
@@ -133,4 +110,33 @@ internal static class Reprojections {
                 matched.Drawn(pair.First.Extent, pair.First.Picture, pair.Second.Picture, held)));
         }
     }
+
+    // --- [EXPOSURE]
+
+    private static unsafe IO<Unit> Exposed(CommandScope scope, (Reprojection.Blur Blur, PixelExtent Extent) pass, MPSImage destination) {
+        Reprojection.Blur blur = pass.Blur;
+        float interval = (float)blur.Interval.TotalSeconds;
+        imaging_shutter shutter = blur.Shutter.Parameters;
+        Matrix4x4[] poses = Posed(blur.Turned, CameraTypes.imaging_shutter_span(shutter, Vector2.UnitY) / interval);
+        imaging_motion_blur record = new() {
+            shutter = shutter, motion = ShadingTypes.motion_field_displacement(interval), depth = ShaderTypes.Metered, light = Vector2.UnitY,
+            discontinuity = blur.Discontinuity, reach = (float)blur.Radius, taps = (uint)blur.Taps, poses = (uint)poses.Length,
+        };
+        return (from read in Seq<(imaging_motion_blur_role Role, Option<Picture> Picture)>(
+                        (imaging_motion_blur_role.scene, blur.Picture), (imaging_motion_blur_role.motion, blur.Motion), (imaging_motion_blur_role.depth, blur.Depth), (imaging_motion_blur_role.behind, blur.Behind))
+                    .MapM(row => row.Picture.Traverse(scope.Image).As().Map(image => ((uint)row.Role, image)))
+                from exposed in scope.Record(nameof(Planners.imaging_motion_blur_plan), pins => new imaging_motion_blur_scene { blur = record, poses = pins.Of<Matrix4x4>(poses) },
+                    pass.Extent, ((uint)imaging_motion_blur_role.picture, destination), read)
+                select exposed).Bracket();
+    }
+
+    private static Matrix4x4[] Posed(Option<(Projection.Rectilinear Lens, Quaternion Turn)> turned, Vector2 shares)
+        => turned.Match<Matrix4x4[]>(
+            Some: held => {
+                double angle = 2d * double.Acos(double.Min(double.Abs(held.Turn.W), 1d)) * double.Abs(shares.Y - shares.X);
+                int last = int.Clamp((int)double.Ceiling(angle / PoseStep), 1, MostPoses - 1);
+                return [.. Enumerable.Range(0, last + 1).Select(index => held.Lens.Turned(
+                    Quaternion.Normalize(Quaternion.Slerp(Quaternion.Identity, held.Turn, float.Lerp(shares.X, shares.Y, (float)index / last)))))];
+            },
+            None: static () => []);
 }

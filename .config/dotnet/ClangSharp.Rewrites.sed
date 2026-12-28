@@ -1,3 +1,4 @@
+/^ *\[DllImport\("",/,/;$/d
 /^ *\[DllImport\(/,/;$/s/^( *)public static extern /\1internal static extern /
 s/^( *(public|internal) static )(partial class )/\1unsafe \3/
 s/^( *(public|internal) const )uint ([A-Za-z0-9_]+ = [0-9]{1,9};)$/\1int \3/
@@ -15,6 +16,16 @@ s/struct ([A-Za-z0-9_]+)\n *\{\n *public ([A-Za-z0-9_.]+) e0;/&\
 s/\[(NativeAnnotation\("([^"\\]|\\.)*"|System\.ComponentModel\.Description\("[a-z_]*")\)\] ?//g
 /^ +$/d
 s/^( +)(as|base|checked|decimal|event|explicit|fixed|implicit|in|internal|is|lock|object|operator|out|override|params|readonly|ref|string) = /\1@\2 = /
+/new System\.Numerics\.Matrix4x4$/ {
+:matrix
+N
+/(\n *\},){2}\n *\}[^\n]*$/!b matrix
+s/new System\.Numerics\.Matrix4x4\n *\{\n *rows = new System\.Numerics\.Vector4\[4\]\n *\{/System.Numerics.Matrix4x4.Create(/
+s/(\n *\},)\n *\},(\n *\}[^\n]*)$/\1\2/
+s/new System\.Numerics\.Vector4\n *\{/new System.Numerics.Vector4(/g
+s/\n *[xyzwXYZW] = ([^,]*),/ \1,/g
+s/,\n *\}/)/g
+}
 /new [A-Za-z0-9_.]*Vector([234]|64<[a-z]+>|128<[a-z]+>)$/ {
 :row
 N

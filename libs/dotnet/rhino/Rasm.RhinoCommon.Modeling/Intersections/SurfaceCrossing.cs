@@ -31,7 +31,7 @@ public sealed record SurfaceRegion {
 
     public Option<Interval> V { get; init; }
 
-    internal rhino_surface_limits Lowered => new() { u = Conversions.Unset(U), v = Conversions.Unset(V), restrict_u = U.IsSome, restrict_v = V.IsSome };
+    internal rhino_surface_limits Lowered => new() { u = Conversions.Unset(U), v = Conversions.Unset(V) };
 }
 
 public sealed record SurfaceCrossing : IOperation<(Surface First, Surface Second), SurfaceContacts> {
@@ -65,7 +65,8 @@ public sealed record SurfaceCrossing : IOperation<(Surface First, Surface Second
         using RowReceiver<Seq<Curve>> curves = RowReceiver.Geometry(subject, static made => Calls.Validated<Curve>(made.ValueUnsafe(), nameof(SurfaceCrossing)));
         Fin<byte> called = curves.Explained(Native.Value<byte>(subject, _ => {
             rhino_surface_intersection options = new() {
-                tolerance = tolerances.Absolute, overlap = OverlapTolerance.IfNone(0d), fitting = FittingTolerance.IfNone(0d), a = Within.First.Lowered, b = Within.Second.Lowered,
+                tolerance = tolerances.Absolute, overlap_tolerance = OverlapTolerance.IfNone(0d), fitting_tolerance = FittingTolerance.IfNone(0d),
+                a = Within.First.Lowered, b = Within.Second.Lowered,
             };
             return ModelingNative.rhino_surface_crossings_read(
                 (void*)Interop.NativeGeometryConstPointer(subject.First), (void*)Interop.NativeGeometryConstPointer(subject.Second), &options, crossings.Rows, curves.Rows);

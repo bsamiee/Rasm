@@ -164,6 +164,23 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
     public IO<Submission> Submit(KernelRun run, GpuPace? pace = null)
         => Submitted(pace ?? Pace, stream => Encoded(stream, None, run, None, None, [], nameof(KernelRun), static _ => IO.pure(unit), static _ => None));
 
+    [Description("Compiles and measures what a picture needs in a host's commands, and writes nothing. A live view calls it when its picture changes. What a host's commands cannot take is refused here first")]
+    public IO<Unit> Prepare(Picture picture, FrameTextures frame)
+        => (from stream in Streamed(frame.Pace, CommandPurpose.Rehearsal)
+            from encoded in Encoded(stream, Some(frame with { History = None, Waits = [], Signals = [], Settled = false }), picture, None, None, [])
+            from written in IO.lift(stream.Written)
+            select unit).Bracket();
+
+    [Description("Records a picture into the command buffer of a host, after what it holds, and commits nothing. What the picture reads is held until the buffer ends. A step that needs a command of its own, or was never prepared, is refused by name, so the host never waits. Do not commit the buffer after a failure, as it can hold a part of the picture. A Metal 4 host submits instead, and orders the frame by its shared events")]
+    public Fin<Unit> Encode(Picture picture, FrameTextures frame, IMTLCommandBuffer commands)
+        => (from ended in use(() => frame, static textures => IO.lift(textures.Raised))
+            from matched in IO.lift(() => Fault.Unless(commands.Device.RegistryId == Device.RegistryId, MetalReason.Mismatch, commands.Device.Name))
+            from stream in Streamed(frame.Pace, CommandPurpose.Lent, Some(commands))
+            from encoded in Encoded(stream, Some(frame with { Settled = false }), picture, None, None, [])
+            from handed in IO.lift(stream.Handed)
+            from kept in IO.lift(() => new GpuCommands(commands).Keep(stream))
+            select unit).BracketFail().RunSafe();
+
     [Description("Copies a texture into another on this GPU, converted to that one's format and color")]
     public IO<Submission> Copy(FrameTexture source, FrameTexture destination, Option<Rectangle> region = default,
         Option<(ColorMetadata Source, ColorMetadata Destination)> color = default)
@@ -187,14 +204,15 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
     private static IO<T> Paced<T>(GpuPace pace, IO<T> work)
         => pace.Rests ? IO.liftAsync(environment => Task.Run(() => work.RunAsync(environment).AsTask(), environment.Token)) : work;
 
-    private IO<CommandStream> Streamed(GpuPace pace) => use(IO.lift(environment => Started(pace, environment.Token)));
+    private IO<CommandStream> Streamed(GpuPace pace, CommandPurpose purpose = CommandPurpose.Own, Option<IMTLCommandBuffer> lent = default)
+        => use(IO.lift(environment => Started(pace, purpose, lent, environment.Token)));
 
-    private Fin<CommandStream> Started(GpuPace pace, CancellationToken cancellation)
+    private Fin<CommandStream> Started(GpuPace pace, CommandPurpose purpose, Option<IMTLCommandBuffer> lent, CancellationToken cancellation)
         => Held().Bind(held => Try.lift(() => {
             using NSAutoreleasePool pool = new();
-            return CommandStream.Opened(Queue).Map(first => {
-                using (first)
-                    return new CommandStream(first, new CommandResources(Textures, held.Dispose), _shared.Pipelines, _shared.Paced, pace, cancellation);
+            return lent.Map(Fin.Succ).IfNone(() => CommandStream.Opened(Queue)).Map(first => {
+                using IDisposable? opened = lent.IsSome ? null : first;
+                return new CommandStream(first, new CommandResources(Textures, held.Dispose), _shared.Pipelines, _shared.Paced, pace, purpose, cancellation);
             });
         }).Run().MapFail(error => fun(held.Dispose)().Return(error)));
 
@@ -220,7 +238,7 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
            let nodes = graph.Compiled(contents, buffer.Resources.Found)
            let operation = JsonNamingPolicy.SnakeCaseLower.ConvertName(name)
            from scope in IO.lift(() => {
-               buffer.Label = operation;
+               buffer.Label = buffer.Purpose is CommandPurpose.Lent ? buffer.Label : operation;
                CommandScope opened = new(this, buffer, frame, graph, operation, nodes.Count, StartSpan(operation), progress);
                buffer.OnDrop(opened.Drop);
                return opened;
@@ -251,6 +269,7 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
             ImageSource.Frame held => TexturePool.Bounded(held.Data.Extent).Map(_ => held.Data.Digest),
             ImageSource.File file => TextureCache.Digest(file, new FileInfo(file.Path)),
             ImageSource.Held held => held.Resource.Identity,
+            ImageSource.Deferred deferred => deferred.Key,
         };
 
     [Description("A caller's texture as a lease that states what it holds now, so pictures made from it are kept for reuse. What writes it must have ended")]

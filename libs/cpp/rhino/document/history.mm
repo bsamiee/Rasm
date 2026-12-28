@@ -143,7 +143,7 @@ auto read_strings(const Value_slot& slot, const rhino_rows& receiver) -> std::ex
 auto read_geometries(const Value_slot& slot, const rhino_rows& receiver) -> std::expected<void, values::Rhino_error> {
     return values_at(slot, &ON_HistoryRecord::GetGeometryValues)
         .and_then([](const ON_SimpleArray<const ON_Geometry*>& found) static { return geometry_copies(std::span{found}); })
-        .and_then([&receiver](std::vector<std::unique_ptr<ON_Geometry>> copies) { return values::deliver(receiver, nullptr, std::span{copies}); });
+        .and_then([&receiver](std::vector<std::unique_ptr<ON_Geometry>> copies) { return values::deliver(receiver, std::span{copies}); });
 }
 
 auto read_poly_edges(const Value_slot& slot, const rhino_rows& receiver) -> std::expected<void, values::Rhino_error> {

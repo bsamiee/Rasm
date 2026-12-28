@@ -37,7 +37,7 @@ public sealed class SeriesTests {
             Seq<float> cuts = toSeq(Enumerable.Range(0, bins + 1).Select(index => (float)(low + index * width)));
             Series series = Series.Histogram<float>("Reading", [low + width / 2f], edges: Some(cuts));
 
-            AxisRange reach = Assert.Single(Plotted<Figure.Bars>(series).Reached(PhysicalAxis.Horizontal).Range.ToSeq());
+            AxisRange reach = Assert.Single(Plotted<Figure.Bars>(series).Extent(PhysicalAxis.Horizontal).Range.ToSeq());
 
             Assert.Equal(low, reach.From);
             Assert.Equal(low + bins * width, reach.To);

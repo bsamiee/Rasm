@@ -69,7 +69,7 @@ typedef struct rhino_frame_start_callbacks {
 
 [[gnu::nothrow]] rhino_status rhino_frame_start_add(rhino_session* session, rhino_frame_start_callbacks callbacks, rhino_handle* handle);
 
-[[gnu::nothrow]] rhino_status rhino_display_pipeline_require(rhino_uuid pipeline);
+[[gnu::nothrow]] rhino_status rhino_display_pipeline_find(rhino_uuid pipeline);
 
 [[gnu::nothrow]] rhino_status rhino_display_pipelines_reset(uint32_t document);
 

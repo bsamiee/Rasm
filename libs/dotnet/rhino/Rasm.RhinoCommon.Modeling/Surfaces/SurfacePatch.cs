@@ -181,7 +181,7 @@ public closed record SurfacePatch : IOperation<Seq<BoundaryCurve>, Shapes<Brep>>
                    curvature_zero_tolerance = refinement.Zero,
                    max_refinements = refinement.MaxRefinements,
                    tolerance = conditions.Tolerances.Absolute,
-                   angle_tolerance = conditions.Tolerances.Angle,
+                   angle_tolerance_radians = conditions.Tolerances.Angle,
                    spans = blend.Spans,
                    continuity = (int)continuity.IfNone(BlendContinuity.Position),
                };

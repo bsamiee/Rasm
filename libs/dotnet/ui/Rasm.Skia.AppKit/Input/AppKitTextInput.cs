@@ -28,8 +28,10 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
             (ConsoleKey.RightArrow, ConsoleKey.LeftArrow, KeyModifiers.Option, ["moveWordForward"]),
             (ConsoleKey.LeftArrow, ConsoleKey.LeftArrow, KeyModifiers.Primary, ["moveToLeftEndOfLine"]),
             (ConsoleKey.RightArrow, ConsoleKey.RightArrow, KeyModifiers.Primary, ["moveToRightEndOfLine"]),
-            (ConsoleKey.Home, ConsoleKey.Home, KeyModifiers.None, ["moveToBeginningOfLine", "moveToBeginningOfParagraph"]),
-            (ConsoleKey.End, ConsoleKey.End, KeyModifiers.None, ["moveToEndOfLine", "moveToEndOfParagraph"]),
+            (ConsoleKey.Home, ConsoleKey.Home, KeyModifiers.None, ["moveToBeginningOfLine"]),
+            (ConsoleKey.End, ConsoleKey.End, KeyModifiers.None, ["moveToEndOfLine"]),
+            (ConsoleKey.UpArrow, ConsoleKey.UpArrow, KeyModifiers.Option, ["moveParagraphBackward"]),
+            (ConsoleKey.DownArrow, ConsoleKey.DownArrow, KeyModifiers.Option, ["moveParagraphForward"]),
             (ConsoleKey.UpArrow, ConsoleKey.UpArrow, KeyModifiers.Primary, ["moveToBeginningOfDocument"]),
             (ConsoleKey.DownArrow, ConsoleKey.DownArrow, KeyModifiers.Primary, ["moveToEndOfDocument"]),
             (ConsoleKey.PageUp, ConsoleKey.PageUp, KeyModifiers.None, ["pageUp"]),
@@ -221,16 +223,24 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
     private bool Pressed(ConsoleKey key, KeyModifiers modifiers = KeyModifiers.None)
         => Sent(new InputEvent.Pressed(key) { Modifiers = modifiers });
 
-    private bool Command(TextSession session, string name, bool editable)
-        => name switch {
+    private bool Command(TextSession session, string name, bool editable) {
+        int caret = session.Selection.Focus;
+        (int first, int last) = TextBoundaries.ParagraphAt(session.Selection.Text, caret);
+        return name switch {
             "scrollPageUp:" => Pressed(ConsoleKey.PageUp),
             "scrollPageDown:" => Pressed(ConsoleKey.PageDown),
+            "moveToBeginningOfParagraph:" => Moved(session, first, ConsoleKey.Home),
+            "moveToBeginningOfParagraphAndModifySelection:" => Moved(session, first, ConsoleKey.Home, extends: true),
+            "moveToEndOfParagraph:" => Moved(session, last, ConsoleKey.End),
+            "moveToEndOfParagraphAndModifySelection:" => Moved(session, last, ConsoleKey.End, extends: true),
             "deleteBackward:" or "deleteBackwardByDecomposingPreviousCharacter:" when editable => Pressed(ConsoleKey.Backspace),
             "deleteForward:" when editable => Pressed(ConsoleKey.Delete),
             "deleteWordBackward:" when editable => Pressed(ConsoleKey.Backspace, KeyModifiers.Option),
             "deleteWordForward:" when editable => Pressed(ConsoleKey.Delete, KeyModifiers.Option),
-            "deleteToBeginningOfLine:" or "deleteToBeginningOfParagraph:" when editable => Pressed(ConsoleKey.Backspace, KeyModifiers.Primary),
-            "deleteToEndOfLine:" or "deleteToEndOfParagraph:" when editable => DeleteToEndOfLine(session),
+            "deleteToBeginningOfLine:" when editable => Pressed(ConsoleKey.Backspace, KeyModifiers.Primary),
+            "deleteToBeginningOfParagraph:" when editable => Deleted(session, (first, caret)),
+            "deleteToEndOfLine:" when editable => Deleted(session, (caret, session.Geometry.Map(geo => geo.LineRange(caret, session.AffinityAt(caret)).End).IfNone(last))),
+            "deleteToEndOfParagraph:" when editable => Deleted(session, (caret, int.Max(last, int.Min(caret + 1, session.Selection.Length)))),
             "insertNewline:" when editable => Pressed(ConsoleKey.Enter),
             "insertLineBreak:" or "insertNewlineIgnoringFieldEditor:" when editable => session.Rules.Lines > 1
                 ? Sent(session.Stamp(new InputEvent.Inserted("\n")))
@@ -243,15 +253,16 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
             "redo:" when editable && session.CanRedo => Sent(new InputEvent.Pressed('z') { Modifiers = KeyModifiers.Primary | KeyModifiers.Shift }),
             _ => false,
         };
-
-    private bool DeleteToEndOfLine(TextSession session) {
-        (int start, int end) = session.Selection.Range;
-        int lineEnd = session.Geometry.Map(geo => geo.LineRange(end, session.AffinityAt(end)).End).IfNone(session.Selection.Length);
-        int targetEnd = start < end ? end : lineEnd;
-        return targetEnd > start && Sent(session.Stamp(new InputEvent.Inserted("") {
-            Replaced = Some((start, targetEnd)),
-        }));
     }
+
+    private bool Moved(TextSession session, int to, ConsoleKey line, bool extends = false)
+        => session.Rules.Lines > 1
+            ? Sent(new InputEvent.SelectText(session.Field, extends ? session.Selection.Anchor : to, to) { Revision = session.Revision, Affinity = CaretAffinity.Leading })
+            : Pressed(line, extends ? KeyModifiers.Shift : KeyModifiers.None);
+
+    private bool Deleted(TextSession session, (int Start, int End) reach)
+        => (session.Selection.HasSelection ? session.Selection.Range : reach) is var (start, end) && end > start
+            && Sent(session.Stamp(new InputEvent.Inserted("") { Replaced = Some((start, end)) }));
 
     private static Seq<ImeClause> Clauses(NSObject text, int length, (int Start, int End) selected) {
         if (length is 0 || text is not NSAttributedString attributed) return [];

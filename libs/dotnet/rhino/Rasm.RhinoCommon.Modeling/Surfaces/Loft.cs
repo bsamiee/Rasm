@@ -125,7 +125,7 @@ public closed record Loft : IOperation<Seq<SurfaceSection>, Shapes<Brep>> {
                    start = ends.Start,
                    end = ends.End,
                    tolerance = conditions.Tolerances.Absolute,
-                   angle_tolerance = conditions.Tolerances.Angle,
+                   angle_tolerance_radians = conditions.Tolerances.Angle,
                    refit_tolerance = fit.Accuracy,
                    rebuild_points = fit.Points,
                    kind = kind,

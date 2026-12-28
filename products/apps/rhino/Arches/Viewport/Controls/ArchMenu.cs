@@ -25,6 +25,7 @@ using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
+using Rasm.Skia.Motion;
 using Rasm.Skia.Styling;
 using Rhino;
 using Rhino.Display;
@@ -42,7 +43,7 @@ internal static class ArchMenu {
 
     private static readonly Property<ArchState, int> s_scroll = Property.Of(static (ArchState state) => state.Menu, static menu => menu.Row);
 
-    private static readonly ColorBinding s_quiet = GuideDrawing.Ink.With(new ColorModifier.Mix(GuideDrawing.Ground, 0.18d), new ColorModifier.Legible(new ThemeKey.Ground(), 4.5d));
+    private static readonly ColorBinding s_quiet = GuideDrawing.Ink.With(new ColorModifier.Mix(GuideDrawing.Ground, 0.18d), new ColorModifier.Legible(4.5d));
     private static readonly ColorBinding s_surface = GuideDrawing.Ground.With(new ColorModifier.Mix(GuideDrawing.Ink, 0.055d));
     private static readonly TimingCurve s_choiceMotion = new TimingCurve.Eased(NodaTime.Duration.FromMilliseconds(170d), Easing.EaseOut);
 

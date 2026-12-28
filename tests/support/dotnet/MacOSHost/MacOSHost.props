@@ -19,6 +19,7 @@
 
     <PropertyGroup Label="Unhosted Library" Condition="'$(NETCoreSdkRuntimeIdentifier)' != '$(MacOSRuntimeIdentifier)'">
         <OutputType>Library</OutputType>
+        <EmbedMetalLibrary />
         <RuntimeIdentifier />
         <IsTestApplication>false</IsTestApplication>
         <IsTestProject>false</IsTestProject>

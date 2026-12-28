@@ -16,7 +16,7 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct rhino_layer_look {
+typedef struct rhino_layer_settings {
     rhino_color color;
     rhino_color plot_color;
     double plot_weight_mm;
@@ -31,23 +31,23 @@ typedef struct rhino_layer_look {
     bool new_detail_on;
     bool has_plot_color;
     uint8_t reserved[6];
-} rhino_layer_look;
+} rhino_layer_settings;
 
 typedef struct rhino_linked_layer {
     rhino_uuid id;
-    rhino_layer_look authored;
-    rhino_layer_look current;
+    rhino_layer_settings reference_file;
+    rhino_layer_settings current;
 } rhino_linked_layer;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] rhino_status rhino_linked_layers_read(uint32_t document, rhino_uuid definition, const rhino_uuid* _Nullable nested, size_t count, rhino_rows layers);
+[[gnu::nothrow]] rhino_status rhino_block_linked_layers_read(uint32_t document, rhino_uuid definition, const rhino_uuid* _Nullable nested, size_t count, rhino_rows layers);
 
-[[gnu::nothrow]] rhino_status rhino_block_keep(uint32_t document, rhino_uuid definition, const rhino_text* _Nullable name);
+[[gnu::nothrow]] rhino_status rhino_block_promote(uint32_t document, rhino_uuid definition, rhino_text name);
 
-[[gnu::nothrow]] rhino_status rhino_block_copy_linked_reference(uint32_t document, rhino_uuid definition, const rhino_text* _Nullable name, bool update, rhino_uuid* copied_id);
+[[gnu::nothrow]] rhino_status rhino_block_linked_copy(uint32_t document, rhino_uuid definition, rhino_text name, bool update, rhino_uuid* copy);
 
-[[gnu::nothrow]] rhino_status rhino_block_purge_cyclic(uint32_t document, int32_t* purged);
+[[gnu::nothrow]] rhino_status rhino_block_cyclic_purge(uint32_t document, int32_t* purged);
 
 #pragma clang assume_nonnull end
 

@@ -175,7 +175,7 @@ TEST_CASE("An arc follows its local sweep on a displaced plane even with a stale
     constexpr double radius = 3.0;
     const auto start = GENERATE(-std::numbers::pi / 2.0, 0.0, std::numbers::pi / 3.0);
     const auto sweep = GENERATE(std::numbers::pi / 6.0, std::numbers::pi, 1.5 * std::numbers::pi);
-    const auto arc = rhino::values::arc_of({.plane = displaced, .radius = radius, .angle = {.t0 = start, .t1 = start + sweep}});
+    const auto arc = rhino::values::arc_of({.plane = displaced, .radius = radius, .angle_radians = {.t0 = start, .t1 = start + sweep}});
     REQUIRE(arc.has_value());
     CHECK_THAT(arc->Length(), Catch::Matchers::WithinAbs(radius * sweep, tolerance));
     const auto middle = start + sweep / 2.0;

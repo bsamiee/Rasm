@@ -1,10 +1,14 @@
+using System.ComponentModel;
 using System.Drawing;
 using System.Runtime.CompilerServices;
 using CommunityToolkit.HighPerformance;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Viewport;
+using Rhino;
+using Rhino.DocObjects;
 using Rhino.Render;
 
 namespace Rasm.RhinoCommon.Render.Frames;
@@ -271,4 +275,42 @@ public sealed record FrameChannels(Seq<Guid> Requested, HashSet<Guid> Available,
     public static FrameChannels Of(Seq<Guid> channels, Option<Guid> shown = default) => new(channels, toHashSet(channels), shown);
 
     public bool Holds(RenderChannel channel) => Available.Contains(channel.Id);
+}
+
+[Description("Objects or materials one number of a channel stands for")]
+public sealed record RenderOwnerId(RenderWindow.StandardChannels Channel, ushort Id, Seq<Guid> Owners) {
+    [Description("Number a pixel of the channel holds")]
+    public static Option<ushort> Decoded(float id) => id is >= 0f and <= ushort.MaxValue && float.IsInteger(id) ? Some((ushort)id) : None;
+
+    [Description("Numbers of these channels as a picture holds them, or as the document gives them now")]
+    public static IO<Seq<RenderOwnerId>> Of(Option<Seq<RenderOwnerId>> held, Option<RhinoDoc> document, Seq<RenderWindow.StandardChannels> channels)
+        => held.Match(
+            Some: rows => IO.pure(rows.Filter(row => channels.Exists(channel => channel == row.Channel)).Strict()),
+            None: () => document.Filter(_ => channels.Exists(static channel => channel is RenderWindow.StandardChannels.ObjectIds or RenderWindow.StandardChannels.MaterialIds)).Match(
+                Some: doc => IO.lift(() => {
+                    Seq<RhinoObject> objects = SceneMember.Placed(doc);
+                    return channels.Bind(channel => toSeq(Numbered(doc, objects, channel).GroupBy(static row => row.Id, static row => row.Owner)
+                        .Select(rows => new RenderOwnerId(channel, rows.Key, toSeq(rows).Strict())))).Strict();
+                }).OnMainThread,
+                None: static () => IO.pure(Seq<RenderOwnerId>())));
+
+    [Description("Numbers that stand for one object or material alone")]
+    public static HashMap<Guid, ushort> Unique(Seq<RenderOwnerId> rows) => toHashMap(rows.Filter(static row => row.Owners.Count is 1).Map(static row => (row.Owners[0], row.Id)));
+
+    [Description("Number Rhino writes for an object or a material")]
+    public static ushort Channeled(RhinoDoc doc, Guid owner) => Optional(doc.RenderMaterials.Find(owner)).Map(Channeled).IfNone(() => Channeled(owner));
+
+    private static Seq<(ushort Id, Guid Owner)> Numbered(RhinoDoc doc, Seq<RhinoObject> objects, RenderWindow.StandardChannels channel)
+        => channel switch {
+            RenderWindow.StandardChannels.MaterialIds => toSeq((Conversions.Rows(doc.RenderMaterials)
+                + Conversions.Rows(doc.Layers).Filter(static layer => !layer.IsDeleted).Choose(static layer => Optional(layer.RenderMaterial))
+                + SceneMember.Of(objects).Bind(static row => Contents.Materials(row.Item))).DistinctBy(static material => material.Id))
+                .Map(static material => (Channeled(material), material.Id)),
+            RenderWindow.StandardChannels.ObjectIds => objects.Map(static found => (Channeled(found.Id), found.Id)),
+            _ => [],
+        };
+
+    private static ushort Channeled(RenderMaterial material) => (ushort)(material.RenderHashExclude(CrcRenderHashFlags.ExcludeLinearWorkflow, "") & short.MaxValue);
+
+    private static ushort Channeled(Guid found) => (ushort)(RhinoMath.CRC32(0u, found.ToByteArray()) & short.MaxValue);
 }

@@ -20,7 +20,11 @@ internal sealed record PlacedShape(GeometryBase Shape, Transform Motion) {
 
     internal bool HasMaterial => Material.IsSome && Shape is Brep or Surface or SubD or Mesh;
 
-    internal Option<string> Worn => (Material || Faces.Head.Map(static face => face.Material)).Map(static material => material.Name);
+    private Seq<PartMaterial> Materials => Material.ToSeq() + Faces.Map(static face => face.Material);
+
+    internal Option<string> Worn => Materials.Head.Map(static material => material.Name);
+
+    internal Option<UnitsNet.Length> Repeat => Materials.Choose(static material => material.Appearance.Repeat).Head;
 
     // --- [PARTS]
 

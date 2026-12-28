@@ -234,7 +234,7 @@ public sealed record ImageComparison(params Seq<ComparedPicture> Pictures) : Vie
                 Ground = Some(CursorShape.Resizing(along)).Filter(_ => follows),
                 Span = _ => Some(along.Cross.With(Vector2.Zero, 1f)),
                 Face = static (_, _) => new Layers(Empty, new Layers { Style = StyleRole.Handle }) { Align = UnitPoint.Center, Style = s_divider },
-            }.Drawn(plane, line)).IfNone(() => new Plotted(plane, new Pinned(plane.Center, line))).Grown();
+            }.Drawn(plane, line)).IfNone(() => new Plotted(plane, line)).Grown();
         }).Strict();
 
         Grips<Fraction> Divider(float least, float most) {

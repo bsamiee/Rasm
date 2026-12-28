@@ -35,6 +35,14 @@ public sealed class MaterialOrderTests : IDisposable {
     }
 
     [Fact]
+    public async Task ADesignOnNoWallListsOneRepeatOfItsBond() {
+        MaterialPieces listed = await MaterialPieces.Of(Stacked(), new LayoutRequest()).RunAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(0.01, Assert.Single(listed.Pieces).Outline.Area, 1e-6);
+        Assert.Equal((0.21, 0.06), (listed.Repeat.Width.Map(static side => double.Round(side.Meters, 6)).IfNone(0d), listed.Repeat.Height.Map(static side => double.Round(side.Meters, 6)).IfNone(0d)));
+    }
+
+    [Fact]
     public async Task AWallWithAnArchAndTwoWindowsIsCutWhereGeometryCutsItsGrid() {
         CancellationToken token = TestContext.Current.CancellationToken;
         const double tolerance = 1e-6;

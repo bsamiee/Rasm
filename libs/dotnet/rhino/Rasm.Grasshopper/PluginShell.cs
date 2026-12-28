@@ -111,7 +111,7 @@ public static class PluginShell {
     private static IO<Unit> Opened(GrasshopperPluginDefinition definition)
         => from loaded in definition.Loaded
            from themes in definition.Themes.MapM(static theme => theme.Install)
-           from attached in unless(definition.Commands.IsEmpty && definition.Editor.IsNone, when(InstalledPlugins.Attainable(LoadState.Editor), EditorCommands.Opened(editor =>
+           from attached in unless(definition.Commands.IsEmpty && definition.Editor.IsNone, when(InstalledPlugins.Attainable(LoadState.Editor), EditorOperations.Opened(editor =>
                editor.Add(definition.Commands) >> definition.Editor.Traverse(attach => attach(editor)).As().Map(unit))).As()).As()
            select unit;
 

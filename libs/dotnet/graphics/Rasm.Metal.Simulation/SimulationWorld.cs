@@ -1,7 +1,9 @@
 using System.ComponentModel;
 using Metal;
 using Rasm.ClangSharp;
+using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
+using Rasm.Metal.Textures;
 
 namespace Rasm.Metal.Simulation;
 
@@ -95,4 +97,7 @@ public sealed unsafe class SimulationFrame : IDisposable {
 }
 
 [Description("One quantity of a solver in one frame, with its unit, its place in the scene and what lies past its box. Its texture is whole for as long as the frame is held")]
-public sealed record SolvedVolume(IMTLTexture Texture, field_volume Reading, SimulationFrame Frame);
+public sealed record SolvedVolume(IMTLTexture Texture, field_volume Reading, SimulationFrame Frame) {
+    [Description("The quantity as a kernel of the caller's own reads it, to slice, grade or draw it as a picture. Hold the frame until that work has ended")]
+    public KernelVolume Volume => new KernelVolume.Held(TextureLease.Lent(Texture));
+}

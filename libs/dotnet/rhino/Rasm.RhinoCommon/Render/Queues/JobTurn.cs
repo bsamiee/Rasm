@@ -1,9 +1,13 @@
+using System.Globalization;
 using System.Text.Json;
 using NodaTime;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
+using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.UI.Notices;
+using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Storage;
 using Rasm.Storage.Files;
 using Rasm.Storage.Records;
@@ -15,14 +19,11 @@ namespace Rasm.RhinoCommon.Render.Queues;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record RunningJob(QueuedJob Job, bool Paused, Option<RhinoDoc> Document, Option<RenderSession> Session);
-
-internal sealed class JobTurn(RenderWorker worker, Store store, Lease<JsonElement, JsonElement> lease, JobRecord record, Option<JobCheckpoint> opening, RenderWork work,
-    WorkerId owner, HashSet<WorkId> passed) : IDisposable {
-    private static readonly Atom<HashMap<WorkId, JobTurn>> s_running = Atom(HashMap<WorkId, JobTurn>());
+internal sealed class JobTurn(RenderWorker worker, Store store, Lease<JsonElement, JsonElement> lease, QueuedJob opening, RenderProgram program, WorkerId owner, HashSet<WorkId> passed) : IDisposable {
+    private static readonly Atom<HashMap<Guid, JobTurn>> s_running = Atom(HashMap<Guid, JobTurn>());
     private static readonly Atom<long> s_changes = Atom(0L);
 
-    private readonly Atom<JobCheckpoint> _checkpoint = Atom(opening.IfNone(() => new JobCheckpoint(worker.Clock.GetCurrentInstant(), new JobProgress(lease.Id.To()))));
+    private readonly Atom<JobProgress> _progress = Atom(opening.Progress.IfNone(() => new JobProgress(worker.Clock.GetCurrentInstant())));
     private readonly Atom<Option<TaskCompletionSource<Unit>>> _pause = Atom(Option<TaskCompletionSource<Unit>>.None);
     private readonly Atom<Option<RhinoDoc>> _document = Atom(Option<RhinoDoc>.None);
     private readonly Atom<bool> _yields = Atom(value: false);
@@ -31,9 +32,14 @@ internal sealed class JobTurn(RenderWorker worker, Store store, Lease<JsonElemen
 
     private bool Paused => _pause.Value.IsSome;
 
-    private QueuedJob Job => QueuedJob.Of(lease.Id, record, Some(_checkpoint.Value), new JobState.Rendering(owner));
+    private QueuedJob Job => opening with {
+        Progress = Some(_progress.Value),
+        State = Paused ? new JobState.Waiting(new JobWait.Person()) : new JobState.Rendering(owner) { Frame = _progress.Value.Frame, Document = _document.Value },
+    };
 
-    private int Tries => lease.Attempt >= _checkpoint.Value.Attempt ? lease.Attempt - _checkpoint.Value.Attempt : lease.Attempt;
+    private int Tries => lease.Attempt >= _progress.Value.Attempt ? lease.Attempt - _progress.Value.Attempt : lease.Attempt;
+
+    private Fin<FolderPath> Tiles => worker.Tiles.Map(Fin.Succ).IfNone(() => worker.Queue.Tiles).Bind(folder => folder.Subfolder([NamePart.Create(opening.Id.ToString("N"))]));
 
     public void Dispose() {
         _stop.Dispose();
@@ -44,12 +50,11 @@ internal sealed class JobTurn(RenderWorker worker, Store store, Lease<JsonElemen
 
     internal static HostEvent<Unit> Changed { get; } = HostEvent.Of(s_changes).Signal();
 
-    internal static IO<Seq<RunningJob>> All
-        => s_running.ValueIO.Bind(static running => toSeq(running.Values).MapM(static turn =>
-            from session in turn.Rendering
-            select new RunningJob(turn.Job, turn.Paused, turn._document.Value, session)));
+    internal static IO<Seq<QueuedJob>> All
+        => s_running.ValueIO.Bind(static running => toSeq(running.Values).MapM(static turn => turn.Rendering.Map(session =>
+            turn.Job is { State: JobState.Rendering rendering } job ? job with { State = rendering with { Session = session } } : turn.Job)));
 
-    internal static IO<bool> Control(WorkId id, SessionControl control)
+    internal static IO<bool> Control(Guid id, SessionControl control)
         => s_running.ValueIO.Bind(running => running.Find(id).Traverse(turn => control switch {
             SessionControl.Pause => turn.Toggle(pause: true),
             SessionControl.Resume => turn.Toggle(pause: false),
@@ -88,37 +93,34 @@ internal sealed class JobTurn(RenderWorker worker, Store store, Lease<JsonElemen
 
     private IO<Unit> Released(LeaseScope<JsonElement, JsonElement> scope)
         => _pause.ValueIO.Bind(parked => parked.Traverse(gate =>
-            from held in Save(scope, static checkpoint => checkpoint with { Paused = true, Frame = None })
+            from held in Save(scope, static progress => progress with { Paused = true, Frame = None })
             from resumed in Session.Waited(gate.Task.WaitAsync).Ensuring(Withdraw(gate))
-            from going in Save(scope, static checkpoint => checkpoint with { Paused = false })
+            from going in Save(scope, static progress => progress with { Paused = false })
             select unit).As().Map(unit));
 
     // --- [LEASE]
 
     internal IO<Unit> Run(OpenModel models)
-        => (from registered in Scopes.Acquired(s_running.SwapIO(running => running.AddOrUpdate(lease.Id, this)) >> Signalled,
-                _ => s_running.SwapIO(running => running.Remove(lease.Id)) >> Signalled)
-            from before in worker.Queue.Read(store, worker.Works)
-            from told in worker.Report(new QueueEvent.Started(before.Find(lease.Id).IfNone(() => Job), before))
+        => (from registered in Scopes.Acquired(s_running.SwapIO(running => running.AddOrUpdate(opening.Id, this)) >> Signalled,
+                _ => s_running.SwapIO(running => running.Remove(opening.Id)) >> Signalled)
+            from before in worker.Queue.Read(store, worker.Programs)
+            from told in worker.Report(new QueueEvent.Started(before.Find(opening.Id).IfNone(() => Job), before))
             from outcome in Work.ExecuteLease(store, lease, new LeaseRunnerOptions(worker.Silence, worker.Interval, worker.Clock) {
                 OnFailure = error => new WorkOutcome.Retry(worker.Delay, Some(error.Message)),
-                OnShutdown = static () => new WorkOutcome.Retry(NodaTime.Duration.Zero),
+                OnShutdown = static () => Yielded,
             }, scope => Rendered(scope, models))
             from settled in Settled(outcome)
             select unit).Bracket();
 
     private IO<Unit> Settled(LeaseRunOutcome outcome)
         => outcome is LeaseRunOutcome.Lost lost ? worker.Report(new QueueEvent.Lost(Job, lost.Cause)) :
-            from after in worker.Queue.Read(store, worker.Works)
-            let job = after.Find(lease.Id).IfNone(() => Job)
-            from cleared in when(job.State is JobState.Finished, Cleared(after.Submitted(record.Submission))).As()
+            from after in worker.Queue.Read(store, worker.Programs)
+            let job = after.Find(opening.Id).IfNone(() => Job)
+            from tiles in when(job.State is JobState.Finished or JobState.Cancelled, IO.lift(Tiles).Bind(RenderQueue.Removed)).As()
+            from model in when(after.Submitted(opening.Submission).ForAll(static held => held.State is JobState.Finished),
+                IO.lift(worker.Queue.Model(opening.Submission)).Bind(static file => IO.lift(() => File.Delete(file.To())))).As()
             from told in worker.Report(new QueueEvent.Settled(job, after))
             select unit;
-
-    private IO<Unit> Cleared(Seq<QueuedJob> submission)
-        => IO.lift(worker.Queue.Tiles(lease.Id)).Bind(RenderQueue.Removed)
-            >> when(submission.ForAll(static job => job.State is JobState.Finished),
-                IO.lift(worker.Queue.Model(record.Submission)).Bind(static model => IO.lift(() => File.Delete(model.To())))).As();
 
     private IO<WorkOutcome> Rendered(LeaseScope<JsonElement, JsonElement> scope, OpenModel models)
         => IO.liftVAsync(async env => {
@@ -137,63 +139,105 @@ internal sealed class JobTurn(RenderWorker worker, Store store, Lease<JsonElemen
 
     private IO<WorkOutcome> Outcome(LeaseScope<JsonElement, JsonElement> scope, OpenModel models)
         => Tries > int.Max(worker.Retries, worker.Failure.Retries) + 1
-            ? IO.pure<WorkOutcome>(new WorkOutcome.DeadLetter(_checkpoint.Value.Progress.PriorFailure.IfNone(() => Fault.Of(RhinoReason.Unfinished, (record.Title, Tries)).Message)))
-            : (from path in IO.lift(worker.Queue.Model(record.Submission))
+            ? IO.pure<WorkOutcome>(new WorkOutcome.DeadLetter(_progress.Value.Failure.IfNone(() => Fault.Of(RhinoReason.Unfinished, (opening.Title, Tries)).Message)))
+            : (from path in IO.lift(worker.Queue.Model(opening.Submission))
                from doc in models.At(path)
                from outcome in Rendered(scope, doc)
                select outcome)
-                | @catch(Recoverable, error => IO.pure<WorkOutcome>(Tries <= worker.Retries
-                    ? new WorkOutcome.Retry(worker.Delay, Some(error.Message)) : new WorkOutcome.DeadLetter(error.Message)));
+                | @catch(Recoverable, error => Refused(error, Tries <= worker.Retries));
 
     private IO<WorkOutcome> Rendered(LeaseScope<JsonElement, JsonElement> scope, RhinoDoc doc)
         => (from shown in Scopes.Acquired(_document.SwapIO(_ => Some(doc)), _ => _document.SwapIO(static _ => None).Map(unit))
             from closing in DocumentEvents.Closing.In(doc).Within(_ => _yields.SwapIO(_ => RhinoApp.IsClosing) >> Stopped)
-            from job in work.Opened(doc, Job, State)
-            from rendered in RhinoApp.IsRunningHeadless ? Batched(scope, doc, job, new WorkProgress<Unit>(record.Frames))
-                : WorkProgress.Metered<Unit>(record.Title, record.Frames, meter => Batched(scope, doc, job, meter))
-            from finished in work.Closed(doc, Job, State)
+            from plan in program.Opened(doc, Job, Kept, Keep)
+            from rendered in RhinoApp.IsRunningHeadless ? Planned(scope, doc, plan, new WorkProgress<Unit>(opening.Frames))
+                : WorkProgress.Metered<Unit>(opening.Title, opening.Frames, meter => Planned(scope, doc, plan, meter))
+            from finished in program.Closed(doc, Job, Kept, Keep)
             select (WorkOutcome)new WorkOutcome.Complete()).Bracket()
             | @catch(error => error.Is(Errors.Cancelled) && _yields.Value, static _ => IO.pure(Yielded))
-            | @catch(Recoverable, error => Failed(scope, error));
+            | @catch(Recoverable, error =>
+                from held in Save(scope, held => held with { Failure = Some(error.Message), Frame = None })
+                from others in when(worker.Failure is JobFailure.Stop, worker.Queue.Read(store, worker.Programs).Bind(reading => reading.Submitted(opening.Submission)
+                    .Filter(job => job.Id != opening.Id && !job.Ended).IterM(job => worker.Queue.Cancel(job.Id).Map(unit)))).As()
+                from outcome in Refused(error, worker.Failure is JobFailure.Last && Tries <= worker.Failure.Retries)
+                select outcome);
 
-    private IO<WorkOutcome> Failed(LeaseScope<JsonElement, JsonElement> scope, Error error)
-        => Save(scope, held => held with { Progress = held.Progress with { PriorFailure = Some(error.Message) }, Frame = None }).Bind(_ => (worker.Failure, Tries <= worker.Failure.Retries) switch {
-            (JobFailure.Last, true) => IO.pure<WorkOutcome>(new WorkOutcome.Retry(worker.Delay, Some(error.Message))),
-            (JobFailure.Stop, _) => worker.Queue.Read(store, worker.Works).Bind(reading => reading.Submitted(record.Submission).Filter(job => job.Id != lease.Id && !job.Ended)
-                .IterM(job => store.Run(Work.Release(worker.Queue.Name, job.Id, new ReleaseAction.Cancel())).Map(unit))).Map<WorkOutcome>(_ => new WorkOutcome.DeadLetter(error.Message)),
-            (JobFailure.Last or JobFailure.Skip, _) => IO.pure<WorkOutcome>(new WorkOutcome.DeadLetter(error.Message)),
-        });
+    private IO<WorkOutcome> Refused(Error error, bool again)
+        => worker.Report(new QueueEvent.Failed(Job, error, again)).Map<WorkOutcome>(_ => again ? new WorkOutcome.Retry(worker.Delay, Some(error.Message)) : new WorkOutcome.DeadLetter(error.Message));
 
     // --- [FRAMES]
 
-    private IO<Unit> Batched(LeaseScope<JsonElement, JsonElement> scope, RhinoDoc doc, BatchJob job, WorkProgress<Unit> meter)
-        => from tiles in IO.lift(worker.Queue.Tiles(lease.Id))
-           let batch = new RenderBatch([job with { Id = lease.Id.To(), Kept = job.Kept || Some(tiles) }]) {
-               Clock = worker.Clock,
-               Failure = new JobFailure.Stop { Retries = worker.Failure is JobFailure.Last ? 0 : worker.Failure.Retries },
-           }
-           from rendered in Monad.recur(unit, _ => _checkpoint.ValueIO
-               .Bind(held => batch.Run(doc, happened => Observed(scope, meter, happened), Some(new BatchProgress([held.Progress]))))
-               .Map(static _ => Next.Done<Unit, Unit>(unit))
-               | @catch(error => error.Is(Errors.Cancelled) && Paused, _ => Released(scope).Map(static _ => Next.Loop<Unit, Unit>(unit)))).As()
-           select rendered;
+    private IO<Unit> Planned(LeaseScope<JsonElement, JsonElement> scope, RhinoDoc doc, JobPlan plan, WorkProgress<Unit> meter) {
+        return IO.lift(() => plan.Continues(_progress.Value)).Bind(_ => Monad.recur(0, retry => _progress.ValueIO.Bind(start =>
+            Commits.Drawn(doc, new Redraw.Suppressed(Deferred: false, RepaintLayers: false), Pass()).Map(static _ => Next.Done<int, Unit>(unit))
+                | @catch(error => error.Is(Errors.Cancelled) && Paused, _ => Released(scope).Map(_ => Next.Loop<int, Unit>(retry)))
+                | @catch(Recoverable, error => Again(error, _progress.Value.Receipts.Count > start.Receipts.Count ? 0 : retry)))).As());
 
-    private IO<Unit> Observed(LeaseScope<JsonElement, JsonElement> scope, WorkProgress<Unit> meter, BatchEvent happened)
-        => happened switch {
-            BatchEvent.Rendering { Frame: var frame } =>
-                from released in Released(scope)
-                from now in worker.Queue.Now
-                from held in Save(scope, checkpoint => checkpoint with { Frame = Some(new FrameUnderWay(frame.Number.IfNone(SequenceNumber.MinValue), now)) })
-                from shown in IO.lift(() => meter.Report((held.Progress.Receipts.Count, record.Title))).OnMainThread
-                select unit,
-            BatchEvent.Progressed { Progress.Jobs: [var progress] } => Save(scope, held => progress.Receipts.Count > held.Progress.Receipts.Count
-                ? held with { Progress = progress, Frame = None, Attempt = lease.Attempt } : held with { Progress = progress }).Map(unit),
-            BatchEvent.Saved saved => worker.Report(new QueueEvent.Saved(Job, saved.Timing)) >> Yielding(_checkpoint.Value.Progress.Receipts.Count),
-            BatchEvent.Progressed or BatchEvent.Deferred or BatchEvent.Skipped => unitIO,
-        };
+        IO<Next<int, Unit>> Again(Error error, int retry)
+            => worker.Failure is JobFailure.Last || retry >= worker.Failure.Retries ? IO.fail<Next<int, Unit>>(error)
+                : worker.Report(new QueueEvent.Failed(Job, error, Again: true)).Map(_ => Next.Loop<int, Unit>(retry + 1));
+
+        IO<Unit> Pass()
+            => from recovered in Recovered(scope)
+               from destination in plan.Output.Traverse(output => _progress.Value.Destination.Match(Some: IO.pure, None: () => output.Address(doc))).As()
+               let completed = toHashSet(_progress.Value.Completed)
+               from produced in plan.Planned.Zip(Option<CameraView>.None.Cons(plan.Planned.Map(static frame => frame.Camera)))
+                   .Filter(pair => !completed.Contains(pair.First.Position)).IterM(pair => Produced(destination, pair.First, pair.Second))
+               select unit;
+
+        IO<Unit> Produced(Option<OutputAddress> destination, JobFrame frame, Option<CameraView> previous)
+            => from tiles in IO.lift(Tiles.Bind(folder => NamePart.From(frame.Position.To().ToString(CultureInfo.InvariantCulture)).Bind(name => folder.Subfolder([name]))))
+               from ready in plan.RecoverFiles?.Invoke(frame) ?? IO.pure(Option<Seq<StagedFile>>.None)
+               from saved in ready.Match(
+                   Some: files => Published(destination, frame, files).Bind(published => Save(scope, Advanced(frame.Number, None, published.Receipts))).Map(unit),
+                   None: () => Drawn(destination, frame, previous, tiles))
+               from cleared in RenderQueue.Removed(tiles) | @catch(static error => IO.lift(() => Session.Failed(error)))
+               select unit;
+
+        IO<Unit> Drawn(Option<OutputAddress> destination, JobFrame frame, Option<CameraView> previous, FolderPath tiles)
+            => from released in Released(scope)
+               from opened in IO.lift(worker.Clock.GetTimestamp)
+               from now in worker.Queue.Now
+               from begun in Save(scope, held => held with { Frame = Some(new FrameUnderWay(frame.Position, now)) })
+               from shown in IO.lift(() => meter.Report((begun.Receipts.Count, opening.Title))).OnMainThread
+               from told in worker.Report(new QueueEvent.Rendering(Job))
+               from started in IO.lift(worker.Clock.GetTimestamp)
+               from drawn in plan.Job.At(frame, previous).Render(doc, view =>
+                   from rendered in IO.lift(worker.Clock.GetTimestamp)
+                   from files in plan.Files(frame, view)
+                   from published in Published(destination, frame, files)
+                   from committed in IO.lift(worker.Clock.GetTimestamp)
+                   select (Rendered: rendered, Committed: committed, published.Files, published.Receipts), Some(tiles))
+               let timing = new FrameTiming(Elapsed(opened, started), Elapsed(started, drawn.Rendered), Elapsed(drawn.Rendered, drawn.Committed))
+               from saved in Save(scope, Advanced(frame.Number, Some(timing), drawn.Receipts))
+               from announced in worker.Report(new QueueEvent.Saved(Job, timing, drawn.Files))
+               from going in Yielding(saved.Receipts.Count)
+               select unit;
+
+        IO<(Seq<FilePath> Files, Seq<FileReceipt> Receipts)> Published(Option<OutputAddress> destination, JobFrame frame, Seq<StagedFile> files)
+            => (from output in plan.Output
+                from place in destination
+                select StagedFile.Publish(_progress.Value.Version.Fold(output, static (target, version) => target with { Version = new OutputVersioning.Pinned(version) }), place, files, frame.Number,
+                    journal: Some<(TimeProvider, Func<StagedFrame, Option<OutputVersion>, IO<Unit>>)>((worker.Clock, (staged, version) =>
+                        Save(scope, held => held with { Destination = Some(place), Pending = Some(staged), Version = version || held.Version }).Map(unit))))
+                    .Map(static published => (Files: published.Files.Map(static row => row.Path).Strict(), Receipts: published.Receipt.Map(static staged => staged.Manifest.Receipts).IfNone([]))))
+                .IfNone(static () => IO.pure((Files: Seq<FilePath>(), Receipts: Seq<FileReceipt>())));
+    }
+
+    private IO<Unit> Recovered(LeaseScope<JsonElement, JsonElement> scope)
+        => _progress.ValueIO.Bind(held => (from place in held.Destination
+                                           from pending in held.Pending
+                                           select pending.Recover(place.Folder, worker.Clock).Bind(files => Save(scope, files.Match(
+                                               Some: receipts => Advanced(pending.Number, None, receipts),
+                                               None: static () => static progress => progress with { Pending = None }))).Map(unit)).IfNone(unitIO));
+
+    private Func<JobProgress, JobProgress> Advanced(Option<SequenceNumber> number, Option<FrameTiming> timing, Seq<FileReceipt> files)
+        => held => held with { Receipts = held.Receipts.Add(new FrameReceipt(number, timing, files)), Pending = None, Frame = None, Attempt = lease.Attempt };
+
+    private NodaTime.Duration Elapsed(long start, long end) => NodaTime.Duration.FromTimeSpan(worker.Clock.GetElapsedTime(start, end));
 
     private IO<Unit> Yielding(int saved)
-        => saved >= record.Frames ? unitIO :
+        => saved >= opening.Frames ? unitIO :
             from now in worker.Queue.Now
             from open in store.Run(Work.Inspect(worker.Queue.Name, new WorkFilter(Statuses: [WorkStatus.Ready, WorkStatus.Leased])))
             let priority = open.Find(row => row.Id == lease.Id).Map(static row => row.Priority).IfNone(0)
@@ -202,21 +246,21 @@ internal sealed class JobTurn(RenderWorker worker, Store store, Lease<JsonElemen
             from yielded in when(waiting.Exists(row => row.Priority > priority
                     || (leads && row.Priority == priority && !row.HasCheckpoint && worker.Partitions.Contains(row.Partition))),
                 _yields.SwapIO(static _ => true) >> IO.fail<Unit>(Errors.Cancelled)).As()
-            from told in when(leads && saved == worker.Lead, Forecast).As()
+            from told in when(leads && saved == worker.Lead, worker.Queue.Read(store, worker.Programs).Bind(reading =>
+                when(reading.Submitted(opening.Submission).ForAll(static job => job.Ended || job.Progress.IsSome),
+                    reading.Find(opening.Id).Traverse(job => worker.Report(new QueueEvent.Forecast(job, reading))).As().Map(unit)).As())).As()
             select unit;
 
-    private IO<Unit> Forecast
-        => worker.Queue.Read(store, worker.Works).Bind(reading => when(reading.Submitted(record.Submission).ForAll(static job => job.Ended || job.Started.IsSome),
-            reading.Find(lease.Id).Traverse(job => worker.Report(new QueueEvent.Forecast(job, reading))).As().Map(unit)).As());
+    // --- [PROGRESS]
 
-    // --- [CHECKPOINTS]
+    private IO<Option<EncodedBytes>> Kept => _progress.ValueIO.Map(static held => held.Kept);
 
-    private KeptState State => new(_checkpoint.ValueIO.Map(static held => held.Kept),
-        change => IO.lift(() => change(_checkpoint.Value.Kept)).Bind(next => _checkpoint.SwapIO(held => held with { Kept = Some(next) })).Map(unit));
+    private IO<Unit> Keep(Func<Option<EncodedBytes>, Fin<EncodedBytes>> change)
+        => IO.lift(() => change(_progress.Value.Kept)).Bind(next => _progress.SwapIO(held => held with { Kept = Some(next) })).Map(unit);
 
-    private IO<JobCheckpoint> Save(LeaseScope<JsonElement, JsonElement> scope, Func<JobCheckpoint, JobCheckpoint> change)
+    private IO<JobProgress> Save(LeaseScope<JsonElement, JsonElement> scope, Func<JobProgress, JobProgress> change)
         => (from turn in Scopes.Acquired(IO.liftAsync(env => _saving.WaitAsync(env.Token).ToUnit()), _ => IO.lift(() => ignore(_saving.Release())))
-            from next in _checkpoint.SwapIO(change)
+            from next in _progress.SwapIO(change)
             from saved in scope.Checkpoint(RenderQueue.Encoded(next))
             from told in Signalled
             select next).Bracket();

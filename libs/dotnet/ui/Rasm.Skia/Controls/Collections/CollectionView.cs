@@ -12,7 +12,8 @@ using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Controls.Navigation;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Mounting;
+using Rasm.Skia.Motion;
+using Rasm.Skia.Sessions;
 using Rasm.Skia.Styling;
 using SuperLinq;
 
@@ -25,6 +26,8 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
     private static readonly Key s_added = new Key.Named(nameof(Added));
 
     public Arrangement Arrangement { get; init; } = new Arrangement.List();
+    [Description("Items still on their way, none, or an error, shown where the items stand")]
+    public Option<Content<Seq<T>>> Arrival { get; init; }
 
     // --- [FINDING]
 
@@ -65,6 +68,22 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
     public Option<Func<T, Seq<T>, Fin<T>>> WithChildren { get; init; }
     public bool ScopeDescendants { get; init; }
     public Option<Bound<HashSet<Key>>> Open { get; init; }
+
+    // --- [COLUMNS]
+
+    [Description("Columns of a table. Without them each field of an item has one")]
+    public Option<Seq<Column<T>>> Columns { get; init; }
+    public Option<Bound<Seq<(Key Column, ListSortDirection Direction)>>> Sort { get; init; }
+    [Description("Which columns show, in which order, and which stay in place as the rest scroll")]
+    public Option<Bound<Seq<ColumnLayout>>> ColumnLayouts { get; init; }
+    [Description("Widths a person gave the columns. Without a value of the caller's, the session keeps them")]
+    public Option<Bound<HashMap<Key, float>>> Sized { get; init; }
+    [Description("Rows of one key stand under one heading, which folds")]
+    public Option<Func<T, Key>> Grouped { get; init; }
+    public Option<Func<Key, Seq<T>, View>> GroupFace { get; init; }
+    [Description("Where dragged rows go, once they land beside or inside another. Without it they take that place in the order")]
+    public Option<Func<Seq<Key>, Key, Placement, Fin<IO<Unit>>>> Moved { get; init; }
+    public Option<Func<Key, float>> Estimate { get; init; }
 
     // --- [PICTURES]
 
@@ -122,7 +141,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
         (View drawn, Option<IO<Unit>> first) = shown.Arranged(context);
         View mixed = Items.Mixed ? drawn.WithState(StyleState.Mixed) : drawn;
         View marked = Disabled ? mixed.WithState(StyleState.Disabled) : mixed;
-        return Arrangement is Arrangement.Table ? marked : Query.Above(marked, first);
+        return Arrangement is Arrangement.Table ? marked : Query.Above(Arrival.Map(content => content.Drawn(_ => marked)).IfNone(marked), first);
     }
 
     // --- [ARRANGEMENTS]
@@ -185,15 +204,14 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
 
     private Table<T> Tabulated(Context context) {
         Seq<T> items = Current.Filter(Holds).Strict();
-        Seq<Column<T>> columns = Group.Derived<T>().Bind(static group => group.Rows).Bind(Fields).Map(static field => new Column<T>(field));
         Seq<(T Item, Seq<Key> Path)> addresses = Descendants(items);
         Seq<Key> keys = items.Map(Identity).Distinct().Strict();
         HashSet<Key> roots = toHashSet(keys);
         Lazy<HashMap<Key, (T Item, Seq<Key> Path)>> indexed = new(() => Keyed.Index(addresses.Map(row => (Keyed.Address(row.Path, ScopeDescendants), row))));
         Option<(T Item, Seq<Key> Path)> Lookup(Key key) => indexed.Value.Find(key);
 
-        return new Table<T>(new Content<Seq<T>>.Ready(items), Identity, columns) {
-            Chosen = Chosen,
+        return new Table<T>(this, Arrival.IfNone(() => new Content<Seq<T>>.Ready(items)),
+            Columns.IfNone(static () => Group.Derived<T>().Bind(static group => group.Rows).Bind(Fields).Map(static field => new Column<T>(field)))) {
             Hovered = Hovering(key => Lookup(key).Map(static row => row.Item)),
             Activated = Activating(key => Lookup(key).Map(static row => row.Item)),
             Actions = (item, key) => Face(item).In(context.Format.Culture).Actions switch {
@@ -201,22 +219,14 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
                 var actions => Toolbar<T>.Listed(actions, SnapshotOf(Selected.Contains(key)
                     ? addresses.Filter(row => Selected.Contains(Keyed.Address(row.Path, ScopeDescendants))).Strict() : Lookup(key).ToSeq())),
             },
-            Find = Find,
-            Query = Query,
-            Matched = Matched,
-            Children = Children,
-            ScopeDescendants = ScopeDescendants,
-            Open = Open,
-            Numbered = Numbered,
-            Follows = Follows,
-            Moved = Ordered && Items.Settable && Children.IsNone
+            Moved = Moved || (Ordered && Items.Settable && Children.IsNone
                 ? Some<Func<Seq<Key>, Key, Placement, Fin<IO<Unit>>>>((moving, target, placement) => Keyed.Placed(keys, moving, target, placement)
-                    .Map(placed => Ordering(keys).Write(EditPhase.Commit, placed)).ToFin(Fault.Of(SkiaReason.Unfit, target))) : None,
+                    .Map(placed => Ordering(keys).Write(EditPhase.Commit, placed)).ToFin(Fault.Of(SkiaReason.Unfit, target))) : None),
             Edited = Items.Settable ? Some<Func<Key, Edit<T>, IO<Unit>>>((key, edit) => Lookup(key)
                 .Map(row => row.Path.Count is 1 || WithChildren.IsSome ? Applied([row.Path], edit) : IO.fail<Unit>(Fault.Of(EditingReason.ReadOnly, key)))
                 .IfNone(() => IO.fail<Unit>(Fault.Of(SkiaReason.Missing, key)))) : None,
             Editable = key => WithChildren.IsSome || roots.Contains(key),
-            Sized = Layout.Map(layout => layout.Sized(Unfolding(new Key.Named(nameof(SessionLayout.Sized))))),
+            Sized = Sized || Layout.Map(layout => layout.Sized(Unfolding(new Key.Named(nameof(SessionLayout.Sized))))),
         };
     }
 

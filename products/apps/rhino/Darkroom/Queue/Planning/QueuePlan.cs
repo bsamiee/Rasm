@@ -12,10 +12,10 @@ using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Frames;
+using Rasm.RhinoCommon.Render.Queues;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Storage.Digests;
 using Rasm.Storage.Files;
-using Rasm.Storage.Records;
 using Rasm.Storage.Serialization;
 using Rasm.Traversals;
 using Rhino;
@@ -26,19 +26,19 @@ namespace Darkroom.Queue.Planning;
 
 internal sealed class QueuePlan(RhinoDoc document, Seq<QueuePlan.PlannedView> entries, Seq<FileOutput> outputs,
     Seq<(OutputTarget Target, FileExtension Extension, Seq<NamePart> Parts)> formats, Seq<RenderFinding> refusals) {
-    internal sealed record Retention(WorkId Work, DocumentStamp Stamp, Func<KeptGeneration, IO<Unit>> Record) {
+    internal sealed record Retention(Guid Work, DocumentStamp Stamp, Func<KeptGeneration, IO<Unit>> Record) {
         private static readonly StoreCodec<CameraView> s_camera = DictionaryCodec.Info<CameraView>();
 
         public Fin<Guid> Attempt(Guid entry, EncodedBytes grade, CameraView camera)
             => s_camera.Encode(camera).Map(encoded => ContentKeys.Of(nameof(Retention), hash => {
-                ContentKeys.Id(hash, Work.To());
+                ContentKeys.Id(hash, Work);
                 ContentKeys.Id(hash, entry);
                 ContentKeys.Bytes(hash, grade.Bytes.Span);
                 return ContentKeys.Bytes(hash, encoded.Bytes.Span);
             }).Id);
     }
 
-    internal sealed record PlannedView(int Index, QueuedRender Entry, EffectChain Grade, EncodedBytes FrozenGrade, BatchJob Job) {
+    internal sealed record PlannedView(int Index, QueuedRender Entry, EffectChain Grade, EncodedBytes FrozenGrade, JobPlan Job) {
         internal ViewWork Work(Guid run, ViewSet set) => new(run, Entry, FrozenGrade, set.Output) { Document = set.Document, Date = set.Date, Delivers = set.Delivers };
     }
 
@@ -94,7 +94,7 @@ internal sealed class QueuePlan(RhinoDoc document, Seq<QueuePlan.PlannedView> en
             || error.Only(RhinoReason.Exited) || error.HasException<ObjectDisposedException>() || error.HasException<OutOfMemoryException>()),
             error => IO.pure(fallback(error)));
 
-    private static IO<BatchJob> Opened(
+    private static IO<JobPlan> Opened(
         RhinoDoc doc, int side, QueuedRender entry, EffectChain stack, EncodedBytes frozen, Option<Func<QueuedRender, Fin<FileOutput>>> naming,
         Seq<(OutputTarget Target, FileExtension Extension, Seq<NamePart> Parts)> parts, Retention? retention) {
         Option<DocumentStamp> stamp = Optional(retention).Map(static held => held.Stamp);
@@ -117,7 +117,7 @@ internal sealed class QueuePlan(RhinoDoc document, Seq<QueuePlan.PlannedView> en
                from opening in retention is null ? IO.pure(Option<CameraView>.None) : job.Camera.Match(
                    Some: camera => IO.pure(Some(camera)),
                    None: () => Recover(entry.Camera(doc).Map(Some), static _ => Option<CameraView>.None))
-               select new BatchJob(entry.Id, job with { Closes = job.Start is not RenderStart.Region { Output: RegionOutput.Viewport } }, scope,
+               select new JobPlan(job with { Closes = job.Start is not RenderStart.Region { Output: RegionOutput.Viewport } }, scope,
                    (moment, view) => (from attempt in retention is not null ? Attempt(retention, moment, opening) : IO.pure(Option<Guid>.None)
                                       from kept in KeptFrames.Capture(view, entry.Id, moment.Number.IfNone(SequenceNumber.MinValue), side, stack, stamp, attempt)
                                       from recorded in Record(kept)

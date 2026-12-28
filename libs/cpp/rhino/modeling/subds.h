@@ -60,8 +60,7 @@ typedef enum rhino_subd_edit_kind : uint32_t {
 } rhino_subd_edit_kind;
 
 typedef struct rhino_subd_component {
-    int32_t type;
-    int32_t id;
+    rhino_component_index component;
     bool reversed;
     uint8_t reserved[3];
 } rhino_subd_component;
@@ -77,12 +76,6 @@ typedef struct rhino_subd_join {
     uint8_t edge_tag;
     uint8_t reserved[7];
 } rhino_subd_join;
-
-typedef struct rhino_subd_bridge {
-    size_t first_count;
-    uint8_t edge_tag;
-    uint8_t reserved[7];
-} rhino_subd_bridge;
 
 typedef struct rhino_subd_extrusion {
     rhino_xform transform;
@@ -103,7 +96,7 @@ typedef struct rhino_subd_expansion {
 typedef struct rhino_subd_merge {
     double distance;
     double aspect;
-    double angle;
+    double angle_radians;
     bool boundaries;
     bool crease_edges;
     bool smooth_edges;
@@ -132,7 +125,6 @@ typedef union rhino_subd_edit_parameters {
     rhino_subd_symmetry symmetry;
     bool permit_topology_change;
     rhino_subd_planar planar;
-    rhino_subd_bridge bridge;
 } rhino_subd_edit_parameters;
 
 typedef struct rhino_subd_edit {
@@ -184,8 +176,7 @@ typedef struct rhino_subd_patch_region {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] rhino_status rhino_subd_edit_apply(
-    void* subd, const rhino_subd_edit* edit, rhino_subd_edit_report* _Nullable report, rhino_rows changes, void* _Nullable* _Nullable result, int32_t* refused);
+[[gnu::nothrow]] rhino_status rhino_subd_edit_apply(void* subd, const rhino_subd_edit* edit, rhino_subd_edit_report* _Nullable report, rhino_rows changes, int32_t* refused);
 
 [[gnu::nothrow]] rhino_status rhino_subd_symmetry_read(const void* subd, rhino_subd_symmetry_state* state);
 

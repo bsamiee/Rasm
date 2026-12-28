@@ -45,7 +45,7 @@ public sealed record CurveEditor(Bound<Response<double>> Value) : View.Component
         Option<Mark> graph = Value.Value.Map(held => Graphed(Fit(held), along, up, new(StyleRole.Series) { Series = Style.Series }));
         View drawn = Kind == ControlKind.Pad
             ? Editor()
-            : new Opening(graph.Map<View>(mark => new Plotted(Plane, new Pinned(Plane.Center, mark)) {
+            : new Opening(graph.Map<View>(mark => new Plotted(Plane, mark) {
                 Style = new(StyleRole.Field) { States = Value.States },
             }).IfNone(Bound.Blank), new Lazy<View>(Editor));
         return (drawn with { BoxSizing = drawn.BoxSizing with { Width = Sizing.Fill } }).Showing(Value);

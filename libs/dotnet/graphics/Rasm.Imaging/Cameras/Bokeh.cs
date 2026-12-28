@@ -36,14 +36,15 @@ internal static class Bokeh {
                let scale = radius with { Value = reach is 0d ? 0f : (float)(radius.Value / reach) }
                from pass in (optical.Map(focus => (Focus: focus, Cap: reach)) || stated.Map(focus => (Focus: focus, Cap: 1.5d * reach)))
                    .Traverse(resolved => Gathered(input, shape,
-                       new Picture.Positional(depth, new PositionalOperation.BokehDepth(resolved.Focus, camera.Lens, resolved.Cap, scale) { FocusNormal = focusNormal }),
+                       new Picture.Positional(depth, new PositionalOperation.BokehDepth(
+                           focusNormal.Fold(resolved.Focus, static (focus, normal) => focus.Facing(normal)), camera.Lens, resolved.Cap, scale)),
                        resolved.Cap, gather => gather with { Smoothing = double.Min(resolved.Cap / 6d, 2.5d), Depth = Some(depth) })).As()
                select pass;
 
         Fin<LensFocus> Optical(LensFocus optical)
             => from projection in camera.Rectilinear.ToFin(Fault.Of(ImagingReason.Unsupported, camera.Lens))
                from focus in focusDistance.Match(
-                   Some: distance => LensFocus.Validated(optical.FocalLength, distance, optical.FNumber),
+                   Some: distance => LensFocus.Validated(optical.FocalLength, distance, optical.FNumber, optical.Tilt, optical.Swing, optical.Curvature),
                    None: () => optical)
                select focus;
     }

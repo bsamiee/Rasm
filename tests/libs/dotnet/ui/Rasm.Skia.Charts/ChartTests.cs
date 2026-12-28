@@ -9,8 +9,8 @@ using Rasm.Skia.Figures;
 using Rasm.Skia.Input;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Mounting;
 using Rasm.Skia.Panels;
+using Rasm.Skia.Sessions;
 using Rasm.Testing;
 using SkiaSharp;
 using Xunit;
@@ -38,6 +38,10 @@ public sealed class ChartTests(ViewFixture ui) : IClassFixture<ViewFixture> {
             Expect.Close([-below / total, above / total], second.Values.Values.Span, 1e-6f);
             Expect.Close([0f, 0f], Assert.IsType<Floor.Lower>(second.Floor).Samples.Values.Span, 1e-6f);
         }, iter: 16, threads: 1);
+
+    [Fact]
+    public void AChartRefusesTwoSeriesThatShareAKey()
+        => Expect.FailedReason(new Chart(Series.Line("Reading", 1, 2), Series.Line("Reading", 3, 4)).Fitted, ChartReason.Repeated);
 
     [Fact]
     public void AccessibleAxesSkipUntitledGuidesAndKeepTheFirstTitleOnEachAxis() {
@@ -73,7 +77,7 @@ public sealed class ChartTests(ViewFixture ui) : IClassFixture<ViewFixture> {
     [Fact]
     public void DraggingAChartHandleCommitsTheEditWithoutPanningTheChart() {
         PlotPlane.Cartesian plane = PlotPlane.Cartesian.Unit;
-        PlotPlane.Cartesian fitted = plane with { X = new Axis.Linear(AxisRange.Validated(-1f, 1f).ThrowIfFail()) };
+        PlotPlane.Cartesian fitted = plane with { X = AxisRange.Validated(-1f, 1f).ThrowIfFail() };
         Atom<Seq<Edit<UnitPoint>>> positions = Atom(Seq<Edit<UnitPoint>>());
         Atom<Seq<Edit<PlotPlane>>> navigation = Atom(Seq<Edit<PlotPlane>>());
         Chart chart = new(new Series("Reading", new Figure.Path([Vector2.Zero, Vector2.One]))) {

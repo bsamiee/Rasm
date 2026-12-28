@@ -27,13 +27,9 @@ public abstract record ViewportWidget {
 
     internal abstract WidgetInstances Shown(Component owner, WidgetSeat seat, Atom<Option<PoseFrame>> frame);
 
-    internal abstract Option<Func<IDocumentObject, BodyFace>> Face(WidgetSeat seat);
+    internal abstract Option<Func<IDocumentObject, Body>> Body(WidgetSeat seat);
 
-    internal static Option<Body> Body(PortSet ports)
-        => ports.Widgets.Choose(static seat => seat.Widget.Face(seat)).Strict() switch {
-            { IsEmpty: true } => None,
-            var faces => Some(new Body(faces)),
-        };
+    internal static Seq<Func<IDocumentObject, Body>> Bodies(PortSet ports) => ports.Widgets.Choose(static seat => seat.Widget.Body(seat)).Strict();
 }
 
 public sealed record WidgetItem<TState>(TState State, Option<MetaData> Metadata, Option<Site> Source, Site Address) where TState : notnull {
@@ -97,20 +93,40 @@ public sealed record ViewportWidget<TState>(WidgetDefinition<TState> Widget, Tim
     internal override WidgetInstances Shown(Component owner, WidgetSeat seat, Atom<Option<PoseFrame>> frame)
         => new WidgetInstances<TState>(owner, seat, frame, this);
 
-    internal override Option<Func<IDocumentObject, BodyFace>> Face(WidgetSeat seat)
+    internal override Option<Func<IDocumentObject, Body>> Body(WidgetSeat seat)
         => Canvas(new Group<TState>(Linked(seat).Filter(static link => !link.Owned).Map(static link => link.Link.Row).Strict()) { Name = Some(seat.Caption) }).Strict() switch {
             { IsEmpty: true } => None,
-            var groups => Some<Func<IDocumentObject, BodyFace>>(owner => InterfaceBody.Faced(Clock, owner,
+            var groups => Some(Canvases.Body.Of(Clock, groups, owner =>
                 from declared in Conversions.Cast<IDeclaredHost>(owner, owner.InstanceId)
                 from instances in declared.Host.Widgets.Find(seat.Id).ToFin(Fault.Of(RhinoReason.Missing, seat.Id))
                 from shown in Conversions.Cast<WidgetInstances<TState>>(instances, seat.Id)
-                select shown.State,
-                groups)),
+                select shown.State)),
         };
 
     internal double Eased(double progress)
         => (progress, Easing == Easing.Linear) switch {
             (0d or 1d, _) or (_, true) => progress,
             _ => Easing.At(Fraction.Clamped((float)progress)).Map(static eased => eased.Progress).Filter(double.IsFinite).IfNone(progress),
+        };
+}
+
+internal closed record WidgetSeat(string Id, GrasshopperIO.Name Name, string Caption, ViewportWidget Widget) {
+    internal static readonly Key Whole = new Key.Path([]);
+
+    internal sealed record Input(Port Port, ViewportWidget Widget) : WidgetSeat(Port.Key.ToString(), Port.Key, Port.Nomen.Name, Widget);
+
+    internal sealed record Argument(string Id, GrasshopperIO.Name Name, string Caption, ViewportWidget Widget, Seq<(Key At, Port Port)> Inputs)
+        : WidgetSeat(Id, Name, Caption, Widget);
+
+    internal Option<Port> Origin
+        => this switch {
+            Input { Port: var port } => Some(port),
+            Argument => None,
+        };
+
+    internal Option<GrasshopperIO.Name> Last
+        => this switch {
+            Input { Port: var port } => Some(port.Key),
+            Argument { Inputs: var inputs } => inputs.Last.Map(static input => input.Port.Key),
         };
 }

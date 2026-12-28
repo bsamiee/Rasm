@@ -112,9 +112,10 @@ internal static class CameraNavigation {
                     }).IfNone(item.Cue)).Strict();
                 return changed == keys.Cues ? unitIO : CameraMotion.ChangedKind(workspace, entry, keys with { Cues = changed });
             }).IfNone(unitIO));
-        return Timeline.FromDomain(domain, edits, Identity, numbers.Points(
+        return new(domain.Track().ThrowIfFail(), edits, Identity, numbers.Points(
             Lens<(CameraCue Cue, int Frame), int>.New(static cue => cue.Frame + 1, static number => cue => (cue.Cue, number - 1)),
-            Some<Func<(CameraCue Cue, int Frame), StyleRole>>(cue => cuts.Exists(cut => cut == cue.Frame) ? StyleRole.Accent : StyleRole.Mark))).ThrowIfFail() with {
+            Some<Func<(CameraCue Cue, int Frame), StyleRole>>(cue => cuts.Exists(cut => cut == cue.Frame) ? StyleRole.Accent : StyleRole.Mark))) {
+            Domain = domain,
             Playhead = numbers.Playhead(playhead),
             SnapToCues = true,
             Face = Some<Func<(CameraCue Cue, int Frame), View>>(cue => {

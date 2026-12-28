@@ -150,7 +150,7 @@ internal static class ArchGeometry {
                select solid).Bracket()
             : (from faces in Scopes.Acquired(Scopes.Transfer(Seq(through.T0, through.T1).Map(face)))
                from sides in Scopes.Acquired(new Loft.Ruled().Single(conditions, [.. faces]))
-               from solid in new EditSequence<Brep>(new BrepEdit.SplitKinks(), BrepCleanup.CapHoles).Run(conditions, sides)
+               from solid in new EditSequence<Brep>(new BrepEdit.SplitKinks(), BrepEdit.CapHoles).Run(conditions, sides)
                select solid).Bracket());
 
     private static IO<Curve> Placed(Curve face, Transform transform) => Scopes.Transfer(face.DuplicateCurve,

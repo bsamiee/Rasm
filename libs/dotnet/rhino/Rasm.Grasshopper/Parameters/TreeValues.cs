@@ -120,9 +120,9 @@ public static class TreeValues {
                 ? tree.WithSite(site, preserve && pear is not null && tree.Pears[site] is { } prior ? prior.WithItem(pear.Item) : pear)
                 : pear is null ? tree : UpsertPear(tree, site, pear);
 
-        internal ITree WithData(Site site, Access access, ITree data, bool preserve, bool compact)
+        internal ITree WithData(Site site, Access access, ITree data, bool preserve, bool compact, int leaf = 0)
             => access switch {
-                Access.Item => tree.WithPear(site, data.LeafCount > 0 ? data.Pears[0] : null, preserve),
+                Access.Item => tree.WithPear(site, leaf < data.LeafCount ? data.Pears[leaf] : null, preserve),
                 Access.Twig => tree.WithBranch(site.Path, data.PathCount > 0 ? data.Twigs[0] : Garden.ITwigEmpty(), preserve, compact),
                 Access.Tree => compact ? tree.WithValues(data) : data,
             };

@@ -19,7 +19,7 @@ namespace Rasm.Grasshopper;
 public abstract record ObjectDefinition(Guid Id) {
     public Option<Nomen> Nomen { get; init; }
     public Option<Func<IIcon>> Icon { get; init; }
-    public Option<Body> Body { get; init; }
+    public Seq<Func<IDocumentObject, Body>> Body { get; init; }
     public Seq<Former> Formerly { get; init; }
     public Func<IDocumentObject, Seq<BarItem>> Rows { get; init; } = static _ => [];
     public Func<IDocumentObject, InputPanel, IO<Unit>> Panel { get; init; } = static (_, _) => unitIO;
@@ -41,11 +41,15 @@ public abstract record ObjectDefinition(Guid Id) {
                 var named => marker.Assembly.GetCustomAttribute<AssemblyTitleAttribute>() is { Title: var title } ? named.WithChapter(title) : named,
             };
 
-    internal IAttributes Bodied(Func<IAttributes> inner) => Body.Map(body => (IAttributes)new BodyAttributes(inner(), body)).IfNone(inner);
+    internal IAttributes Bodied(Func<IAttributes> inner, Seq<Func<IDocumentObject, Body>> added = default)
+        => (Body + added) switch {
+            { IsEmpty: true } => inner(),
+            var bodies => new BodyAttributes(inner(), bodies),
+        };
 
     internal Unit Panelled(IDocumentObject owner, InputPanel panel, Seq<BarItem> rows)
         => ignore(Session.Run(IO.lift(() => (rows + Rows(owner)).Iter(row => panel.AddBar(drawCategoryLabels: false, row)))
-            .Bind(_ => Panel(owner, panel)) >> EditorCommands.Panelled(owner, panel)));
+            .Bind(_ => Panel(owner, panel)) >> EditorOperations.Panelled(owner, panel)));
 
     internal IIcon Iconed(Type marker, Func<IIcon> fallback)
         => Icon.Match(Some: static create => create(), None: () => ComponentIcons.Conventional(marker.Assembly, marker.Name).IfNone(fallback));

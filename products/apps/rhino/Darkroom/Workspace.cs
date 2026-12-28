@@ -34,7 +34,7 @@ using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Skia;
-using Rasm.Skia.Mounting;
+using Rasm.Skia.Sessions;
 using Rasm.Storage.Files;
 using Rasm.Storage.Records;
 using Rasm.Storage.Serialization;
@@ -194,7 +194,7 @@ internal sealed record Workspace(
 
     public bool ShowsSheet => View.Sheet is SheetState.Compare || ShowsResults;
 
-    public Seq<QueuedRender> Prints => Queue.Entries.Filter(entry => Run.Kept.ContainsKey(entry.Id) && Run.TakeOf(entry.Id).ForAll(static take => take.SkippedAt.IsNone));
+    public Seq<QueuedRender> Prints => Queue.Entries.Filter(entry => Run.Kept.ContainsKey(entry.Id) && Run.Skipped(entry.Id).IsNone);
 
     public Seq<QueuedRender> FinishedPrints => Run.Work.IsSome ? Run.Entries.Filter(entry => Run.HasKept(entry.Id)).Strict() : Prints;
 

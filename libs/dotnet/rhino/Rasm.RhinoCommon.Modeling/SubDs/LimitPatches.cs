@@ -22,11 +22,11 @@ public sealed record PatchRegion(SubDRegion Face, (SubDRegion South, SubDRegion 
 
 public sealed record LimitPatches(SubD.NurbsSurfaceType Size) : IOperation<SubD, LimitShapes> {
     public unsafe IO<LimitShapes> Run(Conditions conditions, SubD subject)
-        => Calls.OnGeometry([subject], IO.lift(() => Native.GeometryRows<rhino_subd_patch_region, (NurbsSurface Surface, PatchRegion Region)>(
+        => Scopes.Acquired(Calls.Copied(subject)).Bind(own => IO.lift(() => Native.GeometryRows<rhino_subd_patch_region, (NurbsSurface Surface, PatchRegion Region)>(
             Size,
             static (row, value) => Calls.Validated<NurbsSurface>(value.ValueUnsafe(), row.face.component).Map(surface => (surface, PatchRegion.Read(row))),
-            patches => ModelingNative.rhino_subd_patches_read((void*)Interop.NativeGeometryConstPointer(subject), (byte)Size, *patches), subject)
-            .Map(static patches => new LimitShapes(patches.Map(static row => row.Surface).Strict()) { Regions = patches.Map(static row => row.Region).Strict() })));
+            patches => ModelingNative.rhino_subd_patches_read((void*)Interop.NativeGeometryConstPointer(own), (byte)Size, *patches), own)
+            .Map(static patches => new LimitShapes(patches.Map(static row => row.Surface).Strict()) { Regions = patches.Map(static row => row.Region).Strict() }))).Bracket();
 }
 
 public sealed record LimitShapes(params Seq<NurbsSurface> Values) : Shapes<NurbsSurface>(Values) {

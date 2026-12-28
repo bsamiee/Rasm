@@ -61,7 +61,6 @@ internal static class Filtering {
                     : Separate(target, new ImageFilter.Separable([.. Enumerable.Repeat(1d / window.Width, window.Width)],
                         [.. Enumerable.Repeat(1d / window.Height, window.Height)], WrapMode.Clamp)))),
             ImageFilter.Integral integral => Pass(target => Integral(target, integral.Squares)),
-            ImageFilter.Laplacian => Pass(static target => target.Scope.Encode(MPSImageEdgeMode.Clamp, static device => new MPSImageLaplacian(device), target.Source, target.Destination)),
             ImageFilter.Slopes slopes => Pass(target =>
                 IO.lift(Fault.Unless(slopes.Reach > 0f && float.IsNormal(slopes.Reach), ImagingReason.Range, slopes))
                 .Bind(_ => target.Scope.Dispatch(KernelRecord.Of(new Relief_slopes { reach = slopes.Reach }), target.Destination, [target.Source]))),
@@ -247,21 +246,15 @@ internal static class Filtering {
 
     private static IO<Unit> Resample(Target target, ImageFilter.Scale scale)
         => scale.Sampling.Switch((Target: target, scale.Extent),
-            nearest: static state => Warp(state.Target, state.Extent, Sampling.Nearest),
+            nearest: static state => Resampled(state.Target, Sampling.Nearest),
             linear: static state => Resampling.Bilinear(state.Target.Scope, state.Target.Source, state.Target.Destination),
-            cubic: static state => Warp(state.Target, state.Extent, Sampling.Cubic),
+            cubic: static state => Resampled(state.Target, Sampling.Cubic),
             lanczos: static state => state.Extent.Width < state.Target.Extent.Width || state.Extent.Height < state.Target.Extent.Height
                 ? state.Target.Scope.Encode(MPSImageEdgeMode.Clamp, static d => new MPSImageLanczosScale(d), state.Target.Source, state.Target.Destination)
-                : Warp(state.Target, state.Extent, Sampling.Lanczos));
+                : Resampled(state.Target, Sampling.Lanczos));
 
-    private static IO<Unit> Warp(Target target, PixelExtent extent, Sampling sampling)
-        => IO.lift(WarpMaps.Encode(new Picture.Warped(
-                new Picture.Frame(),
-                [new WarpSample(
-                    new CoordinateMap.Planar(
-                        Matrix3x2.CreateScale(target.Extent.Point(Vector2.One) / extent.Point(Vector2.One)), new(sampling, WrapMode.Clamp, WrapMode.Clamp)),
-                    Vector4.One)])))
-            .Bind(dispatch => target.Dispatch(dispatch, [target.Source]));
+    private static IO<Unit> Resampled(Target target, Sampling sampling)
+        => WarpMaps.Drawn(target.Scope, target.Source, target.Destination, new Warp { Sampler = new(sampling, WrapMode.Clamp, WrapMode.Clamp), Taps = 256 });
 
     // --- [KUWAHARA]
 

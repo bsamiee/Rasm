@@ -168,7 +168,7 @@ internal static class ViewRows {
            from asked in FinishingPanel.Interface.Ask(workspace.Document,
                new Question<Formats>(Wording.Write(LocalText.Culture, "Views.Formats"), new Formats([], subjects[0]), new Group<Formats>([
                    .. FrameRatio.Formats.Map<Row<Formats>>(static ratio => Row.Of<Formats, bool>(ratio.Title(LocalText.Culture), held => Some(held.Ratios.Exists(kept => kept == ratio)),
-                       (held, on) => held with { Ratios = on ? held.Ratios.Add(ratio) : held.Ratios.Filter(kept => kept != ratio).Strict() })),
+                       (held, taken) => held with { Ratios = taken ? held.Ratios.Add(ratio) : held.Ratios.Filter(kept => kept != ratio).Strict() })),
                    PanelLayout.ChoiceField<Formats, Option<UnitRect>>("Views.Subject", static held => held.Subject, static (held, area) => held with { Subject = area }, subjects,
                        area => Subject(entry, area)),
                ])) { Accept = Some(Wording.Write(LocalText.Culture, "Views.Apply")) },
@@ -399,7 +399,7 @@ internal static class ViewRows {
     // --- [PICTURES]
 
     internal static ItemPicture.Live Picture(Workspace workspace, QueuedRender entry)
-        => new((workspace.Stack, workspace.Looks, workspace.View.Preview, entry, workspace.Run.TakeOf(entry.Id),
+        => new((workspace.Stack, workspace.Looks, workspace.View.Preview, entry, workspace.Run.ProgressOf(entry.Id),
             Moment: workspace.View.Entry == Some(entry.Id) ? workspace.View.Moment : 0,
             Revision: workspace.Picture.SourceId == entry.Id ? workspace.Picture.Revision : 0L, Kept: KeptFrames.Revision(entry.Id)),
             size => RenderPicture.Entry(PictureCache.Of(workspace.Document), workspace, entry,

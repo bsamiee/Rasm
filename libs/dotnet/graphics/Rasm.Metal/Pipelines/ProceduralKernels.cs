@@ -31,7 +31,7 @@ internal static class ProceduralKernels {
 
     internal static Fin<Work> Generated(Picture.Generated generated)
         => (generated.Field switch {
-            Enhancement filter => Enhancements.Encode(filter, generated.Extent),
+            ProceduralField.DepthVeil veil => new Work.Kernel(KernelRecord.Of(new Depth_veil { density = veil.Density }).Called(ShaderFunction.ImagingDepthVeil), [veil.Distances]),
             Reprojection projected => Reprojections.Encode(projected, generated.Extent),
             Finishing finishing => EffectKernels.Encode(finishing, generated.Extent),
             Drafting drawing => EffectKernels.Encode(drawing, generated.Extent),
@@ -183,7 +183,7 @@ internal static class ProceduralKernels {
                 KernelRecord.Of(new metal_noise_parameters {
                     source = source, frame = noise.Frame, seed = noise.Seed.Parameters(), fourth_coordinate = noise.FourthCoordinate,
                 }))),
-            ProceduralField.STMap stMap => WarpMaps.Encode(stMap, generated.Extent),
+            ProceduralField.STMap => Fault.Of(ImagingReason.Unsupported, nameof(ProceduralField.STMap)),
             ProceduralField.DensityLayer layer =>
                 from noise in layer.Source.Parameters(layer.Time)
                 from bend in layer.Warp is 0f ? default(metal_noise_source_parameters) : (layer.Source with { Basis = layer.WarpBasis }).Parameters(layer.Time)

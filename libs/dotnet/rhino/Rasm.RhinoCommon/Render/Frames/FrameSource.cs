@@ -35,26 +35,6 @@ namespace Rasm.RhinoCommon.Render.Frames;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record RenderOwnerId(RenderWindow.StandardChannels Channel, ushort Id, Seq<Guid> Owners) {
-    internal static Option<ushort> Decoded(float id) => id is >= 0f and <= ushort.MaxValue && float.IsInteger(id) ? Some((ushort)id) : None;
-
-    internal static IO<HashMap<(RenderWindow.StandardChannels Channel, ushort Id), Seq<Guid>>> Capture(Option<RhinoDoc> document, Seq<RenderGuide> guides) {
-        Seq<RenderWindow.StandardChannels> channels = guides.Filter(static role => role == RenderGuide.ObjectId || role == RenderGuide.MaterialId).Map(static role => role.Channel.Channel).Strict();
-        return document.Filter(_ => !channels.IsEmpty).Match(Some: doc => IO.lift(() => {
-            Seq<RhinoObject> objects = SceneMember.Placed(doc);
-            return toHashMap(channels.Bind(channel => FrameLayers.Owners(doc, objects, channel).Map(owner => (Key: (channel, owner.Id), Owner: owner.Owner.Id)))
-                .GroupBy(static row => row.Key, static row => row.Owner)
-                .Select(static matches => (matches.Key, toSeq(matches.Distinct()).Strict())));
-        }).OnMainThread, None: static () => IO.pure(HashMap<(RenderWindow.StandardChannels, ushort), Seq<Guid>>()));
-    }
-
-    internal static HashMap<Guid, ushort> Unique(HashMap<(RenderWindow.StandardChannels Channel, ushort Id), Seq<Guid>> owners)
-        => toHashMap(Of(owners).Filter(static row => row.Owners.Count is 1).Map(static row => (row.Owners[0], row.Id)));
-
-    internal static Seq<RenderOwnerId> Of(HashMap<(RenderWindow.StandardChannels Channel, ushort Id), Seq<Guid>> owners)
-        => toSeq(owners.AsIterable()).Map(static row => new RenderOwnerId(row.Key.Channel, row.Key.Id, row.Value));
-}
-
 public sealed record FrameSample(Unicolour Color, float Stops, Option<UnitsNet.Length> Distance, Option<Guid> Object, Option<Guid> Material) {
     public Seq<Guid> ObjectCandidates { get; init; }
     public Seq<Guid> MaterialCandidates { get; init; }
@@ -85,7 +65,7 @@ public sealed record FrameSample(Unicolour Color, float Stops, Option<UnitsNet.L
 
         Seq<Guid> Candidates(RenderGuide role)
             => source.Planes.Find(role.Plane).Map(plane => plane.View.Span[pixel.Y, pixel.X].X)
-                .Bind(RenderOwnerId.Decoded).Bind(id => source.Owners.Find((role.Channel.Channel, id))).IfNone([]);
+                .Bind(RenderOwnerId.Decoded).Bind(id => source.Owned.Find((role.Channel.Channel, id))).IfNone([]);
     }
 
     public IO<FrameSample> Resolved(Option<RhinoDoc> document, CameraView camera, UnitPoint point)
@@ -122,7 +102,7 @@ public sealed record FrameMetadata(FileMetadata File, Option<CameraView> Camera,
     public Fin<Option<DocumentStamp>> Stamp => Field<DocumentStamp>(File, nameof(DocumentStamp));
     public Fin<Option<CameraView>> PreviousCamera => Field<CameraView>(File, nameof(StackRun.PreviousCamera));
     public Fin<Option<NodaTime.Duration>> Time => Field<NodaTime.Duration>(File, nameof(StackRun.Time));
-    public Fin<Option<Seq<RenderOwnerId>>> OwnerIds => Field<Seq<RenderOwnerId>>(File, nameof(FrameSource.CapturedOwnerIds));
+    public Fin<Option<Seq<RenderOwnerId>>> Owners => Field<Seq<RenderOwnerId>>(File, nameof(RenderOwnerId));
 
     public static IO<FrameMetadata> Read(FilePath layers, Option<CameraView> camera = default)
         => Imaging.Files.ImageFile.Metadata(layers).Bind(file => IO.lift(Of(file, camera)));
@@ -138,11 +118,10 @@ public sealed record FrameMetadata(FileMetadata File, Option<CameraView> Camera,
 }
 
 public sealed class FrameSource : IRenderedFrame {
-    private FrameSource(PixelFrame light, Seq<(RenderGuide Role, PixelFrame Frame)> guides, Rectangle window,
-        HashMap<(RenderWindow.StandardChannels Channel, ushort Id), Seq<Guid>> owners) {
+    private FrameSource(PixelFrame light, Seq<(RenderGuide Role, PixelFrame Frame)> guides, Rectangle window, Seq<RenderOwnerId> owners) {
         (Light, Guides, Window, Owners, Planes) = (light, guides, window, owners, toHashMap(guides.Map(static guide => (guide.Role.Plane, guide.Frame))));
-        RenderIds = RenderOwnerId.Unique(owners);
-        Identifiable = toHashSet(CapturedOwnerIds.Filter(static row => row.Owners.Count is 1).Map(static row => row.Channel));
+        (Owned, RenderIds) = (toHashMap(owners.Map(static row => ((row.Channel, row.Id), row.Owners))), RenderOwnerId.Unique(owners));
+        Identifiable = toHashSet(owners.Filter(static row => row.Owners.Count is 1).Map(static row => row.Channel));
     }
 
     public PixelFrame Light { get; }
@@ -150,12 +129,12 @@ public sealed class FrameSource : IRenderedFrame {
     public HashMap<PlaneRole, PixelFrame> Planes { get; }
     public Seq<PlaneRole> Roles => Guides.Map(static guide => guide.Role.Plane);
     public Gamut Working => Light.Content.Encoding.Map(static encoding => encoding.Gamut).IfNone(Gamut.StandardRgb);
-    public Seq<RenderOwnerId> CapturedOwnerIds => RenderOwnerId.Of(Owners);
+    public Seq<RenderOwnerId> Owners { get; }
     public Seq<RenderChannel> Channels => ChannelsFor(Captured);
     public static Seq<RenderChannel> ChannelsFor(Seq<RenderGuide> roles) => RenderChannel.Rgba.Cons(roles.Map<RenderChannel>(static role => role.Channel));
     internal Seq<(RenderGuide Role, PixelFrame Frame)> Guides { get; }
     private Seq<RenderGuide> Captured => Guides.Map(static guide => guide.Role);
-    internal HashMap<(RenderWindow.StandardChannels Channel, ushort Id), Seq<Guid>> Owners { get; }
+    internal HashMap<(RenderWindow.StandardChannels Channel, ushort Id), Seq<Guid>> Owned { get; }
     internal HashMap<Guid, ushort> RenderIds { get; }
     internal HashSet<RenderWindow.StandardChannels> Identifiable { get; }
     internal UInt128 Digest => Light.Digest;
@@ -163,12 +142,14 @@ public sealed class FrameSource : IRenderedFrame {
     IO<Size> IRenderedFrame.Size => IO.pure(Light.Window.Size);
     IO<FrameChannels> IRenderedFrame.Channels => IO.pure(Available);
 
+    Option<Seq<RenderOwnerId>> IRenderedFrame.Owners => Some(Owners);
+
     public FrameChannels Available => FrameChannels.Of(Channels.Map(static channel => channel.Id).Strict(), Some(RenderChannel.Rgba.Id));
 
     // --- [CAPTURE]
 
     public static Fin<FrameSource> Of(PixelFrame light, Seq<(RenderGuide Role, PixelFrame Frame)> guides = default, Option<Rectangle> window = default,
-        HashMap<(RenderWindow.StandardChannels Channel, ushort Id), Seq<Guid>> owners = default)
+        Seq<RenderOwnerId> owners = default)
         => from distinct in Conversions.Unique(guides, static guide => guide.Role)
            let region = window.IfNone(() => new Rectangle(System.Drawing.Point.Empty, light.Window.Size))
            from valid in Fault.Unless(Viewports.Fits(region, light.Window.Size)
@@ -182,7 +163,7 @@ public sealed class FrameSource : IRenderedFrame {
             Seq<RenderGuide> roles = requested.IfNone(static () => toSeq(RenderGuide.Items)).Distinct().Strict();
             return held is FrameSource captured ? IO.lift(captured.Selected(roles, window)) :
                 from pixels in Read(held, FramePlanes.Light(held.Working.IfNone(working)), roles)
-                from owners in held is FrameArchive archive ? IO.pure(archive.Owners) : RenderOwnerId.Capture(document, pixels.Guides.Map(static guide => guide.Role))
+                from owners in RenderOwnerId.Of(held.Owners, document, pixels.Guides.Map(static guide => guide.Role.Channel.Channel))
                 from opened in IO.lift(Of(pixels.Light, pixels.Guides, window, owners))
                 select opened;
         });
@@ -204,7 +185,7 @@ public sealed class FrameSource : IRenderedFrame {
     private Fin<FrameSource> Selected(Seq<RenderGuide> roles, Option<Rectangle> window) {
         Seq<(RenderGuide Role, PixelFrame Frame)> guides = roles.Choose(role => Planes.Find(role.Plane).Map(frame => (role, frame))).Strict();
         return guides == Guides && window.ForAll(area => area == Window) ? this :
-            Of(Light, guides, window || Some(Window), Owners.Filter((key, _) => roles.Exists(role => role.Channel.Channel == key.Channel)));
+            Of(Light, guides, window || Some(Window), Owners.Filter(row => roles.Exists(role => role.Channel.Channel == row.Channel)).Strict());
     }
 
     // --- [PLANES]
@@ -216,17 +197,7 @@ public sealed class FrameSource : IRenderedFrame {
             ? Light : Guides.Find(guide => guide.Role.Channel.Channel == channel).Map(static guide => guide.Frame).ToFin(Fault.Of(RhinoReason.Missing, channel));
 
     public IO<Memory2D<float>> Read(RenderWindow.StandardChannels channel, Option<Rectangle> region = default)
-        => IO.lift(() => from frame in Plane(channel)
-                         from window in RenderRegion.Within(frame.Window.Size, region)
-                         select Copied(frame, window));
-
-    public IO<Unit> Write(FrameSave save, FilePath path) => save.Written(this, path);
-
-    private static Memory2D<float> Copied(PixelFrame frame, Rectangle window) {
-        float[] samples = GC.AllocateUninitializedArray<float>(checked(window.Width * window.Height * 4));
-        frame.View.Slice(window.Y, window.X, window.Height, window.Width).Span.CopyTo(MemoryMarshal.Cast<float, Vector4>(samples.AsSpan()));
-        return new Memory2D<float>(samples, window.Height, window.Width * 4);
-    }
+        => this.Samples(channel, region);
 
     // --- [SAMPLES]
 
@@ -257,9 +228,6 @@ public sealed class FrameSource : IRenderedFrame {
 
     // --- [SIZING]
 
-    public Fin<PixelExtent> Fitted(int longSide)
-        => PixelExtent.Validated(int.Min(longSide, Light.Size.Width), int.Min(longSide, Light.Size.Height)).Map(Light.Size.Fitted);
-
     public IO<FrameSource> Resized(PixelExtent size)
         => size == Light.Size ? IO.pure(this) :
            from light in Scaled(Light, size, Sampling.Lanczos)
@@ -289,10 +257,9 @@ public sealed class FrameSource : IRenderedFrame {
            from blended in Spliced(Light, pixels.Light, region, mask)
            from guides in pixels.Guides.MapM(guide => Spliced(Planes[guide.Role.Plane], guide.Frame, region, guide.Role == RenderGuide.Albedo ? mask : None)
                .Map(frame => (guide.Role, frame)))
-           from owners in held is FrameSource captured
-               ? IO.pure(captured.Owners.Filter((key, _) => Captured.Exists(role => role.Channel.Channel == key.Channel)))
-               : RenderOwnerId.Capture(document, Captured)
-           select new FrameSource(blended, guides, Window, Owners.Union(owners, static (_, earlier, added) => (earlier + added).Distinct().Strict()));
+           from owners in RenderOwnerId.Of(held.Owners, document, Captured.Map(static role => role.Channel.Channel))
+           select new FrameSource(blended, guides, Window, toSeq((Owners + owners).GroupBy(static row => (row.Channel, row.Id), static row => row.Owners)
+               .Select(static rows => new RenderOwnerId(rows.Key.Channel, rows.Key.Id, toSeq(rows.SelectMany(static held => held).Distinct()).Strict()))).Strict());
 
     private static Fin<Mask> Feathered(PixelExtent size, int feather) {
         Vector2 half = (new Vector2(size.Width, size.Height) - Vector2.One) / (2f * size.ShortSide);
@@ -318,14 +285,4 @@ public sealed class FrameSource : IRenderedFrame {
                tile.IfNone(patch).View.Span.CopyTo(MemoryMarshal.Cast<float, Vector4>(pixels).AsSpan2D(prior.Size.Height, prior.Size.Width)
                    .Slice(area.Y, area.X, area.Height, area.Width));
            });
-
-    // --- [ARCHIVES]
-
-    public static IO<(StackRun Run, CameraView Camera, FrameSource Source, Option<DocumentStamp> Stamp)> Open(StackRun run, FilePath layers)
-        => FrameArchive.Open(layers, archive => Capture(archive, archive.Working, Some(archive.Guides), Some(archive.Window)).Map(source => (run with {
-            Camera = Some(archive.Camera),
-            Working = archive.Working,
-            Time = run.Time || archive.Time,
-            PreviousCamera = run.PreviousCamera || archive.PreviousCamera,
-        }, archive.Camera, source, archive.Stamp)), run.Camera, run.Document);
 }

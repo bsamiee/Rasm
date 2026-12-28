@@ -120,8 +120,8 @@ public sealed class PictureTests {
         PixelExtent extent = PixelExtent.Validated(32, 3).ThrowIfFail();
         Picture input = TextureSamples.Pass(PixelSamples.Create(32, 3, static p => p.X is 16 ? Vector4.One : Vector4.UnitW), extent);
         Picture share = TextureSamples.Pass(PixelSamples.Create(32, 3, static p => new Vector4(new Vector3(p.Y / 2f), 1f)), extent);
-        CoordinateMap.Planar shift = new(Matrix3x2.CreateTranslation(8f, 0f), new(Sampling.Nearest, WrapMode.Clamp, WrapMode.Clamp));
-        Picture.Warped moved = new(input, [new WarpSample(shift, Vector4.One)]) { Share = new VaryingNumber(0.5f, -1f, Some(share)) };
+        WarpMap.Homography shift = new(Matrix3x2.CreateTranslation(8f, 0f)) { Share = new VaryingNumber(0.5f, -1f, Some(share)) };
+        Picture moved = input.Through(new Warp(shift) { Sampler = new(Sampling.Nearest, WrapMode.Clamp, WrapMode.Clamp) });
         PixelFrame image = TestHost.Renderer.Rendered(moved, extent).Run();
 
         Vector4[] expected = PixelSamples.Create(32, 3, static p => p.X == 20 - 4 * p.Y ? Vector4.One : Vector4.UnitW);

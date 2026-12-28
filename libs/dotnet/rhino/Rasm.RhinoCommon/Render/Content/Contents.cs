@@ -81,6 +81,8 @@ public static class Contents {
         public bool Serves(Type wanted) => Type.IsAssignableFrom(wanted) || wanted.IsAssignableFrom(Type);
     }
 
+    private sealed record PurgedContent(ContentTable Table, Guid Id, RenderContent Copy);
+
     private static readonly Seq<ContentTable> s_tables = [
         ContentTable.Of(RenderContentKind.Material, PurgeFilter.Materials, static doc => doc.RenderMaterials,
             static (doc, content) => doc.RenderMaterials.Add(content), static (doc, content) => doc.RenderMaterials.Remove(content)),
@@ -280,11 +282,16 @@ public static class Contents {
         => RenderSettingsSource.Read(doc, settings => use(() => settings.GroundPlane).Map(ground => {
             Seq<RenderContent> materials = materialOverride.Match(
                 Some: static material => Seq<RenderContent>(material),
-                None: () => Listed<RenderMaterial>(doc).Filter(static material => material.UseCount() > 0).Map<RenderContent>(identity));
+                None: () => Worn(doc).Map<RenderContent>(identity));
             return (materials + Listed<RenderTexture>(doc).Filter(static texture => texture.UseCount() > 0).Map<RenderContent>(identity)
                 + RenderEnvironments.ForRendering(doc, settings).Choose(static row => row.Environment.Map<RenderContent>(identity))
                 + Conversions.Present(ground.Enabled, ground.MaterialInstanceId).Bind(id => Optional<RenderContent>(doc.RenderMaterials.Find(id))).ToSeq()).Strict();
         }).Bracket()).Bind(active => Prepare(doc, active));
+
+    internal static Seq<RenderMaterial> Worn(RhinoDoc doc) {
+        FrozenSet<Guid> assigned = toSeq(doc.Materials).Filter(static row => !row.IsDeleted).Map(static row => row.RenderMaterialInstanceId).ToFrozenSet();
+        return Listed<RenderMaterial>(doc).Filter(material => assigned.Contains(material.Id) || material.UseCount() > 0).Strict();
+    }
 
     private static IO<Unit> Prepare(RhinoDoc doc, Seq<RenderContent> roots)
         => IO.lift(() => roots.Distinct().Bind(Tree).Choose(content =>
@@ -341,12 +348,30 @@ public static class Contents {
             Calls.Accepted(() => table.Remove(doc, content)).Map(static _ => unit),
             (held, _) => Calls.Accepted(() => table.Add(doc, held)).Map(static _ => unit))));
 
-    public static IO<Seq<Guid>> Purge(RhinoDoc doc, RenderContentKind kinds)
-        => (from before in IO.lift(() => Ids(doc, kinds))
-            from purged in Changing(doc, IO.lift(() => doc.Purge(
-                s_tables.Filter(table => kinds.HasFlag(table.Kind)).Fold(PurgeFilter.None, static (filter, table) => filter | table.Purged), quiet: true)))
-            from after in IO.lift(() => toHashSet(Ids(doc, kinds)))
-            select before.Filter(id => !after.Contains(id)).Strict()).OnMainThread;
+    public static IO<Seq<Guid>> Purge(RhinoDoc doc, RenderContentKind kinds) {
+        return atomIO(Option<Seq<PurgedContent>>.None).Bind(kept => EditTransaction.Recorded(
+            Scopes.Acquired(kept.SwapIO(static _ => Some(Seq<PurgedContent>())), _ => IO.lift(() =>
+                Calls.Disposed(kept.Value.IfNone([]).Map(static row => row.Copy).Filter(static copy => copy.DocumentOwner is null)))),
+            Commits.Commit(doc, nameof(RhinoDoc.Purge), (HostEvent.Of<RenderContentEventArgs>(static h => RenderContent.ContentDeleting += h, static h => RenderContent.ContentDeleting -= h)
+                .Choose(static args => Optional(args.Content)).Subscribe(content => Keep(kept, content)) >> Purged()).Bracket()),
+            (_, _) => Changing(doc, kept.Value.IfNone([]).IterM(row => Calls.Accepted(() => {
+                row.Copy.Id = row.Id;
+                return row.Table.Add(doc, row.Copy);
+            }).Map(static _ => unit))))).OnMainThread;
+
+        IO<Seq<Guid>> Purged()
+            => from before in IO.lift(() => Ids(doc, kinds))
+               from purged in Changing(doc, IO.lift(() => doc.Purge(
+                   s_tables.Filter(table => kinds.HasFlag(table.Kind)).Fold(PurgeFilter.None, static (filter, table) => filter | table.Purged), quiet: true)))
+               from after in IO.lift(() => toHashSet(Ids(doc, kinds)))
+               select before.Filter(id => !after.Contains(id)).Strict();
+
+        static void Keep(Atom<Option<Seq<PurgedContent>>> kept, RenderContent content)
+            => _ = Conversions.Present(kept.Value.IsSome && Top(content).Id == content.Id, content).Bind(static top => s_tables.Find(table => table.Holds(top))).Iter(table => {
+                PurgedContent row = new(table, content.Id, content.MakeCopy());
+                _ = kept.Swap(held => held.Map(rows => rows.Add(row)));
+            });
+    }
 
     private static Seq<Guid> Ids(RhinoDoc doc, RenderContentKind kinds) => Listed(doc, table => kinds.HasFlag(table.Kind)).Map(static content => content.Id).Strict();
 

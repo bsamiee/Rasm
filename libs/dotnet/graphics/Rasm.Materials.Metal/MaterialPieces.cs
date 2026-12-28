@@ -97,13 +97,19 @@ public sealed record LayoutFace(Vector3 Low, Vector3 High) {
     public Vector3 Facing { get; init; } = -Vector3.UnitZ;
 }
 
-[Description("Faces on which to list the bricks, tiles or stones a design lays, none for the whole face of the wall")]
+[Description("Faces on which to list the bricks, tiles or stones a design lays. None for the whole face of the wall, or for one repeat of the design where no wall is given")]
 public sealed record LayoutRequest(params Seq<LayoutFace> Faces) {
     [Description("The wall, as the bake or scene that shows it takes it")]
     public MaterialInstance Instance { get; init; } = new();
 
     [Description("Stage of the design that lays them, counted from 1. Omit for the one whose units the finished surface shows")]
     public Option<int> Stage { get; init; }
+
+    [Description("Sides of the tile whose bake lays the units, which closes their joints over it. Omit for units laid at their own spacing")]
+    public Option<(UnitsNet.Length Width, UnitsNet.Length Height)> Tile { get; init; }
+
+    [Description("Largest share by which that bake may change a spacing, as its domain states")]
+    public float Stretch { get; init; } = 1f;
 
     [Description("As drawn, with every side straight. Units as fired and laid are not listed yet")]
     public material_unit_state State { get; init; }
@@ -115,6 +121,8 @@ public sealed record LayoutRequest(params Seq<LayoutFace> Faces) {
         regions = pins.Of<material_unit_region>(Faces.Map(static face => new material_unit_region { low = face.Low, high = face.High, facing = face.Facing }).ToArray()),
         region_count = (nuint)Faces.Count,
         node = (nuint)Stage.IfNone(0),
+        tile = Tile.Map(static tile => new Vector2((float)tile.Width.Meters, (float)tile.Height.Meters)).IfNone(Vector2.Zero),
+        stretch = Stretch,
         state = State,
         saw = (float)Saw.Meters,
     };
@@ -187,6 +195,9 @@ public sealed record MaterialOrder(Seq<LaidUnits> Laid, Seq<BoughtUnits> Bought,
 
 [Description("Every piece of a layout on some faces, with the order for them. Both come from one reading, so a drawing and an order agree")]
 public sealed record MaterialPieces(Seq<MaterialPiece> Pieces, MaterialOrder Order) {
+    [Description("Width and height after which the units come round again, none along a side where they never do")]
+    public (Option<UnitsNet.Length> Width, Option<UnitsNet.Length> Height) Repeat { get; init; }
+
     internal LayoutRoom Room { get; init; }
 
     [Description("Lists the pieces without compiling the design. The last answer sets the room for this one, so a wall that is dragged is read in one call")]
@@ -270,7 +281,7 @@ internal static unsafe class LayoutReading {
             orders = pins.Of<material_unit_order>(orders), order_capacity = (nuint)room.Orders,
         };
         Fin<Unit> called = call(&asked, &list);
-        int unplaced = checked((int)list.unplaced);
+        (int unplaced, Vector2 repeat) = (checked((int)list.unplaced), list.repeat);
         LayoutRoom found = new(
             room.Units > 0 ? checked((int)list.unit_count) : 0, room.Units > 0 ? checked((int)list.corner_count) : 0, checked((int)list.tally_count), checked((int)list.order_count));
         return called.Bind(_ => room.Holds(found) ? Fin.Succ(Read()) : Units(request, call, found));
@@ -283,8 +294,10 @@ internal static unsafe class LayoutReading {
                 laid.Map(tally => new LaidUnits(Entry(kinds, tally.kind), Entry(lots, tally.lot), (int)tally.whole, (int)tally.cut, UnitsNet.Area.FromSquareMeters(tally.area))).Strict(),
                 toSeq(orders).Take(found.Orders).Map(order => new BoughtUnits(Entry(lots, order.lot), Entry(kinds, order.kind),
                     (UnitsNet.Length.FromMeters(order.size.X), UnitsNet.Length.FromMeters(order.size.Y), UnitsNet.Length.FromMeters(order.size.Z)), (int)order.count)).Strict(),
-                unplaced)) { Room = found };
+                unplaced)) { Room = found, Repeat = (Side(repeat.X), Side(repeat.Y)) };
         }
+
+        static Option<UnitsNet.Length> Side(float meters) => Some(UnitsNet.Length.FromMeters(meters)).Filter(static side => side > UnitsNet.Length.Zero);
     }
 
     internal static Fin<Seq<LayoutStart>> Starts(LayoutRequest request, StartCall call, int room = 16) {
