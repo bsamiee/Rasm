@@ -58,8 +58,4 @@
         <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
         <ProjectReference Include="../../data/Rasm.Traversals/Rasm.Traversals.csproj" />
     </ItemGroup>
-
-    <ItemGroup Label="Messages">
-        <EmbeddedResource Include="messages/*.json" LogicalName="messages/%(Filename)%(Extension)" WithCulture="false" />
-    </ItemGroup>
 </Project>

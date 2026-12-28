@@ -18,4 +18,10 @@
     <ItemDefinitionGroup Label="Native Interface">
         <BindingHeader IncludeDirectory="$(NativeIncludeRoot)" />
     </ItemDefinitionGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Messages">
+        <EmbeddedResource Include="messages/*.json" LogicalName="messages/%(Filename)%(Extension)" WithCulture="false" />
+    </ItemGroup>
 </Project>

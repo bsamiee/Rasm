@@ -110,7 +110,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Plug-In Shells" Condition="'$(_IsRhinoShellOutput)' == 'true' or '$(RhinoInProcess)' == 'true'">
-        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.RhinoCommon.Shells/Rasm.RhinoCommon.Shells.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" Private="false" /> <!-- Rasm.RhinoCommon packs the generator for package consumers, and project references carry no analyzer assets -->
+        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.RhinoCommon.Shells/Rasm.RhinoCommon.Shells.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" Private="false" /> <!-- Package consumers get the generator as an analyzer asset, which a project reference does not carry -->
     </ItemGroup>
 
     <ItemGroup Label="Platforms" Condition="'$(SupportedPlatforms)' != ''">
@@ -223,10 +223,9 @@
 
     <!-- [IMPORTS] ─────────────────────────────────────────────────────────────────── -->
 
-    <Import Project="libs/dotnet/data/Rasm.Sqlite/buildTransitive/Rasm.Sqlite.targets" Condition="'$(_SqliteNativeTargetsImported)' != 'true'" />
+    <Import Project="libs/dotnet/data/Rasm.Sqlite/buildTransitive/Rasm.Sqlite.targets" />
     <Import Project="libs/dotnet/graphics/Rasm.Metal/buildTransitive/Rasm.Metal.targets" Condition="'$(EmbedMetalLibrary)' == 'true'" />
-    <Import Project="libs/dotnet/rhino/Rasm.RhinoCommon/buildTransitive/Rasm.RhinoCommon.props" Condition="'$(RhinoHost)' == 'true'" />
-    <Import Project="libs/dotnet/rhino/Rasm.RhinoCommon/buildTransitive/Rasm.RhinoCommon.targets" Condition="'$(RhinoHost)' == 'true'" />
-    <Import Project="libs/dotnet/rhino/Rasm.Grasshopper/buildTransitive/Rasm.Grasshopper.targets" Condition="'$(RhinoHost)' == 'true'" />
-    <Import Project=".config/dotnet/ClangSharp.targets" Condition="'$(_ClangSharpTargetsImported)' != 'true'" />
+    <Import Project="libs/dotnet/rhino/*/buildTransitive/*.props" Condition="'$(RhinoHost)' == 'true'" />
+    <Import Project="libs/dotnet/rhino/*/buildTransitive/*.targets" Condition="'$(RhinoHost)' == 'true'" />
+    <Import Project=".config/dotnet/ClangSharp.targets" />
 </Project>

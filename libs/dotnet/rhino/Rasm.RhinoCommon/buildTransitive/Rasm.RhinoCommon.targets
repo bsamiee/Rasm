@@ -7,7 +7,7 @@
     </PropertyGroup>
 
     <PropertyGroup Label="Rhino Host Output">
-        <RhinoOutputKind Condition="'$(RhinoOutputKind)' == '' and '$(TargetExt)' == '.rhp'">PlugIn</RhinoOutputKind>
+        <RhinoOutputKind Condition="'$(RhinoOutputKind)' == '' and '$(PlugInId)' != ''">PlugIn</RhinoOutputKind>
         <_RhinoOutputKind Condition="'$(RhinoOutputKind)' != '' and '$(RhinoOutputKind)' != 'None'">$(RhinoOutputKind)</_RhinoOutputKind>
         <_IsRhinoPlugInOutput Condition="'$(_RhinoOutputKind)' == 'PlugIn'">true</_IsRhinoPlugInOutput>
         <_IsRhinoSkinOutput Condition="'$(_RhinoOutputKind)' == 'Skin'">true</_IsRhinoSkinOutput>

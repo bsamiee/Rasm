@@ -11,7 +11,7 @@
 
     <ItemGroup Label="Native Interface" Condition="'$(InterfaceLibrary)' != ''">
         <NativeLibrary Include="$(InterfaceLibrary)" />
-        <EmbeddedResource Include="$(NativeOutputRoot)xcode/$(InterfaceLibrary)/$(InterfaceLibrary).metallib" LogicalName="$(AssemblyName).metallib" WithCulture="false" Condition="'$(EmbedMetalLibrary)' != 'true' and $([MSBuild]::IsOSPlatform('OSX'))" />
+        <EmbeddedResource Include="$(NativeOutputRoot)xcode/$(InterfaceLibrary)/$(InterfaceLibrary).metallib" LogicalName="$(AssemblyName).metallib" WithCulture="false" Condition="'$(EmbedMetalLibrary)' == '' and $([MSBuild]::IsOSPlatform('OSX'))" />
     </ItemGroup>
 
     <ItemGroup Label="Image Records">
