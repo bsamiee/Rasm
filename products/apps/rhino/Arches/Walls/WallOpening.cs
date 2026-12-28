@@ -47,6 +47,9 @@ internal static class WallOpening {
     private static IO<Seq<(RhinoObject Owner, Arch State)>> Listing(RhinoDoc doc, Guid wall)
         => ArchObjects.Definition.States(doc).Read.Map(rows => rows.Filter(row => row.State.Walls.Exists(wall.Equals)).Strict());
 
+    private static bool Broken(RhinoDoc doc, Guid arch)
+        => Live(doc, arch).Exists(static owner => ArchObjects.Definition.HasState(owner) && ArchObjects.Definition.State(owner).IsFail);
+
     private static Seq<RhinoObject> CutBy(RhinoDoc doc, Guid owner, Arch arch)
         => arch.Walls.Choose(id => Live(doc, id)).Filter(wall => CutWall.Of(wall).Exists(cut =>
             cut.Cuts.Wall == wall.Id && cut.Cuts.Arches.Exists(held => held.Id == owner))).Strict();
@@ -153,7 +156,9 @@ internal static class WallOpening {
                    || WallFit.Around(wall, row.State).IsSome).Strict()
                from freed in listed.Filter(row => !held.Exists(kept => kept.Owner.Id == row.Owner.Id))
                    .IterM(row => Linked(doc, row.Owner, ids => ids.Filter(id => id != wall.Id)))
-               let arches = held.Map(static row => new CutArch(row.Owner.Id, row.State with { Wall = None, Walls = [] })).Strict()
+               let broken = cut.ToSeq().Bind(prior => prior.Cuts.Arches.Filter(known => Broken(doc, known.Id))
+                   .Map(known => known with { State = known.State.Moved(prior.Motion).IfFail(known.State) }))
+               let arches = (held.Map(static row => new CutArch(row.Owner.Id, row.State with { Wall = None, Walls = [] })) + broken).Strict()
                from written in cut.Match(
                    Some: prior => Renewed(prior, held.Map(static row => row.Owner).Strict(), arches),
                    None: () => arches.IsEmpty ? when(stored.IsSome, Written(doc, wall, static live => live, None)).As()
@@ -238,9 +243,11 @@ internal static class WallOpening {
                        : Linked(doc, owner, static _ => [])
                    from whole in Update(doc, state.Walls)
                    select unit,
-               None: () => IO.lift(() => Fault.Unless(CutWall.Of(found).IsSome, RhinoReason.Missing, target))
-                   >> Listing(doc, target).Bind(rows => rows.IterM(row => Linked(doc, row.Owner, held => held.Filter(id => id != target))))
-                   >> Update(doc, [target]))
+               None: () => from cut in IO.lift(() => CutWall.Of(found).ToFin(Fault.Of(RhinoReason.Missing, target)))
+                           from rows in Listing(doc, target)
+                           from freed in rows.IterM(row => Linked(doc, row.Owner, held => held.Filter(id => id != target)))
+                           from whole in Written(doc, found, _ => cut.Whole, None)
+                           select whole)
            select restored;
 
     // --- [COMMAND]

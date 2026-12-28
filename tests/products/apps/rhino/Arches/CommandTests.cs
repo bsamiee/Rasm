@@ -306,6 +306,31 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
     }
 
     [Fact]
+    public async Task AWallMovedAfterOneArchOfItsRowIsDeletedKeepsBothOpeningsUntilItIsRestored() {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        (Point3d first, Point3d second) = (new(3d, 1d, -1d), new(15d, 1d, -1d));
+        await RhinoHost.RunAsync(RhinoHost.Native(
+            from solid in use(static () => Brep.CreateFromBox(new BoundingBox(-10d, -1d, -2d, 22d, 10d, 0d)))
+            let wall = doc.Objects.AddBrep(solid)
+            from row in IO.lift(Springings.Semicircle.Rowed(new Arcade(2) { Piers = [2d] }))
+            from id in ArchObjects.Definition.Add(doc, row)
+            from opened in WallOpening.Open(doc, wall, [id])
+            let parts = ArchObjects.Definition.ObjectIds(Live(doc, id))
+            from chosen in Calls.Accepted(() => doc.Objects.Select(parts[^1]))
+            from deleted in Calls.Script(doc, "! _Delete")
+            from walled in Calls.Accepted(() => doc.Objects.Select(wall))
+            from moved in Calls.Script(doc, "! _Move w0,0,0 w3,0,0")
+            from kept in IO.lift(() => {
+                Assert.Null(doc.Objects.FindId(parts[^1]));
+                Assert.Equal((false, false), (Filled(doc, wall, first), Filled(doc, wall, second)));
+            })
+            from cleared in IO.lift(doc.Objects.UnselectAll)
+            from restored in (Macro.Of(WallOpening.Definition, ScriptWord.Create("Restore"), ScriptValue.Of(wall)) with { Scripted = true }).Run(doc)
+            from whole in IO.lift(() => Assert.Equal((true, true), (Filled(doc, wall, first), Filled(doc, wall, second))))
+            select whole));
+    }
+
+    [Fact]
     public async Task AWallOpeningCutsOnlyTheLeafTouchingTheArchAndRestoreRecoversBothLeaves() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         (Point3d atOpening, Point3d behindOpening) = (new(0d, 1d, -1d), new(0d, 1d, -11d));
@@ -349,6 +374,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             from placed in ArchObjects.Definition.FindAll(doc)
             from standing in IO.lift(() => {
                 Seq<Arch> bays = Assert.Single(placed).State.Stood;
+                Assert.All(ArchObjects.Definition.ObjectIds(placed[0].Owner), id => Assert.True(Live(doc, id).IsSelected(checkSubObjects: false) > 0));
                 Assert.Equal([2d, 5.5, 9d, 13d, 16.5, 20d, 24d], bays.Map(bay => double.Round(bay.Span.Start.X / metre, 6)));
                 Assert.All(bays, bay => Assert.Equal(3.2, bay.Top.Z / metre, 1e-6));
                 Assert.All(bays, bay => Assert.False(Filled(doc, wall, new Point3d(bay.Span.Frame.Origin.X, solid.GetBoundingBox(accurate: true).Center.Y, metre))));
