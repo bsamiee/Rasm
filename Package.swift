@@ -412,7 +412,7 @@ let layouts: [Target] = [
             "layers/indirect_light.metal", "luminance.metal", "particles/pieces.metal", "particles/populations.metal", "particles/ribbons.metal", "particles/splats.metal", "particles/sprites.json", "particles/sprites.metal", "sky/air.json", "sky/air.metal", "sky/aurora.metal",
             "sky/clouds.json", "sky/clouds.metal", "sky/fog.metal", "sky/halos.metal", "sky/lightning.json", "sky/lightning.metal", "sky/picture.metal", "sky/stars.json",
             "sky/stars.metal", "transitions/scene.metal", "transitions/shatter.metal", "volumes/fire.json", "volumes/fire.metal", "volumes/scene.json", "volumes/scene.metal",
-            "water/drops.json", "water/drops.metal", "water/precipitation.json", "water/precipitation.metal", "water/surface.metal"
+            "water/drops.json", "water/drops.metal", "water/precipitation.json", "water/precipitation.metal", "water/surface.json", "water/surface.metal"
         ],
         sources: [
             "ground/cover.cpp", "ground/weather.cpp", "layers/drawing.cpp", "layers/indirect_light.cpp", "particles/splats.cpp", "particles/sprites.cpp", "sky/aurora.cpp", "sky/clouds.cpp", "sky/ephemeris.cpp",
@@ -467,7 +467,7 @@ let layouts: [Target] = [
         "SimulationLayout", "libs/cpp/graphics/simulation", ["EffectsLayout", "SchedulingLayout", "ShadingLayout"],
         exclude: [
             "cells.metal", "fluids", "growth/reaction.metal", "growth/reaction.mm", "library.mm", "particles/forces.json", "particles/look.json", "particles/neighbors.metal",
-            "particles/sources.json", "particles/system.metal", "particles/system.mm", "potentials", "water/ocean.metal", "water/ocean.mm", "waves.metal", "waves.mm", "world.mm"
+            "particles/sources.json", "particles/system.metal", "particles/system.mm", "potentials", "water/ocean.json", "water/ocean.metal", "water/ocean.mm", "waves.metal", "waves.mm", "world.mm"
         ],
         sources: ["followed_rows.cpp", "growth/branching.cpp", "growth/reaction.cpp", "particles/look.cpp", "particles/neighbors.cpp", "particles/solver.cpp", "water/ocean.cpp", "waves.cpp"]),
     layout(
