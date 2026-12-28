@@ -42,6 +42,9 @@ public abstract record MaterialAppearance {
 
     public abstract MaterialAppearance Mapped(int channel, Option<UnitsNet.Length> width);
 
+    [Description("The projection of the height map and the appearance on a mesh with those coordinates in channel one. The span on the displacement texture is centered on the surface")]
+    public virtual Option<(TextureProjection Projection, MaterialAppearance Appearance)> OnDisplacedMesh() => None;
+
     public virtual Seq<IO<Material>> Simulated(RhinoDoc doc)
         => [Contents.Pending(Create(doc)).Bind(static content => Scopes.Acquired(Calls.Of(() => content.ToMaterial(RenderTexture.TextureGeneration.Allow)))).OnMainThread];
 

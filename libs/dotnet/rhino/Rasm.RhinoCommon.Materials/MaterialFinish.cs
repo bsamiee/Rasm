@@ -206,6 +206,9 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
             from written in raster.Archive(stream, placement: Some<MapPlacement>(new MapPlacement.Tile(Some(Width))))
             select written).Bracket().OffMainThread;
 
+    public override Option<(TextureProjection Projection, MaterialAppearance Appearance)> OnDisplacedMesh()
+        => Displacement ? Some<(TextureProjection, MaterialAppearance)>((Projected(Formed), this with { MappingChannel = 1, MappedScale = IsMapped ? MappedScale : 1d })) : None;
+
     public override Seq<IO<Material>> Simulated(RhinoDoc doc)
         => MaterialBake.Stages(this).Map(texels => MaterialBake.Of(this with { Texels = texels }, Some(doc)).Bind(bake => use(static () => new Material())
             .Bind(made => IO.lift(() => bake.Written(made, doc, this)).Map(_ => made)).OnMainThread)).Strict();

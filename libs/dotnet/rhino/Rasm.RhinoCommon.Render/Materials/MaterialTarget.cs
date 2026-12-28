@@ -24,6 +24,17 @@ public readonly record struct SurfaceTarget(Guid Object, ComponentIndex Face) {
         => component.ComponentIndexType is ComponentIndexType.BrepFace or ComponentIndexType.SubdFace
             or ComponentIndexType.ExtrusionWallSurface or ComponentIndexType.ExtrusionCapSurface;
 
+    internal static Seq<ComponentIndex> FacesOf(GeometryBase shape) => shape switch {
+        Brep brep => toSeq(brep.Faces).Map(static face => face.ComponentIndex()),
+        SubD subd => toSeq(subd.Faces).Map(static face => face.ComponentIndex()),
+        Extrusion extrusion => [
+            .. Enumerable.Range(0, extrusion.ProfileCount).Select(static index => new ComponentIndex(ComponentIndexType.ExtrusionWallSurface, index)),
+            .. Conversions.Present(extrusion.IsCappedAtBottom, new ComponentIndex(ComponentIndexType.ExtrusionCapSurface, 0)).ToSeq(),
+            .. Conversions.Present(extrusion.IsCappedAtTop, new ComponentIndex(ComponentIndexType.ExtrusionCapSurface, 1)).ToSeq(),
+        ],
+        _ => [],
+    };
+
     public static bool Accepts(RhinoObject found)
         => !found.IsLocked && !found.IsReference && !found.IsInstanceDefinitionGeometry
             && (found.ObjectType & (Shapes | ObjectType.InstanceReference)) is not ObjectType.None;
@@ -147,18 +158,12 @@ public closed record MaterialTarget {
                 bool worn = named || (source is ObjectMaterialSource.MaterialFromObject ? Materials.Contains(row) : Layers.Contains(layer));
                 return (worn, faces(placed.Object)) switch {
                     (true, (_, [])) => Some(new ReachedSurface(placed, [])),
-                    (true, (_, var kept)) => Parted(placed, Every(placed.Object.Geometry).Filter(part => !kept.Exists(held => held == part)).Strict()),
+                    (true, (_, var kept)) => Parted(placed, SurfaceTarget.FacesOf(placed.Object.Geometry).Filter(part => !kept.Exists(held => held == part)).Strict()),
                     (false, (var chosen, _)) => Parted(placed, chosen),
                 };
             };
 
             static Option<ReachedSurface> Parted(PlacedObject placed, Seq<ComponentIndex> parts) => Conversions.Present(!parts.IsEmpty, new ReachedSurface(placed, parts));
-
-            static Seq<ComponentIndex> Every(GeometryBase shape) => shape switch {
-                Brep brep => toSeq(brep.Faces).Map(static face => face.ComponentIndex()),
-                SubD subd => toSeq(subd.Faces).Map(static face => face.ComponentIndex()),
-                _ => [],
-            };
         }
     }
 
