@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Globalization;
+using System.Numerics;
 using Rasm.Drafting.Linework;
 using Rasm.Drafting.Materials;
 using Rasm.Drafting.Sheets;
@@ -144,6 +145,52 @@ public sealed record StyleMetrics {
                     toSeq(Enumerable.Range(0, divisions)).Filter(int.IsEvenInteger).Map<(HatchFill, Seq<(UnitsNet.Length X, UnitsNet.Length Y)>)>(at => (
                         HatchFill.Tinted.Solid, new SheetBounds(step * at, UnitsNet.Length.Zero, step * (at + 1), height).Outline)));
             }).As();
+
+    [Description("A dimension between two points on paper, its line at a distance to the left of the way from the first to the second. Its text stands level, over a line that lies and beside one that climbs")]
+    public DrawingMarks Dimension(
+        (UnitsNet.Length X, UnitsNet.Length Y) from, (UnitsNet.Length X, UnitsNet.Length Y) to, UnitsNet.Length offset, string text)
+        => Between(from, to, (start, end, along) => {
+            double distance = double.Abs(offset.Millimeters.ToDouble());
+            Complex away = Complex.ImaginaryOne * along * (offset < UnitsNet.Length.Zero ? -1d : 1d);
+            (bool outside, _, _, _, UnitsNet.Length tail) = PlaceDimension(
+                Scale.ToModel(UnitsNet.Length.FromMillimeters(Complex.Abs(end - start))), (UnitsNet.Length.Zero, Height), Angle.FromRadians(along.Phase), ReadingDirection.Unidirectional);
+            (Complex first, Complex last, Complex beyond) = (start + away * distance, end + away * distance, along * tail.Millimeters.ToDouble());
+            return new DrawingMarks(Seq((At: start, Line: first), (At: end, Line: last)).Map(row => Stroked(
+                    row.At + away * double.Min(distance, Dimensions.ExtensionOffset.Millimeters.ToDouble()), row.Line + away * Dimensions.ExtensionOverrun.Millimeters.ToDouble())))
+                + Lined(first - beyond, last + beyond, away, text)
+                + Ended(Dimensions.Start, first, outside ? -along : along) + Ended(Dimensions.End, last, outside ? along : -along);
+        });
+
+    [Description("A radius from its center to the curve, with the arrow on the curve")]
+    public DrawingMarks Radius((UnitsNet.Length X, UnitsNet.Length Y) center, (UnitsNet.Length X, UnitsNet.Length Y) to, string text)
+        => Between(center, to, (start, end, along) => Lined(start, end, Complex.ImaginaryOne * along * double.CopySign(1d, along.Real), text) + Ended(Dimensions.End, end, -along));
+
+    private static DrawingMarks Between(
+        (UnitsNet.Length X, UnitsNet.Length Y) from, (UnitsNet.Length X, UnitsNet.Length Y) to, Func<Complex, Complex, Complex, DrawingMarks> drawn) {
+        (Complex start, Complex end) = (HatchFill.Millimeters(from), HatchFill.Millimeters(to));
+        return Complex.Abs(end - start) is > 0d and var span ? drawn(start, end, (end - start) / span) : new();
+    }
+
+    private DrawingMarks Lined(Complex from, Complex to, Complex away, string text) {
+        double gap = Dimensions.TextGap.Millimeters.ToDouble();
+        bool lies = double.Abs(away.Imaginary) >= double.Abs(away.Real);
+        Complex at = (from + to) / 2d + (lies ? away * double.Sign(away.Imaginary) * (Height.Millimeters.ToDouble() / 2d + gap) : away * 2d * gap);
+        return new([Stroked(from, to)], [(text, OnPaper(at), Height, lies ? LabelAnchor.Center : away.Real < 0d ? LabelAnchor.Right : LabelAnchor.Left)]);
+    }
+
+    private DrawingMarks Ended(Terminator end, Complex at, Complex inward) {
+        Complex size = inward * end.Length(Height).Millimeters.ToDouble();
+        (Seq<Complex> outline, bool filled) = end.Shape switch {
+            TerminatorShape.Circle circle => (toSeq(Range(0, 25)).Map(step => at + size * Complex.FromPolarCoordinates(circle.Radius, double.Tau * step / 24d)), circle.Filled),
+            TerminatorShape.Path path => (path.Vertices.Map(vertex => at + size * new Complex(vertex.Along, vertex.Across)), path.Filled),
+        };
+        Seq<(UnitsNet.Length X, UnitsNet.Length Y)> drawn = outline.Map(OnPaper).Strict();
+        return filled ? new(Fills: [(HatchFill.Tinted.Solid, drawn[0] == drawn[^1] ? drawn : drawn.Add(drawn[0]))]) : new([(Lines.Stroke(LineRole.Dimension), drawn)]);
+    }
+
+    private (StrokeStyle, Seq<(UnitsNet.Length X, UnitsNet.Length Y)>) Stroked(Complex from, Complex to) => (Lines.Stroke(LineRole.Dimension), [OnPaper(from), OnPaper(to)]);
+
+    private static (UnitsNet.Length X, UnitsNet.Length Y) OnPaper(Complex millimeters) => (UnitsNet.Length.FromMillimeters(millimeters.Real), UnitsNet.Length.FromMillimeters(millimeters.Imaginary));
 
     // --- [PLACEMENT]
 

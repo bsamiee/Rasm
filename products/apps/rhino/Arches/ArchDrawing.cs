@@ -1,0 +1,173 @@
+using System.ComponentModel.DataAnnotations;
+using System.Numerics;
+using Arches.Viewport;
+using Arches.Viewport.Drawing;
+using Arches.Walls;
+using Rasm.Drafting;
+using Rasm.Drafting.Annotation;
+using Rasm.Drafting.Linework;
+using Rasm.Drafting.Sheets;
+using Rasm.Editing;
+using Rasm.Geometry.Curves;
+using Rasm.Masonry;
+using Rasm.RhinoCommon.Commands;
+using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Objects;
+using Rasm.RhinoCommon.Documents.Tables;
+using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Modeling.Placement;
+using Rasm.RhinoCommon.UI;
+using Rasm.RhinoCommon.UI.Notices;
+using Rasm.RhinoCommon.Viewport;
+using Rasm.RhinoCommon.Viewport.Pages;
+using Rhino;
+using Rhino.Display;
+using Rhino.DocObjects;
+
+namespace Arches;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+internal sealed record DrawingOutput([property: Display(Name = "Scale 1 to"), Range(1, 1_000)] int Scale = 50);
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+internal static class ArchDrawing {
+    private const string LayerName = "Setting out";
+
+    public static CommandDefinition Definition { get; } = CommandDefinition.Of(nameof(ArchDrawing), new DrawingOutput(), static (run, output) =>
+        from ids in run.Ask(ArchEditing.Arches(run))
+        from asked in output.Read
+        from scale in IO.lift(DrawingScale.FromTerms(1, asked.Scale))
+        from units in DocumentUnits.Read(run.Document)
+        from sheets in run.Commit("Draw arches on a sheet", ids.MapM(id => Drawn(run.Document, units, scale, id)))
+        from told in Notice.Tell(LocalText.Of("On the layout {0} at {1}. Run the command again after a change", string.Join(", ", sheets.Map(static name => (string)name)), scale).Local)
+        select unit) with {
+        Presentation = new(nameof(ArchDrawing)) {
+            Caption = "Drawing", Help = "Put arches on a sheet to scale, with centers, radii and course heights", Icon = ArchesPlugIn.Icon("Drawing"),
+        },
+    };
+
+    private static IO<LayoutName> Drawn(RhinoDoc doc, DocumentUnits units, DrawingScale scale, Guid id) {
+        string key = $"{nameof(Arch)} {id:N}";
+        return from arch in IO.lift(() => Conversions.Required(doc.Objects.FindId(id), subject: id).Bind(static owner => ArchObjects.Definition.State(owner))
+                   .Map(held => WallOpening.Current(doc, id, held))).OnMainThread
+               from laid in IO.lift(() => Laid(units, scale, arch))
+               from earlier in ObjectTarget.UserString(key).In(doc)
+               from name in IO.lift(() => LayoutName.Validated(earlier.Choose(mark => Optional(doc.Views.Find(mark.Attributes.ViewportId) as RhinoPageView)).Head
+                   .Map(static page => page.PageName).IfNone(() => ArchEditing.Free(LocalText.Of(ArchState.Titled(arch.Shape)).Local,
+                       taken => doc.Views.GetPageViews().Any(page => StringComparer.OrdinalIgnoreCase.Equals(page.PageName, taken)))))).OnMainThread
+               from layer in Layers.Table.Put(doc, LayerName, [])
+               from lettering in DimensionStyles.Table.Current(doc)
+               let style = new MarkStyle(layer.Id, lettering.Id)
+               from page in Layouts.Ensure(doc, new LayoutSource.Created(new LayoutSheet(name, laid.Sheet, None, Some(style), None)))
+               from drawn in Layouts.Draw(doc, laid.Marks, style with { Key = key }, Some(page))
+               from shown in Viewports.Focus(doc).Write(page.MainViewport.Id)
+               select name;
+    }
+
+    // --- [SHEET]
+
+    private static Fin<(Sheet Sheet, DrawingMarks Marks)> Laid(DocumentUnits units, DrawingScale scale, Arch arch) {
+        DraftingConvention practice = units.Length.IsKnownUnitSystem(out UnitSystem system) && system is UnitSystem.Inches or UnitSystem.Feet ? DraftingConvention.Ncs : DraftingConvention.Iso;
+        return toSeq(practice.Sizes.OrderBy(static size => size.Area)).Choose(size => {
+            StyleMetrics style = new(size, scale, practice);
+            DrawingMarks marks = Elevations(units, style, arch);
+            return from box in marks.Bounds
+                   from sheet in Seq(SheetOrientation.Landscape, SheetOrientation.Portrait).Map(way => new Sheet(size, way, practice))
+                       .Find(sheet => box.Width <= sheet.DrawingSpace.Width && box.Height + 4 * style.TitleHeight <= sheet.DrawingSpace.Height)
+                   let space = sheet.DrawingSpace
+                   select (Sheet: sheet, Marks: marks.Moved(space.Center.X - box.Center.X, space.Center.Y - box.Center.Y) + new DrawingMarks(Labels: [(
+                       LocalText.Of("Scale {0}", practice.Scales.Notation(scale).IfNone(scale.ToString)).Local,
+                       (space.Right - style.TitleHeight, space.Bottom + style.TitleHeight), style.TitleHeight, LabelAnchor.Right)]));
+        }).Head.ToFin(Fault.Of(ArchReason.SheetSmall, scale));
+    }
+
+    private static DrawingMarks Elevations(DocumentUnits units, StyleMetrics style, Arch arch)
+        => toSeq(arch.Stood.GroupBy(bay => (bay.Shape, bay.Ring, bay.Stilt, Span: units.Format(bay.Length))))
+            .Map(alike => Elevation(units, style, alike.First(), alike.Count()))
+            .Fold(new DrawingMarks(), (row, next) => (from before in row.Bounds
+                                                      from own in next.Bounds
+                                                      select row + next.Moved(before.Right - own.Left + 4 * style.TitleHeight, UnitsNet.Length.Zero)).IfNone(next));
+
+    // --- [ELEVATION]
+
+    private static DrawingMarks Elevation(DocumentUnits units, StyleMetrics style, Arch arch, int count) {
+        double size = style.Scale.ToPaper(Quantities.From(arch.Length, units.Length)).Millimeters.ToDouble();
+        (double turn, double letter) = (double.CopySign(1d, arch.Shape.Rise), style.Height.Millimeters.ToDouble() / size);
+        UnitsNet.Length first = style.Dimensions.FirstOffset;
+        Seq<Complex> contour = arch.Contour.Map(at => at.ToComplex(arch.Facing) / arch.Length).Strict();
+        double edge = contour.Map(static at => double.Abs(at.Real)).Max(0.5d);
+        double top = contour.Map(static at => at.Imaginary).Max(0d);
+        Seq<Mark> marks = arch.Shape.Marks(arch.Section);
+        Seq<CompassStroke> strokes = arch.Shape.Compass().Filter(static stroke => !stroke.Arc.IsLine).Strict();
+        Seq<(Complex At, string Named)> centers = toSeq((strokes.Filter(static stroke => stroke.CenterInReach).Map(stroke => (At: stroke.Arc.Center, Named: Said(stroke.Arc.Radius)))
+            + marks.Choose(static mark => mark is Mark.Point { At: var at } ? mark.Subject.Map(subject => (At: at, Named: LocalText.Of(GuideDrawing.Said(subject)).Local)) : None))
+            .DistinctBy(static center => center.At)).Strict();
+
+        Seq<double> levels = toSeq(Seq(arch.Floor, 0d, arch.Shape.Profile.Rise, top).Order());
+        DrawingMarks drawn = new DrawingMarks([
+                .. ArchStone.Shown(arch).Map(stone => Line(LineRole.MaterialBoundary, stone.Face.Add(stone.Face[0]))),
+                Line(LineRole.Outline, contour),
+                Line(LineRole.Center, [new(-edge - letter, 0d), new(edge + letter, 0d)]),
+                Line(LineRole.Center, [new(0d, arch.Floor), new(0d, top + letter)]),
+                .. marks.Filter(static mark => !mark.Minor).Bind(Guides),
+                .. centers.Bind(static center => Sides(center.At)).Bind(at => Seq(
+                    Line(LineRole.Dimension, [at - letter, at + letter]), Line(LineRole.Dimension, [at - letter * Complex.ImaginaryOne, at + letter * Complex.ImaginaryOne]))),
+            ], centers.Map((center, index) => Sides(center.At).Map(at => (Numbered(index), Placed(at + new Complex(letter, turn * letter)), style.Height, LabelAnchor.Left))).Flatten())
+            + Joined(strokes.Filter(static stroke => stroke.Enclosing || !stroke.FrontEnds.IsEmpty).Map(stroke => {
+                Complex middle = stroke.Arc.At(0.5d);
+                return style.Radius(Placed(stroke.CenterInReach ? stroke.Arc.Center : middle + 0.4d * (stroke.Arc.Center - middle) / stroke.Arc.Radius), Placed(middle), $"R {Said(stroke.Arc.Radius)}");
+            }))
+            + Joined(levels.Zip(levels.Tail).Filter(static pair => pair.Second - pair.First > ArchProfile.Tolerance)
+                .Map(pair => style.Dimension(Placed(new(edge, pair.Second)), Placed(new(edge, pair.First)), first * turn, Said(pair.Second - pair.First))))
+            + style.Dimension(Placed(new(-0.5d, arch.Floor)), Placed(new(0.5d, arch.Floor)), first * -turn, Said(1d))
+            + Courses();
+        return drawn.Bounds.Map(box => drawn + Described(box)).IfNone(drawn);
+
+        string Said(double share) => units.Format(share * arch.Length);
+
+        string Numbered(int index) => LocalText.Culture.Figure(index + 1);
+
+        (UnitsNet.Length X, UnitsNet.Length Y) Placed(Complex at)
+            => (UnitsNet.Length.FromMillimeters(size * at.Real), UnitsNet.Length.FromMillimeters(size * turn * (at.Imaginary - arch.Floor)));
+
+        (StrokeStyle Style, Seq<(UnitsNet.Length X, UnitsNet.Length Y)> Points) Line(LineRole role, Seq<Complex> points) => (style.Lines.Stroke(role), points.Map(Placed).Strict());
+
+        Seq<(StrokeStyle Style, Seq<(UnitsNet.Length X, UnitsNet.Length Y)> Points)> Guides(Mark mark)
+            => mark is Mark.Trace { Through: var points } ? (mark.Whole ? Seq(1d) : Seq(1d, -1d)).Map(side => Line(mark.Line switch {
+                MarkLine.Struck => LineRole.Dimension,
+                MarkLine.Guide => LineRole.Hidden,
+                MarkLine.Extension => LineRole.Phantom,
+                MarkLine.Chain => LineRole.Excluded,
+            }, points.Map(at => GuideDrawing.Reflect(at, side)))) : [];
+
+        DrawingMarks Courses() {
+            Seq<double> beds = toSeq((ArchStone.Shown(arch).Filter(static stone => stone.Unit.Kind == UnitKind.Jamb).Map(static stone => stone.Face.Map(static at => at.Imaginary).Max(double.NegativeInfinity))
+                + arch.Section.Map(static section => section.Beds.Filter(static along => along <= 1d).Map(along => section.Inner(along).Imaginary)).IfNone([]))
+                .Filter(at => at - arch.Floor > ArchProfile.Tolerance).Distinct().Order()).Strict();
+            double rod = -edge - first.Millimeters.ToDouble() / size;
+            return beds.Last.Map(last => new DrawingMarks(
+                Line(LineRole.Dimension, [new(rod, arch.Floor), new(rod, last)]).Cons(arch.Floor.Cons(beds).Map(at => Line(LineRole.Dimension, [new(rod - letter, at), new(rod, at)]))),
+                beds.Fold(Seq<double>(), (named, at) => named.Last.ForAll(before => at - before >= 1.4d * letter) ? named.Add(at) : named)
+                    .Map(at => (Said(at - arch.Floor), Placed(new(rod - 1.5d * letter, at)), style.Height, LabelAnchor.Right))
+                    .Add((LocalText.Of("Heights of the beds").Local, Placed(new(rod, last + 2d * letter)), style.Height, LabelAnchor.Right)))).IfNone(new DrawingMarks());
+        }
+
+        DrawingMarks Described(SheetBounds box) {
+            Seq<Seq<string>> rows = arch.Ring.Map(ring => Seq(LocalText.Of("{0} stones, {1} deep into the wall", LocalText.Culture.Figure(ring.Count), units.Format(ring.Depth)).Local)
+                    + (ring.Joint > 0d ? Seq(LocalText.Of("Joints of {0}", units.Format(ring.Joint)).Local) : [])).IfNone([])
+                .Add(LocalText.Of(count is 1 ? "One arch" : "{0} arches alike", LocalText.Culture.Figure(count)).Local).Map(static line => Seq(line))
+                + (centers.IsEmpty ? [] : Seq("Center", "Radius", "From the middle", "Above the springing").Map(static heading => LocalText.Of(heading).Local)
+                    .Cons(centers.Map((center, index) => Seq(Numbered(index), center.Named, Said(double.Abs(center.At.Real)), Said(center.At.Imaginary)))));
+            UnitsNet.Length under = box.Bottom - 2 * style.TitleHeight;
+            return new(Labels: (LocalText.Of(ArchState.Titled(arch.Shape)).Local, (box.Left, under), style.TitleHeight, LabelAnchor.Left).Cons(rows.Map((row, line) => row.Zip(Seq(0, 7, 16, 28))
+                .Map(cell => (cell.First, (box.Left + cell.Second * style.Height, under - style.TitleHeight - (line + 1) * style.BaselineSpacing), style.Height, LabelAnchor.Left))).Flatten()));
+        }
+    }
+
+    private static Seq<Complex> Sides(Complex at) => GuideDrawing.OnAxis(at) ? [at] : [at, GuideDrawing.Reflect(at, -1d)];
+
+    private static DrawingMarks Joined(Seq<DrawingMarks> parts) => parts.Fold(new DrawingMarks(), static (held, next) => held + next);
+}

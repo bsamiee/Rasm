@@ -125,7 +125,7 @@ internal static class GuideDrawing {
                 length.Map(held => Readout.Of($"{text} {Readout.Length(held * arch.Length)}")).IfNone(text), at)).IfNone(Widget.Empty);
     }
 
-    private static string Said(MarkSubject subject)
+    internal static string Said(MarkSubject subject)
         => subject switch {
             MarkSubject.CenterDepth => "Center below the springing",
             MarkSubject.CenterInside => "Inside",

@@ -25,7 +25,7 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
         [ArchFamily.ThreeCentered, ArchFamily.FourCentered], [ArchFamily.Persian, ArchFamily.Kalil], [ArchFamily.Multifoil, ArchFamily.Catenary, ArchFamily.Flat],
     ];
 
-    private static readonly Seq<CommandDefinition> s_actions = [ArchEditing.Thrust, WallOpening.Definition, ArchEditing.Stones];
+    private static readonly Seq<CommandDefinition> s_actions = [ArchEditing.Thrust, WallOpening.Definition, ArchEditing.Stones, ArchDrawing.Definition];
 
     private static readonly CommandItem<Macro> s_edit = ArchPlacement.Definition.Item(MacroStep.Word(nameof(ArchEditing.Edit))) with {
         Presentation = new(nameof(ArchEditing.Edit)) { Help = "Edit arches by typing their values", Icon = Icon(nameof(ArchEditing.Edit)) },
