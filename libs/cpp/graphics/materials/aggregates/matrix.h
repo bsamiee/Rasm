@@ -49,7 +49,7 @@ typedef struct ROLE(finish, 0.05F) material_spots {
     packed_float3 dark COLOR("Color of the darkest spot, linear Rec.709");
     float metalness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a spot that reflects as metal in the color of the palest");
     float opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the ground a spot hides, 0 leaving its relief alone");
-    float opening PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the solid ground a spot opens to liquids");
+    float opening PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the solid ground a spot opens to liquids, a pit as deep as it goes");
     float size PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Diameter of the largest spot across the way it ran") USUAL(0.0003F, 0.006F);
     float share PARAMETER(parameter_unit_one, 0.0F, 0.9F, "Area all of them take") USUAL(0.0F, 0.6F);
     float relief PARAMETER(parameter_unit_one, -2.0F, 2.0F, "Rise of a spot over its radius, a pit below 0") USUAL(-0.6F, 0.6F);
@@ -153,12 +153,18 @@ typedef struct ROLE(substance, 0.1F) material_matrix {
     const auto spotted = [&] {
         const Spot_sample found = scattered();
         const Dual<2> area = found.cover * retained;
+        const Dual<2> rise = found.rise * retained * amplitude;
+        const Dual<2> opened = area * opening;
+        const Dual<2> pores = mix(held.pores, 1.0F, opened);
+        const auto pitted = [&] { return safe_div(held.pore_depth * held.pores * (1.0F - opened) + max(-rise, 0.0F) * opening, pores); };
         const float hidden = area.value * opacity;
         const float3 tint = metal::mix(float3(dark), float3(color), safe_div(found.tone, found.cover.value));
         const auto spot = with<&metal_surface_properties::base, &metal_surface_properties::conductor, &metal_surface_properties::edge, &metal_surface_properties::roughness>(
             held.surface, float4(tint, 1.0F), float4(tint, metalness), float3(1.0F), roughness);
-        return held.with<&Surface_state::surface, &Surface_state::pores>(hidden > 0.0F ? phase_mixed(held.surface, spot, hidden) : held.surface, mix(held.pores, 1.0F, area * opening))
-            .raised(found.rise * retained * amplitude);
+        return held
+            .with<&Surface_state::surface, &Surface_state::pores, &Surface_state::pore_depth>(
+                hidden > 0.0F ? phase_mixed(held.surface, spot, hidden) : held.surface, pores, relief < 0.0F ? pitted() : held.pore_depth)
+            .raised(rise);
     };
     return share * size * retained.value > 0.0F ? spotted() : held;
 }
