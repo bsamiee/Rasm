@@ -1,170 +1,228 @@
-"""Minimum-cost seam cuts, cross-seam datum leveling and feathered correspondences."""
+"""Least visible lines along which one patch meets another."""
 
-from collections.abc import Iterator
-from itertools import pairwise
+from collections.abc import Sequence
 import math
+from typing import Self
 
 import msgspec
 import numpy
 from numpy.typing import NDArray
-from scipy.ndimage import distance_transform_edt
+from scipy.ndimage import binary_dilation, binary_erosion
 from scipy.sparse import coo_array
 from scipy.sparse.csgraph import breadth_first_order, maximum_flow
-from scipy.sparse.linalg import lsmr
 
-from rasm.textures.synthesis.exemplars import Captured, FloatPlane, Indices, Mask, Phase, Placement
-from rasm.textures.synthesis.plans import PatchPlan
-from rasm.textures.synthesis.sampling import FieldSampler, footprint_kernel, owner_groups, periodic_repeats, pixel_batches, pixel_grid, unravel_2d
+from rasm.textures.materials.listing import Plane
+from rasm.textures.synthesis.placements import Grid, Placement
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+type Costs = NDArray[numpy.float32 | numpy.float64]
+
+
+class Seams(msgspec.Struct, frozen=True, eq=False):
+    """Neighboring texels two patches meet between, the first above or to the left of the second."""
+
+    rows: NDArray[numpy.intp]
+    columns: NDArray[numpy.intp]
+    patches: NDArray[numpy.int32]
+
+    @classmethod
+    def of(cls, owners: NDArray[numpy.int32], /) -> Self:
+        """Finds every meeting of two patches on a target that repeats. `rows`, `columns` and `patches` hold both sides as columns."""
+
+        def across(axis: int, /) -> tuple[NDArray[numpy.intp], NDArray[numpy.intp], NDArray[numpy.int32]]:
+            following = numpy.roll(owners, -1, axis=axis)
+            rows, columns = ((owners != following) & (owners >= 0) & (following >= 0)).nonzero()
+            others = (rows + (axis == 0)) % owners.shape[0], (columns + (axis == 1)) % owners.shape[1]
+            return numpy.stack((rows, others[0]), axis=1), numpy.stack((columns, others[1]), axis=1), numpy.stack((owners[rows, columns], following[rows, columns]), axis=1)
+
+        below, right = across(0), across(1)
+        return cls(numpy.concatenate((below[0], right[0])), numpy.concatenate((below[1], right[1])), numpy.concatenate((below[2], right[2])))
+
+    def grouped(self) -> list[tuple[tuple[int, int], NDArray[numpy.intp]]]:
+        """Meetings of each two patches together, the lower patch named first."""
+        low, high = self.patches.min(axis=1), self.patches.max(axis=1)
+        order = numpy.lexsort((high, low))
+        breaks = numpy.flatnonzero((numpy.diff(low[order]) != 0) | (numpy.diff(high[order]) != 0)) + 1
+        return [((int(low[part[0]]), int(high[part[0]])), part) for part in numpy.split(order, breaks) if len(part)]
+
+
+class Patchwork(msgspec.Struct, frozen=True, eq=False):
+    """Exemplars at one pitch with the patches laid from them on a target of one period."""
+
+    grids: tuple[Grid, ...]
+    placements: tuple[Placement, ...]
+    pitch: float
+    period: tuple[float, float]
+
+    def under(self, patch: int, rows: NDArray[numpy.intp], columns: NDArray[numpy.intp], shift: Sequence[int] = (0, 0), /) -> tuple[Plane, NDArray[numpy.bool]]:
+        """Features one patch holds at texels of the target, and which of them it may show."""
+        placement = self.placements[patch]
+        return self.grids[placement.source].under(placement.located(rows, columns, self.pitch, self.period) + numpy.asarray(shift)[:, None])
+
+    def aligned(self, owners: NDArray[numpy.int32], fixed: frozenset[int], generator: numpy.random.Generator, /, *, relief: bool) -> Self:
+        """Slides each patch by at most one texel to where it agrees best with those it meets."""
+        seams = Seams.of(owners)
+        rows, columns = seams.rows.T.ravel(), seams.columns.T.ravel()
+        sides = numpy.concatenate((seams.patches, seams.patches))
+        order = numpy.argsort(numpy.concatenate((sides[:, 0], sides[:, 1])), stable=True)
+        starts = numpy.searchsorted(numpy.concatenate((sides[:, 0], sides[:, 1]))[order], numpy.arange(len(self.placements) + 1))
+        steps = sorted(((down, across) for down in (-1, 0, 1) for across in (-1, 0, 1)), key=lambda step: abs(step[0]) + abs(step[1]))
+
+        def slid(held: Self, patch: int, /) -> Self:
+            around = order[starts[patch] : starts[patch + 1]]
+            if patch in fixed or not len(around):
+                return held
+            chosen = generator.choice(around, 1500, replace=False) if len(around) > 1500 else around
+            texel, second = chosen % len(rows), chosen >= len(rows)
+            other = numpy.where(second, sides[texel, 0], sides[texel, 1])
+            theirs, shown = numpy.zeros((len(texel), held.grids[0].values.shape[2]), numpy.float32), numpy.zeros(len(texel), numpy.bool)
+            for neighbor in numpy.unique(other).tolist():
+                here = other == neighbor
+                theirs[here], shown[here] = held.under(neighbor, rows[texel[here]], columns[texel[here]])
+
+            def apart(step: tuple[int, int], /) -> float:
+                own, usable = held.under(patch, rows[texel], columns[texel], step)
+                both = usable & shown
+                difference = (own - theirs)[both]
+                leveled = difference - numpy.median(difference, axis=0) * (numpy.arange(difference.shape[1]) < relief) if both.any() else difference
+                return (float(numpy.linalg.norm(leveled, axis=1).sum()) + 4.0 * float((~both).sum())) / len(both)
+
+            down, across = min(steps, key=apart)
+            before = held.placements[patch]
+            after = msgspec.structs.replace(before, of=(before.of[0] + across * self.pitch, before.of[1] + down * self.pitch))
+            return msgspec.structs.replace(held, placements=(*held.placements[:patch], after, *held.placements[patch + 1 :]))
+
+        held = self
+        for patch in range(len(self.placements)):
+            held = slid(held, patch)
+        return held
+
+    def raised(self, owners: NDArray[numpy.int32], fixed: frozenset[int], /) -> NDArray[numpy.float64]:
+        """Finds what to add to the first feature of each patch so that neighbors meet at one level."""
+        seams = Seams.of(owners)
+
+        def step(first: int, second: int, part: NDArray[numpy.intp], /) -> tuple[float, float]:
+            sides = [self.under(patch, seams.rows[part].ravel(), seams.columns[part].ravel()) for patch in (first, second)]
+            both = sides[0][1] & sides[1][1]
+            return (float(numpy.median((sides[0][0] - sides[1][0])[both, 0])), math.sqrt(both.sum())) if both.any() else (0.0, 0.0)
+
+        pairs = seams.grouped()
+        steps = [step(first, second, part) for (first, second), part in pairs]
+        count = len(self.placements)
+        system = numpy.zeros((len(pairs) + count, count))
+        across = numpy.arange(len(pairs))
+        weights = numpy.asarray([weight for _, weight in steps])
+        system[across, [first for (first, _), _ in pairs]], system[across, [second for (_, second), _ in pairs]] = -weights, weights
+        system[len(pairs) + numpy.arange(count), numpy.arange(count)] = numpy.where(numpy.isin(numpy.arange(count), sorted(fixed)), 1e6, 1e-3)
+        aims = numpy.concatenate(([offset * weight for offset, weight in steps], numpy.zeros(count)))
+        return numpy.asarray(numpy.linalg.lstsq(system, aims)[0], numpy.float64)
+
+    def traced(self, owners: NDArray[numpy.int32], fixed: NDArray[numpy.bool], /, *, relief: bool, reach: int = 3) -> NDArray[numpy.int32]:
+        """Moves each seam by up to `reach` texels to where the two patches it joins differ least."""
+        shape = owners.shape
+        seams = Seams.of(owners)
+        disk = numpy.asarray([(down, across) for down in range(-reach, reach + 1) for across in range(-reach, reach + 1) if down**2 + across**2 <= reach**2])
+        found = owners.copy()
+        for (first, second), part in seams.grouped():
+            down = (seams.rows[part, :1] + disk[:, 0]) % shape[0]
+            across = (seams.columns[part, :1] + disk[:, 1]) % shape[1]
+            band = numpy.unique(down * shape[1] + across)
+            rows, columns = numpy.divmod(band, shape[1])
+            inside = ((owners[rows, columns] == first) | (owners[rows, columns] == second)) & ~fixed[rows, columns]
+            band, rows, columns = band[inside], rows[inside], columns[inside]
+            if not len(band):
+                continue
+            here = found[rows, columns] == second
+            (one, one_held), (two, two_held) = self.under(first, rows, columns), self.under(second, rows, columns)
+            both = one_held & two_held
+            difference = one - two
+            difference[:, :relief] -= numpy.median(difference[both, :relief], axis=0) if both.any() else 0.0
+            cost = numpy.where(both, numpy.linalg.norm(difference, axis=1), 4.0)
+
+            def beside(down: int, across: int, /) -> NDArray[numpy.intp]:
+                following = (rows + down) % shape[0] * shape[1] + (columns + across) % shape[1]
+                place = numpy.minimum(numpy.searchsorted(band, following), len(band) - 1)
+                return numpy.where(band[place] == following, place, -1)
+
+            below, right, above, left = beside(1, 0), beside(0, 1), beside(-1, 0), beside(0, -1)
+            rim = (numpy.stack((below, right, above, left)) < 0).any(axis=0)
+            ends = numpy.concatenate((below, right))
+            begins = numpy.tile(numpy.arange(len(band)), 2)[ends >= 0]
+            ends = ends[ends >= 0]
+            steps = cost[begins] + cost[ends]
+            new, old = (rim & here) | ~one_held, (rim & ~here) | ~two_held
+            taken = cut(new & two_held, old & ~new, begins, ends, numpy.zeros_like(steps), steps, steps, numpy.zeros(len(band)))
+            found[rows, columns] = numpy.where(taken, second, first)
+        return found
+
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def cut(
-    fixed: NDArray[numpy.int8],
-    error: FloatPlane,
-    preference: FloatPlane,
-    step: NDArray[numpy.float64],
-    *,
-    periodic: tuple[bool, bool] = (False, False),
-    old_seams: tuple[FloatPlane, FloatPlane] | None = None,
-) -> Mask:
-    """Cuts measured transitions with the cost of retaining previously cut edges."""
-    free = fixed == 0
-    source = int(numpy.count_nonzero(free))
-    if source == 0:
-        return numpy.equal(fixed, 1)
-    sink = source + 1
-    index = numpy.where(fixed == 1, source, sink).astype(numpy.int32)
-    index[free] = numpy.arange(source, dtype=numpy.int32)
-    unary = numpy.zeros(source + 2)
-    unary[:source] = preference[free] / math.sqrt(fixed.size)
+    new: NDArray[numpy.bool], old: NDArray[numpy.bool], begins: NDArray[numpy.intp], ends: NDArray[numpy.intp], kept: Costs, entering: Costs, leaving: Costs, lean: Costs, /
+) -> NDArray[numpy.bool]:
+    """Finds the texels a new patch takes so that everything it costs is least.
 
-    def edges(axis: int, length: float) -> tuple[NDArray[numpy.int32], NDArray[numpy.int32], FloatPlane]:
-        nodes, labels, costs = (numpy.moveaxis(plane, axis, 0) for plane in (index, fixed, error))
-        right_nodes, right_labels, right_costs = (numpy.roll(plane, -1, axis=0) for plane in (nodes, labels, costs))
-        span = numpy.s_[:] if periodic[axis] else numpy.s_[:-1]
-        left, right = nodes[span], right_nodes[span]
-        present = (left != right) & ((left < source) | (right < source)) & (labels[span] != -2) & (right_labels[span] != -2)
-        left, right = left[present], right[present]
-        mixed = (costs[span] + right_costs[span])[present] * length
-        retained = 0.0 if old_seams is None else numpy.minimum(mixed, numpy.moveaxis(old_seams[axis], axis, 0)[span][present] * (length / 2))
-        numpy.add.at(unary, left, -retained)
-        numpy.add.at(unary, right, -retained)
-        return left, right, mixed - retained
+    Texels marked `new` are taken and those marked `old` are not. `lean` is what taking a texel adds
+    by itself. A pair of neighbors costs `kept` with neither taken, `entering` with the second alone,
+    `leaving` with the first alone, and nothing with both.
 
-    spacing = step / math.sqrt(float(numpy.prod(step)))
-    left, right, cost = (numpy.concatenate(parts) for parts in zip(edges(0, float(spacing[0])), edges(1, float(spacing[1])), strict=True))
-    guidance = unary[:source]
-    nodes = numpy.flatnonzero(guidance)
-    toward = guidance[nodes]
-    start = numpy.concatenate((left, right, numpy.where(toward > 0.0, nodes, source)))
-    end = numpy.concatenate((right, left, numpy.where(toward > 0.0, sink, nodes)))
-    costs = numpy.concatenate((cost, cost, abs(toward)))
-    present = costs > 0.0
-    positive = costs[present]
-    budget = numpy.iinfo(numpy.int32).max // 2 - len(positive)
-    capacity = numpy.maximum(1, numpy.rint(positive * (budget / (positive.sum() or 1)))).astype(numpy.int32)
-    graph = coo_array((capacity, (start[present], end[present])), shape=(source + 2, source + 2), dtype=numpy.int32).tocsr()
-    residual = graph - maximum_flow(graph, source, sink).flow
-    residual.eliminate_zeros()
-    return numpy.isin(index, breadth_first_order(residual, source, return_predecessors=False))
+    Returns:
+        Which texels the new patch takes.
+    """
+    alone = lean.astype(numpy.float64)
+    numpy.add.at(alone, begins, leaving - kept)
+    numpy.add.at(alone, ends, -leaving)
+    linked = numpy.maximum(0.0, entering + leaving - kept).astype(numpy.float64)
+    free = ~(new | old)
+    beside_old, beside_new = old[begins] & free[ends], new[ends] & free[begins]
+    numpy.add.at(alone, ends[beside_old], linked[beside_old])
+    numpy.subtract.at(alone, begins[beside_new], linked[beside_new])
+    between = free[begins] & free[ends]
+    count = int(free.sum())
+    place = numpy.cumsum(free) - 1
+    alone = alone[free]
+    dear, cheap = (alone > 0.0).nonzero()[0], (alone < 0.0).nonzero()[0]
+    source, sink = count, count + 1
+    tails = numpy.concatenate((place[ends[between]], dear, numpy.full(len(cheap), source)))
+    heads = numpy.concatenate((place[begins[between]], numpy.full(len(dear), sink), cheap))
+    costs = numpy.concatenate((linked[between], alone[dear], -alone[cheap]))
+    flows = numpy.rint(costs * (2.0**29 / max(float(costs.sum()), 1e-9))).astype(numpy.int32)
+    flowing = flows > 0
+    graph = coo_array((flows[flowing], (tails[flowing], heads[flowing])), shape=(count + 2, count + 2)).tocsr()
+    left = graph - maximum_flow(graph, source, sink).flow
+    left.eliminate_zeros()
+    taken = numpy.zeros(count + 2, numpy.bool)
+    taken[breadth_first_order(left, source, return_predecessors=False)] = True
+    chosen = new.copy()
+    chosen[free] = taken[:count]
+    return chosen
 
 
-def level_heights(plan: PatchPlan, sample: FieldSampler, fixed: set[int]) -> tuple[Placement, ...]:
-    """Solves least-squares donor datum shifts to minimize relief steps across patch seams."""
-    owner, identities, places = plan.ownership, plan.phase, plan.placements
-    shape = plan.target.shape
-
-    def edges(axis: int) -> Indices:
-        neighbors = numpy.roll(owner, -1, axis=axis)
-        seam = (owner >= 0) & (neighbors >= 0) & (owner != neighbors) & (identities == numpy.roll(identities, -1, axis=axis))
-        row, column = seam.nonzero()
-        left = numpy.ravel_multi_index((row, column), shape)
-        right = numpy.ravel_multi_index(((row + (axis == 0)) % shape[0], (column + (axis == 1)) % shape[1]), shape)
-        pair = numpy.sort(numpy.column_stack((owner[seam], neighbors[seam])), axis=1)
-        return numpy.column_stack((pair, left, right))
-
-    boundaries = numpy.concatenate((edges(0), edges(1)))
-    a, b, first, second = boundaries[numpy.lexsort((boundaries[:, 1], boundaries[:, 0]))].T
-    splits = numpy.flatnonzero((numpy.diff(a, prepend=-1) != 0) | (numpy.diff(b, prepend=-1) != 0))
-
-    def equations() -> Iterator[tuple[int, int, float, float]]:
-        for start, end in pairwise(numpy.append(splits, len(a))):
-            left, right = int(a[start]), int(b[start])
-            pixels = unravel_2d(numpy.concatenate((first[start:end], second[start:end])), shape)
-            requested = identities[pixels]
-            left_place, right_place = places[left], places[right]
-            first_height = sample(left_place, pixels, requested)[0][:, 0]
-            second_height = sample(right_place, pixels, requested)[0][:, 0]
-            difference = (first_height - second_height) + (left_place.datum - right_place.datum)
-            observed = difference[numpy.isfinite(difference)]
-            if len(observed):
-                yield left, right, float(numpy.median(observed)), math.sqrt(len(observed))
-
-    pairs = tuple(equations())
-    free = numpy.ones(len(places), dtype=numpy.bool)
-    free[list(fixed)] = False
-    if not pairs or not free.any():
-        return places
-    start, end, offset, weight = zip(*pairs, strict=True)
-    rows = numpy.arange(len(pairs), dtype=numpy.intp)
-    weights = numpy.asarray(weight, dtype=numpy.float64)
-    matrix = coo_array(
-        (numpy.concatenate((-weights, weights)), (numpy.tile(rows, 2), numpy.concatenate((numpy.asarray(start, dtype=numpy.intp), numpy.asarray(end, dtype=numpy.intp))))),
-        shape=(len(pairs), len(places)),
-        dtype=numpy.float64,
-    ).tocsr()
-    correction = numpy.zeros(len(places), dtype=numpy.float64)
-    correction[free] = lsmr(matrix[:, free], numpy.asarray(offset, dtype=numpy.float64) * weights, atol=1e-10, btol=1e-10)[0]
-    return tuple(msgspec.structs.replace(place, datum=place.datum + float(delta)) for place, delta in zip(places, correction, strict=True))
-
-
-def feathered_plan(plan: PatchPlan, captures: tuple[Captured, ...], sample: FieldSampler, requested: Phase, pinned: Mask, feather: float) -> PatchPlan:
-    """Builds normalized primary and feathered seam contributions and freezes ownership maps."""
-    target, ownership, phases = plan.target, plan.ownership, plan.phase
-    indexed = tuple(owner_groups(ownership))
-    mass = numpy.ones(ownership.size, dtype=numpy.float32)
-
-    def feathered(index: int, primary: Indices) -> tuple[int, Indices, NDArray[numpy.float32]]:
-        place = plan.placements[index]
-        period = numpy.asarray(target.shape)
-        rim = numpy.minimum(period, numpy.ceil(feather / target.step[::-1])).astype(numpy.intp)
-        start = numpy.asarray(place.origin) - (period - (place.shape or plan.patch_shape)) // 2
-        local = (numpy.column_stack(unravel_2d(primary, target.shape)) - start) % period
-        lower, upper = local.min(axis=0) - rim, local.max(axis=0) + rim + 1
-        periodic = captures[place.source].source.periodic
-        repeats = periodic_repeats(target, plan.sources[place.source], place, periodic)
-        lower = numpy.where(repeats, lower, numpy.maximum(0, lower))
-        upper = numpy.where(repeats, upper, numpy.minimum(period, upper))
-        origin = (int(start[0] + lower[0]), int(start[1] + lower[1]))
-        span = (int(upper[0] - lower[0]), int(upper[1] - lower[1]))
-        region = pixel_grid(target, origin, span)
-        owners = ownership[region]
-        distance = distance_transform_edt(owners != index, sampling=target.step[::-1])
-        ramp = numpy.clip(1 - (distance - float(target.step.min()) / 2) / feather, 0.0, 1.0)
-        candidate = (ramp > 0.0) & (owners >= 0) & (owners != index) & ~pinned[region]
-        selected = region[0][candidate], region[1][candidate]
-        indices, inverse = numpy.unique(numpy.ravel_multi_index(selected, target.shape), return_inverse=True)
-        weight = numpy.zeros(len(indices), dtype=numpy.float32)
-        numpy.maximum.at(weight, inverse, ramp[candidate])
-        weight = weight**2 * (3 - 2 * weight)
-        pixels = unravel_2d(indices, target.shape)
-        keep = numpy.zeros(len(indices), dtype=numpy.bool)
-        taps = len(footprint_kernel(target, plan.sources[place.source], place, 1, periodic)[1])
-        for part in pixel_batches(numpy.arange(len(indices)), taps):
-            current = pixels[0][part], pixels[1][part]
-            _, cover, identity = sample(place, current, requested[current], identify=True)
-            keep[part] = (cover > 0.0) & (identity == phases[current])
-        indices, weight = indices[keep], weight[keep]
-        mass[indices] += weight
-        return index, numpy.concatenate((primary, indices)), numpy.concatenate((numpy.ones(len(primary), dtype=numpy.float32), weight))
-
-    contributions = tuple(feathered(index, primary) if feather > 0 else (index, primary, numpy.ones(len(primary), dtype=numpy.float32)) for index, primary in indexed)
-    ownership.setflags(write=False)
-    phases.setflags(write=False)
-    return msgspec.structs.replace(plan, _contributions=tuple((index, indices, weight / mass[indices]) for index, indices, weight in contributions))
+def cut_window(
+    shape: tuple[int, int], new: NDArray[numpy.bool], old: NDArray[numpy.bool], begins: NDArray[numpy.intp], ends: NDArray[numpy.intp], kept: Costs, entering: Costs, leaving: Costs, lean: Costs, /
+) -> NDArray[numpy.bool]:
+    """Cuts a whole window by rows and columns, a large one at half its size first and then within a few texels of that line."""
+    rows, columns = shape
+    if rows * columns <= 48 * 48:
+        return cut(new, old, begins, ends, kept, entering, leaving, lean)
+    half = ((rows + 1) // 2, (columns + 1) // 2)
+    down, across = numpy.divmod(numpy.arange(rows * columns), columns)
+    block = down // 2 * half[1] + across // 2
+    count = half[0] * half[1]
+    forced, barred = (numpy.bincount(block, marked, count) > 0.0 for marked in (new, old))
+    outward = block[begins] != block[ends]
+    pairs, member = numpy.unique(block[begins[outward]] * count + block[ends[outward]], return_inverse=True)
+    apart, entered, left = (numpy.bincount(member, cost[outward], len(pairs)) for cost in (kept, entering, leaving))
+    leaning = numpy.bincount(block, lean, count) - numpy.bincount(block[begins[~outward]], kept[~outward], count)
+    rough = cut_window(half, forced, barred & ~forced, pairs // count, pairs % count, apart, entered, left, leaning)[block].reshape(shape)
+    near = binary_dilation(rough, iterations=3) & ~binary_erosion(rough, iterations=3, border_value=1)
+    settled = ~near.ravel() & ~(new | old)
+    return cut(new | (settled & rough.ravel()), old | (settled & ~rough.ravel()), begins, ends, kept, entering, leaving, lean)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["cut", "feathered_plan", "level_heights"]
+__all__ = ()
