@@ -61,6 +61,17 @@ public readonly record struct VectorMark(Vector2 Place, Vector2 Tangent, float D
 
 public static class VectorStrokes {
     extension(VectorPath path) {
+        [Description("Stop and resume at a clearance in pixels from a signed distance image, negative inside and stored in red")]
+        public unsafe Fin<Seq<VectorPath>> Clearing(ReadOnlyMemory<Vector4> distances, uint width, float gap, Matrix3x2 frame) {
+            using PinnedMemory pins = new();
+            vector_paths source = Outlines([path], pins);
+            vector_clearance clearance = new() { pixels = pins.Of<Vector4>(distances.ToArray()), count = (nuint)distances.Length, width = width, frame = frame, gap = gap };
+            return Made((storage, size, refusal) => {
+                vector_paths held = source;
+                return NativeMethods.vector_paths_clear(&held, clearance, storage, size, refusal);
+            });
+        }
+
         [Description("Intermediates along matching contours, with a power above one crowding the first path. Starts are fractions of the contour lengths")]
         public unsafe Fin<Seq<VectorPath>> Blended(VectorPath other, uint steps, float spacing, Vector2 starts = default, float exponent = 1f) {
             using PinnedMemory pins = new();

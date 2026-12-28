@@ -262,6 +262,19 @@ typedef struct vector_path_blend {
 [[gnu::nothrow]] MEANING("Pairs contours in order by distance along them, keeping the corners of both. Returns the storage for vector_paths, one path per step") size_t vector_paths_blend(
     const vector_paths* from, const vector_paths* to, vector_path_blend blend, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
+// --- [CLEARANCE]
+
+typedef struct vector_clearance {
+    const packed_float4* _Nullable pixels MEANING("Signed pixel distance in red as written by the distance pass, negative inside");
+    size_t count;
+    uint32_t width;
+    packed_float3x2 frame MEANING("Places in the path to pixels, the first center at half a pixel");
+    float gap MEANING("Pixels to leave between the contour and the outline");
+} vector_clearance;
+
+[[gnu::nothrow]] MEANING("Stops and resumes each contour at the requested clearance. Each surviving run is a path. Open ends on the same side of a closed seam stay joined") size_t vector_paths_clear(
+    const vector_paths* paths, vector_clearance clearance, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
 // --- [MARKS]
 
 typedef struct vector_mark {

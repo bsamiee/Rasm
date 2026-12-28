@@ -1,5 +1,6 @@
 internal import Algorithms
 internal import Darwin
+public import ParametersLayout
 public import Rendering
 internal import SchedulingLayout
 public import VectorLayout
@@ -76,6 +77,15 @@ extension VectorPenLine {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension VectorPath {
+    public func clearing(_ pixels: [SIMD4<Float>], width: UInt32, by gap: Float, frame: packed_float3x2 = .unplaced) throws(RenderingError) -> [Self] {
+        let arena = RecordArena()
+        defer { withExtendedLifetime(arena) {} }
+        let clearance = unsafe vector_clearance(pixels: arena.list(pixels), count: pixels.count, width: width, frame: frame, gap: gap)
+        return try VectorPenLine.made { storage, size, refusal in
+            unsafe withUnsafePointer(to: Self.lent([self], by: arena)) { path in unsafe vector_paths_clear(path, clearance, storage, size, refusal) }
+        }.map(\.path)
+    }
+
     public func blended(to other: Self, steps: UInt32, spacing: Float, starts: SIMD2<Float> = .zero, exponent: Float = 1) throws(RenderingError) -> [Self] {
         let arena = RecordArena()
         defer { withExtendedLifetime(arena) {} }

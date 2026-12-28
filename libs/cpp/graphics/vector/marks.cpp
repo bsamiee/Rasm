@@ -10,6 +10,7 @@
 #include "data/outcomes/borrowed.hxx"
 #include "graphics/scheduling/limits.hxx"
 #include "graphics/scheduling/plan.hxx"
+#include "graphics/shading/numerics/iteration.h"
 #include "paths.h"
 #include "paths.hxx"
 
@@ -17,6 +18,71 @@
 
 namespace graphics::vector {
 namespace {
+
+struct Distance_map {
+    std::span<const packed_float4> pixels;
+    std::size_t width;
+    Projective frame;
+    double gap;
+
+    auto outside(simd_double2 place) const -> bool {
+        const auto cell = frame.seen(place).xy() - 0.5;
+        const auto column = [&](double x, std::size_t count) { return std::clamp(x, 0.0, static_cast<double>(count - 1UZ)); };
+        const auto x = column(cell.x, width);
+        const auto y = column(cell.y, pixels.size() / width);
+        const auto i = static_cast<std::size_t>(x);
+        const auto j = static_cast<std::size_t>(y);
+        const auto row = [&](std::size_t index) {
+            const auto line = pixels.subspan(index * width, width);
+            return std::lerp(double{line[i].x}, double{line[std::min(i + 1UZ, width - 1UZ)].x}, x - static_cast<double>(i));
+        };
+        return std::lerp(row(j), row(std::min(j + 1UZ, pixels.size() / width - 1UZ)), y - static_cast<double>(j)) >= gap;
+    }
+
+    auto cut(Path_record& made, const Measured_contour& line) const -> void {
+        const auto scale = simd_length(frame.across.xy()) + simd_length(frame.down.xy());
+        const auto count = static_cast<std::size_t>(std::clamp(std::ceil(2 * scale * line.whole()), 1.0, double{vector_curve_limit}));
+        auto distances = line.distances;
+        distances.append_range(std::views::iota(1UZ, count) | std::views::transform([&](std::size_t at) { return line.whole() * static_cast<double>(at) / static_cast<double>(count); }));
+        std::ranges::sort(distances);
+        const auto point = [&](double along) { return line.at(along, 0U).place; };
+        const auto clear = [&](double along) { return outside(wide(point(along))); };
+        const auto sides = distances | std::views::transform(clear) | std::ranges::to<std::vector<std::uint8_t>>();
+        const auto starts = sides.front() != 0U;
+        const auto crossing = [&](double first, double last) {
+            const auto side = clear(first);
+            return shading::bisected<16>(shading::Bisection{first, last}, [&](double middle) { return clear(middle) == side; }).middle();
+        };
+        const auto cuts = std::views::iota(1UZ, distances.size()) | std::views::filter([&](std::size_t at) { return sides[at - 1UZ] != sides[at]; }) | std::views::transform([&](std::size_t at) {
+            return crossing(distances[at - 1UZ], distances[at]);
+        }) | std::ranges::to<std::vector>();
+        const auto joined = starts && line.closed && !cuts.empty();
+        std::vector<double> ends{};
+        ends.append_range(std::views::repeat(0.0, starts && !joined ? 1 : 0));
+        ends.append_range(cuts);
+        ends.append_range(std::views::repeat(line.whole(), sides.back() != 0U && !joined ? 1 : 0));
+        std::ranges::for_each(std::views::indices(ends.size() / 2UZ), [&](std::size_t run) {
+            const auto from = ends[2UZ * run + (joined ? 1UZ : 0UZ)];
+            const auto to = ends[(2UZ * run + (joined ? 2UZ : 1UZ)) % ends.size()];
+            std::vector<packed_float2> points{point(from)};
+            const auto extend = [&](double low, double high) {
+                const auto start = std::ranges::upper_bound(distances, low);
+                const auto piece = std::ranges::subrange(start, std::lower_bound(start, distances.end(), high));
+                points.append_range(piece | std::views::transform(point));
+            };
+            extend(from, from > to ? line.whole() : to);
+            std::ranges::for_each(std::views::repeat(to, from > to ? 1 : 0), [&](double end) {
+                points.push_back(point(0));
+                extend(0, end);
+            });
+            const auto closed = line.closed && cuts.empty();
+            points.append_range(std::views::repeat(point(to), closed ? 0 : 1));
+            const auto before = made.verbs.size();
+            made.polyline(points, closed);
+            made.finish(before, seed_at(points.front()));
+        });
+    }
+};
 
 struct Course {
     Measured_contour line;
@@ -101,6 +167,25 @@ auto blended(const vector_paths& from, const vector_paths& to, vector_path_blend
 }
 
 // --- [INTERFACE]
+
+extern "C" auto vector_paths_clear(const vector_paths* paths, vector_clearance clearance, void* _Nullable storage, std::size_t size, scheduling_refusal* _Nullable refusal) noexcept -> std::size_t {
+    const Distance_map map{.pixels = data::outcomes::borrowed(clearance.pixels, clearance.count), .width = clearance.width, .frame = Projective::of(clearance.frame), .gap = clearance.gap};
+    return scheduling::stated(
+        [&] {
+            return scheduling::every(traceable(*paths), scheduling::within("width", map.width, 1, map.pixels.size())).transform([&] {
+                const auto drawn = outlined(*paths);
+                Path_record made{};
+                std::ranges::for_each(drawn.contours | std::views::transform([&](const vector_contour& row) {
+                    return Measured_contour{drawn, row};
+                }) | std::views::filter([](const Measured_contour& line) static { return line.whole() > 0; }),
+                    [&](const Measured_contour& line) { map.cut(made, line); });
+                return made;
+            });
+        },
+        storage,
+        size,
+        refusal);
+}
 
 extern "C" auto vector_paths_blend(const vector_paths* from, const vector_paths* to, vector_path_blend blend, void* _Nullable storage, std::size_t size, scheduling_refusal* _Nullable refusal) noexcept
     -> std::size_t {
