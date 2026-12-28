@@ -24,9 +24,9 @@ Library paths read `libs/python/<category>/<package>/[<subject>/]<module>.py`. P
 
 ## [02]-[PACKAGES]
 
-Each project is one distribution with one manifest and one import package, in a folder that holds no other project.
+Each project is one distribution with one manifest and one import package.
 
-- Put a dependency some callers do without behind an extra. Import it in the modules that extra serves and nowhere else
+- Put a dependency some of a package's callers do without behind an extra. Import it in the modules that extra serves and nowhere else
 - Take an optional first-party integration as a callable argument. The product imports the function, passes it and declares both packages
 - Import a module one platform alone has inside that platform's branch (`if sys.platform == "darwin":`)
 - Type members missing from a platform module's stubs with a `runtime_checkable` `Protocol`
@@ -38,13 +38,13 @@ Failures take one shape across packages:
 - Packages with failures callers recover from differently declare one `<Concept>Reason` enum in root `errors.py`
 - Operations passing on another package's failure keep its reason
 
-| [INDEX] | [SMELL]                                                     | [REBUILD]                                               |
-| :-----: | :---------------------------------------------------------- | :------------------------------------------------------ |
-|  [01]   | Distribution split to isolate one dependency                | Extra the modules reading that dependency need          |
-|  [02]   | Reason enum per module, or an exception class per failure   | One reason enum in root `errors.py`                     |
-|  [03]   | Calculation in a package that imports `bpy`                 | Calculation in a portable package, host calls beside it |
-|  [04]   | Library declaring `[project.scripts]`                       | Program in a product composing the library              |
-|  [05]   | `import_module("<namespace>.<package>")` for an integration | Callable argument the product supplies                  |
+| [INDEX] | [SMELL]                                                                      | [REBUILD]                                               |
+| :-----: | :--------------------------------------------------------------------------- | :------------------------------------------------------ |
+|  [01]   | Distribution split to isolate one dependency from callers who use both parts | Extra the modules reading that dependency need          |
+|  [02]   | Reason enum per module, or an exception class per failure                    | One reason enum in root `errors.py`                     |
+|  [03]   | Calculation in a package that imports `bpy`                                  | Calculation in a portable package, host calls beside it |
+|  [04]   | Library declaring `[project.scripts]`                                        | Program in a product composing the library              |
+|  [05]   | `import_module("<namespace>.<package>")` for an integration                  | Callable argument the product supplies                  |
 
 ## [03]-[NAMESPACES]
 
