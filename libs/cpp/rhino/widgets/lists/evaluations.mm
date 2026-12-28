@@ -287,7 +287,7 @@ auto prepare(List& list, const View& view, Clock::time_point now) -> Evaluation&
 }
 
 auto prepare_frame(List& list, const CRhinoDisplayPipeline& pipeline, Clock::time_point now, bool measuring) -> std::optional<Evaluation&> {
-    const bool complete = output_pass(pipeline);
+    const bool complete = viewport::output_pass(pipeline);
     return view_of(pipeline).and_then([&](const View& view) -> std::optional<Evaluation&> {
         Frame frame = frame_of(pipeline, now);
         auto slots = slots_of(list, view.serial, complete, measuring);

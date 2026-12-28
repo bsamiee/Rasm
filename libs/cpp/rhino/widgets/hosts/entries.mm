@@ -282,7 +282,7 @@ auto Entry::Draw(CRhinoDisplayPipeline& pipeline) -> void {
     const auto now = Clock::now();
     values::contain([&] {
         const values::Protected_region region;
-        const auto owner = output_pass(pipeline) ? nullptr : overlay_.lock();
+        const auto owner = viewport::output_pass(pipeline) ? nullptr : overlay_.lock();
         const auto active = viewport::active_viewport_of(pipeline);
         const auto accepted =
             owner && active ? shown_in(*owner, *active).and_then([&](Held_part target) { return place(*owner, target, now) ? std::optional{std::move(target)} : std::nullopt; }) : std::nullopt;

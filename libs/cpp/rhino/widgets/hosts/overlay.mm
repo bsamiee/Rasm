@@ -1324,8 +1324,8 @@ auto Canvas::Draw(CRhinoDisplayPipeline& pipeline) -> void {
         const values::Protected_region region;
         const auto owner = overlay_.lock();
         const auto state = owner ? lock_scene(owner->display) : nullptr;
-        const auto drawn =
-            viewport::active_viewport_of(pipeline).and_then([&](const CRhinoViewport& active) { return borrowed(state && !output_pass(pipeline) && owner->shows(active) ? &active : nullptr); });
+        const auto drawn = viewport::active_viewport_of(pipeline).and_then(
+            [&](const CRhinoViewport& active) { return borrowed(state && !viewport::output_pass(pipeline) && owner->shows(active) ? &active : nullptr); });
         std::ranges::for_each(drawn, [&](const CRhinoViewport& port) {
             owner->last_at = now;
             const auto showing = [&](const std::shared_ptr<List>& list) { return !waits(*owner, *list, port); };

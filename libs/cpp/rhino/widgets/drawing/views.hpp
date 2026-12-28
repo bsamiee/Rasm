@@ -148,8 +148,6 @@ auto view_of(const CRhinoDisplayPipeline& pipeline) -> std::optional<View>;
 
 auto document_of(const View& view) -> std::optional<const CRhinoDoc&>;
 
-auto output_pass(const CRhinoDisplayPipeline& pipeline) -> bool;
-
 auto screen_pipeline_of(const CRhinoViewport& viewport [[clang::lifetimebound]]) -> std::optional<CRhinoDisplayPipeline&>;
 
 // --- [COORDINATES]
