@@ -113,10 +113,10 @@
     const shading::Ray_interval held = fire.inside(sight.origin, sight.direction);
     const shading::Ray_path path{{held.first, metal::min(held.last, sight.reach(layer.view, depth, pixel, layer.reach))}};
     const float2 draws = sample_sequence(pixel, layer.frame, seeded(layer.seed))(0U).square;
-    const shading::Lobed_phase phase{layer.medium.phase};
+    const metal_phase_parameters phase = layer.medium.phase;
     const float3 extinction = fire.extinction();
     const float3 share = safe_div(extinction, float3(shading::channel_mean(extinction)));
-    const auto lit = [&](const shading::Medium medium, const shading::Segment segment) {
+    const auto lit = [&](const auto medium, const auto segment) {
         const float3 at = fire.across(sight.origin + sight.direction * segment.place);
         const float4 taken = depths.sample(bounded, at, metal::level(0.0F));
         const auto stored = [&](const float2 sides) { return [=](const float3, const float3, const float) { return shading::Optical_depths{sides.x * share, sides.y * share}; }; };

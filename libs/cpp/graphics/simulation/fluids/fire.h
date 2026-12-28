@@ -100,7 +100,7 @@ struct Fire {
         return gas.soot * glow(layer.ambient_temperature + gas.excess, fire_row_soot) + rate * spectrum.read(uint2(0U, fire_row_reaction)).rgb;
     }
 
-    auto operator()(const float3 point) const -> shading::Medium {
+    auto operator()(const float3 point) const -> shading::Medium<> {
         constexpr metal::sampler bounded(metal::coord::normalized, metal::address::clamp_to_zero, metal::filter::linear);
         const float3 at = across(point);
         const Burning_gas gas = Burning_gas::of(metal::max(quantity.sample(bounded, at), 0.0F));

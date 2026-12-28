@@ -379,7 +379,7 @@ struct Cloud_shell {
     float ground;
     float2 pixel;
     Cloud_grid grid;
-    shading::Medium drops;
+    shading::Medium<> drops;
 
     [[gnu::always_inline]] static auto around(const metal_cloud_layer layer, const float ground, const float width, const float2 pixel = float2(0.0F)) -> Cloud_shell {
         const metal_medium_droplets drops{layer.diameter, cloud_drops.content, cloud_drops.liquid_density, cloud_drops.liquid_ior, cloud_drops.liquid_absorption};
@@ -418,13 +418,13 @@ struct Cloud_shell {
 
     auto sampled(const float3 point, const float width) const -> Cloud_sample { return layer.cloud(within(point), width); }
 
-    auto operator()(const float3 point, const float width) const -> shading::Medium { return drops * sampled(point, width).water; }
+    auto operator()(const float3 point, const float width) const -> shading::Medium<> { return drops * sampled(point, width).water; }
 
     auto footprint(const float place) const -> float { return metal::fma(place, pixel.y, pixel.x); }
 
     auto strode(const float3 point, const float place, const float depth) const {
         struct Strode {
-            shading::Medium medium;
+            shading::Medium<> medium;
             float stride;
         };
 
@@ -456,7 +456,7 @@ struct Cloud_shade {
         return depths.sample(bounded, shell.across(point), metal::level(0.0F));
     }
 
-    auto transport() const -> float { return shading::channel_mean(shading::Diffusion::through(shell.drops, shading::Lobed_phase{droplet_phase()}.asymmetry()).transport); }
+    auto transport() const -> float { return shading::channel_mean(shading::diffusion_of(shell.drops, droplet_phase().asymmetry()).transport); }
 
     auto droplet_phase() const -> metal_phase_parameters { return shading::droplet_phase(shell.layer.diameter); }
 

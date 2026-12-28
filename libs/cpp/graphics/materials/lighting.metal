@@ -16,7 +16,7 @@ using shading::Base;
 using shading::basis;
 using shading::clip_to_ndc;
 using shading::cone_sample;
-using shading::Diffusion;
+using shading::diffusion_of;
 using shading::Environment;
 using shading::extinguishing;
 using shading::Fiber;
@@ -32,7 +32,7 @@ using shading::sample_position;
 using shading::Sampled;
 using shading::Scattered;
 using shading::Scattering_body;
-using shading::Slab;
+using shading::slab_of;
 using shading::Substance;
 using shading::Surroundings;
 using shading::Tangent_plane;
@@ -221,7 +221,7 @@ auto forward_cosine(const float asymmetry, const float random) -> float {
 
 // --- [PATH_TRACING]
 
-auto path_medium(const material_path path) -> Medium { return {float3(path.absorption), float3(path.scattering), float3(0.0F)}; }
+auto path_medium(const material_path path) -> Medium<> { return {float3(path.absorption), float3(path.scattering), float3(0.0F)}; }
 
 auto peak(const float3 light) -> float {
     const float3 magnitude = metal::abs(light);
@@ -387,7 +387,7 @@ struct Scene {
                     intersection_result<metal::raytracing::triangle_data, metal::raytracing::curve_data, metal::raytracing::intersection_function_buffer, metal::raytracing::user_data> hit) {
                 return medium.extinction() * (is_miss(hit) ? FLT_MAX : hit.distance);
             };
-        const Slab slab = Slab::holding(Diffusion::through(medium, float3(path.asymmetry)), {depth(near), depth(far), 1.0F, 1.0F});
+        const auto slab = slab_of(diffusion_of(medium, path.asymmetry), {depth(near), depth(far), 1.0F, 1.0F});
         const float3 front = is_miss(near) ? float3(0.0F) : float3(path.throughput) * slab.above;
         const float3 back = is_miss(far) ? float3(0.0F) : float3(path.throughput) * slab.below;
         const float2 weight(rec709_luma(metal::abs(front)), rec709_luma(metal::abs(back)));
