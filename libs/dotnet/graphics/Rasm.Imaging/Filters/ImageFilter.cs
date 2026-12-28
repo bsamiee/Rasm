@@ -110,14 +110,13 @@ public closed record ImageFilter {
         [Description("The same for a light so bright that its blur shows by itself")] public float HighlightDetail { get; init; } = 32f;
         public WrapMode Border { get; init; } = WrapMode.Clamp;
     }
-    public sealed record Film(Picture Table, FilmFrame Frame, PixelExtent Extent, HashSeed Seed) : ImageFilter {
-        public bool Printed { get; init; }
-        public float Enlargement { get; init; } = 1f;
+    public sealed record Film(FilmProcess Process, FilmFrame Frame, PixelExtent Extent, HashSeed Seed) : ImageFilter {
+        public Gamut Working { get; init; } = Gamut.StandardRgb;
         public Point Origin { get; init; }
         public FilmExposureSource Exposure { get; init; } = new FilmExposureSource.Scene();
-        public ColorEncoding Output { get; init; } = ColorEncoding.LinearSrgb;
+        public ColorEncoding Output => ColorEncoding.Linear(Working);
     }
-    public sealed record FilmGate(Imaging.Film.FilmGate Gate, FilmFrame Frame, PixelExtent Extent, HashSeed Seed) : ImageFilter {
+    public sealed record FilmGate(Option<Imaging.Film.FilmGate> Gate, Seq<FilmWear> Wear, FilmFrame Frame, PixelExtent Extent, HashSeed Seed) : ImageFilter {
         public Point Origin { get; init; }
     }
     [Description("A picture as the film that sticks and burns at a time of its shot. Light passes it, 1 where no film is left, with the share of film in alpha")]

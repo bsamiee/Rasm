@@ -97,12 +97,10 @@ public sealed record FilmProcess([property: Description("Film in the camera, its
     public Fin<Picture> Developed(Picture photograph, PixelExtent extent, Option<FilmFrame> frame = default, Option<Gamut> working = default, Point origin = default,
         Option<FilmExposureSource> exposure = default, uint stream = 0u)
         => from held in frame.IfNone(FilmFrame.Cinema35).Admitted()
-           let gamut = working.IfNone(Gamut.StandardRgb)
-           from table in Table(gamut)
-           let film = new Picture.Filtered(photograph, new ImageFilter.Film(table, held.InStage(), extent, held.Seeded(stream)) {
-               Printed = Print.IsSome, Enlargement = Printing.Enlargement, Origin = origin, Exposure = exposure.IfNone(static () => new FilmExposureSource.Scene()), Output = ColorEncoding.Linear(gamut),
-           })
-           select held.Shown(film, held.Wear.Choose(static wear => wear.InGate()), Print.IfNone(Camera).Stock, extent, origin, stream);
+           from process in Admitted()
+           select (Picture)new Picture.Filtered(photograph, new ImageFilter.Film(process, held, extent, held.Seeded(stream)) {
+               Working = working.IfNone(Gamut.StandardRgb), Origin = origin, Exposure = exposure.IfNone(static () => new FilmExposureSource.Scene()),
+           });
 
     public Fin<FilmProcess> Admitted()
         => StateLimits.Admitted(this).Bind(static process => Fault.Unless(!process.Camera.Stock.Layers.IsEmpty, ImagingReason.Range, nameof(Camera)).Map(_ => process));

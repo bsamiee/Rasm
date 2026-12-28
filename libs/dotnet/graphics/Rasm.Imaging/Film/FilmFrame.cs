@@ -38,8 +38,6 @@ public sealed record FilmFrame(
 
     public FilmFrame At(NodaTime.Duration time) => this with { Index = int.CreateSaturating(Index + double.Floor(double.Max(time.TotalSeconds, 0d) * Rate)) };
 
-    internal FilmFrame InStage() => this with { CameraWear = CameraWear.Bind(static wear => wear.OnStrip()), PrintWear = PrintWear.Bind(static wear => wear.OnStrip()), Gate = None };
-
     internal Fin<FilmFrame> Admitted()
         => from frame in FilmLimits.Admitted(this)
            from grain in Fault.Unless(Vector3.GreaterThanOrEqualAll(Vector3.Min(CameraGrain, PrintGrain), Vector3.Zero), ImagingReason.Range, (CameraGrain, PrintGrain))
@@ -48,12 +46,10 @@ public sealed record FilmFrame(
            select frame;
 
     internal Picture Shown(Picture picture, Seq<FilmWear> wear, FilmStock stock, PixelExtent extent, Point origin, uint stream) {
-        return Marked(
-            Gate.Fold(Marked(picture, static held => held.OnStrip()), (held, gate) => new Picture.Filtered(held, new ImageFilter.FilmGate(gate, this, extent, Seeded(stream)) { Origin = origin })),
-            static held => held.InGate());
-
-        Picture Marked(Picture under, Func<FilmWear, Option<FilmWear>> chosen)
-            => wear.Choose(chosen).Fold(under, (held, marks) => new Picture.Positional(held, new PositionalOperation.PictureDamage(stock, marks, this, extent, Seeded(stream)) { Origin = origin }));
+        Picture worn = wear.Choose(static held => held.OnStrip()).Fold(picture, (held, marks) =>
+            new Picture.Positional(held, new PositionalOperation.PictureDamage(stock, marks, this, extent, Seeded(stream)) { Origin = origin }));
+        Seq<FilmWear> hairs = wear.Choose(static held => held.InGate());
+        return Gate.IsSome || !hairs.IsEmpty ? new Picture.Filtered(worn, new ImageFilter.FilmGate(Gate, hairs, this, extent, Seeded(stream)) { Origin = origin }) : worn;
     }
 }
 
