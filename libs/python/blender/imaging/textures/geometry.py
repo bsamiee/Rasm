@@ -243,10 +243,11 @@ class MeshAtlas(msgspec.Struct, frozen=True, eq=False, weakref=True):
     pitch: float
 
     def sites(self, window: tuple[int, int, int, int] | None = None, /, *, body: int = 0) -> Outcome[tuple[NDArray[numpy.void], NDArray[numpy.uint32]]]:
-        """Reads the `SITE` on one body of the shape under each texel, and its chart from 1, 0 outside the charts. A site past a border has a coverage of -1.
+        """Reads the `SITE` on one body of the shape under each texel, and its chart from 1, 0 where none lies.
 
         Returns:
             Sites, and charts whose number holds the top bit where the picture lies mirrored over the shape, seen from outside.
+            A texel past a border has the site the surface goes on at, with a coverage of -1, and the number of the chart it lies past.
         """
         rectangle, shape = self._window(window)
         sites, charts = numpy.empty(shape, SITE), numpy.empty(shape, numpy.uint32)
