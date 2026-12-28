@@ -221,11 +221,3 @@ extension Diffraction_spread: ImageKernel {
 
     public func passes(into target: any MTLTexture) throws(RenderingError) -> [Pass] { [try ImageGPU.pass(self, into: target)] }
 }
-
-extension Spectral_gain: ImageKernel {
-    public static let function = "spectral_gain"
-
-    public func validate(into _: any MTLTexture) throws(RenderingError) { try RenderingError.require(width > 0 && knee.isFinite && knee >= 0 && exponent.isFinite, .parameters) }
-
-    public func passes(into target: any MTLTexture) throws(RenderingError) -> [Pass] { [try ImageGPU.pass(self, into: target)] }
-}

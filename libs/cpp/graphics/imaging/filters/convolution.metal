@@ -228,16 +228,6 @@ inline auto spreading_light(const Fourier_tiles record, const float4 color) -> f
 
 // --- [FREQUENCIES]
 
-[[kernel]] void spectral_gain(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Spectral_gain& record [[buffer(0)]]) {
-    const uint2 position = grid_position();
-    const int2 at = int2(position);
-    const int2 size(record.width, int(output.get_height()));
-    const float2 cycles = float2(metal::min(at, size - at)) / float2(size);
-    const float lowest = 1.0F / float(metal::max(size.x, size.y));
-    const float ratio = metal::length_squared(float3(cycles, record.knee)) / metal::length_squared(float2(lowest, record.knee));
-    output.write(float4(metal::all(at == 0) ? 0.0F : metal::powr(ratio, -0.25F * record.exponent), record.coverage, 0.0F, 0.0F), position);
-}
-
 #define FOURIER_GROUP required_threads_per_threadgroup(fourier_tile_side / fourier_samples_per_lane, fourier_lines_per_group, 1)
 
 [[kernel, FOURIER_GROUP]] void fourier_spread_rows(metal::texture2d_array<float, metal::access::write> output [[texture(0)]],

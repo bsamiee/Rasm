@@ -84,18 +84,11 @@ typedef struct Fourier_tiles {
     float intensity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the highlights that spreads");
 } Fourier_tiles;
 
-typedef struct Spectral_gain {
-    int32_t width MEANING("Columns of the picture whose half spectrum this is");
-    float exponent MEANING("Power of frequency by which energy falls");
-    float knee MEANING("Cycles per pixel below which energy stays level");
-    float coverage;
-} Spectral_gain;
-
 static_assert(sizeof(Convolution) == 24U && alignof(Convolution) == 4U);
 static_assert(sizeof(imaging_convolution) == 28U && alignof(imaging_convolution) == 4U);
 static_assert(sizeof(imaging_convolution_tiles) == 32U && alignof(imaging_convolution_tiles) == 4U);
 static_assert(sizeof(imaging_fourier_lines) == 8U && alignof(imaging_fourier_lines) == 4U);
-static_assert(sizeof(Fourier_tiles) == 16U && sizeof(Spectral_gain) == 16U && alignof(Spectral_gain) == 4U);
+static_assert(sizeof(Fourier_tiles) == 16U && alignof(Fourier_tiles) == 4U);
 static_assert(__builtin_offsetof(Convolution, origin_x) == 8U && __builtin_offsetof(Convolution, across) == 16U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
