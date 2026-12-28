@@ -51,8 +51,14 @@
         <RecordName Include="Rasm.Imaging.Analysis.LampShape" Declaration="shading_light_shape" />
         <RecordName Include="Rasm.Imaging.Analysis.LightingSetup" Declaration="shading_light_rig" />
         <RecordName Include="Rasm.Imaging.Analysis.FlowSettings" Declaration="imaging_flow" />
+        <RecordName Include="Rasm.Imaging.Cameras.LampEmitter" Declaration="shading_lamp" />
+        <RecordName Include="Rasm.Imaging.Cameras.SampledSpectrum" Declaration="shading_spectrum_table" />
+        <RecordName Include="Rasm.Imaging.Color.Grading.GradingStyle" Declaration="imaging_grading_settings" />
+        <RecordName Include="Rasm.Imaging.Print.PrintInk" Declaration="imaging_ink" />
         <RecordName Include="Rasm.Imaging.Skies.DropsStroke" Declaration="effect_drops_stroke" />
         <RecordName Include="Rasm.Imaging.Video.CodedVideo" Declaration="imaging_codec_stream" />
+        <RecordName Include="Rasm.Imaging.Video.DisplayView" Declaration="imaging_display_viewing" />
+        <RecordEnumeration Include="Rasm.Imaging.Color.Grading.GradingStyleCode" Declaration="imaging_grading_style" />
         <RecordEnumeration Include="Rasm.Imaging.Painting.HatchRelief" Declaration="imaging_hatch_relief" />
         <RecordEnumeration Include="Rasm.Imaging.Patterns.FieldLane" Declaration="field_lane" />
         <RecordEnumeration Include="Rasm.Imaging.Patterns.FieldReach" Declaration="field_reach" />
