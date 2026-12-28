@@ -353,7 +353,9 @@ internal sealed class PictureGraph {
         bool Binds(ColorStep step) => step.Record.Handles.Exists(handle => handle.Source is Picture pass && Reads(pass));
 
         static Seq<ColorStep> Followed(Work.FusedChain before, Seq<ColorStep> after)
-            => (before.Taken is shading_color_alpha.opaque ? before.Steps.Add(ColorStep.Of(imaging_color_step_code.opaque)) : before.Steps) + after;
+            => before.Taken is shading_color_alpha.opaque && before.Steps is not [.., { Code: imaging_color_step_code.opaque }]
+                ? before.Steps.Add(ColorStep.Of(imaging_color_step_code.premultiplied)).Add(ColorStep.Of(imaging_color_step_code.opaque)) + after
+                : before.Steps + after;
 
         bool Reads(Picture pass) => _digests.TryGetValue(pass, out UInt128 digest) && digest == inner.Digest;
     }
@@ -387,7 +389,7 @@ internal sealed class PictureGraph {
     private Fin<UInt128> Ran(KernelRun run, PixelKernel kernel) {
         KernelRecord record = KernelRecord.Of(kernel) with { Grid = run.Grid, GroupBytes = run.GroupBytes };
         Work alone = new Work.Run(run, record);
-        return (run is { Outputs: [KernelOutput.Picture { Extent.IsNone: true, Channels: 4 }], Grid.IsNone: true, GroupBytes: 0 } && kernel.Reads is [Picture input]
+        return (run is { Outputs: [KernelOutput.Picture { Extent.IsNone: true, Like.IsNone: true, Channels: 4 }], Grid.IsNone: true, GroupBytes: 0 } && kernel.Reads is [Picture input]
             ? _stitched(record).Map(found => found.Map(constants => Chained(input, [new ColorStep(default, record.Record) {
                 Brought = Some((record.Library, record.Function, input.Content.Form(), constants)),
             }], input.Content)).IfNone(alone)) : alone).Bind(work => Lower(run, work));
@@ -409,8 +411,6 @@ internal sealed class PictureGraph {
                 var steps => Lower(point, Chained(point.Input, steps, point.Content)),
             },
             Picture.Positional positional => positional.Operation switch {
-                PositionalOperation.AlphaConversion { Convention: var to } when to == AlphaConvention.Straight && positional.Input is Picture.Positional { Operation: PositionalOperation.AlphaConversion { Convention: var from } } paired
-                    && from == AlphaConvention.Associated => Walked(paired.Input),
                 EdgeSource { Channel: var channel } when channel == EdgeChannel.Color => Walked(positional.Input),
                 var operation => PixelKernels.Positional(operation, positional.Input).Bind(step => Lower(positional, Chained(positional.Input, [step], positional.Content, positional.Window))),
             },
