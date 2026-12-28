@@ -157,12 +157,27 @@ endfunction()
 
 function(target_metal_archive target)
     find_program(script_shell bash REQUIRED)
-    set(script "${CMAKE_CURRENT_SOURCE_DIR}/pipelines.mtl4-json")
+    cmake_parse_arguments(PARSE_ARGV 1 pipelines "" "FROM" "SOURCES")
+    if(pipelines_FROM)
+        set(script "${CMAKE_CURRENT_BINARY_DIR}/${target}.mtl4-json")
+        set(recipe "${CMAKE_CURRENT_SOURCE_DIR}/${pipelines_FROM}")
+        set(listing "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${target}.json")
+        add_custom_command(
+            OUTPUT "${script}"
+            COMMAND "${script_shell}" -c [[jq -nRc --slurpfile listing "$1" -f "$2" "${@:4}" > "$3"]] pipelines "${listing}" "${recipe}" "${script}" ${pipelines_SOURCES}
+            DEPENDS "${listing}" "${recipe}" ${pipelines_SOURCES}
+            DEPENDS_EXPLICIT_ONLY
+            VERBATIM
+        )
+        add_custom_target(${target}_capture DEPENDS "${script}")
+    else()
+        set(script "${CMAKE_CURRENT_SOURCE_DIR}/pipelines.mtl4-json")
+    endif()
     set_property(TARGET ${target} PROPERTY METAL_PIPELINE_SCRIPT "${script}")
-    if(BUILD_TESTING)
+    if(BUILD_TESTING AND NOT pipelines_FROM)
         set(folder "${CMAKE_BINARY_DIR}/metal/archives/${target}")
         set(capture "")
-        foreach(program IN LISTS ARGN)
+        foreach(program IN LISTS pipelines_UNPARSED_ARGUMENTS)
             list(
                 APPEND capture
                 COMMAND
@@ -195,7 +210,10 @@ function(compile_metal_archive target)
         COMMAND "${script_shell}" -c "${symbols}" archive "${script}" "${library}.rsp"
         COMMAND "${xcrun}" --sdk macosx metal-objcopy "@${library}.rsp" "${input}" "${library}"
         COMMAND "$<${released}:${xcrun};--sdk;macosx;metal-strip;${strip};${library}>"
-        COMMAND "${xcrun}" --sdk macosx metal-tt -macos-version-min "${CMAKE_OSX_DEPLOYMENT_TARGET}" "${library}" "${script}" -o "${archive}"
+        COMMAND
+            "${CMAKE_COMMAND}" -E time "${xcrun}" --sdk macosx metal-tt -gpu-family metal4 -compress-resources -macos-version-min "${CMAKE_OSX_DEPLOYMENT_TARGET}" "${library}" "${script}" -o
+            "${archive}"
+        COMMAND wc -c "${archive}"
         DEPENDS "${output}" "${script}"
         DEPENDS_EXPLICIT_ONLY
         COMMAND_EXPAND_LISTS

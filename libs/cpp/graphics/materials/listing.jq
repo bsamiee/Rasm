@@ -8,14 +8,19 @@ def exported: {functions: ["material_"], records: ["shading_texture_memory"]};
 
 def joined: (.notes.role[0].symbol? // "material_role_part") != "material_role_part";
 
+def part($book; $name):
+    . as [$owner, $field] | $book.fields[$owner][$field] as $member
+    | (if $owner == $name then [$field] else [$book.fields[$name] | to_entries[] | select(.value.type == $owner and .value.kind == "part") | "\(.key).\($field)"] end) as $paths
+    | if $member == null or $member.count != null or ($paths | length) != 1 then refused($name; "leaves out \($owner)::\($field), no single member of it")
+      else {path: $paths[0], offset: ("offsetof(\($name), \($paths[0]))" | measure), size: ("sizeof(\($member.type))" | measure)} end;
+
 def stated($book; $name): .notes as $notes | ($notes.role // (if any($book.kinds[]; has($name)) then [{symbol: "material_role_field"}, {value: 1}] else null end)) as $stated | if $stated == null then {} else ($stated[0].symbol | ltrimstr("material_role_")) as $role | if $role == "part" then {} else {
     role: $role,
     surfaces: (if $role == "join" then 2 elif $role == "field" and ($book.homes[$name].path | owned($book.own) | not) then 0 else 1 end),
     width: $stated[1].value,
     lanes: ($notes.lanes | if . == null then null else length end),
     lane_names: $notes.lanes,
-    omitted: ($book.calls[$name] // [] | if length > 32 then refused($name; "names \(length) parts to leave out, 32 fit") else map(. as $part | $book.fields[$name][$part] as $member
-        | if $member == null or $member.count != null then refused($name; "leaves out \($part), no single member of it") else {path: $part, offset: ("offsetof(\($name), \($part))" | measure), size: ("sizeof(\($member.type))" | measure)} end) end)
+    omitted: ($book.calls[$name] // [] | if length > 32 then refused($name; "names \(length) parts to leave out, 32 fit") else map(part($book; $name)) end)
 } end end;
 
 def lane($type; $place; $lane): {measured: "LANE(\($type), \($place), \($lane))", scalar: "float32"};

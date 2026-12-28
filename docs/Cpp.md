@@ -181,7 +181,7 @@ Functions a manifest calls:
 |  [03]   | `target_components(<target> <target>…)`                            | Composes a shared library of other targets and publishes their C headers                        |
 |  [04]   | `target_frameworks(<target> <scope> …)`                            | Links Apple frameworks by path in the tree and by name once installed                           |
 |  [05]   | `target_metallib(<target> …)`                                      | Compiles the shader library of a target, after `include(metallib)`                              |
-|  [06]   | `target_metal_archive(<target> <program> …)`                       | Adds `<target>_capture` to record pipelines and `<target>_archive` to compile them             |
+|  [06]   | `target_metal_archive(<target> …)`                                 | Adds `<target>_capture` to describe pipelines and `<target>_archive` to compile them             |
 |  [07]   | `package_listing(<output> PACKAGES <folders>…)`                    | Generates one output of package folders, by its ending `.json`, `.h`, `.swift` or `.cpp`        |
 |  [08]   | `target_listing(<target> [<folder>…] [FROM <folder>…])`            | Writes and installs `<target>.json` with records, looks and C interface, and adds `presets.h`   |
 |  [09]   | `target_presets(<target> [<folder>])`                              | Publishes `<folder>/presets.h` with one `<record>_<look>` constant per fixed look               |
@@ -485,10 +485,11 @@ Metal suites build and run on Apple silicon, one case on the GPU at a time:
 - The precompiled textures module records the SDK modules it imports in its dependency file. Their signatures can change when the system rebuilds the module cache
 - `EMBEDDED_IN` names the sources that use `#embed "<target>.metallib"`, and adds its folder to where they look
 - Release builds move the sources and line tables of a Metal library to `<target>.metallibsym` beside it, which Xcode opens to show the source of a capture, and compress its functions. An archive finds its pipelines by the hash of a function, which neither changes
-- Call `target_metal_archive` with the capture programs before `target_metallib` so the build keeps the linked library. Extracting the script’s functions after stripping changes their hashes and breaks archive lookup
-- On a Mac with Metal 4, `nx capture rasm-simulation` runs the solver suite with `METAL_PIPELINE_SCRIPTS` pointing to a scratch folder. Each opening writes its own script there
+- Call `target_metal_archive` before `target_metallib` so the build keeps the linked library. Extracting the script’s functions after stripping changes their hashes and breaks archive lookup
+- With `FROM <recipe.jq> SOURCES <files>…`, the archive target generates the script from the package listing and those sources. Materials takes this route. `nx archive rasm-materials -c release` prints the counts by family, time spent in `metal-tt` and bytes shipped in the archive
+- With capture programs in place of a recipe, `nx capture rasm-simulation` on a Mac with Metal 4 runs the solver suite with `METAL_PIPELINE_SCRIPTS` pointing to a scratch folder. Each opening writes its own script there
 - Commit the resulting `pipelines.mtl4-json` beside `CMakeLists.txt`. The script names functions of the library supplied to `metal-tt`, so the release machine needs neither the capture paths nor a Metal device
-- Release packaging asks for `<target>_archive` to compile the script against the newly linked `.metallib` for every supported GPU. At run time the queue looks in the shipped archive, then its cache, then compiles a missing pipeline
+- Release packaging asks for `<target>_archive` to compile the script against the newly linked `.metallib` for Metal 4 GPUs. At run time the queue looks in the shipped archive, then its cache, then compiles a missing pipeline
 - `LINK_OPTIONS` reaches the link alone. `LINK_LIBRARIES` names targets whose Metal libraries this one links against
 - Use `docs/Swift.md` for Metal compiler flags in `.config/metal.cfg`
 

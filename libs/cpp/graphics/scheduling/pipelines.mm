@@ -553,17 +553,16 @@ auto Pipelines::begin(std::span<const Kernel> kernels) -> void {
             const auto drawn = [settled](id<MTLRenderPipelineState> _Nullable made, NSError* _Nullable error) { settled(made, made.reflection, error); };
             const auto restore = [&](std::uint32_t index) {
                 Kernel complete = kernel;
-                const auto clear = [index](std::vector<Constant>& constants) {
-                    std::ranges::for_each(constants, [index](Constant& value) { value.value = value.index == index ? 0U : value.value; });
-                };
+                const auto clear = [index](std::vector<Constant>& constants) { std::ranges::for_each(constants, [index](Constant& value) { value.value = value.index == index ? 0U : value.value; }); };
                 clear(complete.constants);
                 std::ranges::for_each(complete.chain, [&](Chain& chain) { std::ranges::for_each(chain.steps, [&](Function& step) { clear(step.constants); }); });
-                const auto general = describe_pipeline(complete).and_then([&](MTL4PipelineDescriptor* description) {
-                    return std::expected<std::optional<Pipeline_state>, Failure>{archived(complete, description)};
-                });
+                const auto general = describe_pipeline(complete).transform([&](MTL4PipelineDescriptor* description) { return archived(complete, description); });
                 std::ranges::for_each(general.value_or(std::nullopt), [&](Pipeline_state state) {
-                    const std::unique_lock held{compilation->lock};
-                    compilation->ready.try_emplace(complete, std::move(state), std::nullopt);
+                    {
+                        const std::unique_lock held{compilation->lock};
+                        compilation->ready.try_emplace(complete, std::move(state));
+                    }
+                    compilation->finished.notify_all();
                 });
             };
             const auto compile = [&] {

@@ -156,7 +156,7 @@ def book($given; joined; claimed): . as $read | ($given.own | paths) as $own | .
 | $read + {
     $own, codes: [.enumerations.parameter_unit.cases[].notes.ucum[0]], packages: ($given.packages | paths), stated: ($documents | map({path, lines})),
     chosen: (reduce ($authored[].content | to_entries[]) as $stated ({}; .[$stated.key] += ($stated.value | keys? // []))),
-    calls: ($given.calls | paths | map(capture("\\((?<key>\\w+), ?(?<value>.*)\\)$") | .value |= [scan("::(\\w+)")[]]) | from_entries),
+    calls: ($given.calls | paths | map(capture("\\((?<key>\\w+), ?(?<value>.*)\\)$") | .value |= [scan("&(\\w+)::(\\w+)")]) | from_entries),
     synonyms: ($documents | map(.content.synonyms // {}) | add // {}),
     claims: (reduce ($documents[] | .path as $path | .content | to_entries[] | select(.key | IN(claimed[])) | {key, $path, value}) as $claim ({}; .[$claim.key] += [$claim])),
     documents: (reduce $documents[].content as $document ({}; . * $document) | with_entries(select($records[.key] != null and (.value | type == "object"))))
