@@ -3,7 +3,6 @@
 #include "graphics/materials/forming.h"
 #include "impression.h"
 #include "marbling.h"
-#include "mounting.h"
 #include "sheet.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -18,4 +17,3 @@ MATERIAL_SPACINGS(material_corrugation);
 MATERIAL_STAGE(material_board_edge);
 MATERIAL_STAGE(material_cockling);
 MATERIAL_STAGE(material_foxing);
-MATERIAL_STAGE(material_mounting);
