@@ -125,4 +125,27 @@ public sealed class ParametricCurveTests {
             Assert.Equal(double.Sqrt(0.75d), double.Abs(pair.Second.Position.Y), 1e-4);
         });
     }
+
+    [Theory]
+    [InlineData(0d)]
+    [InlineData(0.5d)]
+    public void AFigureEightCrossesItselfOnceWhereverItsSeamLies(double start) {
+        ParametricCurve eight = ParametricCurve.Harmonic.Validated([(1, new(1d, 0d, 0d), default), (2, default, new(0d, 1d, 0d))], default,
+            ParameterSpan.Validated(start * double.Pi, (start + 2d) * double.Pi).ThrowIfFail()).ThrowIfFail();
+
+        (CurvePoint first, CurvePoint second) = Assert.Single(eight.Crossings(1e-4).ThrowIfFail());
+
+        Close(default, first.Position, 1e-4);
+        Close(default, second.Position, 1e-4);
+        Assert.Equal(double.Pi, second.Parameter - first.Parameter, 1e-6);
+    }
+
+    [Fact]
+    public void ACircleAndACuspedArchNeverCrossThemselves() {
+        ParametricCurve circle = ParametricCurve.Harmonic.Validated([(1, new(1d, 0d, 0d), new(0d, 1d, 0d))]).ThrowIfFail();
+        ParametricCurve arches = ParametricCurve.Trochoid.Validated(Roll.Line, (3, 1), 1d, 1d).ThrowIfFail();
+
+        Assert.Empty(circle.Crossings(1e-4).ThrowIfFail());
+        Assert.Empty(arches.Crossings(1e-4).ThrowIfFail());
+    }
 }

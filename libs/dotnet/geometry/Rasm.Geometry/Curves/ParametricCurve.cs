@@ -647,23 +647,42 @@ public closed record ParametricCurve {
                .Bind(panel => Seq(panel.First, panel.Second) + Root(panel.First, panel.Second, at => (at.Position - point).Dot(at.Velocity)).Map(Evaluate).ToSeq())
                .MinBy(at => (at.Position - point).Norm);
 
+    public Fin<Seq<(CurvePoint First, CurvePoint Second)>> Crossings(double tolerance)
+        => Sample(tolerance).Map(samples => Crossed(this, samples, samples, tolerance, own: true));
+
     public Fin<Seq<(CurvePoint First, CurvePoint Second)>> Crossings(ParametricCurve other, double tolerance)
         => from first in Sample(tolerance)
            from second in other.Sample(tolerance)
-           select Crossed(other, first, second, tolerance);
+           select Crossed(other, first, second, tolerance, own: false);
 
-    private Seq<(CurvePoint First, CurvePoint Second)> Crossed(ParametricCurve other, Seq<CurvePoint> first, Seq<CurvePoint> second, double tolerance) {
-        STRtree<(CurvePoint Start, CurvePoint End)> tree = new();
-        second.Zip(second.Tail).Iter(panel => tree.Insert(Around(panel.First, panel.Second), (panel.First, panel.Second)));
-        return toSeq(first.Zip(first.Tail).Bind(near => toSeq(tree.Query(Around(near.First, near.Second))).Choose(far => Met(near, far)))
-            .OrderBy(static met => met.First.Parameter))
-            .Fold(Seq<(CurvePoint First, CurvePoint Second)>(), (held, met) =>
-                held.Exists(prior => (prior.First.Position - met.First.Position).Norm <= 2d * tolerance)
-                    ? held : held.Add(met));
+    private static bool Leaves(Seq<CurvePoint> samples, CurvePoint first, CurvePoint second, double reach) {
+        (double from, double to) = (double.Min(first.Parameter, second.Parameter), double.Max(first.Parameter, second.Parameter));
+        bool Away(CurvePoint at) => (at.Position - first.Position).Norm > reach;
+        return samples.Exists(at => at.Parameter > from && at.Parameter < to && Away(at))
+            && ((samples[0].Position - samples[^1].Position).Norm > reach || samples.Exists(at => (at.Parameter < from || at.Parameter > to) && Away(at)));
+    }
+
+    private Seq<(CurvePoint First, CurvePoint Second)> Crossed(ParametricCurve other, Seq<CurvePoint> first, Seq<CurvePoint> second, double tolerance, bool own) {
+        double reach = 2d * tolerance;
+        STRtree<(CurvePoint Start, CurvePoint End, int Index)> tree = new();
+        Panels(second).Iter(panel => tree.Insert(Around(panel.Start, panel.End), panel));
+        Seq<(CurvePoint First, CurvePoint Second)> met = Panels(first).Bind(near => toSeq(tree.Query(Around(near.Start, near.End)))
+                .Filter(far => !own || far.Index > near.Index + 1).Choose(far => Met((near.Start, near.End), (far.Start, far.End))))
+            .Filter(pair => !own || Leaves(first, pair.First, pair.Second, reach));
+        return toSeq(met.OrderBy(static pair => pair.First.Parameter))
+            .Fold(Seq<(CurvePoint First, CurvePoint Second)>(), (held, pair) => held.Exists(prior => Same(prior, pair)) ? held : held.Add(pair));
+
+        bool Same((CurvePoint First, CurvePoint Second) prior, (CurvePoint First, CurvePoint Second) met)
+            => (prior.First.Position - met.First.Position).Norm <= reach
+                && ((!Leaves(first, prior.First, met.First, reach) && !Leaves(second, prior.Second, met.Second, reach))
+                    || (own && !Leaves(first, prior.First, met.Second, reach) && !Leaves(first, prior.Second, met.First, reach)));
+
+        static Seq<(CurvePoint Start, CurvePoint End, int Index)> Panels(Seq<CurvePoint> samples)
+            => samples.Zip(samples.Tail).Map(static (panel, index) => (Start: panel.First, End: panel.Second, Index: index)).Strict();
 
         Envelope Around(CurvePoint start, CurvePoint end) {
             Envelope box = new(start.Position.X, end.Position.X, start.Position.Y, end.Position.Y);
-            box.ExpandBy(2d * tolerance);
+            box.ExpandBy(reach);
             return box;
         }
 
