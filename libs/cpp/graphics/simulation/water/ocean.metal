@@ -190,6 +190,20 @@ struct Sea_waves {
         local.y, [&](const uint row) { return maps.read(uint2(index.y, row), index.z); }, [&](const uint row, const float4 value) { maps.write(value / gain, uint2(index.y, row), index.z); });
 }
 
+[[kernel]] void simulation_foam_advance(metal::texture2d_array<float, metal::access::write> output [[texture(0)]],
+    const metal::texture2d_array<float> before [[texture(1)]],
+    const metal::texture2d_array<float> waves [[texture(2)]],
+    constant simulation_foam_frame& frame [[buffer(0)]]) {
+    const uint3 index = grid_index();
+    const simulation_foam foam = frame.foam;
+    const Water_window window{foam.window};
+    const float2 place = window.place((float2(index.xy) + 0.5F) / float(frame.side), index.z);
+    const Water_relief relief = Water_surface{waves, frame.bands}.relief(place, window.size(index.z) / float(frame.side));
+    const float fresh = metal::smoothstep(foam.breaking.x, foam.breaking.y, relief.squeeze());
+    const auto kept = [&] { return metal::exp2(-frame.interval / foam.half_life) * Water_window{frame.before}.read(before, place - frame.interval * float2(foam.drift)).r; };
+    output.write(float4(metal::max(fresh, foam.half_life > 0.0F ? kept() : 0.0F)), index.xy, index.z);
+}
+
 [[kernel]] void ocean_spectrum(metal::texture2d_array<float, metal::access::write> output [[texture(0)]], constant ocean_sea& record [[buffer(0)]]) {
     const uint3 index = grid_index();
     const uint side = output.get_width();

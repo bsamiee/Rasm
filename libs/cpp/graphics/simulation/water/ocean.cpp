@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <expected>
 #include <iterator>
+#include <limits>
 #include <numbers>
 #include <ranges>
 #include <span>
@@ -153,10 +154,14 @@ auto sloped(effect_water_bands bands, std::span<const simulation_ocean_system> s
         const auto pulse = simulation_ocean_pulse_of(wave, sea.depth, sea.tension / water_density);
         const auto gain = gain_at(sea, full_turn / wave);
         std::ranges::for_each(systems, [&](const simulation_ocean_system& system) {
-            const auto slopes = turned_by(system, pulse.omega).scaled(simulation_ocean_density(system, wave, pulse) * wave * wave * wave * wave * octaves);
+            const auto risen = simulation_ocean_density(system, wave, pulse) * wave * wave * octaves;
+            const auto slopes = turned_by(system, pulse.omega).scaled(risen * wave * wave);
             std::ranges::for_each(std::views::indices(bands.count), [&](std::uint32_t band) {
+                const auto share = gain * gain * share_of(bands, band, width, wave);
                 auto& held = std::span{bands.slopes}[band];
-                held = sum(held, slopes.scaled(gain * gain * share_of(bands, band, width, wave)).turned(system.heading));
+                auto& height = std::span{bands.heights}[band];
+                held = sum(held, slopes.scaled(share).turned(system.heading));
+                height = std::hypot(height, std::sqrt(share * risen));
             });
             raised = raised.plus(slopes.scaled(system.gathering > 0.0F ? simulation_ocean_resolved(sizes.back(), width, wave) : 0.0F));
         });
@@ -261,6 +266,27 @@ auto raise(Plan& plan, simulation_ocean_role role, std::uint32_t side, std::uint
     plan.add(pass("simulation_ocean_columns"), {bound(0U, maps, scheduling_access_updated), scratch});
 }
 
+auto planned(const simulation_foam_frame& frame, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+    const auto& foam = frame.foam;
+    return every(within("side", frame.side, 1.0, 4096.0),
+        within("foam.window.rings", foam.window.rings, 1.0, effect_water_most_rings),
+        within("foam.window.size", double{foam.window.size}, least_normal, greatest_finite),
+        within("foam.breaking.y", double{foam.breaking.y}, double{std::nextafter(foam.breaking.x, std::numeric_limits<float>::max())}, greatest_finite),
+        within("foam.half_life", double{foam.half_life}, 0.0, greatest_finite))
+        .and_then([&] { return checked_bands(frame.bands); })
+        .transform([&] {
+            Plan plan{request, simulation_foam_role_cover};
+            const auto cover = plan.kept(
+                0U, {.kind = scheduling_resource_kind_planes, .format = scheduling_format_r16_float, .role = simulation_foam_role_cover, .extent = {frame.side, frame.side, foam.window.rings}});
+            const auto waves = plan.supplied(simulation_foam_role_waves, {.kind = scheduling_resource_kind_planes, .extent = {1U, 1U, effect_water_band_planes * frame.bands.count}});
+            plan.update({.function = "simulation_foam_advance", .grid = {frame.side, frame.side, foam.window.rings}, .cut = scheduling_axis_flags_all},
+                cover.next,
+                {.resources = {cover.previous, waves}, .records = {Record{frame}}},
+                scheduling_access_written);
+            return plan;
+        });
+}
+
 auto planned(const simulation_ocean_frame& frame, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     return checked(frame).transform([&] {
         const auto systems = systems_of(frame.sea);
@@ -291,5 +317,9 @@ auto simulation_ocean_bands(const simulation_ocean_sea* sea, std::uint32_t side)
 }
 
 auto simulation_ocean_plan(const simulation_ocean_frame* frame, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
+    return graphics::scheduling::stated([&] { return graphics::simulation::planned(*frame, *request); }, storage, size, refusal);
+}
+
+auto simulation_foam_plan(const simulation_foam_frame* frame, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
     return graphics::scheduling::stated([&] { return graphics::simulation::planned(*frame, *request); }, storage, size, refusal);
 }
