@@ -24,10 +24,7 @@ from rasm.records.fields import Identifier
 from rasm.records.names import label
 
 if TYPE_CHECKING:
-    import _bpy_types
     from bpy.stub_internal import rna_enums
-
-    type StockPanel = type[bpy.types.Panel | _bpy_types.Panel]
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -60,6 +57,25 @@ class Headed(Protocol):
 # --- [PLACES]
 
 
+class NativePanel(Protocol):
+    """Registered panel class that places another beside or under it."""
+
+    @property
+    def __name__(self) -> str:
+        """Name of the class."""
+        ...
+
+    @property
+    def bl_space_type(self) -> "rna_enums.SpaceTypeItems":
+        """Editor showing the panel."""
+        ...
+
+    @property
+    def bl_region_type(self) -> "rna_enums.RegionTypeItems":
+        """Region showing the panel."""
+        ...
+
+
 class EditorRegion(msgspec.Struct, frozen=True, kw_only=True):
     """Region of an editor and its tab, the sidebar unless stated."""
 
@@ -71,15 +87,10 @@ class EditorRegion(msgspec.Struct, frozen=True, kw_only=True):
     condition: Condition | None = None
 
     @classmethod
-    def of(cls, panel: "StockPanel", /, *, condition: Condition | None = None) -> Self:
+    def of(cls, panel: NativePanel, /, *, condition: Condition | None = None) -> Self:
         """Returns the region, tab and order of one of Blender's panels."""
         category, context, order = (getattr(panel, member, None) for member in ("bl_category", "bl_context", "bl_order"))
         return cls(space=panel.bl_space_type, region=panel.bl_region_type, category=category or "", context=context or "", order=order, condition=condition)
-
-    @property
-    def suffix(self) -> str:
-        """Text telling this place apart from the panel's others."""
-        return f"{self.space} {'' if self.region == 'UI' else self.region} {self.category} {self.context}"
 
     def members(self) -> dict[str, object]:
         """Returns the class members placing a panel here."""
@@ -94,13 +105,8 @@ class EditorRegion(msgspec.Struct, frozen=True, kw_only=True):
 class Subpanel(msgspec.Struct, frozen=True):
     """Place under one of Blender's panels."""
 
-    parent: "StockPanel"
+    parent: NativePanel
     condition: Condition | None = None
-
-    @property
-    def suffix(self) -> str:
-        """Text telling this place apart from the panel's others."""
-        return self.parent.__name__
 
     def members(self) -> dict[str, object]:
         """Returns the class members placing a panel here."""
@@ -111,11 +117,6 @@ class Popover(msgspec.Struct, frozen=True):
     """Place of a panel that shows only when a button or shortcut opens it."""
 
     condition: Condition | None = None
-
-    @property
-    def suffix(self) -> str:
-        """Text telling this place apart from the panel's others."""
-        return "popover"
 
     @staticmethod
     def members() -> dict[str, object]:
@@ -190,7 +191,16 @@ class Panel(msgspec.Struct, frozen=True, kw_only=True):
 
     @property
     def _keys(self) -> tuple[Identifier, ...]:
-        return tuple("_".join((self.key, *re.findall(r"[a-z0-9]+", place.suffix.lower()))) if index else self.key for index, place in enumerate(self.at))
+        def named(place: EditorRegion | Subpanel | Popover) -> str:
+            match place:
+                case EditorRegion(space=space, region=region, category=category, context=context):
+                    return f"{space} {'' if region == 'UI' else region} {category} {context}"
+                case Subpanel(parent=parent):
+                    return parent.__name__
+                case Popover():
+                    return "popover"
+
+        return tuple("_".join((self.key, *re.findall(r"[a-z0-9]+", named(place).lower()))) if index else self.key for index, place in enumerate(self.at))
 
     # --- [REGISTRATION]
 
@@ -266,7 +276,7 @@ class _PanelDraws:
         def poll(_cls: type[bpy.types.Panel], context: bpy.types.Context) -> bool:
             return all(held.holds(context) for held in conditions) and bool(panel.absent or self.source[0](context, context))
 
-        def over(draw: Draw[BpyStruct], *, absent: bool = False) -> Callable[..., None]:
+        def over(draw: Draw[BpyStruct], *, absent: bool = False) -> Callable[[object, bpy.types.Context], None]:
             return host_draw(partial(self._each, draw, absent=absent), self.addon)
 
         return type(

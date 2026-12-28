@@ -120,15 +120,16 @@ class Button:
         return self.icon if self.icon is not None or not isinstance(operator, OperatorType) else operator.icon
 
     def _draw(self, addon: Addon, icon: LayoutIcon, /) -> Draw[BpyStruct]:
-        match popup_of(self.target), self.target:
-            case PopupTarget(kind=PopupKind.PIE) as pie, _:
-                return partial(self._run, OperatorCall(pie), icon)
-            case PopupTarget(kind=kind) as popup, _:
-                return partial(self._open, kind, popup.idname(addon), icon)
-            case _, OperatorCall() as placement:
-                return partial(self._run, placement, icon)
-            case _, operator:
-                return partial(self._run, OperatorCall(operator), icon)
+        popup = popup_of(self.target)
+        match self.target:
+            case _ if popup is not None and popup.kind is not PopupKind.PIE:
+                return partial(self._open, popup.kind, popup.idname(addon), icon)
+            case _ if popup is not None:
+                return partial(self._run, OperatorCall(popup), icon)
+            case PopupTarget() | Popup() | type() as native:
+                raise TypeError(native)
+            case operator:
+                return partial(self._run, OperatorCall.of(operator), icon)
 
     def _open(self, kind: PopupKind, name: str, icon: LayoutIcon, layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, _addon: Addon) -> None:
         shown = icon.keywords(layout, context, lambda ui: ui.wcol_menu)
@@ -156,7 +157,7 @@ class Button:
                 layout.operator_enum(name, member, icon_only=self.icon_only)
                 return None
             case str(member), _:
-                return layout.operator_menu_enum(name, member, **self.label, **icon.named)
+                return layout.operator_menu_enum(name, member, icon=icon.name, **self.label)
             case _, PopupTarget():
                 return layout.operator_menu_hold(name, menu=hold.idname(addon), emboss=self.emboss, depress=self.depress, **self.label, **shown)
             case _:
@@ -189,10 +190,14 @@ def popup_of(target: object, /) -> PopupTarget | None:
     match target:
         case PopupTarget():
             return target
-        case type():
-            return next((PopupTarget(target, kind) for kind in (PopupKind.MENU, PopupKind.PANEL, PopupKind.SHELF) if issubclass(target, kind.base)), None)
-        case Popup():
-            return target.target
+        case type() if issubclass(target, bpy.types.Menu):
+            return PopupTarget.menu(target)
+        case type() if issubclass(target, bpy.types.Panel):
+            return PopupTarget.panel(target)
+        case type() if issubclass(target, bpy.types.AssetShelf):
+            return PopupTarget.shelf(target)
+        case Popup(target=popup):
+            return popup
         case _:
             return None
 

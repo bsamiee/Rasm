@@ -41,7 +41,6 @@ if TYPE_CHECKING:
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Predicate[Item: BpyStruct] = Condition | Callable[[Addon, bpy.types.Context, bpy.types.UIList, Item], Outcome[bool]]
-type Move = Callable[[Addon, bpy.types.Context, int, int], Outcome[None]]
 type Index = Place | tuple[bpy.types.Region, str, str]
 
 
@@ -98,7 +97,7 @@ class UIList[Item: BpyStruct = BpyStruct](Keyed, frozen=True, kw_only=True):
     where: Predicate[Item] | None = None
     enabled: Predicate[Item] | None = None
     filters: type[bpy.types.PropertyGroup] | None = None
-    move: Move | None = None
+    move: Callable[[Addon, bpy.types.Context, int, int], Outcome[None]] | None = None
     insertion_operators: bool = True
     move_operators: bool = True
     rows: int | None = None
@@ -114,7 +113,7 @@ class UIList[Item: BpyStruct = BpyStruct](Keyed, frozen=True, kw_only=True):
         """Returns the reader of the selected item, for a panel drawing over it."""
         name = addon.name(bpy.types.UIList, self.key)
 
-        def read(collection: ResolvedPath, index: ResolvedPath | None, context: bpy.types.Context, data: BpyStruct) -> tuple[BpyStruct, ...]:
+        def read(collection: ResolvedPath[bpy.types.CollectionProperty], index: ResolvedPath | None, context: bpy.types.Context, data: BpyStruct) -> tuple[BpyStruct, ...]:
             def picked(place: Place) -> tuple[BpyStruct, ...]:
                 size = len(getattr(*place))
                 slot = (
@@ -134,7 +133,7 @@ class UIList[Item: BpyStruct = BpyStruct](Keyed, frozen=True, kw_only=True):
             lambda collection, active: Ok(active) if (index := self._pointer_index(addon, collection, active)) is None else index.resolved(addon, bpy.types.IntProperty)
         )
 
-    def _pointer_index(self, addon: Addon, collection: ResolvedPath, active: ResolvedPath, /) -> DataPath | None:
+    def _pointer_index(self, addon: Addon, collection: ResolvedPath[bpy.types.CollectionProperty], active: ResolvedPath, /) -> DataPath | None:
         if isinstance(active.descriptor.prop, bpy.types.IntProperty):
             return None
         root = collection.descriptor.root
@@ -148,7 +147,7 @@ class UIList[Item: BpyStruct = BpyStruct](Keyed, frozen=True, kw_only=True):
         name = addon.name(bpy.types.UIList, self.key)
         paths = tuple(path for path in (self.collection, self.active) if path is not None)
 
-        def pointer(collection: ResolvedPath, active: ResolvedPath) -> Declarations:
+        def pointer(collection: ResolvedPath[bpy.types.CollectionProperty], active: ResolvedPath) -> Declarations:
             index = self._pointer_index(addon, collection, active)
             definition = bpy.props.IntProperty(options={"HIDDEN", "SKIP_SAVE"})
             callbacks = PropertyCallbacks(get=partial(_pointed_index, collection, active), set=partial(_point, collection, active))
@@ -433,12 +432,12 @@ def write_index(index: Index, row: int, /) -> Outcome[None]:
             return assign(owner, member, row).map_error(partial(Fault.of, BlenderReason.REFUSED, member)).map(lambda _: None)
 
 
-def _pointed_index(collection: ResolvedPath, active: ResolvedPath, owner: BpyStruct) -> int:
-    items, pointer = (path.at(bpy.context, owner).map(lambda place: getattr(*place)) for path in (collection, active))
+def _pointed_index(collection: ResolvedPath[bpy.types.CollectionProperty], active: ResolvedPath, owner: BpyStruct) -> int:
+    items, pointer = (place.map(lambda found: getattr(*found)) for place in (collection.at(bpy.context, owner), active.at(bpy.context, owner)))
     return next((index for members in items.to_list() for held in pointer.to_list() for index, item in enumerate(members) if item == held), -1)
 
 
-def _point(collection: ResolvedPath, active: ResolvedPath, owner: BpyStruct, index: int) -> None:
+def _point(collection: ResolvedPath[bpy.types.CollectionProperty], active: ResolvedPath, owner: BpyStruct, index: int) -> None:
     for members in collection.at(bpy.context, owner).map(lambda place: getattr(*place)).to_list():
         for holder, name in active.at(bpy.context, owner).to_list():
             if index < len(members):

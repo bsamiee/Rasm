@@ -20,7 +20,7 @@ from rasm.addons.registration.lifetimes import hook_draw
 from rasm.datablocks.operators import operator_type, OperatorFunction
 from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.structs import bpy_type, BpyStruct, rna_definition
-from rasm.editors.interface.buttons import Button, operator_context
+from rasm.editors.interface.buttons import Button, operator_context, popup_of
 from rasm.editors.interface.data_paths import DataPath
 from rasm.editors.interface.items import Content, drawing, host_draw, Keyed, Layout, separator
 from rasm.editors.interface.panels import Panel
@@ -33,7 +33,7 @@ if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
     type StockMenu = type[bpy.types.Menu | _bpy_types.Menu]
-    type StockLayout = type[bpy.types.Panel | bpy.types.Menu | bpy.types.Header | _bpy_types.Panel | _bpy_types.Menu | _bpy_types.Header]
+    type StockLayout = type[bpy.types.Panel | bpy.types.Header | _bpy_types.Panel | _bpy_types.Header] | StockMenu
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -139,7 +139,7 @@ class Header(Keyed, frozen=True, kw_only=True):
     def declarations(self, addon: Addon, /) -> Declarations:
         """Acquires what the items and menus reach, then the header class."""
 
-        def classed(draw: Draw[BpyStruct], menus: "StockMenu | None") -> tuple[type[bpy.types.Header]]:
+        def classed(draw: Draw[BpyStruct], menus: type[bpy.types.Menu] | None) -> tuple[type[bpy.types.Header]]:
             name = addon.name(bpy.types.Header, self.key)
 
             def shown(layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, held: Addon) -> None:
@@ -151,7 +151,8 @@ class Header(Keyed, frozen=True, kw_only=True):
             return (type(name, (bpy.types.Header,), {"bl_idname": name, "bl_space_type": self.space, "bl_region_type": self.region, "draw": host_draw(shown, addon)}),)
 
         def build() -> Outcome[tuple[type[bpy.types.Header]]]:
-            menus: Outcome[StockMenu | None] = bpy_type(bpy.types.Menu, self.menus.target.idname(addon)) if isinstance(self.menus, Menu) else Ok(self.menus)
+            target = popup_of(self.menus)
+            menus: Outcome[type[bpy.types.Menu] | None] = Ok(None) if target is None else bpy_type(bpy.types.Menu, target.idname(addon))
             return combined(drawing(addon, self.items), menus).map(classed)
 
         return (*declared_by((self.menus, *self.items)), Interface(build))

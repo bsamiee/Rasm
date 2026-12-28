@@ -37,7 +37,7 @@ if TYPE_CHECKING:
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class Tool[S = None](msgspec.Struct, frozen=True, kw_only=True):
+class Tool[S = None, G = None](msgspec.Struct, frozen=True, kw_only=True):
     """Tool that runs an operator, with its shortcuts, gizmos, cursor drawing and settings in the header.
 
     `icon` is one of Blender's tool icons or a geometry file among the extension's icons. `settings` replaces every visible property of the operator in the header, `widget_settings` draws over the gizmo group's properties and `extra_settings` in a popover beside them.
@@ -50,7 +50,7 @@ class Tool[S = None](msgspec.Struct, frozen=True, kw_only=True):
     description: str | Callable[[bpy.types.Context, ToolDef, bpy.types.KeyMap | None], str] | None = None
     cursor: "rna_enums.WindowCursorItems | None" = None
     draw_cursor: Overlay[S] | None = None
-    widget: str | GizmoGroup | type[bpy.types.GizmoGroup] | None = None
+    widget: str | GizmoGroup[G] | type[bpy.types.GizmoGroup] | None = None
     widget_properties: tuple[tuple[str, object], ...] = ()
     options: frozenset[Literal["KEYMAP_FALLBACK", "USE_BRUSHES"]] = frozenset()
     brush_type: str | None = None
@@ -82,17 +82,17 @@ class Tool[S = None](msgspec.Struct, frozen=True, kw_only=True):
         return Ok(str(file.with_suffix(""))) if file.suffix == ".dat" and file.is_file() else Error(Fault.of(Reason.ABSENT, icon_folder(addon), member=self.icon))
 
 
-class Toolbar[S = None](msgspec.Struct, frozen=True, kw_only=True):
+class Toolbar[S = None, G = None](msgspec.Struct, frozen=True, kw_only=True):
     """Tools of one editor and mode, placed after a tool `after` names or at the end, in their order."""
 
     space: "rna_enums.SpaceTypeItems"
-    tools: tuple[Tool[S], *tuple[Tool[S], ...]]
+    tools: tuple[Tool[S, G], *tuple[Tool[S, G], ...]]
     mode: str | None = None
     after: frozenset[str] = frozenset()
     separator: bool = False
     group: bool = False
 
-    def activation(self, addon: Addon, tool: Tool[S], *, cycle: bool = False, as_fallback: bool = False, while_held: bool = False) -> OperatorCall:
+    def activation(self, addon: Addon, tool: Tool[S, G], *, cycle: bool = False, as_fallback: bool = False, while_held: bool = False) -> OperatorCall:
         """Selects a tool, or uses it only while its shortcut is held."""
         target = {"name": addon.name(bpy.types.Operator, tool.key), "space_type": self.space}
         return OperatorCall(bpy.ops.wm.tool_set_by_id_hold, target) if while_held else OperatorCall(bpy.ops.wm.tool_set_by_id, {**target, "cycle": cycle, "as_fallback": as_fallback})
@@ -108,7 +108,7 @@ class Toolbar[S = None](msgspec.Struct, frozen=True, kw_only=True):
         names = tuple(addon.name(bpy.types.Operator, tool.key) for tool in self.tools)
         with ExitStack() as stack:
 
-            def placed(entry: tuple[Tool[S], DrawCallback | None, str, str | None]) -> Outcome[None]:
+            def placed(entry: tuple[Tool[S, G], DrawCallback | None, str, str | None]) -> Outcome[None]:
                 tool, cursor, name, previous = entry
                 first = previous is None
 
@@ -132,7 +132,7 @@ class Toolbar[S = None](msgspec.Struct, frozen=True, kw_only=True):
 
             yield completed(map(placed, zip(self.tools, cursors, names, (None, *names[:-1]), strict=True))).map(lambda _: None)
 
-    def _tool_class(self, addon: Addon, tool: Tool[S], cursor: DrawCallback | None, name: str, keymap: str | None, /) -> Outcome[type[bpy.types.WorkSpaceTool]]:
+    def _tool_class(self, addon: Addon, tool: Tool[S, G], cursor: DrawCallback | None, name: str, keymap: str | None, /) -> Outcome[type[bpy.types.WorkSpaceTool]]:
         def classed(icon: str, settings: Draw[BpyStruct], widget: Draw[BpyStruct], more: Draw[BpyStruct]) -> type[bpy.types.WorkSpaceTool]:
             operator = OperatorCall.of(tool.operator).idname(addon)
 

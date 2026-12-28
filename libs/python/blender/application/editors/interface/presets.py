@@ -375,7 +375,7 @@ def settings_command[F: bpy.types.PropertyGroup](
     seed: Callable[[F, bpy.types.Event, Addon], Mapping[str, Value]] | None = None,
 ) -> Operator[F]:
     """Builds an operator only the package's own buttons run."""
-    options = frozenset({"INTERNAL", "UNDO"}) if undo else frozenset({"INTERNAL"})
+    options: frozenset[rna_enums.OperatorTypeFlagItems] = frozenset({"INTERNAL", "UNDO"}) if undo else frozenset({"INTERNAL"})
     return Operator(form=form, run=run, key=key, icon=icon, options=options, invoke=invoke, seed=seed)
 
 

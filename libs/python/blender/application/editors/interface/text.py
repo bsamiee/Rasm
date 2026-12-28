@@ -12,7 +12,7 @@ from rasm.addons.operators.operator import Draw
 from rasm.addons.registration.declarations import Declaration
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.editors.icons import Icon, icon_declarations
-from rasm.editors.interface.items import LayoutIcon
+from rasm.editors.interface.items import IconKeywords, LayoutIcon
 from rasm.records.faults import Outcome
 
 if TYPE_CHECKING:
@@ -70,7 +70,7 @@ class Label:
         read = self.text if isinstance(self.text, str) else self.text(addon, context)
         for line in (read,) if isinstance(read, str) else read:
             text = line if isinstance(line, str) else line.get("text", "")
-            symbol = icon.keywords(layout, context) if isinstance(line, str) or "icon" not in line else LayoutIcon(line["icon"]).named
+            symbol: IconKeywords = icon.keywords(layout, context) if isinstance(line, str) or "icon" not in line else {"icon": line["icon"]}
             if self.markdown:
                 layout.label_markdown(text=text, text_ctxt=self.text_ctxt, translate=self.translate)
             elif layout.direction == "HORIZONTAL":

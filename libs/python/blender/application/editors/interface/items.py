@@ -191,15 +191,19 @@ class LayoutIcon:
         return icon_value(addon, option.of_optional(source)).map(lambda value: LayoutIcon(source, value.to_optional()))
 
     @property
-    def named(self) -> IconKeywords:
-        """Keyword of a built-in icon, for a layout function that takes a name alone."""
-        return {"icon": self.source} if isinstance(self.source, str) else {}
+    def name(self) -> "rna_enums.IconItems":
+        """Built-in icon for a layout function that takes a name alone, `NONE` for a packaged icon or a data-block."""
+        match self.source:
+            case None | Path() | bpy.types.ID():
+                return "NONE"
+            case name:
+                return name
 
     def keywords(self, layout: bpy.types.UILayout, context: bpy.types.Context, widget: WidgetRole | None = None, /, *, selected: bool = False) -> IconKeywords:
         """Keyword showing the icon, a packaged one in the text color of its widget."""
         match self.source, self.value:
             case str(), _:
-                return self.named
+                return {"icon": self.name}
             case _, None:
                 return {}
             case Path(), tinted:
@@ -230,11 +234,11 @@ def drawing(addon: Addon, items: Iterable[Content], /, *, order: Callable[[Addon
     return accumulated(map(realized, items)).map(lambda parts: parts[0] if order is None and len(parts) == 1 else partial(every, parts))
 
 
-def host_draw(draw: Draw[BpyStruct], addon: Addon, /) -> Callable[[bpy.types.Panel | bpy.types.Menu | bpy.types.Header, bpy.types.Context], None]:
+def host_draw(draw: Draw[BpyStruct], addon: Addon, /) -> Callable[[object, bpy.types.Context], None]:
     """Returns the draw method of a registered class, drawing over the context."""
 
-    def method(owner: bpy.types.Panel | bpy.types.Menu | bpy.types.Header, context: bpy.types.Context) -> None:
-        if (layout := owner.layout) is not None:
+    def method(owner: object, context: bpy.types.Context) -> None:
+        if isinstance(owner, bpy.types.Panel | bpy.types.Menu | bpy.types.Header) and (layout := owner.layout) is not None:
             draw(layout, context, context, addon)
 
     return method

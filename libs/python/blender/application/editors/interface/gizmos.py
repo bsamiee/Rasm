@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from functools import cache, partial
 from itertools import batched, pairwise, starmap
 from types import MappingProxyType
-from typing import Literal, override, TYPE_CHECKING
+from typing import final, Literal, override, TYPE_CHECKING, TypeIs
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
@@ -54,6 +54,7 @@ type TargetSync[S] = Callable[[Option[S]], Outcome[None]]
 # --- [TARGETS]
 
 
+@final
 class TargetHandler[S, V: (float, tuple[float, ...])](msgspec.Struct, frozen=True, kw_only=True):
     """Value a gizmo edits through functions of the group's state, a float or a tuple as the gizmo's target holds.
 
@@ -65,27 +66,37 @@ class TargetHandler[S, V: (float, tuple[float, ...])](msgspec.Struct, frozen=Tru
     range: Callable[[S], tuple[float, float]] | None = None
     fallback: V | None = None
 
-    def synced(self, gizmo: bpy.types.Gizmo, name: str, fallback: V, addon: Addon, /) -> TargetSync[S]:
+    def synced(self, gizmo: bpy.types.Gizmo, name: str, fallback: float | tuple[float, ...], addon: Addon, /) -> TargetSync[S]:
         """Binds the handler to a gizmo, returning what shows a new state."""
-        state: Option[S] = NOTHING
+        state: Option[tuple[S, V]] = NOTHING
         value = fallback
         current = False
 
-        def written(changed: V) -> None:
+        def moved(changed: float | tuple[float, ...]) -> None:
             nonlocal value, current
             value, current = changed, False
-            addon.log.faults(state.map(lambda held: self.set(held, changed)).default_value(Ok(None)))
+
+            def written(held: S, before: V) -> Outcome[None]:
+                return self.set(held, changed) if _like(changed, before) else Error(Fault.of(Reason.OUTSIDE, name, changed, member=type(before)))
+
+            addon.log.faults(state.starmap(written).default_value(Ok(None)))
 
         def extent() -> tuple[float, float]:
-            return (0.0, 0.0) if self.range is None else state.map(self.range).default_value((0.0, 0.0))
+            limits = self.range
+            return (0.0, 0.0) if limits is None else state.starmap(lambda held, _: limits(held)).default_value((0.0, 0.0))
 
         def sync(held: Option[S]) -> Outcome[None]:
             nonlocal state, value, current
-            state, shown = held, held.map(self.get).default_value(fallback)
+            state = held.map(lambda holder: (holder, self.get(holder)))
+            match state:
+                case Some((_, read)):
+                    shown: float | tuple[float, ...] = read
+                case _:
+                    shown = fallback
             if current and value == shown:
                 return Ok(None)
             value = shown
-            bound = bpy_call(name, gizmo.target_set_handler, name, get=lambda: value, set=written, range=None if self.range is None else extent)
+            bound = bpy_call(name, gizmo.target_set_handler, name, get=lambda: value, set=moved, range=None if self.range is None else extent)
             current = bound.is_ok()
             return bound
 
@@ -124,7 +135,7 @@ class GizmoShape(Keyed, frozen=True, kw_only=True):
     def declarations(self, addon: Addon, /) -> Declarations:
         """Acquires the gizmo class."""
         batch = cache(partial(bpy.types.Gizmo.new_custom_shape, self.primitive, self.vertices))
-        shape, reports, start = self, addon.log, self.drag
+        shape, reports = self, addon.log
 
         class Shaped(bpy.types.Gizmo):
             bl_idname = addon.name(bpy.types.Gizmo, shape.key)
@@ -144,8 +155,9 @@ class GizmoShape(Keyed, frozen=True, kw_only=True):
                 margin = max(metrics.line(self.line_width) / 2, metrics.margin / 2)
                 return 0 if location is not None and shape._picked(self.matrix_world, mathutils.Vector(location), margin) else -1
 
-        if start is None:
+        if self.drag is None:
             return (Shaped,)
+        start = partial(self.drag, addon)
 
         class Dragged(Shaped):
             __slots__ = ("gesture",)
@@ -158,7 +170,7 @@ class GizmoShape(Keyed, frozen=True, kw_only=True):
 
             @override
             def invoke(self, context: bpy.types.Context, event: bpy.types.Event) -> set["rna_enums.OperatorReturnItems"]:
-                match reports.to_option(start(addon, self, context)).bind(lambda ready: ready):
+                match reports.to_option(start(self, context)).bind(lambda ready: ready):
                     case Some(drag):
                         self.gesture = drag, Press.at(event), frozenset()
                         status = self.modal(context, event, None)
@@ -413,6 +425,7 @@ def _group_class[S](group: GizmoGroup[S], addon: Addon, keymap: Location | None)
 
 
 def _builder[S](model: Gizmo[S], addon: Addon) -> Outcome[Callable[[bpy.types.GizmoGroup], Option[_LiveGizmo[S]]]]:
+    defaults: Mapping[str, float | tuple[float, ...]]
     match model.kind:
         case GizmoShape(key=key, targets=lengths, drag=drag):
             kind = addon.name(bpy.types.Gizmo, key)
@@ -422,36 +435,30 @@ def _builder[S](model: Gizmo[S], addon: Addon) -> Outcome[Callable[[bpy.types.Gi
             defaults = dict((_NATIVE_TARGETS[kind],)) if kind in _NATIVE_TARGETS else {}
             dragged = False
 
-    placements: tuple[ResolvedCall, ...] = ()
+    target = model.target
+    calls: tuple[ResolvedCall, ...] = ()
     named: Mapping[str, Target[S]] = {}
-    match model.target:
-        case tuple(operators):
-            placements = tuple(placement.resolved(addon) for placement in operators)
-        case DataPath() | TargetHandler() as target:
-            if len(defaults) != 1:
-                return Error(Fault.of(Reason.ABSENT, kind, member="single target"))
-            named = dict.fromkeys(defaults, target)
-        case targets:
-            named = targets
+    if isinstance(target, DataPath | TargetHandler):
+        if len(defaults) != 1:
+            return Error(Fault.of(Reason.ABSENT, kind, member="single target"))
+        named = dict.fromkeys(defaults, target)
+    elif _runs_operators(target):
+        calls = tuple(call.resolved(addon) for call in target)
+    else:
+        named = target
 
-    def prepared(name: str, target: Target[S]) -> Outcome[tuple[str, Finder] | Callable[[bpy.types.Gizmo], TargetSync[S]]]:
-        if isinstance(target, DataPath):
-            return target.finder(addon).map(lambda find: (name, find))
-        fallback = target.fallback if target.fallback is not None else defaults.get(name)
-        return Error(Fault.of(Reason.ABSENT, kind, member=name)) if fallback is None else Ok(lambda gizmo: target.synced(gizmo, name, fallback, addon))
+    def located(name: str, path: DataPath) -> Outcome[tuple[str, Finder]]:
+        return path.finder(addon).map(lambda find: (name, find))
 
-    def built(targets: tuple[tuple[str, Finder] | Callable[[bpy.types.Gizmo], TargetSync[S]], ...], icon: LayoutIcon, owner: bpy.types.GizmoGroup) -> Option[_LiveGizmo[S]]:
+    def handled(name: str, handler: TargetHandler[S, float] | TargetHandler[S, tuple[float, ...]]) -> Outcome[Callable[[bpy.types.Gizmo], TargetSync[S]]]:
+        fallback = handler.fallback if handler.fallback is not None else defaults.get(name)
+        return Error(Fault.of(Reason.ABSENT, kind, member=name)) if fallback is None else Ok(lambda gizmo: handler.synced(gizmo, name, fallback, addon))
+
+    def built(paths: tuple[tuple[str, Finder], ...], handlers: tuple[Callable[[bpy.types.Gizmo], TargetSync[S]], ...], icon: LayoutIcon, owner: bpy.types.GizmoGroup) -> Option[_LiveGizmo[S]]:
         def live(gizmo: bpy.types.Gizmo) -> Option[_LiveGizmo[S]]:
-            properties = {"use_undo": bool(targets) or dragged, **model.properties}
-            ready = combined(_operators(gizmo, placements), accumulated(_assigned(gizmo, name, value) for name, value in properties.items())).map(
-                lambda operators, _: _LiveGizmo(
-                    gizmo=gizmo,
-                    model=model,
-                    paths=tuple(target for target in targets if isinstance(target, tuple)),
-                    computed=tuple(target(gizmo) for target in targets if not isinstance(target, tuple)),
-                    operators=operators,
-                    icon=icon,
-                )
+            properties = {"use_undo": bool(named) or dragged, **model.properties}
+            ready = combined(_operators(gizmo, calls), accumulated(_assigned(gizmo, name, value) for name, value in properties.items())).map(
+                lambda operators, _: _LiveGizmo(gizmo=gizmo, model=model, paths=paths, computed=tuple(bind(gizmo) for bind in handlers), operators=operators, icon=icon)
             )
             if ready.is_error():
                 owner.gizmos.remove(gizmo)
@@ -459,17 +466,27 @@ def _builder[S](model: Gizmo[S], addon: Addon) -> Outcome[Callable[[bpy.types.Gi
 
         return addon.log.to_option(bpy_call(kind, owner.gizmos.new, kind)).bind(live)
 
-    return combined(accumulated(starmap(prepared, named.items())), LayoutIcon.of(addon, model.icon)).map(partial(partial, built))
+    paths = accumulated(located(name, held) for name, held in named.items() if isinstance(held, DataPath))
+    handlers = accumulated(handled(name, held) for name, held in named.items() if not isinstance(held, DataPath))
+    return combined(paths, handlers, LayoutIcon.of(addon, model.icon)).map(partial(partial, built))
+
+
+def _like[V: (float, tuple[float, ...])](value: float | tuple[float, ...], sample: V, /) -> TypeIs[V]:
+    return isinstance(value, tuple) == isinstance(sample, tuple)
+
+
+def _runs_operators[S](target: Mapping[str, Target[S]] | tuple[OperatorCall, ...], /) -> TypeIs[tuple[OperatorCall, ...]]:
+    return isinstance(target, tuple)
 
 
 def _assigned(struct: bpy.types.Gizmo | bpy.types.OperatorProperties, member: str, value: object, /) -> Outcome[None]:
     return assign(struct, member, set(value) if isinstance(value, frozenset) else value).map(lambda _: None).map_error(lambda error: Fault.of(BlenderReason.REFUSED, struct, error, member=member))
 
 
-def _operators(gizmo: bpy.types.Gizmo, placements: tuple[ResolvedCall, ...], /) -> Outcome[tuple[bpy.types.OperatorProperties, ...]]:
+def _operators(gizmo: bpy.types.Gizmo, calls: tuple[ResolvedCall, ...], /) -> Outcome[tuple[bpy.types.OperatorProperties, ...]]:
     return accumulated(
         bpy_call(operator.idname, gizmo.target_set_operator, operator.idname, index=index).bind(lambda properties: operator.written(properties).map(lambda _: properties))
-        for index, operator in enumerate(placements)
+        for index, operator in enumerate(calls)
     )
 
 

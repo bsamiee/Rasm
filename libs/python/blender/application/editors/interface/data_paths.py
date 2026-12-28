@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Final, overload
+from typing import Final, final, overload
 
 import bpy
 from expression import Option, Some
@@ -37,6 +37,7 @@ class ResolvedPath[P: bpy.types.Property = bpy.types.Property]:
         return found.map(lambda held: (held, self.descriptor.prop.identifier))
 
 
+@final
 class DataPath:
     """Property by its data path from a Blender type or an attached form.
 

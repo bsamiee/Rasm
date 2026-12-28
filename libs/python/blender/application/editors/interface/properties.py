@@ -112,7 +112,7 @@ class Property:
                 if self.draw is not None:
                     self.draw(layout, owner, name, addon)
                 elif items is not None:
-                    seq.iter(lambda found: layout.prop_search(owner, name, found[1], found[0].prop.identifier, **label, **icon.named))(items(context, data).to_list())
+                    seq.iter(lambda found: layout.prop_search(owner, name, found[1], found[0].prop.identifier, **label, icon=icon.name))(items(context, data).to_list())
                 else:
                     layout.prop(owner, name, index=descriptor.array_index.default_value(-1), **label, **self.options, **self._iconed(icon, descriptor, owner, layout, context))
             case _:
