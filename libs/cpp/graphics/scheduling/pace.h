@@ -57,6 +57,9 @@ PRESET(scheduling_pace, most) = {.command = 0.1F, .share = 1.0F, .timeout = 60.0
 [[gnu::nothrow]] MEANING("The record every library on the queue shares. It lives as long as the queue") scheduling_clock* scheduling_clock_of(id<MTL4CommandQueue> queue);
 #endif
 
+[[gnu::nothrow]] MEANING("Seconds left waiting for a turn since entry or the last progress, allowing the queue its rest") double scheduling_clock_remaining(
+    scheduling_clock* clock, scheduling_pace pace, int64_t entered, int64_t now);
+
 [[gnu::nothrow]] double scheduling_clock_enter(scheduling_clock* clock, scheduling_pace pace, int64_t now, int64_t* claim);
 
 [[gnu::nothrow]] uint32_t scheduling_clock_commit(scheduling_clock* clock, scheduling_pace pace, int64_t now, int64_t* claim);

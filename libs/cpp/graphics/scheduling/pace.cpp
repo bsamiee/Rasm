@@ -123,32 +123,29 @@ auto Turn::commit() -> std::expected<void, Failure> { return acquire(true); }
 
 auto Turn::acquire(bool committing) -> std::expected<void, Failure> {
     const auto entered = stamp(now_());
-    const auto until = entered + lasting(pace_.timeout);
-    const auto longest = lasting(std::max(pace_.command, scheduling_pace_shared.command));
+    const auto longest = static_cast<double>(std::max(pace_.command, scheduling_pace_shared.command));
     return data::outcomes::iterate(false, [&](bool taken) -> std::expected<std::optional<bool>, Failure> {
         const auto current = now_();
         const auto now = stamp(current);
         const auto next = read(clock_->next);
-        const auto committed = read(clock_->committed);
-        const auto since = rests(pace_) ? std::max(entered, committed) : committed;
-        const bool stuck = committed > read(clock_->completed) && now - since > lasting(pace_.timeout);
+        const auto remaining = scheduling_clock_remaining(clock_.get(), pace_, entered, now);
         const auto attempt = [&] {
             const auto left = claim_ == 0 ? scheduling_clock_enter(clock_.get(), pace_, now, &claim_) : 0.0;
-            const auto rest = [&] {
-                wait(clock_->next, next, current, std::min({static_cast<std::int64_t>(left * nanoseconds), longest, until - now}));
+            const auto rest = [&](double seconds) {
+                wait(clock_->next, next, current, static_cast<std::int64_t>(std::min({seconds, longest, remaining}) * nanoseconds));
                 return false;
             };
             const auto send = [&] {
                 const bool holds = scheduling_clock_commit(clock_.get(), pace_, now, &claim_) != 0U;
                 committed_ = holds ? now : 0;
-                return holds;
+                return holds || rest(longest);
             };
-            return left > 0.0 ? rest() : !committing || send();
+            return left > 0.0 ? rest(left) : !committing || send();
         };
-        return taken                   ? std::expected<std::optional<bool>, Failure>{std::nullopt}
-               : stopped(cancelled_)   ? failure(Cause::cancelled, "the caller stopped the work")
-               : stuck || now >= until ? failure(Cause::interrupted, std::format("other work has held the queue for {} s", pace_.timeout))
-                                       : std::expected<std::optional<bool>, Failure>{attempt()};
+        return taken                 ? std::expected<std::optional<bool>, Failure>{std::nullopt}
+               : stopped(cancelled_) ? failure(Cause::cancelled, "the caller stopped the work")
+               : remaining <= 0.0    ? failure(Cause::interrupted, std::format("the queue made no progress for {} s", pace_.timeout))
+                                     : std::expected<std::optional<bool>, Failure>{attempt()};
     }).transform([](bool) static {});
 }
 
@@ -160,7 +157,11 @@ auto Turn::land(std::chrono::steady_clock::time_point ended, double measured) ->
     return {.occupied = occupied, .measured = plausible ? std::optional{measured} : std::nullopt};
 }
 
-auto Turn::left() const -> double { return static_cast<double>(committed_ + lasting(pace_.timeout) - stamp(now_())) / nanoseconds; }
+auto Turn::left() const -> double {
+    const auto timeout = lasting(pace_.timeout);
+    const auto since = std::clamp(read(clock_->completed), committed_, committed_ + timeout);
+    return static_cast<double>(since + timeout - stamp(now_())) / nanoseconds;
+}
 
 // --- [TIMINGS]
 
@@ -206,6 +207,17 @@ extern "C" auto scheduling_pace_resolve(scheduling_pace pace) noexcept -> schedu
     return {.command = chosen(&scheduling_pace::command), .share = chosen(&scheduling_pace::share), .timeout = chosen(&scheduling_pace::timeout)};
 }
 
+extern "C" auto scheduling_clock_remaining(scheduling_clock* clock, scheduling_pace pace, std::int64_t entered, std::int64_t now) noexcept -> double {
+    const auto resolved = scheduling_pace_resolve(pace);
+    const auto completed = read(clock->completed);
+    const auto committed = read(clock->committed);
+    const auto progress = std::max(entered, completed);
+    const auto longest = lasting(scheduling_pace_most.command / scheduling_pace_least.share);
+    const auto rested = std::clamp(read(clock->next), progress, progress + longest);
+    const auto since = committed > completed ? (rests(resolved) ? progress : committed) : rested;
+    return static_cast<double>(since + lasting(resolved.timeout) - now) / nanoseconds;
+}
+
 extern "C" auto scheduling_clock_enter(scheduling_clock* clock, scheduling_pace pace, std::int64_t now, std::int64_t* claim) noexcept -> double {
     const auto [command, share, _] = scheduling_pace_resolve(pace);
     const auto next = read(clock->next);
@@ -238,7 +250,8 @@ extern "C" auto scheduling_cost_estimate(scheduling_cost cost, double work) noex
 }
 
 extern "C" auto scheduling_cost_permits(scheduling_cost cost, double work, double seconds) noexcept -> std::uint32_t {
-    return known(cost) && work <= 2.0 * cost.proven && scheduling_cost_estimate(cost, work) <= seconds ? 1U : 0U;
+    const auto overhead = fixed(cost);
+    return work <= 2.0 * cost.proven && overhead + cost.rate * work <= std::fmax(seconds, 2.0 * overhead) ? 1U : 0U;
 }
 
 extern "C" auto scheduling_cost_observe(scheduling_cost cost, double work, double seconds) noexcept -> scheduling_cost {
