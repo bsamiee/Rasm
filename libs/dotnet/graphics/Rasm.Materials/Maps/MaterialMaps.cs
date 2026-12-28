@@ -152,7 +152,9 @@ public sealed record MaterialMaps {
     [Description("Properties these maps state, varying or the same everywhere")]
     public Seq<material_property> Properties => toSeq(Planes).Map(static plane => plane.Channel.Property) + Values.Properties;
 
-    public bool States(material_property property) => Holds(property) || (property.Channel.Derived && property.Sources.ForAll(Holds));
+    [Description("Whether these maps say what a property is. A derived one needs the property it shows, and no other source that was found to vary and is not held here. A source nobody states is as an unformed surface has it")]
+    public bool States(material_property property)
+        => Holds(property) || (property.Channel.Derived && MaterialTexels.Derivations[property].Inverse.Head.Exists(row => Holds(row.Property)) && property.Sources.ForAll(Settled));
 
     public Option<float> Constant(material_property property, int lane)
         => States(property) || _stated.Contains((int)property + lane) ? Range(property).Constant(lane) : None;
@@ -165,6 +167,9 @@ public sealed record MaterialMaps {
         => property.Channel.Derived ? Plane(property).Map(static plane => plane.Range).IfNone(() => _derived(property)) : LaneRange.Of(property, _least, _most);
 
     private bool Holds(material_property property) => property.Channel.Derived ? Plane(property).IsSome : property.Lanes.All(_stated.Contains);
+
+    private bool Settled(material_property source) => Enumerable.Range(0, source.Channel.Lanes)
+        .All(lane => _stated.Contains((int)source + lane) || Values.Texel.Values(source)[lane] == material_texel.Unformed.Values(source)[lane]);
 
     // --- [SAMPLES]
 
