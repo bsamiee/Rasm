@@ -164,8 +164,8 @@ internal static class VariationTool {
             PlotPlane.Track plane = new(PhysicalAxis.Horizontal, AxisRange.Validated(0f, last).ThrowIfFail());
             Seq<(int Frame, int Ordinal)> marks = keys.Points.Map((point, index) =>
                 (int.Clamp(int.CreateSaturating(double.Round(point.Time.TotalSeconds * rate, MidpointRounding.AwayFromZero)), 0, last), index));
-            return Timeline.ReadOnly(key, bound.Name, plane, marks, static mark => new Key.Ordinal((uint)mark.Ordinal),
-                static mark => new Cue.Point(mark.Frame) { Role = StyleRole.Mark }) with {
+            return new Timeline<(int Frame, int Ordinal)>(key, bound.Name, plane, marks, static mark => new Key.Ordinal((uint)mark.Ordinal),
+                static mark => new Cue.Point(mark.Frame) { Role = StyleRole.Mark }) {
                 Playhead = bound.Focused(static frame => Some((float)frame), (_, moved)
                     => int.Clamp(int.CreateSaturating(float.Round(moved, MidpointRounding.AwayFromZero)), 0, last)),
                 TrackHeight = Some(new StyleLength(23f)),

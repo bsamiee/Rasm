@@ -14,22 +14,7 @@ namespace Rasm.Skia.Controls.Timelines;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record SequenceDomain {
-    public sealed record Continuous : SequenceDomain {
-        public static Continuous Free { get; } = new();
-
-        public double Step { get; init; }
-        public double Origin { get; init; }
-        public Option<AxisRange> Bounds { get; init; }
-        public Option<Notation> Notation { get; init; }
-        public Option<string> Unit { get; init; }
-        public Option<string> Name { get; init; }
-
-        internal Scale Scale
-            => Notation.Map<Scale>(Scale.Of).IfNone(Scale.Free) switch {
-                var scale when Step > 0d => scale with { Step = Step, Origin = Origin },
-                var scale => scale,
-            };
-    }
+    public sealed record Continuous(Scale Scale) : SequenceDomain;
 
     public sealed record Sampled : SequenceDomain {
         public long First { get; }
@@ -128,6 +113,8 @@ public closed record SequenceDomain {
                 : Fault.Of(SkiaReason.Range, rate);
     }
 
+    public static implicit operator SequenceDomain(Scale scale) => new Continuous(scale);
+
     public MidpointRounding Rounding { get; init; } = MidpointRounding.ToEven;
 
     public Option<AxisRange> Range => Grid.Extent.Bind(static ends => AxisRange.Validated((float)ends.From, (float)ends.To).ToOption());
@@ -144,8 +131,8 @@ public closed record SequenceDomain {
 
     private (Option<(double From, double To)> Extent, double Origin, double Step) Grid
         => this switch {
-            Continuous continuous => (continuous.Bounds.Map(static bounds => ((double)bounds.From, (double)bounds.To)), continuous.Origin,
-                double.IsFinite(continuous.Origin) && continuous.Step is > 0d and < double.PositiveInfinity ? continuous.Step : 0d),
+            Continuous { Scale: var scale } => (Some((From: scale.Low.At, To: scale.High.At)).Filter(static ends => double.IsFinite(ends.From) && double.IsFinite(ends.To)), scale.Origin,
+                double.IsFinite(scale.Origin) && scale.Step is > 0d and < double.PositiveInfinity ? scale.Step : 0d),
             Sampled sampled => (Some((sampled.Offset(sampled.First), sampled.Offset(sampled.Last))), sampled.Offset(sampled.First), 1d),
             Timed timed => (Some((0d, timed.Length.TotalSeconds)), 0d, timed.Step.Map(static step => step.TotalSeconds).IfNone(0d)),
         };
@@ -154,7 +141,7 @@ public closed record SequenceDomain {
 
     public Fin<Axis> ToAxis(Option<AxisRange> display = default)
         => (display || DisplayRange).ToFin(Fault.Of(SkiaReason.Range, this)).Bind(shown => this switch {
-            Continuous continuous => Axis.Continuous.Validated(shown, continuous.Scale).Map<Axis>(axis => axis with { Unit = continuous.Unit, Name = continuous.Name }),
+            Continuous { Scale: var scale } => Axis.Continuous.Validated(shown, scale).Map<Axis>(static axis => axis),
             Sampled => new Axis.Continuous(shown, Scale.Count.Notation),
             Timed timed => timed.Clock.Match(
                 Some: clock => Axis.Time.Validated(shown, clock.Origin, clock.Zone).Map<Axis>(static axis => axis),

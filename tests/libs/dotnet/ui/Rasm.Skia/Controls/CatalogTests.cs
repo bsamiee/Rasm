@@ -103,7 +103,7 @@ public sealed class CatalogTests(RasterFixture raster) {
             .. arrangements.Map(arrangement => new Exhibit($"Collection as {arrangement.GetType().Name}", collection with { Arrangement = arrangement })),
             .. modes.Map(mode => new Exhibit($"Comparison as {mode.GetType().Name}", new ImageComparison(items.Map(static item =>
                 new ComparedPicture(new ItemPicture.Drawn(ColorPicker.Patch(s_settings.Color))) { Name = item })) { Shown = mode })),
-            new("Timeline", Timeline.ReadOnly(new Key.Named("Timeline"), "Growth", PlotPlane.Track.Unit(PhysicalAxis.Horizontal), items, Named, static _ => new Cue.Point(0.5f)) with { Chosen = chosen }),
+            new("Timeline", new Timeline<string>(new Key.Named("Timeline"), "Growth", PlotPlane.Track.Unit(PhysicalAxis.Horizontal), items, Named, static _ => new Cue.Point(0.5f)) with { Chosen = chosen }),
         ];
 
         static Key Named(string item) => new Key.Named(item);

@@ -67,7 +67,7 @@ public sealed class TimelineTests(RasterFixture raster) {
     public void AnUnnamedReadOnlyTimelineSharesTheStripScrollWithoutAddingAVerticalScroller() {
         Context context = raster.Context;
         Seq<Key> strip = [new Key.Ordinal(1u), new Key.Ordinal(2u)];
-        Timeline<ClipItem> timeline = Timeline.ReadOnly(new Key.Named("track"), "Lane", PlotPlane.Track.Unit(PhysicalAxis.Horizontal),
+        Timeline<ClipItem> timeline = new(new Key.Named("track"), "Lane", PlotPlane.Track.Unit(PhysicalAxis.Horizontal),
             Seq(new ClipItem("beat", new Cue.Point(0.5f))), static item => new Key.Named(item.Id), static item => item.Cue) with {
             Follows = Some(strip),
             Ends = Some(("Start", "End")),
@@ -112,7 +112,7 @@ public sealed class TimelineTests(RasterFixture raster) {
     public void TheRulerOfFramesFarFromZeroReadsTheirOwnNumbers() {
         const long First = 100_000_000L;
         SequenceDomain.Sampled frames = SequenceDomain.Sampled.Validated(24L, First).ThrowIfFail();
-        Timeline<ClipItem> timeline = Timeline.ReadOnly(new Key.Named("track"), "Frames", frames, Seq<ClipItem>(), static item => new Key.Named(item.Id), static item => item.Cue).ThrowIfFail();
+        Timeline<ClipItem> timeline = new(new Key.Named("track"), "Frames", frames.Track().ThrowIfFail(), Seq<ClipItem>(), static item => new Key.Named(item.Id), static item => item.Cue) { Domain = frames };
         Guide guide = Assert.Single(Flattened(timeline, raster.Context).OfType<View.Plotted>().SelectMany(static plot => plot.Guides));
         string label = guide.Format.IfNone(static () => _ => "")(frames.Coordinate(First + 5L));
 

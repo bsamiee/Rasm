@@ -52,6 +52,9 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
     public bool Removable { get; init; }
     public Option<Factor> Fine { get; init; }
 
+    public Timeline(Key key, string name, PlotPlane.Track plane, Seq<T> items, Func<T, Key> keyOf, Func<T, Cue> timed)
+        : this(plane, Bound.ReadOnly<Seq<Lane<T>>>(key, name, [new Lane<T>(key, "", items) { Locked = true }]), keyOf, Lens<T, Cue>.New(timed, static _ => identity)) { }
+
     // --- [DRAWING]
 
     public override View Drawn(Context context) {
@@ -105,7 +108,7 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
         Option<AxisRange> authored = Navigation.Bind(static part => part.Bounds).Bind(plane => plane.Dimension(along)).Map(static axis => axis.Domain);
         TimelineFrame frame = new(
             new PlotPlane.Track(along, navigate.Bind(static part => part.Plane.Value).Bind(plane => plane.Dimension(along)).IfNone(Plane.Axis)),
-            navigate, Domain.IfNone(SequenceDomain.Continuous.Free), authored,
+            navigate, Domain.IfNone(Scale.Free), authored,
             (authored || Domain.Bind(static domain => domain.DisplayRange))
                 .IfNone(navigate.Bind(static part => part.Plane.Default).Bind(plane => plane.Dimension(along)).IfNone(Plane.Axis).Domain));
         TimelineFrame windowed = frame with { Window = frame.Display.Widened(Overscan), Selected = toHashSet(Selection.Of(Chosen).Ordered) };
@@ -200,19 +203,4 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
                 : Found(position.Lane.Children, path.Tail).Map<(Lane<T>, Func<Lane<T>, Seq<Lane<T>>>)>(held =>
                     (held.Lane, next => Replace(position.Lane with { Children = held.Replace(next) })));
         });
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public static class Timeline {
-    public static Timeline<T> ReadOnly<T>(Key key, string name, PlotPlane.Track plane, Seq<T> items, Func<T, Key> keyOf, Func<T, Cue> position) where T : notnull
-        => new(plane, Bound.ReadOnly<Seq<Lane<T>>>(key, name, [new Lane<T>(key, "", items) { Locked = true }]), keyOf, Lens<T, Cue>.New(position, static _ => identity));
-
-    public static Fin<Timeline<T>> FromDomain<T>(SequenceDomain domain, Bound<Seq<Lane<T>>> lanes, Func<T, Key> identity, Lens<T, Cue> timed,
-        Option<PhysicalAxis> along = default) where T : notnull
-        => domain.Track(along).Map(plane => new Timeline<T>(plane, lanes, identity, timed) { Domain = domain });
-
-    public static Fin<Timeline<T>> ReadOnly<T>(Key key, string name, SequenceDomain domain, Seq<T> items, Func<T, Key> keyOf, Func<T, Cue> position,
-        Option<PhysicalAxis> along = default) where T : notnull
-        => domain.Track(along).Map(plane => ReadOnly(key, name, plane, items, keyOf, position) with { Domain = domain });
 }

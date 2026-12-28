@@ -29,7 +29,7 @@ public sealed record Scrubber(PlotPlane.Track Plane, Bound<float> Playhead) : Vi
     public override View Drawn(Context context) {
         PhysicalAxis along = Plane.Along;
         AxisRange display = Plane.Axis.Domain;
-        SequenceDomain domain = Domain.IfNone(SequenceDomain.Continuous.Free);
+        SequenceDomain domain = Domain.IfNone(Scale.Free);
         AxisRange bounds = (Bounds || Domain.Bind(static held => held.DisplayRange)).IfNone(display);
         Key key = Grips.Keyed(0);
         Seq<View> needle = Needle(Playhead, along);
