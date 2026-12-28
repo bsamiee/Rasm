@@ -41,6 +41,7 @@
         <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Display/Rasm.RhinoCommon.Display.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
+        <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Eto/Rasm.RhinoCommon.Eto.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Imaging/Rasm.RhinoCommon.Imaging.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Materials/Rasm.RhinoCommon.Materials.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Materials.Metal/Rasm.RhinoCommon.Materials.Metal.csproj" />
@@ -51,7 +52,6 @@
         <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Telemetry/Rasm.RhinoCommon.Telemetry.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Widgets/Rasm.RhinoCommon.Widgets.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/ui/Rasm.Skia/Rasm.Skia.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/ui/Rasm.Skia.Eto/Rasm.Skia.Eto.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/ui/Rasm.Skia.NodeGraphs/Rasm.Skia.NodeGraphs.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/data/Rasm.Storage/Rasm.Storage.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/data/Rasm.Traversals/Rasm.Traversals.csproj" />

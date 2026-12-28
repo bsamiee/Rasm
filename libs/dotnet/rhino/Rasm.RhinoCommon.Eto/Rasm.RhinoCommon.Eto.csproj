@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <Import Project="../../ui/Rasm.Skia.Eto/Eto.props" />
+
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup>
+        <Version>0.1.0</Version>
+        <Description>Skia controls and windows for the strong-named Eto assembly that ships with RhinoCommon</Description>
+        <RootNamespace>Rasm.Skia.Eto</RootNamespace>
+        <RhinoHost>false</RhinoHost>
+    </PropertyGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Packages">
+        <PackageReference Include="RhinoCommon" IncludeAssets="compile" />
+    </ItemGroup>
+
+    <ItemGroup Label="Sources">
+        <Compile Include="../../ui/Rasm.Skia.Eto/**/*.cs" />
+    </ItemGroup>
+</Project>

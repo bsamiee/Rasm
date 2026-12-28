@@ -191,7 +191,7 @@ public static class RenderRegistrations {
         => Registration.Of(static plugIn => IO.lift(static () => T.Definition.ViewportMode)
             .Bind(mode => mode.DrawsObjects && Native.Available
                 ? new NativeViewportMode<T>().Register(mode)
-                : Registration.Register(plugIn, Registration.DisplayMode<ViewportRendererInfo<T>>())).Scoped().Map(unit));
+                : Registration.Register(plugIn, Registration.DisplayMode<ViewportRenderer<T>.Info>())).Scoped().Map(unit));
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

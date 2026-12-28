@@ -42,13 +42,16 @@ public enum HudParts {
 }
 
 public enum HudControl {
+    All = (int)rhino_realtime_status_bar_component.all,
     Play = (int)rhino_realtime_status_bar_component.play,
     Pause = (int)rhino_realtime_status_bar_component.pause,
+    Stop = (int)rhino_realtime_status_bar_component.stop,
     Lock = (int)rhino_realtime_status_bar_component.@lock,
     Unlock = (int)rhino_realtime_status_bar_component.unlock,
     ProductName = (int)rhino_realtime_status_bar_component.product_name,
     StatusText = (int)rhino_realtime_status_bar_component.status_text,
     Time = (int)rhino_realtime_status_bar_component.time,
+    PassAmount = (int)rhino_realtime_status_bar_component.pass_amount,
     PostEffectsOn = (int)rhino_realtime_status_bar_component.post_effects_on,
     PostEffectsOff = (int)rhino_realtime_status_bar_component.post_effects_off,
 }
@@ -89,9 +92,8 @@ internal sealed unsafe class NativeViewportMode<TEngine> where TEngine : IDefine
                rhino_realtime_event_kind.frame_buffer => running.Bind(renderer => renderer.Hooked(static work => work.Framebuffer, Native.Pipeline((nint)raised.pipeline))),
                rhino_realtime_event_kind.before_objects => running.Bind(renderer => renderer.Hooked(static work => work.BeforeObjects, Native.Pipeline((nint)raised.pipeline))),
                rhino_realtime_event_kind.after_objects => running.Bind(renderer => renderer.Hooked(static work => work.AfterObjects, Native.Pipeline((nint)raised.pipeline))),
-               rhino_realtime_event_kind.status_bar when Enum.IsDefined((HudControl)raised.component) =>
+               rhino_realtime_event_kind.status_bar =>
                    running.Bind(renderer => renderer.Clicked((HudControl)raised.component, (HudGesture)raised.click)),
-               rhino_realtime_event_kind.status_bar => unitIO,
                rhino_realtime_event_kind.maximum_passes => running.Bind(renderer => renderer.Steered(held => held with { Limit = Some(raised.maximum_passes) })),
                rhino_realtime_event_kind.paused => running.Bind(renderer => renderer.Steered(held => held with { Paused = raised.enabled })),
                rhino_realtime_event_kind.locked => running.Bind(renderer => renderer.Steered(held => held with { Locked = raised.enabled })),

@@ -209,6 +209,7 @@ Catalog rules (`Directory.Packages.props`):
 - `Rhino SDK` rows hold compile references, `Rhino Host` rows hold Rhino.Inside, and `Platform References` rows hold reference packs
 - `assets/sdks/rhino/managed/` holds RhinoCommon, Eto and both Grasshopper APIs. The Mac switch writes XML and local DLLs. Git tracks the documentation and licenses
 - Forge fills the NuGet packages with the Windows daily assemblies for each target framework. The separate Mac reference uses the pinned app and takes the missing Eto XML from the Windows SDK
+- Rhino ships a strong-named Eto assembly. Rhino projects reference `Rasm.RhinoCommon.Eto`, which compiles the controls of `Rasm.Skia.Eto` against that assembly. Other applications use `Rasm.Skia.Eto` with the unsigned assembly from `Eto.Forms`
 - Below `ToolTargetFramework`, `Runtime Line` uses `DotNetRuntimeLineMinimum` and bounds EF Core integrations and OpenTelemetry
 - `Transitive Pinning` rows hold packages no project names, pinned in every project but Roslyn components
 - NuGet matches each package ID to an exact name, then the longest matching prefix, then `*`. The fallback source is nuget.org

@@ -1,40 +1,16 @@
 <Project Sdk="Microsoft.NET.Sdk">
+    <Import Project="Eto.props" />
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup>
         <Version>0.1.0</Version>
         <Description>Put a drawn interface in an Eto window on macOS or Windows, with its input, accessibility and system appearance</Description>
-        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-        <SupportedPlatforms>Linux;macOS;Windows</SupportedPlatforms>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Packages">
+    <ItemGroup>
         <PackageReference Include="Eto.Forms" ExcludeAssets="runtime" />
-        <PackageReference Include="LanguageExt.Core" />
-        <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
-        <PackageReference Include="Microsoft.Win32.SystemEvents" />
-        <PackageReference Include="Microsoft.WindowsDesktop.App.Ref" />
-        <PackageReference Include="NodaTime" />
-        <PackageReference Include="SkiaSharp" />
-        <PackageReference Include="Vortice.Direct3D12" />
-        <PackageReference Include="Vortice.DirectX" />
-        <PackageReference Include="Vortice.DXGI" />
-        <PackageReference Include="Wacton.Unicolour" />
-    </ItemGroup>
-
-    <ItemGroup Label="Projects">
-        <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
-        <ProjectReference Include="../../data/Rasm.Editing/Rasm.Editing.csproj" />
-        <ProjectReference Include="../Rasm.Skia/Rasm.Skia.csproj" />
-        <ProjectReference Include="../Rasm.Skia.AppKit/Rasm.Skia.AppKit.csproj" />
-        <ProjectReference Include="../../data/Rasm.Traversals/Rasm.Traversals.csproj" />
-        <ProjectReference Include="../../typography/Rasm.Typography/Rasm.Typography.csproj" />
-    </ItemGroup>
-
-    <ItemGroup Label="Assemblies">
-        <WindowsDesktopReference Include="UIAutomationProvider;UIAutomationTypes" />
     </ItemGroup>
 </Project>

@@ -33,8 +33,16 @@ public sealed record ViewportRender {
 }
 
 internal sealed class ViewportRenderer<TEngine> : RealtimeDisplayMode where TEngine : IDefined<RenderEngine> {
+    internal sealed class Info : RealtimeDisplayModeClassInfo {
+        public override string Name => s_engine.Caption.Local;
+        public override Guid GUID => s_mode.Id;
+        public override bool DrawOpenGl => s_mode.OpenGl;
+        public override DisplayTechnology RequiredDisplayTechnology => s_mode.Technology;
+        public override Type RealtimeDisplayModeType => typeof(ViewportRenderer<TEngine>);
+    }
+
     private static readonly RenderEngine s_engine = TEngine.Definition;
-    internal static readonly ViewportMode s_mode = s_engine.ViewportMode.ThrowIfFail();
+    private static readonly ViewportMode s_mode = s_engine.ViewportMode.ThrowIfFail();
 
     private readonly Ref<Option<Owned<RenderLoop>>> _loops = Ref(Option<Owned<RenderLoop>>.None);
     private readonly Ref<Option<Owned<DisplayPipelineAttributes>>> _attributes = Ref(Option<Owned<DisplayPipelineAttributes>>.None);
@@ -106,6 +114,7 @@ internal sealed class ViewportRenderer<TEngine> : RealtimeDisplayMode where TEng
 
     private HostEvent<Unit> Clicks(HudControl control, HudGesture gesture)
         => (control, gesture) switch {
+            (HudControl.All or HudControl.Stop or HudControl.PassAmount, _) => HostEvent.Empty<Unit>(),
             (HudControl.Play, HudGesture.Left) => HostEvent.Of(handler => HudPlayButtonLeftClicked += handler, handler => HudPlayButtonLeftClicked -= handler),
             (HudControl.Play, HudGesture.Right) => HostEvent.Of(handler => HudPlayButtonRightClicked += handler, handler => HudPlayButtonRightClicked -= handler),
             (HudControl.Play, HudGesture.Double) => HostEvent.Of(handler => HudPlayButtonDoubleClicked += handler, handler => HudPlayButtonDoubleClicked -= handler),
@@ -214,12 +223,4 @@ internal sealed class ViewportRenderer<TEngine> : RealtimeDisplayMode where TEng
 
     private IO<bool> Changed(Func<RenderProgress, NodaTime.Instant, RenderProgress> change)
         => IO.lift(() => _loops.Value).Bind(active => active.Traverse(owned => owned.Value.Change(change)).As()).Map(static changed => changed.IsSome);
-}
-
-internal sealed class ViewportRendererInfo<TEngine> : RealtimeDisplayModeClassInfo where TEngine : IDefined<RenderEngine> {
-    public override string Name => TEngine.Definition.Caption.Local;
-    public override Guid GUID => ViewportRenderer<TEngine>.s_mode.Id;
-    public override bool DrawOpenGl => ViewportRenderer<TEngine>.s_mode.OpenGl;
-    public override DisplayTechnology RequiredDisplayTechnology => ViewportRenderer<TEngine>.s_mode.Technology;
-    public override Type RealtimeDisplayModeType => typeof(ViewportRenderer<TEngine>);
 }

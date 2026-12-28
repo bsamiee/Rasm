@@ -51,7 +51,16 @@ internal sealed class ViewportPaneHost : IPaneHost {
         => Scopes.Transfer(() => new ViewportPaneHost(docked, doc, area, readsDepth), static host => host.Watches.Scoped(Optional(host._scope)).Map(_ => host));
 
     private IO<Unit> Watches
-        => from pointed in Follow
+        => from pointed in (from document in _doc
+                            from covered in _area
+                            select Pointer.Events.In(document).Within(mouse => mouse.Kind switch {
+                                MouseEventKind.Move or MouseEventKind.Enter or MouseEventKind.Hover =>
+                                    (from sample in mouse.Sample
+                                     from region in covered.Region(sample.View)
+                                     select Moved(covered, region, mouse.Args, sample)).IfNone(Left),
+                                MouseEventKind.Leave => mouse.Sample.Exists(sample => _pointedView != Some(sample.View.RuntimeSerialNumber)) ? unitIO : Left(),
+                                MouseEventKind.EndMove or MouseEventKind.Down or MouseEventKind.EndDown or MouseEventKind.Up or MouseEventKind.EndUp or MouseEventKind.DoubleClick => unitIO,
+                            })).IfNone(unitIO)
            from styled in RhinoAppearance.Changed.Within(_ => Appearance.Bind(appeared => Sent(appeared)).Map(static _ => unit))
            from typed in when(OperatingSystem.IsWindows() && _area.IsSome, HeldKeys.Pressed.Within(Pressed)).As()
            select unit;
@@ -194,18 +203,6 @@ internal sealed class ViewportPaneHost : IPaneHost {
                 box.Width / frame.Width, box.Height / frame.Height)));
 
     // --- [POINTER]
-
-    private IO<Unit> Follow
-        => (from document in _doc
-            from covered in _area
-            select Pointer.Events.In(document).Within(mouse => mouse.Kind switch {
-                MouseEventKind.Move or MouseEventKind.Enter or MouseEventKind.Hover =>
-                    (from sample in mouse.Sample
-                     from region in covered.Region(sample.View)
-                     select Moved(covered, region, mouse.Args, sample)).IfNone(Left),
-                MouseEventKind.Leave => mouse.Sample.Exists(sample => _pointedView != Some(sample.View.RuntimeSerialNumber)) ? unitIO : Left(),
-                MouseEventKind.EndMove or MouseEventKind.Down or MouseEventKind.EndDown or MouseEventKind.Up or MouseEventKind.EndUp or MouseEventKind.DoubleClick => unitIO,
-            })).IfNone(unitIO);
 
     private IO<Unit> Left() => _pointedView.IsNone ? unitIO
         : IO.lift(() => ignore(_pointedView = None)) >> Sent(Option<Spot>.None).Map(static _ => unit);

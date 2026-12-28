@@ -42,6 +42,7 @@
         <Project Path="libs/dotnet/rhino/Rasm.RhinoCommon.Compute/Rasm.RhinoCommon.Compute.csproj" />
         <Project Path="libs/dotnet/rhino/Rasm.RhinoCommon.Display/Rasm.RhinoCommon.Display.csproj" />
         <Project Path="libs/dotnet/rhino/Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
+        <Project Path="libs/dotnet/rhino/Rasm.RhinoCommon.Eto/Rasm.RhinoCommon.Eto.csproj" />
         <Project Path="libs/dotnet/rhino/Rasm.RhinoCommon.Imaging/Rasm.RhinoCommon.Imaging.csproj" />
         <Project Path="libs/dotnet/rhino/Rasm.RhinoCommon.Materials.Metal/Rasm.RhinoCommon.Materials.Metal.csproj" />
         <Project Path="libs/dotnet/rhino/Rasm.RhinoCommon.Materials/Rasm.RhinoCommon.Materials.csproj" />

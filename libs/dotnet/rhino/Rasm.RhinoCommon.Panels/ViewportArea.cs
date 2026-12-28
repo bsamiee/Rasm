@@ -93,9 +93,9 @@ internal sealed class ViewportArea : IDisposable {
            let drawing = HostEvent.Of<DrawEventArgs>(static handler => DisplayPipeline.DrawForeground += handler, static handler => DisplayPipeline.DrawForeground -= handler)
                .Choose(args => Optional(args.Viewport?.ParentView).Bind(Of))
            from dragged in drawing.Choose(_ => Some(Selected(moving: true)))
-               .PerTurn(Seq<BoundingBox>(), static (_, latest) => latest).Within(boxes =>
-                   _held.SwapMaybeIO(prior => Conversions.Present(prior.MovingSelection != boxes, prior with { MovingSelection = boxes }))
-                       .Bind(changed => when(changed.IsSome, Restaged).As()))
+               .PerTurn(Seq<BoundingBox>(), static (_, latest) => latest)
+               .Choose(boxes => Conversions.Present(boxes != _held.Value.MovingSelection, boxes))
+               .Within(boxes => _held.SwapIO(prior => prior with { MovingSelection = boxes }).Bind(_ => Restaged))
            from moving in drawing
                .Choose(_ => Some(_held.Value.Views.Exists(static (_, state) => state.View.InDynamicViewChange)).Filter(moves => moves != _held.Value.Moving))
                .Within(moves => _held.SwapIO(prior => prior with { Moving = moves }).Bind(_ => Restaged))

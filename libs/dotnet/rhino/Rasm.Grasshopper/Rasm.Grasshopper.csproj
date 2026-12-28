@@ -36,12 +36,12 @@
         <ProjectReference Include="../Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
         <ProjectReference Include="../Rasm.RhinoCommon.Display/Rasm.RhinoCommon.Display.csproj" />
         <ProjectReference Include="../Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
+        <ProjectReference Include="../Rasm.RhinoCommon.Eto/Rasm.RhinoCommon.Eto.csproj" />
         <ProjectReference Include="../Rasm.RhinoCommon.Modeling/Rasm.RhinoCommon.Modeling.csproj" />
         <ProjectReference Include="../Rasm.RhinoCommon.PlugIns/Rasm.RhinoCommon.PlugIns.csproj" />
         <ProjectReference Include="../Rasm.RhinoCommon.Render/Rasm.RhinoCommon.Render.csproj" />
         <ProjectReference Include="../Rasm.RhinoCommon.Widgets/Rasm.RhinoCommon.Widgets.csproj" />
         <ProjectReference Include="../../ui/Rasm.Skia/Rasm.Skia.csproj" />
-        <ProjectReference Include="../../ui/Rasm.Skia.Eto/Rasm.Skia.Eto.csproj" />
         <ProjectReference Include="../../data/Rasm.Storage/Rasm.Storage.csproj" />
         <ProjectReference Include="../../data/Rasm.Traversals/Rasm.Traversals.csproj" />
         <ProjectReference Include="../../typography/Rasm.Typography/Rasm.Typography.csproj" />

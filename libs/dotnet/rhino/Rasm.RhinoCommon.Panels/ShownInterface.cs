@@ -72,8 +72,10 @@ public sealed class ShownInterface<TState> : IDisposable where TState : notnull 
            from pointed in HostEvent.Of(model.Pointed.Changed).PerTurn().Within(_ => model.Pointed.Read.Bind(session.PointScene))
            from seeded in model.Pointed.Read.Bind(session.PointScene)
            let sized = session.Presented
-               .Bind(shown => shown.Panes.Find(static pane => pane.Plane == PanePlane.Docked).Traverse(pane => session.Preferred(pane.Key, SKSize.Empty)).As())
-               .Bind(least => IO.lift(() => least.Flatten()
+               .Bind(shown => shown.Panes.Find(static pane => pane.Plane == PanePlane.Docked).Match(
+                   Some: pane => session.Preferred(pane.Key, SKSize.Empty),
+                   None: static () => IO.pure(Option<SKSize>.None)))
+               .Bind(least => IO.lift(() => least
                    .Map(static held => new Size((int)MathF.Ceiling(held.Width), (int)MathF.Ceiling(held.Height)))
                    .Filter(size => size != control.MinimumSize)
                    .Iter(size => control.MinimumSize = size)))
