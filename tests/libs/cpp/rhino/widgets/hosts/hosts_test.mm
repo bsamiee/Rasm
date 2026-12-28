@@ -30,7 +30,8 @@ TEST_CASE_PERSISTENT_FIXTURE(test::Headless_document, "A refused attachment publ
         .lists = nullptr,
         .list_count = 0U,
         .kind = rhino_host_kind_user_interface_object,
-        .flags = rhino_host_flags_none
+        .grips_deletable = false,
+        .reserved = {}
     };
     auto* const session = library.ownership.get();
     const auto expect_refusal = [session](rhino_handle source, rhino_host attachment, rhino_status reason) {
@@ -53,7 +54,8 @@ TEST_CASE_PERSISTENT_FIXTURE(test::Headless_document, "A refused attachment publ
             .lists = nullptr,
             .list_count = 0U,
             .kind = rhino_host_kind_widget,
-            .flags = rhino_host_flags_none
+            .grips_deletable = false,
+            .reserved = {}
         };
         expect_refusal(list.handle(), widget, rhino_status_invalid);
     }

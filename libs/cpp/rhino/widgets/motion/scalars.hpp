@@ -63,9 +63,11 @@ struct Scalar_walk {
         fields_of<rhino_place, rhino_paint>(row);
     }
 
-    auto operator()(const values::One_of<rhino_graduation, rhino_stop, rhino_path, rhino_field> auto& row) const -> void { fields_of<rhino_range>(row); }
+    auto operator()(const values::One_of<rhino_graduation, rhino_stop, rhino_field> auto& row) const -> void { fields_of<rhino_range>(row); }
 
-    auto operator()(const rhino_rail& rail) const -> void { (*this)(rail.from, rail.to, rail.places, slice(rows_.get().rail_maps, rail.mappings)); }
+    auto operator()(const rhino_path& path) const -> void { (*this)(path.curve.places, path.samples, path.spans); }
+
+    auto operator()(const rhino_rail& rail) const -> void { (*this)(rail.from, rail.to, rail.path.places, slice(rows_.get().rail_maps, rail.mappings)); }
 
     auto operator()(const rhino_motion& motion) const -> void { (*this)(motion.origin, motion.spans, rail_of(rows_.get(), motion)); }
 

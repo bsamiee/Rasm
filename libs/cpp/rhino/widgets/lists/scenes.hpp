@@ -155,11 +155,9 @@ auto add_list(Scene& state, const rhino_display_list& spec, rhino_display_callba
 
 auto define_list(Scene& state, rhino_handle handle, const rhino_display_list& spec, Clock::time_point now, std::optional<rhino_refused_row&> detail) -> std::expected<void, values::Rhino_error>;
 
-auto read_list_bounds(const Scene& state, rhino_handle handle, Clock::time_point now) -> std::expected<rhino_bounding_box, values::Rhino_error>;
+auto read_bounds(Scene& state, rhino_handle handle, std::uint32_t document, rhino_uuid viewport, Clock::time_point now) -> std::expected<rhino_bounding_box, values::Rhino_error>;
 
-auto read_view_bounds(Scene& state, rhino_handle handle, std::uint32_t document, rhino_uuid id, Clock::time_point now) -> std::expected<rhino_bounding_box, values::Rhino_error>;
-
-auto read_view_presentation(const Scene& state, rhino_handle handle, std::uint32_t document, rhino_uuid id) -> std::expected<rhino_display_presentation, values::Rhino_error>;
+auto read_presentation(const Scene& state, rhino_handle handle, std::uint32_t document, rhino_uuid viewport) -> std::expected<rhino_display_presentation, values::Rhino_error>;
 
 auto draw_list(Scene& state, rhino_handle handle, CRhinoDisplayPipeline& target, Clock::time_point now) -> std::expected<void, values::Rhino_error>;
 

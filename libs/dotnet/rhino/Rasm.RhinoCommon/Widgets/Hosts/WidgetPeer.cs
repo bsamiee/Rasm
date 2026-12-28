@@ -151,7 +151,7 @@ internal sealed unsafe class WidgetPeer<TState>(
         IO.lift(() => _captures.Value.Values.Where(held => ReferenceEquals(held.Request, request)).Select(static held => held.Hold).ToArray()).Bind(active => active.MapM(Interrupted))
             .Map(static outcomes => outcomes.Exists(identity)), () => _captures.Value.Values.Any(held => ReferenceEquals(held.Request, request)));
 
-    private IO<bool> Interrupted(ulong hold) => Native.Call<Unit>(hold, (session, _) => HostNative.rhino_display_list_interrupt(session, _mount.Value.Handle, hold))
+    private IO<bool> Interrupted(ulong hold) => Native.Call<Unit>(hold, (session, _) => HostNative.rhino_display_list_cancel(session, _mount.Value.Handle, hold))
         .Map(static _ => true) | @catch(static error => error.Only(RhinoReason.Missing, RhinoReason.Declined), static _ => IO.pure(value: false));
 
     private IO<Option<bool>> PresentedIn(Guid viewport, object request)
@@ -302,12 +302,14 @@ internal sealed unsafe class WidgetPeer<TState>(
             reciprocal_w = 1d / vertex.W,
         }))];
         fixed (rhino_display_aperture* rowsAt = rows)
-        fixed (rhino_display_aperture_vertex* verticesAt = vertices)
-            return HostNative.rhino_display_list_apertures_set(session, _mount.Value.Handle, _nativeDefinition,
-                (CRhinoDisplayPipeline*)Rhino.Runtime.Interop.NativeNonConstPointer(pipeline),
-                stage == DrawFrameStages.PostDrawObjects ? rhino_pipeline_stage_flags.middleground
+        fixed (rhino_display_aperture_vertex* verticesAt = vertices) {
+            rhino_display_apertures published = new() {
+                rows = rowsAt, row_count = (nuint)rows.Length, vertices = verticesAt, vertex_count = (nuint)vertices.Length, definition = _nativeDefinition,
+                stage = stage == DrawFrameStages.PostDrawObjects ? rhino_pipeline_stage_flags.middleground
                     : stage == DrawFrameStages.DrawForeGround ? rhino_pipeline_stage_flags.foreground : rhino_pipeline_stage_flags.overlays,
-                rowsAt, (nuint)rows.Length, verticesAt, (nuint)vertices.Length);
+            };
+            return HostNative.rhino_display_list_apertures_set(session, _mount.Value.Handle, (CRhinoDisplayPipeline*)Rhino.Runtime.Interop.NativeNonConstPointer(pipeline), &published);
+        }
     }
 
     private Unit Recycled(DisplayList spent) => ignore(Interlocked.CompareExchange(ref _spare, spent.Cleared(), comparand: null));
@@ -413,8 +415,7 @@ internal sealed unsafe class WidgetPeer<TState>(
 
     private rhino_status Hosted(rhino_session* session, uint owner, Guid viewport, rhino_handle* attached) {
         rhino_status AddHost(rhino_host host) {
-            host.flags = source.Responses.GripsDeleted.IsSome && host.kind is rhino_host_kind.grips or rhino_host_kind.widget or rhino_host_kind.phantom
-                ? rhino_host_flags.grips_deletable : rhino_host_flags.none;
+            host.grips_deletable = source.Responses.GripsDeleted.IsSome && host.kind is rhino_host_kind.grips or rhino_host_kind.widget or rhino_host_kind.phantom;
             rhino_handle list = _mount.Value.Handle;
             host.lists = &list;
             host.list_count = 1;

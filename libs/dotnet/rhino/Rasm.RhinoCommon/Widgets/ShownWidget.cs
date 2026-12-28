@@ -85,11 +85,11 @@ public sealed record ShownWidget(IO<BoundingBox> Bounds, WidgetNeeds Unserved) {
            select lists.Map(list => Of(owner.document, () => list));
 
     internal static unsafe ShownWidget Of(uint document, Func<rhino_handle> handle)
-        => new(OnList<BoundingBox>(typeof(ShownWidget), handle, list => (session, bounds) => HostNative.rhino_display_list_bounds_read(session, list, bounds))
+        => new(OnList<BoundingBox>(typeof(ShownWidget), handle, list => (session, bounds) => HostNative.rhino_display_list_bounds_read(session, list, document: 0, Guid.Empty, bounds))
             .Bind(static bounds => IO.lift(bounds.ToFin(Fault.Of(RhinoReason.Missing, typeof(ShownWidget))))), WidgetNeeds.None) {
             LiveHandle = handle,
             ViewBounds = viewport => OnList<BoundingBox>(viewport, () => viewport == Guid.Empty ? default : handle(),
-                list => (session, bounds) => HostNative.rhino_display_list_view_bounds_read(session, list, document, viewport, bounds)),
+                list => (session, bounds) => HostNative.rhino_display_list_bounds_read(session, list, document, viewport, bounds)),
             ViewInput = viewport => Live(document, viewport, handle),
             Presented = IO.pure(new WidgetPresentation(viewport => Observed(document, viewport, handle).Map(static shown => shown
                 .Filter(static facts => facts.flags.HasFlag(rhino_display_presentation_flags.attached))
@@ -101,7 +101,7 @@ public sealed record ShownWidget(IO<BoundingBox> Bounds, WidgetNeeds Unserved) {
 
     internal static unsafe IO<Option<rhino_display_presentation>> Observed(uint document, Guid viewport, Func<rhino_handle> handle)
         => OnList<rhino_display_presentation>(viewport, () => viewport == Guid.Empty ? default : handle(),
-            list => (session, facts) => HostNative.rhino_display_list_view_presentation_read(session, list, document, viewport, facts));
+            list => (session, facts) => HostNative.rhino_display_list_presentation_read(session, list, document, viewport, facts));
 
     private static IO<Option<T>> OnList<T>(object subject, Func<rhino_handle> handle, Func<rhino_handle, SessionEntry<T>> entry) where T : unmanaged
         => IO.lift(handle).Bind(list => list.pool is 0u ? IO.pure(Option<T>.None)

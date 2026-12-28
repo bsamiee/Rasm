@@ -175,14 +175,13 @@ typedef struct rhino_format {
 
 // --- [MOTIONS]
 
-typedef enum __attribute__((flag_enum)) rhino_rail_flags : uint32_t { rhino_rail_flags_none = 0U, rhino_rail_flags_by_length = 1U << 0U } rhino_rail_flags;
+typedef enum __attribute__((flag_enum)) rhino_curve_flags : uint32_t { rhino_curve_flags_none = 0U, rhino_curve_flags_interpolated = 1U << 0U, rhino_curve_flags_closed = 1U << 1U } rhino_curve_flags;
 
-typedef enum __attribute__((flag_enum)) rhino_path_flags : uint32_t {
-    rhino_path_flags_none = 0U,
-    rhino_path_flags_interpolated = 1U << 0U,
-    rhino_path_flags_closed = 1U << 1U,
-    rhino_path_flags_screen_rectangle = 1U << 2U
-} rhino_path_flags;
+typedef struct rhino_curve {
+    rhino_range places;
+    int32_t degree;
+    rhino_curve_flags flags;
+} rhino_curve;
 
 typedef struct rhino_rail_map {
     rhino_scale_curve curve;
@@ -195,12 +194,11 @@ typedef struct rhino_rail {
     rhino_scale_curve curve;
     rhino_scalar from;
     rhino_scalar to;
-    rhino_range places;
-    uint32_t geometry;
-    int32_t degree;
-    rhino_rail_flags flags;
-    rhino_path_flags path_flags;
     rhino_range mappings;
+    rhino_curve path;
+    uint32_t geometry;
+    bool by_length;
+    uint8_t reserved[3];
 } rhino_rail;
 
 typedef enum rhino_motion_kind : uint32_t { rhino_motion_kind_translate, rhino_motion_kind_rotate, rhino_motion_kind_scale, rhino_motion_kind_along, rhino_motion_kind_outward } rhino_motion_kind;
@@ -497,11 +495,6 @@ typedef enum rhino_geometry_display : uint32_t {
 
 typedef enum rhino_preview_lighting : uint32_t { rhino_preview_lighting_automatic, rhino_preview_lighting_shaded, rhino_preview_lighting_unlit } rhino_preview_lighting;
 
-typedef enum __attribute__((flag_enum)) rhino_geometry_primitive_flags : uint32_t {
-    rhino_geometry_primitive_flags_none = 0U,
-    rhino_geometry_primitive_flags_pattern = 1U << 0U
-} rhino_geometry_primitive_flags;
-
 typedef struct rhino_geometry_primitive {
     rhino_range texture;
     uint32_t geometry;
@@ -509,8 +502,8 @@ typedef struct rhino_geometry_primitive {
     rhino_preview_lighting lighting;
     float gloss;
     double feature_angle;
-    rhino_geometry_primitive_flags flags;
-    uint32_t reserved;
+    bool pattern;
+    uint8_t reserved[7];
 } rhino_geometry_primitive;
 
 typedef struct rhino_sector {
@@ -525,13 +518,13 @@ typedef struct rhino_sector {
 } rhino_sector;
 
 typedef struct rhino_path {
-    rhino_range places;
+    rhino_curve curve;
     rhino_range samples;
     rhino_range spans;
-    int32_t degree;
     rhino_arrow_type start_arrow;
     rhino_arrow_type end_arrow;
-    rhino_path_flags flags;
+    bool screen_rectangle;
+    uint8_t reserved[3];
 } rhino_path;
 
 typedef struct rhino_sweep {
@@ -567,8 +560,6 @@ typedef struct rhino_label_place {
     uint8_t reserved[6];
 } rhino_label_place;
 
-typedef enum __attribute__((flag_enum)) rhino_label_flags : uint32_t { rhino_label_flags_none = 0U, rhino_label_flags_leads = 1U << 0U } rhino_label_flags;
-
 typedef struct rhino_label {
     rhino_place at;
     rhino_range readout;
@@ -577,7 +568,8 @@ typedef struct rhino_label {
     rhino_range places;
     double most;
     int32_t priority;
-    rhino_label_flags flags;
+    bool leads;
+    uint8_t reserved[3];
 } rhino_label;
 
 typedef struct rhino_image {
@@ -956,6 +948,16 @@ typedef struct rhino_display_aperture {
     uint32_t reserved;
 } rhino_display_aperture;
 
+typedef struct rhino_display_apertures {
+    const rhino_display_aperture* _Nullable rows;
+    const rhino_display_aperture_vertex* _Nullable vertices;
+    size_t row_count;
+    size_t vertex_count;
+    uint64_t definition;
+    rhino_pipeline_stage_flags stage;
+    uint32_t reserved;
+} rhino_display_apertures;
+
 #pragma clang diagnostic pop
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -965,26 +967,17 @@ typedef struct rhino_display_aperture {
 
 [[gnu::nothrow]] rhino_status rhino_display_list_define(rhino_session* session, rhino_handle handle, const rhino_display_list* list, rhino_refused_row* _Nullable refused);
 
-[[gnu::nothrow]] rhino_status rhino_display_list_values_set(
-    rhino_session* session, rhino_handle handle, uint32_t first, const double* _Nullable values, size_t count, rhino_transition transition, const rhino_value_samples* _Nullable sampled);
+[[gnu::nothrow]] rhino_status rhino_display_list_values_set(rhino_session* session, rhino_handle handle, uint32_t first, const double* _Nullable values, size_t count, rhino_transition transition);
 
-[[gnu::nothrow]] rhino_status rhino_display_list_bounds_read(rhino_session* session, rhino_handle handle, rhino_bounding_box* bounds);
+[[gnu::nothrow]] rhino_status rhino_display_list_samples_set(rhino_session* session, rhino_handle handle, const rhino_value_samples* samples);
 
-[[gnu::nothrow]] rhino_status rhino_display_list_view_bounds_read(rhino_session* session, rhino_handle handle, uint32_t document, rhino_uuid viewport, rhino_bounding_box* bounds);
+[[gnu::nothrow]] rhino_status rhino_display_list_bounds_read(rhino_session* session, rhino_handle handle, uint32_t document, rhino_uuid viewport, rhino_bounding_box* bounds);
 
-[[gnu::nothrow]] rhino_status rhino_display_list_view_presentation_read(rhino_session* session, rhino_handle handle, uint32_t document, rhino_uuid viewport, rhino_display_presentation* presentation);
+[[gnu::nothrow]] rhino_status rhino_display_list_presentation_read(rhino_session* session, rhino_handle handle, uint32_t document, rhino_uuid viewport, rhino_display_presentation* presentation);
 
-[[gnu::nothrow]] rhino_status rhino_display_list_interrupt(rhino_session* session, rhino_handle handle, uint64_t hold);
+[[gnu::nothrow]] rhino_status rhino_display_list_cancel(rhino_session* session, rhino_handle handle, uint64_t hold);
 
-[[gnu::nothrow]] rhino_status rhino_display_list_apertures_set(rhino_session* session,
-    rhino_handle handle,
-    uint64_t definition,
-    CRhinoDisplayPipeline* pipeline,
-    rhino_pipeline_stage_flags stage,
-    const rhino_display_aperture* _Nullable rows,
-    size_t row_count,
-    const rhino_display_aperture_vertex* _Nullable vertices,
-    size_t vertex_count);
+[[gnu::nothrow]] rhino_status rhino_display_list_apertures_set(rhino_session* session, rhino_handle handle, CRhinoDisplayPipeline* pipeline, const rhino_display_apertures* apertures);
 
 [[gnu::nothrow]] rhino_status rhino_display_list_draw(rhino_session* session, rhino_handle handle, CRhinoDisplayPipeline* pipeline);
 

@@ -26,6 +26,7 @@
 #include "rhino/viewport/drawings.h"
 #include "rhino/widgets/lists.h"
 #include "rhino/widgets/lists/scenes.hpp"
+#include "rhino/widgets/lists/values.hpp"
 #include "rhino/widgets/styles/transitions.hpp"
 #include "rhino_host/evaluated_list.hpp"
 #include "rhino_host/library_session.hpp"
@@ -77,8 +78,7 @@ struct Scene {
         formats.front().factor = 2.5;
         formats.front().kind = rhino_format_kind_number;
         formats.front().angle = static_cast<rhino_angle_format>(ON_DimStyle::angle_format::DecimalDegrees);
-        rails.front().places.count = 6U;
-        rails.front().degree = 1;
+        rails.front().path = {.places = {.first = 0U, .count = 6U}, .degree = 1, .flags = rhino_curve_flags_none};
     }
 
     auto list() const [[clang::lifetimebound]] -> rhino_display_list;
@@ -193,8 +193,8 @@ TEST_CASE_METHOD(Display, "A rail with explicit places requires at least two com
     const auto [count, degree, want] =
         GENERATE(table<std::uint32_t, std::int32_t, rhino_status>({{6U, 1, rhino_status_done}, {3U, 1, rhino_status_invalid}, {6U, 0, rhino_status_invalid}, {0U, 1, rhino_status_out_of_range}}));
     CAPTURE(count, degree);
-    scene.rails.front().places.count = count;
-    scene.rails.front().degree = degree;
+    scene.rails.front().path.places.count = count;
+    scene.rails.front().path.degree = degree;
     expect(want);
 }
 
@@ -420,7 +420,7 @@ TEST_CASE_METHOD(Display, "A retained curve survives changes to the caller's geo
     test::set_pool(list, rhino_display_pool_geometries, missing);
     CHECK(rhino_display_list_define(ownership.get(), handle, &list, nullptr) == rhino_status_out_of_range);
     rhino_bounding_box bounds{};
-    REQUIRE(rhino_display_list_bounds_read(ownership.get(), handle, &bounds) == rhino_status_done);
+    REQUIRE(rhino_display_list_bounds_read(ownership.get(), handle, 0U, {}, &bounds) == rhino_status_done);
     CHECK(std::bit_cast<ON_3dPoint>(bounds.min) == held.m_min);
     CHECK(std::bit_cast<ON_3dPoint>(bounds.max) == held.m_max);
 }
@@ -436,10 +436,10 @@ TEST_CASE_METHOD(Display, "A path has either control places or samples with four
             {6U, 0U, 0U, 0, rhino_status_invalid}}));
     CAPTURE(places, samples, spans, degree);
     rhino_path path{};
-    path.places.count = places;
+    path.curve.places.count = places;
     path.samples.count = samples;
     path.spans.count = spans;
-    path.degree = degree;
+    path.curve.degree = degree;
     const std::array primitives{rhino_primitive{.data = {.path = path}, .hatch_pitch = 0.0, .hatch_angle = 0.0, .fill = {}, .kind = rhino_primitive_kind_path, .reserved = 0U}};
     const std::array parts{part_at(0U, {}, {.first = 0U, .count = 1U})};
     test::set_pool(list, rhino_display_pool_parts, parts);
@@ -467,11 +467,11 @@ TEST_CASE_METHOD(Display, "A placement chain follows its last source and rejects
         test::set_pool(list, rhino_display_pool_primitives, points);
         REQUIRE(add() == rhino_status_done);
         rhino_bounding_box bounds{};
-        REQUIRE(rhino_display_list_bounds_read(ownership.get(), handle, &bounds) == rhino_status_done);
+        REQUIRE(rhino_display_list_bounds_read(ownership.get(), handle, 0U, {}, &bounds) == rhino_status_done);
         REQUIRE_THAT(bounds.min.x, Catch::Matchers::WithinAbs(scene.values.front(), 0.0));
         const auto moved = -scene.values.front();
-        REQUIRE(rhino_display_list_values_set(ownership.get(), handle, 0U, &moved, 1U, {}, nullptr) == rhino_status_done);
-        REQUIRE(rhino_display_list_bounds_read(ownership.get(), handle, &bounds) == rhino_status_done);
+        REQUIRE(rhino_display_list_values_set(ownership.get(), handle, 0U, &moved, 1U, {}) == rhino_status_done);
+        REQUIRE(rhino_display_list_bounds_read(ownership.get(), handle, 0U, {}, &bounds) == rhino_status_done);
         CHECK_THAT(bounds.min.x, Catch::Matchers::WithinAbs(moved, 0.0));
         CHECK_THAT(bounds.max.x, Catch::Matchers::WithinAbs(moved, 0.0));
     }
@@ -514,14 +514,14 @@ TEST_CASE_METHOD(Display, "A failed edit leaves the last complete coordinate cha
     test::set_pool(list, rhino_display_pool_primitives, primitives);
     test::set_pool(list, rhino_display_pool_parts, parts);
     REQUIRE(add() == rhino_status_done);
-    REQUIRE(rhino_display_list_values_set(ownership.get(), handle, axis, &value, 1U, {}, nullptr) == rhino_status_done);
+    REQUIRE(rhino_display_list_values_set(ownership.get(), handle, axis, &value, 1U, {}) == rhino_status_done);
     SECTION("A range crosses the last component") {
         const std::array update{7.0, 8.0};
-        CHECK(rhino_display_list_values_set(ownership.get(), handle, 2U, update.data(), update.size(), {}, nullptr) == rhino_status_out_of_range);
+        CHECK(rhino_display_list_values_set(ownership.get(), handle, 2U, update.data(), update.size(), {}) == rhino_status_out_of_range);
     }
     SECTION("The last coordinate is invalid") {
         const std::array update{6.0, nonfinite};
-        CHECK(rhino_display_list_values_set(ownership.get(), handle, 0U, update.data(), update.size(), {}, nullptr) == rhino_status_invalid);
+        CHECK(rhino_display_list_values_set(ownership.get(), handle, 0U, update.data(), update.size(), {}) == rhino_status_invalid);
     }
     SECTION("A replacement has no scale") {
         list.scale = 0.0;
@@ -530,7 +530,7 @@ TEST_CASE_METHOD(Display, "A failed edit leaves the last complete coordinate cha
     auto expected = scene.values;
     expected[axis] = value;
     rhino_bounding_box bounds{};
-    REQUIRE(rhino_display_list_bounds_read(ownership.get(), handle, &bounds) == rhino_status_done);
+    REQUIRE(rhino_display_list_bounds_read(ownership.get(), handle, 0U, {}, &bounds) == rhino_status_done);
     CHECK(std::array{bounds.min.x, bounds.min.y, bounds.min.z} == expected);
     CHECK(std::array{bounds.max.x, bounds.max.y, bounds.max.z} == expected);
 }
@@ -557,13 +557,13 @@ TEST_CASE("A bounds read resolves a list once after each value edit and reuses t
         REQUIRE(evaluation.has_value());
         return evaluation->refreshes;
     };
-    REQUIRE(read_list_bounds(*editor, *handle, now).has_value());
+    REQUIRE(read_bounds(*editor, *handle, 0U, {}, now).has_value());
     const auto first = refreshes();
-    REQUIRE(read_list_bounds(*editor, *handle, now).has_value());
+    REQUIRE(read_bounds(*editor, *handle, 0U, {}, now).has_value());
     CHECK(refreshes() == first);
     const std::array moved{-scene.values.front()};
-    REQUIRE(set_list_values(*editor, *handle, 0U, moved, {}, now, std::nullopt).has_value());
-    const auto bounds = read_list_bounds(*editor, *handle, now);
+    REQUIRE(ease(*held->get(), 0U, moved, {}, now).has_value());
+    const auto bounds = read_bounds(*editor, *handle, 0U, {}, now);
     REQUIRE(bounds.has_value());
     CHECK(refreshes() == first + 1U);
     CHECK_THAT(bounds->min.x, Catch::Matchers::WithinAbs(moved.front(), 0.0));

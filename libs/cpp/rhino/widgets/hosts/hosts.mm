@@ -2,7 +2,6 @@
 
 #include <RhinoSdkUiDockbarTab.h>
 #include <magic_enum/magic_enum.hpp>
-#include <magic_enum/magic_enum_flags.hpp>
 
 #include <bit>
 #include <cstdint>
@@ -102,7 +101,6 @@ auto when_idle(const ON_UUID& product, std::unique_ptr<Idle_work> work) -> void 
 }
 
 auto add(State& state, const rhino_host& host, Clock::time_point now) -> std::expected<rhino_handle, values::Rhino_error> {
-    const bool deletable = magic_enum::enum_flags_test(host.flags, rhino_host_flags_grips_deletable);
     return values::elements_of(host.lists, host.list_count).and_then([&](std::span<const rhino_handle> lists) {
         const auto of_one = [lists](auto attach) { return values::require(lists.size() == 1U, values::Rhino_error::invalid).and_then([&] { return std::invoke(attach, lists.front()); }); };
         return values::visit_enumerator(host.kind,
@@ -111,13 +109,13 @@ auto add(State& state, const rhino_host& host, Clock::time_point now) -> std::ex
                     return of_one([&](rhino_handle list) { return add_ui_object(*state.scene, *state.overlays, list, host.data.user_interface_object, now); });
                 },
                 [&](magic_enum::enum_constant<rhino_host_kind_widget>) {
-                    return of_one([&](rhino_handle list) { return add_object(*state.scene, *state.widgets, *state.grips, list, host.data.widget, deletable); });
+                    return of_one([&](rhino_handle list) { return add_object(*state.scene, *state.widgets, *state.grips, list, host.data.widget, host.grips_deletable); });
                 },
                 [&](magic_enum::enum_constant<rhino_host_kind_phantom>) {
-                    return of_one([&](rhino_handle list) { return add_phantom(*state.scene, *state.widgets, *state.grips, list, host.data.phantom, deletable); });
+                    return of_one([&](rhino_handle list) { return add_phantom(*state.scene, *state.widgets, *state.grips, list, host.data.phantom, host.grips_deletable); });
                 },
                 [&](magic_enum::enum_constant<rhino_host_kind_grips>) {
-                    return of_one([&](rhino_handle list) { return attach_grips(*state.scene, *state.grips, list, host.data.grips, now, deletable); });
+                    return of_one([&](rhino_handle list) { return attach_grips(*state.scene, *state.grips, list, host.data.grips, now, host.grips_deletable); });
                 },
                 [&](magic_enum::enum_constant<rhino_host_kind_conduit>) { return add_conduit(*state.scene, lists, host.data.conduit); }
             });

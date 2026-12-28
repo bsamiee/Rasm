@@ -113,8 +113,6 @@ typedef enum __attribute__((flag_enum)) rhino_conduit_flags : uint32_t {
 
 typedef enum rhino_host_kind : uint32_t { rhino_host_kind_user_interface_object, rhino_host_kind_widget, rhino_host_kind_phantom, rhino_host_kind_grips, rhino_host_kind_conduit } rhino_host_kind;
 
-typedef enum __attribute__((flag_enum)) rhino_host_flags : uint32_t { rhino_host_flags_none = 0U, rhino_host_flags_grips_deletable = 1U << 0U } rhino_host_flags;
-
 typedef struct rhino_user_interface_object {
     rhino_uuid viewport;
     rhino_uuid owner;
@@ -160,7 +158,8 @@ typedef struct rhino_host {
     const rhino_handle* _Nullable lists;
     size_t list_count;
     rhino_host_kind kind;
-    rhino_host_flags flags;
+    bool grips_deletable;
+    uint8_t reserved[3];
 } rhino_host;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
