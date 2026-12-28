@@ -388,6 +388,8 @@ Functions:
     - { Name: imaging_film_draws, SwiftName: 'Film_frame.draws(self:stream:)' }
     - { Name: imaging_film_drift, SwiftName: 'Film_frame.drift(self:stream:pace:)' }
     - { Name: imaging_film_frame_printed, SwiftName: 'Film_frame.printed(self:on:enlargement:)' }
+    - { Name: imaging_film_gate_stopped, SwiftName: 'Film_gate.stopped(self:by:rate:at:)' }
+    - { Name: imaging_film_gate_reach, SwiftName: 'Film_gate.reach(self:)' }
     - { Name: pixel_format_layout, SwiftName: 'pixel_layout.init(format:options:)' }
     - { Name: pixel_transfer_footprint, SwiftName: 'pixel_transfer.init(block:extent:rowStride:imageStride:)' }
     - { Name: pixel_texture_maximum_width, SwiftName: 'pixel_block.maximumTextureWidth(on:type:)' }

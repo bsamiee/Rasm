@@ -177,27 +177,10 @@ auto stop_of(const Film_photograph& photograph) -> imaging_film_stop {
     return photograph.stop != nullptr ? *photograph.stop : imaging_film_stop{.start = std::numeric_limits<float>::infinity(), .length = 0.0F, .crawl = 0.0F, .settling = 0.0F};
 }
 
-auto stood_in(Film_gate gate, const Film_photograph& photograph) -> Film_gate {
-    const auto stop = stop_of(photograph);
-    gate.shift.y -= imaging_film_crawled(stop, photograph.seconds);
-    gate.stood += static_cast<std::int32_t>(std::lround(imaging_film_stood(stop, photograph.seconds) * double{photograph.gauge.rate}));
-    return gate;
-}
-
 auto seen_through(const Film_gate& gate) -> std::vector<Reach> {
     const auto& frame = gate.marking.frame;
-    const auto& [picture, pitch, travel, rate] = frame.gauge;
-    const auto motion = imaging_film_gate_moved(gate);
-    const auto lifted = std::fabs(motion.lifted);
-    const auto cosine = std::cos(travel);
-    const auto sine = std::sin(travel);
-    const auto wider = 0.5F * lifted / gate.focal_length;
-    const auto softened = imaging_film_gate_blur(gate, lifted) + frame.pixel;
-    const auto across = std::fabs(cosine * motion.across + sine * motion.along) + wider * picture.x + softened;
-    const auto down = std::fabs(cosine * motion.along - sine * motion.across) + wider * picture.y + softened;
-    const auto tall = std::fabs(cosine) * picture.y + std::fabs(sine) * picture.x;
-    const bool shows_next = tall + wider * tall + std::fabs(motion.along) + frame.pixel > pitch;
-    return shows_next ? std::vector<Reach>{} : std::vector{Reach{.across = texels(frame, across), .down = texels(frame, down)}};
+    const auto moved = imaging_film_gate_reach(gate);
+    return std::isfinite(moved.x) ? std::vector{Reach{.across = texels(frame, moved.x + frame.pixel), .down = texels(frame, moved.y + frame.pixel)}} : std::vector<Reach>{};
 }
 
 auto passed_through(Plan& plan, const std::optional<Film_gate>& gate, const Film_wear& wear, const Film_frame& frame, const Supplied_marks& marks, const scheduling_resource& output, Resource light)
@@ -321,7 +304,8 @@ auto photographed(const Film_photograph& photograph, const scheduling_request& r
     const auto dyes = prints ? printed() : negative;
     const auto transmitted =
         plan.run({.function = "imaging_film_transmission"}, as_role(film_role_transmitted, image), {.resources = {dyes, table}, .records = {Record{last.frame}}, .reach = {Reach{}}});
-    const auto showing = gate_of(photograph.showing).transform([&photograph](const Film_gate& gate) { return stood_in(gate, photograph); });
+    const auto showing =
+        gate_of(photograph.showing).transform([&photograph](const Film_gate& gate) { return imaging_film_gate_stopped(gate, stop_of(photograph), photograph.gauge.rate, photograph.seconds); });
     const auto shown = passed_through(plan, showing, photograph.showing.wear, last.frame, marks, image, transmitted);
     const auto projected = plan.run({.function = "imaging_film_projection"}, as_role(film_role_projected, image), {.resources = {shown, table}, .records = {Record{last.frame}}, .reach = {Reach{}}});
     const auto focused = diffused(plan, last, projected, film_spread_code_lens, film_spread_end(process.projection.lens, film_lens_halo_width));

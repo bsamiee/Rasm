@@ -38,6 +38,9 @@ typedef struct Film_frame {
     metal_grid_origin origin MEANING("Pixel of the frame at the first pixel of the picture");
 
 #ifdef __METAL_VERSION__
+    static constexpr constant float darkest = 3.2F;
+    static constexpr constant float contrast = 3.0F;
+
     auto gate(float2 place) const -> float2;
     auto texel(float2 point) const -> float2;
     auto strip(float2 point, float period, int first = 0) const -> Film_place;
@@ -45,6 +48,8 @@ typedef struct Film_frame {
     auto picture(float2 film) const -> Film_picture;
     auto draws(uint stream) const -> uint;
     auto drift(uint stream, float pace) const -> float;
+    auto density(float3 light) const -> float3;
+    auto shown(float4 color, float3 held, float3 changed) const -> float4;
 #endif
 } Film_frame;
 
@@ -175,6 +180,18 @@ inline auto Film_frame::picture(const float2 film) const -> Film_picture {
 inline auto Film_frame::draws(const uint stream) const -> uint { return imaging_film_draws(*this, stream); }
 
 inline auto Film_frame::drift(const uint stream, const float pace) const -> float { return imaging_film_drift(*this, stream, pace); }
+
+inline auto Film_frame::density(const float3 light) const -> float3 {
+    const float3 seen = metal::clamp(-metal::log10(metal::max(light, FLT_MIN)), 0.0F, darkest);
+    return stage == film_stage_code_camera ? (darkest - seen) / contrast : seen;
+}
+
+inline auto Film_frame::shown(const float4 color, const float3 held, const float3 changed) const -> float4 {
+    const auto seen = [&](const float3 film) { return stage == film_stage_code_camera ? metal::clamp(darkest - contrast * film, 0.0F, darkest) : film; };
+    const float3 gain = metal::exp10(seen(held) - seen(changed));
+    const float3 light = metal::max(color.rgb, color.a * metal::exp10(-darkest));
+    return float4(light * gain - (light - color.rgb) * metal::min(gain, 1.0F), color.a);
+}
 
 inline auto Film_span::level(const float frames) const -> float {
     const float since = frames - float(first) + 0.5F;
