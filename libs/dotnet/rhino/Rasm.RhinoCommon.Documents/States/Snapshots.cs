@@ -43,7 +43,9 @@ public sealed unsafe record SnapshotState(string Name) : NamedState(Table, Name)
 
     protected override IO<Unit> SaveCore(RhinoDoc doc) {
         IO<Unit> save = Calls.Accepted(() => Clients.Match(Some: selected => doc.Snapshots.Save(Name, selected), None: () => doc.Snapshots.Save(Name)));
-        return IO.lift(() => doc.Snapshots.Contains(Name)).Bind(held => held ? save : EditTransaction.Created(save, _ => Deleted(doc, Name)));
+        return IO.lift(() => doc.Snapshots.Contains(Name)).Bind(held => held
+            ? Kept(doc) >> save
+            : EditTransaction.Created(save, _ => when(IO.lift(() => doc.Snapshots.Contains(Name)), Deleted(doc, Name)).As()));
     }
 
     protected override IO<Unit> RestoreCore(RhinoDoc doc)
@@ -52,7 +54,7 @@ public sealed unsafe record SnapshotState(string Name) : NamedState(Table, Name)
             None: () => doc.Snapshots.Restore(Name, skipAnimation: !Animate, skipUnsavedModelWarning: !WarnUnsaved)));
 
     protected override IO<Unit> Restored(RhinoDoc doc)
-        => IO.lift(() => doc.UndoRecordingIsActive).Bind(recording => {
+        => Kept(doc) >> IO.lift(() => doc.UndoRecordingIsActive).Bind(recording => {
             IO<Unit> restore = EditTransaction.Held(Hold(doc), RestoreCore(doc), coversObjects: true);
             return recording ? Rendered(doc, restore) : restore;
         });
@@ -68,6 +70,13 @@ public sealed unsafe record SnapshotState(string Name) : NamedState(Table, Name)
     private static IO<Unit> Deleted(RhinoDoc doc, string name) => Calls.Accepted(() => doc.Snapshots.Delete(name));
 
     // --- [UNDO]
+
+    private static IO<Unit> Kept(RhinoDoc doc)
+        => when(IO.lift(static () => Native.Available),
+            IO.lift(() => Native.Read<byte, ReadOnlyMemory<byte>>(
+                    doc.RuntimeSerialNumber, static bytes => bytes.ToArray(), rows => DocumentNative.rhino_snapshots_read(doc.RuntimeSerialNumber, *rows)))
+                .Bind(held => EditTransaction.Recorded(unitIO, _ => IO.lift(() => Native.Pinned(held, bytes => Native.Value<Unit>(
+                    doc.RuntimeSerialNumber, _ => DocumentNative.rhino_snapshots_write(doc.RuntimeSerialNumber, bytes, (nuint)held.Length), doc)))))).As();
 
     private IO<Unit> Rendered(RhinoDoc doc, IO<Unit> restore) {
         return Scopes.Transfer(static () => EnvIO.New(token: CancellationToken.None), scope =>
