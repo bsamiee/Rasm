@@ -23,6 +23,13 @@ internal import ShadingLayout
             }
         }
 
+        fileprivate var pictures: [imaging_print_role: FieldPicture] {
+            switch self {
+            case .print(_, let pictures): pictures
+            case .scan, .photograph: [:]
+            }
+        }
+
         fileprivate var isSheet: Bool {
             switch self {
             case .print: true
@@ -71,7 +78,7 @@ internal import ShadingLayout
     public var sheetsPerSecond: Double = 0
     public var redrawn: [Draw]? = nil
 
-    public var drivers: EffectDriver { sheetsPerSecond > 0 ? .clock : [] }
+    public var drivers: EffectDriver { steps.flatMap(\.pictures.values).drivers.union(sheetsPerSecond > 0 ? .clock : []) }
 
     public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { steps.flatMap(\.refusals) }
 
@@ -102,19 +109,15 @@ internal import ShadingLayout
     private func pictures(
         of step: Step, as encoding: metal_pixel_encoding, over textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph
     ) throws(RenderingError) -> [imaging_print_role: any MTLTexture] {
-        switch step {
-        case .scan, .photograph: return [:]
-        case .print(_, let pictures):
-            let held = try graph.textures(of: pictures, over: textures, in: frame) { role in
-                switch role {
-                case .picture, .beneath, .back: .picture(encoding)
-                case .stock, .stock_light, .mark: .swatch(encoding)
-                case .bends, .beneath_relief, .strokes, .positions, .normals, .outlines, .artwork: .map()
-                default: .table
-                }
+        let held = try graph.textures(of: step.pictures, over: textures, in: frame) { role in
+            switch role {
+            case .picture, .beneath, .back: .picture(encoding)
+            case .stock, .stock_light, .mark: .swatch(encoding)
+            case .bends, .beneath_relief, .strokes, .positions, .normals, .outlines, .artwork: .map()
+            default: .table
             }
-            return try held.mapKeyedValues { role, picture throws(RenderingError) in try role == .artwork ? picture.planes() : picture }
         }
+        return try held.mapKeyedValues { role, picture throws(RenderingError) in try role == .artwork ? picture.planes() : picture }
     }
 
     private func passes(

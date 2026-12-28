@@ -109,10 +109,11 @@ public import SimulationLayout
             let matter = unsafe grids.reduce(look.record) { record, grid in unsafe record.setting(grid.member, to: grid.volume) }
             let form = unsafe matter.stated(as: effect_volume.self)
             let pictures = unsafe grids.map { grid in unsafe FieldMember.picture(.texture(grid.texture), at: grid.member.appending(path: \.picture)) }
-            let volumes = try Volumes([Volumes.Volume(form, at: .zero, reading: pictures)], lamps: lamps, drawn: view).settled(by: textures, in: frame, into: &graph)
-            try graph.encode(
-                volumes.plan(
-                    seen: .flat(over: target, spanning: flown.grid.size), at: frame.context.time, reading: [.scene: light.map { light in .texture(light) }], writing: [.picture: .texture(target)]))
+            let volumes = Volumes([Volumes.Volume(form, at: .zero, reading: pictures)], lamps: lamps, drawn: view)
+            let plan = try volumes.plan(
+                seen: .flat(over: target, spanning: flown.grid.size), at: frame.context.time, reading: [.scene: light.map { light in .texture(light) }], writing: [.picture: .texture(target)]
+            ) { picture, _ throws(RenderingError) in try graph.opened(picture, over: textures, in: frame) }
+            try graph.encode(plan)
         }
     }
 

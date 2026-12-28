@@ -30,7 +30,7 @@ internal import ShadingLayout
     public var grain: FieldPicture? = nil
 
     public var appliesLimit: Bool { true }
-    public var drivers: EffectDriver { Varying(1, follows: amount.meters).drivers }
+    public var drivers: EffectDriver { Varying(1, follows: amount.meters).drivers.union([opening, behind, grain].compactMap(\.self).drivers) }
 
     internal func record(over size: CGSize, in frame: EffectFrame, share: Double = 1) -> imaging_defocus {
         var record = look

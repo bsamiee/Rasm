@@ -3,6 +3,7 @@ public import CoreGraphics
 internal import EffectsLayout
 internal import Encoding
 internal import Imaging
+internal import ImagingLayout
 internal import Interface
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
@@ -199,7 +200,7 @@ extension ParticleSystem {
                 })
             let last = moved.last
             let sight = sight(over: target, in: steady.domain, behind: (1 - moved.share) * last.seconds, since: last.seconds)
-            let sheet = try sheet(in: context, as: space, session: textures.session, into: graph)
+            let sheet = try sheet(as: space, over: textures, in: frame, into: &graph)
             let shown = try placed(at: last, showing: SimulationStep(index: 0, time: context.time, seconds: 0), into: &graph)
             try draw(shown, in: last.states(in: moved.state).after, at: last, seen: sight, over: light, showing: sheet, into: picture, on: &graph)
         }
@@ -264,26 +265,54 @@ extension ParticleSystem {
 
     // --- [PICTURES]
 
-    private func sheet(in context: EffectContext, as space: PixelColorSpace, session: ComputeEffectSession, into graph: borrowing PassGraph) throws(RenderingError) -> (any MTLTexture)? {
+    private static func side(of sizes: [(width: Int, height: Int)]) -> Int { min(max(1, sizes.map { size in max(size.width, size.height) }.max() ?? 1), 256) }
+
+    private func sheet(as space: PixelColorSpace, over textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> (any MTLTexture)? {
         try RenderingError.require(pictures.count <= Self.mostPictures, .capacity(pictures.count, limit: Self.mostPictures))
-        let images = try pictures.map { picture throws(RenderingError) in
-            switch try picture.opened() {
-            case let image?: return image
-            case nil: throw .refused(.init(.unfit, at: "pictures", stating: "Particles show pictures from files and CGImages"))
-            }
-        }
-        return try images.isEmpty
-            ? nil
-            : session.resources(of: ParticleLook.self, for: (images, space), in: graph) { allocator throws(RenderingError) in
-                let sheet = try Self.sheet(of: images, in: space, on: session.device)
+        let images = try pictures.map { picture throws(RenderingError) in try picture.opened() }.compactMap(\.self)
+        switch (pictures.isEmpty, images.count == pictures.count) {
+        case (true, _): return nil
+        case (false, false): return try drawnSheet(as: space, over: textures, in: frame, into: &graph)
+        case (false, true):
+            return try textures.session.resources(of: ParticleLook.self, for: (images, space), in: graph) { allocator throws(RenderingError) in
+                let sheet = try Self.sheet(of: images, in: space, on: allocator.device)
                 allocator.track(sheet)
                 return sheet
             }
+        }
+    }
+
+    private func drawnSheet(as space: PixelColorSpace, over textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
+        let pixels = metal_pixel_encoding(space: space)
+        let held = try pictures.map { picture throws(RenderingError) in try graph.opened(picture, as: pixels, over: textures, in: frame) }
+        let side = Self.side(of: held.map { picture in (picture.width, picture.height) })
+        let sheet = try textures.session.resources(of: ParticleLook.self, for: (held.count, side), in: graph) { allocator throws(RenderingError) in
+            try allocator.texture(
+                width: side, height: side, pixelFormat: .rgba16Float, label: "Effects.ParticlePictures", slices: held.count, levels: MipPyramid.levelCount(width: side, height: side))
+        }
+        let passes = try held.enumerated().map { slice, picture throws(RenderingError) in
+            try MipPyramid(sheet, slice: slice).passes { base in .plan(Self.fitted(picture, holding: pixels, into: base)) }
+        }
+        try graph.encode(passes.flatMap(\.self))
+        return sheet
+    }
+
+    private static func fitted(_ picture: any MTLTexture, holding pixels: metal_pixel_encoding, into square: any MTLTexture) -> Pass.Plan {
+        let (width, height) = (Int32(picture.width), Int32(picture.height))
+        let side = max(width, height)
+        let (left, top) = ((width - side) / 2, (height - side) / 2)
+        var resizing = imaging_resizing()
+        (resizing.columns, resizing.rows, resizing.pixels) = (UInt32(width), UInt32(height), pixels)
+        resizing.region = Sample_region(left: left, top: top, right: left + side, bottom: top + side)
+        (resizing.shrinking, resizing.growing) = (.mitchell, .mitchell)
+        return Pass.Plan(
+            unsafe imaging_resizing_plan, resizing, size: SIMD2(square.width, square.height), reading: [imaging_resizing_role.picture: .texture(picture)], writing: [.resized: .texture(square)],
+            library: .imaging)
     }
 
     private static func sheet(of pictures: [CGImage], in space: PixelColorSpace, on device: any MTLDevice) throws(RenderingError) -> any MTLTexture {
-        let side = min(max(1, pictures.lazy.map { picture in max(picture.width, picture.height) }.max() ?? 1), 256)
-        let levels = Int.bitWidth - side.leadingZeroBitCount
+        let side = side(of: pictures.map { picture in (picture.width, picture.height) })
+        let levels = MipPyramid.levelCount(width: side, height: side)
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: side, height: side, mipmapped: false)
         descriptor.textureType = .type2DArray
         descriptor.arrayLength = pictures.count

@@ -372,6 +372,23 @@ template <typename Layer>
 
 // --- [FAULTS]
 
+[[gnu::always_inline]] static inline auto grid_motion(const Effect_picture grid, const motion_field field, const float2 at, const float2 extent) -> shading::Motion {
+    const float2 size = grid.size();
+    const float2 scale = float2(picture_fitted_scale(field.fit, packed_float2(extent), packed_float2(size))) * size / extent;
+    const shading::Motion_reader reader{{}, field, scale, 0.5F * (size - scale * extent)};
+    const auto weighed = [&](const float4 stored) {
+        const float trust = reader.trust(stored);
+        return trust > 0.0F ? trust * float4(stored.xyw, 1.0F) : float4(0.0F);
+    };
+    const auto velocity = [&](const float2 point) {
+        const float2 place = metal::fma(scale, point, reader.origin);
+        const float4 sum = shading::inside_extent(place, texture_extent(grid)) ? bilinear(grid, place, weighed) : float4(0.0F);
+        const float2 way = safe_div(sum.xy, float2(sum.w));
+        return shading::Motion{(way.x * float2(field.across) + way.y * float2(field.down)) / (field.span * scale), sum.w, 0.0F};
+    };
+    return field.moment == 0.0F ? velocity(at) : fold(Steps<4U>(), velocity(at), [&](const uint, const shading::Motion held) { return velocity(at + field.moment * held.offset); });
+}
+
 template <typename Layer, typename Element>
 [[gnu::always_inline]] static inline auto drawn(const thread Glitch& record, const Layer_site<Layer> at, const Effect_elements<Element> elements) -> float4 {
     const Site site = at;
@@ -381,7 +398,10 @@ template <typename Layer, typename Element>
     const float2 point = site.centered() / site.pixel;
     const auto read = elements.scatter(__builtin_offsetof(Glitch, blocks), site.middle(), site.pixel * glitch.scale(extent));
     const auto field = shading::Motion_reader::over(site.image.texture, glitch.motion, extent);
-    const auto drag = [&](const float2 place) { return field(place + 0.5F * extent, 1.0F); };
+    const auto drag = [&](const float2 place) {
+        const float2 corner = place + 0.5F * extent;
+        return site.image.numbers() ? grid_motion(site.image, glitch.motion, corner, extent) : field(corner, 1.0F);
+    };
     const auto tap = [&](const float2 place) {
         const float3 wrapped = wrapped_point(glitch.wrap, glitch.wrap, place, extent, 0.5F * extent);
         return convert_display_encoding(at.clamped(site.bounds.xy + site.pixel * wrapped.xy) * wrapped.z, site.encoding, codes);

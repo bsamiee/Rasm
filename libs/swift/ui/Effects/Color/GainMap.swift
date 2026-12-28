@@ -26,6 +26,8 @@ internal import simd
     public var hdrOffset: SIMD3<Float> = SIMD3(repeating: 1 / 64)
     public var channels: Channels = .rgb
 
+    public var drivers: EffectDriver { image?.drivers ?? [] }
+
     private var fault: RenderingError? {
         let isFinite = [minimumLogGain, maximumLogGain, gamma, standardOffset, hdrOffset].allSatisfy(\.isFinite)
         let isOrdered = (0..<3).allSatisfy { lane in

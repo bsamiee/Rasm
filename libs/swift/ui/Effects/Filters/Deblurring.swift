@@ -19,6 +19,14 @@ public import SwiftUI
     @Init(label: "_") public var blur: Blur
     public var look: imaging_deconvolution = .standard
 
+    public var drivers: EffectDriver {
+        switch blur {
+        case .shake: []
+        case .lens(_, _, let opening): opening?.drivers ?? []
+        case .spread(let picture, _): picture.drivers
+        }
+    }
+
     private func records(over size: CGSize, in frame: EffectFrame) -> (restoring: imaging_deconvolution, lens: imaging_defocus?) {
         var restoring = look
         let pixel = Double(frame.context.pixelLength)
@@ -53,7 +61,8 @@ public import SwiftUI
         let spread: (picture: (any MTLTexture)?, version: UInt64?) =
             switch (blur, lens) {
             case (.lens(_, _, let opening), let lens?):
-                try self.spread(of: lens.held, through: graph.texture(of: opening, over: textures, in: frame), across: Int(restoring.filter.width), over: source, session: textures.session, into: &graph)
+                try self.spread(
+                    of: lens.held, through: graph.texture(of: opening, over: textures, in: frame), across: Int(restoring.filter.width), over: source, session: textures.session, into: &graph)
             case (.spread(let picture, let version), _): (try graph.texture(of: picture.holding(.data), over: textures, in: frame), version)
             case (.shake, _), (.lens, nil): (nil, nil)
             }

@@ -89,12 +89,12 @@ public struct EffectDraw: Sendable {
 extension EffectDraw {
     public init<Record: BitwiseCopyable>(
         _ record: Record, in bundle: ShaderBundle = EffectLibrary.bundle, members: [FieldMember<Record>] = [], payload: RecordRows = RecordRows(), colors: [SIMD4<Float>] = [],
-        picture: FieldPicture? = nil, reach: CGSize? = nil, spread: CGSize? = nil, reads: [any MTLTexture] = [], needsTextures: Bool = false, time: Double? = nil, dithers: Bool = false,
-        refusal: RenderingError? = nil, refusals: [RenderingError.Refusal] = []
+        picture: FieldPicture? = nil, reach: CGSize? = nil, spread: CGSize? = nil, reads: [any MTLTexture] = [], time: Double? = nil, dithers: Bool = false, refusal: RenderingError? = nil,
+        refusals: [RenderingError.Refusal] = []
     ) {
         self.init(
-            authored: AuthoredRecord(record, members).followed(by: payload), in: bundle, colors: colors, picture: picture, reach: reach, spread: spread, reads: reads, needsTextures: needsTextures,
-            time: time, dithers: dithers, refusal: refusal)
+            authored: AuthoredRecord(record, members).followed(by: payload), in: bundle, colors: colors, picture: picture, reach: reach, spread: spread, reads: reads, time: time,
+            dithers: dithers, refusal: refusal)
         stated = refusals
     }
 
@@ -104,7 +104,8 @@ extension EffectDraw {
     ) {
         self.init(
             function: Function(view: "\(authored.name)_view", kernel: authored.name, bundle: bundle, usage: reach == nil ? .colorEffect : .layerEffect, dithers: dithers), authored: authored,
-            colors: colors, picture: picture, reach: reach ?? .zero, spread: spread ?? reach ?? .zero, reads: reads, needsTextures: needsTextures || !reads.isEmpty, time: time, limit: nil, refusal: refusal)
+            colors: colors, picture: picture, reach: reach ?? .zero, spread: spread ?? reach ?? .zero, reads: reads, needsTextures: needsTextures || !reads.isEmpty, time: time, limit: nil,
+            refusal: refusal)
     }
 
     internal func limited(by outer: EffectLimit) -> Self {

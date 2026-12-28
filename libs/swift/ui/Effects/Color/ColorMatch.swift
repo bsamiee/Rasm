@@ -6,6 +6,12 @@ internal import ShadingLayout
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ColorMatch: ComputeEffect {
+    public var drivers: EffectDriver {
+        let shares: [FieldPicture?] = regions.flatMap { region in [region.matte, region.table] }
+        let references: [FieldPicture?] = regions.flatMap(\.references).flatMap { reference in [reference.picture, reference.matte] }
+        return [shares, references, [kept]].joined().compactMap(\.self).drivers
+    }
+
     public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { regions.flatMap { region in region.change.refusals + region.anchors.refusals } }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {

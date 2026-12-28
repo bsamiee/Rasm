@@ -24,6 +24,14 @@ public struct WarpMap: Sendable {
             case .picture, .light, .field: true
             }
         }
+
+        internal var drivers: EffectDriver {
+            switch self {
+            case .picture(let picture): picture.drivers
+            case .field(let followed, _): Varying(1, follows: followed).drivers
+            case .grid, .light: []
+            }
+        }
     }
 
     private let record: String
@@ -99,6 +107,12 @@ extension WarpMap {
 
     internal func step(share: Varying, border: Warp.Border, holding held: [FieldPicture: any MTLTexture]) -> AuthoredRecord {
         .step([authored(share, border, followed, picture.flatMap { picture in held[picture] })])
+    }
+
+    internal func refused(by error: RenderingError) -> Self {
+        var map = self
+        map.refusal = error
+        return map
     }
 
     internal func driven(by member: AuthoredRecord.Member, of record: String) -> Self {

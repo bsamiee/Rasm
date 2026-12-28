@@ -38,7 +38,7 @@ public import SwiftUI
     public var edge: imaging_blur_edge = .clamp
 
     public var appliesLimit: Bool { true }
-    public var drivers: EffectDriver { dragged != 0 ? .drag : [] }
+    public var drivers: EffectDriver { (motion?.picture.drivers ?? []).union(dragged != 0 ? .drag : []) }
 
     private func record(in frame: EffectFrame, share: Double = 1) -> imaging_path_blur {
         let velocity = frame.context.interaction.velocity
@@ -94,6 +94,8 @@ public import SwiftUI
     public var discontinuity: Float = 0.01
     public var behind: FieldPicture? = nil
     public var draw: UInt32 = 0
+
+    public var drivers: EffectDriver { [depth, behind, moved?.identifiers].compactMap(\.self).drivers }
 
     private func record(behind lens: shading_camera_depth = .init(), over size: CGSize, in frame: EffectFrame) -> imaging_motion_blur {
         imaging_motion_blur(

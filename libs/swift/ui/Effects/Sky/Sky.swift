@@ -3,7 +3,7 @@ internal import Darwin
 public import EffectsLayout
 internal import Encoding
 internal import MemberwiseInit
-@unsafe @preconcurrency internal import Metal
+@unsafe @preconcurrency public import Metal
 public import Rendering
 public import ShadingLayout
 internal import simd
@@ -61,10 +61,12 @@ internal import simd
 
         fileprivate var refusals: [RenderingError.Refusal] { unsafe held.record.refusals }
 
-        fileprivate func bound(at time: Double, on device: (any MTLDevice)?, among textures: inout SkyTextures) throws(RenderingError) -> Bound {
-            let named = (colors: try textures.number(of: colors, on: device), glow: try glow.map { glow throws(RenderingError) in try textures.number(of: glow, on: device) } ?? 0)
+        fileprivate func bound(
+            at time: Double, among textures: inout SkyTextures, opening open: (FieldPicture) throws(RenderingError) -> any MTLTexture
+        ) throws(RenderingError) -> Bound {
+            let named = (colors: try textures.number(of: colors, opening: open), glow: try glow.map { glow throws(RenderingError) in try textures.number(of: glow, opening: open) } ?? 0)
             let members: [FieldMember<effect_sky_fog>] = unsafe follows.map { following in unsafe [.varying(\.extinction, following: following)] } ?? []
-            return Bound(colors: named.colors, glow: named.glow, followed: try unsafe textures.followed(form, members, at: time, on: device))
+            return Bound(colors: named.colors, glow: named.glow, followed: try unsafe textures.followed(form, members, at: time, opening: open))
         }
 
         @unsafe fileprivate func record(_ bound: Bound, in arena: RecordArena) -> effect_sky_fog {
@@ -89,7 +91,9 @@ internal import simd
     @Init(label: "in") public var scene: EffectScene = EffectScene()
 
     public var drivers: EffectDriver {
-        (night?.form.twinkle ?? 0) > 0 || clouds?.isMoving == true || aurora?.isMoving == true || fogs.contains { fog in fog.follows?.field.isMoving == true } ? .clock : []
+        let painted: [[FieldPicture?]] = [bodies.map(\.face), fogs.flatMap { fog in [fog.colors, fog.glow] }, [night?.galaxy, cover]]
+        let moves = (night?.form.twinkle ?? 0) > 0 || clouds?.isMoving == true || fogs.contains { fog in fog.follows?.field.isMoving == true }
+        return EffectDriver([painted.joined().compactMap(\.self).drivers, clouds?.textures.drivers ?? [], scene.drivers, aurora?.drivers ?? [], moves ? .clock : []])
     }
 
     public init(over place: effect_sky_place, at night: Night? = Night(), in scene: EffectScene = EffectScene()) {
@@ -114,7 +118,11 @@ internal import simd
             let view = try scene.views(of: target).seen
             let curtains = try aurora.map { aurora throws(RenderingError) -> any MTLTexture in
                 let light = try graph.effectTexture(like: target, label: "Effects.Aurora")
-                _ = try graph.encode(aurora.with { curtains in (curtains.exposure, curtains.radius) = (exposure, air.radius) }.plan(seen: view, at: frame.context.time, writing: [.light: .texture(light)]))
+                let curtains = aurora.with { curtains in (curtains.exposure, curtains.radius) = (exposure, air.radius) }
+                let plan = try curtains.plan(seen: view, at: frame.context.time, writing: [.light: .texture(light)]) { picture, _ throws(RenderingError) in
+                    try graph.opened(picture, over: textures, in: frame)
+                }
+                try graph.encode(plan)
                 return light
             }
             let seen = try scene.pictures(over: textures, in: frame, into: &graph)
@@ -122,20 +130,25 @@ internal import simd
             let given: [effect_sky_role: Pass.Plan.Resource?] = [.scene: light.map { .texture($0) }, .depth: seen.depth.map { .texture($0) }, .aurora: curtains.map { .texture($0) }]
             let drawn = with { sky in sky.cover = cover.map { cover in .texture(cover) } }
             let stream = try textures.session.resources(of: Self.self, for: (target.width, target.height), in: graph) { _ in TimedStream() }
-            _ = try graph.encode(drawn.plan(seen: view, at: frame.context.time, after: stream.interval(to: frame.context.time, in: &graph), reading: given, writing: [.picture: .texture(target)], following: stream.stream))
+            let interval = stream.interval(to: frame.context.time, in: &graph)
+            let plan = try drawn.plan(
+                seen: view, at: frame.context.time, after: interval, reading: given, writing: [.picture: .texture(target)], following: stream.stream
+            ) { picture, _ throws(RenderingError) in try graph.opened(picture, over: textures, in: frame) }
+            try graph.encode(plan)
         }
     }
 
     public func plan(
         seen view: shading_camera_view, at time: Double = 0, after interval: Double = 0, size: SIMD2<Int>? = nil, reading given: [effect_sky_role: Pass.Plan.Resource?] = [:],
-        writing: [effect_sky_role: Pass.Plan.Resource], encoding: shading_color_encoding = shading_color_encoding(), following stream: Pass.Plan.Stream? = nil
+        writing: [effect_sky_role: Pass.Plan.Resource], encoding: shading_color_encoding = shading_color_encoding(), following stream: Pass.Plan.Stream? = nil,
+        opening open: (FieldPicture, (any MTLDevice)?) throws(RenderingError) -> any MTLTexture = { picture, device throws(RenderingError) in try picture.texture(on: device) }
     ) throws(RenderingError) -> Pass.Plan {
         try RenderingError.require(aurora == nil || (given[.aurora] ?? nil) != nil, .requiredInput)
         let device = writing.values.firstNonNil { made in made.texture?.device }
-        func held(_ picture: FieldPicture?) throws(RenderingError) -> Pass.Plan.Resource? { try picture.map { picture throws(RenderingError) in .texture(try picture.texture(on: device)) } }
-        var named = SkyTextures(bound: try (clouds?.textures ?? []).map { picture throws(RenderingError) in try picture.texture(on: device) })
-        let above = try clouds?.bound(at: time, on: device, among: &named)
-        let veils = try fogs.map { fog throws(RenderingError) in try fog.bound(at: time, on: device, among: &named) }
+        func held(_ picture: FieldPicture?) throws(RenderingError) -> Pass.Plan.Resource? { try picture.map { picture throws(RenderingError) in .texture(try open(picture, device)) } }
+        var named = SkyTextures(bound: try (clouds?.textures ?? []).map { picture throws(RenderingError) in try open(picture, device) })
+        let above = try clouds?.bound(at: time, among: &named) { picture throws(RenderingError) in try open(picture, device) }
+        let veils = try fogs.map { fog throws(RenderingError) in try fog.bound(at: time, among: &named) { picture throws(RenderingError) in try open(picture, device) } }
         let faces = try bodies.prefix(Int(effect_sky_most_bodies)).map { body throws(RenderingError) in try held(body.face) }
         let rows: [effect_sky_role: [Pass.Plan.Resource?]] = [.faces: faces, .cloud_textures: named.bound.map { texture in .texture(texture) }]
         let numbered = rows.flatMap { first, pictures in

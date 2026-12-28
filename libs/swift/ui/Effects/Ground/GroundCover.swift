@@ -19,7 +19,19 @@ internal import simd
     public var density: FieldPicture? = nil
     public var sunlight: FieldPicture? = nil
 
-    public func plan(over picture: any MTLTexture, depth: any MTLTexture, from camera: Camera, at time: Double) throws(RenderingError) -> Pass.Plan {
+    public func encode(
+        _ textures: EffectTextures, depth: any MTLTexture, from camera: Camera, in frame: EffectFrame, into graph: inout PassGraph
+    ) throws(RenderingError) {
+        let plan = try plan(over: textures.destination, depth: depth, from: camera, at: frame.context.time) { picture, _ throws(RenderingError) in
+            try graph.opened(picture, over: textures, in: frame)
+        }
+        try graph.encode(plan)
+    }
+
+    public func plan(
+        over picture: any MTLTexture, depth: any MTLTexture, from camera: Camera, at time: Double,
+        opening open: (FieldPicture, (any MTLDevice)?) throws(RenderingError) -> any MTLTexture = { picture, device throws(RenderingError) in try picture.texture(on: device) }
+    ) throws(RenderingError) -> Pass.Plan {
         let (clip, eye) = try placed(camera, over: picture)
         let comparison: scheduling_comparison =
             switch camera.order {
@@ -27,7 +39,7 @@ internal import simd
             case .reversed: .greater_equal
             }
         let stated: [effect_ground_cover_role: FieldPicture?] = [.depth: .texture(depth), .terrain: terrain, .density: density, .sunlight: sunlight]
-        let fields = try stated.compactMapValues(\.self).mapValues { stated throws(RenderingError) in try stated.holding(.data).texture(on: picture.device) }
+        let fields = try stated.compactMapValues(\.self).mapValues { stated throws(RenderingError) in try open(stated.holding(.data), picture.device) }
         let weather = storm.record()
         return Pass.Plan(
             size: SIMD2(picture.width, picture.height), reading: fields.mapValues { image in .texture(image) }, writing: [.picture: .texture(picture)],
