@@ -90,6 +90,10 @@ grain_light(const float3 color, const float depth) -> Sheet {
     return extinguishing(float3(1.0F), scattering_albedo(color, onward)).cloud(onward, depth);
 }
 
+MEANING("Grains that lie behind the one in view where grains strewn at random hide that share of a face") static inline auto grains_behind(const float hidden) -> float {
+    return safe_div(-log1p(-metal::min(hidden, 1.0F - FLT_EPSILON)), hidden, 1.0F) - 1.0F;
+}
+
 MEANING("Matter lying on that body, seen by the light of both sides. Over a clear one it spreads what comes from behind every way and hides what it turns back and absorbs, unless it states its own "
         "way for light") [[gnu::always_inline]] static inline auto
 lying_on(const metal_surface_properties body, const metal_surface_properties matter, const Sheet light) -> metal_surface_properties {
