@@ -40,7 +40,7 @@ public sealed record Curvature {
                 select Sampled(conditions.Tolerances, face, at))))).Bracket(),
         });
 
-    public IO<Seq<Option<SurfaceCurvature>>> At(Conditions conditions, Surface surface, Seq<GeometryAddress> places)
+    public static IO<Seq<Option<SurfaceCurvature>>> At(Conditions conditions, Surface surface, Seq<GeometryAddress> places)
         => Calls.OnGeometry([surface], Scopes.Transfer(places.Map((place, index) => IO.lift(() => surface.Parameter(place, index).Map(at => Sampled(conditions.Tolerances, surface, at))))));
 
     public IO<Seq<Option<SurfaceCurvature>>> At(SubD subd, Seq<SubDComponentParameter> places)

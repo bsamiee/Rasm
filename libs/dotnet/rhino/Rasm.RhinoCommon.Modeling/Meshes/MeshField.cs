@@ -142,11 +142,11 @@ public sealed record MeshField {
     // --- [INTEGRATION]
 
     public IO<(double Total, double Area)> Integral()
-        => OnSource((mesh, token) => IO.lift(() => Over(mesh, token, static (points, values, triangle) => {
+        => OnSource((mesh, token) => IO.lift(() => Over(mesh, static (points, values, triangle) => {
             double area = Vector3d.CrossProduct(points[triangle.B] - points[triangle.A], points[triangle.C] - points[triangle.A]).Length / 2d;
             double mean = (values[triangle.A] + values[triangle.B] + values[triangle.C]) / 3d;
             return double.IsFinite(mean) ? (Total: area * mean, Area: area) : default;
-        }).Aggregate((Total: 0d, Area: 0d), static (sum, part) => (sum.Total + part.Total, sum.Area + part.Area),
+        }, token).Aggregate((Total: 0d, Area: 0d), static (sum, part) => (sum.Total + part.Total, sum.Area + part.Area),
             static (sum, other) => (sum.Total + other.Total, sum.Area + other.Area), static sum => sum)));
 
     // --- [LEVELS]
@@ -191,7 +191,7 @@ public sealed record MeshField {
             }
         }
 
-        (double Level, Crossing From, Crossing To)[] segments = [.. Over(mesh, token, Crossings).SelectMany(static crossed => crossed)
+        (double Level, Crossing From, Crossing To)[] segments = [.. Over(mesh, Crossings, token).SelectMany(static crossed => crossed)
             .Where(segment => segment.From.At.DistanceTo(segment.To.At) >= tolerances.Absolute)];
         return segments.Distinct()
             .GroupBy(static segment => segment.Level)
@@ -221,7 +221,7 @@ public sealed record MeshField {
 
     // --- [TRIANGLES]
 
-    private ParallelQuery<T> Over<T>(Mesh mesh, CancellationToken token, Func<Point3d[], double[], (int A, int B, int C), T> read) {
+    private ParallelQuery<T> Over<T>(Mesh mesh, Func<Point3d[], double[], (int A, int B, int C), T> read, CancellationToken token) {
         Point3d[] points = mesh.Vertices.ToPoint3dArray();
         int[] corners = mesh.Faces.ToIntArray(asTriangles: false);
         _ = mesh.TopologyVertices.Count;

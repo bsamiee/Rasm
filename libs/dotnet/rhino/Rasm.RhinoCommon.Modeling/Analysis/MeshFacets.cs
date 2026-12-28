@@ -51,7 +51,7 @@ internal sealed record MeshFacets(Point3d[] Centers, Vector3d[] Normals, double[
         ForestDisjointSet<int> bodies = TopologyGraph.Partition(Enumerable.Range(0, faces),
             seams.Filter(static seam => seam.Sides.Count is 2).Map(static seam => (seam.Sides[0].Face, seam.Sides[1].Face)));
         bool several = bodies.SetCount > 1;
-        ILookup<bool, Seam> split = seams.ToLookup(seam => seam.Sides.Count is not 2 || (several && Vector3d.VectorAngle(seam.Sides[0].Normal, seam.Sides[1].Normal) > tolerances.Angle));
+        ILookup<bool, Seam> split = seams.ToLookup(seam => seam.Sides.Count is not 2 || (several && Conversions.Present(Vector3d.VectorAngle(seam.Sides[0].Normal, seam.Sides[1].Normal)).ForAll(angle => angle > tolerances.Angle)));
         Seq<Seam> loose = toSeq(split[true]).Strict();
         return SpatialSearch.Overlaps(loose.Map(static seam => seam.Chord.BoundingBox).Strict(), tolerances.Absolute).Map(pairs => {
             ForestDisjointSet<int> lines = TopologyGraph.Partition(Enumerable.Range(0, loose.Count),

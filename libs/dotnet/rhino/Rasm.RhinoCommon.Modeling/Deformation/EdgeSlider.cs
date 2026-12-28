@@ -19,16 +19,12 @@ public sealed record EdgeSlide : IDomains<EdgeSlide> {
     internal rhino_edge_slide Lowered => new() { across = Across, absolute = Absolute, smoothness = Smoothness, amount = Amount };
 }
 
-public sealed unsafe class EdgeSlider<TGeometry> where TGeometry : GeometryBase {
-    private readonly NativeResource _native;
-
-    private EdgeSlider(NativeResource native) => _native = native;
-
-    public static IO<EdgeSlider<TGeometry>> Open(TGeometry geometry, Seq<ComponentIndex> components, double minimumEdgeLength)
+public static unsafe class EdgeSlider {
+    public static IO<EdgeSlider<TGeometry>> Open<TGeometry>(TGeometry geometry, Seq<ComponentIndex> components, double minimumEdgeLength) where TGeometry : GeometryBase
         => Scopes.Acquired(Scopes.Acquired(Calls.Copied(geometry)).Bind(own => IO.lift(() => Created(own, components, minimumEdgeLength))).Bracket())
             .Map(static native => new EdgeSlider<TGeometry>(native));
 
-    private static Fin<NativeResource> Created(TGeometry geometry, Seq<ComponentIndex> components, double minimumEdgeLength)
+    private static Fin<NativeResource> Created(GeometryBase geometry, Seq<ComponentIndex> components, double minimumEdgeLength)
         => from valid in geometry.Within(components)
            from rows in Calls.Each(valid, (component, at) => (component.ComponentIndexType, geometry) switch {
                (ComponentIndexType.MeshTopologyEdge, Mesh) or (ComponentIndexType.SubdEdge, SubD) => Fin.Succ((Edge: Some(component.Index), Vertex: Option<int>.None)),
@@ -47,6 +43,13 @@ public sealed unsafe class EdgeSlider<TGeometry> where TGeometry : GeometryBase 
                 (ON_Geometry*)Interop.NativeGeometryConstPointer(geometry), edge, (nuint)edges.Length, vertex, (nuint)vertices.Length, minimumEdgeLength, (rhino_edge_slider**)made);
         }
     }
+
+}
+
+public sealed unsafe class EdgeSlider<TGeometry> where TGeometry : GeometryBase {
+    private readonly NativeResource _native;
+
+    internal EdgeSlider(NativeResource native) => _native = native;
 
     public IO<Option<(TGeometry Geometry, EdgeSlide Slide, Point3d Point)>> Track(EdgeSlide slide, Point3d point) => IO.lift(() => Slid(slide, point).Found).OnMainThread;
 

@@ -47,12 +47,11 @@ public sealed record EdgeChain(Brep Brep, Seq<(int Trim, bool Reversed)> Trims) 
                     return ModelingNative.rhino_edge_chain_evaluate((ON_Geometry*)Interop.NativeGeometryConstPointer(Brep), first, (nuint)links.Count,
                         (rhino_tangent_direction)mode, parameters, (nuint)normalized.Count, *samples, refused);
                 }
-            }, Brep)).MapFail(error => error switch {
-                Fault<RhinoReason> fault => fault.Index.Match<Error>(
+            }, Brep)).MapFail(error => Error.Many(error.FoldM(leaf => Seq(leaf is Fault<RhinoReason> { Index: var index } fault
+                ? index.Match<Error>(
                     Some: at => at < links.Count ? fault with { Subject = Trims[at] } : fault with { Subject = normalized[at - links.Count], Index = at - links.Count },
-                    None: () => fault),
-                _ => error,
-            });
+                    None: () => fault)
+                : leaf)).As()));
 }
 
 [Description("""
@@ -87,22 +86,23 @@ public sealed record EdgeFillet(Map<int, Law> Radii) : IOperation<Brep, Shapes<B
             from pieces in rounding.Edges.IsEmpty ? Calls.Copied(brep).Map(static copy => Seq(copy)) : IO.pure(rounding.Pieces)
             select new Shapes<Brep>(pieces) { Refused = toSeq(rounding.Refused.OrderBy(static row => row.At[0])).Strict() }).BracketFail();
 
-    private static IO<Rounding> Fitted(Func<Seq<Arris>, IO<Seq<Brep>>> cut, Rounding held, Seq<Arris> more, Option<Error> failed = default)
-        => failed.Match(Some: static error => IO.pure(Fin.Fail<Seq<Brep>>(error)), None: () => Tried(cut(held.Edges + more))).Bind(outcome => outcome.Match(
-            Succ: pieces => IO.lift(() => Calls.Disposed(held.Pieces)).Map(_ => held with { Edges = held.Edges + more, Pieces = pieces }),
-            Fail: error => more switch {
-                [var only] => Told(cut, held.Edges, only, error).Map(told => held with { Refused = held.Refused.Add((Seq(only.Edge), told)) }),
-                _ => Fitted(cut, held, more.Take(more.Count / 2)).Bind(half =>
-                    Fitted(cut, half, more.Skip(more.Count / 2), Conversions.Present(half.Refused.Count == held.Refused.Count, error))),
-            }));
+    private static IO<Rounding> Fitted(Func<Seq<Arris>, IO<Seq<Brep>>> cut, Rounding held, Seq<Arris> more, Option<Error> failed = default) {
+        return failed.Match(Some: Refused, None: () => Scopes.Acquired(cut(held.Edges + more))
+            .Map(pieces => Calls.Disposed(held.Pieces).Return(held with { Edges = held.Edges + more, Pieces = pieces }))
+            | @catch(static error => !error.WasCancelled, error => Refused(error)));
 
-    private static IO<Fin<Seq<Brep>>> Tried(IO<Seq<Brep>> cut)
-        => Scopes.Acquired(cut).Map(static pieces => Fin.Succ(pieces)) | @catch(static error => !error.WasCancelled, static error => IO.pure(Fin.Fail<Seq<Brep>>(error)));
+        IO<Rounding> Refused(Error error) => more switch {
+            [var only] => Told(cut, held.Edges, only, error).Map(told => held with { Refused = held.Refused.Add((Seq(only.Edge), told)) }),
+            _ => Fitted(cut, held, more.Take(more.Count / 2)).Bind(half =>
+                Fitted(cut, half, more.Skip(more.Count / 2), Conversions.Present(half.Refused.Count == held.Refused.Count, error))),
+        };
+    }
 
     private static IO<Error> Told(Func<Seq<Arris>, IO<Seq<Brep>>> cut, Seq<Arris> rounded, Arris only, Error error) {
         Seq<Point3d> shared = only.Ends.Filter(end => rounded.Exists(other => other.Ends.Exists(end.Equals))).Strict();
         bool longer = only.Reach > only.Length;
-        IO<bool> alone = longer || shared.IsEmpty ? IO.pure(value: false) : Tried(cut([only])).Map(static made => made.IsSucc).Bracket();
+        IO<bool> alone = longer || shared.IsEmpty ? IO.pure(value: false) : (Scopes.Acquired(cut([only])).Map(static _ => true)
+            | @catch(static error => !error.WasCancelled, static _ => IO.pure(value: false))).Bracket();
         return alone.Map<Error>(fits => Fault.Of(longer ? RhinoReason.OutOfRange : fits ? RhinoReason.Mismatched : RhinoReason.Declined,
             Seq<Finding>(new Finding.Located(DefectKind.UnroundedEdges, fits ? shared : [only.Middle])), only.Edge, error));
     }

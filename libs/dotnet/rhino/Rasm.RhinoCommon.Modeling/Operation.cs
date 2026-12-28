@@ -17,10 +17,10 @@ public readonly union Operand(GeometryBase, Seq<GeometryBase>, Plane, Line, Circ
     public static implicit operator Operand(Seq<Mesh> meshes) => meshes.Map(static GeometryBase (mesh) => mesh).Strict();
 
     internal Seq<GeometryBase> Geometry
-        => Value switch {
+        => this switch {
             GeometryBase one => [one],
             Seq<GeometryBase> several => several,
-            _ => [],
+            Plane or Line or Circle or Arc or Sphere or Cylinder or Box or BoundingBox or null => [],
         };
 
     internal Seq<object> Items(Seq<GeometryBase> held) => Value is GeometryBase or Seq<GeometryBase> ? held.Map(static object (shape) => shape).Strict() : Optional(Value).ToSeq();
@@ -99,22 +99,22 @@ public static class Operations {
         => IO.env.Bind(scope => RhinoApp.IsOnMainThread || !scope.Token.CanBeCanceled
             ? Detached(sources, work)
             : (from size in Calls.OnGeometry([.. sources], IO.lift(() => sources.Sum(static source => (long)source.MemoryEstimate())))
-               from room in IO.liftAsync(() => Room(size, scope.Token))
+               from room in IO.liftAsync(() => RoomAsync(size, scope.Token))
                from copies in Scopes.Transfer(sources.Map(static source => Calls.Copied(source))).Scoped(Some(scope))
                from running in Session.Detached(IO.pure(copies).Bind(owned ?? work).Ensuring(ended =>
                    IO.lift(() => Calls.Disposed(copies.Filter(copy => !ended.Map(made => ReferenceEquals(made, copy)).IfFail(alternative: false)))))).Scoped(Some(scope))
-               from outcome in IO.liftAsync(() => Awaited(running, size, scope.Token))
+               from outcome in IO.liftAsync(() => AwaitedAsync(running, size, scope.Token))
                from made in IO.lift(outcome)
                select made).Uninterrupted);
 
-    private static async Task<Unit> Room(long size, CancellationToken token) {
+    private static async Task<Unit> RoomAsync(long size, CancellationToken token) {
         long memory = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes;
         for (HashMap<Task, long> left = s_left.ToHashMap(); size > memory / 100 && !left.IsEmpty && size + left.Values.Sum(static held => held) > memory / 2; left = s_left.ToHashMap())
             _ = await Task.WhenAny(left.Keys).WaitAsync(token).ConfigureAwait(false);
         return unit;
     }
 
-    private static Task<Fin<T>> Awaited<T>(Task<Fin<T>> running, long size, CancellationToken token) where T : IDisposable
+    private static Task<Fin<T>> AwaitedAsync<T>(Task<Fin<T>> running, long size, CancellationToken token) where T : IDisposable
         => running.WaitAsync(token).ContinueWith(Fin<T> (waited) => waited switch {
             { IsCompletedSuccessfully: true } => waited.Result,
             { Exception: { } cause } => Error.New(cause),

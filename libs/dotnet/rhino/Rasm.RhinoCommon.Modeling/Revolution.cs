@@ -39,7 +39,7 @@ public sealed record Revolution(RoundPrimitive Primitive) {
     internal Fin<Option<(Sphere Sphere, T Cover)>> Covered<T>(Option<T> cover) where T : notnull
         => (Primitive, cover.ToSeq()) switch {
             (Sphere sphere, [var held, ..]) => Fault.Unless(IsEntire, RhinoReason.Unsupported, (held, this)).Map(_ => Some((sphere, held))),
-            _ => Option<(Sphere Sphere, T Cover)>.None,
+            (Sphere or Cylinder or Cone or TruncatedCone or Torus or null, _) => Option<(Sphere Sphere, T Cover)>.None,
         };
 
     internal Fin<RevolvedRegion> Region(bool bottom, bool top)

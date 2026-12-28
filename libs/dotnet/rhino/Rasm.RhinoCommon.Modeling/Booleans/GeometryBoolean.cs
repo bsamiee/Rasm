@@ -189,7 +189,7 @@ public sealed record GeometryBoolean(SetOperation Operation) : IOperation<Operan
 
     private IO<BooleanShapes<Brep>> Made(Conditions conditions, Seq<Brep> breps, int inputs, Seq<SolidGroup> groups) {
         Seq<int> needed = toSeq(groups.Bind(group => group.Inputs + group.Cutters.Map(at => inputs + at)).Distinct().Order()).Strict();
-        return groups.IsEmpty ? IO.pure(Fresh([])) : Operations.Abandonable(needed.Map(at => breps[at]).Strict(), held => (
+        return groups.IsEmpty ? IO.lift(static () => Fresh([])) : Operations.Abandonable(needed.Map(at => breps[at]).Strict(), held => (
             from ready in needed.Zip(held).MapM(row => Ready(conditions, row.Second).Try().runFin.As().Map(brep => (At: row.First, Brep: brep)))
             let usable = ready.ToFrozenDictionary(static row => row.At, static row => row.Brep)
             from rows in groups.Map(static (solid, at) => (Source: at, Item: solid)).Apart(conditions, solid => Scopes.Captured(

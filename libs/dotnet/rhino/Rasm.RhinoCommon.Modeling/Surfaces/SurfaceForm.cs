@@ -96,9 +96,10 @@ public closed record SurfaceForm : ISingleOperation<Plane, Surface> {
 
     private static bool Rising(Seq<double> values) => values.Count >= 2 && values.ForAll(RhinoMath.IsValidDouble) && values.Zip(values.Tail).ForAll(static pair => pair.First < pair.Second);
 
-    internal static NurbsSurface Lowered(ControlNet net) {
+    internal static NurbsSurface? Lowered(ControlNet net) {
         (KnotVector u, KnotVector v) = (net.Axes[0], net.Axes[1]);
         NurbsSurface surface = NurbsSurface.Create(dimension: 3, net.IsRational, u.Degree + 1, v.Degree + 1, u.Count, v.Count);
+        if (surface is null) return null;
         u.HostKnots.ForEach((knot, index) => surface.KnotsU[index] = knot);
         v.HostKnots.ForEach((knot, index) => surface.KnotsV[index] = knot);
         net.Controls.ForEach((control, index) => surface.Points.SetPoint(index % u.Count, index / u.Count, control.ToPoint4d()));

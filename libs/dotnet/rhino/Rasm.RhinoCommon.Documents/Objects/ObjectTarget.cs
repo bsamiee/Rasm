@@ -169,13 +169,13 @@ public closed record ObjectTarget {
                 })
                 .Bind(found => IO.lift(() => Calls.Each(at.Paths, (path, index) => Conversions.Required(found.Find(piece => piece.Path == path), index, path)))),
             Union or Intersect or Except or Where => Combined(target => target.Placed(doc), static piece => piece.Path, static piece => piece.Object),
-            _ => from found in In(doc)
-                 let members = found.Filter(static item => item.IsInstanceDefinitionGeometry).Map(static item => item.Id).ToFrozenSet()
-                 from blocks in members.Count is 0 ? IO.pure(Seq<RhinoObject>()) : All.InSpace(ActiveSpace.None, ObjectType.InstanceReference).In(doc)
-                 from standing in Instances.Placed(found.Filter(static item => !item.IsInstanceDefinitionGeometry), static _ => BlockEntry.Keep)
-                 from inside in Instances.Placed(blocks, piece =>
-                     (members.Contains(piece.Object.Id) ? BlockEntry.Keep : BlockEntry.None) | (piece.Object is InstanceObject ? BlockEntry.Open : BlockEntry.None))
-                 select (standing + inside).Strict(),
+            All or Selected or Ids or Serials or On or Lookup or Window or Named or Definition or InstancesOf or InGroup or InMarkup or ClippedBy => from found in In(doc)
+                                                                                                                                                     let members = found.Filter(static item => item.IsInstanceDefinitionGeometry).Map(static item => item.Id).ToFrozenSet()
+                                                                                                                                                     from blocks in members.Count is 0 ? IO.pure(Seq<RhinoObject>()) : All.InSpace(ActiveSpace.None, ObjectType.InstanceReference).In(doc)
+                                                                                                                                                     from standing in Instances.Placed(found.Filter(static item => !item.IsInstanceDefinitionGeometry), static _ => BlockEntry.Keep)
+                                                                                                                                                     from inside in Instances.Placed(blocks, piece =>
+                                                                                                                                                         (members.Contains(piece.Object.Id) ? BlockEntry.Keep : BlockEntry.None) | (piece.Object is InstanceObject ? BlockEntry.Open : BlockEntry.None))
+                                                                                                                                                     select (standing + inside).Strict(),
         }).OnMainThread;
 
     private IO<Seq<T>> Combined<T, TKey>(Func<ObjectTarget, IO<Seq<T>>> resolve, Func<T, TKey> key, Func<T, RhinoObject> drawn) where TKey : notnull {

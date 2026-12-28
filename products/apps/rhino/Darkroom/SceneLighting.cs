@@ -70,7 +70,7 @@ internal static class SceneLighting {
 
     private static readonly Seq<Row<LightState>> s_fields = [
         Row.Of(LightProperties.Name), Row.Of(LightProperties.Solo), Row.Of(LightProperties.Color), Row.Of(LightProperties.Temperature),
-        Row.Of(LightProperties.ShadowIntensity), Stated(LightProperties.Power),
+        Row.Of(LightProperties.ShadowIntensity), Stated(LightProperties.Watts),
         Row.Of(LightProperties.Falloff) with { Shown = static light => light.Spec.Shape.Fades },
         Stated(LightProperties.BeamAngle), Stated(LightProperties.HotSpot), Stated(LightProperties.SpotExponent),
         Stated(LightProperties.Radius), Stated(LightProperties.Length), Stated(LightProperties.Width),

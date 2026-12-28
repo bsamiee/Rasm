@@ -21,14 +21,14 @@ public sealed record CurveProjection(Operand Onto) : IOperation<Seq<Curve>, Proj
     public bool Loose { get; init; }
 
     private IO<T> Laid<T>(Func<Plane, IO<T>> flat, Func<Seq<GeometryBase>, IO<T>> onto)
-        => IO.lift(() => Fault.Unless(Along.ForAll(static direction => direction.IsValid && !direction.IsZero), RhinoReason.Invalid, Along)).Bind(_ => Onto.Value switch {
+        => IO.lift(() => Fault.Unless(Along.ForAll(static direction => direction.IsValid && !direction.IsZero), RhinoReason.Invalid, Along)).Bind(_ => Onto switch {
             Plane plane => flat(plane),
             GeometryBase or Seq<GeometryBase> => Operations.Detached(Onto.Geometry, held => held.MapM(shape => shape switch {
                 Mesh or Brep => IO.pure(shape),
                 BrepFace when Along.IsNone => IO.pure(shape),
                 _ => BrepConversion.Scoped(shape).Map(static GeometryBase (brep) => brep),
             }).Bind(onto)),
-            var other => IO.fail<T>(Fault.Of(RhinoReason.Unsupported, other)),
+            Line or Circle or Arc or Sphere or Cylinder or Box or BoundingBox or null => IO.fail<T>(Fault.Of(RhinoReason.Unsupported, Onto.Value)),
         }).Bracket();
 
     private Fin<Transform> Flattened(Plane plane)
@@ -131,9 +131,9 @@ public sealed record CurveProjection(Operand Onto) : IOperation<Seq<Curve>, Proj
                 => Closest.Foot(guides[guide], point, None).Bind(found => found.ToFin(Fault.Of(RhinoReason.Missing, (guides[guide].ObjectType, point))))
                     .Map(foot => (guide, foot.Point, foot.Point.DistanceTo(point)));
 
-            return from nearest in Foot(Enumerable.MinBy(held, Apart))
+            return from nearest in Foot(held.AsEnumerable().MinBy(Apart))
                    from feet in Calls.Each(held.Filter(guide => Apart(guide) <= nearest.Distance + reach).Strict(), (guide, _) => Foot(guide))
-                   let best = Enumerable.MinBy(feet, static foot => foot.Distance)
+                   let best = feet.AsEnumerable().MinBy(static foot => foot.Distance)
                    let left = feet.Filter(foot => foot.Distance <= best.Distance + reach).Strict()
                    let joined = left.Filter(foot => foot.At.DistanceTo(best.At) <= tolerance).Strict()
                    select (left.Map(static foot => foot.Guide).Strict(), joined[0].Guide, joined.Count == left.Count);

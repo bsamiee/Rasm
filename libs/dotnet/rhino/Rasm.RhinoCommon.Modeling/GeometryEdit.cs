@@ -221,7 +221,7 @@ public closed record GeometryEdit : ISingleOperation<GeometryBase, GeometryBase>
                 Interval domain => Modified<Curve>(curve => curve.Trim(domain)),
                 ValueTuple<Option<Interval>, Option<Interval>> => None,
                 null => Refused<Curve>(RhinoReason.Missing),
-                _ => Step.Then<Curve>(curve => IO.lift(() => Ended(curve)).Bind(end => Reached(end).Run(curve))),
+                double or Point3d or Seq<GeometryBase> or Surface => Step.Then<Curve>(curve => IO.lift(() => Ended(curve)).Bind(end => Reached(end).Run(curve))),
             };
 
         private Step<Curve> Reached(CurveEnd end)
@@ -231,7 +231,7 @@ public closed record GeometryEdit : ISingleOperation<GeometryBase, GeometryBase>
                 Point3d at => Modified<Curve>(curve => curve.Extend(end, Style, at)),
                 Seq<GeometryBase> geometry => Modified<Curve>(curve => curve.Extend(end, Style, geometry), geometry),
                 Surface surface => Modified<Curve>(curve => surface is BrepFace face ? curve.ExtendOnSurface(end, face) : curve.ExtendOnSurface(end, surface), [surface]),
-                _ => Refused<Curve>(RhinoReason.Unsupported),
+                Interval or ValueTuple<Option<Interval>, Option<Interval>> or null => Refused<Curve>(RhinoReason.Unsupported),
             };
 
         private Fin<CurveEnd> Ended(Curve curve)
@@ -239,7 +239,7 @@ public closed record GeometryEdit : ISingleOperation<GeometryBase, GeometryBase>
                 Some: side => side switch {
                     CurveEnd end => end,
                     Point3d near => near.DistanceTo(curve.PointAtStart) < near.DistanceTo(curve.PointAtEnd) ? CurveEnd.Start : CurveEnd.End,
-                    _ => Fault.Of(RhinoReason.Mismatched, (side, curve.ObjectType)),
+                    IsoStatus or null => Fault.Of(RhinoReason.Mismatched, (side, curve.ObjectType)),
                 },
                 None: static () => CurveEnd.Both);
 
@@ -253,7 +253,7 @@ public closed record GeometryEdit : ISingleOperation<GeometryBase, GeometryBase>
                         || surface.Extend(span.Axis, Interval.FromUnion(surface.Domain(span.Axis), span.Kept))))
                     from kept in spans.ForAll(span => surface.Domain(span.Axis) == span.Kept) ? IO.pure(surface) : Calls.Of(() => surface.Trim(spans[0].Kept, spans[1].Kept))
                     select kept),
-                _ => None,
+                Point3d or Seq<GeometryBase> or Surface or Interval or null => None,
             };
 
         private Fin<Seq<IsoStatus>> Sides(Surface surface)
@@ -263,7 +263,7 @@ public closed record GeometryEdit : ISingleOperation<GeometryBase, GeometryBase>
                     Point3d near => surface.Parameter(near).Map(at => (U: surface.Domain(0).NormalizedParameterAt(at.X), V: surface.Domain(1).NormalizedParameterAt(at.Y)))
                         .Map(static at => Seq(Seq((Side: IsoStatus.West, Away: at.U), (Side: IsoStatus.East, Away: 1d - at.U), (Side: IsoStatus.South, Away: at.V), (Side: IsoStatus.North, Away: 1d - at.V))
                             .MinBy(static row => row.Away).Side)),
-                    _ => Fault.Of(RhinoReason.Mismatched, (side, surface.ObjectType)),
+                    CurveEnd or null => Fault.Of(RhinoReason.Mismatched, (side, surface.ObjectType)),
                 },
                 None: () => Seq((Axis: 0, Side: IsoStatus.West), (Axis: 0, Side: IsoStatus.East), (Axis: 1, Side: IsoStatus.South), (Axis: 1, Side: IsoStatus.North))
                     .Filter(row => !surface.IsClosed(row.Axis)).Map(static row => row.Side).Strict());
@@ -377,7 +377,7 @@ public closed record GeometryEdit : ISingleOperation<GeometryBase, GeometryBase>
             => By switch {
                 Vector3d along => Transform.Translation(along),
                 Transform move => move,
-                _ => Fault.Of(RhinoReason.Unsupported, this),
+                Curve or Point3d or null => Fault.Of(RhinoReason.Unsupported, this),
             };
 
         private bool Straight => Taper.IsNone && !BothSides;
@@ -397,7 +397,7 @@ public closed record GeometryEdit : ISingleOperation<GeometryBase, GeometryBase>
                 },
                 Point3d apex when Straight => Sweep.Faced(() => Surface.CreateExtrusionToPoint(profile, apex)),
                 Curve path when Straight => Calls.OnGeometry([path], Sweep.Faced(() => SumSurface.Create(profile, path))),
-                _ => IO.fail<Seq<Brep>>(Fault.Of(RhinoReason.Unsupported, this)),
+                Vector3d or Curve or Point3d or Transform or null => IO.fail<Seq<Brep>>(Fault.Of(RhinoReason.Unsupported, this)),
             }, Conversions.Present(Cap && profile.IsClosed, conditions.Tolerances.Absolute)).Bind(static pieces => new Shapes<Brep>(pieces).Only).Map(static GeometryBase (made) => made);
 
         internal override Option<Step<Brep>> OnBrep(Conditions conditions) => Straight ? Step.Then<Brep>(Bodied) : None;
@@ -412,7 +412,7 @@ public closed record GeometryEdit : ISingleOperation<GeometryBase, GeometryBase>
                     from alone in Scopes.Acquired(Calls.Of(() => brep.Faces[face].DuplicateFace(duplicateMeshes: false)))
                     from made in Scopes.Transfer(Calls.Of(() => alone.Faces[0].CreateExtrusionToPoint(apex)), BrepEdit.Outward)
                     select made).Bracket(),
-                _ => IO.fail<Brep>(Fault.Of(RhinoReason.Unsupported, this)),
+                Transform or null => IO.fail<Brep>(Fault.Of(RhinoReason.Unsupported, this)),
             };
 
         private IO<Brep> Bodied(Brep brep, Curve path)
@@ -638,7 +638,7 @@ public closed record GeometryEdit : ISingleOperation<GeometryBase, GeometryBase>
                 from changes in IO.lift(() => Read<uint>(stage.Staged, static at => at switch {
                     int vertex => Some(unchecked((uint)vertex)),
                     ComponentIndex { ComponentIndexType: ComponentIndexType.SubdVertex, Index: var vertex } => Some(unchecked((uint)vertex)),
-                    _ => None,
+                    ValueTuple<int, int> or ComponentIndex or null => None,
                 }))
                 from moved in ControlChange.Moved(changes,
                     id => Conversions.Required(stage.Staged.Vertices.Find(id), subject: id).Map(static vertex => vertex.ControlNetPoint),

@@ -21,7 +21,7 @@ public closed record CloudSection {
     public static CloudSection Points { get; } = new Plain(nameof(Points));
     public static CloudSection Connected { get; } = new Plain(nameof(Connected));
 
-    private sealed record Plain(string Name) : CloudSection { public override string ToString() => Name; }
+    internal sealed record Plain(string Name) : CloudSection { public override string ToString() => Name; }
 
     public sealed record Fitted(double Slab, double Spacing) : CloudSection {
         public bool Open { get; init; }
@@ -210,7 +210,7 @@ public sealed record Section(FrameArray Planes) : IOperation<Seq<DrawingSubject>
                     .Bind(copy => Calls.Accepted(() => copy.Transform(piece.Xform)).Map(_ => copy))
                 select new Func<Plane, (bool, Curve[], Point3d[])>(plane => (true,
                     source.CreateSectionCurve(plane, tolerance, fit.Slab, fit.Spacing, fit.Open, fit.Spline, fit.Polyline, fit.Fit.IfNone(tolerance)), [])),
-            _ => IO.pure(new Func<Plane, (bool, Curve[], Point3d[])>(plane => (Intersection.GeometryPlane(piece.Shape, plane, tolerance, Join, Clouds == CloudSection.Points,
+            (_, CloudSection.Plain or CloudSection.Fitted) => IO.pure(new Func<Plane, (bool, Curve[], Point3d[])>(plane => (Intersection.GeometryPlane(piece.Shape, plane, tolerance, Join, Clouds == CloudSection.Points,
                 includeHiddenObjects: false, doc: null, piece.Xform, cache, token, out Curve[] curves, out Point3d[] points), curves, points))),
         };
 
@@ -293,7 +293,7 @@ public sealed record SectionSlices(FrameArray Planes, Func<Station, double> Thic
             })))
             from slices in stations.MapM(row => objects.Map(static (source, index) => (Source: source, Index: index)).MapM(item =>
                 from pieces in Captured(item.Source, row.Station.Frame, row.Name, row.Thickness, conditions.Tolerances.Absolute, token)
-                from reported in conditions.Report((row.Index * objects.Count + item.Index + 1d) / (stations.Count * objects.Count), token)
+                from reported in conditions.Report((row.Index + (item.Index + 1d) / objects.Count) / stations.Count, token)
                 select pieces).Map(cuts => (row.Station, row.Thickness, cuts.Flatten().Strict())))
             from complete in stations.IsEmpty || objects.IsEmpty ? conditions.Report(1d, token) : token.Active
             select new SectionSliceShapes(slices)).BracketFail().OnMainThread;

@@ -46,7 +46,7 @@ public closed record SilhouetteCurves : IOperation<GeometryBase, SilhouetteShape
                  (Outline { Onto: Plane plane }, Mesh mesh) => Outlined(mesh.GetOutlines(plane)),
                  (Outline { Onto: ValueTuple<ViewportInfo, Plane> view }, Mesh mesh) => Outlined(mesh.GetOutlines(view.Item1, view.Item2)),
                  (Outline { Onto: RhinoViewport viewport }, Mesh mesh) => Outlined(mesh.GetOutlines(viewport)),
-                 _ => None,
+                 (Seen or Outline, _) => None,
              }, static made => made.ToSeq().Flatten().Map(static row => row.Curve).AsEnumerable())
              from completed in token.Active
              from held in IO.lift(Conversions.Required(rows, subject: nameof(Silhouette)))

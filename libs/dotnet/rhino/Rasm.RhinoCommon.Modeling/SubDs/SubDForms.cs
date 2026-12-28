@@ -27,7 +27,8 @@ public sealed record PrimitiveSubD : ISingleOperation<GeometricPrimitive, SubD> 
     public SubDComponentLocation VertexLocation { get; init; } = SubDComponentLocation.Surface;
 
     public IO<SubD> Run(Conditions conditions, GeometricPrimitive primitive)
-        => IO.lift(Fault.Unless(Stated(Cap) && Stated(CapEdges) && Stated(VertexLocation) && SubDEdgeSharpness.IsValidValue(Sharpness, creaseResult: true),
+        => IO.lift(Fault.Unless(Stated(Cap, SubDEndCapStyle.Unset) && Stated(CapEdges, SubDEdgeTag.Unset)
+                && Stated(VertexLocation, SubDComponentLocation.Unset) && SubDEdgeSharpness.IsValidValue(Sharpness, creaseResult: true),
                 RhinoReason.Invalid, (Cap, CapEdges, VertexLocation, Sharpness)))
             .Bind(_ => primitive.Made(
                 _ => FromMesh(primitive),
@@ -42,11 +43,11 @@ public sealed record PrimitiveSubD : ISingleOperation<GeometricPrimitive, SubD> 
                         (_, true, Sphere sphere) => Calls.Of(() => SubD.CreateGlobeSphere(sphere, VertexLocation, (uint)faces.Along, (uint)faces.Around)),
                         (_, true, Cylinder { Height1: var one, Height2: var two } cylinder) => Calls.Of(() => SubD.CreateFromCylinder(
                             cylinder with { Height1 = double.Min(one, two), Height2 = double.Max(one, two) }, (uint)faces.Around, (uint)faces.Along, Cap, CapEdges, VertexLocation)),
-                        _ => FromMesh(primitive),
+                        (_, _, Sphere or Cylinder or Cone or TruncatedCone or Torus or null) => FromMesh(primitive),
                     }
                     select made));
 
-    private static bool Stated<T>(T value) where T : struct, Enum => Enum.IsDefined(value) && !EqualityComparer<T>.Default.Equals(value, default);
+    private static bool Stated<T>(T value, T unset) where T : struct, Enum => Enum.IsDefined(value) && !EqualityComparer<T>.Default.Equals(value, unset);
 
     private IO<SubD> FromMesh(GeometricPrimitive primitive)
         => (from mesh in Scopes.Acquired(new PrimitiveMesh {
@@ -100,7 +101,7 @@ public sealed record SubDConversion : IOperation<Seq<GeometryBase>, Shapes<SubD>
             Mesh or SubD or Surface => Seq(source),
             Brep brep => Calls.Each(toSeq(brep.Faces), static (face, at) => Fault.Unless(face.IsSurface, RhinoReason.Unsupported, (ComponentIndexType.BrepFace, at))
                 .Map(_ => (GeometryBase)face.UnderlyingSurface())).MapFail(error => error.Indexed(index)),
-            _ => Fault.Of(RhinoReason.Mismatched, source?.ObjectType, index),
+            _ => Fault.Of(RhinoReason.Mismatched, source.ObjectType, index),
         };
 
     private IO<SubD> Converted(GeometryBase piece, Option<SubDCreationOptions> options)
@@ -118,9 +119,12 @@ public readonly record struct SubDRegion(uint Component, ushort Depth, Seq<ushor
         => new(region.component, region.depth, LanguageExt.Seq.createRange(new ReadOnlySpan<ushort>(region.subdivisions, region.subdivision_count)), region.reversed, region.transient);
 }
 
-public sealed record LimitShapes(
-    params Seq<(NurbsSurface Surface, SubDRegion Face, (SubDRegion South, SubDRegion East, SubDRegion North, SubDRegion West) Edges, Seq<uint> Vertices)> Patches)
-    : Shapes<NurbsSurface>(Patches.Map(static patch => patch.Surface).Strict());
+public sealed record LimitShapes : Shapes<NurbsSurface> {
+    public Seq<(NurbsSurface Surface, SubDRegion Face, (SubDRegion South, SubDRegion East, SubDRegion North, SubDRegion West) Edges, Seq<uint> Vertices)> Patches { get; }
+
+    public LimitShapes(params Seq<(NurbsSurface Surface, SubDRegion Face, (SubDRegion South, SubDRegion East, SubDRegion North, SubDRegion West) Edges, Seq<uint> Vertices)> patches)
+        : base(patches.Map(static patch => patch.Surface).Strict()) => Patches = patches;
+}
 
 public sealed record LimitPatches(SubD.NurbsSurfaceType Size) : IOperation<SubD, LimitShapes> {
     public unsafe IO<LimitShapes> Run(Conditions conditions, SubD subject)

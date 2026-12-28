@@ -184,15 +184,15 @@ public closed record CurveFit : ISingleOperation<Seq<Point3d>, Curve> {
 
     // --- [PRIMITIVES]
 
-    public static CurveFit Line { get; } = new Plain(nameof(Line), static points => Calls
-        .Accepted(() => (Rhino.Geometry.Line.TryFitLineToPoints(points, out Rhino.Geometry.Line fitted), fitted))
+    public static CurveFit BestFitLine { get; } = new Plain(nameof(BestFitLine), static points => Calls
+        .Accepted(() => (Line.TryFitLineToPoints(points, out Line fitted), fitted))
         .Bind(static fitted => Calls.Of<Curve>(() => new LineCurve(fitted))));
     public static CurveFit Arc { get; } = new Plain(nameof(Arc), static points => ByThree(points, static (start, middle, end) => new ArcCurve(new Rhino.Geometry.Arc(start, middle, end))));
-    public static CurveFit Circle { get; } = new Plain(nameof(Circle), static points => Calls
-        .Accepted(() => (Rhino.Geometry.Circle.TryFitCircleToPoints(points, out Rhino.Geometry.Circle fitted), fitted))
+    public static CurveFit BestFitCircle { get; } = new Plain(nameof(BestFitCircle), static points => Calls
+        .Accepted(() => (Circle.TryFitCircleToPoints(points, out Circle fitted), fitted))
         .Bind(static fitted => Calls.Of<Curve>(() => new ArcCurve(fitted))));
-    public static CurveFit Ellipse { get; } = new Plain(nameof(Ellipse), static points => Calls
-        .Accepted(() => (Rhino.Geometry.Ellipse.TryFitEllipseToPoints(points, out Rhino.Geometry.Ellipse fitted), fitted))
+    public static CurveFit BestFitEllipse { get; } = new Plain(nameof(BestFitEllipse), static points => Calls
+        .Accepted(() => (Ellipse.TryFitEllipseToPoints(points, out Ellipse fitted), fitted))
         .Bind(static fitted => Calls.Of<Curve>(() => NurbsCurve.CreateFromEllipse(fitted))));
     public static CurveFit ParabolaFromVertex { get; } = new Plain(nameof(ParabolaFromVertex), static points => ByThree(points, static (start, middle, end) => NurbsCurve.CreateParabolaFromVertex(middle, start, end)));
     public static CurveFit ParabolaFromFocus { get; } = new Plain(nameof(ParabolaFromFocus), static points => ByThree(points, static (start, middle, end) => NurbsCurve.CreateParabolaFromFocus(middle, start, end)));

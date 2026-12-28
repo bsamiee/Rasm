@@ -124,16 +124,50 @@ public closed record GeometrySplit : IOperation<GeometryBase, SplitShapes<Geomet
             AtStations or Segmented or Beziers or At or Enclosed or Separated or IntoFaces or AtTangents or AtEdges or BySelf or Along
                 or Partitioned or Batched or ExtractNonManifoldEdges or Duplicates or ExtractFaces => [],
         };
-        return (subject, this) switch {
-            (Curve curve, _) => Typed(Calls.OnGeometry([curve, .. guides], OnCurve(conditions, curve))),
-            (Surface surface, At or Refit) => Typed(Calls.OnGeometry([surface, .. guides], OnSurface(conditions, surface))),
-            (Mesh mesh, _) => Typed(OnMesh(conditions, mesh)),
-            (PointCloud cloud, By { RaiseTolerance: false, Cutting.Unchanged: true, Cutters: [{ Value: Plane plane }] }) =>
+        return subject switch {
+            Curve curve => Typed(Calls.OnGeometry([curve, .. guides], OnCurve(curve))),
+            Surface surface when this is At or Refit => Typed(Calls.OnGeometry([surface, .. guides], OnSurface(surface))),
+            Mesh mesh => Typed(OnMesh(conditions, mesh)),
+            PointCloud cloud when this is By { RaiseTolerance: false, Cutting.Unchanged: true, Cutters: [{ Value: Plane plane }] } =>
                 Typed(OnCloud(cloud, plane).Map(static pieces => pieces.BothSides())),
-            (PointCloud cloud, Trim { Cutters: [{ Value: Plane plane }] }) => Typed(OnCloud(cloud, plane)),
-            (Brep or Surface or SubD, _) => Typed(Calls.OnGeometry([subject, .. guides], BrepConversion.Scoped(subject).Bind(brep => OnBrep(conditions, brep)).Bracket())),
+            PointCloud cloud when this is Trim { Cutters: [{ Value: Plane plane }] } => Typed(OnCloud(cloud, plane)),
+            Brep or Surface or SubD => Typed(Calls.OnGeometry([subject, .. guides], BrepConversion.Scoped(subject).Bind(brep => OnBrep(conditions, brep)).Bracket())),
             _ => Unsupported<SplitShapes<T>>(subject),
         };
+
+        // --- [CURVES]
+
+        IO<SplitShapes<Curve>> OnCurve(Curve curve)
+            => (this switch {
+                AtStations { Spacing: var spacing } => IO.lift(() => spacing.On(conditions.Tolerances, curve)).Bind(stations => Calls.Many(() => curve.Split(stations))),
+                By { RaiseTolerance: false, Cutting.Unchanged: true, Cutters: var cutters } =>
+                    (from crossed in Scopes.Acquired(Scopes.Transfer(cutters.Map(cutter => new Crossing(cutter).Run(conditions, curve))))
+                     let stations = crossed.Bind(static found => found.Contacts).Bind(static found => found.Span.ToSeq()).Bind(static span => Seq(span.T0, span.T1)).Distinct().Strict()
+                     from pieces in stations.IsEmpty ? Calls.Copied(curve).Map(static whole => Seq(whole)) : Calls.Many(() => curve.Split(stations))
+                     select pieces).Bracket(),
+                Segmented => Calls.Many(curve.DuplicateSegments),
+                Beziers { CubicAccuracy: var accuracy } =>
+                    Scopes.Acquired(Calls.Many(() => accuracy.Match(
+                            Some: tolerance => BezierCurve.CreateCubicBeziers(curve, tolerance, conditions.Tolerances.Angle),
+                            None: () => BezierCurve.CreateBeziers(curve))))
+                        .Bind(beziers => Calls.Many<Curve>(() => beziers.Map(static bezier => bezier.ToNurbsCurve())))
+                        .Bracket(),
+                _ => Unsupported<Seq<Curve>>(curve),
+            }).Map(static pieces => new SplitShapes<Curve>(pieces));
+
+        // --- [SURFACES]
+
+        IO<SplitShapes<Surface>> OnSurface(Surface surface)
+            => this switch {
+                At { Direction.Index: var direction, Parameter: var parameter } =>
+                    from at in IO.lift(() => Conversions.Within(surface.Domain(direction), parameter))
+                    from pieces in Calls.Many(() => surface.Split(direction, at))
+                    select new SplitShapes<Surface>(pieces),
+                Refit { OutputSurface: false, OutputCurve: false } refit => IO.fail<SplitShapes<Surface>>(Fault.Of(RhinoReason.OutOfRange, refit)),
+                Refit { Knots.IsEmpty: false, AddedKnots: > 0 } refit => IO.fail<SplitShapes<Surface>>(Fault.Of(RhinoReason.Unsupported, (refit.Knots, refit.AddedKnots))),
+                Refit refit => Divided(conditions.Tolerances.Absolute, surface, refit),
+                _ => Unsupported<SplitShapes<Surface>>(surface),
+            };
 
         static IO<SplitShapes<T>> Typed<TPiece>(IO<SplitShapes<TPiece>> pieces) where TPiece : GeometryBase
             => Scopes.Transfer(pieces, made => made is SplitShapes<T> same ? IO.pure(same) : IO.lift(
@@ -147,40 +181,6 @@ public closed record GeometrySplit : IOperation<GeometryBase, SplitShapes<Geomet
 
     private IO<T> Unsupported<T>(GeometryBase subject)
         => Calls.OnGeometry([subject], IO.lift(() => Fin.Fail<T>(Fault.Of(RhinoReason.Unsupported, (this, subject.ObjectType)))));
-
-    // --- [CURVES]
-
-    private IO<SplitShapes<Curve>> OnCurve(Conditions conditions, Curve curve)
-        => (this switch {
-            AtStations { Spacing: var spacing } => IO.lift(() => spacing.On(conditions.Tolerances, curve)).Bind(stations => Calls.Many(() => curve.Split(stations))),
-            By { RaiseTolerance: false, Cutting.Unchanged: true, Cutters: var cutters } =>
-                (from crossed in Scopes.Acquired(Scopes.Transfer(cutters.Map(cutter => new Crossing(cutter).Run(conditions, curve))))
-                 let stations = crossed.Bind(static found => found.Contacts).Bind(static found => found.Span.ToSeq()).Bind(static span => Seq(span.T0, span.T1)).Distinct().Strict()
-                 from pieces in stations.IsEmpty ? Calls.Copied(curve).Map(static whole => Seq(whole)) : Calls.Many(() => curve.Split(stations))
-                 select pieces).Bracket(),
-            Segmented => Calls.Many(curve.DuplicateSegments),
-            Beziers { CubicAccuracy: var accuracy } =>
-                Scopes.Acquired(Calls.Many(() => accuracy.Match(
-                        Some: tolerance => BezierCurve.CreateCubicBeziers(curve, tolerance, conditions.Tolerances.Angle),
-                        None: () => BezierCurve.CreateBeziers(curve))))
-                    .Bind(beziers => Calls.Many<Curve>(() => beziers.Map(static bezier => bezier.ToNurbsCurve())))
-                    .Bracket(),
-            _ => Unsupported<Seq<Curve>>(curve),
-        }).Map(static pieces => new SplitShapes<Curve>(pieces));
-
-    // --- [SURFACES]
-
-    private IO<SplitShapes<Surface>> OnSurface(Conditions conditions, Surface surface)
-        => this switch {
-            At { Direction.Index: var direction, Parameter: var parameter } =>
-                from at in IO.lift(() => Conversions.Within(surface.Domain(direction), parameter))
-                from pieces in Calls.Many(() => surface.Split(direction, at))
-                select new SplitShapes<Surface>(pieces),
-            Refit { OutputSurface: false, OutputCurve: false } refit => IO.fail<SplitShapes<Surface>>(Fault.Of(RhinoReason.OutOfRange, refit)),
-            Refit { Knots.IsEmpty: false, AddedKnots: > 0 } refit => IO.fail<SplitShapes<Surface>>(Fault.Of(RhinoReason.Unsupported, (refit.Knots, refit.AddedKnots))),
-            Refit refit => Divided(conditions.Tolerances.Absolute, surface, refit),
-            _ => Unsupported<SplitShapes<Surface>>(surface),
-        };
 
     private static IO<SplitShapes<Surface>> Divided(double tolerance, Surface surface, Refit refit)
         => (from lists in Scopes.Captured(static () => (Lower: new List<Surface>(), Upper: new List<Surface>(), Edges: new List<Curve>()),
@@ -336,7 +336,8 @@ public closed record GeometrySplit : IOperation<GeometryBase, SplitShapes<Geomet
             By settings => Operand.Resolved(settings.Cutters).Bind(guides => guides is [PolylineCurve, ..] && guides.ForAll(static guide => guide is PolylineCurve)
                 ? Held(guides)
                 : guides.MapM(guide => Crossing.Meshed(conditions, guide)).Bind(meshes => Held([.. meshes]))).Bracket(),
-            _ => Held([]),
+            Trim or Projected or ByWire or AtStations or Beziers or At or Refit or IntoFaces or AtTangents or AtEdges or BySelf or Partitioned or Batched
+                or ExtractNonManifoldEdges or ExtractFaces or Segmented or Enclosed or Separated or Duplicates or Along => Held([]),
         };
 
         IO<SplitShapes<Mesh>> Held(Seq<GeometryBase> guides)

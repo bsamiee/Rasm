@@ -125,6 +125,7 @@ internal sealed record SectionOrder(Option<Point3d> Start, Seq<(BoundaryCurve Cu
             ValueTuple<Curve, GeometryAddress>(var curve, var at) when rails is [var rail] => rail.Parameter(at).Map(t => (new BoundaryCurve(curve), Option<Plane>.None, Seq(t))),
             ValueTuple<Curve, GeometryAddress, GeometryAddress>(var curve, var one, var two) when rails is [var first, var second] =>
                 (first.Parameter(one), second.Parameter(two)).Apply((a, b) => (new BoundaryCurve(curve), Option<Plane>.None, Seq(a, b))).As(),
-            _ => Fault.Of(RhinoReason.Mismatched, (nameof(SurfaceSection), section.Value?.GetType())),
+            Point3d or ValueTuple<Curve, GeometryAddress> or ValueTuple<Curve, GeometryAddress, GeometryAddress> or ValueTuple<Curve, Plane, Spacing, LawPlacement> or null =>
+                Fault.Of(RhinoReason.Mismatched, (nameof(SurfaceSection), section.Value?.GetType())),
         };
 }

@@ -46,12 +46,12 @@ public static class LightProperties {
     public static Property<LightState, double> ShadowIntensity { get; } = Specified("Shadow intensity", new Domain<double>.Measured(Scale.Percent),
         static spec => spec.ShadowIntensity, static (spec, intensity) => spec with { ShadowIntensity = intensity });
 
-    public static Property<LightState, double> Power { get; } = Of("Power",
+    public static Property<LightState, double> Watts { get; } = Of("Power",
         new Domain<double>.Measured(new Scale(new Notation.Physical(UnitsNet.Units.PowerUnit.Watt)).Above(0d)),
         static light => Some(light.Watts).Filter(_ => light.Spec.Shape.Fades),
         static (light, watts) => light with {
             Watts = watts,
-            Spec = light.Spec with { Power = watts > 0d ? Some<LightPower>(UnitsNet.Power.FromWatts(Quantities.Exact(watts))) : None },
+            Spec = light.Spec with { Power = watts > 0d ? Some<LightPower>(Power.FromWatts(Quantities.Exact(watts))) : None },
         });
 
     public static Property<LightState, Light.Attenuation> Falloff { get; } = Specified("Falloff",

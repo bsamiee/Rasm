@@ -74,7 +74,7 @@ public sealed record Closest(params Seq<GeometryBase> To) {
             => Nearer(held.OnSubject.Point).Bind(next => left is 0 || held.Distance - next.Distance <= tolerance / Steps ? next : Onward(next, left - 1));
     }
 
-    private IO<Option<ClosestPair>> Beside(Curve curve, Seq<GeometryBase> candidates, double reach)
+    private static IO<Option<ClosestPair>> Beside(Curve curve, Seq<GeometryBase> candidates, double reach)
         => from token in cancelToken
            from indexed in IO.lift(() => Native.Available ? SpatialSearch.Indexed(candidates.Add(curve), token) : unit)
            from found in IO.lift(Fin<Option<ClosestPair>> () => {

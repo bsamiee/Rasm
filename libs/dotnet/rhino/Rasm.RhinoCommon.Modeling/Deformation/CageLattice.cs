@@ -122,7 +122,7 @@ public sealed record CageLattice {
             from layer in toSeq(Enumerable.Range(0, cut.Count)).Find(index => cut.Knots.Skip(index + 1).Take(cut.Degree).ForAll(knot => knot == at))
                 .ToFin(Fault.Of(RhinoReason.Unsupported, (known, at)))
             from sheet in Netted(before + split.Net.Axes.Skip(before.Count + 1), toSeq(split.Net.Controls.AsEnumerable().Where((_, index) => index / stride % cut.Count == layer)))
-            select SurfaceForm.Lowered(sheet)), static sheet => IO.lift(() => Calls.Validated<NurbsSurface>(sheet, nameof(Section))));
+            select sheet).Bind(static net => Calls.Of(() => SurfaceForm.Lowered(net))), static sheet => IO.lift(() => Calls.Validated<NurbsSurface>(sheet, nameof(Section))));
 
     private ControlPoint ControlAt(int index) => new(Net.Controls[index].ToPoint4d());
 
@@ -249,7 +249,7 @@ internal static unsafe class MorphControls {
                             cage = new() {
                                 cage = lattice.Lowered,
                                 homogeneous_points = (double*)points,
-                                coordinate_count = (nuint)(controls.Count * Vector256<double>.Count),
+                                coordinate_count = (nuint)controls.Count * (nuint)Vector256<double>.Count,
                                 knots = parameters,
                                 knot_count = (nuint)knots.Length,
                             },

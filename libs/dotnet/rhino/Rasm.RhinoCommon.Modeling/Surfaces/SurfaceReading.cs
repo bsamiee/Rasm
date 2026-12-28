@@ -1,3 +1,4 @@
+using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.RhinoCommon.Modeling.Placement;
 using Rasm.RhinoCommon.Units;
 using Rhino;
@@ -84,7 +85,7 @@ public static class SurfaceReading {
                 Point3d to => surface.Foot(to, double.PositiveInfinity, index),
                 ValueTuple<Point3d, double>(var to, var within) => surface.Foot(to, within, index),
                 null => Fault.Of(RhinoReason.Missing, nameof(GeometryAddress), index),
-                _ => Fault.Of(RhinoReason.Mismatched, (at, surface.ObjectType), index),
+                double or ValueTuple<CurveMeasure, double> or ValueTuple<int, double> => Fault.Of(RhinoReason.Mismatched, (at, surface.ObjectType), index),
             };
 
         private Fin<Point2d> Foot(Point3d to, double within, Option<int> index)

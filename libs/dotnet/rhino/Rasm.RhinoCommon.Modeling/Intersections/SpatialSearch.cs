@@ -100,11 +100,11 @@ public static class SpatialSearch {
 
     [Description("Boxes that reach each region. A sphere is held to its own shape, any other geometry to its box")]
     public static IO<Seq<Seq<int>>> Within(Seq<BoundingBox> boxes, Seq<Operand> regions)
-        => Planted(boxes).Bind(tree => Calls.Each(regions.Map((region, index) => region.Value switch {
+        => Planted(boxes).Bind(tree => Calls.Each(regions.Map((region, index) => region switch {
             Sphere sphere => Collected(tree.Count > 0, found => tree.Search(sphere, found), static found => found.Id),
             BoundingBox box => Boxed(tree, box),
             GeometryBase shape => IO.lift(() => shape.GetBoundingBox(accurate: true)).Bind(box => Boxed(tree, box)),
-            var other => IO.fail<Seq<int>>(Fault.Of(RhinoReason.Unsupported, other, index)),
+            Seq<GeometryBase> or Plane or Line or Circle or Arc or Cylinder or Box or null => IO.fail<Seq<int>>(Fault.Of(RhinoReason.Unsupported, region.Value, index)),
         }))).Bracket();
 
     public static IO<Seq<Seq<int>>> Within(SearchPoints points, Seq<Point3d> queries, double distance)

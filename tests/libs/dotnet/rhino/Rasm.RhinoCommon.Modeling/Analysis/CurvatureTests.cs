@@ -24,7 +24,7 @@ public sealed class CurvatureTests {
             Assert.True(face.ClosestPoint(new Point3d(0.9 * radius, 0.9 * radius, 0), out double outsideU, out double outsideV));
             Assert.True(face.ClosestPoint(Point3d.Origin, out double centerU, out double centerV));
             Seq<Option<SurfaceCurvature>> samples = await RhinoHost.RunAsync(
-                new Curvature().At(ModelGrid.Model, face, Seq<GeometryAddress>(new Point2d(outsideU, outsideV), new Point2d(centerU, centerV))));
+                Curvature.At(ModelGrid.Model, face, Seq<GeometryAddress>(new Point2d(outsideU, outsideV), new Point2d(centerU, centerV))));
             Assert.Collection(samples,
                 static outside => Assert.True(outside.IsNone),
                 static inside => {

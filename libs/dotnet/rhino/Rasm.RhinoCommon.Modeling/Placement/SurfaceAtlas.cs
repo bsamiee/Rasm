@@ -77,7 +77,7 @@ public sealed record SurfaceAtlas([property: Range(double.Epsilon, double.MaxVal
         double grain = 8d * (MathF.BitIncrement(1f) - 1f) * points.Max(static point => point.MaximumCoordinate);
         FrozenSet<int> rim = Enumerable.Range(0, part.TopologyEdges.Count)
             .Where(edge => part.TopologyEdges.GetConnectedFaces(edge) is not [var first, var second] || sheet.Pieces[first] != sheet.Pieces[second]
-                || Vector3d.VectorAngle(sheet.Frames[first].ZAxis, sheet.Frames[second].ZAxis) > Crease)
+                || Conversions.Present(Vector3d.VectorAngle(sheet.Frames[first].ZAxis, sheet.Frames[second].ZAxis)).ForAll(angle => angle > Crease))
             .Select(part.TopologyEdges.GetTopologyVertices).SelectMany(static ends => Seq(ends.I, ends.J)).ToFrozenSet();
         return toSeq(part.Faces
             .SelectMany((face, index) => Enumerable.Range(0, 3).Select(at => {
