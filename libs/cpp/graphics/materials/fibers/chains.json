@@ -1,0 +1,105 @@
+{
+    "chains": {
+        "doormat": {
+            "synonyms": ["coir mat", "door mat"],
+            "source": "A cut pile mat with stiff coconut fibers and loose ends pressed over the tufts. Dimensions, colors and wear are estimates",
+            "width": 0.6,
+            "stages": [
+                { "stage": "material_weave", "base": "hessian" },
+                {
+                    "stage": "material_pile",
+                    "base": "carpet_cut",
+                    "yarn": { "fiber": { "base": "jute", "diameter": 0.00021, "roughness": 0.53 }, "color": [0.32, 0.136, 0.035], "melange": [{ "color": [0.125, 0.05, 0.011], "share": 0.3 }], "diameter": 0.0036, "twist": 54.0 },
+                    "tufts": { "pitch": [0.005, 0.004], "strands": 32, "droop": 0.12, "level": 0.42, "height_spread": 0.18, "crimp": 0.15, "crimp_length": 0.006 },
+                    "nap": { "length": 0.019, "lean": 0.19, "swaths": { "lean": 0.0 }, "strokes": 0.46 },
+                    "hairs": { "base": "jute", "strands": { "length": 0.011, "width": 0.00018, "depth": 0.00012, "curvature_spread": 80.0, "density": 0.09, "stiffness": 0.94 }, "lift": 0.003 }
+                }
+            ]
+        },
+        "violin_bow": {
+            "synonyms": ["rosined horsehair", "bow hair"],
+            "source": "A ribbon of pale horsehair under tension with a dusting of rosin and occasional broken hairs. Dimensions, colors and loading are estimates",
+            "width": 0.024,
+            "stages": [
+                {
+                    "stage": "material_hairs",
+                    "name": "ribbon",
+                    "strands": { "length": 0.65, "width": 0.00017, "width_spread": 0.14, "depth": 0.00009, "orientation_spread": 0.0012, "curvature_spread": 0.003, "density": 4.2, "stiffness": 0.95, "seed": 21 },
+                    "fiber": { "base": "fox_guard", "diameter": 0.00017, "roughness": 0.27, "run": 1800.0 },
+                    "color": { "sections": [{ "color": [0.78, 0.68, 0.5] }], "shade": 0.12 },
+                    "paling": 1.0,
+                    "lie": 1.0
+                },
+                { "stage": "material_dust", "base": "household", "lint": { "density": 0.0 }, "specks": { "size": 0.00008, "share": 0.85 }, "matter": { "fresh": { "color": [0.79, 0.65, 0.42] } }, "years": 0.018, "settling": 0.0 },
+                {
+                    "stage": "material_hairs",
+                    "name": "broken",
+                    "strands": { "length": 0.032, "length_spread": 0.5, "width": 0.00016, "depth": 0.00012, "orientation_spread": 0.09, "curl": 0.21, "taper": 0.04, "density": 0.016, "seed": 22 },
+                    "fiber": { "base": "fox_guard", "diameter": 0.00016 },
+                    "color": { "sections": [{ "color": [0.9, 0.82, 0.68] }] },
+                    "paling": 1.0,
+                    "lift": 0.002,
+                    "lie": 0.72
+                }
+            ]
+        },
+        "wet_dog": {
+            "synonyms": ["wet canine coat", "soaked dog fur"],
+            "source": "A double coat after a rub with a towel. Lock spacing, water content and towel strokes are estimates over the grey wolf coat",
+            "width": 0.32,
+            "stages": [
+                {
+                    "stage": "material_fur",
+                    "base": "grey_wolf",
+                    "anatomy": { "heading": 0.55 },
+                    "wet": 0.83,
+                    "nap": { "length": 0.043, "swaths": { "width": 0.074, "lean": 1.3, "direction": 0.25 }, "strokes": 0.55, "stroke_length": 0.12, "stroke_width": 0.042 },
+                    "locks": { "pitch": [0.008, 0.01], "gathering": 0.3, "droop": 0.62 },
+                    "wool": "dark_down"
+                }
+            ]
+        },
+        "old_paintbrush": {
+            "synonyms": ["worn paint brush", "paint stiffened bristles"],
+            "source": "A flat brush with a heel stiffened by red paint, a ragged working edge and a few bristles bent back. Dimensions, colors and wear are estimates",
+            "width": 0.065,
+            "stages": [
+                {
+                    "stage": "material_hairs",
+                    "name": "bristles",
+                    "strands": {
+                        "length": 0.047,
+                        "length_spread": 0.21,
+                        "width": 0.00024,
+                        "width_spread": 0.3,
+                        "depth": 0.00015,
+                        "orientation": 1.5708,
+                        "orientation_spread": 0.09,
+                        "curvature_spread": 5.0,
+                        "density": 5.0,
+                        "density_spread": 1.4,
+                        "thinning": 0.45,
+                        "taper": 0.13,
+                        "blunt": -1.0,
+                        "stiffness": 0.92,
+                        "seed": 31
+                    },
+                    "fiber": { "base": "fox_guard", "diameter": 0.00018, "roughness": 0.44 },
+                    "color": { "sections": [{ "color": [0.21, 0.025, 0.01], "end": 0.31 }, { "color": [0.48, 0.28, 0.1], "end": 0.9 }, { "color": [0.72, 0.49, 0.25] }], "softness": 0.08, "shade": 0.25 },
+                    "paling": 1.0,
+                    "lie": 0.98
+                },
+                {
+                    "stage": "material_hairs",
+                    "name": "splayed",
+                    "strands": { "length": 0.017, "length_spread": 0.45, "width": 0.00014, "depth": 0.00011, "orientation": 1.5708, "orientation_spread": 0.45, "curl": 2.3, "thinning": 0.6, "density": 0.09, "taper": 0.18, "seed": 32 },
+                    "fiber": { "base": "fox_guard", "diameter": 0.00014 },
+                    "color": { "sections": [{ "color": [0.36, 0.16, 0.04], "end": 0.8 }, { "color": [0.6, 0.39, 0.18] }], "softness": 0.12 },
+                    "paling": 1.0,
+                    "lift": 0.002,
+                    "lie": 0.84
+                }
+            ]
+        }
+    }
+}

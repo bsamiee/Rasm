@@ -287,18 +287,16 @@ struct Follicle_relief {
 
 [[gnu::always_inline]] inline auto material_buffing::operator()(const Surface_state held) const -> Surface_state {
     const float kept = 1.0F - sanding;
-    const Surface_state napped = nap(
-        held.with<&Surface_state::height, &Surface_state::coat, &Surface_state::pores, &Surface_state::wear>(held.height * kept, held.coat * kept, mix(held.pores, 1.0F, sanding), held.wear * kept));
+    const Nap_tuft tuft = nap.closing(held.stock.tile(), held.period.stretch).tufted(Nap_ground::over(held, held.stock));
+    const Surface_state napped = nap.raised(
+        held.with<&Surface_state::height, &Surface_state::coat, &Surface_state::pores, &Surface_state::wear>(held.height * kept, held.coat * kept, mix(held.pores, 1.0F, sanding), held.wear * kept),
+        tuft);
     const Surface_state sleek = napped.with<&Surface_state::surface>(with<&shading_surface_properties::fuzz>(napped.surface, napped.surface.fuzz * float4(float3(sheen), 1.0F)));
-    const Nap_ground ground{held.stock};
     const auto raised = [&]() __attribute__((always_inline)) {
-        constexpr float returning = 1.0F;
-        const Strand_guide laid = straight_guide(held.stock, nap.direction, held.period);
-        const float2 toward = nap.closing(held.period.on(held.stock)).lying(ground).lean * rotation(nap.direction);
-        const auto swung = with<&material_strands::orientation, &material_strands::repeat>(
-            fibers, fibers.orientation + (metal::any(toward != 0.0F) ? metal::precise::atan2(toward.y, toward.x) : 0.0F), fibers.repeat > 0.0F ? fibers.repeat : returning);
-        const Strand_sample found =
-            swung.sampled<4U * material_strand_visits>(matting * nap.clump > 0.0F ? laid.steered(undulation(held.stock, float3(nap.clump), branch(nap.seed, 3U)) * matting) : laid);
+        const auto frame = rotation(nap.direction);
+        const Strand_guide laid = straight_guide(held.stock, frame, held.period);
+        const Strand_guide tangled = matting * nap.clump > 0.0F ? laid.steered(undulation(held.stock, float3(nap.clump), branch(nap.seed, 3U)) * matting) : laid;
+        const Strand_sample found = fibers.sampled<4U * material_strand_visits>(tangled, Strand_texture{}, tuft.lie.course(frame));
         const float lit = 1.0F - gap * (1.0F - found.coverage() * (found.order > 0.0F ? found.order : 0.5F));
         return sleek.raised(found.height).with<&Surface_state::local_visibility>(sleek.local_visibility * lit);
     };

@@ -80,15 +80,23 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_nap {
 #ifdef __METAL_VERSION__
     static constexpr constant float flattest = 1.45F;
 
-    MEANING("The same nap with its bands as wide as a tile takes them") [[gnu::always_inline]] auto closing(const Pattern_period period) const -> material_nap {
+    MEANING("Fit a pair of bands to the tile in the coordinates of the body") [[gnu::always_inline]] auto closing(const metal::float2x2 sides, const float stretch) const -> material_nap {
         return by_reference([&]() __attribute__((always_inline)) -> material_nap {
             const auto fitted = [&]() -> material_swaths {
-                const Repeating_lattice tile = repeating(metal::float2x2(float2(2.0F * swaths.width, 0.0F), float2(0.0F)), period, swaths.direction + M_PI_2_F);
-                const float2 across = metal::transpose(tile.stated)[0];
-                return with<&material_swaths::width, &material_swaths::direction>(swaths, swaths.width / metal::length(across), metal::precise::atan2(across.y, across.x) - M_PI_2_F);
+                const float2 across = bearing(swaths.direction + M_PI_2_F);
+                const metal::float2x2 axes = tile_axes(sides);
+                const float2 normal = across * axes;
+                const Pattern_period period{float2(metal::length(sides[0]), metal::length(sides[1])), stretch};
+                const Repeating_lattice tile = repeating(metal::float2x2(float2(2.0F * swaths.width / metal::length(normal), 0.0F), float2(0.0F)), period, metal::precise::atan2(normal.y, normal.x));
+                const float2 wave = metal::transpose(tile.stated)[0] * inverted(axes) * metal::length(normal);
+                return with<&material_swaths::width, &material_swaths::direction>(swaths, swaths.width / metal::length(wave), metal::precise::atan2(wave.y, wave.x) - M_PI_2_F);
             };
-            return with<&material_nap::swaths>(*this, swaths.active() && metal::any(period.length > 0.0F) ? fitted() : swaths);
+            return with<&material_nap::swaths>(*this, swaths.active() && (metal::any(sides[0] != 0.0F) || metal::any(sides[1] != 0.0F)) ? fitted() : swaths);
         });
+    }
+
+    [[gnu::always_inline]] auto closing(const Pattern_period period) const -> material_nap {
+        return closing(metal::float2x2(float2(period.length.x, 0.0F), float2(0.0F, period.length.y)), period.stretch);
     }
 
     [[gnu::always_inline]] auto wetted(const float wet) const -> material_nap {
@@ -107,6 +115,8 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_nap {
     MEANING("The drawn line or the fold of the sheet the fibers part along, whichever lies nearer") [[gnu::always_inline]] auto parted(const struct Nap_ground& ground) const -> Surface_fold;
 
     [[gnu::always_inline]] auto lying(const struct Nap_ground& ground) const -> struct Nap_lie;
+
+    [[gnu::always_inline]] auto raised(const Surface_state held, const struct Nap_tuft tuft) const -> Surface_state;
 
     [[gnu::always_inline]] auto tufted(const struct Nap_ground& ground) const -> struct Nap_tuft;
 
@@ -213,6 +223,13 @@ struct Nap_lie {
     }
 
     auto leaning() const -> float2 { return lean * upright().value; }
+
+    auto course(const metal::float2x2 axes) const -> Strand_heading {
+        const float2 toward = lean * axes;
+        const float2 normal(-lean.y, lean.x);
+        const float2 turning = (normal * change) * axes * safe_div(1.0F, metal::length_squared(lean));
+        return {metal::any(toward != 0.0F) ? metal::precise::atan2(toward.y, toward.x) : 0.0F, turning, true};
+    }
 
     auto turned(const Dual<2> angle) const -> Nap_lie {
         const metal::float2x2 turn = rotation(angle.value);
@@ -921,10 +938,9 @@ MEANING("The tuft whose cell holds a point") inline auto material_tufts::over(co
 
 // --- [SHADE]
 
-[[gnu::always_inline]] inline auto material_nap::operator()(const Surface_state held) const -> Surface_state {
-    const auto raised = [&]() __attribute__((always_inline)) {
+[[gnu::always_inline]] inline auto material_nap::raised(const Surface_state held, const Nap_tuft tuft) const -> Surface_state {
+    const auto laid = [&]() __attribute__((always_inline)) {
         const Surface_location at = held.stock;
-        const Nap_tuft tuft = closing(held.period.on(at)).tufted(Nap_ground::over(held, at));
         const Dual<2> stand = tuft.lie.upright();
         const float bare = metal::max(1.0F - cover, FLT_EPSILON);
         const float shaded = 1.0F - bare * lost(-metal::log(bare) / metal::max(metal::tan(lean), FLT_EPSILON));
@@ -936,7 +952,11 @@ MEANING("The tuft whose cell holds a point") inline auto material_tufts::over(co
         const Dual<2> rise = (cover * length * stand * (1.0F + tuft.rise * 0.5F)).pulled_back(metal::float2x2(at.dx.xy, at.dy.xy));
         return held.raised(rise).with<&Surface_state::surface, &Surface_state::local_visibility>(tuft.lie.combed(surface, at), held.local_visibility * shaded);
     };
-    return cover > 0.0F ? raised() : held;
+    return cover > 0.0F ? laid() : held;
+}
+
+[[gnu::always_inline]] inline auto material_nap::operator()(const Surface_state held) const -> Surface_state {
+    return cover > 0.0F ? raised(held, closing(held.stock.tile(), held.period.stretch).tufted(Nap_ground::over(held, held.stock))) : held;
 }
 
 #endif

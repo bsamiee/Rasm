@@ -107,7 +107,7 @@ struct Coat_frame {
     const float whole = grown_length(0.0F);
     const float left = metal::min(cut(whole), 1.0F);
     const material_tufts groomed = locks.shorn(cut(whole)).wetted(wet * left);
-    const material_nap drawn = nap.wetted(wet * left);
+    const material_nap drawn = nap.closing(body.sides, held.period.stretch).wetted(wet * left);
     const float slant = metal::tan(metal::min(drawn.lean, material_nap::flattest)) / (1.0F + locks.droop * (1.0F - left));
     const material_nap coat = with<&material_nap::lean>(drawn, metal::atan(slant));
     const auto lying = [&](const float2 step) { return coat.lying(body.ground(at, step, fall)); };
