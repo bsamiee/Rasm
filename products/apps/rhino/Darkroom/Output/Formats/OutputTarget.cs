@@ -373,7 +373,7 @@ internal closed record OutputTarget {
            let cropped = window.Filter(region => region != new Rectangle(System.Drawing.Point.Empty, new Size(pixels.Extent.Width, pixels.Extent.Height)))
                .Fold(pass, static (source, region) => new Picture.Filtered(source, new ImageFilter.Crop(region)))
            from renderer in GradeEffect.Renderer
-           from rendered in renderer.Render(cropped, pixels with { Extent = bounds.IfNone(pixels.Extent) })
+           from rendered in renderer.Rendered(cropped, pixels with { Extent = bounds.IfNone(pixels.Extent) })
            select rendered.As(rendered.Content.Encoded(Some(encoding)));
 
     // --- [LAYER_PICTURES]
@@ -449,7 +449,7 @@ internal closed record OutputTarget {
            from guides in layered.AvailableGuides(print, stack, graph.Start.Working)
            from sheets in TiffGuides(guides, graph.Start.Encoding, encoding)
            from renderer in GradeEffect.Renderer
-           from file in Rasm.Imaging.Files.ImageFile.Document.From(layered.Depth, pictures + sheets, (pass, extent) => renderer.Render(pass, extent))
+           from file in Rasm.Imaging.Files.ImageFile.Document.From(layered.Depth, pictures + sheets, (pass, extent) => renderer.Rendered(pass, extent))
            select (Rasm.Imaging.Files.ImageFile)file;
 
     private static Seq<(LayerKey Key, Picture Pass, EffectContext Context)> TiffImages(Layered target, EffectChain stack, EffectGraph graph) {
@@ -533,6 +533,6 @@ internal closed record OutputTarget {
     private static IO<PixelFrame> TiffGuidePixels(PixelFrame source, ColorEncoding input, ColorEncoding output)
         => source.Content is not PixelContent.Colors ? IO.pure(source)
             : input == output ? IO.pure(source.As(source.Content.Encoded(output)))
-            : MetalRenderer.Rendered(Picture.Of(source).Converted(input, output), source.Size)
+            : MetalRenderer.Default.Bind(renderer => renderer.Rendered(Picture.Of(source).Converted(input, output), source.Size))
                 .Map(pixels => pixels.As(pixels.Content.Encoded(output)));
 }

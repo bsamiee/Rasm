@@ -34,7 +34,7 @@ public sealed class OpenImageDenoiseTests(TestHost host) {
         Assert.NotNull(queue);
 
         Vector3[] expected = StockOidn.Render(queue, extent, color, albedo, normals, beauty, Quality);
-        PixelFrame actual = await host.Renderer.Render(new Picture.Denoised(TextureSamples.Pass(color, extent), beauty, Quality), extent)
+        PixelFrame actual = await host.Renderer.Rendered(new Picture.Denoised(TextureSamples.Pass(color, extent), beauty, Quality), extent)
             .RunAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(extent, actual.Extent);
@@ -66,7 +66,7 @@ public sealed class OpenImageDenoiseTests(TestHost host) {
         Assert.NotNull(queue);
 
         Vector3[] expected = StockOidn.Render(queue, extent, samples, [], [], filter, quality);
-        PixelFrame actual = await host.Renderer.Render(new Picture.Denoised(TextureSamples.Pass(samples, extent).Opaque, filter, quality), extent)
+        PixelFrame actual = await host.Renderer.Rendered(new Picture.Denoised(TextureSamples.Pass(samples, extent).Opaque, filter, quality), extent)
             .RunAsync(TestContext.Current.CancellationToken);
 
         Vector4[] texels = [.. actual.View.Span];
@@ -107,8 +107,8 @@ public sealed class OpenImageDenoiseTests(TestHost host) {
         CancellationToken token = TestContext.Current.CancellationToken;
 
         PixelFrame[] frames = await Fixtures.TogetherAsync(
-            () => host.Renderer.Render(first, extent).RunAsync(token).AsTask(),
-            () => host.Renderer.Render(second, extent).RunAsync(token).AsTask());
+            () => host.Renderer.Rendered(first, extent).RunAsync(token).AsTask(),
+            () => host.Renderer.Rendered(second, extent).RunAsync(token).AsTask());
 
         Expect.Close(lit, frames[0].View.Span[extent.Height / 2, extent.Width / 2], 0.15f);
         Expect.Close(shaded, frames[1].View.Span[extent.Height / 2, extent.Width / 2], 0.15f);
@@ -126,7 +126,7 @@ public sealed class OpenImageDenoiseTests(TestHost host) {
         Picture normal = TextureSamples.Pass(samples, wrongAlbedo ? extent : transposed);
         DenoiseFilter<Picture>.Beauty filter = new(Some(new DenoiseGuides<Picture>(albedo, Some(normal), Clean: true)));
 
-        await Expect.FailReasonAsync(host.Renderer.Render(new Picture.Denoised(color, filter, DenoiseQuality.Fast), extent), MetalReason.Mismatch);
+        await Expect.FailReasonAsync(host.Renderer.Rendered(new Picture.Denoised(color, filter, DenoiseQuality.Fast), extent), MetalReason.Mismatch);
     }
 
     [Fact]
@@ -138,7 +138,7 @@ public sealed class OpenImageDenoiseTests(TestHost host) {
             PixelSamples.Fill(extent.Width, extent.Height, new Vector4(0.125f, 0.75f, 0.5f, 1f)));
         Picture pass = new Picture.Denoised(new Picture.Frame(), new DenoiseFilter<Picture>.Beauty(None), DenoiseQuality.Fast);
         Picture reference = new Picture.Denoised(Picture.Of(replacement), new DenoiseFilter<Picture>.Beauty(None), DenoiseQuality.Fast);
-        Vector4[] detached = [.. host.Renderer.Render(reference, extent).Run().View.Span];
+        Vector4[] detached = [.. host.Renderer.Rendered(reference, extent).Run().View.Span];
         using IMTLTexture input = TextureSamples.Texture(host.Renderer.Device, extent, first);
         using IMTLTexture output = TextureSamples.Texture(host.Renderer.Device, extent, new Vector4[first.Length]);
         FrameTextures supplied = new(input, output, []);

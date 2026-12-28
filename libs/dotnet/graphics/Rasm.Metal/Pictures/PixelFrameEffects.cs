@@ -19,7 +19,7 @@ public static class PixelFrameEffects {
                from chain in IO.lift(EffectChain.Validated(placed))
                let stated = picture.Content.Encoding.IfNone(ColorEncoding.Srgb)
                from graph in chain.Graph(new Picture.Point(Picture.Of(picture), stated.To(context.Encoding)), context, EffectFiles.Create())
-               from drawn in MetalRenderer.Rendered(new Picture.Point(graph.Root, graph.Context.Encoding.To(stated)), picture)
+               from drawn in MetalRenderer.Default.Bind(renderer => renderer.Rendered(new Picture.Point(graph.Root, graph.Context.Encoding.To(stated)), picture))
                select drawn.As(drawn.Content.Encoded(Some(stated)));
     }
 }

@@ -33,7 +33,7 @@ public sealed class FourierTests {
         Vector4[] taps = [new(1f), new(2f), new(4f), new(8f), new(16f)];
         Picture convolved = new Picture.Convolved(TextureSamples.Pass(input, extent), TextureSamples.Pass(taps, spreadExtent), border);
 
-        PixelFrame actual = MetalRenderer.Rendered(convolved, extent).Run();
+        PixelFrame actual = TestHost.Renderer.Rendered(convolved, extent).Run();
 
         float[] expected = [firstNumerator / 31f, 57f / 31f, lastNumerator / 31f];
         float[] columns = [actual.View.Span[1, 0].X, actual.View.Span[1, 2].X, actual.View.Span[1, width - 1].X];
@@ -53,7 +53,7 @@ public sealed class FourierTests {
         Vector4[] input = PixelSamples.Create(extent.Width, extent.Height, p => p is { X: 4, Y: 7 } ? energy : Vector4.UnitW);
         Picture convolved = spread.Convolved(TextureSamples.Pass(input, extent), extent, WrapMode.Periodic).ThrowIfFail();
 
-        PixelFrame actual = MetalRenderer.Rendered(convolved, extent).Run();
+        PixelFrame actual = TestHost.Renderer.Rendered(convolved, extent).Run();
 
         Vector4[] texels = [.. actual.View.Span];
         Vector3 total = texels.Aggregate(Vector3.Zero, static (sum, pixel) => sum + pixel.AsVector3());
@@ -67,7 +67,7 @@ public sealed class FourierTests {
         HashSeed seed = new(7, 0, 0);
         Picture empty = new Picture.Generated(extent, new ProceduralField.Spectral(2d, 1d, 0d, seed));
 
-        PixelFrame actual = MetalRenderer.Rendered(empty, extent).Run();
+        PixelFrame actual = TestHost.Renderer.Rendered(empty, extent).Run();
 
         Assert.All(actual.Block.ToArray(), static channel => Assert.Equal(0f, channel));
     }
@@ -79,7 +79,7 @@ public sealed class FourierTests {
         PixelExtent extent = PixelExtent.Validated(16, 16).ThrowIfFail();
         Picture field = new Picture.Generated(extent, new ProceduralField.Spectral(2d, 1d, density, new HashSeed(7, 0, 0)));
 
-        PixelFrame actual = MetalRenderer.Rendered(field, extent).Run();
+        PixelFrame actual = TestHost.Renderer.Rendered(field, extent).Run();
 
         Vector4[] texels = [.. actual.View.Span];
         float[] levels = [.. texels.Select(static pixel => pixel.X)];

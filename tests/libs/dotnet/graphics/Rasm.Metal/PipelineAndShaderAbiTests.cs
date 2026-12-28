@@ -39,7 +39,7 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
         PixelExtent extent = PixelExtent.Validated(1, 1).ThrowIfFail();
         Picture source = TextureSamples.Pass([new(0.078125f, 0.25f, 0.375f, 1f)], extent);
 
-        PixelFrame rendered = MetalRenderer.Rendered(new Picture.Point(source, transform), extent).Run();
+        PixelFrame rendered = TestHost.Renderer.Rendered(new Picture.Point(source, transform), extent).Run();
 
         Expect.Close([expected], [.. rendered.View.Span], 1e-5f);
     }
@@ -62,7 +62,7 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
         PixelExtent extent = PixelExtent.Validated(2, 1).ThrowIfFail();
         Picture source = TextureSamples.Pass([new(0f, 3f, 4.5f, 1f), new(-0.5f, 2f, 5f, 1f)], extent);
 
-        PixelFrame rendered = MetalRenderer.Rendered(new Picture.Point(source, new ColorTransform.Cube(cube, interpolation)), extent).Run();
+        PixelFrame rendered = TestHost.Renderer.Rendered(new Picture.Point(source, new ColorTransform.Cube(cube, interpolation)), extent).Run();
 
         Expect.Close([first, second], [.. rendered.View.Span], 1e-5f);
     }
@@ -79,7 +79,7 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
         DisplayDevice device = new(target, Luminance.FromNits(peakNits), target.Gamut);
         ColorTransform forward = ViewTransform.Aces(device).ThrowIfFail().Formed(new ColorEncoding(Gamut.Acescg, new Transfer.Linear()), target);
 
-        PixelFrame rendered = MetalRenderer.Rendered(new Picture.Point(TextureSamples.Pass(source, extent), forward), extent).Run();
+        PixelFrame rendered = TestHost.Renderer.Rendered(new Picture.Point(TextureSamples.Pass(source, extent), forward), extent).Run();
         Vector4[] pixels = [.. rendered.View.Span];
 
         Assert.Equal(0f, pixels[0].X, 1e-4f);
@@ -95,7 +95,7 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
         DistanceField field = Enumerable.Range(0, 80).Aggregate(leaf, (current, _) => new DistanceField.Difference(leaf, current, 0.01f));
         Picture pass = new Picture.Generated(extent, new ProceduralField.Distance(field, Matrix3x2.Identity));
 
-        Expect.FailedReason(MetalRenderer.Rendered(pass, extent).RunSafe(), MetalReason.Overflow);
+        Expect.FailedReason(TestHost.Renderer.Rendered(pass, extent).RunSafe(), MetalReason.Overflow);
     }
 
     [Fact(Timeout = 15000)]

@@ -47,7 +47,7 @@ public sealed class PrintTests {
             MediaTypes.paper_sheet_flat, s_extent, texel);
     }
 
-    private static Vector4[] Pixels(Picture pass) => [.. MetalRenderer.Rendered(pass, s_extent).Run().View.Span];
+    private static Vector4[] Pixels(Picture pass) => [.. TestHost.Renderer.Rendered(pass, s_extent).Run().View.Span];
 
     private static (float Mean, bool Bits) Mean(Picture pass) {
         Vector4[] pixels = Pixels(pass);

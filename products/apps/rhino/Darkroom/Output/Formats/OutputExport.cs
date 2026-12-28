@@ -59,14 +59,14 @@ internal sealed record LegendChoice([property: Range(-24f, 0f)] float Low = -16f
         => from range in IO.lift(Fault.Unless(float.IsFinite(Low) && float.IsFinite(High) && Low < High, RhinoReason.OutOfRange, (Low, High)))
            from transform in IO.lift(view.Transform(run.Working, formation.Shown(run.Display)))
            from samples in IO.lift(PixelExtent.Validated(Samples, 1))
-           from rendered in MetalRenderer.Rendered(transform.Legend(new ColorEncoding(run.Working, new Transfer.Linear()), Low, High, samples), samples)
+           from rendered in MetalRenderer.Default.Bind(renderer => renderer.Rendered(transform.Legend(new ColorEncoding(run.Working, new Transfer.Linear()), Low, High, samples), samples))
            select rendered;
 }
 
 internal sealed record ReferenceChoice(ReferencePreset Preset, Option<ReferenceDistribution> Distribution = default, [property: Range(0, int.MaxValue)] int Seed = 0) {
     internal IO<PixelFrame> Rendered(PixelExtent extent)
-        => MetalRenderer.Rendered(new Picture.Generated(extent, new ProceduralField.ReferenceScene(
-                Distribution.Map(distribution => distribution.Rolled(Seed)).IfNone(Preset.Lighting), Seed)), extent)
+        => MetalRenderer.Default.Bind(renderer => renderer.Rendered(new Picture.Generated(extent, new ProceduralField.ReferenceScene(
+                Distribution.Map(distribution => distribution.Rolled(Seed)).IfNone(Preset.Lighting), Seed)), extent))
             .Map(static frame => frame.As(frame.Content.Encoded(ColorMetadata.LinearSrgb.Encoding)));
 
     internal FileMetadata Described(FileMetadata metadata)
@@ -187,7 +187,7 @@ internal closed record OutputExport {
            let local = output == grid ? pass : new Picture.Point(new Picture.Filtered(pass, new ImageFilter.Crop(cropped)), new ColorTransform.Affine(
                Matrix4x4.CreateScale((float)grid.Width / output.Width, (float)grid.Height / output.Height, 1f)
                * Matrix4x4.CreateTranslation(-(float)left / output.Width, -(float)(grid.Height - cropped.Bottom) / output.Height, 0f)))
-           from coordinates in MetalRenderer.Rendered(local, output)
+           from coordinates in MetalRenderer.Default.Bind(renderer => renderer.Rendered(local, output))
            select coordinates;
 
     private static IO<EffectGraph> LutGraph(RhinoDoc doc, EffectChain stack)

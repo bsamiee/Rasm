@@ -186,7 +186,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
     public IO<PixelFrame> Rendered(IRenderedFrame frame, Option<PixelExtent> size = default)
         => from prepared in Prepared(frame, size)
            from renderer in Renderer.Match(Some: IO.pure, None: static () => MetalRenderer.Default)
-           from rendered in renderer.Render(prepared.Graph.Root, prepared.Pixels)
+           from rendered in renderer.Rendered(prepared.Graph.Root, prepared.Pixels)
            select rendered;
 
     public IO<(EffectGraph Graph, FramePixels Pixels)> Prepared(IRenderedFrame frame, Option<PixelExtent> size = default)

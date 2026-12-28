@@ -264,7 +264,7 @@ public sealed class FrameSource : IRenderedFrame {
                (int)(((long)Window.Right * size.Width + extent.Width - 1) / extent.Width), (int)(((long)Window.Bottom * size.Height + extent.Height - 1) / extent.Height)), Owners);
 
     internal static IO<PixelFrame> Scaled(PixelFrame frame, PixelExtent size, Sampling sampling)
-        => frame.Size == size ? IO.pure(frame) : MetalRenderer.Rendered(StackRun.Scaled(Picture.Of(frame), frame.Size, size, sampling), size)
+        => frame.Size == size ? IO.pure(frame) : MetalRenderer.Default.Bind(renderer => renderer.Rendered(StackRun.Scaled(Picture.Of(frame), frame.Size, size, sampling), size))
             .Map(rendered => rendered.As(rendered.Content.Encoded(frame.Content.Encoding)));
 
     // --- [PATCHES]
@@ -308,7 +308,7 @@ public sealed class FrameSource : IRenderedFrame {
         => from tile in mask.Traverse(matte => {
             Picture incoming = Picture.Of(patch.As(prior.Content));
             Picture original = new Picture.Filtered(Picture.Of(prior), new ImageFilter.Crop(area));
-            return MetalRenderer.Rendered(BlendingMode.Normal.Mixed(original, incoming, 1f, [matte]).IfNone(incoming), patch.Size);
+            return MetalRenderer.Default.Bind(renderer => renderer.Rendered(BlendingMode.Normal.Mixed(original, incoming, 1f, [matte]).IfNone(incoming), patch.Size));
         }).As()
            select new PixelFrame(prior.Origin, prior.Size, prior.Extent, prior.Content, pixels => {
                prior.Block.CopyTo(pixels);

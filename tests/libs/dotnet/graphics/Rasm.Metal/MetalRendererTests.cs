@@ -187,8 +187,8 @@ public sealed class MetalRendererTests(TestHost host) {
         Vector4[] original = Samples(extent, 2f);
         Vector4[] changed = Samples(extent, 3f);
 
-        PixelFrame first = MetalRenderer.Rendered(TextureSamples.Pass(original, extent), extent).Run();
-        _ = MetalRenderer.Rendered(TextureSamples.Pass(changed, extent), extent).Run();
+        PixelFrame first = TestHost.Renderer.Rendered(TextureSamples.Pass(original, extent), extent).Run();
+        _ = TestHost.Renderer.Rendered(TextureSamples.Pass(changed, extent), extent).Run();
 
         Vector4[] kept = [.. first.View.Span];
         Assert.Equal(original, kept);
@@ -313,7 +313,7 @@ public sealed class MetalRendererTests(TestHost host) {
         Vector4[] samples = [new(0.375f, 0.625f, 0.125f, 1f), new(0.875f, 0.125f, 0.625f, 1f)];
 
         ColorTransform baked = MetalRenderer.Bake(LutSpace.Of(linear), 33, pass => new Picture.Point(pass, new ColorTransform.Affine(grade)), linear.Gamut, linear).Run();
-        PixelFrame result = MetalRenderer.Rendered(new Picture.Point(TextureSamples.Pass(samples, extent), baked), extent).Run();
+        PixelFrame result = TestHost.Renderer.Rendered(new Picture.Point(TextureSamples.Pass(samples, extent), baked), extent).Run();
 
         Expect.Close([new Vector4(0.3125f, 0.15625f, 0.03125f, 1f), new Vector4(0.5625f, 0.03125f, 0.40625f, 1f)], result.View.Span.GetRowSpan(0), 1e-5f);
     }
@@ -327,7 +327,7 @@ public sealed class MetalRendererTests(TestHost host) {
         Vector4[] source = [new(0.125f, 3f, 1.5f, 1f), new(2.5f, 0.25f, 3.5f, 1f)];
 
         ColorTransform baked = MetalRenderer.Bake(new LutSpace(linear, shaper, unshaper), 5, static pass => pass.Exposed(-1f), linear.Gamut, linear).Run();
-        PixelFrame result = MetalRenderer.Rendered(new Picture.Point(TextureSamples.Pass(source, extent), baked), extent).Run();
+        PixelFrame result = TestHost.Renderer.Rendered(new Picture.Point(TextureSamples.Pass(source, extent), baked), extent).Run();
 
         Expect.Close([new Vector4(0.0625f, 1.5f, 0.75f, 1f), new Vector4(1.25f, 0.125f, 1.75f, 1f)], result.View.Span.GetRowSpan(0), 1e-5f);
     }

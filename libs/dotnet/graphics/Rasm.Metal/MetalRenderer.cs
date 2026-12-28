@@ -35,7 +35,7 @@ namespace Rasm.Metal;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed class MetalRenderer : IDisposable {
+public sealed class MetalRenderer : IRenderer, IDisposable {
     private sealed class DeviceResources(Seq<IDisposable> owned) {
         private readonly ConcurrentDictionary<(Type Kind, object Key), IDisposable> _opened = new();
         private int _renderers = 1;
@@ -251,17 +251,14 @@ public sealed class MetalRenderer : IDisposable {
 
     // --- [READ_BACKS]
 
-    public static IO<PixelFrame> Rendered(Picture pass, FramePixels frame) => Default.Bind(renderer => renderer.Render(pass, frame));
+    public IO<PixelFrame> Rendered(Picture picture, FramePixels frame)
+        => ReadBack(picture, frame).Bind(read => IO.lift(Fault.Unless(read.Extent == frame.Extent, MetalReason.Mismatch, (read.Extent, frame.Extent)).Map(_ => read)));
 
-    public IO<PixelFrame> Render(Picture pass, FramePixels frame)
-        => ReadBack(pass, frame).Bind(read => IO.lift(Fault.Unless(read.Extent == frame.Extent, MetalReason.Mismatch, (read.Extent, frame.Extent)).Map(_ => read)));
-
-    public static IO<MeasuredValue> Measure(Picture pass, Measurement measurement)
-        => Default.Bind(renderer => renderer.Measured(new Picture.Measured(pass, measurement)));
-
-    private IO<MeasuredValue> Measured(Picture.Measured reading)
-        => Read(reading, None, [reading], static (_, _) => IO.pure(unit),
+    public IO<MeasuredValue> Measured(Picture picture, Measurement measurement) {
+        Picture.Measured reading = new(picture, measurement);
+        return Read(reading, None, [reading], static (_, _) => IO.pure(unit),
             (buffer, _) => IO.lift(() => buffer.Measured().Map(values => values[reading])));
+    }
 
     public static IO<ColorTransform> Bake(LutSpace space, int size, Func<Picture, Picture> chain, Gamut working, ColorEncoding target)
         => from nodes in IO.lift(Nodes(size))

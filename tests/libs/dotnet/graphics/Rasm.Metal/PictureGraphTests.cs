@@ -20,7 +20,7 @@ public sealed class PictureGraphTests {
         Picture invalid = new Picture.Generated(extent, new ProceduralField.Noise(NoiseSource.Default, Matrix3x2.Identity, double.NaN, default));
         Picture composited = BlendingMode.Add.Composite(new Picture.Frame(), invalid, 1f, []);
 
-        Expect.FailedReason(MetalRenderer.Rendered(composited, extent).RunSafe(), ImagingReason.Range);
+        Expect.FailedReason(TestHost.Renderer.Rendered(composited, extent).RunSafe(), ImagingReason.Range);
     }
 
     [Fact]
@@ -31,7 +31,7 @@ public sealed class PictureGraphTests {
             new Turbulence { Noise = NoiseSource.Default, Amount = Vector2.One }, extent, double.NaN));
         Picture composited = BlendingMode.Add.Composite(frame, invalid, 1f, []);
 
-        Expect.FailedReason(MetalRenderer.Rendered(composited, extent).RunSafe(), ImagingReason.Range);
+        Expect.FailedReason(TestHost.Renderer.Rendered(composited, extent).RunSafe(), ImagingReason.Range);
     }
 
     [Fact]
@@ -46,7 +46,7 @@ public sealed class PictureGraphTests {
         Picture graded = new Picture.Point(source, new ColorTransform.Exponent(ExponentStyle.BasicFwd, new(2f), Vector3.Zero));
         Picture pass = new Picture.Positional(graded, new PositionalOperation.Unpremultiply());
 
-        PixelFrame rendered = MetalRenderer.Rendered(pass, extent).Run();
+        PixelFrame rendered = TestHost.Renderer.Rendered(pass, extent).Run();
 
         Expect.Close([new Vector4(4f, 0.25f, 0.0625f, 0f), new Vector4(0.25f, 1f, 0.0625f, 0.5f),
             new Vector4(0.25f, 0.0625f, 1f, 0.25f), new Vector4(0.0625f, 0.25f, 0.5625f, 1f)],
@@ -64,7 +64,7 @@ public sealed class PictureGraphTests {
         };
         Picture pass = new Picture.Guide(GuideRole.Albedo).Exposed(1f);
 
-        PixelFrame rendered = MetalRenderer.Rendered(pass, supplied).Run();
+        PixelFrame rendered = TestHost.Renderer.Rendered(pass, supplied).Run();
 
         Expect.Close([new Vector4(0.5f, 1f, 0.25f, 1f), new Vector4(0.25f, 0f, 2f, 1f)], [.. rendered.View.Span], 1e-5f);
     }
@@ -77,7 +77,7 @@ public sealed class PictureGraphTests {
             Guides = HashMap((GuideRole.Normal, pixels)),
         };
 
-        Expect.FailedReason(MetalRenderer.Rendered(new Picture.Guide(GuideRole.Albedo), supplied).RunSafe(), MetalReason.Missing);
+        Expect.FailedReason(TestHost.Renderer.Rendered(new Picture.Guide(GuideRole.Albedo), supplied).RunSafe(), MetalReason.Missing);
     }
 
     [Fact]
@@ -86,7 +86,7 @@ public sealed class PictureGraphTests {
         PixelExtent actual = PixelExtent.Validated(3, 2).ThrowIfFail();
         Vector4[] texels = PixelSamples.Create(actual.Width, actual.Height, static sample => new Vector4(sample.X, sample.Y, 1f, 1f));
 
-        Expect.FailedReason(MetalRenderer.Rendered(TextureSamples.Pass(texels, actual), declared).RunSafe(), MetalReason.Mismatch);
+        Expect.FailedReason(TestHost.Renderer.Rendered(TextureSamples.Pass(texels, actual), declared).RunSafe(), MetalReason.Mismatch);
     }
 
     [Fact]
@@ -95,7 +95,7 @@ public sealed class PictureGraphTests {
         Picture picture = new Picture.Denoised(TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, Vector4.One), extent),
             new DenoiseFilter<Picture>.Lightmap(Directional: false), DenoiseQuality.Fast);
 
-        Fault<MetalReason> refusal = Expect.FailedReason(MetalRenderer.Rendered(picture, extent).RunSafe(), MetalReason.NoDenoiser);
+        Fault<MetalReason> refusal = Expect.FailedReason(TestHost.Renderer.Rendered(picture, extent).RunSafe(), MetalReason.NoDenoiser);
 
         Assert.Equal(nameof(Denoise), refusal.Subject);
         Assert.False(MetalRenderer.Default.Run().Support.Denoising);

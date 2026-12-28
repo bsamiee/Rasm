@@ -23,7 +23,7 @@ public sealed class FiltersAndConvolutionTests {
         Picture source = TextureSamples.Pass(pixels, extent);
         ImageFilter.Separable filter = new([0.25d, 0.25d, 0.5d], [0.5d, 0.5d, 0d], WrapMode.Clamp);
 
-        PixelFrame result = MetalRenderer.Rendered(new Picture.Filtered(source, filter), extent).Run();
+        PixelFrame result = TestHost.Renderer.Rendered(new Picture.Filtered(source, filter), extent).Run();
 
         Expect.Close(new Vector4(4.25f, 2.5f, 10.625f, 1f), result.View.Span[3, 4], 1e-5);
     }
@@ -36,7 +36,7 @@ public sealed class FiltersAndConvolutionTests {
         const int Taps = 131;
         ImageFilter.Correlation filter = new(Taps, 1, [.. Enumerable.Repeat(1f / Taps, Taps)], WrapMode.Clamp);
 
-        PixelFrame result = MetalRenderer.Rendered(new Picture.Filtered(source, filter), extent).Run();
+        PixelFrame result = TestHost.Renderer.Rendered(new Picture.Filtered(source, filter), extent).Run();
 
         Assert.Equal((65f * 4f + 1f) / Taps, result.View.Span[1, 1].X, 1e-5f);
     }
@@ -49,8 +49,8 @@ public sealed class FiltersAndConvolutionTests {
         ImageFilter.Correlation correlation = new(5, 1, [1f / 31f, 2f / 31f, 4f / 31f, 8f / 31f, 16f / 31f], WrapMode.Clamp);
         Picture reversed = TextureSamples.Pass([new(16f), new(8f), new(4f), new(2f), new(1f)], spread);
 
-        PixelFrame correlated = MetalRenderer.Rendered(new Picture.Filtered(source, correlation), extent).Run();
-        PixelFrame convolved = MetalRenderer.Rendered(new Picture.Convolved(source, reversed, WrapMode.Clamp), extent).Run();
+        PixelFrame correlated = TestHost.Renderer.Rendered(new Picture.Filtered(source, correlation), extent).Run();
+        PixelFrame convolved = TestHost.Renderer.Rendered(new Picture.Convolved(source, reversed, WrapMode.Clamp), extent).Run();
 
         Expect.Close([.. convolved.View.Span], [.. correlated.View.Span], 1e-4f);
     }
@@ -63,7 +63,7 @@ public sealed class FiltersAndConvolutionTests {
         Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, static p => new Vector4(p.Index + 1f, 0f, 0f, 1f));
         Picture source = TextureSamples.Pass(pixels, extent);
 
-        PixelFrame result = MetalRenderer.Rendered(new Picture.Filtered(source, new ImageFilter.Integral(squares)), extent).Run();
+        PixelFrame result = TestHost.Renderer.Rendered(new Picture.Filtered(source, new ImageFilter.Integral(squares)), extent).Run();
 
         Assert.Equal(1f, result.View.Span[0, 0].X, 1e-5f);
         Assert.Equal(interior, result.View.Span[1, 1].X, 1e-5f);
@@ -82,7 +82,7 @@ public sealed class FiltersAndConvolutionTests {
         Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, p => p is { X: 4, Y: 3 } ? new Vector4(width * height, 0f, 0f, 1f) : Vector4.UnitW);
         Picture source = TextureSamples.Pass(pixels, extent);
 
-        PixelFrame result = MetalRenderer.Rendered(new Picture.Filtered(source, new ImageFilter.Box(width, height)), extent).Run();
+        PixelFrame result = TestHost.Renderer.Rendered(new Picture.Filtered(source, new ImageFilter.Box(width, height)), extent).Run();
 
         Assert.All(inside, point => Assert.Equal(1f, result.View.Span[point.Y, point.X].X, 1e-5f));
         Assert.All(outside, point => Assert.Equal(0f, result.View.Span[point.Y, point.X].X, 1e-5f));
@@ -99,7 +99,7 @@ public sealed class FiltersAndConvolutionTests {
         PixelExtent extent = PixelExtent.Validated(3, 2).ThrowIfFail();
         Picture source = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static _ => Vector4.One), extent);
 
-        _ = await Expect.FailReasonAsync(MetalRenderer.Rendered(new Picture.Filtered(source, filter), extent), ImagingReason.Miscounted);
+        _ = await Expect.FailReasonAsync(TestHost.Renderer.Rendered(new Picture.Filtered(source, filter), extent), ImagingReason.Miscounted);
     }
 
     // --- [RESAMPLING]
@@ -116,7 +116,7 @@ public sealed class FiltersAndConvolutionTests {
         PixelExtent scaled = PixelExtent.Validated(scaledWidth, 1).ThrowIfFail();
         Picture source = TextureSamples.Pass(PixelSamples.Create(width, 1, static p => new Vector4(p.X, 0f, 0f, 1f)), extent);
 
-        PixelFrame result = MetalRenderer.Rendered(new Picture.Filtered(source, new ImageFilter.Scale(scaled, Sampling.Nearest)), scaled).Run();
+        PixelFrame result = TestHost.Renderer.Rendered(new Picture.Filtered(source, new ImageFilter.Scale(scaled, Sampling.Nearest)), scaled).Run();
 
         Vector4[] texels = [.. result.View.Span];
         Expect.Close(expected, [.. texels.Select(static texel => texel.X)], 1e-5f);
@@ -134,7 +134,7 @@ public sealed class FiltersAndConvolutionTests {
         Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, static p => p.X < 4 ? Vector4.UnitW : Vector4.One);
         Picture source = TextureSamples.Pass(pixels, extent);
 
-        PixelFrame result = MetalRenderer.Rendered(new Picture.Filtered(source, new ImageFilter.Scale(enlarged, sampling)), enlarged).Run();
+        PixelFrame result = TestHost.Renderer.Rendered(new Picture.Filtered(source, new ImageFilter.Scale(enlarged, sampling)), enlarged).Run();
 
         Assert.True(result.View.Span[2, 5].X < 0f);
         Assert.True(result.View.Span[2, 10].X > 1f);
@@ -155,7 +155,7 @@ public sealed class FiltersAndConvolutionTests {
         Picture radii = TextureSamples.Pass(signedRadii, extent);
         ImageFilter.BokehGather gather = new(iris, 0d, radii, Smoothing: 0d, Cap: 6d);
 
-        PixelFrame result = MetalRenderer.Rendered(new Picture.Filtered(source, gather), extent).Run();
+        PixelFrame result = TestHost.Renderer.Rendered(new Picture.Filtered(source, gather), extent).Run();
 
         Expect.Close(near, result.View.Span[6, 11], 1e-5);
     }
@@ -167,7 +167,7 @@ public sealed class FiltersAndConvolutionTests {
         Picture map = TextureSamples.Pass([Vector4.UnitW, Vector4.One], PixelExtent.Validated(2, 1).ThrowIfFail());
         Picture filtered = Kuwahara.Sectors(TextureSamples.Pass(impulses, extent), new VaryingNumber(2f, Coverage: Some(map)), 0d, 16f, 0f, 0f).ThrowIfFail();
 
-        PixelFrame image = MetalRenderer.Rendered(filtered, extent).Run();
+        PixelFrame image = TestHost.Renderer.Rendered(filtered, extent).Run();
 
         Assert.Equal(Vector4.One, image.View.Span[4, 5]);
         Assert.InRange(image.View.Span[4, 18].X, 0f, 0.5f);
@@ -182,7 +182,7 @@ public sealed class FiltersAndConvolutionTests {
         Picture source = TextureSamples.Pass(pixels, extent);
         Picture brush = Kuwahara.Sectors(source, new VaryingNumber(4f, Coverage: Some(ramp)), 1d, 1f, 1f, 0f).ThrowIfFail();
 
-        PixelFrame image = MetalRenderer.Rendered(brush, extent).Run();
+        PixelFrame image = TestHost.Renderer.Rendered(brush, extent).Run();
 
         Expect.Close(pixels, [.. image.View.Span], 5e-4f);
     }
@@ -197,7 +197,7 @@ public sealed class FiltersAndConvolutionTests {
         Picture input = TextureSamples.Pass(pixels, extent);
         Picture pass = Kuwahara.Sectors(input, new VaryingNumber(4f, Coverage: Some(matte)), 1d, 1f, 1f, 0f).ThrowIfFail();
 
-        PixelFrame result = MetalRenderer.Rendered(pass, extent).Run();
+        PixelFrame result = TestHost.Renderer.Rendered(pass, extent).Run();
 
         Expect.Close(pulse, result.View.Span[7, 8], 1e-5);
         Assert.InRange(result.View.Span[7, 23].X, 0f, 0.24f);
@@ -222,7 +222,7 @@ public sealed class FiltersAndConvolutionTests {
         Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, static p => p is { X: 16, Y: 8 } ? Vector4.UnitW : Vector4.One);
         Picture input = TextureSamples.Pass(pixels, extent);
 
-        PixelFrame response = MetalRenderer.Rendered(edge.Detected(input, new EdgeSource.Luma(Gamut.StandardRgb), 0d), extent).Run();
+        PixelFrame response = TestHost.Renderer.Rendered(edge.Detected(input, new EdgeSource.Luma(Gamut.StandardRgb), 0d), extent).Run();
 
         Assert.Equal(0f, response.View.Span[3, 5].X, 1e-5f);
         Assert.Equal(beside, response.View.Span[8, 17].X, 1e-5f);
@@ -240,7 +240,7 @@ public sealed class FiltersAndConvolutionTests {
         Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, static p => p.X is 6 or 25 ? Vector4.One : Vector4.UnitW);
         Picture edges = TextureSamples.Pass(pixels, extent);
 
-        PixelFrame image = MetalRenderer.Rendered(new Picture.Filtered(edges, lines), extent).Run();
+        PixelFrame image = TestHost.Renderer.Rendered(new Picture.Filtered(edges, lines), extent).Run();
 
         Assert.Equal(blue, image.View.Span[8, 6]);
         Assert.Equal(white, image.View.Span[8, 23]);
@@ -257,7 +257,7 @@ public sealed class FiltersAndConvolutionTests {
         ContourLine outline = new([(new ContourMarks.Identity(), ids)], 0f, width, new SignalLight(Vector4.UnitW, ColorTransform.Of([])));
         ImageFilter.Outlines draw = new(flat, [outline], new SignalLight(Vector4.One, ColorTransform.Of([])));
 
-        PixelFrame image = MetalRenderer.Rendered(new Picture.Filtered(flat, draw), extent).Run();
+        PixelFrame image = TestHost.Renderer.Rendered(new Picture.Filtered(flat, draw), extent).Run();
 
         Assert.Equal(Vector4.One, image.View.Span[8, 9]);
         Assert.Equal(Vector4.One, image.View.Span[8, 24]);

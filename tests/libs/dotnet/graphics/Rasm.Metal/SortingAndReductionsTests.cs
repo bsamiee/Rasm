@@ -26,7 +26,7 @@ public sealed class SortingAndReductionsTests {
             Vector4[] expected = [.. pixels.Chunk(extent.Width)
                 .SelectMany(row => descending ? row.OrderByDescending(static pixel => pixel.Y) : row.OrderBy(static pixel => pixel.Y))];
 
-            PixelFrame result = MetalRenderer.Rendered(new Picture.Sorted(source, order), extent).Run();
+            PixelFrame result = TestHost.Renderer.Rendered(new Picture.Sorted(source, order), extent).Run();
 
             Vector4[] actual = [.. result.View.Span];
             Assert.Equal(expected, actual);
@@ -45,7 +45,7 @@ public sealed class SortingAndReductionsTests {
         Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, p => new Vector4(new Vector3(p.X is 0 ? levels[p.Y] : 1f), 1f));
         Picture source = TextureSamples.Pass(pixels, extent);
 
-        PixelFrame result = MetalRenderer.Rendered(direction.Sorted(source, SortMetric.Luma, GradingStyle.Linear, Gamut.StandardRgb, 0.15f, 0.75f), extent).Run();
+        PixelFrame result = TestHost.Renderer.Rendered(direction.Sorted(source, SortMetric.Luma, GradingStyle.Linear, Gamut.StandardRgb, 0.15f, 0.75f), extent).Run();
 
         float[] actual = [.. Enumerable.Range(0, levels.Length).Select(y => result.View.Span[y, 0].X)];
         Expect.Close(expected, actual, 1e-5f);
@@ -66,7 +66,7 @@ public sealed class SortingAndReductionsTests {
         Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, static p => new Vector4(p.Index + 1f, 0f, 0f, 1f));
         Picture source = TextureSamples.Pass(pixels, extent);
 
-        PixelFrame result = MetalRenderer.Rendered(new Picture.Filtered(source, new ImageFilter.CumulativeSum(axis, exclusive)), extent).Run();
+        PixelFrame result = TestHost.Renderer.Rendered(new Picture.Filtered(source, new ImageFilter.CumulativeSum(axis, exclusive)), extent).Run();
 
         Vector4[] texels = [.. result.View.Span];
         float[] actual = [.. texels.Select(static pixel => pixel.X)];
@@ -82,7 +82,7 @@ public sealed class SortingAndReductionsTests {
         ];
         Picture source = TextureSamples.Pass(pixels, extent);
 
-        PixelFrame result = MetalRenderer.Rendered(new Picture.Filtered(source, new ImageFilter.NormalScores()), extent).Run();
+        PixelFrame result = TestHost.Renderer.Rendered(new Picture.Filtered(source, new ImageFilter.NormalScores()), extent).Run();
 
         float[] red = [0.67448975f, -0.67448975f, 0.67448975f, -0.67448975f];
         float[] green = [-1.15034938f, 1.15034938f, -0.31863936f, 0.31863936f];
@@ -106,7 +106,7 @@ public sealed class SortingAndReductionsTests {
         Picture source = TextureSamples.Pass(pixels, extent);
 
         MeasuredValue.Levels measured = Assert.IsType<MeasuredValue.Levels>(
-            MetalRenderer.Measure(source, new Measurement.Percentiles(low, high, None)).Run());
+            TestHost.Renderer.Measured(source, new Measurement.Percentiles(low, high, None)).Run());
 
         Assert.Equal(expectedLow, measured.Low, 1e-5f);
         Assert.Equal(expectedHigh, measured.High, 1e-5f);
@@ -117,6 +117,6 @@ public sealed class SortingAndReductionsTests {
         PixelExtent extent = PixelExtent.Validated(2, 1).ThrowIfFail();
         Picture source = TextureSamples.Pass([Vector4.Zero, Vector4.Zero], extent);
 
-        _ = await Expect.FailReasonAsync(MetalRenderer.Measure(source, new Measurement.Percentiles(0f, 1f, None)), ImagingReason.NoSamples);
+        _ = await Expect.FailReasonAsync(TestHost.Renderer.Measured(source, new Measurement.Percentiles(0f, 1f, None)), ImagingReason.NoSamples);
     }
 }

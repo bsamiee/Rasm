@@ -68,7 +68,7 @@ public sealed class ScalerTests(TestHost host) {
         TemporalInputs inputs = new(new TemporalHistory(), depth, motion, Vector2.Zero, Vector2.One, DepthReversed: false, Reset: true) { Exposure = Some(exposure) };
         CancellationToken token = TestContext.Current.CancellationToken;
         IO<PixelFrame> Render(Picture color, TemporalInputs history)
-            => MetalRenderer.Rendered(new Picture.Upscaled(color, s_high, denoised
+            => TestHost.Renderer.Rendered(new Picture.Upscaled(color, s_high, denoised
                 ? new UpscaleMethod.TemporalDenoised(history, guides)
                 : new UpscaleMethod.Temporal(history)), s_high);
         _ = await Render(prior, inputs).RunAsync(token);
@@ -90,7 +90,7 @@ public sealed class ScalerTests(TestHost host) {
         TemporalInputs inputs = new(new TemporalHistory(), depth, motion, Vector2.Zero, Vector2.One, DepthReversed: false, Reset: true);
         Picture temporal = new Picture.Upscaled(color, s_high, new UpscaleMethod.Temporal(inputs));
 
-        await Expect.FailReasonAsync(MetalRenderer.Rendered(temporal, s_high), MetalReason.Mismatch);
+        await Expect.FailReasonAsync(TestHost.Renderer.Rendered(temporal, s_high), MetalReason.Mismatch);
     }
 
     [Fact]
@@ -107,7 +107,7 @@ public sealed class ScalerTests(TestHost host) {
         TemporalInputs inputs = new(new TemporalHistory(), depth, motion, Vector2.Zero, Vector2.One, DepthReversed: false, Reset: true) {
             Exposure = Some(Plane(PixelExtent.Validated(1, 1).ThrowIfFail(), Vector4.One)),
         };
-        IO<PixelFrame> Rendered(PixelExtent output) => MetalRenderer.Rendered(new Picture.Upscaled(Plane(s_low, teal), output, new UpscaleMethod.Temporal(inputs)), output);
+        IO<PixelFrame> Rendered(PixelExtent output) => TestHost.Renderer.Rendered(new Picture.Upscaled(Plane(s_low, teal), output, new UpscaleMethod.Temporal(inputs)), output);
 
         PixelFrame accepted = await Rendered(widest).RunAsync(TestContext.Current.CancellationToken);
 

@@ -393,7 +393,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
            }
            from result in IO.lift(denoise.Pass(new Picture.Frame(), context))
            from filtered in result.Bind(static effect => effect is EffectResult.Replacement picture ? Some(picture.Pass) : None)
-               .Traverse(pass => _renderer.Render(pass, source.Pixels(Extent)).Map(frame => frame.As(frame.Content.Encoded(source.Light.Content.Encoding)))).As()
+               .Traverse(pass => _renderer.Rendered(pass, source.Pixels(Extent)).Map(frame => frame.As(frame.Content.Encoded(source.Light.Content.Encoding)))).As()
            select filtered;
 
     private IO<Picture> Pictured(Exposure frame, FramePicture picture, PixelExtent size, Option<ColorEncoding> output = default)
