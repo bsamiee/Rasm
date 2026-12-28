@@ -307,35 +307,23 @@ constexpr auto advanced = [](void* context, double done) static noexcept -> bool
 // --- [REQUESTS]
 
 auto accepted(const denoising_request& request, id<MTLDevice> device) -> std::expected<void, Failure> {
-    struct Picture {
-        id<MTLTexture> _Nullable texture;
-        std::string_view name;
-        bool written{};
-    };
-
     const id<MTLTexture> image = request.image;
     const id<MTLTexture> output = request.output;
     const bool converts = output.pixelFormat != image.pixelFormat;
     const bool beauty = request.kind == denoising_kind_beauty;
-    const std::array pictures{
-        Picture{.texture = image, .name = "image"},
-        Picture{.texture = output, .name = "output", .written = true},
-        Picture{.texture = request.albedo, .name = "albedo"},
-        Picture{.texture = request.normal, .name = "normal"}
-    };
-    const auto usable = [&](const Picture& picture) {
-        const id<MTLTexture> texture = picture.texture;
+    const auto usable = [&](id<MTLTexture> _Nullable given, std::string_view name, bool written = false) {
+        const id<MTLTexture> texture = given;
         const auto format = texture.pixelFormat;
-        const bool converted = !plain(format) || (converts && (picture.written || texture == image));
+        const bool converted = !plain(format) || (converts && (written || texture == image));
         const auto supported = [&] {
             return valid(
-                {{.holds = plain(format) || std::ranges::contains(converted_formats, format), .reason = "has a format without three channels of color", .control = picture.name},
-                    {.holds = !converted || grants(texture, picture.written ? MTLTextureUsageShaderWrite : MTLTextureUsageShaderRead),
-                        .reason = picture.written ? "must be writable by shaders to be converted" : "must be readable by shaders to be converted",
-                        .control = picture.name},
-                    {.holds = tracked(texture), .reason = "must be tracked by Metal, which a heap leaves off unless its descriptor asks for it", .control = picture.name}});
+                {{.holds = plain(format) || std::ranges::contains(converted_formats, format), .reason = "has a format without three channels of color", .control = name},
+                    {.holds = !converted || grants(texture, written ? MTLTextureUsageShaderWrite : MTLTextureUsageShaderRead),
+                        .reason = written ? "must be writable by shaders to be converted" : "must be readable by shaders to be converted",
+                        .control = name},
+                    {.holds = tracked(texture), .reason = "must be tracked by Metal, which a heap leaves off unless its descriptor asks for it", .control = name}});
         };
-        return texture == nil ? std::expected<void, Failure>{} : Extent::of(image).accepts(texture, device, picture.name).and_then(supported);
+        return texture == nil ? std::expected<void, Failure>{} : Extent::of(image).accepts(texture, device, name).and_then(supported);
     };
     return stopped(borrowed(request.cancelled))
                ? failure(Cause::cancelled, "the caller stopped the work")
@@ -350,7 +338,10 @@ auto accepted(const denoising_request& request, id<MTLDevice> device) -> std::ex
                            {.holds = beauty || request.encoding == denoising_encoding_hdr, .reason = "belongs to beauty alone", .control = "encoding"},
                            {.holds = std::isfinite(request.input_scale) && request.input_scale >= 0.0F, .reason = "must be finite and not negative", .control = "input_scale"},
                            {.holds = beauty || lightmap(request.kind) || request.input_scale == 0.0F, .reason = "must be 0 for albedo and normals", .control = "input_scale"}})
-                     .and_then([&] { return each(pictures, usable); });
+                     .and_then([&] { return usable(image, "image"); })
+                     .and_then([&] { return usable(output, "output", true); })
+                     .and_then([&] { return usable(request.albedo, "albedo"); })
+                     .and_then([&] { return usable(request.normal, "normal"); });
 }
 
 }
