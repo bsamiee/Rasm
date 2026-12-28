@@ -409,8 +409,6 @@ auto bytes(const Value& value) -> std::vector<std::byte> {
     return std::as_bytes(std::span{&value, 1UZ}) | std::ranges::to<std::vector>();
 }
 
-auto aliases(id<MTLAllocation> _Nullable first, id<MTLAllocation> _Nullable second) -> bool;
-
 auto library_of(id<MTLDevice> device, const scheduling_shaders& shaders) -> std::expected<id<MTLLibrary>, Failure>;
 
 auto refused(const scheduling_refusal& refusal) -> std::unexpected<Failure>;

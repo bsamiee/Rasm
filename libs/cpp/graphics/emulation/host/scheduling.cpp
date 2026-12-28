@@ -337,8 +337,6 @@ auto Queue::perform(const std::function<std::expected<void, Failure>(Schedule&)>
 
 // --- [RESOURCES]
 
-auto Memory::room(std::uint64_t bytes) const -> std::uint64_t { return host.room != nullptr ? host.room(host.context, bytes) : emulation::available_memory(); }
-
 auto aliases(id<MTLAllocation> _Nullable first, id<MTLAllocation> _Nullable second) -> bool {
     return first != nil && second != nil && first.object()->occupied().overlaps(second.object()->occupied());
 }
@@ -357,7 +355,6 @@ auto texture(const Memory& memory, const Shape& shape, MTLResourceOptions option
             .depth = slices,
             .levels = static_cast<std::uint32_t>(shape.levels)
         };
-        const auto bytes = raster.bytes();
         const auto stored = [&] {
             const auto kept = std::make_shared<const emulation::Raster>(raster);
             const auto levels = kept->levels();
@@ -375,7 +372,7 @@ auto texture(const Memory& memory, const Shape& shape, MTLResourceOptions option
             };
             return id<MTLTexture>{registered(std::make_shared<MTLTexture>(stated, std::vector{std::from_range, levels}, kept))};
         };
-        return bytes > 0U && bytes <= memory.room(bytes) ? std::expected<id<MTLTexture>, Failure>{stored()} : failure(Cause::out_of_memory, std::format("{} bytes do not fit in memory", bytes));
+        return memory.allocate<id<MTLTexture>>(raster.bytes(), stored);
     };
     const auto number = static_cast<std::uint32_t>(shape.format);
     const auto layout = emulation::layout_of(number);
@@ -385,7 +382,7 @@ auto texture(const Memory& memory, const Shape& shape, MTLResourceOptions option
 auto buffer(const Memory& memory, std::size_t length, MTLResourceOptions options) -> std::expected<id<MTLBuffer>, Failure> {
     static_cast<void>(options);
     const auto bytes = std::max(length, sizeof(std::max_align_t));
-    return bytes <= memory.room(bytes) ? std::expected<id<MTLBuffer>, Failure>{std::make_shared<MTLBuffer>(bytes)} : failure(Cause::out_of_memory, std::format("{} bytes do not fit in memory", bytes));
+    return memory.allocate<id<MTLBuffer>>(bytes, [&] { return id<MTLBuffer>{std::make_shared<MTLBuffer>(bytes)}; });
 }
 
 auto buffer(const Memory& memory, std::span<const std::byte> contents) -> std::expected<id<MTLBuffer>, Failure> {
