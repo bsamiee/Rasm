@@ -78,14 +78,10 @@ auto cleared(Report* _Nullable slot [[clang::lifetimebound]], std::type_identity
     return held;
 }
 
-template <typename Step>
-auto naming(std::int32_t& refused [[clang::lifetimebound]], Step step) {
-    return [&refused, step = std::move(step), next = std::int32_t{}](auto&&... given) mutable {
-        const auto at = next++;
-        return std::invoke(step, std::forward<decltype(given)>(given)...).transform_error([&refused, at](Rhino_error cause) {
-            refused = at;
-            return cause;
-        });
+inline auto naming(std::int32_t& refused [[clang::lifetimebound]]) noexcept {
+    return [&refused](Rhino_error cause, std::size_t at) noexcept {
+        refused = static_cast<std::int32_t>(at);
+        return cause;
     };
 }
 

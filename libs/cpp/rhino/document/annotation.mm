@@ -697,20 +697,22 @@ auto write_runs(ON_Annotation& target, std::span<const rhino_text_run> rows, std
     };
     const auto write = [&] {
         ON_TextRunArray authored;
-        return each(rows, values::naming(refused, [&](const rhino_text_run& row) { return append_run(authored, row, base); })).and_then([&] {
-            auto content = existing ? std::make_unique<ON_TextContent>(*existing) : std::make_unique<ON_TextContent>();
-            return values::require(content->CreateFromRuns(authored) && content->ComposeText(base), values::Rhino_error::declined).transform([&] {
-                std::ranges::for_each(dimension, [&](ON_Dimension& held) {
-                    content->SetDimensionTemplate(authored);
-                    content->SetDimensionTemplateBaseline(existing && existing->DimensionTemplateFont() != nullptr ? existing->DimensionTemplateFont() : &base,
-                        existing && existing->DimensionTemplateTextHeight() > 0.0 ? existing->DimensionTemplateTextHeight() : held.TextHeight(nullptr));
-                    held.SetUserText(content->RtfText());
+        return each(
+            rows, [&](const rhino_text_run& row) { return append_run(authored, row, base); }, values::naming(refused))
+            .and_then([&] {
+                auto content = existing ? std::make_unique<ON_TextContent>(*existing) : std::make_unique<ON_TextContent>();
+                return values::require(content->CreateFromRuns(authored) && content->ComposeText(base), values::Rhino_error::declined).transform([&] {
+                    std::ranges::for_each(dimension, [&](ON_Dimension& held) {
+                        content->SetDimensionTemplate(authored);
+                        content->SetDimensionTemplateBaseline(existing && existing->DimensionTemplateFont() != nullptr ? existing->DimensionTemplateFont() : &base,
+                            existing && existing->DimensionTemplateTextHeight() > 0.0 ? existing->DimensionTemplateTextHeight() : held.TextHeight(nullptr));
+                        held.SetUserText(content->RtfText());
+                    });
+                    auto* transfer = content.get();
+                    target.SetText(transfer);
+                    static_cast<void>(content.release());
                 });
-                auto* transfer = content.get();
-                target.SetText(transfer);
-                static_cast<void>(content.release());
             });
-        });
     };
     return rows.empty() ? clear() : write();
 }

@@ -258,7 +258,7 @@ auto perform_edit(ON_SubD& subd, const rhino_subd_edit& edit, std::span<const ON
         return complete(change(), [&] { return additions(subd, before, symmetry); });
     };
     const auto each_row = [&](std::predicate<ON_SubDComponentPtr> auto holds, values::Rhino_error refusal) {
-        return each(rows, values::naming(refused, [&](ON_SubDComponentPtr row) { return values::require(std::invoke(holds, row), refusal); }));
+        return each(rows, [&](ON_SubDComponentPtr row) { return values::require(std::invoke(holds, row), refusal); }, values::naming(refused));
     };
     const auto split = [&](rhino_component_index source, auto outcome, auto targets) {
         return complete(outcome, [&] {
@@ -445,7 +445,7 @@ auto perform_edit(ON_SubD& subd, const rhino_subd_edit& edit, std::span<const ON
 }
 
 auto edit_topology(ON_SubD& subd, const rhino_subd_edit& request, std::span<const rhino_subd_component> rows, bool report, std::int32_t& refused) -> std::expected<Edit_report, values::Rhino_error> {
-    return traverse(rows, values::naming(refused, std::bind_front(component_of, std::cref(subd)))).and_then([&](const std::vector<ON_SubDComponentPtr>& selected) {
+    return traverse(rows, std::bind_front(component_of, std::cref(subd)), values::naming(refused)).and_then([&](const std::vector<ON_SubDComponentPtr>& selected) {
         ON_SimpleArray<ON_SubDComponentPtr> components;
         subd.GetMarkedComponents(true, ON__UINT8{0}, true, true, true, components);
         const auto marked = components | std::views::transform(&ON_SubDComponentPtr::ComponentIndex) | std::ranges::to<std::vector>();

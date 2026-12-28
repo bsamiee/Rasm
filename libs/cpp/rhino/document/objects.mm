@@ -331,7 +331,7 @@ auto install_captives(const CRhinoMorphControl& original, std::unique_ptr<CRhino
         });
     };
     return values::all(with_grip_status(original, true, [&] {
-        const auto installed = each(captives, values::naming(refused, install)) ? replace_object(document, serial, std::move(control)) : std::nullopt;
+        const auto installed = each(captives, install, values::naming(refused)) ? replace_object(document, serial, std::move(control)) : std::nullopt;
         undo.set_active(!installed);
         return installed;
     }));
@@ -348,8 +348,8 @@ auto capture(const CRhinoMorphControl& original, const ON_MorphControl& resting,
         .and_then([&] { return staged_control(original, resting); })
         .and_then([&](std::unique_ptr<CRhinoMorphControl> control) {
             const auto join = [&control](const Staged_captive& entry) { return values::require(RhinoCaptureObject(control.get(), entry.replacement.get()), values::Rhino_error::declined); };
-            return traverse(joining, values::naming(refused, std::cref(stage))).and_then([&](std::vector<Staged_captive> staged) {
-                return each(staged, values::naming(refused, join)).and_then([&] { return install_captives(original, std::move(control), staged, refused); });
+            return traverse(joining, std::cref(stage), values::naming(refused)).and_then([&](std::vector<Staged_captive> staged) {
+                return each(staged, join, values::naming(refused)).and_then([&] { return install_captives(original, std::move(control), staged, refused); });
             });
         });
 }
@@ -407,7 +407,7 @@ auto live_captives(const CRhinoMorphControl& control, std::span<const ON_UUID> i
                     return values::require(&captive != &control && held.FindUuid(id), values::Rhino_error::declined).and_then([&] { return std::invoke(project, captive); });
                 });
         };
-        return traverse(ids, values::naming(refused, std::cref(find)));
+        return traverse(ids, std::cref(find), values::naming(refused));
     });
 }
 
@@ -454,7 +454,7 @@ auto show_captive_grips(const CRhinoMorphControl& control, std::span<const ON_UU
                 control_of(owner),
                 values::present(live_object(owner.document, target.id), values::Rhino_error::missing));
         };
-        return each(targets, values::naming(refused, show)).transform([&] { undo.set_active(false); });
+        return each(targets, show, values::naming(refused)).transform([&] { undo.set_active(false); });
     });
 }
 
@@ -492,7 +492,7 @@ auto release_selected(CRhinoDoc& doc, const CRhinoMorphControl& control, std::sp
                         return values::require(!shape.m_captive_id.FindUuid(id), values::Rhino_error::declined);
                     });
                 };
-                return each(ids, values::naming(refused, released));
+                return each(ids, released, values::naming(refused));
             });
     };
     return live_captives(control, ids, refused, [](const CRhinoObject& captive) static {
