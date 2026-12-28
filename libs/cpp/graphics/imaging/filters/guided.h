@@ -20,12 +20,12 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum imaging_guided_constant : uint32_t {
+enum : uint32_t {
     imaging_guided_constant_scalar MEANING("Averages the red channel alone"),
     imaging_guided_constant_colored MEANING("Guide has color beside its light"),
     imaging_guided_constant_column MEANING("Averages columns in place of rows"),
     imaging_guided_constant_fitted MEANING("Turns the averages into lines over the guide")
-} imaging_guided_constant;
+};
 
 typedef struct Guide_measure {
     Light_weights light;

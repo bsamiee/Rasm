@@ -55,6 +55,10 @@ typedef struct Local_tone {
     float brightest MEANING("Stops from the pivot to the brightest light told apart");
     Tone_equalization equalization;
     Haze haze;
+
+#ifdef __METAL_VERSION__
+    auto extremity(const float level) const -> float { return level * level / (level * level + reach * reach); }
+#endif
 } Local_tone;
 
 typedef struct Local_tone_pass {
@@ -137,17 +141,15 @@ static inline auto pulled(const T offset, const float edge) -> T {
 
 // --- [TONE]
 
-static inline auto extremity(const float level, const Local_tone tone) -> float { return level * level / (level * level + tone.reach * tone.reach); }
-
 static inline auto tone_change(const float base, const Local_tone tone) -> float {
     const bool dark = base < 0.0F;
-    return ((dark ? tone.contrast.x : tone.contrast.y) - 1.0F) * base + (dark ? tone.lift.x : tone.lift.y) * extremity(base, tone);
+    return ((dark ? tone.contrast.x : tone.contrast.y) - 1.0F) * base + (dark ? tone.lift.x : tone.lift.y) * tone.extremity(base);
 }
 
 static inline auto kept_detail(const float band, const float level, const uint octave, const Local_tone tone) -> float {
     const float squared = band * band;
     const float grain = tone.noise * tone.noise * metal::exp2(-level - 2.0F * float(octave));
-    return band * squared / (squared + grain + FLT_MIN) * metal::mix(1.0F, level < 0.0F ? tone.detail.x : tone.detail.y, extremity(level, tone));
+    return band * squared / (squared + grain + FLT_MIN) * metal::mix(1.0F, level < 0.0F ? tone.detail.x : tone.detail.y, tone.extremity(level));
 }
 
 template <typename Tap>
