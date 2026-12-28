@@ -224,6 +224,7 @@
           "Rasm.Diagnostics": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
           "SuperLinq": "[6.5.0, )",
+          "System.Numerics.Tensors": "[11.0.1, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
           "UnitsNet": "[6.0.0-pre021, )",
@@ -386,6 +387,12 @@
         "requested": "[6.5.0, )",
         "resolved": "6.5.0",
         "contentHash": "/HEDn6VqCAI7LTuDFLubNBzKIm758tmpFfRIRD7eFZjhBmWHSzGB4ga1Iq2W6ZsnZv8LcuVBIrA\u002BhOE\u002BzJkFHA=="
+      },
+      "System.Numerics.Tensors": {
+        "type": "CentralTransitive",
+        "requested": "[11.0.1, )",
+        "resolved": "11.0.1",
+        "contentHash": "uPSmX\u002Bcg54OfWRVcMgadiGC7UaZ4GE06YraiR0AFKbwafCq95qCJq\u002BapW7BU2cgN3CDp4jJhKNCStTukRSeX9Q=="
       },
       "Thinktecture.Runtime.Extensions": {
         "type": "CentralTransitive",

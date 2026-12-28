@@ -88,6 +88,12 @@
         "resolved": "10.0.16",
         "contentHash": "DuSNAk054wSvVTSOwPdYCNYgC6hODpWStaHZPCcAb7aSG6cBae8f9LTPwnNzzFxS97iWsFiwuWu7Y3TKb19csw=="
       },
+      "NetTopologySuite": {
+        "type": "Direct",
+        "requested": "[2.6.0, )",
+        "resolved": "2.6.0",
+        "contentHash": "1B1OTacTd4QtFyBeuIOcThwSSLUdRZU3bSFIwM8vk36XiZlBMi3K36u74e4OqwwHRHUuJC1PhbDx4hyI266X1Q=="
+      },
       "Rhino.Inside": {
         "type": "Direct",
         "requested": "[9.0.26322.17400-beta, )",
@@ -319,6 +325,7 @@
           "Rasm.Diagnostics": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
           "SuperLinq": "[6.5.0, )",
+          "System.Numerics.Tensors": "[11.0.1, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
           "UnitsNet": "[6.0.0-pre021, )",
@@ -431,7 +438,8 @@
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
           "UnitsNet": "[6.0.0-pre021, )",
-          "Wacton.Unicolour": "[8.0.0, )"
+          "Wacton.Unicolour": "[8.0.0, )",
+          "Wacton.Unicolour.Datasets": "[5.0.0, )"
         }
       },
       "rasm.materials.metal": {
@@ -445,6 +453,7 @@
           "NodaTime": "[3.3.7, )",
           "Rasm.Diagnostics": "[0.1.0, )",
           "Rasm.Editing": "[0.1.0, )",
+          "Rasm.Geometry": "[0.1.0, )",
           "Rasm.Geometry.Meshes": "[0.1.0, )",
           "Rasm.Imaging": "[0.1.0, )",
           "Rasm.Materials": "[0.1.0, )",
@@ -1175,12 +1184,6 @@
           "Microsoft.VisualStudio.Validation": "17.13.22",
           "PolyType": "2.0.0-rc.4"
         }
-      },
-      "NetTopologySuite": {
-        "type": "CentralTransitive",
-        "requested": "[2.6.0, )",
-        "resolved": "2.6.0",
-        "contentHash": "1B1OTacTd4QtFyBeuIOcThwSSLUdRZU3bSFIwM8vk36XiZlBMi3K36u74e4OqwwHRHUuJC1PhbDx4hyI266X1Q=="
       },
       "NLog": {
         "type": "CentralTransitive",

@@ -236,6 +236,7 @@
           "Rasm.Diagnostics": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
           "SuperLinq": "[6.5.0, )",
+          "System.Numerics.Tensors": "[11.0.1, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
           "UnitsNet": "[6.0.0-pre021, )",
@@ -291,6 +292,7 @@
           "BitFaster.Caching": "[2.6.1, )",
           "GraphShape": "[1.2.1, )",
           "LanguageExt.Core": "[5.0.0-beta-78.p74beb149, )",
+          "Msagl": "[1.2.1, )",
           "NetTopologySuite": "[2.6.0, )",
           "QuikGraph": "[2.5.0, )",
           "Rasm.Diagnostics": "[0.1.0, )",
@@ -300,7 +302,6 @@
           "Rasm.Typography": "[0.1.0, )",
           "SkiaSharp": "[4.159.0, )",
           "Sugiyama": "[0.20.2, )",
-          "SuperLinq": "[6.5.0, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )"
         }
       },
@@ -591,6 +592,12 @@
         "requested": "[10.0.16, )",
         "resolved": "10.0.16",
         "contentHash": "42Q0BGcml/MkSJDXWQAU2uUmnk\u002B60HqjhTEq/arL5luwNP1m8pHowCR4Nzr\u002BLIFYtnvD10yUIJOfmiM27LVXMA=="
+      },
+      "Msagl": {
+        "type": "CentralTransitive",
+        "requested": "[1.2.1, )",
+        "resolved": "1.2.1",
+        "contentHash": "IlKyVvu9DCcc/xDAW2yw9N1i3xMzaogrL7oa4dE8/IFH3pt0loQo4O2TUKKeAvPgAKgNz45YSyD2/8qdTj8l6Q=="
       },
       "NCalc.Core": {
         "type": "CentralTransitive",
