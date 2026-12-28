@@ -217,8 +217,9 @@ struct Repeating_lattice {
 
     auto wrapped(const int2 site, const int halvings = 0) const -> int2 {
         const auto crossed = [](const int2 a, const int2 b) { return long(a.x) * long(b.y) - long(a.y) * long(b.x); };
-        const int2 across = steps[0] * (1 << halvings);
-        const int2 down = steps[1] * (1 << halvings);
+        const int2 halved(1 << halvings);
+        const int2 across = steps[0] * halved;
+        const int2 down = steps[1] * halved;
         const int2 first = metal::any(across != 0) ? across : int2(down.y, -down.x);
         const int2 second = metal::any(down != 0) ? down : int2(-across.y, across.x);
         const long area = crossed(first, second);
