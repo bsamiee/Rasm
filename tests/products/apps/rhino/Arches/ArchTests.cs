@@ -1,4 +1,3 @@
-using Arches.Modeling;
 using Arches.Placement;
 using Arches.Viewport;
 using Arches.Viewport.Controls;

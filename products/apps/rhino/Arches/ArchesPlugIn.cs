@@ -1,6 +1,5 @@
 using System.Runtime.CompilerServices;
 using Arches.Commands;
-using Arches.Modeling;
 using Arches.Viewport;
 using Arches.Walls;
 using Rasm.Editing;

@@ -1,4 +1,3 @@
-using Arches.Modeling;
 using Arches.Placement;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;

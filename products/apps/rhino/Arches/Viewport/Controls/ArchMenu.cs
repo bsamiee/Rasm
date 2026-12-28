@@ -2,7 +2,6 @@ using System.Globalization;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using Arches.Commands;
-using Arches.Modeling;
 using Arches.Viewport.Drawing;
 using Arches.Walls;
 using BitFaster.Caching;

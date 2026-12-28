@@ -1,5 +1,4 @@
 using System.Runtime.CompilerServices;
-using Arches.Modeling;
 using Arches.Viewport.Drawing;
 using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Commands;

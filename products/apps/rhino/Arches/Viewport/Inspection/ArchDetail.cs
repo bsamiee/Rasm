@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Numerics;
-using Arches.Modeling;
 using Arches.Viewport.Controls;
 using Arches.Viewport.Drawing;
 using MathNet.Numerics;
