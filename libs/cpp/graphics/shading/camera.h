@@ -608,9 +608,9 @@ static inline auto is_surface(const float distance) -> bool { return distance > 
 
 [[gnu::always_inline]] static inline auto world_ray(const shading_camera_view view, const float2 pixel) -> Ray { return world_ray(view.camera, pixel - float2(view.jitter)); }
 
-static inline auto pixel_footprint(const shading_camera_pose camera, const Ray sight, const float2 pixel, const float2 pitch = float2(1.0F)) -> float2 {
+static inline auto pixel_footprint(const shading_camera_pose camera, const Ray sight, const float2 pixel) -> float2 {
     const auto span = [&](const float2 offset) {
-        const Ray beside = world_ray(camera, metal::fma(offset, pitch, pixel));
+        const Ray beside = world_ray(camera, pixel + offset);
         return float2(metal::length_squared(beside.origin - sight.origin), metal::length_squared(beside.direction - sight.direction));
     };
     return metal::sqrt(metal::max(span(float2(1.0F, 0.0F)), span(float2(0.0F, 1.0F))));

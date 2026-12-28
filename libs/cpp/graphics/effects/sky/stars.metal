@@ -30,7 +30,7 @@
     const metal::float3x3 turn = transform(night.turn);
     const metal::float3x3 frame = shading::basis(turn * float3(star.direction));
     const float3 heading = frame[2];
-    const auto pixel = [&](const float3 toward) { return (distant(lens.view.camera, toward).point + float2(lens.view.jitter) - float2(lens.corner)) / float2(lens.pitch); };
+    const auto pixel = [&](const float3 toward) { return distant(lens.view.camera, toward).point + float2(lens.view.jitter); };
     const float2 place = pixel(heading);
     const auto axis = [&](const float3 across) {
         const float2 ahead = pixel(metal::normalize(heading + reach * night.spread * across)) - place;
