@@ -86,7 +86,7 @@ inline auto material_fired_clay::operator()(const Surface_state held) const -> S
     const Surface_state bored = hole.value > 0.0F ? broken_off(piece, Chipped{hole * perforations.depth, hole}) : piece;
     const Kiln_exposure exposure = kiln.exposure(bored.unit.own, float3(bored.unit.center), float2(bored.unit.period));
     const Surface_state body = clay.formed(bored, {.pressed = float(!cut_through(bored.unit))}).surface();
-    const Surface_state shaped = forming.shaped(body, kiln.cracked(exposure));
+    const Surface_state shaped = forming.shaped(body, clay.skin.thickness, kiln.cracked(exposure));
     const Tile_frame frame = Tile_frame::of(shaped.unit);
     const float lost = inlays.count > 0U ? kiln.shrunk(exposure.lot.clay, exposure.temperature) : 0.0F;
     const Inlaid inlaid = fold(Steps<field_rows_limit>(inlays.count), Inlaid{}, [&](const uint index, const Inlaid before) {
