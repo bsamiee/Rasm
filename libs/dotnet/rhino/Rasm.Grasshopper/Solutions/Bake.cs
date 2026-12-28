@@ -98,7 +98,7 @@ public sealed record Bake(string Process, Option<Guid> Source, ITree Values) {
             from items in IO.lift(Items)
             from resources in new BakeResources(target, Edited, baseline.Record, staging).With(items.Bind(static item => item.Parts), baseline.Attributes.LayerIndex)
             from entries in items.MapM(item => Entries(item.Item, item.Twig, item.Parts, baseline.Attributes, resources)).Map(static rows => rows.Flatten().Strict())
-            from unique in IO.lift(() => Conversions.Unique(entries, SlotOf))
+            from unique in IO.lift(() => Conversions.Unique(BakeResources.Sheeted(entries), SlotOf))
             let matched = Matched(unique, earlier)
             let fresh = matched.Pairs.Filter(static pair => pair.Held.ForAll(static held => held.Fate is BakeFate.Detached)).Map(static pair => pair.Entry).Strict()
             let written = Fated(matched.Pairs, BakeFate.Written)
@@ -107,9 +107,13 @@ public sealed record Bake(string Process, Option<Guid> Source, ITree Values) {
             from added in fresh.IsEmpty ? IO.pure(Seq<Guid>()) : target.Added(fresh.Map(static entry => entry.Piece).Strict(), staging)
             from changed in written.MapM(pair => target.Changed(pair.Held, pair.Entry.Piece, staging))
             let live = (fresh.Zip(added, static (entry, id) => (Entry: entry, Id: id)) + written.Zip(changed, static (pair, id) => (pair.Entry, Id: id))).Strict()
-            from assigned in resources.Assign(live.Map(static row => (row.Id, row.Entry.Piece.Part)).Strict())
-            from recorded in live.IterM(row => target.Recorded(row.Id, row.Entry, None))
-            from moved in kept.Filter(static pair => pair.Held.Key != pair.Entry.Key || pair.Held.Site != Some(pair.Entry.Site) || pair.Held.PartId != pair.Entry.Piece.Part.Id)
+            let beside = kept.Filter(static pair => pair.Held.Content.Exists(held => held.Sheet != pair.Entry.Piece.Sheet)).Map(static pair => (pair.Entry, pair.Held.Id)).Strict()
+            let owners = toHashMap((live + beside).Map(static row => (row.Entry.Key, row.Id)))
+            from painted in resources.Painted(live.Map(static row => (row.Id, row.Entry.Piece.Part)).Strict())
+            from laid in resources.Laid(unique.Map(entry => (entry.Piece, owners.Find(entry.Key))).Strict())
+            from recorded in (live + beside).IterM(row => target.Recorded(row.Id, row.Entry, None))
+            from moved in kept.Filter(pair => !owners.ContainsKey(pair.Entry.Key)
+                    && (pair.Held.Key != pair.Entry.Key || pair.Held.Site != Some(pair.Entry.Site) || pair.Held.PartId != pair.Entry.Piece.Part.Id))
                 .IterM(pair => target.Recorded(pair.Held.Id, pair.Entry, pair.Held.Content))
             from severed in (Fated(matched.Pairs, BakeFate.Detached).Map(static pair => pair.Held)
                     + matched.Free.Filter(row => Edited is StashOverwriteMode.Sever && row.State is BakeDataState.Expired)).IterM(row => target.Severed(row.Id, staging))
@@ -120,7 +124,7 @@ public sealed record Bake(string Process, Option<Guid> Source, ITree Values) {
             let ids = toHashMap(live.Map(static row => (row.Entry.Key, row.Id)) + kept.Map(static pair => (pair.Entry.Key, pair.Held.Id)))
             select new BakeResult(unique.Choose(entry => ids.Find(entry.Key)).Strict()) {
                 Created = added,
-                Changed = changed,
+                Changed = changed + beside.Map(static row => row.Id),
                 Removed = stale,
                 Edited = (Fated(matched.Pairs, BakeFate.LeftAlone).Map(static pair => pair.Held)
                     + matched.Free.Filter(row => Edited is StashOverwriteMode.Skip && row.State is BakeDataState.Expired)).Map(static row => row.Id).Strict(),

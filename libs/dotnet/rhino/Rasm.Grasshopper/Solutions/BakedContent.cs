@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text.Json.Nodes;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Content;
+using Rasm.RhinoCommon.Render.Materials;
 using Rasm.Storage.Digests;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -14,7 +15,7 @@ namespace Rasm.Grasshopper.Solutions;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record BakedContent(Guid Shape, Guid Dress, Guid Stored, ObjectMode Mode) {
+internal sealed record BakedContent(Guid Shape, Guid Dress, Guid Sheet, Guid Stored, ObjectMode Mode) {
 
     // --- [OBJECTS]
 
@@ -39,9 +40,11 @@ internal sealed record BakedContent(Guid Shape, Guid Dress, Guid Stored, ObjectM
     internal static Guid Of(GeometryBase shape)
         => ContentKeys.Of(shape.GetType().Name, hash => ((shape.DataCRC(0u), shape.DataCRC(1u)) switch {
             (0u, 1u) when shape.ToJSON(options: null) is var json => hash.Text(JsonNode.Parse(json)?["data"]?.ToString() ?? json),
-            (var crc, _) => hash.Integer(crc).Rows(Conversions.Rows(shape.GetBoundingBox(accurate: false).GetCorners()),
-                static (held, corner) => held.Number(corner.X).Number(corner.Y).Number(corner.Z)),
+            (var crc, _) => hash.Integer(crc).Id(Of(Conversions.Rows(shape.GetBoundingBox(accurate: false).GetCorners()))),
         }).Rows(Texts(shape.UserStringCount, shape.GetUserStrings), static (held, row) => held.Text(row.Key).Text(row.Value))).Id;
+
+    private static Guid Of(Seq<Point3d> points)
+        => ContentKeys.Of(nameof(Point3d), hash => hash.Rows(points, static (held, point) => held.Number(point.X).Number(point.Y).Number(point.Z))).Id;
 
     // --- [ATTRIBUTES]
 
@@ -76,6 +79,20 @@ internal sealed record BakedContent(Guid Shape, Guid Dress, Guid Stored, ObjectM
         => ContentKeys.Of(nameof(RenderContent), hash => hash.Rows(Contents.Tree(content), static (tree, part) => tree.Id(part.TypeId).Text(part.ChildSlotName ?? "")
             .Rows(toSeq(part.Fields.Cast<Field>().Select(static field => (field.Name, Value: Stated(field.ValueAsObject()))).OrderBy(static row => row.Name, StringComparer.Ordinal)).Strict(),
                 static (held, row) => held.Text(row.Name).Text(row.Value)))).Id;
+
+    internal static Guid Of(MaterialPlacement placement) {
+        return ContentKeys.Of(placement.GetType().Name, hash => (placement switch {
+            MappedPlacement { Faces: var faces } => hash.Rows(faces, static (held, face) => held.Id(Of(Axes(face.Frame)
+                + Seq(new Point3d(face.Across.T0, face.Across.T1, 0d), new Point3d(face.Up.T0, face.Up.T1, 0d))
+                + face.Repeat.ToSeq().Map(static repeat => new Point3d(repeat.X, repeat.Y, 0d))))),
+            UnfoldedPlacement { Folds: var folds } => hash.Number(folds.Crease).Integer(folds.RoundCorners ? 1 : 0),
+            _ => hash.Text(placement.ToString()),
+        }).Integer((int)placement.Shape).Rows(placement.Channel.ToSeq(), static (held, channel) => held.Integer(channel))
+            .Id(Of(Axes(placement.Frame).Add(new Point3d(placement.Up))))
+            .Rows(Seq(placement.Width, placement.Height), static (held, length) => held.Rows(length.ToSeq(), static (row, stated) => row.Number(stated.Meters.ToDouble())))).Id;
+
+        static Seq<Point3d> Axes(Plane frame) => [frame.Origin, new Point3d(frame.XAxis), new Point3d(frame.YAxis)];
+    }
 
     private static string Stated(object? value)
         => value switch {
