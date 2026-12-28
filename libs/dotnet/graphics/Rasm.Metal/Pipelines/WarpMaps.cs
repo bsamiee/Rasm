@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.Numerics;
-using System.Runtime.InteropServices;
 using MetalPerformanceShaders;
 using Rasm.Imaging;
 using Rasm.Imaging.Patterns;
@@ -71,8 +70,7 @@ internal static class WarpMaps {
                share = warp.Share.Value, feather = warp.Seam, dispersion = warp.Dispersion, axis = warp.Fringe.Map(static lens => lens.Axis).IfNone(Vector2.Zero),
                fringe = warp.Fringe.Map(static lens => lens.Amount).IfNone(0f), fringe_power = warp.Fringe.Map(static lens => lens.Power).IfNone(0f), taps = (uint)warp.Taps,
                shutter = warp.Shutter.Parameters(), moments = (uint)warp.Moments.Count, frames = (uint)warp.Earlier.Count + 1u,
-           }).Followed(chains).Following(warp.Share, static plane => plane,
-               (int)Marshal.OffsetOf<Warp_sampling>(nameof(Warp_sampling.share)), (int)Marshal.OffsetOf<Warp_sampling>(nameof(Warp_sampling.fields)))
+           }).Followed(chains).Following(warp.Share, static plane => plane, static (ref Warp_sampling held) => ref held.share, static (ref Warp_sampling held) => ref held.fields)
            select record;
 
     [Description("A chain the kernel can walk, the first maps of a longer one held as a picture of the places they reach")]
@@ -84,8 +82,8 @@ internal static class WarpMaps {
     // --- [MAPS]
 
     private static Fin<BoundRecord<KernelResource>> Step(WarpMap map, Picture input) {
-        return Stated().Bind(record => record.Following(map.Share, static plane => plane,
-            (int)Marshal.OffsetOf<Warp_map>(nameof(Warp_map.share)), (int)Marshal.OffsetOf<Warp_map>(nameof(Warp_map.fields))));
+        return Stated().Bind(record => record.Following(
+            map.Share, static plane => plane, static (ref Warp_map held) => ref held.share, static (ref Warp_map held) => ref held.fields));
 
         Fin<BoundRecord<KernelResource>> Stated()
             => map switch {

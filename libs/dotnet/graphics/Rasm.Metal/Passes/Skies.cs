@@ -127,22 +127,13 @@ internal static class Atmospheres {
                 start = fog.Extinction.Start, cutoff = fog.Extinction.Cutoff.IfNone(0f), samples = (uint)fog.Samples, colors = 1u, pictures = 2u, time = (float)fog.Time,
             },
         ]).ToArray();
-        Seq<FieldNode<Picture>> banks = fog.Density.Coverage.Filter(_ => fog.Density.IsVarying)
-            .Map(picture => FieldNode<Picture>.Of(picture, extinction, fog.Density.Least, field_basis.frame)).ToSeq();
-        uint noise = (uint)banks.Count + 1u;
-        Seq<FieldNode<Picture>> fields = fog.Variation is 0f ? banks : [
-            .. banks, FieldNode<Picture>.Of(field_kind.noise, fog.Source.Field(fog.Width, fog.Seed)),
-            Selections.Combined(field_operation.product, noise, other: fog.Variation), Selections.Combined(field_operation.sum, noise + 1u, other: 1f),
-            Selections.Combined(field_operation.greatest, noise + 2u), Selections.Combined(field_operation.product, noise + 3u, second: (uint)banks.Count, other: extinction),
-        ];
-        return fields.IsEmpty
-            ? new FieldChain<Picture>(record, default, [])
-            : new FieldGraph<Picture>(fields) {
-                Time = (float)fog.Time,
-                Followers = [new FieldFollower(new field_control {
-                    field = (uint)fields.Count, lane = field_lane.x, lanes = 1u, scalar = parameter_scalar.float32, offset = (uint)Marshal.OffsetOf<effect_sky_fog>(nameof(effect_sky_fog.extinction)),
-                })],
-            }.Lowered(record);
+        Option<Field> bank = fog.Density.Coverage.Filter(_ => fog.Density.IsVarying)
+            .Map(picture => Field.Of(Some(picture), basis: field_basis.frame, scale: extinction * (1f - fog.Density.Least), offset: extinction * fog.Density.Least));
+        Option<Field> thickness = fog.Variation is 0f ? bank
+            : (Field.Of(fog.Source.Field(fog.Width, fog.Seed)) * fog.Variation + 1f).Combined(field_operation.greatest, 0f) * bank.IfNone(() => extinction);
+        return new FieldGraph {
+            Time = (float)fog.Time, Controls = thickness.Map(static field => FieldControl.Of(static (ref effect_sky_fog held) => ref held.extinction, field)).ToSeq(),
+        }.Lowered(record);
     }
 
     private static unsafe effect_sky_scene Veiled(ProceduralField.Fog fog, FieldChain<Picture> chain, PinnedMemory pins, MPSImage destination)
@@ -213,44 +204,32 @@ internal static class Starfields {
 
     // --- [FIELDS]
 
-    private static FieldGraph<Picture> Followed(ProceduralField.Starfield field, PixelExtent extent) {
+    private static FieldGraph Followed(ProceduralField.Starfield field, PixelExtent extent) {
         Starfield sky = field.Settings;
         PointScatter stars = field.Stars.Elements;
-        FieldGraph<Picture> places = field.Stars.Clusters.Fold(
-            Populations.Followed(new FieldGraph<Picture> { Time = (float)stars.Time }, stars, (int)Marshal.OffsetOf<effect_star_field>(nameof(effect_star_field.stars))),
-            static (held, clusters) => Populations.Followed(held, clusters.Places, (int)Marshal.OffsetOf<effect_star_field>(nameof(effect_star_field.clusters))));
-        FieldGraph<Picture> glowing = Gas(sky) is 0f ? places : Clouded(places, sky.Nebula, 3u, new Vector2(1f - sky.NebulaDensity, 1f), sky.NebulaAlignment, sky.NebulaPower, field.NebulaMask,
-            Gas(sky), nameof(effect_star_field.gas), Some(nameof(effect_star_field.gas_color)));
-        return sky.Dust is 0f ? glowing
-            : Clouded(glowing, sky.DustNoise.IfNone(sky.Nebula), 4u, sky.DustBand, sky.DustAlignment, 1f, field.DustMask, sky.Dust, nameof(effect_star_field.dust), None);
+        FieldGraph places = field.Stars.Clusters.Fold(
+            Populations.Followed(new FieldGraph { Time = (float)stars.Time }, stars, FieldControl.Place(static (ref effect_star_field held) => ref held.stars)),
+            static (graph, clusters) => Populations.Followed(graph, clusters.Places, FieldControl.Place(static (ref effect_star_field held) => ref held.clusters)));
+        Field gas = Laid(sky.Nebula, 3u);
+        return places with {
+            Controls = places.Controls
+                + (Gas(sky) is 0f ? [] : Seq(FieldControl.Of(static (ref effect_star_field held) => ref held.gas_color, gas, lane: field_lane.y),
+                    Clouded(gas, new Vector2(1f - sky.NebulaDensity, 1f), sky.NebulaAlignment, sky.NebulaPower, field.NebulaMask, Gas(sky), static (ref effect_star_field held) => ref held.gas)))
+                + (sky.Dust is 0f ? [] : Seq(Clouded(
+                    Laid(sky.DustNoise.IfNone(sky.Nebula), 4u), sky.DustBand, sky.DustAlignment, 1f, field.DustMask, sky.Dust, static (ref effect_star_field held) => ref held.dust))),
+        };
 
-        FieldGraph<Picture> Clouded(
-            FieldGraph<Picture> graph, NoiseSource source, uint use, Vector2 band, float alignment, float power, Option<Picture> mask, float strength, string number, Option<string> hue) {
+        Field Laid(NoiseSource source, uint use) {
             field_noise noise = source.Field(1f, stars.Seed.Use(use));
-            uint rank = (uint)graph.Fields.Count + 1u;
-            Vector2 center = Center(sky, extent);
-            Seq<FieldNode<Picture>> level = [
-                FieldNode<Picture>.Of(field_kind.noise, noise with {
-                    place = new field_placement { basis = field_basis.side, origin = new Vector3(center, 0f), turn = new Vector3(-(float)sky.Placement.Rotation.Radians, 0f, 0f) },
-                    drift = noise.drift * new Vector3(s_down, 1f),
-                }),
-                FieldNode<Picture>.Of(field_kind.combination, new field_combination {
-                    operation = field_operation.above, first = rank, first_lane = field_lane.y, other = new Vector4((band.X + band.Y) / 2f), softness = band.Y - band.X, share = 1f,
-                }),
-            ];
-            Seq<FieldNode<Picture>> gathered = stars.Density.Coverage.Filter(_ => stars.Density.IsVarying && alignment > 0f).Match(
-                Some: body => level + Seq(
-                    FieldNode<Picture>.Of(body, 1f, 1f - alignment * (1f - stars.Density.Least)),
-                    Selections.Combined(field_operation.power, rank + 2u, other: power), Selections.Combined(field_operation.product, rank + 1u, rank + 3u)),
-                None: () => level);
-            uint last = rank + (uint)gathered.Count - 1u;
-            Seq<FieldNode<Picture>> masked = mask.Match(
-                Some: plane => gathered + Seq(FieldNode<Picture>.Over(Some(plane)), Selections.Combined(field_operation.product, last, last + 1u)), None: () => gathered);
-            return graph with {
-                Fields = graph.Fields + masked,
-                Followers = graph.Followers + hue.Map(name => FieldFollower.Of<effect_star_field>(rank, name, field_lane.y)).ToSeq()
-                    + Seq(FieldFollower.Of<effect_star_field>(rank + (uint)masked.Count - 1u, number, knots: [new(), new() { at = 1f, value = new Vector4(strength) }])),
-            };
+            return Field.Of(noise with { place = sky.Placement.Laid(extent), drift = noise.drift * new Vector3(s_down, 1f) });
+        }
+
+        FieldControl Clouded(Field noise, Vector2 band, float alignment, float power, Option<Picture> mask, float strength, FieldMember<effect_star_field, float> number) {
+            Field level = noise.Combined(field_operation.above, (band.X + band.Y) / 2f, field_lane.y, softness: band.Y - band.X);
+            float least = 1f - alignment * (1f - stars.Density.Least);
+            Field gathered = stars.Density.Coverage.Filter(_ => stars.Density.IsVarying && alignment > 0f)
+                .Map(body => level * Field.Of(Some(body), scale: 1f - least, offset: least).Combined(field_operation.power, power)).IfNone(level);
+            return FieldControl.Of(number, mask.Map(plane => gathered * plane).IfNone(gathered), FieldAnswer.Straight((0f, 0f), (1f, strength)));
         }
     }
 }

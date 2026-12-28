@@ -1,4 +1,5 @@
 using System.Numerics;
+using Rasm.Editing.Values;
 using Rasm.Imaging;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
@@ -12,7 +13,8 @@ namespace Rasm.Metal.Tests.Pipelines;
 
 public sealed class DistanceFieldTests {
     private static readonly PixelExtent s_extent = PixelExtent.Validated(48, 32).ThrowIfFail();
-    private static readonly Matrix3x2 s_frame = DistanceField.Frame(s_extent, new Vector2(20.3f, 14.6f), Angle.FromDegrees(25d));
+    private static readonly FieldPlacement s_place = new(new UnitPoint(Fraction.Clamped(20.3f / 48f), Fraction.Clamped(14.6f / 32f)), Angle.FromDegrees(25d));
+    private static readonly Matrix3x2 s_frame = s_place.Frame(s_extent);
 
     private static DistanceField Disc(Vector2 center, float radius)
         => new DistanceField.Placed(new DistanceField.Shape(ShapePrimitive.Default with { Kind = ShapeKind.Ellipse }, new Vector2(radius)), center, Angle.Zero);
@@ -21,7 +23,7 @@ public sealed class DistanceFieldTests {
         => point - Enumerable.Range(-12, 25).SelectMany(column => Enumerable.Range(-12, 25).Select(row => column * along + row * up)).MinBy(step => Vector2.Distance(point, middle + step));
 
     private static void Shows(DistanceField field, Func<Vector2, float> expected) {
-        PixelFrame drawn = TestHost.Renderer.Rendered(new Picture.Generated(s_extent, new ProceduralField.Distance(field, s_frame))).Run();
+        PixelFrame drawn = TestHost.Renderer.Rendered(field.Drawn(s_place, s_extent).ThrowIfFail().Measured(s_extent)).Run();
 
         Expect.Close([.. Enumerable.Range(0, s_extent.Width * s_extent.Height)
                 .Select(index => expected(Vector2.Transform(new Vector2((index % s_extent.Width) + 0.5f, (index / s_extent.Width) + 0.5f), s_frame)))],
@@ -53,6 +55,6 @@ public sealed class DistanceFieldTests {
         DistanceField leaf = DistanceField.Shape.Box(new(0.25f, 0.25f));
         DistanceField field = Enumerable.Range(0, 80).Aggregate(leaf, (current, _) => new DistanceField.Joined(leaf, current, ShapeOperation.Difference, 0.01f));
 
-        _ = Expect.FailedReason(TestHost.Renderer.Rendered(new Picture.Generated(s_extent, new ProceduralField.Distance(field, Matrix3x2.Identity))).RunSafe(), ImagingReason.Oversize);
+        _ = Expect.FailedReason(field.Drawn(s_place, s_extent), ImagingReason.Oversize);
     }
 }

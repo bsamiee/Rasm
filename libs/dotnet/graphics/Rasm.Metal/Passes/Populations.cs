@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.Numerics;
-using System.Runtime.InteropServices;
 using Metal;
 using MetalPerformanceShaders;
 using Rasm.ClangSharp;
@@ -30,8 +29,10 @@ public static class Populations {
     internal static Fin<Work> Encode(ProceduralField.PopulationLayer layer, PixelExtent extent)
         => from visits in Visits(layer, 1d / layer.Window.Map(static held => held.Extent).IfNone(extent).ShortSide)
            from outline in layer.Outline.Traverse(static held => DistanceProgram.Of(held.Field, Matrix3x2.CreateScale(s_down))).As()
-           let followed = Seq((Places: Some(layer.Points.Elements), Name: nameof(metal_population_parameters.elements)), (layer.Points.Clusters.Map(static held => held.Places), nameof(metal_population_parameters.clusters)))
-               .Fold(new FieldGraph<Picture> { Time = (float)layer.Points.Elements.Time }, static (graph, row) => row.Places.Fold(graph, (held, places) => Followed(held, places, (int)Marshal.OffsetOf<metal_population_parameters>(row.Name))))
+           let elements = Followed(
+               new FieldGraph { Time = (float)layer.Points.Elements.Time }, layer.Points.Elements, FieldControl.Place(static (ref metal_population_parameters held) => ref held.elements))
+           let followed = layer.Points.Clusters.Fold(elements, static (graph, clusters) =>
+               Followed(graph, clusters.Places, FieldControl.Place(static (ref metal_population_parameters held) => ref held.clusters)))
            from drawn in DrawnEffect.Of(ShaderFunction.EffectPopulationLayer, ShaderFunction.EffectPopulationLayerVaried, bind => Record(layer, outline.Map(static held => held.Header).IfNone(default(metal_field_program_parameters)), plane => bind(plane)), followed,
                DrawnEffect.Inks([.. layer.Colors.Samples, layer.Ink]), layer.Window.Map(held => (extent, held.Extent, held.Origin)), outline.Map(KernelRecord.Walked).IfNone([]))
            select (Work)new Work.Kernel(drawn, [new Picture.Filtered(KernelRecord.Clear, new ImageFilter.Scale(extent, Sampling.Linear))]);
@@ -66,17 +67,11 @@ public static class Populations {
     // --- [FIELDS]
 
     [Description("The graph with what the density, radius, light and pull of a scatter follow, each read at the place of an element. The scatter starts so many bytes into the record")]
-    internal static FieldGraph<Picture> Followed(FieldGraph<Picture> graph, PointScatter places, int start)
-        => Seq(
-                (Number: places.Density, Name: nameof(metal_scatter_parameters.density)), (places.Size, nameof(metal_scatter_parameters.size)),
-                (places.Gain, nameof(metal_scatter_parameters.gain)), (places.Attractor, nameof(metal_scatter_parameters.attractor)))
-            .Filter(static row => row.Number.IsVarying).Fold(graph, (held, row) => row.Number.Coverage.Map(picture => held with {
-                Fields = held.Fields.Add(FieldNode<Picture>.Of(picture, row.Number.Value, row.Number.Least)),
-                Followers = held.Followers.Add(new FieldFollower(new field_control {
-                    field = (uint)held.Fields.Count + 1u, lane = field_lane.x, lanes = 1u, scalar = parameter_scalar.float32, reach = field_reach.element,
-                    offset = (uint)(start + (int)Marshal.OffsetOf<metal_scatter_parameters>(row.Name)), response = new() { blend = field_blend.linear },
-                })),
-            }).IfNone(held));
+    internal static FieldGraph Followed(FieldGraph graph, PointScatter places, int start)
+        => graph.Following(places.Density, static (ref metal_scatter_parameters held) => ref held.density, start, field_reach.element)
+            .Following(places.Size, static (ref metal_scatter_parameters held) => ref held.size, start, field_reach.element)
+            .Following(places.Gain, static (ref metal_scatter_parameters held) => ref held.gain, start, field_reach.element)
+            .Following(places.Attractor, static (ref metal_scatter_parameters held) => ref held.attractor, start, field_reach.element);
 
     // --- [COST]
 

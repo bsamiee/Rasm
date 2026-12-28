@@ -91,7 +91,8 @@ public closed record Defocus : IEffect<Defocus>, IDomains<Defocus> {
                    > 0f => ShapePrimitive.Default.Sized(new Vector2(extent * aspect, extent)),
                    _ => DistanceField.Shape.Box(new Vector2(float.PositiveInfinity, extent)),
                }
-               let blurred = new Picture.Generated(context.Extent, new ProceduralField.Focus(region, context.Frame(placement), feather, power, 1f))
+               from distance in region.Drawn(placement, context.Canvas)
+               let blurred = context.Drawn(distance.Through(FieldAnswer.Curved(share => float.Pow(share, power), feather)))
                select Some(input.Through(lens, radius, share => share.Match(
                    Some: held => blurred.Times(new Picture.Filtered(held, new ImageFilter.Scale(context.Extent, Sampling.Linear))), None: () => blurred)));
     }

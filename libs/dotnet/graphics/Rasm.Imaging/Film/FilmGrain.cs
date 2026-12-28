@@ -7,6 +7,7 @@ using Rasm.Imaging.Effects;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Shading;
 using UnitsNet.Units;
 
 namespace Rasm.Imaging.Film;
@@ -47,13 +48,14 @@ public sealed record FilmGrain(
                    Picture.Of(frame.As(new PixelContent.Values())), frame.Extent, extent.Width * (ScanWidth / FrameWidth)))).As()
                select Some<EffectResult>(new Picture.Positional(input, new PositionalOperation.PictureGrain(new FilmStage { Stock = Stock, CrystalSize = CrystalSize, Development = Development }, FrameWidth / extent.Width, Intensity * Speeds, Chroma, seed) {
                    Origin = origin,
-                   Scan = scores.Map(tile => context.Field(new ProceduralField.Tiled(tile, Matrix3x2.CreateTranslation(origin.X, origin.Y), Some(seed)))),
+                   Scan = scores.Map(tile => context.Drawn(Field.Tiled(tile.Scores, tile.Extent.Point(Vector2.One) / extent.ShortSide,
+                       -new Vector2(seed.Hashed % (uint)tile.Extent.Width, seed.Use(1u).Hashed % (uint)tile.Extent.Height) / extent.ShortSide, field_sampling.nearest))),
                }));
     }
 
-    private static Fin<Picture> NormalScores(Picture scan, PixelExtent extent, double footprint)
+    private static Fin<(Picture Scores, PixelExtent Extent)> NormalScores(Picture scan, PixelExtent extent, double footprint)
         => PixelExtent.Validated(int.CreateSaturating(double.Ceiling(footprint)), int.CreateSaturating(double.Ceiling(extent.Height * footprint / extent.Width)))
-            .Map(Picture (scaled) => new Picture.Filtered(
+            .Map(scaled => (Scores: (Picture)new Picture.Filtered(
                 scaled == extent ? scan : new Picture.Filtered(scan, new ImageFilter.Scale(scaled, footprint < extent.Width ? Sampling.Lanczos : Sampling.Linear)),
-                new ImageFilter.NormalScores()));
+                new ImageFilter.NormalScores()), Extent: scaled));
 }

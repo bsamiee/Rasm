@@ -19,7 +19,7 @@ internal static class Contours {
     [Description("Most a line swells, in widths of its own")]
     private const float MostSwell = 8f;
 
-    private static readonly Seq<field_knot> s_whole = [new(), new() { at = MostSwell, value = new Vector4(MostSwell) }];
+    private static readonly FieldAnswer s_whole = FieldAnswer.Straight((0f, 0f), (MostSwell, MostSwell));
 
     internal static unsafe IO<Unit> Drawn(Target target, ImageFilter.Outlines outlines) {
         Seq<ContourLine> lines = outlines.Lines.Filter(static line => !line.Sources.IsEmpty).Strict();
@@ -85,58 +85,33 @@ internal static class Contours {
             color = Associated(line.Color), width = width, meters = (float)line.World.Map(static across => across.Meters).IfNone(0d), alignment = line.Alignment.Value,
             wobble = line.Wobble.Value, breaks = line.Breaks.Value, spacing = line.Spacing, seed = line.Seed,
         };
-        FieldGraph<Picture> graph = Seq(
-                (Number: line.Alignment, Name: nameof(imaging_contour_line.alignment)), (line.Wobble, nameof(imaging_contour_line.wobble)), (line.Breaks, nameof(imaging_contour_line.breaks)))
-            .Filter(static row => row.Number.IsVarying).Fold(width is 0f ? new FieldGraph<Picture>() : Widened(line, stated), static (held, row) => held with {
-                Fields = held.Fields.Add(FieldNode<Picture>.Over(row.Number.Coverage)),
-                Followers = held.Followers.Add(FieldFollower.Of<imaging_contour_line>((uint)held.Fields.Count + 1u, row.Name, knots: Points(row.Number))),
-            });
-        ReadOnlyMemory<byte> record = MemoryMarshal.AsBytes<imaging_contour_line>([stated]).ToArray();
-        return graph.Fields.IsEmpty ? new FieldChain<Picture>(record, default, []) : graph.Lowered(record);
+        return (width is 0f ? new FieldGraph() : Widened(line, stated))
+            .Following(line.Alignment, static (ref imaging_contour_line held) => ref held.alignment)
+            .Following(line.Wobble, static (ref imaging_contour_line held) => ref held.wobble)
+            .Following(line.Breaks, static (ref imaging_contour_line held) => ref held.breaks)
+            .Lowered(MemoryMarshal.AsBytes<imaging_contour_line>([stated]).ToArray());
     }
 
     [Description("Fields both widths of a line follow: its picture, further shares, the depth of the mark and noise along the line, multiplied where there are several")]
-    private static FieldGraph<Picture> Widened(ContourLine line, imaging_contour_line stated) {
-        Seq<(Func<uint, Seq<FieldNode<Picture>>> Fields, Seq<field_knot> Knots)> shares = [
-            .. (line.Width with { Value = 1f }).Cons(line.Shares).Filter(static share => share.IsVarying).Map(static share => (Read(share), Points(share))),
-            .. Some(line.Taper).Filter(static taper => !taper.IsEmpty).Map(static taper => (Ahead(taper[^1].Depth),
-                taper.Map(static place => new field_knot { at = (float)place.Depth.Meters, value = new Vector4(place.Share) }).Strict())).ToSeq(),
-            .. line.Unevenness.Filter(static held => held.Share > 0f).Map(static held => (Swelling(held.Noise.Field(1f, held.Seed), held.Share), s_whole)).ToSeq(),
+    private static FieldGraph Widened(ContourLine line, imaging_contour_line stated) {
+        Seq<(Field Field, FieldAnswer Answer)> shares = [
+            .. (line.Width with { Value = 1f }).Cons(line.Shares).Choose(static share => share.Followed),
+            .. Some(line.Taper).Filter(static taper => !taper.IsEmpty).Map(static taper => (
+                Field.Of(new field_ramp { past = field_repeat.continued, end = Vector3.UnitZ }).Combined(field_operation.least, (float)taper[^1].Depth.Meters),
+                FieldAnswer.Straight([.. taper.Map(static place => ((float)place.Depth.Meters, place.Share))]))).ToSeq(),
+            .. line.Unevenness.Filter(static held => held.Share > 0f).Map(static held => (Field.Of(held.Noise.Field(1f, held.Seed)) * held.Share + 1f, s_whole)).ToSeq(),
         ];
         return shares switch {
             [] => new(),
-            [var only] => Following(only.Fields(0u), only.Knots),
-            _ => Following(shares.Fold(Seq<FieldNode<Picture>>(), static (held, share) => {
-                Seq<FieldNode<Picture>> read = held + share.Fields((uint)held.Count);
-                Seq<FieldNode<Picture>> answered = read.Add(FieldNode<Picture>.Of(field_kind.value, new field_value()) with {
-                    Followers = [FieldFollower.Of<field_value>((uint)read.Count, nameof(field_value.value), knots: share.Knots)],
-                });
-                return held.IsEmpty ? answered : answered.Add(Selections.Combined(field_operation.product, (uint)held.Count, (uint)answered.Count));
-            }), s_whole),
+            [var only] => Following(only.Field, only.Answer),
+            _ => Following(shares.Tail.Fold(shares[0].Field.Through(shares[0].Answer), static (held, share) => held * share.Field.Through(share.Answer)), s_whole),
         };
 
-        FieldGraph<Picture> Following(Seq<FieldNode<Picture>> fields, Seq<field_knot> knots)
-            => new(fields) {
-                Followers = Seq((Name: nameof(imaging_contour_line.width), Whole: stated.width), (nameof(imaging_contour_line.meters), stated.meters)).Filter(static row => row.Whole > 0f)
-                    .Map(row => FieldFollower.Of<imaging_contour_line>((uint)fields.Count, row.Name, knots: knots.Map(knot => knot with { value = row.Whole * knot.value }).Strict())),
+        FieldGraph Following(Field share, FieldAnswer answer)
+            => new() {
+                Controls = Seq((Whole: stated.width, Control: FieldControl.Of(static (ref imaging_contour_line held) => ref held.width, share)),
+                        (stated.meters, FieldControl.Of(static (ref imaging_contour_line held) => ref held.meters, share))).Filter(static row => row.Whole > 0f)
+                    .Map(row => row.Control with { Answer = answer with { Knots = answer.Knots.Map(knot => knot with { value = row.Whole * knot.value }).Strict() } }).Strict(),
             };
-
-        static Func<uint, Seq<FieldNode<Picture>>> Read(VaryingNumber share) => _ => [FieldNode<Picture>.Over(share.Coverage)];
-
-        static Func<uint, Seq<FieldNode<Picture>>> Ahead(UnitsNet.Length farthest)
-            => first => [
-                FieldNode<Picture>.Of(field_kind.ramp, new field_ramp { past = field_repeat.continued, end = Vector3.UnitZ }),
-                Selections.Combined(field_operation.least, first + 1u, other: (float)farthest.Meters),
-            ];
-
-        static Func<uint, Seq<FieldNode<Picture>>> Swelling(field_noise noise, float share)
-            => first => [
-                FieldNode<Picture>.Of(field_kind.noise, noise), Selections.Combined(field_operation.product, first + 1u, other: share),
-                Selections.Combined(field_operation.sum, first + 2u, other: 1f),
-            ];
     }
-
-    [Description("Answer of a number between its least where the picture is 0 and its whole where the picture is 1")]
-    private static Seq<field_knot> Points(VaryingNumber number)
-        => [new() { value = new Vector4(number.Value * number.Least) }, new() { at = 1f, value = new Vector4(number.Value) }];
 }
