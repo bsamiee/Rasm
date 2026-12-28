@@ -102,7 +102,7 @@ extension Clouds.Deck: @unsafe FieldFollower {
         return deck
     }
 
-    fileprivate var isMoving: Bool { unsafe form.wind != .zero || form.life.growing > 0 || form.life.lasting > 0 || form.edge.boiling > 0 }
+    fileprivate var isMoving: Bool { unsafe form.wind != .zero || form.life.growing > 0 || form.life.lasting > 0 || form.edge.boiling > 0 || members.contains(where: \.isMoving) }
 
     @unsafe fileprivate func record(in arena: RecordArena) -> effect_cloud_deck {
         func rows(_ inks: [effect_cloud_ink]) -> effect_cloud_ink_rows {

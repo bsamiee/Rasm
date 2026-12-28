@@ -113,6 +113,15 @@ public struct FieldMember<Record: BitwiseCopyable>: Sendable {
     }
 
     fileprivate let part: Part
+
+    package var isMoving: Bool {
+        switch (part.member?.content, part.control) {
+        case (.field(let field)?, _): field.isMoving
+        case (.picture(let picture)?, _): picture.isMoving
+        case (.rows?, _), (nil, nil): false
+        case (nil, let control?): control.following.field.isMoving
+        }
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
