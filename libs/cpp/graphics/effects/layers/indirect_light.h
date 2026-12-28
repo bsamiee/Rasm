@@ -43,7 +43,7 @@ typedef struct effect_indirect_light {
 #endif
 } effect_indirect_light;
 
-typedef enum effect_indirect_light_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) effect_indirect_light_role : uint32_t {
     effect_indirect_light_role_scene MEANING("Picture whose bright parts shed light and which receives it"),
     effect_indirect_light_role_sources MEANING("Share of its light each pixel sheds, in red"),
     effect_indirect_light_role_walls MEANING("Share of light each pixel holds back, in red"),

@@ -72,7 +72,7 @@ inline auto material_molten::operator()(const Surface_state held) const -> Surfa
     const Steps<material_molten_waves> count(waves);
     const float slope = steepness * metal::sqrt(2.0F / metal::max(float(count.count), 1.0F));
     const Dual<2> running = fold(count, Dual<2>(0.0F), [&](const uint index, const Dual<2> sum) {
-        const float4 draw = unit_draws(pcg(uint4(index, seed, 0U, 0U)));
+        const float4 draw = unit_draws(index, seed);
         const float2 heading = bearing(direction + turning * (2.0F * draw.x - 1.0F));
         const float number = math_tau / (wavelength * metal::powr(shortening, -(float(index) + draw.y)));
         const float bound = number * capillary;

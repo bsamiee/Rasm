@@ -5,8 +5,6 @@
 #include "graphics/scheduling/status.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "history.h"
-#include "motion.h"
 #ifdef __OBJC__
 #import <Metal/Metal.h>
 #endif
@@ -108,7 +106,7 @@ static_assert(sizeof(reconstruction_guides) == 56U && sizeof(reconstruction_inte
 static_assert(sizeof(reconstruction_frame) == 256U && alignof(reconstruction_frame) == 8U);
 static_assert(sizeof(reconstruction_light) == 96U && alignof(reconstruction_light) == 8U);
 
-// --- [INTERFACE]
+// --- [STREAMS]
 
 typedef struct reconstruction_scaler reconstruction_scaler;
 
@@ -116,53 +114,35 @@ typedef struct reconstruction_light_filter reconstruction_light_filter;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#define RECONSTRUCTION_FRAME_OPERATIONS(OPERATION) \
-    OPERATION(support_read, reconstruction_support, (METAL_OBJECT(MTLDevice) device)) \
-    OPERATION(jitter, \
-        packed_float2, \
-        (uint32_t frame, \
-            metal_grid_origin color MEANING("Pixels the renderer fills"), \
-            metal_grid_origin output MEANING("Pixels of the output. The more it enlarges, the longer the sequence runs before it repeats"))) \
-    OPERATION(scaler_create, scheduling_status, (METAL_OBJECT(MTLDevice) device, reconstruction_scaler* _Nullable* _Nonnull scaler, void* _Nullable* _Nullable error)) \
-    OPERATION(scaler_prepare, \
-        scheduling_status, \
-        (reconstruction_scaler * scaler, \
-            const reconstruction_frame* frame MEANING("Only sizes, formats and the parts present are read"), \
-            reconstruction_commands commands, \
-            void* _Nullable* _Nullable error)) \
-    OPERATION(scaler_encode, \
-        scheduling_status, \
-        (reconstruction_scaler * scaler, \
-            const reconstruction_frame* frame, \
-            METAL_OBJECT(NSObject) commands MEANING("MTLCommandBuffer or MTL4CommandBuffer open for encoding. The call neither commits nor waits"), \
-            void* _Nullable* _Nullable resources MEANING("Receives a retained object that holds all the frame reads and writes, to keep until its commands complete"), \
-            void* _Nullable* _Nullable error)) \
-    OPERATION(scaler_destroy, void, (reconstruction_scaler* _Nullable scaler)) \
-    OPERATION(light_filter_create, scheduling_status, (METAL_OBJECT(MTLDevice) device, reconstruction_light_filter* _Nullable* _Nonnull filter, void* _Nullable* _Nullable error)) \
-    OPERATION(light_filter_encode, \
-        scheduling_status, \
-        (reconstruction_light_filter * filter, const reconstruction_light* light, METAL_OBJECT(MTLCommandBuffer) commands, void* _Nullable* _Nullable resources, void* _Nullable* _Nullable error)) \
-    OPERATION(light_filter_destroy, void, (reconstruction_light_filter* _Nullable filter))
+[[gnu::nothrow]] reconstruction_support reconstruction_support_read(METAL_OBJECT(MTLDevice) device);
 
-RECONSTRUCTION_FRAME_OPERATIONS(RECONSTRUCTION_DECLARATION)
+[[gnu::nothrow]] packed_float2 reconstruction_jitter(uint32_t frame,
+    metal_grid_origin color MEANING("Pixels the renderer fills"),
+    metal_grid_origin output MEANING("Pixels of the output. The more it enlarges, the longer the sequence runs before it repeats"));
 
-#undef RECONSTRUCTION_DECLARATION
+// --- [SCALER]
 
-#define RECONSTRUCTION_OPERATIONS(OPERATION) \
-    RECONSTRUCTION_HISTORY_OPERATIONS(OPERATION) \
-    RECONSTRUCTION_FRAME_OPERATIONS(OPERATION)
+[[gnu::nothrow]] scheduling_status reconstruction_scaler_create(METAL_OBJECT(MTLDevice) device, reconstruction_scaler* _Nullable* _Nonnull scaler, void* _Nullable* _Nullable error);
 
-#define RECONSTRUCTION_MEMBER(name, result, parameters) result(*_Nonnull name) parameters;
+[[gnu::nothrow]] scheduling_status reconstruction_scaler_prepare(
+    reconstruction_scaler* scaler, const reconstruction_frame* frame MEANING("Only sizes, formats and the parts present are read"), reconstruction_commands commands, void* _Nullable* _Nullable error);
 
-typedef struct reconstruction_interface {
-    RECONSTRUCTION_OPERATIONS(RECONSTRUCTION_MEMBER)
-} reconstruction_interface;
+[[gnu::nothrow]] scheduling_status reconstruction_scaler_encode(reconstruction_scaler* scaler,
+    const reconstruction_frame* frame,
+    METAL_OBJECT(NSObject) commands MEANING("MTLCommandBuffer or MTL4CommandBuffer open for encoding. The call neither commits nor waits"),
+    void* _Nullable* _Nullable resources MEANING("Receives a retained object that holds all the frame reads and writes, to keep until its commands complete"),
+    void* _Nullable* _Nullable error);
 
-#undef RECONSTRUCTION_MEMBER
+[[gnu::nothrow]] void reconstruction_scaler_destroy(reconstruction_scaler* _Nullable scaler);
 
-[[gnu::nothrow]] const reconstruction_interface* _Nullable reconstruction_interface_resolve(uint64_t expected_digest);
+// --- [LIGHT_FILTER]
 
-typedef __typeof__(&reconstruction_interface_resolve) reconstruction_interface_resolver;
+[[gnu::nothrow]] scheduling_status reconstruction_light_filter_create(METAL_OBJECT(MTLDevice) device, reconstruction_light_filter* _Nullable* _Nonnull filter, void* _Nullable* _Nullable error);
+
+[[gnu::nothrow]] scheduling_status reconstruction_light_filter_encode(
+    reconstruction_light_filter* filter, const reconstruction_light* light, METAL_OBJECT(MTLCommandBuffer) commands, void* _Nullable* _Nullable resources, void* _Nullable* _Nullable error);
+
+[[gnu::nothrow]] void reconstruction_light_filter_destroy(reconstruction_light_filter* _Nullable filter);
 
 #pragma clang assume_nonnull end
 

@@ -80,7 +80,7 @@ static inline auto face_normal(const float3 across, const float3 down, const flo
     const metal::float3x3 frame = shading::basis(center.normal);
     const float texel = metal::max(metal::max(metal::length(center.across), metal::length(center.down)), FLT_MIN);
     const float stride = metal::clamp(reach / texel, 1.0F, widest);
-    const int2 last = int2(texture_extent(surfaces.positions)) - 1;
+    const int2 last = int2(surfaces.extent()) - 1;
     const Fitted sum = fold(Steps<around>(), Fitted{float3(0.0F), float3(0.0F)}, [&](const uint index, const Fitted held) {
         const float turn = float(index) * (2.0F / float(around));
         const int2 at = int2(pixel) + int2(metal::round(stride * float2(metal::cospi(turn), metal::sinpi(turn))));

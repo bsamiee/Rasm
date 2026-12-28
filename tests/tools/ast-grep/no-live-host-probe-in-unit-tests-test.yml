@@ -1,5 +1,6 @@
 id: no-live-host-probe-in-unit-tests
 valid:
+    - 'public import Testing; func answers() async throws { try await Task.sleep(for: .seconds(3)) }'
     - 'import Testing; @Test func pastes() { let board = NSPasteboard(name: .init("fixture")) }'
     - 'import Testing; @Test func stores() { let defaults = UserDefaults(suiteName: "fixture") }'
     - 'func screen() -> NSScreen? { NSScreen.main }'

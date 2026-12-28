@@ -10,9 +10,9 @@
 #include "coverage.h"
 #include "graphics/imaging/camera/bloom.h"
 #include "graphics/imaging/camera/flares.h"
+#include "graphics/shading/color/spectra.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/color/spectra.h"
 #include "illumination.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -186,7 +186,11 @@ typedef enum __attribute__((flag_enum)) shader_layer_effect_flags : uint32_t {
     shader_layer_effect_flags_satin = 1U << 6U
 } shader_layer_effect_flags;
 
-typedef enum shader_stroke_position : uint32_t { shader_stroke_position_inside = 0U, shader_stroke_position_center = 1U, shader_stroke_position_outside = 2U } shader_stroke_position;
+typedef enum __attribute__((enum_extensibility(closed))) shader_stroke_position : uint32_t {
+    shader_stroke_position_inside = 0U,
+    shader_stroke_position_center = 1U,
+    shader_stroke_position_outside = 2U
+} shader_stroke_position;
 
 typedef struct shader_layer_styles {
     simd_float2 drop_shadow_offset;

@@ -67,9 +67,9 @@ inline auto material_pilling::operator()(const Surface_state held) const -> Surf
 }
 
 inline auto material_folds::operator()(const Surface_state held) const -> Surface_state {
-    const Tooled_relief sample = lines.drawn<material_strand_candidates, Tooled_relief>(straight_guide(held.stock, 0.0F));
-    const Surface_state worn = redyed(held, [&](const float3 own) { return own * (1.0F - wear * metal::saturate(sample.height.value / metal::max(metal::abs(lines.depth), FLT_MIN))); });
-    return worn.raised(sample.height).with<&Surface_state::surface>(roughened(worn.surface, sample.spread, held.stock));
+    const Dual<2> crease = lines.relief(straight_guide(held.stock, 0.0F));
+    const Surface_state worn = redyed(held, [&](const float3 own) { return own * (1.0F - wear * metal::saturate(crease.value / metal::max(metal::abs(lines.depth), FLT_MIN))); });
+    return worn.raised(crease);
 }
 
 #endif

@@ -66,8 +66,8 @@ TEST_CASE("Without a table a surface shows the color of its material, dimmed as 
         const Surface surface{.image = image};
         const auto positions = surface.positions([](float, float) static { return -10.0F; });
         const simd_uint2 second = viewport_identity_packed({.object = 9, .material = 1, .cut = 0});
-        const auto identities =
-            checked(image.gpu.texture(MTLSizeMake(4, 4, 1), MTLPixelFormatRG32Uint, MTLTextureUsageShaderRead, std::as_bytes(std::span{std::vector(16, std::array{second.x, second.y})})));
+        const std::vector packed(16, std::array{second.x, second.y});
+        const auto identities = checked(image.gpu.texture(MTLSizeMake(4, 4, 1), MTLPixelFormatRG32Uint, MTLTextureUsageShaderRead, std::as_bytes(std::span{packed})));
         const std::array<std::array<float, 4>, 2> colors{{{1, 0, 0, 1}, {0.2F, 0.4F, 0.8F, 0.5F}}};
         const auto shown = [&](packed_float2 range) {
             const viewport_tone_table settings{

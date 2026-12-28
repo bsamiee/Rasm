@@ -22,8 +22,8 @@ struct VectorRecords: Sendable {
 
     mutating func append(points: [SIMD2<Float>], contours spans: [(count: UInt32, closed: Bool)]) -> UInt32 {
         let first = UInt32(curves.count)
-        contours += spans.reductions(vector_contour(first_curve: first, curve_count: 0, closed: 0, length: 0)) { previous, span in
-            vector_contour(first_curve: previous.first_curve + previous.curve_count, curve_count: span.count, closed: span.closed ? 1 : 0, length: 0)
+        contours += spans.reductions(vector_contour(first_curve: first, curve_count: 0, closed: 0)) { previous, span in
+            vector_contour(first_curve: previous.first_curve + previous.curve_count, curve_count: span.count, closed: span.closed ? 1 : 0)
         }.dropFirst()
         curves += points.chunks(ofCount: 4).map { vector_curve(from: $0[$0.startIndex], startControl: $0[$0.startIndex + 1], endControl: $0[$0.startIndex + 2], to: $0[$0.startIndex + 3]) }
         return first
@@ -50,24 +50,39 @@ struct VectorRecords: Sendable {
 }
 
 final class VectorArrangement: Sendable {
+    let spans: [vector_span]
     let placements: [vector_placement]
+    let placedSpans: [vector_span]
     let storage: vector_storage
+    let mostPieces: UInt32
     let deepest: UInt32
 
     init(view: vector_view, records: VectorRecords) {
+        let (curves, contours) = (UInt32(records.curves.count), UInt32(records.contours.count))
+        let spans = unsafe [vector_span](unsafeUninitializedCapacity: records.curves.count) { buffer, count in
+            unsafe vector_paths_measure(records.curves, curves, records.contours, contours, 0, matrix_identity_float3x3, buffer.baseAddress)
+            count = records.curves.count
+        }
         var storage = vector_storage()
         let placements = unsafe [vector_placement](unsafeUninitializedCapacity: records.shapes.count) { buffer, count in
             records.shapes.withUnsafeBufferPointer { shapes in
                 records.strokes.withUnsafeBufferPointer { strokes in
-                    records.dashes.withUnsafeBufferPointer { dashes in
-                        storage = shapes.indices.reduce(vector_storage()) { before, index in
-                            unsafe vector_arranged(view, shapes.baseAddress, strokes.baseAddress, dashes.baseAddress, buffer.baseAddress, before, UInt32(index))
-                        }
+                    storage = shapes.indices.reduce(vector_storage()) { before, index in
+                        unsafe vector_arranged(view, shapes.baseAddress, strokes.baseAddress, buffer.baseAddress, before, UInt32(index))
                     }
                 }
             }
             count = records.shapes.count
         }
+        let isDrawable = vector_drawable(view, storage)
+        var mostPieces: UInt32 = 0
+        placedSpans =
+            isDrawable
+            ? unsafe [vector_span](unsafeUninitializedCapacity: Int(storage.spans)) { buffer, count in
+                mostPieces = unsafe vector_placed_measure(
+                    view, records.shapes, records.strokes, records.dashes, placements, records.curves, curves, records.contours, contours, spans, buffer.baseAddress)
+                count = Int(storage.spans)
+            } : []
         func depth() -> UInt32 {
             let grid = view.tileGrid
             var changes = [UInt32](repeating: 0, count: (Int(grid.x) + 1) * (Int(grid.y) + 1))
@@ -81,12 +96,14 @@ final class VectorArrangement: Sendable {
         deepest =
             switch storage.references {
             case 0: 0
-            case _ where !vector_drawable(view, storage): 0
+            case _ where !isDrawable: 0
             case _ where visible.dropFirst().isEmpty: 1
             default: depth()
             }
+        self.spans = spans
         self.placements = placements
         self.storage = storage
+        self.mostPieces = mostPieces
     }
 }
 
@@ -96,8 +113,6 @@ private struct Outline: Hashable, Sendable {
     let extent: SIMD2<Float>
     let points: [SIMD2<Float>]
     let contours: [Contour]
-
-    var longestCurve: Float { points.chunks(ofCount: 4).lazy.map { curve in curve.adjacentPairs().reduce(0) { way, leg in way + simd_distance(leg.0, leg.1) } }.max() ?? 0 }
 }
 
 private struct PreparedGeometry: Sendable {
@@ -175,22 +190,21 @@ public final class VectorScene: Sendable {
     ) {
         let viewport = SIMD2(max(width, 1), max(height, 1))
         let prepared = PreparedPath.prepared(paths, configuration: configuration)
-        let built = prepared.reduce(into: (records: VectorRecords(), offsets: [Outline: (first: UInt32, longest: Float)]())) { scene, item in
-            func intern(_ outline: Outline) -> (first: UInt32, longest: Float) {
+        let built = prepared.reduce(into: (records: VectorRecords(), offsets: [Outline: UInt32]())) { scene, item in
+            func intern(_ outline: Outline) -> UInt32 {
                 switch scene.offsets[outline] {
                 case let offset?: return offset
                 case nil:
-                    let offset = (first: scene.records.append(points: outline.points, contours: outline.contours.map { ($0.count, $0.closed) }), longest: outline.longestCurve)
+                    let offset = scene.records.append(points: outline.points, contours: outline.contours.map { ($0.count, $0.closed) })
                     scene.offsets[outline] = offset
                     return offset
                 }
             }
             func shape(_ geometry: PreparedGeometry, stroke: UInt32 = vector_shape.absent, paint: UInt32, rule: vector_fill_rule) -> vector_shape {
-                let outline = intern(geometry.outline)
-                return vector_shape(
-                    transform: .init(rows: (SIMD2(1, 0), SIMD2(0, 1), geometry.origin)), bounds: SIMD4(lowHalf: .zero, highHalf: geometry.outline.extent), longest_curve: outline.longest,
-                    first_curve: outline.first, curve_count: UInt32(geometry.outline.points.count / 4), stroke: stroke, paint: paint, mask: vector_shape.absent, over: vector_shape.absent,
-                    fill_rule: rule, blend_mode: 0, drawn: 0)
+                vector_shape(
+                    transform: .init(rows: (SIMD2(1, 0), SIMD2(0, 1), geometry.origin)), bounds: SIMD4(lowHalf: .zero, highHalf: geometry.outline.extent), first_curve: intern(geometry.outline),
+                    curve_count: UInt32(geometry.outline.points.count / 4), stroke: stroke, paint: paint, mask: vector_shape.absent, over: vector_shape.absent, fill_rule: rule, blend_mode: 0,
+                    drawn: 0)
             }
             let path = item.path
             let masks = zip(path.clips, item.clips).reduce(vector_shape.absent) { next, clip in

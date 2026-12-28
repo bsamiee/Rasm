@@ -1,0 +1,49 @@
+{
+    "material_strands": {
+        "crazes": {
+            "source": "Crazes 400 to 500 um long and about 1 um wide, Polymers 15(6) 1375. Longer ones assumed",
+            "length": 0.00045,
+            "length_spread": 3.0,
+            "width": 2e-6,
+            "width_spread": 1.0,
+            "depth": -1e-6,
+            "depth_spread": 1.0,
+            "curvature_spread": 40.0,
+            "orientation_spread": 0.18,
+            "density": 0.09,
+            "density_spread": 1.5,
+            "taper": 1.0,
+            "seed": 42
+        },
+        "ozone_cracks": { "source": "Assumed", "length": 0.0035, "length_spread": 1.5, "width": 9e-5, "width_spread": 1.0, "depth": -6e-5, "depth_spread": 1.0, "curvature_spread": 60.0, "orientation_spread": 0.3, "density": 0.06, "density_spread": 1.5, "taper": 1.0, "seed": 43 }
+    },
+    "material_stress_whitening": {
+        "handling": { "source": "Yield strain and strength of whitening assumed", "marks": { "share": 0.012, "size": 0.035, "least": 0.15, "abundance": 1.0, "depth": 0.05, "spread": 0.8, "easing": 2.0, "seed": 1 } },
+        "polystyrene": { "base": "handling", "wall": 0.0025, "yield_strain": 0.02, "scattering": 4.0 },
+        "polypropylene": { "base": "handling", "wall": 0.0025, "yield_strain": 0.05, "scattering": 2.0 }
+    },
+    "material_photoaging": {
+        "window_sill": { "source": "Yellowing fast at first and then slow for months, Polymer Degradation and Stability S0141391004000722. Rates assumed", "exposure": 14.0, "holding": 8.0, "yellowing": 0.035, "chalking": 0.02, "sheltering": 0.6 },
+        "garden": { "source": "Rates assumed", "exposure": 9.0, "holding": 3.0, "yellowing": 0.012, "chalking": 0.16, "sheltering": 0.5 },
+        "skylight": { "source": "Rates assumed", "exposure": 16.0, "holding": 6.0, "yellowing": 0.012, "crazes": "crazes", "direction": 0.7, "glinting": 5.0 },
+        "sidewalk": { "source": "Rates assumed", "exposure": 7.0, "holding": 3.0, "yellowing": 0.01, "chalking": 0.06, "crazes": "ozone_cracks", "direction": 1.5708 }
+    },
+    "material_scratches": {
+        "nicks": {
+            "strokes": { "length": 0.006, "length_spread": 0.9, "width": 8e-5, "width_spread": 1.6, "depth": -5e-6, "depth_spread": 1.6, "curvature_spread": 90.0, "orientation_spread": 3.1416, "density": 0.0008, "density_spread": 1.0, "taper": 0.8, "displaced": 0.4, "seed": 1 },
+            "splinters": [0.6, 0.6, 0.6],
+            "filling": 0.2
+        },
+        "hairlines": { "strokes": { "length": 0.012, "length_spread": 0.8, "width": 1.6e-5, "width_spread": 1.0, "depth": -9e-7, "depth_spread": 1.0, "curvature_spread": 8.0, "orientation_spread": 0.08, "density": 0.004, "density_spread": 4.0, "taper": 1.0, "displaced": 0.3, "seed": 2 }, "direction": 0.9 }
+    },
+    "material_bloom": {
+        "rubbed": { "color": [0.6, 0.6, 0.6], "hiding": 0.04, "roughness": 0.38, "cover": 0.35, "patch": 0.035, "contrast": 0.8, "seed": 1 },
+        "wax": { "color": [0.3, 0.29, 0.26], "hiding": 0.6, "roughness": 0.75, "cover": 0.05, "patch": 0.08, "contrast": 1.0, "seed": 2 },
+        "sulfur": { "color": [0.42, 0.39, 0.25], "hiding": 0.7, "roughness": 0.9, "cover": 0.05, "patch": 0.1, "contrast": 1.0, "seed": 3 },
+        "antiozonant": { "source": "Color assumed", "color": [0.085, 0.052, 0.028], "hiding": 0.55, "roughness": 0.5, "cover": 0.35, "patch": 0.06, "contrast": 0.8, "seed": 4 }
+    },
+    "material_abrasion": {
+        "handled": { "source": "Assumed", "passes": [{ "wear": 2e-6, "grit": 1500.0, "hardness": 0.35, "bridging": 0.002, "pad": 0.035, "unevenness": 0.6, "seed": 8 }], "load": 1.0 },
+        "sanded_layers": { "source": "Assumed", "passes": [{ "cut": 4e-5, "grit": 220.0, "hardness": 0.95, "bridging": 0.01, "seed": 9 }], "load": 1.0 }
+    }
+}

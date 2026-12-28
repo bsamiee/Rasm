@@ -41,7 +41,7 @@ using scheduling::within;
 struct Listed {
     Resource ranked;
     Resource entries;
-    Resource ranges;
+    Resource starts;
 };
 
 struct Tiles {
@@ -87,17 +87,14 @@ auto listed(Plan& plan, const effect_sprites& drawing, const Tiles& tiles, Resou
     const auto shown = grouped(plan, drawing.capacity, scheduling_group_threads, visible);
     const auto crossings =
         plan.run(shown.over({.function = "effect_sprites_crossings"}), counts(drawing.capacity), counting({.resources = {sprites, ranked}, .records = settings}, drawing.capacity, visible));
-    const auto starts = scheduling::summed(plan, crossings, drawing.capacity, visible);
+    const auto firsts = scheduling::summed(plan, crossings, drawing.capacity, visible);
     const auto most = drawing.capacity * drawing.tiles;
     const auto unordered = plan.run(shown.over({.function = "effect_sprites_list"}),
         std::array{pairs(most), buffer(sizeof(std::uint32_t))},
-        counting({.resources = {sprites, ranked, starts}, .records = settings}, drawing.capacity, visible));
+        counting({.resources = {sprites, ranked, firsts}, .records = settings}, drawing.capacity, visible));
     const auto total = unordered[1];
-    const auto entries =
-        scheduling::sorted(plan, unordered[0], {.capacity = most, .first = 0U, .last = std::max(static_cast<std::uint32_t>(std::bit_width(tiles.every - 1U)), 1U), .descending = 0U}, total);
-    const auto ranges = plan.scratch(buffer(std::uint64_t{tiles.every} * 2U * sizeof(std::uint32_t), true));
-    plan.update(grouped(plan, most, scheduling_group_threads, total).over({.function = "effect_sprites_ranges"}), ranges, counting({.resources = {entries}}, most, total));
-    return {.ranked = ranked, .entries = entries, .ranges = ranges};
+    const auto [starts, entries] = scheduling::indexed(plan, unordered[0], {.capacity = most, .buckets = tiles.every}, total);
+    return {.ranked = ranked, .entries = entries, .starts = starts};
 }
 
 auto planned(const effect_sprites& drawing, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
@@ -112,7 +109,7 @@ auto planned(const effect_sprites& drawing, const scheduling_request& request) -
         const auto scene = supplied(effect_sprites_role_scene);
         const auto depth = supplied(effect_sprites_role_depth);
         const auto pictures = plan.supplied(effect_sprites_role_pictures, {.kind = scheduling_resource_kind_planes});
-        const auto [ranked, entries, ranges] = listed(plan, drawing, tiles, sprites, count, depth);
+        const auto [ranked, entries, starts] = listed(plan, drawing, tiles, sprites, count, depth);
         const std::array targets{
             plan.result(effect_sprites_role_picture, picture(scheduling_format_rgba16_float)),
             wanted(effect_sprites_role_nearest, scheduling_format_r32_float),
@@ -136,7 +133,7 @@ auto planned(const effect_sprites& drawing, const scheduling_request& request) -
             std::ranges::for_each(std::array{scene, depth, pictures}, [&](Resource read) { bind(read, scheduling_access_read); });
             bind(waiting, scheduling_access_written);
             bind(next, scheduling_access_updated);
-            std::ranges::for_each(std::array{sprites, ranked, entries, ranges}, [&](Resource read) { bind(read, scheduling_access_read); });
+            std::ranges::for_each(std::array{sprites, ranked, entries, starts}, [&](Resource read) { bind(read, scheduling_access_read); });
             std::ranges::for_each(std::views::repeat(resumed, resumes ? 1 : 0), [&](Resource read) { bind(read, scheduling_access_read); });
             std::ranges::for_each(std::views::repeat(waits, resumes ? 1 : 0), [&](Resource read) { bind(read, scheduling_access_read); });
             const std::vector begun{Record{}, Record{tiles.finest}, Record{grid}, Record{drawing}};

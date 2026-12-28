@@ -2,9 +2,9 @@
 
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "halftones.h"
 #include "inks.h"
 #include "press.h"
-#include "screens.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
@@ -16,7 +16,7 @@
 
 // --- [PLATES]
 
-typedef enum Plate_source : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) Plate_source : uint32_t {
     plate_source_color MEANING("Solved from the colors of the picture"),
     plate_source_inks MEANING("Wherever a plate solved from color prints, for an underbase or a varnish over the inks"),
     plate_source_artwork MEANING("Its channel of the artwork, for a spot varnish, a foil or a die"),
@@ -129,9 +129,16 @@ static inline auto screen_bend(const metal::texture2d<float, metal::access::samp
         const auto shift = [&](const float2 offset) { return bends.sample(smooth, (point + offset) / size + 0.5F).xy; };
         const float2 across = (shift(float2(step.x, 0.0F)) - shift(float2(-step.x, 0.0F))) / (2.0F * step.x);
         const float2 down = (shift(float2(0.0F, step.y)) - shift(float2(0.0F, -step.y))) / (2.0F * step.y);
-        return Screen_bend{shift(float2(0.0F)), metal::float2x2(float2(across.x, down.x), float2(across.y, down.y))};
+        return Screen_bend{shift(float2(0.0F)), metal::float2x2(float2(across.x, down.x), float2(across.y, down.y)), {}};
     };
-    return metal::is_null_texture(bends) ? Screen_bend{float2(0.0F), metal::float2x2(0.0F)} : bent();
+    return metal::is_null_texture(bends) ? Screen_bend{float2(0.0F), metal::float2x2(0.0F), {}} : bent();
+}
+
+template <typename Fields>
+static inline auto screen_rows(const Print_screen screen, const Fields stripes, const Fields waves, const float2 size, const float2 point) -> Solved_rows {
+    const uint field = metal::min(screen.field, uint(screen_tile_fields) - 1U);
+    return screen.layout == screen_layout_form && !metal::is_null_texture(stripes[field]) ? solved_rows(stripes[field], waves[field], point / size + 0.5F, 1.0F / size, screen.lattice.stagger)
+                                                                                          : Solved_rows{};
 }
 
 template <typename Table, typename Tone>
@@ -151,7 +158,7 @@ static inline auto exposed_edge(
     };
     const Plate_tone held = screen.tool > 0.5F * texel ? rounded() : Plate_tone{laid(point), float2(0.0F)};
     const auto order = [&](const Screen_place place) { return tile_order(thresholds, index, screen, place); };
-    return screened_edge(screen, order, point, held, texel, field, {bend.shift * screen.bend, bend.rates * screen.bend});
+    return screened_edge(screen, order, point, held, texel, field, {bend.shift * screen.bend, bend.rates * screen.bend, bend.rows});
 }
 
 #endif

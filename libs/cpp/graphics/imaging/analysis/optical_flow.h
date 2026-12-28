@@ -21,7 +21,7 @@ enum { imaging_flow_most_steps = 32, imaging_flow_most_tile = 64 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Imaging_flow_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) Imaging_flow_role : uint32_t {
     imaging_flow_role_first MEANING("The earlier picture, in linear light"),
     imaging_flow_role_second MEANING("The later picture"),
     imaging_flow_role_forward MEANING("Pixels from each point of the first picture to its place in the second, with confidence in the third lane, below 0 all over past a cut"),

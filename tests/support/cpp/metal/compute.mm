@@ -726,7 +726,7 @@ auto encode_render(id<MTL4CommandBuffer> _Nonnull command_buffer,
             retained_objects.push_back(draw.depth_stencil_state);
             [encoder setRenderPipelineState:compiled.pipeline];
             [encoder setDepthStencilState:draw.depth_stencil_state];
-            [encoder drawPrimitives:draw.primitive vertexStart:0U vertexCount:draw.vertex_count instanceCount:draw.instance_count];
+            [encoder drawPrimitives:draw.primitive vertexStart:0U vertexCount:draw.vertex_count instanceCount:draw.instance_count baseInstance:draw.base_instance];
         });
         std::ranges::for_each(start, [&](NSUInteger slot) {
             std::ranges::for_each(std::views::indices(marks.size()), [&](std::size_t at) {

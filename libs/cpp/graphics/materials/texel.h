@@ -9,18 +9,34 @@
 #ifdef __cplusplus
 #define CHANNEL(source, lanes)
 #define COLORED
+#define SOURCES(...)
 #define TRANSFORM(transform)
 #define EXCHANGE(first, last)
 #define EXCHANGED
 #define STORED(member)
 #else
 #define COLORED ANNOTATED("colored", 1)
+#define SOURCES(...) ANNOTATED("sources", __VA_ARGS__)
 #define TRANSFORM(transform) ANNOTATED("transform", material_transform_##transform)
 #define EXCHANGE(first, last) ANNOTATED("exchange", first, last)
 #define EXCHANGED ANNOTATED("exchanged", 1)
 #define CHANNEL(source, lanes) ANNOTATED("channel", source, lanes)
 #define STORED(member) CHANNEL(__builtin_offsetof(material_texel, member) / sizeof(float), sizeof(((material_texel*)nullptr)->member) / sizeof(uint32_t))
 #endif
+
+#define COLOR_SOURCES material_property_base, material_property_conductor, material_property_conductor_weight, material_property_geometry_opacity
+#define GEOMETRY_NORMAL_SOURCES material_property_slope
+#define GEOMETRY_COAT_NORMAL_SOURCES material_property_coat_slope
+#define RESOLVED_ROUGHNESS_SOURCES material_property_specular_roughness, material_property_slope_variance
+#define COAT_RESOLVED_ROUGHNESS_SOURCES material_property_coat_roughness, material_property_coat_slope_variance
+#define HAZE_RESOLVED_ROUGHNESS_SOURCES material_property_haze_roughness, material_property_slope_variance
+#define DIRECTION_SOURCES material_property_specular_roughness, material_property_anisotropy, material_property_slope_variance, material_property_slope_covariance
+#define COAT_DIRECTION_SOURCES material_property_coat_roughness, material_property_coat_anisotropy, material_property_coat_slope_variance, material_property_coat_slope_covariance
+#define HAZE_DIRECTION_SOURCES material_property_haze_roughness, material_property_haze_anisotropy, material_property_slope_variance, material_property_slope_covariance
+#define JOINED_ROUGHNESS_SOURCES material_property_specular_roughness, material_property_haze_roughness, material_property_haze, material_property_slope_variance
+#define JOINED_DIRECTION_SOURCES \
+    material_property_specular_roughness, material_property_anisotropy, material_property_haze_roughness, material_property_haze_anisotropy, material_property_haze, material_property_slope_variance, \
+        material_property_slope_covariance
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -263,21 +279,28 @@ typedef enum material_property : uint32_t {
 
     // --- [DERIVED]
 
-    material_property_color CHANNEL(material_property_base, 4U) COLORED PARAMETER(parameter_unit_one, 0.0F, 1.1F, "Color of the body and the metal together, linear Rec.709, and opacity") = 156U,
-    material_property_geometry_normal CHANNEL(material_property_sky, 3U) TRANSFORM(direction_up)
+    material_property_color CHANNEL(material_property_base, 4U) SOURCES(COLOR_SOURCES)
+        COLORED PARAMETER(parameter_unit_one, 0.0F, 1.1F, "Color of the body and the metal together, linear Rec.709, and opacity") = 156U,
+    material_property_geometry_normal CHANNEL(material_property_sky, 3U) SOURCES(GEOMETRY_NORMAL_SOURCES) TRANSFORM(direction_up)
         EXCHANGED PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Direction the substance faces, x to the right and y up") = 160U,
-    material_property_geometry_coat_normal CHANNEL(material_property_sky, 3U) TRANSFORM(direction_up)
+    material_property_geometry_coat_normal CHANNEL(material_property_sky, 3U) SOURCES(GEOMETRY_COAT_NORMAL_SOURCES) TRANSFORM(direction_up)
         EXCHANGED PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Direction the outermost surface faces, x to the right and y up") = 164U,
-    material_property_resolved_roughness CHANNEL(material_property_specular_roughness, 1U) PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness with the relief a texel hides") = 168U,
-    material_property_coat_resolved_roughness CHANNEL(material_property_coat_roughness, 1U) PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the coat with the relief a texel hides") = 172U,
-    material_property_haze_resolved_roughness CHANNEL(material_property_haze_roughness, 1U)
+    material_property_resolved_roughness CHANNEL(material_property_specular_roughness, 1U) SOURCES(RESOLVED_ROUGHNESS_SOURCES)
+        PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness with the relief a texel hides") = 168U,
+    material_property_coat_resolved_roughness CHANNEL(material_property_coat_roughness, 1U) SOURCES(COAT_RESOLVED_ROUGHNESS_SOURCES)
+        PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the coat with the relief a texel hides") = 172U,
+    material_property_haze_resolved_roughness CHANNEL(material_property_haze_roughness, 1U) SOURCES(HAZE_RESOLVED_ROUGHNESS_SOURCES)
         PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the second highlight with the relief a texel hides") = 176U,
-    material_property_direction CHANNEL(material_property_anisotropy, 2U) TRANSFORM(axis)
+    material_property_direction CHANNEL(material_property_anisotropy, 2U) SOURCES(DIRECTION_SOURCES) TRANSFORM(axis)
         PARAMETER(parameter_unit_one, -1.5707964F, 1.5707964F, "Strength of the anisotropy and its angle in radians, y up, with the relief a texel hides") = 180U,
-    material_property_coat_direction CHANNEL(material_property_coat_anisotropy, 2U) TRANSFORM(axis)
+    material_property_coat_direction CHANNEL(material_property_coat_anisotropy, 2U) SOURCES(COAT_DIRECTION_SOURCES) TRANSFORM(axis)
         PARAMETER(parameter_unit_one, -1.5707964F, 1.5707964F, "Strength of the anisotropy of the coat and its angle in radians, y up, with the relief a texel hides") = 184U,
-    material_property_haze_direction CHANNEL(material_property_haze_anisotropy, 2U) TRANSFORM(axis)
-        PARAMETER(parameter_unit_one, -1.5707964F, 1.5707964F, "Strength of the anisotropy of the second highlight and its angle in radians, y up, with the relief a texel hides") = 188U
+    material_property_haze_direction CHANNEL(material_property_haze_anisotropy, 2U) SOURCES(HAZE_DIRECTION_SOURCES) TRANSFORM(axis)
+        PARAMETER(parameter_unit_one, -1.5707964F, 1.5707964F, "Strength of the anisotropy of the second highlight and its angle in radians, y up, with the relief a texel hides") = 188U,
+    material_property_joined_roughness CHANNEL(material_property_specular_roughness, 1U) SOURCES(JOINED_ROUGHNESS_SOURCES)
+        PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of one highlight that stands for both, with the relief a texel hides, for a reader that has one") = 192U,
+    material_property_joined_direction CHANNEL(material_property_anisotropy, 2U) SOURCES(JOINED_DIRECTION_SOURCES) TRANSFORM(axis)
+        PARAMETER(parameter_unit_one, -1.5707964F, 1.5707964F, "Strength of the anisotropy of that one highlight and its angle in radians, y up") = 196U
 } material_property;
 
 static_assert(sizeof(material_texel) == 624U && alignof(material_texel) == 16U);
@@ -289,7 +312,7 @@ enum { material_texel_rows = sizeof(material_texel) / sizeof(packed_float4) };
 static_assert(material_texel_rows * sizeof(packed_float4) == sizeof(material_texel));
 static_assert(material_texel_rows <= sizeof(uint64_t) * 8U);
 static_assert(material_property_constituent - material_property_element == 12U && material_property_part - material_property_element == 14U);
-static_assert(material_property_color == sizeof(material_texel) / sizeof(float) && material_property_haze_direction - material_property_color == 32U);
+static_assert(material_property_color == sizeof(material_texel) / sizeof(float) && material_property_joined_direction - material_property_color == 40U);
 static_assert(sizeof(material_survey) == sizeof(material_texel) + 16U && __builtin_offsetof(material_survey, varying) == sizeof(material_texel));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -319,6 +342,15 @@ static inline material_highlight material_highlight_resolved(const material_high
     return resolved;
 }
 
+static inline material_highlight material_highlight_joined(const material_highlight first, const material_highlight second, const float second_share) {
+    const float own = (1.0F - second_share) * first.roughness * first.roughness * (first.roughness * first.roughness);
+    const float other = second_share * second.roughness * second.roughness * (second.roughness * second.roughness);
+    const float power = own + other;
+    const float share = power > 0.0F ? 1.0F / power : 0.0F;
+    const material_highlight joined = {__builtin_sqrtf(__builtin_sqrtf(power)), {(own * first.moment.x + other * second.moment.x) * share, (own * first.moment.y + other * second.moment.y) * share}};
+    return joined;
+}
+
 static inline packed_float2 material_moment_direction(const packed_float2 moment) {
     const float length = __builtin_sqrtf(moment.x * moment.x + moment.y * moment.y);
     const float strength = length < 1.0F ? length : 1.0F;
@@ -342,15 +374,17 @@ static constexpr auto material_stored_rows(Properties... properties) -> uint64_t
 }
 
 static constexpr uint64_t material_derived_rows[]{
-    material_stored_rows(material_property_base, material_property_conductor, material_property_conductor_weight, material_property_geometry_opacity),
-    material_stored_rows(material_property_slope),
-    material_stored_rows(material_property_coat_slope),
-    material_stored_rows(material_property_specular_roughness, material_property_slope_variance),
-    material_stored_rows(material_property_coat_roughness, material_property_coat_slope_variance),
-    material_stored_rows(material_property_haze_roughness, material_property_slope_variance),
-    material_stored_rows(material_property_specular_roughness, material_property_anisotropy, material_property_slope_variance, material_property_slope_covariance),
-    material_stored_rows(material_property_coat_roughness, material_property_coat_anisotropy, material_property_coat_slope_variance, material_property_coat_slope_covariance),
-    material_stored_rows(material_property_haze_roughness, material_property_haze_anisotropy, material_property_slope_variance, material_property_slope_covariance)
+    material_stored_rows(COLOR_SOURCES),
+    material_stored_rows(GEOMETRY_NORMAL_SOURCES),
+    material_stored_rows(GEOMETRY_COAT_NORMAL_SOURCES),
+    material_stored_rows(RESOLVED_ROUGHNESS_SOURCES),
+    material_stored_rows(COAT_RESOLVED_ROUGHNESS_SOURCES),
+    material_stored_rows(HAZE_RESOLVED_ROUGHNESS_SOURCES),
+    material_stored_rows(DIRECTION_SOURCES),
+    material_stored_rows(COAT_DIRECTION_SOURCES),
+    material_stored_rows(HAZE_DIRECTION_SOURCES),
+    material_stored_rows(JOINED_ROUGHNESS_SOURCES),
+    material_stored_rows(JOINED_DIRECTION_SOURCES)
 };
 
 static constexpr auto material_property_rows(material_property property) -> uint64_t {
@@ -397,34 +431,44 @@ static inline auto property_value(const Row row, const uint property) -> float4 
         return float4(lane(0U), lane(1U), lane(2U), lane(3U));
     };
     const auto normal = [&](const uint slope) { return float4(float3(material_slope_normal(packed_float2(held(slope).xy))), 0.0F); };
-    const auto resolved = [&](const uint roughness, const uint variance) {
-        const material_highlight own{held(roughness).x, packed_float2(0.0F)};
+    const auto highlight = [&](const uint roughness, const uint moment) { return material_highlight{held(roughness).x, packed_float2(held(moment).xy)}; };
+    const auto roughened = [&](const material_highlight own, const uint variance) {
         return float4(material_highlight_resolved(own, held(variance).x, packed_float2(0.0F)).roughness, 0.0F, 0.0F, 0.0F);
     };
-    const auto direction = [&](const uint roughness, const uint moment, const uint variance, const uint covariance) {
-        const material_highlight own{held(roughness).x, packed_float2(held(moment).xy)};
+    const auto directed = [&](const material_highlight own, const uint variance, const uint covariance) {
         const auto found = material_highlight_resolved(own, held(variance).x, packed_float2(held(covariance).xy));
         return float4(float2(material_moment_direction(found.moment)), 0.0F, 0.0F);
     };
+    const auto core = [&] { return highlight(material_property_specular_roughness, material_property_anisotropy); };
+    const auto coat = [&] { return highlight(material_property_coat_roughness, material_property_coat_anisotropy); };
+    const auto broad = [&] { return highlight(material_property_haze_roughness, material_property_haze_anisotropy); };
+    const auto joined = [&] {
+        const float4 haze = held(material_property_haze);
+        return material_highlight_joined(core(), broad(), haze.a * metal::dot(haze.rgb, float3(1.0F / 3.0F)));
+    };
     switch (property) {
     case material_property_color:
-        return float4(surface_color(held(material_property_base), held(material_property_conductor), held(material_property_conductor_weight).x), held(material_property_geometry_opacity).x);
+        return float4(float3(surface_color(held(material_property_base), held(material_property_conductor), held(material_property_conductor_weight).x)), held(material_property_geometry_opacity).x);
     case material_property_geometry_normal:
         return normal(material_property_slope);
     case material_property_geometry_coat_normal:
         return normal(material_property_coat_slope);
     case material_property_resolved_roughness:
-        return resolved(material_property_specular_roughness, material_property_slope_variance);
+        return roughened(core(), material_property_slope_variance);
     case material_property_coat_resolved_roughness:
-        return resolved(material_property_coat_roughness, material_property_coat_slope_variance);
+        return roughened(coat(), material_property_coat_slope_variance);
     case material_property_haze_resolved_roughness:
-        return resolved(material_property_haze_roughness, material_property_slope_variance);
+        return roughened(broad(), material_property_slope_variance);
     case material_property_direction:
-        return direction(material_property_specular_roughness, material_property_anisotropy, material_property_slope_variance, material_property_slope_covariance);
+        return directed(core(), material_property_slope_variance, material_property_slope_covariance);
     case material_property_coat_direction:
-        return direction(material_property_coat_roughness, material_property_coat_anisotropy, material_property_coat_slope_variance, material_property_coat_slope_covariance);
+        return directed(coat(), material_property_coat_slope_variance, material_property_coat_slope_covariance);
     case material_property_haze_direction:
-        return direction(material_property_haze_roughness, material_property_haze_anisotropy, material_property_slope_variance, material_property_slope_covariance);
+        return directed(broad(), material_property_slope_variance, material_property_slope_covariance);
+    case material_property_joined_roughness:
+        return roughened(joined(), material_property_slope_variance);
+    case material_property_joined_direction:
+        return directed(joined(), material_property_slope_variance, material_property_slope_covariance);
     }
     return held(property);
 }

@@ -147,7 +147,7 @@ struct Dither {
         case shader_threshold_dispersed:
             return float3(dispersed_threshold(pixel + shift, record.doublings));
         case shader_threshold_white:
-            return unit_draws(pcg(uint3(pixel, pcg(uint3(record.seed, record.frame, 0U)).x)));
+            return unit_draws(pcg(uint3(pixel, branch(record.seed, record.frame))));
         case shader_threshold_blue:
             return sample_sequence(pixel, record.frame, record.seed).triple(0U);
         case shader_threshold_mask:

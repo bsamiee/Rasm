@@ -1,5 +1,6 @@
 #pragma once
 
+#include "chipping.h"
 #include "constituents.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/primitives.h"
@@ -148,6 +149,7 @@ typedef struct ROLE(finish, 1.0F) material_fractures {
     material_fracture_network network;
     material_fracture_motion motion;
     material_fracture_filling filling;
+    material_chipping chips MEANING("What broke off its lips");
 #ifdef __METAL_VERSION__
     auto wall() const -> float { return filling.open <= 0.0F ? filling.floor() : network.closing > 0.0F ? network.down : 0.0F; }
 
@@ -362,6 +364,7 @@ struct Filled {
     Dual<2> rise;
     float3 kept;
     float light;
+    float worn MEANING("Share of the area that shows a broken lip");
 };
 
 struct Piece {
@@ -451,7 +454,7 @@ static inline auto widest_margin(const material_fracture_filling& filling) -> fl
         return ((1.0F - swell * swell * (3.0F - 2.0F * swell)) * seen + mean_gap * (1.0F - seen)) * filling.beading;
     };
     const uint met = set.arrest > 0.0F ? ground.pieces.met(cracks.wall()) : 0U;
-    const float3 aside = met != 0U && set.arrest < 1.0F ? set.arrest * set.size() * (unit_draws(pcg(uint3(met, set.seed, arrests))) - 0.5F) : float3(0.0F);
+    const float3 aside = met != 0U && set.arrest < 1.0F ? set.arrest * set.size() * (unit_draws(met, set.seed, arrests).xyz - 0.5F) : float3(0.0F);
     const float faded = metal::max3(filling.alteration_reach, filling.clarity, cracks.motion.curl_reach * float(cracks.motion.curl * scale.value != 0.0F));
     const auto span = metal::float2x3(stock.dx, stock.dy) * set.walls.amplitude;
     const auto bend = [&](const int axis) { return strayed.relief(axis).curvature * span; };
@@ -471,7 +474,7 @@ static inline auto widest_margin(const material_fracture_filling& filling) -> fl
         .feathering = filling.feathered_share(),
         .widest = metal::exp(widest_standard * set.aperture_spread) * (1.0F + filling.feathered_share()),
         .blur = pixel,
-        .influence = metal::max(-metal::log(least_share) * faded, depth) + widest_margin(filling) + (filling.asymmetry > 0.0F ? filling.fade : 0.0F) + blur,
+        .influence = metal::max3(-metal::log(least_share) * faded, depth, cracks.chips.reach()) + widest_margin(filling) + (filling.asymmetry > 0.0F ? filling.fade : 0.0F) + blur,
         .gap = filling.beading * filling.bead > 0.0F ? strung() : 0.0F,
         .seed = met != 0U && set.arrest >= 1.0F ? branch(set.seed, met) : set.seed,
         .worn = ground.worn
@@ -894,7 +897,7 @@ template <typename State, typename Step>
     const float3 variances = piece.variances();
     const float breadth = metal::sqrt(set.across * set.along * metal::sqrt(144.0F * variances.x * variances.y));
     const auto rested = [&] {
-        const float4 draw = normal_quantile(unit_draws(pcg(uint4(piece.identity, frame.seed, settles, 0U))));
+        const float4 draw = normal_quantile(unit_draws(piece.identity, frame.seed, settles));
         const float grown = metal::sqrt(safe_div(metal::sqrt(set.across * set.along), breadth, 1.0F)) * frequency_clamp(safe_div(frame.blur, breadth));
         const float3 lean = frame.axes * float3(draw.yz, 0.0F) * (M_SQRT1_2_F * cracks.motion.tilt * grown);
         return Dual<2>(draw.x * cracks.motion.rise * grown + metal::dot(frame.stock.point - center, lean), frame.stock.differential(lean));
@@ -974,6 +977,7 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
 
 [[gnu::always_inline]] static inline auto filled(const material_fractures& set, const Fractured& found, const Dual<2> scale = 1.0F) -> Filled {
     constexpr uint laminae = 5U;
+    constexpr uint splinters = 20U;
     constexpr float thinning = 1.0F / 24.0F;
     constexpr float grouping = 4.0F;
     const material_fracture_filling& filling = set.filling;
@@ -1023,7 +1027,9 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
     const Dual<2> band = saturate(filling.banding * layered[2]);
     const material_constituent body = share.value > 0.0F ? mixed<Mixing::intimate>(mixed<Mixing::intimate>(mineral, residual, band.value), interior, core.value) : mineral;
     const Dual<2> relief = mix(mix(mineral.relief, residual.relief, band), interior.relief, core);
-    const Dual<2> rise = share * relief + margin * residual.relief + lift + (1.0F - share) * (found.settled * scale) - slot.depth;
+    const Dual<2> face = found.presence.value > 0.0F ? found.presence * coverage(-found.edge) : Dual<2>();
+    const Chipped chip = set.chips.lost(-found.edge, face, found.stock, branch(set.network.seed, splinters));
+    const Dual<2> rise = share * relief + margin * residual.relief + lift + (1.0F - share) * (found.settled * scale) - slot.depth - chip.loss;
     return {
         body,
         residual,
@@ -1032,7 +1038,8 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
         margin,
         rise,
         metal::mix(float3(1.0F), float3(filling.alteration), metal::saturate(filling.alteration_strength * found.altered * found.gathering(filling.alteration_spread).value)),
-        slot.light
+        slot.light,
+        chip.share.value
     };
 }
 
@@ -1044,7 +1051,7 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
         const auto body = with<&metal_surface_properties::roughness>(phase_mixed(walls, vein.body.surface(), vein.opacity), vein.body.roughness);
         return altered.replaced(body, vein.share, kinds.x).replaced(vein.residue.surface(), vein.margin, kinds.y);
     };
-    return (vein.body.stated() ? laid() : altered).with<&Surface_state::local_visibility>(host.local_visibility * vein.light).raised(vein.rise);
+    return (vein.body.stated() ? laid() : altered).with<&Surface_state::local_visibility, &Surface_state::wear>(host.local_visibility * vein.light, metal::max(host.wear, vein.worn)).raised(vein.rise);
 }
 
 [[gnu::always_inline]] inline auto material_fractures::parted(const Surface_state held, const Fractured& found) const -> Surface_state {

@@ -133,15 +133,14 @@ inline auto material_tooling::operator()(const Surface_state blank,
     const auto point = Wood_cut::coordinates(face) + motion;
     const Dual_vector<2, 2> plane{{{point[0], point[1]}}};
     const auto cut = [&](const material_gouging tool, const uint lane) { return tool.depth * tool.width * tool.length > 0.0F ? gouged(tool, plane, branch(key, lane)) : Dual<2>(); };
-    const Tooled_relief marks = scratches.drawn<material_strand_candidates, Tooled_relief>({point[0], point[1], false});
-    const Dual<2> shape = cut(blade, 1U) + cut(feed, 2U) + marks.height;
+    const Dual<2> shape = cut(blade, 1U) + cut(feed, 2U) + scratches.relief({point[0], point[1], false});
     const Dual<2> level = shape + eased;
     const bool whole = sawing.match == material_match_continuous;
     const auto stock = whole ? blank : blank.with<&Surface_state::stock, &Surface_state::element>(face, key);
     const auto travel = whole ? surface_axes(blank.stock) * metal::transpose(surface_axes(face)) * motion : motion;
     const Wood_sample sawn = wood.grown(blank.raised(shape), sawing.cut(stock, level, travel, number));
-    const auto scored = roughened(sawn.state.surface, marks.spread, face);
-    const auto torn = with<&metal_surface_properties::roughness, &metal_surface_properties::anisotropy>(scored, fourth_mean(scored.roughness, 1.0F, fuzz), scored.anisotropy * (1.0F - fuzz));
+    const auto smooth = sawn.state.surface;
+    const auto torn = with<&metal_surface_properties::roughness, &metal_surface_properties::anisotropy>(smooth, fourth_mean(smooth.roughness, 1.0F, fuzz), smooth.anisotropy * (1.0F - fuzz));
     return sawn.resurfaced(sawn.state.with<&Surface_state::surface>(torn).raised(-sawn.softness() * erosion));
 }
 

@@ -185,7 +185,7 @@ extern "C" {
 
 [[gnu::nothrow]] MEANING("Turns verbs into curves joined end to end and the contours they form, and returns how many of each there are. Null arrays only count. contours_before has a place for "
                          "each path and one more, and receives the contours of all paths before it. No path at all comes back where the verbs do not take exactly the points and weights given, "
-                         "one draws before its path has moved, or a weight is not above 0") vector_outline
+                         "one draws before its path has moved, or a weight is not a finite number above 0") vector_outline
     vector_paths_outline(vector_paths paths, vector_curve* _Nullable curves, vector_contour* _Nullable contours, uint32_t* _Nullable contours_before);
 
 // --- [LENGTHS]

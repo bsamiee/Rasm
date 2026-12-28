@@ -609,7 +609,7 @@ template <typename Read>
             0U,
             [&](const uint behind, const uint prior) {
                 const ulong at = address - behind;
-                const float4 draw = unit_draws(pcg(uint4(uint(at), uint(at >> 32U), field, 0U)));
+                const float4 draw = unit_draws(uint(at), uint(at >> 32U), field);
                 const float since = offset + (float(behind) - draw.y) * period;
                 const bool lost = draw.x < chance && since >= 0.0F && since < -tape.dropout_length * metal::log(draw.z);
                 return prior | (lost ? draw.w < tape.compensation ? 2U : 1U : 0U);

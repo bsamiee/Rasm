@@ -106,6 +106,12 @@ struct View {
     }
 };
 
+[[gnu::always_inline]] static inline auto camera_pixel(const View view, const float4 world) -> Projected { return {view.pixel(world.xyz / world.w), view.distance(world.xyz / world.w)}; }
+
+[[gnu::always_inline]] static inline auto world_point(const View view, const float2 pixel, const float depth) -> float3 {
+    return view.origin + view.screen * float3(pixel, 1.0F) * metal::mix(1.0F, depth, view.spread) + view.forward * depth;
+}
+
 // --- [SURFACES]
 
 struct Surface {
@@ -124,16 +130,32 @@ struct Surfaces {
     metal::texture2d<float, metal::access::read> positions;
     metal::texture2d<float, metal::access::read> normals;
     metal::texture2d<uint, metal::access::read> identities;
+    metal::texture2d<float, metal::access::read> depths = {};
+    metal_depth_coding coding = {};
+
+    auto extent() const thread -> uint2 { return texture_extent(metal::is_null_texture(positions) ? depths : positions); }
+
+    [[gnu::always_inline]] auto placed(const thread View& view) const thread {
+        return [&view, positions = positions, depths = depths, coding = coding, last = int2(extent()) - 1](const int2 at) __attribute__((always_inline)) {
+            const auto rebuilt = [&] {
+                const float meters = coding(depths.read(uint2(at)).r);
+                return metal::isfinite(meters) ? float4(world_point(view, shading::sample_position(uint2(at)), meters), 1.0F) : float4(0.0F);
+            };
+            const auto held = [&] { return metal::is_null_texture(positions) ? rebuilt() : positions.read(uint2(at)); };
+            return metal::all(at >= 0 && at <= last) ? held() : float4(0.0F);
+        };
+    }
 
     [[gnu::always_inline]] auto at(const uint2 pixel, const View view) const thread -> Surface {
-        const float4 center = positions.read(pixel);
+        const auto place = placed(view);
+        const float4 center = place(int2(pixel));
         const float3 eye = -view.ray(shading::sample_position(pixel)).direction;
         const float3 stored = sampled_normal(normals, pixel, !metal::is_null_texture(normals));
         return {
             center.xyz,
-            metal::any(stored != 0.0F) ? stored : shading::facing_normal(positions, pixel, center.xyz, stored, eye),
-            shading::surface_delta(positions, pixel, center.xyz, int2(1, 0)),
-            shading::surface_delta(positions, pixel, center.xyz, int2(0, 1)),
+            metal::any(stored != 0.0F) ? stored : shading::facing_normal(place, pixel, center.xyz, stored, eye),
+            shading::surface_delta(place, pixel, center.xyz, int2(1, 0)),
+            shading::surface_delta(place, pixel, center.xyz, int2(0, 1)),
             eye,
             shading::covered(center) ? metal::saturate(center.w) : 0.0F,
             viewport_identity_unpacked(read_or(identities, pixel, uint4(0U)).xy)
@@ -147,12 +169,6 @@ static inline auto depth_delta(const metal_depth_coding coding, const float delt
 
 static inline auto brought_forward(const float4 clip, const metal_depth_coding coding, const float bias) -> float4 {
     return float4(clip.xy, metal::fma(-depth_delta(coding, bias), clip.w, clip.z), clip.w);
-}
-
-[[gnu::always_inline]] static inline auto camera_pixel(const View view, const float4 world) -> Projected { return {view.pixel(world.xyz / world.w), view.distance(world.xyz / world.w)}; }
-
-[[gnu::always_inline]] static inline auto world_point(const View view, const float2 pixel, const float depth) -> float3 {
-    return view.origin + view.screen * float3(pixel, 1.0F) * metal::mix(1.0F, depth, view.spread) + view.forward * depth;
 }
 
 }

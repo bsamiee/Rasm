@@ -86,7 +86,7 @@ static_assert(sizeof(Nearby_tone) == 136U && alignof(Nearby_tone) == 4U);
 #ifndef __METAL_VERSION__
 // --- [PLAN]
 
-typedef enum local_tone_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) local_tone_role : uint32_t {
     local_tone_role_scene MEANING("Linear light, premultiplied by its coverage"),
     local_tone_role_veil MEANING("Share of the light that comes from the air, in red, where the picture alone does not have to tell"),
     local_tone_role_depth MEANING("Distance of each pixel in red, which the density turns into a veil"),

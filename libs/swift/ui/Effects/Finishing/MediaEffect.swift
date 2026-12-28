@@ -135,7 +135,7 @@ public enum MediaEffect: Sendable {
             EffectDraw(MediaFunction.damage, record(width: Int((frame.bounds.size.width / frame.context.pixelLength).rounded()), at: frame.context), payload: Data(elements: populations))
         }
 
-        public func encode(_ textures: EffectTextures, image _: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
             let source = try textures.content()
             let (record, populations) = (record(width: source.width, at: frame.context), populations)
             let step = ColorDrawing.Step(record) { _ throws(RenderingError) in try .damage(record, marks: populations) }
@@ -196,7 +196,7 @@ public enum MediaEffect: Sendable {
             return EffectDraw(MediaFunction.phosphor, UInt32.zero, payload: Data(elements: [shader_tube_display(view: seen(at: frame.context.time), tube: fitted)]), reach: frame.bounds.size)
         }
 
-        public func encode(_ textures: EffectTextures, image _: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
             let source = try textures.content()
             let display = ImageDisplay.tube(tube).fitted(to: source)
             let view = seen(at: frame.context.time)
@@ -280,11 +280,11 @@ public enum MediaEffect: Sendable {
                 reach: CGSize(width: CGFloat(moved.x * pixel), height: CGFloat(moved.y * pixel)))
         }
 
-        public func encode(_ textures: EffectTextures, image: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
             let source = try textures.content()
             try textures.destination.requireExtent(of: [source])
             let (glitch, blocks) = record(shortSide: Float(min(source.width, source.height)), at: frame.context)
-            let maps = try GeneratedLayer.coverages(of: blocks, pictures: image, like: source, context: frame.context, session: textures.session, graph: &graph)
+            let maps = try GeneratedLayer.coverages(of: blocks, pictures: textures.picture, like: source, context: frame.context, session: textures.session, graph: &graph)
             let handles: [(WritableKeyPath<Glitch, metal_table_texture>, (any MTLTexture)?)] = [
                 (\.blocks.density.coverage, maps[0]), (\.blocks.size.coverage, maps[1]), (\.blocks.gain.coverage, maps[2]), (\.blocks.attractor.coverage, maps[3])
             ]
@@ -354,19 +354,19 @@ public enum MediaEffect: Sendable {
             return EffectDraw(MediaFunction.dither, record, images: [thresholds])
         }
 
-        public func encode(_ textures: EffectTextures, image: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
             let source = try textures.content()
-            try RenderingError.require(thresholds == nil || image != nil, .requiredInput)
+            try RenderingError.require(thresholds == nil || textures.picture != nil, .requiredInput)
             let period = rate > 0 ? seed &+ frame.context.period(rate) : seed
             let pattern: Dither_parameters =
-                switch (image, mode) {
+                switch (textures.picture, mode) {
                 case (.some, _): .init(.threshold_code_screen, period: period)
                 case (nil, .bayer(let doublings)): .init(.threshold_code_dispersed, period: period, doublings: min(doublings, 8))
                 case (nil, .blueNoise): .init(.threshold_code_sequence, period: period)
                 case (nil, .whiteNoise): .init(.threshold_code_white, period: period)
                 }
             let record = Quantized(max_code: Float(max(2, levels)) - 1, amount: Float(min(max(spread, 0), 2)), evenness: 0, kept_hue: 0, curve: .linear, mixture: 0, dither: pattern)
-            let step = ColorDrawing.Step(record) { _ throws(RenderingError) in try .quantized(record, thresholds: image) }
+            let step = ColorDrawing.Step(record) { _ throws(RenderingError) in try .quantized(record, thresholds: textures.picture) }
             try ColorDrawing(MediaFunction.dither.name, in: .signal, steps: [step]).encode(
                 source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph)
         }
@@ -405,7 +405,7 @@ public enum MediaEffect: Sendable {
             return EffectDraw(MediaFunction.mosaic, record, colors: [frame.context.resolveRGBA(grout)], reach: frame.bounds.size.cellReach(record.block))
         }
 
-        public func encode(_ textures: EffectTextures, image _: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
             let source = try textures.content()
             let record = record(shortSide: Float(min(source.width, source.height)), pixel: 1)
             let joint = EffectContext.convertLinearDisplayP3(frame.context.resolveRGBA(grout), to: frame.context.destination.stored(in: source.pixelFormat).linear)
@@ -438,11 +438,11 @@ public enum MediaEffect: Sendable {
             return EffectDraw(MediaFunction.glyphs, record, colors: colors(in: frame.context), images: [atlas], reach: frame.bounds.size.cellReach(record.pitch, follow: record.follow))
         }
 
-        public func encode(_ textures: EffectTextures, image _: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
             let source = try textures.content()
             let glyphs: CGImage
             switch MediaEffect.glyphs {
-            case let image?: glyphs = image
+            case let picture?: glyphs = picture
             case nil: throw .unmet(.requiredInput)
             }
             let atlas = try textures.session.resources(of: Self.self, for: (glyphs.width, glyphs.height), in: graph) { allocator throws(RenderingError) -> any MTLTexture in

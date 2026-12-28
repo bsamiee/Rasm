@@ -37,10 +37,9 @@ typedef struct ROLE(substance, 1.0F) material_acoustic_tile {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto material_acoustic_tile::operator()(const Surface_state held) const -> Surface_state {
-    const Surface_state tile = tiles.laid(held);
+    const Surface_state tile = recessed(tiles.laid(held));
     const auto fitted = [&] {
-        const Unit_module grid = tiles.module(held.period);
-        const float2 place = metal::floor(float3(tile.unit.center).xy / (grid.pitch * grid.stretch));
+        const float2 place = float2(int3(tile.unit.address).xy);
         return metal::all(place - fittings * metal::floor(place / fittings) < 1.0F);
     };
     const auto frame = [&] { return rail.stated() ? rail.surface() : held.surface; };

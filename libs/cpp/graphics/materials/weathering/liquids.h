@@ -241,12 +241,13 @@ inline auto material_condensation::operator()(const Surface_state held) const ->
             return over.over(Drops{drawn_drops.rise * sieve.seen, lost + drawn_drops.taken * (sieve.seen * (1.0F - lost)), coverage * sieve.hidden() * steepness});
         });
     const Drops wet = (runs > 0.0F && run_length > 0.0F ? trailed() : Drops{}).over(still);
-    const auto misted = roughened(held.surface, wet.hidden * float3(metal::length_squared(at.dx), metal::length_squared(at.dy), metal::dot(at.dx, at.dy)), at);
     const float left = 1.0F - dried;
     const float covered = left * float(wet.rise.value > 0.0F) * ::coverage(-wet.rise).value;
-    const Surface_state damp = held.with<&Surface_state::surface, &Surface_state::coat, &Surface_state::moisture>(
-        phase_mixed(phase_mixed(held.surface, misted, left), overlaid(held.surface, float3(1.0F), ior, 0.0F, wet.rise.value), covered),
-        held.coat + wet.rise * left,
+    const Dual<2> beaded = at.hidden(2.0F * wet.hidden * left);
+    const Surface_state damp = held.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::moisture>(
+        phase_mixed(held.surface, overlaid(held.surface, float3(1.0F), ior, 0.0F, wet.rise.value), covered),
+        held.height + beaded,
+        held.coat + wet.rise * left + beaded,
         max(held.moisture.field(), wet.taken * left));
     const auto spotted = [&] {
         const float foot = metal::min(4.0F * tide * cap / largest, 1.0F);

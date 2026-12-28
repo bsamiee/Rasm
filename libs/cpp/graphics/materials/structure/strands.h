@@ -5,6 +5,7 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/stage.h"
+#include "graphics/materials/texel.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
@@ -45,6 +46,9 @@ typedef struct material_strands {
 
     auto operator()(const struct Strand_guide guide) const -> struct Strand_sample;
 
+    template <uint32_t Candidates = material_strand_candidates, bool Round = false>
+    auto relief(const Strand_guide guide) const -> Dual<2>;
+
     template <uint32_t Candidates, typename Sample = Strand_sample, bool Round = false, typename Finish = struct Smooth_strand>
     auto drawn(const Strand_guide guide, const Finish finish = {}) const -> Sample;
 #endif
@@ -56,12 +60,15 @@ struct Tooled_relief {
     Dual<2> height;
     float3 spread;
 
+    Tooled_relief(const Dual<2> relief = 0.0F, const float3 lost = 0.0F)
+        : height(relief), spread(lost) {}
+
     friend auto operator+(const Tooled_relief a, const Tooled_relief b) -> Tooled_relief { return {a.height + b.height, a.spread + b.spread}; }
 };
 
 struct Strand_contact {
     Dual<2> height;
-    float3 spread;
+    float3 spread = 0.0F;
     float clear = 1.0F;
     float2 edge = 0.0F;
 
@@ -70,7 +77,7 @@ struct Strand_contact {
     auto area() const -> Dual<2> { return {coverage(), edge}; }
 
     friend auto operator+(const Strand_contact below, const Strand_contact above) -> Strand_contact {
-        return {below.height + above.height, below.spread + above.spread, below.clear * above.clear, below.edge * above.clear + above.edge * below.clear};
+        return {.height = below.height + above.height, .clear = below.clear * above.clear, .edge = below.edge * above.clear + above.edge * below.clear};
     }
 };
 
@@ -123,13 +130,8 @@ struct Strand_sample {
         const Strand_sample front = raised ? above : below;
         const Strand_sample back = raised ? below : above;
         const Dual<2> open(front.clear, -front.edge);
-        return with<&Strand_sample::height, &Strand_sample::spread, &Strand_sample::clear, &Strand_sample::edge, &Strand_sample::loft, &Strand_sample::texture>(front,
-            below.height + above.height,
-            below.spread + above.spread,
-            below.clear * above.clear,
-            below.edge * above.clear + above.edge * below.clear,
-            front.loft + open * back.loft,
-            front.texture.over(back.texture, open));
+        return with<&Strand_sample::height, &Strand_sample::clear, &Strand_sample::edge, &Strand_sample::loft, &Strand_sample::texture>(
+            front, below.height + above.height, below.clear * above.clear, below.edge * above.clear + above.edge * below.clear, front.loft + open * back.loft, front.texture.over(back.texture, open));
     }
 };
 
@@ -255,24 +257,22 @@ static inline auto empty_strands() -> Strand_sample { return {}; }
 
 // --- [UNRESOLVED_SLOPES]
 
-static inline auto hidden(const float3 spread) -> Dual<2> { return {0.0F, 0.0F, metal::float2x2(0.0F), 0.0F, metal::float2x2(spread.x, spread.z, spread.z, spread.y)}; }
+static inline auto hidden(const metal::float2x2 slopes) -> Dual<2> { return {0.0F, 0.0F, metal::float2x2(0.0F), 0.0F, slopes}; }
 
-static inline auto roughened(const metal_surface_properties surface, const float3 spread, const Surface_location at) -> metal_surface_properties {
-    const Dual<2> lost = metric_relief(at, hidden(spread));
-    const auto moment = lost.slope_covariance;
-    const float added = metal::max(lost.slope_variance(), 0.0F);
-    const float2 leaning(moment[0].x - moment[1].y, 2.0F * moment[0].y);
-    const auto widened = [&](const float roughness, const float2 anisotropy) {
-        const float squared = roughness * roughness;
-        const float power = squared * squared + added;
-        const float2 direction = squared * squared * anisotropy + leaning;
-        return float3(metal::sqrt(metal::sqrt(metal::saturate(power))), safe_div(direction, float2(metal::max(power, metal::length(direction)))));
-    };
-    const float3 core = widened(surface.roughness, surface.anisotropy);
-    const float3 broad = widened(surface.haze_roughness, surface.haze_anisotropy);
+static inline auto widened(const metal_surface_properties surface, const Dual<2> relief, const Surface_location at) -> metal_surface_properties {
+    const Dual<2> lost = metric_relief(at, relief);
+    const auto slopes = lost.slope_covariance;
+    const packed_float2 leaning(slopes[0].x - slopes[1].y, slopes[0].y + slopes[1].x);
+    const auto resolved = [&](const float roughness, const float2 moment) { return material_highlight_resolved(material_highlight{roughness, packed_float2(moment)}, lost.slope_variance(), leaning); };
+    const material_highlight core = resolved(surface.roughness, surface.anisotropy);
+    const material_highlight broad = resolved(surface.haze_roughness, surface.haze_anisotropy);
     return with<&metal_surface_properties::roughness, &metal_surface_properties::anisotropy, &metal_surface_properties::haze_roughness, &metal_surface_properties::haze_anisotropy>(
-        surface, core.x, core.yz, broad.x, broad.yz);
+        surface, core.roughness, float2(core.moment), broad.roughness, float2(broad.moment));
 }
+
+static inline auto hidden(const float3 spread) -> Dual<2> { return hidden(metal::float2x2(spread.x, spread.z, spread.z, spread.y)); }
+
+static inline auto roughened(const metal_surface_properties surface, const float3 spread, const Surface_location at) -> metal_surface_properties { return widened(surface, hidden(spread), at); }
 
 // --- [STRAND_SAMPLING]
 
@@ -326,8 +326,8 @@ template <uint32_t Candidates, typename Sample, bool Round, typename Finish>
         const float3 lie = power * float3(1.0F - turned.x, 1.0F + turned.x, -turned.y);
         const float raised =
             density * metal::sqrt(shown) * depth * (0.5F * whole.x) * bounded_moment(depth_spread + width_spread) / mean_width * (1.0F - (1.0F - squared_fullness) * taper) / (1.0F - 0.5F * taper);
-        const auto outer = [](const float2 a, const float2 b) { return float3(a * b, 0.5F * (a.x * b.y + a.y * b.x)); };
-        const float3 spread_mean = lie.x * outer(metric[0], metric[0]) + lie.y * outer(metric[1], metric[1]) + 2.0F * lie.z * outer(metric[0], metric[1]);
+        const auto outer = [](const float2 a, const float2 b) { return Dual<2>::outer(a, b); };
+        const auto mean_slopes = lie.x * outer(metric[0], metric[0]) + lie.y * outer(metric[1], metric[1]) + lie.z * (outer(metric[0], metric[1]) + outer(metric[1], metric[0]));
 
         struct Family {
             uint count;
@@ -517,20 +517,19 @@ template <uint32_t Candidates, typename Sample, bool Round, typename Finish>
                             const float lost = shown * weight.value * metal::max(mean.y / whole_ends.value - weight.value * mean.x * mean.x, 0.0F);
                             const float2 tilt = (rise.value * whole_ends.value / radius.value) * grade.value();
                             const auto sampled = [&]() __attribute__((always_inline)) -> Sample {
-                                const Dual<2> height = rise * seen.height * share * weight;
-                                const float3 spread = lost * outer(tilt, tilt);
+                                const Dual<2> height = rise * seen.height * share * weight + hidden(lost * outer(tilt, tilt));
                                 if constexpr (metal::is_same_v<Sample, Tooled_relief>) {
-                                    return {height, spread};
+                                    return {height};
                                 } else {
                                     const Dual<2> area = min(1.0F, weight * min(1.0F, share * seen.width));
                                     if constexpr (metal::is_same_v<Sample, Strand_contact>) {
-                                        return {height, spread, 1.0F - area.value, area.slope};
+                                        return {.height = height, .clear = 1.0F - area.value, .edge = area.slope};
                                     } else {
                                         const Dual<2> offset = gap / stretch;
                                         const Strand_texture texture = finish(offset, half_length * travel, 2.0F * half_width * fullness, words.x);
                                         return {
                                             height,
-                                            spread,
+                                            0.0F,
                                             1.0F - area.value,
                                             float2(run, offset.value),
                                             metal::float2x2(travel.slope, offset.slope),
@@ -547,7 +546,7 @@ template <uint32_t Candidates, typename Sample, bool Round, typename Finish>
                                 }
                             };
                             const Sample own = sampled();
-                            const Dual<2> lesser = metal::abs(sum.height.value) < metal::abs(own.height.value) ? sum.height : own.height;
+                            const Dual<2> lesser = (metal::abs(sum.height.value) < metal::abs(own.height.value) ? sum.height : own.height).without_unresolved_variance();
                             const bool alike = effaced > 0.0F && sum.height.value * own.height.value > 0.0F;
                             const Sample piled = sum + own;
                             return alike ? with<&Sample::height>(piled, piled.height - lesser * effaced) : piled;
@@ -571,28 +570,33 @@ template <uint32_t Candidates, typename Sample, bool Round, typename Finish>
             return {fold(Steps<2U>(uint(hit.x) + uint(hit.y)), laid.sum, candidate), bundle, odds};
         };
         const auto unresolved = [&]() -> Sample {
-            const float3 spread = spread_mean * left.value;
+            const Dual<2> height = hidden(mean_slopes * left.value);
             if constexpr (metal::is_same_v<Sample, Tooled_relief>) {
-                return {0.0F, spread};
+                return {height};
             } else {
                 const Dual<2> clear = exp(-density * left);
                 if constexpr (metal::is_same_v<Sample, Strand_contact>) {
-                    return {0.0F, spread, clear.value, -clear.slope};
+                    return {.height = height, .clear = clear.value, .edge = -clear.slope};
                 } else {
-                    return {.spread = spread, .clear = clear.value, .edge = -clear.slope, .loft = (8.0F / 15.0F) * (1.0F - clear)};
+                    return {.height = height, .clear = clear.value, .edge = -clear.slope, .loft = (8.0F / 15.0F) * (1.0F - clear)};
                 }
             }
         };
         const Laid laid = fold_groups(Steps<visits>(), retained.value > 0.0F ? families : 0U, Laid{unresolved()}, family, visited);
         const Dual<2> height = laid.sum.height + raised * left;
         if constexpr (metal::is_same_v<Sample, Tooled_relief>) {
-            return {height, laid.sum.spread};
+            return {height};
         } else {
             const Dual<2> area = saturate(laid.sum.area());
             return with<&Sample::height, &Sample::clear, &Sample::edge>(laid.sum, height, 1.0F - area.value, area.slope);
         }
     };
     return active() ? populated() : Sample{};
+}
+
+template <uint32_t Candidates, bool Round>
+[[gnu::always_inline]] inline auto material_strands::relief(const Strand_guide guide) const -> Dual<2> {
+    return drawn<Candidates, Tooled_relief, Round>(guide).height;
 }
 
 [[gnu::always_inline]] inline auto material_strands::operator()(const Strand_guide guide) const -> Strand_sample { return drawn<material_strand_candidates>(guide); }

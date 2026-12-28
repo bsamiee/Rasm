@@ -4,9 +4,11 @@ Tags:
     - { Name: Print_limit, EnumKind: CFClosedEnum }
     - { Name: Imaging_blur_edge, EnumKind: CFClosedEnum }
     - { Name: Imaging_blur_opening, EnumKind: CFClosedEnum }
+    - { Name: defocus_role, EnumKind: CFClosedEnum }
     - { Name: Imaging_blur_role, EnumKind: CFClosedEnum }
     - { Name: Imaging_blur_edge, EnumKind: CFClosedEnum }
     - { Name: Imaging_blur_opening, EnumKind: CFClosedEnum }
+    - { Name: defocus_role, EnumKind: CFClosedEnum }
     - { Name: Imaging_blur_role, EnumKind: CFClosedEnum }
     - { Name: Diffusion_tile, EnumKind: CFClosedEnum }
     - { Name: Screen_tile, EnumKind: CFClosedEnum }

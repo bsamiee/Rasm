@@ -55,7 +55,7 @@ inline auto material_mud::operator()(const Surface_state held) const -> Surface_
 inline auto material_mud_wall::operator()(const Surface_state held) const -> Surface_state {
     const auto masonry = [&] {
         const Surface_state block = blocks.laid(held);
-        const float tone = lognormal(variety, normal_quantile(unit_draws(pcg(uint3(block.element, 1U, 0U))).x));
+        const float tone = lognormal(variety, normal_quantile(unit_draws(block.element, 1U).x));
         const Surface_state molded = body(block);
         const Surface_state unit = molded.with<&Surface_state::surface, &Surface_state::element, &Surface_state::edge, &Surface_state::constituent>(
             recolored(molded.surface, molded.surface.base.rgb * tone), block.element, block.edge, held.constituent);

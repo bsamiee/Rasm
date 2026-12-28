@@ -43,8 +43,7 @@ typedef struct ROLE(join, 0.2F) material_stripping {
 
 inline auto material_scratches::operator()(const Surface_state held) const -> Surface_state {
     const Strand_contact cut = strokes.drawn<material_strand_tooled, Strand_contact>(sweep > 0.0F ? swept_guide(held.site, direction, sweep) : straight_guide(held.site, direction));
-    const auto worn = held.with<&Surface_state::surface>(roughened(held.surface, cut.spread, held.site)).raised(cut.height);
-    return worn.replaced(beneath(worn.surface, float3(splinters)), filling * cut.coverage(), held.constituent);
+    return held.raised(cut.height).replaced(beneath(held.surface, float3(splinters)), filling * cut.coverage(), held.constituent);
 }
 
 inline auto material_stripping::operator()(const Surface_state held, const Surface_state below, const Dual<2> area) const -> Surface_state {

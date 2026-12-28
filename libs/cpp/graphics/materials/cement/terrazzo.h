@@ -42,8 +42,7 @@ typedef struct ROLE(substance, 0.5F) material_terrazzo {
 inline auto material_terrazzo::operator()(const Surface_state substrate) const -> Surface_state {
     const bool divided = metal::all(layout.size > 0.0F);
     const bool between = divided && inlaid != 0U;
-    const Laid_unit tile = divided ? layout.laid(substrate) : Laid_unit{.state = substrate, .within = substrate.stock};
-    const Surface_state unit = divided ? rimmed(tile.state) : substrate.with<&Surface_state::edge>(Dual<2>(-FLT_MAX));
+    const Surface_state unit = divided ? layout.laid(substrate).with<&Surface_state::gap_depth>(0.0F) : substrate.with<&Surface_state::edge>(Dual<2>(-FLT_MAX));
     const Surface_state gap = divided ? joint.bedded(unit) : unit;
     const thread Surface_state& ground = between ? gap : unit;
     const thread Surface_state& other = between ? unit : gap;
@@ -98,7 +97,7 @@ inline auto material_terrazzo::operator()(const Surface_state substrate) const -
     const Dual<2> area = unit_coverage(ground.edge);
     const Surface_state inside = area.value > 0.0F ? poured() : ground;
     const Surface_state outside = area.value < 1.0F ? sample_divider_or_slab() : other;
-    return tile.clipped(area.value >= 1.0F ? inside : area.value <= 0.0F ? outside : covered(outside, inside, area));
+    return pierced(area.value >= 1.0F ? inside : area.value <= 0.0F ? outside : covered(outside, inside, area));
 }
 
 #endif

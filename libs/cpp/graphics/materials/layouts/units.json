@@ -296,7 +296,7 @@
         "ribbed": { "rise": [0.012, 0.0], "fullness": 2.5, "share": 0.2, "rolls": 4 },
         "combed": { "rise": [-0.0025, 0.0], "fullness": 2.0, "share": 0.3, "rolls": 20 }
     },
-    "material_arch": { "segmental": { "spring": [1.25, 0.88], "span": 1.58, "rise": 0.42, "kind": 2 } },
+    "material_arch": { "segmental": { "spring": [1.25, -1.57], "span": 1.58, "rise": 0.42, "kind": 2 } },
     "material_breaks": { "tumbled": { "share": 0.5, "size": 0.03, "slope": 0.35, "jag": 0.25, "raggedness": 0.6, "halvings": 3 } },
     "material_edge_section": {
         "square": { "fullness": 2.0 },

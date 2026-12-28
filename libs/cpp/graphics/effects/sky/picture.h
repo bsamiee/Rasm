@@ -17,7 +17,7 @@
 extern "C" {
 #endif
 
-typedef enum effect_sky_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) effect_sky_role : uint32_t {
     effect_sky_role_picture MEANING("The scene seen through the air, with the sky behind it"),
     effect_sky_role_scene MEANING("Light of the scene, premultiplied, which the caller gives"),
     effect_sky_role_depth MEANING("Depth of the scene, coded as the view states, which the caller gives"),

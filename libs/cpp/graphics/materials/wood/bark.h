@@ -258,7 +258,7 @@ inline auto material_climbers::over(const Surface_state held, const Surface_loca
         const Strand_sample vine = stems.drawn<material_strand_tooled>(straight_guide(stem, 0.0F));
         const Dual<2> share = saturate(vine.area());
         const float shade = metal::exp(variety * triangular_quantile(unit_draws(uint2(vine.element)).x));
-        const auto rind = roughened(dielectric_surface(kubelka_munk_reflectance(kubelka_munk_ratio(float3(color)) * shade, float3(1.0F)), roughness), vine.spread, stem);
+        const auto rind = dielectric_surface(kubelka_munk_reflectance(kubelka_munk_ratio(float3(color)) * shade, float3(1.0F)), roughness);
         return held.replaced(rind, share, uint(material_bark_part_climber)).with<&Surface_state::element>(held.dominated_by(rind, share.value) ? vine.element : held.element).raised(vine.height);
     };
     return stems.active() ? climbed() : held;
@@ -309,7 +309,7 @@ inline auto material_bark::operator()(const Surface_state held) const -> Surface
     const auto since = [&](const material_tone tone) { return kubelka_munk_ratio(float3(tone.color)) - kubelka_munk_ratio(float3(skin.body.color)); };
     const float greened = fourth_mean(face.surface.roughness, turned.roughness, safe_div(recent.y, 1.0F - recent.x));
     const auto weathered = toned(face.surface, recent.x * since(fresh) + recent.y * since(turned), fourth_mean(greened, fresh.roughness, recent.x));
-    const Surface_state sound = face.with<&Surface_state::surface, &Surface_state::constituent>(roughened(weathered, string.spread, crack.stock), uint(material_bark_part_scale));
+    const Surface_state sound = face.with<&Surface_state::surface, &Surface_state::constituent>(weathered, uint(material_bark_part_scale));
     const auto torn = [&] {
         const Surface_state inside = held.with<&Surface_state::stock>(stem) >> cork;
         const auto broken = toned(inside.surface, float3(0.0F), inside.surface.roughness);

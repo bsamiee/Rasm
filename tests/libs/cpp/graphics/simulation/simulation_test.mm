@@ -25,7 +25,6 @@
 #include "graphics/simulation/fluids/compositing.h"
 #include "graphics/simulation/fluids/flow.h"
 #include "graphics/simulation/library.h"
-#include "graphics/simulation/particles/neighbors.h"
 #include "graphics/simulation/particles/system.h"
 #include "graphics/simulation/potentials/gradients.h"
 #include "graphics/simulation/waves.h"
@@ -385,34 +384,6 @@ TEST_CASE_METHOD(Pictures, "a hole filled from another picture keeps its changes
     const auto mask = stored(drawn([&](float x, float y) { return inside(x, y) ? 1.0F : 0.0F; }));
     const auto filled = solved({.guide = guide, .mask = mask, .held = rim});
     CHECK(farthest(filled, expected) < 0.01F);
-}
-
-// --- [NEIGHBORS] -----------------------------------------------------------------------
-
-TEST_CASE_METHOD(Library, "every point stands once in the span of its own cell", "[simulation]") {
-    const auto [deep, count] = GENERATE(table<std::uint32_t, std::uint32_t>({{1U, 1U}, {1U, 3000U}, {7U, 3000U}}));
-    const neighbor_grid grid{.lower = {}, .reach = 0.1F, .cells = {9U, 5U, deep}, .stride = 3U};
-    const auto draw = [](std::uint32_t at) { return std::fmod(float(at) * 0.754877666F, 1.0F); };
-    const auto points =
-        std::views::indices(3U * count) | std::views::transform([&](std::uint32_t at) { return draw(at + 1U) * grid.reach * float(grid.cells[at % 3U]); }) | std::ranges::to<std::vector>();
-    const auto placed = checked(gpu.upload(points));
-    const auto offsets = checked(gpu.buffer(simulation_neighbors_size_read(&grid)));
-    const auto ordered = checked(gpu.buffer(count * sizeof(std::uint32_t)));
-    done([&](void** error) { return simulation_neighbors_index(held.get(), placed, count, &grid, offsets, ordered, scheduling_pace_shared, error); });
-    const auto cell_of = [&](std::uint32_t point) {
-        const auto axis = [&](std::uint32_t at) { return static_cast<std::uint32_t>(points[3U * point + at] / grid.reach); };
-        return std::array{axis(0U), axis(1U), axis(2U)};
-    };
-    const auto starts = test::metal::buffer_span<const std::uint32_t>(offsets);
-    const auto order = test::metal::buffer_span<const std::uint32_t>(ordered);
-    auto spans = starts | std::views::adjacent<2> | std::views::filter([&](const auto& span) { return std::get<0>(span) < std::get<1>(span) && std::get<1>(span) <= count; });
-    CHECK(std::ranges::all_of(spans, [&](const auto& span) {
-        const auto held_points = order.subspan(std::get<0>(span), std::get<1>(span) - std::get<0>(span));
-        return std::ranges::all_of(held_points, [&](std::uint32_t point) { return cell_of(point) == cell_of(held_points.front()); });
-    }));
-    auto sorted = order | std::ranges::to<std::vector>();
-    std::ranges::sort(sorted);
-    CHECK(std::ranges::equal(sorted, std::views::indices(count)));
 }
 
 }

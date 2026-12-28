@@ -1,5 +1,10 @@
 module Meshes {
+    use ShadingLayout
     umbrella "."
     exclude header "interface_digest.h"
+    exclude header "atlas.hpp"
+    exclude header "lines.hpp"
+    exclude header "scene.hpp"
+    exclude header "walks.hpp"
     export *
 }

@@ -68,7 +68,7 @@ inline auto material_strand_board::operator()(const Surface_state held) const ->
         const Strand_guide guide = straight_guide(at, heading);
         const Strand_sample flake = strands(guide);
         const auto exposed = [&] {
-            const float4 draw = unit_draws(pcg(uint4(flake.element, wood.seed, 0U, 0U)));
+            const float4 draw = unit_draws(flake.element, wood.seed);
             const Dual<2> along = flake.half_length > 0.0F ? flake.run() * flake.half_length : guide.along;
             const Dual<2> across = flake.half_length > 0.0F ? flake.offset() : guide.across;
             const auto lean = rotation(slicing * (2.0F * draw.x - 1.0F));
@@ -78,7 +78,7 @@ inline auto material_strand_board::operator()(const Surface_state held) const ->
             const Wood_cut cut{{{{along + span * draw.y, section[0], section[1]}}}, flake.element, distance * (0.5F + draw.z)};
             const Surface_state sliced = wood.grown(held, cut).state;
             const float3 toned = reflectance_scaled(sliced.surface.base.rgb, float3(lognormal(shade, normal_quantile(draw.w))));
-            const auto surface = roughened(with<&metal_surface_properties::base>(sliced.surface, float4(toned, 1.0F)), flake.spread, at);
+            const auto surface = with<&metal_surface_properties::base>(sliced.surface, float4(toned, 1.0F));
             const Dual<2> share = saturate(flake.area());
             const Surface_state top = sliced.raised(flake.height - (layer - mat) * ply);
             return below.replaced(surface, share, sliced.constituent)

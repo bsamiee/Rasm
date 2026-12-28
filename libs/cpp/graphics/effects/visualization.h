@@ -33,7 +33,12 @@ enum : uint32_t {
 
 // --- [CHARTS]
 
-typedef enum shader_scatter_shape : uint32_t { shader_scatter_shape_disk, shader_scatter_shape_square, shader_scatter_shape_triangle, shader_scatter_shape_diamond } shader_scatter_shape;
+typedef enum __attribute__((enum_extensibility(closed))) shader_scatter_shape : uint32_t {
+    shader_scatter_shape_disk,
+    shader_scatter_shape_square,
+    shader_scatter_shape_triangle,
+    shader_scatter_shape_diamond
+} shader_scatter_shape;
 
 typedef struct shader_series_reduction {
     simd_uint2 samples;
@@ -132,7 +137,11 @@ typedef struct shader_treemap_style {
 
 // --- [RASTERS]
 
-typedef enum shader_comparison_mode : uint32_t { shader_comparison_mode_split, shader_comparison_mode_perceptual, shader_comparison_mode_signed_lightness } shader_comparison_mode;
+typedef enum __attribute__((enum_extensibility(closed))) shader_comparison_mode : uint32_t {
+    shader_comparison_mode_split,
+    shader_comparison_mode_perceptual,
+    shader_comparison_mode_signed_lightness
+} shader_comparison_mode;
 
 typedef struct shader_image_comparison {
     metal_packed_float3x2 alignment MEANING("Place in the first picture to place in the second, both from 0 to 1");
@@ -261,7 +270,7 @@ typedef struct shader_glyph_halo {
     float shoulder PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the radius after which it fades to nothing");
 } shader_glyph_halo;
 
-typedef enum shader_glyph_look : uint32_t { shader_glyph_look_solid, shader_glyph_look_neon, shader_glyph_look_ink } shader_glyph_look;
+typedef enum __attribute__((enum_extensibility(closed))) shader_glyph_look : uint32_t { shader_glyph_look_solid, shader_glyph_look_neon, shader_glyph_look_ink } shader_glyph_look;
 
 typedef struct shader_glyph_solid {
     simd_float4 face;

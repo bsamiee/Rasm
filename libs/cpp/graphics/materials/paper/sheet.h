@@ -175,7 +175,6 @@ inline auto material_paper::operator()(const Surface_state held) const -> Surfac
     struct Strewn_sheet {
         metal::array<shading::Sheet, 2> light;
         Dual<2> rise = 0.0F;
-        float3 spread = 0.0F;
         uint element;
     };
 
@@ -191,23 +190,17 @@ inline auto material_paper::operator()(const Surface_state held) const -> Surfac
                 const shading::Sheet stacked = laid_over(laid_over((pulps[side] * own.cover).light(), matter), (pulps[side] * (1.0F - own.cover)).light());
                 return before.light[side] * (1.0F - covered) + stacked * covered;
             };
-            return {
-                .light = {{veiled(0U), veiled(1U)}},
-                .rise = before.rise + found.height * own.lift,
-                .spread = before.spread + found.spread * (own.lift * own.lift),
-                .element = covered > 0.5F ? found.element : before.element
-            };
+            return {.light = {{veiled(0U), veiled(1U)}}, .rise = before.rise + found.height * own.lift, .element = covered > 0.5F ? found.element : before.element};
         };
         return strands.active() ? laid() : before;
     });
 
-    const auto matted = roughened(dielectric_surface(float3(1.0F), roughness), web.spread + strewn.spread, at);
     const auto sheet = with<&metal_surface_properties::diffuse_roughness,
         &metal_surface_properties::subsurface_radius,
         &metal_surface_properties::thin_wall,
         &metal_surface_properties::thickness,
         &metal_surface_properties::fluorescence,
-        &metal_surface_properties::opacity>(lit_through(matted, strewn.light[0] * 0.5F + strewn.light[1] * 0.5F),
+        &metal_surface_properties::opacity>(lit_through(dielectric_surface(float3(1.0F), roughness), strewn.light[0] * 0.5F + strewn.light[1] * 0.5F),
         diffuse_roughness,
         float4(float3(caliper), 1.0F),
         1.0F,

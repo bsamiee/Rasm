@@ -193,6 +193,7 @@ struct Render_draw {
     MTLPrimitiveType primitive{MTLPrimitiveTypeTriangle};
     NSUInteger vertex_count{3U};
     NSUInteger instance_count{1U};
+    NSUInteger base_instance{0U};
     std::vector<Texture_binding> vertex_textures{};
     std::vector<id<MTLAllocation>> indirect_resources{};
     id<MTLDepthStencilState> _Nullable depth_stencil_state{};

@@ -364,7 +364,7 @@ struct Tile_walk {
     const device effect_sprite* sprites;
     const device uint2* ranked;
     const device uint2* entries;
-    const device uint2* ranges;
+    const device uint* starts;
     constant effect_sprite_grid& grid;
     Tile_scratch scratch;
     uint2 tile;
@@ -381,9 +381,9 @@ struct Tile_walk {
 
     [[gnu::always_inline]] auto opened(const uint first_rank) const -> metal::array<uint2, effect_sprite_level_limit> {
         const auto listed = [&] {
-            const uint2 range = ranges[Crossed_tiles::tile_place(tile >> lane, lane, grid)];
-            const uint from = partition_point(range.x, range.y, [&](const uint at) { return entries[at].y < first_rank; });
-            return uint2(from, range.y);
+            const uint place = Crossed_tiles::tile_place(tile >> lane, lane, grid);
+            const uint last = starts[place + 1U];
+            return uint2(partition_point(starts[place], last, [&](const uint at) { return entries[at].y < first_rank; }), last);
         };
         return shared_by_list(scratch.lists, lane < grid.levels ? listed() : uint2(0U));
     }
@@ -562,27 +562,17 @@ inline auto meters_behind(const metal::texture2d<float, metal::access::read> dep
     device uint& total [[buffer(1)]],
     const device effect_sprite* const sprites [[buffer(2)]],
     const device uint2* const ranked [[buffer(3)]],
-    const device uint* const starts [[buffer(4)]],
+    const device uint* const firsts [[buffer(4)]],
     constant uint& visible [[buffer(5)]],
     constant effect_sprite_grid& grid [[buffer(6)]],
     constant effect_sprites& drawing [[buffer(7)]],
     const uint rank [[thread_position_in_grid]]) {
     const auto listed = [&] {
         const Crossed_tiles crossed = Crossed_tiles::of(Placed_sprite::of(sprites[ranked[rank].y], drawing.view.camera.lens).bounds(), grid);
-        each(Steps<effect_sprite_tile_limit>(crossed.count()), [&](const uint tile) { entries[starts[rank] + tile] = uint2(crossed.place(tile, grid), rank); });
+        each(Steps<effect_sprite_tile_limit>(crossed.count()), [&](const uint tile) { entries[firsts[rank] + tile] = uint2(crossed.place(tile, grid), rank); });
     };
     rank < visible ? listed() : void();
-    rank == 0U ? void(total = starts[visible]) : void();
-}
-
-[[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void effect_sprites_ranges(
-    device uint2* const ranges [[buffer(0)]], const device uint2* const entries [[buffer(1)]], constant uint& total [[buffer(2)]], const uint index [[thread_position_in_grid]]) {
-    const auto bounded = [&] {
-        const uint place = entries[index].x;
-        index == 0U || entries[index - 1U].x != place ? void(ranges[place].x = index) : void();
-        index + 1U == total || entries[index + 1U].x != place ? void(ranges[place].y = index + 1U) : void();
-    };
-    index < total ? bounded() : void();
+    rank == 0U ? void(total = firsts[visible]) : void();
 }
 
 // --- [DRAWING]
@@ -600,7 +590,7 @@ inline auto meters_behind(const metal::texture2d<float, metal::access::read> dep
     const device effect_sprite* const sprites [[buffer(2)]],
     const device uint2* const ranked [[buffer(3)]],
     const device uint2* const entries [[buffer(4)]],
-    const device uint2* const ranges [[buffer(5)]],
+    const device uint* const starts [[buffer(5)]],
     const device uint2* const resumed [[buffer(6), function_constant(resumes)]],
     constant uint& count [[buffer(7)]],
     constant effect_sprite_grid& grid [[buffer(8)]],
@@ -617,7 +607,7 @@ inline auto meters_behind(const metal::texture2d<float, metal::access::read> dep
     const auto painted = [&] {
         const uint2 work = resumes ? resumed[group] : uint2(group % columns | (group / columns) << 16U, 0U);
         const uint2 tile(work.x & 0xFFFFU, work.x >> 16U);
-        const Tile_walk walk{sprites, ranked, entries, ranges, grid, {lists, numbers, listed, masks, open}, tile, thread_index};
+        const Tile_walk walk{sprites, ranked, entries, starts, grid, {lists, numbers, listed, masks, open}, tile, thread_index};
         const Sprite_pictures pictures{picture, nearest, surface, motion, identity};
         const uint2 pixel = tile * uint(effect_sprite_tile) + within;
         const uint2 held = metal::min(pixel, uint2(grid.across, grid.down) - 1U);

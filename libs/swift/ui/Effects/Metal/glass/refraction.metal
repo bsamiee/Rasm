@@ -131,7 +131,7 @@ template <typename Layer>
     const auto turn = rotation(record.phase.x + math_tau / float(record.count));
     const auto kept = [&](const uint index, const float2 center) {
         const float2 position = site.bounds.xy + 0.5F * site.bounds.zw + center;
-        const float draw = unit_draws(pcg(uint3(index, record.seed, 0U))).x;
+        const float draw = unit_draws(index, record.seed).x;
         return draw < varied(record.density, with<&Site::position>(site, position), [&] { return at.clamped(position); });
     };
 

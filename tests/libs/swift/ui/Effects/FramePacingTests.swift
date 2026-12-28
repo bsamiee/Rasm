@@ -43,9 +43,9 @@ struct FramePacingTests {
         expectNoDifference(queued, [3, 2, 1, 1, 1, 1])
     }
 
-    @Test func workThatFitsNoRateIsTriedAFewTimesAnHour() {
+    @Test func workThatFitsNoRateIsTriedAboutOnceAMinute() {
         let (attempts, pacing) = Self.drawn(for: 0.5, over: 3600)
-        #expect((3...100).contains(attempts.count))
+        #expect((60...75).contains(attempts.count))
         let last = attempts.last ?? 0
         #expect(!pacing.admits(last + 30, after: last))
     }

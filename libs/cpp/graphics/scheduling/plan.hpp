@@ -116,13 +116,17 @@ public:
         return placed(content).written;
     }
 
-    auto kept(std::uint32_t pair, scheduling_resource content) -> Kept {
-        content.pair = pair;
-        content.source = scheduling_source_next;
-        content.identity = Digest{}.add(std::as_bytes(std::span{&content, 1UZ})).value();
-        const auto next = added(content);
-        content.source = scheduling_source_previous;
-        return {.previous = (kept_ & bit(pair)) != 0U ? added(content) : Resource::none, .next = next};
+    auto kept(std::uint32_t pair, const scheduling_resource& content) -> Kept { return kept(pair, content, content); }
+
+    auto kept(std::uint32_t pair, scheduling_resource next, scheduling_resource previous) -> Kept {
+        previous.pair = pair;
+        previous.source = scheduling_source_previous;
+        previous.identity = Digest{}.add(std::as_bytes(std::span{&previous, 1UZ})).value();
+        next.pair = pair;
+        next.source = scheduling_source_next;
+        next.identity = previous.identity;
+        const auto written = added(next);
+        return {.previous = (kept_ & bit(pair)) != 0U ? added(previous) : Resource::none, .next = written};
     }
 
     template <std::invocable<Plan&> Make>
@@ -448,6 +452,11 @@ constexpr auto buffer(std::uint64_t bytes, bool zeroed = false) -> scheduling_re
 constexpr auto as_role(std::uint32_t role, scheduling_resource content) -> scheduling_resource {
     content.source = scheduling_source_caller;
     content.role = role;
+    return content;
+}
+
+constexpr auto any_size(scheduling_resource content) -> scheduling_resource {
+    std::ranges::fill(content.extent, 0U);
     return content;
 }
 

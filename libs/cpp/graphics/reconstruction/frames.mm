@@ -22,7 +22,6 @@
 #include <utility>
 
 #include "data/outcomes/borrowed.hpp"
-#include "graphics/reconstruction/interface_digest.h"
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/schedule.hpp"
 #include "graphics/scheduling/transients.hpp"
@@ -662,7 +661,7 @@ auto reconstruction_jitter(uint32_t frame, metal_grid_origin color, metal_grid_o
     const auto growth = [](std::uint32_t from, std::uint32_t into) static { return static_cast<float>(std::max(into, 1U)) / static_cast<float>(std::max(from, 1U)); };
     const auto phases = static_cast<std::uint32_t>(std::ceil(samples_per_pixel * std::max(growth(color.x, output.x) * growth(color.y, output.y), 1.0F)));
     const auto index = frame % phases + 1U;
-    return {.x = inverse(index, 2U) - 0.5F, .y = inverse(index, 3U) - 0.5F};
+    return {inverse(index, 2U) - 0.5F, inverse(index, 3U) - 0.5F};
 }
 
 // --- [SCALER_API]
@@ -694,14 +693,5 @@ auto reconstruction_scaler_encode(
 }
 
 auto reconstruction_scaler_destroy(reconstruction_scaler* _Nullable scaler) noexcept -> void { const std::unique_ptr<reconstruction_scaler> ended{scaler}; }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-auto reconstruction_interface_resolve(uint64_t expected_digest) noexcept -> const reconstruction_interface* _Nullable {
-#define RECONSTRUCTION_ADDRESS(name, ...) .name = reconstruction_##name,
-    static constexpr reconstruction_interface functions{RECONSTRUCTION_OPERATIONS(RECONSTRUCTION_ADDRESS)};
-#undef RECONSTRUCTION_ADDRESS
-    return expected_digest == reconstruction_frames_interface_digest ? &functions : nullptr;
-}
 
 #pragma clang assume_nonnull end

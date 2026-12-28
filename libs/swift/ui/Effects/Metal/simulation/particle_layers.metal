@@ -218,7 +218,7 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
         const float2 viewport = bounds.viewport;
         const float side = metal::min(viewport.x, viewport.y);
         const float2 half_extent = 0.5F * viewport / side;
-        const float rank = unit_draws(pcg(uint3(index, settings.y, phase))).x;
+        const float rank = unit_draws(index, settings.y, phase).x;
         const int level = metal::min(int(-0.5F * metal::fast::log2(rank)), int(elements.levels) - 1);
         const Scatter_lattice lattice = scatter_lattice(elements, level);
         const float2 minimum = metal::ceil((-half_extent - lattice.origin) / lattice.cell - 0.5F);

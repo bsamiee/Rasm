@@ -25,7 +25,7 @@ private func expectArchiveOfEachRun(on device: any MTLDevice, in folder: URL) as
     }
     let library = try PipelineLibrary.loadEffectsLibrary(device: device)
     let archives = try PipelineArchives(of: .rendering, in: folder, device: device).load { url in try? device.makeArchive(url: url) }
-    let held = (made + ["vector_distance"]).map { name in
+    let held = (made + ["vector_nearest_grid"]).map { name in
         let function = MTL4LibraryFunctionDescriptor()
         (function.library, function.name) = (library, name)
         let descriptor = MTL4ComputePipelineDescriptor()

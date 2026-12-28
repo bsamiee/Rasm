@@ -14,6 +14,18 @@ internal import Testing
 
 @testable internal import WindowControl
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+extension HUDPipelineRegistry.Entry {
+    @MainActor fileprivate func completed() async throws(RenderingError) {
+        switch self {
+        case .compiling(let task): _ = try await task.value.get()
+        case .ready: ()
+        case .rejected(let error), .coolingDown(let error, _, _): throw error
+        }
+    }
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.gpu, .serialized) @MainActor struct HUDRenderingTests {
@@ -29,15 +41,12 @@ internal import Testing
 
     private func render<Value>(_ passes: HUDPass..., viewport: HUDOverlayViewport = viewport, as texels: Texels<Value> = Texels<SIMD4<UInt8>>.rgba8) async throws -> Raster<Value> {
         try await Set(passes.map(\.shader)).async.reduce(()) { @Sendable [device] _, shader in
-            _ = try await HUDPipelineRegistry.shared.entry(for: shader, pixelFormat: texels.format, device: device).completed()
+            try await HUDPipelineRegistry.shared.entry(for: shader, pixelFormat: texels.format, device: device).completed()
         }
         let target = try device.output(texels, 64, 64, usage: .renderTarget)
         let submission = try await ring.submit { graph throws(RenderingError) in try graph.hudPass(passes, viewport: viewport, target: target) }
-        let metrics = try await ring.awaitCompletion(submission)
-        switch metrics.error {
-        case let failure?: throw RenderingError.submissionFailed(submission.id, failure)
-        case nil: return try target.raster(texels)
-        }
+        _ = try await submission.completion()
+        return try target.raster(texels)
     }
 
     private func proxy(_ mode: WindowProxyMode, at progress: Float) throws -> HUDPass {
@@ -61,7 +70,7 @@ internal import Testing
         expectNoDifference(end.values.count { pixel in pixel != .zero }, 0)
     }
 
-    @Test func burnUsesTheSuppliedEmberColor() async throws {
+    @Test func aBurningWindowGlowsInItsEmberColor() async throws {
         let texture = try device.texture(.rgba8, 8, 8) { _, _ in SIMD4<UInt8>(0, 0, 0, 255) }
         var style = WindowProxyStyle.standard
         style.burnColor = PerceptualColor(gamut: .displayP3, linear: SIMD3(0, 1, 0))
@@ -74,7 +83,7 @@ internal import Testing
     @Test(arguments: [
         (overlay_edge_direction.bottom, SIMD2(30, 58), SIMD3<UInt8>(0, 0, 255)), (.top, SIMD2(30, 6), SIMD3(255, 0, 0)), (.left, SIMD2(6, 30), SIMD3(255, 0, 0)),
         (.right, SIMD2(58, 30), SIMD3(0, 255, 0))
-    ]) func geniePreservesQuadrantsOutsideTheOriginalFrame(edge: overlay_edge_direction, sample: SIMD2<Int>, expected: SIMD3<UInt8>) async throws {
+    ]) func aGenieCarriesEachQuarterOfItsWindowOutOfItsFrame(edge: overlay_edge_direction, sample: SIMD2<Int>, expected: SIMD3<UInt8>) async throws {
         let texture = try device.texture(.rgba8, 64, 64) { x, y -> SIMD4<UInt8> in
             switch (x < 32, y < 32) {
             case (true, true): SIMD4(255, 0, 0, 255)
@@ -112,7 +121,7 @@ internal import Testing
             max_visited_ring: 0, segment_count: 32, ripple_amplitude: 0, ripple_width: 0.35, tick_strength: 0.35, step_strength: 0.25, pointer_strength: 0.5, pointer_radius: 0)
     }
 
-    @Test(arguments: [SIMD2<Float>(0, -1), SIMD2(1, 0), SIMD2(0, 1), SIMD2(-1, 0)]) func radialSelectionOnlyHighlightsTheChosenSector(axis: SIMD2<Float>) async throws {
+    @Test(arguments: [SIMD2<Float>(0, -1), SIMD2(1, 0), SIMD2(0, 1), SIMD2(-1, 0)]) func theMenuColorsTheChosenSectorAlone(axis: SIMD2<Float>) async throws {
         let uniforms = menu(selecting: axis)
         let center = uniforms.center
         let image = try await render(.radialMenu(uniforms))
@@ -139,12 +148,10 @@ internal import Testing
         }
     }
 
-    @Test func radialStepHighlightsOnlyTheActiveRing() async throws {
-        let uniforms = overlay_radial_menu_uniforms(
-            frame: Self.viewport.frame(flags: .has_selection, ambient: 0.5, reflectance: 0), primary_color: SIMD4(0, 0, 1, 1), secondary_color: SIMD4(0, 0, 1, 1), border_color: .zero,
-            glow_color: SIMD4(0, 1, 0, 1), center: SIMD2(32, 32), pointer: SIMD2(32, 12), sector_axis: SIMD2(0, -1), sector_cosine: 0.96, commit_radius: 5, time: 0, progress: 1, inner_radius: 10,
-            outer_radius: 28, corner_radius: 28, border_width: 0, deadzone_radius: 5, ring_origin: 6, ring_step_width: 8, rim_intensity: 0, entry_scale: 1, ring_index: 1, max_visited_ring: 2,
-            segment_count: 32, ripple_amplitude: 0, ripple_width: 0.35, tick_strength: 0.35, step_strength: 0.25, pointer_strength: 0.5, pointer_radius: 0)
+    @Test func theMenuLightsTheActiveRingAlone() async throws {
+        var uniforms = menu(selecting: SIMD2(0, -1))
+        (uniforms.primary_color, uniforms.glow_color) = (uniforms.secondary_color, SIMD4(0, 1, 0, 1))
+        (uniforms.ring_origin, uniforms.ring_step_width, uniforms.ring_index, uniforms.max_visited_ring) = (6, 8, 1, 2)
         let image = try await render(.radialMenu(uniforms))
         #expect(image[32, 16].y > image[32, 19].y)
     }

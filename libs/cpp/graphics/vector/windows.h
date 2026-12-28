@@ -119,10 +119,6 @@ extern "C" {
 
 // --- [COVERAGE]
 
-[[gnu::nothrow]] uint32_t vector_distance_rounds(vector_view view, vector_totals totals, simd_uint2 extent, float reach);
-
-static inline uint32_t vector_segment_windows(const vector_totals totals) { return totals.most / vector_dense_window + (totals.most % vector_dense_window != 0U); }
-
 static inline uint32_t vector_dense_rounds(const vector_totals totals) {
     const uint32_t sampled = totals.checkpoints > 0U ? totals.most / vector_dense_segments + (totals.most % vector_dense_segments != 0U) : 0U;
     return sampled + (totals.dense > 0U);

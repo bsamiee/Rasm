@@ -11,7 +11,7 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum mesh_status : uint32_t { mesh_status_done, mesh_status_invalid, mesh_status_out_of_memory, mesh_status_failed } mesh_status;
+typedef enum __attribute__((enum_extensibility(closed))) mesh_status : uint32_t { mesh_status_done, mesh_status_invalid, mesh_status_out_of_memory, mesh_status_failed } mesh_status;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

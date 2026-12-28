@@ -44,18 +44,15 @@ inline auto material_timber::operator()(const Surface_state held) const -> Surfa
     const bool matched = laid_out && sawing.match != material_match_random && sawing.match != material_match_continuous;
     const float2 across_rings = bearing(sawing.angle);
     const float2 lost = drying * float2(wood.wood.radial_shrinkage, wood.wood.tangential_shrinkage);
-    const float narrowed = 0.5F * boards.size.y * metal::dot(lost, across_rings.yx * across_rings.yx);
-    const Laid_unit laid = laid_out ? boards.laid(held, Unit_distortion{float2(0.0F, metal::max(narrowed, -0.5F * boards.joint.y))}) : Laid_unit{.state = held, .within = held.stock};
-    const auto numbered = [&] {
-        const Unit_module grid = boards.module(held.period);
-        return int2(metal::floor(laid.center / (grid.pitch * grid.stretch)));
-    };
-    const int2 number = matched ? numbered() : int2(0);
-    const float along = matched && sawing.match != material_match_box ? laid.state.stock.point.x : laid.within.point.x;
-    const Surface_location face{float3(along, laid.within.point.y, laid.state.stock.point.z), float3(laid.within.dx.xy, laid.state.stock.dx.z), float3(laid.within.dy.xy, laid.state.stock.dy.z)};
-    const uint key = laid.state.element;
-    const Dual<2> eased = laid_out && laid.state.edge.value < 0.0F ? rimmed(laid.state).height - held.height : Dual<2>(0.0F);
-    const Surface_state board = laid.state.with<&Surface_state::stock, &Surface_state::element>(held.stock, held.element);
+    const float narrowed = metal::max(metal::dot(lost, across_rings.yx * across_rings.yx), -safe_div(boards.joint.y, boards.size.y));
+    const Surface_state laid = boards.laid(held, Unit_distortion{.strain = float2(0.0F, narrowed)});
+    const Surface_location within = laid.unit.within * wall_axes;
+    const int2 number = matched ? int3(laid.unit.address).xy : int2(0);
+    const float along = matched && sawing.match != material_match_box ? laid.stock.point.x : within.point.x;
+    const Surface_location face{float3(along, within.point.y, laid.stock.point.z), float3(within.dx.xy, laid.stock.dx.z), float3(within.dy.xy, laid.stock.dy.z)};
+    const uint key = laid.element;
+    const Dual<2> eased = laid_out && laid.edge.value < 0.0F ? laid.height - held.height : Dual<2>(0.0F);
+    const Surface_state board = laid.with<&Surface_state::stock, &Surface_state::element>(held.stock, held.element);
     const Surface_location across{face.point.yxz, face.dx.yxz, face.dy.yxz};
     const Fractured crack = charring.cracked(across);
     const auto shift = (Wood_cut::coordinates(crack.stock, crack.bend) - Wood_cut::coordinates(across)) * charring.degree;
@@ -67,7 +64,7 @@ inline auto material_timber::operator()(const Surface_state held) const -> Surfa
     const Wood_sample soaked = traffic.erosion + traffic.baring + traffic.burnish + traffic.fuzz > 0.0F ? rubbed(traffic, rubbed_in) : rubbed_in;
     const auto warped = [&] {
         const Wood_cut seasoned = sawing.cut(board.with<&Surface_state::stock, &Surface_state::element>(face, key), {}, {}, number);
-        return seasoned.dried(plane_axis(laid.within, float2(1.0F, 0.0F)), laid.half_extent.y, lost, wood.wood.spiral);
+        return seasoned.dried(plane_axis(within, float2(1.0F, 0.0F)), laid.unit.half_extent[1], lost, wood.wood.spiral);
     };
     const auto rounded = [&] {
         const Dual<2> beyond = soaked.grain.growth - wood.stem.radius;
@@ -79,11 +76,10 @@ inline auto material_timber::operator()(const Surface_state held) const -> Surfa
     const Surface_state finished = (rind_thickness > 0.0F ? rounded() : soaked.state).with<&Surface_state::element>(key).raised(laid_out && drying != 0.0F ? warped() : Dual<2>());
     const auto gathered = [&] {
         return pointed(finished,
-            profile.bedded(laid.state)
-                .with<&Surface_state::surface, &Surface_state::constituent>(
-                    with<&metal_surface_properties::opacity>(dielectric_surface(float3(joint), joint_roughness), 1.0F - opening), uint(material_wood_joint)));
+            profile.bedded(laid).with<&Surface_state::surface, &Surface_state::constituent>(
+                with<&metal_surface_properties::opacity>(dielectric_surface(float3(joint), joint_roughness), 1.0F - opening), uint(material_wood_joint)));
     };
-    return laid_out ? laid.clipped(gathered()) : finished;
+    return laid_out ? pierced(gathered()) : finished;
 }
 
 #endif
