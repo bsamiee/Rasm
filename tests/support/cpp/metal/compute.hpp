@@ -353,6 +353,8 @@ auto compile_pipeline(id<MTL4Compiler> _Nonnull compiler, MTL4RenderPipelineDesc
 
 auto companion_library() -> std::filesystem::path;
 
+auto companion_layout() -> std::string;
+
 class Compute_harness {
 public:
     static auto open(const std::filesystem::path& library_path = companion_library(), id<MTLDevice> _Nullable owner = nil) -> std::expected<Compute_harness, Compute_error>;
