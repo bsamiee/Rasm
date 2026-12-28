@@ -59,7 +59,8 @@ inline auto material_scratches::lost(const Surface_state held) const -> Dual<2> 
 
 inline auto material_scratches::operator()(const Surface_state held, const Dual<2> taken) const -> Surface_state {
     const Strand_contact marks = cut(held);
-    return held.raised(taken.without_unresolved_variance() + marks.height.without_unresolved_variance())
+    const Dual<2> rise = (taken + marks.height).without_unresolved_variance();
+    return held.with<&Surface_state::height, &Surface_state::coat>(held.height + rise * (1.0F - held.surface.coat.a), held.coat + rise)
         .replaced(beneath(held.surface, float3(splinters)), filling * marks.coverage(), held.constituent, held.pores);
 }
 
