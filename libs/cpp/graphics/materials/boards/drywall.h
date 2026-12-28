@@ -33,7 +33,7 @@ ROWS(material_joint_coat);
 
 typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_drywall {
     material_units boards MEANING("Boards as they are hung, with the taper of their long edges and the gaps beneath the tape");
-    material_matrix face MEANING("Paper of a board. It has fewer open pores than the filler, so a paint flashes between the two");
+    material_matrix face MEANING("Gypsum of a board, its skin the paper, whose fewer pores make a paint flash against the filler");
     material_matrix compound MEANING("Filler over joints and fixings, its spots the pits air left");
     material_joint_coat_rows coats MEANING("Coats of filler from the tape outward, none for an untaped joint");
     material_application sanding MEANING("Passes of the pad that rubbed the filler down, with the scratches it left and the pores it closed");
@@ -46,7 +46,8 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_drywall {
     material_constituent head MEANING("Metal of a head, in view where no filler covers it");
     float radius PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Radius of a head") USUAL(0.003F, 0.0045F);
     float spot PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Radius of the filler over one, 0 for bare heads") USUAL(0.02F, 0.05F);
-    float dish PARAMETER(parameter_unit_meter, -0.005F, 0.005F, "Height at the middle of that filler or of a bare head, sunk below 0") USUAL(-0.0008F, 0.0004F);
+    float sunk PARAMETER(parameter_unit_meter, 0.0F, 0.005F, "Depth a head was driven under the paper") USUAL(0.0003F, 0.001F);
+    float dish PARAMETER(parameter_unit_meter, -0.005F, 0.005F, "Height at the middle of the filler over one, sunk below 0") USUAL(-0.0005F, 0.0004F);
     float popped PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the fixings that worked loose and push their filler out") USUAL(0.0F, 0.1F);
     float pop PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Height one of them stands out") USUAL(0.0005F, 0.002F);
     uint32_t seed SEED("Draw of the hand that filled it");
@@ -96,17 +97,22 @@ inline auto material_drywall::operator()(const Surface_state substrate) const ->
 
     // --- [FACE]
 
-    const Dual<2> cover = max(joint.cover, spotted);
-    const Surface_state papered = face(hung).with<&Surface_state::constituent>(0U);
+    const Dual<2> level = hung.bed + joint.rise;
+    const Dual<2> heaped = spotted.value > 0.0F ? spotted * (dish + sunk) * saturate(1.0F - fixing.distance() * (1.0F / spot)) : Dual<2>();
+    const Dual<2> laid = max(joint.cover, spotted);
+    const Dual<2> depth = laid * max(max(level - hung.height, heaped), 0.0F);
+    const Dual<2> worn = max(hung.surroundings.worn, 0.0F);
+    const Dual<2> cover = worn.value > 0.0F ? laid * shape_coverage(worn - depth) : laid;
+    const auto beneath = with<&Surface_surroundings::worn>(hung.surroundings, max(worn - depth, 0.0F));
+    const Surface_state papered = face(hung.with<&Surface_state::surroundings>(beneath)).with<&Surface_state::surroundings, &Surface_state::constituent>(hung.surroundings, 0U);
     const auto filled = [&] {
-        const Dual<2> level = hung.bed + joint.rise;
         const Surface_state filler = compound(hung.with<&Surface_state::height, &Surface_state::coat>(level, level));
         const Application_sample pad = sanding.laid(at, 0.0F, 0.0F, hung.period);
         const auto rubbed = recolored(filler.surface, filler.surface.base.rgb * pad.tone, pad.closed.value);
         return filler.with<&Surface_state::surface, &Surface_state::pores, &Surface_state::constituent>(rubbed, filler.pores * (1.0F - pad.closed), 1U).raised(pad.rise);
     };
     const Surface_state finished = (cover.value > 0.0F ? covered(papered, filled(), cover, 1.0F) : papered)
-                                       .raised(taping + max(spotted, driven) * (loose ? pop : dish))
+                                       .raised(taping + (loose ? max(spotted, driven) * pop : spotted * dish - driven * (1.0F - spotted) * sunk))
                                        .with<&Surface_state::stock, &Surface_state::edge, &Surface_state::gap_depth>(
                                            substrate.stock, taped ? Dual<2>(material_texel_unformed().edge_distance) : hung.edge, taped ? 0.0F : hung.gap_depth);
     const Dual<2> bare = driven * (1.0F - cover);
