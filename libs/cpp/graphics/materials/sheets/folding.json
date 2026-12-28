@@ -171,6 +171,15 @@
         "curtain": { "folds": ["drapes"], "memory": 1.0, "wander": 0.02, "wander_length": 0.9, "creases": "drape_creases", "stiffness": "suiting", "face": "cloth", "seed": 8 }
     },
     "material_tearing": {
+        "torn_pith": {
+            "base": "torn_copy",
+            "outline": { "field": { "stage": "field_ramp", "start": [0.05, 0.05, 0.0], "end": [0.0, 0.0, 0.0] } },
+            "fibers": { "base": "torn_fibers", "length": 0.006, "width": 0.000075, "curvature_spread": 12.0, "orientation_spread": 0.08 },
+            "fingering": 6.0,
+            "stray": 0.002,
+            "fringe": 0.002,
+            "seed": 5
+        },
         "torn_copy": {
             "source": "Reach and bevel estimated at half those of a torn liner, as copy paper is about half as thick. Hurst exponent 0.77 to 0.80 for office paper, arXiv cond-mat/0509120. Fibers reach a quarter to a third of their length past the edge, Niskanen and others, BioResources",
             "outline": { "field": { "stage": "field_ramp", "start": [0.0, 0.1, 0.0], "end": [0.0, 0.0, 0.0] } },

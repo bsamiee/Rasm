@@ -22,9 +22,7 @@ typedef struct SUBJECT(color) material_pulp {
 
 typedef struct SUBJECT(pattern) material_mold {
     material_interlacing wires MEANING("Wires the water drained through, as laid wires under the chain wires that hold them, or a woven mesh");
-    material_interlacing ribs
-        MEANING("Wooden ribs beneath, whose section states the further pulp they draw to themselves, seen as a shadow beside each chain line. The seed and the place in the list of "
-                "the wires they follow keep the two together");
+    material_interlacing ribs MEANING("Extra fiber in a bundle or over a wooden rib of the mold. Matching the seed and place of a chain wire keeps its shadow beside it");
     float kept PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the relief of the wires the wet sheet keeps") USUAL(0.0F, 0.1F);
     float watermark PARAMETER(
         parameter_unit_meter, -0.001F, 0.001F, "Height the mold stands out here, thinning the pulp over it, below 0 for a hollow that gathers it. A picture or stroke draws the figure")
@@ -63,7 +61,7 @@ typedef struct ROLE(substance, 0.1F) SUBJECT(form) material_paper {
     float missing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the sheet cut or eaten away. A picture or shape draws the hole");
     uint32_t seed MEANING("Draw of the vat");
 #ifdef __METAL_VERSION__
-    auto spacings() const -> metal::array<shading_pattern_steps, 1> { return {{mold.wires.step()}}; }
+    auto spacings() const -> metal::array<shading_pattern_steps, 1> { return {{mold.wires.ways.count > 0U ? mold.wires.step() : mold.ribs.step()}}; }
 #endif
     STAGE
 } material_paper;

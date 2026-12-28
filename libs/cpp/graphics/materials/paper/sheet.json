@@ -90,6 +90,37 @@
         "petals": { "strands": "petal", "color": [0.62, 0.22, 0.3], "scattering": 9.0, "cover": 0.12, "lift": 0.5 }
     },
     "material_paper": {
+        "papyrus_upright": {
+            "source": "Met 553720 (CC0). Upright ribs 0.60 mm apart take 6 percent of the light, the strongest tenth 16 percent. Half the mean caliper of 0.46 mm in Conservation of a papyrus codex (2023). Color, scattering, strip widths and heights estimated",
+            "pulp": {
+                "fibers": { "base": "bark_bundle", "width": 0.00006, "depth": 0.000013, "curvature_spread": 2.0, "orientation_spread": 0.04, "density": 0.35 },
+                "color": [0.66, 0.48, 0.25],
+                "grade": { "weight": 0.115, "density": 500.0, "scattering": 8.0, "grain": 1.5708, "formation": 0.05, "floc": 0.012 },
+                "mottle": 0.12,
+                "contrast": 0.15,
+                "lift": 0.4
+            },
+            "mold": {
+                "ribs": {
+                    "ways": [
+                        { "name": "bundles", "direction": 1.5708, "pitch": 0.000667, "tolerance": 0.0002, "width": 0.00012, "thickness": 0.00002 },
+                        { "name": "strong", "direction": 1.5708, "pitch": 0.006, "tolerance": 0.0012, "width": 0.00021, "thickness": 0.000055 },
+                        { "name": "overlaps", "direction": 1.5708, "pitch": 0.012, "tolerance": 0.002, "width": 0.00068, "thickness": 0.000018 }
+                    ],
+                    "seed": 5
+                }
+            },
+            "roughness": 0.7,
+            "diffuse_roughness": 0.5,
+            "seed": 5
+        },
+        "papyrus_level": {
+            "source": "Met 553720 (CC0). Level ribs 0.55 mm apart take 9 percent of the light, the strongest tenth 21 percent. Heights estimated",
+            "base": "papyrus_upright",
+            "pulp": { "grade": { "grain": 0.0 } },
+            "mold": { "ribs": { "ways": { "bundles": { "direction": 0.0, "pitch": 0.000611, "tolerance": 0.00017, "thickness": 0.00003 }, "strong": { "direction": 0.0, "pitch": 0.0055, "thickness": 0.000074 }, "overlaps": { "direction": 0.0, "pitch": 0.009 } }, "seed": 6 } },
+            "seed": 6
+        },
         "copy": {
             "source": "Grade of copy paper. Brightener estimated from the CIE whiteness of 161 of Soporset Premium Offset (2018). Relief fitted to a mean height of 2.3 um over 50 mm once calendered (Nanovea, paper surface finish)",
             "pulp": "bleached",
@@ -142,10 +173,28 @@
         },
         "tracing": { "source": "90 g/m2 at 78 um and opacity 25 to 40 % (PITA test guide), fitted at 30 %. Color assumed", "pulp": "greaseproof", "tooth": { "base": "felted", "amplitude": 1.5e-6, "wavelength": 0.00197 }, "sizing": 0.9, "roughness": 0.38, "diffuse_roughness": 0.1, "seed": 5 },
         "glassine": { "source": "40 g/m2 at 27 to 36 um, a maker's listing. Pulp that of tracing paper, estimated", "base": "tracing", "pulp": "glassine", "tooth": { "amplitude": 6e-7 }, "roughness": 0.25, "seed": 15 },
-        "bible": { "source": "Maker's listing: 40.5 g/m2 at 55 um and opacity 76 %, which the scattering fits. Color assumed", "pulp": "bible_stock", "mold": "forming_wire", "tooth": { "base": "felted", "amplitude": 1.6e-6, "wavelength": 0.00131 }, "sizing": 0.5, "roughness": 0.5, "diffuse_roughness": 0.35, "seed": 6 },
+        "bible": {
+            "source": "Maker's listing: 40.5 g/m2 at 55 um and opacity 76 %, which the scattering fits. Color assumed",
+            "pulp": "bible_stock",
+            "mold": "forming_wire",
+            "tooth": { "base": "felted", "amplitude": 1.6e-6, "wavelength": 0.00131 },
+            "sizing": 0.5,
+            "roughness": 0.5,
+            "diffuse_roughness": 0.35,
+            "seed": 6
+        },
         "blotting": { "source": "230 g/m2 at 540 to 590 um (PITA test guide). Scattering that of bleached chemical pulp", "pulp": "soft_cotton", "tooth": { "base": "felted", "amplitude": 1.2e-5, "wavelength": 0.00328 }, "roughness": 0.95, "diffuse_roughness": 0.9, "seed": 7 },
         "washi": { "source": "Kozo fiber lengths from Morikiya. Bark estimated", "pulp": "kozo", "mold": "bamboo_screen", "inclusions": [{ "name": "bark", "base": "bark" }], "tooth": { "base": "felted", "amplitude": 6e-6, "wavelength": 0.00657 }, "roughness": 0.7, "diffuse_roughness": 0.5, "seed": 8 },
-        "gampi": { "source": "Fibers from Morikiya. Scattering fits 20 % opacity (AIC Book and Paper Annual 37, 2018) at 12 g/m2", "pulp": "gampi", "mold": "fine_bamboo_screen", "tooth": { "base": "felted", "amplitude": 2e-6, "wavelength": 0.00328 }, "sizing": 0.3, "roughness": 0.4, "diffuse_roughness": 0.2, "seed": 9 },
+        "gampi": {
+            "source": "Fibers from Morikiya. Scattering fits 20 % opacity (AIC Book and Paper Annual 37, 2018) at 12 g/m2",
+            "pulp": "gampi",
+            "mold": "fine_bamboo_screen",
+            "tooth": { "base": "felted", "amplitude": 2e-6, "wavelength": 0.00328 },
+            "sizing": 0.3,
+            "roughness": 0.4,
+            "diffuse_roughness": 0.2,
+            "seed": 9
+        },
         "parchment": { "source": "Between tracing paper and unfilled chemical pulp, estimated", "pulp": "vegetable_parchment", "tooth": { "base": "felted", "amplitude": 4e-6, "wavelength": 0.00657 }, "sizing": 0.95, "roughness": 0.45, "diffuse_roughness": 0.2, "seed": 10 },
         "coating_base": { "source": "Weight and scattering of the base estimated", "pulp": "coating_base", "mold": "forming_wire", "tooth": { "base": "felted", "amplitude": 2.5e-6, "wavelength": 0.00131 }, "sizing": 0.6, "roughness": 0.6, "diffuse_roughness": 0.2, "seed": 11 },
         "flecked": {

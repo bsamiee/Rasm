@@ -208,6 +208,29 @@
                 }
             ]
         },
+        "papyrus": {
+            "width": 0.1,
+            "stages": [
+                { "stage": "material_paper", "base": "papyrus_upright" },
+                { "stage": "material_mounting", "base": "pasted", "with": [{ "stage": "material_paper", "base": "papyrus_level" }] }
+            ]
+        },
+        "torn_papyrus": {
+            "source": "Loose fibers along both plies at a torn edge, Met 553720 (CC0). Lengths estimated",
+            "width": 0.1,
+            "stages": [
+                { "stage": "material_paper", "base": "papyrus_upright" },
+                { "stage": "material_tearing", "base": "torn_pith" },
+                {
+                    "stage": "material_mounting",
+                    "base": "pasted",
+                    "with": [
+                        { "stage": "material_paper", "base": "papyrus_level" },
+                        { "stage": "material_tearing", "base": "torn_pith", "grain": 0.0, "seed": 6 }
+                    ]
+                }
+            ]
+        },
         "parchment_book_edge": {
             "source": "Tail edge of Walters W.102, CC0. Cut color and tooth estimated with a parchment paper stock.",
             "width": 0.1,
