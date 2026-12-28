@@ -100,10 +100,10 @@ class _Numbers(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                     held = numpy.asarray(value)
             if held.dtype.kind not in "bif":
                 return None
-            block, base = anchor(holder)
+            (block, base), index = anchor(holder), member.array_index.to_optional()
             return cls(
                 place=(block, joined(base, member.identifier)) if isinstance(block, bpy.types.ID) and (isinstance(member, CustomProperty) or member.prop.is_animatable) else None,
-                channels=member.array_index.map(lambda index: (index,)).default_value(tuple(range(held.size))),
+                channels=tuple(range(held.size)) if index is None else (index,),
                 values=held.reshape(-1),
                 limits=_limits(holder, member),
                 whole=held.ndim > 0,
@@ -377,8 +377,9 @@ def clear_animation(owner: BpyStruct, paths: Iterable[str] | None = None, /, *, 
         def picked(curve: bpy.types.FCurve, rows: frozenset[tuple[str, int | None]] | None) -> bool:
             return beneath(curve.data_path, at[1]) if rows is None else not rows.isdisjoint(((curve.data_path, None), (curve.data_path, curve.array_index)))
 
-        wanted = {at[0]: None} if paths is None else {block: frozenset(rows) for block, rows in grouped(map(named, paths)).items() if isinstance(block, bpy.types.ID)}
-        return sum(_removed(held, tuple(curve for curve in held if picked(curve, rows))) for block, rows in wanted.items() for held in curves(block))
+        chosen: Mapping[RnaOwner, Iterable[tuple[str, int | None]] | None] = {at[0]: None} if paths is None else grouped(map(named, paths))
+        wanted = ((block, None if rows is None else frozenset(rows)) for block, rows in chosen.items() if isinstance(block, bpy.types.ID))
+        return sum(_removed(held, tuple(curve for curve in held if picked(curve, rows))) for block, rows in wanted for held in curves(block))
 
     return _anchor(owner).bind(lambda at: bpy_call(owner, removed, at))
 

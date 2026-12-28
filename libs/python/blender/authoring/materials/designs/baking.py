@@ -18,12 +18,13 @@ from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.datablocks.rna.conditions import ACTIVE_OBJECT
 from rasm.datablocks.rna.enums import enum_items
+from rasm.datablocks.rna.values import length_scale
 from rasm.materials.baking.nodes import node_losses
 from rasm.materials.baking.objects import ObjectBake
 from rasm.materials.baking.surfaces import install_maps, ShownMaps
 from rasm.materials.designs.definitions import LIBRARY
 from rasm.materials.designs.live import copied_material, LIVE, wearers
-from rasm.materials.designs.materials import active_item, MaterialDesign, scene_unit
+from rasm.materials.designs.materials import active_item, MaterialDesign
 from rasm.materials.designs.trees import NAMESPACE
 from rasm.records.faults import combined, completed, Fault, keyed, Outcome
 from rasm.records.names import label
@@ -108,7 +109,7 @@ def _shown(shown: ShownMaps, losses: tuple[Fault, ...] = (), /) -> OperatorResul
 @Operator.of(BakeChoices, condition=ACTIVE_OBJECT, icon="RENDER_STILL")
 def bake_materials(call: Call[BakeChoices]) -> Generator[float, None, Outcome[OperatorResult]]:
     """Bakes every design the active object wears and shows it with the controls as they stand. Where the active material has no design, its shader nodes and those of the others are baked, each shown on a new material that bakes them again."""
-    form, live, unit = call.properties, LIVE[call.addon], scene_unit(call.context)
+    form, live, unit = call.properties, LIVE[call.addon], length_scale(call.context.scene)
     draft, active, stale = form.draft, form.use_active_slot or form.advance, form.use_wearers
 
     def advanced(design: MaterialDesign, /) -> Outcome[None]:
@@ -151,7 +152,7 @@ def _set_controls(layout: bpy.types.UILayout, _context: bpy.types.Context, form:
 @Operator.of(SetChoices, invoke=OpenFolder(), draw=_set_controls, icon="EXPORT")
 def export_material_textures(call: Call[SetChoices]) -> Generator[float, None, Outcome[OperatorResult]]:
     """Writes the requested packed files and their MaterialX network."""
-    form, folder, unit = call.properties, call.paths[0], scene_unit(call.context)
+    form, folder, unit = call.properties, call.paths[0], length_scale(call.context.scene)
     profile, texels = TextureProfile.named()[form.profile], form.texels
 
     def finished(paths: Iterable[Path], losses: Iterable[Fault], unread: tuple[str, ...] = (), /) -> OperatorResult:

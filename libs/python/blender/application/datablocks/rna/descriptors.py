@@ -382,7 +382,7 @@ class CustomProperty(msgspec.Struct, frozen=True):
 
         def placed(struct: BpyStruct, native: object) -> None:
             if self.coordinates:
-                struct[self.key][self.coordinates[0]] = native
+                struct.get(self.key)[self.coordinates[0]] = native
             else:
                 struct[self.key] = native
             if (block := struct.id_data) is not None:

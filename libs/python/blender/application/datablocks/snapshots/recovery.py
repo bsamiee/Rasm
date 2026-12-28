@@ -16,11 +16,11 @@ import msgspec
 from rasm.datablocks.animation import held_curves, held_data, held_drivers
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.ownership import Ownership, Persistence, property_identifier
-from rasm.datablocks.ids.references import embedding_id
+from rasm.datablocks.ids.references import embedding
 from rasm.datablocks.rna.contents import Address, anchor, Held, held_at, Items, replaced
 from rasm.datablocks.rna.descriptors import member_at
 from rasm.datablocks.rna.paths import joined
-from rasm.datablocks.rna.structs import held_path, path_from_id, RnaOwner, struct_at
+from rasm.datablocks.rna.structs import path_from_id, RnaOwner, struct_at
 from rasm.datablocks.rna.values import Assignable, scalar_value
 from rasm.datablocks.rna.writes import put, traced, WriteReport
 from rasm.datablocks.snapshots.records import Snapshot
@@ -294,14 +294,14 @@ def parted(changes: tuple[Change, ...], gone: Collection[Edit], /) -> tuple[tupl
 
 def canonical(values: Mapping[Address, Held], /) -> dict[Address, Held]:
     """Names each member by the data-block that holds it, so every tool names it alike, and data embedded in another one by that one."""
-    embedding = cache(lambda block: embedding_id(block).bind(lambda root: held_path(block, root).map(lambda place: (root, place))))
+    belongs = cache(embedding)
 
     def named(root: RnaOwner, path: str) -> Address:
         for holder, member in member_at(root, path).to_list():
             block, place = anchor(holder)
             if isinstance(block, bpy.types.ID):
-                outer, base = embedding(block).default_value((block, "")) if block.is_embedded_data else (block, "")
-                return outer, joined(joined(base, place), member.name)
+                outer, prop = belongs(block, bpy.data) or (block, None)
+                return outer, joined(joined("" if prop is None else prop.identifier, place), member.name)
         return root, path
 
     return {named(*at): value for at, value in values.items()}

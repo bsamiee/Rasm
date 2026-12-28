@@ -191,9 +191,11 @@ def copy_collection(
 
 def _placed_behind(parent: bpy.types.Collection | None, first: bpy.types.Collection, copy: bpy.types.Collection, /) -> Outcome[object]:
     """Links a copy into a parent behind the first one, with the state the entry of that one holds."""
-    rows = {} if parent is None else collection_entries(parent)
-    if parent is None or first not in rows:
-        return Ok(None) if parent is None else change_members(parent, link=(copy,))
+    if parent is None:
+        return Ok(None)
+    rows = collection_entries(parent)
+    if first not in rows:
+        return change_members(parent, link=(copy,))
     ordered = sorted(rows, key=lambda item: ((index := rows[item].sort_index) < 0, max(index, -1)))
     at = ordered.index(first) + 1
     order = {item: {"sort_index": index} for index, item in enumerate((*ordered[:at], copy, *ordered[at:])) if item == copy or rows[item].sort_index != index}
@@ -202,7 +204,7 @@ def _placed_behind(parent: bpy.types.Collection | None, first: bpy.types.Collect
 
 def _repointed(copies: Mapping[bpy.types.ID, bpy.types.ID], /) -> Outcome[None]:
     """Turns every pointer and custom property of the copies, their embedded data-blocks included, from a copied data-block to its copy."""
-    mapping = dict(reachable(copies.items(), lambda pair: zip(*(embedded_ids(block, bpy.types.ID) for block in pair), strict=True)))
+    mapping = dict(reachable(copies.items(), lambda pair: zip(embedded_ids(pair[0], bpy.types.ID), embedded_ids(pair[1], bpy.types.ID), strict=True)))
     owned = frozenset(mapping.values())
 
     def remapped(value: object) -> Option[object]:

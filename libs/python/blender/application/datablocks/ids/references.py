@@ -57,7 +57,7 @@ class IdReference[T: bpy.types.ID](msgspec.Struct, frozen=True, kw_only=True):
     def of(cls, block: T, *, data: bpy.types.BlendData | None = None) -> Self:
         """Captures the original of a data-block. An embedded tree is held through the data-block it belongs to."""
         original = block.original or block
-        root, member = _location(original, bpy.data if data is None else data) or (original, None)
+        root, member = embedding(original, bpy.data if data is None else data) or (original, None)
         uid, name = _address(root)
         return cls(kind=type(block), uid=uid, name=name, owner=(type(root), member) if member is not None else None)
 
@@ -118,10 +118,11 @@ def _embedded_properties(kind: type[bpy.types.ID], /) -> tuple[bpy.types.Pointer
 
 def embedding_id(block: bpy.types.ID, /, *, data: bpy.types.BlendData | None = None) -> Option[bpy.types.ID]:
     """Returns the owning block of an embedded ID, or the original block for ordinary IDs."""
-    return option.of_optional(_location(block.original or block, bpy.data if data is None else data)).map(lambda address: address[0])
+    return option.of_optional(embedding(block.original or block, bpy.data if data is None else data)).map(lambda found: found[0])
 
 
-def _location(block: bpy.types.ID, data: bpy.types.BlendData, /) -> tuple[bpy.types.ID, bpy.types.PointerProperty | None] | None:
+def embedding(block: bpy.types.ID, data: bpy.types.BlendData, /) -> tuple[bpy.types.ID, bpy.types.PointerProperty | None] | None:
+    """Finds the data-block an embedded one belongs to and the member that holds it, an ordinary one being its own."""
     if not block.is_embedded_data:
         return block, None
     return next(

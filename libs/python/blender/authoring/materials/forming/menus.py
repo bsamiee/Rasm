@@ -98,10 +98,12 @@ class ProcessMenu(msgspec.Struct, frozen=True, kw_only=True):
             match call.context.space_data:
                 case bpy.types.SpaceNodeEditor(id=bpy.types.Material() as material, edit_tree=tree) if tree is not None and tree == material.node_tree:
                     active = option.of_optional(tree.nodes.active).filter(lambda node: SURFACE_CHAIN.socket(node, output=True) is not None).to_optional()
-                    return place_processes(material, start, after=active, meters_per_unit=_scaled(call.context)).map(lambda _: Finished())
+                    return place_processes(material, start, after=active, meters_per_unit=length_scale(call.context.scene)).map(lambda _: Finished())
                 case _:
                     return (
-                        _shown(call.context, "active_object", bpy.types.Object).bind(lambda receiver: place_processes(receiver, start, meters_per_unit=_scaled(call.context))).map(lambda _: Finished())
+                        _shown(call.context, "active_object", bpy.types.Object)
+                        .bind(lambda receiver: place_processes(receiver, start, meters_per_unit=length_scale(call.context.scene)))
+                        .map(lambda _: Finished())
                     )
 
         @Operator.of(RecipeChoice, key=f"start_{self.key}", label="Start Formed Material", condition=ACTIVE_OBJECT, icon="MATERIAL")
@@ -110,7 +112,7 @@ class ProcessMenu(msgspec.Struct, frozen=True, kw_only=True):
             key = call.properties.recipe
             return (
                 _shown(call.context, "active_object", bpy.types.Object)
-                .bind(lambda receiver: place_processes(receiver, self.recipes[key], name=label(key), meters_per_unit=_scaled(call.context)))
+                .bind(lambda receiver: place_processes(receiver, self.recipes[key], name=label(key), meters_per_unit=length_scale(call.context.scene)))
                 .map(lambda _: Finished())
             )
 
@@ -132,11 +134,6 @@ class ProcessMenu(msgspec.Struct, frozen=True, kw_only=True):
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
-
-
-def _scaled(context: bpy.types.Context, /) -> float:
-    scene = context.scene
-    return 1.0 if scene is None else length_scale(scene.unit_settings)
 
 
 def _shown[K](context: bpy.types.Context, path: str, kind: type[K], /) -> Outcome[K]:
@@ -172,7 +169,7 @@ def vary_control_by_object(call: Call[NameChoice]) -> Outcome[OperatorResult]:
 @Operator.of(ReliefChoice, condition=ACTIVE_OBJECT, icon="MOD_DISPLACE")
 def displace_formed_material(call: Call[ReliefChoice]) -> Outcome[OperatorResult]:
     """Moves the mesh of the active object by the relief of its material."""
-    units = _scaled(call.context)
+    units = length_scale(call.context.scene)
     worn = combined(_shown(call.context, "active_object", bpy.types.Object), _shown(call.context, "active_object.active_material", bpy.types.Material))
     return worn.bind(lambda receiver, material: displace(receiver, material, call.properties.spacing * units or None, meters_per_unit=units)).map(lambda _: Finished())
 
@@ -180,14 +177,14 @@ def displace_formed_material(call: Call[ReliefChoice]) -> Outcome[OperatorResult
 @Operator.of(condition=ACTIVE_OBJECT, icon="MOD_FLUIDSIM")
 def rain_on_object(call: Call) -> Outcome[OperatorResult]:
     """Rains on the active object, water and salt running over its mesh, at one moment or as the animation plays."""
-    return _shown(call.context, "active_object", bpy.types.Object).bind(lambda receiver: rain_on(receiver, meters_per_unit=_scaled(call.context))).map(lambda _: Finished())
+    return _shown(call.context, "active_object", bpy.types.Object).bind(lambda receiver: rain_on(receiver, meters_per_unit=length_scale(call.context.scene))).map(lambda _: Finished())
 
 
 @Operator.of(condition=ACTIVE_OBJECT, icon="MOD_EDGESPLIT")
 def crack_along_curves(call: Call) -> Outcome[OperatorResult]:
     """Opens the selected curves as cracks in the active object, the first object of curves by name the widest."""
     drawn = tuple(item for item in call.context.selected_objects if isinstance(item.data, bpy.types.Curve | bpy.types.Curves))
-    return _shown(call.context, "active_object", bpy.types.Object).bind(lambda receiver: crack_along(receiver, drawn, meters_per_unit=_scaled(call.context))).map(lambda _: Finished())
+    return _shown(call.context, "active_object", bpy.types.Object).bind(lambda receiver: crack_along(receiver, drawn, meters_per_unit=length_scale(call.context.scene))).map(lambda _: Finished())
 
 
 _EDITS: Final = (

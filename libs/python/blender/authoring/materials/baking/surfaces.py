@@ -268,7 +268,7 @@ def _shown(
     """Puts one surface in the material of each group of slots, all of them or none."""
     if (scene := context.scene) is None:
         return Error(Fault.of(Reason.ABSENT, context, member="scene"))
-    unit = length_scale(scene.unit_settings)
+    unit = length_scale(scene)
     terms = fields.outputs(unit)
 
     def surfaced(scope: ExitStack, material: bpy.types.Material, /) -> Outcome[bpy.types.Material]:

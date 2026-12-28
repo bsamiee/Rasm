@@ -237,7 +237,7 @@ class UnwrappedObject(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         """
         if (scene := context.scene) is None or (layer := context.view_layer) is None:
             return Error(Fault.of(Reason.ABSENT, context, member="scene"))
-        unit, left = length_scale(scene.unit_settings), frozenset(excluded)
+        unit, left = length_scale(scene), frozenset(excluded)
 
         def measured() -> Outcome[Self]:
             with ExitStack() as scope:
@@ -424,7 +424,7 @@ def uv_density(context: bpy.types.Context, receiver: bpy.types.Object, uv_map: s
     def read(mesh: bpy.types.Mesh, /) -> Outcome[float | None]:
         active = mesh.uv_layers.active
         name = uv_map or ("" if active is None else active.name)
-        unit = length_scale(context.scene.unit_settings) if context.scene is not None else 1.0
+        unit = length_scale(context.scene)
         densities = uv_densities(mesh, stretch=numpy.asarray(receiver.matrix_world.to_3x3(), numpy.float64) * unit)
         return Ok(densities.get(name)) if name in densities or not uv_map else Error(Fault.of(Reason.ABSENT, receiver, member=uv_map))
 

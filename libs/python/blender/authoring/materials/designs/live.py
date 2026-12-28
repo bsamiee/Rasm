@@ -16,10 +16,11 @@ from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.lifecycle.scheduler import CapturedContext
 from rasm.addons.operators.jobs import JOBS
 from rasm.addons.registration.declarations import Declarations
+from rasm.datablocks.rna.values import length_scale
 from rasm.materials.baking.objects import ObjectBake
 from rasm.materials.baking.surfaces import pack_session_images, ShownMaps
 from rasm.materials.designs.definitions import LIBRARY
-from rasm.materials.designs.materials import MaterialDesign, scene_unit
+from rasm.materials.designs.materials import MaterialDesign
 from rasm.materials.designs.trees import design_trees, DesignTree
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.progress import run_steps
@@ -287,7 +288,7 @@ def live_updates(addon: Addon, /) -> Declarations:
 
 def fit_designs() -> Outcome[None]:
     """Holds the lengths of every design in the units of the scene, each as long as before."""
-    unit = scene_unit(bpy.context)
+    unit = length_scale(bpy.context.scene)
     for tree in design_trees():
         if tree.library is None and not math.isclose(tree.unit, unit, rel_tol=1e-6):
             tree.rescale(unit)

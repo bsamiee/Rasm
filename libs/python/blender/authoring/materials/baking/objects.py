@@ -89,7 +89,7 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         Returns:
             The bake, or a fault for an object that wears nothing, for a design without a library, or for designs on several UV maps.
         """
-        unit = length_scale(context.scene.unit_settings) if context.scene is not None else 1.0
+        unit = length_scale(context.scene)
         own, active = tuple(slot.material for slot in item.material_slots), item.active_material_index or 0
         ranked = sorted(range(len(own)), key=lambda slot: (slots is not None and slot not in slots, slot != active, slot))
         first = next((design for slot in ranked if (design := _design(own[slot])) is not None), None)

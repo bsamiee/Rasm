@@ -128,9 +128,9 @@ def storable(prop: bpy.types.IntProperty | bpy.types.FloatProperty | bpy.types.S
 # --- [LENGTHS]
 
 
-def length_scale(units: bpy.types.UnitSettings, /) -> float:
-    """Returns meters per Blender unit, using the host's unscaled default for a unitless scene."""
-    return 1.0 if units.system == bpy.utils.units.systems.NONE else units.scale_length
+def length_scale(scene: bpy.types.Scene | None, /) -> float:
+    """Returns meters per Blender unit, one in a scene without units and where there is no scene."""
+    return 1.0 if scene is None or scene.unit_settings.system == bpy.utils.units.systems.NONE else scene.unit_settings.scale_length
 
 
 def parse_length(scene: bpy.types.Scene, source: str) -> Outcome[float]:
@@ -138,7 +138,7 @@ def parse_length(scene: bpy.types.Scene, source: str) -> Outcome[float]:
     units = scene.unit_settings
     return (
         catch(bpy.utils.units.to_value, exception=ValueError)(units.system, bpy.utils.units.categories.LENGTH, source.strip(), str_ref_unit=f"1 {units.length_unit}")
-        .map(lambda value: value / length_scale(units))
+        .map(lambda value: value / length_scale(scene))
         .map_error(partial(Fault.of, Reason.UNREADABLE, source))
     )
 

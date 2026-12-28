@@ -89,7 +89,7 @@ class PackagedImage(FileImage, frozen=True, kw_only=True):
 
 def export_hook(scene: bpy.types.Scene, settings: Mapping[str, object], report: Callable[[str, Outcome[tuple[Fault, ...]]], None], /) -> type[bpy.types.USDHook]:
     """Writes each exported material as MaterialX nodes that open again as they were, with a Preview Surface beside them."""
-    meters = length_scale(scene.unit_settings)
+    meters = length_scale(scene)
     held: dict[object, tuple[LiveTree, Mapping[bpy.types.Image, str], str]] = {}
 
     def on_material_export(context: HookContext, material: bpy.types.Material, target: object, /) -> bool:
@@ -213,7 +213,7 @@ def author_document(prim: object, document: Document, /) -> None:
 
 def import_hook(addon: Addon, scene: bpy.types.Scene, settings: Mapping[str, object], report: Callable[[str, Outcome[tuple[Fault, ...]]], None], /) -> type[bpy.types.USDHook]:
     """Opens the MaterialX network of each imported material as editable nodes, and reports what it lost here or on its way into the file."""
-    meters = length_scale(scene.unit_settings)
+    meters = length_scale(scene)
 
     def loaded(path: str, reading: ImageSettings, /) -> FileImage:
         packaged = ar.IsPackageRelativePath(path)

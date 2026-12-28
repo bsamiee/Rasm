@@ -64,7 +64,7 @@ class CameraFrame(msgspec.Struct, frozen=True, kw_only=True):
     @classmethod
     def of(cls, scene: bpy.types.Scene, namespace: str, /) -> Outcome[Self]:
         """Reads the pixel aspect, the share of the camera within the picture, and the unit scale of a scene, by the grids it states where it states any."""
-        render, meters = scene.render, length_scale(scene.unit_settings)
+        render, meters = scene.render, length_scale(scene)
 
         def framed(stated: tuple[Raster, Raster] | None, base: Framing | None) -> Self:
             if stated is None:

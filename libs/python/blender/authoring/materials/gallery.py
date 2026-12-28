@@ -35,11 +35,12 @@ from rasm.blend_files.registration import AssetDestination
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.conditions import ACTIVE_OBJECT
 from rasm.datablocks.rna.structs import BpyStruct
+from rasm.datablocks.rna.values import length_scale
 from rasm.datablocks.rna.writes import write
 from rasm.image_data.images import IMAGE_EXTENSIONS
 from rasm.materials.designs.definitions import LIBRARY, Offered
 from rasm.materials.designs.live import LIVE
-from rasm.materials.designs.materials import active_item, MaterialDesign, scene_unit
+from rasm.materials.designs.materials import active_item, MaterialDesign
 from rasm.materials.designs.trees import DesignTree
 from rasm.materials.slots import assign_material
 from rasm.rasters.files.buffers import applied, rgba, srgb_curve, unassociated
@@ -189,7 +190,7 @@ class MaterialGallery:
 
     def ask(self, query: MaterialQuery, /) -> None:
         """Looks for what a query states, on its first page where that is new."""
-        unit = scene_unit(bpy.context)
+        unit = length_scale(bpy.context.scene)
         asked, earlier = query.question(unit), self.question
         self.question = asked
         if asked != earlier and query.page != 1:
@@ -499,7 +500,7 @@ def _likeness(layout: bpy.types.UILayout, query: MaterialQuery, addon: Addon, /)
 def _pictures(layout: bpy.types.UILayout, context: bpy.types.Context, query: MaterialQuery, gallery: MaterialGallery, /) -> None:
     """Draws a page of what was found, each picture over the button that places it."""
     addon, metrics, region = gallery.addon, Metrics.read(context), context.region
-    width, (first, page) = query.width * scene_unit(context), gallery.page(query.page)
+    width, (first, page) = query.width * length_scale(context.scene), gallery.page(query.page)
     columns = 1 if region is None else max(1, int(region.width / metrics.unit / (_SIDE + 1.0)))
     grid = layout.grid_flow(row_major=True, columns=columns, even_columns=True)
     for index, match in enumerate(page):
