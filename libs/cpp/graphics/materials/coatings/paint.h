@@ -51,7 +51,7 @@ inline auto material_paint::over(const Surface_state bare, const Film_laying lay
             const Layer_loss own = with<&material_detachment::age>(loss, years).lost(bare);
             return with<&Layer_loss::share>(own.joined(edge), max(own.share, edge.share));
         };
-        return metal::max(years, loss.share) > 0.0F ? failing() : edge;
+        return loss.active() ? failing() : edge;
     };
     const auto coated = [&](const uint index, const Painted below) -> Painted {
         const material_coating coat = coats.first[index];
