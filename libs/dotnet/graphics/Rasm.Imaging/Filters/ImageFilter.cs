@@ -42,6 +42,17 @@ public closed record PointSpread {
             .Map(Picture (spread) => new Picture.Convolved(light, new Picture.Generated(spread, new ProceduralField.Spread(this)), border));
 }
 
+public closed record GlareCause {
+    [Description("The eye, which scatters light over all it sees")]
+    public sealed record Eye(double DegreesPerPixel) : GlareCause {
+        [Description("Age of the eye, which veils more with the years")] public double Years { get; init; }
+    }
+    [Description("Halo out to a radius in pixels, whose light loses Falloff stops with each doubling of its radius")]
+    public sealed record Halo(float Share, double Reach, float Falloff = 0f) : GlareCause {
+        [Description("Pixels around a light over which its halo is even")] public double Core { get; init; } = 1d;
+    }
+}
+
 public closed record ImageFilter {
     public sealed record Gaussian(double SigmaX, double SigmaY, WrapMode Border) : ImageFilter {
         public Gaussian(double sigma, WrapMode border) : this(sigma, sigma, border) { }
@@ -70,12 +81,10 @@ public closed record ImageFilter {
     public sealed record Transpose : ImageFilter;
     public sealed record CumulativeSum(int Axis, bool Exclusive) : ImageFilter;
     public sealed record NormalScores : ImageFilter;
-    public sealed record Bloom(int Levels, float Core = 1f, float Falloff = 0f) : ImageFilter {
-        internal const int InitialOutlierSuppressionLevels = 1;
-
-        public Vector3 Tint { get; init; } = Vector3.One;
-        public float OutermostWeight { get; init; } = 1f;
-        public int OutlierSuppressionLevels { get; init; } = InitialOutlierSuppressionLevels;
+    [Description("Light that leaves where it was headed and spreads around it, as its cause scatters it")]
+    public sealed record Glare(GlareCause Cause) : ImageFilter {
+        [Description("Factor on the light that arrives")] public Vector3 Tint { get; init; } = Vector3.One;
+        [Description("Halvings of the picture that hold back single bright texels, whose light is then lost")] public int Restraint { get; init; }
     }
     public sealed record Ghosts(Picture Wide, int Count, float First, float Last, float Modulation, float Shift) : ImageFilter;
     [Description("Light as a lens out of focus spreads it. Radius is the blur in pixels where nothing else states one, and the widest any place takes")]
@@ -100,10 +109,6 @@ public closed record ImageFilter {
         [Description("Most pixels from the middle of a blur to its rim")] public float Detail { get; init; } = 8f;
         [Description("The same for a light so bright that its blur shows by itself")] public float HighlightDetail { get; init; } = 32f;
         public WrapMode Border { get; init; } = WrapMode.Clamp;
-    }
-    [Description("Light as the eye scatters it over all it sees")]
-    public sealed record Veiled(double DegreesPerPixel) : ImageFilter {
-        [Description("Age of the eye, which veils more with the years")] public double Years { get; init; }
     }
     public sealed record Film(Picture Table, FilmFrame Frame, PixelExtent Extent, HashSeed Seed) : ImageFilter {
         public bool Printed { get; init; }

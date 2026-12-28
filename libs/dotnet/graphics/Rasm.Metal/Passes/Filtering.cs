@@ -86,37 +86,6 @@ internal static class Filtering {
             ImageFilter.Burned burned => Pass(target => Burns.Burned(target, burned)),
             ImageFilter.Captured captured => Pass(target => Sensors.Captured(target, captured)),
             ImageFilter.NormalScores => Pass(static target => Answered(target, imaging_measurement_role.scores)),
-            ImageFilter.Bloom bloom => Pass(target => {
-                return IO.lift(Fault.Unless(
-                    bloom.Levels >= 0 && bloom.Core is >= 0f and < float.PositiveInfinity && bloom.Falloff is >= 0f and < float.PositiveInfinity
-                        && bloom.OutermostWeight is >= 0f and <= 1f && bloom.OutlierSuppressionLevels >= 0
-                        && float.IsFinite(bloom.Tint.X) && float.IsFinite(bloom.Tint.Y) && float.IsFinite(bloom.Tint.Z), ImagingReason.Range, bloom)).Bind(Encode);
-
-                IO<Unit> Encode(Unit _) {
-                    int limit = 32 - int.LeadingZeroCount(int.Max(target.Extent.Width, target.Extent.Height) - 1);
-                    int count = int.Min(limit, bloom.Levels);
-                    float decay = float.Exp2(-bloom.Falloff);
-                    return count is 0
-                        ? target.Scope.Copy(target.Source, target.Destination, target.Extent)
-                        : (from pyramid in Resampling.Pyramid(target.Extent, target.Source, count, count, Downsample)
-                           from merged in toSeq(Range(0, count)).Rev().FoldM((pyramid[^1].Image, 0f),
-                               (coarse, level) => Merge(pyramid[level], coarse, level))
-                           select unit).Bracket();
-
-                    IO<(MPSImage Image, float Halo)> Merge((PixelExtent Extent, MPSImage Image) fine, (MPSImage Image, float Halo) coarse, int level)
-                        => from output in level is 0 ? IO.pure(target.Destination) : target.Scope.Scratch(fine.Extent).Map<MPSImage>(static image => image)
-                           let halo = decay * ((level == count - 1 ? bloom.OutermostWeight : 1f) + coarse.Halo)
-                           from encoded in target.Scope.Dispatch(KernelRecord.Of(new Bloom_merge {
-                               weight = halo is 0f ? 0f : halo / (halo + (level is 0 ? bloom.Core : 1f)), tint = level is 0 ? bloom.Tint : Vector3.One,
-                           }), output, [fine.Image, coarse.Image])
-                           select (output, halo);
-                }
-
-                IO<MPSImage> Downsample(MPSImage image, PixelExtent size, int level)
-                    => from coarse in target.Scope.Scratch(size)
-                       from encoded in target.Scope.Dispatch(KernelRecord.Of(new Bloom_downsample { weighted = (level < bloom.OutlierSuppressionLevels).Flag }), coarse, [image])
-                       select (MPSImage)coarse;
-            }),
             ImageFilter.Residual residual => Pass(target =>
                 from reference in target.Scope.Image(residual.Reference)
                 from estimate in target.Scope.Image(residual.Estimate)
@@ -130,7 +99,7 @@ internal static class Filtering {
                 select restored),
             ImageFilter.Ghosts ghosts => Pass(target => target.Scope.Image(ghosts.Wide).Bind(wide => target.Scope.Dispatch(KernelRecord.Of(ghosts.Parameters()), target.Destination, [target.Source, wide]))),
             ImageFilter.Defocused lens => Pass(target => Lenses.Defocused(target, lens)),
-            ImageFilter.Veiled eye => Pass(target => Lenses.Veiled(target, eye)),
+            ImageFilter.Glare glare => Pass(target => Lenses.Glared(target, glare)),
             ImageFilter.LocalTone tone => Pass(target => LocalContrast.Toned(target, tone)),
             ImageFilter.Extremum extremum => Pass(target => Restoration.Extreme(target, extremum)),
             ImageFilter.NoiseReduction noise => Pass(target => Restoration.Quieted(target, noise)),

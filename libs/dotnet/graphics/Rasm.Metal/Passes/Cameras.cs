@@ -32,9 +32,12 @@ internal static class Lenses {
            ])
            select blurred;
 
-    internal static IO<Unit> Veiled(Target target, ImageFilter.Veiled pass)
+    internal static IO<Unit> Glared(Target target, ImageFilter.Glare pass)
         => target.Scope.Record(nameof(Planners.imaging_glare_plan), _ => new imaging_glare {
-            spread = CameraTypes.imaging_glare_in_eye((float)pass.Years, (float)(double.RadiansToDegrees(1d) / pass.DegreesPerPixel)), tint = Vector3.One,
+            spread = pass.Cause switch {
+                GlareCause.Eye eye => CameraTypes.imaging_glare_in_eye((float)eye.Years, (float)(double.RadiansToDegrees(1d) / eye.DegreesPerPixel)),
+                GlareCause.Halo halo => CameraTypes.imaging_glare_halo(new Vector3(halo.Share), new Vector3((float)halo.Reach), (float)halo.Core, halo.Falloff, 1f),
+            }, tint = pass.Tint, restraint = (uint)pass.Restraint,
         }, target.Extent, ((uint)imaging_glare_role.picture, target.Destination), [((uint)imaging_glare_role.scene, target.Source)]);
 
     internal static IO<Unit> Spread(CommandScope scope, (PointSpread Function, PixelExtent Extent) drawn, MPSImage destination)

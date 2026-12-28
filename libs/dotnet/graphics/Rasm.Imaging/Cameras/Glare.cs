@@ -48,7 +48,7 @@ public sealed record Bloom([property: Range(0d, double.PositiveInfinity)] float 
     [Range(0d, double.PositiveInfinity)] public float Knee { get; init; }
     [Description("Pyramid levels that suppress isolated bright samples before spreading their light")]
     [Range(0, int.MaxValue)]
-    public int OutlierSuppressionLevels { get; init; } = ImageFilter.Bloom.InitialOutlierSuppressionLevels;
+    public int OutlierSuppressionLevels { get; init; } = 1;
 
     public EffectNeeds Needs => Strength is 0f ? EffectNeeds.None : From.Needs;
 
@@ -60,11 +60,10 @@ public sealed record Bloom([property: Range(0d, double.PositiveInfinity)] float 
             context.Spread(input, From, Strength * (float)double.Min(1d, octaves), Threshold.Map(float.Exp2).IfNone(0f), Knee, (bright, size) =>
             from valid in Fault.Unless(Falloff is >= 0f and < float.PositiveInfinity && Core is >= 0f and < float.PositiveInfinity && DirtGain is >= 0f and < float.PositiveInfinity
                 && OutlierSuppressionLevels >= 0, ImagingReason.Range, (Falloff, Core, DirtGain, OutlierSuppressionLevels))
-            let levels = (int)double.Ceiling(octaves)
-            let glow = new Picture.Filtered(bright, new ImageFilter.Bloom(levels, Core, Falloff) {
-                Tint = context.Working.Linear(Tint).AsVector3(),
-                OutermostWeight = levels is 1 ? 1f : (float)(1d + octaves - levels),
-                OutlierSuppressionLevels = OutlierSuppressionLevels,
+            let rate = double.Log(2d) * Falloff
+            let halos = Falloff is 0f ? octaves : -double.ExpM1(-rate * octaves) / double.ExpM1(rate)
+            let glow = new Picture.Filtered(bright, new ImageFilter.Glare(new GlareCause.Halo((float)(halos / (halos + Core)), support, Falloff)) {
+                Tint = context.Working.Linear(Tint).AsVector3(), Restraint = OutlierSuppressionLevels,
             })
             select Dirt.Fold<Picture>(glow, (light, dirt) => Glare.Dirt(light, dirt.Soil(size, context.Seeded(dirt.Seed)), DirtGain))));
     }
@@ -87,8 +86,8 @@ public sealed record VeilingGlare(
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => context.Spread(input, From, Strength, Threshold, Knee, (bright, size) =>
-            new Picture.Filtered(bright, new ImageFilter.Veiled(
-                double.Lerp((double)Widest.Degrees, (double)Narrowest.Degrees, double.Cbrt(Size)) / int.Max(size.Width, size.Height)) { Years = Years }));
+            new Picture.Filtered(bright, new ImageFilter.Glare(new GlareCause.Eye(
+                double.Lerp((double)Widest.Degrees, (double)Narrowest.Degrees, double.Cbrt(Size)) / int.Max(size.Width, size.Height)) { Years = Years })));
 }
 
 public sealed record StarGlare : IEffect<StarGlare> {
