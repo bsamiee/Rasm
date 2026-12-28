@@ -122,10 +122,10 @@ internal sealed record Blend(MaterialControl<material_units> Units, Option<(Mate
     private Fin<StudioState> Changed(StudioState state, Func<Shares, Fin<Shares>> change)
         => Read(state).ToFin(Fault.Of(RhinoReason.Missing, Lots.Step)).Bind(change).Bind(shares => Weighed(state, shares));
 
-    internal static Option<Seq<LayoutLot>> Mixed(MaterialDesign design)
+    internal static Option<Seq<(LayoutEntry Lot, double Share)>> Mixed(MaterialDesign design)
         => design.Controls<material_units>().Count is 1 && Of(design) is [var blend] && blend.Units.Rows(static (ref material_units units) => ref units.bond.kinds).In<material_unit_kind>(design).ForAll(static kind => kind.Row.lots.count is 0u)
             ? Some(blend.Lots.In<material_lot>(design)).Filter(static lots => lots.Count > 1 && lots.ForAll(static lot => lot.Row.name > 0u))
-                .Map(static lots => lots.Map(static lot => new LayoutLot(new LayoutEntry(lot.Row.name, lot.Name), lot.Row.share) { Gathered = lot.Row.gathered }).Strict())
+                .Map(static lots => lots.Map(static lot => (Lot: new LayoutEntry(lot.Row.name, lot.Name), Share: (double)lot.Row.share)).Strict())
             : None;
 
     // --- [COLORS]

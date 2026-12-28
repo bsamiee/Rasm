@@ -119,6 +119,10 @@ internal sealed class Building {
 
     internal static DocumentData<BuildingSite> Stored { get; } = new(DictionaryCodec.Json<BuildingSite>(nameof(BuildingSite), version: 1), new BuildingSite(), static (doc, _) => Site(doc), Put);
 
+    private static HostEvent<Unit> SiteChanged(RhinoDoc doc)
+        => HostEvent.Of(Of(doc)._site).Signal() + DocumentEvents.PropertiesChanged.In(doc).Signal()
+            + RenderEvents.SettingsChanged.In(doc).Choose(static change => Conversions.Present(change.Setting is RenderSetting.GroundPlane, unit));
+
     private static IO<Unit> Put(RhinoDoc doc, BuildingSite site) => Of(doc)._site.SwapIO(_ => site).Map(unit);
 
     internal static IO<Unit> Place(RhinoDoc doc, string label, BuildingSite site) => UndoRecords.Write(doc, label, Site(doc), held => Put(doc, held), site);
@@ -136,12 +140,12 @@ internal sealed class Building {
     internal static IO<Unit> Ask(RhinoDoc doc, Seq<SurfaceTarget> walls)
         => Of(doc)._asked.SwapMaybeIO(held => Conversions.Present(held != walls, walls)).Map(unit);
 
-    internal static IO<Unit> Load { get; } = when(IO.lift(static () => DesignMaterial.Forming.IsSucc), DocumentEvents.Each(static doc => ObjectForming.Follow(doc, Forming(doc), HostEvent.Of(Of(doc)._site).Signal()))).As();
+    internal static IO<Unit> Load { get; } = when(IO.lift(static () => DesignMaterial.Forming.IsSucc), DocumentEvents.Each(static doc => ObjectForming.Follow(doc, Forming(doc), SiteChanged(doc)))).As();
 
     internal static IO<Unit> Follow(RhinoDoc doc)
         => from building in IO.lift(() => Of(doc))
            from released in Scopes.Released(building.Settled(BuildingReading.Empty))
-           from measured in (HostEvent.Of(building._asked).Signal() + HostEvent.Of(building._site).Signal() + DocumentEvents.ModelChanged(doc).Choose(_ => Conversions.Present(!building._asked.Value.IsEmpty, unit)))
+           from measured in (HostEvent.Of(building._asked).Signal() + (SiteChanged(doc) + DocumentEvents.ModelChanged(doc)).Choose(_ => Conversions.Present(!building._asked.Value.IsEmpty, unit)))
                .Within(_ => building.Renewed, Rasm.RhinoCommon.Events.Delivery.Latest)
            select unit;
 
@@ -185,7 +189,9 @@ internal sealed class Building {
     private static Widget Sited(WidgetState<StudioState> state, BuildingReading measured, BoundingBox bounds) {
         const double Around = 0.6;
         Bound<double> ground = state.Of(s_ground.Member);
-        Point3d foot = bounds.Center with { Z = ground.Value.IfNone(bounds.Min.Z) };
+        double slack = state.Value.Units.Tolerances.Absolute;
+        double level = ground.Value.IfNone(bounds.Min.Z);
+        Point3d foot = bounds.Center with { Z = double.Abs(level - bounds.Min.Z) <= slack ? bounds.Min.Z + slack : level };
         Ray3d rise = new(bounds.Corner(minX: true, minY: true, minZ: true) with { Z = 0d }, Vector3d.ZAxis);
         WidgetRole role = state.Value.Site.Ground.IsSome || measured.Ground.IsSome ? WidgetRole.Line : WidgetRole.Guide;
         Bound<double> height = state.Of(s_slant.Member.Mapped(static slant => double.Pi / 2d - slant, static up => Fin.Succ(double.Pi / 2d - up),
@@ -245,7 +251,7 @@ internal sealed class Building {
             .Map(height => Quantities.From(height, state.Units.Length).Meters.ToDouble()),
         static (state, height) => state with { Site = state.Site with { Ground = Some(height) } }, static _ => new Domain<double>.Measured(Scale.Length)) with {
         Shown = static state => state.Bench.Guided && !state.Measured.Walls.IsEmpty,
-        Help = "Height the ground meets the walls at. Splash and damp rise from it. Drag the line on the wall, or type it. Until then Rhino's ground plane is the ground.",
+        Help = "Height the ground meets the walls at. Splash and damp rise from it. Drag the arrow at the corner of the walls, or type it. A line shows where it meets them. Until then Rhino's ground plane is the ground.",
     };
 
     private static Option<string> Named(StudioState state, Guid layer) => Optional(state.Document.Layers.FindId(layer)).Map(static found => found.FullPath);
@@ -275,7 +281,7 @@ internal sealed class Building {
             Face = static (state, id) => new Item<Guid>(Named(state, id).IfNone("Layer that is gone")),
             Help = "What stands on these layers and those under them keeps rain and sky off the walls, wets them and is dripped on. Without one, everything visible does.",
         },
-        StudioTools.Note("Shelter", static state => Conversions.Present(state.Bench.Guided && state.Site.Shelter.IsEmpty, "Everything visible counts as shelter.")),
+        StudioTools.Note("Shelter", static state => Conversions.Present(state.Bench.Guided && state.Site.Shelter.ForAll(id => Named(state, id).IsNone), "Everything visible counts as shelter.")),
         Row.Choose<StudioState, Guid>("Narrow Shelter to a Layer", static state => toSeq(state.Document.Layers).Filter(layer => !layer.IsDeleted && !state.Site.Shelter.Exists(id => id == layer.Id)).Map(static layer => layer.Id).Strict(),
             static (state, id) => state with { Site = state.Site with { Shelter = state.Site.Shelter.Add(id) } }) with {
             Shown = static state => state.Bench.Guided,

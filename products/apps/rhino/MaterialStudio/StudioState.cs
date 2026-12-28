@@ -181,7 +181,7 @@ internal sealed record StudioState {
             => (from scene in _kept.ValueIO.Bind(held => held.Scene.Match(Some: IO.pure, None: () => Fresh))
                 from stored in s_materials.State(doc).Read
                 from bench in Bench.ValueIO
-                let model = new StudioState(doc, this, scene, stored.Map(static held => held.Row).Filter(static entry => entry.IsShared).Strict()) { Bench = bench }
+                let model = new StudioState(doc, this, scene, stored.Map(static held => held.Row).Filter(static entry => entry.IsShared).Strict()) { Bench = bench with { SettingOut = bench.SettingOut.Filter(held => held.Units == scene.Units.Length) } }
                 from held in model.Resolved(bench.Subject)
                 from rival in bench.Compared.Traverse(compared => model.Resolved(compared.Other)).As()
                 from tried in (bench.Hovered || bench.Tried).Traverse(subject => model.Resolved(subject)).As()
@@ -373,6 +373,12 @@ internal sealed record StudioState {
 
     internal IO<Unit> Bring(Func<Workbench, Workbench> change) => Bring(Document, change);
 
+    internal IO<Unit> SetOut(string label, Func<Workbench, Workbench> change)
+        => Current.Bench.ValueIO.Bind(bench => (Prior: bench.SettingOut, Next: change(bench).SettingOut) switch {
+            var (prior, next) => (prior.Map(static held => held.Stated) == next.Map(static held => held.Stated) ? unitIO
+                : UndoRecords.Write(Document, label, IO.pure(prior.Map(static held => held.Rested())), held => Bring(now => now with { SettingOut = held }), next)) >> Bring(change),
+        });
+
     internal Widget Brought<T>(object identity, IO<T> read, Func<Workbench, T, Workbench> kept)
         => Widget.Deferred(identity, read.Bind(held => Bring(bench => kept(bench, held))).Map(static _ => Widget.Empty), requiredForPresentation: false);
 
@@ -399,7 +405,7 @@ internal sealed record StudioState {
 
     private IO<Unit> Write(string label, StudioState next) {
         IO<Unit> written = when(Bench.Subject != next.Bench.Subject, Take(Document, label, next.Bench.Subject)).As()
-            >> when(Bench != next.Bench, Bring(_ => next.Bench)).As()
+            >> when(Bench != next.Bench, SetOut(label, _ => next.Bench)).As()
             >> when(Site != next.Site, Building.Place(Document, label, next.Site)).As()
             >> when(Appearance != next.Appearance || Name != next.Name, next.Appearance.Traverse(appearance => Stored.Match(
                 Some: entry => Commits.Commit(Document, label, entry.Content(Document).Bind(content =>
@@ -409,7 +415,8 @@ internal sealed record StudioState {
                     subject => Bring(bench => bench with { Subject = subject }),
                     next.Bench.Subject.Map(subject => subject is Subject.Draft draft ? draft with { Appearance = appearance, Name = next.Name } : subject)))).As().Map(unit)).As();
         Seq<(PlacedObject Placed, MaterialOverrides Overrides)> changed = next.Walls.Zip(Walls).Filter(static row => row.First.Overrides != row.Second.Overrides).Map(static row => row.First).Strict();
-        return changed.IsEmpty ? written : Building.Write(this, label, changed, written);
+        IO<Unit> whole = Bench.SettingOut != next.Bench.SettingOut && Appearance != next.Appearance ? Commits.Commit(Document, label, written) : written;
+        return changed.IsEmpty ? whole : Building.Write(this, label, changed, whole);
     }
 
     internal static IO<Unit> Renamed(RenderMaterial content, string name)

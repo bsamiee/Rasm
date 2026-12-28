@@ -381,25 +381,28 @@ public sealed record MaterialOrder(Seq<LaidUnits> Laid, Seq<BoughtUnits> Bought,
     [property: Description("Kept or exchanged units whose place lies on none of the faces")] int Unplaced) {
     public static IO<MaterialOrder> Of(MaterialDesign design, LayoutRequest request) => IO.lift(() => LayoutReading.Units(design, request, LayoutRoom.Order).Map(static read => read.Order));
 
+    [Description("How often each lot of a mix lies on some faces, and how often its share asks for among as many units")]
+    public static Fin<Seq<(int Laid, int Asked)>> Held(Seq<MaterialOrder> orders, Seq<(LayoutEntry Lot, double Share)> mix)
+        => from shares in Shares.Of(mix.Map(static lot => lot.Share).Strict())
+           let laid = mix.Map(lot => orders.Bind(static order => order.Laid).Filter(units => units.Lot.Exists(held => held.Number == lot.Lot.Number)).Sum(static units => units.Whole + units.Cut)).Strict()
+           from asked in shares.Apportioned(laid.Sum(identity))
+           select laid.Zip(asked, static (found, wanted) => (Laid: found, Asked: wanted)).Strict();
+
     [Description("""
-        Shares to draw the lots of one wall by, so that it holds each as often as the mix says, where the mix itself comes near that on average. A lot that comes out too often is drawn less in the next round, and the best round is kept.
+        Weights to draw the lots of one wall by, so that it holds each as often as the mix says, where the mix itself comes near that on average. A lot that comes out too often is drawn less in the next round, and the best round is kept.
         Off is the most units a lot is away from its count. A unit that keeps its lot counts toward it. A bond whose kinds name lots of their own cannot be weighed, as one list of lots then serves them all
         """)]
-    public static IO<(Seq<LayoutLot> Lots, int Off)> Weighed(MaterialDesign design, Seq<LayoutRequest> faces, Seq<LayoutLot> mix, int rounds = 40) {
-        return IO.lift(() => Shares.Of(mix.Map(static lot => lot.Share).Strict()).Bind(shares => Drawn(shares, mix, None, rounds)));
+    public static IO<(Seq<LayoutLot> Lots, int Off)> Weighed(MaterialDesign design, Seq<LayoutRequest> faces, Seq<(LayoutEntry Lot, double Share)> mix, int rounds = 40) {
+        return IO.lift(() => Drawn(mix.Map(static lot => new LayoutLot(lot.Lot, 1d)).Strict(), None, rounds));
 
-        Fin<(Seq<LayoutLot> Lots, int Off)> Drawn(Shares shares, Seq<LayoutLot> lots, Option<(Seq<LayoutLot> Lots, int Off)> best, int left)
-            => from found in Counted(lots)
-               from asked in shares.Apportioned(found.Sum(identity))
-               let off = found.Zip(asked).Fold(0, static (most, row) => int.Max(most, int.Abs(row.First - row.Second)))
+        Fin<(Seq<LayoutLot> Lots, int Off)> Drawn(Seq<LayoutLot> lots, Option<(Seq<LayoutLot> Lots, int Off)> best, int left)
+            => from read in faces.Traverse(face => LayoutReading.Units(design, face with { Instance = face.Instance with { Lots = lots } }, LayoutRoom.Order)).As()
+               from found in Held(read.Map(static held => held.Order).Strict(), mix)
+               let off = found.Fold(0, static (most, row) => int.Max(most, int.Abs(row.Laid - row.Asked)))
                let kept = best.Filter(held => held.Off <= off).IfNone((lots, off))
                from settled in left <= 1 || kept.Off is 0 ? Fin.Succ(kept)
-                   : Drawn(shares, lots.Zip(found.Zip(asked)).Map(static row => row.First with { Share = row.First.Share * row.Second.Second / double.Max(row.Second.First, 0.5d) }).Strict(), Some(kept), left - 1)
+                   : Drawn(lots.Zip(found, static (lot, row) => lot with { Weight = lot.Weight * row.Asked / double.Max(row.Laid, 0.5d) }).Strict(), Some(kept), left - 1)
                select settled;
-
-        Fin<Seq<int>> Counted(Seq<LayoutLot> lots)
-            => faces.Traverse(face => LayoutReading.Units(design, face with { Instance = face.Instance with { Lots = lots } }, LayoutRoom.Order)).As().Map(read => lots.Map(lot => read
-                .Bind(static held => held.Order.Laid).Filter(laid => laid.Lot.Exists(entry => entry.Number == lot.Lot.Number)).Sum(static laid => laid.Whole + laid.Cut)).Strict());
     }
 }
 

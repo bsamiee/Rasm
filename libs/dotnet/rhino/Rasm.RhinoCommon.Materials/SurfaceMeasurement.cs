@@ -121,7 +121,7 @@ public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures M
                double texel = finest * double.Exp2(double.Max(0d, double.Ceiling(double.Log2(row.Body.Bounds.Diagonal.MaximumCoordinate * meters / (finest * Most)))));
                UInt128 alone = ContentKeys.Of("MeasuredObject", hash => hash.Integer(row.Key).Integer(Measures.Digest).Number(texel)
                    .Rows(wanted.Faces, static (rows, face) => rows.Integer((int)face.ComponentIndexType).Integer(face.Index)));
-               Seq<UInt128> others = toSeq(keys.Filter(other => other.Path != row.Path && neighbors.Roles(tolerances, row.Body.Bounds, other.Body.Bounds) is not NeighborRoles.None)
+               Seq<UInt128> others = toSeq(keys.Filter(other => other.Body.Counts && other.Path != row.Path && neighbors.Roles(tolerances, row.Body.Bounds, other.Body.Bounds) is not NeighborRoles.None)
                    .Map(static other => other.Key).Order()).Strict();
                return new Wall(row.Body, wanted.Faces, texel, alone, ContentKeys.Of("Neighbors", hash => hash.Integer(alone).Rows(ground.ToSeq(), (rows, altitude) => rows.Number(double.Round(altitude / tolerances.Absolute, MidpointRounding.ToEven))).Rows(others, static (rows, key) => rows.Integer(key))));
            })).Strict());
@@ -142,7 +142,7 @@ public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures M
             let open = plans.Map(plan => (plan.Wall, plan.Path, plan.Earlier, Properties: Asked(plan.Wall, plan.Earlier))).Strict()
             let among = open.Filter(static plan => plan.Properties.Exists(SurfaceMeasures.ReadsNeighbors)).Strict()
             let needed = found.Bodies.Filter(body => open.Exists(plan => !plan.Properties.IsEmpty && ReferenceEquals(plan.Wall.Body, body))
-                || among.Exists(plan => found.Neighbors.Roles(found.Tolerances, plan.Wall.Body.Bounds, body.Bounds) is not NeighborRoles.None)).Strict()
+                || (body.Counts && among.Exists(plan => found.Neighbors.Roles(found.Tolerances, plan.Wall.Body.Bounds, body.Bounds) is not NeighborRoles.None))).Strict()
             from meshes in PlacedMesh.Of(found.Tolerances, needed)
             from fresh in needed.IsEmpty ? IO.pure(Seq<MeasuredObject>())
                 : Measured(found, meshes, open.Filter(static plan => !plan.Properties.IsEmpty).Map(static plan => (plan.Wall, plan.Properties)).Strict()).OffMainThread
@@ -160,18 +160,27 @@ public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures M
             let placed = (standing.Map(row => Placement(row, row.Placed.Mesh, row.Stretch, shapes[numbers[(row.Placed.Mesh, row.Stretch)]], found.Meters))
                 + found.Ground.Map(_ => new MeshPlacement(shapes[kinds.Count])).ToSeq()).Strict()
             from laid in walls.MapM(asked => Laid(found, standing, asked.Wall, asked.Properties))
-            from scenes in Apart(laid).MapM(together =>
-                from scene in Scopes.Acquired(MeshScene.Of(placed.Map((row, index) => together.Find(wall => wall.Index == index)
-                    .Map(wall => Placement(wall.Own, wall.Atlas.Mesh, Transform.Identity, wall.Shape, found.Meters)).IfNone(row)).Strict()))
-                from drainage in Scopes.Acquired((Measures with { Properties = together.Bind(static wall => wall.Properties).Distinct().Strict() }).Drained(scene))
-                select together.Map(wall => (Wall: wall, Scene: scene, Drainage: drainage)).Strict())
+            from scenes in Apart(found, laid).MapM(together => {
+                Seq<(MeshPlacement Place, Option<Unwrapped> Wall)> stood = placed.Map((row, index) => (Place: row, Wall: together.Find(wall => wall.Index == index), Index: index))
+                    .Filter(row => row.Wall.IsSome || row.Index >= standing.Count || standing[row.Index].Placed.Body.Counts).Map(static row => (row.Place, row.Wall)).Strict();
+                return from scene in Scopes.Acquired(MeshScene.Of(stood.Map(row => row.Wall
+                           .Map(wall => Placement(wall.Own, wall.Atlas.Mesh, Transform.Identity, wall.Shape, found.Meters)).IfNone(row.Place)).Strict()))
+                       from drainage in Scopes.Acquired((Measures with { Properties = together.Bind(static wall => wall.Properties).Distinct().Strict() }).Drained(scene))
+                       select stood.Map((row, index) => row.Wall.Map(wall => (Wall: wall with { Index = index }, Scene: scene, Drainage: drainage))).Somes().Strict();
+            })
             from measured in Scopes.Transfer(scenes.Flatten().Map(row => Measured(row.Wall, row.Scene, row.Drainage)).Strict())
             select measured).Bracket();
 
-    [Description("One scene serves every object. An object asked for twice, by other faces each time, stands in a scene of its own for each")]
-    private static Seq<Seq<Unwrapped>> Apart(Seq<Unwrapped> laid)
-        => toSeq(laid.GroupBy(static wall => wall.Index).SelectMany(static alike => alike.Index()).GroupBy(static row => row.Index, static row => row.Item))
-            .Map(static together => toSeq(together).Strict()).Strict();
+    [Description("One scene serves every object. An object asked for twice, by other faces each time, stands in a scene of its own for each, and one that counts as no shelter stands apart from those it would shelter")]
+    private static Seq<Seq<Unwrapped>> Apart(Scene found, Seq<Unwrapped> laid) {
+        return laid.Fold(Seq<Seq<Unwrapped>>(), (scenes, wall) => toSeq(Range(0, scenes.Count))
+            .Find(at => scenes[at].ForAll(held => held.Index != wall.Index && Spares(held, wall) && Spares(wall, held))).Match(
+                Some: at => scenes.Map((held, index) => index == at ? held.Add(wall) : held).Strict(),
+                None: () => scenes.Add([wall])));
+
+        bool Spares(Unwrapped beside, Unwrapped wall)
+            => beside.Wall.Body.Counts || found.Neighbors.Roles(found.Tolerances, wall.Wall.Body.Bounds, beside.Wall.Body.Bounds) is NeighborRoles.None;
+    }
 
     private IO<Unwrapped> Laid(Scene found, Seq<Standing> standing, Wall wall, Seq<MaterialProperty> properties)
         => from own in IO.lift(standing.Map(static (row, index) => (Row: row, Index: index)).Find(row => ReferenceEquals(row.Row.Placed.Body, wall.Body))

@@ -38,33 +38,13 @@ namespace MaterialStudio.Surfaces;
 internal static class Placement {
     // --- [SETTING_OUT]
 
-    private static readonly Field<StudioState, double> s_along = Start("First brick along", static held => held.Along, static (held, at) => held.Begun(at),
+    private static readonly Field<StudioState, double> s_along = Start("First brick along", static held => held.Along, static (_, held, at) => held.Begun(at),
         static (state, held) => Within(held, new Interval(0d, held.Reach), held.Uprights(Numbers(state, held))));
 
-    private static readonly Field<StudioState, double> s_up = Start("First course up", static held => held.Up, static (held, at) => held with { Up = at, Taken = None, Met = held.Met.Filter(static edge => !edge.IsLevel).Strict() },
+    private static readonly Field<StudioState, double> s_up = Start("First course up", static held => held.Up, static (_, held, at) => held with { Up = at, Taken = None, Met = held.Met.Filter(static edge => !edge.IsLevel).Strict() },
         static (state, held) => Within(held, new Interval(0d, held.Height), held.Ledges.Map(ledge => ledge.Below
             ? (ledge.At - Numbers(state, held).Map(static bond => bond.Brick.Height).IfNone(0d), LocalText.Write("Course ends at {height}", ("height", state.Units.Format(ledge.At))))
             : (ledge.At, LocalText.Write("Course starts at {height}", ("height", state.Units.Format(ledge.At)))))));
-
-    private static readonly Field<StudioState, WallCorner> s_corner = Row.Of<StudioState, WallCorner>("Corner",
-        static state => Bonded(state).Map(static row => row.Bond.Corner(row.Held.Return)),
-        static (state, corner) => Set(state, held => Numbers(state, held).Map(bond => held.Turned(bond.Shift(corner))).IfNone(held)),
-        static state => new Domain<WallCorner>.Offered(Bonded(state).Map(static row => row.Bond.Corners).IfNone([]))) with {
-        Shown = static state => Bonded(state).Exists(static row => row.Held.Faces.Count > 1),
-        Face = static (_, corner) => new Item<WallCorner>(corner switch {
-            WallCorner.Bonded => "Bonded through",
-            WallCorner.Mitered => "Mitered",
-            WallCorner.Square => "Stopped square",
-        }),
-        Help = "Bonded Through shows the end of a corner brick on the next wall and buys it once. Mitered saws the bricks of both walls to meet at the edge. Stopped Square ends the next wall against this one, so the thickness of its tiles shows.",
-    };
-
-    private static readonly Field<StudioState, double> s_return = Start("Shift at a corner", static held => held.Return, static (held, at) => held.Turned(at),
-        static (state, held) => Numbers(state, held).Map(bond => Within(held, new Interval(-bond.Joint.Beside, double.Max(bond.Brick.Length, held.Return)),
-            [(-bond.Joint.Beside, "Bricks meet at the corner"), (0d, "Straight on"), (bond.Half, "Half a brick")])).IfNone(Scale.Length)) with {
-        Shown = static state => state.Bench.SettingOut.Exists(static held => held.Faces.Count > 1),
-        Help = "Half a brick lets the end of each corner brick show as a header on the next wall.",
-    };
 
     private static readonly Field<StudioState, double> s_jointAlong = Joint("Joint along", static corner => corner.At, static (corner, at) => (at, corner.Up),
         static (corner, bond) => (corner.Face.Across, corner.Beside(bond.Joint.Beside)));
@@ -103,9 +83,9 @@ internal static class Placement {
     private static Option<(MaterialFinish Finish, Field<MaterialDesign, double> Least)> Limited(StudioState state)
         => from finish in state.Finish from layout in UnitLayout.Of(finish.Design).Last select (finish, layout.Least);
 
-    private static Field<StudioState, double> Start(string name, Func<SettingOut, double> read, Func<SettingOut, double, SettingOut> write, Func<StudioState, SettingOut, Scale> scale)
+    private static Field<StudioState, double> Start(string name, Func<SettingOut, double> read, Func<StudioState, SettingOut, double, SettingOut> write, Func<StudioState, SettingOut, Scale> scale)
         => Row.Of<StudioState, double>(name, state => state.Bench.SettingOut.Map(held => Meters(held, read(held))),
-            (state, meters) => Set(state, held => write(held, Quantities.As(UnitsNet.Length.FromMeters(Quantities.Exact(meters)), held.Units))),
+            (state, meters) => Set(state, held => write(state, held, Quantities.As(UnitsNet.Length.FromMeters(Quantities.Exact(meters)), held.Units))),
             state => new Domain<double>.Measured(state.Bench.SettingOut.Map(held => scale(state, held)).IfNone(Scale.Length))) with {
             Shown = static state => state.Bench.SettingOut.IsSome,
         };
@@ -160,15 +140,17 @@ internal static class Placement {
                from layout in UnitLayout.Of(finish.Design).Last
                let meters = row.Held.PerUnit(finish)
                let give = layout.Give
-               from said in Conversions.Present(string.Join(' ', toSeq(row.Held.Faces.Map(static face => face.Across.Length).Distinct())
-                       .Choose(length => Told("{size} long is off the module. {under} and {over} are on it.", row.Held.Tolerance, length, (row.Bond.Brick.Length, row.Bond.Joint.Beside, 0.5d), give.Beside, meters))
-                   + Told("{size} high is off the module. {under} and {over} are on it.", row.Held.Tolerance, row.Held.Height, (row.Bond.Brick.Height, row.Bond.Joint.Above, 1d), give.Above, meters).ToSeq()))
+               from said in Conversions.Present(string.Join(' ', row.Held.Lengths
+                       .Choose(length => Told("{size} long is off the module. {under} and {over} are on it.", "{size} long is off the module. {over} is the shortest on it.", row.Held.Tolerance, length, (row.Bond.Brick.Length, row.Bond.Joint.Beside, 0.5d), give.Beside, meters))
+                   + Told("{size} high is off the module. {under} and {over} are on it.", "{size} high is off the module. {over} is the lowest on it.", row.Held.Tolerance, row.Held.Height, (row.Bond.Brick.Height, row.Bond.Joint.Above, 1d), give.Above, meters).ToSeq()))
                select said;
 
-        Option<string> Told(string sentence, double tolerance, double size, (double, double, double) unit, Option<(double Low, double High)> give, double meters)
+        Option<string> Told(string between, string least, double tolerance, double size, (double, double, double) unit, Option<(double Low, double High)> give, double meters)
             => from range in give
                from near in SettingOut.OffModule(size, unit, (range.Low / meters, range.High / meters), tolerance)
-               select LocalText.Write(sentence, ("size", state.Units.Format(size)), ("under", state.Units.Format(near.Under)), ("over", state.Units.Format(near.Over)));
+               select near.Under.Match(
+                   Some: under => LocalText.Write(between, ("size", state.Units.Format(size)), ("under", state.Units.Format(under)), ("over", state.Units.Format(near.Over))),
+                   None: () => LocalText.Write(least, ("size", state.Units.Format(size)), ("over", state.Units.Format(near.Over))));
     }
 
     // --- [BRICKS]
@@ -260,7 +242,7 @@ internal static class Placement {
         new Group<StudioState>(
             Row.Run<StudioState>("Set Out on the Selection", static state => Read(state)
                 .Bind(found => IO.lift(found.ToFin(Fault.Of(RhinoReason.Unsupported, nameof(WallFace)))))
-                .Bind(held => state.Bring(bench => bench with { SettingOut = Some(held) }))) with {
+                .Bind(held => state.SetOut("Set Out on the Selection", bench => bench with { SettingOut = Some(held) }))) with {
                 Shown = static state => state.HasMaps && !state.Selected.IsEmpty && state.Bench.SettingOut.IsNone,
                 Help = "Drag where the bond starts on flat faces. It runs on around the corners between them, and nothing changes in the model until you apply it.",
                 Emphasis = Emphasis.Primary,
@@ -282,7 +264,26 @@ internal static class Placement {
                     ? "{count, plural, one {{count, number} course fits} other {{count, number} courses fit}} between the two, with a bed joint of {joint}."
                     : "{count, plural, one {{count, number} course} other {{count, number} courses}} would need a bed joint of {joint}, more or less than this bond gives, so the lower edge alone is met.",
                 ("count", fit.Count), ("joint", state.Units.Format(UnitsNet.Length.FromMeters(Quantities.Exact(fit.Joint))))))),
-            s_along, s_up, s_corner, s_return, s_bed, s_least,
+            s_along, s_up,
+            Row.Of<StudioState, WallCorner>("Corner",
+                static state => Bonded(state).Map(static row => row.Bond.Corner(row.Held.Return)),
+                static (state, corner) => Set(state, held => Numbers(state, held).Map(bond => held.Turned(bond, bond.Shift(corner))).IfNone(held)),
+                static state => new Domain<WallCorner>.Offered(Bonded(state).Map(static row => row.Bond.Corners).IfNone([]))) with {
+                Shown = static state => Bonded(state).Exists(static row => row.Held.HasCorners),
+                Face = static (_, corner) => new Item<WallCorner>(corner switch {
+                    WallCorner.Bonded => "Bonded through",
+                    WallCorner.Mitered => "Mitered",
+                    WallCorner.Square => "Stopped square",
+                }),
+                Help = "Bonded Through shows the end of a corner brick on the next wall and buys it once. Mitered saws the bricks of both walls to meet at the edge. Stopped Square ends the next wall against this one, so the thickness of its tiles shows.",
+            },
+            Start("Shift at a corner", static held => held.Return, static (state, held, at) => Numbers(state, held).Map(bond => held.Turned(bond, at)).IfNone(held),
+                static (state, held) => Numbers(state, held).Map(bond => Within(held, new Interval(-bond.Joint.Beside, double.Max(bond.Brick.Length, held.Return)),
+                    [(-bond.Joint.Beside, "Bricks meet at the corner"), (0d, "Straight on"), (bond.Half, "Half a brick")])).IfNone(Scale.Length)) with {
+                Shown = static state => state.Bench.SettingOut.Exists(static held => held.HasCorners),
+                Help = "Half a brick lets the end of each corner brick show as a header on the next wall.",
+            },
+            s_bed, s_least,
             StudioTools.Note("Cuts", static state => state.Bench.SettingOut.Map(held => Counted(state, held))),
             Row.Each<StudioState, LaidStart>("Starts", static state => state.Bench.SettingOut.Bind(static held => held.Counted).Map(static count => count.Starts)) with {
                 Ordered = false,
@@ -293,7 +294,8 @@ internal static class Placement {
                 Hovered = Some<Func<StudioState, Option<LaidStart>, IO<Unit>>>(static (state, start) => Bring(state, held => start.Match(
                     Some: row => held with { Along = row.Along, Before = held.Before || Some(held.Along), Taken = None },
                     None: () => held.Before.Map(at => held with { Along = at, Before = None }).IfNone(held)))),
-                Activated = Some<Func<StudioState, LaidStart, IO<Unit>>>(static (state, start) => Bring(state, held => held.Begun(start.Along))),
+                Activated = Some<Func<StudioState, LaidStart, IO<Unit>>>(static (state, start) => StudioState.Source(state.Document).Write(
+                    new Commit<StudioState>("Start the Bond", now => Set(now, held => held.Begun(start.Along))))),
                 Help = "Starts that meet a corner, a jamb or the middle of a pier or an opening. Rest on one to see it on the wall. Those with the longest cuts come first, and those under the least cut last.",
             },
             Row.Run<StudioState>("Move a Joint…", static state => StudioPanel.Interface.Prompted(state.Document,
@@ -302,12 +304,13 @@ internal static class Placement {
                 from corner in IO.lift(picked.Face.Bind(row.Run.Corner).ToFin(Fault.Of(RhinoReason.Missing, nameof(BrickCorner))))
                 from to in Prompt.Of("Pick where the joint goes", new PointRequest { Base = Some(corner.Place), Guide = new Guide { Constraint = Some<GuideConstraint>(corner.Face.Frame) } }).Ask(state.Document)
                 from spot in IO.lift(() => corner.Face.Frame.RemapToPlaneSpace(to.Point, out Point3d at) ? Fin.Succ(at) : Fault.Of(RhinoReason.Declined, to.Point))
-                from moved in Bring(state, now => now.Targets == row.Held.Targets ? Numbers(state, now).Map(bond => now.Moved(bond, corner, spot.X, spot.Y)).IfNone(now) : now)
+                from moved in StudioState.Source(state.Document).Write(new Commit<StudioState>("Move a Joint", now => Set(now, held =>
+                    held.Targets == row.Held.Targets ? Numbers(now, held).Map(bond => held.Moved(bond, corner, spot.X, spot.Y)).IfNone(held) : held)))
                 select moved)) with {
                 Shown = static state => state.Bench.SettingOut.Exists(static held => held.Counted.IsSome),
                 Help = "Pick a joint and the place it goes to, with every snap of Rhino. On the wall, the joint nearest the pointer has a grip that does the same.",
             },
-            Row.Run<StudioState>("Cancel Setting Out", static state => state.Bring(static bench => bench.Laid)) with {
+            Row.Run<StudioState>("Cancel Setting Out", static state => state.SetOut("Cancel Setting Out", static bench => bench.Laid)) with {
                 Shown = static state => state.Bench.SettingOut.IsSome,
             }) { Name = "Set out" },
         DesignMaterial.Mapping.Under(StudioTools.Finished),
@@ -460,7 +463,7 @@ internal static class Placement {
 
     private static Widget Bedded(WidgetState<StudioState> state, SettingOut held, LaidBond bond, double scale) {
         Bound<double> bed = state.Of(s_bed.Member);
-        double pitch = bond.Brick.Height + bed.Value.Map(width => Quantities.As(UnitsNet.Length.FromMeters(Quantities.Exact(width * scale)), held.Units)).IfNone(bond.Joint.Above);
+        double pitch = bond.Brick.Height + bed.Value.Map(width => width * scale).IfNone(bond.Joint.Above);
         Option<Widget> handle = held.Sill(bond).Map(sill => (sill.Count, Foot: new Ray3d(held.Point(held.Up + sill.Count * bond.Brick.Height), held.Starting.Frame.YAxis)))
             .Map<Widget>(row => Handles.Along(bed, row.Foot, row.Count * scale).Arrowed(new Plane(row.Foot.Position, row.Foot.Direction), 6d, 18d));
         Seq<Primitive> courses = state.Holds(s_bed.Member) ? held.Faces.Bind(face => face.Courses(held.Up, pitch)).Strict() : [];
@@ -479,7 +482,7 @@ internal static class Placement {
 
     private static Widget Sided(StudioState state, SettingOut held, LaidRun run) {
         (WallFace face, double at, Point3d place) = held.Taken.Map(static corner => (corner.Face, corner.At, corner.Place)).IfNone(() => (held.Starting, held.Along, held.Point(held.Up)));
-        (Option<CutPiece> left, Option<CutPiece> right) = run.Beside(face, at);
+        (Option<CutPiece> left, Option<CutPiece> right) = run.Beside(held.Wall(face), at, held.Tolerance);
         return new WidgetPart(new Primitive.Label(string.Join('\n', Said(left, "Narrowest on the left {length}", "Whole on the left"), Said(right, "Narrowest on the right {length}", "Whole on the right")), place) { Places = LabelPlace.Beside }) {
             Role = WidgetRole.Readout,
             Style = (left.ToSeq() + right.ToSeq()).Exists(run.IsShort) ? new WidgetStyle { Ink = Some<WidgetPaint>(WidgetStyleSheet.Refused) } : WidgetStyle.Empty,
@@ -557,7 +560,7 @@ internal static class Placement {
            select state.Assign(candidate with { Appearance = Some(row.Appearance) }, row.Target, row.Placement);
 
     private static IO<Unit> Settled(StudioState state, IO<Unit> assigned)
-        => Commits.Commit(state.Document, "Set Out the Bond", assigned) >> state.Bring(static bench => bench.Laid);
+        => Commits.Commit(state.Document, "Set Out the Bond", assigned >> state.SetOut("Set Out the Bond", static bench => bench.Laid));
 
     // --- [PICKING]
 

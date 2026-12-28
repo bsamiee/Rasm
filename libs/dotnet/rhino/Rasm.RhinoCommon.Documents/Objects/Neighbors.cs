@@ -19,7 +19,10 @@ public enum NeighborRoles {
     Touching = 1 << 2,
 }
 
-public sealed record BoundedObject(PlacedObject Object, BoundingBox Bounds);
+public sealed record BoundedObject(PlacedObject Object, BoundingBox Bounds) {
+    [Description("Whether it is one of those that can surround another. A subject that is not is measured itself and shelters nothing")]
+    public bool Counts { get; init; } = true;
+}
 
 public sealed record PlacedScene(Seq<BoundedObject> Subject, Seq<BoundedObject> Around);
 
@@ -46,7 +49,8 @@ public sealed record Neighbors([property: Range(0d, double.MaxValue)] double Rea
             from others in Among.In(doc)
             from around in Bodies(others.Filter(item => !serials.Contains(item.RuntimeSerialNumber)).Strict(), placed => placed.Shows(Viewport),
                 box => Roles(conditions.Tolerances, bounds, box) is not NeighborRoles.None)
-            select new PlacedScene(bodies, around)).OnMainThread;
+            let counted = others.Map(static item => item.Id).ToFrozenSet()
+            select new PlacedScene(bodies.Map(body => body with { Counts = counted.Contains(body.Object.Path[0]) && body.Object.Shows(Viewport) }).Strict(), around)).OnMainThread;
 
     public NeighborRoles Roles(Tolerances tolerances, BoundingBox subject, BoundingBox other) {
         double gap = Gap.IfNone(tolerances.Absolute);

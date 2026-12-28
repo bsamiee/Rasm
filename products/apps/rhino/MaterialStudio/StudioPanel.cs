@@ -104,7 +104,7 @@ internal static class StudioPanel {
         Cancel = static (state, session, _) => (session.Hidden, session.Panel == PanelState.Undocked, state.Bench.Compared.IsSome || state.Bench.Tried.IsSome || state.Bench.SettingOut.IsSome) switch {
             (false, _, _) when state.Bench.Laying.Picks => Some(state.Bring(static bench => bench with { Laying = bench.Laying.Rested() })),
             (false, true, _) => Some(Close(state.Document)),
-            (false, false, true) => Some(state.Bring(static bench => bench.With(bench.Subject) with { SettingOut = None })),
+            (false, false, true) => Some(state.SetOut("Cancel Setting Out", static bench => bench.With(bench.Subject) with { SettingOut = None })),
             _ => None,
         },
         Theme = StudioTheme.Themed,

@@ -74,7 +74,7 @@ public sealed record MaterialOverrides([property: Description("Number the ids of
     [Description("Units that stay as they lie, whatever the number, or lie where another did")]
     public Seq<LayoutChoice> Units { get; init; }
 
-    [Description("Lots its units are drawn from in place of those of the design, weighed so that this wall holds the counts of the mix. None for the mix as it is")]
+    [Description("Weights its lots are drawn by, so that this wall holds the counts of the mix. None for the mix as it is")]
     public Seq<LayoutLot> Lots { get; init; }
 
     [Description("Pieces that take the place of the units a design lays, each drawing on the face nearest to its plane, in the model's coordinates and units")]
@@ -89,7 +89,7 @@ public sealed record MaterialOverrides([property: Description("Number the ids of
     public UInt128 Digest => ContentKeys.Of(nameof(MaterialOverrides), hash => hash.Integer(Seed.To())
         .Rows(Units, static (rows, unit) => Placed(rows, unit.Place).Optional(unit.Drawn, static (draws, drawn) => Placed(draws, drawn.Place).Integer(drawn.Object))
             .Optional(unit.Lot, static (lots, lot) => lots.Integer(lot.Number).Text(Conversions.Unset(lot.Name))))
-        .Rows(Lots, static (rows, lot) => rows.Integer(lot.Lot.Number).Text(Conversions.Unset(lot.Lot.Name)).Number(lot.Share).Number(lot.Gathered))
+        .Rows(Lots, static (rows, lot) => rows.Integer(lot.Lot.Number).Text(Conversions.Unset(lot.Lot.Name)).Number(lot.Weight))
         .Rows(Drawings, static (rows, drawing) => Seq(drawing.Origin.X, drawing.Origin.Y, drawing.Origin.Z, drawing.X.X, drawing.X.Y, drawing.X.Z, drawing.Y.X, drawing.Y.Y, drawing.Y.Z)
             .Fold(rows, static (sum, number) => sum.Number(number))
             .Rows(drawing.Value.Pieces, static (pieces, piece) => pieces.Text(piece.Outline.To()).Rows(piece.Words, static (words, word) => words.Text(word))))

@@ -82,6 +82,8 @@ internal sealed record WallFace(SurfaceTarget Target, Plane Frame, ArcPolygon Ou
         return Frame.YAxis.IsParallelTo(next.Frame.YAxis) is 1 && (apart - apart * Frame.YAxis * Frame.YAxis).Length <= Tolerance;
     }
 
+    internal bool Turns(WallFace next) => Frame.ZAxis.IsParallelTo(next.Frame.ZAxis) is not 1;
+
     // --- [READING]
 
     internal static Seq<SurfaceTarget> Targets(ReachedSurface surface)
@@ -336,7 +338,7 @@ internal sealed record LaidRun(Seq<Seq<LaidFace>> Runs, Seq<LaidMesh> Meshes, Se
         => (Faces.Map(face => (face.Wall, face.Drawn(middles), false)) + Meshes.Map(mesh => (mesh.Wall, mesh.Drawn(middles), true))).Strict();
 
     internal Seq<CutPiece> Cuts { get; } = Runs.Bind(run => run.Map((face, at) => face.Pieces
-        .Filter(piece => piece.IsCut && Shown(piece) is > Sliver and < 1d - Sliver && !Turns(run, at, piece.Outline.Bounds, Least.Header, Joint))
+        .Filter(piece => piece.IsCut && Shown(piece) is > Sliver and < 1d - Sliver && !Turns(run, at, piece.Outline.Bounds, Least.Header, Joint) && !Passes(run, at, piece, Joint))
         .Map(piece => new CutPiece(face, piece)))).Flatten().Strict();
 
     private static bool Turns(Seq<LaidFace> run, int at, Bounds box, double header, double joint) {
@@ -347,7 +349,16 @@ internal sealed record LaidRun(Seq<Seq<LaidFace>> Runs, Seq<LaidMesh> Meshes, Se
         bool Bends(double shared) => shared >= header - joint ? box.Size.X >= header : shared > joint / 2d && double.Abs(box.Size.X - shared) <= joint / 2d;
     }
 
-    internal int Mitered => Runs.Sum(run => run.Zip(run.Tail).Filter(pair => pair.First.Shared(pair.Second) <= Joint / 2d).Sum(pair
+    private static bool Passes(Seq<LaidFace> run, int at, MaterialPiece piece, double joint) {
+        (Bounds face, Bounds box) = (run[at].Outline.Bounds, piece.Outline.Bounds);
+        return box.Size.Y >= piece.Extent.Imaginary - joint / 4d
+            && ((at > 0 && box.Min.X - face.Min.X <= joint / 2d && Goes(run[at - 1])) || (at < run.Count - 1 && face.Max.X - box.Max.X <= joint / 2d && Goes(run[at + 1])));
+
+        bool Goes(LaidFace next)
+            => !run[at].Face.Turns(next.Face) && next.Pieces.Exists(part => part.Element == piece.Element && part.Place == piece.Place && part.Outline.Bounds.Size.X + box.Size.X >= piece.Extent.Real - joint / 4d);
+    }
+
+    internal int Mitered => Runs.Sum(run => run.Zip(run.Tail).Filter(pair => pair.First.Face.Turns(pair.Second.Face) && pair.First.Shared(pair.Second) <= Joint / 2d).Sum(pair
         => pair.First.Pieces.Count(piece => pair.First.Outline.Bounds.Max.X - piece.Outline.Bounds.Max.X <= Joint / 4d)
             + pair.Second.Pieces.Count(piece => piece.Outline.Bounds.Min.X - pair.Second.Outline.Bounds.Min.X <= Joint / 4d)));
 
@@ -362,11 +373,9 @@ internal sealed record LaidRun(Seq<Seq<LaidFace>> Runs, Seq<LaidMesh> Meshes, Se
             return Cuts.Filter(cut => ReferenceEquals(cut.Face, laid) && cut.Ends(level, on, Joint / 4d));
         }).OrderBy(cut => level ? cut.Height : cut.Length)).Head;
 
-    internal (Option<CutPiece> Left, Option<CutPiece> Right) Beside(WallFace face, double at) {
-        Seq<double> ends = face.Piers.Bind(static pier => Seq(pier.T0, pier.T1)).Distinct().Strict();
-        return (toSeq(ends.Filter(end => end <= at + face.Tolerance).OrderDescending()).Head.Bind(end => Cut([face], level: false, end)),
-            toSeq(ends.Filter(end => end >= at - face.Tolerance).Order()).Head.Bind(end => Cut([face], level: false, end)));
-    }
+    internal (Option<CutPiece> Left, Option<CutPiece> Right) Beside((Seq<WallFace> Faces, Seq<double> Ends) wall, double at, double tolerance)
+        => (toSeq(wall.Ends.Filter(end => end <= at + tolerance).OrderDescending()).Head.Bind(end => Cut(wall.Faces, level: false, end)),
+            toSeq(wall.Ends.Filter(end => end >= at - tolerance).Order()).Head.Bind(end => Cut(wall.Faces, level: false, end)));
 
     internal Option<BrickCorner> Corner(FaceHit hit)
         => from laid in Faces.Find(face => face.Wall == hit.Object.Id && face.Lands(hit.At).IsSome)
