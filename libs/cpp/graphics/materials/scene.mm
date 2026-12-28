@@ -43,6 +43,7 @@
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/scheduling/queue.hpp"
 #include "graphics/scheduling/transients.hpp"
+#include "graphics/shading/color/spaces.h"
 #include "library.hpp"
 #include "sampler.hpp"
 #include "scene.hpp"
@@ -109,7 +110,7 @@ constexpr auto ring_breadth = std::numbers::pi_v<float> / 180.0F / 16.0F;
 constexpr auto sun_radius = 0.00465F;
 constexpr auto widest_sun = std::numbers::pi_v<float> / 200.0F;
 constexpr auto sun_apart = std::numbers::pi_v<float> / 30.0F;
-constexpr auto sun_contrast = 12.0F;
+constexpr auto sun_contrast = 20.0F;
 constexpr auto sun_margin = 3.0F;
 constexpr auto least_cut = 8UZ;
 constexpr auto plane_count = sizeof(material_picture) / sizeof(void*);
@@ -1310,9 +1311,9 @@ auto sun_lamp(const Panorama_sun& sun, const material_light_rig& rig) -> metal_l
     const auto turn = simd_float4{rig.turn.x, rig.turn.y, rig.turn.z, rig.turn.w};
     const auto toward = simd_length_squared(turn) > 0.0F ? simd_act(simd_inverse(simd_normalize(simd_quaternion(turn))), sun.toward) : sun.toward;
     const auto radius = rig.sun > 0.0F ? sun.radius : sun_radius;
-    const auto light = rig.sun > 0.0F ? simd_float3{rig.sun * sun.irradiance} : sun.clear;
+    const auto light = simd_float3{rig.sun > 0.0F ? rig.sun * loaded(rig.gain) * sun.irradiance : shading_transformed(rec709_gamut.to_xyz, rig.gain).y * sun.clear};
     const auto spread = std::numbers::pi_v<float> * std::sin(radius) * std::sin(radius);
-    return {.shape = metal_light_shape_distant, .center = stored(toward), .angular_radius = radius, .radiance = stored(simd_float3{loaded(rig.gain) * light / spread})};
+    return {.shape = metal_light_shape_distant, .center = stored(toward), .angular_radius = radius, .radiance = stored(simd_float3{light / spread})};
 }
 
 auto sun_of(const Library& library, id<MTLTexture> panorama) -> std::expected<std::pair<id<MTLTexture>, std::optional<Panorama_sun>>, Failure> {
