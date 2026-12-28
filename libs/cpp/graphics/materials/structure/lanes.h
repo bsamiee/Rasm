@@ -24,7 +24,7 @@ typedef struct material_lanes {
     float spacing PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance between ways a wheel or a walker could take, 0 for ground nobody crossed") USUAL(0.03F, 4.0F);
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of those ways that were taken");
     float gauge PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between the two wheels of an axle or the two feet of a walk, 0 for a single line") USUAL(0.0F, 1.9F);
-    float wander PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Standard deviation of a way from a straight line") USUAL(0.0F, 0.3F);
+    float wander PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Standard deviation of a way from a straight line, every pass taking its own where the ways do not bend") USUAL(0.0F, 0.3F);
     float reach PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance between its bends") USUAL(1.0F, 10.0F);
     float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction walked or driven in");
     uint32_t seed SEED("Draw of the ways");
@@ -101,9 +101,11 @@ inline auto material_lanes::followed(const Lane_place& place, const float margin
 
 inline auto material_lanes::passing(const Surface_location at, const float width, const Pattern_period period) const -> Dual<2> {
     constexpr float farthest = 3.0F;
-    const float breadth = metal::sqrt(2.0F * (wander * wander + width * width / 12.0F));
+    const bool followed_on = reach > 0.0F;
+    const float breadth = metal::sqrt(2.0F * ((followed_on ? 0.0F : wander * wander) + width * width / 12.0F));
     const auto trafficked = [&] {
-        const Lane_place place = with<&Lane_place::stray>(placed(at, spacing, period), 0.0F);
+        const Lane_place way = placed(at, spacing, period);
+        const Lane_place place = followed_on ? way : with<&Lane_place::stray>(way, 0.0F);
         const Dual<2> near = place.seen(farthest * breadth + 0.5F * gauge);
         const Dual<2> busy = followed(place, farthest * breadth, Dual<2>(), [&](const Dual<2>& held, const Track_lane way) {
             const Dual<2> beside = gauge > 0.0F ? abs(way.across) - 0.5F * gauge : way.across;
