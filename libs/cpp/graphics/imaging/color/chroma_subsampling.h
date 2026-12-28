@@ -26,9 +26,7 @@ typedef struct Color_planes {
 #ifdef __METAL_VERSION__
     auto reaches() const -> float2 { return reach / (1.0F - float2(blue, red)); }
 
-    auto joined(const float luma, const float2 chroma) const -> float3 {
-        return component_code(float3((luma - black) / (white - black), (chroma - neutral) / reaches()), float2(red, blue));
-    }
+    auto joined(const float luma, const float2 chroma) const -> float3 { return component_code(float3((luma - black) / (white - black), (chroma - neutral) / reaches()), float2(red, blue)); }
 
     auto split(const float3 code) const -> float3 {
         const float3 signal = component_signal(code, float2(red, blue));

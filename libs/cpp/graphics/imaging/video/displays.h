@@ -8,9 +8,7 @@
 
 enum {
     display_aperture_capacity = 16,
-    display_opening_limit = 6 * display_aperture_capacity,
     display_subfield_limit = 12,
-    display_group_lanes = 32,
     display_reduced_columns = 256,
     display_reduced_rows = 1024,
     display_line_limit = 8192,
@@ -379,7 +377,7 @@ struct Mask {
         const float2 triad = layout->triad;
         const bool split = metal::any(triad != 0.0F);
         const uint3 counts(split ? 3U : 1U, layout->staggered != 0U ? 2U : 1U, Steps<display_aperture_capacity>(layout->count).count);
-        return fold(Steps<display_opening_limit>(counts.x * counts.y * counts.z), start, [&](const uint index, const State held) {
+        return fold(Steps<6U * display_aperture_capacity>(counts.x * counts.y * counts.z), start, [&](const uint index, const State held) {
             const uint lane = index % counts.x;
             const uint row = index / counts.x % counts.y;
             const uint order = index / (counts.x * counts.y);
@@ -511,11 +509,6 @@ static inline auto aimed(const float2 turns) -> metal::float3x3 {
 }
 
 // --- [WALLS]
-
-static inline auto wall_index(const Display_face face, const Display_wall wall, const float2 point) -> uint2 {
-    const float2 count = float2(imaging_display_faces(wall));
-    return uint2(metal::clamp(metal::floor(point / (float2(face.size) + float2(wall.gap)) + 0.5F * count), 0.0F, count - 1.0F));
-}
 
 [[gnu::always_inline]] static inline auto wall_face(const Display_face face, const Display_wall wall, const uint2 at) -> Wall_face {
     const float2 count = float2(imaging_display_faces(wall));
@@ -795,7 +788,8 @@ template <typename Display, typename Light, typename Glow, typename Surface>
     const auto direct = [&] {
         const float2 count = float2(imaging_display_faces(wall));
         const float tall = count.y * (face.size[1] + wall.gap[1]) - wall.gap[1];
-        const Wall_face shown = wall_face(face, wall, metal::any(count > 1.0F) ? wall_index(face, wall, sighted(flat, tall, view, center, pixel, output).point) : uint2(0U));
+        const auto pointed = [&] { return sighted(flat, tall, view, center, pixel, output).point / (float2(face.size) + float2(wall.gap)) + 0.5F * count; };
+        const Wall_face shown = wall_face(face, wall, metal::any(count > 1.0F) ? uint2(metal::clamp(metal::floor(pointed()), 0.0F, count - 1.0F)) : uint2(0U));
         const Sight sight = sighted(face, tall, view, center - shown.center, pixel, output);
         const Dual<2> outside = rounded_box(0.5F * float2(face.size), face.corner)(Dual<2>::variable(sight.point.x, 0), Dual<2>::variable(sight.point.y, 1)).distance;
         const float edge = metal::max(sight.step.x, sight.step.y) + sight.blur;
