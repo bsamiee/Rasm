@@ -365,15 +365,9 @@ struct Alternated_span {
     auto moments() const -> Alternated_moments { return {even.moments(), turned.moments()}; }
 };
 
-template <size_t Count, typename Read, uint... Index>
-[[gnu::always_inline]] static inline auto each_window(const metal::array<Section_window, Count> windows, const Read read, const metal::integer_sequence<uint, Index...>)
-    -> metal::array<Section_span, Count> {
-    return {{(windows[Index].to > windows[Index].from ? read(windows[Index]) : Section_span{})...}};
-}
-
 template <size_t Count, typename Read>
 [[gnu::always_inline]] static inline auto each_window(const metal::array<Section_window, Count> windows, const Read read) -> metal::array<Section_span, Count> {
-    return each_window(windows, read, metal::make_integer_sequence<uint, Count>{});
+    return collected<Count>([&](const uint index) { return windows[index].to > windows[index].from ? read(windows[index]) : Section_span{}; });
 }
 
 template <typename Section>

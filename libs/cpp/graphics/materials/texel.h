@@ -377,14 +377,10 @@ static inline auto property_value(const Row row, const uint property) -> float4 
     return MATERIAL_DERIVED(VALUE_ROW) held(property);
 }
 
-template <typename Step, uint... Row>
-[[gnu::always_inline]] static inline auto each_row(const material_texel& texel, const Step step, metal::integer_sequence<uint, Row...>) {
-    return (... + step(Row, reinterpret_cast<const float4*>(&texel)[Row]));
-}
-
 template <typename Step>
 [[gnu::always_inline]] static inline auto each_row(const material_texel& texel, const Step step) {
-    return each_row(texel, step, metal::make_integer_sequence<uint, material_texel_rows>{});
+    return [&]<uint... Row>(metal::integer_sequence<uint, Row...>)
+               __attribute__((always_inline)) { return (... + step(Row, reinterpret_cast<const float4*>(&texel)[Row])); }(metal::make_integer_sequence<uint, material_texel_rows>{});
 }
 
 // --- [FACETS]

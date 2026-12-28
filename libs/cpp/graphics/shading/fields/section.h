@@ -443,7 +443,7 @@ struct Drawn_section {
 
     template <size_t Count>
     [[gnu::always_inline]] auto over(const metal::array<Section_window, Count> windows) const -> metal::array<Section_span, Count> {
-        return Rising ? swept(windows, metal::make_integer_sequence<uint, Count>{}) : each_window(windows, [&](const Section_window window) { return stacked(window); });
+        return Rising ? swept(windows) : each_window(windows, [&](const Section_window window) { return stacked(window); });
     }
 
     MEANING("Lowest and highest it is drawn, 0 among them") auto levels() const -> float2 {
@@ -507,9 +507,9 @@ struct Drawn_section {
     }
 
 private:
-    template <size_t Count, uint... Index>
-    MEANING("Several windows over an outline of one height at each place, in one walk") [[gnu::always_inline]] auto swept(
-        const metal::array<Section_window, Count> windows, const metal::integer_sequence<uint, Index...>) const -> metal::array<Section_span, Count> {
+    template <size_t Count>
+    MEANING("Several windows over an outline of one height at each place, in one walk") [[gnu::always_inline]] auto swept(const metal::array<Section_window, Count> windows) const
+        -> metal::array<Section_span, Count> {
         const float end = fold(Steps<Count>(), -INFINITY, [&](const uint index, const float held) { return metal::max(held, windows[index].x + windows[index].to); });
         const auto parts = walked(
             metal::array<Section_part, Count>{},
@@ -523,10 +523,10 @@ private:
                     };
                     return reach.y > reach.x ? entered() : before;
                 };
-                return piece.width > narrowest() ? metal::array<Section_part, Count>{{passed(held[Index], windows[Index])...}} : held;
+                return piece.width > narrowest() ? collected<Count>([&](const uint index) { return passed(held[index], windows[index]); }) : held;
             },
             end);
-        return {{Section_span{parts[Index].sum, Section_part::end(parts[Index].left), Section_part::end(parts[Index].right)}...}};
+        return collected<Count>([&](const uint index) { return Section_span{parts[index].sum, Section_part::end(parts[index].left), Section_part::end(parts[index].right)}; });
     }
 
     MEANING("One window over an outline that can fold over itself, its runs one above another") auto stacked(const Section_window window) const -> Section_span {
