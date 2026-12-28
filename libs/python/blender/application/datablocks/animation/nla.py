@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 import bpy
 from expression import Error, Ok
 
-from rasm.datablocks.animation.curves import animation_data, slot_action
+from rasm.datablocks.animation.curves import animation_data, copied_action, slot_action
 from rasm.datablocks.errors import BlenderReason
 from rasm.records.faults import Fault, Outcome
 from rasm.records.transactions import commit
@@ -41,7 +41,7 @@ def place_nla_strips(bindings: Mapping[bpy.types.ID, bpy.types.ActionSlot], /, *
 
             @cache
             def copied(action: bpy.types.Action, _kind: "rna_enums.IdTypeItems") -> bpy.types.Action:
-                return _copied_action(rollback, action)
+                return copied_action(rollback, action)
 
             def resolved(owner: bpy.types.ID, slot: bpy.types.ActionSlot, action: bpy.types.Action, /) -> tuple[bpy.types.ID, bpy.types.ActionSlot, bpy.types.Action, str]:
                 if slot.target_id_type != "UNSPECIFIED" or not action.is_editable or action.override_library is not None:
@@ -58,14 +58,6 @@ def place_nla_strips(bindings: Mapping[bpy.types.ID, bpy.types.ActionSlot], /, *
             return commit(Ok(strips), rollback)
     except (ReferenceError, RuntimeError, TypeError, ValueError, OverflowError) as error:
         return Error(Fault.of(BlenderReason.REFUSED, tuple(bindings), error, member=bpy.types.NlaStrip.__name__))
-
-
-def _copied_action(rollback: ExitStack, action: bpy.types.Action, /) -> bpy.types.Action:
-    if not isinstance(owned := action.copy(), bpy.types.Action):
-        raise TypeError(action)
-    rollback.callback(bpy.data.actions.remove, owned)
-    owned.use_fake_user = False
-    return owned
 
 
 def _placed(rollback: ExitStack, owner: bpy.types.ID, slot: bpy.types.ActionSlot, action: bpy.types.Action, name: str, frame: float, start: float, end: float, /) -> bpy.types.NlaStrip:

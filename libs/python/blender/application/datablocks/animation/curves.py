@@ -25,7 +25,7 @@ from rasm.datablocks.rna.values import DTYPES, float_bounds, Value
 from rasm.datablocks.rna.writes import anchor, CustomProperty, member_at, write
 from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason, typed
 from rasm.records.iterables import grouped
-from rasm.records.transactions import commit
+from rasm.records.transactions import commit, unwrap
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -309,15 +309,18 @@ def _reconciled[R, T](
 
 
 def copy_animation(source: BpyStruct, target: BpyStruct, /) -> Outcome[int]:
-    """Puts the F-curves and drivers of a struct and of everything it holds on another struct of its type, in this data-block or another, in place of the animation there.
+    """Puts the animation of a struct and of everything it holds on another struct of its type, in this data-block or another, in place of the animation there.
+
+    A whole data-block also hands over its tracks. It shares an action linked from a library and the actions of its strips, and copies a local action of its own.
 
     Returns:
-        How many it copied. A copied driver still reads what the first one reads. A fault leaves the target's own animation as it was.
+        How many F-curves, drivers and strips it copied. A copied driver still reads what the first one reads. A fault leaves the target's own animation as it was.
     """
 
     def copied(origin: tuple[bpy.types.ID, str], place: tuple[bpy.types.ID, str]) -> Outcome[int]:
-        block, prefix = place
-        keys, drivers = (tuple((curve, joined(prefix, rest)) for curve, rest in _beneath(curves, origin[1])) for curves in (held_curves(origin[0]), held_drivers(origin[0])))
+        (holder, base), (block, prefix) = origin, place
+        whole = getattr(holder, "animation_data", None) if not base and not prefix else None
+        keys, drivers = (tuple((curve, joined(prefix, rest)) for curve, rest in _beneath(curves, base)) for curves in (held_curves(holder) if whole is None else None, held_drivers(holder)))
 
         def duplicated(rollback: ExitStack) -> int:
             def key(curves: bpy.types.ActionChannelbagFCurves, curve: bpy.types.FCurve, path: str) -> tuple[bpy.types.FCurve, str]:
@@ -332,19 +335,49 @@ def copy_animation(source: BpyStruct, target: BpyStruct, /) -> Outcome[int]:
                 copy.data_path = _staged(path)
                 return copy, path
 
-            keyed = _key_curves(rollback, block, None)[0] if keys else held_curves(block)
+            keyed = _key_curves(rollback, block, None)[0] if keys else held_curves(block) if whole is None else None
             driven = animation_data(block, rollback).drivers if drivers else held_drivers(block)
             replaced = tuple((curves, tuple(curve for curve, _ in _beneath(curves, prefix))) for curves in (keyed, driven) if curves is not None)
             made = (*(key(keyed, *row) for row in keys if keyed is not None), *(drive(driven, *row) for row in drivers if driven is not None))
+            handed = _handed(rollback, whole, block) if isinstance(whole, bpy.types.AnimData) else 0
             for curves, chosen in replaced:
                 _removed(curves, chosen)
             seq.iter(lambda row: setattr(row[0], "data_path", row[1]))(made)
-            return len(made)
+            return len(made) + handed
 
         with ExitStack() as rollback:
             return commit(bpy_call(target, duplicated, rollback), rollback)
 
     return combined(_anchor(source), _anchor(target)).bind(copied)
+
+
+def _handed(rollback: ExitStack, source: bpy.types.AnimData, owner: bpy.types.ID, /) -> int:
+    """Gives a data-block the action and tracks of another in place of its own. A track its library gives an override is muted, as Blender builds it again."""
+    data, action = animation_data(owner, rollback), source.action
+    former, handle, tracks = data.action, data.action_slot_handle, tuple(data.nla_tracks)
+
+    def restore() -> None:
+        data.action, data.action_slot_handle = former, handle
+
+    rollback.callback(restore)
+    data.action = action if action is None or action.library is not None else copied_action(rollback, action)
+    data.action_slot_handle = source.action_slot_handle
+    for track in source.nla_tracks:
+        made = data.nla_tracks.new()
+        rollback.callback(data.nla_tracks.remove, made)
+        made.name, made.mute, made.lock = track.name, track.mute, track.lock
+        for strip in track.strips:
+            if strip.action is None or len(strip.fcurves):
+                raise TypeError(strip)
+            placed = made.strips.new(strip.name, math.floor(strip.frame_start), strip.action)
+            unwrap(write(placed, {held.member: held.live(strip) for held in Descriptor.saved(strip) if held.valued()}))
+    for track in tracks:
+        if track.is_override_data:
+            track.mute = True
+        else:
+            data.nla_tracks.remove(track)
+    curves = held_curves(owner)
+    return (0 if curves is None else len(curves)) + sum(len(track.strips) for track in source.nla_tracks)
 
 
 # --- [REMOVAL]
@@ -463,6 +496,15 @@ def slot_action(owner: bpy.types.ID, slot: bpy.types.ActionSlot, /) -> bpy.types
     if isinstance(action := slot.id_data, bpy.types.Action) and slot.target_id_type in {owner.id_type, "UNSPECIFIED"}:
         return action
     raise TypeError(slot, owner)
+
+
+def copied_action(rollback: ExitStack, action: bpy.types.Action, /) -> bpy.types.Action:
+    """Copies an action into this file, removed again on rollback."""
+    if not isinstance(owned := action.copy(), bpy.types.Action):
+        raise TypeError(action)
+    rollback.callback(bpy.data.actions.remove, owned)
+    owned.use_fake_user = False
+    return owned
 
 
 def _key_curves(rollback: ExitStack, owner: bpy.types.ID, slot: bpy.types.ActionSlot | None, /) -> tuple[bpy.types.ActionChannelbagFCurves, bool]:
