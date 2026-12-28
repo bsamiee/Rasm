@@ -70,6 +70,28 @@ TEST_CASE("The viewport intersects four crop edges with a directed half plane be
     });
 }
 
+TEST_CASE("A picture shown smaller keeps the light of a line between two samples", "[gpu][present]") {
+    const auto software = GENERATE(0U, 1U);
+    CAPTURE(software);
+    constexpr auto side = 8UZ;
+    constexpr auto scale = 8UZ;
+    with_image(side, side, [&](const Image& image) {
+        const Present_uniforms settings{.opacity = 1, .flipped = 0, .software_linear = software, .sections = 0, .half_plane = {}, .clip = {0, 0, 1, 1}, .color = {}};
+        const auto uniforms = image.uniform(settings);
+        const auto source = image.plane(side * scale, side * scale, [](NSUInteger x, NSUInteger) static { return std::array{x % scale == 0 ? 1.0F : 0.0F, 0.0F, 0.0F, 1.0F}; });
+        const auto actual = presented(image,
+            {.vertex_entry = "present_vertex",
+                .fragment_entry = "present_fragment",
+                .vertex_buffers = {{.buffer = uniforms}},
+                .fragment_buffers = {{.buffer = uniforms}},
+                .fragment_textures = {{.texture = source}}});
+        image.each_pixel(actual, [&](NSUInteger x, NSUInteger y, const auto& pixel) {
+            CAPTURE(x, y);
+            CHECK_THAT(pixel, Catch::Matchers::RangeEquals(std::array{1.0F / scale, 0.0F, 0.0F, 1.0F}, test::Tolerance{1e-4}));
+        });
+    });
+}
+
 TEST_CASE("Projected sheets obey source clipping and scene depth while discarding only cells incident to bad corners", "[gpu][present]") {
     static constexpr auto unlimited_jump = std::numeric_limits<float>::infinity();
     const auto [worn, site, corner, sheet, maximum_jump, visible_cells] = GENERATE(table<unsigned, std::size_t, float, float, float, unsigned>(
