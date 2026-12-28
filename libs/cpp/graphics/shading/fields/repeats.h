@@ -72,10 +72,13 @@ static inline bool pattern_is_crossed(const Pattern_turned lines) { return lines
 
 static inline Pattern_reach pattern_reached(const Pattern_turned lines, const float width, const float height, const float along, const float up) {
     const float square = lines.along.x * lines.along.x + lines.along.y * lines.along.y;
-    const float slack = along - (width * lines.along.x + height * lines.along.y) / square;
+    const float met = width * lines.along.x + height * lines.along.y;
+    const bool passes = along * along > 0.0F;
+    const float scale = passes ? along * square / met : 1.0F;
+    const float slack = passes ? 0.0F : -met / square;
     const bool crossed = pattern_is_crossed(lines);
-    const float x = crossed ? along * lines.along.x + up * lines.up.x : width + slack * lines.along.x;
-    const float y = crossed ? along * lines.along.y + up * lines.up.y : height + slack * lines.along.y;
+    const float x = crossed ? along * lines.along.x + up * lines.up.x : width * scale + slack * lines.along.x;
+    const float y = crossed ? along * lines.along.y + up * lines.up.y : height * scale + slack * lines.along.y;
     const Pattern_reach reached = {along, up, x / (width + height), y / (width + height)};
     return reached;
 }
@@ -271,6 +274,10 @@ static inline auto repeating(const metal::float2x2 cell, const Pattern_period pe
         metal::select(float2(0.0F), period.length, closed),
         {{int2(int(fit.across.along), int(fit.across.up)), int2(int(fit.down.along), int(fit.down.up))}}
     };
+}
+
+static inline auto repeating(const Pattern_steps steps, const Pattern_period period) -> Repeating_lattice {
+    return repeating(metal::float2x2(float2(steps.along), float2(steps.up)), period, steps.angle);
 }
 
 static inline auto repeating_lines(const float spacing, const Pattern_period period, const float angle, const uint unit = 1U) -> Repeating_lines {
