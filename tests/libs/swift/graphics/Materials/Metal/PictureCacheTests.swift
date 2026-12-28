@@ -1,6 +1,7 @@
 internal import CoreImage
 internal import Foundation
 @unsafe @preconcurrency internal import Metal
+internal import Rendering
 internal import TestSupport
 internal import Testing
 
