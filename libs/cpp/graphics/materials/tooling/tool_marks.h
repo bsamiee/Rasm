@@ -1037,7 +1037,7 @@ MEANING("Face a list of tools leaves, each cutting through the marks before it, 
                 const Tool_contact contact = met.after(before.relief, before.loss);
                 const Tool_path path = tool.path(held, held.site, branch(seed, index));
                 const material_tool_marks::Reach reach = tool.reached(contact, path, whole, held.site);
-                const Dual<2> gone = (before.relief.height - reach.face()).without_unresolved_variance();
+                const Dual<2> gone = positive_part(reach.plane.above).without_unresolved_variance();
                 const float depth = safe_div(gone.value, reach.plane.reached);
                 const float scoring = -tool.grit.scored().depth;
                 const bool gritty = tool.grit.mesh > 0.0F || scoring > 0.0F;
