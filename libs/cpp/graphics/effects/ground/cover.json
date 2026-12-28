@@ -58,7 +58,7 @@
         }
     },
     "effect_ground_cover": {
-        "lawn": { "weather": "shower", "corner": [-5.0, -5.0], "area": [10.0, 10.0], "density": 9000.0, "clump": 0.12, "clustering": 0.3, "cut": 0.045, "shade": 0.7, "distance": 25.0, "thinning": 0.875, "widening": 2.2, "alignment": 0.0, "taper": [0.76, 0.4], "seed": 1 },
+        "lawn": { "corner": [-5.0, -5.0], "area": [10.0, 10.0], "density": 9000.0, "clump": 0.12, "clustering": 0.3, "cut": 0.045, "shade": 0.7, "distance": 25.0, "thinning": 0.875, "widening": 2.2, "alignment": 0.0, "taper": [0.76, 0.4], "seed": 1 },
         "meadow": { "base": "lawn", "corner": [-20.0, -20.0], "area": [40.0, 40.0], "density": 900.0, "clump": 0.6, "clustering": 0.7, "cut": 100.0, "distance": 60.0 },
         "field": { "base": "meadow", "density": 400.0, "clump": 0.0, "clustering": 0.0, "shade": 0.8 }
     }
