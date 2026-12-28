@@ -132,19 +132,17 @@ inline auto Cell_window<L>::operator[](const uint index) const -> metal::vec<int
 
 // --- [PCG]
 
-static inline auto pcg_round(const uint4 words) -> uint4 {
-    const uint x = words.x + words.y * words.w;
-    const uint y = words.y + words.z * x;
-    const uint z = words.z + x * y;
-    return uint4(x, y, z, words.w + y * z);
-}
-
-static inline auto pcg_round(const uint3 words) -> uint3 { return pcg_round(words.xyzz).xyz; }
-
 template <int Lanes>
 static inline auto pcg(const metal::vec<uint, Lanes> words) -> metal::vec<uint, Lanes> {
-    const metal::vec<uint, Lanes> mixed = pcg_round(words * 1664525U + 1013904223U);
-    return pcg_round(mixed ^ (mixed >> 16U));
+    const auto stirred = [](const metal::vec<uint, Lanes> held) {
+        const uint x = held.x + held.y * held[Lanes - 1];
+        const uint y = held.y + held.z * x;
+        const uint z = held.z + x * y;
+        const uint4 whole(x, y, z, held[Lanes - 1] + y * z);
+        return lanes_of<Lanes, uint>([&](const int lane) { return whole[lane]; });
+    };
+    const metal::vec<uint, Lanes> mixed = stirred(words * 1664525U + 1013904223U);
+    return stirred(mixed ^ (mixed >> 16U));
 }
 
 template <typename Words>
