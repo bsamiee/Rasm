@@ -1,5 +1,6 @@
 """Blender's icons, data-block icons, and packaged SVG icons drawn in the color of the text beside them."""
 
+from collections import defaultdict, OrderedDict
 from collections.abc import Callable, Generator, Mapping
 from contextlib import closing, contextmanager
 from functools import cache, partial
@@ -25,6 +26,10 @@ from rasm.records.faults import accumulated, Fault, Outcome, Reason
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_COLORS_PER_ICON: Final = 8
+
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Icon = rna_enums.IconItems | Path | bpy.types.ID
@@ -32,13 +37,14 @@ type IconValue = Callable[[Color], int]
 
 
 class _PackagedIcons:
-    """Preview collection of one extension's SVG files, holding each drawn color until the extension unregisters."""
+    """Preview collection of one extension's SVG files, each in the colors it was last drawn in."""
 
-    __slots__ = ("alpha", "collection", "folder", "turns")
+    __slots__ = ("alpha", "collection", "drawn", "folder", "turns")
 
     def __init__(self, collection: bpy.utils.previews.ImagePreviewCollection, folder: Path, /) -> None:
         self.collection, self.folder = collection, folder
         self.alpha: Callable[[Path], NDArray[numpy.float32]] = cache(partial(_rasterized, collection))
+        self.drawn: defaultdict[str, OrderedDict[str, int]] = defaultdict(OrderedDict)
         self.turns: Mapping[Path, Path] = {}
 
     def holds(self, source: Path, /) -> bool:
@@ -57,9 +63,8 @@ class _PackagedIcons:
 
     def _tinted(self, source: str, coverage: NDArray[numpy.float32], color: Color, /) -> int:
         channels = tuple(round(min(1.0, max(0.0, value)) * 255.0) for value in color)
-        name = f"{source}:{bytes(channels).hex()}"
-        preview: bpy.types.ImagePreview | None = self.collection.get(name)
-        if preview is None:
+        name, drawn = f"{source}:{bytes(channels).hex()}", self.drawn[source]
+        if name not in drawn:
             tinted = numpy.rint(coverage[..., None] * (channels[3] / 255.0) * numpy.asarray((*channels[:3], 255), dtype=numpy.float32)).astype(numpy.uint8)
             preview = self.collection.new(name)
             try:
@@ -67,7 +72,11 @@ class _PackagedIcons:
             except BaseException:
                 del self.collection[name]
                 raise
-        return preview.icon_id
+            drawn[name] = preview.icon_id
+        drawn.move_to_end(name)
+        for oldest in tuple(drawn)[:-_COLORS_PER_ICON]:
+            del drawn[oldest], self.collection[oldest]
+        return drawn[name]
 
 
 class TurnedIcons(msgspec.Struct, frozen=True, kw_only=True):
