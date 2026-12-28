@@ -47,7 +47,7 @@ public sealed record PanelDefinition<TState>(Interface<TState> Interface, Func<R
             Placement = Placement,
             Presentation = Presentation with { Icon = Presentation.Icon | IconResource.PlugIn(Identity.Assembly) },
             Children = [scope => scope.DocumentIO.Bind(doc => Show(doc)).Map(static shown => new Mounted(shown.Control) { Fills = true })],
-            Closing = (doc, close) => when(close == PanelClose.Panel, Present(doc).Bind(static present => present.Traverse(static shown => shown.Dock.Closed).As().Map(unit))).As(),
+            Closing = (doc, documentClosing) => unless(documentClosing, Present(doc).Bind(static present => present.Traverse(static shown => shown.Dock.Closed).As().Map(unit))).As(),
         };
 
     public CommandDefinition Open

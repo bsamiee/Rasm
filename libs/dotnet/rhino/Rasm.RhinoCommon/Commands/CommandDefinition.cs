@@ -38,7 +38,7 @@ public sealed record CommandDefinition {
     public Style Style { get; init; }
     public Option<Guid> Id { get; init; }
     public Option<HistoryReplay> History { get; init; }
-    public Func<(int LocaleId, bool EmbeddedBrowser, bool SearchLocalHelp), Option<HelpTopic>> Help { get; init; } = static _ => None;
+    public Func<(int LocaleId, bool EmbeddedBrowser, bool SearchLocalHelp), Option<string>> Help { get; init; } = static _ => None;
 
     [Description("Words the person reads when the command refuses. Rhino's language replaces a sentence the plug-in's own table translates")]
     public Func<RhinoDoc, Error, string> Refusal { get; init; } = static (_, error) => error.Message;

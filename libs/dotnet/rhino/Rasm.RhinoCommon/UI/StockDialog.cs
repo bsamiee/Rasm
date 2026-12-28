@@ -196,7 +196,7 @@ public static class StockDialog {
         Option<Preference<bool>> suppression = default, Func<T, IO<Unit>>? preview = null) where T : notnull
         => Asked(Suppressing(suppression, initial, box =>
             from source in IO.lift(() => StateSource.Held(initial))
-            let scope = new RowScope(typeof(T), owner, new CommitMode.Immediate())
+            let scope = new RowScope(typeof(T), owner)
             let previewing = Optional(preview).Traverse(show =>
                 HostEvent.Of(source.Changed).Within(_ => source.Read.Bind(held => held.Head.Traverse(show).As()).Map(static _ => unit))).As().Map(static _ => unit)
             from accepted in Views.Windows.Commanded(owner, Local(title), HostedView.Stacked([groups.In(clock, _ => source)], scope)

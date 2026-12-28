@@ -24,7 +24,7 @@ internal sealed record CommandBody(CommandDefinition Definition, HostSession Own
     public string LocalName => Conversions.Present(Localization.LocalizeCommandName(Definition.EnglishName, Owner.Assembly)).IfNone(Definition.EnglishName);
 
     public string HelpUrl(int localeId, bool embeddedBrowser, bool searchLocalHelp)
-        => Conversions.Unset(HelpTopic.Of(Definition.Help((localeId, embeddedBrowser, searchLocalHelp)))
+        => Conversions.Unset(ViewCatalog.Topic(Definition.Help((localeId, embeddedBrowser, searchLocalHelp)))
                 .Bind(topic => Conversions.Present(RhinoHelp.GetHelpUrl(topic, localeId, embeddedBrowser, searchLocalHelp)))
             || Owner.Product.ToOption().Bind(static id => Conversions.Present(PlugIn.GetPlugInInfo(id)?.WebSite)));
 

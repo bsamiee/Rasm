@@ -15,12 +15,6 @@ namespace Rasm.RhinoCommon.UI.Views;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[SmartEnum]
-public sealed partial class PanelClose {
-    public static readonly PanelClose Document = new();
-    public static readonly PanelClose Panel = new();
-}
-
 public closed record DockPlacement {
     public sealed record Last : DockPlacement;
 
@@ -171,7 +165,7 @@ internal abstract class PanelControl : HostFrame, IPanel, IHelp {
         view.MinimumSize.Iter(size => MinimumSize = size);
         ignore(Session.Run((_host.IsApplication
             ? DocumentEvents.Activated.Signal().PerTurn().Within(_ => when(RhinoDoc.ActiveDoc is not null, Hosted.Reopened).As())
-            : DocumentEvents.Closing.In(document).Within(_ => Closing(_serial, PanelClose.Document))).Scoped(Hosted.Scope)));
+            : DocumentEvents.Closing.In(document).Within(_ => Closing(_serial, documentClosing: true))).Scoped(Hosted.Scope)));
     }
 
     public string HelpUrl => _view.HelpUrl;
@@ -188,18 +182,18 @@ internal abstract class PanelControl : HostFrame, IPanel, IHelp {
             select unit).OnMainThread).As()));
 
     public void PanelClosing(uint documentSerialNumber, bool onCloseDocument)
-        => ignore(Session.Run(when(Matches(documentSerialNumber), Closing(documentSerialNumber, onCloseDocument ? PanelClose.Document : PanelClose.Panel)).As()));
+        => ignore(Session.Run(when(Matches(documentSerialNumber), Closing(documentSerialNumber, onCloseDocument)).As()));
 
     private bool Matches(uint serial) => !IsDisposed && (_host.IsApplication || serial is 0 || serial == _serial);
 
-    private IO<Unit> Closing(uint serial, PanelClose reason)
+    private IO<Unit> Closing(uint serial, bool documentClosing)
         => IO.lift(() => _closed).Bind(closed => unless(closed,
             IO.lift(() => { _closed = true; }) >> Hosted.Cleared.Ensuring(
                 IO.lift(() => Optional(RhinoDoc.FromRuntimeSerialNumber(serial is 0 ? _serial : serial)))
-                    .Bind(doc => doc.Traverse(open => _view.Closing(open, reason)).As().Map(static _ => unit)))).As()).OnMainThread;
+                    .Bind(doc => doc.Traverse(open => _view.Closing(open, documentClosing)).As().Map(static _ => unit)))).As()).OnMainThread;
 
     protected override void Dispose(bool disposing) {
-        ignore(when(disposing && !_closed, Closing(_serial, PanelClose.Panel)).As().RunSafe().IfFail(static error => Session.Failed(error)));
+        ignore(when(disposing && !_closed, Closing(_serial, documentClosing: false)).As().RunSafe().IfFail(static error => Session.Failed(error)));
         base.Dispose(disposing);
     }
 }
