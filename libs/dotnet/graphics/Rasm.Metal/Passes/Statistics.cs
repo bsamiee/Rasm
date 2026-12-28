@@ -100,7 +100,8 @@ internal static class Statistics {
             Measurement.Noise noise => Over(noise, Profiled, static (held, source) => Window(held.Region, source).Bind(region => PixelExtent.Validated(1 + Sizes(held, region.Size), 1))),
             Measurement.Patches { Placement: { Panorama.IsSome: true, Chart: var chart } } patches => Over(patches, Viewed, (_, _) => PixelExtent.Validated(chart.Columns, chart.Rows)),
             _ => Work.Operation((Content: input.Content, Input: input, Measurement: measurement, measured.Working), input, static (held, size, _) =>
-                Window(held.Measurement.Region, size).Bind(region => Stated(new Sample(held.Input, held.Content.Code(), held.Working) { Within = held.Measurement.Within, Region = region }, held.Measurement, size))),
+                Window(held.Measurement.Region, size).Bind(region => Stated(new Sample(held.Input, held.Content.Code(), held.Working) { Within = held.Measurement.Within, Region = region }, held.Measurement, size)),
+                stable: measurement is not (Measurement.Statistics { Steady.IsSome: true } or Measurement.Luminance { Steady.IsSome: true })),
         };
 
         Work Over<T>(T asked, Func<CommandScope, T, Sample, MPSImage, MPSImage, IO<Unit>> encode, Func<T, PixelExtent, Fin<PixelExtent>> size, bool stable = true, bool cached = true) where T : Measurement
@@ -133,7 +134,7 @@ internal static class Statistics {
     private static unsafe Fin<PlannedOperation> Stated(Sample sample, Measurement measurement, PixelExtent size) {
         return measurement switch {
             Measurement.Statistics statistics => Described(sample, statistics),
-            Measurement.Luminance { Statistic: var statistic } => Summarized(sample, (statistic.PerChannel ? sample.Colors : sample.Levels(PixelMeasure.Light)) with { stops = statistic.Logarithmic.Flag }, statistic),
+            Measurement.Luminance { Statistic: var statistic } luminance => Summarized(sample, (statistic.PerChannel ? sample.Colors : sample.Levels(PixelMeasure.Light)) with { stops = statistic.Logarithmic.Flag }, luminance),
             Measurement.Percentiles percentiles => Ranked(sample, sample.Levels(percentiles.Of), percentiles.Shares.Map(static share => (float)share).Strict()),
             Measurement.Tones tones => sample.Asked([imaging_measurement_role.tones], [sample.Levels(PixelMeasure.Light)], (pins, asked) => asked with {
                 tiles = pins.Of(Some(new imaging_tiles { columns = (uint)tones.Grid.Width, rows = (uint)tones.Grid.Height, low = (float)tones.Low, high = (float)tones.High })),
@@ -164,7 +165,7 @@ internal static class Statistics {
     private static Fin<PlannedOperation> Described(Sample sample, Measurement.Statistics statistics) {
         (float darkest, float lightest) = ((float)statistics.Darkest, 1f - (float)statistics.Lightest);
         bool trimmed = (darkest, lightest) != (0f, 1f);
-        return Fault.Unless(darkest <= lightest, ImagingReason.Range, (statistics.Darkest, statistics.Lightest)).Map(_ => sample.Asked([imaging_measurement_role.readings], [
+        return Fault.Unless(darkest <= lightest, ImagingReason.Range, (statistics.Darkest, statistics.Lightest)).Map(_ => sample.Asked([Answering(statistics.Steady)], [
             sample.Colors with {
                 measures = new imaging_measures { x = statistics.X, y = statistics.Y, z = statistics.Z, w = statistics.W },
                 stops = statistics.Stops.Flag,
@@ -178,20 +179,33 @@ internal static class Statistics {
                 chroma_power = statistics.ChromaPower,
                 offset = statistics.Offset,
             },
-        ], (pins, asked) => trimmed ? Ranked(pins, asked, [darkest, lightest], imaging_ranks_order.ranged) : asked));
+        ], (pins, asked) => Held(pins, trimmed ? Ranked(pins, asked, [darkest, lightest], imaging_ranks_order.ranged) : asked, statistics.Steady))
+            .Following(statistics.Steady.IsSome, statistics with { Steady = None, Within = None }));
     }
 
-    private static PlannedOperation Summarized(Sample sample, Imaging_measured pixels, FrameStatistic statistic)
-        => statistic.Quantile.Match(
-            Some: rank => rank switch {
-                0f => Alone(sample, pixels, Measured_column.least),
-                1f => Alone(sample, pixels, Measured_column.greatest),
-                _ => Ranked(sample, pixels, [rank]),
+    private static Fin<PlannedOperation> Summarized(Sample sample, Imaging_measured pixels, Measurement.Luminance luminance)
+        => luminance.Statistic.Quantile.Match(
+            Some: Fin<PlannedOperation> (rank) => rank switch {
+                0f => Alone(sample, pixels, Measured_column.least, luminance),
+                1f => Alone(sample, pixels, Measured_column.greatest, luminance),
+                _ => Fault.Unless(luminance.Steady.IsNone, ImagingReason.Unsupported, luminance).Map(_ => Ranked(sample, pixels, [rank])),
             },
-            None: () => Alone(sample, pixels, Measured_column.mean));
+            None: () => Alone(sample, pixels, Measured_column.mean, luminance));
 
-    private static PlannedOperation Alone(Sample sample, Imaging_measured pixels, Measured_column column)
-        => sample.Asked([imaging_measurement_role.readings], [pixels with { column = column }], static (_, asked) => asked with { single = true.Flag });
+    private static PlannedOperation Alone(Sample sample, Imaging_measured pixels, Measured_column column, Measurement.Luminance luminance)
+        => sample.Asked([Answering(luminance.Steady)], [pixels with { column = column }], (pins, asked) => Held(pins, asked, luminance.Steady) with { single = true.Flag })
+            .Following(luminance.Steady.IsSome, luminance with { Steady = None, Within = None });
+
+    // --- [CLIPS]
+
+    private static imaging_measurement_role Answering(Option<SteadyReading> steady) => steady.IsSome ? imaging_measurement_role.followed : imaging_measurement_role.readings;
+
+    private static unsafe imaging_measurement Held(PinnedMemory pins, imaging_measurement asked, Option<SteadyReading> steady)
+        => asked with {
+            followed = pins.Of(steady.Map(static held => new Imaging_followed {
+                elapsed = (float)held.Interval.TotalSeconds, rise = (float)held.Rise.TotalSeconds, fall = (float)held.Fall.TotalSeconds, least = held.Within.Low, most = held.Within.High,
+            })),
+        };
 
     // --- [DIFFERENCE]
 

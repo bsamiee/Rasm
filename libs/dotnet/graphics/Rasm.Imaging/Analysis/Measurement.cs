@@ -21,6 +21,13 @@ public interface IMeasurement<T> where T : notnull {
     public Picture.Measured Of(Picture picture);
 }
 
+[Description("Holds a reading steady over a clip, as an eye settles once a camera leaves a tunnel. The history of the frame keeps what came before")]
+public sealed record SteadyReading(
+    [property: Description("Time since the last frame, zero to take the new reading at once, as after a cut")] NodaTime.Duration Interval,
+    [property: Description("Time in which it covers 63% of a rise")] NodaTime.Duration Rise, [property: Description("Time in which it covers 63% of a fall")] NodaTime.Duration Fall) {
+    [Description("Least and greatest value it takes")] public LevelRange Within { get; init; } = new(float.NegativeInfinity, float.PositiveInfinity);
+}
+
 public closed record Measurement {
     [Description("Four measures of each pixel over all that count: red, green, blue and light, unless others are asked for")]
     public sealed record Statistics(
@@ -49,6 +56,9 @@ public closed record Measurement {
 
         [Description("What is added to them. A pixel whose weight falls below 0 does not count")]
         public float Offset { get; init; }
+
+        [Description("Follows a clip in place of taking each frame by itself")]
+        public Option<SteadyReading> Steady { get; init; }
     }
 
     [Description("What a measure reaches at shares of the pixels, from 0 for the least to 1 for the greatest")]
@@ -57,7 +67,10 @@ public closed record Measurement {
     }
 
     [Description("One statistic of the light in a single texel, for the color steps that read it")]
-    public sealed record Luminance(FrameStatistic Statistic) : Measurement, IMeasurement<Vector4>;
+    public sealed record Luminance(FrameStatistic Statistic) : Measurement, IMeasurement<Vector4> {
+        [Description("Follows a clip in place of taking each frame by itself. A share of the pixels between the least and the greatest is no reading and cannot")]
+        public Option<SteadyReading> Steady { get; init; }
+    }
 
     [Description("Darkest and lightest light in each cell of a grid, between two shares of its pixels, and nothing for a cell without a covered pixel")]
     public sealed record Tones(PixelExtent Grid, Fraction Low, Fraction High) : Measurement, IMeasurement<ReadOnlyMemory2D<Option<LevelRange>>>;
