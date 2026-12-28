@@ -96,4 +96,4 @@ def _sample_time_ns(log_text: str, start: int, end: int, /) -> int | None:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["CyclesMetrics", "parse_cycles_log"]
+__all__ = ()
