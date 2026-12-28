@@ -15,32 +15,30 @@ public readonly union EdgeReplacement(BrepReplaceEdgeMethod, Curve);
 
 public readonly union FaceMove(Transform, double);
 
-[SmartEnum]
-public sealed partial class BrepCleanup {
-    public static readonly BrepCleanup CapHoles = new(static conditions => Step.Then<Brep>(brep => BrepEdit.Capped(brep, conditions.Tolerances.Absolute)));
-    public static readonly BrepCleanup CullUnused = new(static _ => Step.Of<Brep>(static brep =>
+public closed record BrepEdit : GeometryEdit<Brep> {
+
+    // --- [CLEANING]
+
+    public static BrepEdit CapHoles { get; } = new Plain(nameof(CapHoles), static conditions => Step.Then<Brep>(brep => Capped(brep, conditions.Tolerances.Absolute)));
+    public static BrepEdit CullUnused { get; } = new Plain(nameof(CullUnused), static _ => Step.Of<Brep>(static brep =>
         brep.CullUnusedFaces() && brep.CullUnusedLoops() && brep.CullUnusedTrims() && brep.CullUnusedEdges()
         && brep.CullUnusedVertices() && brep.CullUnused3dCurves() && brep.CullUnused2dCurves() && brep.CullUnusedSurfaces()));
-    public static readonly BrepCleanup Flip = new(static _ => Step.Write<Brep>(static brep => IO.lift(brep.Flip)));
-    public static readonly BrepCleanup JoinNakedEdges = new(static conditions =>
+    public static BrepEdit Flip { get; } = new Plain(nameof(Flip), static _ => Step.Write<Brep>(static brep => IO.lift(brep.Flip)));
+    public static BrepEdit JoinNakedEdges { get; } = new Plain(nameof(JoinNakedEdges), static conditions =>
         Step.Count<Brep>(brep => brep.JoinNakedEdges(conditions.Tolerances.Absolute), static joined => joined >= 0));
-    public static readonly BrepCleanup PrepareForBooleans = new(static conditions => Step.Of<Brep>(brep => brep.PrepareForBooleans(conditions.Tolerances.Angle)));
-    public static readonly BrepCleanup RemoveFins = new(static _ => Step.Of<Brep>(static brep => brep.RemoveFins()));
-    public static readonly BrepCleanup RemoveMicroEdges = new(static conditions =>
+    public static BrepEdit PrepareForBooleans { get; } = new Plain(nameof(PrepareForBooleans), static conditions => Step.Of<Brep>(brep => brep.PrepareForBooleans(conditions.Tolerances.Angle)));
+    public static BrepEdit RemoveFins { get; } = new Plain(nameof(RemoveFins), static _ => Step.Of<Brep>(static brep => brep.RemoveFins()));
+    public static BrepEdit RemoveMicroEdges { get; } = new Plain(nameof(RemoveMicroEdges), static conditions =>
         Step.Count<Brep>(brep => brep.Edges.RemoveNakedMicroEdges(conditions.Tolerances.Absolute, cleanUp: true), static removed => removed >= 0));
-    public static readonly BrepCleanup RemoveSlits = new(static _ => Step.Of<Brep>(static brep => brep.Faces.RemoveSlits()));
-    public static readonly BrepCleanup Repair = new(static conditions => Step.Of<Brep>(brep => brep.Repair(conditions.Tolerances.Absolute)));
-    public static readonly BrepCleanup SplitBipolarFaces = new(static _ => Step.Of<Brep>(static brep => brep.Faces.SplitBipolarFaces()));
-    public static readonly BrepCleanup Standardize = new(static _ => Step.Write<Brep>(static brep => IO.lift(brep.Standardize).Bind(_ => IO.lift(brep.Compact))));
-    public static readonly BrepCleanup Straighten = new(BrepEdit.Straightened);
+    public static BrepEdit RemoveSlits { get; } = new Plain(nameof(RemoveSlits), static _ => Step.Of<Brep>(static brep => brep.Faces.RemoveSlits()));
+    public static BrepEdit Repair { get; } = new Plain(nameof(Repair), static conditions => Step.Of<Brep>(brep => brep.Repair(conditions.Tolerances.Absolute)));
+    public static BrepEdit SplitBipolarFaces { get; } = new Plain(nameof(SplitBipolarFaces), static _ => Step.Of<Brep>(static brep => brep.Faces.SplitBipolarFaces()));
+    public static BrepEdit Standardize { get; } = new Plain(nameof(Standardize), static _ => Step.Write<Brep>(static brep => IO.lift(brep.Standardize).Bind(_ => IO.lift(brep.Compact))));
+    public static BrepEdit Straighten { get; } = new Plain(nameof(Straighten), static conditions => Fitted(conditions.Tolerances, rhino_fit_kind.straighten, IO.pure));
 
-    [UseDelegateFromConstructor]
-    internal partial Step<Brep> Stepped(Conditions conditions);
-
-    public static implicit operator BrepEdit(BrepCleanup cleanup) => new BrepEdit.Clean(cleanup);
-}
-
-public closed record BrepEdit : GeometryEdit<Brep> {
+    private sealed record Plain(string Name, Func<Conditions, Step<Brep>> Steps) : BrepEdit {
+        public override string ToString() => Name;
+    }
 
     // --- [FACES]
 
@@ -207,8 +205,6 @@ public closed record BrepEdit : GeometryEdit<Brep> {
 
     // --- [BREPS]
 
-    public sealed record Clean(BrepCleanup Cleanup) : BrepEdit;
-
     public sealed record Move(Seq<ComponentIndex> Components, Transform By) : BrepEdit {
         public Option<NodaTime.Duration> TimeLimit { get; init; }
 
@@ -331,7 +327,7 @@ public closed record BrepEdit : GeometryEdit<Brep> {
                     },
                 },
             })),
-            Clean { Cleanup: var cleanup } => cleanup.Stepped(conditions),
+            Plain plain => plain.Steps(conditions),
             Move move => Step.Write<Brep>(brep => IO.lift(() => brep.Within(move.Components))
                 .Bind(held => Calls.Accepted(() => brep.TransformComponent(
                     held, move.By, conditions.Tolerances.Absolute, move.TimeLimit.Map(static span => span.TotalSeconds).IfNone(0d), move.MultipleThreads)))),
@@ -354,8 +350,6 @@ public closed record BrepEdit : GeometryEdit<Brep> {
             None: () => Outward(piece)))).BracketFail();
 
     internal static IO<Brep> Capped(Brep brep, double tolerance) => Scopes.Transfer(Calls.Of(() => brep.CapPlanarHoles(tolerance)), Outward);
-
-    internal static Step<Brep> Straightened(Conditions conditions) => Fitted(conditions.Tolerances, rhino_fit_kind.straighten, IO.pure);
 
     private static IO<Brep> Retrimmed(Brep brep, Seq<int> edges, BrepReplaceEdgeMethod method, Curve? path, double tolerance)
         => IO.lift(() => brep.Within(ComponentIndexType.BrepEdge, edges)).Bind(held => Calls.Of(() => brep.ReplaceEdge(held, method, path, tolerance)));

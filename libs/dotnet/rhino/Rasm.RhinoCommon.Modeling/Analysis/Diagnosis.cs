@@ -54,23 +54,23 @@ public static class Diagnosis {
     public static IO<Diagnosis<Mesh>> Of(Conditions conditions, Mesh mesh)
         => Repaired(conditions, mesh, kind => kind.SwitchPartially<double, Seq<GeometryEdit<Mesh>>>(conditions.Tolerances.Absolute,
             @default: static (_, _) => [],
-            zeroAreaFaces: static _ => [MeshCleanup.CullZeroAreaFaces],
+            zeroAreaFaces: static _ => [MeshEdit.CullZeroAreaFaces],
             nakedEdges: static _ => [new MeshEdit.FillHoles()],
             shortEdges: static tolerance => [new MeshEdit.CollapseByEdgeLength(tolerance)],
-            badNormals: static _ => [MeshCleanup.ComputeNormals],
-            duplicateFaces: static _ => [MeshCleanup.CullDuplicateFaces],
-            randomNormals: static _ => [MeshCleanup.UnifyNormals],
-            unusedVertices: static _ => [MeshCleanup.CullUnusedVertices],
+            badNormals: static _ => [MeshEdit.ComputeNormals],
+            duplicateFaces: static _ => [MeshEdit.CullDuplicateFaces],
+            randomNormals: static _ => [MeshEdit.UnifyNormals],
+            unusedVertices: static _ => [MeshEdit.CullUnusedVertices],
             invalidNgons: static _ => [new MeshEdit.RemoveNgons { InvalidOnly = true }],
             inwardSolid: static _ => [new MeshEdit.Flip()]));
 
     public static IO<Diagnosis<Brep>> Of(Conditions conditions, Brep brep)
         => Repaired(conditions, brep, static kind => kind.SwitchPartially<Seq<GeometryEdit<Brep>>>(
             @default: static _ => [],
-            invalid: static () => [BrepCleanup.Repair],
-            nakedEdges: static () => [BrepCleanup.JoinNakedEdges],
-            shortEdges: static () => [BrepCleanup.RemoveMicroEdges],
-            inwardSolid: static () => [BrepCleanup.Flip]));
+            invalid: static () => [BrepEdit.Repair],
+            nakedEdges: static () => [BrepEdit.JoinNakedEdges],
+            shortEdges: static () => [BrepEdit.RemoveMicroEdges],
+            inwardSolid: static () => [BrepEdit.Flip]));
 
     public static IO<Diagnosis<Curve>> Of(Conditions conditions, Curve curve)
         => Repaired(conditions, curve, static kind => kind.SwitchPartially<Seq<GeometryEdit<Curve>>>(
