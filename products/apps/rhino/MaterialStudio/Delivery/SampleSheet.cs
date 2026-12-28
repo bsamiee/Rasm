@@ -25,7 +25,6 @@ using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.UI;
 using Rasm.Skia.Panels;
-using Rasm.Storage.Files;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
@@ -57,10 +56,6 @@ internal sealed record SampleLayout(SheetBounds Field, bool Aged) {
 
     internal SheetBounds Sample
         => Field with { Bottom = Foot.Top + s_gap + (Aged ? Leading + Side + s_gap : UnitsNet.Length.Zero) + s_gap * 2, Top = Field.Top - s_heading };
-}
-
-internal sealed record PrinterChoice(string Printer) {
-    public int Copies { get; init; } = 1;
 }
 
 internal sealed record AgedDesign(MaterialDesign Design, Seq<(string Place, Seq<double> Years)> Controls) {
@@ -161,43 +156,41 @@ internal static class SampleSheet {
 
     private static Sheet Asked(DeliverySettings asked) => new(asked.Paper, asked.Orientation);
 
-    private static IO<PdfSource> Drawn(StudioState state, MaterialFinish finish, PagePrint print)
+    private static IO<PageCapture> Drawn(StudioState state, MaterialFinish finish, PagePrint print)
         => from design in DesignMaterial.Resolve(finish.Design, state.Document)
            from marks in Marks(state, finish with { Design = design }, Asked(state.Bench.Delivery))
-           select (PdfSource)new PdfSource.Blank(print, marks);
+           select new PageCapture(print, marks);
 
     private static IO<Unit> Saved(StudioState state, MaterialFinish finish) {
         Sheet sheet = Asked(state.Bench.Delivery);
         return (from file in MaterialFiles.Ask(state.Document, FileChoice.Save, "Save Sample Sheet", ".pdf")
-                from stem in IO.lift(NamePart.From(Path.GetFileNameWithoutExtension(file.To())))
-                from print in IO.lift(PagePrint.Validated(sheet.Extent, PrintPaper.Of(sheet), DrawingScale.Full, state.Bench.Delivery.Density))
+                from print in IO.lift(PagePrint.Validated(PrintPaper.Of(sheet), state.Bench.Delivery.Density))
                 from page in Drawn(state, finish, print)
-                from saved in Captures.Save(state.Document, new CaptureOutput.Pdf(IterableNE.singleton(page), new PageText()),
-                    new FileOutput(new OutputFolder.Absolute(file.Folder), new Stem.Literal(stem), FileWriteMode.Overwrite))
-                from shown in FileViewer.Reveal(saved.Map(static row => row.Path).Strict())
+                from saved in Captures.Save(state.Document, file, page)
+                from shown in FileViewer.Reveal(Seq(file))
                 select shown).Bracket();
     }
 
     // --- [PRINTER]
 
     private static IO<Unit> Chosen(StudioState state, MaterialFinish finish)
-        => from names in Printers.Names
-           from first in IO.lift(names.Head.ToFin(Fault.Of(RhinoReason.Missing, nameof(Printers))))
-           from sent in StudioPanel.Interface.Ask(state.Document, new Question<PrinterChoice>("Print Sample Sheet", new PrinterChoice(first), new Group<PrinterChoice>(
-               Row.Of(Property.Of(static (PrinterChoice choice) => choice.Printer) with { Domain = _ => new Domain<string>.Offered(names) }) with { Name = "Printer" },
-               Row.Of(Property.Of(static (PrinterChoice choice) => choice.Copies) with { Domain = static _ => new Domain<int>.Measured(Scale.Count.Above(0d)) }) with { Name = "Copies" })) {
+        => from printers in Printer.Installed
+           from first in IO.lift(printers.Head.ToFin(Fault.Of(RhinoReason.Missing, nameof(Printer))))
+           from sent in StudioPanel.Interface.Ask(state.Document, new Question<Printer>("Print Sample Sheet", first, new Group<Printer>(
+               Row.Of(Property.Of(static (Printer printer) => printer.Name) with { Domain = _ => new Domain<string>.Offered(printers.Map(static printer => printer.Name).Strict()) }) with { Name = "Printer" },
+               Row.Of(Property.Of(static (Printer printer) => printer.Copies) with { Domain = static _ => new Domain<int>.Measured(Scale.Count.Above(0d)) }) with { Name = "Copies" })) {
                Accept = "Print",
-           }, choice => Sent(state, finish, choice))
+           }, printer => Sent(state, finish, printer))
            select sent;
 
-    private static IO<Unit> Sent(StudioState state, MaterialFinish finish, PrinterChoice choice) {
+    private static IO<Unit> Sent(StudioState state, MaterialFinish finish, Printer printer) {
         Sheet sheet = Asked(state.Bench.Delivery);
-        return (from forms in Printers.Forms(choice.Printer)
+        return (from papers in printer.Papers
                 from actual in IO.lift(ScaleSeries.Validated([DrawingScale.Full], static _ => None))
-                from print in IO.lift(PagePrint.Fitted(sheet.Extent, sheet.DrawingSpace, forms.Choose(form => form.Turned(sheet.Extent)).Strict(), actual, state.Bench.Delivery.Density)
-                    .ToFin(Fault.Of(RhinoReason.Missing, $"{choice.Printer}, {sheet.Size.Name}")))
+                from print in IO.lift(PagePrint.Fitted(sheet.Extent, sheet.DrawingSpace, papers, actual, state.Bench.Delivery.Density)
+                    .ToFin(Fault.Of(RhinoReason.Missing, $"{printer.Name}, {sheet.Size.Name}")))
                 from page in Drawn(state, finish, print)
-                from printed in Printers.Print(state.Document, IterableNE.singleton(page), new PageText(), choice.Printer, choice.Copies)
+                from printed in printer.Print(state.Document, page)
                 select printed).Bracket();
     }
 

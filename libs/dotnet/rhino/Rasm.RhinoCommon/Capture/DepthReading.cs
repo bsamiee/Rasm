@@ -17,8 +17,6 @@ namespace Rasm.RhinoCommon.Capture;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record DepthObject(uint Id, GeometryBase Geometry, Option<MeshingParameters> Mesh = default);
-
 public enum DepthComparison {
     Nearer = (int)rhino_depth_comparison.nearer,
     NearerOrEqual = (int)rhino_depth_comparison.nearer_or_equal,
@@ -27,29 +25,23 @@ public enum DepthComparison {
     Always = (int)rhino_depth_comparison.always,
 }
 
-public enum DepthFacing {
-    Both = (int)rhino_depth_facing.both,
-    Front = (int)rhino_depth_facing.front,
-    Back = (int)rhino_depth_facing.back,
-}
-
 public closed record DepthSource {
-    [Description("What the view shows now, or the view drawn again in the same mode where a size is stated")]
-    public sealed record Drawn(ViewportTarget Viewport, Option<Size> Size = default, Option<Rectangle> Region = default) : DepthSource {
+    [Description("What the view shows now, or the view drawn again in the same mode where a size is stated. Steps choose the kinds of objects, and the view is then drawn again by Rhino's own capture, as it is outside a Mac")]
+    public sealed record View(ViewportTarget Viewport, Option<Size> Size = default, Option<Rectangle> Region = default) : DepthSource {
+        public Seq<Step<ZBufferCapture>> Steps { get; init; }
+
         [Description("Reads the picture of the same frame with the depth, the whole frame unless cropped to the region")]
         public bool IncludeColor { get; init; }
 
         public bool CropColor { get; init; }
     }
 
-    [Description("Rhino's own capture of the view, whose steps choose the kinds of objects drawn")]
-    public sealed record Captured(ViewportTarget Viewport, Seq<Step<ZBufferCapture>> Steps, Option<Rectangle> Region = default) : DepthSource;
-
-    public sealed record Computed(ViewportInfo Projection, Seq<DepthObject> Objects, Size Size) : DepthSource {
+    [Description("Geometry without a view, each piece by a number of the caller's that says where it shows")]
+    public sealed record Computed(ViewportInfo Projection, Seq<(uint Id, GeometryBase Geometry, Option<MeshingParameters> Mesh)> Objects, Size Size) : DepthSource {
         public Seq<Seq<Plane>> InwardClippingRegions { get; init; }
         public Option<Rectangle> Region { get; init; }
         public DepthComparison Comparison { get; init; }
-        public DepthFacing Facing { get; init; }
+        public CullFaceMode Facing { get; init; }
         public bool IncludeIds { get; init; } = true;
 
         [Description("Which triangle of a mesh each pixel shows, counted through its faces with two for a quad")]
@@ -59,9 +51,6 @@ public closed record DepthSource {
         public int BandsPerWorker { get; init; } = 4;
     }
 }
-
-[Description("The drawing of a view a depth was read from, by the count Rhino keeps of them, and where its frame lies in the frame buffer")]
-public sealed record DepthPass(uint Serial, uint Channel, int RenderPass, int NestLevel, double DpiScale, Rectangle ViewportPort, Option<FrameScreenPort> ScreenPort, Rectangle Framebuffer);
 
 public sealed class DepthReading {
     private readonly Transform _pixelToWorld;
@@ -83,7 +72,8 @@ public sealed class DepthReading {
     [Description("Viewport the depth was read in, by its id where the source named it another way")]
     public Option<Guid> Viewport { get; private init; }
 
-    public Option<DepthPass> Pass { get; private init; }
+    [Description("The drawing of the view the depth was read from, by the count Rhino keeps of them, and where its frame lies in the frame buffer")]
+    public Option<(uint Serial, uint Channel, int RenderPass, int NestLevel, double DpiScale, Rectangle ViewportPort, Option<FrameScreenPort> ScreenPort, Rectangle Framebuffer)> Pass { get; private init; }
 
     // --- [VALUES]
 
@@ -127,14 +117,14 @@ public sealed class DepthReading {
 
     public static IO<T> Read<T>(RhinoDoc doc, DepthSource source, Func<DepthReading, IO<T>> body)
         => (source switch {
-            DepthSource.Drawn { Viewport: var target, Size: var size, Region: var region } drawn => (
+            DepthSource.View { Steps.IsEmpty: true, Viewport: var target, Size: var size, Region: var region } drawn when Native.Available => (
                 from row in Viewports.Resolve(doc, target)
                 let pixels = size.IfNone(Size.Empty)
                 from reading in Scopes.Acquired(IO.lift(() => Shown(row.Viewport, row.Id, doc.RuntimeSerialNumber, region, new rhino_depth_view {
                     width = pixels.Width, height = pixels.Height, color = drawn.IncludeColor, crops_color = drawn.CropColor,
                 })), static held => IO.lift(() => held.Picture.Iter(static picture => picture.Dispose())))
                 select reading).OnMainThread,
-            DepthSource.Captured captured => Buffered(doc, captured),
+            DepthSource.View view => Buffered(doc, view),
             DepthSource.Computed computed => Rendered(computed),
         }).Bind(body).Bracket();
 
@@ -190,13 +180,14 @@ public sealed class DepthReading {
                select new DepthReading(new Size(pass.frame_width, pass.frame_height), area, maps.ToWorld, maps.ToCamera, depths) {
                    Picture = picture,
                    Viewport = Some((Guid)pass.viewport),
-                   Pass = Some(new DepthPass(snapshot.serial, pass.channel, pass.render_pass, pass.nest_level, pass.dpi_scale, pass.viewport_port, FrameScreenPort.Read(pass.screen_port),
+                   Pass = Some((snapshot.serial, pass.channel, pass.render_pass, pass.nest_level, pass.dpi_scale, pass.viewport_port, FrameScreenPort.Read(pass.screen_port),
                        new Rectangle(pass.framebuffer_origin, new Size(pass.framebuffer_width, pass.framebuffer_height)))),
                };
     }
 
-    private static IO<DepthReading> Buffered(RhinoDoc doc, DepthSource.Captured source)
-        => (from row in Viewports.Resolve(doc, source.Viewport)
+    private static IO<DepthReading> Buffered(RhinoDoc doc, DepthSource.View source)
+        => (from possible in IO.lift(Fault.Unless(source.Size.IsNone && !source.IncludeColor, RhinoReason.Unsupported, nameof(ZBufferCapture)))
+            from row in Viewports.Resolve(doc, source.Viewport)
             let frame = row.Viewport.Size
             from area in IO.lift(() => Within(frame, source.Region))
             from risky in use(static () => new RiskyAction(nameof(ZBufferCapture)))
@@ -212,9 +203,6 @@ public sealed class DepthReading {
 
     // --- [SCENES]
 
-    private static IO<T> InBackground<T>(Func<CancellationToken, Fin<T>> work)
-        => IO.liftAsync(environment => Task.Run(() => work(environment.Token), environment.Token)).Bind(static made => IO.lift(made));
-
     private static unsafe IO<DepthReading> Rendered(DepthSource.Computed source)
         => (from area in IO.lift(() => Within(source.Size, source.Region))
             from workers in IO.lift(Fault.Unless(source.Workers.ForAll(static count => count > 0) && source.BandsPerWorker > 0, RhinoReason.OutOfRange, (source.Workers, source.BandsPerWorker)))
@@ -223,13 +211,13 @@ public sealed class DepthReading {
             from objects in source.Objects.MapM(static entry => entry.Geometry.IsDocumentControlled
                 ? Scopes.Acquired(Calls.Of(entry.Geometry.Duplicate)).Map(copy => entry with { Geometry = copy })
                 : IO.pure(entry)).OnMainThread
-            from scene in Scopes.Acquired(InBackground(_ => Created(source with { Objects = objects }, projection)),
+            from scene in Scopes.Acquired(IO.lift(() => Created(source with { Objects = objects }, projection)).OffMainThread,
                 static made => IO.lift(() => HostNative.rhino_depth_scene_destroy((rhino_depth_scene*)made)))
-            from grids in InBackground(token => {
-                Fin<(double[] Depths, uint[]? Ids, uint[]? Triangles)> sampled = Native.Cancelable(stop => Sampled(scene, source, area, stop), token);
-                token.ThrowIfCancellationRequested();
+            from grids in IO.env.Bind(environment => IO.lift(() => {
+                Fin<(double[] Depths, uint[]? Ids, uint[]? Triangles)> sampled = Native.Cancelable(stop => Sampled(scene, source, area, stop), environment.Token);
+                environment.Token.ThrowIfCancellationRequested();
                 return sampled;
-            })
+            })).OffMainThread
             select new DepthReading(source.Size, area, maps.ToWorld, maps.ToCamera, grids.Depths) { Ids = Grid(grids.Ids, area), Triangles = Grid(grids.Triangles, area) }).Bracket();
 
     private static Option<ReadOnlyMemory2D<uint>> Grid(uint[]? values, Rectangle area)

@@ -151,7 +151,7 @@ internal sealed record KeyPlanSnapshot(KeyPlanSnapshot.Site Model, Option<Camera
     private static IO<Option<ReadOnlyMemory<byte>>> DrawnLines(RhinoDoc doc, CameraView camera, Option<KeyPlanSnapshot> kept)
         => kept.Filter(held => held.Overhead.Exists(shown => shown.SameProjection(camera))).Bind(static held => held.Lines).Match(
             Some: static drawn => IO.pure(Some(drawn)),
-            None: () => Available(LineWork.Read(doc, camera, DisplayModeDescription.ShadedId, OverlayFeatures.Edges | OverlayFeatures.Curves | OverlayFeatures.SubDWires, static lines => lines.Alpha())
+            None: () => Available(ViewportCapture.Lines(doc, camera, DisplayModeDescription.ShadedId, OverlayFeatures.Edges | OverlayFeatures.Curves | OverlayFeatures.SubDWires, static lines => lines.Alpha())
                 .Bind(raster => IO.lift(raster.TryGetMemory(out Memory<byte> coverage)
                     ? Fin.Succ((ReadOnlyMemory<byte>)coverage) : Fault.Of(RhinoReason.Mismatched, camera.Pixels))), report: true));
 

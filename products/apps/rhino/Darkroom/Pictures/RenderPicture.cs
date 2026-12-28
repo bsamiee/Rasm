@@ -117,7 +117,7 @@ internal static class RenderPicture {
 
     private static IO<CameraFrame> Captured(Workspace workspace, ViewportTarget target, CameraView camera, Guid mode, PixelExtent extent,
         Option<(DisplayModeDefinition Definition, Option<Guid> Owner)> style = default, Option<ComparisonPage> page = default, Option<StyleRevision> appearance = default) {
-        ViewportCapture capture = new(target, camera with { Pixels = new Size(extent.Width, extent.Height) }, mode);
+        ViewportCapture capture = new(target) { Cameras = [camera with { Pixels = new Size(extent.Width, extent.Height) }], Mode = mode, IncludesPlugInDrawing = false };
         return Captured(workspace, capture, renderer => (capture with { Style = style }).Whole(workspace.Document,
             tile => tile.Picture((view, _) => view.Upload(renderer.Textures))), page, appearance).Map(static texture => Framed(texture));
     }
@@ -183,8 +183,8 @@ internal static class RenderPicture {
         IO<TextureLease> Lines(PixelExtent extent)
             => from camera in entry.Camera(workspace.Document, moment)
                from sized in IO.lift(camera.Sized(new Size(extent.Width, extent.Height)))
-               from texture in Captured(workspace, new ViewportCapture(ViewportTarget.Active, sized, DisplayModeDescription.WireframeId), renderer =>
-                   LineWork.Read(workspace.Document, sized, DisplayModeDescription.WireframeId,
+               from texture in Captured(workspace, new ViewportCapture(ViewportTarget.Active) { Cameras = [sized], Mode = DisplayModeDescription.WireframeId }, renderer =>
+                   ViewportCapture.Lines(workspace.Document, sized, DisplayModeDescription.WireframeId,
                        OverlayFeatures.Edges | OverlayFeatures.Isocurves | OverlayFeatures.Curves | OverlayFeatures.SectionBoundary, view => view.Upload(renderer.Textures)))
                select texture;
     }

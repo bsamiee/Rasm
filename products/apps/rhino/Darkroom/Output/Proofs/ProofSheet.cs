@@ -17,6 +17,7 @@ using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.Viewport.Cameras;
+using Rasm.Storage.Files;
 using Rhino.DocObjects;
 
 namespace Darkroom.Output.Proofs;
@@ -55,7 +56,7 @@ internal static class ProofSheet {
                 from held in IO.lift(() => paper.Holding(printed, s_foot))
                 let space = held.Sheet.DrawingSpace
                 let size = (Width: held.Scale.ToPaper(printed.Width), Height: held.Scale.ToPaper(printed.Height))
-                from page in IO.lift(PagePrint.Validated(held.Sheet.Extent, PrintPaper.Of(held.Sheet), DrawingScale.Full, double.Max(Density, pixels.Width / size.Width.Inches.ToDouble())))
+                from page in IO.lift(PagePrint.Validated(PrintPaper.Of(held.Sheet), double.Max(Density, pixels.Width / size.Width.Inches.ToDouble())))
                 from encoded in use(static () => new MemoryStream())
                 from rendered in new OutputTarget.Flat(ImageFormat.Png).Encoded(print, stack, encoded, Some(resolution))
                 from picture in use(() => new Bitmap(new MemoryStream(encoded.ToArray())))
@@ -66,8 +67,7 @@ internal static class ProofSheet {
                     .Traverse(identity).As())
                 let shown = (PageMark)new PageMark.Image(picture, (space.Center.X - size.Width / 2, space.Center.Y + (s_foot - size.Height) / 2), size)
                 from file in use(static () => new MemoryStream())
-                from drawn in Captures.Save(print.Document, new CaptureOutput.Pdf(IterableNE.singleton<PdfSource>(new PdfSource.Blank(page, shown.Cons(lines))), new PageText()),
-                    new Func<int, IO<Stream>>(_ => IO.pure<Stream>(file)))
+                from drawn in Captures.Save(print.Document, new CaptureFormat(FileExtension.Create(".pdf")), _ => IO.pure<Stream>(file), new PageCapture(page, shown.Cons(lines)))
                 from written in IO.liftVAsync(env => stream.WriteAsync(file.ToArray(), env.Token).ToUnit())
                 select written).Bracket();
     }

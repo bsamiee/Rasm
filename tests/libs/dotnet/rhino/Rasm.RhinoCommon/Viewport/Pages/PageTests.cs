@@ -141,10 +141,10 @@ public sealed class PageTests(Fixtures fixtures) {
     // --- [PRINTS]
 
     private static PagePrint Halved(PrintPaper paper)
-        => PagePrint.Validated((UnitsNet.Length.FromMillimeters(200), UnitsNet.Length.FromMillimeters(100)), paper, DrawingScale.FromTerms(1, 2).ThrowIfFail(), density: 254d).ThrowIfFail();
+        => PagePrint.Validated(paper, density: 254d, DrawingScale.FromTerms(1, 2).ThrowIfFail(), (UnitsNet.Length.FromMillimeters(200), UnitsNet.Length.FromMillimeters(100))).ThrowIfFail();
 
     private static IO<Seq<(int Start, int Width)>> Inked(RhinoDoc doc, RhinoPageView page, PagePrint print, bool down)
-        => Captures.Each(doc, new PictureSource.Printed(new PageSource.Sheet(page.MainViewport.Id, print)), (bitmap, _) =>
+        => Captures.Each(doc, new PageCapture(ViewportTarget.Of(page), print), (bitmap, _) =>
             IO.lift(() => toSeq(Range(0, down ? bitmap.Height : bitmap.Width)).Fold(Seq<(int Start, int Width)>(), (runs, at) => {
                 Color pixel = down ? bitmap.GetPixel(bitmap.Width / 2, at) : bitmap.GetPixel(at, bitmap.Height / 2);
                 return pixel.A <= 127 || pixel.GetBrightness() >= 0.5f ? runs
@@ -155,7 +155,7 @@ public sealed class PageTests(Fixtures fixtures) {
     public async Task AHalfSizePrintMeasuresHalfThePageAndDrawsItsLinesHalfAsWide() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         PagePrint print = Halved(new PrintPaper(UnitsNet.Length.FromMillimeters(100), UnitsNet.Length.FromMillimeters(60)) {
-            Margins = PrinterMargins.None with { Left = UnitsNet.Length.FromMillimeters(5) },
+            Printable = new SheetBounds(UnitsNet.Length.FromMillimeters(5), UnitsNet.Length.Zero, UnitsNet.Length.FromMillimeters(100), UnitsNet.Length.FromMillimeters(60)),
         });
         Seq<(int Start, int Width)> inked = await RhinoHost.RunAsync((
             from page in Page(doc, 200d, 100d)
@@ -175,7 +175,7 @@ public sealed class PageTests(Fixtures fixtures) {
     public async Task ASectionHatchIsHalfAsWideOnAHalfSizePrintAndItsObjectKeepsItsStyle() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         PagePrint print = Halved(new PrintPaper(UnitsNet.Length.FromMillimeters(100), UnitsNet.Length.FromMillimeters(50)));
-        (Seq<(int Start, int Width)> inked, Seq<PrintDeviation> deviations, bool kept) = await RhinoHost.RunAsync((
+        (Seq<(int Start, int Width)> inked, PrintPreflight preflight, bool kept) = await RhinoHost.RunAsync((
             from model in Calls.Accepted(() => doc.AdjustLengthUnits(modelUnits: true, LengthUnit.Millimeters, scale: false))
             from line in use(static () => new HatchLine { Offset = new Vector2d(0d, 20d) })
             from pattern in use(static () => new HatchPattern {
@@ -201,7 +201,7 @@ public sealed class PageTests(Fixtures fixtures) {
             from runs in Inked(doc, page, print, down: true)
             select (runs, found, Assert.IsType<BrepObject>(doc.Objects.FindId(id)).Attributes.SectionStyleIndex == index)).Bracket().OnMainThread);
 
-        Assert.Empty(deviations);
+        Assert.True(preflight.IsTrue, preflight.ToString());
         Assert.True(kept);
         Assert.InRange(inked.Count, 2, 3);
         Assert.All(inked, static run => Assert.InRange(run.Width, 4, 6));

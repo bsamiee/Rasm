@@ -99,11 +99,11 @@ internal sealed class PictureCache : IDisposable {
 
     internal IO<TextureLease> GetOrCapture(CaptureKey key, Func<IO<TextureLease>> capture)
         => use(Lease(_captures, key, () => (
-                from wanted in IO.lift(() => guard<Error>(key.Comparison.IsNone || _compared.Value.ForAll(now => now.Scene == key.Scene && Stands(now.Camera, key.Capture.Camera)),
+                from wanted in IO.lift(() => guard<Error>(key.Comparison.IsNone || _compared.Value.ForAll(now => now.Scene == key.Scene && key.Capture.Cameras.ForAll(camera => Stands(now.Camera, camera))),
                     () => Errors.Cancelled).ToFin())
                 from texture in capture()
                 from dropped in IO.lift(() => Drop(_captures, old => old.Comparison == key.Comparison && old.Capture.Mode == key.Capture.Mode
-                    && (old.Scene != key.Scene || (key.Comparison.IsSome && !Stands(old.Capture.Camera, key.Capture.Camera))
+                    && (old.Scene != key.Scene || (key.Comparison.IsSome && !old.Capture.Cameras.Zip(key.Capture.Cameras).ForAll(static pair => Stands(pair.First, pair.Second)))
                         || old.Appearance.Exists(stale => key.Appearance.Exists(stale.Precedes)))))
                 from trimmed in Trim(_captures, texture)
                 select texture).Uninterrupted.OnMainThread, key.Comparison))

@@ -1,5 +1,4 @@
 using MaterialStudio.Editing;
-using Rasm.Drafting;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
@@ -92,7 +91,7 @@ internal static class ViewCheck {
     private static IO<Seq<SceneView>> Seen(RhinoDoc doc, int density)
         => IO.lift(() => Optional(doc.Views.ActiveView as RhinoPageView)).OnMainThread.Bind(active => active.Match(
             Some: page => from extent in Layouts.Extent(page)
-                          from print in IO.lift(PagePrint.Validated(extent, new PrintPaper(extent.Width, extent.Height), DrawingScale.Full, density))
+                          from print in IO.lift(PagePrint.Validated(new PrintPaper(extent.Width, extent.Height), density))
                           from views in SceneView.Printed(doc, page, print)
                           select views,
             None: () => SceneView.Of(doc, new RenderJob()).Map(static view => Seq(view))));

@@ -31,7 +31,7 @@ public sealed class DepthReadingTests(Fixtures fixtures) {
             let pixels = points.Map(port.WorldToClient).Map(static at => new System.Drawing.Point((int)at.X, (int)at.Y)).Strict()
             let crop = Rectangle.FromLTRB(pixels[1].X - 2, pixels[0].Y - 2, pixels[0].X + 3, pixels[1].Y + 3)
             let target = ViewportTarget.Of(view)
-            from read in DepthReading.Read(doc, cropped ? new DepthSource.Drawn(target, Some(port.Size), Some(crop)) { IncludeColor = true } : new DepthSource.Captured(target, []), reading =>
+            from read in DepthReading.Read(doc, cropped ? new DepthSource.View(target, Some(port.Size), Some(crop)) { IncludeColor = true } : new DepthSource.View(target), reading =>
                 IO.lift(() => reading.Samples(pixels)).Map(hits => (Hits: hits.Somes().Strict(), Picture: reading.Picture.Map(static drawn => drawn.Size))))
             from located in IO.lift(() => {
                 Assert.Equal(cropped ? Some(port.Size) : None, read.Picture);
@@ -55,7 +55,7 @@ public sealed class DepthReadingTests(Fixtures fixtures) {
         return RhinoHost.Native(
             from solids in SteppedScene.Solids
             from projection in use(IO.lift(() => plan.Projection()))
-            from value in DepthReading.Read(new DepthSource.Computed(projection, [new DepthObject(73, solids.Block), new DepthObject(19, solids.Slab)], plan.Pixels) {
+            from value in DepthReading.Read(new DepthSource.Computed(projection, [(73u, solids.Block, None), (19u, solids.Slab, None)], plan.Pixels) {
                 Region = Some(s_crop), Workers = Some(2),
             }, read)
             select value);

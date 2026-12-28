@@ -45,7 +45,7 @@ public sealed class DrawStateTests(Fixtures fixtures) {
 
         IO<Unit> Captured(RhinoView view, Mesh near, Mesh far, Size pixels, int nearY, double gap) {
             Rectangle region = new(70, 25, 120, 110);
-            DepthSource.Drawn source = new(ViewportTarget.Of(view), Some(pixels), Some(region)) { IncludeColor = true };
+            DepthSource.View source = new(ViewportTarget.Of(view), Some(pixels), Some(region)) { IncludeColor = true };
             Func<DisplayPipeline, Fin<Unit>> draw = new DrawState { DepthTesting = false, DepthWriting = false }.Around(
                 new DrawState { DepthTesting = true, DepthWriting = true }.Around(pipeline => {
                     pipeline.DrawMeshFalseColors(near);
