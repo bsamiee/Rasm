@@ -91,6 +91,8 @@ public sealed record GeometryOutline(float Step = 0.05f, float Alignment = 0f) :
 
 [Description("Line along the edge of a mask")]
 public sealed record MaskOutline(Coverage Place) {
+    public static MaskOutline Default { get; } = new(Coverage.Center);
+
     public LineClass Line { get; init; } = LineClass.Outer;
 }
 
@@ -131,6 +133,8 @@ public sealed record ContourStroke {
 
 [Description("Lines that thin with their distance, as a share the profile gives for the near distance over their own")]
 public sealed record OutlineTaper(UnitsNet.Length Near) {
+    public static OutlineTaper Default { get; } = new(UnitsNet.Length.FromMeters(5));
+
     private const int Halvings = 10;
     private const int Steps = 4;
 
