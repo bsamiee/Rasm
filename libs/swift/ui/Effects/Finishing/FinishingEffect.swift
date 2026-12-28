@@ -229,7 +229,7 @@ public enum FinishingEffect: Sendable {
                 spaced.spacing = spacing.held(from: 1, or: 1)
                 return spaced
             }
-            let hatching = Hatching(
+            let hatching = ImagingLayout.Hatching(
                 ink: ink, paper: paper, luminance: .init(Gamut.sRGB.luminanceWeights), hand: 0, following: 0, toning: toning.isFinite ? simd_clamp(toning, 0, 1) : 0,
                 bend: bend.isFinite ? bend : 0, relief: kind, layers: 2, seed: 0)
             return Engraving(hatching: hatching, layers: (spaced(first), spaced(crossing)))
