@@ -30,6 +30,9 @@ public sealed record MeshRequest(MeshType Type, ViewportInfo Viewport) {
             }
         }));
 
+    public static IO<Seq<Point3d>> TriangleCorners(GeometryBase geometry, MeshType type, Option<MeshingParameters> meshing = default)
+        => Tessellate(geometry, type, meshing).Map(static meshes => meshes.Bind(static mesh => mesh.TriangleCorners).Strict()).Bracket();
+
     public static IO<Seq<Mesh>> Tessellate(GeometryBase geometry, MeshType type, Option<MeshingParameters> meshing = default)
         => Scopes.Acquired(IO.lift(Fin<Seq<Mesh>> () => {
             using MeshingParameters? fallback = (meshing.IsNone, geometry, type) switch {

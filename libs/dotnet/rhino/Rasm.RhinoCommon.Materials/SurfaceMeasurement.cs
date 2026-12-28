@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.Numerics;
-using System.Runtime.InteropServices;
 using Rasm.Geometry.Meshes;
 using Rasm.Materials;
 using Rasm.Materials.Meshes;
@@ -9,6 +8,7 @@ using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Objects;
+using Rasm.RhinoCommon.Modeling.Meshes;
 using Rasm.RhinoCommon.Modeling.Placement;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Materials;
@@ -212,7 +212,7 @@ public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures M
             }).Bracket();
 
     private static IO<Seq<MeshShape>> Prepared(Seq<MeshBody> bodies)
-        => Scopes.Acquired(MeshShape.Prepared(bodies.Strict()), static made => IO.lift(() => made.Iter(static shape => shape.Dispose())));
+        => Scopes.Acquired(MeshShape.Prepared(bodies.Strict()));
 
     private static Fin<Seq<int>> Chosen(PlacedMesh placed, Seq<ComponentIndex> faces) {
         FrozenSet<ComponentIndex> wanted = faces.ToFrozenSet();
@@ -240,12 +240,11 @@ public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures M
 
     [Description("A mesh as shapes are made of, in single numbers from its middle. The stretch and the meters of a model unit are in its frame")]
     public static MeshBody Body(Mesh mesh, Transform stretch, double meters) {
-        Point3d middle = Middle(mesh);
-        uint[] triangles = MemoryMarshal.Cast<int, uint>(mesh.Faces.ToIntArray(asTriangles: true)).ToArray();
-        return new(mesh.Vertices.ToPoint3dArray().Select(point => new Vector3((float)(point.X - middle.X), (float)(point.Y - middle.Y), (float)(point.Z - middle.Z))).ToArray(), triangles) {
+        MeshBody body = MeshField.Body(mesh);
+        return body with {
             Frame = Turned(stretch) * Matrix4x4.CreateScale((float)meters),
-            Normals = mesh.Normals.Count == mesh.Vertices.Count ? new(mesh.Normals.Select(static normal => new Vector3(normal.X, normal.Y, normal.Z)).ToArray(), triangles) : default,
-            Coordinates = mesh.TextureCoordinates.Count == mesh.Vertices.Count ? new(mesh.TextureCoordinates.Select(static at => new Vector2(at.X, at.Y)).ToArray(), triangles) : default,
+            Normals = mesh.Normals.Count == mesh.Vertices.Count ? new(mesh.Normals.Select(static normal => new Vector3(normal.X, normal.Y, normal.Z)).ToArray(), body.Triangles) : default,
+            Coordinates = mesh.TextureCoordinates.Count == mesh.Vertices.Count ? new(mesh.TextureCoordinates.Select(static at => new Vector2(at.X, at.Y)).ToArray(), body.Triangles) : default,
         };
     }
 

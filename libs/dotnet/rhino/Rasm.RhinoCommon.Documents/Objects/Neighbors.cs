@@ -82,6 +82,16 @@ public sealed record Neighbors([property: Range(0d, double.MaxValue)] double Rea
 }
 
 public static class SurfaceParts {
+    extension(Mesh mesh) {
+        [Description("The vertices of each face as triangles, in drawing order, with a shared corner repeated on every triangle it belongs to")]
+        public Seq<Point3d> TriangleCorners {
+            get {
+                Point3d[] points = mesh.Vertices.ToPoint3dArray();
+                return toSeq(mesh.Faces.ToIntArray(asTriangles: true)).Map(vertex => points[vertex]).Strict();
+            }
+        }
+    }
+
     extension(Extrusion extrusion) {
         public Seq<ComponentIndex> Sides => [
             .. Enumerable.Range(0, extrusion.ProfileCount).Select(static index => new ComponentIndex(ComponentIndexType.ExtrusionWallSurface, index)),

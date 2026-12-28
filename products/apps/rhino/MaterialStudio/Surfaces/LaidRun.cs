@@ -246,11 +246,8 @@ internal sealed record LaidMesh(Guid Wall, Seq<LaidMesh.Facet> Facets, Envelope 
     internal static IO<Option<LaidMesh>> Of(RhinoDoc doc, MaterialFinish finish, PlacedObject placed, GeometryBase shape, UnitsNet.Length detail) {
         double formed = finish.Formed.Meters.ToDouble();
         return from meshing in use(() => new MeshingParameters { Tolerance = Quantities.As(detail, doc.ModelUnits) })
-               from meshes in MeshRequest.Tessellate(shape, MeshType.Render, Some(meshing))
-               from corners in Followed(triangles => finish.Repeats(doc, placed, triangles), meshes.Bind(static mesh => {
-                   Point3d[] places = mesh.Vertices.ToPoint3dArray();
-                   return toSeq(mesh.Faces.ToIntArray(asTriangles: true)).Map(corner => places[corner]);
-               }).Strict(), (detail / finish.Width).ToDouble(), Halvings)
+               from triangles in MeshRequest.TriangleCorners(shape, MeshType.Render, Some(meshing))
+               from corners in Followed(points => finish.Repeats(doc, placed, points), triangles, (detail / finish.Width).ToDouble(), Halvings)
                select Unrolled(toSeq(corners.Map(corner => (Place: placed.Placement * corner.Place, At: new Complex(corner.Share.X, corner.Share.Y - 1d) * formed)).Chunk(3))
                    .Choose(static at => Facet.Of(at[0], at[1], at[2])).Strict());
 

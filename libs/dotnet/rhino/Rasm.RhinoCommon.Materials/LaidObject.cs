@@ -17,6 +17,7 @@ using Rasm.Materials.Maps;
 using Rasm.Materials.Meshes;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Blocks;
+using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.Units;
@@ -47,6 +48,7 @@ internal sealed record LaidObject {
     private readonly UInt128 _stated;
     private readonly UInt128 _lying;
     private readonly float _reach;
+    private readonly Seq<Point3d> _corners;
     private readonly ImmutableArray<Vector2> _places;
     private readonly ImmutableArray<bool> _mirrored;
 
@@ -61,7 +63,8 @@ internal sealed record LaidObject {
     [Description("Changes when a face takes another place in the maps")]
     internal UInt128 Sheet { get; }
 
-    private LaidObject(MeasuredObject measured, MaterialFinish finish, MaterialOverrides overrides, WallSetting setting, UInt128 placement, float reach, double meters, ImmutableArray<Vector2> places) {
+    private LaidObject(MeasuredObject measured, MaterialFinish finish, MaterialOverrides overrides, WallSetting setting, UInt128 placement, float reach, double meters, Seq<Point3d> corners, ImmutableArray<Vector2> places) {
+        _corners = corners;
         MeshBody body = SurfaceMeasurement.Body(measured.Mesh, Transform.Identity, meters);
         (Measured, Finish, Overrides, Setting, _reach, _meters, _body, _places) = (measured, finish, overrides, setting, reach, meters, body, places);
         _stated = ContentKeys.Of("Overrides", hash => hash.Number(measured.Surface.Texel.Meters.ToDouble()).Number(finish.Scale).Single(reach));
@@ -99,11 +102,10 @@ internal sealed record LaidObject {
            from worn in IO.lift(() => overrides.In(material, finish.Design))
            from design in DesignMaterial.Resolve(worn, doc)
            from placement in (from laid in TexturePlacement.Of(standing, finish.MappingChannel) from digest in laid.Traverse(static found => found.Digest).As() select digest.IfNone(default(UInt128))).Bracket()
-           let points = measured.Mesh.Vertices.ToPoint3dArray()
-           let triangles = measured.Mesh.Faces.ToIntArray(asTriangles: true)
-           from shares in finish.Repeats(doc, standing, toSeq(triangles).Map(corner => points[corner]).Strict())
+           let corners = measured.Mesh.TriangleCorners
+           from shares in finish.Repeats(doc, standing, corners)
            let repeat = finish.Formed.Meters.ToDouble()
-           select new LaidObject(measured, finish with { Design = design }, overrides, setting, placement, (float)reach.Meters, Quantities.From(1d, units.Length).Meters.ToDouble(),
+           select new LaidObject(measured, finish with { Design = design }, overrides, setting, placement, (float)reach.Meters, Quantities.From(1d, units.Length).Meters.ToDouble(), corners,
                [.. shares.Map(share => new Vector2((float)(share.X * repeat), (float)((1d - share.Y) * repeat)))]);
 
     // --- [CHARTS]
@@ -274,7 +276,7 @@ internal sealed record LaidObject {
     private Fin<Seq<Part>> Parts(Seq<Rectangle> windows, PixelExtent extent) {
         Rectangle whole = new(0, 0, extent.Width, extent.Height);
         Seq<int[]> faces = windows.Map(window => Faces(window, extent)).Strict();
-        return faces.Traverse(Zoned).As().Map(zones => windows.Zip(faces).Zip(Drawn(faces).Zip(zones),
+        return Calls.Each(faces, (chart, index) => chart.Length is 0 ? Fin.Fail<Seq<LayoutZone>>(Fault.Of(RhinoReason.Missing, windows[index], index)) : Zoned(chart)).Map(zones => windows.Zip(faces).Zip(Drawn(faces).Zip(zones),
                 (piece, laid) => new Part(Joins ? whole : piece.First, piece.First, Stroked(piece.Second), laid.First, laid.Second)).Strict())
             .Map(charts => Joins ? new Part(whole, whole, [], [], []).Cons(charts.Filter(static part => !part.IsBare)).Strict() : charts);
     }
@@ -297,12 +299,14 @@ internal sealed record LaidObject {
             }).Select(row => Rectangle.Intersect(Rectangle.Inflate(row.Value, Margin, Margin), new Rectangle(0, 0, extent.Width, extent.Height)))).Strict();
 
     private int[] Faces(Rectangle window, PixelExtent extent) {
-        ReadOnlyMemory<Vector2> corners = _body.Coordinates.Corners;
-        return [.. Enumerable.Range(0, corners.Length / 3).Where(face => {
-            Vector2 middle = (corners.Span[3 * face] + corners.Span[(3 * face) + 1] + corners.Span[(3 * face) + 2]) / 3f;
-            return window.Contains((int)(extent.Width * middle.X), (int)(extent.Height * (1f - middle.Y)));
+        Vector2 At(int corner) => _body.Coordinates.Values.Span[(int)_body.Triangles.Span[corner]];
+        return [.. Enumerable.Range(0, _body.Triangles.Length / 3).Where(face => {
+            Vector2 middle = (At(3 * face) + At((3 * face) + 1) + At((3 * face) + 2)) / 3f;
+            return window.Contains((int)(extent.Width * middle.X), (int)(extent.Height * (1f - middle.Y))) && Triangle(face).Area > 0d;
         })];
     }
+
+    private Triangle3d Triangle(int face) => new(_corners[3 * face], _corners[(3 * face) + 1], _corners[(3 * face) + 2]);
 
     // --- [STROKES]
 
@@ -314,20 +318,15 @@ internal sealed record LaidObject {
     [Description("Takes a point of the model to the material by the nearest triangle of a chart, as if that triangle went on without end. Z runs into the wall, so the way out is below 0")]
     private Func<Point3d, Vector3> Placing(int[] faces) {
         Transform back = Measured.Placement.TryGetInverse(out Transform inverse) ? inverse : Transform.Identity;
-        Point3d[] points = Measured.Mesh.Vertices.ToPoint3dArray();
-        int[] corners = Measured.Mesh.Faces.ToIntArray(asTriangles: true);
         double meters = _meters / Finish.Scale;
         return place => {
             Point3d at = back * place;
             (int face, double along, double beside, double above, _) = faces.Select(row => {
-                Point3d origin = points[corners[3 * row]];
-                (Vector3d first, Vector3d second, Vector3d away) = (points[corners[(3 * row) + 1]] - origin, points[corners[(3 * row) + 2]] - origin, at - origin);
-                Vector3d normal = Vector3d.CrossProduct(first, second);
-                double area = normal.SquareLength;
-                (double s, double t) = (Vector3d.CrossProduct(away, second) * normal / area, Vector3d.CrossProduct(first, away) * normal / area);
-                (double u, double v) = (double.Clamp(s, 0d, 1d), double.Clamp(t, 0d, 1d));
-                double over = double.Max(1d, u + v);
-                return (Face: row, Along: s, Beside: t, Above: away * normal / double.Sqrt(area), Past: (away - ((u / over) * first) - ((v / over) * second)).SquareLength);
+                Triangle3d triangle = Triangle(row);
+                Point2d weights = triangle.BarycentricCoordsAt(at, out double height);
+                double distance = weights.X >= 0d && weights.Y >= 0d && weights.X + weights.Y <= 1d
+                    ? height * height : triangle.ClosestPointOnBoundary(at).DistanceToSquared(at);
+                return (Face: row, Along: weights.X, Beside: weights.Y, Above: height, Past: distance);
             }).MinBy(static row => row.Past);
             Vector2 start = _places[3 * face];
             return new Vector3(start + ((float)along * (_places[(3 * face) + 1] - start)) + ((float)beside * (_places[(3 * face) + 2] - start)), (float)(-above * meters));
@@ -392,9 +391,8 @@ internal sealed record LaidObject {
     [Description("Turns the face of a stone onto the side a chart is, its longer side along that of the chart it can follow, and into the wall otherwise. Where the side is broader than the brick, the brick grows with it. Says too whether the side is the face itself or the one behind it")]
     private (bool Faced, Transform Round) Round(WallStone stone, int[] faces) {
         const double Same = 0.999d;
-        Point3d[] points = [.. Measured.Mesh.Vertices.ToPoint3dArray().Select(point => Measured.Placement * point)];
-        int[] corners = Measured.Mesh.Faces.ToIntArray(asTriangles: true);
-        Seq<(Point3d A, Point3d B, Point3d C)> parts = toSeq(faces).Map(face => (A: points[corners[3 * face]], B: points[corners[(3 * face) + 1]], C: points[corners[(3 * face) + 2]])).Strict();
+        Point3d At(int index) => Measured.Placement * _corners[index];
+        Seq<(Point3d A, Point3d B, Point3d C)> parts = toSeq(faces).Map(face => (A: At(3 * face), B: At((3 * face) + 1), C: At((3 * face) + 2))).Strict();
         Seq<Vector3d> normals = parts.Map(static part => Vector3d.CrossProduct(part.B - part.A, part.C - part.A)).Strict();
         Vector3d normal = normals.Fold(Vector3d.Zero, static (sum, part) => sum + part);
         Point3d middle = Point3d.Origin + parts.Zip(normals).Fold(Vector3d.Zero, static (sum, part) => sum + (part.Second.Length / 3d * (Vector3d)(part.First.A + part.First.B + part.First.C))) / normals.Sum(static part => part.Length);

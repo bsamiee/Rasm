@@ -72,7 +72,8 @@ public sealed record MeshField {
             from field in IO.lift(() => Validated(mesh, space, Summed(held[0], space, body.Triangles.Span, parts.Span)))
             select field);
 
-    private static MeshBody Body(Mesh mesh) {
+    [Description("Triangle positions in model units relative to the bounding box center, with the vertex numbers Rhino uses")]
+    public static MeshBody Body(Mesh mesh) {
         Point3d middle = mesh.GetBoundingBox(accurate: false).Center;
         return new(mesh.Vertices.ToPoint3dArray().Select(point => point - middle).Select(static at => new Vector3((float)at.X, (float)at.Y, (float)at.Z)).ToArray(),
             MemoryMarshal.Cast<int, uint>(mesh.Faces.ToIntArray(asTriangles: true)).ToArray());

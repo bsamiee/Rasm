@@ -125,6 +125,7 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
 
     [Description("Coordinates of the finish at the corners of flat triangles of an object, counted in repeats. Each is read inside its borders, as two that share an edge can lie in different places of the material")]
     public IO<Seq<Point3d>> Repeats(RhinoDoc doc, PlacedObject placed, Seq<Point3d> triangles) {
+        if (triangles.Count % 3 is not 0) return IO.fail<Seq<Point3d>>(Fault.Of(RhinoReason.Mismatched, triangles.Count));
         const double Inset = 0.1d;
         Seq<(Point3d, Vector3d)> samples = toSeq(triangles.Chunk(3)).Bind(static corners => {
             Vector3d sum = (Vector3d)corners[0] + (Vector3d)corners[1] + (Vector3d)corners[2];
@@ -147,14 +148,11 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
     public IO<Seq<Mesh>> Repeated(RhinoDoc doc, Seq<ReachedSurface> surfaces)
         => surfaces.MapM(surface =>
             from shape in surface.Placed.Object.Geometry.DuplicateFaces(surface.Faces)
-            from parts in MeshRequest.Tessellate(shape, MeshType.Render)
-            let corners = parts.Bind(static part => {
-                Point3d[] places = part.Vertices.ToPoint3dArray();
-                return toSeq(part.Faces.ToIntArray(asTriangles: true)).Map(corner => places[corner]);
-            }).Strict()
+            from corners in MeshRequest.TriangleCorners(shape, MeshType.Render)
             from repeats in Repeats(doc, surface.Placed, corners)
             from mesh in Scopes.Acquired(IO.lift(() => {
                 Mesh laid = new();
+                laid.Vertices.UseDoublePrecisionVertices = true;
                 laid.Vertices.AddVertices(corners);
                 _ = laid.TextureCoordinates.AddRange([.. repeats.Map(static at => new Point2f(at.X, at.Y))]);
                 _ = laid.Faces.AddFaces(toSeq(Range(0, corners.Count / 3)).Map(static index => new MeshFace(3 * index, 3 * index + 1, 3 * index + 2)));
