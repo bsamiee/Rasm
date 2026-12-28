@@ -545,7 +545,7 @@ static inline auto anisotropic(const Texture texture, const float2 point, const 
 }
 
 template <typename State, typename Step>
-[[gnu::always_inline]] static inline auto fold_footprint(const Footprint footprint, const uint2 source, const State& initial, const Step& step) -> State {
+[[gnu::always_inline]] static inline auto fold_footprint(const Footprint footprint, const uint2 source, const State& initial, const Step& step) {
     return fold(Steps<Footprint::side * Footprint::side>(footprint.count.x * footprint.count.y), initial, [&](const uint index, const State& held) __attribute__((always_inline)) {
         const int2 cell = footprint.first + int2(uint2(index % footprint.count.x, index / footprint.count.x));
         const float2 share = footprint.share(cell);
