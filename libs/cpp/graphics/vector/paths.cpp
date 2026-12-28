@@ -288,8 +288,9 @@ auto vector_controls(vector_tip tip,
             readings.emplace_back(control, from, last).crossings(places);
         });
         std::ranges::sort(places);
-        const auto unique = std::ranges::unique(places);
-        const std::span<const float> stops{places.begin(), unique.begin()};
+        const auto repeated = std::ranges::unique(places);
+        places.erase(repeated.begin(), repeated.end());
+        const std::span<const float> stops{places};
         const auto count = (stops.size() - 1UZ) * divisions + (index + 1UZ == segments && line.size() > 1UZ ? 1UZ : 0UZ);
         const auto output = borrowed(stations, first + count);
         std::ranges::transform(std::views::indices(output.empty() ? 0UZ : count), output.last(std::min(output.size(), count)).begin(), [&](std::size_t at) {

@@ -117,7 +117,7 @@ struct Joint {
 class Room {
 public:
     Room(std::span<const Edge> boundary [[clang::lifetimebound]], std::span<const Edge> guide [[clang::lifetimebound]], const Box& box, const vector_scroll& design)
-        : boundary_{boundary}, guide_{guide}, reach_{design.reach}, clearance_{design.clearance}, resolution_{double{design.width} + clearance_}, stems_{guide.begin(), guide.end()} {
+        : boundary_{boundary}, guide_{guide}, reach_{double{design.reach}}, clearance_{double{design.clearance}}, resolution_{double{design.width} + clearance_}, stems_{guide.begin(), guide.end()} {
         const auto extent = box.high - box.low;
         const double spacing = std::max(0.5 * resolution_, std::max(extent.x, extent.y) / 128.0);
         const auto across = [spacing](double span) { return static_cast<std::size_t>(std::max(1.0, std::ceil(span / spacing))); };

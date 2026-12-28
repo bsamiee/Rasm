@@ -858,7 +858,7 @@ std::size_t vector_drawing_write(const vector_drawing* const drawing,
         [&] {
             Drawing_rows rows{*drawing};
             return checked(rows).and_then([&] -> std::expected<Preparation, scheduling_refusal> {
-                const auto before = borrowed(static_cast<const vector_block*>(previous)).transform([](const vector_block& header) static { return Block{header}; });
+                const auto before = borrowed(static_cast<const vector_block*>(previous)).transform([](const vector_block& header [[clang::lifetimebound]]) static { return Block{header}; });
                 Preparation made{std::move(rows), before, borrowed(changed, 1UZ)};
                 return made.run().transform([&] { return std::move(made); });
             });
