@@ -140,7 +140,8 @@ struct Wood_cut {
         const float lying = draw.y < flipped ? -1.0F : 1.0F;
         const float tip = draw.z < reversed ? -1.0F : 1.0F;
         const float side = lying * piece.turned();
-        const auto local = rotation(-direction) * ((laid - seat) * (piece.facing * float2(tip, lying * tip)));
+        const float2 facing = piece.facing * float2(tip, lying * tip);
+        const auto local = rotation(-direction) * ((laid - seat) * facing);
         struct Section {
             Dual<2> surface;
             Dual<2> edge;
@@ -151,22 +152,21 @@ struct Wood_cut {
             const float bore = metal::max(radius - wall, 0.0F);
             const auto reached = [&](const float reach) { return sqrt(max(reach * reach - face[1] * face[1], lowest * lowest * reach * reach)); };
             const Dual<2> edge = abs(face[1]) - radius;
-            const bool over_bore = metal::abs(face[1].value) < bore;
             const Dual<2> crown = reached(radius);
-            const Dual<2> bottom = over_bore ? -reached(bore) : Dual<2>();
+            const Dual<2> bottom = metal::abs(face[1].value) < bore ? -reached(bore) : Dual<2>();
+            const Dual<2> from_end = half_extent.x * drawn + face[0] * (facing.x * metal::copysign(1.0F, bevel));
+            const float slant = metal::tan(metal::abs(bevel));
             const auto sheared = [&]() __attribute__((always_inline)) -> Section {
-                const Dual<2> from_end = half_extent.x * drawn + face[0] * metal::copysign(1.0F, bevel);
-                const Dual<2> plane = from_end / metal::tan(metal::abs(bevel)) - radius;
+                const Dual<2> plane = from_end / slant - radius;
                 const Dual<2> opening = length(face[1], plane);
-                const Dual<2> hollow = over_bore ? shape_coverage(opening - bore) : Dual<2>();
+                const Dual<2> hollow = bore > 0.0F ? shape_coverage(opening - bore) : Dual<2>();
                 const float inset = metal::max(plane.value - bottom.value, 0.0F);
                 const float lost = hollow.value * safe_div(inset * inset, inset * inset + bore * bore);
                 return {mix(min(plane, crown), bottom, hollow), plane.value < 0.0F ? opening - radius : edge, 1.0F - lost};
             };
-            return pieced && lying > 0.0F && metal::abs(bevel) > 0.0F ? sheared() : Section{lying > 0.0F ? crown : bottom, edge, 1.0F};
+            return pieced && lying > 0.0F && slant > 0.0F && from_end.value < 2.0F * radius * slant ? sheared() : Section{lying > 0.0F ? crown : bottom, edge, 1.0F};
         };
         const Section extent = round ? arched() : Section{};
-        const Dual<2> front = extent.surface;
 
         // --- [PATH_OF_THE_KNIFE]
 
@@ -178,7 +178,8 @@ struct Wood_cut {
         const bool rolled = match == material_match_slip && metal::abs(arc * distance - 1.0F) < centered;
         const float clipped = leafed() ? leaves.pitch.y : pieced ? 2.0F * half_extent.y : 0.0F;
         const Dual<2> along = local[1] + (place.y + (rolled ? piece.order * clipped : 0.0F));
-        const Dual<2> depth = (own[2] + front + level.without_unresolved_variance()) * side - (rolled ? 0.0F : piece.depth(feed, kerf, side)) - along * (closed ? 0.0F : feed * arc / math_tau);
+        const Dual<2> depth =
+            (own[2] + extent.surface + level.without_unresolved_variance()) * side - (rolled ? 0.0F : piece.depth(feed, kerf, side)) - along * (closed ? 0.0F : feed * arc / math_tau);
         const float turned = along.value * curve;
         const float2 onward = bearing(-turned);
         const float2 outward(-onward.y, onward.x);
@@ -196,7 +197,7 @@ struct Wood_cut {
         const Wood_cut flat{{{{local[0] * lean.x - path[1] * lean.y + place.x, seated[0], seated[1]}}}, log, within.outward};
         const auto rounded = [&]() __attribute__((always_inline)) -> Wood_cut {
             const float seen = frequency_clamp(held.site.footprint() * growth / (2.0F * radius));
-            const Dual<2> rise = (front / growth - radius) * seen + unresolved_slopes(plane_axis(within, float2(0.0F, 1.0F)), 1.0F, seen);
+            const Dual<2> rise = (extent.surface / growth - radius) * seen + unresolved_slopes(plane_axis(within, float2(0.0F, 1.0F)), 1.0F, seen);
             return with<&Wood_cut::rise, &Wood_cut::beyond, &Wood_cut::visibility>(flat, rise, extent.edge / growth, extent.visibility);
         };
         return round ? rounded() : flat;
@@ -208,7 +209,9 @@ struct Wood_cut {
     const Surface_state flat = held.with<&Surface_state::stock, &Surface_state::element>(sawn.location(), sawn.log);
     const auto rounded = [&]() __attribute__((always_inline)) {
         const auto parted = with<&shading_surface_properties::opacity>(held.surface, held.surface.opacity * shape_coverage(sawn.beyond).value);
-        return flat.with<&Surface_state::surface, &Surface_state::edge, &Surface_state::contact, &Surface_state::local_visibility>(parted, max(held.edge, sawn.beyond), metal::max(held.gap.value - sawn.beyond.value, 0.0F), held.local_visibility * sawn.visibility)
+        return flat
+            .with<&Surface_state::surface, &Surface_state::edge, &Surface_state::contact, &Surface_state::local_visibility>(
+                parted, max(held.edge, sawn.beyond), metal::max(held.gap.value - sawn.beyond.value, 0.0F), held.local_visibility * sawn.visibility)
             .raised(sawn.rise);
     };
     return radius > 0.0F ? rounded() : flat;
