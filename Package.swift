@@ -415,7 +415,7 @@ let layouts: [Target] = [
             "camera/lens.json", "camera/lens.metal", "camera/motion_blur.metal", "camera/point_spread.metal", "camera/sensors.json", "camera/sensors.metal", "camera/vignetting.metal", "color/blue_noise.metal",
             "color/chroma_subsampling.metal", "color/dither.metal", "color/gain_maps.metal", "color/layers.metal", "color/matching.metal", "color/program.metal", "film/burn.json", "film/burn.metal",
             "film/damage.json", "film/damage.metal", "film/emulsions.json", "film/emulsions.metal", "film/frame.json", "film/grain.metal", "film/light_leaks.json", "film/light_leaks.metal",
-            "film/stocks.json", "filters/antialiasing.metal", "filters/blur.metal", "filters/convolution.metal", "filters/debanding.metal", "filters/deconvolution.metal",
+            "film/stocks.json", "filters/antialiasing.metal", "filters/blur.metal", "filters/convolution.metal", "filters/debanding.metal",
             "filters/distance_transform.metal", "filters/downsampling.metal", "filters/edges.metal", "filters/guided.metal", "filters/local_tone.metal", "filters/morphology.metal",
             "filters/neural_network.metal", "filters/repair.metal", "filters/restoration.metal", "filters/sharpening.metal", "masks/foreground.metal", "masks/keying.metal", "masks/selection.metal",
             "masks/sky_segmentation.metal", "painting/brush.metal", "painting/glyphs.metal", "painting/hatching.metal", "painting/kuwahara.metal", "painting/mosaics.metal", "painting/paint.json",
@@ -430,7 +430,7 @@ let layouts: [Target] = [
             "pixel_format.m", "analysis/differences.cpp", "analysis/lighting.cpp", "analysis/measurement.cpp", "analysis/motion_layers.cpp", "analysis/optical_flow.cpp", "analysis/sorting.cpp",
             "analysis/stripes.cpp", "analysis/structure_tensor.cpp", "camera/defocus.cpp", "camera/flares.cpp", "camera/glare.cpp", "camera/motion_blur.cpp", "camera/point_spread.cpp",
             "camera/sensors.cpp", "color/blue_noise.cpp", "color/dither.cpp", "color/layers.cpp", "color/matching.cpp", "film/burn.cpp", "film/photograph.cpp", "filters/blur.cpp",
-            "filters/convolution.cpp", "filters/deconvolution.cpp", "filters/distance_transform.cpp", "filters/guided.cpp", "filters/local_tone.cpp", "filters/repair.cpp", "filters/restoration.cpp",
+            "filters/convolution.cpp", "filters/distance_transform.cpp", "filters/guided.cpp", "filters/local_tone.cpp", "filters/repair.cpp", "filters/restoration.cpp",
             "masks/foreground.cpp", "masks/selection.cpp", "masks/sky_segmentation.cpp", "painting/glyphs.cpp", "painting/hatching.cpp", "painting/kuwahara.cpp", "painting/mosaics.cpp", "painting/paint.cpp",
             "painting/stippling.cpp", "print/copying.cpp", "print/proof.cpp", "relief/erosion.cpp", "relief/measurement.cpp", "relief/padding.cpp", "relighting.cpp", "video/codecs.cpp",
             "video/glitch.cpp", "video/playback.cpp", "warping/meshes.cpp", "warping/pixel_sort.cpp", "warping/resampling.cpp", "warping/strokes.cpp"
