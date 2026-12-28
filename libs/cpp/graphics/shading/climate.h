@@ -1,0 +1,164 @@
+#pragma once
+
+#include "parameter.h"
+#include "primitives.h"
+#include "weather.h"
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+extern "C" {
+#endif
+
+// --- [PLACE]
+
+typedef struct shading_climate {
+    float latitude PARAMETER(parameter_unit_radian, -1.5707963F, 1.5707963F, "Latitude, below 0 south of the equator");
+    float elevation PARAMETER(parameter_unit_meter, -500.0F, 9000.0F, "Height above sea level");
+    float temperature PARAMETER(parameter_unit_kelvin, 220.0F, 320.0F, "Mean of the year");
+    float temperature_season PARAMETER(parameter_unit_kelvin, -5.0F, 40.0F, "Midsummer over that mean") USUAL(1.0F, 15.0F);
+    float temperature_day PARAMETER(parameter_unit_kelvin, 0.0F, 20.0F, "Half the way from the coldest hour of a day to the warmest, mean of the year") USUAL(2.0F, 8.0F);
+    float temperature_spread PARAMETER(parameter_unit_kelvin, 0.1F, 20.0F, "Deviation of a day from its season, which decides how often it freezes and thaws") USUAL(2.0F, 5.0F);
+    float humidity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Relative humidity, mean of the year") USUAL(0.25F, 0.9F);
+    float humidity_season PARAMETER(parameter_unit_one, -0.5F, 0.5F, "Midsummer over that mean, below 0 where summers are dry") USUAL(-0.2F, 0.1F);
+    float rain PARAMETER(parameter_unit_meter, 0.0F, 12.0F, "Depth of water that falls in a year, snow melted. 0 in a room") USUAL(0.05F, 2.5F);
+    float rain_season PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Midsummer over the mean, as a share of it. -1 for dry summers");
+    float rain_days PARAMETER(parameter_unit_one, 0.0F, 366.0F, "Days a year that bring 1 mm or more, each taken as one storm") USUAL(10.0F, 200.0F);
+    float rain_rate PARAMETER(parameter_unit_millimeter_per_hour, 0.01F, 500.0F, "Mean rate while it rains. The rain of a year over it gives the hours of rain") USUAL(0.8F, 5.0F);
+    float rain_wind PARAMETER(parameter_unit_meter_per_second, 0.0F, 50.0F, "Mean speed of the wind 10 m above the ground while it rains") USUAL(1.0F, 10.0F);
+    float rain_bearing PARAMETER(parameter_unit_radian, -6.2831853F, 6.2831853F, "Where that wind comes from, clockwise from north, which decides the wall that gets wet and the side snow drifts to");
+    float rain_constancy PARAMETER(parameter_unit_one, 0.0F, 0.5F, "How far it keeps to that bearing, 0 from every side alike") USUAL(0.1F, 0.4F);
+    float sunshine PARAMETER(parameter_unit_one, 0.0F, 8784.0F, "Hours of bright sunshine in a year") USUAL(1200.0F, 3600.0F);
+    float sunshine_season PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Midsummer over the mean, as a share of it");
+    float daylight PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the open light that reaches the place: 1 outdoors, 0.17 beside a window, 0.0017 in a gallery");
+    float filtered PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the ultraviolet kept from it, near half by window glass and all by a museum's filter");
+    float wind PARAMETER(parameter_unit_meter_per_second, 0.0F, 50.0F, "Mean speed of the year 10 m above the ground, or of the air of a room") USUAL(1.0F, 8.0F);
+    float roughness PARAMETER(parameter_unit_meter, 0.00001F, 10.0F, "Height at which the mean wind ends. 0.0002 over open water, 0.03 over grass, 1 in a town") USUAL(0.0002F, 1.0F);
+    float haze PARAMETER(parameter_unit_one, 0.0F, 5.0F, "Optical depth of the particles over the place at 550 nm, mean of the year") USUAL(0.05F, 0.6F);
+    float haze_season PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Midsummer over the mean, as a share of it");
+    float dust PARAMETER(parameter_unit_milligram_per_square_meter_day, 0.0F, 100000.0F, "Dust that settles in a day on a level face") USUAL(1.0F, 400.0F);
+    float sulfur PARAMETER(parameter_unit_milligram_per_square_meter_day, 0.0F, 300.0F, "Sulfur dioxide that settles, mean over the life of what stands there") USUAL(0.7F, 150.4F);
+    float chloride PARAMETER(parameter_unit_milligram_per_square_meter_day, 0.0F, 1500.0F, "Sea salt chloride that settles") USUAL(0.4F, 760.5F);
+} shading_climate;
+
+// --- [YEAR]
+
+typedef struct shading_climate_light {
+    float beam MEANING("Light straight from the sun in a year on a face that always turns to it, in J/m2");
+    packed_float2 toward MEANING("The same light times the way it comes from, to the north and up");
+    packed_float3 across MEANING("Times the products of that way: north twice, north and up, up twice");
+    float sky MEANING("Light of the sky on a level face");
+    float ground MEANING("Light the ground sends up");
+} shading_climate_light;
+
+typedef struct shading_climate_year {
+    shading_climate_light light;
+    float drying MEANING("Meters of water moving air alone takes from a wet face");
+    float drying_light MEANING("Meters more for each J/m2 of light on the face");
+    float drying_sky MEANING("Meters less where the face radiates to the whole sky");
+    float drying_season MEANING("Midsummer over the mean of an upright face, as a share of it");
+    float frosts MEANING("Days that freeze and thaw");
+    float wet MEANING("Share of the year with humidity over 0.8 and no frost, when the air alone keeps a face wet");
+    float snow MEANING("Share of the water that falls as snow");
+} shading_climate_year;
+
+typedef struct shading_climate_storm {
+    shading_weather_wind wind;
+    shading_weather_precipitation fall;
+    float seconds MEANING("How long it lasts");
+} shading_climate_storm;
+
+static_assert(sizeof(shading_climate) == 104U && alignof(shading_climate) == 4U && __builtin_offsetof(shading_climate, sunshine) == 60U);
+static_assert(sizeof(shading_climate_light) == 32U && sizeof(shading_climate_year) == 60U && sizeof(shading_climate_storm) == 56U);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [AIR]
+
+static inline float shading_climate_vapor_pressure(const float temperature) {
+    const float over = temperature - 273.15F;
+    return 610.94F * __builtin_expf(17.625F * over / (over + 243.04F));
+}
+
+static inline float shading_climate_dew_point(const float temperature, const float humidity) {
+    const float over = temperature - 273.15F;
+    const float driest = 0.001F;
+    const float level = __builtin_logf(humidity > driest ? humidity : driest) + 17.625F * over / (over + 243.04F);
+    return 273.15F + 243.04F * level / (17.625F - level);
+}
+
+static inline float shading_climate_pressure(const float elevation) { return 101300.0F * __builtin_powf(1.0F - 0.0065F * elevation / 293.0F, 5.26F); }
+
+static inline float shading_climate_evaporation(const float temperature, const float deficit, const float pressure, const float wind, const float absorbed) {
+    const float over = temperature - 35.85F;
+    const float slope = 4098.0F * shading_climate_vapor_pressure(temperature) / (over * over);
+    const float balance = 0.000665F * pressure;
+    const float warmed = 4.08e-10F * slope * absorbed;
+    const float carried = 3.03e-11F * balance * (1.0F + 0.536F * wind) * deficit;
+    return (warmed + carried) / (slope + balance);
+}
+
+// --- [FACES]
+
+static inline float shading_climate_light_on(const shading_climate_light light, const packed_float3 normal) {
+    const float north = normal.x;
+    const float up = normal.y;
+    const float east = normal.z;
+    const float straight = light.toward.x * north + light.toward.y * up;
+    const float sideways = light.beam - light.across.x - light.across.z;
+    const float squared = light.across.x * north * north + 2.0F * light.across.y * north * up + light.across.z * up * up + sideways * east * east;
+    const float struck = 0.25F * light.beam + 0.5F * straight + 0.15625F * (3.0F * squared - light.beam);
+    return (struck > 0.0F ? struck : 0.0F) + 0.5F * (light.sky * (1.0F + up) + light.ground * (1.0F - up));
+}
+
+static inline float shading_climate_drying_on(const shading_climate_year year, const packed_float3 normal) {
+    const float warmed = year.drying_light * shading_climate_light_on(year.light, normal) - 0.5F * year.drying_sky * (1.0F + normal.y);
+    return year.drying + (warmed > 0.0F ? warmed : 0.0F);
+}
+
+static inline float shading_climate_rain_on(const shading_climate climate, const packed_float3 normal, const float height) {
+    const float least = 0.01F;
+    const float rate = climate.rain_rate > least ? climate.rain_rate : least;
+    const shading_weather_wind wind = {.velocity = {climate.rain_wind, 0.0F, 0.0F}, .roughness = climate.roughness};
+    const float slant = 0.2222222F * shading_weather_wind_at(wind, height).x * __builtin_powf(rate, -0.1111111F);
+    const float level = __builtin_sqrtf(normal.x * normal.x + normal.z * normal.z);
+    const float reach = slant * level;
+    const float inside = normal.y / (reach > 0.0F ? reach : 1.0F);
+    const float turned = inside < 1.0F ? __builtin_acosf(inside > -1.0F ? -inside : 1.0F) : 3.1415927F;
+    const float sine = __builtin_sinf(turned);
+    const float even = (normal.y * turned + reach * sine) * 0.3183099F;
+    const float facing = (normal.x * __builtin_cosf(climate.rain_bearing) + normal.z * __builtin_sinf(climate.rain_bearing)) / (level > 0.0F ? level : 1.0F);
+    const float driven = climate.rain_constancy * facing * 0.3183099F * (2.0F * normal.y * sine + reach * (turned + sine * __builtin_cosf(turned)));
+    const float arriving = reach > 0.0F ? even + driven : normal.y;
+    return climate.rain * (arriving > 0.0F ? arriving : 0.0F);
+}
+
+// --- [STORMS]
+
+static inline shading_climate_storm shading_climate_storm_of(const shading_climate climate, const uint32_t seed) {
+    const float depth = climate.rain_days > 0.0F ? climate.rain / climate.rain_days : 0.0F;
+    const float hour = 3600.0F;
+    const shading_climate_storm storm = {
+        .wind =
+            {.velocity = {-climate.rain_wind * __builtin_cosf(climate.rain_bearing), 0.0F, -climate.rain_wind * __builtin_sinf(climate.rain_bearing)},
+                .roughness = climate.roughness,
+                .gustiness = 0.2F,
+                .gust_length = 20.0F,
+                .gust_life = 10.0F,
+                .seed = seed},
+        .fall = {.rate = climate.rain_rate, .frozen = 0.0F, .temperature = 258.0F, .mist = 0.0F, .seed = seed},
+        .seconds = climate.rain_rate > 0.0F ? depth * 1000.0F / climate.rain_rate * hour : 0.0F
+    };
+    return storm;
+}
+
+#ifndef __METAL_VERSION__
+
+[[gnu::nothrow]] MEANING("What a year brings to a place, summed over its months: light from every side, how fast water dries, frosts and wet hours") shading_climate_year
+    shading_climate_year_of(const shading_climate* _Nonnull climate);
+
+#endif
+
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+}
+#endif

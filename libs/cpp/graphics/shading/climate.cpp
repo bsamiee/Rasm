@@ -1,0 +1,178 @@
+#include "climate.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <functional>
+#include <numbers>
+#include <ranges>
+
+namespace {
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr auto months = 12UZ;
+constexpr auto month_days = 365.25 / months;
+constexpr auto day_seconds = 86400.0;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Sums {
+    double beam{};
+    double north{};
+    double up{};
+    double north_north{};
+    double north_up{};
+    double up_up{};
+    double sky{};
+    double level{};
+    double drying{};
+    double warming{};
+    double cooling{};
+    double frosts{};
+    double wet{};
+    double rain{};
+    double snow{};
+
+    friend auto operator+(const Sums& a, const Sums& b) -> Sums {
+        return {
+            .beam = a.beam + b.beam,
+            .north = a.north + b.north,
+            .up = a.up + b.up,
+            .north_north = a.north_north + b.north_north,
+            .north_up = a.north_up + b.north_up,
+            .up_up = a.up_up + b.up_up,
+            .sky = a.sky + b.sky,
+            .level = a.level + b.level,
+            .drying = a.drying + b.drying,
+            .warming = a.warming + b.warming,
+            .cooling = a.cooling + b.cooling,
+            .frosts = a.frosts + b.frosts,
+            .wet = a.wet + b.wet,
+            .rain = a.rain + b.rain,
+            .snow = a.snow + b.snow
+        };
+    }
+
+    auto light(double turned) const -> shading_climate_light {
+        constexpr auto reflected = 0.2;
+        const auto held = [](double value) static { return static_cast<float>(value); };
+        return {
+            .beam = held(beam), .toward = {held(turned * north), held(up)}, .across = {held(north_north), held(turned * north_up), held(up_up)}, .sky = held(sky), .ground = held(reflected * level)
+        };
+    }
+
+    auto upright() const -> double { return drying + std::max((warming * upright_light() - 0.5 * cooling), 0.0); }
+
+private:
+    auto upright_light() const -> double {
+        constexpr std::array around{packed_float3{1.0F, 0.0F, 0.0F}, packed_float3{0.0F, 0.0F, 1.0F}, packed_float3{-1.0F, 0.0F, 0.0F}, packed_float3{0.0F, 0.0F, -1.0F}};
+        const auto lit = light(1.0);
+        const auto sum = std::ranges::fold_left(around, 0.0, [&](double total, const packed_float3& normal) { return total + double{shading_climate_light_on(lit, normal)}; });
+        return level > 0.0 ? sum / (static_cast<double>(around.size()) * level) : 0.0;
+    }
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto below(double level) -> double { return 0.5 * std::erfc(-level / std::numbers::sqrt2); }
+
+auto swing(std::size_t month, double warmest) -> double { return std::cos(2.0 * std::numbers::pi * (static_cast<double>(month) + 0.5 - warmest) / months); }
+
+auto month_of(const shading_climate& climate, std::size_t month) -> Sums {
+    constexpr auto hottest = 6.9;
+    constexpr auto brightest = 6.5;
+    constexpr auto between_hours = 0.16;
+    constexpr auto thawing = 4.0;
+    constexpr auto freezing = 273.15;
+    constexpr auto night_share = 0.6;
+    constexpr auto parts = 24UZ;
+    constexpr auto solar = 1361.0;
+    constexpr auto absorbed_share = 0.6;
+    const auto warm = swing(month, hottest);
+    const auto bright = swing(month, brightest);
+
+    // --- [LIGHT]
+
+    const auto latitude = std::abs(double{climate.latitude});
+    const auto turn = 2.0 * std::numbers::pi * (static_cast<double>(month) + 0.5) / months;
+    const auto declination = 0.409 * std::sin(turn - 1.39);
+    const auto sunset = std::acos(std::clamp(-std::tan(latitude) * std::tan(declination), -1.0, 1.0));
+    const auto rise = std::sin(latitude) * std::sin(declination);
+    const auto reach = std::cos(latitude) * std::cos(declination);
+    const auto above = solar * day_seconds / std::numbers::pi * (1.0 + 0.033 * std::cos(turn)) * (sunset * rise + reach * std::sin(sunset));
+    const auto hours = 24.0 / std::numbers::pi * sunset;
+    const auto shining = hours > 0.0 ? std::clamp(double{climate.sunshine} / months * (1.0 + double{climate.sunshine_season} * bright) / (month_days * hours), 0.0, 1.0) : 0.0;
+    const auto clearness = 0.25 + 0.5 * shining;
+    const auto level = clearness * above * double{climate.daylight};
+    const auto scattered = std::clamp(1.39 + clearness * (-4.027 + clearness * (5.531 - 3.108 * clearness)), 0.1, 1.0);
+    const auto path = std::views::indices(parts) | std::views::transform([&](std::size_t part) {
+        const auto hour = sunset * (2.0 * (static_cast<double>(part) + 0.5) / parts - 1.0);
+        return std::array{std::cos(latitude) * std::sin(declination) - std::sin(latitude) * std::cos(declination) * std::cos(hour), std::max(rise + reach * std::cos(hour), 0.0)};
+    });
+    const auto raised = std::ranges::fold_left(path, 0.0, [](double sum, const std::array<double, 2>& way) static { return sum + way[1]; });
+    const auto share = raised > 0.0 ? (1.0 - scattered) * level * month_days / raised : 0.0;
+    const auto lit = std::ranges::fold_left(path, Sums{}, [&](const Sums& sum, const std::array<double, 2>& way) {
+        const auto [north, up] = way;
+        return sum + Sums{.beam = share, .north = share * north, .up = share * up, .north_north = share * north * north, .north_up = share * north * up, .up_up = share * up * up};
+    });
+
+    // --- [AIR]
+
+    const auto temperature = double{climate.temperature} + double{climate.temperature_season} * warm;
+    const auto humidity = std::clamp(double{climate.humidity} + double{climate.humidity_season} * bright, 0.0, 1.0);
+    const auto range = double{climate.temperature_day} * std::max(1.0 + night_share * double{climate.sunshine_season} * bright, 0.0);
+    const auto vapor = [](double kelvin) static { return double{shading_climate_vapor_pressure(static_cast<float>(kelvin))}; };
+    const auto held = humidity * vapor(temperature);
+    const auto deficit = 0.5 * (vapor(temperature + range) + vapor(temperature - range)) - held;
+    const auto pressure = shading_climate_pressure(climate.elevation);
+    const shading_weather_wind wind{.velocity = {climate.wind, 0.0F, 0.0F}, .roughness = climate.roughness};
+    const auto passing = shading_weather_wind_at(wind, 2.0F).x;
+    const auto dried = [&](double missing, double absorbed) {
+        return month_days * day_seconds * double{shading_climate_evaporation(static_cast<float>(temperature), static_cast<float>(missing), pressure, passing, static_cast<float>(absorbed))};
+    };
+    const auto open = above > 0.0 && climate.sunshine > 0.0F ? 1.8 * clearness - 0.35 : 0.0;
+    const auto radiated = 5.67e-8 * std::pow(temperature, 4.0) * (0.34 - 0.14 * std::sqrt(0.001 * held)) * open;
+
+    // --- [DAYS]
+
+    const auto frozen = [&](double furthest) { return below((freezing - temperature - furthest) / double{climate.temperature_spread}); };
+    const auto fallen = std::max(1.0 + double{climate.rain_season} * bright, 0.0);
+    return lit
+           + Sums{
+               .sky = scattered * level * month_days,
+               .level = level * month_days,
+               .drying = dried(std::max(deficit, 0.0), 0.0),
+               .warming = dried(0.0, absorbed_share * level / day_seconds),
+               .cooling = dried(0.0, radiated),
+               .frosts = month_days * std::max(frozen(-range) - frozen(range), 0.0),
+               .wet = (1.0 - below((0.8 - humidity) / between_hours)) * below((temperature - freezing) / thawing) / months,
+               .rain = fallen,
+               .snow = fallen * frozen(-1.0)
+           };
+}
+
+}
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+shading_climate_year shading_climate_year_of(const shading_climate* const climate) {
+    constexpr auto midwinter = 0UZ;
+    constexpr auto midsummer = months / 2U;
+    const auto in = [climate](std::size_t month) { return month_of(*climate, month); };
+    const auto sum = std::ranges::fold_left(std::views::indices(months) | std::views::transform(in), Sums{}, std::plus{});
+    const auto summer = in(midsummer).upright();
+    const auto winter = in(midwinter).upright();
+    const auto held = [](double value) static { return static_cast<float>(value); };
+    return {
+        .light = sum.light(climate->latitude < 0.0F ? -1.0 : 1.0),
+        .drying = held(sum.drying),
+        .drying_light = held(sum.level > 0.0 ? sum.warming / sum.level : 0.0),
+        .drying_sky = held(sum.cooling),
+        .drying_season = held(summer + winter > 0.0 ? (summer - winter) / (summer + winter) : 0.0),
+        .frosts = held(sum.frosts),
+        .wet = held(sum.wet),
+        .snow = held(sum.rain > 0.0 ? sum.snow / sum.rain : 0.0)
+    };
+}
