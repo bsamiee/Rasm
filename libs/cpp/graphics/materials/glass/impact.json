@@ -1,15 +1,15 @@
 {
-    "field_crack_star": {
-        "stone": { "unevenness": 0.75, "straying": 0.45, "forks": 3, "forking": 0.11, "fork_angle": 0.55, "first": 0.014, "growth": 1.75, "concentric": 0.7, "reach": 0.16, "chord": 0.85, "arc": 1.5, "drift": 0.5, "stepping": 0.03 },
+    "field_star_crack": {
+        "stone": { "source": "Forks of 32.4 degrees as in a bent strip, NIST SP 960-16e3 table 4.1. The rest is chosen", "unevenness": 0.75, "straying": 0.45, "forks": 3, "forking": 0.11, "fork_angle": 0.565, "first": 0.014, "growth": 1.75, "concentric": 0.7, "reach": 0.16, "chord": 0.85, "arc": 1.5, "drift": 0.5, "stepping": 0.03 },
         "hammer": { "base": "stone", "unevenness": 0.65, "forking": 0.16, "first": 0.022, "growth": 1.55, "concentric": 0.85, "reach": 0.26, "chord": 0.8, "arc": 2.2, "drift": 0.4, "stepping": 0.02, "source": "Chosen for a blunt head that cracks a wider ring than a stone" },
-        "bullet": { "unevenness": 0.85, "straying": 0.3, "forks": 1, "forking": 0.03, "fork_angle": 0.45, "first": 0.005, "growth": 1.42, "concentric": 0.95, "reach": 0.045, "chord": 0.7, "arc": 1.2, "drift": 0.6, "stepping": 0.03 },
-        "laminated": { "unevenness": 0.75, "straying": 0.4, "forks": 3, "forking": 0.05, "fork_angle": 0.45, "first": 0.006, "growth": 1.38, "concentric": 1.0, "reach": 0.22, "chord": 0.8, "arc": 1.8, "drift": 0.6, "stepping": 0.03 },
-        "toughened": { "unevenness": 0.9, "straying": 0.5, "forks": 4, "forking": 0.007, "fork_angle": 0.6, "first": 0.006, "growth": 1.5, "concentric": 0.8, "reach": 0.3, "chord": 0.6, "arc": 0.8, "drift": 0.3, "stepping": 0.05 },
-        "chip": { "unevenness": 0.55, "straying": 0.5, "forks": 1, "forking": 0.012, "fork_angle": 0.5, "first": 0.004, "growth": 2.0, "concentric": 0.0, "reach": 0.02 }
+        "bullet": { "unevenness": 0.85, "straying": 0.3, "forks": 1, "forking": 0.03, "fork_angle": 0.565, "first": 0.005, "growth": 1.42, "concentric": 0.95, "reach": 0.045, "chord": 0.7, "arc": 1.2, "drift": 0.6, "stepping": 0.03 },
+        "laminated": { "unevenness": 0.75, "straying": 0.4, "forks": 3, "forking": 0.05, "fork_angle": 0.565, "first": 0.006, "growth": 1.38, "concentric": 1.0, "reach": 0.22, "chord": 0.8, "arc": 1.8, "drift": 0.6, "stepping": 0.03 },
+        "toughened": { "source": "NIST SP 960-16e3 table 4.1 has forks of 111 degrees, wider than a branch leaves its crack here. The rest is chosen", "unevenness": 0.9, "straying": 0.5, "forks": 4, "forking": 0.007, "fork_angle": 1.45, "first": 0.006, "growth": 1.5, "concentric": 0.8, "reach": 0.3, "chord": 0.6, "arc": 0.8, "drift": 0.3, "stepping": 0.05 },
+        "chip": { "unevenness": 0.55, "straying": 0.5, "forks": 1, "forking": 0.012, "fork_angle": 0.565, "first": 0.004, "growth": 2.0, "concentric": 0.0, "reach": 0.02 }
     },
     "material_glass_blow": {
-        "stone": { "cracks": { "base": "stone", "center": [0.15, 0.15], "radials": 9 }, "hole": 0.006, "spall": 0.015, "depth": 0.8, "crushed": 0.0015, "haired": 0.05, "dropped": 0.12 },
-        "hammer": { "cracks": { "base": "hammer", "center": [0.15, 0.15], "radials": 13 }, "hole": 0.016, "crater": 0.02, "spall": 0.03, "depth": 0.7, "crushed": 0.009, "haired": 0.07, "dropped": 0.35 },
+        "stone": { "cracks": { "base": "stone", "center": [0.15, 0.15], "radials": 16 }, "hole": 0.006, "spall": 0.015, "depth": 0.8, "crushed": 0.0015, "haired": 0.05, "dropped": 0.12 },
+        "hammer": { "cracks": { "base": "hammer", "center": [0.15, 0.15], "radials": 22 }, "hole": 0.016, "crater": 0.02, "spall": 0.03, "depth": 0.7, "crushed": 0.009, "haired": 0.07, "dropped": 0.35 },
         "bullet": { "cracks": { "base": "bullet", "center": [0.15, 0.15], "radials": 26, "length": 0.055 }, "hole": 0.0027, "spall": 0.011, "depth": 0.9, "crushed": 0.005, "haired": 0.02, "dropped": 0.08 },
         "chip": { "cracks": { "base": "chip", "center": [0.15, 0.15], "radials": 6, "length": 0.02 }, "crater": 0.0016, "depth": 0.45, "crushed": 0.0008 }
     },
@@ -29,7 +29,7 @@
             "share": 0.12,
             "scatter": 0.7,
             "seed": 1,
-            "source": "3 to 11 radial cracks between 15 and 120 m/s, running to the edge below 65 m/s, Vandenberghe, Vermorel and Villermaux, Phys. Rev. Lett. 110, 174302 (2013). Forks, tilt and roughness are chosen"
+            "source": "Radial cracks grow with the root of the speed and the cube root of the thickness, Vandenberghe, Vermorel and Villermaux, Phys. Rev. Lett. 110, 174302 (2013), which gives 24 at 5 m/s through 4 mm. Their glass was 0.15 mm thick, so the count is chosen. Forks, tilt and roughness are chosen"
         },
         "second_blow": {
             "base": "stone",

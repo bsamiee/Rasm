@@ -2,7 +2,7 @@
 
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/strands.h"
-#include "graphics/shading/fields/crack_star.h"
+#include "graphics/shading/fields/star_crack.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
@@ -28,7 +28,7 @@ enum { material_impact_plies = 3 };
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct material_glass_blow {
-    field_crack_star cracks MEANING("Place of the blow and the cracks that run out from it, as a hammer and a stone break one pane in two ways");
+    field_star_crack cracks MEANING("Place of the blow and the cracks that run out from it, as a hammer and a stone break one pane in two ways");
     float hole PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Radius of what it knocked right through") USUAL(0.0F, 0.02F);
     float crater PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Radius of the shell it flaked off the near face") USUAL(0.0F, 0.02F);
     float spall PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Radius of the shell it flaked off the far face") USUAL(0.0F, 0.03F);
@@ -247,7 +247,7 @@ static inline auto either(const Dual<2> a, const Dual<2> b) -> Dual<2> { return 
     const Steps<field_rows_limit> landed(blows.count);
     const auto placed = [&](const uint index) {
         const material_glass_blow blow = blows.first[index];
-        return with<&material_glass_blow::cracks>(blow, with<&field_crack_star::center>(blow.cracks, packed_float2(float2(blow.cracks.center) + pane.strayed)));
+        return with<&material_glass_blow::cracks>(blow, with<&field_star_crack::center>(blow.cracks, packed_float2(float2(blow.cracks.center) + pane.strayed)));
     };
     const auto split = [&](const uint sheet, const Broken_glass start) {
         const uint field = branch(branch(seed, sheet), 10U);

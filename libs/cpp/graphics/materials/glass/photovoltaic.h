@@ -7,7 +7,7 @@
 #include "graphics/materials/structure/crystals.h"
 #include "graphics/materials/structure/solids.h"
 #include "graphics/shading/color/spectra.h"
-#include "graphics/shading/fields/crack_star.h"
+#include "graphics/shading/fields/star_crack.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
@@ -61,7 +61,7 @@ typedef struct material_module_frame {
 
 typedef struct material_module_wear {
     float cracked PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the cells with cracks through the wafer");
-    field_crack_star cracks MEANING("Cracks a load on the glass sent through a wafer, its place counted from where it met the cell");
+    field_star_crack cracks MEANING("Cracks a load on the glass sent through a wafer, its place counted from where it met the cell");
     float opening PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Width such a crack shows") USUAL(0.00002F, 0.0002F);
     packed_float3 stain COLOR("Share of light silver keeps where a snail trail runs, linear Rec.709");
     float trail PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Distance from a crack or the edge of a cell over which the silver turned brown, 0 for none") USUAL(0.0025F, 0.0045F);

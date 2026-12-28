@@ -14,19 +14,20 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { field_crack_forks = 4, field_crack_radials = 128 };
+enum { field_star_crack_forks = 4, field_star_crack_radials = 128 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct field_crack_star {
+typedef struct field_star_crack {
     packed_float2 center PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Place of the blow, from the middle of the piece where the surface is laid in pieces");
-    uint32_t radials PARAMETER(parameter_unit_one, 0, field_crack_radials, "Cracks that run out from it, more for a faster blow and a thicker plate") USUAL(3U, 40U);
+    uint32_t radials PARAMETER(parameter_unit_one, 0, field_star_crack_radials, "Cracks that run out from it, more for a faster blow and a thicker plate") USUAL(3U, 40U);
     float length PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Median length of those cracks, 0 for cracks that run to the edge") USUAL(0.0F, 0.5F);
     float unevenness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Departure of a crack from its place over the distance to the next, and of its length from the median") USUAL(0.3F, 0.9F);
     float straying PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Wander of a radial crack over the room its neighbors leave it") USUAL(0.0F, 0.6F);
-    uint32_t forks PARAMETER(parameter_unit_one, 0, field_crack_forks, "Times a radial crack can fork on its way out");
+    uint32_t forks PARAMETER(parameter_unit_one, 0, field_star_crack_forks, "Times a radial crack can fork on its way out");
     float forking PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between neighbors at which a crack forks, 0 for none") USUAL(0.02F, 0.3F);
-    float fork_angle PARAMETER(parameter_unit_radian, 0.0F, 1.2F, "Angle a branch leaves its crack at") USUAL(0.35F, 0.8F);
+    float fork_angle PARAMETER(parameter_unit_radian, 0.0F, 1.45F, "Angle a branch leaves its crack at, 0.57 where a blow bent the plate and wider the more evenly it was strained")
+        USUAL(0.35F, 1.45F);
     float first PARAMETER(parameter_unit_meter, 0.0001F, 10.0F, "Radius of the innermost concentric crack") USUAL(0.003F, 0.05F);
     float growth PARAMETER(parameter_unit_one, 1.05F, 10.0F, "Radius of each concentric crack over the one inside it") USUAL(1.3F, 2.2F);
     float concentric PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the shards beside the blow a concentric crack crosses") USUAL(0.2F, 0.9F);
@@ -64,7 +65,7 @@ private:
 
 public:
 #endif
-} field_crack_star;
+} field_star_crack;
 
 #ifdef __METAL_VERSION__
 
@@ -159,13 +160,13 @@ struct Crack_place {
 
 // --- [RADIAL_CRACKS]
 
-inline auto field_crack_star::octaves(const Dual<2> distance) const -> Dual<2> { return log(max(distance, first) / first) / metal::log(growth); }
+inline auto field_star_crack::octaves(const Dual<2> distance) const -> Dual<2> { return log(max(distance, first) / first) / metal::log(growth); }
 
-inline auto field_crack_star::facing(const Dual<2> aside) const -> Dual<2> { return radials > 2U ? mix(Dual<2>(1.0F), max(cospi(aside * 2.0F), 0.5F), chord) : Dual<2>(1.0F); }
+inline auto field_star_crack::facing(const Dual<2> aside) const -> Dual<2> { return radials > 2U ? mix(Dual<2>(1.0F), max(cospi(aside * 2.0F), 0.5F), chord) : Dual<2>(1.0F); }
 
-inline auto field_crack_star::closing(const float draw) const -> float { return length > 0.0F ? 1.0F / (length * lognormal(unevenness, normal_quantile(draw))) : 0.0F; }
+inline auto field_star_crack::closing(const float draw) const -> float { return length > 0.0F ? 1.0F / (length * lognormal(unevenness, normal_quantile(draw))) : 0.0F; }
 
-inline auto field_crack_star::kinked(const uint crack, const Dual<2> octave) const -> Dual<2> {
+inline auto field_star_crack::kinked(const uint crack, const Dual<2> octave) const -> Dual<2> {
     return fold(Steps<3U>(), Dual<2>(), [&](const uint level, const Dual<2> held) {
         const float size = metal::exp2(-float(level));
         const Dual<2> run = octave * (1.0F / size);
@@ -176,7 +177,7 @@ inline auto field_crack_star::kinked(const uint crack, const Dual<2> octave) con
     });
 }
 
-inline auto field_crack_star::radial(const uint key, const int index, const Dual<2> octave) const -> Radial_crack {
+inline auto field_star_crack::radial(const uint key, const int index, const Dual<2> octave) const -> Radial_crack {
     const float count = float(metal::max(radials, 1U));
     const uint4 words = pcg(uint4(key, uint(float(index) - count * metal::floor(float(index) / count)), 1U, 0U));
     const float2 draw = unit_draws(words).xy;
@@ -185,11 +186,11 @@ inline auto field_crack_star::radial(const uint key, const int index, const Dual
 }
 
 template <typename Side>
-[[gnu::always_inline]] inline auto field_crack_star::divided(const Crack_sector whole, const Dual<2> radius, const Side side) const -> Crack_sector {
+[[gnu::always_inline]] inline auto field_star_crack::divided(const Crack_sector whole, const Dual<2> radius, const Side side) const -> Crack_sector {
     constexpr float2 parting(0.3F, 0.45F);
     const float apart = forking * float(metal::max(radials, 1U)) / math_tau;
     const float climb = metal::tan(fork_angle);
-    return fold(Steps<field_crack_forks>(apart > 0.0F ? forks : 0U), whole, [&](const uint level, const Crack_sector held) -> Crack_sector {
+    return fold(Steps<field_star_crack_forks>(apart > 0.0F ? forks : 0U), whole, [&](const uint level, const Crack_sector held) -> Crack_sector {
         const Dual<2> gap = held.high.turn - held.low.turn;
         const auto forked = [&](const Radial_crack parent, const float hand) -> Radial_crack {
             const uint4 words = pcg(uint4(parent.key, level, 3U, 0U));
@@ -222,9 +223,9 @@ template <typename Side>
 
 // --- [CONCENTRIC_CRACKS]
 
-inline auto field_crack_star::offset(const thread Crack_sector& sector) const -> float { return unit_draws(arc > 0.0F ? sector.star : sector.key, 5U).x; }
+inline auto field_star_crack::offset(const thread Crack_sector& sector) const -> float { return unit_draws(arc > 0.0F ? sector.star : sector.key, 5U).x; }
 
-inline auto field_crack_star::crossing(const thread Crack_sector& sector, const int band) const -> Concentric_crack {
+inline auto field_star_crack::crossing(const thread Crack_sector& sector, const int band) const -> Concentric_crack {
     struct Run {
         uint key;
         float place MEANING("Turns from its middle");
@@ -253,14 +254,14 @@ inline auto field_crack_star::crossing(const thread Crack_sector& sector, const 
     return {order, distance, order > shift && draw.y < concentric * metal::exp(-distance / reach)};
 }
 
-inline auto field_crack_star::standing(const thread Crack_sector& sector, const int band, const int way) const -> int {
+inline auto field_star_crack::standing(const thread Crack_sector& sector, const int band, const int way) const -> int {
     constexpr uint farthest = 32U;
     return fold(Steps<farthest>(), band, [&](const uint, const int held) { return held + way; }, [&](const int held) { return held > 0 && !crossing(sector, held).stands; });
 }
 
 // --- [CRACKS_AT_A_PLACE]
 
-[[gnu::always_inline]] inline auto field_crack_star::at(const uint key, const Surface_location place) const -> Crack_place {
+[[gnu::always_inline]] inline auto field_star_crack::at(const uint key, const Surface_location place) const -> Crack_place {
     const Strand_guide polar = round_guide(place, float2(center));
     const Dual<2> turn = polar.along;
     const Dual<2> radius = polar.across;
@@ -306,7 +307,7 @@ inline auto field_crack_star::standing(const thread Crack_sector& sector, const 
     };
 }
 
-inline auto field_crack_star::separates(const uint key, const float2 first_place, const float2 second_place) const -> bool {
+inline auto field_star_crack::separates(const uint key, const float2 first_place, const float2 second_place) const -> bool {
     const auto found = [&](const float2 place) { return this->at(key, {float3(place, 0.0F), float3(0.0F), float3(0.0F)}); };
     const Crack_place start = found(first_place);
     const Crack_place end = found(second_place);
@@ -324,7 +325,7 @@ inline auto field_crack_star::separates(const uint key, const float2 first_place
         const int nearest = (ahead ? start.address.index : end.address.index) + 1;
         const uint between = uint(apart - int(radials) * int(metal::floor(float(apart) / float(radials))));
         return fold(
-            Steps<field_crack_radials>(between),
+            Steps<field_star_crack_radials>(between),
             crossed(ahead ? start.sector.high : start.sector.low) || crossed(ahead ? end.sector.low : end.sector.high),
             [&](const uint step, const bool) { return crossed(radial(key, nearest + int(step), Dual<2>())); },
             [](const bool met) { return !met; });
@@ -334,27 +335,27 @@ inline auto field_crack_star::separates(const uint key, const float2 first_place
 
 // --- [PIECES]
 
-inline auto field_crack_star::shards(const float extent) const -> uint {
-    const auto paths = fold(Steps<field_crack_forks>(forking > 0.0F ? forks : 0U), 1U, [](const uint, const uint held) { return 3U * held; });
+inline auto field_star_crack::shards(const float extent) const -> uint {
+    const auto paths = fold(Steps<field_star_crack_forks>(forking > 0.0F ? forks : 0U), 1U, [](const uint, const uint held) { return 3U * held; });
     return radials * paths * uint(metal::ceil(octaves(extent).value) + 2.0F);
 }
 
-inline auto field_crack_star::address(const uint index) const -> Shard_address {
+inline auto field_star_crack::address(const uint index) const -> Shard_address {
     const uint around = metal::max(radials, 1U);
-    return fold(Steps<field_crack_forks>(forking > 0.0F ? forks : 0U), Shard_address{int(index % around), 0U, int(index / around)}, [](const uint fork, const Shard_address held) {
+    return fold(Steps<field_star_crack_forks>(forking > 0.0F ? forks : 0U), Shard_address{int(index % around), 0U, int(index / around)}, [](const uint fork, const Shard_address held) {
         const uint left = uint(held.band);
         return Shard_address{held.index, held.path | (left % 3U) << (2U * fork), int(left / 3U)};
     });
 }
 
-[[gnu::always_inline]] inline auto field_crack_star::addressed(const uint key, const Shard_address address, const float distance) const -> Crack_sector {
+[[gnu::always_inline]] inline auto field_star_crack::addressed(const uint key, const Shard_address address, const float distance) const -> Crack_sector {
     const Dual<2> octave = octaves(distance);
     const Radial_crack low = radial(key, address.index, octave);
     const Radial_crack high = radial(key, address.index + 1, octave);
     return divided(Crack_sector::between(low, high, key), distance, [&](const uint fork, const Radial_crack, const Radial_crack) { return address.side(fork); });
 }
 
-inline auto field_crack_star::shard(const uint key, const Shard_address address, const float2 half_extent) const -> Shard {
+inline auto field_star_crack::shard(const uint key, const Shard_address address, const float2 half_extent) const -> Shard {
     const Crack_sector opened = addressed(key, address, 0.0F);
     const Concentric_crack inside = crossing(opened, address.band);
     const Concentric_crack outside = crossing(opened, standing(opened, address.band + 1, 1));
@@ -382,7 +383,7 @@ inline auto field_crack_star::shard(const uint key, const Shard_address address,
 }
 
 MEANING("Corners of a shard in order: out along its low side, round its far one, back along its high side and round its near one") template <uint Cuts, uint Arcs, typename State, typename Step>
-inline auto field_crack_star::outlined(const uint key, const Shard_address address, const float extent, const State start, const Step step) const -> State {
+inline auto field_star_crack::outlined(const uint key, const Shard_address address, const float extent, const State start, const Step step) const -> State {
     constexpr uint half_way = Cuts + Arcs;
     const Shard held = shard(key, address);
     const float far = metal::min(held.span.y, extent);
