@@ -86,9 +86,9 @@ struct Conductor {
     float3 edge;
 
     template <typename Index, typename Extinction, typename Layer = shading_thin_film>
-    static auto measured(const Index index,
-        const Extinction extinction,
-        const Layer film = {.index = 1.0F},
+    static auto measured(const Index& index,
+        const Extinction& extinction,
+        const Layer& film = {.index = 1.0F},
         const shading_spectrum_samples samples = shading_spectrum_samples_visible,
         const shading_color_gamut gamut = shading_color_gamut_rec709) -> Conductor {
         const auto exact = [&](const float cosine) {

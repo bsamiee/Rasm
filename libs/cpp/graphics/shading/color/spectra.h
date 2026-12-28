@@ -309,7 +309,7 @@ typedef struct SUBJECT(light) shading_thin_film {
     auto medium(const Wavelengths at) const -> Phasor;
 
     template <typename Index, typename Extinction>
-    static auto measured(const float thickness, const Index& index, const Extinction& extinction) {
+    [[gnu::always_inline]] static auto measured(const float thickness, const Index& index, const Extinction& extinction) {
         struct Layer {
             float thickness;
             Index index;
