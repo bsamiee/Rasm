@@ -475,16 +475,12 @@ struct Atmosphere {
                 return held + direct(point, body) * open(point, index) * toward(index, float3(body.direction)) + diffuse(point, body) * scattering;
             });
         };
-        const auto crossed = [&](const shading::Transported<4> held, const float3 point, const Air_sample here, const float first, const float width) {
-            const float4 taken = here.extinction * width;
-            const float4 left = metal::exp(-taken);
-            const float opacity = shading::channel_mean(-expm1(-taken, left));
-            const float2 within = shading::absorbed_moments(taken, left, float4(1.0F)) * float2(width, width * width);
-            const float2 moments(metal::fma(first, opacity, within.x), first * metal::fma(first, opacity, 2.0F * within.x) + within.y);
-            const float4 arriving = lit(point, here.scattering, [&](const uint index, const float3) { return here.toward[index]; });
-            return held.then({arriving * (width * exprel(-taken, left)), left, moments});
+        const auto crossed = [&](const shading::Traversal<4> held, const float3 point, const Air_sample here, const float first, const float width) {
+            return held.through({here.extinction - here.scattering, here.scattering}, first, first + 0.5F * width, width, 0.5F, [&](const shading::Medium<4>, const shading::Segment<4> segment) {
+                return segment.attenuated() * lit(point, here.scattering, [&](const uint index, const float3) { return here.toward[index]; });
+            });
         };
-        const auto seen = air_marched(origin, ray, path.inside, *medium, phases, Steps<effect_sky_most_samples>(sight.samples), shading::Transported<4>::clear(), crossed);
+        const shading::Transported<4> seen = air_marched(origin, ray, path.inside, *medium, phases, Steps<effect_sky_most_samples>(sight.samples), shading::Traversal<4>{}, crossed).light;
         const auto reflected = [&] {
             const float3 point = origin + ray * path.ground;
             const float3 facing = normal(point);
