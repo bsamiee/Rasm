@@ -201,6 +201,7 @@ typedef struct ROLE(substance, 0.25F) SUBJECT(form) material_leaf {
     material_leaf_tissue living MEANING("Tissue of the grown blade");
     material_leaf_tissue young MEANING("Tissue of a blade as it leaves the bud");
     material_leaf_tissue wood MEANING("Tissue of the veins and the stalk");
+    float unturned PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the changes that start everywhere it has yet to go through, 1 for a leaf still green on a tree in autumn");
     material_hairs hairs MEANING("Hairs that stand out along its margin, in air as the silk of young beech");
     material_leaf_change_rows changes MEANING("What turned it, each over the ones before: pale sectors, autumn, scorch, bites, mildew, rust, spots and galls");
     float skeleton PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the tissue between the finest veins that has rotted away");
@@ -242,8 +243,22 @@ typedef struct ROLE(substance, 0.25F) SUBJECT(form) material_leaf {
 #endif
 } material_leaf;
 
+typedef struct SUBJECT(age) material_leaf_fall {
+    float time PARAMETER(parameter_unit_year, 0.0F, 1.0F, "Time since the first leaves of the plant began to turn") USUAL(0.0F, 0.2F);
+    float spread PARAMETER(
+        parameter_unit_year, 0.0F, 1.0F, "Time from the first leaf that begins to the last, 0 where all begin on one day as on a Norway maple, months where each has a day of its own")
+        USUAL(0.0F, 0.18F);
+    float turning PARAMETER(parameter_unit_year, 0.0F, 1.0F, "Time from the day a leaf begins to the day it falls, 0 for leaves that stay as they are") USUAL(0.01F, 0.05F);
+#ifdef __METAL_VERSION__
+    MEANING("How far a leaf has come from green at 0 to its fall at 1") auto turned(const uint name) const -> float {
+        return turning > 0.0F ? (time - spread * unit_draws(name, 41U).x) / turning : 0.0F;
+    }
+#endif
+} material_leaf_fall;
+
 typedef struct ROLE(substance, 0.4F) SUBJECT(pattern) material_shoot {
     material_leaf leaf MEANING("Leaf at its full size");
+    material_leaf_fall fall MEANING("Day on which each leaf turns and falls");
     packed_float2 tip PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Place of the tip of the stem, right and down");
     float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction the stem runs back in from there");
     float bend PARAMETER(parameter_unit_per_meter, -50.0F, 50.0F, "Turn of the stem for each meter it runs back") USUAL(-3.0F, 3.0F);
@@ -358,7 +373,7 @@ static inline auto along_arc(const Dual<2>& along, const Dual<2>& across, const 
     const Dual<2> radius = 0.5F * diameter;
     const Dual<2> seen = frequency_clamp(pixel / span);
     const float steepness = safe_div(metal::sqrt(M_PI_2_F), radius.value * gap.value);
-    const auto drawn = [&]() -> Leaf_veins {
+    const auto drawn = [&]() __attribute__((always_inline)) -> Leaf_veins {
         const Dual<2> mean = min(metal::sqrt(M_PI_F) * radius / gap, 1.0F);
         const Dual<2> rise = (mix(mean, mound(away, radius, pixel), seen) + hidden(away, steepness, seen.value)) * diameter;
         return {mix(min(diameter / gap, 1.0F), outline_coverage(away, diameter), seen), rise, max(abs(away) - radius, 0.0F)};
@@ -380,7 +395,7 @@ inline auto material_leaf_form::stalk_end() const -> float2 { return arc_point(s
         const float side = last > 0.0F ? metal::sign(2.0F * index - last) : 1.0F;
         return Blade_profile{widest, slimness}((along * way.x + across * way.y) * (1.0F / size), (across * way.x - along * way.y) * (1.0F / size), length * size, bow * size * side);
     };
-    const auto bounded = [&](const Blade_shape shape) { return shape.margin(0.5F * width * shape.length / length); };
+    const auto bounded = [&](const thread Blade_shape& shape) { return shape.margin(0.5F * width * shape.length / length); };
     const auto beside_it = [&](const float index) { return index >= 0.0F && index <= last ? bounded(grown(index)) : Dual<2>(INFINITY); };
     const Blade_shape own = grown(nearest);
     const Dual<2> lobed = min(bounded(own), min(beside_it(nearest - 1.0F), beside_it(nearest + 1.0F)));
@@ -415,7 +430,7 @@ inline auto material_leaf_form::stalk_end() const -> float2 { return arc_point(s
 [[gnu::always_inline]] inline auto material_venation::coursed(const Leaf_place& blade) const -> Vein_run {
     const uint stream = branch(seed, blade.sector);
     const float abreast = metal::max(blade.breadth / spacing, 1.0F);
-    const auto leaving = [&]() -> Vein_run {
+    const auto leaving = [&]() __attribute__((always_inline)) -> Vein_run {
         const float slope = 1.0F / metal::tan(angle);
         const Dual<2> lean = blade.beside * curl + slope;
         const Dual<2> climbed = blade.beside * (blade.beside * (0.5F * curl) + slope);
@@ -425,7 +440,7 @@ inline auto material_leaf_form::stalk_end() const -> float2 { return arc_point(s
         const Dual<2> followed = (blade.beside + lean * (between.below * spacing + climbed)) * upright;
         return {between, upright * spacing, followed, sqrt(max(1.0F - blade.outward, 0.25F * looping)) * float(order.value > between.nearest().value)};
     };
-    const auto forked = [&]() -> Vein_run {
+    const auto forked = [&]() __attribute__((always_inline)) -> Vein_run {
         const Dual<2> radius = max(length(blade.along, blade.beside), 0x1p-20F);
         const Dual<2> level = log(radius / spacing) * M_LOG2E_F;
         const float generation = metal::floor(level.value);
@@ -504,7 +519,7 @@ static inline auto veil(const float3 color, const float share) -> Pigment { retu
         const auto drawn = with<&material_marks::share, &material_marks::seed>(spots, spots.share * taken, branch(spots.seed, field));
         return drawn.landed(at, 0.0F, rich, 1.0F, deep ? thickness : 0.0F, reach * (1.0F + softness) * metal::exp2(mottling) + halo);
     };
-    const auto turned = [&]() -> Leaf_turn {
+    const auto turned = [&]() __attribute__((always_inline)) -> Leaf_turn {
         const Impression found = spotted ? spotting() : Impression{};
         const float ended = spotted ? 1.0F : taken;
         const float flamed = flaming > 0.0F ? flaming * net.resolved * normal_quantile(unit_draws(net.interval, field, 7U).x) : 0.0F;
@@ -548,7 +563,8 @@ static inline auto veil(const float3 color, const float share) -> Pigment { retu
 
     const Leaf_turn turned = fold(Steps<field_rows_limit>(within ? changes.count : 0U), Leaf_turn{living.turned(young, youth)}, [&](const uint index, const thread Leaf_turn& before) {
         const material_leaf_change own = changes.first[index];
-        return own.over(at, blade, net, answered(own.nodes, float(held.part) - 1.0F, answered(own.course, held.age, own.share)), thickness, branch(veins.seed, index), before);
+        const float come = own.origin == material_leaf_origin_blade ? 1.0F - unturned : 1.0F;
+        return own.over(at, blade, net, come * answered(own.nodes, float(held.part) - 1.0F, answered(own.course, held.age, own.share)), thickness, branch(veins.seed, index), before);
     });
     const float veined = metal::max(1.0F + (upper.relief + lower.relief) * net.veins.rise.value / thickness, 0.0F);
     const float amount = metal::mix(veined, metal::max(stem.rise.value / thickness, 1.0F), stalk);
@@ -607,12 +623,15 @@ static inline auto veil(const float3 color, const float share) -> Pigment { retu
         const uint side = index & 1U;
         const uint name = branch(branch(seed, node), side);
         const float4 stray = disorder * (2.0F * unit_draws(name) - 1.0F);
-        const float size = answered(growth, float(node), 1.0F) * (1.0F - 0.5F * (disorder + stray.x));
+        const float turned = fall.turned(name);
+        const float size = turned < 1.0F ? answered(growth, float(node), 1.0F) * (1.0F - 0.5F * (disorder + stray.x)) : 0.0F;
         const float distance = internode * (float(node) + 0.5F + 0.5F * stray.y);
         const float2 foot = arc_point(distance, bend);
         const auto grown = [&] {
-            const auto own =
-                with<&material_leaf::veins, &material_leaf::youth>(leaf, with<&material_venation::seed>(leaf.veins, branch(leaf.veins.seed, name)), answered(youth, float(node), leaf.youth));
+            const auto own = with<&material_leaf::veins, &material_leaf::youth, &material_leaf::unturned>(leaf,
+                with<&material_venation::seed>(leaf.veins, branch(leaf.veins.seed, name)),
+                answered(youth, float(node), leaf.youth),
+                fall.turning > 0.0F ? 1.0F - metal::saturate(turned) : leaf.unturned);
             const float2 way = -bearing(distance * bend - (side > 0U ? angle : -angle) * (1.0F + 0.5F * stray.z));
             const auto blade = metal::transpose(rotation(way)) * ((place - foot) * (1.0F / size)) + end;
             const Surface_state top = own.grown(held.with<&Surface_state::height, &Surface_state::coat, &Surface_state::part>(Dual<2>(), Dual<2>(), node + 1U), blade, size);
