@@ -7,7 +7,6 @@
 #include "graphics/materials/structure/crystals.h"
 #include "graphics/materials/structure/fractures.h"
 #include "graphics/materials/structure/layering.h"
-#include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/parameter.h"
@@ -93,12 +92,6 @@ ROWS(material_inclusion_host);
 typedef struct SUBJECT(pattern) material_inclusion {
     material_packing bodies MEANING("Their sizes, shape, crowding and volume, their thin axes turning toward the pole of the layers. Layers drape over them as far as its film reaches");
     float stretch PARAMETER(parameter_unit_one, 0.0F, 50.0F, "Length of a body across the layers over that of the packing, as stems and burrows stand upright, as packed up to 1") USUAL(1.0F, 20.0F);
-    material_roughness outline MEANING("Wander of its outline, worn inward");
-    float wall PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Thickness of a hollow body's wall over half its breadth, 0 for a solid one") USUAL(0.0F, 0.4F);
-    float broken PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the body broken off across its thickness, half of a shell leaving a valve");
-    uint32_t ribs PARAMETER(parameter_unit_one, 0, 96, "Ribs radiating on its outer wall");
-    float rib_depth PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Height of those ribs over half the breadth");
-    float fading PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of half its breadth over which the border fades into the rock, 0 for a sharp one") USUAL(0.0F, 0.8F);
     material_inclusion_host_rows hosts MEANING("Kinds of bed they lie in, all kinds alike where none is named");
     uint32_t mineral ENTRY("minerals", "Mineral that lines a pore or makes a clast, the first where none is named");
     float concentration PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the body that mineral takes, the layers showing through the rest");
@@ -160,7 +153,6 @@ typedef struct ROLE(substance, 1.5F) SUBJECT(pattern) material_rock {
 
 #ifdef __METAL_VERSION__
 
-#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -380,33 +372,15 @@ inline auto material_inclusion::met(const Surface_location at, const float volum
 
 inline auto material_inclusion::cut(const Surface_location at, const float content, const float crowding, const uint field) const -> Rock_body {
     constexpr float fullest = 0.85F;
-    const float volume = metal::min(bodies.volume * crowding, fullest);
+    const float volume = metal::min(bodies.volume * crowding, fullest * bodies.shape.solidity());
     const float left = metal::min(content * bodies.volume / volume, 1.0F);
     const Packed packed = met(at, volume, field);
     const Aggregate_sample found = packed.front;
-    const bool drawn = found.breadth < INFINITY;
-    const float kept = drawn ? float(unit_draws(found.element, field).x < left) : left;
-    const float radius = 0.5F * found.breadth;
-    const auto figured = [&]() -> Dual_vector<2, 2> {
-        const auto body = found.stock.coordinates();
-        const auto worn = [&] { return max(outline(found.stock.shifted(found.origin), found.element) + outline.amplitude, 0.0F); };
-        const auto ribbed = [&] {
-            const Dual<2> flank = saturate(length(body[0], body[1]) / radius);
-            const Dual<2> angle = turn(body[0], body[1]) * float(ribs);
-            return squared(flank) * (0.5F + 0.5F * frequency_clamp(at.footprint() * float(ribs) / radius) * cospi(angle * 2.0F)) * (rib_depth * radius);
-        };
-        const Dual<2> rim = found.edge + (outline.active() ? worn() : Dual<2>()) + (ribs > 0U ? ribbed() : Dual<2>());
-        const Dual<2> fracture = broken > 0.0F ? body[2] - radius * bodies.shape.flatness * (1.0F - 2.0F * broken) : Dual<2>(-INFINITY);
-        const float blend = fading * radius;
-        const auto within = [&](const Dual<2> edge) { return shape_coverage(max(edge, fracture) + 0.5F * blend, blend); };
-        const Dual<2> whole = within(rim);
-        const Dual<2> shell = wall > 0.0F ? whole - within(rim + wall * radius) : whole;
-        const Dual<2> clear = safe_div(found.share + found.vacancy, shape_coverage(found.edge));
-        return {{{shell * clear, (lining > 0.0F ? within(rim + lining) : shell) * clear}}};
-    };
-    const auto seen = drawn && kept > 0.0F ? figured() : Dual_vector<2, 2>{};
-    const Dual<2> fine = packed.fines * left * (1.0F - seen[0]);
-    return {seen[0] + fine, seen[1] + fine, found.relief * -kept, fine.value};
+    const float kept = found.breadth < INFINITY ? float(unit_draws(found.element, field).x < left) : left;
+    const Dual<2> area = (found.share + found.vacancy) * kept;
+    const Dual<2> opened = lining > 0.0F ? max(area - found.lining(-lining) * kept, 0.0F) : area;
+    const Dual<2> fine = packed.fines * left * (1.0F - area);
+    return {area + fine, opened + fine, found.relief * -kept, fine.value};
 }
 
 inline auto material_inclusion::parted(const Strata_point at, const Surface_location block, const uint field) const -> Strata_point {
@@ -414,9 +388,7 @@ inline auto material_inclusion::parted(const Strata_point at, const Surface_loca
     const Aggregate_sample found = met(place, bodies.volume, field).front;
     const auto pressed = [&] {
         const Dual<2> near = saturate(1.0F - max(found.edge, 0.0F) / bodies.film) * -draping;
-        const float3 middle = found.stock.point;
-        const float2 across = middle * reciprocal_steps(found.stock);
-        const float height = metal::max(stretch, 1.0F) * (metal::dot(across, float2(place.dx.z, place.dy.z)) + metal::dot(middle, found.stock.normal()) * place.normal().z);
+        const float height = -metal::max(stretch, 1.0F) * found.center.z;
         return with<&Strata_point::depth>(at, at.depth + Dual<3>(near.value * height, near.value * at.depth.slope + height * (reciprocal_steps(block) * near.slope)));
     };
     return found.edge.value < bodies.film ? pressed() : at;
