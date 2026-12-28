@@ -83,9 +83,9 @@ public sealed class StudioPanel(RhinoDoc document) : DefinedPanel<StudioPanel>(d
         Search = Some<Shortcut>(new Shortcut.Pressed('f')),
         SearchArrangement = Some<Arrangement>(MaterialGallery.Tiles),
         Dropped = Some(MaterialFiles.Dropped),
-        Cancel = static (state, session, _) => (session.Hidden, session.Panel == PanelState.Undocked, state.Bench.Rival.IsSome || state.Bench.Tried.IsSome) switch {
+        Cancel = static (state, session, _) => (session.Hidden, session.Panel == PanelState.Undocked, state.Bench.Rival.IsSome || state.Bench.Tried.IsSome || state.Bench.SettingOut.IsSome) switch {
             (false, true, _) => Some(Close(state.Document)),
-            (false, false, true) => Some(state.Bring(static bench => bench.With(bench.Subject))),
+            (false, false, true) => Some(state.Bring(static bench => bench.With(bench.Subject) with { SettingOut = None })),
             _ => None,
         },
         Theme = StudioTheme.Themed,
