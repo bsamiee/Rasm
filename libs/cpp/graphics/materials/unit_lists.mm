@@ -54,7 +54,6 @@ using graphics::scheduling::failure;
 using graphics::scheduling::Pass;
 using graphics::scheduling::Range;
 using graphics::scheduling::Schedule;
-using graphics::scheduling::viewed;
 
 namespace graphics::materials {
 namespace {
@@ -395,10 +394,10 @@ auto shown(const Graph& graph) -> std::vector<std::size_t> {
     return std::ranges::fold_left(std::views::iota(1UZ, count + 1U) | std::views::reverse, std::move(start), step).surfaces;
 }
 
-auto stated_fields(const Graph& graph) -> std::vector<field_node> { return field_nodes(viewed(graph.graph.fields, graph.graph.field_count)); }
+auto stated_fields(const Graph& graph) -> std::vector<field_node> { return field_nodes(data::outcomes::borrowed(graph.graph.fields, graph.graph.field_count)); }
 
 auto followed_stages(const Graph& graph) -> std::expected<std::vector<Followed_stage>, Failure> {
-    return plan_fields(stated_fields(graph), viewed(graph.graph.nodes, graph.graph.count))
+    return plan_fields(stated_fields(graph), data::outcomes::borrowed(graph.graph.nodes, graph.graph.count))
         .transform([](Field_plan plan) static { return std::move(plan.stages); })
         .transform_error([&](const field_lowered& answer) {
             return Failure{.cause = Cause::invalid, .message = answer.field != 0U ? graph.fields[answer.field - 1U].place + " cannot be evaluated" : "a field of the design cannot be evaluated"};
@@ -406,7 +405,7 @@ auto followed_stages(const Graph& graph) -> std::expected<std::vector<Followed_s
 }
 
 auto named(const material_design& design, std::size_t node, std::span<const Part> parts, std::string_view record) -> std::vector<const char* _Nullable> {
-    const auto entries = viewed(design.graph.described[node].entries, design.graph.described[node].entry_count);
+    const auto entries = data::outcomes::borrowed(design.graph.described[node].entries, design.graph.described[node].entry_count);
     return parts | std::views::filter([=](const Part& part) { return part.definition->name == record; }) | std::views::transform([&](const Part& part)->const char* _Nullable {
         const auto found = std::ranges::find(entries, part.place, [](const material_entry& entry) static { return std::string_view{entry.place}; });
         return found != entries.end() ? found->name : nullptr;
@@ -590,7 +589,7 @@ auto landed(Layout_record record, material_landing along, material_landing up) -
 // --- [SEARCHES]
 
 auto faces(const Layout_record& record, const material_unit_request& request, const material_unit_measure& measure) -> std::vector<material_unit_region> {
-    const auto stated = viewed(request.regions, request.region_count);
+    const auto stated = data::outcomes::borrowed(request.regions, request.region_count);
     const auto low = std::bit_cast<std::array<float, 3U>>(measure.low);
     const auto high = std::bit_cast<std::array<float, 3U>>(measure.high);
     const auto outer = std::ranges::fold_left(lines_of(record.edges), std::array{low[0U], low[1U], high[0U], high[1U]}, [](std::array<float, 4U> held, const cavc::Polyline<double>& line) static {
@@ -891,7 +890,7 @@ auto write(const Layout_record& record, const Set_units& found, Unit_count count
     std::ranges::for_each(count.tallies, name);
     std::ranges::for_each(count.orders, name);
     const auto fill = [](const auto& rows, auto* _Nullable into, std::size_t capacity, std::size_t& written) static {
-        std::ranges::copy(rows | std::views::take(std::min(capacity, into != nullptr ? rows.size() : 0UZ)), viewed(into, capacity).begin());
+        std::ranges::copy(rows | std::views::take(std::min(capacity, into != nullptr ? rows.size() : 0UZ)), data::outcomes::borrowed(into, capacity).begin());
         written = rows.size();
     };
     list.repeat = found.repeat;
@@ -909,7 +908,7 @@ auto write(const Layout_record& record, const Set_units& found, Unit_count count
 
 template <typename Item>
 auto read(id<MTLBuffer> buffer, std::size_t count) -> std::span<const Item> {
-    return viewed(static_cast<const Item*>(buffer.contents), count);
+    return data::outcomes::borrowed(static_cast<const Item*>(buffer.contents), count);
 }
 
 auto bound_layout(const Library& library, const Layout_record& layout, material_unit_site site) -> std::expected<Bound_layout, Failure> {
@@ -993,7 +992,7 @@ auto set_out(const Library& library, const Layout_record& record, const material
 auto prepared(const material_design& design, std::optional<const material_instance&> instance, const material_unit_request& request)
     -> std::expected<std::pair<std::reference_wrapper<const Library>, Layout_record>, Failure> {
     const auto* const library = static_cast<const Library*>(design.host.get());
-    const auto given = instance ? viewed(instance->given, instance->given_count) : std::span<const material_node>{};
+    const auto given = instance ? data::outcomes::borrowed(instance->given, instance->given_count) : std::span<const material_node>{};
     const auto published = [&](std::string_view kernel) { return library->queue->library(std::string{kernel}) != nil; };
     return library == nullptr                             ? failure(Cause::unsupported, "the library was opened without a device")
            : request.state != material_unit_state_set_out ? failure(Cause::unsupported, "units are listed as set out. Their fired shape is the stage's own and is not listed yet")
@@ -1046,7 +1045,7 @@ extern "C" auto material_design_starts_read(const material_design* design,
             return !held.second.objects.empty() ? measured(held) : failure(Cause::invalid, "a layout starts somewhere only on a wall, and the instance gives none");
         };
         const auto give = [&](const std::vector<material_unit_start>& found) {
-            std::ranges::copy(found | std::views::take(starts != nullptr ? capacity : 0UZ), viewed(starts, capacity).begin());
+            std::ranges::copy(found | std::views::take(starts != nullptr ? capacity : 0UZ), data::outcomes::borrowed(starts, capacity).begin());
             *count = found.size();
         };
         return prepared(*design, stated, *request).and_then(walled).transform(give);

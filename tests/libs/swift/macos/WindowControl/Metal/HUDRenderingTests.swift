@@ -40,8 +40,8 @@ internal import simd
     @Test(arguments: [SIMD2(0, -1), SIMD2(1, 0), SIMD2(0, 1), SIMD2(-1, 0)].enumerated().map { slot, way in (slot, way) }) func theMenuColorsTheChosenSlotAlone(slot: Int, way: SIMD2<Int>) async throws {
         let looks = OverlayLooks(menu: { part, _ in
             switch part {
-            case .ring: [RegionStyle(styles: [.fill(.blue)])]
-            case .slot(_, isLit: true): [RegionStyle(styles: [.fill(.red)])]
+            case .ring: [RegionStyle(styles: [.fill(.stated(.blue))])]
+            case .slot(_, isLit: true): [RegionStyle(styles: [.fill(.stated(.red))])]
             default: []
             }
         })
@@ -60,8 +60,8 @@ internal import simd
         let glass = LayerSurface(material: .glass(dispersion: 0), backing: LayerBacking(thickness: 0), lighting: LayerLighting(lamps: [], room: LayerRoom(intensity: 0)))
         let looks = OverlayLooks(menu: { part, _ in
             switch part {
-            case .ring: [RegionStyle(styles: [.fill(.blue)])]
-            case .slot(_, isLit: true): [RegionStyle(styles: [.fill(.red)])]
+            case .ring: [RegionStyle(styles: [.fill(.stated(.blue))])]
+            case .slot(_, isLit: true): [RegionStyle(styles: [.fill(.stated(.red))])]
             case .cover: [RegionStyle(surface: glass)]
             default: []
             }
@@ -80,8 +80,8 @@ internal import simd
         let preview = ZonePreviewSnapshot(displayID: 1, canvasBounds: bounds, zoneRects: [bounds], activeIndices: [0], guide: target)
         let looks = OverlayLooks(zone: { part, _ in
             switch part {
-            case .zone: [RegionStyle(styles: [.fill(.red)])]
-            case .drop(_, isChosen: true): [RegionStyle(styles: [.fill(.green)])]
+            case .zone: [RegionStyle(styles: [.fill(.stated(.red))])]
+            case .drop(_, isChosen: true): [RegionStyle(styles: [.fill(.stated(.green))])]
             case .drop(_, isChosen: false): []
             }
         })

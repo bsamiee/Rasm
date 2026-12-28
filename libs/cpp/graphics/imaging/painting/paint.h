@@ -55,7 +55,7 @@ typedef struct SUBJECT(relief) imaging_paint_sheet {
     packed_float3 color COLOR("Color of the bare sheet, linear Rec.709");
     float pixel SUPPLIED("Side of a pixel on the sheet, meters");
     paper_tooth tooth MEANING("Height of the bare sheet, unless its relief is handed over in meters");
-    float grain PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Turn of that tooth on the painting");
+    float grain PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of that tooth on the painting") USUAL(-3.1415927F, 3.1415927F);
     float sizing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its pores the size closes. A sheet with little drinks a wash, lets it bleed past its edge and dries without a rim")
         USUAL(0.6F, 1.0F);
 } imaging_paint_sheet;
@@ -71,7 +71,7 @@ typedef struct SUBJECT(pattern) imaging_paint_water {
     float spreading PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance colors spread into each other in still water") USUAL(0.0F, 5.0e-3F);
     float straying PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Unevenness of the way water takes, at every size, which breaks fronts and rims") USUAL(0.2F, 0.9F);
     float tilt PARAMETER(parameter_unit_radian, 0.0F, 1.5F, "Angle the sheet is tilted by") USUAL(0.0F, 0.6F);
-    float fall PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction downhill on the sheet, from the right toward the bottom");
+    float fall PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction downhill on the sheet, from the right toward the bottom") USUAL(-3.1415927F, 3.1415927F);
     uint32_t seed SEED("Draw of the ways water takes");
 } imaging_paint_water;
 
@@ -131,7 +131,7 @@ typedef struct SUBJECT(form) imaging_paint_brush {
     float length PARAMETER(parameter_unit_one, 1.0F, 16.0F, "Longest stroke that paints a picture, over the width") USUAL(3.0F, 8.0F);
     float spacing PARAMETER(parameter_unit_one, 0.25F, 8.0F, "Distance between strokes that paint a picture, over the width, and never under a sixth of their length") USUAL(0.6F, 1.5F);
     float tolerance PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Difference in color from the picture below which a place is left alone, in Oklab. 0 covers everything") USUAL(0.0F, 0.12F);
-    float angle PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction of the hand where the picture has no form of its own");
+    float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction of the hand where the picture has no form of its own") USUAL(-3.1415927F, 3.1415927F);
     float following PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share in which strokes turn along the form of the picture");
     float swing PARAMETER(parameter_unit_radian, 0.0F, 3.1415927F, "Largest turn of a stroke from that direction") USUAL(0.0F, 0.6F);
     packed_float3 variation LANES("lightness", "chroma", "hue")

@@ -74,7 +74,7 @@
             "synonyms": ["glace kid", "glazed goatskin"],
             "width": 0.1,
             "stages": [
-                { "stage": "material_dye", "base": "garnet" },
+                { "stage": "material_dye", "base": "garnet", "flexing": 0.6 },
                 { "stage": "material_oiling", "base": "fatliquor", "burnish": 0.85 }
             ]
         },

@@ -87,12 +87,6 @@ extension LayerStyle {
         style.style.side = effect_layer_style_side_around
         return style
     }
-
-    public func colored(_ color: LayerColor) -> Self {
-        var style = self
-        style.ink = .even(color)
-        return style
-    }
 }
 
 // --- [WAVES]
@@ -121,7 +115,7 @@ extension effect_layer_line {
 }
 
 extension [LayerStyle] {
-    public static func ants(_ first: Color = .white, _ second: Color = .black, dash: CGFloat = 5, thickness: CGFloat = 1, pointsPerSecond: Double = 18) -> Self {
+    public static func ants(_ first: EffectColor = .white, _ second: EffectColor = .black, dash: CGFloat = 5, thickness: CGFloat = 1, pointsPerSecond: Double = 18) -> Self {
         [
             .stroke(RegionLine(thickness: thickness), color: first),
             .stroke(RegionLine(.ants(dash: dash), thickness: thickness, cyclesPerSecond: pointsPerSecond / (2 * Double(max(dash, .ulpOfOne)))), color: second)

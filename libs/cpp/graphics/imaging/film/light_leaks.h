@@ -17,7 +17,7 @@ typedef struct SUBJECT(light) Light_leak {
     float exposure PARAMETER(parameter_unit_one, 0.0F, 65504.0F, "Exposure right at a gap, 1 for the metered middle gray") USUAL(0.0F, 128.0F);
     uint32_t back PARAMETER(parameter_unit_one, 0, 1, "Whether the light comes through the base, which red takes first, then green, then blue. Light on the emulsion goes the other way");
     float transmission PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light each layer passes to the next");
-    float angle PARAMETER(parameter_unit_radian, -6.2831853F, 6.2831853F, "Side the gaps lie on, 0 for the left one. On the strip a quarter turn is the end of a roll");
+    float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Side the gaps lie on, 0 for the left one. On the strip a quarter turn is the end of a roll") USUAL(-3.1415927F, 3.1415927F);
     float along PARAMETER(parameter_unit_micrometer, -1.0e+6F, 1.0e+6F, "Middle of the gaps along that side, from the middle of the frame");
     float scatter PARAMETER(parameter_unit_micrometer, 0.0F, 1.0e+7F, "Length over which the gaps lie") USUAL(0.0F, 4.0e+4F);
     float width PARAMETER(parameter_unit_micrometer, 0.0F, 1.0e+6F, "Length of the widest gap") USUAL(300.0F, 2.0e+4F);

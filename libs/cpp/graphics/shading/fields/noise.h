@@ -72,7 +72,7 @@ typedef struct SUBJECT(pattern) metal_octaves_parameters {
     float lacunarity PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Frequency of an octave over the one below it") USUAL(1.8F, 2.2F);
     float damping PARAMETER(parameter_unit_one, 0.0F, 100.0F, "How far steep ground below flattens an octave, which leaves ridges crisp and valleys smooth") USUAL(0.0F, 2.0F);
     float advection PARAMETER(parameter_unit_one, -10.0F, 10.0F, "How far an octave slides along the slope below it") USUAL(-0.5F, 0.5F);
-    float turn PARAMETER(parameter_unit_radian, -6.2832F, 6.2832F, "Turn of an octave against the one below it");
+    float turn PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of an octave against the one below it") USUAL(-3.1415927F, 3.1415927F);
 } metal_octaves_parameters;
 
 typedef struct SUBJECT(pattern) metal_perlin_parameters {
@@ -95,7 +95,7 @@ typedef struct SUBJECT(pattern) metal_voronoi_parameters {
 typedef struct SUBJECT(pattern) metal_gabor_parameters {
     float frequency PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Waves in one cell") USUAL(1.0F, 8.0F);
     float anisotropy PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How closely the waves keep to one heading, 0 for every heading");
-    float orientation PARAMETER(parameter_unit_radian, -6.2832F, 6.2832F, "Heading of the waves");
+    float orientation PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Heading of the waves") USUAL(-3.1415927F, 3.1415927F);
 } metal_gabor_parameters;
 
 typedef struct SUBJECT(pattern) metal_shard_parameters {

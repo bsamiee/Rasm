@@ -518,6 +518,12 @@ static inline auto is_surface(const float distance) -> bool { return distance > 
     return (transform(camera.view_to_world) * float4(view_point(camera.lens, pixel, depth), 1.0F)).xyz;
 }
 
+MEANING("Ray through a point of the opening of the lens, in meters right and up of its middle. All rays of one pixel meet at the sharp depth") [[gnu::always_inline]] static inline auto world_ray(
+    const shading_camera_pose camera, const float2 pixel, const float2 opening, const float sharp) -> Ray {
+    const float3 origin = world_ray(camera, pixel).origin + (transform(camera.view_to_world) * float4(opening, 0.0F, 0.0F)).xyz;
+    return {origin, safe_normalize(world_point(camera, pixel, sharp) - origin)};
+}
+
 [[gnu::always_inline]] static inline auto camera_pixel(const shading_camera_pose camera, const float4 world) -> Projected {
     const metal::float4x4 placed = transform(camera.view_to_world);
     const float3 view = (world.xyz - world.w * placed[3].xyz) * metal::float3x3(placed[0].xyz, placed[1].xyz, placed[2].xyz);

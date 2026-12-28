@@ -3,7 +3,7 @@ internal import Darwin
 internal import EffectsLayout
 internal import Foundation
 internal import ImagingLayout
-internal import Interface
+public import Interface
 internal import MemberwiseInit
 internal import Rendering
 internal import ShadingLayout
@@ -21,16 +21,16 @@ public import SwiftUI
     public var cornerSmoothness: CGFloat = 0
     public var fillOpacity: CGFloat = 1
     public var rimWidth: CGFloat = 0.003
-    public var primaryColor: Color? = nil
-    public var secondaryColor: Color? = nil
-    public var rimColor: Color? = nil
+    public var primaryColor: EffectColor = .theme(\.accent)
+    public var secondaryColor: EffectColor = .theme(\.selection)
+    public var rimColor: EffectColor? = nil
     public var edgeRoughness: CGFloat = 0
     public var edgeFrequency: Float = 2.5
     public var edgeOctaves: Double = 15
     public var edgeSeed: UInt32 = 0
 
     public var drivers: EffectDriver { shapes.drivers }
-    public var authoredColors: Set<Color> { .stated(primaryColor, secondaryColor, rimColor) }
+    public var authoredColors: [EffectColor] { [primaryColor, secondaryColor, rimColor].compactMap(\.self) }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let half = SIMD2(Float(sides.width.unit), Float(sides.height.unit))
@@ -46,11 +46,8 @@ public import SwiftUI
             population: metal_population_parameters(elements: shapes.record(at: frame.context.time, stream: Self.stream), clusters: .init(), cluster: .init()),
             sprite: population_sprite(program: metal_field_program_parameters(count: 1, depth: 1), style: style, radius: hypot(half.x, half.y), colors: 2),
             turn: Float(remainder(turn.radians, 2 * .pi)), reserved: 0)
-        let colors = [
-            frame.context.resolveColor(primaryColor, fallback: \.accent, opacity: fillOpacity.unit), frame.context.resolveColor(secondaryColor, fallback: \.selection, opacity: fillOpacity.unit),
-            frame.context.resolveColor(rimColor ?? primaryColor, fallback: \.accent)
-        ]
-        return EffectDraw(layer, members: shapes.members(at: \.population.elements), payload: Data(step: outline), colors: colors, reach: .zero)
+        let inks = [primaryColor.opacity(fillOpacity.unit), secondaryColor.opacity(fillOpacity.unit), rimColor ?? primaryColor]
+        return EffectDraw(layer, members: shapes.members(at: \.population.elements), payload: Data(step: outline), colors: inks.map { ink in ink.displayP3(in: frame.context) }, reach: .zero)
     }
 }
 

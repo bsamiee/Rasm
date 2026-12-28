@@ -78,7 +78,7 @@ typedef struct SUBJECT(light) effect_star_spread {
     float spike_length PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Distance at which a spike has half its light") USUAL(0.001F, 0.03F);
     float spike_width PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Width of a spike over that of the core") USUAL(0.5F, 2.0F);
     float spike_count PARAMETER(parameter_unit_one, 0.0F, effect_star_most_spikes, "Spikes of each star") USUAL(4.0F, 8.0F);
-    float spike_angle PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Turn of the spikes, one for the whole instrument");
+    float spike_angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of the spikes, one for the whole instrument") USUAL(-3.1415927F, 3.1415927F);
     float floor PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Light under which a star ends") USUAL(1.0e-5F, 1.0e-3F) SUBJECT(quality);
 } effect_star_spread;
 
@@ -103,7 +103,7 @@ typedef struct SUBJECT(light) effect_star_field {
     float dust PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Optical depth of dust before stars and gas") USUAL(0.0F, 4.0F);
     packed_float3 reddening PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Share of that depth red, green and blue light meets") USUAL(0.5F, 1.5F);
     float dimming PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the picture's own light the sky takes");
-    float turn PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Turn of stars, clusters and the way they move about the middle of the picture");
+    float turn PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of stars, clusters and the way they move about the middle of the picture") USUAL(-3.1415927F, 3.1415927F);
 } effect_star_field;
 
 static_assert(sizeof(effect_star_spread) == 56U && alignof(effect_star_spread) == 8U);

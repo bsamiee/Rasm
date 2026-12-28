@@ -2,17 +2,23 @@
 
 #include <algorithm>
 #include <array>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <expected>
+#include <functional>
 #include <memory>
 #include <ranges>
 #include <span>
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/traversal.hpp"
 #include "followed_rows.h"
 #include "graphics/scheduling/outcome.hpp"
+#include "graphics/scheduling/plan.h"
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/fields/lowering.h"
 #include "graphics/shading/fields/pictures.h"
@@ -32,13 +38,11 @@ public:
 
     auto textures() const [[clang::lifetimebound]] -> std::span<void* const> { return held_.textures(); }
 
-    auto controls(std::size_t list, std::size_t row = 0U) const -> std::vector<field_control>;
-    auto graph(std::span<const field_control> controls [[clang::lifetimebound]], double time, double interval) const -> field_graph;
+    auto stated() const [[clang::lifetimebound]] -> const simulation_fields& { return stated_; }
 
 private:
     Held_nodes held_{};
-    std::span<const field_node> nodes_;
-    std::span<const field_control> controls_;
+    simulation_fields stated_{};
 };
 
 struct Rows {
@@ -65,23 +69,38 @@ struct Field_moment {
 
 auto refusal_of(const field_lowered& lowered) -> scheduling::Failure;
 
-auto settled(const field_graph& graph, std::span<std::byte> record) -> std::expected<void, scheduling::Failure>;
+auto content_of(const field_picture_slot& slot) -> scheduling_resource;
+
+template <std::invocable Read>
+auto named(Read read, field_picture_slot* _Nullable slots, std::size_t count) noexcept -> std::size_t {
+    try {
+        const auto found = std::invoke(read).value_or(std::vector<field_picture_slot>{});
+        std::ranges::copy(found | std::views::take(static_cast<std::ptrdiff_t>(count)), data::outcomes::borrowed(slots, count).begin());
+        return found.size();
+    } catch (const std::exception&) {
+        return 0U;
+    }
+}
+
+auto controls_of(const simulation_fields& follows, std::size_t list, std::size_t row = 0U) -> std::vector<field_control>;
+
+auto graph_of(const simulation_fields& follows [[clang::lifetimebound]], std::span<const field_control> controls [[clang::lifetimebound]], Field_moment moment) -> field_graph;
 
 template <typename Record>
-auto followed(Rows rows, const Kept_fields& follows, std::span<const field_control> controls, std::uint32_t shape, const Record& record, Field_moment moment)
-    -> std::expected<Rows, scheduling::Failure> {
+auto followed(Rows rows, const simulation_fields& follows, std::span<const field_control> controls, std::uint32_t shape, const Record& record, Field_moment moment)
+    -> std::expected<Rows, field_lowered> {
     const std::array results{shape};
-    auto graph = follows.graph(controls, moment.time, moment.interval);
+    auto graph = graph_of(follows, controls, moment);
     graph.results = results.data();
     graph.result_count = shape != 0U ? results.size() : 0U;
-    return rows.add(graph, std::as_bytes(std::span{&record, 1UZ})).transform_error(refusal_of).transform([&](std::size_t) { return std::move(rows); });
+    return rows.add(graph, std::as_bytes(std::span{&record, 1UZ})).transform([&](std::size_t) { return std::move(rows); });
 }
 
 template <typename Record>
-auto followed(Rows rows, const Kept_fields& follows, std::size_t list, std::span<const Record> records, Field_moment moment) -> std::expected<Rows, scheduling::Failure> {
-    return std::ranges::fold_left(std::views::enumerate(records), std::expected<Rows, scheduling::Failure>{std::move(rows)}, [&](std::expected<Rows, scheduling::Failure> held, const auto& entry) {
+auto followed(Rows rows, const simulation_fields& follows, std::size_t list, std::span<const Record> records, Field_moment moment) -> std::expected<Rows, field_lowered> {
+    return data::outcomes::fold(std::views::enumerate(records), std::move(rows), [&](Rows held, const auto& entry) {
         const auto& [index, record] = entry;
-        return std::move(held).and_then([&](Rows made) { return followed(std::move(made), follows, follows.controls(list, static_cast<std::size_t>(index)), record.shape.field, record, moment); });
+        return followed(std::move(held), follows, controls_of(follows, list, static_cast<std::size_t>(index)), record.shape.field, record, moment);
     });
 }
 

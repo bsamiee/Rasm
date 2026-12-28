@@ -1,6 +1,6 @@
 #pragma once
 
-#include "graphics/materials/aggregates/fibers.h"
+#include "graphics/materials/aggregates/embedded_fibers.h"
 #include "graphics/materials/aggregates/packing.h"
 #include "graphics/materials/ground/bed.h"
 #include "graphics/materials/stage.h"

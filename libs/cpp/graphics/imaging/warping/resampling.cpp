@@ -394,7 +394,7 @@ auto reads_of(const Box& cell, std::span<const std::byte> chain, const Warp_samp
 
 }
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [INTERFACE]
 
 extern "C" auto imaging_warp_reach(const Warp_sampling* sampling, const void* moments, std::size_t bytes, packed_float2 extent, Warp_box part) noexcept -> Warp_reach {
     const Frame frame{.extent = simd_make_float2(extent.x, extent.y)};

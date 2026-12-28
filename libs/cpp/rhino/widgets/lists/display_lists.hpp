@@ -18,10 +18,10 @@
 #include <optional>
 #include <ranges>
 #include <span>
-#include <tuple>
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "display_lists.h"
 #include "evaluations.hpp"
 #include "rhino/callbacks.hpp"
@@ -136,6 +136,8 @@ struct Departure {
     std::list<Evaluation> evaluations;
     std::vector<std::uint32_t> parts;
     Clock::time_point until;
+
+    auto shown_in(const View& view) -> std::optional<Evaluation&>;
 };
 
 struct Drag_base {
@@ -230,10 +232,12 @@ public:
 
     auto value(std::uint32_t component) const noexcept [[clang::nonallocating]] -> double;
 
-    auto accepted(std::uint32_t primitive, Claim claim) const {
-        const bool drawn = source_ == Source::current && evaluation().labels_placed();
-        return std::ranges::equal_range(evaluation().candidates, std::tuple{claim, part_, primitive}, {}, claim_of)
-               | std::views::filter([drawn](const Candidate& held) { return drawn && held.verdict == Verdict::accepted; });
+    auto accepted(std::uint32_t primitive, Claim claim, std::uint32_t run) const -> std::optional<const Candidate&> {
+        const std::span<const Candidate> candidates = evaluation().candidates;
+        const Candidate_key key{.claim = claim, .part = part_, .primitive = primitive, .run = run};
+        const auto found = std::ranges::lower_bound(candidates, key, {}, candidate_key_of);
+        const bool drawn = source_ == Source::current && evaluation().labels_placed() && found != candidates.end();
+        return data::outcomes::borrowed(drawn && candidate_key_of(*found) == key && found->verdict == Verdict::accepted ? &*found : nullptr);
     }
 
 private:

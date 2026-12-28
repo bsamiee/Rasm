@@ -24,7 +24,7 @@ public struct EffectDriver: OptionSet, Hashable, Sendable {
 }
 
 public struct EffectContext: Editable, Equatable, Sendable {
-    private struct ResolvedColor: Equatable, Sendable {
+    internal struct ResolvedColor: Equatable, Sendable {
         let sRGB: SIMD4<Float>
         let displayP3: SIMD4<Float>
 
@@ -80,18 +80,19 @@ public struct EffectContext: Editable, Equatable, Sendable {
         (self.isRTL, self.destination, self.frameTiming, self.headroom, self.lighting) = (isRTL, destination, frameTiming, headroom, lighting)
     }
 
-    @MainActor public init(environment: EnvironmentValues, interaction: SurfaceInteraction? = nil, time: Double = 0, colors: [Color] = []) {
+    @MainActor public init(environment: EnvironmentValues, interaction: SurfaceInteraction? = nil, time: Double = 0, colors: [EffectColor] = []) {
         self.init(resolving: environment, colors: colors, interaction: interaction ?? environment.surfaceInteractionChannel?.current ?? .idle, time: time)
     }
 
-    internal init(resolving environment: EnvironmentValues, colors: [Color] = [], authoredColors: Set<Color> = [], interaction: SurfaceInteraction = .idle, time: Double = 0) {
+    internal init(resolving environment: EnvironmentValues, colors: [EffectColor] = [], authoredColors: [EffectColor] = [], interaction: SurfaceInteraction = .idle, time: Double = 0) {
         let lighting = environment.sceneLighting?.lighting
-        let resolved = { (color: Color) in ResolvedColor(color.resolvedHDR(in: environment)) }
         self.init(
             appearance: environment.resolvedAppearance, interaction: interaction, time: time, theme: environment.theme.uniforms(in: environment), isRTL: environment.layoutDirection == .rightToLeft,
             lighting: lighting)
-        resolvedColors = Dictionary(uniqueKeysWithValues: authoredColors.union(lighting?.colors ?? []).lazy.map { color in (color, resolved(color)) })
-        self.colors = colors.map { [resolvedColors] color in (resolvedColors[color] ?? resolved(color)).displayP3 }
+        let stated = Set((colors + authoredColors + (lighting?.colors ?? [])).lazy.flatMap(\.stated))
+        resolvedColors = Dictionary(uniqueKeysWithValues: stated.lazy.map { color in (color, ResolvedColor(color.resolvedHDR(in: environment))) })
+        let context = self
+        self.colors = colors.map { color in color.displayP3(in: context) }
     }
 
     public var pixelLength: CGFloat {
@@ -131,20 +132,11 @@ public struct EffectContext: Editable, Equatable, Sendable {
 
     // --- [COLORS]
 
-    internal func resolveLinearSRGB(_ color: Color) -> SIMD4<Float> { resolvedColors[color]?.sRGB ?? color.resolvedHDR(in: appearance.environmentValues).linearRGBA }
+    internal func resolved(_ color: Color) -> ResolvedColor { resolvedColors[color] ?? ResolvedColor(color.resolvedHDR(in: appearance.environmentValues)) }
 
-    public func perceived(_ color: Color) -> PerceptualColor {
-        let light = resolveLinearSRGB(color)
+    public func perceived(_ color: EffectColor) -> PerceptualColor {
+        let light = color.sRGB(in: self)
         return PerceptualColor(gamut: .sRGB, linear: SIMD3<Double>(SIMD3(light.x, light.y, light.z)), alpha: Double(light.w))
-    }
-
-    public func resolveRGBA(_ color: Color) -> SIMD4<Float> { resolvedColors[color]?.displayP3 ?? ResolvedColor(color.resolvedHDR(in: appearance.environmentValues)).displayP3 }
-
-    internal func resolveColor(_ color: Color?, fallback: KeyPath<ThemeUniforms, SIMD4<Float>>) -> SIMD4<Float> { color.map(resolveRGBA) ?? theme[keyPath: fallback] }
-
-    internal func resolveColor(_ color: Color?, fallback: KeyPath<ThemeUniforms, SIMD4<Float>>, opacity: CGFloat) -> SIMD4<Float> {
-        let base = resolveColor(color, fallback: fallback)
-        return SIMD4(base.x, base.y, base.z, base.w * Float(opacity))
     }
 
     public func themeColor(_ token: KeyPath<ThemeUniforms, SIMD4<Float>>) -> Color { Self.color(inLinearDisplayP3: theme[keyPath: token]) }

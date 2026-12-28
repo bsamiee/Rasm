@@ -944,10 +944,9 @@ auto bounds_of(List& list, const CRhinoDisplayPipeline& pipeline, Clock::time_po
             .transform([&](Evaluation& evaluation) {
                 const ON_BoundingBox current = list_bounds(list, evaluation);
                 const auto departed = [&](Departure& departure) {
-                    const auto held = std::ranges::find_if(departure.evaluations, [&](const Evaluation& previous) {
-                        return previous.published && previous.viewport == evaluation.viewport && previous.view.id == evaluation.view.id && previous.view.document == evaluation.view.document;
-                    });
-                    return held == departure.evaluations.end() ? ON_BoundingBox::EmptyBoundingBox : measure_bounds(*held->published, *held, departure.parts);
+                    return departure.shown_in(evaluation.view)
+                        .transform([&departure](Evaluation& held) { return measure_bounds(*held.published, held, departure.parts); })
+                        .value_or(ON_BoundingBox::EmptyBoundingBox);
                 };
                 return evaluation.complete ? current : std::ranges::fold_left(list.departures | std::views::transform(departed), current, united);
             })
@@ -1302,7 +1301,7 @@ auto draw(const Draw_pass& target, const Reader& reader, std::uint32_t primitive
         [&](const rhino_label&) {
             const auto siblings = reader.rows().facts[reader.part()].primitives_on(copy);
             const bool backed = std::ranges::any_of(siblings, [&](std::uint32_t sibling) { return fills(reader.cache(sibling), style); });
-            std::ranges::for_each(reader.accepted(primitive, Claim::label) | std::views::filter([copy](const Candidate& held) { return held.run == copy; }), [&](const Candidate& candidate) {
+            std::ranges::for_each(reader.accepted(primitive, Claim::label, copy), [&](const Candidate& candidate) {
                 Run& run = *built.text->run;
                 const ON_BoundingBox& box = candidate.anchor.box;
                 const auto led = candidate.origin.and_then(
@@ -1319,12 +1318,7 @@ auto draw(const Draw_pass& target, const Reader& reader, std::uint32_t primitive
         [&](const rhino_field& field) { return draw_field(target, reader, field, style); },
         [&](const rhino_burst& burst) { return draw_burst(target, reader, burst, built.anchor, style); },
         [&](const rhino_inset& inset) {
-            return std::ranges::fold_left(reader.accepted(primitive, Claim::inset) | std::views::filter([copy](const Candidate& held) { return held.run == copy; }),
-                all<values::Rhino_error>(),
-                [&](std::expected<void, values::Rhino_error> prior, const Candidate& held) {
-                    const auto drawn = draw_inset(target, reader, inset, held, style);
-                    return prior ? drawn : prior;
-                });
+            return reader.accepted(primitive, Claim::inset, copy).transform([&](const Candidate& held) { return draw_inset(target, reader, inset, held, style); }).value_or(all<values::Rhino_error>());
         },
         [&](const rhino_image& image) {
             blit(reader.rows(), image, pipeline, rectangle_of(built.image_box(view.device * pipeline.ModelTransform(), style.dpi)), style);

@@ -9,7 +9,7 @@
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "sheet.h"
+#include "pane.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"

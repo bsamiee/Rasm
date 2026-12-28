@@ -17,7 +17,7 @@
             "variety": 0.06,
             "seed": 1,
             "flexing": 0.3,
-            "source": "27 to 37 transverse belly rows with a mean of 31.2 on saltwater crocodiles, researchrepository.murdoch.edu.au/id/eprint/54383. Sizes authored",
+            "source": "27 to 37 transverse belly rows with a mean of 31.2 on saltwater crocodiles, researchrepository.murdoch.edu.au/id/eprint/54383. Scales 18.4 mm long on the belly and 11.3 on the flank at 1.2 m, Webb et al. 2012, Herpetological Conservation and Biology 7(1):16. Heights authored",
             "synonyms": ["alligator", "caiman"]
         },
         "crocodile_back": {
@@ -66,15 +66,23 @@
             "seed": 4
         },
         "stingray": {
-            "plate": { "color": [0.62, 0.6, 0.55], "free_path": [0.00032, 0.00024, 0.00016], "roughness": 0.18, "ior": 1.62 },
+            "synonyms": ["ray skin", "samegawa", "galuchat"],
+            "source": "Beads of a sword grip, Met 27598: 1.9 to 2.4 mm across, the largest 2.9 and small ones between, ground flat and white over 0.6 of their width with an amber rim. Heights and colors authored",
+            "plate": { "color": [0.5, 0.31, 0.13], "free_path": [0.00032, 0.00024, 0.00016], "roughness": 0.18, "ior": 1.62 },
             "core": { "color": [0.8, 0.78, 0.73], "free_path": [0.00032, 0.00024, 0.00016], "roughness": 0.12, "ior": 1.62 },
             "hinge": { "color": [0.02, 0.02, 0.022], "roughness": 0.6, "ior": 1.5 },
             "anatomy": { "heading": 0.1, "breadth": 0.02, "transition": 0.1, "flank": -0.6, "nape": 0.0, "softness": 0.7, "drift": 0.002, "region": 0.1 },
-            "scales": { "rows": { "pitch": [0.0015, 0.0014], "stagger": 0.5, "irregularity": 0.55, "division": 1.0 }, "valley": 0.0005, "depth": 0.00035, "fullness": 1.0, "corner": 0.6, "dome": 0.00025, "grinding": 0.45, "spread": 0.22, "pearl": 1.0, "crown": [0.012, 0.007], "skin": 0.0001 },
+            "scales": { "rows": { "pitch": [0.0022, 0.002], "stagger": 0.5, "irregularity": 0.55, "division": 1.0 }, "valley": 0.0004, "depth": 0.0005, "fullness": 1.0, "corner": 0.6, "dome": 0.00035, "grinding": 0.36, "spread": 0.28, "pearl": 1.0, "crown": [0.012, 0.007], "skin": 0.0001 },
             "variety": 0.08,
-            "seed": 5,
-            "source": "Granular denticles that grow toward the midline with 1 to 5 enlarged ones between the shoulders, Urogymnus lobistoma. Sizes authored",
-            "synonyms": ["shagreen", "galuchat"]
+            "seed": 5
+        },
+        "shagreen": {
+            "synonyms": ["sharkskin", "chagrin"],
+            "source": "Beads of a box of the 1700s, Met 204736: one size, 0.78 mm apart in rows at 40 to 45 degrees both ways. Heights and colors authored",
+            "base": "stingray",
+            "anatomy": { "heading": 0.7854, "flank": 0.0 },
+            "scales": { "rows": { "pitch": [0.00078, 0.00078], "stagger": 0.0, "irregularity": 0.12, "division": 0.0 }, "valley": 0.0002, "depth": 0.00015, "dome": 9e-5, "grinding": 0.0, "spread": 0.06, "pearl": 0.0, "skin": 2e-5 },
+            "seed": 6
         },
         "crocodile": { "synonyms": ["whole crocodile hide"], "base": "crocodile_belly", "anatomy": "crocodile", "source": "Belly from flank to flank between its limbs. Limbs authored" }
     }

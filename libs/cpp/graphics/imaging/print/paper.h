@@ -52,7 +52,7 @@ typedef struct SUBJECT(color) Paper_stock {
     float density PARAMETER(parameter_unit_kilogram_per_cubic_meter, 100.0F, 1600.0F, "Weight of a cubic meter of it, which with the weight gives the caliper") USUAL(500.0F, 1200.0F);
     float scattering PARAMETER(parameter_unit_square_meter_per_kilogram, 1.0F, 200.0F, "Light its fibers and fillers turn back, as ISO 9416 measures it") USUAL(20.0F, 80.0F);
     float spread PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Mean distance light travels sideways inside the sheet") USUAL(3.0e-5F, 1.5e-4F);
-    float grain PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction the machine laid the fibers in, which rips and waves follow");
+    float grain PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction the machine laid the fibers in, which rips and waves follow") USUAL(-3.1415927F, 3.1415927F);
     paper_tooth tooth MEANING("Height of the bare face, laid along the grain. A picture handed over without a repeat is that height in meters over the whole sheet");
     float fiber PARAMETER(parameter_unit_meter, 1.0e-6F, 0.01F, "Length by which fibers stand out of a torn edge or a worn fold") USUAL(5.0e-5F, 3.0e-4F);
     float formation PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Standard deviation of the weight from the clumping of fibers, seen against light");
@@ -79,7 +79,7 @@ typedef struct SUBJECT(form) Paper_waves {
     float height PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Standard deviation of the height, the height of one wrinkle, or half the depth of a flute") USUAL(0.0F, 2.0e-3F);
     float width PARAMETER(parameter_unit_meter, 1.0e-4F, 1.0F, "Distance between waves");
     float length PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Length of a wave, 0 for flutes that run evenly across the sheet");
-    float angle PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction the waves run in, from the grain of the stock");
+    float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction the waves run in, from the grain of the stock") USUAL(-3.1415927F, 3.1415927F);
     float sharpness PARAMETER(parameter_unit_one, 0.0F, 64.0F, "0 for swells, larger for narrow wrinkles with flat sheet between them");
 } Paper_waves;
 
@@ -129,7 +129,7 @@ typedef struct SUBJECT(age) Paper_fastener {
     Fastener_kind kind;
     packed_float2 center PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Middle of it from the sheet's center") LANES("across", "down");
     packed_float2 size PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Length and width") LANES("length", "width");
-    float turn PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction of its length");
+    float turn PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction of its length") USUAL(-3.1415927F, 3.1415927F);
     packed_float4 color PARAMETER(
         parameter_unit_one, 0.0F, 1.0F, "Color of the plastic, wire or head in linear Rec.709, then the share of the sheet it hides. A clear tape hides little and tints what lies under it")
         LANES("red", "green", "blue", "hiding");
@@ -144,7 +144,7 @@ ROWS(Paper_fastener);
 typedef struct SUBJECT(relief) Paper_plate_mark {
     packed_float2 center PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Middle of the plate from the sheet's center") LANES("across", "down");
     packed_float2 size PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Width and height of the plate, 0 for none") LANES("width", "height");
-    float turn PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Turn of the plate on the sheet");
+    float turn PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of the plate on the sheet") USUAL(-3.1415927F, 3.1415927F);
     float depth PARAMETER(parameter_unit_meter, 0.0F, 0.002F, "Depth to which the plate pressed the damp sheet") USUAL(1.0e-4F, 5.0e-4F);
     float corner PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Radius the corners of the plate were filed to") USUAL(5.0e-4F, 4.0e-3F);
     float bevel PARAMETER(parameter_unit_meter, 1.0e-5F, 0.02F, "Width of the slope its beveled edge leaves") USUAL(5.0e-4F, 2.5e-3F);

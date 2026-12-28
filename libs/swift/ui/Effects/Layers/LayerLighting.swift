@@ -32,19 +32,16 @@ public enum LayerPosition: Equatable, Sendable {
 
     public var placement: Placement
     public var intensity: Float
-    public var color: Color = .white
+    public var color: EffectColor = .white
     public var focus: Float = 0
 }
 
 @MemberwiseInit(.public) public struct LayerRoom: Equatable, Sendable {
     public static let photographic = Self()
 
-    public var sky: Color = Color(
-        .sRGBLinear, red: Double(metal_studio.photographic.sky.x), green: Double(metal_studio.photographic.sky.y), blue: Double(metal_studio.photographic.sky.z))
-    public var horizon: Color = Color(
-        .sRGBLinear, red: Double(metal_studio.photographic.horizon.x), green: Double(metal_studio.photographic.horizon.y), blue: Double(metal_studio.photographic.horizon.z))
-    public var strip: Color = Color(
-        .sRGBLinear, red: Double(metal_studio.photographic.softbox.x), green: Double(metal_studio.photographic.softbox.y), blue: Double(metal_studio.photographic.softbox.z))
+    public var sky: EffectColor = .light(metal_studio.photographic.sky)
+    public var horizon: EffectColor = .light(metal_studio.photographic.horizon)
+    public var strip: EffectColor = .light(metal_studio.photographic.softbox)
     public var ground: Float = metal_studio.photographic.ground
     public var intensity: Float = 0.36
     public var surroundings: Float = 0
@@ -68,11 +65,10 @@ extension LayerLighting {
     public static let hardSpot = falling(SIMD3(repeating: 7 / 8), from: .distant(toward: SIMD3(-0.35, -0.35, 0.87), radius: .radians(0.02)), room: SIMD3(repeating: 1 / 8))
 
     public static func falling(_ light: SIMD3<Float>, from placement: LayerLamp.Placement, room: SIMD3<Float> = .zero) -> Self {
-        let color = { (light: SIMD3<Float>) in Color(.sRGBLinear, red: Double(light.x), green: Double(light.y), blue: Double(light.z)) }
         let ground = metal_studio.photographic.ground
         return Self(
-            lamps: [LayerLamp(placement: placement, intensity: placement.facing > 0 ? .pi / placement.facing : 0, color: color(light))],
-            room: LayerRoom(sky: color(room), horizon: .black, strip: .black, ground: ground, intensity: 2 / (1 + ground)))
+            lamps: [LayerLamp(placement: placement, intensity: placement.facing > 0 ? .pi / placement.facing : 0, color: .light(SIMD4(light, 1)))],
+            room: LayerRoom(sky: .light(SIMD4(room, 1)), horizon: .black, strip: .black, ground: ground, intensity: 2 / (1 + ground)))
     }
 }
 
@@ -129,7 +125,7 @@ extension LayerLamp {
     }
 
     internal func record(in size: CGSize, context: EffectContext) -> metal_light {
-        let color = context.resolveLinearSRGB(color)
+        let color = color.sRGB(in: context)
         let arriving = SIMD3(color.x, color.y, color.z) * (max(intensity, 0) * color.w)
         let source = source(in: size, context: context)
         let packed = { (value: SIMD3<Float>) in packed_float3(x: value.x, y: value.y, z: value.z) }
@@ -163,7 +159,7 @@ extension LayerLamp {
         let offset = source.center - (isDistant ? .zero : SIMD3(Float(size.width) / 2, -Float(size.height) / 2, 0))
         let distance = max(simd_length(offset), .leastNormalMagnitude)
         let radius = isDistant ? source.radius : atan(max(simd_length(source.across), simd_length(source.up)) / distance)
-        let light = context.resolveLinearSRGB(color)
+        let light = color.sRGB(in: context)
         let gain = max(intensity, 0) * light.w
         return (SIMD4(offset * SIMD3(1, -1, 1) / distance, radius), SIMD4(light.x, light.y, light.z, 0) * gain)
     }
@@ -231,8 +227,8 @@ extension LayerLamp.Shape {
 
 extension LayerRoom {
     internal func record(in context: EffectContext) -> metal_studio {
-        let radiance = { (color: Color) in
-            let light = context.resolveLinearSRGB(color)
+        let radiance = { (color: EffectColor) in
+            let light = color.sRGB(in: context)
             let gain = light.w * max(intensity, 0)
             return packed_float3(x: light.x * gain, y: light.y * gain, z: light.z * gain)
         }
@@ -269,7 +265,7 @@ extension LayerLighting {
 
     internal var drivers: EffectDriver { lamps.reduce([]) { held, lamp in held.union(lamp.drivers) } }
 
-    internal var colors: Set<Color> { Set(lamps.map(\.color) + [room.sky, room.horizon, room.strip]) }
+    internal var colors: [EffectColor] { lamps.map(\.color) + [room.sky, room.horizon, room.strip] }
 
     internal func placed(in size: CGSize, following interaction: SurfaceInteraction) -> Self {
         var placed = self

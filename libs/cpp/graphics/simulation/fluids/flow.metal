@@ -51,7 +51,7 @@ template <typename Read>
 // --- [FORCES]
 
 [[kernel]] void simulation_vorticity(
-    metal::texture3d<float, metal::access::write> vorticity [[texture(0)]], const metal::texture3d<float> velocity [[texture(1)]], constant simulation_fluid_step& step [[buffer(0)]]) {
+    metal::texture3d<float, metal::access::write> vorticity [[texture(0)]], const metal::texture3d<float> velocity [[texture(1)]], constant simulation_fluid_frame& step [[buffer(0)]]) {
     const uint3 index = grid_index();
     const Flow flow = Moment::of(step, velocity, velocity, metal::texture3d<float>()).flow;
     const float3 spin = flow.spin(float3(index) + 0.5F);
@@ -62,7 +62,7 @@ template <typename Read>
     metal::texture2d<float, metal::access::write> picture [[texture(1)]],
     const metal::texture3d<float> velocity [[texture(2)]],
     const metal::texture3d<float> faces [[texture(3)]],
-    constant simulation_fluid_step& step [[buffer(0)]]) {
+    constant simulation_fluid_frame& step [[buffer(0)]]) {
     const uint3 index = grid_index();
     const Flow flow = Moment::of(step, velocity, velocity, faces).flow;
     const float3 place = float3(index) + 0.5F;
@@ -80,9 +80,9 @@ template <typename Read>
     const metal::texture3d<float> vorticity [[texture(2)]],
     const metal::texture3d<float, metal::access::read> loads [[texture(3)]],
     const metal::texture3d<float, metal::access::read> faces [[texture(4)]],
-    constant simulation_fluid_step& step [[buffer(0)]],
-    const device uchar* const rows [[buffer(1)]],
-    device simulation_balance& balance [[buffer(2)]]) {
+    device simulation_balance& balance [[buffer(0)]],
+    constant simulation_fluid_frame& step [[buffer(1)]],
+    const device uchar* const rows [[buffer(2)]]) {
     const uint3 index = grid_index();
     const Moment moment = Moment::of(step, velocity, velocity, metal::texture3d<float>());
     const Grid grid = moment.flow.grid;
@@ -122,7 +122,7 @@ template <typename Read>
 [[kernel]] void simulation_velocity_predict(metal::texture3d<float, metal::access::write> predicted [[texture(0)]],
     const metal::texture3d<float> velocity [[texture(1)]],
     const metal::texture3d<float> faces [[texture(2)]],
-    constant simulation_fluid_step& step [[buffer(0)]]) {
+    constant simulation_fluid_frame& step [[buffer(0)]]) {
     const uint3 index = grid_index();
     const Flow flow = Moment::of(step, velocity, velocity, faces).flow;
     const auto carried = [&](const uint axis) { return flow.component(flow.departed(float3(index) + 0.5F - 0.5F * float3(axis_unit(axis)), step.interval), axis); };
@@ -136,7 +136,7 @@ template <typename Read>
     const metal::texture3d<float> acceleration [[texture(4)]],
     const metal::texture3d<float, metal::access::read> loads [[texture(5)]],
     const metal::texture3d<float> walls [[texture(6)]],
-    constant simulation_fluid_step& step [[buffer(0)]],
+    constant simulation_fluid_frame& step [[buffer(0)]],
     const device uchar* const rows [[buffer(1)]]) {
     const uint3 index = grid_index();
     const Moment moment = Moment::of(step, velocity, velocity, faces);
@@ -178,8 +178,8 @@ template <typename Read>
     const metal::texture3d<float, metal::access::read> faces [[texture(2)]],
     const metal::texture3d<float, metal::access::read> walls [[texture(3)]],
     const metal::texture3d<float, metal::access::read> acceleration [[texture(4)]],
-    constant simulation_fluid_step& step [[buffer(0)]],
-    const device simulation_balance& balance [[buffer(1)]]) {
+    const device simulation_balance& balance [[buffer(0)]],
+    constant simulation_fluid_frame& step [[buffer(1)]]) {
     const uint3 index = grid_index();
     const Grid grid = Grid::of(step.domain, velocity);
     const int3 cell = int3(index);
@@ -200,15 +200,18 @@ template <typename Read>
 }
 
 [[kernel]] void simulation_weights(metal::texture3d<float, metal::access::write> weights [[texture(0)]],
-    const metal::texture3d<float, metal::access::read> loads [[texture(1)]],
-    const metal::texture3d<float, metal::access::read> faces [[texture(2)]],
-    constant simulation_fluid_step& step [[buffer(0)]]) {
+    metal::texture3d<float, metal::access::write> guess [[texture(1)]],
+    const metal::texture3d<float, metal::access::read> loads [[texture(2)]],
+    const metal::texture3d<float, metal::access::read> faces [[texture(3)]],
+    const metal::texture3d<float, metal::access::read> held [[texture(4)]],
+    constant simulation_fluid_frame& step [[buffer(0)]]) {
     const uint3 index = grid_index();
     const int3 cell = int3(index);
     const Heaviness heaviness{Grid::of(step.domain, weights), loads, step.even != 0U};
     const float3 open = metal::is_null_texture(faces) ? float3(1.0F) : faces.read(index).xyz;
     const float3 across = along_axes([&](const uint axis) { return heaviness.yielding(heaviness.surplus(cell, axis)); });
     weights.write(float4(open * across, heaviness.yielding(heaviness.surplus(cell))), index);
+    metal::is_null_texture(guess) ? void() : guess.write(held.read(index), index);
 }
 
 [[kernel]] void simulation_project(metal::texture3d<float, metal::access::write> output [[texture(0)]],
@@ -217,7 +220,7 @@ template <typename Read>
     const metal::texture3d<float, metal::access::read> loads [[texture(3)]],
     const metal::texture3d<float, metal::access::read> faces [[texture(4)]],
     const metal::texture3d<float, metal::access::read> walls [[texture(5)]],
-    constant simulation_fluid_step& step [[buffer(0)]]) {
+    constant simulation_fluid_frame& step [[buffer(0)]]) {
     const uint3 index = grid_index();
     const Grid grid = Grid::of(step.domain, velocity);
     const Heaviness heaviness{grid, loads, step.even != 0U};
@@ -242,8 +245,8 @@ template <typename Read>
     const metal::texture3d<float, metal::access::read> loads [[texture(2)]],
     const metal::texture3d<float, metal::access::read> matter [[texture(3)]],
     const metal::texture3d<float, metal::access::read> pressure [[texture(4)]],
-    constant simulation_fluid_step& step [[buffer(0)]],
-    device metal::atomic_uint* measures [[buffer(1)]]) {
+    device metal::atomic_uint* measures [[buffer(0)]],
+    constant simulation_fluid_frame& step [[buffer(1)]]) {
     const uint3 index = grid_index();
     const Moment moment = Moment::of(step, velocity, metal::texture3d<float>(), metal::texture3d<float>());
     const Grid grid = moment.flow.grid;

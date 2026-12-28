@@ -237,10 +237,14 @@ static inline auto row_at(const Rows rows, const uint entry) {
     return entry - 1U < rows.count ? found() : decltype(found()){};
 }
 
+MEANING("Number of the first row that fits, the count where none does") template <typename Rows, typename Fits>
+static inline auto row_where(const Rows rows, const Fits fits) -> uint {
+    return fold(Steps<field_rows_limit>(rows.count), 0U, [](const uint, const uint held) { return held + 1U; }, [&](const uint held) { return !fits(held); });
+}
+
 template <auto Name, typename Rows>
 static inline auto row_named(const Rows rows, const uint name) -> uint {
-    const Steps<field_rows_limit> entries(rows.count);
-    return fold(entries, 0U, [](const uint, const uint held) { return held + 1U; }, [&](const uint held) { return rows.first[held].*Name != name; });
+    return row_where(rows, [&](const uint held) { return rows.first[held].*Name == name; });
 }
 
 // --- [CHAINS]

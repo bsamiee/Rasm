@@ -333,7 +333,7 @@ auto read_captured(const CRhinoViewport& source, const rhino_depth_view& request
                 });
         };
         return require(ON_UuidIsNil(attributes.RealtimeDisplayId()) && attributes.Id() != CRhinoDisplayAttrsMgr::RaytracedModeId(), values::Rhino_error::unsupported)
-            .and_then([&] { return target.draw(document, source, {.camera = camera, .attributes = attributes, .in_frame = take}); })
+            .and_then([&] { return target.draw(document, source, {.camera = camera, .attributes = attributes, .conduits = true, .in_frame = take}); })
             .and_then([&](const CRhinoDib& picture) {
                 return present(held ? &*held : nullptr, values::Rhino_error::missing).and_then([&](const Depth_snapshot& snapshot) { return deliver(snapshot, picture, request, receiver); });
             });

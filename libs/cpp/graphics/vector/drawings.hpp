@@ -66,6 +66,7 @@ struct vector_item {
     uint32_t level MEANING("Innermost level around it, vector_none for none");
     uint32_t overprint;
     uint32_t id;
+    uint32_t node MEANING("Row of its node in the drawing");
     uint32_t seed;
     vector_fill_rule fill_rule;
     vector_paint_space paint_space;
@@ -324,7 +325,7 @@ struct vector_deep_request {
 
 enum vector_result_constant : uint32_t { vector_result_constant_color, vector_result_constant_coverage, vector_result_constant_identity };
 
-static_assert(sizeof(vector_item) == 96U && alignof(vector_item) == 4U);
+static_assert(sizeof(vector_item) == 100U && alignof(vector_item) == 4U);
 static_assert(sizeof(vector_level) == 64U && sizeof(vector_batch) == 128U && sizeof(vector_block) == 160U);
 static_assert(sizeof(vector_room) == 48U && sizeof(vector_totals) == 128U && sizeof(vector_window) == 176U && sizeof(vector_distance_part) == 20U);
 static_assert(sizeof(vector_tile_range) == 16U && alignof(vector_tile_range) == 8U);

@@ -154,9 +154,7 @@ MEANING("Breaks the face over a share of the surface, its tufts standing out of 
                 roughness,
                 float4(sheet.coat.rgb, sheet.coat.a * left),
                 sheet.film_weight * left);
-        const Band_spectrum dirt = Pigment::from(float3(grime)).absorption * gathered;
-        const auto fibrous = [&] { return shading::repigmented(bared, [&](const Pigment own) { return Pigment{own.absorption + dirt * own.scattering, own.scattering * (1.0F + whitening)}; }); };
-        return whitening + gathered <= 0.0F ? bared : sheet.transmission.a > 0.0F ? turbid(bared, dirt.color(), whitening) : fibrous();
+        return turbid(bared, whitening, Pigment::from(float3(grime)).absorption * gathered);
     };
     const auto torn = [&] { return held.with<&Surface_state::surface, &Surface_state::wear>(phase_mixed(sheet, opened(), broken.value), metal::max(held.wear, broken.value)).raised(broken * nap); };
     return broken.value > 0.0F ? torn() : held;

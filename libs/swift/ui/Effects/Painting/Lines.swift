@@ -19,11 +19,11 @@ internal import simd
     public var coherence: Float = 0.5
     public var smoothing: EffectLength = 1.575
     public var fill: Float = 0
-    public var ink: Color = .black
-    public var paper: Color = .white
+    public var ink: EffectColor = .black
+    public var paper: EffectColor = .white
     public var form: (any MTLTexture)? = nil
 
-    public var authoredColors: Set<Color> { [ink, paper] }
+    public var authoredColors: [EffectColor] { [ink, paper] }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
@@ -70,8 +70,8 @@ internal import simd
 
 @MemberwiseInit(.public) public struct HatchedLines: RenderedEffect {
     public var layers: [Hatch_layer]
-    public var ink: Color = .black
-    public var paper: Color = .white
+    public var ink: EffectColor = .black
+    public var paper: EffectColor = .white
     public var course: imaging_course = .form()
     public var guides: RowGuides = RowGuides()
     public var grounds: [(form: (any MTLTexture)?, area: (any MTLTexture)?)] = []
@@ -82,7 +82,7 @@ internal import simd
     public var seed: UInt32 = 0
 
     public var drivers: EffectDriver { guides.drivers }
-    public var authoredColors: Set<Color> { [ink, paper] }
+    public var authoredColors: [EffectColor] { [ink, paper] }
 
     private var isStraight: Bool {
         (course.following == 0 || layers.isEmpty) && guides.pictures.isEmpty && grounds.isEmpty && layers.allSatisfy { layer in layer.crowding == .zero }
@@ -106,7 +106,7 @@ internal import simd
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         EffectDraw(
-            record(), payload: Data(elements: layers), colors: [ink, paper].map(frame.context.resolveRGBA), picture: map.map(FieldPicture.image), refusal: failure)
+            record(), payload: Data(elements: layers), colors: [ink, paper].map { color in color.displayP3(in: frame.context) }, picture: map.map(FieldPicture.image), refusal: failure)
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
@@ -134,7 +134,7 @@ internal import simd
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension HatchedLines {
-    public static func engraving(spacing: Float, ink: Color = .black, paper: Color = .white) -> Self {
+    public static func engraving(spacing: Float, ink: EffectColor = .black, paper: EffectColor = .white) -> Self {
         Self(layers: [Hatch_layer.engraved, .engravedCrossing].map { layer in layer.spaced(spacing) }, ink: ink, paper: paper, course: .form(following: 0))
     }
 }
@@ -152,9 +152,9 @@ extension EffectFrame { fileprivate func pixels(_ length: EffectLength) -> Float
 extension EffectContext {
     internal func working(for picture: any MTLTexture) -> PixelColorSpace { destination.stored(in: picture.pixelFormat).linear }
 
-    internal func straight(_ color: Color, in space: PixelColorSpace) -> SIMD4<Float> { Self.convertLinearDisplayP3(resolveRGBA(color), to: space) }
+    internal func straight(_ color: EffectColor, in space: PixelColorSpace) -> SIMD4<Float> { Self.convertLinearDisplayP3(color.displayP3(in: self), to: space) }
 
-    internal func light(_ color: Color, in space: PixelColorSpace) -> SIMD4<Float> {
+    internal func light(_ color: EffectColor, in space: PixelColorSpace) -> SIMD4<Float> {
         let light = straight(color, in: space)
         return light * SIMD4(light.w, light.w, light.w, 1)
     }

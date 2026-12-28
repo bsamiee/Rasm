@@ -2,7 +2,6 @@
     "material_constituent": {
         "abs_white": { "source": "Highlight MERL red-specular-plastic. Color and mean free path assumed", "color": [0.55, 0.56, 0.55], "free_path": [0.0008, 0.0006, 0.0005], "ior": 1.53, "roughness": 0.081, "hardness": 0.2 },
         "abs_black": { "source": "Highlight MERL gray-plastic. Color assumed", "color": [0.016, 0.016, 0.016], "ior": 1.53, "roughness": 0.134, "hardness": 0.2 },
-        "abs_pearl": { "synonyms": ["pearl white plastic"], "base": "abs_white", "flakes": "molded_pearl" },
         "abs_silver": { "base": "abs_black", "source": "Flake reflectance of aluminium in shading/surfaces/substances.h. Share and size assumed", "color": [0.17, 0.175, 0.18] },
         "polypropylene": { "color": [0.03, 0.03, 0.032], "ior": 1.49, "roughness": 0.173, "hardness": 0.15 },
         "polypropylene_green": { "base": "polypropylene", "source": "Color of a garden chair, assumed", "color": [0.018, 0.09, 0.045] },
@@ -35,6 +34,7 @@
     "material_compound": {
         "abs_white": { "source": "Highlight MERL red-specular-plastic", "body": "abs_white", "haze": 0.556, "haze_spread": 0.134 },
         "abs_black": { "source": "Highlight MERL gray-plastic", "body": "abs_black", "haze": 0.805, "haze_spread": 0.174 },
+        "abs_pearl": { "synonyms": ["pearl white plastic"], "base": "abs_white", "flakes": "molded_pearl" },
         "abs_silver": { "base": "abs_black", "body": "abs_silver", "flakes": "molded_aluminum" },
         "polypropylene": { "body": "polypropylene", "haze": 0.893, "haze_spread": 0.199 },
         "polypropylene_green": { "base": "polypropylene", "body": "polypropylene_green" },

@@ -56,7 +56,7 @@ typedef struct Video_carrier {
 typedef struct SUBJECT(tone) Video_band {
     float luma PARAMETER(parameter_unit_hertz, 0.0F, 1e9F, "Luma bandwidth at half amplitude, 0 without limit");
     packed_float2 chroma PARAMETER(parameter_unit_hertz, 0.0F, 1e9F, "Bandwidth of the wide and the narrow color axis at half amplitude, 0 without limit") LANES("wide", "narrow") USUAL(3e5F, 1.5e6F);
-    float axis PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Turn of the wide color axis from V, 33 degrees for I and Q");
+    float axis PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of the wide color axis from V, 33 degrees for I and Q") USUAL(-3.1415927F, 3.1415927F);
     float lobes PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Half cycles of ringing kept on each side of an edge, up to 1 none and more a sharper cutoff");
     float delay PARAMETER(parameter_unit_second, -1e-5F, 1e-5F, "Time color lags behind luma") USUAL(0.0F, 6e-7F);
 } Video_band;
@@ -119,7 +119,7 @@ typedef struct SUBJECT(tone) Video_channel {
     float bandwidth PARAMETER(parameter_unit_hertz, 0.0F, 1e9F, "Bandwidth of the cable, or of the receiver before its detector, 0 without limit");
     float echo PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Strength of a reflected wave against the direct one");
     float echo_delay PARAMETER(parameter_unit_second, 0.0F, 5e-5F, "Time the reflected wave arrives late") USUAL(0.0F, 5e-6F);
-    float echo_phase PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Carrier phase of the reflected wave, a half turn making a dark ghost");
+    float echo_phase PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Carrier phase of the reflected wave, a half turn making a dark ghost") USUAL(-3.1415927F, 3.1415927F);
     float beat PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Strength of another transmitter in the channel");
     float beat_frequency PARAMETER(parameter_unit_hertz, 0.0F, 1e8F, "Distance of the other carrier from the picture carrier");
     float hum PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Mains voltage left on the signal");
@@ -185,7 +185,7 @@ typedef struct SUBJECT(tone) Video_receiver {
     float leveling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a wrong level the set takes out, which it reads from the depth of sync");
     float color_gain PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Most gain given to weak color to bring its burst back, 0 without color control") USUAL(1.0F, 8.0F);
     float killer PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the full burst below which color shuts off, 0 never");
-    float hue PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Turn of the color decoder");
+    float hue PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of the color decoder") USUAL(-3.1415927F, 3.1415927F);
     float saturation PARAMETER(parameter_unit_one, -8.0F, 3.0F, "Doublings of color");
     float contrast PARAMETER(parameter_unit_one, -8.0F, 3.0F, "Doublings of the picture");
     float brightness PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Level added to black");

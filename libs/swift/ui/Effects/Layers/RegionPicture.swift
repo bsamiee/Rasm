@@ -45,11 +45,11 @@ extension RegionPicture {
         }
     }
 
-    internal var authoredColors: Set<Color> {
+    internal var authoredColors: [EffectColor] {
         switch self {
         case .texture: []
         case .sheet(let groups): RegionSheet(groups: groups).authoredColors
-        case .change(let transition, let leaving, let arriving, _, _): transition.authoredColors.union(leaving.authoredColors).union(arriving?.authoredColors ?? [])
+        case .change(let transition, let leaving, let arriving, _, _): transition.authoredColors + leaving.authoredColors + (arriving?.authoredColors ?? [])
         }
     }
 

@@ -106,11 +106,14 @@ auto geometry_of(const ON_Geometry& source) -> std::expected<Geometry, values::R
 
 auto geometries_of(const rhino_display_list& list, std::span<const Geometry> prior) -> std::expected<std::vector<Geometry>, Refusal> {
     return pool_of<rhino_display_pool_geometries, const void*>(list).transform_error(refused_in(rhino_display_pool_geometries)).and_then([prior](std::span<const void* const> pointers) {
-        return traverse(indices_of(pointers), [&](std::uint32_t index) {
-            const auto pointer = borrowed(static_cast<const ON_Geometry*>(pointers[index]));
-            const auto inherited = [&] { return index < prior.size() ? std::expected<Geometry, values::Rhino_error>{prior[index]} : std::unexpected{values::Rhino_error::out_of_range}; };
-            return (pointer ? geometry_of(*pointer) : inherited()).transform_error(refused_in(rhino_display_pool_geometries, index));
-        });
+        return traverse(
+            indices_of(pointers),
+            [&](std::uint32_t index) {
+                const auto pointer = borrowed(static_cast<const ON_Geometry*>(pointers[index]));
+                const auto inherited = [&] { return index < prior.size() ? std::expected<Geometry, values::Rhino_error>{prior[index]} : std::unexpected{values::Rhino_error::out_of_range}; };
+                return pointer ? geometry_of(*pointer) : inherited();
+            },
+            refused_in(rhino_display_pool_geometries));
     });
 }
 
@@ -524,7 +527,7 @@ auto prepare(Rows& rows, const decltype(viewport::Displays::drawings)& drawings)
         [&](const auto& value, std::uint32_t) { return check(rows, value); }
     };
     const Overloaded prepare_pool{
-        [&]<typename Row>(const std::vector<Row>& pool) { return each(indices_of(pool), [&](std::uint32_t row) { return prepare_row(pool[row], row).transform_error(refused_in(Pool, row)); }); },
+        [&]<typename Row>(const std::vector<Row>& pool) { return each(indices_of(pool), [&](std::uint32_t row) { return prepare_row(pool[row], row); }, refused_in(Pool)); },
         []<One_of<rhino_operation, rhino_scalar, rhino_range, ON_UUID> Row>(const std::vector<Row>&) static -> std::expected<void, Refusal> { return {}; }
     };
     return prepare_pool(rows.*Column);
@@ -562,9 +565,7 @@ auto decode(const rhino_primitive& raw) -> std::expected<Primitive, values::Rhin
 }
 
 constexpr Overloaded decode_pool{
-    [](std::span<const rhino_primitive> raw) static {
-        return traverse(indices_of(raw), [raw](std::uint32_t index) { return decode(raw[index]).transform_error(refused_in(rhino_display_pool_primitives, index)); });
-    },
+    [](std::span<const rhino_primitive> raw) static { return traverse(raw, decode, refused_in(rhino_display_pool_primitives)); },
     [](std::span<const rhino_uuid> ids) static -> std::expected<std::vector<ON_UUID>, Refusal> {
         return ids | std::views::transform([](const rhino_uuid& id) static { return std::bit_cast<ON_UUID>(id); }) | std::ranges::to<std::vector>();
     },
@@ -663,7 +664,7 @@ auto decode_text(Rows rows, const rhino_display_list& list) -> std::expected<Row
                 .transform_error(refused_in(rhino_display_pool_characters))
                 .and_then([&rows, fonts](decltype(Rows::strings) strings) {
                     rows.strings = std::move(strings);
-                    return traverse(indices_of(fonts), [&rows, fonts](std::uint32_t font) { return font_of(rows, fonts[font]).transform_error(refused_in(rhino_display_pool_fonts, font)); });
+                    return traverse(fonts, [&rows](const rhino_font& font) { return font_of(rows, font); }, refused_in(rhino_display_pool_fonts));
                 });
         })
         .transform([&rows](std::vector<Font> resolved) {
@@ -983,8 +984,10 @@ auto own_primitives(Rows rows) -> std::expected<Rows, Refusal> {
     const auto unowned = static_cast<std::uint32_t>(rows.parts.size());
     rows.owners.assign(rows.primitives.size(), unowned);
     return each(indices_of(rows.parts), [&](std::uint32_t part) {
-        return each(indices_of(rows.parts[part].primitives),
-            [&](std::uint32_t at) { return require(std::exchange(rows.owners[at], part) == unowned, values::Rhino_error::invalid).transform_error(refused_in(rhino_display_pool_primitives, at)); });
+        return each(
+            slice(rows.owners, rows.parts[part].primitives),
+            [&](std::uint32_t& owner) { return require(std::exchange(owner, part) == unowned, values::Rhino_error::invalid); },
+            refused_in(rhino_display_pool_primitives, rows.parts[part].primitives.first));
     }).and_then([&] {
         const auto missing = std::ranges::find(rows.owners, unowned);
         return require(missing == rows.owners.end(), values::Rhino_error::invalid)

@@ -89,7 +89,7 @@ public struct TextTransition: InlineSurfaceEffect, TextRenderer {
     }
 
     public var drivers: EffectDriver { profile.change.picture?.drivers ?? [] }
-    public var authoredColors: Set<Color> { profile.change.picture?.authoredColors ?? [] }
+    public var authoredColors: [EffectColor] { profile.change.picture?.authoredColors ?? [] }
     public var displayPadding: EdgeInsets {
         let (rise, blur, _, _) = profile.controls()
         let (before, after) = (CGFloat(max(-rise, 0) + blur), CGFloat(max(rise, 0) + blur))

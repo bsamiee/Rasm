@@ -1401,18 +1401,22 @@ template <typename Finish, typename... Around>
 [[gnu::always_inline]] inline auto material_mix::cast(const Surface_state held, const Matrix_face face) const -> Surface_state {
     const material_packing sown = aggregate.packing;
     const float coarsest = sown.volume > 0.0F ? sown.grading.coarsest() : 0.0F;
-    const Particle_bed bed = matrix.formed(held, with<&Matrix_face::diameter, &Matrix_face::lost>(face, coarsest > 0.0F ? sown.grading.diameter() : 0.0F, face.lost + exposure.recess));
+    const Dual<2> washed = max(exposure.recess - max(held.surroundings.worn, 0.0F), 0.0F);
+    const Dual<2> pressed = exposure.cut > 0.0F ? Dual<2>() : face.pressed;
+    const Particle_bed bed =
+        matrix.formed(held, with<&Matrix_face::diameter, &Matrix_face::lost, &Matrix_face::pressed>(face, coarsest > 0.0F ? sown.grading.diameter() : 0.0F, face.lost + washed, pressed));
     const Dual<2> lost = face.lost + held.unit.break_depth.field();
     const Dual<2> bare = 1.0F - bed.covered;
-    const float open = matrix.skin.thickness > 0.0F ? 1.0F - face.pressed.value : 1.0F;
+    const float open = matrix.skin.thickness > 0.0F ? 1.0F - pressed.value : 1.0F;
     const auto grained = [&] {
         const auto grains = with<&material_aggregate::packing>(aggregate, with<&material_packing::film>(sown, sown.film > 0.0F ? sown.film : matrix.skin.thickness));
         return grains(bed,
-            {.settings = with<&material_exposure::cut>(exposure, exposure.cut + open * coarsest + lost.value),
-                .depth = bare * exposure.recess,
-                .level = (lost.value - lost).without_unresolved_variance()});
+            {.settings = with<&material_exposure::cut, &material_exposure::residue>(exposure, exposure.cut + open * coarsest + lost.value, exposure.cut > 0.0F ? 0.0F : exposure.residue),
+                .depth = bare * washed,
+                .level = (lost.value - lost).without_unresolved_variance(),
+                .clearance = face.clearance});
     };
-    return coarsest * (exposure.cut + open + metal::max(held.surroundings.worn.value, 0.0F) + lost.value + bare.value * exposure.recess) > 0.0F ? grained() : bed.surface();
+    return coarsest * (exposure.cut + open + metal::max(held.surroundings.worn.value, 0.0F) + lost.value + bare.value * washed.value) > 0.0F ? grained() : bed.surface();
 }
 
 [[gnu::always_inline]] inline auto material_mix::formed(const Surface_state held, const Matrix_face face) const -> Surface_state {

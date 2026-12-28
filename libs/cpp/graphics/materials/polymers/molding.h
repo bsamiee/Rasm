@@ -182,7 +182,7 @@ inline auto material_molding::reached(const Dual_vector<2, 2> place, const Patte
     const auto silvered = [&](const Surface_state so) {
         const auto thrown = with<&material_strands::seed>(splay, branch(splay.seed, filling.gate));
         const Strand_sample streaks = thrown.sampled(round_guide(at, at.point.xy - filling.offset.value()));
-        return so.with<&Surface_state::surface>(turbid(so.surface, float3(0.0F), silvering * streaks.coverage())).raised(streaks.height);
+        return so.with<&Surface_state::surface>(turbid(so.surface, silvering * streaks.coverage())).raised(streaks.height);
     };
     const auto jetted = [&](const Surface_state so) {
         const auto path = filling.offset.turned<2>(bearing(-jet.turn));
@@ -210,7 +210,7 @@ inline auto material_molding::reached(const Dual_vector<2, 2> place, const Patte
             const Dual<2> round = shape_coverage(beyond, part.clearance);
             const Dual<2> tooth = part.raggedness > 0.0F ? 1.0F + wave(0.5F * part.radius, 16U + index) * (0.5F * part.raggedness) : Dual<2>(1.0F);
             const float strained = mound(max(beyond, 0.0F), part.halo, pixel).value;
-            const auto pale = turbid(dulled(face.surface, part.dulling, strained), float3(0.0F), part.scattering * strained + part.raggedness * round.value);
+            const auto pale = turbid(dulled(face.surface, part.dulling, strained), part.scattering * strained + part.raggedness * round.value);
             return face.with<&Surface_state::surface>(with<&metal_surface_properties::opacity>(pale, pale.opacity * (1.0F - part.opening * round.value)))
                 .raised(round * tooth * part.step + mound(beyond, part.clearance, pixel) * part.fin);
         };

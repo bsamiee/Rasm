@@ -34,7 +34,7 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_cockling {
 
 #ifdef __METAL_VERSION__
 
-#include "graphics/materials/coatings/dye.h"
+#include "graphics/materials/structure/constituents.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/boolean_model.h"

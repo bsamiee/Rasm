@@ -195,10 +195,9 @@ auto forced(const simulation_particle_step& step, Lowered held, const field_node
         });
 }
 
-auto sides_of(const simulation_shape& shape) -> std::array<double, 3> { return {2.0 * double{shape.extent.x}, 2.0 * double{shape.extent.y}, 2.0 * double{shape.extent.z}}; }
+auto sides_of(const simulation_shape& shape, bool flat) -> std::array<double, 3> { return {2.0 * double{shape.extent.x}, 2.0 * double{shape.extent.y}, flat ? 0.0 : 2.0 * double{shape.extent.z}}; }
 
-auto evenly_cut(const simulation_shape& shape) -> std::array<double, 3> {
-    const auto sides = sides_of(shape);
+auto evenly_cut(const std::array<double, 3>& sides) -> std::array<double, 3> {
     return std::ranges::fold_left(std::views::indices(std::countr_zero(std::uint32_t{simulation_source_cells})), std::array{1.0, 1.0, 1.0}, [&](std::array<double, 3> cells, int) {
         const auto widest = std::ranges::max_element(std::views::indices(sides.size()), {}, [&](std::size_t axis) { return sides.at(axis) / cells.at(axis); });
         cells.at(*widest) *= 2.0;
@@ -206,10 +205,9 @@ auto evenly_cut(const simulation_shape& shape) -> std::array<double, 3> {
     });
 }
 
-auto cut_near(const simulation_shape& shape, double width) -> std::array<double, 3> {
-    auto cells = sides_of(shape);
-    std::ranges::transform(cells, cells.begin(), [width](double side) { return std::max(std::round(side / width), 1.0); });
-    return cells;
+auto cut_near(std::array<double, 3> sides, double width) -> std::array<double, 3> {
+    std::ranges::transform(sides, sides.begin(), [width](double side) { return std::max(std::round(side / width), 1.0); });
+    return sides;
 }
 
 template <typename Source, std::invocable<Lowered&, const Source&> Divide>
@@ -240,14 +238,14 @@ auto emitted(const simulation_particle_step& step, Lowered held, const field_nod
     const field_node bare{.type = source.type, .record = &outline};
     return rooted<simulation_particle_shape_source>(step, std::move(held), source, bare, number, [&](Lowered& kept, const simulation_particle_shape_source& stated) {
         kept.batches.append_range(batches_of(stated.emission, static_cast<std::uint32_t>(number), step.time, step.interval));
-        return evenly_cut(stated.shape);
+        return evenly_cut(sides_of(stated.shape, step.design->flat != 0U));
     });
 }
 
 auto loosened(const simulation_particle_step& step, Lowered held, const field_node& source, std::size_t number) -> std::expected<Lowered, scheduling_refusal> {
     return rooted<simulation_particle_grid_source>(step, std::move(held), source, source, number, [&](Lowered& kept, const simulation_particle_grid_source& stated) {
         kept.frame.grids |= 1U << number;
-        return cut_near(stated.shape, double{stated.width});
+        return cut_near(sides_of(stated.shape, step.design->flat != 0U), double{stated.width});
     });
 }
 
@@ -440,7 +438,7 @@ auto source_bytes(const field_node& source) -> std::size_t { return kind_of(sour
 auto handles_of(scheduling::Plan& plan, const Rows& rows, std::size_t role) -> std::vector<scheduling::Handle> {
     return std::views::enumerate(rows.pictures) | std::views::transform([&](const auto& entry) {
         const auto& [index, picture] = entry;
-        return Handle{.record = 0U, .offset = picture.offset, .texture = plan.supplied(static_cast<std::uint32_t>(role + static_cast<std::size_t>(index)), {})};
+        return Handle{.record = 0U, .offset = picture.offset, .texture = plan.supplied(static_cast<std::uint32_t>(role + static_cast<std::size_t>(index)), content_of(picture.slot))};
     }) | std::ranges::to<std::vector>();
 }
 

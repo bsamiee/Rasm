@@ -87,7 +87,7 @@ private:
 
 }
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extern "C" auto imaging_warp_mesh_plane(const Warp_mesh* mesh, simd_float4* plane) noexcept -> packed_float2 {
     const auto columns = std::size_t{mesh->columns};

@@ -1,6 +1,7 @@
 internal import CoreGraphics
 internal import Darwin
 internal import EffectsLayout
+public import Interface
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 public import Rendering
@@ -26,7 +27,7 @@ public import SwiftUI
 
     public var count: Int = 1 << 16
     public var food: Field? = nil
-    public var color: Color? = nil
+    public var color: EffectColor = .theme(\.accent)
     public var sensorDistance: EffectLength = .share(8.0 / 1080)
     public var sensorAngle: Angle = .degrees(45)
     public var turnPerSecond: Angle = .radians(12)
@@ -44,7 +45,7 @@ public import SwiftUI
     public var id: Int = 0
 
     public var drivers: EffectDriver { EffectDriver([food?.drivers, starts?.drivers].compactMap(\.self)).union(.clock) }
-    public var authoredColors: Set<Color> { .stated(color) }
+    public var authoredColors: [EffectColor] { [color] }
 
     public func passes(context _: EffectContext, budget _: EffectBudget) -> [EffectPass] { [.drawn(by: self)] }
 
@@ -60,7 +61,7 @@ public import SwiftUI
         let light = try textures.source.map { _ throws(RenderingError) in try textures.working(in: space.displayEncoding, of: frame, into: &graph).picture }
         let trod = try trod(from: textures, in: frame, into: &graph)
         let picture = try graph.effectTexture(like: textures.destination, format: .rgba16Float, label: "Effects.TrailAgents")
-        let ink = EffectContext.convertLinearDisplayP3(frame.context.resolveColor(color, fallback: \.accent), to: space)
+        let ink = frame.context.straight(color, in: space)
         let drawn = EffectLibrary.pass("trail_agents_ink", textures: [picture, trod.trails.before, trod.trails.after, light], buffers: [.value(Float(trod.share)), .value(ink)])
         try EffectLibrary.encode([drawn], into: &graph, label: "Effects.TrailAgents")
         try textures.present(picture, as: metal_pixel_encoding(encoding: space.displayEncoding, alpha: .premultiplied), in: frame, into: &graph)

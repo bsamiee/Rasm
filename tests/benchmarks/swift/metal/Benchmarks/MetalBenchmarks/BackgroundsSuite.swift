@@ -15,8 +15,8 @@ private let scenes = [
     EffectCase(
         PointGradient(
             points: [
-                .init(position: SIMD2(0.2, 0.25), color: .blue, orbit: orbit), .init(position: SIMD2(0.8, 0.3), color: .purple, orbit: -orbit),
-                .init(position: SIMD2(0.5, 0.8), color: .orange, orbit: SIMD2(orbit.y, orbit.x))
+                .init(position: SIMD2(0.2, 0.25), color: .stated(.blue), orbit: orbit), .init(position: SIMD2(0.8, 0.3), color: .stated(.purple), orbit: -orbit),
+                .init(position: SIMD2(0.5, 0.8), color: .stated(.orange), orbit: SIMD2(orbit.y, orbit.x))
             ], turnsPerSecond: 0.064)
     ) { _, output in
         let (width, height) = (output.texels.width, output.texels.height)
@@ -55,7 +55,7 @@ private let gridPatterns: KeyValuePairs<String, Ornament.Pattern> = unsafe [
 private let grids = gridPatterns.map { name, pattern in
     EffectCase(
         Ornament(
-            pattern: pattern, size: .share(0.125), ground: .stated(.clear), active: .stated(.white.opacity(0.2)), upper: .stated(.white.opacity(0.48)), lower: .stated(.white.opacity(0.48)), behind: 1,
+            pattern: pattern, size: .share(0.125), ground: .clear, active: .white.opacity(0.2), upper: .white.opacity(0.48), lower: .white.opacity(0.48), behind: 1,
             kinds: 1), ["pattern": name], answer: changes(light: 0.7...1.3, detail: 0.7...1.1, touched: 0.0002...1))
 }
 

@@ -213,7 +213,7 @@ public final class ImagingQueue: MemoryPressureResponder {
         let output = try colorContract.outputImage(image, for: role, highlights: highlights)
         switch role {
         case .mask: return try await maskImage(output, bounds: extent.integral, width: extent.width, height: extent.height, within: memory)
-        case .working, .intermediate, .drawable:
+        case .working, .drawable:
             let space = try colorContract.colorSpace(for: role)
             let format = colorContract.ciFormat(for: role)
             let bitmapFormat = format == .RGB10 && colorContract.alphaMode(for: role) != .none ? CIFormat.RGBA16 : format

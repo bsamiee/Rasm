@@ -473,7 +473,7 @@ struct Hatcher {
         const auto before = made.verbs.size();
         std::invoke(drawing);
         const auto drawn = static_cast<std::uint32_t>(made.verbs.size() - before);
-        made.paths.append_range(std::views::repeat(vector_path{.verb_count = drawn, .sample_count = 0U, .seed = seed, .revision = 0U}, drawn > 0U ? 1 : 0));
+        made.paths.append_range(std::views::repeat(vector_path{.verb_count = drawn, .sample_count = 0U, .seed = seed}, drawn > 0U ? 1 : 0));
     }
 
     // --- [ROWS]

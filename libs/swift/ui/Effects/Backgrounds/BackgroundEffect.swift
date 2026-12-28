@@ -12,7 +12,7 @@ private struct BackgroundSurface<Background: BackgroundEffect>: FiniteSurfaceEff
     let configuration: MetalSurfaceConfiguration
 
     var drivers: EffectDriver { effect.drivers }
-    var authoredColors: Set<Color> { effect.authoredColors }
+    var authoredColors: [EffectColor] { effect.authoredColors }
 
     func animationWindows(in frame: EffectFrame) -> [Range<Double>]? { (effect as? any FiniteSurfaceEffect)?.animationWindows(in: frame) }
 

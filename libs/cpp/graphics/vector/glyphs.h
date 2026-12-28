@@ -119,9 +119,7 @@ struct Pixel_slab {
         const float2 first = arc.control - arc.start;
         const float2 bend = (arc.end - arc.control) - first;
         const auto apart = [&](const float2 along) { return line.y * along.y - along.x; };
-        const float3 equation(apart(bend), apart(first), line.x + apart(arc.start));
-        const float discriminant = determinant(equation.yx, equation.zy);
-        const float2 roots = equation.x == 0.0F ? float2(-0.5F * safe_div(equation.z, equation.y)) : quadratic_roots({equation.x, equation.y, equation.z}, discriminant);
+        const auto [discriminant, roots] = quadratic_roots(float3(apart(bend), apart(first), line.x + apart(arc.start)));
         return discriminant >= 0.0F ? metal::clamp(float2(metal::min(roots.x, roots.y), metal::max(roots.x, roots.y)), range.x, range.y) : float2(range.x);
     }
 

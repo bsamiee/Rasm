@@ -1,6 +1,6 @@
 {
     "material_roughness": { "wind_waves": { "hurst": 1.0, "ductility": 1.0 } },
-    "material_foam": { "surf": { "color": [0.86, 0.88, 0.88], "returned": 0.95, "amount": 0.95, "parting": 0.8, "reach": 0.02, "raft": 0.35, "hole": 0.05, "bubble": 0.004, "roughness": 0.5 } },
+    "material_foam": { "surf": { "color": [0.86, 0.88, 0.88], "returned": 0.95, "amount": 0.95, "parting": 0.8, "reach": 0.02, "raft": 0.35, "hole": 0.05, "sizes": 0.8, "spread": 0.4, "corner": 0.26, "bubble": 0.004, "roughness": 0.5 } },
     "material_liquid": {
         "puddle": { "synonyms": ["wet", "flooded", "standing water", "spilled water"], "body": "water", "level": 0.002, "film": 2e-5, "waves": { "base": "wind_waves", "amplitude": 9.25e-6, "wavelength": 0.03 }, "contact": 0.35, "capillary": 0.0027, "rise": 0.012, "porosity": 0.35 },
         "pool": { "body": "water", "level": 1.2, "waves": { "base": "wind_waves", "amplitude": 0.00555, "wavelength": 0.4 }, "contact": 0.35, "capillary": 0.0027, "rise": 0.05, "porosity": 0.1 },

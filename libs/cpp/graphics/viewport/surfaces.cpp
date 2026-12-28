@@ -7,10 +7,12 @@
 #include <cstdint>
 #include <expected>
 #include <initializer_list>
+#include <iterator>
 #include <limits>
 #include <numbers>
 #include <ranges>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
@@ -40,28 +42,49 @@ namespace {
 using data::outcomes::borrowed;
 using scheduling::as_role;
 using scheduling::each_row;
+using scheduling::every;
+using scheduling::greatest_finite;
+using scheduling::least_normal;
+using scheduling::listed;
 using scheduling::Plan;
 using scheduling::Record;
 using scheduling::Resource;
+using scheduling::unlimited;
 using scheduling::within;
 
-constexpr auto endless = std::numeric_limits<double>::infinity();
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Kernel {
+    const char* function;
+    std::uint32_t result;
+    float weight{1};
+};
+
+struct Picture {
+    std::uint32_t role;
+    bool required{};
+    bool any_size{};
+    scheduling_format format{scheduling_format_any};
+};
+
+struct Seat {
+    viewport_plane plane{};
+    std::vector<simd_double2> starts{std::vector<simd_double2>(3U)};
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto picture(const scheduling_request& request, scheduling_format format = scheduling_format_any) -> scheduling_resource { return scheduling::plane(format, request.width, request.height); }
 
 auto flat(scheduling::Control_name control, const shading_camera_view& camera) -> std::expected<void, scheduling_refusal> {
     return within(control, shading_camera_matrices_of(camera).exact, 1.0, 1.0);
 }
 
-auto surface_of(Plan& plan, const scheduling_request& request) -> std::vector<Resource> {
-    const auto supplied = [&](viewport_surface_role role, scheduling_format format) { return plan.supplied(role, picture(request, format)); };
+auto surface_of(Plan& plan) -> std::vector<Resource> {
+    const auto depths = plan.supplied(viewport_surface_role_depths);
     return {
-        plan.holds(viewport_surface_role_depths) ? supplied(viewport_surface_role_positions, scheduling_format_any) : plan.required(viewport_surface_role_positions, picture(request)),
-        supplied(viewport_surface_role_normals, scheduling_format_any),
-        supplied(viewport_surface_role_identities, scheduling_format_rg32_uint),
-        supplied(viewport_surface_role_depths, scheduling_format_any)
+        depths != Resource::none ? plan.supplied(viewport_surface_role_positions) : plan.required(viewport_surface_role_positions, plan.picture(scheduling_format_any)),
+        plan.supplied(viewport_surface_role_normals),
+        plan.supplied(viewport_surface_role_identities, plan.picture(scheduling_format_rg32_uint)),
+        depths
     };
 }
 
@@ -70,118 +93,104 @@ auto beside(std::vector<Resource> surface, std::initializer_list<Resource> pictu
     return surface;
 }
 
+auto drawn(const scheduling_request& request, const Kernel& kernel, std::initializer_list<Picture> pictures, std::vector<Record> records) -> Plan {
+    Plan plan{request, kernel.result};
+    auto resources = surface_of(plan);
+    std::ranges::transform(pictures, std::back_inserter(resources), [&](const Picture& picture) {
+        const auto content = picture.any_size ? scheduling::any_size(plan.picture(picture.format)) : plan.picture(picture.format);
+        return picture.required ? plan.required(picture.role, content) : plan.supplied(picture.role, content);
+    });
+    plan.output(
+        {.function = kernel.function, .weight = kernel.weight}, as_role(kernel.result, plan.picture(scheduling_format_any)), {.resources = std::move(resources), .records = std::move(records)});
+    return plan;
+}
+
 // --- [ANALYSIS]
 
 auto planned(const viewport_measuring& measuring, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     constexpr auto around = 9.0F;
     const auto& measure = measuring.measure;
-    const auto lamps = borrowed(measuring.lamps, measure.lamps);
-    return flat("measure.camera.camera.lens", measure.camera)
-        .and_then([&] { return within("measure.reading", measure.reading, viewport_reading_angle, viewport_reading_light); })
-        .and_then([&] { return within("measure.tolerance", measure.tolerance, 0.0, endless); })
-        .and_then([&] { return within("measure.reach", measure.reach, 0.0, endless); })
-        .and_then([&] { return within("measure.ambient", measure.ambient, 0.0, endless); })
-        .and_then([&] { return within("measure.aspect", measure.aspect, 0.0, 1.0); })
-        .and_then([&] { return within("measure.lamps", measure.lamps, 0.0, measuring.lamps != nullptr ? double{metal_most_lamps} : 0.0); })
+    return every(flat("measure.camera.camera.lens", measure.camera),
+        within("measure.reading", measure.reading, viewport_reading_angle, viewport_reading_light),
+        within("measure.tolerance", measure.tolerance, 0.0, unlimited),
+        within("measure.reach", measure.reach, 0.0, unlimited),
+        within("measure.ambient", measure.ambient, 0.0, unlimited),
+        within("measure.aspect", measure.aspect, 0.0, 1.0),
+        within("measure.lamps", measure.lamps, 0.0, measuring.lamps != nullptr ? double{metal_most_lamps} : 0.0))
         .transform([&] {
-            const auto lit = measure.reading == viewport_reading_light;
-            Plan plan{request, viewport_measure_role_picture};
-            plan.output({.function = "viewport_measured", .weight = measure.reading == viewport_reading_curvature ? around : 1.0F + (lit ? static_cast<float>(measure.lamps) : 0.0F)},
-                as_role(viewport_measure_role_picture, picture(request)),
-                {.resources = beside(surface_of(plan, request), {plan.supplied(viewport_measure_role_scene, picture(request))}),
-                    .records = {Record{measure}, lamps.empty() ? Record{metal_light{}} : Record{lamps}}});
-            return plan;
+            const auto lit = measure.reading == viewport_reading_light ? static_cast<float>(measure.lamps) : 0.0F;
+            return drawn(request,
+                {.function = "viewport_measured", .result = viewport_measure_role_picture, .weight = measure.reading == viewport_reading_curvature ? around : 1.0F + lit},
+                {{.role = viewport_measure_role_scene}},
+                {Record{measure}, listed(borrowed(measuring.lamps, measure.lamps), metal_light{})});
         });
 }
 
 auto planned(const viewport_normal_fit& fit, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return flat("camera.camera.lens", fit.camera)
-        .and_then([&] { return within("reach", fit.reach, 0.0, endless); })
-        .and_then([&] { return within("samples", fit.samples, 1.0, viewport_normal_most_samples); })
-        .transform([&] {
-            Plan plan{request, viewport_normal_role_picture};
-            plan.output({.function = "viewport_normals_fitted", .weight = 1.0F + static_cast<float>(fit.samples)},
-                as_role(viewport_normal_role_picture, picture(request)),
-                {.resources = surface_of(plan, request), .records = {Record{fit}}});
-            return plan;
-        });
+    return every(flat("camera.camera.lens", fit.camera), within("reach", fit.reach, 0.0, unlimited), within("samples", fit.samples, 1.0, viewport_normal_most_samples)).transform([&] {
+        return drawn(request, {.function = "viewport_normals_fitted", .result = viewport_normal_role_picture, .weight = 1.0F + static_cast<float>(fit.samples)}, {}, {Record{fit}});
+    });
 }
 
 // --- [TONES]
 
 auto planned(const viewport_toning& toning, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto& table = toning.table;
-    return flat("table.camera.camera.lens", table.camera)
-        .and_then([&] { return within("table.across.tone", table.across.tone, viewport_tone_right, viewport_tone_measure); })
-        .and_then([&] { return within("table.down.tone", table.down.tone, viewport_tone_right, viewport_tone_measure); })
-        .and_then([&] { return within("table.material", table.material, 0.0, 1.0); })
-        .and_then([&] { return within("table.highlight", table.highlight, 0.0, endless); })
-        .and_then([&] { return within("table.shininess", table.shininess, 1.0, endless); })
-        .and_then([&] { return within("table.colors", table.colors, 0.0, toning.colors != nullptr ? 0xFFFFFFF : 0.0); })
+    return every(flat("table.camera.camera.lens", table.camera),
+        within("table.across.tone", table.across.tone, viewport_tone_right, viewport_tone_measure),
+        within("table.down.tone", table.down.tone, viewport_tone_right, viewport_tone_measure),
+        within("table.material", table.material, 0.0, 1.0),
+        within("table.highlight", table.highlight, 0.0, unlimited),
+        within("table.shininess", table.shininess, 1.0, unlimited),
+        within("table.colors", table.colors, 0.0, toning.colors != nullptr ? 0xFFFFFFF : 0.0))
         .transform([&] {
             const auto colors = borrowed(static_cast<const float*>(static_cast<const void*>(toning.colors)), 4UZ * table.colors);
-            Plan plan{request, viewport_tone_role_picture};
-            plan.output({.function = "viewport_toned"},
-                as_role(viewport_tone_role_picture, picture(request)),
-                {.resources = beside(surface_of(plan, request),
-                     {plan.supplied(viewport_tone_role_table, scheduling::any_size(picture(request))),
-                         plan.supplied(viewport_tone_role_color, picture(request)),
-                         plan.supplied(viewport_tone_role_measure, picture(request)),
-                         plan.supplied(viewport_tone_role_tint, picture(request))}),
-                    .records = {Record{table}, colors.empty() ? Record{std::array{1.0F, 1.0F, 1.0F, 1.0F}} : Record{colors}}});
-            return plan;
+            return drawn(request,
+                {.function = "viewport_toned", .result = viewport_tone_role_picture},
+                {{.role = viewport_tone_role_table, .any_size = true}, {.role = viewport_tone_role_color}, {.role = viewport_tone_role_measure}, {.role = viewport_tone_role_tint}},
+                {Record{table}, listed(colors, std::array{1.0F, 1.0F, 1.0F, 1.0F})});
         });
 }
 
 auto planned(const viewport_lighting& lighting, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     constexpr auto taps = 4.0F;
-    return flat("camera.camera.lens", lighting.camera)
-        .and_then([&] { return within("gain", lighting.gain, 0.0, endless); })
-        .and_then([&] { return within("tolerance", lighting.tolerance, 0.0, 1.0); })
-        .and_then([&] { return within("surroundings", lighting.surroundings, 0.0, 1.0); })
+    return every(flat("camera.camera.lens", lighting.camera),
+        within("gain", lighting.gain, 0.0, unlimited),
+        within("tolerance", lighting.tolerance, 0.0, 1.0),
+        within("surroundings", lighting.surroundings, 0.0, 1.0))
         .transform([&] {
-            const auto drawn = scheduling::any_size(picture(request));
-            Plan plan{request, viewport_lit_role_picture};
-            plan.output({.function = "viewport_lit", .weight = 1.0F + (2.0F * taps)},
-                as_role(viewport_lit_role_picture, picture(request)),
-                {.resources = beside(surface_of(plan, request),
-                     {plan.required(viewport_lit_role_light, drawn),
-                         plan.required(viewport_lit_role_light_depths, drawn),
-                         plan.supplied(viewport_lit_role_light_identities, scheduling::any_size(picture(request, scheduling_format_rg32_uint))),
-                         plan.supplied(viewport_lit_role_tint, picture(request)),
-                         plan.supplied(viewport_lit_role_scene, picture(request))}),
-                    .records = {Record{lighting}}});
-            return plan;
+            return drawn(request,
+                {.function = "viewport_lit", .result = viewport_lit_role_picture, .weight = 1.0F + (2.0F * taps)},
+                {{.role = viewport_lit_role_light, .required = true, .any_size = true},
+                    {.role = viewport_lit_role_light_depths, .required = true, .any_size = true},
+                    {.role = viewport_lit_role_light_identities, .any_size = true, .format = scheduling_format_rg32_uint},
+                    {.role = viewport_lit_role_tint},
+                    {.role = viewport_lit_role_scene}},
+                {Record{lighting}});
         });
 }
 
 auto planned(const viewport_relief& relief, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     constexpr auto around = 8.0F;
     const auto rings = std::is_eq(relief.near_radius <=> relief.far_radius) || relief.far_share <= 0.0F || relief.far_share >= 1.0F ? 1.0F : 2.0F;
-    return flat("camera.camera.lens", relief.camera)
-        .and_then([&] { return within("pixel", relief.pixel, 0x1p-10, 1024.0); })
-        .and_then([&] { return within("ridge", relief.ridge, 0.0, endless); })
-        .and_then([&] { return within("valley", relief.valley, 0.0, endless); })
-        .and_then([&] { return within("edge", relief.edge, 0.0, endless); })
-        .and_then([&] { return within("reach", relief.reach, 0.0, endless); })
-        .and_then([&] { return within("near_radius", relief.near_radius, 0.0, endless); })
-        .and_then([&] { return within("far_radius", relief.far_radius, 0.0, endless); })
-        .and_then([&] { return within("far_share", relief.far_share, 0.0, 1.0); })
+    return every(flat("camera.camera.lens", relief.camera),
+        within("pixel", relief.pixel, 0x1p-10, 1024.0),
+        within("ridge", relief.ridge, 0.0, unlimited),
+        within("valley", relief.valley, 0.0, unlimited),
+        within("edge", relief.edge, 0.0, unlimited),
+        within("reach", relief.reach, 0.0, unlimited),
+        within("near_radius", relief.near_radius, 0.0, unlimited),
+        within("far_radius", relief.far_radius, 0.0, unlimited),
+        within("far_share", relief.far_share, 0.0, 1.0))
         .transform([&] {
-            Plan plan{request, viewport_relief_role_picture};
-            plan.output({.function = "viewport_relieved", .weight = 1.0F + (around * rings)},
-                as_role(viewport_relief_role_picture, picture(request)),
-                {.resources = beside(surface_of(plan, request), {plan.required(viewport_relief_role_color, picture(request))}), .records = {Record{relief}}});
-            return plan;
+            return drawn(request,
+                {.function = "viewport_relieved", .result = viewport_relief_role_picture, .weight = 1.0F + (around * rings)},
+                {{.role = viewport_relief_role_color, .required = true}},
+                {Record{relief}});
         });
 }
 
 // --- [MARKS]
-
-struct Seat {
-    viewport_plane plane{};
-    std::vector<simd_double2> starts{std::vector<simd_double2>(3U)};
-};
 
 auto place_of(std::span<const double, 3> place) -> simd_double3 { return {place[0], place[1], place[2]}; }
 
@@ -254,28 +263,27 @@ auto steps_of(const viewport_marking& marking) -> double {
 }
 
 auto planned(const viewport_marking& marking, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    constexpr auto least = std::numeric_limits<float>::min();
     const auto& stated = marking.marks;
     const auto rows = borrowed(marking.rows, stated.count);
     const auto sheets = borrowed(marking.sheets, marking.sheet_count);
     const auto fewest = stated.paper == viewport_paper_screen ? 0.0 : stated.paper == viewport_paper_cut ? 2.0 : 1.0;
-    return flat("marks.camera.camera.lens", stated.camera)
-        .and_then([&] { return within("marks.count", stated.count, 1.0, viewport_most_marks); })
-        .and_then([&] { return within("marks.pixel", stated.pixel, 0x1p-10, 1024.0); })
-        .and_then([&] { return within("marks.unit", stated.unit, least, endless); })
-        .and_then([&] { return within("marks.least", stated.least, 0.0, endless); })
-        .and_then([&] { return within("marks.growth", stated.growth, 2.0, endless); })
-        .and_then([&] { return within("marks.steps", stated.steps, 0.0, endless); })
-        .and_then([&] { return within("marks.aspect", stated.aspect, 0.0, 1.0); })
-        .and_then([&] { return within("marks.gamma", stated.gamma, least, endless); })
-        .and_then([&] { return within("marks.outline_width", stated.outline_width, 0.0, endless); })
-        .and_then([&] { return within("visible", marking.visible, 0.0, std::numeric_limits<double>::max()); })
-        .and_then([&] { return within("sheet_count", sheets.size(), fewest, 1.0 + double{viewport_section_most_planes}); })
+    return every(flat("marks.camera.camera.lens", stated.camera),
+        within("marks.count", stated.count, 1.0, viewport_most_marks),
+        within("marks.pixel", stated.pixel, 0x1p-10, 1024.0),
+        within("marks.unit", stated.unit, least_normal, unlimited),
+        within("marks.least", stated.least, 0.0, unlimited),
+        within("marks.growth", stated.growth, 2.0, unlimited),
+        within("marks.steps", stated.steps, 0.0, unlimited),
+        within("marks.aspect", stated.aspect, 0.0, 1.0),
+        within("marks.gamma", stated.gamma, least_normal, unlimited),
+        within("marks.outline_width", stated.outline_width, 0.0, unlimited),
+        within("visible", marking.visible, 0.0, std::numeric_limits<double>::max()),
+        within("sheet_count", sheets.size(), fewest, 1.0 + double{viewport_section_most_planes}))
         .and_then([&] {
             return each_row(rows, [](const viewport_mark& mark, std::uint32_t row) static {
-                return within("rows.family.spacing", mark.family.spacing, least, std::numeric_limits<float>::max(), row)
-                    .and_then([&] { return within("rows.family.dashes", mark.family.dashes, 0.0, hatch_most_dashes, row); })
-                    .and_then([&] { return within("rows.family.lengths", repeat_of(mark.family), least, std::numeric_limits<float>::max(), row); });
+                return every(within("rows.family.spacing", mark.family.spacing, least_normal, greatest_finite, row),
+                    within("rows.family.dashes", mark.family.dashes, 0.0, hatch_most_dashes, row),
+                    within("rows.family.lengths", repeat_of(mark.family), least_normal, greatest_finite, row));
             });
         })
         .transform([&] {
@@ -298,12 +306,10 @@ auto planned(const viewport_marking& marking, const scheduling_request& request)
             auto marks = stated;
             marks.frame = frame.plane;
             marks.steps = static_cast<float>(steps);
-            Plan plan{request, viewport_mark_role_picture};
-            plan.output({.function = "viewport_marked", .weight = 1.0F + static_cast<float>(marks.count)},
-                as_role(viewport_mark_role_picture, picture(request)),
-                {.resources = beside(surface_of(plan, request), {plan.supplied(viewport_mark_role_tone, picture(request))}),
-                    .records = {Record{marks}, Record{rows}, planes.empty() ? Record{marks.frame} : Record{planes}, Record{starts}}});
-            return plan;
+            return drawn(request,
+                {.function = "viewport_marked", .result = viewport_mark_role_picture, .weight = 1.0F + static_cast<float>(marks.count)},
+                {{.role = viewport_mark_role_tone}},
+                {Record{marks}, Record{rows}, listed(planes, marks.frame), Record{starts}});
         });
 }
 
@@ -348,16 +354,16 @@ auto starts_of(const viewport_texturing& texturing) -> std::vector<viewport_text
 auto planned(const viewport_texturing& texturing, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     constexpr auto copies = 3.0F;
     const auto& texture = texturing.texture;
-    return flat("texture.camera.camera.lens", texture.camera)
-        .and_then([&] { return within("columns", texturing.columns, 1.0, grid_longest_side); })
-        .and_then([&] { return within("rows", texturing.rows, 1.0, grid_longest_side); })
-        .and_then([&] { return within("texture.tile", texture.tile, 0x1p-20, endless); })
-        .and_then([&] { return within("texture.sharpness", texture.sharpness, 1.0, 32.0); })
-        .and_then([&] { return within("texture.shifting", texture.shifting, 0.0, 1.0); })
-        .and_then([&] { return within("texture.turning", texture.turning, 0.0, 1.0); })
-        .and_then([&] { return within("texture.blend", texture.blend, 1.0, 16.0); })
-        .and_then([&] { return within("texture.relief", texture.relief, 0.0, endless); })
-        .and_then([&] { return within("texture.map", texture.map, viewport_texture_map_color, viewport_texture_map_signed_normal); })
+    return every(flat("texture.camera.camera.lens", texture.camera),
+        within("columns", texturing.columns, 1.0, grid_longest_side),
+        within("rows", texturing.rows, 1.0, grid_longest_side),
+        within("texture.tile", texture.tile, 0x1p-20, unlimited),
+        within("texture.sharpness", texture.sharpness, 1.0, 32.0),
+        within("texture.shifting", texture.shifting, 0.0, 1.0),
+        within("texture.turning", texture.turning, 0.0, 1.0),
+        within("texture.blend", texture.blend, 1.0, 16.0),
+        within("texture.relief", texture.relief, 0.0, unlimited),
+        within("texture.map", texture.map, viewport_texture_map_color, viewport_texture_map_signed_normal))
         .transform([&] {
             const auto plain = texture.shifting <= 0.0F && texture.turning <= 0.0F;
             auto laid = texture;
@@ -365,32 +371,25 @@ auto planned(const viewport_texturing& texturing, const scheduling_request& requ
             Plan plan{request, viewport_texture_role_result};
             const auto [levels, table] = levels_of(plan, texturing, plain);
             plan.output({.function = "viewport_textured", .weight = 1.0F + (plain ? 1.0F : copies)},
-                as_role(viewport_texture_role_result, picture(request)),
-                {.resources = beside(surface_of(plan, request), {levels, table, plan.supplied(viewport_texture_role_under, picture(request))}),
-                    .records = {Record{laid}, Record{starts_of(texturing)}}});
+                as_role(viewport_texture_role_result, plan.picture(scheduling_format_any)),
+                {.resources = beside(surface_of(plan), {levels, table, plan.supplied(viewport_texture_role_under)}), .records = {Record{laid}, Record{starts_of(texturing)}}});
             return plan;
         });
 }
 
 auto planned(const viewport_board& board, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    constexpr auto least = std::numeric_limits<float>::min();
-    return flat("camera.camera.lens", board.camera)
-        .and_then([&] { return within("size.x", board.size.x, least, std::numeric_limits<float>::max()); })
-        .and_then([&] { return within("size.y", board.size.y, least, std::numeric_limits<float>::max()); })
-        .and_then([&] { return within("opacity", board.opacity, 0.0, 1.0); })
-        .and_then([&] { return within("hidden", board.hidden, 0.0, 1.0); })
-        .and_then([&] { return within("back", board.back, 0.0, 1.0); })
-        .and_then([&] { return within("bias", board.bias, 0.0, 1.0); })
+    return every(flat("camera.camera.lens", board.camera),
+        within("size.x", board.size.x, least_normal, greatest_finite),
+        within("size.y", board.size.y, least_normal, greatest_finite),
+        within("opacity", board.opacity, 0.0, 1.0),
+        within("hidden", board.hidden, 0.0, 1.0),
+        within("back", board.back, 0.0, 1.0),
+        within("bias", board.bias, 0.0, 1.0))
         .transform([&] {
-            Plan plan{request, viewport_board_role_result};
-            plan.output({.function = "viewport_boarded"},
-                as_role(viewport_board_role_result, picture(request)),
-                {.resources = beside(surface_of(plan, request),
-                     {plan.required(viewport_board_role_picture, scheduling::any_size(picture(request))),
-                         plan.supplied(viewport_board_role_scene, picture(request)),
-                         plan.supplied(viewport_board_role_nearest, picture(request))}),
-                    .records = {Record{board}}});
-            return plan;
+            return drawn(request,
+                {.function = "viewport_boarded", .result = viewport_board_role_result},
+                {{.role = viewport_board_role_picture, .required = true, .any_size = true}, {.role = viewport_board_role_scene}, {.role = viewport_board_role_nearest}},
+                {Record{board}});
         });
 }
 
@@ -399,47 +398,43 @@ auto planned(const viewport_board& board, const scheduling_request& request) -> 
 auto planned(const viewport_occlusion& occlusion, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     return flat("camera.camera.lens", occlusion.camera).transform([&] {
         Plan plan{request, viewport_occlusion_role_picture};
-        const auto surface = surface_of(plan, request);
-        const Record settings{occlusion};
-        const auto asked = [&](viewport_occlusion_role role) { return plan.wants(role) ? as_role(role, picture(request, scheduling_format_rgba16_float)) : scheduling_resource{}; };
-        const std::array written{
-            as_role(viewport_occlusion_role_shares, picture(request, scheduling_format_rgba16_float)), asked(viewport_occlusion_role_open), asked(viewport_occlusion_role_bounced)
-        };
+        const auto surface = surface_of(plan);
+        const auto plane = [&](viewport_occlusion_role role) { return as_role(role, plan.picture(scheduling_format_rgba16_float)); };
+        const auto asked = [&](viewport_occlusion_role role) { return plan.wants(role) ? plane(role) : scheduling_resource{}; };
+        const auto light = plan.wants(viewport_occlusion_role_bounced) ? plan.supplied(viewport_occlusion_role_light) : Resource::none;
         const auto searched = plan.run({.function = "viewport_occluded", .weight = static_cast<float>(occlusion.occlusion.slices) * static_cast<float>(occlusion.occlusion.steps)},
-            written,
-            {.resources = beside(surface, {plan.wants(viewport_occlusion_role_bounced) ? plan.supplied(viewport_occlusion_role_light, picture(request)) : Resource::none}), .records = {settings}})[0];
-        const auto shares = plan.holds(viewport_occlusion_role_shares) ? plan.supplied(viewport_occlusion_role_shares, picture(request)) : searched;
+            std::array{plane(viewport_occlusion_role_shares), asked(viewport_occlusion_role_open), asked(viewport_occlusion_role_bounced)},
+            {.resources = beside(surface, {light}), .records = {Record{occlusion}}});
         plan.output({.function = "viewport_occlusion_filtered"},
-            as_role(viewport_occlusion_role_picture, picture(request)),
-            {.resources = beside(surface, {shares, plan.supplied(viewport_occlusion_role_scene, picture(request))}), .records = {settings}});
+            as_role(viewport_occlusion_role_picture, plan.picture(scheduling_format_any)),
+            {.resources = beside(surface, {searched.front(), plan.supplied(viewport_occlusion_role_scene)}), .records = {Record{occlusion}}});
         return plan;
     });
 }
 
 auto planned(const viewport_shadow& shadow, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     return flat("camera.camera.lens", shadow.camera).transform([&] {
-        Plan plan{request, viewport_shadow_role_picture};
-        plan.output({.function = "viewport_shadowed", .weight = static_cast<float>(shadow.samples) * static_cast<float>(shadow.contact.steps)},
-            as_role(viewport_shadow_role_picture, picture(request)),
-            {.resources = beside(surface_of(plan, request), {plan.supplied(viewport_shadow_role_scene, picture(request))}), .records = {Record{shadow}}});
-        return plan;
+        return drawn(request,
+            {.function = "viewport_shadowed", .result = viewport_shadow_role_picture, .weight = static_cast<float>(shadow.samples) * static_cast<float>(shadow.contact.steps)},
+            {{.role = viewport_shadow_role_scene}},
+            {Record{shadow}});
     });
 }
 
 auto planned(const viewport_reflection& reflection, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     return flat("camera.camera.lens", reflection.camera).transform([&] {
         Plan plan{request, viewport_reflection_role_picture};
-        const auto surface = surface_of(plan, request);
-        const auto meters = picture(request, scheduling_format_r32_float);
+        const auto surface = surface_of(plan);
+        const auto meters = plan.picture(scheduling_format_r32_float);
         const auto distances = plan.run({.function = "viewport_distances"}, meters, {.resources = surface, .records = {Record{reflection.camera}}});
         const auto nearest = imaging::leveled(plan, distances, meters, pyramid_level_slots, {.reduction = pyramid_reduction_least});
         const auto blurred = imaging::leveled(plan,
-            plan.required(viewport_reflection_role_scene, picture(request)),
-            picture(request, scheduling_format_rgba16_float),
+            plan.required(viewport_reflection_role_scene, plan.picture(scheduling_format_any)),
+            plan.picture(scheduling_format_rgba16_float),
             reflection.roughness > 0.0F ? std::uint32_t{pyramid_level_slots} : 1U,
             {.reduction = pyramid_reduction_mean});
         plan.output({.function = "viewport_reflected", .weight = reflection.steps},
-            as_role(viewport_reflection_role_picture, picture(request)),
+            as_role(viewport_reflection_role_picture, plan.picture(scheduling_format_any)),
             {.resources = beside(surface, {nearest, blurred}), .records = {Record{reflection}}});
         return plan;
     });

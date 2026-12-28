@@ -1,5 +1,6 @@
 #include "captures.h"
 
+#import <Metal/Metal.h>
 #include <RhRdkPlugIn.h>
 #include <RhinoSdkRenderOverlays.h>
 #include <boost/scope/scope_exit.hpp>
@@ -27,6 +28,8 @@
 #include "data/outcomes/requirements.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "displays.hpp"
+#include "graphics/scheduling/transients.hpp"
+#include "passes.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
 #include "rhino/buffers.h"
@@ -56,34 +59,61 @@ namespace {
 
 static_assert(render::matching_flags<rhino_overlay_features_flags, ERenderOverlayFeatures>);
 
+constexpr int half_float_range = 1;
 constexpr int line_depth = sizeof(std::uint32_t) * CHAR_BIT;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 class Frame_capture final : public CRhinoDisplayConduit {
 public:
-    Frame_capture(CRhinoDisplayPipeline& exact, const std::function<std::expected<void, values::Rhino_error>(CRhinoDisplayPipeline&)>& capture)
-        : CRhinoDisplayConduit{CSupportChannels::SC_POSTPROCESSFRAMEBUFFER}, pipeline_{exact}, capture_{capture} {
+    Frame_capture(CRhinoDisplayPipeline& exact, const Offscreen_shot& shot)
+        : CRhinoDisplayConduit{CSupportChannels::SC_INITFRAMEBUFFER | CSupportChannels::SC_POSTPROCESSFRAMEBUFFER}, pipeline_{exact}, shot_{shot} {
         EnableConstantBinding(false);
-        Bind(pipeline_);
+        shot.conduits ? static_cast<void>(Bind(pipeline_)) : BindExclusive(pipeline_.VP(), true);
     }
 
     ~Frame_capture() override { Disable(); }
 
     auto ExecConduit(CRhinoDisplayPipeline& pipeline, UINT channel, bool&) noexcept -> bool override {
-        const bool drawn = &pipeline == &pipeline_ || pipeline.ClonedFrom() == pipeline_.RuntimeSerialNumber();
-        const bool outer = drawn && channel == CSupportChannels::SC_POSTPROCESSFRAMEBUFFER && pipeline.NestLevel() == 0;
-        const auto captured = outer ? std::optional{values::unpooled_catch(values::outcome_of, [&] { return capture_(pipeline); })} : std::nullopt;
-        outcome_ = captured.value_or(outcome_);
+        const bool outer = &pipeline == &pipeline_ && pipeline.NestLevel() == 0;
+        const auto run = [&](const auto& work) { return work ? values::unpooled_catch(values::outcome_of, [&] { return work(pipeline); }) : all<values::Rhino_error>(); };
+        begun_ = outer && channel == CSupportChannels::SC_INITFRAMEBUFFER ? run(shot_.before_frame) : begun_;
+        captured_ = outer && channel == CSupportChannels::SC_POSTPROCESSFRAMEBUFFER ? run(shot_.in_frame) : captured_;
         return true;
     }
 
-    auto outcome() const noexcept -> std::expected<void, values::Rhino_error> { return outcome_; }
+    auto outcome() const noexcept -> std::expected<void, values::Rhino_error> { return all(begun_, captured_); }
 
 private:
     CRhinoDisplayPipeline& pipeline_;
-    const std::function<std::expected<void, values::Rhino_error>(CRhinoDisplayPipeline&)>& capture_;
-    std::expected<void, values::Rhino_error> outcome_{std::unexpected{values::Rhino_error::missing}};
+    const Offscreen_shot& shot_;
+    std::expected<void, values::Rhino_error> begun_{};
+    std::expected<void, values::Rhino_error> captured_{std::unexpected{values::Rhino_error::missing}};
+};
+
+struct Light_sum {
+    Stage stage;
+    Pass_pipelines pipelines;
+
+    explicit Light_sum(id<MTLLibrary> library)
+        : stage{.vertex = [library newFunctionWithName:@"rhino_light_vertex"], .fragment = [library newFunctionWithName:@"rhino_light_fragment"], .destination = MTLBlendFactorOne},
+          pipelines{library.device} {}
+
+    static auto on(id<MTLDevice> device) -> std::expected<std::reference_wrapper<Light_sum>, values::Rhino_error> {
+        [[clang::no_destroy]] static std::optional<Light_sum> held;
+        const bool ready = held && held->pipelines.device() == device;
+        return (ready ? all<values::Rhino_error>() : library_of(device).transform([](id<MTLLibrary> library) static { held.emplace(library); })).transform([] static { return std::ref(*held); });
+    }
+
+    auto add(const Pass& pass, id<MTLBuffer> sums, std::uint32_t width) -> std::expected<void, values::Rhino_error> {
+        const float share = 1.0F / static_cast<float>(pass.format.samples);
+        return pipelines.bind(pass, stage).transform([&] {
+            [pass.encoder setFragmentBuffer:sums offset:0U atIndex:0U];
+            [pass.encoder setFragmentBytes:&width length:sizeof(width) atIndex:1U];
+            [pass.encoder setFragmentBytes:&share length:sizeof(share) atIndex:2U];
+            [pass.encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0U vertexCount:3U];
+        });
+    }
 };
 
 }
@@ -93,10 +123,11 @@ private:
 // --- [OFFSCREEN]
 
 auto Offscreen::draw(CRhinoDoc& document, const CRhinoViewport& source, const Offscreen_shot& shot) -> std::expected<std::reference_wrapper<CRhinoDib>, values::Rhino_error> {
-    const auto& [camera, attributes, subjects, sections, focus, mask, conduits, in_frame, after_frame] = shot;
+    const auto& [camera, attributes, subjects, sections, focus, mask, conduits, before_frame, in_frame, after_frame] = shot;
     const auto size = camera.get().ScreenPortSize();
     const auto render = [&](const ON_ClassId& requested) {
         CDisplayPipelineAttributes style{attributes.get()};
+        style.m_contextDrawToDC = CDisplayPipelineAttributes::ContextsForDrawToDC::kViewCapture;
         style.m_bDisableConduits = !conduits && !in_frame;
         style.m_bIgnoreHighlights = !subjects || style.m_bIgnoreHighlights;
         CRhinoViewport posed;
@@ -171,9 +202,14 @@ auto Offscreen::draw(CRhinoDoc& document, const CRhinoViewport& source, const Of
                                           values::Rhino_error::declined);
                     };
                     const auto record = [&] {
-                        Frame_capture observed{drawing, in_frame};
+                        const auto resume =
+                            boost::scope::make_scope_exit([saves = CRhinoDisplayPipeline::FrameBufferCaptureEnabled()] noexcept { CRhinoDisplayPipeline::EnableFrameBufferCapture(saves); });
+                        CRhinoDisplayPipeline::EnableFrameBufferCapture(false);
+                        Frame_capture observed{drawing, shot};
                         observed.Enable(document.RuntimeSerialNumber());
-                        return paint_frame().and_then([&] { return observed.outcome(); });
+                        return require(drawing.DrawFrameBuffer(style, target_.VP(), true) && drawing.CopyBackBufferTo(bitmap_), values::Rhino_error::declined).and_then([&] {
+                            return observed.outcome();
+                        });
                     };
                     return in_frame ? record() : paint_frame();
                 })
@@ -315,6 +351,47 @@ auto capture_layer(CRhinoDoc& document, const ON_3dmView& view, const CDisplayPi
     };
     const auto picture_as = [&](rhino_view_image image) { return [&, image](const CRhinoDib& picture) { return values::read_dib_pixels(picture, std::nullopt, publish_pixels(image)); }; };
     const auto draw_picture = [&] { return shoot({.camera = view.m_vp, .attributes = style, .focus = view, .conduits = request.conduits}, picture_as({.gamma = gamma_of(document, style)})); };
+    const auto light_in = [&](void* data) {
+        constexpr auto pixel = sizeof(std::array<float, 4>);
+        const auto row = static_cast<std::size_t>(size.cx) * pixel;
+        return rhino_pixels{
+            .data = data,
+            .length = static_cast<std::size_t>(size.cy) * row,
+            .stride = row,
+            .region = whole,
+            .format = rhino_pixel_format_rgba32f,
+            .pixel_size = pixel,
+            .bottom_up = false,
+            .reserved = {}
+        };
+    };
+    const auto draw_light = [&] {
+        CDisplayPipelineAttributes deep{style};
+        deep.SetDynamicRangeQuality(half_float_range);
+        id<MTLBuffer> sums = nil;
+        const auto keep_linear = [](CRhinoDisplayPipeline& drawn) static {
+            return present(drawn.Engine(), values::Rhino_error::unsupported).transform([](CRhinoDisplayEngine& engine) static {
+                auto workflow = engine.LinearWorkflow();
+                workflow.SetPostProcessFrameBufferOn(true);
+                workflow.SetPostProcessGammaOn(false);
+                engine.SetLinearWorkflow(workflow);
+            });
+        };
+        const auto sum = [&](const Pass& pass) {
+            const auto& frame = pass.metadata.get();
+            const id<MTLDevice> device = pass.encoder.device;
+            return require(frame.frame_width == size.cx && frame.frame_height == size.cy, values::Rhino_error::mismatched)
+                .and_then([&] { return graphics::scheduling::buffer({.device = device}, light_in(nullptr).length, MTLResourceStorageModeShared).transform_error(refusal_of); })
+                .and_then([&](id<MTLBuffer> made) {
+                    sums = made;
+                    return Light_sum::on(device);
+                })
+                .and_then([&](Light_sum& light) { return light.add(pass, sums, static_cast<std::uint32_t>(size.cx)); });
+        };
+        const auto gather = [&](CRhinoDisplayPipeline& drawn) { return draw_in_pass(drawn, sum); };
+        return shoot({.camera = view.m_vp, .attributes = deep, .focus = view, .conduits = request.conduits, .before_frame = keep_linear, .in_frame = gather},
+            [&](const CRhinoDib&) { return build_from<values::Rhino_error>([&] { publish({.pixels = light_in(sums.contents), .gamma = 1.0}); }); });
+    };
     const auto render_picture = [&] {
         const auto samples = request.samples > 0 ? request.samples : style.RealtimeRenderPasses();
         CDisplayPipelineAttributes sampled{style};
@@ -323,16 +400,7 @@ auto capture_layer(CRhinoDoc& document, const ON_3dmView& view, const CDisplayPi
         std::vector<std::array<float, 4>> radiance;
         return values::product_of(std::array{static_cast<std::size_t>(size.cx), static_cast<std::size_t>(size.cy)}).and_then([&](std::size_t count) {
             radiance.resize(count);
-            const rhino_pixels light{
-                .data = radiance.data(),
-                .length = count * sizeof(radiance.front()),
-                .stride = static_cast<std::size_t>(size.cx) * sizeof(radiance.front()),
-                .region = whole,
-                .format = rhino_pixel_format_rgba32f,
-                .pixel_size = sizeof(radiance.front()),
-                .bottom_up = false,
-                .reserved = {}
-            };
+            const auto light = light_in(radiance.data());
             const auto rendered = [&](const CRhinoDib& picture) {
                 return request.layer == rhino_view_layer_light ? build_from<values::Rhino_error>([&] { publish({.pixels = light, .gamma = 1.0, .samples = samples}); })
                                                                : std::invoke(picture_as({.gamma = 1.0, .samples = samples, .post_processed = true}), picture);
@@ -351,7 +419,7 @@ auto capture_layer(CRhinoDoc& document, const ON_3dmView& view, const CDisplayPi
         return shaded().and_then([&](const CDisplayPipelineAttributes& solid) {
             std::vector<float> distances;
             const auto collect = [&](CRhinoDisplayPipeline& drawn) { return camera_distances(drawn, size).transform([&](std::vector<float> found) { distances = std::move(found); }); };
-            return shoot({.camera = view.m_vp, .attributes = solid, .in_frame = collect},
+            return shoot({.camera = view.m_vp, .attributes = solid, .conduits = request.conduits, .in_frame = collect},
                 [&](const CRhinoDib&) { return build_from<values::Rhino_error>([&] { publish({.pixels = {.region = whole}, .distances = distances.data(), .gamma = 1.0}); }); });
         });
     };
@@ -359,7 +427,7 @@ auto capture_layer(CRhinoDoc& document, const ON_3dmView& view, const CDisplayPi
         Overloaded{
             [&](magic_enum::enum_constant<rhino_view_layer_picture>) { return renders ? require(request.conduits, values::Rhino_error::unsupported).and_then(render_picture) : draw_picture(); },
             [&](magic_enum::enum_constant<rhino_view_layer_light>) {
-                return renders ? render_picture() : require(shades_linear(document, style), values::Rhino_error::unsupported).and_then(draw_picture);
+                return renders ? render_picture() : require(shades_linear(document, style), values::Rhino_error::unsupported).and_then(draw_light);
             },
             [&](magic_enum::enum_constant<rhino_view_layer_mask>) { return draw_masked(); },
             [&](magic_enum::enum_constant<rhino_view_layer_lines>) {

@@ -32,8 +32,7 @@ PRESET Screen_mark screen_mark_dash = {.outline = mark_outline_box, .size = {1.0
 // --- [GRAINS]
 
 PRESET Screen_grain screen_grain_stochastic = {.dot = 1.6F, .spacing = 1.8F, .elongation = 1.0F, .rounds = 6U, .seed = 1U};
-PRESET Screen_grain screen_grain_mezzotint = {.dot = 3.0F, .spacing = 2.4F, .elongation = 2.5F, .angle = 0.7853982F, .rounds = 6U, .seed = 2U};
-PRESET Screen_grain screen_grain_aquatint = {.dot = 5.0F, .spacing = 1.5F, .elongation = 1.0F, .rounds = 6U, .seed = 3U};
+PRESET Screen_grain screen_grain_clumped = {.dot = 2.5F, .spacing = 5.0F, .elongation = 1.0F, .rounds = 1U, .seed = 6U};
 PRESET Screen_grain screen_grain_reticulation = {.dot = 8.0F, .spacing = 1.3F, .elongation = 1.0F, .rounds = 6U, .seed = 4U};
 PRESET Screen_grain screen_grain_fibers = {.dot = 2.0F, .spacing = 1.8F, .elongation = 8.0F, .rounds = 6U, .seed = 5U};
 
@@ -516,7 +515,7 @@ PRESET Print_press print_press_mezzotint = {
 };
 
 PRESET Print_plate print_plates_mezzotint[] = {
-    {.ink = ink_bone_black, .screen = {.ruling = 115.0F, .lattice = {.columns = 23U, .aspect = 1.0F}, .grain = screen_grain_mezzotint}, .press = print_press_mezzotint, .neutral = 1.0F}
+    {.ink = ink_bone_black, .screen = {.ruling = 77.0F, .lattice = {.columns = 30U, .aspect = 1.0F}, .grain = screen_grain_clumped}, .press = print_press_mezzotint, .neutral = 1.0F}
 };
 
 PRESET Print_process print_process_mezzotint = {

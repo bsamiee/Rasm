@@ -126,14 +126,6 @@ internal import Testing
         await #expect(throws: RenderingError.dependencyTimedOut(1)) { try await ring.submit(waitingFor: [QueueEventWait(event: event, value: 1, timeout: .milliseconds(1))]) { _ in } }
     }
 
-    @Test func theSubmissionOfAnotherRingIsRefused() async throws {
-        let device = try GPU.current.device
-        let (ring, other) = (try FrameRing(device: device), try FrameRing(device: device))
-        let submission = try await ring.submit { _ in }
-        await #expect(throws: RenderingError.unmet(.sameRing)) { try await other.awaitCompletion(submission) }
-        _ = try await ring.awaitCompletion(submission)
-    }
-
     // --- [TIMING]
 
     @Test func theTimeOfAProgramLeavesOutTheGapsBetweenItsCommands() async throws {

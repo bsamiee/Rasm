@@ -7,7 +7,8 @@
         "grain_touch": { "source": "Estimated", "ruling": 150, "lattice": { "columns": 52, "aspect": 1.0 }, "grain": "stochastic" },
         "thermal": { "source": "One mark for each dot of the head", "base": "grain_touch", "ruling": 203 },
         "dot_matrix": { "source": "One mark for each pin", "base": "grain_touch", "ruling": 72 },
-        "mezzotint": { "source": "Estimated", "ruling": 115, "lattice": { "columns": 23, "aspect": 1.0 }, "grain": "mezzotint" },
+        "mezzotint": { "source": "Grains of 96 um, within a fifth, fitted to Cleveland Museum of Art 2014.244, 1925.1223 and 2005.282", "ruling": 77, "lattice": { "columns": 30, "aspect": 1.0 }, "grain": "clumped" },
+        "aquatint": { "source": "Grains of 80 um, within a fifth, fitted to Cleveland Museum of Art 1998.369 and 2008.456", "base": "mezzotint", "ruling": 92 },
         "engraving": { "source": "Estimated", "ruling": 60, "angle": 0.4363323, "least_dot": 0.04, "relief": 0.0022, "tool": 0.0006, "lattice": "square", "mark": "line" },
         "dots_along_form": { "source": "Estimated", "base": "newsprint", "ruling": 65, "layout": "form" },
         "lines_along_form": { "source": "Estimated", "base": "dots_along_form", "mark": "line" },
@@ -31,11 +32,18 @@
     },
     "Screen_grain": {
         "stochastic": { "source": "Chosen by eye", "dot": 1.6, "spacing": 1.8, "elongation": 1.0, "rounds": 6, "seed": 1 },
-        "mezzotint": { "source": "Chosen by eye", "dot": 3.0, "spacing": 2.4, "elongation": 2.5, "angle": 0.7853982, "rounds": 6, "seed": 2 },
-        "aquatint": { "source": "Chosen by eye", "dot": 5.0, "spacing": 1.5, "elongation": 1.0, "rounds": 6, "seed": 3 },
         "reticulation": { "source": "Chosen by eye", "dot": 8.0, "spacing": 1.3, "elongation": 1.0, "rounds": 6, "seed": 4 },
         "fibers": { "source": "Chosen by eye", "dot": 2.0, "spacing": 1.8, "elongation": 8.0, "rounds": 6, "seed": 5 },
-        "crayon": { "source": "Fitted to the spectra of five patches of Cleveland Museum of Art 2024.57 and 1964.27: grains of 86 um that clump by chance. Pushed apart, no size fits", "dot": 2.5, "spacing": 5.0, "elongation": 1.0, "rounds": 1, "seed": 6 },
+        "clumped": {
+            "title": "Clumped by chance",
+            "source": "Fitted to the spectra of even patches at Cleveland Museum of Art: two crayon lithographs, two aquatints and three mezzotints. Pushed apart, no size fits as well",
+            "synonyms": ["crayon", "mezzotint", "aquatint"],
+            "dot": 2.5,
+            "spacing": 5.0,
+            "elongation": 1.0,
+            "rounds": 1,
+            "seed": 6
+        },
         "resin_dust": { "source": "Fitted to the spectra of five patches of Cleveland Museum of Art 1989.405 and 2025.17: grains of 22 to 27 um, at the limit of scans of 21 um a pixel", "dot": 1.6, "spacing": 2.7, "elongation": 1.0, "rounds": 1, "seed": 7 }
     },
     "Print_raster": {

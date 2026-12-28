@@ -1,13 +1,13 @@
-internal import CoreGraphics
+public import CoreGraphics
 internal import EffectsLayout
-internal import Interface
+public import Interface
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 public import Rendering
 internal import SchedulingLayout
 internal import ShadingLayout
 public import SimulationLayout
-public import SwiftUI
+internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -40,13 +40,13 @@ public import SwiftUI
     public var walls: Field? = nil
     public var space: SimulationSpace = SimulationSpace()
     public var opacity: CGFloat = 0.75
-    public var primaryColor: Color? = nil
-    public var secondaryColor: Color? = nil
+    public var primaryColor: EffectColor = .theme(\.accent)
+    public var secondaryColor: EffectColor = .theme(\.canvas)
     public var clock: SimulationClock = SimulationClock()
     public var id: Int = 0
 
     public var drivers: EffectDriver { EffectDriver([raised, quieted, rates, pace, grain, walls].compactMap { field in field?.drivers }).union([.clock, spots.drivers]) }
-    public var authoredColors: Set<Color> { Set([primaryColor, secondaryColor].compactMap(\.self)) }
+    public var authoredColors: [EffectColor] { [primaryColor, secondaryColor] }
 
     public func hash(into hasher: inout Hasher) {
         withUnsafeBytes(of: parameters) { bytes in unsafe hasher.combine(bytes: bytes) }
@@ -80,8 +80,8 @@ public import SwiftUI
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let space = frame.context.working(for: textures.destination)
         let light = try textures.source.map { _ throws(RenderingError) in try textures.working(in: space.displayEncoding, of: frame, into: &graph).picture }
-        let inks = inks(in: frame.context).map { ink in
-            let light = EffectContext.convertLinearDisplayP3(ink, to: space)
+        let inks = authoredColors.map { ink in
+            let light = frame.context.straight(ink, in: space)
             return light * SIMD4(light.w, light.w, light.w, 1) * Float(opacity.unit)
         }
         let ink = pigment(of: try grown(from: textures, in: frame, into: &graph), in: inks)
@@ -91,8 +91,6 @@ public import SwiftUI
         try graph.encode(Pass.fields([FieldTarget(shown, into: picture)], over: FieldBox(SIMD2(Float(picture.width), Float(picture.height)))).passes)
         try textures.present(picture, as: metal_pixel_encoding(encoding: space.displayEncoding, alpha: .premultiplied), in: frame, into: &graph)
     }
-
-    private func inks(in context: EffectContext) -> [SIMD4<Float>] { [context.resolveColor(primaryColor, fallback: \.accent), context.resolveColor(secondaryColor, fallback: \.canvas)] }
 
     private func pigment(of grown: Grown, in inks: [SIMD4<Float>]) -> Field {
         let (scale, offset): (Float, Float) =

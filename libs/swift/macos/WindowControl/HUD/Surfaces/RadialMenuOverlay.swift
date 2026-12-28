@@ -85,17 +85,17 @@ public enum RadialMenuPart: Equatable, Sendable {
     public func standardLook(of part: RadialMenuPart) -> [RegionStyle] {
         let light = lighting ?? OverlayLighting()
         let width = borderWidth ?? 1
-        let mark = { (strength: Float) in [RegionStyle(styles: [.fill(opacity: strength).colored(.theme(\.primaryInk))])] }
+        let mark = { (strength: Float) in [RegionStyle(styles: [.fill(.theme(\.primaryInk), opacity: strength)])] }
         return switch part {
-        case .ring: [RegionStyle(styles: [.fill().colored(.theme(\.selection)), .stroke(.wash(toward: light.angle)).colored(.theme(\.accent))])]
+        case .ring: [RegionStyle(styles: [.fill(.theme(\.selection)), .stroke(.wash(toward: light.angle), color: .theme(\.accent))])]
         case .slot(_, isLit: false): []
-        case .slot(_, isLit: true): [RegionStyle(styles: [.fill(opacity: 1 + hdrBoost).colored(.theme(\.accent))])]
+        case .slot(_, isLit: true): [RegionStyle(styles: [.fill(.theme(\.accent), opacity: 1 + hdrBoost)])]
         case .step: mark(stepStrength)
         case .tick: mark(tickStrength)
         case .waves(let count, let heading):
             [
                 RegionStyle(styles: [
-                    .stroke(.waves(count, toward: heading, softness: rippleWidth, cyclesPerSecond: Double(rippleCyclesPerSecond)), opacity: rippleAmplitude).colored(.theme(\.primaryInk))
+                    .stroke(.waves(count, toward: heading, softness: rippleWidth, cyclesPerSecond: Double(rippleCyclesPerSecond)), color: .theme(\.primaryInk), opacity: rippleAmplitude)
                 ])
             ]
         case .pointer: mark(pointerStrength)
@@ -106,7 +106,7 @@ public enum RadialMenuPart: Equatable, Sendable {
                     styles: [.stroke(.lit(from: light.angle, shade: light.shade(or: 0.5), thickness: width, side: -1), opacity: rimIntensity)])
             ]
         case .hub: [RegionStyle(styles: [.stroke(RegionLine(thickness: width))])]
-        case .center: [RegionStyle(styles: [.fill().colored(.theme(\.accent))])]
+        case .center: [RegionStyle(styles: [.fill(.theme(\.accent))])]
         }
     }
 }

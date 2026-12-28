@@ -58,7 +58,7 @@ typedef struct Lens_glass {
     float speck PARAMETER(parameter_unit_one, 0.02F, 1.0F, "Radius of a grain of dust over that of the opening") USUAL(0.03F, 0.2F);
     uint32_t vanes PARAMETER(parameter_unit_one, 0, lens_vane_limit, "Vanes that hold a mirror in the middle, evenly turned. Each draws two spikes at a right angle to it");
     float vane_width PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Width of a vane over that of the opening") USUAL(0.0F, 0.03F);
-    float vane_turn PARAMETER(parameter_unit_radian, -6.2831853F, 6.2831853F, "Turn of the first vane from the right, the way the opening turns");
+    float vane_turn PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of the first vane from the right, the way the opening turns") USUAL(-3.1415927F, 3.1415927F);
     metal_seed_parameters seed;
 } Lens_glass;
 
@@ -134,12 +134,6 @@ static inline packed_float2 lens_breathing(const Lens_focus focus, const float s
     const float nearness = focus.focal_length / focus.distance;
     const packed_float2 shown = {1.0F - nearness / squeeze, 1.0F - nearness};
     return shown;
-}
-
-static inline shading_camera_lens lens_squeezed(shading_camera_lens projection, const float squeeze) {
-    projection.center.x /= squeeze;
-    projection.size.x /= squeeze;
-    return projection;
 }
 
 static inline float lens_exposed(const Lens lens) {

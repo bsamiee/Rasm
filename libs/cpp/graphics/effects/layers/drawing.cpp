@@ -173,7 +173,9 @@ auto measured(Plan& plan, Resource layer, const scheduling_request& request, flo
     return imaging::Nearest_sites::of(plan, transform, layer, request.width, request.height).field(plan, as_role(effect_layer_role_beside, plan.picture(scheduling_format_rgba16_float)));
 }
 
-auto softened(Plan& plan, Resource layer, shading_color_encoding encoding) -> Resource {
+auto softened(Plan& plan, Resource layer, const effect_layer_drawing& drawing) -> Resource {
+    const auto& encoding = drawing.encoding;
+    const auto repeats = (drawing.across == metal_wrap_mode_code_periodic ? 1U : 0U) | (drawing.down == metal_wrap_mode_code_periodic ? 2U : 0U);
     const auto light = plan.picture(scheduling_format_rgba16_float);
     const auto linear = shading_color_encoding{.primaries = encoding.primaries, .transfer = shading_color_transfer_linear};
     const auto decoded = [&] {
@@ -182,7 +184,7 @@ auto softened(Plan& plan, Resource layer, shading_color_encoding encoding) -> Re
         };
         return plan.run({.function = "imaging_present_convert"}, light, {.resources = {layer}, .records = {Record{color}}});
     };
-    return imaging::downsampled(plan, encoding.transfer == shading_color_transfer_linear ? layer : decoded(), light, imaging::most_levels(light));
+    return imaging::downsampled(plan, encoding.transfer == shading_color_transfer_linear ? layer : decoded(), light, imaging::most_levels(light), 0U, 0.0F, repeats);
 }
 
 // --- [REFUSALS]
@@ -284,7 +286,7 @@ auto planned(const effect_layer_drawing& drawing, const scheduling_request& requ
         const auto rows = measures ? stated.outlined_by(traced) : stated;
         const auto levels = !softens(drawing, stated) || !plan.holds(effect_layer_role_layer) ? Resource::none
                             : plan.holds(effect_layer_role_levels)                            ? plan.supplied(effect_layer_role_levels, any_size(whole))
-                                                                                              : softened(plan, layer, drawing.encoding);
+                                                                                              : softened(plan, layer, drawing);
         const auto beside = measures && !plan.holds(effect_layer_role_beside) ? measured(plan, layer, request, drawing.pixel) : plan.supplied(effect_layer_role_beside, any_size(whole));
         const auto body = rows.counted_by(drawing.layer.body);
         const auto finishing = [&] {

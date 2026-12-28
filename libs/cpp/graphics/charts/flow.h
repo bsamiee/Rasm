@@ -76,7 +76,7 @@ typedef struct SUBJECT(motion) chart_trails {
 
 typedef struct SUBJECT(form) chart_arrow {
     packed_float2 at MEANING("Page point");
-    float turn PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Heading from the top of the page toward its right, not a number where nothing was measured");
+    float turn PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Heading from the top of the page toward its right, not a number where nothing was measured") USUAL(-3.1415927F, 3.1415927F);
     float length MEANING("Mean length of the vectors around the arrow");
 } chart_arrow;
 

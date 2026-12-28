@@ -103,7 +103,7 @@ internal struct ResolvedEffectPass: Identifiable, Sendable {
 
 public protocol Effect: Editable, Sendable {
     var drivers: EffectDriver { get }
-    var authoredColors: Set<Color> { get }
+    var authoredColors: [EffectColor] { get }
     var degradesOnReduceTransparency: Bool { get }
     var withoutFlashes: Self { get }
     var withoutTransparency: Self { get }
@@ -129,7 +129,7 @@ internal protocol FiniteSurfaceEffect: SurfaceEffect { func animationWindows(in 
 
 extension Effect {
     public var drivers: EffectDriver { [] }
-    public var authoredColors: Set<Color> { [] }
+    public var authoredColors: [EffectColor] { [] }
     public var degradesOnReduceTransparency: Bool { false }
     public var withoutFlashes: Self { self }
     public var withoutTransparency: Self { self }
@@ -173,7 +173,7 @@ extension InlineSurfaceEffect { public func passes(context _: EffectContext, bud
     public var withoutTransparency: Self { map { effect in effect.withoutTransparency } }
 
     public var drivers: EffectDriver { EffectDriver(entries.lazy.map(\.effect.drivers)) }
-    public var authoredColors: Set<Color> { Set(entries.lazy.flatMap(\.effect.authoredColors)) }
+    public var authoredColors: [EffectColor] { entries.flatMap(\.effect.authoredColors) }
     public var degradesOnReduceTransparency: Bool { entries.contains(where: \.effect.degradesOnReduceTransparency) }
     public var resolvesOverTime: Bool { entries.contains(where: \.effect.resolvesOverTime) }
 
@@ -240,7 +240,7 @@ public struct ImageEffectChain: ComputeEffect {
     public init(_ effects: [any ComputeEffect]) { self.effects = effects.flatMap { effect in (effect as? Self)?.effects ?? [effect] } }
 
     public var drivers: EffectDriver { EffectDriver(effects.lazy.map(\.drivers)) }
-    public var authoredColors: Set<Color> { Set(effects.lazy.flatMap(\.authoredColors)) }
+    public var authoredColors: [EffectColor] { effects.flatMap(\.authoredColors) }
     public var degradesOnReduceTransparency: Bool { effects.contains(where: \.degradesOnReduceTransparency) }
     public var withoutFlashes: Self { Self(effects.map { effect in effect.withoutFlashes }) }
     public var withoutTransparency: Self { Self(effects.map { effect in effect.withoutTransparency }) }
@@ -408,7 +408,7 @@ public struct SurfaceKeyframeEffect<Input: Equatable & Sendable>: FiniteSurfaceE
     public let start: Double
     public let plays: Double
     public let drivers: EffectDriver
-    public let authoredColors: Set<Color>
+    public let authoredColors: [EffectColor]
     public let degradesOnReduceTransparency: Bool
     private let duration: Double
     private let initialHasClockDriver: Bool

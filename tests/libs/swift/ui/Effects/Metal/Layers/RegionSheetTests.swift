@@ -51,7 +51,7 @@ import simd
 
     @Test func joinedRegionsLookTheSameInAnyOrder() async throws {
         let regions = [CGRect(x: 6, y: 20, width: 16, height: 20), CGRect(x: 26, y: 12, width: 14, height: 24), CGRect(x: 44, y: 26, width: 14, height: 16)].map { frame in SurfaceRegion(frame, radius: 5) }
-        let colors: [Color] = [.red, .green, .blue]
+        let colors: [EffectColor] = [.stated(.red), .stated(.green), .stated(.blue)]
         let orders = [[0, 1, 2], [2, 0, 1], [1, 2, 0]]
         let groups = orders.map { order in RegionGroup(order.map { place in regions[place] }, flow: 16, style: RegionStyle(styles: [.fill(regions: order.map { place in colors[place] })])) }
         let images = [try await RegionSheet(groups: [groups[0]]).drawn(), try await RegionSheet(groups: [groups[1]]).drawn(), try await RegionSheet(groups: [groups[2]]).drawn()]
@@ -62,12 +62,12 @@ import simd
     @Test func everyGroupOfASheetReadsItsOwnRows() async throws {
         let colors = ColorGradient(colors: [SIMD3(1, 1, 0), SIMD3(0, 0, 1)].map { color in PerceptualColor(gamut: .sRGB, linear: color) })
         let groups = [
-            RegionGroup(SurfaceRegion(CGRect(x: 4, y: 4, width: 20, height: 20), radius: 6), style: RegionStyle(styles: [.fill(.red)])),
+            RegionGroup(SurfaceRegion(CGRect(x: 4, y: 4, width: 20, height: 20), radius: 6), style: RegionStyle(styles: [.fill(.stated(.red))])),
             Self.border(.ring, side: -1, colors: colors, around: SurfaceRegion(CGRect(x: 36, y: 4, width: 24, height: 24), radius: 8)),
             RegionGroup(
                 [CGRect(x: 4, y: 40, width: 12, height: 16), CGRect(x: 20, y: 40, width: 12, height: 16)].map { frame in SurfaceRegion(frame) }, flow: 12,
-                style: RegionStyle(styles: [.fill(regions: [.green, .white])])),
-            RegionGroup(.ring(center: CGPoint(x: 48, y: 48), radii: 6...12, arc: .init(middle: .zero, width: .degrees(120))), style: RegionStyle(styles: [.fill(.blue)]))
+                style: RegionStyle(styles: [.fill(regions: [.stated(.green), .white])])),
+            RegionGroup(.ring(center: CGPoint(x: 48, y: 48), radii: 6...12, arc: .init(middle: .zero, width: .degrees(120))), style: RegionStyle(styles: [.fill(.stated(.blue))]))
         ]
         let together = try await RegionSheet(groups: groups).drawn()
         let apart = [
@@ -112,7 +112,7 @@ import simd
     }
 
     @Test func glassOverADrawnSheetShowsTheGroupsBeneathIt() async throws {
-        let half = RegionGroup(SurfaceRegion(CGRect(x: 0, y: 0, width: 20, height: 40)), style: RegionStyle(styles: [.fill(.red)]))
+        let half = RegionGroup(SurfaceRegion(CGRect(x: 0, y: 0, width: 20, height: 40)), style: RegionStyle(styles: [.fill(.stated(.red))]))
         let glass = LayerSurface(material: .glass(dispersion: 0), backing: LayerBacking(thickness: 0), lighting: LayerLighting(lamps: [], room: LayerRoom(intensity: 0)))
         let image = try await RegionSheet(groups: [RegionGroup(Self.window, style: RegionStyle(surface: glass), picture: .sheet([half]))]).drawn()
         #expect(image[20, 32].x > 0.8)
@@ -120,7 +120,7 @@ import simd
     }
 
     @Test func aPartOfASheetIsThatPartOfTheWhole() async throws {
-        let sheet = RegionSheet(groups: [Self.border(.glow, thickness: 2), RegionGroup(Self.window, style: RegionStyle(styles: [.fill(.red)]))])
+        let sheet = RegionSheet(groups: [Self.border(.glow, thickness: 2), RegionGroup(Self.window, style: RegionStyle(styles: [.fill(.stated(.red))]))])
         let part = CGRect(x: 8, y: 4, width: 20, height: 40)
         let (whole, cut) = (try await sheet.drawn(), try await sheet.drawn(showing: part))
         #expect((0..<40).allSatisfy { y in (0..<20).allSatisfy { x in simd_distance(SIMD4<Float>(cut[x, y]), SIMD4<Float>(whole[x + 8, y + 4])) < 0.001 } })
@@ -142,14 +142,14 @@ import simd
 
     @Test func eachCornerKeepsItsOwnRadius() async throws {
         let region = SurfaceRegion(CGRect(x: 0, y: 0, width: 64, height: 64), radii: .init(bottomLeading: 28))
-        let image = try await RegionSheet(groups: [RegionGroup(region, style: RegionStyle(styles: [.fill(.red)]))]).drawn()
+        let image = try await RegionSheet(groups: [RegionGroup(region, style: RegionStyle(styles: [.fill(.stated(.red))]))]).drawn()
         #expect(image[2, 61].w == 0)
         #expect([image[61, 61], image[2, 2], image[61, 2]].allSatisfy { pixel in pixel.w > 0.99 })
     }
 
     @Test(arguments: [(CGFloat(0), false), (12, true)]) func onlyRegionsThatRunTogetherFillTheirGap(flow: CGFloat, isFilled: Bool) async throws {
         let regions = [16, 34].map { x in SurfaceRegion(CGRect(x: x, y: 24, width: 14, height: 16), radius: 2) }
-        let image = try await RegionSheet(groups: [RegionGroup(regions, flow: flow, style: RegionStyle(styles: [.fill(.red)]))]).drawn()
+        let image = try await RegionSheet(groups: [RegionGroup(regions, flow: flow, style: RegionStyle(styles: [.fill(.stated(.red))]))]).drawn()
         #expect((image[32, 32].w > 0) == isFilled)
         #expect(image[22, 32].w > 0.99 && image[42, 32].w > 0.99)
     }
@@ -181,7 +181,7 @@ import simd
 
     @Test func withoutTransparencyAFilledRegionCoversWhatLiesUnderItAndLosesItsGlass() async throws {
         let source = try GPU.current.device.texture(.rgba16, 64, 64) { _, _ in SIMD4<Float16>(0, 1, 0, 1) }
-        let groups = [RegionStyle(styles: [.fill(.red, opacity: 0.5)]), RegionStyle(surface: LayerSurface())].map { style in RegionGroup(Self.window, style: style) }
+        let groups = [RegionStyle(styles: [.fill(.stated(.red), opacity: 0.5)]), RegionStyle(surface: LayerSurface())].map { style in RegionGroup(Self.window, style: style) }
         let solid = RegionSheet(groups: groups).withoutTransparency
         #expect(solid.groups.map { group in group.style.surface == nil } == [true, true])
         let image = try await solid.drawn(over: source)
@@ -203,7 +203,7 @@ extension RegionSheet {
         let ticket = try await ring.submit { graph throws(RenderingError) in
             try encode(EffectTextures(source: source, destination: target, session: ComputeEffectSession(device: device)), in: frame, into: &graph)
         }
-        try #require(try await ring.awaitCompletion(ticket).error == nil)
+        _ = try await ticket.completion()
         return try target.raster(.rgba16)
     }
 }

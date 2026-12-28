@@ -112,17 +112,17 @@ public struct ZonePreviewConfiguration: Codable, Equatable, Sendable {
         switch part {
         case .zone(_, let state):
             let isActive = state != .resting
-            let (fill, edge): (LayerColor, LayerColor) = isActive ? (.theme(\.selection), .theme(\.accent)) : (.theme(\.panel), .theme(\.border))
+            let (fill, edge): (EffectColor, EffectColor) = isActive ? (.theme(\.selection), .theme(\.accent)) : (.theme(\.panel), .theme(\.border))
             let (light, gain) = (lighting ?? OverlayLighting(), isActive ? 1 + hdrBoost : 1)
             let glow: [LayerStyle] = isActive && glowRadius > 0 ? [.glow(radius: 3 * CGFloat(glowRadius), opacity: gain)] : []
-            let wash: [LayerStyle] = isActive || appearance == .custom ? [.stroke(.wash(toward: light.angle), opacity: gain).colored(.theme(\.accent))] : []
-            let paint = RegionStyle(styles: [.shadow(radius: 3 * CGFloat(shadowFeather), offset: .zero, opacity: 1).cutOut] + glow + [.fill(opacity: gain).colored(fill)] + wash)
+            let wash: [LayerStyle] = isActive || appearance == .custom ? [.stroke(.wash(toward: light.angle), color: .theme(\.accent), opacity: gain)] : []
+            let paint = RegionStyle(styles: [.shadow(radius: 3 * CGFloat(shadowFeather), offset: .zero, opacity: 1).cutOut] + glow + [.fill(fill, opacity: gain)] + wash)
             let isGlass = appearance == .glass
             let line = isGlass ? RegionLine.lit(from: light.angle, shade: light.shade(or: 0.35), thickness: width, side: -1) : RegionLine(thickness: width, side: -1)
-            return [paint, RegionStyle(surface: isGlass ? light.glass(thickness: clampedHUDMetric(glassThickness ?? 6), strength: glassRimIntensity) : nil, styles: [.stroke(line).colored(edge)])]
+            return [paint, RegionStyle(surface: isGlass ? light.glass(thickness: clampedHUDMetric(glassThickness ?? 6), strength: glassRimIntensity) : nil, styles: [.stroke(line, color: edge)])]
         case .drop(_, let isChosen):
-            let fill: [LayerStyle] = isChosen ? [.fill(opacity: 0.45).colored(.theme(\.border))] : []
-            return [RegionStyle(styles: fill + [.stroke(RegionLine(thickness: width)).colored(.theme(\.accent))])]
+            let fill: [LayerStyle] = isChosen ? [.fill(.theme(\.border), opacity: 0.45)] : []
+            return [RegionStyle(styles: fill + [.stroke(RegionLine(thickness: width), color: .theme(\.accent))])]
         }
     }
 

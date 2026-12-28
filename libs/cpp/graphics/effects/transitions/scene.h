@@ -121,7 +121,8 @@ typedef struct SUBJECT(motion) effect_transition_camera {
 typedef struct SUBJECT(motion) effect_transition_wipe {
     simd_float2 center PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Point the wipe grows from, in shares of the frame");
     simd_float2 modes PARAMETER(parameter_unit_one, 0.0F, 32.0F, "Half waves of a standing wave across and down the short side. Above 0 the wipe gathers on its still lines");
-    float angle PARAMETER(parameter_unit_radian, -6.2831853F, 6.2831853F, "Heading of the first side, and the ray a turn starts from where its center lies inside the frame");
+    float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Heading of the first side, and the ray a turn starts from where its center lies inside the frame")
+        USUAL(-3.1415927F, 3.1415927F);
     float corners PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Sides of the outline that grows. 0 is a circle, 1 a straight edge, 2 a slit, 4 a diamond or a square");
     float inset PARAMETER(parameter_unit_one, 0.0F, 0.95F, "How far those sides draw in to a star");
     float winding PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Share of the wipe that runs around the center. 0 closes in, 1 sweeps like a clock, less winds a spiral, below 0 turns back");
@@ -138,7 +139,7 @@ typedef struct SUBJECT(motion) effect_transition_wipe {
     float jitter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Disorder of the pieces, from squares to splinters");
     float growth PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Share of the wipe each piece or branch spends opening from its middle, below 0 closing onto it");
     float cell_corners PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Sides of the hole a piece opens by, 0 for a circle");
-    float cell_angle PARAMETER(parameter_unit_radian, -6.2831853F, 6.2831853F, "Heading of the first side of that hole");
+    float cell_angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Heading of the first side of that hole") USUAL(-3.1415927F, 3.1415927F);
     float influence PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the guide against the outline");
     packed_float2 light MEANING("Light of the first picture, by its sRGB level, that changes first and last. Equal numbers read the guide picture instead");
     uint32_t hexagonal MEANING("Six-sided pieces in place of squares");
@@ -170,7 +171,7 @@ typedef struct SUBJECT(motion) effect_transition_flow {
     float gradient PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Travel up the light of the pictures") USUAL(0.0F, 0.1F);
     float gradient_width PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance over which that light is compared") USUAL(0.0F, 0.05F);
     float carried PARAMETER(parameter_unit_one, -64.0F, 64.0F, "Share of the motion between the pictures a place is carried along") USUAL(0.0F, 2.0F);
-    float angle PARAMETER(parameter_unit_radian, -6.2831853F, 6.2831853F, "Turn of the travel by eddies, by light and by motion");
+    float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of the travel by eddies, by light and by motion") USUAL(-3.1415927F, 3.1415927F);
     float turn PARAMETER(parameter_unit_radian, -64.0F, 64.0F, "Turn at the eye of the vortex");
     float radius PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Radius of the vortex");
     float falloff PARAMETER(parameter_unit_one, 0.1F, 16.0F, "Power by which the vortex slows toward its rim");
@@ -240,7 +241,7 @@ typedef struct SUBJECT(form) effect_transition_prisms {
     simd_float4 ground MEANING("Wall and floor behind the prisms, linear, clear at alpha 0");
     simd_float2 count PARAMETER(parameter_unit_one, 0.0F, effect_transition_limit_prisms, "Prisms across and down, in rows that follow the angle. 0 down for square ones");
     simd_float2 extent MEANING("Size of the drawing surface used to place the prism delays");
-    float angle PARAMETER(parameter_unit_radian, -6.2831853F, 6.2831853F, "Heading each prism turns toward");
+    float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Heading each prism turns toward") USUAL(-3.1415927F, 3.1415927F);
     float turn PARAMETER(parameter_unit_radian, 0.1F, 3.1415927F, "Angle between the pictures: a quarter turn is a cube, a half turn a card");
     float lift PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Rise toward the eye halfway") USUAL(0.0F, 1.0F);
     float recede PARAMETER(parameter_unit_meter, 0.0F, 400.0F, "Retreat from the eye halfway") USUAL(0.0F, 2.0F);
@@ -250,7 +251,7 @@ typedef struct SUBJECT(form) effect_transition_prisms {
 } effect_transition_prisms;
 
 typedef struct SUBJECT(form) effect_transition_panels {
-    float angle PARAMETER(parameter_unit_radian, -6.2831853F, 6.2831853F, "Heading the panels close toward");
+    float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Heading the panels close toward") USUAL(-3.1415927F, 3.1415927F);
     float count PARAMETER(parameter_unit_one, 1.0F, effect_transition_limit_folds, "Folds of a screen, or leaves of a door, which has 1 or 2");
     float swing PARAMETER(parameter_unit_radian, 0.0F, 3.1415927F, "Turn of a door leaf about its outer edge, at least a quarter turn to leave the frame. 0 folds a screen");
     float recede PARAMETER(parameter_unit_meter, 0.0F, 400.0F, "Distance the second picture starts behind the panels") USUAL(0.0F, 2.0F);
@@ -265,7 +266,7 @@ typedef struct SUBJECT(form) effect_transition_page {
 } effect_transition_page;
 
 typedef struct SUBJECT(form) effect_transition_curtain {
-    float angle PARAMETER(parameter_unit_radian, -6.2831853F, 6.2831853F, "Heading the cloth is drawn toward");
+    float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Heading the cloth is drawn toward") USUAL(-3.1415927F, 3.1415927F);
     float folds PARAMETER(parameter_unit_one, 1.0F, 64.0F, "Folds across the cloth");
     float fullness PARAMETER(parameter_unit_one, 1.1F, 16.0F, "Width of the cloth over the width it gathers to");
     float irregularity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Spread of width and depth between folds");

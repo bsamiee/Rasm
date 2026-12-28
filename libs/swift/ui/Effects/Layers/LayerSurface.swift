@@ -1,9 +1,10 @@
 public import CoreGraphics
 public import EffectsLayout
+internal import Interface
 internal import MemberwiseInit
 public import Rendering
 public import ShadingLayout
-public import SwiftUI
+internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -58,7 +59,7 @@ extension LayerSurface {
             backing: LayerBacking(thickness: 0), content: content, lighting: .falling(.one, from: .distant(toward: SIMD3(0, 0, 1), radius: .degrees(1))))
     }
 
-    internal var colors: Set<Color> { (material.color?.authored ?? []).union(lighting?.colors ?? []) }
+    internal var colors: [EffectColor] { [material.color].compactMap(\.self) + (lighting?.colors ?? []) }
 }
 
 extension LayerProfile {

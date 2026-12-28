@@ -26,7 +26,7 @@ public import SwiftUI
     @Init(label: "_") public var colors: ColorScale
     public var reading: Reading = .light(.luminance)
 
-    public var authoredColors: Set<Color> { colors.authored }
+    public var authoredColors: [EffectColor] { colors.authoredColors }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let (measure, lane, picture, match): (effect_measure, field_lane, Image?, Match) =

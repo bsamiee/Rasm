@@ -35,10 +35,10 @@ internal import simd
     public var size: EffectLength = 64
     public var origin: UnitPoint = .topLeading
     public var transform: CGAffineTransform = .identity
-    public var ground: LayerColor = .stated(.black)
-    public var active: LayerColor = .stated(.cyan)
-    public var upper: LayerColor = .stated(.orange.opacity(0.82))
-    public var lower: LayerColor = .stated(.teal.opacity(0.7))
+    public var ground: EffectColor = .black
+    public var active: EffectColor = .stated(.cyan)
+    public var upper: EffectColor = .stated(.orange.opacity(0.82))
+    public var lower: EffectColor = .stated(.teal.opacity(0.7))
     public var behind: Float = 0
     public var kinds: Float = 0
     public var spread: Float = 0
@@ -58,7 +58,7 @@ internal import simd
         let moves = !pulses.isEmpty || (beadsPerSecond != 0 && pattern.strap.beads > 0)
         return EffectDriver(moves ? [.clock] : []).union(pointerStrength > 0 ? .hover : [])
     }
-    public var authoredColors: Set<Color> { [ground, active, upper, lower].reduce([]) { held, color in held.union(color.authored) } }
+    public var authoredColors: [EffectColor] { [ground, active, upper, lower] }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let side = max(frame.points(size), 1)
@@ -81,7 +81,7 @@ internal import simd
             strap: strap, frame: metal_packed_float3x2(rows: (SIMD2(Float(laid.a), Float(laid.b)), SIMD2(Float(laid.c), Float(laid.d)), near)), repeats: repeats, behind: behind.unit, kinds: kinds.unit,
             spread: spread.unit, edge: Float(max(frame.points(softness), 0)), lip: lip.unit, lip_light: max(lipLight, 0), resting: resting.unit, attack: max(attack, 0), decay: decay.positive,
             speed: (tilesPerSecond * Float(side)).positive, facets: UInt32(min(max(facets, 0), 64)), waves: UInt32(waves.count))
-        return EffectDraw(record, payload: Data(elements: waves) + rows, colors: [ground, active, upper, lower].map { color in color.stored(in: frame.context) })
+        return EffectDraw(record, payload: Data(elements: waves) + rows, colors: authoredColors.map { color in color.displayP3(in: frame.context) })
     }
 }
 
@@ -91,7 +91,7 @@ extension SurfaceEffect where Self == Ornament {
     public static var truchet: Self { unsafe Self(pattern: .init(.truchet), size: 44, upper: .stated(.orange), lower: .stated(.orange), lipLight: 0.15, beadsPerSecond: 0.48) }
     public static var hexPulse: Self {
         unsafe Self(
-            pattern: .init(.hexagon).setting(\.strap.width, to: 0.04), size: 26, active: .stated(.cyan), upper: .stated(.black), lower: .stated(.black), resting: 0.06, facets: 6)
+            pattern: .init(.hexagon).setting(\.strap.width, to: 0.04), size: 26, active: .stated(.cyan), upper: .black, lower: .black, resting: 0.06, facets: 6)
     }
 }
 

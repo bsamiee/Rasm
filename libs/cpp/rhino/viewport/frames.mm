@@ -10,6 +10,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <compare>
 #include <concepts>
 #include <cstdint>
 #include <expected>
@@ -287,12 +288,13 @@ auto drawing_frame_of(CRhinoDisplayPipeline& pipeline, double tolerance) -> std:
     constexpr auto drawn = objects | CSupportChannels::SC_POSTDRAWOBJECTS | CSupportChannels::SC_DRAWFOREGROUND | after;
     const auto lend = [&](const CRhinoDisplayEngine& engine, const CDisplayPipelineAttributes& attributes) {
         const auto color = color_format(engine.DynamicRangeQuality());
-        const bool resolved = !overlay && channel.Supports(after) && engine.LinearWorkflow().PostProcessFrameBufferOn();
+        const bool resolved = !overlay && channel.Supports(after) && std::is_neq(engine.LinearWorkflow().GammaAdjustmentForPostProcessingFrameBuffer() <=> 1.0F);
         const bool technical = (overlay || channel.Supports(objects)) && CRhinoDisplayAttrsMgr::IsTechnicalMode(&attributes);
-        const auto samples = resolved ? 1U : static_cast<unsigned int>(std::max(1, RhinoApp().AppSettings().DisplaySettings().m_MsaaSampleCount));
         const __unsafe_unretained id<MTLCommandQueue> queue = pipeline.GetMetalCommandQueue();
         const __unsafe_unretained id<MTLDevice> device = queue.device;
-        return require(color != MTLPixelFormatInvalid && [device supportsTextureSampleCount:samples], values::Rhino_error::unsupported).and_then([&] {
+        const std::array counts{resolved ? 1U : static_cast<std::uint32_t>(std::max(0, RhinoApp().AppSettings().DisplaySettings().m_MsaaSampleCount)), 4U, 2U, 1U};
+        const auto samples = std::ranges::find_if(counts, [device](std::uint32_t count) { return static_cast<bool>([device supportsTextureSampleCount:count]); });
+        return require(color != MTLPixelFormatInvalid && samples != counts.end(), values::Rhino_error::unsupported).and_then([&] {
             const __unsafe_unretained id<MTLRenderCommandEncoder> encoder = pipeline.GetMetalRenderCommandEncoder();
             return require(encoder != nil && encoder.device == device, values::Rhino_error::unsupported).transform([&] {
                 frame.print_info = CRhinoPrintInfo::GetActiveDrawPrintInfo();
@@ -303,7 +305,7 @@ auto drawing_frame_of(CRhinoDisplayPipeline& pipeline, double tolerance) -> std:
                 frame.color_pixel_formats[1] = technical ? MTLPixelFormatR8Unorm : MTLPixelFormatInvalid;
                 frame.depth_pixel_format = MTLPixelFormatDepth32Float_Stencil8;
                 frame.stencil_pixel_format = resolved ? MTLPixelFormatInvalid : MTLPixelFormatDepth32Float_Stencil8;
-                frame.raster_sample_count = samples;
+                frame.raster_sample_count = *samples;
                 return frame;
             });
         });

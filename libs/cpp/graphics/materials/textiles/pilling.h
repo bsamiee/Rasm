@@ -16,7 +16,7 @@ typedef struct ROLE(wear, 0.05F) SUBJECT(age) material_pilling {
 
 #ifdef __METAL_VERSION__
 
-#include "graphics/materials/coatings/dye.h"
+#include "graphics/materials/structure/constituents.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"

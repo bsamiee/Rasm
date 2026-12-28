@@ -23,7 +23,7 @@ typedef struct SUBJECT(light) Display_aperture {
     packed_float2 half_extent PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Half its width and height in pitches") LANES("width", "height") USUAL(0.0F, 0.5F);
     packed_float3 light COLOR("Share of the red, green and blue drive it passes, 0 for white");
     float corner PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Rounding of its corners in pitches, the smaller half extent making a disc");
-    float angle PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Turn of the opening");
+    float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of the opening") USUAL(-3.1415927F, 3.1415927F);
 } Display_aperture;
 
 typedef struct SUBJECT(pattern) Display_layout {

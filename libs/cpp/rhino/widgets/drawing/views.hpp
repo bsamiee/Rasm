@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <array>
+#include <concepts>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <functional>
@@ -125,6 +127,19 @@ inline auto screen_line(const ON_Xform& screen, const ON_Line& line, const std::
 inline auto crossing_of(const ON_Line& line, const ON_Plane& plane) -> std::optional<ON_3dPoint> {
     double along = 0.0;
     return ON_Intersect(line, plane, &along) && ON_Interval::ZeroToOne.Includes(along) ? std::optional{line.PointAt(along)} : std::nullopt;
+}
+
+// --- [OVERLAPS]
+
+template <std::predicate<std::size_t> Holds>
+auto any_overlap(const ON_RTree& tree, const ON_BoundingBox& box, Holds holds) -> bool {
+    bool met = false;
+    auto visit = [&](std::size_t index) {
+        met = std::invoke(holds, index);
+        return !met;
+    };
+    tree.Search2d(box.m_min, box.m_max, [](void* context, ON__INT_PTR id) { return std::invoke(*static_cast<decltype(visit)*>(context), static_cast<std::size_t>(id)); }, &visit);
+    return met;
 }
 
 // --- [EVALUATIONS]

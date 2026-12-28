@@ -121,7 +121,7 @@ auto texels(double reach) -> std::uint16_t { return static_cast<std::uint16_t>(s
 
 auto leveled(Plan& plan, const Pictures& held, Resource picture, float octave) -> Resource {
     const auto levels = static_cast<std::uint32_t>(std::ceil(octave)) + 1U;
-    return levels > 1U ? downsampled(plan, picture, held.between, levels, 0U, 0.0F, held.pass.edge == imaging_blur_edge_periodic) : picture;
+    return levels > 1U ? downsampled(plan, picture, held.between, levels, 0U, 0.0F, held.pass.edge == imaging_blur_edge_periodic ? 3U : 0U) : picture;
 }
 
 // --- [LINES]

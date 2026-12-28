@@ -14,7 +14,7 @@ public nonisolated protocol PairedTransition: Transition, RenderedTransition, Eq
     associatedtype Geometry: LayerGeometry
 
     var drivers: EffectDriver { get }
-    var authoredColors: Set<Color> { get }
+    var authoredColors: [EffectColor] { get }
     var duration: TimeInterval? { get }
 
     func picture(in stage: TransitionStage) -> PictureTransition<Geometry>
@@ -56,7 +56,7 @@ public struct TransitionStage: Sendable {
     public var destination: Image? = nil
 
     public var drivers: EffectDriver { transition.drivers }
-    public var authoredColors: Set<Color> { transition.authoredColors }
+    public var authoredColors: [EffectColor] { transition.authoredColors }
 
     public func inlinePass(in frame: EffectFrame) -> InlinePass { transition.layer(in: TransitionStage(progress: progress, rate: rate, frame: frame), to: destination) }
 }
@@ -77,7 +77,7 @@ extension PictureTransition: PairedTransition, Transition where Geometry: LayerG
 
 extension PairedTransition {
     public var drivers: EffectDriver { [] }
-    public var authoredColors: Set<Color> { [] }
+    public var authoredColors: [EffectColor] { [] }
     public var duration: TimeInterval? { nil }
 
     public func frame(at progress: Double, rate: Double? = nil, to destination: Image? = nil) -> TransitionFrame<Self> {

@@ -30,7 +30,7 @@ private func styled(_ styles: [LayerStyle]) async throws -> Raster<SIMD4<Float>>
     ) async throws {
         var line = RegionLine(thickness: 3)
         line.line.side = side
-        let drawn = try await styled([.stroke(line, color: Color(.sRGBLinear, red: 1, green: 0, blue: 0))])
+        let drawn = try await styled([.stroke(line, color: .light(SIMD4(1, 0, 0, 1)))])
         let expected = shape.signedDistances.map { distance in
             let edge = distance < 0 ? distance + 0.5 : distance - 0.5
             let covered = max(0, min(edge + 0.5, band.upperBound) - max(edge - 0.5, band.lowerBound))

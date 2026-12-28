@@ -466,7 +466,7 @@ private struct InlinePassModifier: ViewModifier {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension EnvironmentValues {
-    @Entry var surfaceEffectColors: Set<Color> = []
+    @Entry var surfaceEffectColors: [EffectColor] = []
     @Entry var sceneLighting: SceneLighting?
     @Entry var effectFailures: EffectFailures?
 

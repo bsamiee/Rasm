@@ -325,9 +325,9 @@ extension WindowTravel {
 extension WindowProxyStyle {
     public func standardLook(of travel: WindowTravel, as mode: WindowProxyMode) -> WindowProxyLook {
         let shadow = LayerStyle.shadow(
-            Color(cgColor: shadowColor.cgColor), radius: 3 * CGFloat(shadowFeather), offset: CGSize(width: CGFloat(shadowOffset.x), height: CGFloat(shadowOffset.y)), opacity: 1
+            .stated(Color(cgColor: shadowColor.cgColor)), radius: 3 * CGFloat(shadowFeather), offset: CGSize(width: CGFloat(shadowOffset.x), height: CGFloat(shadowOffset.y)), opacity: 1
         ).cutOut
-        let rim = LayerStyle.stroke(RegionLine(thickness: CGFloat(rimWidth), side: -1), color: Color(cgColor: rimColor.cgColor))
+        let rim = LayerStyle.stroke(RegionLine(thickness: CGFloat(rimWidth), side: -1), color: .stated(Color(cgColor: rimColor.cgColor)))
         let style = RegionStyle(styles: (shadowColor.alpha > 0 ? [shadow] : []) + (rimWidth > 0 && rimColor.alpha > 0 ? [rim] : []) + (mode == .edgePeek ? [handle(on: travel)] : []))
         let (pattern, softness) = (revealPattern ?? RevealPattern(), clampedHUDMetric(feather))
         let (side, softened) = (Float(max(1, min(travel.from.width, travel.from.height))), 2 * softness / (1 + 2 * softness))
@@ -386,6 +386,6 @@ extension WindowProxyStyle {
         (line.wave.turns, line.wave.offset, line.wave.pulse) = (SIMD4(0, 0, 0, 1), 0.5, periodic_pulse(rise: 1, hold: 0, fall: 0))
         line.opacity = SIMD2(0, 1)
         line.part = OverlayOutline(size: travel.from.size, radii: travel.cornerRadii).part(of: travel.edge, over: (length / 2 - reach)...(length / 2 + reach))
-        return .stroke(RegionLine(line, thickness: CGFloat(edgePeekExtent), side: -1), color: Color(cgColor: burnColor.cgColor), opacity: 0.45)
+        return .stroke(RegionLine(line, thickness: CGFloat(edgePeekExtent), side: -1), color: .stated(Color(cgColor: burnColor.cgColor)), opacity: 0.45)
     }
 }

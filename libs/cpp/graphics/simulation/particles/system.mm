@@ -132,9 +132,9 @@ auto Particles::stepped(Step& step, const Scene& scene, const State& before) con
         });
         std::ranges::for_each(std::views::repeat(scene.design->air, scene.design->air ? 1 : 0), [&](const std::shared_ptr<const Track<Fluid>>& air) {
             std::ranges::for_each(step.state(*air).transform([](const Fluid::State& state) static { return std::vector{state}; }).value_or({}), [&](const Fluid::State& state) {
-                resources[simulation_particles_role_velocity].resource = state.velocity;
-                resources[simulation_particles_role_faces].resource = state.standing.enclosure.faces;
-                resources[simulation_particles_role_walls].resource = state.standing.enclosure.walls;
+                resources[simulation_particles_role_velocity].resource = state.texture(simulation_fluid_role_velocity);
+                resources[simulation_particles_role_faces].resource = state.texture(simulation_fluid_role_faces);
+                resources[simulation_particles_role_walls].resource = state.texture(simulation_fluid_role_walls);
             });
         });
         const auto buffer_of = [&](simulation_particles_role role) { return static_cast<id<MTLBuffer>>(resources[role].resource); };

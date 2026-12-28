@@ -114,7 +114,7 @@
             "source": "A half fan of 13 rays let into one sheet of veneer. The sizes are a choice",
             "bond": "stack",
             "edge": "square",
-            "arch": { "spring": [0.125, -0.18], "span": 0.016, "rise": 0.008, "ring": 0.1, "voussoirs": 13, "kind": "ray" },
+            "zones": [{"curve": [{"place": [-0.5, 0], "bulge": -1}, {"place": [0.5, 0]}], "rings": [{"crown": 0.1, "voussoirs": 13, "kind": "ray"}], "place": [0.125, -0.18], "span": 0.016}],
             "size": [0.25, 0.25],
             "depth": 2e-5,
             "turns": 1,
@@ -582,7 +582,7 @@
                 { "stage": "material_sawing", "base": "quarter", "name": "cut" },
                 { "stage": "material_log", "base": "rosewood" },
                 { "stage": "material_mixture", "share": { "field": { "stage": "material_identity", "source": "lot", "named": "satinwood" } }, "with": [{ "stage": "material_log", "base": "satinwood", "on": "cut" }] },
-                { "stage": "material_mixture", "share": { "field": { "stage": "material_identity", "source": "lot", "named": "sycamore" } }, "with": [{ "stage": "material_log", "base": "fiddleback_maple", "on": "cut" }] },
+                { "stage": "material_mixture", "share": { "field": { "stage": "material_identity", "source": "lot", "named": "sycamore" } }, "with": [{ "stage": "material_log", "base": "maple", "grain": "fiddleback", "on": "cut" }] },
                 { "stage": "material_mixture", "share": { "field": { "stage": "material_identity", "source": "lot", "named": "purpleheart" } }, "with": [{ "stage": "material_log", "base": "purpleheart", "on": "cut" }] },
                 { "stage": "material_mixture", "share": { "field": { "stage": "material_identity", "source": "lot", "named": "mahogany" } }, "with": [{ "stage": "material_log", "base": "mahogany", "on": "cut" }] },
                 { "stage": "material_mixture", "share": { "field": { "stage": "material_identity", "source": "lot", "named": "ebony" } }, "with": [{ "stage": "material_log", "base": "ebony", "on": "cut" }] },
@@ -591,7 +591,7 @@
                     "share": { "field": { "stage": "material_identity", "source": "lot", "named": "burl" } },
                     "with": [
                         { "stage": "material_sawing", "base": "burl", "on": "laid" },
-                        { "stage": "material_log", "base": "walnut_burl" }
+                        { "stage": "material_log", "base": "walnut", "stem": "burl", "grain": "burl" }
                     ]
                 },
                 {

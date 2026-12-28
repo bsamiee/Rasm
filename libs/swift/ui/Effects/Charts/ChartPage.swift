@@ -103,7 +103,7 @@ extension ChartPage {
 extension ChartPage {
     func channels(_ channels: [ChartChannel], graph: borrowing PassGraph) throws(RenderingError) -> (records: [chart_channel], buffers: [any MTLBuffer]) {
         let all = channels.flatMap { channel in
-            channel.stops.map { stop in SIMD8(lowHalf: SIMD4(stop.share, 0, 0, 0), highHalf: stop.color.linear(in: context).faded(by: channel.opacity)) }
+            channel.stops.map { stop in SIMD8(lowHalf: SIMD4(stop.share, 0, 0, 0), highHalf: stop.color.sRGB(in: context).faded(by: channel.opacity)) }
         }
         let knots = try session.resources(of: ChartChannel.self, for: all, in: graph) { allocator throws(RenderingError) in
             try allocator.buffer(copying: (all.isEmpty ? [.zero] : all).map { stop in field_knot(at: stop.lowHalf.x, value: stop.highHalf) }.span, label: "Chart.Knots")

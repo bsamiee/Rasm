@@ -32,7 +32,7 @@ typedef struct SUBJECT(tone) Scan_key {
     float travel PARAMETER(parameter_unit_meter, -2.0F, 2.0F, "Place of the lamp, from the middle of the scan, at which the sheet lies so");
     packed_float2 slip PARAMETER(parameter_unit_meter, -2.0F, 2.0F, "Way the sheet was moved by then. Moved with the lamp the picture stretches, against it a part is read twice")
         LANES("across", "along");
-    float turn PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Turn of the sheet by then");
+    float turn PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of the sheet by then") USUAL(-3.1415927F, 3.1415927F);
 } Scan_key;
 
 ROWS(Scan_key);
@@ -79,7 +79,7 @@ typedef struct SUBJECT(tone) Imaging_scan {
 typedef struct SUBJECT(tone) Page_shadow {
     packed_float2 center PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Middle of the phone, hand or head over the page") LANES("across", "down");
     packed_float2 size PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Its width and height, 0 for none") LANES("width", "height");
-    float turn PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Its turn over the page");
+    float turn PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Its turn over the page") USUAL(-3.1415927F, 3.1415927F);
     float corner PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Radius of its corners");
     float height PARAMETER(parameter_unit_meter, 0.0F, 3.0F, "Distance from the page to it, which with the size of the lamp softens the edge");
     float darkness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the lamp's light it takes away");
@@ -90,8 +90,8 @@ typedef struct SUBJECT(tone) Imaging_page_photograph {
     packed_float2 aim PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Place on the page the lens looks at") LANES("across", "down");
     float distance PARAMETER(parameter_unit_meter, 0x1p-126F, __FLT_MAX__, "Distance from the lens to that place") USUAL(0.15F, 3.0F);
     float tilt PARAMETER(parameter_unit_radian, 0.0F, 1.4F, "Lean of the phone from looking straight down");
-    float turn PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Side of the page the phone leans toward");
-    float roll PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Turn of the photograph around the line of sight");
+    float turn PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Side of the page the phone leans toward") USUAL(-3.1415927F, 3.1415927F);
+    float roll PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of the photograph around the line of sight") USUAL(-3.1415927F, 3.1415927F);
     shading_camera_lens projection SUPPLIED("Lens as it draws the page. The plan takes the pixels from the photograph asked for, and the image plane from the focus where its size is 0");
     Lens_focus focus MEANING("Sharp at the place the lens looks at where its distance is 0");
     float spine PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Place of the spine, in widths of the spread from its middle");

@@ -9,11 +9,13 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/random/sequences.h"
+#else
+#include "graphics/shading/fields/pictures.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { simulation_most_side = 2048, simulation_most_bodies = 1024 };
+enum { simulation_most_side = 2048, simulation_most_bodies = 1024, simulation_most_cycles = 32 };
 
 typedef enum __attribute__((enum_extensibility(closed))) simulation_constant : uint32_t { simulation_constant_followed MEANING("1 where a record of the pass follows a field") } simulation_constant;
 
@@ -250,5 +252,27 @@ static inline auto shape_content(const simulation_shape shape, const Grid grid, 
     const float flat = 4.0F * (faces + radius * reach) + round * radius + 2.0F * M_PI_F * bent;
     return axes == 3U ? solid : axes == 2U ? flat : 2.0F * (reach + radius);
 }
+
+#else
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#pragma clang assume_nonnull begin
+
+[[gnu::nothrow]] MEANING("Counts of cells nearest to a stated side that a grid can halve again and again. An axis shorter than one cell takes one") void simulation_domain_cells_read(
+    const simulation_domain* domain, float cell PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Side of a cell"), uint32_t* cells MEANING("Takes the count along each of the three axes"));
+
+[[gnu::nothrow]] MEANING("Volume of so many cells over the box, as one lane of numbers. Its texture, slot, unit and time are left to its reader") field_picture simulation_domain_field(
+    const simulation_domain* domain, const uint32_t* cells MEANING("Cells along each of the three axes"));
+
+#pragma clang assume_nonnull end
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

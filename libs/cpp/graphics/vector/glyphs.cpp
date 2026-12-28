@@ -90,7 +90,7 @@ struct Glyph_set {
 
 }
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 size_t vector_glyph_set_write(const vector_curve* _Nullable const curves,
     const vector_contour* _Nullable const contours,

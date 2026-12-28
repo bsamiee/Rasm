@@ -58,9 +58,9 @@
         "neoprene_strip": { "source": "Estimated for black rubber in a control joint", "color": [0.03, 0.03, 0.03], "roughness": 0.6, "ior": 1.52, "hardness": 0.1 }
     },
     "material_matrix": {
-        "white_terrazzo_paste": { "source": "Mottling estimated", "body": "white_terrazzo_cement", "mottle": 0.045, "patch": 0.12, "mottle_hurst": 0.86, "seed": 3 },
+        "white_terrazzo_paste": { "source": "Rolled and trowelled until paste closes over the chips, as the NTMA, Terrazzo Specifications and Design Guide lays it. Mottling estimated", "body": "white_terrazzo_cement", "skin": "trowelled", "mottle": 0.045, "patch": 0.12, "mottle_hurst": 0.86, "seed": 3 },
         "grey_terrazzo_paste": { "base": "white_terrazzo_paste", "body": "grey_terrazzo_cement", "mottle": 0.06 },
-        "terrazzo_resin_paste": { "source": "Mottling estimated", "body": "terrazzo_resin", "mottle": 0.03, "patch": 0.2, "mottle_hurst": 0.86, "seed": 21 }
+        "terrazzo_resin_paste": { "source": "Resin levels itself over the chips. Its film and mottling estimated", "body": "terrazzo_resin", "skin": { "thickness": 0.0001, "leveling": 1.0 }, "mottle": 0.03, "patch": 0.2, "mottle_hurst": 0.86, "seed": 21 }
     },
     "material_exposure": {
         "loosened": { "source": "Estimated for chips that have begun to come out", "hold": 0.2, "hold_spread": 0.08, "loosening": 0.1, "gap": 0.0002 },
