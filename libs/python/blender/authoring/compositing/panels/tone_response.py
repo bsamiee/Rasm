@@ -25,7 +25,7 @@ from rasm.addons.menus import Append
 from rasm.addons.rectangles import Rect
 from rasm.addons.registration.declarations import Declarations
 from rasm.addons.screens.areas import AreaQuery
-from rasm.addons.screens.image_editor import image_editors, image_shown
+from rasm.addons.screens.image_editor import image_editors, shows_image_type
 from rasm.addons.settings.attachments import Attachment
 from rasm.compositing.color.baking import ColorChain, ColorState, ColorSteps
 from rasm.datablocks.rna.conditions import Condition
@@ -41,7 +41,7 @@ from rasm.render.previews.feeds import PictureFeed
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-VIEWER_IMAGE: Final[Condition] = image_shown("COMPOSITING")
+VIEWER_IMAGE: Final[Condition] = shows_image_type("COMPOSITING")
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

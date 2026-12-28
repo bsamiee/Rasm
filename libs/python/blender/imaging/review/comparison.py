@@ -26,7 +26,7 @@ from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.rectangles import Rect
 from rasm.addons.registration.declarations import Declaration, Declarations
-from rasm.addons.screens.image_editor import image_editors, image_rect, image_shown
+from rasm.addons.screens.image_editor import image_editors, image_rect, shows_image_type
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.theme import display_color, Metrics
 from rasm.datablocks.rna.conditions import Condition, Equals
@@ -151,7 +151,7 @@ class ImageComparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @property
     def shown(self) -> Condition:
         """Holds while the editor shows an image of `kinds`."""
-        return image_shown(*self.kinds)
+        return shows_image_type(*self.kinds)
 
     @property
     def header(self) -> tuple[Layout]:

@@ -22,7 +22,7 @@ from rasm.addons.layout.items import Label, Layout
 from rasm.addons.menus import Append
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.panels import EditorRegion, Panel
-from rasm.addons.screens.image_editor import image_shown
+from rasm.addons.screens.image_editor import shows_image_type
 from rasm.compositing.effects.color.dither import diffuse
 from rasm.datablocks.rna.structs import BpyStruct, context_member
 from rasm.rasters.files.buffers import Depth
@@ -101,7 +101,7 @@ single: Final = Panel(
     items=(
         Layout(_still, prerequisites=(exports,)),
         *layered,
-        Layout(Button(OperatorCall(bpy.ops.image.save_as, {"copy": True, "save_as_render": True}), text="Save a Copy...", icon="DUPLICATE"), active=image_shown("RENDER_RESULT")),
+        Layout(Button(OperatorCall(bpy.ops.image.save_as, {"copy": True, "save_as_render": True}), text="Save a Copy...", icon="DUPLICATE"), active=shows_image_type("RENDER_RESULT")),
         Label(_tiff_layers),
     ),
     use_property_split=False,

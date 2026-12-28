@@ -23,7 +23,7 @@ from rasm.addons.drawing.textures import uploaded
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.screens.areas import EditorArea
-from rasm.addons.screens.image_editor import image_editors, image_shown, shown_image
+from rasm.addons.screens.image_editor import image_editors, shown_image, shows_image_type
 from rasm.datablocks.ids.references import IdReference
 from rasm.image_data.color import image_editor_view, working_space
 from rasm.image_data.images import read_image, source_file
@@ -47,7 +47,7 @@ from rasm.review.stored_renders import RenderFiles
 # --- [VALUES] ---------------------------------------------------------------------------
 
 IMAGE_AREA: Final = image_editors()
-PICTURE: Final = image_shown("RENDER_RESULT", "IMAGE", "MULTILAYER")
+PICTURE: Final = shows_image_type("RENDER_RESULT", "IMAGE", "MULTILAYER")
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

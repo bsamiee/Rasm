@@ -25,7 +25,7 @@ from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.rectangles import Rect
 from rasm.addons.registration.declarations import Declarations
 from rasm.addons.screens.arrangements import EditorState
-from rasm.addons.screens.image_editor import image_editors, image_rect, image_shown, show_image, shown_image
+from rasm.addons.screens.image_editor import image_editors, image_rect, show_image, shown_image, shows_image_type
 from rasm.addons.screens.quads import Corners, QuadEdit, QuadHandles
 from rasm.addons.theme import display_color
 from rasm.datablocks.errors import bpy_call
@@ -47,7 +47,7 @@ from rasm.textures.photographs import SurfacePart
 _SHOWN: Final = 2048
 """Pixels on the longer side of a photograph somebody marks."""
 
-_PICTURE: Final = image_shown("IMAGE", "UV_TEST")
+_PICTURE: Final = shows_image_type("IMAGE", "UV_TEST")
 """An image of a file or of this session alone."""
 
 # --- [TYPES] ----------------------------------------------------------------------------

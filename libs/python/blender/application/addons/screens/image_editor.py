@@ -29,8 +29,8 @@ _RENDER_VIEWER: Final = Equals(descriptor=Descriptor(root=bpy.types.SpaceImageEd
 # --- [EDITORS]
 
 
-def image_shown(*kinds: str) -> Condition:
-    """Holds while an Image Editor shows an image of one of these types. A Render Viewer counts as showing a render."""
+def shows_image_type(*kinds: str) -> Condition:
+    """Matches an Image Editor whose `Image.type` is in `kinds`. A Render Viewer also matches `RENDER_RESULT`."""
     matching = Equals(descriptor=Descriptor(root=bpy.types.SpaceImageEditor, owner="image", prop=rna_definition(bpy.types.Image).properties["type"]), accepted=kinds)
     return _RENDER_VIEWER | matching if "RENDER_RESULT" in kinds else matching
 
@@ -52,7 +52,7 @@ def reveal_render(context: bpy.types.Context) -> Outcome[EditorArea]:
                 return at.window.scene == scene
 
     def found() -> Outcome[EditorArea]:
-        return image_editors(image_shown("RENDER_RESULT")).largest(where=follows).map_error(lambda _: Fault.of(Reason.ABSENT, scene, member="render viewer"))
+        return image_editors(shows_image_type("RENDER_RESULT")).largest(where=follows).map_error(lambda _: Fault.of(Reason.ABSENT, scene, member="render viewer"))
 
     return found().or_else_with(
         lambda missed: (
@@ -113,4 +113,4 @@ def draw_masks(masks: tuple[tuple[gpu.types.GPUTexture, Color], ...], canvas: Ca
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["draw_masks", "image_aspect", "image_editors", "image_rect", "image_shown", "show_image", "shown_image"]
+__all__ = ["draw_masks", "image_aspect", "image_editors", "image_rect", "show_image", "shown_image", "shows_image_type"]
