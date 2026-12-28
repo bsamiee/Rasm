@@ -345,7 +345,7 @@ template <typename Phase, typename Shadow>
 
 template <uint Most, typename State, typename Step, typename Path = Ray_path, typename... Continue>
 [[gnu::always_inline]] static inline auto marched(
-    const Path path, const Steps<Most> steps, const float growth, const float offset, const State& initial, const Step& step, const Continue&... continuing) -> State {
+    const Path path, const Steps<Most> steps, const float growth, const float offset, const thread State& initial, const Step& step, const Continue&... continuing) -> State {
     struct Reached {
         State held;
         float edge;
