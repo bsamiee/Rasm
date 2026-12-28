@@ -20,7 +20,7 @@
         "cream_vinyl": { "source": "Pigmented face of a vinyl wallcovering, assumed", "absorption": [330.0, 520.0, 1150.0], "scattering": [60000.0, 60000.0, 60000.0], "ior": 1.53 }
     },
     "material_strands": {
-        "tape_hairlines": { "source": "Lines near 0.04 mm wide along the whole tape at gaps of 1 to 4 mm, scans at 600 dpi. Depth assumed", "length": 1.0, "width": 4e-5, "depth": 2e-6, "depth_spread": 1.0, "density": 0.9, "pitch": 0.0025, "wander": 0.4, "seed": 35 },
+        "tape_hairlines": { "source": "Estimated: lines as wide as the tape is thick, 40 thicknesses apart", "length": 1.0, "width": 5e-5, "depth": 2e-6, "depth_spread": 1.0, "density": 0.9, "pitch": 0.002, "wander": 0.3, "seed": 35 },
         "pulls": { "length": 0.03, "length_spread": 1.5, "width": 0.0012, "width_spread": 1.2, "depth": 3e-5, "depth_spread": 1.0, "curvature_spread": 4.0, "orientation_spread": 0.12, "density": 0.5, "density_spread": 2.0, "taper": 1.0, "seed": 33 },
         "crepe": {
             "source": "Depth beside the 50 um derived for general-grade masking paper, Adhesives magazine. Pitch assumed",
@@ -58,10 +58,10 @@
     },
     "material_interlacing": {
         "tape_gauze": {
-            "source": "18 by 7 threads an inch in two scans, beside the 19 by 8 most common in 80 duct tapes, Mehltretter 2012. The close threads run along the tape. Width and thickness of the threads assumed",
+            "source": "19 by 8 threads an inch, the most common of 80 duct tapes, Mehltretter 2012, the close ones along the tape. Width and thickness of the threads estimated",
             "ways": [
-                { "name": "warp", "width": 0.00039, "thickness": 8e-5, "pitch": 0.00141, "crimp": 0.5 },
-                { "name": "weft", "width": 0.00096, "thickness": 8e-5, "pitch": 0.0035, "direction": 1.5708, "crimp": 0.5 }
+                { "name": "warp", "width": 0.00039, "thickness": 8e-5, "pitch": 0.00133684, "crimp": 0.5 },
+                { "name": "weft", "width": 0.00096, "thickness": 8e-5, "pitch": 0.003175, "direction": 1.5708, "crimp": 0.5 }
             ],
             "crossings": [{ "first": "warp", "second": "weft", "over": 1, "under": 1, "step": 1 }],
             "seed": 41
@@ -131,26 +131,26 @@
             "seed": 8
         },
         "clear_tape": {
-            "source": "Polypropylene of 28 um on 22 um of adhesive, printed-tapes.com. Pockets of 0.8 to 5 mm with a pale rim of 0.1 to 0.3 mm, scans at 600 dpi. Height and stretch of a pocket assumed",
+            "source": "Polypropylene of 28 um on 22 um of adhesive, printed-tapes.com. Pockets estimated: 80 thicknesses of the tape across, bays of 20 and a rim of 3",
             "body": "clear_plastic",
             "strip": { "place": [0.05, 0.05], "width": 0.048 },
             "pulls": "tape_hairlines",
             "thickness": 5e-5,
             "roughness": 0.06,
             "following": 0.6,
-            "air": [{ "share": 0.12, "size": 0.005, "finest": 0.0008, "hurst": 1.0, "border": 0.0002, "direction": 1.5708, "stretch": 1.6 }],
+            "air": [{ "share": 0.12, "size": 0.004, "finest": 0.001, "hurst": 1.0, "border": 0.00015, "direction": 1.5708, "stretch": 1.6 }],
             "lift": 3e-5,
             "seed": 2
         },
         "brown_tape": {
             "base": "clear_tape",
-            "source": "Dark contact over 21 to 28 % of the face at a pitch of 0.3 mm between pockets of 0.8 to 5 mm, scans of three strips at 600 dpi",
+            "source": "Color and pockets as the tape above. Adhesive that wets two fifths of the face in specks half a millimeter apart, estimated",
             "body": "brown_tape",
             "pulls": "pulls",
             "roughness": 0.12,
             "air": [
-                { "share": 0.1, "size": 0.005, "finest": 0.0008, "hurst": 1.0, "border": 0.0002, "direction": 1.5708, "stretch": 1.6 },
-                { "share": 0.75, "size": 0.00045, "finest": 0.0002, "hurst": 1.0, "seed": 1 }
+                { "share": 0.1, "size": 0.004, "finest": 0.001, "hurst": 1.0, "border": 0.00015, "direction": 1.5708, "stretch": 1.6 },
+                { "share": 0.6, "size": 0.0005, "finest": 0.0001, "hurst": 1.0, "seed": 1 }
             ],
             "seed": 3
         },
@@ -170,9 +170,9 @@
             "seed": 9
         },
         "duct_tape": {
-            "source": "3M 3900 of 0.19 mm, 3m.com. Threads stand 0.2 to 0.8 mm out of a tear, scans at 600 dpi. Tear and paleness of its lip assumed",
+            "source": "3M 3900 of 0.19 mm, 3m.com. Estimated: threads that stand half the distance between lengthwise ones out of a tear, a lip as deep as that distance, the tear and how pale it turns",
             "body": "silver_tape",
-            "strip": { "place": [0.05, 0.05], "width": 0.048, "length": 0.08, "tear": 0.002, "hurst": 0.6, "fray": 0.0008, "lip": 0.0012, "paling": 1.5 },
+            "strip": { "place": [0.05, 0.05], "width": 0.048, "length": 0.08, "tear": 0.002, "hurst": 0.6, "fray": 0.000668, "lip": 0.00133684, "paling": 1.5 },
             "scrim": "tape_gauze",
             "print_through": 0.2,
             "thickness": 0.00019,
