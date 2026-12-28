@@ -245,9 +245,11 @@ struct Path_tree {
             const float leaning = safe_div(metal::abs(metal::dot(heading, place.position)), gone);
             const float side = metal::sign(metal::dot(metal::cross(heading, place.position), up));
             const bool hidden = metal::any(up != 0.0F) && metal::dot(up, search.facing) < 0.0F;
-            const Path_place closer = gap < 0.0F ? Path_place{distance, best.leaning, best.side, t, index} : best;
-            const bool sided = metal::abs(gap) <= seam ? leaning < best.leaning : gap < 0.0F;
-            return hidden ? best : sided ? with<&Path_place::leaning, &Path_place::side>(closer, leaning, side) : closer;
+            constexpr float even = 0x1p-10F;
+            const bool alike = metal::abs(leaning - best.leaning) <= even;
+            const bool better = alike ? side < best.side || (side == best.side && gap < 0.0F) : leaning < best.leaning;
+            const bool closer = metal::abs(gap) <= seam ? better : gap < 0.0F;
+            return closer && !hidden ? Path_place{distance, leaning, side, t, index} : best;
         };
         return gap <= seam && leaf.source != field_none ? compared() : best;
     }
