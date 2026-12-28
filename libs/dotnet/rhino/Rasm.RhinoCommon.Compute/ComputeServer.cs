@@ -119,11 +119,11 @@ public sealed class ComputeServer(Uri endpoint) {
                    Some: static count => IO.pure(count),
                    None: () => units.Count > 1 ? ActiveChildren | @catch(RhinoResults.NotCancelled, static _ => IO.pure(1)) : IO.pure(1))
                from scope in IO.env
-               let known = new ConcurrentDictionary<ComputeRequirements, IO<Unit>>()
-               let met = fun((ComputeRequirements wanted) => IO.lift(() => known.TryGetValue(wanted, out var shared)
-                   ? shared : known.GetOrAdd(wanted, Scopes.Shared(Meets(wanted), scope)))
-                   .Bind(held => held | @catch(RhinoResults.NotCancelled, error =>
-                       IO.lift(() => ignore(known.TryRemove(new KeyValuePair<ComputeRequirements, IO<Unit>>(wanted, held)))) >> IO.fail<Unit>(error))))
+               let known = new ConcurrentDictionary<ComputeRequirements, Lazy<IO<Unit>>>()
+               let met = fun((ComputeRequirements wanted) => IO.lift(() => known.GetOrAdd(wanted,
+                   static (need, batch) => new Lazy<IO<Unit>>(() => Scopes.Shared(batch.Server.Meets(need), batch.Scope)), (Server: this, Scope: scope)))
+                   .Bind(held => held.Value | @catch(RhinoResults.NotCancelled, error =>
+                       IO.lift(() => ignore(known.TryRemove(new KeyValuePair<ComputeRequirements, Lazy<IO<Unit>>>(wanted, held)))) >> IO.fail<Unit>(error))))
                from rows in units.MapM(int.Max(room, 1), unit => Settled(unit, met).Bind(answers => answers.MapM(row => Delivered(row.Index, row.Held)).Uninterrupted))
                select toSeq(rows.Flatten().OrderBy(static row => row.Index)).Map(static row => row.Read).Strict();
 

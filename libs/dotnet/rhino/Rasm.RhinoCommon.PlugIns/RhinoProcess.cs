@@ -9,6 +9,7 @@ using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Settings;
 using Rasm.RhinoCommon.Events;
+using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.PlugIns.Commands;
 using Rasm.Storage.Files;
 using Rasm.Traversals;

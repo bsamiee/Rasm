@@ -16,7 +16,7 @@ namespace Rasm.RhinoCommon.PlugIns;
 public closed record Registration {
     internal sealed record Scan(Type Type, IO<Unit> Prepared, Scanner Scanner) : Registration;
 
-    internal sealed record Direct(Func<PlugIn, IO<Unit>> Register) : Registration;
+    internal sealed record Direct(Func<PlugIn, IO<Unit>> Install) : Registration;
 
     private static readonly Ref<HashSet<Guid>> s_userData = Ref(HashSet<Guid>());
 
@@ -66,7 +66,7 @@ public closed record Registration {
         => toSeq(rows.OfType<Scan>().GroupBy(static row => row.Scanner))
             .IterM(group => toSeq(group).IterM(static row => row.Prepared)
                 >> group.Key.Register(plugIn.Id, new ScannedAssembly([.. group.Select(static row => row.Type).Distinct()])))
-            >> toSeq(rows.OfType<Direct>()).IterM(row => row.Register(plugIn));
+            >> toSeq(rows.OfType<Direct>()).IterM(row => row.Install(plugIn));
 }
 
 [SmartEnum]

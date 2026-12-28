@@ -129,7 +129,7 @@ public sealed record SectionShapes : Shapes {
                FrozenDictionary<int, SectionProfile> standing = cut.Profiles.ToFrozenDictionary(static profile => profile.Subject);
                return new SectionCut(cut.Station, held.Map((old, index) => old.Match(
                    Some: was => Optional(standing.GetValueOrDefault(was)).Map(profile => profile with { Subject = index }),
-                   None: () => made[index][at])).Somes().Strict(), drawn[at]);
+                   None: () => made.GetValueOrDefault(index).At(at).Flatten())).Somes().Strict(), drawn[at]);
            }).Strict()
            select Calls.Disposed(toSeq(owned.AsEnumerable().Except<IDisposable>(
                    cuts.Bind(static cut => cut.Profiles).Bind(static profile => profile.Geometry).AsEnumerable(), ReferenceEqualityComparer.Instance)))
@@ -244,11 +244,11 @@ public sealed record Section(FrameArray Planes) : IOperation<Seq<DrawingSubject>
             from local in IO.env
             from caps in Scopes.Acquired(Calls.Many(() => Brep.CreatePlanarBreps(loops, tolerance))).Scoped(Some(Caps ? parent : local))
             from hatches in hatch.ToSeq().Bind(pattern => caps.Bind(cap => toSeq(Range(0, cap.Faces.Count)).Map(face => (Pattern: pattern, Cap: cap, Face: face))))
-                .MapM(row => Hatched(plane, row.Pattern, row.Cap, row.Face, token, parent))
+                .MapM(row => Hatched(plane, row.Pattern, row.Cap, row.Face, parent, token))
             select cut with { Caps = Caps ? caps : [], Hatches = hatches }).Bracket());
     }
 
-    private static IO<Hatch> Hatched(Plane plane, SectionHatch pattern, Brep cap, int face, CancellationToken token, EnvIO parent)
+    private static IO<Hatch> Hatched(Plane plane, SectionHatch pattern, Brep cap, int face, EnvIO parent, CancellationToken token)
         => from active in token.Active
            from made in Scopes.Acquired(Calls.Of<Hatch>(() => Hatch.CreateFromBrep(cap, face, pattern.PatternIndex, 0d, pattern.Scale, plane.Origin))).Scoped(Some(parent))
            from rotated in IO.lift(() => {
