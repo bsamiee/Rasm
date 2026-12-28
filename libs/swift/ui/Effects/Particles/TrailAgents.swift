@@ -76,9 +76,9 @@ internal import ShadingLayout
                     let births = try starts.arguments(at: frame.context.looped(step).time, over: extent, reading: content, stream: "trail-agents", on: device) { made throws(RenderingError) in
                         try graph.standing(for: made, in: textures, of: frame.at(step.time))
                     }
-                    return try Pass.fields([FieldTarget(.value(0), into: trod.after)], over: FieldBox(SIMD2(1, 1))).passes + [
-                        EffectLibrary.pass("effect_trails_seed", textures: [trod.after], buffers: [.buffer(state.agents), .value(seed)] + births, grid: points)
-                    ]
+                    let buffers: [Pass.Argument] = [.buffer(state.agents), .value(seed)] + births
+                    let cleared = try Pass.fields([FieldTarget(.value(0), into: trod.after)], over: FieldBox(SIMD2(1, 1))).passes
+                    return cleared + [EffectLibrary.pass("effect_trails_seed", textures: [trod.after], buffers: buffers, grid: points)]
                 default:
                     let fed = try food.map { food throws(RenderingError) in
                         let fed = try graph.effectTexture(like: trod.after, format: .r16Float, label: "Trails.Food")
