@@ -35,6 +35,7 @@ class Study(msgspec.Struct, frozen=True, kw_only=True):
     """The study settings and acquisition resources shared by its comparisons."""
 
     root: Path
+    pins: tuple[Path, ...]
     shaders: Shaders | None
     views: tuple[View, ...]
     lights: frozenset[Light]
@@ -108,7 +109,7 @@ async def compare(plan: Study, subject: Subject, reference: Subject | None, /) -
                         )
                     )
                     patches = (*spots, *views)
-                    folders = await drawn(plan.root, source, patches, plan.drawing)
+                    folders = await drawn(plan.root, plan.pins, source, patches, plan.drawing)
                     return folders.bind(partial(rendered, source, patches))
 
         evidence = completed(await gathered(*starmap(exposed, zip(sources, group, strict=True))))

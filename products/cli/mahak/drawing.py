@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tarfile
 import tempfile
 from typing import BinaryIO, Final
@@ -21,12 +22,12 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import OpenImageIO
-from rasm.mahak.patches import Frame, Job, Patch, Relief
-from rasm.mahak.tasks import gathered
 
 from rasm.mahak.evidence import digest, Provenance, Route
 from rasm.mahak.kits import CACHE, read, written
+from rasm.mahak.patches import Frame, Job, Patch, Relief
 from rasm.mahak.subjects import Design, Maps
+from rasm.mahak.tasks import gathered
 from rasm.rasters.analysis.texture import relief
 from rasm.records.faults import accumulated, completed, Fault, Outcome, Reason
 from rasm.records.files import make_folder, move
@@ -337,7 +338,7 @@ async def sent(root: Path, jobs: tuple[tuple[Job, Mapping[str, Path], Path], ...
             written_all = completed(read(file).bind(partial(written, file)) for source, _ in folders for file in source.glob("*.png"))
             return written_all.bind(lambda _: completed(starmap(placed, folders))).map(lambda _: None)
 
-    line = """set -e; job=$(mktemp -d); trap 'rm -rf "$job"' EXIT; tar -xz -C "$job"; flakenv exec -- bash "$job/draw.sh" "$job" 1>&2; tar -c -C "$job/out" ."""
+    line = """set -e; job=$(mktemp -d); trap 'rm -rf "$job"' EXIT; tar -xz -C "$job"; flakenv exec --dev-shell blender -- bash "$job/draw.sh" "$job" 1>&2; tar -c -C "$job/out" ."""
     try:
         async with limiter:
             with tempfile.TemporaryFile(dir=CACHE) as pictures:
@@ -351,21 +352,21 @@ async def sent(root: Path, jobs: tuple[tuple[Job, Mapping[str, Path], Path], ...
 
 
 @cache
-def renderer(root: Path, /) -> tuple[str, Mapping[str, bytes]]:
-    """Ships and identifies the scene and its local library sources together."""
+def renderer(pins: tuple[Path, ...], /) -> tuple[str, Mapping[str, bytes]]:
+    """Ships and identifies the scene and its library sources together, `pins` the files stating the versions a worker runs."""
     namespace, package, _ = __name__.split(".")
-    sources = (path for path in sorted((root / ".config/python").glob(f"*/{namespace}/*")) if path.resolve().is_relative_to(root / "libs/python/blender") or path.name == "records")
+    sources = sorted((path for portion in sys.modules[namespace].__path__ for path in Path(portion).iterdir() if path.is_dir() and path.name != package), key=lambda path: path.name)
     files = {
         "draw.sh": (HERE / "draw.sh").read_bytes(),
         **{f"python/{namespace}/{package}/{name}": (HERE / name).read_bytes() for name in ("__init__.py", "scene.py", "patches.py", "grading.py", "evidence.py")},
         **{f"python/{namespace}/{module.name}/{file.relative_to(module)}": file.read_bytes() for module in sources for file in sorted(module.rglob("*.py"))},
     }
-    return digest(*files, *files.values(), root / "flake.lock", root / "libs/python/blender/uv.lock", Path(__file__)), files
+    return digest(*files, *files.values(), *pins, Path(__file__)), files
 
 
-async def drawn(root: Path, drawing: Drawing, patches: Sequence[Patch], limiter: anyio.CapacityLimiter, /) -> Outcome[tuple[Path, ...]]:
+async def drawn(root: Path, pins: tuple[Path, ...], drawing: Drawing, patches: Sequence[Patch], limiter: anyio.CapacityLimiter, /) -> Outcome[tuple[Path, ...]]:
     """Reuses produced views, source preparation and compilation across compatible jobs."""
-    runner, package = renderer(root)
+    runner, package = renderer(pins)
     requested = tuple(Job(patch=patch, relief=drawing.relief) for patch in patches)
     folders = tuple(CACHE / "views" / digest(drawing.name, msgspec.json.encode(job), runner) for job in requested)
     lacking = tuple({folder: job for folder, job in zip(folders, requested, strict=True) if not folder.is_dir()}.items())

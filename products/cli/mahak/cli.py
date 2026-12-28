@@ -52,6 +52,7 @@ async def graded(
     pixels: PositiveInt | None = None,
     rate: PositiveFloat | None = None,
     sandboxes: PositiveInt = 48,
+    pins: Annotated[tuple[Path, ...], Parameter(consume_multiple=True)] = (),
     library: Path = LIBRARY,
     commit: str = "",
     seed: NonNegativeInt = 0,
@@ -71,6 +72,7 @@ async def graded(
         pixels: Native still width to evaluate for shader views.
         rate: Frames per second of loose numbered sequences. Omit to retain their order without assuming a cadence.
         sandboxes: Concurrent Cycles drawing workers.
+        pins: Files stating the versions a drawing worker runs, such as lock files, so its views are drawn again once they change.
         library: Folder holding the titled reference map sets.
         commit: Revision supplying the CPU-lowered shader source, using the working tree when omitted.
         seed: Controls the deterministic sampling of physical or pixel positions.
@@ -123,6 +125,7 @@ async def graded(
             with shaders(root, commit) if owns_design else nullcontext() as source:
                 plan = Study(
                     root=root,
+                    pins=tuple(path.resolve() for path in pins),
                     shaders=source,
                     views=views,
                     lights=frozenset(lights),

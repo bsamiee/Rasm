@@ -2,7 +2,7 @@
 set -euo pipefail
 
 job=$1
-sites=("${PWD}"/libs/python/blender/.venv/lib/python3.*/site-packages)
+site=$(python3 -c 'import msgspec, pathlib; print(pathlib.Path(msgspec.__file__).parents[1])')
 language=(-std=c++26 -fdeclspec -fno-exceptions -fno-rtti -fno-finite-loops -fno-strict-float-cast-overflow -fPIC -march=x86-64-v3 -O2 -ffp-contract=fast -fno-math-errno -w)
 
 [[ ! -e ${job}/plate.cpp ]] || {
@@ -12,4 +12,4 @@ language=(-std=c++26 -fdeclspec -fno-exceptions -fno-rtti -fno-finite-loops -fno
     clang++ -shared -nostdlib++ "${job}/plate.o" -o "${job}/plate.so" -lm
 }
 
-exec "${BLENDER_BIN:?}" -b --factory-startup --python-exit-code 1 --python-expr 'import site, sys; site.addsitedir(sys.argv[-2]); sys.path.insert(0, sys.argv[-1] + "/python"); from rasm.mahak.scene import drawn; drawn(sys.argv[-1])' -- "${sites[0]}" "${job}"
+exec "${BLENDER_BIN:?}" -b --factory-startup --python-exit-code 1 --python-expr 'import site, sys; site.addsitedir(sys.argv[-2]); sys.path.insert(0, sys.argv[-1] + "/python"); from rasm.mahak.scene import drawn; drawn(sys.argv[-1])' -- "${site}" "${job}"
