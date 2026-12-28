@@ -1,3 +1,5 @@
+using Rasm.Editing;
+using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
@@ -190,15 +192,10 @@ public static class DocumentFiles {
                     FilePath.From(Path.Join(folder.FullName, folder.Name + ModelFormat.Extension.To())))
                 .Apply(static (chosen, whole) => (Chosen: chosen, Whole: whole)).As())
             from ids in target is ObjectTarget.Definition definition
-                ? Exported(doc, definition.Id, paths.Chosen).Map(static _ => Seq<Guid>())
+                ? Definitions.Export(doc, definition.Id, paths.Chosen).Map(static _ => Seq<Guid>())
                 : Archived(doc, target, paths.Chosen, paths.Whole)
             from value in new DocumentSource.Read(paths.Chosen).Use(copy => Shown(copy, ids) >> body(copy))
             select value).Bracket();
-
-    private static IO<Unit> Exported(RhinoDoc doc, Guid id, FilePath path)
-        => IO.lift(() => Conversions.Required(doc.InstanceDefinitions.Find(id, ignoreDeletedInstanceDefinitions: true), subject: id))
-            .Bind(definition => Calls.Accepted(() => doc.InstanceDefinitions.Export(definition.Index, path)))
-            .OnMainThread;
 
     private static IO<Seq<Guid>> Archived(RhinoDoc doc, ObjectTarget target, FilePath path, FilePath whole)
         => from chosen in target.In(doc).Bind(static found => IO.lift(() => (
@@ -213,10 +210,10 @@ public static class DocumentFiles {
            select chosen.Ids;
 
     private static IO<Unit> Selected(RhinoDoc doc, Seq<Guid> ids, FilePath path, bool references)
-        => (from before in Selection.Read(doc)
+        => (from before in SelectionSet.Read(doc)
             let held = before.SubObjects.IsEmpty && before.Grips.IsEmpty && toHashSet(before.Objects.Map(static row => row.Id)) == toHashSet(ids)
-            from chosen in unless(held, Scopes.Released(before.Select(doc, SelectionChange.Replaced))
-                >> Selection.OfObjects(ids, ObjectSelection.Selected).Select(doc, SelectionChange.Replaced)).As()
+            from chosen in unless(held, Scopes.Released(before.Select(doc, SelectionChange.Replace))
+                >> SelectionSet.OfObjects(ids, ObjectSelection.Selected).Select(doc, SelectionChange.Replace)).As()
             from written in Archive(doc, path, selected: true, references)
             select written).Bracket().OnMainThread;
 
