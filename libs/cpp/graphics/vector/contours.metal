@@ -59,7 +59,7 @@ struct Field_corners {
         const float length = metal::length(chord);
         const auto handle = [&](const float2 heading) { return (metal::dot(heading, chord) > 0.0F ? metal::mix(chord, length * heading, smoothness) : chord) / 3.0F; };
         const auto placed = [&](const float2 at) { return packed_float2((frame[0] * at.x + frame[1] * at.y) + frame[2]); };
-        return {placed(from.point), placed(from.point + handle(from.heading)), placed(to.point - handle(to.heading)), placed(to.point)};
+        return {placed(from.point), placed(from.point + handle(from.heading)), placed(to.point - handle(to.heading)), placed(to.point), 1.0F};
     }
 };
 

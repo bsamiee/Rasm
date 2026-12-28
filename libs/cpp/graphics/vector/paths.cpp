@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <ranges>
+#include <span>
 #include <tuple>
 
 namespace {
@@ -44,7 +45,9 @@ auto placed(simd_float2 at, const simd_float3x3& matrix) -> simd_float3 {
 }
 
 auto length(const vector_curve& curve, const simd_float3x3& matrix) -> double {
-    const std::array<simd_float3, 4> controls{placed(curve.start, matrix), placed(curve.start_control, matrix), placed(curve.end_control, matrix), placed(curve.end, matrix)};
+    const std::array<simd_float3, 4> controls{
+        placed(curve.start, matrix), curve.weight * placed(curve.start_control, matrix), curve.weight * placed(curve.end_control, matrix), placed(curve.end, matrix)
+    };
     const auto& [start, start_control, end_control, end] = controls;
     const auto bent = [&] {
         constexpr simd_float8 middles{0.5F, 1.5F, 2.5F, 3.5F, 4.5F, 5.5F, 6.5F, 7.5F};
@@ -67,6 +70,107 @@ auto length(const vector_curve& curve, const simd_float3x3& matrix) -> double {
     return static_cast<double>(straight(curve) ? simd_distance(start.xy / start.z, end.xy / end.z) : bent());
 }
 
+template <typename Item>
+auto write(std::span<Item> rows, std::size_t index, const Item& item) -> void {
+    std::ranges::for_each(rows | std::views::drop(index) | std::views::take(1), [&](Item& row) { row = item; });
+}
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Outline_pen {
+    std::span<const packed_float2> points;
+    std::span<const float> weights;
+    vector_curve* _Nullable curves;
+    vector_contour* _Nullable contours;
+    vector_outline made{};
+    vector_contour drawing{};
+    simd_float2 start{};
+    simd_float2 at{};
+    bool placed{};
+    bool resting{};
+
+    auto lift(bool closed = false) -> void {
+        const bool drawn = drawing.curve_count > 0U;
+        drawing.closed = closed ? 1U : 0U;
+        write(std::views::counted(contours, contours != nullptr && drawn ? made.contour_count + std::ptrdiff_t{1} : 0), made.contour_count, drawing);
+        made.contour_count += drawn ? 1U : 0U;
+        drawing = {.first_curve = made.curve_count, .curve_count = 0U, .closed = 0U};
+        at = start;
+        placed = closed;
+        resting = false;
+    }
+
+    auto draw(const vector_curve& curve) -> void {
+        write(std::views::counted(curves, curves != nullptr ? made.curve_count + std::ptrdiff_t{1} : 0), made.curve_count, curve);
+        ++made.curve_count;
+        ++drawing.curve_count;
+        at = curve.end;
+        resting = false;
+    }
+
+    auto follow(vector_verb verb) -> bool {
+        const std::size_t taken = verb == vector_verb_close ? 0U : verb == vector_verb_cubic ? 3U : verb == vector_verb_quadratic || verb == vector_verb_conic ? 2U : 1U;
+        const std::size_t weighed = verb == vector_verb_conic ? 1U : 0U;
+        const bool given =
+            taken <= points.size() && weighed <= weights.size() && std::ranges::all_of(weights.first(std::min(weighed, weights.size())), [](float weight) static { return weight > 0.0F; });
+        const auto drawn = [&] {
+            const auto own = points.first(taken);
+            switch (verb) {
+            case vector_verb_move:
+                lift();
+                start = at = own[0];
+                placed = resting = true;
+                return true;
+            case vector_verb_line:
+                draw(vector_line(at, own[0]));
+                return true;
+            case vector_verb_quadratic:
+                draw(vector_quadratic(at, own[0], own[1]));
+                return true;
+            case vector_verb_cubic:
+                draw(vector_cubic(at, own[0], own[1], own[2]));
+                return true;
+            case vector_verb_conic:
+                draw(vector_conic(at, own[0], own[1], weights[0]));
+                return true;
+            case vector_verb_close:
+                std::ranges::for_each(std::views::single(vector_line(at, start)) | std::views::filter([&](const vector_curve& seam) { return resting || extended(seam); }),
+                    [&](const vector_curve& seam) { draw(seam); });
+                lift(true);
+                return true;
+            }
+            return false;
+        };
+        const bool followed = given && (placed || verb == vector_verb_move) && drawn();
+        points = points.subspan(followed ? taken : 0U);
+        weights = weights.subspan(followed ? weighed : 0U);
+        return followed;
+    }
+};
+
+}
+
+vector_outline vector_paths_outline(const vector_paths paths, vector_curve* _Nullable const curves, vector_contour* _Nullable const contours, uint32_t* _Nullable const contours_before) noexcept {
+    const auto verbs = std::views::counted(paths.verbs, static_cast<std::ptrdiff_t>(paths.verb_count));
+    const auto numbered = std::views::counted(contours_before, contours_before != nullptr ? static_cast<std::ptrdiff_t>(paths.path_count) + 1 : 0);
+    Outline_pen pen{
+        .points = std::views::counted(paths.points, static_cast<std::ptrdiff_t>(paths.point_count)),
+        .weights = std::views::counted(paths.weights, static_cast<std::ptrdiff_t>(paths.weight_count)),
+        .curves = curves,
+        .contours = contours,
+    };
+    std::size_t before{};
+    const bool drawn = std::ranges::all_of(std::views::indices(paths.path_count), [&](std::size_t index) {
+        const auto count = std::size_t{std::views::counted(paths.paths, static_cast<std::ptrdiff_t>(paths.path_count))[index].verb_count};
+        const bool held = count <= verbs.size() - before;
+        write(numbered, index, pen.made.contour_count);
+        const bool sound = held && std::ranges::all_of(verbs.subspan(before, held ? count : 0U), [&](vector_verb verb) { return pen.follow(verb); });
+        pen.lift();
+        before += held ? count : 0U;
+        return sound;
+    });
+    write(numbered, paths.path_count, pen.made.contour_count);
+    return drawn && before == verbs.size() && pen.points.empty() && pen.weights.empty() ? pen.made : vector_outline{};
 }
 
 void vector_paths_measure(const vector_curve* _Nullable const curves,

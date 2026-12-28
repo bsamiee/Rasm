@@ -43,7 +43,11 @@ struct Projection {
 
     auto curve(const Cubic_curve held) const -> Cubic_curve {
         return Cubic_curve{
-            point(held.start), point(held.start_control), point(held.end_control), point(held.end), float4(depth(held.start), depth(held.start_control), depth(held.end_control), depth(held.end))
+            point(held.start),
+            point(held.start_control),
+            point(held.end_control),
+            point(held.end),
+            held.weights * float4(depth(held.start), depth(held.start_control), depth(held.end_control), depth(held.end))
         }
             .evened();
     }
@@ -154,7 +158,9 @@ struct Dyadic_interval {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto cubic_curve(const vector_curve curve) -> Cubic_curve { return {float2(curve.start), float2(curve.start_control), float2(curve.end_control), float2(curve.end), float4(1.0F)}; }
+static inline auto cubic_curve(const vector_curve curve) -> Cubic_curve {
+    return {float2(curve.start), float2(curve.start_control), float2(curve.end_control), float2(curve.end), float4(1.0F, curve.weight, curve.weight, 1.0F)};
+}
 
 // --- [APPROXIMATION]
 
