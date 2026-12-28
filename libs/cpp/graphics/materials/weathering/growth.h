@@ -728,7 +728,7 @@ template <typename Read>
             const Dual<2> torn = mix(band * (filled * roots.tearing), tear, seen);
             return row > 0.0F ? Remains{attached, torn} : Remains{};
         };
-        return fold(Steps<2U>(), Remains{}, [&](const uint index, const Remains before) __attribute__((always_inline)) {
+        return fold(Steps<2U>(), Remains{}, [&](const uint index, const Remains before) __attribute__((always_inline)) -> Remains {
             const auto& stem = stems[index];
             const Remains marks = stem.present() && stem.climbed.value > paths.stump && stem.outside < roots.length.y + roots.spread + pixel ? cluster(stem) : Remains{};
             return {max(before.attached, marks.attached), max(before.torn, marks.torn)};

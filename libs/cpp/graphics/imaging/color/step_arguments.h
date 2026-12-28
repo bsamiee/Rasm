@@ -89,7 +89,7 @@ private:
     template <typename... Argument>
     struct Arguments {};
 
-    template <typename Parameters>
+    template <typename Parameters, typename = void>
     struct Record {
         template <typename Answers>
         [[gnu::always_inline]] static auto of(const device uchar* const step, const thread Answers& answers, const uint place) -> Parameters {
@@ -106,7 +106,7 @@ private:
     };
 
     template <typename Parameters>
-    struct Record<const device Parameters&> {
+    struct Record<const device Parameters&, metal::enable_if_t<!metal::is_same_v<const device Parameters&, const thread Parameters&>>> {
         template <typename Answers>
         static auto of(const device uchar* const step, const thread Answers&, const uint) -> const device Parameters& {
             return *reinterpret_cast<const device Parameters*>(step + sizeof(parameter_step));

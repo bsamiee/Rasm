@@ -94,7 +94,7 @@ auto printed(const imaging_print_proof& proof, const material_print_job& job, st
 auto formed(imaging_print_proof proof, const material_print_job& job) -> std::expected<void, Failure> {
     auto& sheet = proof.sheet;
     auto& paper = sheet.paper;
-    const auto scaled = [&](packed_float2 point) { return packed_float2{.x = point.x * job.paper.x / paper.size.x, .y = point.y * job.paper.y / paper.size.y}; };
+    const auto scaled = [&](packed_float2 point) { return packed_float2{point.x * job.paper.x / paper.size.x, point.y * job.paper.y / paper.size.y}; };
     const auto line = [&](auto row) {
         row.from = scaled(row.from);
         row.to = scaled(row.to);
