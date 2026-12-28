@@ -298,7 +298,7 @@ static inline auto pyramid(const Tile tile, const Row source, const uint2 base, 
         const auto row = [&](const uint2 at, const uint width, const auto) { return tile.reduction.row(at, width, cell); };
         each(Steps<upper_side * upper_side>(upper.x * upper.y), [&](const uint index) {
             tile(extent, uint2(index % upper.x, index / upper.x), first, metal::min(deepest - first, tile_levels), row);
-            leads&& round + 1U < rounds ? kept(next + index) : void();
+            (leads && round + 1U < rounds) ? kept(next + index) : void();
         });
         metal::threadgroup_barrier(metal::mem_flags::mem_device);
         return next;

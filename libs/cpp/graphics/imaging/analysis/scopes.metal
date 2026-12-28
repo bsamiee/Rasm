@@ -83,7 +83,7 @@ auto scope_bin(const thread imaging_scope& scope, const float4 color, const floa
             return bin >= 0 ? histogram_vote(tallies, plane * cells + uint(bin), 1U) : 0U;
         });
     };
-    scope.planes* cells <= grouped_bins ? add_tallies(bins, held, scope.planes * cells, {index, size.x * size.y}, voted) : voted(bins);
+    (scope.planes * cells <= grouped_bins) ? add_tallies(bins, held, scope.planes * cells, {index, size.x * size.y}, voted) : voted(bins);
 }
 
 [[kernel]] void imaging_scope_cells(
