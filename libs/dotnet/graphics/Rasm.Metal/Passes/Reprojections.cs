@@ -75,23 +75,47 @@ internal static class Reprojections {
                 let cut = new PixelPass.Kernel(new PixelKernel<Imaging_flow>(record) with { Entry = "imaging_flow_cut", Taps = 1L << 15, Group = lanes }, [forward, backward, flow.Picture], shot)
                 select (Work)Kernel(new PixelKernel<Imaging_flow>(record) with { Entry = "imaging_flow_agreement", Taps = 2L }, [forward, backward, cut]),
             Reprojection.Between between =>
-                from valid in Fault.Unless(between.Moment is >= 0f and <= 1f && between.Tile is > 0 and <= (int)CameraTypes.metal_motion_most_tile, ImagingReason.Range, between)
-                let forward = (PixelPass)new PixelPass.Generated(extent, new Reprojection.Flow(between.Picture, between.Next, between.Settings))
-                let backward = (PixelPass)new PixelPass.Generated(extent, new Reprojection.Flow(between.Next, between.Picture, between.Settings))
-                let motion = Tiled(between.Settings.Reach, between.Tile)
-                from tiles in Tiles((int)motion.tile)
-                from lanes in PixelExtent.Validated((int)InternalMetalTypes.reprojection_tile_lanes, 1)
-                let fastest = new PixelKernel(typeof(KernelPrograms).Assembly, "imaging_fastest_motion", (long)motion.tile * motion.tile, BitConverter.GetBytes(motion.tile)) { Group = lanes }
+                from valid in Fault.Unless(between.Moment is >= 0f and <= 1f && between.Interval is > 0f and < float.PositiveInfinity, ImagingReason.Range, between)
+                let first = between.Forward.IfNone(() => between.Backward.Map(held => ReadAfter(held, -between.Interval))
+                    .IfNone(() => Found(between.Picture, between.Next, between.Settings, between.Interval)))
+                let second = between.Backward.IfNone(() => between.Forward.Map(held => ReadAfter(held, between.Interval))
+                    .IfNone(() => Found(between.Next, between.Picture, between.Settings, -between.Interval)))
+                let since = Followed(between.Settings.Reach, between.Moment * between.Interval)
+                let until = Followed(between.Settings.Reach, (between.Moment - 1f) * between.Interval)
+                from crossing in Choices(first, since)
+                from returning in Choices(second, until)
                 select (Work)new Work.Kernel(
-                    Kernel(new Imaging_frame_between { moment = between.Moment, tile = motion.tile }, 2L * (TileReads(motion) + 6L)) with { Companion = Parameters.Of(Matching(between.Settings)).Bytes },
-                    [between.Picture, between.Next, forward, backward, new PixelPass.Kernel(fastest, [forward], tiles), new PixelPass.Kernel(fastest, [backward], tiles)]),
+                    Kernel(new Imaging_frame_between {
+                        flow = Matching(between.Settings), forward = first.Field, backward = second.Field, interval = between.Interval, moment = between.Moment,
+                    }, 96L) with { Companion = MemoryMarshal.AsBytes(new ReadOnlySpan<imaging_motion_tiles>([since, until])).ToArray() },
+                    [between.Picture, between.Next, first.Vectors, second.Vectors, crossing, returning]),
         };
 
         Imaging_flow Matching(FlowSettings settings)
             => new() {
-                contrast = settings.Contrast, outlier = settings.Outlier, reach = (float)settings.Reach.Pixels(extent), tolerance = settings.Tolerance, relative = settings.Relative, cut = settings.Cut,
+                contrast = settings.Contrast, outlier = settings.Outlier, reach = (float)settings.Reach, tolerance = settings.Tolerance, relative = settings.Relative, cut = settings.Cut,
                 steps = (uint)settings.Steps,
             };
+
+        (PixelPass Vectors, motion_field Field) Found(PixelPass picture, PixelPass target, FlowSettings settings, float seconds)
+            => (new PixelPass.Generated(extent, new Reprojection.Flow(picture, target, settings)), ShadingTypes.motion_field_displacement(seconds));
+
+        static (PixelPass Vectors, motion_field Field) ReadAfter((PixelPass Vectors, motion_field Field) held, float seconds)
+            => held with { Field = held.Field with { moment = held.Field.moment - seconds } };
+
+        imaging_motion_tiles Followed(ShortSideLength reach, float seconds)
+            => CameraTypes.imaging_motion_tiled(new Vector2(float.Min(seconds, 0f), float.Max(seconds, 0f)), (float)reach.Pixels(extent), (uint)extent.Width, (uint)extent.Height);
+
+        Fin<PixelPass> Choices((PixelPass Vectors, motion_field Field) motion, imaging_motion_tiles followed)
+            => from tiles in Tiles((int)followed.tile)
+               from pairs in PixelExtent.Validated(tiles.Width, tiles.Height * (int)CameraTypes.imaging_motion_choice_limit / 2)
+               from lanes in PixelExtent.Validated((int)InternalMetalTypes.reprojection_tile_lanes, 1)
+               let record = Parameters.Of(followed).Bytes
+               let extremes = new PixelKernel(typeof(KernelPrograms).Assembly, "imaging_motion_extremes", 2L * followed.tile * followed.tile, Parameters.Of(motion.Field).Bytes) {
+                   Group = lanes, Companion = record,
+               }
+               let choices = new PixelKernel(typeof(KernelPrograms).Assembly, "imaging_motion_choices", 256L, record)
+               select (PixelPass)new PixelPass.Kernel(choices, [new PixelPass.Kernel(extremes, [motion.Vectors], tiles)], pairs);
 
         metal_motion_blur Tiled(ShortSideLength reach, int tile) {
             int side = int.Min(tile, int.Max(extent.Width, extent.Height));

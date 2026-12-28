@@ -81,7 +81,16 @@ public closed record Reprojection : ProceduralField {
     public sealed record Flow(PixelPass Picture, PixelPass Target, FlowSettings Settings) : Reprojection;
 
     [Description("Picture between two others, its moment the share of the way to the second")]
-    public sealed record Between(PixelPass Picture, PixelPass Next, FlowSettings Settings, float Moment, int Tile) : Reprojection;
+    public sealed record Between(PixelPass Picture, PixelPass Next, FlowSettings Settings, float Moment) : Reprojection {
+        [Description("Seconds from the first picture to the second")]
+        public float Interval { get; init; } = 1f;
+
+        [Description("Motion of the first picture, as a renderer, a fluid or a drawn stroke gives it, its moment counted from that picture. Held alone it moves both, and without either the settings find it")]
+        public Option<(PixelPass Vectors, motion_field Field)> Forward { get; init; }
+
+        [Description("Motion of the second picture, its moment counted from that picture")]
+        public Option<(PixelPass Vectors, motion_field Field)> Backward { get; init; }
+    }
 }
 
 [Description("Lamp in the world. Without a range, Place is the direction toward it")]

@@ -38,9 +38,7 @@ Tags:
     - { Name: Film_damage_limit, EnumKind: CFClosedEnum }
     - { Name: film_mark_code, EnumKind: CFClosedEnum }
     - { Name: film_place_code, EnumKind: CFClosedEnum }
-    - { Name: Glitch_limit, EnumKind: CFClosedEnum }
     - { Name: Hatch_layer, SwiftConformsTo: Swift.Equatable }
-    - { Name: Imaging_flow_role, EnumKind: CFClosedEnum }
     - { Name: Video_color_system, EnumKind: CFClosedEnum }
     - { Name: Video_wiring, EnumKind: CFClosedEnum }
     - { Name: Video_scan_mode, EnumKind: CFClosedEnum }
