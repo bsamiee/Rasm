@@ -152,7 +152,7 @@ inline auto material_forging::undone(const Surface_location at, const bool beyon
 // --- [ETCHING]
 
 inline auto material_pattern_weld::operator()(const Surface_state held) const -> Surface_state {
-    const Surface_location face = held.stock.moved(held.stock.normal(), -held.recess);
+    const Surface_location face = held.stock.moved(held.stock.normal(), -with<&Dual<2>::value>(held.recess, held.taken));
     const bool laminated = billet.laminae.thickness > 0.0F && billet.laminae.thickness < billet.beds.thickness;
     const auto etched = [&](const Surface_location cut) -> Etched_steel {
         const Strata_point at = restored(billet, cut);
