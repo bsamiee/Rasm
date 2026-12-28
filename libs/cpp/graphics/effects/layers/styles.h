@@ -215,8 +215,8 @@ struct Styled_shape {
         const Site moved = with<&Site::position>(at.site, at.site.bounds.xy + middle + local * inverse);
         const auto stretched = [&](const Region_place place) -> Region_place {
             const float2 slope = place.contour.slope * inverse;
-            const float steepness = metal::any(slope != 0.0F) ? metal::length(slope) : 1.0F;
-            return {{place.contour.distance / steepness, slope / steepness, place.contour.width / steepness}, {place.place.along, place.place.slope * inverse, place.place.length}};
+            const float squeezed = safe_div(metal::length(slope), metal::length(place.contour.slope), 1.0F);
+            return {{place.contour.distance / squeezed, slope / squeezed, place.contour.width / squeezed}, {place.place.along, place.place.slope * inverse, place.place.length}};
         };
         const auto placed = [&](const effect_layer_region region) -> Outline_run { return {stretched(region_place(moved, region)), region}; };
         const effect_layer_region whole{.rectangle = float4(0.0F, 0.0F, at.site.bounds.zw)};
@@ -369,11 +369,14 @@ template <typename Shape>
         const effect_layer_style style = rows.styles[index];
         const auto filled = [&](const float4 color) -> Lit_layer { return {premultiply(color, style_share(style, shape, lamps, rows.knots)), float3(0.0F)}; };
         const auto lined = [&](const float4 color) -> Lit_layer {
+            constexpr float flattest = 0.5F;
             const effect_layer_line line = rows.lines[style.line - 1U];
             const Outline_run copy = shape.run(float2(style.offset), 0.5F * metal::max(line.width.x, line.width.y));
             const Site site = shape.at.site;
             const auto row = [&](const uint place) { return site.linear(site.colors[place]); };
-            const Region_place place{copy.place.contour.grown(style.spread), copy.place.place};
+            const Shape_contour contour = copy.place.contour;
+            const float steepness = metal::max(metal::length(contour.slope), flattest);
+            const Region_place place{Shape_contour{contour.distance / steepness, contour.slope / steepness, contour.width}.grown(style.spread), copy.place.place};
             return drawn(line, with<&Site::position>(site, site.position - float2(style.offset)), place, copy.region, line_colors(line, color, row));
         };
         const auto unseen = [&] {
