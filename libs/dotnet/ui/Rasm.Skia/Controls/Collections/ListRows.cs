@@ -6,7 +6,6 @@ using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Navigation;
-using Rasm.Skia.Figures;
 using Rasm.Skia.Input;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
@@ -62,12 +61,13 @@ internal sealed record ListRows<T>(CollectionView<T> Collection, CollectionRows<
         => (from layout in Collection.Layout
             let key = Collection.Unfolding(new Key.Named(nameof(SessionLayout.Sized)))
             let sizes = layout.Sized(key)
-            from range in AxisRange.Validated(full, 0f).ToOption()
+            where full > 0f
             let length = sizes.Value.Bind(held => held.Find(key))
             select (View)new View.Flex(PhysicalAxis.Vertical,
                 length.Bind(static held => StyleLength.Validated(held).ToOption())
                     .Map(held => list with { Height = new Sizing.Fixed(held) }).IfNone(list),
-                new ResizeHandle(sizes, key, length.IfNone(full), new PlotPlane.Track(PhysicalAxis.Vertical, range)) {
+                new ResizeHandle(sizes, key, length.IfNone(full), (0f, full)) {
+                    Along = PhysicalAxis.Vertical,
                     Name = Readout.Words.Write(culture, "Item.Resize", ("item", Collection.Items.Name)),
                     Rest = Some(full),
                     Face = new View.Layers { Style = StyleRole.Grip }.Stretched(PhysicalAxis.Horizontal),

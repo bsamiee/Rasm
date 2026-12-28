@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Numerics;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
@@ -40,33 +41,41 @@ public sealed record Split(PhysicalAxis Along, Seq<View> Panes, Bound<Seq<Factor
     }
 }
 
-public sealed record ResizeHandle(Bound<HashMap<Key, float>> Sizes, Key Subject, float Length, PlotPlane.Track Plane) : View.Component {
+[Description("Edge a person drags to size what stands before it, by pointer, arrow keys or assistive technology")]
+public sealed record ResizeHandle(Bound<HashMap<Key, float>> Sizes, Key Subject, float Length, (float Least, float Most) Limits) : View.Component {
     private const float Step = 8f;
 
     public string Name { get; init; } = Sizes.Name;
+    public PhysicalAxis Along { get; init; } = PhysicalAxis.Horizontal;
     public Option<float> Rest { get; init; }
     public View Face { get; init; } = new Layers { Style = StyleRole.Grip }.Grown();
 
     public override View Build(BuildContext context) {
-        Axis axis = Plane.Axis;
-        float current = axis.Constrained(Length);
-        Bound<float> length = Sizes.Focused(held => held.Find(Subject).Map(axis.Constrained) || Some(current), (held, next) => held.AddOrUpdate(Subject, axis.Constrained(next))) with {
-            Key = Subject,
-            Name = Name,
-            Value = current,
-            Default = Rest.Map(axis.Constrained),
-        };
-        return new Interaction.Drag<float>(length, Grips.Along(Plane.Along, Lens.identity<float>()) with {
-            Placed = None,
-            Adjusted = Some((float held, Key _, Adjustment change) => Some(axis.Constrained(change switch {
-                Adjustment.Step step => held + step.Count * (float)step.StepSize.Factor * Step,
-                Adjustment.End end => end.Sign < 0 ? axis.Domain.Low : axis.Domain.High,
-                Adjustment.Number number => (float)number.Value,
-            }))),
-        }) {
-            Travel = Some<Func<Vector2, Vector2>>(travel => Plane.Along.With(Vector2.Zero, MathF.Sign(axis.Domain.Span) * Plane.Along.Of(travel))),
-            Arranges = true,
-            Face = (_, _) => Face,
-        }.Drawn(Plane).Grown();
+        (float least, float most) = Limits;
+        return (least < most ? (Along == PhysicalAxis.Horizontal && !context.RightToLeft ? AxisRange.Validated(least, most) : AxisRange.Validated(most, least)).ToOption() : None)
+            .Map(Drawn).IfNone(Empty);
+
+        float Held(float length) => float.Clamp(length, least, most);
+
+        View Drawn(AxisRange range) {
+            Bound<float> length = Sizes.Focused(held => held.Find(Subject).Map(Held) || Some(Held(Length)), (held, next) => held.AddOrUpdate(Subject, Held(next))) with {
+                Key = Subject,
+                Name = Name,
+                Value = Held(Length),
+                Default = Rest.Map(Held),
+            };
+            return new Interaction.Drag<float>(length, Grips.Along(Along, Lens.identity<float>()) with {
+                Placed = None,
+                Adjusted = Some((float held, Key _, Adjustment change) => Some(Held(change switch {
+                    Adjustment.Step step => held + step.Count * (float)step.StepSize.Factor * Step,
+                    Adjustment.End end => end.Sign < 0 ? least : most,
+                    Adjustment.Number number => (float)number.Value,
+                }))),
+            }) {
+                Travel = Some<Func<Vector2, Vector2>>(travel => Along.With(Vector2.Zero, MathF.Sign(range.Span) * Along.Of(travel))),
+                Arranges = true,
+                Face = (_, _) => Face,
+            }.Drawn(new PlotPlane.Track(Along, range)).Grown();
+        }
     }
 }

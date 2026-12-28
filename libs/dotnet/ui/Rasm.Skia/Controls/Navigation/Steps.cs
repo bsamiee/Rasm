@@ -4,7 +4,6 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
-using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
 
@@ -38,20 +37,18 @@ public sealed record Steps(Seq<Destination> Destinations, Bound<Key> Current, IO
 
         Flex Footer(int at) {
             Option<Destination> next = sequence.At(at + 1);
-            Fin<Unit> passed = valid.Take(at + 1).Traverse(identity).As().Map(static _ => unit);
+            Fin<Seq<Unit>> passed = valid.Take(at + 1).Traverse(identity).As();
             return new(PhysicalAxis.Horizontal, [
-                .. Cancelled.Map(cancel => Button("Cancel", cancel)).ToSeq(),
-                .. at > 0 ? sequence.At(at - 1).Map(prior => Button("Back", Current.Write(EditPhase.Commit, prior.Key))).ToSeq() : [],
-                Button(next.IsSome ? "Next" : "Done", next.Map(step => Current.Write(EditPhase.Commit, step.Key)).IfNone(Finished),
-                    [StyleState.Primary], passed.Match(Succ: static _ => Option<Error>.None, Fail: static error => Some(error))),
+                .. Cancelled.Map(cancel => Offered("Cancel", cancel, Emphasis.Standard)).ToSeq(),
+                .. at > 0 ? sequence.At(at - 1).Map(prior => Offered("Back", Current.Write(EditPhase.Commit, prior.Key), Emphasis.Standard)).ToSeq() : [],
+                Offered(next.IsSome ? "Next" : "Done", passed.Map(_ => next.Map(step => Current.Write(EditPhase.Commit, step.Key)).IfNone(Finished)), Emphasis.Primary),
             ]) {
                 Align = UnitPoint.Trailing,
                 BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
             };
         }
 
-        Layers Button(string word, IO<Unit> run, HashSet<StyleState> states = default, Option<Error> refusal = default)
-            => Buttons.Pressable([new Text(Readout.Words.Write(context.Format.Culture, word)) { VerticalAlignment = Fraction.Half }],
-                refusal.IsSome ? None : Some<Interaction>(new Interaction.Press(_ => run)), new() { Refused = refusal }, states) with { Key = new Key.Named(word).Under(Current.Key) };
+        View Offered(string word, Fin<IO<Unit>> run, Emphasis emphasis)
+            => (Row.Run<Unit>(Readout.Words.Write(context.Format.Culture, word), _ => run) with { Key = new Key.Named(word).Under(Current.Key), Emphasis = emphasis }).Button();
     }
 }

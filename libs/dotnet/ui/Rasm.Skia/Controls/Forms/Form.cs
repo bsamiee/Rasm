@@ -10,7 +10,6 @@ using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Navigation;
 using Rasm.Skia.Controls.Timelines;
-using Rasm.Skia.Figures;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Sessions;
 using Rasm.Skia.Styling;
@@ -53,8 +52,8 @@ public sealed record Form<TState>(Snapshot<TState> State) : View.Component where
         Option<Bound<SessionLayout>> layout = context.Layout.Filter(static held => held.Settable);
         SessionLayout saved = layout.Bind(static held => held.Value).IfNone(static () => new SessionLayout(View.Handle));
         Option<Key> shared = SharedColumns || Key;
-        Option<Axis> reach = FieldRow.Reach(context);
-        Option<float> sized = from key in shared from axis in reach from width in saved.Sized.Find(key) select axis.Constrained(width);
+        Option<(float Least, float Most)> reach = FieldRow.Reach(context);
+        Option<float> sized = from key in shared from limits in reach from width in saved.Sized.Find(key) select float.Clamp(width, limits.Least, limits.Most);
         Tracks columns = FieldRow.Columns(context, shared, sized);
         Option<Bound<string>> query = root && Searchable.IfNone(() => _groups.IsNone && Groups.Count > 1)
             ? layout.Map(held => held.Query(shared.IfNone(static () => new Key.Named(typeof(TState).Name))) with {
@@ -90,12 +89,12 @@ public sealed record Form<TState>(Snapshot<TState> State) : View.Component where
         };
         return (from held in layout
                 from key in shared
-                from axis in reach
+                from limits in reach
                 where root
-                let rest = axis.Constrained(FieldRow.Rest(context))
+                let rest = float.Clamp(FieldRow.Rest(context), limits.Least, limits.Most)
                 let current = sized.IfNone(rest)
                 let extent = new Sizing.Fixed(new StyleLength { Icons = 1f })
-                select new Layers(body, new Layers(Empty, new ResizeHandle(held.Sized(key), key, current, new PlotPlane.Track(PhysicalAxis.Horizontal, axis)) {
+                select new Layers(body, new Layers(Empty, new ResizeHandle(held.Sized(key), key, current, limits) {
                     Name = Readout.Words.Write(culture, "Labels.Resize"),
                     Rest = rest,
                     BoxSizing = new BoxSizing(extent, extent),
