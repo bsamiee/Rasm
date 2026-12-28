@@ -40,7 +40,7 @@ public sealed unsafe class MaterialPiecesTests {
     [Fact]
     public void AWallHandsItsOutlineAndEachOpeningOverInArcsOfHalfATurnAtMost() {
         LayoutWall wall = new() {
-            Outline = new ArcPolygon(ArcPolygon.Rectangle(0d, 0d, 4d, 3d).Shell, [[new(new(1d, 1d)), new(new(1d, 1d) + Complex.ImaginaryOne), new(new(2d, 1d))], [new(new(3d, 2d), -2.414213562373095), new(new(2.5, 2.5))]]),
+            Outlines = [new ArcPolygon(ArcPolygon.Rectangle(0d, 0d, 4d, 3d).Shell, [[new(new(1d, 1d)), new(new(1d, 1d) + Complex.ImaginaryOne), new(new(2d, 1d))], [new(new(3d, 2d), -2.414213562373095), new(new(2.5, 2.5))]])],
         };
         using PinnedMemory pins = new();
 

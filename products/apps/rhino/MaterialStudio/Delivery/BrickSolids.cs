@@ -30,61 +30,41 @@ internal sealed record SolidBrick(MaterialPiece Piece, OutlineSolid Solid) {
 
     // --- [READING]
 
-    internal static IO<Seq<SolidBrick>> Read(StudioState state, MaterialFinish finish, PlacedObject placed, KeptUnits units) {
-        double tolerance = state.Units.Tolerances.Absolute;
-        return from openings in IO.lift(() => Openings.Read(placed.Object).Map(static held => held.IfNone([]))).OnMainThread
-               from faces in IO.lift(() => Faces(state, placed, openings, tolerance)).OnMainThread
-               from onto in finish.Lying(state.Document, placed, faces.Map(static face => new Rectangle3d(face.Frame, face.Across, face.Up)).Strict())
-               let laid = faces.Zip(onto).Choose(static row => row.Second.Map(to => (Face: row.First, To: to))).Strict()
-               from flat in IO.lift(Fault.Unless(!laid.IsEmpty, RhinoReason.Unsupported, nameof(WallFace)))
-               from bricks in MaterialBake.InBackground(laid.MapM(row =>
-                   Of(finish.Design, units, placed.Placement, row.Face, row.To, openings.Filter(opening => Lines(row.Face, opening, tolerance)).Strict(), tolerance)))
-               select bricks.Flatten().Strict();
-    }
+    internal static IO<Seq<SolidBrick>> Read(StudioState state, MaterialFinish finish, PlacedObject placed, KeptUnits units)
+        => from openings in IO.lift(() => Openings.Read(placed.Object).Map(static held => held.IfNone([]))).OnMainThread
+           let chosen = state.Selected.Map(static row => row.Target).Filter(target => target.Face.IsSet && placed.Path == Seq(target.Object)).Map(static target => target.Face).Strict()
+           from faces in LaidFace.Worn(state.Document, state.Units, finish, new ReachedSurface(placed, chosen))
+           from flat in IO.lift(Fault.Unless(!faces.IsEmpty, RhinoReason.Unsupported, nameof(WallFace)))
+           let lined = faces.Filter(laid => openings.Exists(opening => Lines(laid.Face, opening))).Strict()
+           let modeled = (chosen.IsEmpty, lined.IsEmpty) switch {
+               (false, _) => faces,
+               (true, false) => lined,
+               (true, true) => Optional(faces.MaxBy(static laid => laid.Outline.Area)).ToSeq(),
+           }
+           from bricks in MaterialBake.InBackground(modeled.MapM(laid =>
+               Of(finish, laid with { Own = laid.Own.Map(_ => units) }, placed.Placement, openings.Filter(opening => Lines(laid.Face, opening)).Strict())))
+           select bricks.Flatten().Strict();
 
-    private static Fin<Seq<WallFace>> Faces(StudioState state, PlacedObject placed, Seq<Placed<MasonryOpening>> openings, double tolerance) {
-        Seq<SurfaceTarget> chosen = state.Selected.Map(static row => row.Target).Filter(target => target.Face.IsSet && placed.Path == Seq(target.Object)).Strict();
-        return (chosen.IsEmpty ? Seq(SurfaceTarget.Whole(placed.Object.Id)) : chosen).Traverse(target => WallFace.Read(placed.Object, target, tolerance)).As().Map(read => {
-            Seq<WallFace> faces = read.Flatten().Strict();
-            Seq<WallFace> lined = faces.Filter(face => openings.Exists(opening => Lines(face, opening, tolerance))).Strict();
-            return (chosen.IsEmpty, lined.IsEmpty) switch {
-                (false, _) => faces,
-                (true, false) => lined,
-                (true, true) => Optional(faces.MaxBy(static face => face.Parts.Sum(static part => part.Across.Length * part.Up.Length))).ToSeq(),
-            };
-        });
-    }
-
-    private static bool Lines(WallFace face, Placed<MasonryOpening> opening, double tolerance)
-        => double.Abs(face.Frame.DistanceTo(opening.Origin)) <= tolerance && opening.Z * face.Frame.ZAxis < 0d;
+    private static bool Lines(WallFace face, Placed<MasonryOpening> opening)
+        => double.Abs(face.Frame.DistanceTo(opening.Origin)) <= face.Tolerance && opening.Z * face.Frame.ZAxis < 0d;
 
     // --- [CUTTING]
 
-    private static IO<Seq<SolidBrick>> Of(MaterialDesign design, KeptUnits units, Transform placement, WallFace face, Transform to, Seq<Placed<MasonryOpening>> openings, double tolerance) {
-        double slack = (to * (tolerance * face.Frame.XAxis)).Length;
-        double joint = UnitLayout.Of(design).Last.Map(static layout => layout.Numbers.Beside).IfNone(0d);
-        Seq<ArcPolygon> regions = openings.Map(opening => Lining(to * opening.ToModel, opening.Value.Outline).Inflated(joint))
-            .Fold(Seq(new ArcPolygon(Ring(face.Loops[0]), face.Loops.Tail.Map(Ring).Strict())), (held, ring) => held.Bind(region => region.Difference(ring, slack)).Strict());
-        return from back in IO.lift(() => to.TryGetInverse(out Transform inverse) ? Fin.Succ(placement * inverse) : Fault.Of(RhinoReason.Declined, to))
-               from read in regions.MapM(region => MaterialPieces.Of(design, new LayoutRequest(new LayoutFace(
-                   new((float)region.Bounds.Min.X, (float)region.Bounds.Min.Y, 0f), new((float)region.Bounds.Max.X, (float)region.Bounds.Max.Y, 0f))) {
-                   Instance = MaterialInstance.Of(units.On(new LayoutWall { Outline = Some(region) })),
-               }))
-               let origin = back * Point3d.Origin
-               let along = back * new Point3d(1d, 0d, 0d) - origin
-               let frame = new Plane(origin, along, back * new Point3d(0d, 1d, 0d) - origin)
-               let outward = double.Sign(frame.ZAxis * (placement * face.Frame.ZAxis)) * along.Length
-               select read.Bind(static part => part.Pieces).Filter(static piece => piece.Outline.Area > Sliver * piece.Size.Length * piece.Size.Height)
-                   .Map(piece => new SolidBrick(piece, new OutlineSolid(frame, new Interval(-outward * Inward(piece, joint), outward * piece.Projection)) { Scale = along.Length })).Strict();
-
-        Seq<ArcVertex> Ring(Seq<Point2d> corners) => corners.Map(corner => new ArcVertex(Flat(to * face.Frame.PointAt(corner.X, corner.Y)))).Strict();
+    private static IO<Seq<SolidBrick>> Of(MaterialFinish finish, LaidFace laid, Transform placement, Seq<Placed<MasonryOpening>> openings) {
+        double joint = UnitLayout.Of(finish.Design).Last.Map(static layout => layout.Numbers.Beside).IfNone(0d);
+        Seq<ArcPolygon> regions = openings.Map(opening => Lining(laid.Onto * placement * opening.ToModel, opening.Value.Outline).Inflated(joint))
+            .Fold(Seq(laid.Outline), (held, ring) => held.Bind(region => region.Difference(ring, laid.Slack)).Strict());
+        Point3d origin = laid.Standing * Point3d.Origin;
+        Plane frame = new(origin, laid.Standing * Vector3d.XAxis, laid.Standing * Vector3d.YAxis);
+        double outward = double.Sign(frame.ZAxis * (placement * laid.Face.Frame.ZAxis)) * laid.PerMeter;
+        return regions.MapM(region => (laid with { Outline = region }).Laid(finish)).Map(read => read.Bind(static part => part.Pieces)
+            .Filter(static piece => piece.Outline.Area > Sliver * piece.Size.Length * piece.Size.Height)
+            .Map(piece => new SolidBrick(piece, new OutlineSolid(frame, new Interval(-outward * Inward(piece, joint), outward * piece.Projection)) { Scale = laid.PerMeter })).Strict());
 
         static ArcPolygon Lining(Transform onto, ArcPolygon outline) {
-            Complex origin = Flat(onto * Point3d.Origin);
-            return outline.Placed(origin, Flat(onto * new Point3d(1d, 0d, 0d)) - origin);
+            (Point3d middle, Vector3d along) = (onto * Point3d.Origin, onto * Vector3d.XAxis);
+            return outline.Placed(new Complex(middle.X, middle.Y), new Complex(along.X, along.Y));
         }
-
-        static Complex Flat(Point3d at) => new(at.X, at.Y);
     }
 
     private static double Inward(MaterialPiece piece, double joint)

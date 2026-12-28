@@ -27,41 +27,34 @@ namespace MaterialStudio.Editing;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class LaidWall {
-    private sealed record Side(Transform To, Transform Back, BoundingBox Box, double Slack) {
-        internal static Option<Side> Of(Rectangle3d part, Transform to, Transform placement, double tolerance)
-            => to.TryGetInverse(out Transform back) && placement.TryGetInverse(out Transform own)
-                ? Some(new Side(to * own, placement * back, new BoundingBox(toSeq(Range(0, 4)).Map(part.Corner), to), (to * (tolerance * part.Plane.ZAxis)).Length)) : None;
-    }
-
-    private readonly Seq<Side> _sides;
+    private readonly Seq<LaidFace> _faces;
     private readonly HashSet<LayoutPlace> _places;
 
     internal Seq<Guid> Path { get; }
     internal KeptUnits Units { get; }
-    internal MaterialPieces Pieces { get; }
+    internal Seq<MaterialPiece> Pieces { get; }
 
-    private LaidWall(Seq<Guid> path, KeptUnits units, Seq<Side> sides, MaterialPieces pieces)
-        => (Path, Units, _sides, Pieces, _places) = (path, units, sides, pieces, toHashSet(pieces.Pieces.Map(static piece => piece.Place)));
+    private LaidWall(Seq<Guid> path, KeptUnits units, Seq<LaidFace> faces) {
+        (Path, Units, _faces) = (path, units, faces);
+        Pieces = faces.Map(static (face, index) => face.Pieces.Map(piece => piece with { Face = index })).Flatten().Strict();
+        _places = toHashSet(Pieces.Map(static piece => piece.Place));
+    }
 
     internal static IO<LaidWall> Read(StudioState state, MaterialFinish finish, PlacedObject placed, KeptUnits units)
-        => from faces in IO.lift(() => WallFace.Read(placed.Object, SurfaceTarget.Whole(placed.Object.Id), state.Units.Tolerances.Absolute)).OnMainThread
-           let parts = faces.Bind(static face => face.Parts.Map(part => new Rectangle3d(face.Frame, part.Across, part.Up))).Strict()
-           from flat in IO.lift(Fault.Unless(!parts.IsEmpty, RhinoReason.Unsupported, nameof(WallFace)))
-           from onto in finish.Lying(state.Document, placed, parts)
-           let sides = parts.Zip(onto).Choose(row => row.Second.Bind(to => Side.Of(row.First, to, placed.Placement, state.Units.Tolerances.Absolute))).Strict()
-           from lies in IO.lift(Fault.Unless(!sides.IsEmpty, RhinoReason.Unsupported, nameof(MaterialFinish.Lying)))
-           from pieces in MaterialBake.InBackground(MaterialPieces.Of(finish.Design, new LayoutRequest(sides.Map(static side => new LayoutFace(
-               new((float)side.Box.Min.X, (float)side.Box.Min.Y, 0f), new((float)side.Box.Max.X, (float)side.Box.Max.Y, 0f))).Strict()) {
-               Instance = MaterialInstance.Of(units.On(new LayoutWall())),
-           }))
-           select new LaidWall(placed.Path, units, sides, pieces);
+        => from faces in LaidFace.Worn(state.Document, state.Units, finish, new ReachedSurface(placed, []))
+           from flat in IO.lift(Fault.Unless(!faces.IsEmpty, RhinoReason.Unsupported, nameof(WallFace)))
+           from laid in MaterialBake.InBackground(faces.MapM(face => (face with { Own = face.Own.Map(_ => units) }).Laid(finish)))
+           select new LaidWall(placed.Path, units, laid);
 
-    internal Option<Complex> Lands(FaceHit hit)
+    internal Option<(Complex At, MaterialPiece Piece)> Lands(FaceHit hit)
         => hit.Piece.Path == Path
-            ? _sides.Map(side => (Side: side, At: side.To * hit.At)).Find(static row => row.Side.Box.ClosestPoint(row.At).DistanceTo(row.At) <= row.Side.Slack)
-                .Map(static row => new Complex(row.At.X, row.At.Y)) : None;
+            ? _faces.Map((face, index) => from at in face.Lands(hit.At)
+                                          from piece in face.Read.At(at)
+                                          select (at, piece with { Face = index })).Somes().Head : None;
 
-    internal Point3d Standing(MaterialPiece piece, Complex at) => _sides[piece.Face].Back * new Point3d(at.Real, at.Imaginary, 0d);
+    internal Seq<MaterialPiece> Between(int face, Complex first, Complex second) => _faces[face].Read.Between(first, second).Map(piece => piece with { Face = face }).Strict();
+
+    internal Point3d Standing(MaterialPiece piece, Complex at) => _faces[piece.Face].Standing * new Point3d(at.Real, at.Imaginary, 0d);
 
     internal (Plane Corner, double PerMeter) Frame(MaterialPiece piece) {
         Point3d corner = Standing(piece, Corner(piece));
@@ -70,13 +63,13 @@ internal sealed class LaidWall {
     }
 
     internal Seq<Seq<Vector2d>> Shape(MaterialPiece piece)
-        => piece.Outline.Flattened(_sides[piece.Face].Slack).Map(ring => ring.Map(at => (at - Corner(piece)) / piece.Along)
+        => piece.Outline.Flattened(_faces[piece.Face].Slack).Map(ring => ring.Map(at => (at - Corner(piece)) / piece.Along)
             .Map(at => new Vector2d(at.Real / piece.Size.Length, at.Imaginary / piece.Size.Height)).Strict()).Strict();
 
     private static Complex Corner(MaterialPiece piece) => piece.Middle - piece.Along * new Complex(piece.Size.Length / 2d, piece.Size.Height / 2d);
 
     internal Seq<Primitive> Outlined(HashSet<LayoutPlace> places)
-        => Pieces.Pieces.Filter(piece => places.Contains(piece.Place)).Bind(piece => piece.Outline.Flattened(_sides[piece.Face].Slack)
+        => Pieces.Filter(piece => places.Contains(piece.Place)).Bind(piece => piece.Outline.Flattened(_faces[piece.Face].Slack)
             .Map<Primitive>(ring => new Primitive.Path(ring.Map(ScalarPoint (corner) => Standing(piece, corner)).Strict()) { Closed = true })).Strict();
 
     internal Seq<LayoutPlace> Lost(KeptUnits held) => held.Rows.Map(static row => row.Place).Filter(place => !_places.Contains(place)).Strict();
@@ -112,7 +105,7 @@ internal sealed record Laying {
 
     private Option<LaidWall> Wall((PlacedObject Placed, KeptUnits Units) held) => Walls.Find(wall => wall.Path == held.Placed.Path);
 
-    private Seq<MaterialPiece> On(LaidWall wall) => wall.Pieces.Pieces.Filter(piece => Picked.Contains((wall.Path, piece.Place))).Strict();
+    private Seq<MaterialPiece> On(LaidWall wall) => wall.Pieces.Filter(piece => Picked.Contains((wall.Path, piece.Place))).Strict();
 
     private static bool IsFormed(StudioState state, (PlacedObject Placed, KeptUnits Units) held) => state.Selected.Exists(row => row.IsFormed && held.Placed.Path == Seq(row.Target.Object));
 
@@ -129,9 +122,7 @@ internal sealed record Laying {
     // --- [GESTURES]
 
     private Option<(LaidWall Wall, Complex At, MaterialPiece Brick)> Found(FaceHit hit)
-        => Walls.Choose(wall => from at in wall.Lands(hit)
-                                from brick in wall.Pieces.At(at)
-                                select (Wall: wall, At: at, Brick: brick)).Head;
+        => Walls.Choose(wall => wall.Lands(hit).Map(found => (Wall: wall, found.At, Brick: found.Piece))).Head;
 
     private Laying Over(FaceHit pressed, Option<FaceHit> onto)
         => this with {
@@ -139,7 +130,7 @@ internal sealed record Laying {
                       from end in onto.Bind(Found)
                       where ReferenceEquals(start.Wall, end.Wall)
                       let carried = Picked.Contains((start.Wall.Path, start.Brick.Place)) || start.Wall.Units.Rows.Exists(row => row.Place == start.Brick.Place)
-                      select (start.Wall, toSeq((carried ? Seq(start.Brick, end.Brick) : start.Wall.Pieces.Between(start.At, end.At)).DistinctBy(static brick => brick.Place)).Strict(), carried),
+                      select (start.Wall, toSeq((carried ? Seq(start.Brick, end.Brick) : start.Brick.Face == end.Brick.Face ? start.Wall.Between(start.Brick.Face, start.At, end.At) : Seq(start.Brick)).DistinctBy(static brick => brick.Place)).Strict(), carried),
         };
 
     private static StudioState Dropped(StudioState state, FaceHit pressed, Option<FaceHit> onto) {

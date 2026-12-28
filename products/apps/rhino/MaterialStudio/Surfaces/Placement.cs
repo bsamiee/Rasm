@@ -114,11 +114,20 @@ internal static class Placement {
 
     internal static IO<Option<SettingOut>> Existing(StudioState state) => Worn(state).IsSome ? Read(state) : IO.pure(Option<SettingOut>.None);
 
+    internal static IO<LaidRun> Laid(StudioState state, MaterialFinish finish, Seq<ReachedSurface> reached) {
+        return state.Bench.SettingOut.Filter(held => reached.ForAll(held.Covers)).Match(
+            Some: Started,
+            None: () => +(LaidRun.Worn(state.Document, state.Units, finish, reached) | @catch(static error => error.Only(RhinoReason.Missing), _ =>
+                from found in SettingOut.Read(state.Document, state.Units, reached.Bind(WallFace.Targets).Strict()).OnMainThread
+                from run in found.Traverse(Started).As()
+                select run.IfNone(new LaidRun([], [], 0d, 0d)))));
+
+        IO<LaidRun> Started(SettingOut held) => MaterialBake.InBackground(LaidBond.Read(finish, held.Units).Bind(bond => held.Laid(finish, bond)));
+    }
+
     internal static IO<Seq<MaterialOrder>> Ordered(StudioState state)
-        => from held in state.Bench.SettingOut.Match(Some: static held => IO.pure(Some(held)), None: () => Read(state))
-           from run in held.Bind(setting => state.Finish.Map(finish => (Setting: setting, Finish: finish))).Traverse(row => MaterialBake.InBackground(
-               LaidBond.Read(row.Finish, row.Setting.Units).Bind(bond => row.Setting.Laid(row.Finish, bond)))).As()
-           select run.Map(static laid => laid.Orders).IfNone([]);
+        => state.Finish.Filter(_ => !state.Selected.IsEmpty).Traverse(finish => new MaterialTarget.Surfaces(state.Selected.Map(static row => row.Target).Strict()).Reached(state.Document)
+            .Bind(reached => Laid(state, finish, reached))).As().Map(static run => run.Map(static laid => laid.Orders).IfNone([]));
 
     private static string Counted(StudioState state, SettingOut held)
         => Finished(state.Shown).Match(
@@ -281,7 +290,7 @@ internal static class Placement {
                     .Map(static ring => GeometryFactory.Default.CreateLinearRing([.. ring.Map(static at => new Coordinate(at.Real, at.Imaginary))])).Strict();
                 Geometry parts = PolygonTriangulator.Triangulate(GeometryFactory.Default.CreatePolygon(rings[0], [.. rings.Tail]));
                 return toSeq(Range(0, parts.NumGeometries)).Bind(part => toSeq(parts.GetGeometryN(part).Coordinates.Take(3)))
-                    .Map(corner => held.Placed(cut, corner.X / meters, corner.Y / meters, bond.Joint.Beside / 8d));
+                    .Map(corner => cut.Face.Standing * new Point3d(corner.X, corner.Y, -meters * bond.Joint.Beside / 8d));
             }).Strict();
             Mesh mesh = new();
             mesh.Vertices.AddVertices(corners);

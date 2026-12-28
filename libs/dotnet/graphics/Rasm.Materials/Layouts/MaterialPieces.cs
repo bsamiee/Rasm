@@ -55,8 +55,11 @@ public sealed record LayoutWall {
     [Description("Upper right corner at its back. An axis where the two corners are equal runs on")]
     public Vector3 High { get; init; }
 
-    [Description("Outline of its face with the openings in it, in meters on the wall. Omit for the whole box")]
-    public Option<ArcPolygon> Outline { get; init; }
+    [Description("""
+        Outline of each of its faces with the openings in it, in meters on the wall. Omit for the whole box.
+        Faces that meet at a corner stand side by side as the bond runs on, and overlap by what a unit shows on both. It is cut at each face and ordered once
+        """)]
+    public Seq<ArcPolygon> Outlines { get; init; }
 
     [Description("What stands on the plumb line")]
     public material_landing Along { get; init; }
@@ -71,7 +74,7 @@ public sealed record LayoutWall {
 
     internal unsafe material_unit_object Parameters(PinnedMemory pins) {
         material_unit_choice[] choices = [.. Choices.Map(choice => choice.Parameters(Object))];
-        material_set_corner[] edges = [.. Outline.ToSeq().Bind(static outline => outline.Shell.Cons(outline.Holes)).Map(static (ring, index) => Edges(ring, checked((ushort)index))).Flatten()];
+        material_set_corner[] edges = [.. Outlines.Bind(static outline => outline.Shell.Cons(outline.Holes)).Map(static (ring, index) => Edges(ring, checked((ushort)index))).Flatten()];
         return new() {
             origin = Origin, low = Low, high = High, along = Along, up = Up, @object = Object,
             choices = new() { first = pins.Of<material_unit_choice>(choices), count = (uint)choices.Length },

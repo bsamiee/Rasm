@@ -33,9 +33,8 @@ internal sealed record PickedUnit(FaceHit Hit) {
     internal IO<Option<(MaterialFinish Finish, LaidWall Wall, MaterialPiece Unit)>> Read(StudioState state, MaterialFinish finish)
         => +(state.Laid.Find(held => held.Placed.Path == Hit.Piece.Path).Traverse(held => LaidWall.Read(state, finish, held.Placed, held.Units)).As()
                 .Map(read => from wall in read
-                             from at in wall.Lands(Hit)
-                             from unit in wall.Pieces.At(at)
-                             select (finish, wall, unit))
+                             from landed in wall.Lands(Hit)
+                             select (finish, wall, landed.Piece))
             | @catch(static error => error.Only(RhinoReason.Unsupported), static _ => IO.pure(Option<(MaterialFinish, LaidWall, MaterialPiece)>.None)));
 }
 
