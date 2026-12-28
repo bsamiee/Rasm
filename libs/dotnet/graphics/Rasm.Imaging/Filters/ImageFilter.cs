@@ -44,20 +44,10 @@ public closed record PointSpread {
         => Reach(frame).Bind(static pixels => PixelExtent.Validated(2 * pixels + 1, 2 * pixels + 1)).Map(Picture (spread) => new Picture.Generated(spread, new ProceduralField.Spread(this, frame)));
 
     public Fin<Picture> Convolved(Picture light, PixelExtent frame, WrapMode border) => Drawn(frame).Map(Picture (spread) => new Picture.Convolved(light, spread, border));
-
-    [Description("Where the light of one pixel lands while a shake moves the picture by so many pixels right and down, at an even pace")]
-    public static Fin<Picture> Shaken(Vector2 way) {
-        (int across, int down) = (2 * (int)float.Ceiling(float.Abs(way.X) / 2f) + 1, 2 * (int)float.Ceiling(float.Abs(way.Y) / 2f) + 1);
-        int steps = 2 * int.Max(across, down);
-        Vector2 middle = new(across / 2, down / 2);
-        return from few in Fault.Unless(int.Max(across, down) <= ImageFilter.Deblurred.MostTaps, ImagingReason.Range, way)
-               from drawn in Picture.Table([.. Enumerable.Range(0, across * down).Select(cell => new Vector2(cell % across, cell / across) - middle)
-                   .Select(place => new Vector4(new Vector3(Enumerable.Range(0, steps).Sum(step => Landed(place - way * ((step + 0.5f) / steps - 0.5f)))), 1f))], across)
-               select drawn;
-
-        static float Landed(Vector2 away) => float.Max(0f, 1f - float.Abs(away.X)) * float.Max(0f, 1f - float.Abs(away.Y));
-    }
 }
+
+[Description("Blur of a picture: where the light of one pixel landed, no more than 255 pixels a side as PointSpread draws it, or the way the picture moved at an even pace, in pixels right and down")]
+public readonly union Blur(Picture, Vector2);
 
 public closed record ImageFilter {
     public sealed record Gaussian(double SigmaX, double SigmaY, WrapMode Border) : ImageFilter {
@@ -78,9 +68,14 @@ public closed record ImageFilter {
         [Description("Share of its light each place may spread")] public Option<Picture> From { get; init; }
         [Description("Meters to each surface, which the air reads")] public Option<Picture> Distance { get; init; }
         [Description("Dirt on the front of the lens")] public Option<Picture> Soil { get; init; }
+        [Description("Size of the whole picture and the first pixel of this part in it")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
+        [Description("Light from afar, which this filter gathers over a halved copy of the whole picture. A part adds what is near to it")] public Option<Picture> Far { get; init; }
+        [Description("Times the whole picture was halved to that copy")] public int Halvings { get; init; }
+        [Description("Gives the light from afar of such a copy in place of the picture")] public bool Gathers { get; init; }
     }
     [Description("Light above a threshold, eased in over a knee. Alpha holds its brightness")]
     public sealed record BrightPass(float Threshold, float Knee) : ImageFilter {
+        [Description("Stops by which clipped white was brighter than the picture holds")] public float Highlights { get; init; }
         [Description("Share of its light each place may give")] public Option<Picture> From { get; init; }
     }
     [Description("Light as a lens out of focus spreads it. Radius is the blur in pixels where nothing else states one, and the widest any place takes")]
@@ -181,8 +176,8 @@ public closed record ImageFilter {
 
         internal bool Measures => Result != RepairResult.Picture;
     }
-    [Description("Undoes a blur. The spread holds where the light of one pixel landed, as PointSpread draws it, no more than 255 pixels a side")]
-    public sealed record Deblurred(Picture Spread) : ImageFilter {
+    [Description("Undoes a blur")]
+    public sealed record Deblurred(Blur Blur) : ImageFilter {
         public const int MostTaps = 255;
         [Description("Power of the noise against that of the picture. Detail the blur passed more weakly than this stays blurred")] public float Noise { get; init; } = 0.003f;
         [Description("Times the noise counts more in the finest detail")] public float Smoothness { get; init; } = 10f;

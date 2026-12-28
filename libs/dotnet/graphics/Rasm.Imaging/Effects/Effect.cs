@@ -161,6 +161,7 @@ public abstract record EffectKind([property: Description("Name of the kind in a 
     public bool Initial { get; init; }
     public Option<float> Exposure { get; init; }
     public Option<Property<Effect>> Main { get; init; }
+    [Description("Settings a person moves first, where the others are for those who know the subject")] public Seq<Property<Effect>> Controls { get; init; }
     public Option<string> Preset { get; init; }
     public Coverage Where { get; init; } = Coverage.Whole;
 

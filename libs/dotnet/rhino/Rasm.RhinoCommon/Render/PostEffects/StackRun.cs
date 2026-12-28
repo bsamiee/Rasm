@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Drawing;
+using System.IO.Hashing;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
@@ -22,6 +23,7 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Viewport.Cameras;
+using Rasm.Storage.Digests;
 using Rasm.Storage.Files;
 using Rhino;
 using Rhino.DocObjects;
@@ -91,14 +93,14 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
         => IO.lift(Planned).Bind(chain => Graph(chain, source, size, held, subject, Optional(additional), window, input));
 
     private IO<EffectGraph> Graph(EffectChain chain, PixelExtent source, PixelExtent size, Seq<PlaneRole> held, IO<PixelFrame> subject,
-        Option<EffectNeeds> additional = default, Option<Rectangle> window = default, Option<Picture> input = default, bool loaded = false) {
+        Option<EffectNeeds> additional = default, Option<Rectangle> window = default, Option<Picture> input = default, bool loaded = false, Option<FrameOverview> overview = default) {
         EffectNeeds needs = additional.Fold(chain.Needs, static (needs, more) => needs + more);
-        return Scene(size, source, held, needs.Subject ? Some(subject) : None, needs, window, loaded).Bind(context =>
+        return Scene(size, source, held, needs.Subject ? Some(subject) : None, needs, window, loaded, overview).Bind(context =>
             chain.Graph(Windowed(input.IfNone(static () => new Picture.Frame()), source, size, Sampling.Lanczos, window, loaded), context, Files));
     }
 
     private IO<EffectContext> Scene(
-        PixelExtent size, PixelExtent source, Seq<PlaneRole> held, Option<IO<PixelFrame>> subject, EffectNeeds needs, Option<Rectangle> window, bool loaded)
+        PixelExtent size, PixelExtent source, Seq<PlaneRole> held, Option<IO<PixelFrame>> subject, EffectNeeds needs, Option<Rectangle> window, bool loaded, Option<FrameOverview> overview = default)
         => from view in Camera.Map(static chosen => IO.pure(Some(chosen))).IfNone(() => Document.Traverse(static doc => RenderView.Rendering.Read(doc)).As())
            from camera in IO.lift(Windowed(view, source, size, window))
            from previous in IO.lift(Windowed(PreviousCamera, source, size, window))
@@ -125,7 +127,22 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
            from entered in IO.lift(Position.Fold(Fin.Succ(started), static (held, position) => held.Bind(context => position.Entered(context))))
            from sequence in needs.Shot ? Shot : IO.pure(Option<FrameSequence>.None)
            from shot in sequence.Traverse(frames => FrameArchive.Shot(frames, window.IsSome ? source : size, (frame, asked) => Saved(frame, asked, entered, source, needs, window, meters))).As()
-           select entered with { Shot = shot };
+           from surveyed in IO.lift(overview.Traverse(whole => Overviewed(whole, entered with { Shot = shot }, view, source, needs, meters)).As())
+           select entered with { Shot = shot, Overview = surveyed };
+
+    [Description("All of a frame at the size effects read its far light, depth and lamps at, beside a window of it. Other frames of the shot come at that size too")]
+    private Fin<(Picture Input, EffectContext Context)> Overviewed(FrameOverview overview, EffectContext context, Option<CameraView> view, PixelExtent source, EffectNeeds needs, Option<float> meters)
+        => from camera in Windowed(view, source, overview.Extent, None)
+           from previous in Windowed(PreviousCamera, source, overview.Extent, None)
+           select (overview.Light, context with {
+               Extent = overview.Extent,
+               Window = None,
+               Camera = camera,
+               PreviousCamera = previous,
+               Subject = None,
+               Shot = context.Shot.Map(shot => shot with { Frame = (frame, asked) => shot.Frame(frame, asked || Some(overview.Extent)) }),
+               Guides = Measured(needs.RequestedGuides, toSeq(overview.Guides.Keys), role => overview.Guides[role], overview.Extent, meters),
+           });
 
     [Description("Another frame of the shot. In a window it is read as far as the window reaches, where it was saved at the size drawn")]
     private Fin<(Picture Input, EffectContext Context)> Saved(
@@ -406,7 +423,8 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
                : frame.Stream(RenderChannel.Rgba, FrameImaging.Light(run.Working)))
            let stated = run with { Stack = settled }
            from chain in IO.lift(stated.Planned)
-           let plan = new WindowPlan(stated, chain, renderer, frame, extent, held, reached.Reach, reached.Cells)
+           from size in IO.lift(EffectContext.OverviewOf(extent))
+           let plan = new WindowPlan(stated, chain, renderer, frame, extent, held, reached.Reach, reached.Cells, FrameOverview.Of(frame, size, run.Working, held))
            let latest = Atom(Option<(Rectangle Part, Seq<PixelFrame> Frames)>.None)
            let ahead = int.Max(1, (int)long.Min(2L * reached.Reach.Pixels, HeldBytes / (16L * window.Width * int.Max(1, chosen.Pictures.Count))))
            from pictures in IO.lift(chosen.Pictures.Map((picture, index) => new PixelStream(extent, window, Cut(picture.Pass, window).Content.Encoded(Some(picture.Encoding)), region =>
@@ -422,7 +440,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
 
     [Description("A frame drawn a part at a time, in windows that overlap by as far as the effects read")]
     private sealed record WindowPlan(StackRun Run, EffectChain Chain, MetalRenderer Renderer, IRenderedFrame Frame, PixelExtent Extent, Seq<RenderGuide> Held, EffectReach Reach,
-        Func<Rectangle, Seq<Rectangle>> Cells) {
+        Func<Rectangle, Seq<Rectangle>> Cells, FrameOverview Overview) {
         internal IO<Seq<PixelFrame>> Drawn(Rectangle part, Func<EffectGraph, Fin<Seq<(Picture Pass, ColorEncoding Encoding)>>> choose)
             => from size in IO.lift(PixelExtent.Validated(part.Width, part.Height))
                from rows in Cells(part).MapM(cell => Drawn(cell, Widened(cell, Reach, Extent), choose).Map(frames => (Cell: cell, Frames: frames)))
@@ -436,7 +454,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
                from light in Frame.Plane(RenderChannel.Rgba, FrameImaging.Light(Run.Working), window)
                from guides in Held.MapM(guide => Frame.Plane(guide.Channel, new PixelContent.Values(), window).Map(plane => (guide.Plane, plane.Rebased())))
                let roles = Held.Map(static guide => guide.Plane).Strict()
-               from graph in Run.Graph(Chain, Extent, size, roles, Unbounded<PixelFrame>([]), window: Some(window), loaded: true)
+               from graph in Run.Graph(Chain, Extent, size, roles, Unbounded<PixelFrame>([]), window: Some(window), loaded: true, overview: Some(Overview))
                from pictures in IO.lift(choose(graph))
                from frames in pictures.MapM(picture => StackRun.Drawn(Renderer, Cut(picture.Pass, cell with { X = cell.X - window.X, Y = cell.Y - window.Y }), picture.Encoding,
                    new FramePixels(size) { Frame = light.Rebased(), Guides = toHashMap(guides) }, shown))
@@ -463,4 +481,25 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
             int.Max(0, cell.Left - reach.Pixels) / reach.Grid * reach.Grid, int.Max(0, cell.Top - reach.Pixels) / reach.Grid * reach.Grid,
             (int)long.Min(extent.Width, ((long)cell.Right + reach.Pixels + reach.Grid - 1L) / reach.Grid * reach.Grid),
             (int)long.Min(extent.Height, ((long)cell.Bottom + reach.Pixels + reach.Grid - 1L) / reach.Grid * reach.Grid));
+}
+
+[Description("All of a frame at a small size, read a strip at a time once an effect asks for it, and then kept")]
+internal sealed record FrameOverview(PixelExtent Extent, Picture Light, HashMap<PlaneRole, Picture> Guides) {
+    internal static FrameOverview Of(IRenderedFrame frame, PixelExtent size, Gamut working, Seq<RenderGuide> guides) {
+        byte[] key = Guid.NewGuid().ToByteArray();
+        return new(size, Plane(RenderChannel.Rgba, FrameImaging.Light(working), Sampling.Linear),
+            toHashMap(guides.Map(guide => (guide.Plane, Plane(guide.Channel, new PixelContent.Values(), StackRun.Sampled(guide.Plane))))));
+
+        Picture Plane(RenderChannel.Standard channel, PixelContent content, Sampling sampling) {
+            Atom<Option<PixelFrame>> held = Atom(Option<PixelFrame>.None);
+            return new Picture.Image(new ImageSource.Deferred(new XxHash128().Bytes(key).Text(channel.Channel.ToString()).GetCurrentHashAsUInt128(), content,
+                held.ValueIO.Bind(known => known.Match(
+                    Some: IO.pure,
+                    None: () => from all in frame.Stream(channel, content)
+                                from smaller in IO.lift(all.Reduced(size, averaged: sampling == Sampling.Linear))
+                                from read in smaller.Cut()
+                                from kept in held.SwapIO(_ => Some(read))
+                                select read)).Map(static read => (PixelStream)read)));
+        }
+    }
 }

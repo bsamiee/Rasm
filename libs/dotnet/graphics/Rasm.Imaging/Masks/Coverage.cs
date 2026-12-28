@@ -190,6 +190,7 @@ public closed record CoverageSource {
             Clouds => new EffectReach(4, 4),
             Dust { Frames: false } dust => context.Reads.Bind(reads => reads(dust.Search(context)).ToOption()),
             Sky => context.Guide(PlaneRole.Depth).Map(static _ => new EffectReach(0)),
+            Scattered { Elements: { Size.Follows.IsNone: true, Density.Follows.IsNone: true, Brightness.Follows.IsNone: true, Attraction: 0f, Alignment: 0f } } => new EffectReach(0),
             Dust or Scattered or Image or Peaks => None,
         };
 

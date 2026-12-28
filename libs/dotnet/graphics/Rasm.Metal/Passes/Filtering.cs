@@ -144,6 +144,7 @@ internal static class Filtering {
             ImageFilter.Deblurred blurred => Restoration.Planned(blurred).Bind(Bounded),
             ImageFilter.Worn worn => Films.Reach(worn),
             ImageFilter.Glazed glazed => Bounded(Panes.Planned(glazed)),
+            ImageFilter.Glare glare => Lenses.Planned(glare).Bind(Bounded),
             _ => Fault.Of(ImagingReason.Unsupported, filter.GetType()),
         };
 

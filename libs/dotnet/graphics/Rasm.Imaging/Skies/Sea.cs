@@ -47,7 +47,10 @@ public sealed record Sea : IEffect<Sea> {
     public EffectNeeds Needs => EffectNeeds.None with { OptionalGuides = [PlaneRole.Depth] };
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => context.View.Map(camera => Some<EffectResult>(context.Field(new ProceduralField.Sea(this, input.Converted(context.Encoding, s_light), camera) {
-            Depth = context.Guide(PlaneRole.Depth), Relief = Waves.Bind(number => context.Seas.At(number - 1)), Surroundings = context.Surroundings, Window = context.Window,
-        }).Converted(s_light, context.Encoding)));
+        => from camera in context.View
+           from whole in context.Surveyed()
+           select Some<EffectResult>(context.Field(new ProceduralField.Sea(this, input.Converted(context.Encoding, s_light), camera) {
+               Depth = context.Guide(PlaneRole.Depth), Relief = Waves.Bind(number => context.Seas.At(number - 1)), Surroundings = context.Surroundings, Window = context.Window,
+               Whole = whole.Map(static held => held.Input.Converted(held.Context.Encoding, s_light)), WholeDepth = whole.Bind(static held => held.Context.Guide(PlaneRole.Depth)),
+           }).Converted(s_light, context.Encoding));
 }
