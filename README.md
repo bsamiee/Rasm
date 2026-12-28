@@ -222,6 +222,7 @@ Host prerequisites:
 - Blender suites install the built ZIP in an isolated profile
 - Both Python environments export `BLENDER_BUILD_HASH` and supply Blender on Linux x64. On macOS use the matching build through `BLENDER_BIN` or `blender` on `PATH`
 - Pass `-c headless` for windowless Rhino cases
+- On a Mac with a running Forge Windows guest, [in-process Rhino suites](docs/DotNet.md) also run headless in Windows. Pass `--windows=only` for the guest alone or `--windows=off` for the Mac alone
 - Rhino suites and benchmarks on a Mac run one at a time, and wait until an open Rhino is closed
 - Use the same Rhino major and at least the build at the lower bound of `RhinoSdkLine` in [Directory.Build.props](Directory.Build.props)
 - Metal tests and benchmarks run on Apple silicon alone as `metal` host projects

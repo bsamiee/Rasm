@@ -27,9 +27,9 @@ internal static partial class RhinoPlatform {
         Redirect("CFFIXED_USER_HOME", home.FullName);
         Redirect("TMPDIR", home.CreateSubdirectory("tmp").FullName);
         string alerts = Path.Join(home.FullName, "alerts.log");
-        RhinoFaults.AlertLog = Install(Path.Join(library.CreateSubdirectory("Preferences").FullName, AppDomain.CurrentDomain.FriendlyName), alerts)
+        RhinoProcess.Faults.Watch(Install(Path.Join(library.CreateSubdirectory("Preferences").FullName, AppDomain.CurrentDomain.FriendlyName), alerts)
             ? alerts
-            : throw new InvalidOperationException("The background library could not hook the Rhino host.");
+            : throw new InvalidOperationException("The background library could not hook the Rhino host."));
         return [];
     }
 

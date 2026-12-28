@@ -159,6 +159,7 @@ const plugin = Plugin({
                     const prerequisites = [...(content.length > 0 || node.implicit.some(isConfigured) ? unconfigured.map((name) => ({ target: buildName, projects: [name] })) : [`^${buildName}`]), ...natives.map(({ name, configuration }) => ({ target: buildName, projects: [name], configuration }))];
                     const build = node.publishable ? (['-t:Publish', '-p:_IsPublishing=true'] as const) : (['-t:Build'] as const);
                     const hosted = node.testHost !== null;
+                    const guest = platform === 'darwin' && node.testHost === 'rhino' && node.platforms.includes('win32') && selected(node, 'Headless') !== undefined;
                     const containers = node.packages.includes('Testcontainers');
                     const runtimeHost = node.testHost ?? node.benchHost;
                     const compilerDependencies = Record.keys(Record.filter(Array.groupBy(node.references, Struct.get('root')), (links) => links.every((reference) => !reference.linked && reference.namedOutput))).toSorted();
@@ -293,7 +294,7 @@ const plugin = Plugin({
                                                   target: {
                                                       executor: context.executor('test'),
                                                       weight: context.cores,
-                                                      ...configure(({ configuration }) => ({ project: node.file, configuration, resultsDirectory: posix.join(node.testResults, configuration) })),
+                                                      ...configure(({ configuration, platforms }) => ({ project: node.file, configuration, resultsDirectory: posix.join(node.testResults, configuration), ...(guest && { windows: platforms.length === 0 || platforms.includes('win32') ? 'auto' : 'off' }) })),
                                                       dependsOn: [buildName, ...(node.testPackages.length > 0 ? [{ projects: [...node.testPackages], target: packName }] : [])],
                                                       cache: !hosted,
                                                       parallelism: !hosted,

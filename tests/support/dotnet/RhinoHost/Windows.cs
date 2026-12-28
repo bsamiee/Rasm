@@ -125,7 +125,7 @@ internal static partial class RhinoPlatform {
                 invoking = true;
                 wake.Stop();
                 wake.IsEnabled = Try.lift(core.DoIdle).Run().IfFail(static error => {
-                    RhinoFaults.Reported($"{nameof(RhinoCore)}.{nameof(RhinoCore.DoIdle)}", error.ToException());
+                    RhinoProcess.Faults.Reported($"{nameof(RhinoCore)}.{nameof(RhinoCore.DoIdle)}", error.ToException());
                     return false;
                 }) && !work.IsCompleted && frame.Continue;
                 invoking = false;

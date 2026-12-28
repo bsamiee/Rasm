@@ -13,7 +13,7 @@ public sealed class PythonEngine : ICollectionFixture<PythonEngine>, IAsyncLifet
 
     public async ValueTask InitializeAsync()
         => _ = await RhinoHost.RunAsync(IO.lift(Registered).OnMainThread
-            .Ensuring(RhinoFaults.Checked("while loading IronPython for text fields", static line => TestContext.Current.SendDiagnosticMessage(line))))
+            .Ensuring(RhinoProcess.Faults.Checked("while loading IronPython for text fields", static line => TestContext.Current.SendDiagnosticMessage(line))))
             .ConfigureAwait(false);
 
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;

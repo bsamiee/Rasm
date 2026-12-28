@@ -5,6 +5,7 @@
     "properties": {
         "project": { "type": "string", "minLength": 1, "description": "Project file, relative to the workspace root" },
         "configuration": { "type": "string", "minLength": 1, "description": "MSBuild configuration to test" },
+        "windows": { "type": "string", "enum": ["auto", "only", "off"], "description": "Run the Windows suite after the local suite when the guest runs, alone, or never" },
         "resultsDirectory": { "type": "string", "minLength": 1, "description": "Crash and hang dump directory of this configuration, relative to the workspace root" },
         "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
     },

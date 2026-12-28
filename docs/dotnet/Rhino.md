@@ -136,6 +136,8 @@ internal abstract class Inset : IDefined<ObjectDefinition> {
 
 ## [08]-[PLATFORMS]
 
+- On the Mac and Ogden, `windows rhino` opens Rhino in the Parallels guest. Pass an absolute Mac path to a shared model and any published plug-in directories. Directories extend `RHINO_PACKAGE_DIRS` for that launch
+- [Host suites](../DotNet.md) use the running guest automatically from the Mac. Start it with `windows start`, inspect it with `windows status` and suspend it with `windows suspend`
 - Libraries compile against SDK packages on every OS and run in Rhino on macOS and Windows, and headless on Linux
 - `OperatingSystem.IsMacOS()` guards AppKit and Metal calls in the body making them, as platform analysis reads no guard through a lambda
 - Code run outside Rhino tests `HostUtils.RunningInRhino` before a member that enters native code

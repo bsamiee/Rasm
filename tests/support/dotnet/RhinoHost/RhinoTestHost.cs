@@ -44,12 +44,12 @@ public sealed class RhinoHost : IAsyncLifetime, INotifyTestLifecycleAsync {
             .RunAsync(CancellationToken.None).ConfigureAwait(false);
 
     public async ValueTask OnTestStartingAsync(IXunitTest test)
-        => _ = await (Usable >> RhinoFaults.Checked($"before {test.TestDisplayName}", Diagnose)).RunAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);
+        => _ = await (Usable >> RhinoProcess.Faults.Checked($"before {test.TestDisplayName}", Diagnose)).RunAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);
 
     public async ValueTask OnTestFinishedAsync(IXunitTest test)
         => _ = await (MayStillBeRunning(test, TestContext.Current.CancellationToken)
                 ? IO.lift(() => ignore(s_abandoned.Swap(held => held | Some(test.TestDisplayName))))
-                : RhinoFaults.Checked($"during {test.TestDisplayName}", static line => TestContext.Current.TestOutputHelper?.Write(line)))
+                : RhinoProcess.Faults.Checked($"during {test.TestDisplayName}", static line => TestContext.Current.TestOutputHelper?.Write(line)))
             .RunAsync(CancellationToken.None).ConfigureAwait(false);
 
     private static void Diagnose(string line) => TestContext.Current.SendDiagnosticMessage(line);
@@ -86,7 +86,7 @@ public sealed class RhinoHost : IAsyncLifetime, INotifyTestLifecycleAsync {
             .Transferring(static doc => IO.lift(() => {
                 uint serial = doc.RuntimeSerialNumber;
                 return OwnedFixture(doc, result =>
-                    when(IO.lift(() => result is TestResult.Failed || RhinoFaults.Pending), Attached(serial)).As()
+                    when(IO.lift(() => result is TestResult.Failed || RhinoProcess.Faults.Pending), Attached(serial)).As()
                         .Ensuring(WithLiveDocument(serial, _ => RhinoProcess.Closed(doc)).Map(unit)));
             }), static doc => RhinoProcess.Closed(doc).OnMainThread).OnMainThread;
 

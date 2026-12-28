@@ -7,6 +7,7 @@ namespace Rasm.RhinoCommon.Host;
 
 internal static partial class RhinoProfile {
     internal const string SourceVariable = "HOST_APPLICATION_SUPPORT";
+    private static readonly string[] s_registration = ["License Manager", "keypairs"];
     private static readonly EnumerationOptions s_folder = new() { AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = false };
     private static readonly EnumerationOptions s_tree = new() { AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = false, RecurseSubdirectories = true };
 
@@ -32,7 +33,7 @@ internal static partial class RhinoProfile {
         DirectoryInfo release = new(Path.Join(vendor.FullName, "Rhinoceros", new Version(major, 0).ToString()));
         IEnumerable<string> registration = vendor.Exists ? Directory.EnumerateFiles(vendor.FullName, "RegInfo.json", s_folder) : [];
         IEnumerable<string> licenses = release.Exists
-            ? new[] { "License Manager", "keypairs" }
+            ? s_registration
                 .SelectMany(name => Directory.EnumerateDirectories(release.FullName, name, s_folder))
                 .SelectMany(static folder => Directory.EnumerateFiles(folder, "*", s_tree))
             : [];

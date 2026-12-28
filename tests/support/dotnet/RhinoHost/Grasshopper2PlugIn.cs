@@ -18,7 +18,7 @@ public sealed class Grasshopper2PlugIn : INotifyTestLifecycleAsync {
 
     private static Task<Unit> StartAsync()
         => RhinoHost.RunAsync(GrasshopperHost.Loaded.Ensuring(
-            RhinoFaults.Checked("while loading Grasshopper 2", static line => TestContext.Current.TestOutputHelper?.WriteLine(line)))
+            RhinoProcess.Faults.Checked("while loading Grasshopper 2", static line => TestContext.Current.TestOutputHelper?.WriteLine(line)))
             .MapFail(static error => {
                 TestContext.Current.TestOutputHelper?.WriteLine(error.ToException().ToString());
                 return error;

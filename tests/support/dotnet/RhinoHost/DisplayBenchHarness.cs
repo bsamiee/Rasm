@@ -84,6 +84,6 @@ internal static class DisplayBenchHarness {
                 IO.lift(() => RhinoProcess.Audit(doc)).OnMainThread.Map(audit => audit.Valid
                     ? unit
                     : throw new InvalidOperationException($"RhinoDoc.Audit failed {phase}:{Environment.NewLine}{audit.Log}")),
-                RhinoFaults.Checked(phase, Console.Error.WriteLine)))
+                RhinoProcess.Faults.Checked(phase, Console.Error.WriteLine)))
             .Map(unit);
 }

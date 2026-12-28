@@ -88,7 +88,7 @@ Sources of each tool and variable:
 |  [10]   | Environment `fonts`              | `FONTCONFIG_FILE`, which Skia text reads on Linux                                       |
 
 Shells and workloads:
-- Forge reads `legacyPackages.<system>.windows-toolchain` for the guest’s .NET SDKs, ClangSharp, CMake, Node, pnpm, resvg, svg_to_ico and uv
+- Forge reads `legacyPackages.<system>.windows-toolchain` for the guest’s .NET SDKs, ClangSharp, CMake, LLVM, libc++, Node, pnpm, resvg, svg_to_ico, uv and vcpkg
 - Forge copies each entry of `windows-toolchain.folders` to the guest and sets the environment variable of that name to its path
 - CMake and LLVM follow the guest architecture’s Scoop channels. Projects sharing a guest need compatible tool requests
 - Shell `default` requires every environment above, and shell `release` requires `dotnet`
@@ -424,6 +424,10 @@ Rhino host harness:
 - `RhinoInstallation.targets` finds Rhino for each of them and takes its major and lowest build from `RhinoSdkLine`
 - Installed-app drivers use ordinary solution entries, reference the Rhino SDK packages themselves and name the plug-ins under test in `NxTestPackage`
 - In-process projects build the Windows framework form unless their `SupportedPlatforms` leave Windows out
+- On the Mac, `nx test-host Rasm.RhinoCommon.Tests` runs the local suite first. With the Forge `windows` command and a running guest it then runs the Windows form headless with the same seed and filters. Mac-only configurations stay local
+- Pass `--windows=only` to run just the guest suite or `--windows=off` to run just the local suite. Use `run-on darwin nx test-host Rasm.RhinoCommon.Tests --windows=only` from Ogden
+- Parallels shares the checkout. Windows builds under `.artifacts/dotnet-windows` and places reports in the suite’s `windows` subdirectory. The Mac and guest run one after the other to share the seat
+- `windows rhino` starts or resumes the guest for interactive sign-in. Close Rhino in Windows before the first batch run. `windows suspend` puts the guest to sleep
 - Rhino.Inside boots the target framework form matching this OS, the plain form on macOS and Linux
 - In-process projects run on Rhino's bundled `dotnet` on macOS and on the shell's .NET, under `DOTNET_ROOT`, on Linux
 - In-process runs refuse output holding a copy of a Rhino assembly
