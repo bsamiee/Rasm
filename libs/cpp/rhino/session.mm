@@ -15,12 +15,12 @@
 #include <span>
 #include <utility>
 
-#include "data/outcomes/borrowed.hpp"
-#include "data/outcomes/overloaded.hpp"
 #include "arguments.hpp"
 #include "boundary.hpp"
 #include "buffers.h"
 #include "callbacks.hpp"
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/overloaded.hpp"
 #include "errors.h"
 #include "errors.hpp"
 #include "geometry.h"
@@ -413,10 +413,7 @@ extern "C" rhino_status rhino_shading_environment_set(rhino_session* session, rh
 
 extern "C" rhino_status rhino_shading_lease_open(rhino_session* session, rhino_handle shading, rhino_uuid viewport, rhino_shading_view* view, rhino_shading_lease* _Nullable* _Nonnull lease) noexcept {
     return entry<&Session::shading>(
-        session,
-        borrowed(lease),
-        [shading, viewport](const shading::Shadings& held, rhino_shading_view& seen) { return shading::open_lease(held, shading, viewport, seen); },
-        borrowed(view));
+        session, borrowed(lease), [shading, viewport](const shading::Shadings& held, rhino_shading_view& seen) { return shading::open_lease(held, shading, viewport, seen); }, borrowed(view));
 }
 
 }
