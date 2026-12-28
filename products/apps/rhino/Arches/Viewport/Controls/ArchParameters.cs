@@ -479,6 +479,9 @@ internal static class ArchParameters {
         return widest with { At = most(widest.At - state.Ring) };
     }
 
+    public static Property<ArchState, double> CourseHeight { get; } = Length(Stone(static ring => ring.CourseHeight), static state =>
+        Scale.Length.Above(0d) with { Detents = [new(0d, "None"), new(Around(state) / state.Stone.Count, "As thick as a stone")] });
+
     public static Property<ArchState, bool> JambsFollow { get; } = Stone(static ring => ring.JambsFollow);
 
     public static Property<ArchState, double> ToothedEdge { get; } = Ruled(Laid(static orders => orders.ToothedEdge), static _ =>

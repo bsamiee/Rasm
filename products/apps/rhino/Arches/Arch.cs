@@ -33,8 +33,8 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
 
     private static readonly RingEnds s_free = new();
 
-    private static readonly ICache<(ArchShape Shape, ArchRing Ring, RingEnds Ends, double Span, double Tolerance), Fin<RingSection>> s_sections =
-        new ConcurrentLruBuilder<(ArchShape Shape, ArchRing Ring, RingEnds Ends, double Span, double Tolerance), Fin<RingSection>>().WithCapacity(64).WithAtomicGetOrAdd().Build();
+    private static readonly ICache<(ArchShape Shape, ArchRing Ring, RingEnds Ends, double Floor, double Span, double Tolerance), Fin<RingSection>> s_sections =
+        new ConcurrentLruBuilder<(ArchShape Shape, ArchRing Ring, RingEnds Ends, double Floor, double Span, double Tolerance), Fin<RingSection>>().WithCapacity(64).WithAtomicGetOrAdd().Build();
 
     private static readonly ConditionalWeakTable<Arch, Lazy<Fin<Seq<Arch>>>> s_bays = [];
     private static readonly ConditionalWeakTable<Arch, Lazy<Seq<Point3d>>> s_contours = [];
@@ -65,9 +65,9 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
     internal Seq<Complex> OpeningRoof => Section.Map(static section => section.Roof).IfNone(() => Shape.Profile.Line.Sampled());
 
     private Fin<RingSection> SectionOf(ArchRing ring, double tolerance = RhinoMath.ZeroTolerance)
-        => s_sections.GetOrAdd((Shape, ring.Facing(), Ends, Length, tolerance), static key => {
+        => s_sections.GetOrAdd((Shape, ring.Facing(), Ends, ring.CourseHeight > 0d ? Floor : 0d, Length, tolerance), static key => {
             double scale = 1d / key.Span;
-            return RingSection.Of(key.Shape, key.Ring.Scaled(scale, scale, scale), key.Tolerance * scale, Some(key.Ends.Scaled(scale)));
+            return RingSection.Of(key.Shape, key.Ring.Scaled(scale, scale, scale), key.Tolerance * scale, Some(key.Ends.Scaled(scale)), key.Floor);
         });
 
     internal Point3d Top => Facing.PointAt(0d, Shape.Profile.Rise * Length);

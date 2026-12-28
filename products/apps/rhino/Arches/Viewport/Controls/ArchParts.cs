@@ -589,6 +589,7 @@ internal static class ArchParts {
             Follows = static state => RingOrders.Of(state.Stone) is { EdgeStrip: true } orders
                 ? Readout.Of($"{Readout.Length(RingOrders.Thickness(state.Stone, orders.Strip.ToSeq()))} wide") : new Readout(),
         },
+        Typed(ArchParameters.CourseHeight) with { Offered = static state => Backed(state).IsNone && state.Arch.Ring.Exists(static ring => !RingOrders.Of(ring).WholeBricks) },
         Typed(ArchParameters.JambsFollow) with { Offered = static state => state.Arch.Stilt > 0d && state.Arch.Ring.Exists(static ring => ring.Orders.Count > 1) },
         Typed(ArchParameters.ToothedEdge) with { Offered = static state => state.Arch.Ring.IsSome },
         Typed(ArchParameters.Chequer) with { Offered = static state => state.Arch.Ring.Exists(static ring => RingOrders.Of(ring).Rings > 1) },

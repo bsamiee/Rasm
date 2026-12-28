@@ -102,6 +102,10 @@ public sealed record ArchRing(
     [Display(Name = "Abutment")]
     public double Slope { get; init; } = double.Pi / 3d;
 
+    [Display(Name = "Wall courses")]
+    [Description("Height of a course of the wall the back of the ring is stepped to, level on top and plumb at the sides, counted from the floor under the arch. 0 follows the arch")]
+    public double CourseHeight { get; init; }
+
     [Description("The orders with every one that bears in one piece with the next")]
     internal Seq<ArchOrder> Merged
         => Orders.Map(static order => order with { Headers = 1, Thickness = order.Headers * order.Thickness })
@@ -169,6 +173,7 @@ public sealed record ArchRing(
     public ArchRing Scaled(double along, double up, double through) => this with {
         Crown = Crown * up,
         Joint = Joint * along,
+        CourseHeight = CourseHeight * along,
         Depth = Depth * through,
         KeyProud = KeyProud * through,
         Screen = Screen.Map(screen => screen.Scaled(along, through)),
