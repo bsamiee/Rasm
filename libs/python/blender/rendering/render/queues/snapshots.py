@@ -23,6 +23,7 @@ from rasm.nodes.trees.traversal import nested
 from rasm.records.faults import accumulated, combined, Fault, Faults, Outcome, Reason
 from rasm.records.files import RecordFile
 from rasm.records.locks import with_lock
+from rasm.render.capture.frames import source_file
 from rasm.render.capture.results import RENDER_ORIGINS
 from rasm.render.execution.samples import samples
 from rasm.render.paths.templates import OutputPath
@@ -106,7 +107,7 @@ def snapshot_job(dispatcher: Dispatcher, capture: Path, source: Path, staging: P
             seq.iter(assign_use)(solo_uses(active) if scope.layer is not None else ())
             with bpy.context.temp_override(view_layer=active):
                 return dispatcher.framed.grown(scene).bind(
-                    lambda framing: dispatcher.routing.pathed.path(scene, day, Some(source)).bind(lambda path: write_job(dispatcher, scene, active, staging, part, scope, path, framing[1]))
+                    lambda framing: dispatcher.routing.pathed.path(scene, day, Some(source)).bind(lambda path: write_job(dispatcher, scene, active, source, staging, part, scope, path, framing[1]))
                 )
 
         with bpy.context.temp_override(scene=scene):
@@ -130,7 +131,9 @@ def snapshot_job(dispatcher: Dispatcher, capture: Path, source: Path, staging: P
     return call_operator(bpy.ops.wm.open_mainfile, {"filepath": str(capture)}).bind(lambda _: scene_of(scope.scene)).bind(opened)
 
 
-def write_job(dispatcher: Dispatcher, scene: bpy.types.Scene, active: bpy.types.ViewLayer, staging: Path, part: int, scope: JobScope, path: OutputPath, pixels: tuple[int, int], /) -> Outcome[Job]:
+def write_job(
+    dispatcher: Dispatcher, scene: bpy.types.Scene, active: bpy.types.ViewLayer, source: Path, staging: Path, part: int, scope: JobScope, path: OutputPath, pixels: tuple[int, int], /
+) -> Outcome[Job]:
     version = scope.version
     numbers = {**path.fields.numbers, NumberKey.VERSION: version} if version is not None else path.fields.numbers
     selected = msgspec.structs.replace(path, fields=msgspec.structs.replace(path.fields, numbers=numbers)).copied
@@ -178,7 +181,7 @@ def write_job(dispatcher: Dispatcher, scene: bpy.types.Scene, active: bpy.types.
             )
         )
 
-    return dispatcher.routing.placed(scene, selected).bind(routed)
+    return combined(dispatcher.routing.placed(scene, selected), source_file(dispatcher.addon.manifest.id).write(scene, str(source))).bind(lambda placed, _: routed(placed))
 
 
 def scope_effect_outputs(dispatcher: Dispatcher, scene: bpy.types.Scene, /) -> None:

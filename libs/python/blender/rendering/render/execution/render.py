@@ -1,147 +1,229 @@
-"""Scoped Blender render calls and their native parameters."""
+"""Render any part of a scene and learn which files it wrote."""
 
-from collections.abc import Callable, Generator, Mapping
+from collections.abc import Callable, Generator
 from contextlib import contextmanager, ExitStack
+from contextvars import ContextVar
 from functools import partial
-from typing import ClassVar, Protocol, TYPE_CHECKING, TypeGuard
+from itertools import chain, pairwise
+import os
+from typing import Final, TypeGuard
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, Some
+from expression import Error, Ok
 from expression.collections import seq
+from expression.extra.result import catch
 import msgspec
 
-from rasm.addons.addon import Addon
-from rasm.addons.registration.declarations import Declaration
+from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.evaluation.depsgraph import SceneFrame
-from rasm.datablocks.ids.references import IdName
-from rasm.datablocks.operators import call_operator, OperatorValue
+from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.structs import RnaOwner
 from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.nodes.trees.traversal import nested
-from rasm.rasters.frames import Raster
-from rasm.records.faults import combined, completed, Fault, Outcome, Reason
-from rasm.records.transactions import unwrap
+from rasm.rasters.frames import Rectangle
+from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason
 from rasm.records.traversal import reachable
-from rasm.render.capture.results import RENDER_ORIGINS
-from rasm.render.execution.engines import Tile
-from rasm.render.files.written import animation_files, still_files
-from rasm.render.view_layers.selection import layer_of, solo_uses, used
-from rasm.render_jobs.queues.inventory import Frames
-
-if TYPE_CHECKING:
-    from bpy.stub_internal import rna_enums
+from rasm.render.execution.replay import engined, LayerPasses, PassSource, replaying, ScenePasses
+from rasm.render.files.written import movie_files, native_files, node_files, Written
+from rasm.render.resolution.regions import Framing, RenderRegion
+from rasm.render.view_layers.selection import layer_of, used
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
+type FrameFinished = Callable[[int, tuple[Written, ...]], Outcome[object]]
+
 
 class RenderCall(msgspec.Struct, frozen=True, kw_only=True):
-    """One render of a scene, with the values it holds until it ends.
+    """Part of a scene to render, and what the scene holds until it is done.
 
-    A renderer that prepares images reads the last two fields: `raw` supplies passes by whole scene frame, and `rasters` states the data and camera grids in place of the scene's own framing.
+    Attributes:
+        frames: Frames of the animation, `None` for a still of the current one.
+        write: Whether the scene's own output is written, `None` for what Blender does: an animation as the scene is set, a still not at all. File Output nodes always write.
+        layers: View layers rendered, `None` for those in use.
+        camera: Camera of every frame, `None` for the scene's own and its markers.
+        region: Part of the frame rendered, cropped where the scene says so, `None` for the scene's own.
+        values: Values its data-blocks hold for the render.
+        passes: Finished passes of each scene and frame, which take the place of rendering them.
     """
 
-    animation: bool = False
-    write_still: bool = False
-    layer: Option[str] = NOTHING
-    camera: Option[str] = NOTHING
+    frames: range | tuple[int, ...] | None = None
+    write: bool | None = None
+    layers: tuple[str, ...] | None = None
+    camera: str | None = None
+    region: Rectangle | None = None
     values: tuple[tuple[RnaOwner, Snapshot], ...] = ()
-    frame_start: Option[int] = NOTHING
-    frame_end: Option[int] = NOTHING
-    review: bool = True
-    raw: Callable[[bpy.types.Scene, int], Outcome[Mapping[str, tuple[Tile, ...]]]] | None = None
-    rasters: Option[tuple[Raster, Raster]] = NOTHING
+    passes: PassSource | None = None
 
-    def native_parameters(self) -> dict[str, OperatorValue | None]:
-        """Returns only settings accepted by the native render operators."""
-        return {
-            "animation": self.animation,
-            "write_still": self.write_still,
-            "layer": None if self.animation else self.layer.to_optional(),
-            "frame_start": self.frame_start.to_optional(),
-            "frame_end": self.frame_end.to_optional(),
-        }
-
-    def frames(self, scene: bpy.types.Scene, /) -> Outcome[range]:
-        """Resolves the native inclusive animation range or the current still frame."""
-        match self.animation:
-            case False:
-                return Ok(range(scene.frame_current, scene.frame_current + 1))
-            case True:
-                start, end = self.frame_start.default_value(scene.frame_start), self.frame_end.default_value(scene.frame_end)
-                return Ok(Frames(start=start, end=end, step=scene.frame_step).numbers) if start <= end else Error(Fault.of(Reason.OUTSIDE, scene, (start, end), member="animation frame range"))
-
-    def selected_layer(self, scene: bpy.types.Scene, /) -> Outcome[Option[bpy.types.ViewLayer]]:
-        """Resolves the requested layer against the render scene, absent for a multilayer render."""
-        return self.layer.map(lambda name: layer_of(scene, name).map(Some)).default_value(Ok(NOTHING))
+    def spans(self, scene: bpy.types.Scene, /) -> Outcome[tuple[range | None, ...]]:
+        """Returns the runs of frames Blender renders in one go, `None` for a still, or an `OUTSIDE` fault for a movie of frames at uneven steps."""
+        match self.frames:
+            case None:
+                return Ok((None,))
+            case frames if not frames:
+                return Error(Fault.of(Reason.OUTSIDE, scene, frames, member="at least one frame"))
+            case frames:
+                steps = {after - before for before, after in pairwise(frames)} or {1}
+                even = range(frames[0], frames[-1] + 1, min(steps)) if len(steps) == 1 and min(steps) > 0 else None
+                movie = scene.render.is_movie_format and (scene.render.save_output if self.write is None else self.write)
+                match even:
+                    case range() if movie or self.passes is None:
+                        return Ok((even,))
+                    case None if movie:
+                        return Error(Fault.of(Reason.OUTSIDE, scene, tuple(frames), member="movie frames at one step"))
+                    case _:
+                        return Ok(tuple(range(frame, frame + 1) for frame in frames))
 
 
-class Renderer(Protocol):
-    """Runs render calls, through Blender alone or with images of its own prepared for each frame."""
-
-    @property
-    def prerequisites(self) -> tuple[Declaration, ...]:
-        """Declarations registered before a render runs."""
-        ...
-
-    def prepares(self, addon: Addon, scene: bpy.types.Scene, /) -> Outcome[bool]:
-        """Whether the scene needs work Blender alone leaves out, so a worker rendering it needs this renderer."""
-        ...
-
-    def rendered(self, addon: Addon, scene: bpy.types.Scene, call: RenderCall, /) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
-        """Renders the call and returns Blender's answer."""
-        ...
-
-
-class NativeRenderer(msgspec.Struct, frozen=True):
-    """Renders through Blender alone."""
-
-    prerequisites: ClassVar[tuple[Declaration, ...]] = (RENDER_ORIGINS,)
-
-    @staticmethod
-    def prepares(_addon: Addon, _scene: bpy.types.Scene, /) -> Outcome[bool]:
-        """Needs nothing beyond Blender."""
-        return Ok(False)
-
-    def rendered(self, addon: Addon, scene: bpy.types.Scene, call: RenderCall, /) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
-        """Renders under the native interface lock and collects written output receipts."""
-        if call.raw is not None:
-            return Error(Fault.of(Reason.OUTSIDE, type(self), call.raw, member="a render without supplied passes"))
-        origin = addon.scheduler.captured()
-
-        def answered(_: None) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
-            receipts = (Some(animation_files) if scene.render.save_output else NOTHING) if call.animation else Some(still_files).filter(lambda _: call.write_still)
-            with RENDER_ORIGINS[addon].requested(scene, call.layer, receipts, animation=call.animation, review=call.review, origin=origin) as request:
-                return combined(call_operator(bpy.ops.render.render, call.native_parameters()), request.outcome).map(lambda answer, _: answer)
-
-        with render_scope(scene, call) as ready:
-            return ready.bind(answered)
-
+_RENDERING: Final = ContextVar[frozenset[int]](f"{__name__}_rendering", default=frozenset())
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
+# --- [RENDERS]
+
+
+def render(scene: bpy.types.Scene, call: RenderCall | None = None, /, *, namespace: str, finished: FrameFinished | None = None) -> Outcome[tuple[Written, ...]]:
+    """Renders part of a scene and puts the scene back as it was.
+
+    Args:
+        scene: Scene to render. Scenes its compositor reads render with it and go back to their own frame too.
+        call: Part to render, `None` for a still of the current frame as the scene is set.
+        namespace: Prefix of the custom properties that name the layer and passes of a File Output node, an add-on's `manifest.id` or a script's own.
+        finished: Called with each frame once its last file is on disk and while its picture is in the scene's render slot.
+
+    Returns:
+        Every file the scene's output and its File Output nodes wrote, or the faults of a render, a path or `finished`.
+    """
+    part = call or RenderCall()
+    with render_scope(scene, part) as ready:
+        spans = ready.bind(lambda _: part.spans(scene))
+        run = partial(_rendered, scene, part, namespace, finished)
+        return spans.bind(lambda held: completed(map(run, held)) if part.passes is None else _replayed(scene, part.passes, namespace, held, run)).map(lambda groups: tuple(chain.from_iterable(groups)))
+
+
+def _replayed(
+    scene: bpy.types.Scene, passes: PassSource, namespace: str, spans: tuple[range | None, ...], run: Callable[[range | None], Outcome[tuple[Written, ...]]], /
+) -> Outcome[tuple[tuple[Written, ...], ...]]:
+    sources, held = rendered_scenes(scene), dict[tuple[int, int], ScenePasses]()
+
+    def layer_passes(source: bpy.types.Scene, layer: str) -> Outcome[LayerPasses | None]:
+        found = held.get((scene.frame_current, source.session_uid))
+        return Error(Fault.of(Reason.ABSENT, source, scene.frame_current, member="finished passes")) if found is None else Ok(found.get(layer))
+
+    def supplied(frame: int, source: bpy.types.Scene) -> Outcome[None]:
+        return passes(source, frame).map(lambda found: held.update({(frame, source.session_uid): found}))
+
+    with replaying(namespace, layer_passes) as engine, ExitStack() as scope:
+        sized = accumulated(rendered_as(scope, source, scene) for source in sources)
+
+        def replay(name: str, span: range | None) -> Outcome[tuple[Written, ...]]:
+            held.clear()
+            frames = (scene.frame_current,) if span is None else span
+            return completed(supplied(frame, source) for frame in frames for source in sources).bind(lambda _: engined(sources, name, lambda: run(span)))
+
+        return combined(engine, sized).bind(lambda name, _: completed(replay(name, span) for span in spans))
+
+
+def _rendered(scene: bpy.types.Scene, call: RenderCall, namespace: str, finished: FrameFinished | None, span: range | None, /) -> Outcome[tuple[Written, ...]]:
+    settings, handlers = scene.render, bpy.app.handlers
+    files: list[Written] = []
+    faults: list[Fault] = []
+    before: dict[str, tuple[int, ...] | None] = {}
+
+    def expected() -> Outcome[tuple[Written, ...]]:
+        animation = span is not None
+        native = native_files(scene, animation=animation) if (settings.save_output and not settings.is_movie_format if animation else call.write) else Ok(())
+        return combined(native, node_files(scene, namespace, animation=animation)).map(lambda own, routed: tuple({file.path: file for file in (*own, *routed)}.values()))
+
+    def begun() -> Outcome[None]:
+        return expected().map(lambda wanted: before.update((file.path, _stamp(file.path)) for file in wanted))
+
+    def ended() -> Outcome[object]:
+        def delivered(wanted: tuple[Written, ...]) -> Outcome[object]:
+            written = tuple(file for file in wanted if (stamp := _stamp(file.path)) is not None and stamp != before.get(file.path))
+            files.extend(written)
+            return Ok(None) if finished is None else finished(scene.frame_current, written)
+
+        return expected().bind(delivered)
+
+    def heard(body: Callable[[], Outcome[object]]) -> Callable[..., None]:
+        def called(rendered: bpy.types.Scene, *_: object) -> None:
+            if rendered == scene:
+                faults.extend(bpy_call(body, body).bind(lambda answer: answer).swap().default_value(()))
+
+        return called
+
+    def operated() -> Outcome[tuple[Written, ...]]:
+        ranged = {} if span is None else {"animation": True, "frame_start": span[0], "frame_end": span[-1]}
+        done = call_operator(bpy.ops.render.render, {**ranged, "write_still": span is None and bool(call.write)})
+        movies = movie_files(scene) if span is not None and settings.save_output and settings.is_movie_format else Ok(())
+        return combined(done, movies).bind(lambda _, movie: Error((faults[0], *faults[1:])) if faults else Ok((*files, *movie)))
+
+    with ExitStack() as scope:
+        token = _RENDERING.set(_RENDERING.get() | {scene.session_uid})
+        scope.callback(_RENDERING.reset, token)
+        done = handlers.render_complete if span is None else handlers.render_post
+        for event, body in ((handlers.render_pre, heard(begun)), (done, heard(ended))):
+            event.append(body)
+            scope.callback(event.remove, body)
+        saved = Ok(None) if call.write is None or span is None else write(settings, {"save_output": call.write}, scope=scope)
+        movie = {"frame_start": span[0], "frame_end": span[-1]} if span is not None and settings.is_movie_format else {}
+        stepped = Ok(None) if span is None else write(scene, {**movie, "frame_step": span.step}, scope=scope)
+        return combined(saved, stepped).bind(lambda *_: operated())
+
+
+def _stamp(path: str, /) -> tuple[int, ...] | None:
+    return catch(os.stat, exception=OSError)(path).map(lambda found: (found.st_mtime_ns, found.st_size, found.st_ino)).default_value(None)
+
+
+def rendering(scene: bpy.types.Scene, /) -> bool:
+    """Answers whether a `render` call is under way for a scene, whose caller hears of its frames, so handlers can leave them alone."""
+    return scene.session_uid in _RENDERING.get()
+
+
+# --- [SCOPES]
+
 
 @contextmanager
-def render_scope(scene: bpy.types.Scene, call: RenderCall) -> Generator[Outcome[None]]:
-    """Holds the layer, camera, and values a call asks for under the native interface lock, and returns every scene it renders to its frame and camera."""
+def render_scope(scene: bpy.types.Scene, call: RenderCall, /) -> Generator[Outcome[None]]:
+    """Holds the layers, camera, region and values a call asks for while Blender's interface is locked, then returns every scene it renders to its frame and camera."""
     settings = scene.render
     with ExitStack() as scope, bpy.context.temp_override(scene=scene):
 
-        def entered(layer: Option[bpy.types.ViewLayer]) -> None:
-            seq.iter(partial(SceneFrame.preserve, scope))(rendered_scenes(scene))
-            unwrap(write(settings, {"use_lock_interface": True, "use_single_layer": layer.is_some() or settings.use_single_layer}, scope=scope))
-            seq.iter(lambda entry: unwrap(write(entry[0], {"use": entry[1]}, scope=scope)))(entry for chosen in layer.to_list() for entry in solo_uses(chosen))
+        def layered(chosen: tuple[bpy.types.ViewLayer, ...]) -> Outcome[None]:
             active = bpy.context.view_layer
-            chosen = layer.default_with(lambda: active if active is not None and active.id_data == scene and active.use else next(iter(used(scene)), scene.view_layers[0]))
-            scope.enter_context(bpy.context.temp_override(view_layer=chosen))
+            scope.enter_context(bpy.context.temp_override(view_layer=active if active in chosen else next(iter(chosen), scene.view_layers[0])))
+            uses = accumulated(write(layer, {"use": layer in chosen}, scope=scope) for layer in scene.view_layers)
+            return combined(uses, write(settings, {"use_single_layer": False}, scope=scope)).map(lambda *_: None)
 
-        camera = call.camera.map(lambda name: ((scene, camera_values(scene, name)),)).default_value(())
-        yield completed(values.apply(owner, scope=scope).required(owner) for owner, values in (*camera, *call.values)).bind(lambda _: call.selected_layer(scene)).map(entered)
+        def filmed(name: str) -> Outcome[None]:
+            camera = scene.objects.get(name)
+            if camera is None:
+                return Error(Fault.of(Reason.ABSENT, scene.objects, name, member="camera"))
+            unbound = accumulated(write(marker, {"camera": None}, scope=scope) for marker in scene.timeline_markers)
+            return combined(unbound, write(scene, {"camera": camera}, scope=scope)).map(lambda *_: None)
+
+        def held(_: object) -> Outcome[None]:
+            sources = rendered_scenes(scene)
+            seq.iter(partial(SceneFrame.preserve, scope))(sources)
+            locked = accumulated(write(source.render, {"use_lock_interface": True}, scope=scope) for source in sources)
+            region = Ok(None) if call.region is None else framed_region(scope, settings, call.region)
+            return combined(locked, region, Ok(None) if call.camera is None else filmed(call.camera)).map(lambda *_: None)
+
+        def chosen(_: object) -> Outcome[tuple[bpy.types.ViewLayer, ...]]:
+            alone = bpy.context.view_layer if settings.use_single_layer else None
+            return accumulated(layer_of(scene, name) for name in call.layers) if call.layers is not None else Ok(used(scene) if alone is None else (alone,))
+
+        yield completed(values.apply(owner, scope=scope).required(owner) for owner, values in call.values).bind(chosen).bind(layered).bind(held)
 
 
-def camera_values(scene: bpy.types.Scene, name: str, /) -> Snapshot:
-    """Scene values rendering every frame through one camera, with the timeline's camera markers unbound."""
-    return Snapshot.of(bpy.types.Scene, {"camera": IdName(name=name), **{f"timeline_markers[{index}].camera": None for index in range(len(scene.timeline_markers))}})
+def framed_region(scope: ExitStack, settings: bpy.types.RenderSettings, region: Rectangle, /, *, crop: bool | None = None) -> Outcome[None]:
+    """Renders part of the frame until the scope unwinds, cropped to it where `crop` or else the scene says so."""
+    border = RenderRegion(region=region, crop=settings.use_crop_to_border if crop is None else crop)
+    return write(settings, border.members, scope=scope).map(lambda _: None)
+
+
+# --- [SCENES]
 
 
 def reads_render(node: bpy.types.Node) -> TypeGuard[bpy.types.CompositorNodeRLayers | bpy.types.CompositorNodeCryptomatteV2]:
@@ -163,6 +245,16 @@ def rendered_scenes(scene: bpy.types.Scene) -> tuple[bpy.types.Scene, ...]:
     return tuple(reachable((scene,), read))
 
 
+def rendered_as(scope: ExitStack, source: bpy.types.Scene, scene: bpy.types.Scene, /) -> Outcome[None]:
+    """Gives a scene the size and border of the one whose compositor reads it until the scope unwinds, as Blender does when it renders both."""
+    if source == scene:
+        return Ok(None)
+    framing = Framing.of(scene.render)
+    width, height = framing.size
+    border = framing.extent.members if isinstance(framing.extent, RenderRegion) else {"use_border": False}
+    return write(source.render, {"resolution_x": width, "resolution_y": height, "resolution_percentage": 100, **border}, scope=scope).map(lambda _: None)
+
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["NativeRenderer", "RenderCall", "Renderer", "render_scope"]
+__all__ = ["FrameFinished", "RenderCall", "render", "render_scope", "rendering"]

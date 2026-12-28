@@ -36,7 +36,7 @@ def test_multilayer_receipt_tracks_real_file_and_ignores_muted_outputs(camera_sc
     link = settled(new_link(tree, source.outputs[0], node.inputs[0]))
 
     def receipts() -> tuple[Written, ...]:
-        return settled(node_files(scene, node, scene.frame_current, namespace, Some(False)))
+        return settled(node_files(scene, namespace, animation=False))
 
     link.is_muted = True
     assert not receipts()

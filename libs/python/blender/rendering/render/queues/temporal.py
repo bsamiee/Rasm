@@ -1,13 +1,13 @@
 """Temporal reconstruction settings, source frames, and native pass requirements."""
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable, Mapping
 import copy
-from functools import cached_property, partial
-from itertools import chain
+from functools import cached_property, lru_cache, partial
+from itertools import chain, starmap
 from typing import Annotated
 
 import bpy
-from expression import Error, Ok, option
+from expression import Error, Ok, option, snd
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -21,14 +21,16 @@ from rasm.addons.settings.presets import Preset
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.nodes.trees.traversal import nested
 from rasm.rasters.analysis.temporal import TemporalFrame
-from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.render.cameras.views import view_cameras
+from rasm.render.execution.replay import COLOR_PASS, LayerPasses, MOTION_PASS, PassSource, ScenePasses, Tile
 from rasm.render.paths.templates import OutputPath, ScenePaths
 from rasm.render.queues.plans import JobScope, Plan, ranged, scene_of
+from rasm.render.resolution.regions import Framing
 from rasm.render.view_layers.selection import layer_of, used
 from rasm.render_jobs.outputs import NumberKey
-from rasm.render_jobs.queues.inventory import Frames
+from rasm.render_jobs.queues.inventory import Frames, JobCamera
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -162,6 +164,56 @@ def simulation_caches(scene: bpy.types.Scene, layers: Iterable[bpy.types.ViewLay
     )
 
 
+def reconstructed(
+    passes: PassSource,
+    blend: Callable[[bpy.types.Scene, TemporalFrame, TemporalFrame | None, TemporalFrame | None], Outcome[NDArray[numpy.float32]]],
+    /,
+    *,
+    scene: str,
+    frames: Frames,
+    camera: JobCamera,
+) -> PassSource:
+    """Returns passes whose picture is blended with the frames beside it, none across a camera cut. Other scenes than the named one keep theirs."""
+
+    @lru_cache(maxsize=3)
+    def exposures(source: bpy.types.Scene, frame: int) -> Outcome[tuple[ScenePasses, Mapping[tuple[str, str], TemporalFrame]]]:
+        size = Framing.of(source.render).pixels()
+
+        def exposed(layer: str, held: LayerPasses) -> Outcome[tuple[tuple[tuple[str, str], TemporalFrame], ...]]:
+            return held.whole({COLOR_PASS.name, MOTION_PASS.name}, size).map(
+                lambda views: tuple(((layer, view), TemporalFrame(color=planes[COLOR_PASS], motion=planes[MOTION_PASS])) for view, tile in views.items() for planes in (dict(tile.planes),))
+            )
+
+        return passes(source, frame).bind(lambda found: accumulated(starmap(exposed, found.items())).map(lambda rows: (found, dict(chain.from_iterable(rows)))))
+
+    def blended(
+        source: bpy.types.Scene,
+        center: tuple[ScenePasses, Mapping[tuple[str, str], TemporalFrame]],
+        previous: Mapping[tuple[str, str], TemporalFrame],
+        following: Mapping[tuple[str, str], TemporalFrame],
+    ) -> Outcome[ScenePasses]:
+        found, current = center
+
+        def beauty(place: tuple[str, str], exposure: TemporalFrame) -> Outcome[tuple[str, Tile]]:
+            return blend(source, exposure, previous.get(place), following.get(place)).map(lambda plane: (place[0], Tile(view=place[1], planes=((COLOR_PASS, plane),))))
+
+        def replaced(pictures: tuple[tuple[str, Tile], ...]) -> ScenePasses:
+            def decoded(layer: str, held: LayerPasses, names: Collection[str]) -> Iterable[Outcome[Tile]]:
+                return chain((Ok(tile) for owner, tile in pictures if owner == layer and COLOR_PASS.name in names), held.tiles(set(names) - {COLOR_PASS.name}))
+
+            return {layer: msgspec.structs.replace(held, tiles=partial(decoded, layer, held)) for layer, held in found.items()}
+
+        return accumulated(starmap(beauty, current.items())).map(replaced)
+
+    def read(source: bpy.types.Scene, frame: int) -> Outcome[ScenePasses]:
+        if source.name != scene:
+            return passes(source, frame)
+        beside = accumulated(exposures(source, number).map(snd) if number is not None else Ok({}) for number in frames.neighbors(frame, camera))
+        return combined(exposures(source, frame), beside).bind(lambda center, near: blended(source, center, near[0], near[1]))
+
+    return read
+
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["FollowUp", "FollowUpSettings", "Temporal"]
+__all__ = ["FollowUp", "FollowUpSettings", "Temporal", "reconstructed"]

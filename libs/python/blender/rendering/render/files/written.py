@@ -13,6 +13,7 @@ from expression.collections import Map
 import msgspec
 import OpenImageIO
 
+from rasm.nodes.trees.traversal import nested
 from rasm.rasters.files.buffers import Depth
 from rasm.records.faults import accumulated, Outcome
 from rasm.render.cameras.views import render_views
@@ -25,13 +26,16 @@ from rasm.render_jobs.outputs import Output
 
 
 class Written(msgspec.Struct, frozen=True, kw_only=True):
-    """Path and native encoding of a render output, with layer and pass names when known."""
+    """File a render wrote, how it is stored, and what it holds where that is known.
+
+    `node` names the File Output node that wrote it, `None` for the scene's own output. A node nobody labeled has no `output`.
+    """
 
     path: str
-    output: Output
+    output: Output | None
     format: OutputFormat
-    depth: Depth
     layer: Option[str]
+    node: str | None = None
     channels: Mapping[str, str] = MappingProxyType({})
     passes: Map[str, str] = Map.empty()
     display: Option[OpenImageIO.ROI] = NOTHING
@@ -40,38 +44,24 @@ class Written(msgspec.Struct, frozen=True, kw_only=True):
     save_as_render: bool | None = None
 
     @classmethod
-    def of(
-        cls,
-        path: str,
-        settings: bpy.types.ImageFormatSettings,
-        output: Output,
-        channels: Mapping[str, str],
-        layer: Option[str],
-        passes: Map[str, str],
-        *,
-        view: Option[str] = NOTHING,
-        views: tuple[str, ...] = (),
-        save_as_render: bool | None = None,
-    ) -> Option[Self]:
-        """Record one written file with its configured encoding and pass labels."""
-        written = OutputFormat.stored(settings)
-        return option.of_optional(written.depth).map(
-            lambda depth: cls(
-                path=path, output=output, format=written, depth=depth, layer=layer, channels=channels, passes=passes, view=view, views=tuple(view.to_list()) or views, save_as_render=save_as_render
-            )
-        )
-
-    @classmethod
     def scene(cls, scene: bpy.types.Scene, paths: tuple[tuple[Path, Option[str]], ...]) -> tuple[Self, ...]:
         """Record caller-owned paths for the scene's output format."""
         views = tuple(camera.name for camera in render_views(scene.render))
         settings = scene.render.image_settings
         return tuple(
-            cls(path=str(path), output=Output.PREVIEW, format=form, depth=depth, layer=NOTHING, view=view, views=tuple(view.to_list()) or views, save_as_render=True)
+            cls(path=str(path), output=Output.PREVIEW, format=form, layer=NOTHING, view=view, views=tuple(view.to_list()) or views, save_as_render=True)
             for form in (OutputFormat.stored(settings),)
-            for depth in option.of_optional(form.depth).to_list()
             for path, view in paths
         )
+
+    @property
+    def depth(self) -> Depth | None:
+        """Storage of a channel, `None` for a movie."""
+        return self.format.depth
+
+    def placed(self, folder: str, /) -> Self:
+        """Returns the file where it belongs, out of a folder of this name it was written aside to."""
+        return msgspec.structs.replace(self, path=str(Path(*(part for part in Path(self.path).parts if part != folder))))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -84,60 +74,74 @@ def _scene_files(scene: bpy.types.Scene, path: str | Path) -> tuple[Written, ...
     return Written.scene(scene, tuple((Path(path_suffix(str(path), view.map(lambda camera: camera.file_suffix).default_value(""))), view.map(lambda camera: camera.name)) for view in views))
 
 
-def animation_files(scene: bpy.types.Scene) -> Outcome[tuple[Written, ...]]:
-    """Record independently written views of the current animation frame."""
+def native_files(scene: bpy.types.Scene, *, animation: bool, frame: int | None = None) -> Outcome[tuple[Written, ...]]:
+    """Returns the files the scene's own output writes for a frame, the current one unless given, one per camera view where it splits them."""
     render = scene.render
-    return Ok(()) if render.is_movie_format else frame_file(render, scene.frame_current).map(partial(_scene_files, scene))
+    path = (
+        frame_file(render, scene.frame_current if frame is None else frame)
+        if animation
+        else image_path(scene, render.filepath, render.file_extension, NOTHING, use_extension=render.use_file_extension)
+    )
+    return path.map(partial(_scene_files, scene))
 
 
-def still_files(scene: bpy.types.Scene) -> Outcome[tuple[Written, ...]]:
-    """Record independently written views of a still render."""
-    render = scene.render
-    return image_path(scene, render.filepath, render.file_extension, NOTHING, use_extension=render.use_file_extension).map(partial(_scene_files, scene))
+def movie_files(scene: bpy.types.Scene) -> Outcome[tuple[Written, ...]]:
+    """Returns the movies the scene's own output writes over its frame range, one per camera view where it splits them."""
+    return accumulated(
+        frame_file(scene.render, scene.frame_start, view=view).map(lambda path, view=view: Written.scene(scene, ((path, view.map(lambda camera: camera.name)),))) for view in frame_views(scene.render)
+    ).map(lambda groups: tuple(chain.from_iterable(groups)))
 
 
-def node_files(scene: bpy.types.Scene, live: bpy.types.CompositorNodeOutputFile, frame: int, namespace: str, animation: Option[bool]) -> Outcome[tuple[Written, ...]]:
-    """Record outputs of a linked, unmuted File Output node using the effective format per file."""
+def node_files(scene: bpy.types.Scene, namespace: str, *, animation: bool) -> Outcome[tuple[Written, ...]]:
+    """Returns the files every linked, unmuted File Output node of a scene's render effects writes for the current frame, with the layer and passes that `namespace` labels them by."""
+    groups = (effect.node_group for effect in scene.compositor_effects if effect.enable_for_render and effect.node_group is not None) if scene.render.use_compositing else ()
+    nodes = (node for tree in nested(groups, muted=False) for node in tree.nodes if isinstance(node, bpy.types.CompositorNodeOutputFile))
+    return accumulated(_node_files(scene, node, namespace, animation=animation) for node in nodes).map(lambda groups: tuple(chain.from_iterable(groups)))
+
+
+def _node_files(scene: bpy.types.Scene, live: bpy.types.CompositorNodeOutputFile, namespace: str, *, animation: bool) -> Outcome[tuple[Written, ...]]:
     cameras = render_views(scene.render)
     views = tuple(camera.name for camera in cameras)
 
-    def written_at(labels: FileLabels, item: Option[bpy.types.NodeCompositorFileOutputItem], passes: Map[str, str]) -> Outcome[tuple[Written, ...]]:
-        owner = file_format_owner(live, item.to_optional())
+    def written_at(labels: FileLabels | None, item: bpy.types.NodeCompositorFileOutputItem | None, passes: Map[str, str]) -> Outcome[tuple[Written, ...]]:
+        owner = file_format_owner(live, item)
         settings = owner.format
-        pass_file = item.is_none() or (settings.file_format == "OPEN_EXR" and (settings.views_format != "STEREO_3D" or len(cameras) != 2))
-        individual = settings.views_format == "INDIVIDUAL" or (item.is_none() and settings.views_format != "MULTIVIEW")
+        pass_file = item is None or (settings.file_format == "OPEN_EXR" and (settings.views_format != "STEREO_3D" or len(cameras) != 2))
+        individual = settings.views_format == "INDIVIDUAL" or (item is None and settings.views_format != "MULTIVIEW")
 
-        def receipt(view: Option[bpy.types.SceneRenderView], path: Path) -> Option[Written]:
+        def file(view: Option[bpy.types.SceneRenderView], path: Path) -> Written:
             suffix = view.map(lambda camera: camera.file_suffix).default_value("") if not pass_file else ""
-            return Written.of(
-                path_suffix(str(path), suffix),
-                settings,
-                labels.output,
-                labels.channels,
-                Some(labels.layer),
-                passes,
-                view=view.map(lambda camera: camera.name),
-                views=views,
+            named = view.map(lambda camera: camera.name)
+            return Written(
+                path=path_suffix(str(path), suffix),
+                output=None if labels is None else labels.output,
+                format=OutputFormat.stored(settings),
+                layer=NOTHING if labels is None else Some(labels.layer),
+                node=live.name,
+                channels=MappingProxyType({}) if labels is None else labels.channels,
+                passes=passes,
+                view=named,
+                views=tuple(named.to_list()) or views,
                 save_as_render=pass_file or owner.save_as_render,
             )
 
         return accumulated(
-            file_output_path(scene, live, frame, animation=animation, item=item, view=view if pass_file else NOTHING).map(partial(receipt, view))
+            file_output_path(scene, live, scene.frame_current, animation=Some(animation), item=option.of_optional(item), view=view if pass_file else NOTHING).map(partial(file, view))
             for view in frame_views(scene.render, individual=individual)
-        ).map(lambda files: tuple(file for result in files for file in result.to_list()))
+        )
 
     def files(held: tuple[FileLabels | None, tuple[tuple[bpy.types.NodeCompositorFileOutputItem, str], ...]]) -> Outcome[tuple[Written, ...]]:
         match held:
-            case (None, _) | (_, ()):
+            case _, ():
                 return Ok(())
             case labels, items if live.format.file_format == "OPEN_EXR_MULTILAYER":
-                return written_at(labels, NOTHING, Map.of_seq((item.name, name) for item, name in items))
+                return written_at(labels, None, Map.of_seq((item.name, name) for item, name in items))
             case labels, items:
-                return accumulated(written_at(labels, Some(item), Map.of_seq((("", name),))) for item, name in items).map(lambda groups: tuple(chain.from_iterable(groups)))
+                return accumulated(written_at(labels, item, Map.of_seq((("", name),))) for item, name in items).map(lambda groups: tuple(chain.from_iterable(groups)))
 
     return FileItems.read(live, namespace).bind(files)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Written", "animation_files", "node_files", "still_files"]
+__all__ = ["Written", "movie_files", "native_files", "node_files"]

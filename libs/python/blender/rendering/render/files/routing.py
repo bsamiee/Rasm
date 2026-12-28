@@ -4,7 +4,6 @@ from collections.abc import Callable, Generator
 from contextlib import contextmanager, ExitStack
 import datetime
 import functools
-import itertools
 from typing import ClassVar, Final
 
 import bpy
@@ -39,7 +38,6 @@ from rasm.nodes.interfaces.panels import Interface
 from rasm.nodes.interfaces.sockets import Socket
 from rasm.nodes.trees.keys import KeyedTree
 from rasm.nodes.trees.reconciliation import reconcile_tree
-from rasm.nodes.trees.traversal import nested
 from rasm.rasters.sampling.noise import rng
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
@@ -49,7 +47,6 @@ from rasm.records.names import label
 from rasm.records.transactions import commit
 from rasm.render.files.passes import file_nodes, FileSocket, FileSplit, ROUTING, Routing, sources
 from rasm.render.files.render_layers import render_layer, render_layers
-from rasm.render.files.written import node_files, Written
 from rasm.render.paths.templates import OutputPath, Pathed, ScenePaths, today
 from rasm.render.view_layers.cryptomatte import named_entities, Recolor, Recoloring
 from rasm.render.view_layers.passes import add_used_passes, CryptomatteKind, Derived, EMISSION, enable_passes, ENVIRONMENT, Family, LightSlot, lobe_group, OCCLUSION, PassFlags
@@ -138,7 +135,7 @@ class PassRouting(msgspec.Struct, frozen=True, kw_only=True):
 
         return render_layers(scene, keys, frame, held.values()).bind(lambda frames: grouped(tuple(frames[name] for name in keys)))
 
-    def reconciled(self, scene: bpy.types.Scene, context: bpy.types.Context, path: Outcome[OutputPath]) -> Outcome[bool]:
+    def reconciled(self, scene: bpy.types.Scene, path: Outcome[OutputPath]) -> Outcome[bool]:
         """Reconciles native passes, AOVs, light groups, and File Output nodes against the same layer declarations."""
         flags = PassFlags.of()
         held = self.held(scene)
@@ -166,18 +163,18 @@ class PassRouting(msgspec.Struct, frozen=True, kw_only=True):
 
     def placed(self, scene: bpy.types.Scene, path: OutputPath) -> Outcome[OutputPath]:
         """Stores path as the scene's render path, then reconciles routing to it."""
-        return self.pathed.placed(scene, path).bind(lambda _: self.reconciled(scene, bpy.context, Ok(path))).map(lambda _: path)
+        return self.pathed.placed(scene, path).bind(lambda _: self.reconciled(scene, Ok(path))).map(lambda _: path)
 
     def refreshed(self, context: bpy.types.Context, day: datetime.date) -> Outcome[None]:
         """Reconciles every editable scene with stored layer routing at `day`, owned runtime scenes skipped."""
 
         def refresh(scene: bpy.types.Scene) -> Outcome[bool]:
-            return self.reconciled(scene, context, self.pathed.path(scene, day))
+            return self.reconciled(scene, self.pathed.path(scene, day))
 
         return context_member(context, bpy.types.BlendData).bind(
-            lambda data: accumulated(
-                refresh(scene) for scene in data.scenes if scene.is_editable if not scene.is_runtime_data if any(self.routing.stored(layer) for layer in scene.view_layers)
-            ).map(lambda _: None)
+            lambda data: accumulated(refresh(scene) for scene in data.scenes if scene.is_editable if not scene.is_runtime_data if any(self.routing.stored(layer) for layer in scene.view_layers)).map(
+                lambda _: None
+            )
         )
 
     def watched(self, body: Callable[[], Outcome[None]]) -> tuple[Subscription, ...]:
@@ -197,11 +194,11 @@ class PassRouting(msgspec.Struct, frozen=True, kw_only=True):
         common = frozenset({EMISSION, ENVIRONMENT})
         shadows = frozenset(flag for _, flag in flags.every if flag.prop.identifier in {"use_pass_transparent", "use_pass_shadow"})
         recipes = (
-            ("lightray_rebuild", common | flags.lobes, (), (Derived.DIRECT_LIGHT, Derived.INDIRECT_LIGHT)),
-            ("material_rebuild", common | flags.lobes, tuple(Family), ()),
-            ("multipass_breakdown", common | flags.lobes, (), ()),
-            ("eevee_material_rebuild", common | eevee, tuple(Family), ()),
-            ("eevee_multipass", common | eevee | shadows | {OCCLUSION}, (), ()),
+            ("Light Ray Rebuild", common | flags.lobes, (), (Derived.DIRECT_LIGHT, Derived.INDIRECT_LIGHT)),
+            ("Material Rebuild", common | flags.lobes, tuple(Family), ()),
+            ("Multipass Breakdown", common | flags.lobes, (), ()),
+            ("EEVEE Material Rebuild", common | eevee, tuple(Family), ()),
+            ("EEVEE Multipass", common | eevee | shadows | {OCCLUSION}, (), ()),
         )
 
         def stock(enabled: frozenset[Descriptor], totals: tuple[Family, ...], derived: tuple[Derived, ...]) -> PassPreset:
@@ -237,17 +234,6 @@ class RoutingRow(msgspec.Struct, frozen=True):
         return combined(ROUTING.bound(addon), ScenePaths().bound(addon), LAYER_TAG.bound(addon), lobe_group()).map(
             lambda routing, pathed, layers, lobe: PassRouting(addon=addon, routing=routing, pathed=pathed, layers=layers, lobe=lobe)
         )
-
-    def written(self, scene: bpy.types.Scene, frame: int, addon: Addon, animation: Option[bool]) -> Outcome[tuple[Written, ...]]:
-        """Reads producing File Output nodes, their native formats, and the labels recorded when routing was authored."""
-        trees = (effect.node_group for effect in scene.compositor_effects if effect.enable_for_render and effect.node_group is not None) if scene.render.use_compositing else ()
-        return accumulated(
-            node_files(scene, node, frame, addon.manifest.id, animation)
-            for tree in nested(trees, muted=False)
-            if self.ownership.tag(addon.manifest.id, tree).is_some()
-            for node in KeyedTree.of(tree, addon.manifest.id).nodes.values()
-            if isinstance(node, bpy.types.CompositorNodeOutputFile) and not node.mute
-        ).map(lambda groups: tuple(itertools.chain.from_iterable(groups)))
 
     @staticmethod
     def commands(addon: Addon) -> tuple[Operator | Operator[Recoloring] | Operator[bpy.types.PropertyGroup], ...]:
@@ -343,9 +329,7 @@ def unlisted(addon: Addon, context: bpy.types.Context) -> Outcome[tuple[FileSock
 def passes_update(call: Call) -> Outcome[OperatorResult]:
     """Reconcile scene pass routing and File Output nodes."""
     return (
-        combined(RoutingRow.bound(call.addon), context_member(call.context, bpy.types.Scene))
-        .bind(lambda row, scene: row.reconciled(scene, call.context, row.pathed.path(scene, today())))
-        .map(lambda _: Finished())
+        combined(RoutingRow.bound(call.addon), context_member(call.context, bpy.types.Scene)).bind(lambda row, scene: row.reconciled(scene, row.pathed.path(scene, today()))).map(lambda _: Finished())
     )
 
 
