@@ -392,12 +392,12 @@ struct Latewood_band {
 
     auto at(const float place) const -> float { return onset.integral(metal::fract(place)).z; }
 
-    auto averaged(const Dual<2> phase, const Dual<2> resolved) const -> Dual<2> {
+    auto averaged(const Dual<2> phase, const bool resolved) const -> Dual<2> {
         const auto banded = [&] {
             const Repeated<Profile<Step_shape>> years{{onset}};
             const auto whole = years.whole();
             const Dual<2> mean = share + Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), whole.variance) + unresolved_slopes(phase, whole.slope_variance);
-            return resolved.value > 0.0F ? mix(mean, years(phase), resolved) : mean;
+            return resolved ? years(phase) : mean;
         };
         return share.value > 0.0F && share.value < 1.0F ? banded() : share;
     }
@@ -756,7 +756,8 @@ template <typename Present>
         const auto gathered = [&]() __attribute__((always_inline)) {
             const Surface_location place = at.location();
             const float3 extent(run > 0.0F ? run : straight, float2(pitch()));
-            const Shot_noise number = shot_noise(place.point, metal::float2x3(place.dx, place.dy), metal::float2x2(0.0F), extent, safe_div(1.0F, occupied.value), branch(field, 2U));
+            const Shot_noise number =
+                shot_noise(place.point, metal::float2x3(place.dx, place.dy), metal::float2x2(0.0F), extent, safe_div(1.0F, occupied.value), branch(field, 2U), weave * extent.y / extent.x);
             return mean(occupied, metal::length(facing)) * (number.share * (1.0F - resolved));
         };
         const Lumen_sample even = resolved.value < 1.0F ? gathered() : Lumen_sample{};
@@ -790,7 +791,7 @@ static inline auto rays_cut(const material_rays set, const Grain_point& at, cons
         const Dual<2> around = across ? turn(at.through * side, -at.across * side) : turn(at.across, at.through);
         const Dual<2> radius = length(at.across, at.through);
         const Dual<2> width = max(length(gradient(around.without_unresolved_variance())) * math_tau * radius, FLT_EPSILON * pitch);
-        const Dual<2> crowded = max(width / pitch, length(gradient(at.along.without_unresolved_variance())) / set.height);
+        const Dual<2> crowded = max(width / set.pitch, length(gradient(at.along.without_unresolved_variance())) / set.height);
         const Dual<2> seen = frequency_clamp(0.5F * crowded);
         const Dual<2> mean = set.share();
         const Dual<2> doublings = M_LOG2E_F * log(max(radius.without_unresolved_variance() / pitch, 1.0F));
@@ -919,8 +920,8 @@ inline auto material_fibers::sample_mottle(const Surface_location& at, const uin
         return composed<3>(max(-point.across / max(length(point.across, point.through), wood.ring), 0.0F) * year.grade[2], cut.point) * stem.reaction;
     };
     const Dual<2> share = saturate(stem.reaction > 0.0F ? usual + leaning() : usual);
-    const Dual<2> resolved = composed<3>(year.resolved, cut.point);
-    const Dual<2> width = resolved.value > 0.0F ? composed<3>(year.thickness, cut.point) : Dual<2>(years.rhythm.thickness * wood.ring * broader);
+    const bool resolved = year.resolved.value > 0.0F;
+    const Dual<2> width = resolved ? composed<3>(year.thickness, cut.point) : Dual<2>(years.rhythm.thickness * wood.ring * broader);
     const Dual<2> center = composed<3>(year.place, cut.point);
     const Dual<2> offset = stray / width;
     const float scale = 1.0F / (width.value * width.value);
@@ -928,7 +929,7 @@ inline auto material_fibers::sample_mottle(const Surface_location& at, const uin
     const Dual<2> phase =
         with<&Dual<2>::variance>(center + offset - metal::floor(center.value + offset.value), center.variance + spread + width.variance * scale * (spread + offset.value * offset.value));
     const Latewood_band rows = Latewood_band::of(wood.rows > 0.0F ? saturate(1.0F - wood.zone() / width) : wood.latewood_vessels.diameter > 0.0F ? share : Dual<2>(), wood.onset);
-    return {phase.value, width.value, resolved.value > 0.0F, rows, rows.averaged(phase, resolved), Latewood_band::of(share, wood.onset).averaged(phase, resolved), share, year.grade.value()};
+    return {phase.value, width.value, resolved, rows, rows.averaged(phase, resolved), Latewood_band::of(share, wood.onset).averaged(phase, resolved), share, year.grade.value()};
 }
 
 // --- [PIGMENTATION]
@@ -1053,7 +1054,15 @@ inline auto material_log_stain::reached(const Grain_point& at, const float radiu
         const float gain = 1.0F + lean * lean;
         const float3 heading = safe_normalize(grained + lean * metal::cross(outward, grained));
         const Grain_point wound = wood.interlock > 0.0F || lean != 0.0F ? straight.wound(angle.mapped(lean, gain, 2.0F * lean * gain), metal::max(fibers.bundle, wood.ring)) : straight;
-        const Dual<2> bundle = self_affine(wound.coordinates(), float3(fibers.length, fibers.bundle, fibers.bundle), fibers.hurst, branch(branch(body, 10U), 2U)).height;
+        const float3 extent(fibers.length, fibers.bundle, fibers.bundle);
+        const uint strands = branch(body, 10U);
+        const Dual<2> fine = self_affine(wound.coordinates(), extent, fibers.hurst, branch(strands, 2U)).height;
+        const auto gathered = [&] {
+            const Surface_location place = wound.location();
+            const Shot_noise count = shot_noise(place.point, metal::float2x3(place.dx, place.dy), metal::float2x2(0.0F), extent, fine.variance, branch(strands, 3U), fibers.fray / fibers.length);
+            return with<&Dual<2>::value, &Dual<2>::variance>(fine, fine.value + (count.share - 1.0F), metal::fdim(fine.variance, count.variance));
+        };
+        const Dual<2> bundle = fine.variance > 0.0F ? gathered() : fine;
         const Growth_ring_sample year = sample_growth_ring(wood, stem, point, bundle * fibers.fray, cut, branch(tree, 11U));
         const float cloud = fibers.sample_mottle(straight.location(), branch(body, 15U));
         const float ripe = shape_coverage(straight.growth - (stem.radius - wood.living) + cloud * wood.ring, wood.ring).value;
