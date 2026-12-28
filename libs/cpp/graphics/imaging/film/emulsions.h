@@ -118,8 +118,8 @@ typedef struct imaging_film {
     shading_texture_table table MEANING("Output of imaging_film_table");
 } imaging_film;
 
-static_assert(sizeof(imaging_film_development) == 52U && sizeof(imaging_film_stage) == 3336U && sizeof(imaging_film_printing) == 28U && sizeof(imaging_film_projection) == 108U);
-static_assert(sizeof(imaging_film_process) == 6880U && alignof(imaging_film_process) == 4U);
+static_assert(sizeof(imaging_film_development) == 52U && sizeof(imaging_film_stage) == 3340U && sizeof(imaging_film_printing) == 28U && sizeof(imaging_film_projection) == 108U);
+static_assert(sizeof(imaging_film_process) == 6888U && alignof(imaging_film_process) == 4U);
 static_assert(sizeof(imaging_film_spread) == 28U && sizeof(imaging_film_halo) == 24U && sizeof(imaging_film_exposure) == 16U && sizeof(imaging_film_finish) == 4U && sizeof(imaging_film) == 8U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -200,14 +200,17 @@ auto developed(Plan& plan, const Exposed_strip& film, Resource light) -> Resourc
 }
 
 auto widest_cloud(const imaging_film_granularity& crystals) -> float {
-    const auto heaviest = [](const imaging_film_layer_crystals& layer) static { return std::ranges::max(layer.speeds, {}, &imaging_film_population::mass).mass; };
+    const auto heaviest = [&](const imaging_film_layer_crystals& layer) {
+        const auto masses = imaging_film_cloud_masses(layer, crystals.cloud_spread);
+        return std::max({masses.x, masses.y, masses.z});
+    };
     return imaging_film_cloud_radius(std::ranges::max(crystals.layers | std::views::transform(heaviest)), crystals.cloud_density);
 }
 
 auto dyed(Plan& plan, const Exposed_strip& film, const scheduling_resource& output, Resource image) -> Resource {
     const auto& amount = film.strip.grain;
     const imaging_film_grain grain{.frame = film.frame, .amount = amount, .crystals = imaging_film_crystals_of(film.stage)};
-    const auto end = texels(imaging_film_spread_end(widest_cloud(grain.crystals.developed), 1.0F) / film.frame.pixel);
+    const auto end = texels(imaging_film_spread_end(widest_cloud(grain.crystals.developed) / film.frame.pixel, 1.0F));
     const std::array planes{film.image, film.image, film.image};
     const auto spread = [&] {
         const auto crystals = plan.run({.function = "imaging_film_grain"}, planes, {.resources = {image}, .records = {Record{grain}}, .reach = {Reach{}}});

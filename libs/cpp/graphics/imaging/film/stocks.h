@@ -62,6 +62,7 @@ typedef struct SUBJECT(pattern) imaging_film_granularity {
     imaging_film_layer_crystals layers MEANING("Crystals of each layer")[imaging_film_layer_limit];
     float size_spread PARAMETER(parameter_unit_one, 0.0F, 1.5F, "Deviation of the logarithm of crystal area among crystals of one speed");
     float cloud_density PARAMETER(parameter_unit_one, 0.0005F, 4.0F, "Density at the center of one dye cloud, which sets its radius. Copies leave wide and thin ones") USUAL(0.02F, 1.0F);
+    float cloud_spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Variance of dye cloud area divided by the squared mean for each speed. 0 gives one size, 1 an exponential distribution");
 } imaging_film_granularity;
 
 typedef struct SUBJECT(light) imaging_film_halation {
@@ -114,19 +115,20 @@ typedef struct SUBJECT(tone) imaging_film_stock {
 } imaging_film_stock;
 
 static_assert(sizeof(imaging_film_spectrum) == 336U && sizeof(imaging_film_characteristic) == 20U && sizeof(imaging_film_population) == 8U && sizeof(imaging_film_layer) == 400U);
-static_assert(sizeof(imaging_film_granularity) == 120U && sizeof(imaging_film_halation) == 28U && sizeof(imaging_film_support) == 340U && sizeof(imaging_film_developer) == 28U
+static_assert(sizeof(imaging_film_granularity) == 124U && sizeof(imaging_film_halation) == 28U && sizeof(imaging_film_support) == 340U && sizeof(imaging_film_developer) == 28U
               && sizeof(imaging_film_evidence) == 32U);
-static_assert(sizeof(imaging_film_stock) == 3180U && alignof(imaging_film_stock) == 4U);
+static_assert(sizeof(imaging_film_stock) == 3184U && alignof(imaging_film_stock) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline float imaging_film_dye_depth(const imaging_film_stock stock, const packed_float4 formed) {
+[[gnu::always_inline]] static inline float imaging_film_dye_depth(const imaging_film_stock stock, const packed_float4 formed) {
     const float whole = formed.x + formed.y + formed.z + formed.w;
     const float summed = formed.x * stock.layers[0].depth + formed.y * stock.layers[1].depth + formed.z * stock.layers[2].depth + formed.w * stock.layers[3].depth;
     return whole > 0.0F ? summed / whole : stock.layers[0].depth;
 }
 
-MEANING("Depth in um of the underside of the layers that form each dye, as a scratch meets them") static inline packed_float3 imaging_film_dye_depths(const imaging_film_stock stock) {
+MEANING("Depth in um of the underside of the layers that form each dye, as a scratch meets them") [[gnu::always_inline]] static inline packed_float3 imaging_film_dye_depths(
+    const imaging_film_stock stock) {
     const packed_float4 first = {stock.layers[0].dyes.x, stock.layers[1].dyes.x, stock.layers[2].dyes.x, stock.layers[3].dyes.x};
     const packed_float4 second = {stock.layers[0].dyes.y, stock.layers[1].dyes.y, stock.layers[2].dyes.y, stock.layers[3].dyes.y};
     const packed_float4 third = {stock.layers[0].dyes.z, stock.layers[1].dyes.z, stock.layers[2].dyes.z, stock.layers[3].dyes.z};
