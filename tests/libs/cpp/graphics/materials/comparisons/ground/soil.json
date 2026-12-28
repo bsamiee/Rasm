@@ -4,22 +4,37 @@
         "reference": "Mud Cracked Dry 03_Poly Haven",
         "width": 1.5,
         "formed": [
-            { "stage": "material_bed", "base": "silt", "fines": { "body": { "color": [0.644, 0.409, 0.247] }, "pitch": 0.023, "speckle": 0.068, "relief": 0.00015, "mottle": 0.054 } },
+            { "stage": "material_bed", "base": "silt", "fines": { "body": { "color": [0.644, 0.409, 0.247] }, "pitch": 0.011, "speckle": 0.14, "relief": 0.00032, "mottle": 0.054 } },
             {
                 "stage": "material_shrinkage",
                 "base": "mud",
-                "depth": 0.0195,
-                "loss": 0.061,
+                "depth": 0.022,
+                "loss": 0.086,
                 "cycles": 19,
-                "curl": 0.79,
+                "curl": 0.59,
                 "pattern": {
-                    "network": { "seed": 89, "walls": { "amplitude": 0.023, "wavelength": 1.42, "hurst": 0.79, "finest": 0.048 }, "maturity": 0.92, "attitude": { "strike": 0.64 }, "bend": 0.34, "turn": 1.2, "spread": 0.88, "division": 0.81, "coarsening": 1.45, "aperture_spread": 0.48 },
-                    "motion": { "rise": 0.0039, "tilt": 0.031 },
-                    "filling": { "body": { "color": [0.344, 0.219, 0.111] }, "open": 0.82, "batter": 0.12 }
+                    "network": {
+                        "seed": 89,
+                        "walls": { "amplitude": 0.036, "wavelength": 0.85, "hurst": 0.52, "finest": 0.027 },
+                        "maturity": 1,
+                        "attitude": { "strike": 0.64 },
+                        "bend": 0.34,
+                        "turn": 1.2,
+                        "spread": 0.95,
+                        "division": 0.11,
+                        "coarsening": 0,
+                        "aperture_spread": 0.38,
+                        "spacing": 1.17,
+                        "length": 1.24,
+                        "rounding": 0.083
+                    },
+                    "motion": { "rise": 0.0027, "tilt": 0.017 },
+                    "filling": { "body": { "color": [0.344, 0.219, 0.111] }, "open": 0.82, "batter": 0.12, "margin": { "color": [0.548, 0.343, 0.196] }, "margin_width": 0.0017, "opacity": 0.86 },
+                    "chips": { "size": 0.008, "share": 0.44, "gathering": 0.007 }
                 },
                 "loosened": 2.25
             },
-            { "stage": "material_shrinkage", "base": "skin", "loss": 0.024, "drying": 0.71 }
+            { "stage": "material_shrinkage", "base": "skin", "loss": 0.024, "drying": 0.71, "pattern": { "filling": { "margin": { "color": [0.548, 0.343, 0.196] }, "margin_width": 0.0004, "opacity": 0.39 } } }
         ]
     },
     {
@@ -52,14 +67,29 @@
             {
                 "stage": "material_shrinkage",
                 "base": "mud",
-                "depth": 0.014,
-                "loss": 0.028,
+                "depth": 0.016,
+                "loss": 0.021,
                 "cycles": 9,
                 "curl": 0.19,
                 "pattern": {
-                    "network": { "seed": 10, "walls": { "amplitude": 0.023, "wavelength": 1.42, "hurst": 0.79, "finest": 0.048 }, "maturity": 0.92, "attitude": { "strike": 0.64 }, "bend": 0.34, "turn": 1.2, "spread": 0.88, "division": 0.81, "coarsening": 1.45, "aperture_spread": 0.48 },
+                    "network": {
+                        "seed": 10,
+                        "walls": { "amplitude": 0.046, "wavelength": 0.85, "hurst": 0.52, "finest": 0.027 },
+                        "maturity": 1,
+                        "attitude": { "strike": 0.64 },
+                        "bend": 0.34,
+                        "turn": 1.2,
+                        "spread": 0.95,
+                        "division": 0.11,
+                        "coarsening": 0,
+                        "aperture_spread": 0.61,
+                        "spacing": 1.17,
+                        "length": 1.24,
+                        "rounding": 0.083
+                    },
                     "motion": { "rise": 0.00052, "tilt": 0.0046 },
-                    "filling": { "body": { "color": [0.081, 0.044, 0.022] }, "open": 0.13 }
+                    "filling": { "body": { "color": [0.081, 0.044, 0.022] }, "open": 0.13, "margin": { "color": [0.047, 0.025, 0.016] }, "margin_width": 0.00076, "opacity": 0.59 },
+                    "chips": { "size": 0.002, "share": 0.26, "gathering": 0.002 }
                 },
                 "drying": 0.36
             },
@@ -71,18 +101,33 @@
         "reference": "Cracked Clay Playa Dry Lakebed Ground_12355_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_bed", "base": "playa_silt", "fines": { "body": { "color": [0.259, 0.188, 0.152] }, "speckle": 0.24, "relief": 0.00064, "pitch": 0.012, "mottle": 0.164 } },
+            { "stage": "material_bed", "base": "playa_silt", "fines": { "body": { "color": [0.259, 0.188, 0.152] }, "speckle": 0.135, "relief": 0.00035, "pitch": 0.008, "mottle": 0.078 } },
             {
                 "stage": "material_shrinkage",
                 "base": "lake_bed",
-                "depth": 0.021,
-                "loss": 0.02,
+                "depth": 0.024,
+                "loss": 0.017,
                 "cycles": 24,
                 "curl": 0.19,
                 "pattern": {
-                    "network": { "seed": 7, "walls": { "amplitude": 0.023, "wavelength": 1.42, "hurst": 0.79, "finest": 0.048 }, "maturity": 0.92, "attitude": { "strike": 0.64 }, "bend": 0.34, "turn": 1.2, "spread": 0.88, "division": 0.81, "coarsening": 1.45, "aperture_spread": 0.48 },
+                    "network": {
+                        "seed": 7,
+                        "walls": { "amplitude": 0.046, "wavelength": 0.85, "hurst": 0.52, "finest": 0.027 },
+                        "maturity": 1,
+                        "attitude": { "strike": 0.64 },
+                        "bend": 0.34,
+                        "turn": 1.2,
+                        "spread": 0.95,
+                        "division": 0.11,
+                        "coarsening": 0,
+                        "aperture_spread": 0.61,
+                        "spacing": 1.17,
+                        "length": 1.24,
+                        "rounding": 0.083
+                    },
                     "motion": { "rise": 0.00052, "tilt": 0.0046 },
-                    "filling": { "body": { "color": [0.078, 0.044, 0.027] }, "open": 0.29 }
+                    "filling": { "body": { "color": [0.078, 0.044, 0.027] }, "open": 0.46, "margin": { "color": [0.17, 0.119, 0.083] }, "margin_width": 0.00076, "opacity": 0.59 },
+                    "chips": { "size": 0.002, "share": 0.26, "gathering": 0.002 }
                 }
             }
         ]
