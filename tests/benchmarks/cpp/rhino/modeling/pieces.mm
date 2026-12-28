@@ -15,7 +15,7 @@
 #include <utility>
 #include <vector>
 
-#include "bench/oracle.hpp"
+#include "bench/results.hpp"
 #include "bench/runner.hpp"
 #include "rhino/buffers.h"
 #include "rhino/errors.h"
@@ -95,14 +95,14 @@ auto across_pieces(benchmark::State& state, const std::invocable<std::size_t> au
         rhino_mesh_boolean_outcome outcome{};
         return rhino_mesh_boolean_create(&request, &outcome, receiver, {}, {});
     };
-    verify_oracle(state, rhino_status_done, across_pieces(state, cut));
+    verify(state, rhino_status_done, across_pieces(state, cut));
     const auto remaining = 7.0 / 8.0 * brick.x * brick.y * brick.z;
     const auto whole = std::ranges::count_if(cuts, [remaining](const std::unique_ptr<ON_Geometry>& piece) {
         const auto* const mesh = ON_Mesh::Cast(piece.get());
         ON_MassProperties volume;
         return mesh != nullptr && mesh->VolumeMassProperties(volume) && std::abs(std::abs(volume.m_mass) - remaining) <= 1.0e-6 * remaining;
     });
-    verify_oracle(state, static_cast<std::ptrdiff_t>(piece_count), whole);
+    verify(state, static_cast<std::ptrdiff_t>(piece_count), whole);
     processed(state, piece_count, 0);
 }
 
@@ -130,12 +130,12 @@ auto across_pieces(benchmark::State& state, const std::invocable<std::size_t> au
         return rhino_subd_edit_apply(&shared, &edit, nullptr, {}, std::out_ptr(copies[index]), &refused);
     };
     const auto run = [&] {
-        verify_oracle(state, rhino_status_done, across_pieces(state, copy));
+        verify(state, rhino_status_done, across_pieces(state, copy));
         const auto symmetric = std::ranges::count_if(copies, [](const std::unique_ptr<ON_Geometry>& piece) static {
             const auto* const subd = ON_SubD::Cast(piece.get());
             return subd != nullptr && subd->Symmetry().IsSet();
         });
-        verify_oracle(state, static_cast<std::ptrdiff_t>(piece_count), symmetric);
+        verify(state, static_cast<std::ptrdiff_t>(piece_count), symmetric);
         processed(state, piece_count, 0);
     };
     made ? run() : state.SkipWithError("openNURBS refused the SubD box");
