@@ -165,8 +165,12 @@ internal static class EffectChainJson {
 
     [Description("Digest of all an effect is set to, whichever effect it is")]
     internal static UInt128 Digest(Effect effect)
-        => s_digests.GetOrAdd(effect, static held => new StrongBox<UInt128>(
-            XxHash128.HashToUInt128(JsonSerializer.SerializeToUtf8Bytes(new EffectChain([held with { Id = Guid.Empty }], []), EffectCatalog.Standard.Info)))).Value;
+        => s_digests.GetOrAdd(effect, static held => {
+            JsonSerializerOptions options = EffectCatalog.Standard.Info.Options;
+            JsonElement entry = JsonSerializer.SerializeToElement(EffectEntry.Of(held, options), options);
+            return new StrongBox<UInt128>(XxHash128.HashToUInt128(JsonSerializer.SerializeToUtf8Bytes(entry.EnumerateObject()
+                .Where(static property => !property.NameEquals(nameof(EffectEntry.Id))).ToDictionary(static property => property.Name, static property => property.Value, StringComparer.Ordinal))));
+        }).Value;
 
     internal static JsonTypeInfo<EffectChain> TypeInfo(EffectCatalog catalog)
         => (JsonTypeInfo<EffectChain>)new JsonSerializerOptions(JsonSerializerDefaults.Strict) {
