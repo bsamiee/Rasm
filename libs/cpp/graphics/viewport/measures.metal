@@ -113,7 +113,11 @@ inline auto received(constant shading_light* const lamps, const uint count, cons
     const viewport::Surface surface = surfaces.at(pixel);
     const float3 axis(measure.axis);
     const float depth = surfaces.view.distance(surface.position);
-    const auto behind = [&] { return depth - viewport::Surfaces<viewport::View>{surfaces.view, scene_positions, {}, {}, scene_depths}.distance(int2(pixel)); };
+    const auto behind = [&] {
+        const float placed = viewport::Surfaces<viewport::View>{surfaces.view, scene_positions, {}, {}, {}}.distance(int2(pixel));
+        const float coded = viewport::Surfaces<viewport::View>{surfaces.view, {}, {}, {}, scene_depths}.distance(int2(pixel));
+        return depth - metal::min(placed, coded);
+    };
     const auto beyond = [&](const float gap) { return present(gap, gap > measure.tolerance); };
     const auto lit = [&] {
         const auto light = [&](const float3 normal, const float aspect) { return measure.ambient + received(lamps, measure.lamps, surface.position, normal, axis, aspect); };

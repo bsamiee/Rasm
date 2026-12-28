@@ -72,17 +72,18 @@ extension ViewportMesh {
 extension ViewportSurfaces {
     public init(
         of meshes: [ViewportMesh], cut section: ViewportSection = ViewportSection(), showing faces: viewport_batch_flags = .faces, from camera: Camera, width: Int, height: Int, pixel: Float = 1,
-        graph: inout PassGraph
+        keepsPositions: Bool = false, graph: inout PassGraph
     ) throws(RenderingError) {
         let isColored = meshes.contains { mesh in mesh.body.colors != 0 }
+        let places: (SurfaceRole, MTLPixelFormat) = keepsPositions ? (SurfaceRole(viewport_surface_role.positions), .rgba32Float) : (SurfaceRole(viewport_surface_role.depths), .depth32Float)
         let formats: [(SurfaceRole, MTLPixelFormat)] = [
-            (SurfaceRole(viewport_surface_role.normals), .rgba16Float), (SurfaceRole(viewport_surface_role.identities), .rg32Uint), (SurfaceRole(viewport_surface_role.depths), .depth32Float),
-            (SurfaceRole(viewport_model_role.colors), .rgba16Float)
+            (SurfaceRole(viewport_surface_role.normals), .rgba16Float), (SurfaceRole(viewport_surface_role.identities), .rg32Uint), places, (SurfaceRole(viewport_model_role.colors), .rgba16Float)
         ]
         let planes = try formats.prefix(isColored ? 4 : 3).map { _, format throws(RenderingError) in
             try Self.plane(format, SIMD2(width, height), usage: [.renderTarget, .shaderRead], label: "Viewport.Surfaces", graph: &graph)
         }
-        self.init(points: .depths(planes[2]), normals: planes[0], identities: planes[1], color: isColored ? planes[3] : nil, camera: camera, pixel: pixel, cuts: section.planes)
+        let points: Points = keepsPositions ? .positions(planes[2]) : .depths(planes[2])
+        self.init(points: points, normals: planes[0], identities: planes[1], color: isColored ? planes[3] : nil, camera: camera, pixel: pixel, cuts: section.planes)
         let results = Dictionary(uniqueKeysWithValues: zip(formats, planes).map { row, plane in (row.0, Pass.Plan.Resource.texture(plane)) })
         try graph.encode(Self.plan(of: meshes, cut: section, showing: faces, seen: camera.view(width: width, height: height), from: camera.origin, writing: results))
     }

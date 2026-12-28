@@ -23,6 +23,13 @@ internal import simd
             }
         }
 
+        var areDepths: Bool {
+            switch self {
+            case .positions: false
+            case .depths: true
+            }
+        }
+
         func bound(at positions: some RawRepresentable<UInt32>, or depths: some RawRepresentable<UInt32>) -> [SurfaceRole: Pass.Plan.Resource?] {
             switch self {
             case .positions(let texture): [SurfaceRole(positions): .texture(texture)]
@@ -108,13 +115,17 @@ extension Camera {
 
 extension ViewportSurfaces {
     public func measured(_ measure: viewport_measure, under lamps: [shading_light] = [], behind scene: Points? = nil, into values: any MTLTexture) throws(RenderingError) -> Pass.Plan {
+        try measured(measure, under: lamps, behindNearest: [scene].compactMap(\.self), into: values)
+    }
+
+    func measured(_ measure: viewport_measure, under lamps: [shading_light] = [], behindNearest scenes: [Points], into values: any MTLTexture) throws(RenderingError) -> Pass.Plan {
         var record = measure
         let isFree = measure.reading == .light && measure.axis.vector == .zero
         record.axis = try isFree ? measure.axis : measure.axis.unit()
         let level: SIMD3<Float> = measure.north.vector - record.axis.vector * simd_dot(measure.north.vector, record.axis.vector)
         record.north = try measure.reading == .heading ? packed_float3(level).unit() : measure.north
         (record.camera, record.lamps) = (try camera.view(of: values), UInt32(clamping: lamps.count))
-        let hiding = scene?.bound(at: viewport_measure_role.scene, or: viewport_measure_role.scene_depths) ?? [:]
+        let hiding: [SurfaceRole: Pass.Plan.Resource?] = scenes.map { scene in scene.bound(at: viewport_measure_role.scene, or: viewport_measure_role.scene_depths) }.reduce([:]) { held, next in held.merging(next) { _, next in next } }
         return Pass.Plan(reading: bound.merging(hiding) { _, scene in scene }, writing: writing([viewport_measure_role.picture: values]), library: Self.library) {
             [record] request, storage, size, refusal in
             lamps.withUnsafeBufferPointer { lamps in
