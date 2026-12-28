@@ -329,16 +329,29 @@ class Footage(Stated, frozen=True, kw_only=True):
         return self.pictures % (self.first + index * self.every)
 
 
+type Ground = Unit | Name | Footage
+
+
+class Grade(Stated, frozen=True, kw_only=True):
+    """What a colorist or a scanner did to finished light with its white at 1, in the numbers of an ASC color decision list. A power below 1 flattens and an offset lifts black."""
+
+    slope: tuple[NonNegative, NonNegative, NonNegative] = (1.0, 1.0, 1.0)
+    offset: Point = (0.0, 0.0, 0.0)
+    power: tuple[Positive, Positive, Positive] = (1.0, 1.0, 1.0)
+    saturation: NonNegative = 1.0
+
+
 class Take(Stated, frozen=True, kw_only=True):
     """A clip of the event over each of its grounds, named by its key.
 
     `size` is columns and rows, and `width` the meters they span where the middle of the picture lies. A ground is a
     level of linear light with white at 1, the path of a picture or footage, and covers the frame around its middle.
-    `pieces` counts the clips of each ground, every one with random draws of its own. The clip begins at a moment of
-    the event, in seconds or once smoke has risen to a height, and `slowdown` is how many times slower than life it
-    plays. `foot` counts rows at the lower edge left black, as where a reference was cut. Moments of the clip in
-    `stills` are kept in linear light as well, and `shadows` counts the steps toward each light that every ray searches
-    anew, 0 for light the library stores once in coarser cells.
+    `pieces` counts the clips of each ground, every one with random draws of its own and with the next of the grounds
+    where one key lists several. The clip begins at a moment of the event, in seconds or once smoke has risen to a
+    height, and `slowdown` is how many times slower than life it plays. `grade` is the correction the clip is stored
+    with, and `foot` counts rows at the lower edge left black, as where a reference was cut. Moments of the clip in
+    `stills` are kept in linear light before either, and `shadows` counts the steps toward each light that every ray
+    searches anew, 0 for light the library stores once in coarser cells.
     """
 
     view: View
@@ -347,10 +360,11 @@ class Take(Stated, frozen=True, kw_only=True):
     seconds: Positive
     width: Positive | None = msgspec.field(name="width_m", default=None)
     camera: Camera | None = None
-    grounds: Annotated[Mapping[str, Unit | Name | Footage], msgspec.Meta(min_length=1)]
+    grounds: Annotated[Mapping[str, Ground | Annotated[tuple[Ground, ...], msgspec.Meta(min_length=1)]], msgspec.Meta(min_length=1)]
     pieces: Count = 1
     begins: NonNegative | Risen = 0.0
     slowdown: Positive = 1.0
+    grade: Grade | None = None
     foot: Annotated[int, msgspec.Meta(ge=0)] = msgspec.field(name="foot_px", default=0)
     stills: tuple[NonNegative, ...] = msgspec.field(name="stills_s", default=())
     shadows: Annotated[int, msgspec.Meta(ge=0, le=128)] = 0
@@ -369,6 +383,10 @@ class Take(Stated, frozen=True, kw_only=True):
     def moment(self, index: int, /) -> float:
         """Seconds of the event at which a picture is taken, from the height smoke has risen to where the clip begins there."""
         return (0.0 if isinstance(self.begins, Risen) else self.begins) + index * self.step
+
+    def behind(self, piece: int, /) -> tuple[Ground, ...]:
+        """What stands behind one piece, counted from 1, under each key of the grounds."""
+        return tuple(held[(piece - 1) % len(held)] if isinstance(held, tuple) else held for held in self.grounds.values())
 
     @property
     def distance(self) -> float | None:
