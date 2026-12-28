@@ -10,7 +10,9 @@ extension Hatching {
         over grounds: [(form: (any MTLTexture)?, area: (any MTLTexture)?)] = [], into drawing: any MTLTexture, on stream: Pass.Plan.Stream? = nil, step: Int? = nil
     ) throws(RenderingError) -> Pass.Plan {
         let owned = try imaging_hatching_role.grounds.numbering(grounds.flatMap { ground in [ground.form, ground.area] }, limit: 2 * Int(hatch_most_layers))
-        let fields = owned.merging(guides.roles(from: imaging_hatching_role.guides).merging(pictures) { guide, _ in guide }.mapValues(Optional.some)) { ground, _ in ground }
+        let guided = guides.roles(from: imaging_hatching_role.guides).merging(pictures) { guide, _ in guide }
+        let given: [imaging_hatching_role: (any MTLTexture)?] = guided.mapValues { texture in texture }
+        let fields = owned.merging(given) { ground, _ in ground }
         return Pass.Plan(reading: fields.mapValues { field in field.map { .texture($0) } }, writing: [.drawing: .texture(drawing)], stream: stream, step: step, library: .imaging) {
             request, storage, size, refusal in
             layers.withUnsafeBufferPointer { rows in

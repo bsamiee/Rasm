@@ -18,7 +18,10 @@ extension Object_motion {
 extension Frame_motion {
     public init(_ camera: Camera, after previous: Camera? = nil, covering target: any MTLTexture, jitter: SIMD2<Float> = .zero) throws(RenderingError) {
         let (width, height) = (target.width, target.height)
-        let earlier = previous.map { held in held.origin == camera.origin ? held : held.measured(from: camera.origin) } ?? camera
+        let earlier = previous.map { held -> Camera in
+            let isShared = held.origin == camera.origin
+            return isShared ? held : held.measured(from: camera.origin)
+        } ?? camera
         self.init(current: try camera.view(width: width, height: height, jitter: jitter), previous: try earlier.view(width: width, height: height).camera, objects: 0)
     }
 }
@@ -27,7 +30,8 @@ extension Frame_motion {
 
 extension TemporalUpscaler {
     public func passes(_ frame: Frame, from camera: Camera, after previous: Camera? = nil, identifiers: (any MTLTexture)? = nil, moved objects: [Object_motion] = []) throws(RenderingError) -> [Pass] {
-        try RenderingError.require(!frame.motionIncludesJitter && frame.motionScale == .one && frame.depthReversed == (camera.order == .reversed), .parameters)
+        let (isReversed, isWhole) = (camera.order == .reversed, frame.motionScale == .one)
+        try RenderingError.require(!frame.motionIncludesJitter && isWhole && frame.depthReversed == isReversed, .parameters)
         let view = try Frame_motion(camera, after: previous, covering: frame.motion, jitter: frame.jitter)
         let results: [history_role: (any MTLTexture)?] = [.motion: frame.motion, .reactive: frame.reactiveMask]
         let moved = Frame_history.live.plan(seeing: view, reading: [.depth: frame.depth, .identifiers: identifiers], moved: objects, writing: results.compactMapValues(\.self))
