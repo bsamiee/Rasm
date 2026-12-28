@@ -190,7 +190,7 @@ public static class CanvasAppearance {
         Color surface = overlay.Fold(baseSurface, static (below, top) => below.Composite(top));
         Color ink = overlay.Fold(baseSurface.Composite(shade.Text), static (below, top) => below.Composite(top));
         return platform with {
-            Palette = platform.Palette with {
+            ColorScheme = platform.ColorScheme with {
                 Ground = EtoAppearance.Tone(surface),
                 Ink = EtoAppearance.Tone(ink),
                 Accent = EtoAppearance.Tone(skin.Canvas.Foreground.Composite(accent)),
