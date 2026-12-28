@@ -132,7 +132,7 @@ public sealed record TextureSet([property: Description("Whose way of packing it 
 
     public TextureSet() : this(Separate.Profile, Separate.Textures) { }
 
-    [Description("Leaves out the pictures that would be the same everywhere")]
+    [Description("Leaves out the pictures that would be the same everywhere, whose number the others state. Those that take a glaze or light from inside in are always written")]
     public bool OmitUniform { get; init; }
 
     [Description("Width of a repeat, for pictures that state none")]
@@ -251,7 +251,7 @@ public sealed record TextureSet([property: Description("Whose way of packing it 
         Option<float> white = Some(light.Most.W).Filter(_ => maps.States(MaterialProperty.Emission) && !States(MaterialProperty.Emission, 3) && States(MaterialProperty.Emission, 0));
         (Seq<MaterialProperty> sunk, Seq<MaterialProperty> apart) = Seq(MaterialProperty.Coat, MaterialProperty.Subsurface, MaterialProperty.Transmission).Partition(Sinks);
         bool takes = sunk.Exists(weight => maps.Reaches(weight, 3));
-        Seq<TextureFile> needed = Textures.Filter(file => file.Channels.Exists(lane => Sources(lane).Exists(source => OmitUniform ? maps.Varies(source) : maps.States(source)))).Strict();
+        Seq<TextureFile> needed = Textures.Filter(file => file.Channels.Exists(lane => (takes && Sees(lane)) || Sources(lane).Exists(source => OmitUniform ? maps.Varies(source) : maps.States(source)))).Strict();
         Seq<(MaterialChannel Channel, int Lane, float Value)> stated = MaterialExr.Constants(maps)
             .Filter(row => row.Channel.Property.Owner is var owner && !(Joins && owner is MaterialProperty.Haze) && !(takes && sunk.Exists(weight => weight == owner))).Strict();
         Map<string, string> fields = white.Fold(MaterialExr.Fields(maps, stated), static (held, level) => held.AddOrUpdate(s_luminance, level.ToString("R", CultureInfo.InvariantCulture)));
