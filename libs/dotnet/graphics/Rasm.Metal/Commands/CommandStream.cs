@@ -170,10 +170,10 @@ internal sealed class CommandStream : MPSCommandBuffer {
     private static unsafe Fin<object> Rows(IMTLBuffer shared, int length) => Fin.Succ<object>((ReadOnlyMemory<byte>)new ReadOnlySpan<byte>((void*)shared.Contents, length).ToArray());
 
     internal IO<(IMTLBuffer Shared, PixelExtent Extent)> Copied(IMTLTexture source)
-        => from valid in IO.lift(() => Fault.Unless(source is { PixelFormat: MTLPixelFormat.RGBA32Float, TextureType: MTLTextureType.k2D },
-               ImagingReason.Unsupported, (source.PixelFormat, source.TextureType)))
+        => from texel in IO.lift(() => Fault.Unless(source is { PixelFormat: MTLPixelFormat.RGBA32Float or MTLPixelFormat.R32Uint, TextureType: MTLTextureType.k2D },
+               ImagingReason.Unsupported, (source.PixelFormat, source.TextureType)).Bind(_ => TexturePool.TexelBytes(source.PixelFormat)))
            from extent in IO.lift(() => PixelExtent.Validated((int)source.Width, (int)source.Height))
-           let row = (nuint)extent.Width * (nuint)Unsafe.SizeOf<Vector4>()
+           let row = (nuint)extent.Width * (nuint)texel
            from shared in Shared(source.Device, row * (nuint)extent.Height)
            from copied in Blit(blit => blit.CopyFromTexture(source, 0, 0, default, new MTLSize(extent.Width, extent.Height, 1), shared, 0, row, 0))
            select (shared, extent);
@@ -195,6 +195,10 @@ internal sealed class CommandStream : MPSCommandBuffer {
 
     internal static unsafe PixelFrame Framed(IMTLBuffer shared, PixelExtent extent, PixelContent content)
         => new(default, extent, extent, content, block => new ReadOnlySpan<float>((void*)shared.Contents, block.Length).CopyTo(block));
+
+    internal static unsafe Fin<PixelFrame> Numbered(IMTLBuffer shared, PixelExtent extent, PixelContent content)
+        => PixelFrame.Integers(new ReadOnlySpan<uint>((void*)shared.Contents, extent.Width * extent.Height).ToArray().AsMemory().AsMemory2D(extent.Height, extent.Width), extent)
+            .Map(frame => frame.As(content));
 
     // --- [ENCODERS]
 

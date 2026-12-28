@@ -109,7 +109,9 @@ public sealed record VectorMask(VectorDrawing Drawing) {
 
 public closed record VectorDrawing {
     [Description("Inks from the lowest to the topmost, which meet what lies below as one object")]
-    public sealed record Shape(VectorPath Path, params Seq<VectorInk> Inks) : VectorDrawing;
+    public sealed record Shape(VectorPath Path, params Seq<VectorInk> Inks) : VectorDrawing {
+        [Description("Whole number all its inks are read by. Without one its fills take its place in the drawing, from 1, and its strokes 0")] public Option<uint> Number { get; init; }
+    }
 
     [Description("Drawings from the lowest to the topmost")]
     public sealed record Group(params Seq<VectorDrawing> Drawings) : VectorDrawing {
@@ -129,6 +131,9 @@ public closed record VectorDrawing {
         UnitsNet.Length unit = Unit.IfNone(around);
         return (Matrix3x2.CreateScale((float)(unit / around).ToDouble()) * Transform, unit);
     }
+
+    [Description("Its shapes in the order they are drawn, which numbers them from 1")]
+    public Seq<Shape> Shapes() => this switch { Shape shape => Seq(shape), Group group => group.Drawings.Bind(static inner => inner.Shapes()) };
 
     // --- [PICTURES]
 
@@ -232,6 +237,7 @@ public enum VectorReading {
     [Description("Pixels to the nearest edge, negative inside, then the direction out of the shape, then coverage")] Distance,
     [Description("Distance in three channels, for a map read larger than it was drawn")] MultichannelDistance,
     [Description("Distance along the path, half width, pressure and side of the nearest stroke")] Stroke,
+    [Description("Whole number of the topmost shape, whatever its paint, 0 on empty ground")] Shape,
 }
 
 public sealed record DrawnVectors(VectorDrawing Drawing, VectorView View, VectorReading Reading, ColorEncoding Working) : ProceduralField {

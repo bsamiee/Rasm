@@ -1,3 +1,4 @@
+using Metal;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Filters;
@@ -43,13 +44,13 @@ internal static class Painting {
 
     internal static IO<Unit> Flatten(Target target, ImageFilter.Flattened flattened)
         => (from radii in flattened.Radii.Traverse(target.Scope.Image).As()
-            from regions in flattened.Regions.Traverse(target.Read).As()
+            from regions in flattened.Regions.Traverse(target.Held).As()
             from form in flattened.Form.Traverse(target.Scope.Image).As()
-            from drawn in target.Scope.Record(nameof(Planners.imaging_kuwahara_plan), _ => flattened.Brush.Parameters(labeled: 0u), target.Extent,
+            from drawn in target.Scope.Record(nameof(Planners.imaging_kuwahara_plan), _ => flattened.Brush.Parameters(labeled: Labeled(regions)), target.Extent,
                 ((uint)imaging_kuwahara_role.finished, target.Destination), [
                     ((uint)imaging_kuwahara_role.picture, Some(target.Source)), ((uint)imaging_kuwahara_role.radii, radii),
-                    ((uint)imaging_kuwahara_role.regions, regions), ((uint)imaging_kuwahara_role.form, form),
-                ])
+                    ((uint)imaging_kuwahara_role.form, form),
+                ], textures: [((uint)imaging_kuwahara_role.regions, regions)])
             select drawn).Bracket();
 
     internal static IO<Unit> Stipple(Target target, ImageFilter.Stippled stippled)
@@ -62,10 +63,12 @@ internal static class Painting {
                 ], stream)
             select drawn).Bracket();
 
+    private static uint Labeled(Option<IMTLTexture> regions) => regions.Exists(static texture => texture.PixelFormat is MTLPixelFormat.R32Uint).Flag;
+
     internal static unsafe IO<Unit> Paint(Target target, ImageFilter.Painted painted) {
         PaintedSheet work = painted.Work;
         return (from relief in painted.Relief.Traverse(target.Scope.Image).As()
-                from regions in painted.Regions.Traverse(target.Read).As()
+                from regions in painted.Regions.Traverse(target.Held).As()
                 from form in painted.Form.Traverse(target.Scope.Image).As()
                 from air in painted.Air.Traverse(target.Scope.Image).As()
                 from strokes in painted.Strokes.MapM(stroke =>
@@ -75,12 +78,12 @@ internal static class Painting {
                 from drawn in target.Scope.Record(nameof(Planners.imaging_paint_plan), pins => new imaging_paint_work {
                     palette = work.Palette.Parameters(working: Gamut.StandardRgb), sheet = work.Sheet.Parameters(working: Gamut.StandardRgb, pixel: (float)(work.Width.Meters / target.Extent.Width)),
                     water = work.Water.Parameters(), light = work.Light.Parameters(),
-                    steps = pins.Of<imaging_paint_step>(work.Steps.Map(static step => step.Parameters()).ToArray()), step_count = (uint)work.Steps.Count,
+                    steps = pins.Of<imaging_paint_step>(work.Steps.Map(static step => step.Parameters()).ToArray()), step_count = (uint)work.Steps.Count, labeled = Labeled(regions),
                 }, target.Extent, ((uint)imaging_paint_role.shown, target.Destination), [
-                    ((uint)imaging_paint_role.picture, Some(target.Source)), ((uint)imaging_paint_role.relief, relief), ((uint)imaging_paint_role.regions, regions),
+                    ((uint)imaging_paint_role.picture, Some(target.Source)), ((uint)imaging_paint_role.relief, relief),
                     ((uint)imaging_paint_role.form, form), ((uint)imaging_paint_role.air, air),
                     .. strokes.Flatten().Map(static (plane, index) => ((uint)imaging_paint_role.drawings + (uint)index, plane)),
-                ])
+                ], textures: [((uint)imaging_paint_role.regions, regions)])
                 select drawn).Bracket();
     }
 }

@@ -39,20 +39,20 @@ internal closed record Work {
 
     public sealed record Render(
         Func<PictureDigest, Fin<(XxHash128 Digest, Seq<UInt128> Edges)>> Digest,
-        Func<CommandScope, Node, IO<MPSImage>> Encode,
+        Func<CommandScope, Node, IO<Made>> Encode,
         bool Stable = true, bool CacheOutput = true, bool Retain = false) : Work;
 
     internal static Work Draw<T>(
         T state, PixelExtent extent, Func<CommandScope, T, MPSImage, IO<Unit>> encode, int channels = 4, bool stable = true)
         => new Render(hash => hash.Appended((new XxHash128(), []), (state, extent, channels)),
-            (scope, node) => scope.Produced(node, extent, destination => encode(scope, state, destination), channels), stable, CacheOutput: stable);
+            (scope, node) => scope.Produced(node, extent, destination => encode(scope, state, destination), channels).Map(static image => new Made(image)), stable, CacheOutput: stable);
 
     internal static Work Transform<T>(
         Picture input, T state, Func<CommandScope, T, MPSImage, MPSImage, IO<Unit>> encode,
         Func<T, PixelExtent, Fin<PixelExtent>>? size = null, bool stable = true, bool cacheOutput = true, bool retain = false)
         => new Render(hash => hash.Appended((new XxHash128(), []), (input, state)),
             (scope, node) => scope.Transform(node, input, extent => size is null ? extent : size(state, extent),
-                (source, destination) => encode(scope, state, source, destination)),
+                (source, destination) => encode(scope, state, source, destination)).Map(static image => new Made(image)),
             stable, cacheOutput, retain);
 }
 

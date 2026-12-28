@@ -165,7 +165,11 @@ public closed class Picture : KernelResource {
                 PositionalOperation.Alpha { Convention: var held } => pass.Input.Content.WithAlpha(held),
             },
             Generated { Field: ProceduralField.Slice slice } => slice.Table.Content,
-            Generated { Field: DrawnVectors drawn } => drawn.Reading is VectorReading.Ink ? new PixelContent.Colors(AlphaConvention.Associated, Some(drawn.Page)) : s_values,
+            Generated { Field: DrawnVectors drawn } => drawn.Reading switch {
+                VectorReading.Ink => new PixelContent.Colors(AlphaConvention.Associated, Some(drawn.Page)),
+                VectorReading.Shape => new PixelContent.Values { Whole = true },
+                _ => s_values,
+            },
             Generated pass => pass.Field is ProceduralField.DepthMeters or ProceduralField.UnitNormals or ProceduralField.STMap or (Print.Printing and not (Print.Printing.Stage { Wanted: Print.PrintStage.Proof } or Print.Printing.Overprints or Print.Printing.Captured))
                 or ProceduralField.Normals or ProceduralField.NoiseMask
                 or ProceduralField.FilmTable or Filters.Finishing.EncodeGain or Depth.Reprojection.Flow or Depth.Reprojection.Velocity ? s_values : s_colors,

@@ -97,11 +97,12 @@ internal sealed class CommandScope {
         });
 
     internal IO<MPSImage> Wrap(IMTLTexture texture)
-        => IO.lift(() => PixelExtent.Validated((int)texture.Width, (int)texture.Height).Bind(TexturePool.Bounded).Map(_ => Owned(new MPSImage(texture, texture.PixelFormat switch {
-            MTLPixelFormat.R32Float or MTLPixelFormat.R16Float => 1u,
-            MTLPixelFormat.RG32Float or MTLPixelFormat.RG16Float => 2u,
-            _ => 4 * texture.ArrayLength,
-        }))));
+        => IO.lift(() => Fault.Unless(texture.PixelFormat is not MTLPixelFormat.R32Uint, ImagingReason.Unsupported, texture.PixelFormat)
+            .Bind(_ => PixelExtent.Validated((int)texture.Width, (int)texture.Height)).Bind(TexturePool.Bounded).Map(_ => Owned(new MPSImage(texture, texture.PixelFormat switch {
+                MTLPixelFormat.R32Float or MTLPixelFormat.R16Float => 1u,
+                MTLPixelFormat.RG32Float or MTLPixelFormat.RG16Float => 2u,
+                _ => 4 * texture.ArrayLength,
+            }))));
 
     private T Owned<T>(T image) where T : MPSImage {
         _images.Add(image);
@@ -180,10 +181,11 @@ internal sealed class CommandScope {
     [Description("Records one operation over pictures a pass holds, into one of them. The size is that of the picture the operation is about")]
     internal unsafe IO<Unit> Record<T>(
         string planner, Func<PinnedMemory, T> record, PixelExtent size, (uint Role, MPSImage Image) written, Seq<(uint Role, Option<MPSImage> Image)> read,
-        Option<GraphicsStream> stream = default) where T : unmanaged
+        Option<GraphicsStream> stream = default, Seq<(uint Role, Option<IMTLTexture> Texture)> textures = default) where T : unmanaged
         => Record([
             new PlannedOperation(BundledNativeLibrary.Export(planner), pins => (nint)pins.Of<T>(new[] { record(pins) }), size, [
                 .. read.Choose(static held => held.Image.Map(image => new PlannedResource(held.Role, Some<IMTLResource>(image.Texture), Filled: true))),
+                .. textures.Choose(static row => row.Texture.Map(texture => new PlannedResource(row.Role, Some<IMTLResource>(texture), Filled: true))),
                 new PlannedResource(written.Role, Some<IMTLResource>(written.Image.Texture), Filled: false),
             ]) { Wanted = 1UL << (int)written.Role, Stream = stream },
         ], planner).Map(static _ => unit);
@@ -255,7 +257,7 @@ internal sealed class CommandScope {
                  select new Made(image)).Bracket(),
             Work.Run run => Ran(node, run).Bracket(),
             Work.Output output => IO.lift(() => Claimed(node, output)),
-            Work.Render render => render.Encode(this, node).Map(static image => new Made(image)),
+            Work.Render render => render.Encode(this, node),
         };
 
     private static IO<PixelExtent> Sized(Option<IMTLTexture> texture)
@@ -409,6 +411,12 @@ internal sealed class CommandScope {
                     ? Temporary(extent, node.Readers, channels).Map<MPSImage>(static image => image)
                     : IO.lift(() => Stream.Resources.Texture(extent, channels, node.Work.Target)).Bind(Wrap)))
             .Bind(destination => encode(destination).Map(_ => destination));
+
+    [Description("Texture of whole numbers a node writes, which stands in no image")]
+    internal IO<IMTLTexture> Numbered(Node node, PixelExtent extent, Func<IMTLTexture, IO<Unit>> encode)
+        => IO.lift(() => Renderer.Textures.Leased(new TextureShape(extent, MTLPixelFormat.R32Uint, MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite))
+                .Map(lease => node.Key.Match(Some: key => Stream.Resources.Made(key, lease, node.Ancestors, node.Stamps), None: () => Stream.Resources.Hold(lease).Texture)))
+            .Bind(texture => encode(texture).Map(_ => texture));
 
     internal IO<MPSImage> Transform(Node node, Picture input, Func<PixelExtent, Fin<PixelExtent>> sized, Func<MPSImage, MPSImage, IO<Unit>> encode)
         => from source in Image(input)

@@ -29,6 +29,13 @@ internal sealed record Target(CommandScope Scope, MPSImage Source, MPSImage Dest
            from matched in IO.lift(Fault.Unless((image.Width, image.Height) == ((nuint)Extent.Width, (nuint)Extent.Height),
                MetalReason.Mismatch, (image.Width, image.Height, Extent)))
            select image;
+
+    [Description("A picture of this size in the format it has, for a plan that takes whole numbers")]
+    internal IO<IMTLTexture> Held(Picture pass)
+        => from texture in Scope.Texture(pass)
+           from matched in IO.lift(Fault.Unless((texture.Width, texture.Height) == ((nuint)Extent.Width, (nuint)Extent.Height),
+               MetalReason.Mismatch, (texture.Width, texture.Height, Extent)))
+           select texture;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -101,7 +101,10 @@ public sealed partial class AlphaConvention {
 }
 
 public closed record PixelContent {
-    public sealed record Values : PixelContent;
+    public sealed record Values : PixelContent {
+        [Description("Whole numbers of 32 bits, as the names of shapes or surfaces. A kernel reads them as such, and nothing mixes or measures them")]
+        public bool Whole { get; init; }
+    }
 
     public sealed record Colors(AlphaConvention Alpha, Option<ColorEncoding> Stated = default) : PixelContent {
         [Description("Brightest light the colors reach, where 1 is paper white")]
@@ -113,7 +116,7 @@ public closed record PixelContent {
     public PixelContent Encoded(Option<ColorEncoding> encoding) => this switch { Values values => values, Colors colors => colors with { Stated = encoding } };
 
     public XxHash128 AppendDigest(XxHash128 hash)
-        => hash.Optional(this is Colors colors ? Some(colors) : None, static (digest, color) =>
+        => (this is Values { Whole: true } ? hash.Flag(true) : hash).Optional(this is Colors colors ? Some(colors) : None, static (digest, color) =>
             digest.Text(color.Alpha.Key).Single(color.Headroom).Optional(color.Stated, static (current, encoding) => encoding.AppendDigest(current)));
 
     internal PixelContent WithAlpha(AlphaConvention alpha)
@@ -192,6 +195,9 @@ public sealed class PixelFrame {
         Content.AppendDigest(digest);
         for (int y = 0; y < Size.Height; y++)
             digest.Append(MemoryMarshal.AsBytes(View.Span.GetRowSpan(y)));
+        ReadOnlyMemory2D<uint> samples = UInt32Samples.IfNone(default(ReadOnlyMemory2D<uint>));
+        for (int y = 0; y < samples.Height; y++)
+            digest.Append(MemoryMarshal.AsBytes(samples.Span.GetRowSpan(y)));
         return digest.GetCurrentHashAsUInt128();
     }
 

@@ -264,9 +264,9 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
     private IO<IMTLTexture> Encoded(
         CommandStream buffer, Option<FrameTextures> frame, Picture pass, Option<IProgress<double>> progress, Option<FramePixels> supplied, Seq<KernelResource> readings)
         => Encoded(buffer, frame, pass, progress, supplied, readings, frame.IsSome ? nameof(Picture.Frame) : nameof(Rendered), scope =>
-            from image in scope.Image(pass)
+            from texture in pass.Content is PixelContent.Values { Whole: true } ? scope.Texture(pass) : scope.Image(pass).Map(static image => image.Texture)
             from read in readings.IterM(scope.Read)
-            select image.Texture, static texture => Some(texture));
+            select texture, static texture => Some(texture));
 
     private IO<T> Encoded<T>(
         CommandStream buffer, Option<FrameTextures> frame, GraphItem root, Option<IProgress<double>> progress, Option<FramePixels> supplied, Seq<KernelResource> readings,
@@ -381,7 +381,9 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
 
     private IO<PixelFrame> Rendered(Picture picture, Option<FramePixels> supplied)
         => Read(stream => Encoded(stream, None, picture, None, supplied, []).Bind(root => stream.Copied(root)),
-            (_, copy) => Fin.Succ(CommandStream.Framed(copy.Shared, copy.Extent, picture.Content)));
+            (_, copy) => picture.Content is PixelContent.Values { Whole: true }
+                ? CommandStream.Numbered(copy.Shared, copy.Extent, picture.Content)
+                : CommandStream.Framed(copy.Shared, copy.Extent, picture.Content));
 
     public IO<T> Measured<T>(Reading<T> reading)
         => reading.Reads.Head.Match(

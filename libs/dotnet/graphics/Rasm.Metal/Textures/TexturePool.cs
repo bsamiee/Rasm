@@ -111,9 +111,12 @@ public sealed class TexturePool : IDisposable {
     [Description("Texture private to the GPU")]
     public Fin<TextureLease> Leased(TextureShape shape) => Leased(shape, MTLStorageMode.Private);
 
-    [Description("Texture filled from a frame. Colors are associated with their alpha unless an encoding asks for them straight and converted to it")]
+    [Description("Texture filled from a frame. Colors are associated with their alpha unless an encoding asks for them straight and converted to it. Whole numbers fill one of 32-bit unsigned integers")]
     public Fin<TextureLease> Leased(PixelFrame frame, Option<ColorEncoding> straight = default)
-        => Leased(new TextureShape(frame.Extent, MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead), MTLStorageMode.Shared, digest: Some(Digest(frame, straight)))
+        => frame.Content is PixelContent.Values { Whole: true }
+            ? frame.UInt32Samples.ToFin(Fault.Of(ImagingReason.Missing, nameof(PixelFrame.UInt32Samples)))
+                .Bind(samples => Leased(new TextureShape(frame.Extent, MTLPixelFormat.R32Uint, MTLTextureUsage.ShaderRead), samples.Span))
+            : Leased(new TextureShape(frame.Extent, MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead), MTLStorageMode.Shared, digest: Some(Digest(frame, straight)))
             .Bind(lease => Filled(lease, texture => Written(texture, frame, straight)));
 
     [Description("Texture filled from a picture a band at a time, with colors associated with their alpha, so that a large one never stands in memory twice")]
