@@ -93,9 +93,7 @@ public import SwiftUI
         bolt = bolt.held
         let bytes = way.withUnsafeBufferPointer { places in
             unsafe bolt.way = places.baseAddress
-            return unsafe [UInt8](unsafeUninitializedCapacity: effect_lightning_write(&bolt, nil, 0)) { bytes, count in
-                count = unsafe effect_lightning_write(&bolt, bytes.baseAddress, bytes.count)
-            }
+            return unsafe [UInt8](unsafeUninitializedCapacity: effect_lightning_write(&bolt, nil, 0)) { bytes, count in count = unsafe effect_lightning_write(&bolt, bytes.baseAddress, bytes.count) }
         }
         return (bytes, refusals)
     }
@@ -103,6 +101,4 @@ public import SwiftUI
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension SurfaceEffect where Self == Lightning {
-    public static var branchyLightning: Self { Self(jitter: 0.12, roughness: 0.6, branches: 15, branchChance: 0.65, spread: .radians(0.74)) }
-}
+extension SurfaceEffect where Self == Lightning { public static var branchyLightning: Self { Self(jitter: 0.12, roughness: 0.6, branches: 15, branchChance: 0.65, spread: .radians(0.74)) } }

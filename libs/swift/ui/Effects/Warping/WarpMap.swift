@@ -86,8 +86,8 @@ extension WarpStep {
 
 extension WarpMap {
     private init<Record: BitwiseCopyable & Sendable>(
-        _ kind: warp_map_code, _ record: Record, members: [FieldMember<Record>] = [], rows: Int = 0, image: Image? = nil, texture: (any MTLTexture)? = nil,
-        refusals: [RenderingError.Refusal] = [], leading payload: @escaping @Sendable (AuthoredRecord) -> AuthoredRecord = { head in head }
+        _ kind: warp_map_code, _ record: Record, members: [FieldMember<Record>] = [], rows: Int = 0, image: Image? = nil, texture: (any MTLTexture)? = nil, refusals: [RenderingError.Refusal] = [],
+        leading payload: @escaping @Sendable (AuthoredRecord) -> AuthoredRecord = { head in head }
     ) {
         self.init(
             record: String(describing: Record.self),

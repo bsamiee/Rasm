@@ -63,9 +63,7 @@ extension Limited: SurfaceEffect, InlineSurfaceEffect, DrawnEffect where Base: D
 
     public func draw(in frame: EffectFrame) -> EffectDraw { base.draw(in: frame).limited(by: limit) }
 
-    public func draws(in frame: EffectFrame) -> [EffectDraw] {
-        limit.mix.follows?.field.readsContent == true ? [draw(in: frame)] : base.draws(in: frame).map { draw in draw.limited(by: limit) }
-    }
+    public func draws(in frame: EffectFrame) -> [EffectDraw] { limit.mix.follows?.field.readsContent == true ? [draw(in: frame)] : base.draws(in: frame).map { draw in draw.limited(by: limit) } }
 
     public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] {
         let surfaces = base.passes(context: context, budget: budget).compactMap { pass in pass.limited(by: limit) }
@@ -107,8 +105,7 @@ extension Limited: ComputeEffect where Base: ComputeEffect {
             limited.destination = try overlaps ? graph.effectTexture(like: textures.destination, label: "Effects.Limited.Destination") : textures.destination
             let isLimiting = base.appliesLimit && !(limit.keepsReach && base is any RenderedEffect)
             try isLimiting
-                ? graph.looped(base, limited, in: frame)
-                : limited.mixed(in: frame, into: &graph) { textures, frame, graph throws(RenderingError) in try graph.looped(base, textures, in: frame) }
+                ? graph.looped(base, limited, in: frame) : limited.mixed(in: frame, into: &graph) { textures, frame, graph throws(RenderingError) in try graph.looped(base, textures, in: frame) }
             return limited.destination
         }
         let result = try limit.mix.value == 0 ? source : rendered()

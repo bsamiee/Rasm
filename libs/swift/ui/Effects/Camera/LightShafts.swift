@@ -38,7 +38,6 @@ internal import SwiftUI
         let span = CGFloat(shafts.held.density)
         let reach = CGSize(width: max(abs(place.x), abs(size.width - place.x)) * span, height: max(abs(place.y), abs(size.height - place.y)) * span)
         return EffectDraw(
-            effect_shafts(shafts: shafts, threshold: threshold, knee: knee, from: 1), members: Varying(1, follows: from).members(at: \.from, reach: .element), reach: reach,
-            dithers: true)
+            effect_shafts(shafts: shafts, threshold: threshold, knee: knee, from: 1), members: Varying(1, follows: from).members(at: \.from, reach: .element), reach: reach, dithers: true)
     }
 }

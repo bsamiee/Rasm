@@ -144,7 +144,8 @@ extension EffectColor {
 
 extension PictureTransition: Equatable {
     public static func == (lhs: Self, rhs: Self) -> Bool {
-        identical(lhs.scene, rhs.scene) && lhs.geometry.bytes == rhs.geometry.bytes && (lhs.guide, lhs.motion, lhs.density, lhs.light, lhs.paints) == (rhs.guide, rhs.motion, rhs.density, rhs.light, rhs.paints)
+        identical(lhs.scene, rhs.scene) && lhs.geometry.bytes == rhs.geometry.bytes
+            && (lhs.guide, lhs.motion, lhs.density, lhs.light, lhs.paints) == (rhs.guide, rhs.motion, rhs.density, rhs.light, rhs.paints)
             && (lhs.measuresPoints, lhs.followsLayoutDirection) == (rhs.measuresPoints, rhs.followsLayoutDirection)
     }
 }

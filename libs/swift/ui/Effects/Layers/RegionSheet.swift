@@ -156,8 +156,8 @@ internal struct SheetRows: Sendable {
                                             groups.indices.map { index in
                                                 unsafe effect_layer(
                                                     body: self.body(at: index, corners: corners[index]), regions: regions[index], styles: styles[index], lines: lines[index], lamps: lamps[index],
-                                                    knots: knots[index], sides: sides[index], colors: colors[index], knot_count: self.knots.count(at: index),
-                                                    side_count: self.sides.count(at: index), color_count: self.colors.count(at: index))
+                                                    knots: knots[index], sides: sides[index], colors: colors[index], knot_count: self.knots.count(at: index), side_count: self.sides.count(at: index),
+                                                    color_count: self.colors.count(at: index))
                                             })
                                     }
                                 }

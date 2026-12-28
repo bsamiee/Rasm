@@ -48,6 +48,4 @@ internal import SwiftUI
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension EffectContext {
-    internal func luminance(of picture: any MTLTexture) -> SIMD3<Float> { destination.stored(in: picture.pixelFormat).linear.gamut.luminanceWeights }
-}
+extension EffectContext { internal func luminance(of picture: any MTLTexture) -> SIMD3<Float> { destination.stored(in: picture.pixelFormat).linear.gamut.luminanceWeights } }

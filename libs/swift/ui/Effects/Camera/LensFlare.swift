@@ -52,8 +52,7 @@ public import SwiftUI
             }
             drawn.lamps = lamps.map { lamp in
                 let (place, color) = (lamp.position.point(in: size, following: frame.context.interaction), lamp.tint.sRGB(in: frame.context))
-                var source = imaging_lamp(
-                    at: CGPoint(x: pixels * place.x, y: pixels * place.y), light: lamp.intensity * color.w * SIMD3(color.x, color.y, color.z), radius: unit * lamp.radius)
+                var source = imaging_lamp(at: CGPoint(x: pixels * place.x, y: pixels * place.y), light: lamp.intensity * color.w * SIMD3(color.x, color.y, color.z), radius: unit * lamp.radius)
                 source.measured = lamp.measured
                 return source
             }
@@ -79,9 +78,7 @@ public import SwiftUI
             ? EffectLibrary.filter(Self.self, source: textures.content(), destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
                 input, output, graph throws(RenderingError) in
                 let steps = try flares.dropLast().map { _ throws(RenderingError) in try graph.effectTexture(like: input, label: "Effects.Flare") }
-                return zip(flares, zip([input] + steps, steps + [output])).map { flare, ends in
-                    .plan(flare.plan(in: input, over: ends.0, into: ends.1))
-                }
+                return zip(flares, zip([input] + steps, steps + [output])).map { flare, ends in .plan(flare.plan(in: input, over: ends.0, into: ends.1)) }
             } : draw(in: frame).encode(textures, in: frame, into: &graph)
     }
 }

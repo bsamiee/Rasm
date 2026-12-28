@@ -23,9 +23,7 @@ public import SwiftUI
         let reach: Float
         let spread: Float
 
-        var rows: RecordRows {
-            unsafe edge.rows(followedBy: RecordRows(styles) + RecordRows(lines) + RecordRows(lamps) + RecordRows(knots) + RecordRows(corners))
-        }
+        var rows: RecordRows { unsafe edge.rows(followedBy: RecordRows(styles) + RecordRows(lines) + RecordRows(lamps) + RecordRows(knots) + RecordRows(corners)) }
     }
 
     public var outline: LayerOutline = .bounds
@@ -39,12 +37,13 @@ public import SwiftUI
         let parts = [outline.drivers, surface?.drivers ?? [], foil?.drivers ?? [], flakes?.drivers ?? []] + styles.map(\.drivers)
         return parts.reduce([]) { held, drivers in held.union(drivers) }
     }
-    public var authoredColors: [EffectColor] {
-        styles.flatMap(\.authoredColors) + (surface?.colors ?? []) + [flakes?.color].compactMap(\.self) + LayerLighting().colors
-    }
+    public var authoredColors: [EffectColor] { styles.flatMap(\.authoredColors) + (surface?.colors ?? []) + [flakes?.color].compactMap(\.self) + LayerLighting().colors }
     public var degradesOnReduceTransparency: Bool { surface?.passes ?? false }
 
-    public var withoutTransparency: Self { degradesOnReduceTransparency ? with { body in body.surface = surface.flatMap { surface in surface.front.beading.bare < 1 ? surface.solid(showing: outline.liesOverPart ? .beneath : .color) : nil } } : self }
+    public var withoutTransparency: Self {
+        degradesOnReduceTransparency
+            ? with { body in body.surface = surface.flatMap { surface in surface.front.beading.bare < 1 ? surface.solid(showing: outline.liesOverPart ? .beneath : .color) : nil } } : self
+    }
 
     private var edges: (across: metal_wrap_mode_code, down: metal_wrap_mode_code) { (surface?.backing.across ?? .clamp, surface?.backing.down ?? .clamp) }
 
@@ -67,8 +66,7 @@ public import SwiftUI
         let driven = flakes?.scatter.members(at: \effect_layer_finish.flakes) ?? []
         var draw =
             switch unsafe (finish(over: record, in: frame), surface) {
-            case (let finish?, _):
-                unsafe EffectDraw(finish, members: driven, payload: lowered.rows, colors: lowered.colors, picture: picture, reach: reach, spread: spread, refusal: refusal)
+            case (let finish?, _): unsafe EffectDraw(finish, members: driven, payload: lowered.rows, colors: lowered.colors, picture: picture, reach: reach, spread: spread, refusal: refusal)
             case (nil, nil): unsafe EffectDraw(effect_layer_styles(body: record), payload: lowered.rows, colors: lowered.colors, picture: picture, reach: reach, spread: spread, refusal: refusal)
             case (nil, .some): unsafe EffectDraw(record, payload: lowered.rows, colors: lowered.colors, picture: picture, reach: reach, spread: spread, refusal: refusal)
             }
@@ -93,7 +91,8 @@ public import SwiftUI
         ) { request, storage, bytes, refusal in
             unsafe rows.withLayers { layers in
                 let planned = { (finish: UnsafePointer<effect_layer_finish>?) in
-                    let drawing = unsafe effect_layer_drawing(layer: layers[0], finish: finish, margin: margin, pixel: rows.pixel, encoding: rows.encoding, reads: reads, across: edges.across, down: edges.down)
+                    let drawing = unsafe effect_layer_drawing(
+                        layer: layers[0], finish: finish, margin: margin, pixel: rows.pixel, encoding: rows.encoding, reads: reads, across: edges.across, down: edges.down)
                     return unsafe withUnsafePointer(to: drawing) { drawing in unsafe effect_layer_plan(drawing, request, storage, bytes, refusal) }
                 }
                 let held = unsafe finish?.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: effect_layer_finish.self) }
@@ -122,8 +121,8 @@ public import SwiftUI
         let faces = drawn.front.ribs.corners + drawn.back.ribs.corners
         let record = unsafe effect_layer_body(
             material: material, backing: backing, light: light, outline: drawn.profile.record(of: edge, in: frame, sized: own, corners: first + Self.bytes(of: faces)),
-            front: drawn.front.record(in: own, corners: first), back: drawn.back.record(in: own, corners: first + Self.bytes(of: drawn.front.ribs.corners)), glints: drawn.material.glints, content: drawn.content,
-            regions: UInt32(edge.regions.count), styles: UInt32(laid.styles.count), lines: UInt32(laid.lines.count), lean: drawn.tilt.slope(in: frame))
+            front: drawn.front.record(in: own, corners: first), back: drawn.back.record(in: own, corners: first + Self.bytes(of: drawn.front.ribs.corners)), glints: drawn.material.glints,
+            content: drawn.content, regions: UInt32(edge.regions.count), styles: UInt32(laid.styles.count), lines: UInt32(laid.lines.count), lean: drawn.tilt.slope(in: frame))
         let through = unsafe surface == nil ? 0 : withUnsafePointer(to: record) { body in unsafe effect_layer_body_reach(body) }
         return unsafe Lowered(
             record: record, edge: edge, styles: laid.styles, lines: laid.lines, lamps: lamps, knots: laid.knots, corners: faces + drawn.profile.drawn, colors: laid.colors,

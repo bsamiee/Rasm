@@ -65,7 +65,8 @@ internal import simd
         return path.angle.map { angle in
             Spans_parameters(
                 measure: measure, encoding: encoding, light: Light_weights(Gamut.sRGB.luminanceWeights), stops: isInStops ? 1 : 0, low: low, high: high, margin: margin,
-                descending: isDescending ? 1 : 0, jitter: jitter, length: pixels ?? 0, raggedness: raggedness, angle: Float(angle.radians), share: share * Float(limit), seed: metal_seed_parameters(seed: seed, stream: "pixel-sort"))
+                descending: isDescending ? 1 : 0, jitter: jitter, length: pixels ?? 0, raggedness: raggedness, angle: Float(angle.radians), share: share * Float(limit),
+                seed: metal_seed_parameters(seed: seed, stream: "pixel-sort"))
         }
     }
 

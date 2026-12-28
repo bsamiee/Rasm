@@ -6,9 +6,7 @@ public import ShadingLayout
 
 // --- [EDGES] ---------------------------------------------------------------------------
 
-extension Edge_matte: SingleImageKernel {
-    public static let function = "imaging_edge_matte"
-}
+extension Edge_matte: SingleImageKernel { public static let function = "imaging_edge_matte" }
 
 // --- [TONES] ---------------------------------------------------------------------------
 

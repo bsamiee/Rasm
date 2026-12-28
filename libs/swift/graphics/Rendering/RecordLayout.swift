@@ -99,8 +99,7 @@ public struct RecordLayout: Equatable, Sendable {
 
         fileprivate func fields(named name: String = "", at offset: Int = 0) -> [Field] {
             switch self {
-            case .scalars(let scalar, let width, let count, let parameter):
-                (0..<count).map { Field(name: name, offset: offset + $0 * width, length: width, scalar: scalar, parameter: parameter) }
+            case .scalars(let scalar, let width, let count, let parameter): (0..<count).map { Field(name: name, offset: offset + $0 * width, length: width, scalar: scalar, parameter: parameter) }
             case .members(let members): members.flatMap { $0.content.fields(named: name.isEmpty ? $0.name : "\(name).\($0.name)", at: offset + $0.offset) }
             case .array(let element, let count, let stride): (0..<count).flatMap { element.fields(named: "\(name)[\($0)]", at: offset + $0 * stride) }
             }

@@ -124,7 +124,8 @@ extension SurfaceLight {
 extension viewport_measure {
     fileprivate func plan(over surface: SurfacePicture, behind scene: SurfacePicture.Points? = nil, under lamps: [metal_light] = [], into values: any MTLTexture) -> Pass.Plan {
         let hiding = scene.map { scene in [SurfaceRole(scene.role == .depths ? viewport_measure_role.scene_depths : .scene): scene.texture] } ?? [:]
-        return Pass.Plan(reading: surface.reading(hiding), writing: [SurfaceRole(viewport_measure_role.picture): .texture(values)], library: SurfacePicture.library) { request, storage, size, refusal in
+        return Pass.Plan(reading: surface.reading(hiding), writing: [SurfaceRole(viewport_measure_role.picture): .texture(values)], library: SurfacePicture.library) {
+            request, storage, size, refusal in
             unsafe lamps.withUnsafeBufferPointer { lamps in
                 unsafe withUnsafePointer(to: viewport_measuring(measure: self, lamps: lamps.baseAddress)) { measuring in unsafe viewport_measure_plan(measuring, request, storage, size, refusal) }
             }

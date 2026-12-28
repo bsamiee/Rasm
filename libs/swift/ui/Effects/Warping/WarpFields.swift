@@ -104,8 +104,9 @@ extension Warp {
             let gain = Float(strength)
             let travel = SIMD2(Float(velocity.dx), Float(velocity.dy)) * (Float(pressure) * gain / side)
             let stroke = Warp_stroke(
-                center: frame.context.interaction.location(resting: center).vector, travel: mode == .push ? travel : .zero, radius: Float(max(Double(frame.context.pixelLength), frame.points(radius))) / side,
-                pressure: mode == .pinch ? -gain : 0, turn: mode == .twirl ? -Float(turn.radians) * gain : 0, falloff: Float(falloff), restored: 0, frozen: 0, resting: 0, reserved: 0)
+                center: frame.context.interaction.location(resting: center).vector, travel: mode == .push ? travel : .zero,
+                radius: Float(max(Double(frame.context.pixelLength), frame.points(radius))) / side, pressure: mode == .pinch ? -gain : 0, turn: mode == .twirl ? -Float(turn.radians) * gain : 0,
+                falloff: Float(falloff), restored: 0, frozen: 0, resting: 0, reserved: 0)
             return [WarpMap(CollectionOfOne(stroke))]
         }
     }
@@ -140,9 +141,7 @@ extension Warp {
                 profile: profile, count: count, seed: metal_seed_parameters(seed: seed, stream: "wave-warp"))
         }
 
-        public func maps(in frame: EffectFrame) -> [WarpMap] {
-            count > 0 && wavelength.lowerBound > 0 ? [WarpMap(record(at: frame.context.time))] : []
-        }
+        public func maps(in frame: EffectFrame) -> [WarpMap] { count > 0 && wavelength.lowerBound > 0 ? [WarpMap(record(at: frame.context.time))] : [] }
     }
 
     @MemberwiseInit(.public) public struct Turbulence: WarpStep {
@@ -156,8 +155,7 @@ extension Warp {
         public var drivers: EffectDriver { noise.isMoving ? .clock : [] }
 
         public func maps(in frame: EffectFrame) -> [WarpMap] {
-            let record = Warp_turbulence(
-                map: .init(), noise: noise.layout(cell: cell, time: frame.context.time, seed: metal_seed_parameters(seed: seed, stream: "turbulence")), amount: amount)
+            let record = Warp_turbulence(map: .init(), noise: noise.layout(cell: cell, time: frame.context.time, seed: metal_seed_parameters(seed: seed, stream: "turbulence")), amount: amount)
             return [WarpMap(record)]
         }
     }

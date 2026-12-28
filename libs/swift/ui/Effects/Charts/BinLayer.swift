@@ -82,13 +82,14 @@ extension ChartCells {
         }
         try RenderingError.require(max(width, height) <= Int(UInt16.max), .capacity(max(width, height), limit: Int(UInt16.max)))
         let binning = chart_binning(
-            lattice: lattice, across: columns[0].measured(from: frame.across.origin), up: columns[1].measured(from: frame.up.origin), value: value.measured(from: 0), category: category.measured(from: 0),
-            categories: UInt32(clamping: inks.count), statistic: statistic)
+            lattice: lattice, across: columns[0].measured(from: frame.across.origin), up: columns[1].measured(from: frame.up.origin), value: value.measured(from: 0),
+            category: category.measured(from: 0), categories: UInt32(clamping: inks.count), statistic: statistic)
         switch rows {
         case 0: return nil
         default:
             let binned = BinnedRows(
-                lattice: lattice, bins: try graph.buffer(of: UInt8.self, count: binning.size, label: "Chart.Bins"), picture: try plane(.rgba32Float), tints: try inks.isEmpty ? nil : plane(.rgba16Float))
+                lattice: lattice, bins: try graph.buffer(of: UInt8.self, count: binning.size, label: "Chart.Bins"), picture: try plane(.rgba32Float),
+                tints: try inks.isEmpty ? nil : plane(.rgba16Float))
             let knots = inks.enumerated().map { index, color in field_knot(at: Float(index), value: color) }
             let writing: [chart_bins_role: Pass.Plan.Resource?] = [.bins: .buffer(binned.bins), .picture: .texture(binned.picture), .tints: binned.tints.map { tints in .texture(tints) }]
             try graph.encode(
@@ -109,9 +110,7 @@ extension ChartCells {
         let lattice = lattice(on: frame.record(in: pointer.area)).seen
         switch lattice.cell(at: pointer.values, in: frame) {
         case let cell?:
-            let told = try await pointer.texel(at: cell) { _, graph throws(RenderingError) in
-                try binned(across: across, up: up, over: lattice, measuredIn: frame, in: .idle, graph: &graph)?.picture
-            }
+            let told = try await pointer.texel(at: cell) { _, graph throws(RenderingError) in try binned(across: across, up: up, over: lattice, measuredIn: frame, in: .idle, graph: &graph)?.picture }
             return told.flatMap { told in told.y > 0 ? lattice.hit(in: cell, rows: Int(told.z), value: told.x.isNaN ? nil : Double(told.x), on: frame) : nil }
         case nil: return nil
         }

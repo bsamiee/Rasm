@@ -32,8 +32,7 @@ extension imaging_deconvolution {
     public static let standard = Self(noise: 0.003)
 
     public init(noise: Float, smoothness: Float = 10, overshoot: Float = 0.5, clipping: Float = .infinity, rounds: UInt32 = 4, border: metal_wrap_mode_code = .clamp) {
-        self.init(
-            filter: .init(width: 0, height: 0, noise: noise, smoothness: smoothness), overshoot: overshoot, clipping: clipping, rounds: rounds, across: border, down: border)
+        self.init(filter: .init(width: 0, height: 0, noise: noise, smoothness: smoothness), overshoot: overshoot, clipping: clipping, rounds: rounds, across: border, down: border)
     }
 
     public func plan(of picture: any MTLTexture, blurredBy spread: any MTLTexture, version: UInt64? = nil, into restored: any MTLTexture) -> Pass.Plan {
@@ -46,9 +45,7 @@ extension imaging_deconvolution {
 }
 
 extension imaging_guided_filter {
-    public init(
-        radius: Int, tolerance: Float, reduction: Int = 0, color: Float = 1, black: Float = 0, averagesRedAlone isScalar: Bool = false, luminance: SIMD3<Float> = Gamut.sRGB.luminanceWeights
-    ) {
+    public init(radius: Int, tolerance: Float, reduction: Int = 0, color: Float = 1, black: Float = 0, averagesRedAlone isScalar: Bool = false, luminance: SIMD3<Float> = Gamut.sRGB.luminanceWeights) {
         self.init(
             guide: .init(light: .init(luminance), color: color, black: black), tolerance: tolerance, radius: UInt32(clamping: radius), reduction: UInt32(clamping: reduction), scalar: isScalar ? 1 : 0)
     }
@@ -59,9 +56,7 @@ extension imaging_guided_filter {
     }
 }
 
-extension Fringe_removal: SingleImageKernel {
-    public static let function = "imaging_fringes_removed"
-}
+extension Fringe_removal: SingleImageKernel { public static let function = "imaging_fringes_removed" }
 
 extension Flicker_removal: ImageKernel {
     public static let function = "imaging_flicker_removed"
@@ -78,6 +73,4 @@ extension Antialias {
     }
 }
 
-extension imaging_debanding: SingleImageKernel {
-    public static let function = "imaging_deband"
-}
+extension imaging_debanding: SingleImageKernel { public static let function = "imaging_deband" }

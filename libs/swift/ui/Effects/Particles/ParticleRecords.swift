@@ -44,7 +44,9 @@ public struct ParticleSource: Equatable, Sendable {
 
     public init<Record: ParticleRecord & BitwiseCopyable>(_ source: Record, _ members: FieldMember<Record>...) where Record.Kind == simulation_particle_origin { row = ParticleRow(source, members) }
 
-    public init<Record: ShapedParticleSource & BitwiseCopyable>(from outline: Outline, in region: CGRect, _ source: Record, _ members: FieldMember<Record>...) { self.init(from: outline, in: region, source, members) }
+    public init<Record: ShapedParticleSource & BitwiseCopyable>(from outline: Outline, in region: CGRect, _ source: Record, _ members: FieldMember<Record>...) {
+        self.init(from: outline, in: region, source, members)
+    }
 
     internal init<Record: ShapedParticleSource & BitwiseCopyable>(from outline: Outline, in region: CGRect, _ source: Record, _ members: [FieldMember<Record>]) {
         (row, place) = (ParticleRow(source, members), (outline, region))
@@ -55,7 +57,8 @@ public struct ParticleSource: Equatable, Sendable {
     internal var emission: simulation_particle_emission? { row.stated(as: simulation_particle_shape_source.self)?.emission }
     internal var isGrid: Bool { row.type == simulation_particle_origin.grid.rawValue }
     internal var birth: simulation_particle_birth {
-        row.stated(as: simulation_particle_shape_source.self)?.birth ?? row.stated(as: simulation_particle_grid_source.self)?.birth ?? row.stated(as: simulation_particle_child_source.self)?.birth ?? .init()
+        row.stated(as: simulation_particle_shape_source.self)?.birth ?? row.stated(as: simulation_particle_grid_source.self)?.birth ?? row.stated(as: simulation_particle_child_source.self)?.birth
+            ?? .init()
     }
 
     internal func cells(over bounds: SIMD2<Float>) -> Double? {
@@ -100,9 +103,7 @@ public struct ParticleLook: Equatable, Sendable {
     private let strength: Float
     private let record: AuthoredRecord
 
-    public init(
-        _ look: simulation_particle_look, colors: [[EffectColor]]? = nil, covers: Bool = false, fadeStart: Double = 1, _ members: FieldMember<simulation_particle_look>...
-    ) {
+    public init(_ look: simulation_particle_look, colors: [[EffectColor]]? = nil, covers: Bool = false, fadeStart: Double = 1, _ members: FieldMember<simulation_particle_look>...) {
         (self.colors, self.covers, self.fadeStart, strength) = (colors, covers, fadeStart, look.opacity)
         record = AuthoredRecord(look, members)
     }
@@ -119,8 +120,7 @@ public struct ParticleLook: Equatable, Sendable {
             }
             let paint = Self.fade(Self.families(of: inks.map(Self.ramp)), from: Float(fadeStart))
             let lit = record.driven(by: FieldControl(\simulation_particle_look.light, following: Following(paint, lane: .each)))
-            return covers
-                ? lit.driven(by: FieldControl(\simulation_particle_look.opacity, following: Following(paint, lane: .w))) : lit.setting(\simulation_particle_look.opacity, to: 0)
+            return covers ? lit.driven(by: FieldControl(\simulation_particle_look.opacity, following: Following(paint, lane: .w))) : lit.setting(\simulation_particle_look.opacity, to: 0)
         } ?? record
     }
 

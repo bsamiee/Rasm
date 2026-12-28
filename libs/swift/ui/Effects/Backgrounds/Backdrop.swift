@@ -56,9 +56,7 @@ extension effect_background_silk: BackdropRecord {
 
 // --- [LOOKS]
 
-extension SurfaceEffect where Self == Backdrop<effect_background_studio> {
-    public static var studioSweep: Self { Self(.sweep, colors: [.stated(.gray), .white.opacity(0.9)]) }
-}
+extension SurfaceEffect where Self == Backdrop<effect_background_studio> { public static var studioSweep: Self { Self(.sweep, colors: [.stated(.gray), .white.opacity(0.9)]) } }
 
 extension SurfaceEffect where Self == Backdrop<effect_background_curtains> {
     public static var aurora: Self { Self(.aurora, colors: [.black, .stated(.mint), .stated(.indigo)], cyclesPerSecond: 0.038) }

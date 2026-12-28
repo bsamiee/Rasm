@@ -46,9 +46,7 @@ public import SwiftUI
     public var glare: Float = 1.15
     public var seed: UInt32 = 0
 
-    public var drivers: EffectDriver {
-        breaks.reduce(outline.drivers.union(flicker > 0 && flickersPerSecond != 0 ? .clock : [])) { held, gap in held.union(gap.center.drivers) }
-    }
+    public var drivers: EffectDriver { breaks.reduce(outline.drivers.union(flicker > 0 && flickersPerSecond != 0 ? .clock : [])) { held, gap in held.union(gap.center.drivers) } }
     public var authoredColors: [EffectColor] { [gas, core, glass, bloom.color, wall?.color].compactMap(\.self) }
     public var withoutFlashes: Self { with { tube in tube.flicker = 0 } }
 
@@ -63,14 +61,12 @@ public import SwiftUI
         let (shed, returned) = (bloom.record(in: frame), wall?.record(in: frame) ?? (.zero, .zero))
         let flickers = (context.time * flickersPerSecond).truncatingRemainder(dividingBy: Double(UInt16.max) + 1)
         let record = effect_layer_tube(
-            gas: lit(gas), core: lit(core), glass: glass.sRGB(in: context), bloom: packed_float3(shed.light), wall: packed_float3(returned.light), bloom_reach: shed.reach,
-            wall_reach: returned.reach, wall_offset: Float(frame.points(wallDistance)) * wallAngle.direction, place: Float(frame.points(place)), width: Float(max(frame.points(width), 0)),
-            core_width: coreShare.unit, falloff: max(falloff, 0), power: max(power, 0), flicker: flicker.unit, flickers: flickers.isFinite ? Float(flickers) : 0,
-            left: bloomAtBreak.unit, glare: max(glare, 0), source: edge.source, flow: Float(edge.flow), regions: UInt32(edge.regions.count), breaks: UInt32(gaps.count), seed: seed,
-            reserved: (0, 0))
+            gas: lit(gas), core: lit(core), glass: glass.sRGB(in: context), bloom: packed_float3(shed.light), wall: packed_float3(returned.light), bloom_reach: shed.reach, wall_reach: returned.reach,
+            wall_offset: Float(frame.points(wallDistance)) * wallAngle.direction, place: Float(frame.points(place)), width: Float(max(frame.points(width), 0)), core_width: coreShare.unit,
+            falloff: max(falloff, 0), power: max(power, 0), flicker: flicker.unit, flickers: flickers.isFinite ? Float(flickers) : 0, left: bloomAtBreak.unit, glare: max(glare, 0),
+            source: edge.source, flow: Float(edge.flow), regions: UInt32(edge.regions.count), breaks: UInt32(gaps.count), seed: seed, reserved: (0, 0))
         return EffectDraw(
-            record, payload: edge.rows(followedBy: RecordRows(gaps)), picture: edge.image.map(FieldPicture.image), reach: .zero,
-            spread: .square(max(effect_layer_tube_spread(record), 0)))
+            record, payload: edge.rows(followedBy: RecordRows(gaps)), picture: edge.image.map(FieldPicture.image), reach: .zero, spread: .square(max(effect_layer_tube_spread(record), 0)))
     }
 }
 
@@ -97,10 +93,9 @@ public import SwiftUI
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let edge = outline.edge(in: frame)
         let record = effect_layer_bleed(
-            color: color.sRGB(in: frame.context), heading: fibers.direction, fiber: Float(max(frame.points(fiber), 0x1p-10)), length: max(stretch, 1),
-            spread: Float(max(frame.points(spread), 0)), stroke: Float(max(frame.points(stroke), 0)), share: max(share, 0), age: Float(age).unit, density: density.unit, response: response.unit,
-            settled: settled.unit, grain: max(grain, 0), depletion: max(depletion, 0), source: edge.source, flow: Float(edge.flow), regions: UInt32(edge.regions.count), seed: seed,
-            reserved: (0, 0, 0))
+            color: color.sRGB(in: frame.context), heading: fibers.direction, fiber: Float(max(frame.points(fiber), 0x1p-10)), length: max(stretch, 1), spread: Float(max(frame.points(spread), 0)),
+            stroke: Float(max(frame.points(stroke), 0)), share: max(share, 0), age: Float(age).unit, density: density.unit, response: response.unit, settled: settled.unit, grain: max(grain, 0),
+            depletion: max(depletion, 0), source: edge.source, flow: Float(edge.flow), regions: UInt32(edge.regions.count), seed: seed, reserved: (0, 0, 0))
         return EffectDraw(record, payload: edge.rows(), picture: edge.image.map(FieldPicture.image), reach: .zero, spread: .square(effect_layer_bleed_reach(record)))
     }
 }
@@ -123,8 +118,7 @@ public import SwiftUI
         func draw(in frame: EffectFrame) -> EffectDraw {
             let record = effect_alpha_outline(width: Float(outline.width.value), reach: Float(outline.maxDistance), alignment: outline.position.rawValue, range: range, margin: frame.margin)
             let reach = Float(range > 0 ? min(outline.maxDistance, CGFloat(range)) : outline.maxDistance) + Float(frame.context.pixelLength)
-            return EffectDraw(
-                record, members: outline.width.members(at: \.width, reach: .element), colors: [outline.color.displayP3(in: frame.context)], picture: distance, reach: .square(reach))
+            return EffectDraw(record, members: outline.width.members(at: \.width, reach: .element), colors: [outline.color.displayP3(in: frame.context)], picture: distance, reach: .square(reach))
         }
     }
 

@@ -51,9 +51,7 @@ extension RegionLine {
         return Self(covering: wave, opacity: opacity, colors: colors)
     }
 
-    public static func waves(
-        _ count: Double, toward angle: Angle, softness: Float = 0.5, opacity: ClosedRange<Float> = 0...1, colors: ColorGradient? = nil, cyclesPerSecond: Double = 0
-    ) -> Self {
+    public static func waves(_ count: Double, toward angle: Angle, softness: Float = 0.5, opacity: ClosedRange<Float> = 0...1, colors: ColorGradient? = nil, cyclesPerSecond: Double = 0) -> Self {
         let slope = min(max(softness, 0), 0.5)
         var wave = effect_layer_wave()
         (wave.turns, wave.heading, wave.drift) = (SIMD4(0, 0, Float(count), 0), angle.direction, -1)

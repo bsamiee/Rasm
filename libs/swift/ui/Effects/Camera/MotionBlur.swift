@@ -47,9 +47,7 @@ public import SwiftUI
         return imaging_path_blur(
             travel: .init(x: along.x, y: along.y), center: .init(x: Float(center.x), y: Float(center.y)), zoom: Float(frame.points(zoom) * share), spin: Float(frame.points(spin) * share),
             order: order, roundness: roundness,
-            shutter: imaging_shutter(
-                seconds: Float(share) * (motion?.seconds ?? 0), opening: opening, closing: closing, phase: phase,
-                readout: .init(x: readout.x, y: readout.y)),
+            shutter: imaging_shutter(seconds: Float(share) * (motion?.seconds ?? 0), opening: opening, closing: closing, phase: phase, readout: .init(x: readout.x, y: readout.y)),
             reach: motion?.reach.map { Float(frame.points($0)) } ?? .infinity, softness: softness, dispersion: dispersion, steadiness: steadiness, edge: edge)
     }
 
@@ -97,8 +95,8 @@ public import SwiftUI
 
     private func record(behind lens: shading_camera_depth = .init(), over size: CGSize, in frame: EffectFrame) -> imaging_motion_blur {
         imaging_motion_blur(
-            through: shutter, following: motion_field_displacement(-Float(interval)), depth: lens, discontinuity: discontinuity, reach: Float(frame.points(reach) / Double(min(size.width, size.height))),
-            taps: taps, seed: metal_seed_parameters(seed: 0, draw: draw, stream: "camera-motion-blur"))
+            through: shutter, following: motion_field_displacement(-Float(interval)), depth: lens, discontinuity: discontinuity,
+            reach: Float(frame.points(reach) / Double(min(size.width, size.height))), taps: taps, seed: metal_seed_parameters(seed: 0, draw: draw, stream: "camera-motion-blur"))
     }
 
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { record(over: frame.bounds.size, in: frame).refusals }

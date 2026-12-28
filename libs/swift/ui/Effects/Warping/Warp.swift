@@ -122,7 +122,8 @@ public struct Warp: DrawnEffect {
             ? .unchanged
             : EffectDraw(
                 authored: record.followed(by: joined), picture: images.first.map(FieldPicture.image), reach: CGSize(reach(of: sampling, over: joined, extent: extent)),
-                reads: maps.compactMap { entry in entry.map.texture }, refusal: maps.firstNonNil { entry in entry.map.refusal } ?? (!fits ? .textureInputs : images.allSatisfy { image in image == images.first } ? nil : .distinctImages))
+                reads: maps.compactMap { entry in entry.map.texture },
+                refusal: maps.firstNonNil { entry in entry.map.refusal } ?? (!fits ? .textureInputs : images.allSatisfy { image in image == images.first } ? nil : .distinctImages))
     }
 
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { draw(in: frame).refusals + steps.flatMap { step in step.maps(in: frame).flatMap(\.refusals) } }
@@ -135,8 +136,8 @@ public struct Warp: DrawnEffect {
     }
 
     public static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.share == rhs.share && (lhs.edges, lhs.fringe, lhs.exposure) == (rhs.edges, rhs.fringe, rhs.exposure) && (lhs.sides, lhs.sampling, lhs.taps, lhs.content) == (rhs.sides, rhs.sampling, rhs.taps, rhs.content)
-            && lhs.steps.elementsEqual(rhs.steps) { lhs, rhs in lhs.matches(rhs) }
+        lhs.share == rhs.share && (lhs.edges, lhs.fringe, lhs.exposure) == (rhs.edges, rhs.fringe, rhs.exposure)
+            && (lhs.sides, lhs.sampling, lhs.taps, lhs.content) == (rhs.sides, rhs.sampling, rhs.taps, rhs.content) && lhs.steps.elementsEqual(rhs.steps) { lhs, rhs in lhs.matches(rhs) }
     }
 }
 
