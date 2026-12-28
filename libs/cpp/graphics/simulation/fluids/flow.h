@@ -7,6 +7,7 @@
 #include "graphics/simulation/domain.h"
 #include "graphics/simulation/fields.h"
 #include "matter.h"
+#include "mixture.h"
 #ifndef __METAL_VERSION__
 #include <stddef.h>
 
@@ -51,6 +52,8 @@ typedef struct SUBJECT(motion) simulation_fluid_source {
     float expansion PARAMETER(parameter_unit_per_second, 0.0F, __FLT_MAX__, "Volume the source adds per volume and second");
     packed_float2 active PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "When the source starts and ends") LANES("start", "end");
     simulation_mouth mouth MEANING("How the velocity differs over the shape and in time. All zeros push all of it alike");
+    float fraction PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of volume occupied by the second fluid at the source");
+    float replacement PARAMETER(parameter_unit_per_second, 0.0F, __FLT_MAX__, "Rate at which the source takes the mixture to that share");
 } simulation_fluid_source;
 
 typedef struct SUBJECT(motion) simulation_fluid_parameters {
@@ -77,7 +80,7 @@ typedef struct simulation_air_column {
     packed_float4 climb MEANING("Steps a meter along each axis climbs, then the step at the origin of the scene");
 } simulation_air_column;
 
-static_assert(sizeof(simulation_mouth) == 16U && sizeof(simulation_fluid_source) == 164U && alignof(simulation_fluid_source) == 4U);
+static_assert(sizeof(simulation_mouth) == 16U && sizeof(simulation_fluid_source) == 172U && alignof(simulation_fluid_source) == 4U);
 static_assert(__builtin_offsetof(simulation_fluid_source, rates) == 84U && __builtin_offsetof(simulation_fluid_source, push) == 120U && __builtin_offsetof(simulation_fluid_source, active) == 140U);
 static_assert(sizeof(simulation_fluid_parameters) == 68U && alignof(simulation_fluid_parameters) == 4U && __builtin_offsetof(simulation_fluid_parameters, viscosity) == 52U);
 static_assert(sizeof(simulation_air_column) == 544U && alignof(simulation_air_column) == 4U && __builtin_offsetof(simulation_air_column, climb) == 528U);
@@ -108,10 +111,12 @@ typedef enum __attribute__((enum_extensibility(closed))) simulation_quantity : u
     simulation_quantity_divergence MEANING("Volume that leaves each volume in a second, in 1/s, in a flow that tracks it"),
     simulation_quantity_motion MEANING("Velocity at the middle of each cell, in m/s, in a flow that tracks it"),
     simulation_quantity_origin MEANING("Displacement in meters since the smoke was given or its history was renewed. Subtract it from the point to find the parcel origin"),
-    simulation_quantity_alternate MEANING("The same displacement renewed half a period later. Tracking either keeps both")
+    simulation_quantity_alternate MEANING("The same displacement renewed half a period later. Tracking either keeps both"),
+    simulation_quantity_mixture MEANING("Share of the second fluid, from zero to one"),
+    simulation_quantity_skin MEANING("Signed distance in meters near the interface, positive in the second fluid")
 } simulation_quantity;
 
-enum { simulation_quantity_count = simulation_quantity_alternate + 1 };
+enum { simulation_quantity_count = simulation_quantity_skin + 1 };
 
 typedef struct REFERENCE simulation_fluid simulation_fluid;
 
@@ -153,6 +158,7 @@ typedef struct SUBJECT(motion) simulation_fluid_scene {
     float elevation PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Height of the lowest point of the box over the first of those levels") USUAL(0.0F, 1000.0F);
     float renewal PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time between fresh origins of a parcel, staggered by half this time. 0 takes one second");
     effect_steam vapor MEANING("Condensation of moist gas marked by the smoke. Its latent heat gives lift while drops remain. Zero temperature leaves the gas dry");
+    simulation_mixture mixture MEANING("Fluids that fill the box together");
 } simulation_fluid_scene;
 
 #pragma clang assume_nonnull end
@@ -173,6 +179,7 @@ typedef enum __attribute__((enum_extensibility(closed))) simulation_fluid_role :
     simulation_fluid_role_vorticity MEANING("Twice the rate at which the flow turns about each axis, then its length, where the scene tracks it"),
     simulation_fluid_role_origin MEANING("Displacement times smoke in the first three lanes, smoke in the fourth"),
     simulation_fluid_role_alternate MEANING("Displacement renewed half a period later, weighted in the same way"),
+    simulation_fluid_role_mixture MEANING("Volume fraction of the second fluid and signed distance near the interface"),
     simulation_fluid_role_measures
     MEANING("A float for each simulation_measure, for a host that asks: most cells crossed in a second, infinite where the flow grew without bound, and how far from alike "
             "the matter weighs"),

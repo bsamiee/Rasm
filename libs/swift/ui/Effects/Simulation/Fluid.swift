@@ -92,6 +92,7 @@ public import SimulationLayout
     public var cycles: Int = 2
     public var isEven: Bool = false
     public var scheme: simulation_scheme = .projection
+    public var mixture: simulation_mixture = simulation_mixture()
     public var look: Look = .smoke
     public var lamps: [SceneLamp] = []
     public var view: effect_volume_view = .daylit
@@ -124,6 +125,7 @@ public import SimulationLayout
         (left.sources, left.bodies, left.numbers, left.around, left.tracked) == (right.sources, right.bodies, right.numbers, right.around, right.tracked)
             && (left.space, left.refinement, left.steps, left.parts, left.cycles, left.isEven) == (right.space, right.refinement, right.steps, right.parts, right.cycles, right.isEven)
             && (left.clock, left.id, left.look, left.view) == (right.clock, right.id, right.look, right.view) && (left.levels, left.elevation) == (right.levels, right.elevation)
+            && AuthoredRecord(left.mixture) == AuthoredRecord(right.mixture)
             && (left.lamps, left.renewal, left.playback, left.scheme) == (right.lamps, right.renewal, right.playback, right.scheme)
     }
 
@@ -152,7 +154,7 @@ public import SimulationLayout
         try textures.lit(in: shading_color_encoding(), of: frame, label: "Effects.Fluid", into: &graph) { light, target, graph throws(RenderingError) in
             let flown = try flown(from: textures, in: frame, into: &graph)
             let stated: [(quantity: simulation_quantity, role: simulation_fluid_role?, member: KeyPath<effect_volume, field_picture>)] = unsafe [
-                (.smoke, nil, \.density), (.temperature, .burning, \.temperature), (.burning, .burning, \.burning), (.color, .color, \.color),
+                (mixture.density > 0 ? .mixture : .smoke, nil, \.density), (.temperature, .burning, \.temperature), (.burning, .burning, \.burning), (.color, .color, \.color),
                 (.origin, .origin, \.origin), (.alternate, .alternate, \.alternate)
             ]
             let shown = unsafe stated.filter { row in unsafe row.role.map { role in flown.stream.states(of: role, at: flown.last.index).current != nil } ?? true }
@@ -275,7 +277,7 @@ private struct FluidDesign: RecordOverRows {
                 follows: simulation_fields(
                     fields: nodes.fields.first, field_count: nodes.fields.count, controls: arena.list(controls).map { first in unsafe UnsafePointer(first) }, control_count: controls.count),
                 levels: shading_weather_level_rows(first: arena.list(fluid.levels).map { first in unsafe UnsafePointer(first) }, count: UInt32(fluid.levels.count), offset: 0),
-                elevation: fluid.elevation, renewal: fluid.renewal, vapor: fluid.look.record.stated(as: effect_volume.self).vapor)
+                elevation: fluid.elevation, renewal: fluid.renewal, vapor: fluid.look.record.stated(as: effect_volume.self).vapor, mixture: fluid.mixture)
             return withExtendedLifetime(arena) {
                 withUnsafePointer(to: scene) { scene in
                     let step = unsafe simulation_fluid_step(
@@ -321,7 +323,7 @@ extension effect_volume_view {
 }
 
 extension simulation_domain {
-    fileprivate func cells(near side: Float) -> SIMD3<Int> {
+    func cells(near side: Float) -> SIMD3<Int> {
         var counts = [UInt32](repeating: 1, count: 3)
         withUnsafePointer(to: self) { domain in unsafe simulation_domain_cells_read(domain, side, &counts) }
         return SIMD3(Int(counts[0]), Int(counts[1]), Int(counts[2]))

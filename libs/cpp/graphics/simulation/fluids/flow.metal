@@ -204,6 +204,16 @@ constexpr constant simulation_air_column still_air{};
     predicted.write(float4(along_axes(carried), 0.0F), index);
 }
 
+static inline auto capillary(const Grid grid, const metal::texture3d<float, metal::access::read> skin, const metal::texture3d<float, metal::access::read> loads, const int3 cell) -> float4 {
+    const float4 own = skin.read(uint3(cell));
+    const auto near = [&](const int3 offset) { return grid.beside(cell, offset, own, [&](const int3 at) { return skin.read(uint3(at)); }); };
+    const float3 divergence = along_axes([&](const uint axis) { return near(axis_unit(axis))[axis] - near(-axis_unit(axis))[axis]; }) / (2.0F * grid.spacing);
+    const float3 slope = volume_slope(grid.spacing, [&](const int3 offset) { return near(offset).w; });
+    const float3 change = volume_slope(grid.spacing, [&](const int3 offset) { return grid.beside(cell, offset, loads.read(uint3(cell)).w, [&](const int3 at) { return loads.read(uint3(at)).w; }); });
+    const float3 shear = metal::length(change) * (slope - metal::dot(slope, own.xyz) * own.xyz);
+    return float4(shear, -own.w * metal::dot(divergence, 1.0F));
+}
+
 [[kernel]] void simulation_velocity(metal::texture3d<float, metal::access::write> output [[texture(0)]],
     metal::texture3d<float, metal::access::write> source [[texture(1)]],
     metal::texture3d<float, metal::access::write> drains [[texture(2)]],
@@ -214,6 +224,7 @@ constexpr constant simulation_air_column still_air{};
     const metal::texture3d<float, metal::access::read> loads [[texture(7)]],
     const metal::texture3d<float> walls [[texture(8)]],
     const metal::texture3d<float> path [[texture(9)]],
+    const metal::texture3d<float, metal::access::read> skin [[texture(10)]],
     constant simulation_fluid_frame& step [[buffer(0)]],
     const device uchar* const rows [[buffer(1)]]) {
     const uint3 index = grid_index();
@@ -222,6 +233,10 @@ constexpr constant simulation_air_column still_air{};
     const Flow flow = moment.flow;
     const Heaviness heaviness = moment.heaviness(loads);
     const Flow carried{flow.grid, predicted, faces, flow.column};
+    const simulation_mixture mixture = step.mixture;
+    const bool taut = !metal::is_null_texture(skin);
+    const float4 pull = taut ? capillary(flow.grid, skin, loads, int3(index)) : float4(0.0F);
+    const float share = mixture.density > 0.0F ? loads.read(index).w : 0.0F;
     const auto advanced = [&](const uint axis) {
         const float3 half_step = 0.5F * float3(axis_unit(axis));
         const float3 place = float3(index) + 0.5F - half_step;
@@ -236,7 +251,14 @@ constexpr constant simulation_air_column still_air{};
         };
         const float settled = sharpness > 0.0F ? corrected() : forward;
         const simulation_fluid_parameters fluid = numbers_at(step, rows, flow.grid, flow.grid.point(place), flow_followed != 0U).fluid;
-        const float lifted = heaviness.lift(fluid, heaviness.surplus(int3(index), axis))[axis];
+        const float2 weight = heaviness.surplus(int3(index), axis);
+        const float other = mixture.density > 0.0F ? flow.grid.beside(int3(index), -axis_unit(axis), share, [&](const int3 at) { return loads.read(uint3(at)).w; }) : 0.0F;
+        const auto tension = [&] {
+            const float4 before = flow.grid.beside(int3(index), -axis_unit(axis), pull, [&](const int3 at) { return capillary(flow.grid, skin, loads, at); });
+            const float4 mean = 0.5F * (before + pull);
+            return (mean.w * (share - other) / flow.grid.spacing[axis] + mean[axis]) * heaviness.yielding(weight) / step.air.density;
+        };
+        const float lifted = heaviness.lift(fluid, weight)[axis] + (taut ? tension() : 0.0F);
         const float driven = metal::fma(step.interval, acceleration.sample(grid_linear, across)[axis] + lifted, settled);
         const float resistance = metal::is_null_texture(walls) ? 0.0F : walls.sample(grid_linear, across).w;
         const auto screened = [&] {
@@ -244,7 +266,14 @@ constexpr constant simulation_air_column still_air{};
             const float speed = metal::length(flow(place) - walls.sample(grid_linear, across).xyz);
             return wall + (driven - wall) / metal::fma(step.interval * resistance, speed, 1.0F);
         };
-        return float2(resistance > 0.0F ? screened() : driven, fluid.viscosity);
+        const float strain = mixture.shear > 0.0F || mixture.second_shear > 0.0F ? flow.strain(place) : 0.0F;
+        const auto thinned = [&](const float rate, const float power) {
+            const float relative = safe_div(strain, rate);
+            return rate > 0.0F ? metal::pow(1.0F + relative * relative, -0.5F * power) : 1.0F;
+        };
+        const float first = fluid.viscosity * thinned(mixture.shear, mixture.thinning);
+        const float second = mixture.viscosity * thinned(mixture.second_shear, mixture.second_thinning);
+        return float2(resistance > 0.0F ? screened() : driven, metal::mix(first, second, 0.5F * (share + other)));
     };
     const auto motion = collected<3U>(advanced);
     const float3 speed = along_axes([&](const uint axis) { return motion[axis].x; });

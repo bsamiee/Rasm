@@ -134,6 +134,12 @@ public sealed record FluidSource(SimulationShape Shape) {
     [Description("Omit for a source that only moves what is there")]
     public Option<FluidSupply> Supply { get; init; }
 
+    [Description("Share of the second fluid where this source flows in")]
+    public Followed<float> Fraction { get; init; }
+
+    [Description("Rate at which this source replaces the mixture")]
+    public Followed<Frequency> Replacement { get; init; }
+
     [Description("Velocity the flow inside the source reaches, in meters a second")]
     public Followed<Vector3> Velocity { get; init; }
 
@@ -155,6 +161,8 @@ public sealed record FluidSource(SimulationShape Shape) {
     public Option<NodaTime.Duration> End { get; init; }
 
     internal (simulation_fluid_source Record, Seq<FieldPart.Following> Follows) Stated(AmbientFluid medium) {
+        StatedNumber fraction = Fraction.Stated<simulation_fluid_source>(nameof(simulation_fluid_source.fraction), 1u, static share => new(share));
+        StatedNumber replacement = Replacement.Stated<simulation_fluid_source>(nameof(simulation_fluid_source.replacement), 1u, static rate => new((float)rate.PerSecond));
         StatedNumber velocity = Velocity.Stated<simulation_fluid_source>(nameof(simulation_fluid_source.velocity), 3u, static way => new(way, 0f));
         StatedNumber push = Push.Stated<simulation_fluid_source>(nameof(simulation_fluid_source.push), 1u, static rate => new((float)rate.PerSecond));
         StatedNumber force = Force.Stated<simulation_fluid_source>(nameof(simulation_fluid_source.force), 3u, static held => new(held, 0f));
@@ -162,10 +170,10 @@ public sealed record FluidSource(SimulationShape Shape) {
         (simulation_mouth mouth, Seq<FieldPart.Following> eddies) = Mouth.Stated();
         simulation_fluid_source moved = new() {
             matter = new simulation_matter { color = Vector3.One }, velocity = velocity.Value.AsVector3(), push = push.Value.X, force = force.Value.AsVector3(), expansion = expansion.Value.X,
-            active = new Vector2((float)Start.TotalSeconds, End.Map(static end => (float)end.TotalSeconds).IfNone(float.MaxValue)), mouth = mouth,
+            active = new Vector2((float)Start.TotalSeconds, End.Map(static end => (float)end.TotalSeconds).IfNone(float.MaxValue)), mouth = mouth, fraction = fraction.Value.X, replacement = replacement.Value.X,
         };
         (simulation_fluid_source record, Seq<FieldPart.Following> supplied) = Supply.Map(supply => supply.Stated(moved, medium)).IfNone((moved, []));
-        return (record, supplied + velocity.Follows + push.Follows + force.Follows + expansion.Follows + StatedNumber.Within<simulation_fluid_source>(nameof(simulation_fluid_source.mouth), eddies));
+        return (record, supplied + fraction.Follows + replacement.Follows + velocity.Follows + push.Follows + force.Follows + expansion.Follows + StatedNumber.Within<simulation_fluid_source>(nameof(simulation_fluid_source.mouth), eddies));
     }
 }
 
@@ -175,6 +183,8 @@ public sealed record FluidSource(SimulationShape Shape) {
 public sealed record FluidScene {
     [Description("Moist gas marked by the smoke concentration. The drops it forms give up heat and lift the plume")]
     public Steam Vapor { get; init; } = Steam.Default;
+
+    public Mixture Mixture { get; init; } = Mixture.Single;
 
     public AmbientFluid Medium { get; init; } = AmbientFluid.Air;
 
@@ -249,6 +259,7 @@ public sealed record FluidScene {
                         tracked = Tracked.Fold(0u, static (kept, quantity) => kept | (1u << (int)quantity)), passing = BoundFields.Passing(fields.Shown),
                         sources = new() { first = pins.Of<simulation_fluid_source>(given), count = (uint)given.Length }, bodies = new() { first = pins.Of<simulation_body>(standing), count = (uint)standing.Length },
                         follows = fields.Stated(pins), levels = new() { first = pins.Of<shading_weather_level>(around), count = (uint)around.Length }, elevation = (float)Elevation.Meters, renewal = (float)Renewal.TotalSeconds,
+                        mixture = Mixture.Parameters(),
                         vapor = new() { temperature = (float)Vapor.Temperature.Kelvins, water = Vapor.Water, humidity = Vapor.Humidity, undiluted = Vapor.Undiluted },
                     },
                 }));
