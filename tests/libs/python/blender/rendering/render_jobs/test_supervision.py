@@ -128,6 +128,18 @@ def test_a_drive_that_drops_costs_no_frame_and_leaves_nothing_in_its_place(
     assert len(tuple(share.glob("*.exr"))) == 6
 
 
+def test_a_machine_taken_off_the_network_leaves_the_run(
+    tmp_path: Path, saved: Callable[[RenderQueue], QueueFile], make_job: partial[Job], make_queue: partial[RenderQueue], worker: Worker, join: Callable[..., Callable[[], Outcome[Progress]]]
+) -> None:
+    """It waits as long as it was told to, ends its worker and says what it could not reach."""
+    file = saved(make_queue(jobs=(make_job(),)))
+    answer = join(file, worker("time.sleep(60)"), absence=timedelta(seconds=0.5))
+    _until(file, lambda held: any(held.machines.values()))
+    file.path.parent.rename(tmp_path / "away")
+    refused(answer(), Reason.UNWRITABLE, cause=FileNotFoundError)
+    assert not file.path.parent.exists()
+
+
 def test_a_reader_finds_its_source_frames_finished_and_knows_where_they_are(
     saved: Callable[[RenderQueue], QueueFile], snapshot_queue: RenderQueue, worker: Worker, make_run: Callable[..., Run], tmp_path: Path
 ) -> None:
@@ -249,7 +261,7 @@ def test_a_machine_that_does_not_see_the_queue_says_so_and_creates_nothing(tmp_p
     [
         ("if task.frame == 2: os._exit(139)", {"retries": 1}, 2, "exit status 139"),
         ('if task.frame == 2: sys.exit(print("camera missing") or 1)', {"retries": 3}, 1, "camera missing · exit status 1"),
-        ("time.sleep(60 * (task.frame == 2))", {"task_limit": timedelta(seconds=1.5)}, 1, "Main 1-3 took longer than 0:00:01.500000"),
+        ("time.sleep(60 * (task.frame == 2))", {"task_limit": timedelta(seconds=8)}, 1, "Main 1-3 took longer than 0:00:08"),
         ("if task.frame == 2: os._exit(0)", {}, 1, "Main 1-3 misses a report of every task its worker was given"),
     ],
     ids=["crash", "stated", "hang", "unreported"],

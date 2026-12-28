@@ -48,6 +48,7 @@ class RunSettings(msgspec.Struct, frozen=True, kw_only=True):
         task_limit: Longest time a task may take, opening the file included, before its worker counts as crashed.
         interval: Time between looks at the queue, each of which shows that a machine is alive.
         silence: Time without a look after which the tasks of a machine go to others.
+        absence: Time a machine waits for a drive that is away before it leaves the run, long enough for a server to be serviced.
     """
 
     lead_frames: Annotated[int, msgspec.Meta(ge=0)] = 2
@@ -55,6 +56,7 @@ class RunSettings(msgspec.Struct, frozen=True, kw_only=True):
     task_limit: timedelta | None = None
     interval: timedelta = timedelta(seconds=3)
     silence: timedelta = timedelta(seconds=30)
+    absence: timedelta = timedelta(hours=4)
 
 
 class Run(Case, frozen=True, kw_only=True):
@@ -84,6 +86,7 @@ class _Supervisor:
         self.refusals: tuple[Refusal, ...] = ()
         self.heartbeats = Heartbeats()
         self.joined = self.away = self.interrupted = self.productive = False
+        self.reached = 0.0
         self.queue: RenderQueue | None = None
         self.progress = Progress()
 
@@ -105,7 +108,7 @@ class _Supervisor:
         While the drive is away the worker goes on with what it has, and everything finished is recorded once the drive is back.
 
         Returns:
-            Ok, also for a drive that is away, or the fault of a record nobody can read, a removed queue, or a run this machine could not join.
+            Ok, also for a drive that is away, or the fault of one away for too long, a record nobody can read, a removed queue, or a run this machine could not join.
         """
         now = time.monotonic()
         with self.signal:
@@ -141,9 +144,9 @@ class _Supervisor:
                 self.away = True
                 if any(fault.reason is not Reason.LOCKED for fault in faults):
                     self.interrupted, self.heartbeats = True, Heartbeats()
-                return Ok(None)
+                return Error(faults) if now - self.reached > self.settings.absence.total_seconds() and self.joined else Ok(None)
             case answer:
-                self.away, self.joined = False, True
+                self.away, self.joined, self.reached = False, True, now
                 return answer
 
     def rendered(self, queue: RenderQueue, report: FinishedTask, /) -> Rendered:
@@ -310,7 +313,7 @@ def supervise(run: Run, host: HostCommands, /, *, changed: Callable[[RenderQueue
     """Renders a saved queue on this machine beside any other that does, until the run has ended.
 
     Machines share nothing but the folder of the queue, and none is in charge. Each takes a task at a time, so one that sleeps, crashes or loses power costs what it was rendering.
-    Another machine takes that over after `RunSettings.silence`. While the drive is away each goes on with what it holds.
+    Another machine takes that over after `RunSettings.silence`. While the drive is away each goes on with what it holds, and leaves the run after `RunSettings.absence`.
 
     Args:
         run: Saved queue and the settings its machines share.
