@@ -3,7 +3,20 @@
         "name": "fine-compact",
         "reference": "Compact Fine Ground Gravel_12838_Poliigon",
         "width": 2.5,
-        "formed": [{ "stage": "material_bed", "base": "compacted_gravel", "fines": { "body": { "color": [0.124, 0.101, 0.085] }, "speckle": 0.37, "pitch": 0.013 }, "stones": { "exposure": { "recess": 0.0032, "cut": 0.002, "proud": 0.26 } } }]
+        "formed": [
+            {
+                "stage": "material_bed",
+                "base": "compacted_gravel",
+                "fines": { "body": { "color": [0.159, 0.098, 0.061] }, "speckle": 0.23, "pitch": 0.013 },
+                "stones": {
+                    "exposure": { "recess": 0.0059, "cut": 0.00065, "proud": 0.39, "residue": 0.26 },
+                    "aggregate": {
+                        "packing": { "grading": { "sieves": [{ "opening": 0.044, "passing": 1 }, { "opening": 0.019, "passing": 0.83 }, { "opening": 0.011, "passing": 0.54 }, { "opening": 0.004, "passing": 0.23 }, { "opening": 0.001 }] } },
+                        "parts": { "basalt": { "share": 0.58, "kind": { "base": "basalt", "body": { "color": [0.077, 0.091, 0.111] } } }, "sandstone": { "share": 0.28 }, "limestone": { "share": 0.04 }, "granite": { "share": 0.1 } }
+                    }
+                }
+            }
+        ]
     },
     {
         "name": "coarse-large",
@@ -13,8 +26,19 @@
             {
                 "stage": "material_bed",
                 "base": "crushed_stone",
-                "stones": { "aggregate": { "packing": { "grading": "astm_4" }, "parts": [{ "name": "sandstone", "kind": "sandstone", "share": 1 }] }, "exposure": { "recess": 0.006, "cut": 0.003, "proud": 0.29, "residue": 0.27 } },
-                "fines": { "body": { "color": [0.218, 0.131, 0.068] }, "pitch": 0.012, "speckle": 0.28 }
+                "stones": {
+                    "aggregate": {
+                        "packing": {
+                            "grading": { "sieves": [{ "opening": 0.083, "passing": 1 }, { "opening": 0.046, "passing": 0.63 }, { "opening": 0.021, "passing": 0.32 }, { "opening": 0.009, "passing": 0.11 }, { "opening": 0.004 }] },
+                            "volume": 0.71,
+                            "shape": { "flatness": 0.61, "roundness": 0.15 },
+                            "alignment": 0.62
+                        },
+                        "parts": [{ "name": "sandstone", "kind": { "base": "sandstone", "body": { "color": [0.246, 0.181, 0.121] } }, "share": 0.74 }, { "name": "basalt", "kind": { "base": "basalt", "body": { "color": [0.123, 0.108, 0.084] } }, "share": 0.26 }]
+                    },
+                    "exposure": { "recess": 0.014, "cut": 0.0008, "proud": 0.44, "residue": 0.19 }
+                },
+                "fines": { "body": { "color": [0.191, 0.119, 0.074] }, "pitch": 0.012, "speckle": 0.18, "relief": 0.00054 }
             }
         ]
     },
@@ -28,13 +52,13 @@
                 "base": "crushed_stone",
                 "stones": {
                     "aggregate": {
-                        "parts": [
-                            { "name": "basalt", "kind": { "base": "basalt", "body": { "color": [0.127, 0.106, 0.097] } }, "share": 0.82 },
-                            { "name": "granite", "kind": "granite", "share": 0.18 }
-                        ]
+                        "parts": [{ "name": "basalt", "kind": { "base": "basalt", "body": { "color": [0.205, 0.185, 0.174] } }, "share": 0.89 }, { "name": "sandstone", "kind": "sandstone", "share": 0.11 }],
+                        "packing": { "volume": 0.71, "grading": { "sieves": [{ "opening": 0.017, "passing": 1 }, { "opening": 0.013, "passing": 0.78 }, { "opening": 0.008, "passing": 0.27 }, { "opening": 0.006 }] }, "shape": { "flatness": 0.78, "elongation": 0.86, "roundness": 0.38 } }
                     },
-                    "exposure": { "recess": 0.0043, "cut": 0.002, "proud": 0.37, "residue": 0.3 }
-                }
+                    "exposure": { "recess": 0.0086, "cut": 0, "proud": 0.64, "residue": 0.14 }
+                },
+                "fines": { "body": { "color": [0.124, 0.099, 0.087] }, "relief": 0.00044 },
+                "swell": { "stretch": 4, "direction": 1.47 }
             }
         ]
     },
@@ -69,8 +93,14 @@
             {
                 "stage": "material_bed",
                 "base": "shingle",
-                "fines": { "body": { "color": [0.108, 0.077, 0.05] }, "pitch": 0.012, "speckle": 0.27 },
-                "stones": { "aggregate": { "packing": { "volume": 0.51 }, "parts": { "verona": { "share": 0.045 }, "sandstone": { "share": 0.53 }, "basalt": { "share": 0.42 } } }, "exposure": { "cut": 0.008, "recess": 0.005, "proud": 0.19, "residue": 0.36 } }
+                "fines": { "body": { "color": [0.108, 0.077, 0.05] }, "pitch": 0.012, "speckle": 0.17, "relief": 0.00045 },
+                "stones": {
+                    "aggregate": {
+                        "packing": { "volume": 0.73, "grading": { "sieves": [{ "opening": 0.047, "passing": 1 }, { "opening": 0.032, "passing": 0.62 }, { "opening": 0.021, "passing": 0.17 }, { "opening": 0.01 }] }, "shape": { "flatness": 0.69, "roundness": 0.74 } },
+                        "parts": { "verona": { "share": 0.009 }, "sandstone": { "share": 0.57 }, "basalt": { "share": 0.32, "kind": { "base": "basalt", "body": { "color": [0.112, 0.087, 0.067] } } }, "granite": { "share": 0.043 }, "limestone": { "share": 0.055 } }
+                    },
+                    "exposure": { "cut": 0, "recess": 0.029, "proud": 0.83, "residue": 0.036 }
+                }
             }
         ]
     },
