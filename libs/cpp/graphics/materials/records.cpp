@@ -1689,23 +1689,6 @@ auto text_of(const glz::generic& value) -> std::string { return printed(value, 0
 
 // --- [WALKING]
 
-auto each_step(Step& step, const std::function<void(Step&)>& visit) -> void {
-    visit(step);
-    each_source(step, [&](Source& held) { std::ranges::for_each(held.own, [&](Step& own) { each_step(own, visit); }); });
-    std::ranges::for_each(std::array{&step.on, &step.with} | std::views::filter([](const std::optional<Input>* input) static { return input->has_value(); }),
-        [&](std::optional<Input>* input) { std::ranges::for_each((*input)->steps, [&](Step& own) { each_step(own, visit); }); });
-}
-
-auto each_source(Step& step, const std::function<void(Source&)>& visit) -> void {
-    std::ranges::for_each(values_in(step.record), [&](const auto& held) {
-        Value& value = held.value;
-        const auto slot = Overloaded{[&](Guide& guide) { visit(guide.source); }, [&](Source& source) { visit(source); }, [](Picture&) static {}, [](Response&) static {}};
-        std::ranges::for_each(value.controls | std::views::transform(&Control::followers) | std::views::join, [&](Follower& follower) { visit(follower.source); });
-        std::ranges::for_each(value.slot, [&](auto& own) { own.visit(slot); });
-    });
-    std::ranges::for_each(step.handed | std::views::values, visit);
-}
-
 auto pairs_in(Record& record, std::optional<const Record&> other, const std::string& place) -> std::vector<Paired_value> {
     std::vector<Paired_value> made{};
     std::ranges::for_each(numbered(record.values), [&](const auto& row) -> void {
