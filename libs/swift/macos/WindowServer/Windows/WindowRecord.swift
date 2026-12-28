@@ -319,9 +319,15 @@ extension ServerConnection {
         }
     }
 
+    @MainActor public static func appKitWindowNumber(at point: CGPoint, belowWindowNumber number: Int = 0) -> Int? {
+        let hit = NSWindow.windowNumber(at: point.applying(.quartzToAppKit), belowWindowWithWindowNumber: number)
+        return hit > 0 ? hit : nil
+    }
+
     @MainActor public func window(at point: CGPoint, below id: CGWindowID) throws(WindowServerError) -> WindowRecord? {
-        let number = NSWindow.windowNumber(at: point.applying(.quartzToAppKit), belowWindowWithWindowNumber: Int(id))
-        return try window(id: CGWindowID(exactly: number) ?? kCGNullWindowID)
+        let hit = Self.appKitWindowNumber(at: point, belowWindowNumber: Int(id)).flatMap { CGWindowID(exactly: $0) }
+        let windows = try windows(id == kCGNullWindowID ? .onscreen : .below(id))
+        return hit.flatMap { windows[id: $0] }.flatMap { window in window.bounds.contains(point) && window.acceptsPointerInput ? window : nil }
     }
 
     public func hit(at point: CGPoint) -> WindowHit? { try? withQueryConnection { queryID in transport.windowAt(point, queryID) } }

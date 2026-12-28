@@ -73,8 +73,9 @@ public enum CaptureMethod: String, Codable, Sendable, CaseIterable {
     func capture(windows ids: [CGWindowID], area: CGRect?) async throws(WindowServerError) -> (screenshot: Screenshot, bounds: CGRect) {
         let content =
             switch catalog {
-            case let catalog?: try catalog.get()
-            case nil: try await turns.shareableContent()
+            case .success(let cached)? where try matchesCatalog(cached): cached
+            case .failure(let failure)?: throw failure
+            case .success?, nil: try await turns.shareableContent()
             }
         let expected = family.keyed(by: \.id).mapValues(\.ownerPID)
         let wanted = Set(ids)
@@ -91,6 +92,14 @@ public enum CaptureMethod: String, Codable, Sendable, CaseIterable {
         where !family.isEmpty && !content.windows.contains(where: { window in expected[window.windowID].flatMap { pid in window.owningApplication.map { $0.processID != pid } } ?? false }):
             throw .noBackingStore
         default: throw .absent
+        }
+    }
+
+    private func matchesCatalog(_ cached: SCShareableContent) throws(WindowServerError) -> Bool {
+        let current = try currentFamily()
+        let windows = cached.windows.keyed(by: \.windowID)
+        return !family.isEmpty && current.allSatisfy { record in
+            windows[record.id].map { $0.frame == record.bounds && $0.owningApplication?.processID == record.ownerPID } == true
         }
     }
 
@@ -174,7 +183,7 @@ public enum CaptureMethod: String, Codable, Sendable, CaseIterable {
         configuration.height = height
         let acquired = await Result { () async throws(WindowServerError) -> SCScreenshotOutput in
             try await turns.take { () async throws(WindowServerError) -> SCScreenshotOutput in
-                try requireCurrentFamily()
+                _ = try currentFamily()
                 return try await WindowServerError.catching { try await acquire(configuration) }
             }
         }
@@ -200,12 +209,18 @@ public enum CaptureMethod: String, Codable, Sendable, CaseIterable {
         }
     }
 
-    private func requireCurrentFamily() throws(WindowServerError) {
+    private func currentFamily() throws(WindowServerError) -> [WindowRecord] {
         try requireCurrentOwners()
-        let records = try connection?.windows(.ids(family.map(\.id)), reading: [])
-        switch family.allSatisfy({ previous in records?[id: previous.id].map(previous.sameOwner(as:)) == true }) {
-        case true: ()
-        case false: throw .absent
+        switch connection {
+        case let connection? where !family.isEmpty:
+            let records = try connection.windows(.ids(family.map(\.id)), reading: [])
+            return try family.map { previous throws(WindowServerError) in
+                switch records[id: previous.id] {
+                case let current? where previous.sameOwner(as: current): current
+                default: throw .absent
+                }
+            }
+        default: return []
         }
     }
 }
@@ -270,7 +285,7 @@ package struct WindowCaptureSource: Sendable {
         let windows =
             switch catalog {
             case let catalog?: catalog.windows
-            case nil: try connection.windows(reading: [])
+            case nil: try connection.windows(includesChildWindows ? .all : .ids([windowID]), reading: [])
             }
         let root = windows.first { window in window.id == windowID && (ownerPID.map { $0 == window.ownerPID } ?? true) }
         let family: [WindowRecord]

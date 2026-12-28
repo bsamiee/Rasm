@@ -53,7 +53,7 @@ class AutomationRpcs extends RpcGroup.make(
     request('query', { instance, query: InterfaceQuery }, InterfaceQuery.Results),
     request('intern', { instance, locators: Schema.Array(InterfaceElement.Locator) }, Schema.Array(InterfaceElement.Ref)),
     request('act', Action.fields, Action.Outcome),
-    request('execute', { instance, command: Schema.optionalKey(Schema.String), arguments: AppleEventValue.Arguments.pipe(Schema.withConstructorDefault(Effect.succeed({}))), within: Schema.optionalKey(Milliseconds) }, Schema.Struct({ reply: AppleEventValue, written: Action.WrittenFiles, released })),
+    request('execute', { instance, command: Schema.optionalKey(AppleEventValue.EventCode), arguments: AppleEventValue.Arguments.pipe(Schema.withConstructorDefault(Effect.succeed({}))), within: Schema.optionalKey(Milliseconds) }, Schema.Struct({ reply: AppleEventValue, written: Action.WrittenFiles, released })),
     request('capture', { instance, ...Capture.fields }, Capture.Outcome),
     request('screen', Struct.pick(Capture.fields, ['longestSide']), Capture.Outcome),
     request('scale', { image: Schema.Uint8Array, longestSide: Capture.LongestSide }, Schema.Struct(Struct.pick(Capture.Image.fields, ['png', 'width', 'height']))),

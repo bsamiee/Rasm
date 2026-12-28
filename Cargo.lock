@@ -12705,6 +12705,7 @@ dependencies = [
  "moxcms 0.9.3",
  "nalgebra",
  "nonempty-collections",
+ "office_oxide",
  "parlance",
  "pdf-writer 0.16.0",
  "pdf_oxide",
@@ -13268,6 +13269,7 @@ dependencies = [
  "unicode-bidi",
  "validated",
  "xxhash-rust",
+ "zink_d3",
 ]
 
 [[package]]
@@ -13312,6 +13314,7 @@ dependencies = [
  "typstyle-core",
  "validated",
  "wiremock",
+ "zink_d3",
 ]
 
 [[package]]
@@ -18865,6 +18868,17 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "zink_d3"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2d30924846557e5f386fda864c508539e42142e1a1ef21e0428e61245e3f7c9e"
+dependencies = [
+ "jiff 0.2.46",
+ "thiserror 2.0.24",
+ "web-time 1.1.0",
 ]
 
 [[package]]

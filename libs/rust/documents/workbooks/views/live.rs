@@ -112,6 +112,7 @@ impl LiveView {
             next_rank += 1;
             affected.insert(id);
         });
+        self.view.source.is_some().then(|| affected.extend(changes.members.iter().copied().filter(|id| ranks.contains_key(id))));
         let mut edited = IndexSet::new();
         changes.cells.iter().for_each(|(field, ids)| {
             self.criteria.contains(field).then(|| affected.extend(ids.iter().copied().filter(|id| ranks.contains_key(id))));
@@ -122,7 +123,7 @@ impl LiveView {
         let mut delta = Delta::default();
         for id in affected {
             let old = self.ranks.contains_key(&id).then(|| position(&self.rows, &self.workspace, &binding, &self.ranks, id).ok()).flatten();
-            let qualifies = ranks.contains_key(&id) && {
+            let qualifies = ranks.contains_key(&id) && self.view.in_scope(workspace, id) && {
                 let row = workspace.record(id)?;
                 self.view.filter.candidate_matches(|field| workspace.state.content_from((id, row), (field, &columns[&field])))?
             };

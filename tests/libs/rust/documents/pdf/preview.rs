@@ -1,17 +1,25 @@
+use core::assert_matches;
 use core::num::NonZero;
 use core::panic::Location;
 
+use approx::assert_abs_diff_eq;
 use hayro_interpret::{InterpreterSettings, RenderContent};
 use kurbo::{Point, Rect};
-use lopdf::{Object, dictionary, text_string};
+use lopdf::{Object, Stream, dictionary, text_string};
+use pdf_oxide::signatures::{DocMdpPermission, DocumentSignatureVerdict, SignOptions, SignTarget, verify_all_signatures};
+use pdf_writer::types::{AnnotationFlags, AnnotationType};
+use pdf_writer::{Name, Pdf, Ref};
 use rasm_drawing::Visibility;
-use rasm_pdf::Document;
+use rasm_pdf::editing::annotations;
+use rasm_pdf::editing::signing::{Level, sign};
 use rasm_pdf::layers::Session;
 use rasm_pdf::prepress::preview::{Inks, Preview};
 use rasm_pdf::proofs::Raster;
+use rasm_pdf::{Document, PdfError};
+use uom::si::area::square_inch;
 
 use crate::errors::Failure;
-use crate::fixtures::{raster, raw_pdf};
+use crate::fixtures::{raster, raw_pages, raw_pdf, self_signed_credentials};
 
 // --- [FIXTURES] -------------------------------------------------------------------------
 
@@ -31,6 +39,15 @@ fn variants() -> Result<Document, Failure> {
         let function = dictionary! { "FunctionType" => 2, "Domain" => vec![Object::from(0), Object::from(1)], "C0" => vec![Object::from(1)], "C1" => vec![Object::from(0)], "N" => 1 };
         let spot = vec![Object::from("Separation"), Object::from("Varnish"), Object::from("DeviceGray"), Object::from(function)];
         let page = graph.get_pages().into_values().next().ok_or(lopdf::Error::ObjectIdMismatch)?;
+        let stamp = graph.try_add_object(Stream::new(dictionary! {
+            "BBox" => [0, 0, 10, 10].map(Object::from).to_vec(),
+            "Resources" => dictionary! { "ColorSpace" => dictionary! { "Varnish" => spot.clone() } },
+        }, b"/Varnish cs 1 scn 0 0 10 10 re f".to_vec()))?;
+        let marks = [(artwork, 20), (finish, 60)].map(|(group, bottom)| Object::from(dictionary! {
+            "Subtype" => "Stamp", "OC" => group, "F" => AnnotationFlags::PRINT.bits(),
+            "Rect" => [90, bottom, 100, bottom + 10].map(Object::from).to_vec(), "AP" => dictionary! { "N" => stamp },
+        }));
+        graph.get_dictionary_mut(page)?.set(b"Annots", marks.to_vec());
         graph.get_dictionary_mut(page)?.set(b"Resources", dictionary! {
             "Properties" => dictionary! { "Artwork" => artwork, "Finish" => finish },
             "ColorSpace" => dictionary! { "Varnish" => spot },
@@ -60,12 +77,68 @@ fn press_projection_pairs_alternate_proof_with_native_plate_display_and_sampling
     let measured = |point| chosen.samples(point).map(Iterator::collect::<Vec<_>>);
     assert_eq!(measured(Point::new(130.5, 40.5)), Some(vec![("Varnish", 255)]));
     assert_eq!(measured(Point::new(30.5, 40.5)), Some(vec![("Varnish", 0)]));
+    let marks = press.renderer(&options)?.render(0, Some(Rect::new(90., 30., 100., 80.)))?;
+    assert_eq!([5, 45].map(|row| marks.image.get_pixel(5, row).0), [[0, 0, 0, 255], [255; 4]]);
+    assert_eq!([35.5, 75.5].map(|y| measured(Point::new(95.5, y))), [Some(vec![("Varnish", 255)]), Some(vec![("Varnish", 0)])]);
     assert!(measured(Point::new(200., 0.)).is_none());
     assert_eq!(chosen.plates().map(|plate| plate.ink_name.as_str()).collect::<Vec<_>>(), vec!["Varnish"]);
     assert!(chosen.image("Cyan")?.is_none());
     let image = chosen.image("Varnish")?.ok_or(Location::caller())?;
     assert_eq!([30, 130].map(|x| image.get_pixel(x, 40).0), [[255], [0]]);
     assert_eq!(session.visibility(finish), Some(Visibility::Hidden));
+    Ok(())
+}
+
+#[test]
+fn certified_sheet_prints_the_selected_normal_appearance_at_its_physical_position() -> Result<(), Failure> {
+    let mut pdf = Pdf::new();
+    let mut ids = Ref::new(1);
+    let [on, off, ink] = core::array::from_fn(|_| ids.bump());
+    let bounds = pdf_writer::Rect::new(0., 0., 4., 2.);
+    pdf.form_xobject(off, b"").bbox(bounds).resources();
+    pdf.form_xobject(on, b"/Ink cs 1 scn 0 0 2 2 re f").bbox(bounds).matrix([0., 1., -1., 0., 2., 0.]).resources().color_spaces().pair(Name(b"Ink"), ink);
+    {
+        let mut color = pdf.color_space(ink).separation(Name(b"Foil"));
+        color.alternate_color_space().device_gray();
+        color.tint_exponential().domain([0., 1.]).c0([1.]).c1([0.]).n(1.);
+    }
+    let print = AnnotationFlags::PRINT;
+    let marks = [
+        (10., print | AnnotationFlags::NO_VIEW | AnnotationFlags::NO_ROTATE),
+        (30., print),
+        (50., print | AnnotationFlags::HIDDEN),
+        (70., AnnotationFlags::empty()),
+    ].map(|(x, flags)| {
+        let id = ids.bump();
+        let mut mark = pdf.annotation(id);
+        mark.subtype(AnnotationType::Square).flags(flags).rect(pdf_writer::Rect::new(x, 20., x + 10., 25.)).appearance_state(Name(b"Marked"));
+        mark.appearance().normal().streams().pair(Name(b"Off"), off).pair(Name(b"Marked"), on);
+        id
+    });
+    let (tree, _) = raw_pages(&mut pdf, &mut ids, [100., 50.], [b""], |_, page| {
+        page.annotations(marks).rotate(90).pair(Name(b"UserUnit"), 2.);
+    })?;
+    pdf.catalog(ids.bump()).pages(tree);
+    let target = Level::Target(SignTarget::new().certified(DocMdpPermission::NoChanges));
+    let document = sign(&Document::new(pdf.finish(), None)?, &self_signed_credentials()?, SignOptions::default(), &target)?;
+    let preview = Preview::new(&document)?;
+    let dpi = NonZero::new(72).ok_or(Location::caller())?;
+    let proof = preview.renderer(&raster(72.)?)?.render(0, None)?;
+    let plates = preview.plates([0], dpi)?.next().ok_or(Location::caller())??;
+    let foil = preview.plate(0, "Foil", dpi)?;
+    let cells = [(60, 27), (60, 22), (42, 30), (42, 70), (42, 110), (42, 150)];
+    let black = [0, 0, 0, 255];
+    assert_eq!(cells.map(|(x, y)| proof.image.get_pixel(x, y).0), [black, [255; 4], [255; 4], black, [255; 4], [255; 4]]);
+    [&plates, &foil].into_iter().try_for_each(|page| {
+        let inks = Inks::new(page, Some(&["Foil"]));
+        let tint = cells.map(|(x, y)| inks.samples(Point::new(f64::from(x) + 0.5, f64::from(y) + 0.5))?.next().map(|(_, tint)| tint));
+        assert_eq!(tint, [Some(255), Some(0), Some(0), Some(255), Some(0), Some(0)]);
+        let area = page.ink_areas(page.size.to_rect()).find(|(name, _)| *name == "Foil").ok_or(Location::caller())?.1;
+        assert_abs_diff_eq!(area.get::<square_inch>() * 72_f64.powi(2), 200., epsilon = 1e-9);
+        Ok::<_, Failure>(())
+    })?;
+    assert_matches!(annotations::flatten(&document, [0], |_| true), Err(PdfError::Signed(_)));
+    assert_eq!(verify_all_signatures(&document.engine()?)?, DocumentSignatureVerdict::Intact);
     Ok(())
 }
 

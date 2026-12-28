@@ -317,7 +317,8 @@ extension ApplicationSession {
                     switch (reason, finished) {
                     case (.system(.noSuchProcess), .success(let outcome)):
                         .success(outcome.with { $0.proof = .exit })
-                    case (.system(.noSuchProcess), .failure(let failure)) where failure != .cancelled: .failure(reason.adding([failure]))
+                    case (.system(.noSuchProcess), .failure(let failure)) where failure != .cancelled:
+                        .success(ActionStep.StepOutcome(proof: .exit, observationFailure: failure))
                     case (.cancelled, let result?) where result[case: \.failure] != .cancelled: result
                     default: .failure(reason)
                     }

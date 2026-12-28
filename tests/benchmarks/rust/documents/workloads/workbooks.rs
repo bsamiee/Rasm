@@ -21,6 +21,8 @@ use umya_spreadsheet::helper::coordinate::coordinate_from_index_with_lock;
 use umya_spreadsheet::{CellRawValue, DefinedName};
 use uuid::Uuid;
 
+mod wide;
+
 // --- [VALUES] --------------------------------------------------------------------------
 
 const CELLS: [u32; 2] = [2_000, 200_000];
@@ -355,6 +357,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
     .chain(Rows::<Measure>::cases())
     .chain(Rows::<Opening>::cases())
     .chain(Ledger::cases())
+    .chain(wide::cases())
     .chain(Case::per_call(
         [500, 50_000],
         |count| Id::new("workbook-fill", "styled", Size::new(u64::from(count), "cells")),

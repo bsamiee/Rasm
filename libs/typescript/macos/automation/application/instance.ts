@@ -94,9 +94,14 @@ const State = Schema.TaggedUnion({
     failed: { failure: AutomationError.Json },
     exited: { termination: Termination },
 });
+const isStarted = Schema.is(InterfaceElement.Unsigned);
+const process = Schema.String.check(Schema.makeFilter((identity) => {
+    const [pid, started] = identity.split('@');
+    return /^[1-9]\d{0,9}@\d{1,20}$/v.test(identity) && Number(pid) <= 2 ** 31 - 1 && isStarted(started);
+}, { expected: 'process ID and start generation separated by @' })).pipe(Schema.brand('ProcessInstance'));
 class Instance extends Schema.Opaque<Instance>()(
     Schema.Struct({
-        instance: Schema.String.check(Schema.isPattern(/^\d+@\d+$/v)).pipe(Schema.brand('ProcessInstance')),
+        instance: process,
         identifier: Schema.String,
         name: Schema.optionalKey(Schema.String),
         url: Schema.URL,

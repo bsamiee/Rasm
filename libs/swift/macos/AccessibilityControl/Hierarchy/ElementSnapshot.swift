@@ -188,7 +188,9 @@ public struct ElementSnapshot<Reference: Hashable & Sendable>: Identifiable, Has
 
     package func merging(_ patch: [NSAccessibility.Attribute: AttributeValue<Reference>]) -> Self {
         let known = Set(observations.map(\.name))
-        let changed = observations.map { field in patch[field.name].map { value in Field(name: field.name, observation: .value(value), count: field.count, offset: field.offset) } ?? field }
+        let changed = observations.map { field in
+            patch[field.name].map { value in Field(name: field.name, observation: .value(value), count: field.count, offset: field.offset, countError: field.countError) } ?? field
+        }
         return Self(
             id: id, observations: changed + Self.fields(patch.filter { name, _ in !known.contains(name) }), metadata: metadata,
             referenceFailures: referenceFailures.filter { index, _ in observations.indices.contains(index) && patch[observations[index].name] == nil })
@@ -243,8 +245,7 @@ extension AXUIElement.Attributes {
 
     fileprivate func protectionOnly(for element: AXUIElement) -> AXUIElement.Read {
         let fields = protectionFields
-        let evidence = Dictionary(fields.map { ($0.name, $0.observation) }) { first, _ in first }
-        return .init(element: .init(id: AXElementHandle(element), observations: fields), attributes: .init(answer: answer, observations: evidence, process: element.process))
+        return .init(element: .init(id: AXElementHandle(element), observations: fields), attributes: retaining(fields.map { ($0.name, $0.observation) }))
     }
 
     fileprivate func snapshot(of element: AXUIElement, requesting request: ElementSnapshotRequest, metadata: ElementMetadata, evidence: Self?) -> AXUIElement.Read {

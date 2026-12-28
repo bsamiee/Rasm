@@ -2,7 +2,6 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 
 use geo_types::Coord;
-use hayro_syntax::PdfVersion;
 use hayro_syntax::object::dict::keys::{ADBE, BASE_VERSION, BBOX, BOUNDS, EXTENSION_LEVEL, EXTENSIONS, MEASURE, NAME, SUBTYPE, TYPE, VERSION};
 use kurbo::{Affine, BezPath, ParamCurveNearest, PathSeg, Point, Rect, Shape, Vec2};
 use lopdf::{Dictionary, Object, dictionary, text_string};
@@ -20,7 +19,7 @@ use uom::si::f64::Angle;
 use crate::document::frame;
 use crate::extraction::resources::ImagePlacement;
 use crate::measurement::append_viewports;
-use crate::objects::{entry, nested, page_id, version};
+use crate::objects::{PDF_2_0, entry, nested, page_id, version};
 use crate::{Document, PdfError};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -103,7 +102,7 @@ pub fn viewports(document: &Document, page: usize) -> Result<Vec<Result<Georefer
         let bounds = bounds.as_array()?;
         (bounds.len() == 4 && bounds.iter().all(|n| number(n).is_some())).then(|| matrix(&engine, &dictionary))
     });
-    let iso = document.as_ref().version() >= PdfVersion::Pdf20;
+    let iso = version(document.structure()?)? >= PDF_2_0;
     Ok(engine.page_viewports(page)?.into_iter().zip(matrices).filter_map(|(viewport, projected_matrix)| {
         let Measure::Geospatial(measure) = viewport.measure? else { return None };
         let [x0, y0, x1, y1] = viewport.bbox;
@@ -140,7 +139,7 @@ fn read_object(document: &Document, id: ObjectRef, to_display: Affine, clip: Rec
         }
         _ => return Ok(None),
     };
-    Georeference::new(None, measure, to_display * Affine::map_unit_square(bounds), clip, document.as_ref().version() >= PdfVersion::Pdf20, matrix(&engine, &dict)).map(Some)
+    Georeference::new(None, measure, to_display * Affine::map_unit_square(bounds), clip, version(document.structure()?)? >= PDF_2_0, matrix(&engine, &dict)).map(Some)
 }
 
 fn number(value: &object::Object) -> Option<f64> {
@@ -246,7 +245,7 @@ impl Map<'_> {
 // --- [WRITING] -------------------------------------------------------------------------
 
 pub fn register<'source>(document: &Document, calibrations: impl IntoIterator<Item = (usize, Calibration<'source>)>) -> Result<Document, GeospatialError> {
-    let iso = document.as_ref().version() >= PdfVersion::Pdf20;
+    let iso = version(document.structure()?)? >= PDF_2_0;
     let additions = calibrations.into_iter().map(|(index, calibration)| {
         let page = document.page(index)?;
         let (to_display, _) = frame(page);
@@ -335,9 +334,7 @@ fn adobe_extension(structure: &lopdf::Document) -> Result<Dictionary, PdfError> 
     Ok(catalog)
 }
 
-pub(crate) fn promote(measure: &mut Dictionary, source: &lopdf::Document) -> Result<(), GeospatialError> {
-    let subtype = entry(source, measure, SUBTYPE)?.map(Object::as_name).transpose()?;
-    let Some(b"GEO") = subtype else { return Ok(()) };
+pub(super) fn promote(measure: &mut Dictionary, source: &lopdf::Document) -> Result<(), GeospatialError> {
     let gcs = nested(source, measure, &[b"GCS"])?.ok_or(GeospatialError::MissingCrs)?;
     let kind = entry(source, gcs, TYPE)?.map(Object::as_name).transpose()?.unwrap_or_default();
     match kind {

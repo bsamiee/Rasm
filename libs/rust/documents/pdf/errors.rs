@@ -80,6 +80,7 @@ pub enum Refusal {
 }
 
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum PdfError {
     #[error(transparent)]
     Structure(#[from] lopdf::Error),
@@ -89,6 +90,13 @@ pub enum PdfError {
     Writer(#[from] KrillaError),
     #[error(transparent)]
     Tag(#[from] crate::authoring::TagError),
+    #[error(transparent)]
+    Pagination(#[from] crate::authoring::layout::PaginationError),
+    #[error(transparent)]
+    Length(#[from] rasm_drawing::PositiveLengthError),
+    #[cfg(feature = "office")]
+    #[error("the source document has no visible pages")]
+    NoVisiblePages,
     #[error("could not shape {text:?}")]
     Typesetting {
         text: Arc<str>,
@@ -173,6 +181,12 @@ pub enum PdfError {
     MeasureGeometry(Affine),
     #[error("rectilinear measurement requires a rectangular viewport, found a boundary within {0:?}")]
     MeasureBoundary(Rect),
+    #[cfg(feature = "geospatial")]
+    #[error("cannot project map control coordinates for PDF 2.0")]
+    Projection(#[source] Box<crate::measurement::geospatial::GeospatialError>),
+    #[cfg(not(feature = "geospatial"))]
+    #[error("converting projected map controls to PDF 2.0 requires the geospatial feature")]
+    Projection,
     #[error("{0} needs output the writer cannot produce")]
     Press(PdfXLevel),
     #[error("unsupported {family} identification {claim}")]

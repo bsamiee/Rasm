@@ -44,7 +44,9 @@ extension ActionStep {
         var shown: AttributeScalar? { content?.values[attribute]?.scalar }
         var increment: Double? { content?.values[.valueIncrement]?.number }
 
-        func planned(_ plan: ExecutionPlan, _ tried: [StepOutcome.Attempt] = []) -> PlannedStep { PlannedStep(window: located, plan: plan, tried: tried) }
+        func planned(_ plan: ExecutionPlan, _ tried: [StepOutcome.Attempt] = [], observationFailure: AutomationError? = nil) -> PlannedStep {
+            PlannedStep(window: located, plan: plan, tried: tried, observationFailure: observationFailure)
+        }
 
         // --- [INPUT]
 
@@ -232,9 +234,9 @@ extension ActionStep {
                     }
                 return switch matches {
                 case true: planned(.proven(.value), attempts)
-                case false: planned(.proven(.unanswered), attempts + [.accessibility(.readBack(nil))])
+                case false: planned(.proven(.unanswered), attempts, observationFailure: .readBack(nil))
                 }
-            } catch { return planned(.proven(.unanswered), attempts + [.accessibility(AutomationError(error))]) }
+            } catch { return planned(.proven(.unanswered), attempts, observationFailure: AutomationError(error)) }
         }
 
         func perform(_ action: NSAccessibility.Action) async throws(AutomationError) -> PlannedStep {
@@ -254,7 +256,7 @@ extension ActionStep {
                     case true: planned(.proven(.value))
                     case false: planned(.proven(.accepted))
                     }
-                } catch { return planned(.proven(.accepted), [.accessibility(AutomationError(error))]) }
+                } catch { return planned(.proven(.accepted), observationFailure: AutomationError(error)) }
             }
         }
 

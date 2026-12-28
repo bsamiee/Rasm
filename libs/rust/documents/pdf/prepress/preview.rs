@@ -7,24 +7,25 @@ use kurbo::{Point, Rect};
 use pdf_oxide::rendering::SeparationPlate;
 
 use super::separations::{self, Separations};
+use crate::editing::annotations;
 use crate::layers::{Event, Session};
 use crate::proofs::{Raster, Renderer};
 use crate::{Document, PageError, PdfError};
 
 // --- [TYPES] ----------------------------------------------------------------------------
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, derive_more::AsRef)]
 pub struct Preview {
     document: Document,
 }
 
 impl Preview {
     pub fn new(document: &Document) -> Result<Self, PdfError> {
-        Session::new(document)?.as_ref().map_or_else(|| Ok(Self { document: document.clone() }), Self::from_session)
+        Session::new(document)?.as_ref().map_or_else(|| Ok(Self { document: annotations::printed(document)? }), Self::from_session)
     }
 
     pub fn from_session(session: &Session<'_>) -> Result<Self, PdfError> {
-        session.preview(Event::Print).map(|document| Self { document })
+        Ok(Self { document: annotations::printed(&session.preview(Event::Print)?)? })
     }
 
     pub fn renderer(&self, raster: &Raster) -> Result<Renderer<'_>, PdfError> {
@@ -40,10 +41,6 @@ impl Preview {
     pub fn plate(&self, page: usize, ink: &str, dpi: NonZero<u32>) -> Result<Separations, PdfError> {
         separations::plate(&self.document, page, ink, dpi)
     }
-}
-
-impl AsRef<Document> for Preview {
-    fn as_ref(&self) -> &Document { &self.document }
 }
 
 #[derive(Debug, Clone, Copy)]

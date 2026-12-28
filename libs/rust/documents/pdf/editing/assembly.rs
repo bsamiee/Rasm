@@ -1,17 +1,16 @@
-use core::borrow::Borrow;
-use std::collections::{BTreeMap, HashSet};
+use core::{borrow::Borrow, iter};
+use std::collections::{BTreeSet, HashSet};
 
-use hayro_syntax::object::dict::keys::{ACRO_FORM, ANNOTS, COUNT, KIDS, LANG, MARK_INFO, NAME, OCG, PAGES, PARENT, ROOT, STRUCT_TREE_ROOT, TYPE};
+use hayro_syntax::object::dict::keys::{ACRO_FORM, ANNOTS, COUNT, KIDS, LANG, MARK_INFO, OCG, OCPROPERTIES, PAGES, PARENT, ROOT, STRUCT_TREE_ROOT, TYPE};
 use itertools::Itertools as _;
 use lopdf::{Dictionary, Object, ObjectId, decode_text_string, dictionary};
 use nonempty_collections::{IntoNonEmptyIterator, NEVec, NonEmptyIterator};
 use pdf_oxide::extractors::PageLabelRange;
-use rasm_drawing::Visibility;
 use validated::Validated;
 
-use crate::layers::{self, Group};
+use crate::layers::{self, selection::Selection};
 use crate::navigation;
-use crate::objects::{entry, nested, place, references};
+use crate::objects::{PDF_2_0, entry, nested, place, references, version};
 use crate::prepress::parts::{self, Content, Parts};
 use crate::{Document, PdfError, Subject};
 
@@ -33,7 +32,7 @@ pub struct Part {
 struct Source<'document> {
     structure: &'document lopdf::Document,
     labels: Vec<PageLabelRange>,
-    groups: Vec<(ObjectId, Group)>,
+    groups: Vec<ObjectId>,
     records: Option<Parts>,
     pages: Vec<ObjectId>,
     sheets: HashSet<ObjectId>,
@@ -85,7 +84,7 @@ fn source(document: &Document) -> Validated<Source<'_>, PdfError> {
     match document.structure() {
         Ok(structure) => {
             let pages = structure.page_iter().collect::<Vec<_>>();
-            Validated::from(layers::entries(structure))
+            Validated::from(layers::identifiers(structure).and_then(Iterator::collect::<Result<_, _>>).map_err(PdfError::from))
                 .map2(Validated::from(navigation::read_labels(structure).map_err(PdfError::from)), |groups, labels| (groups, labels))
                 .map2(Validated::from(parts::declared(structure, &pages)), |(groups, labels), records| {
                     let sheets = pages.iter().copied().collect();
@@ -114,8 +113,12 @@ fn selection(source: &Source<'_>, pages: Option<&NEVec<usize>>) -> Result<Vec<(u
 // --- [MERGING]
 
 fn composed<'source>(parts: impl NonEmptyIterator<Item = (&'source Source<'source>, &'source [(usize, ObjectId)])> + Clone, application: &str) -> Result<Document, PdfError> {
-    let mut merged = lopdf::Document::with_version(parts.clone().map(|(source, _)| source.structure.version.as_str()).max());
     let structured = parts.clone().into_iter().any(|(source, _)| source.records.is_some());
+    let required = parts.clone().map(|(source, _)| version(source.structure)).collect::<Result<NEVec<_>, _>>()?.into_nonempty_iter().max();
+    let mut merged = lopdf::Document::with_version(match structured {
+        true => required.max(PDF_2_0),
+        false => required,
+    });
     let mut pages = Vec::new();
     let mut jobs = Vec::new();
     let placed = parts.clone().map(|(source, chosen)| {
@@ -164,25 +167,21 @@ fn composed<'source>(parts: impl NonEmptyIterator<Item = (&'source Source<'sourc
     crate::conformance::clear_claims(&mut assembly.structure)?;
     assembly.structure.prune_objects();
 
-    let mut bindings = assembly
-        .structure
-        .objects
-        .iter()
-        .filter_map(|(&id, object)| match object {
-            Object::Dictionary(node) if node.has_type(OCG) => Some((id, node)),
-            _ => None,
-        })
-        .collect::<BTreeMap<_, _>>();
-    let mut registered = placed.iter().flat_map(|placement| &placement.groups).filter_map(|(id, group)| bindings.remove(id).map(|_| (*id, group.clone()))).collect::<Vec<_>>();
-    bindings.into_iter().try_for_each(|(id, node)| {
-        node.get_deref(NAME, &assembly.structure).and_then(decode_text_string).map(|name| registered.push((id, Group { name: name.into(), print: Visibility::Visible, view: Visibility::Visible })))
-    })?;
+    let mut remaining = assembly.structure.objects.iter().filter_map(|(&id, object)| match object {
+        Object::Dictionary(fields) if fields.has_type(OCG) => Some(id),
+        _ => None,
+    }).collect::<BTreeSet<_>>();
+    let selections = iter::zip(parts.clone().into_iter(), placed.iter()).map(|((source, _), placement)| {
+        let groups = placement.groups.iter().copied().filter(|(_, id)| remaining.remove(id)).collect();
+        Selection { source: source.structure, groups }
+    }).collect::<Vec<_>>();
+    let properties = layers::selection::combine(selections.into_iter(), remaining, Some(application))?;
+    place(assembly.structure.catalog_mut()?, OCPROPERTIES, properties.map(Object::Dictionary));
 
     let labels = parts.clone().into_iter().any(|(source, _)| !source.labels.is_empty()).then(|| {
         navigation::assembled_labels(parts.into_iter().map(|(source, chosen)| (source.labels.as_slice(), chosen.iter().map(|&(index, _)| index))))
     }).unwrap_or_default();
     navigation::write_labels(&mut assembly.structure, pages.len(), &labels)?;
-    NEVec::try_from_vec(registered).map(|registered| layers::apply(&mut assembly.structure, registered.as_ref(), Some(application))).transpose()?;
     Document::from_structure(assembly.structure)
 }
 
@@ -194,7 +193,7 @@ fn combined(jobs: Vec<Parts>) -> Option<Parts> {
             let record_level = jobs.first().record_level.filter(|_| jobs.iter().map(|job| job.record_level).all_equal()).map(|level| level + 1);
             let names = &jobs.first().level_names;
             let level_names = (!names.is_empty() && jobs.iter().all(|job| &job.level_names == names))
-                .then(|| core::iter::once("Document".to_owned()).chain(names.iter().cloned()).collect()).unwrap_or_default();
+                .then(|| iter::once("Document".to_owned()).chain(names.iter().cloned()).collect()).unwrap_or_default();
             let children = jobs.into_nonempty_iter().map(|job| job.root).collect();
             Some(Parts { root: parts::Part { content: Content::Children(children), .. }, record_level, level_names })
         }

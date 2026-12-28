@@ -51,6 +51,7 @@ typst-svg            = { workspace = true }
 typstyle-core        = { workspace = true }
 validated            = { workspace = true }
 wiremock             = { workspace = true }
+zink_d3              = { workspace = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

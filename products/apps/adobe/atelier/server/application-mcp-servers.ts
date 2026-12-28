@@ -60,7 +60,7 @@ const ApplicationMcpServers = {
                                             ...source,
                                             callTool: (name, args) =>
                                                 Effect.flatMap(Effect.all([currentOption, client.instances.get]), ([target, listed]) =>
-                                                    listed.isRunning(instance) && Option.match(target, { onNone: () => true, onSome: (selected) => selected.instance === instance })
+                                                    listed.isRunning(instance) && !Option.exists(target, (selected) => selected.application.url.href === application.url.href && selected.instance !== instance)
                                                         ? source.callTool(name, args)
                                                         : Effect.fail(McpSchema.InvalidParams.make({ message: `${label}: select its running process to call this server` })),
                                                 ),

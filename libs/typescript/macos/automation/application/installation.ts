@@ -7,7 +7,7 @@ const optional = <S extends Schema.Constraint>(schema: S) => Schema.OptionFromOp
 const namedCode = { name: Schema.String, code: Schema.String };
 const Term = Schema.Struct({ ...namedCode, respondsTo: Schema.String.pipe(Schema.Array, Schema.optionalKey) });
 const typedValue = { types: Schema.Array(Schema.String), list: Schema.Boolean };
-const Command = Schema.Struct({ ...namedCode, parameters: Schema.Array(Schema.Struct({ ...namedCode, ...typedValue, isOptional: Schema.optionalKey(Schema.Boolean), enumerators: Schema.Array(Term) })), result: Schema.optionalKey(Schema.Struct(typedValue)) });
+const Command = Schema.Struct({ ...namedCode, parameters: Schema.Array(Schema.Struct({ ...namedCode, ...typedValue, optional: Schema.optionalKey(Schema.Boolean), enumerators: Schema.Array(Term) })), result: Schema.optionalKey(Schema.Struct(typedValue)) });
 class Installation extends Schema.Opaque<Installation>()(
     Schema.Struct({
         url: Schema.URL,

@@ -6,6 +6,7 @@ internal import Desktop
 internal import Encoding
 public import Foundation
 internal import MemberwiseInit
+internal import Privacy
 internal import Rendering
 @unsafe @preconcurrency internal import ScreenCaptureKit
 internal import WindowServer
@@ -110,7 +111,19 @@ public struct Capture: Encodable, Sendable {
     }
 
     static func granted<Value>(_ work: () async throws(AutomationError) -> Value) async throws(AutomationError) -> Value {
-        try await AutomationError.catching { try await CaptureTurns.shared.requireAccess() }
+        do throws(WindowServerError) {
+            try await CaptureTurns.shared.requireAccess()
+        } catch {
+            switch error {
+            case .privacy(.notDetermined):
+                switch await Permission.request([.screenCapture]).first {
+                case let failure?: throw .privacy(failure)
+                case nil: break
+                }
+            default: throw AutomationError(error)
+            }
+        }
+        try AutomationError.checkCancellation()
         return try await work()
     }
 }
