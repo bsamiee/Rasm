@@ -29,6 +29,7 @@ from rasm.materials.surfaces.normals import tangent_normal
 from rasm.nodes.expressions.terms import Expr, rotated, Scalar, Term, vector
 from rasm.nodes.trees.traversal import nested
 from rasm.records.faults import accumulated, completed, Fault, Outcome, Reason
+from rasm.textures.materials.derived import height_slope
 from rasm.textures.materials.listing import Listing, packaged_listing, Plane
 from rasm.textures.materials.maps import COVERAGE, MaterialMaps
 
@@ -494,23 +495,10 @@ def _faced(name: str, normal: Plane, height: Plane, covered: NDArray[numpy.bool_
     """Adds the slope of the displacement to what bump and normal maps tilt, nothing for a body whose relief is all height."""
     if name == _NORMAL and not _is_tilted(normal):
         return {}
-    outward = numpy.maximum(normal[..., 2:], 0.05)
-    right, up = -normal[..., :1] / outward, -normal[..., 1:2] / outward
-    if pitch > 0.0 and min(height.shape[:2]) > 1:
-        across, down = (_risen(height[..., 0], covered, axis) / pitch for axis in (1, 0))
-        right, up = right + across[..., None], up - down[..., None]
-    facing = numpy.concatenate(numpy.broadcast_arrays(-right, -up, numpy.ones_like(right)), axis=-1)
-    facing /= numpy.linalg.norm(facing, axis=-1, keepdims=True)
-    return {name: facing}
-
-
-def _risen(height: Plane, covered: NDArray[numpy.bool_], axis: int, /) -> Plane:
-    """Rise from texel to texel along an axis, taken from the side that is covered at the edge of a chart."""
-    size = height.shape[axis]
-    ahead, behind = (numpy.take(height, numpy.clip(numpy.arange(size) + step, 0, size - 1), axis=axis) for step in (1, -1))
-    reached, left = (numpy.take(covered, numpy.clip(numpy.arange(size) + step, 0, size - 1), axis=axis) for step in (1, -1))
-    steps = reached.astype(numpy.float32) + left
-    return (numpy.where(reached, ahead - height, 0.0) + numpy.where(left, height - behind, 0.0)) / numpy.maximum(steps, 1.0)
+    tilt = normal[..., :2] * numpy.array((-1.0, 1.0), numpy.float32) / numpy.maximum(normal[..., 2:], 0.05)
+    slope = tilt + height_slope(height, covered, pitch) if pitch > 0.0 and height.shape[:2] == covered.shape else tilt
+    facing = numpy.concatenate((slope * numpy.array((-1.0, 1.0), numpy.float32), numpy.ones_like(slope[..., :1])), axis=-1)
+    return {name: facing / numpy.linalg.norm(facing, axis=-1, keepdims=True), "slope" if name == _NORMAL else "coat_slope": slope}
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

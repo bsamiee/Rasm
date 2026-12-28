@@ -7,7 +7,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Final, Self
 
-from expression import Error, Ok
+from expression import Ok
 from MaterialX.PyMaterialXCore import Document
 from MaterialX.PyMaterialXFormat import writeToXmlString
 import msgspec
@@ -19,10 +19,11 @@ from rasm.rasters.color.processors import space_processor
 from rasm.rasters.files.buffers import Depth
 from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.images import ImageFile
-from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, Fault, Outcome
 from rasm.records.files import atomic_write
 from rasm.textures.errors import TextureReason
-from rasm.textures.materials.listing import Plane
+from rasm.textures.materials.derived import with_derived
+from rasm.textures.materials.listing import Plane, Transform
 from rasm.textures.materials.maps import MaterialMaps
 from rasm.textures.materialx.surfaces import Chart, surface_document, SurfaceLane, Texture, Tile
 
@@ -75,23 +76,15 @@ class PackedFile(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_field
         """Values encoded at black and white, measured per lane for unbounded properties."""
         lane = self.lanes[position]
         channel = maps.listing.channels[lane.name]
-        match channel.name, lane.index:
-            case (("normal" | "coat_normal"), _):
-                return -1.0, 1.0
-            case (("scattering" | "subsurface_radius"), 3):
-                return -1.0, 1.0
-            case "scattering", _:
-                return 0.0, 1.0
-            case "direction", 0:
-                return 0.0, 1.0
-            case (("color" | "conductor"), 3):
-                return 0.0, 1.0
+        ends = tuple(end for end in (channel.least, channel.most) if end is not None and abs(end) < numpy.finfo(numpy.float32).max)
+        match ends:
             case _ if self.color and position < 3:
                 return 0.0, 1.0
+            case (_, _) if (channel.color and lane.index == 3) or (channel.transform is Transform.AXIS and lane.index == 0):
+                return 0.0, 1.0
+            case (least, most):
+                return least, most
             case _:
-                least, most = channel.least, channel.most
-                if least is not None and most is not None and max(abs(least), abs(most)) < numpy.finfo(numpy.float32).max:
-                    return least, most
                 values = maps[lane.name][..., lane.index]
                 return float(values.min()), float(values.max())
 
@@ -133,10 +126,16 @@ class TextureProfile(msgspec.Struct, frozen=True, dict=True):
         return tuple(dict.fromkeys(lane.name for file in self.files for lane in file.lanes))
 
     def written(self, maps: MaterialMaps, folder: Path, stem: str, /) -> Outcome[Delivery]:
-        """Writes the profile's PNGs with decoding metadata, then the MaterialX document that shades with them on the bake's tile or chart."""
-        missing = tuple(name for name in self.properties if maps.sampled(name) is None)
-        if missing:
-            return Error(Fault.of(Reason.ABSENT, stem, missing, member="baked properties"))
+        """Writes the profile's PNGs with decoding metadata, then the MaterialX document that shades with them on the bake's tile or chart.
+
+        Properties that follow from others are formed from them. One nobody stated is written at the value
+        of an untouched surface.
+
+        Returns:
+            Files, and as losses what they leave out, unstated properties among them.
+        """
+        maps = with_derived(maps, self.properties)
+        unstated = tuple(fault for name in self.properties if maps.sampled(name) is None for fault in Fault.of(TextureReason.OMITTED, stem, member=name))
         config = PyOpenColorIO.Config.CreateFromBuiltinConfig("cg-config-latest")
         luminance = self._luminance(maps)
         metadata = maps.attributes()
@@ -156,7 +155,7 @@ class TextureProfile(msgspec.Struct, frozen=True, dict=True):
         return (
             accumulated(map(written, self.files))
             .bind(lambda paths: atomic_write(folder / f"{stem}.mtlx", writeToXmlString(document).encode()).map(lambda path: (*paths, path)))
-            .map(lambda paths: Delivery(paths, losses))
+            .map(lambda paths: Delivery(paths, (*unstated, *losses)))
         )
 
     def _luminance(self, maps: MaterialMaps, /) -> float | None:

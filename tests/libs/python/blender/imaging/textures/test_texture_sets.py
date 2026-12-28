@@ -12,8 +12,10 @@ import pytest
 from rasm.testing.outcomes import settled
 from rasm.testing.shaders import material_listing
 from rasm.textures.materials.channels import MapKind
+from rasm.textures.materials.derived import height_slope, with_derived
 from rasm.textures.materials.listing import Listing
-from rasm.textures.materials.maps import Window
+from rasm.textures.materials.maps import MaterialMaps, Window
+from rasm.textures.materials.sets import profiles, TextureProfile
 from rasm.textures.materials.texture_sets import Area, TextureSet
 
 DEPTH, SIZE = 0.006, (1.0, 0.5)
@@ -75,3 +77,23 @@ def test_a_directx_set_becomes_properties_with_y_up(scan: tuple[TextureSet, NDAr
     numpy.testing.assert_allclose(maps["geometry_normal"], normals, atol=1e-3)
     assert numpy.ptp(maps["height"]) == pytest.approx(0.9 * DEPTH, rel=0.03)
     assert maps.pitch == pytest.approx(1 / 256)
+
+
+def test_a_slope_is_whole_at_the_edge_of_a_chart_and_beside_a_gap() -> None:
+    """Read one plane as one slope, wherever a neighbor is missing."""
+    down, across = numpy.indices((6, 8), numpy.float32)
+    covered = across != 3.0
+    slope = height_slope((0.0005 * across - 0.0002 * down)[..., None], covered, 0.001)
+    numpy.testing.assert_allclose(slope[covered], numpy.broadcast_to((0.5, -0.2), (42, 2)), atol=1e-5)
+
+
+@pytest.mark.parametrize("profile", profiles().values(), ids=profiles())
+def test_maps_no_library_shaded_are_delivered_with_what_follows_from_them(profile: TextureProfile, listing: Listing, tmp_path: Path) -> None:
+    """Form color, normal and roughness for the files, and tell which stored property nobody stated."""
+    heights = 0.001 * numpy.sin(math.tau * numpy.arange(64, dtype=numpy.float32) / 64)[None, :, None].repeat(64, axis=0)
+    maps = MaterialMaps.of(listing, {"height": heights, "base_color": numpy.full((64, 64, 4), 0.5, numpy.float32)}.items(), pitch=0.001)
+    delivery = settled(profile.written(maps, tmp_path, "Wave"))
+    assert all(path.is_file() for path in delivery.paths)
+    assert "Wave leaves out visibility" in {loss.message for loss in delivery.losses}
+    normal = with_derived(maps, profile.properties)["geometry_normal"]
+    numpy.testing.assert_allclose(-normal[0, ::16, 0] / normal[0, ::16, 2], (math.tau / 64, 0.0, -math.tau / 64, 0.0), atol=1e-3)
