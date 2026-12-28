@@ -324,6 +324,10 @@ static inline auto shade_deposit(const metal_surface_properties host, const mate
     return depth > 0.0F ? covered() : host;
 }
 
+static inline auto stained(const Surface_state held, const material_deposit matter, const Dual<2> depth) -> Surface_state {
+    return depth.value * matter.scattering > FLT_EPSILON ? held.with<&Surface_state::surface>(shade_deposit(held.surface, matter, {depth, 0.0F, {}, 0.0F})) : held;
+}
+
 // --- [YEARS]
 
 inline auto material_growing_years::vigor(const material_needs needs, const Dual<2> soaked, const Dual<2> open, const float rained) const -> Dual<2> {
@@ -381,9 +385,8 @@ inline auto material_growing_years::vigor(const material_needs needs, const Dual
     const auto host = with<&metal_surface_properties::base>(held.surface, float4(reflectance_scaled(base.rgb, float3(1.0F - fading * progress.value)), base.a));
     const Deposit seen = skin.worn(held.surroundings.worn);
     const Surface_state eaten = etching > 0.0F ? held.raised(min(since, fallen_by) * body.covered * -etching) : held;
-    const Dual<2> soaked = front.beyond(bleed) * territory.share * stain;
-    const Surface_state stained = soaked.value * matter.scattering > FLT_EPSILON ? eaten.with<&Surface_state::surface>(shade_deposit(eaten.surface, matter, {soaked, 0.0F, {}, 0.0F})) : eaten;
-    const Surface_state coated = stained.replaced(shade_deposit(host, toned, seen), body.covered, name, stained.pores);
+    const Surface_state stained_host = stained(eaten, matter, front.beyond(bleed) * territory.share * stain);
+    const Surface_state coated = stained_host.replaced(shade_deposit(host, toned, seen), body.covered, name, stained_host.pores);
     const float opened = body.covered.value <= 0.5F ? INFINITY : left.value < 0.5F ? since.value - fallen_by : seen.hiding(matter) > 0.5F ? since.value : INFINITY;
     const Surface_state grown =
         seen.laid(coated, matter, body.covered).with<&Surface_state::moisture, &Surface_state::age>(max(held.moisture.field(), soaking * progress * body.covered), metal::min(held.age, opened));
