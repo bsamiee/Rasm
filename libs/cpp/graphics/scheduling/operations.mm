@@ -230,7 +230,9 @@ auto detailed(Failure failure, const char* key, std::uint64_t place) -> Failure 
     return operation.planner(operation.record, &request, storage.data(), storage.size(), &refusal);
 }
 
-auto plan_in(std::span<const std::byte> storage [[clang::lifetimebound]]) -> const scheduling_plan& { return *static_cast<const scheduling_plan*>(static_cast<const void*>(storage.data())); }
+auto plan_in(std::span<const std::byte> storage [[clang::lifetimebound]]) -> const scheduling_plan& {
+    return *static_cast<const scheduling_plan*>(__builtin_assume_aligned(storage.data(), alignof(scheduling_plan)));
+}
 
 }
 

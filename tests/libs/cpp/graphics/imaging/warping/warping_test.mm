@@ -340,7 +340,7 @@ TEST_CASE("Freezing ends a run of strokes, and a run holds as many as follow one
         std::vector<std::byte> storage(imaging_warp_strokes_plan(&brushing, &request, nullptr, 0U, nullptr));
         REQUIRE(!storage.empty());
         REQUIRE(imaging_warp_strokes_plan(&brushing, &request, storage.data(), storage.size(), nullptr) == storage.size());
-        return static_cast<const scheduling_plan*>(static_cast<const void*>(storage.data()))->pass_count;
+        return static_cast<const scheduling_plan*>(__builtin_assume_aligned(storage.data(), alignof(scheduling_plan)))->pass_count;
     };
     CHECK(passes({}) == 1U);
     CHECK(passes(std::array{push, push, push}) == 1U);

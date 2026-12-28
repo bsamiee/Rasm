@@ -72,7 +72,7 @@ auto with_plan(const effect_sky_scene& scene, std::uint64_t held, std::invocable
     REQUIRE(size > 0U);
     std::vector<std::max_align_t> storage((size + sizeof(std::max_align_t) - 1U) / sizeof(std::max_align_t));
     REQUIRE(effect_sky_plan(&scene, &request, storage.data(), size, nullptr) == size);
-    return read(*static_cast<const scheduling_plan*>(static_cast<const void*>(storage.data())));
+    return read(*static_cast<const scheduling_plan*>(__builtin_assume_aligned(storage.data(), alignof(scheduling_plan))));
 }
 
 auto tables(const effect_sky_scene& scene) -> std::flat_map<std::uint32_t, std::uint64_t> {

@@ -88,7 +88,7 @@ auto erode(Recorder& recorder, const material_given& given, id<MTLTexture> relie
     const auto size = imaging_erosion_plan(&asked, &request, storage.data(), storage.size() * sizeof(std::max_align_t), nullptr);
     recorder.storing.outcome =
         recorder.storing.outcome.and_then([&] { return valid({{.holds = size > 0U, .reason = "a storm needs a count of 0 or more and a distance above 0 for its water to run"}}); });
-    const auto formed = [&] { return run(recorder, *static_cast<const scheduling_plan*>(static_cast<const void*>(storage.data())), planes); };
+    const auto formed = [&] { return run(recorder, *static_cast<const scheduling_plan*>(__builtin_assume_aligned(storage.data(), alignof(scheduling_plan))), planes); };
     const auto made = size > 0U ? formed() : std::map<std::uint32_t, id<MTLTexture>>{};
     const auto plane = [&](std::uint32_t role) -> id<MTLTexture> {
         const auto held = made.find(role);

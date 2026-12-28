@@ -188,7 +188,7 @@ TEST_CASE("Each picture of a chain takes the role of its slot and a handle behin
     imaging_selection selection{.canvas = {}, .fields = chain.data()};
     std::vector<std::byte> storage(imaging_selection_plan(&selection, &request, nullptr, 0U, nullptr));
     REQUIRE(imaging_selection_plan(&selection, &request, storage.data(), storage.size(), nullptr) == storage.size());
-    const auto& plan = *static_cast<const scheduling_plan*>(static_cast<const void*>(storage.data()));
+    const auto& plan = *static_cast<const scheduling_plan*>(__builtin_assume_aligned(storage.data(), alignof(scheduling_plan)));
     const auto resources = graphics::scheduling::listed(plan.resources, plan.resource_count);
     const auto passes = graphics::scheduling::listed(plan.passes, plan.pass_count);
     REQUIRE(passes.size() == 1U);

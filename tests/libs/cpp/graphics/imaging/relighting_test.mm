@@ -45,7 +45,7 @@ constexpr auto planned = [](const Relit_scene& scene, const scheduling_request& 
     std::vector<std::byte> storage(imaging_relight_plan(&scene, &request, nullptr, 0U, nullptr));
     REQUIRE(!storage.empty());
     REQUIRE(imaging_relight_plan(&scene, &request, storage.data(), storage.size(), nullptr) == storage.size());
-    const auto& plan = *static_cast<const scheduling_plan*>(static_cast<const void*>(storage.data()));
+    const auto& plan = *static_cast<const scheduling_plan*>(__builtin_assume_aligned(storage.data(), alignof(scheduling_plan)));
 #pragma clang unsafe_buffer_usage begin
     const std::span passes{plan.passes, plan.pass_count};
 #pragma clang unsafe_buffer_usage end

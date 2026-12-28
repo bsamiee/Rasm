@@ -316,7 +316,7 @@ TEST_CASE("Each round of a gathered view reads what the last one wrote, twice as
     const scheduling_request request{.width = side, .height = side, .held = 1ULL << history_role_light | 1ULL << history_role_depth | 1ULL << history_role_motion};
     std::vector<std::max_align_t> storage(reconstruction_history_plan(&history, &request, nullptr, 0U, nullptr) / sizeof(std::max_align_t) + 1U);
     REQUIRE(reconstruction_history_plan(&history, &request, storage.data(), storage.size() * sizeof(std::max_align_t), nullptr) > 0U);
-    const auto& plan = *static_cast<const scheduling_plan*>(static_cast<const void*>(storage.data()));
+    const auto& plan = *static_cast<const scheduling_plan*>(__builtin_assume_aligned(storage.data(), alignof(scheduling_plan)));
     const auto passes = listed(plan.passes, plan.pass_count);
     const auto textures = [](const scheduling_pass& pass, std::uint32_t slot) static {
         return listed(pass.arguments, pass.argument_count)

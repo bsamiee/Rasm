@@ -60,7 +60,7 @@ auto passes(const imaging_sensor_capture& capture, std::uint64_t held) -> std::v
     const scheduling_request request{.width = 96U, .height = 64U, .held = held};
     std::vector<std::max_align_t> storage(imaging_sensor_plan(&capture, &request, nullptr, 0U, nullptr) / sizeof(std::max_align_t) + 1U);
     REQUIRE(imaging_sensor_plan(&capture, &request, storage.data(), storage.size() * sizeof(std::max_align_t), nullptr) > 0U);
-    const auto& plan = *static_cast<const scheduling_plan*>(static_cast<const void*>(storage.data()));
+    const auto& plan = *static_cast<const scheduling_plan*>(__builtin_assume_aligned(storage.data(), alignof(scheduling_plan)));
     return graphics::scheduling::listed(plan.passes, plan.pass_count)
            | std::views::transform([](const scheduling_pass& pass) static { return std::string{pass.function}; })
            | std::ranges::to<std::vector>();

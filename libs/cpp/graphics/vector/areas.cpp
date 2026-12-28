@@ -194,7 +194,7 @@ struct Area_record {
         const auto count = static_cast<std::uint32_t>(leaves.size());
         const auto needed = field_outline_tree_size(count);
         std::ranges::for_each(std::views::repeat(room.data(), needed <= room.size() ? 1 : 0),
-            [&](std::byte* into) { field_outline_tree_write(leaves.data(), count, seam, static_cast<field_tree*>(static_cast<void*>(into))); });
+            [&](std::byte* into) { field_outline_tree_write(leaves.data(), count, seam, static_cast<field_tree*>(__builtin_assume_aligned(into, alignof(field_tree)))); });
         return needed;
     }
 };

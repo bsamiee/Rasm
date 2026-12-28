@@ -305,7 +305,7 @@ auto block_of(const effect_lightning& lightning) -> std::vector<std::byte> {
         std::vector<std::byte> block(sizeof(drawing) + tree_bytes + stations.size());
         const std::span room{block};
         std::ranges::copy(std::as_bytes(std::span{&drawing, 1UZ}), room.begin());
-        field_tree_write(waypoints.data(), count, std::numbers::pi_v<float>, static_cast<field_tree*>(static_cast<void*>(room.subspan(sizeof(drawing)).data())));
+        field_tree_write(waypoints.data(), count, std::numbers::pi_v<float>, static_cast<field_tree*>(__builtin_assume_aligned(room.subspan(sizeof(drawing)).data(), alignof(field_tree))));
         std::ranges::copy(stations, room.subspan(sizeof(drawing) + tree_bytes).begin());
         return block;
     };

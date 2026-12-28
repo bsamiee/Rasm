@@ -112,7 +112,7 @@ auto with_plan(const imaging_deconvolution& settings, Read read) {
     const scheduling_request request{.width = 1920U, .height = 1080U, .held = (1ULL << imaging_deconvolution_role_picture) | (1ULL << imaging_deconvolution_role_spread)};
     std::vector<std::max_align_t> storage(imaging_deconvolution_plan(&settings, &request, nullptr, 0U, nullptr) / sizeof(std::max_align_t) + 1U);
     REQUIRE(imaging_deconvolution_plan(&settings, &request, storage.data(), storage.size() * sizeof(std::max_align_t), nullptr) > 0U);
-    return std::invoke(read, *static_cast<const scheduling_plan*>(static_cast<const void*>(storage.data())));
+    return std::invoke(read, *static_cast<const scheduling_plan*>(__builtin_assume_aligned(storage.data(), alignof(scheduling_plan))));
 }
 
 auto filter_identity(const imaging_deconvolution& settings) -> std::uint64_t {

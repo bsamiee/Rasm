@@ -91,7 +91,7 @@ auto curtain_of(const effect_aurora& aurora, const effect_aurora_drawing& drawin
     const auto hung = [&] {
         const auto count = static_cast<std::uint32_t>(waypoints.size());
         std::vector<std::byte> tree(field_tree_size(waypoints.data(), count));
-        field_tree_write(waypoints.data(), count, std::numbers::pi_v<float>, static_cast<field_tree*>(static_cast<void*>(tree.data())));
+        field_tree_write(waypoints.data(), count, std::numbers::pi_v<float>, static_cast<field_tree*>(__builtin_assume_aligned(tree.data(), alignof(field_tree))));
         return tree;
     };
     return Record{drawing, waypoints.empty() ? std::vector<std::byte>(sizeof(field_tree)) : hung()};

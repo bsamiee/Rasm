@@ -39,7 +39,7 @@ struct Stated {
 
 #pragma clang unsafe_buffer_usage begin
 
-    auto plan() const -> const scheduling_plan& { return *static_cast<const scheduling_plan*>(static_cast<const void*>(storage.data())); }
+    auto plan() const -> const scheduling_plan& { return *static_cast<const scheduling_plan*>(__builtin_assume_aligned(storage.data(), alignof(scheduling_plan))); }
 
     auto passes(std::string_view function) const -> std::vector<scheduling_pass> {
         return std::span{plan().passes, plan().pass_count}
