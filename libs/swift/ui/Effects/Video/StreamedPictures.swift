@@ -3,6 +3,7 @@ internal import ImagingLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import ShadingLayout
+internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -23,6 +24,22 @@ public enum PictureMotion: Sendable {
         case .field:
             let side = Float(min(picture.width, picture.height))
             return (drawn ?? picture, motion_field(across: SIMD2(side, 0), down: SIMD2(0, side), span: 1, moment: 0, confident: 0, fit: .stretched))
+        }
+    }
+}
+
+internal final class TimedStream: Sendable {
+    let stream = Pass.Plan.Stream()
+    private let shown = Mutex<Double?>(nil)
+
+    func interval(to time: Double, in graph: inout PassGraph) -> Double {
+        let passed = shown.withLock { shown in shown.map { shown in time - shown } } ?? 0
+        graph.onSubmission(of: self) { [self] in shown.withLock { shown in shown = time } }
+        switch passed {
+        case ..<0:
+            stream.removeAll()
+            return 0
+        default: return passed
         }
     }
 }
