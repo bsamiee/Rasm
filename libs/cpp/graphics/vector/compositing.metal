@@ -111,9 +111,7 @@ struct Pixel_compositor {
 
     auto flagged(const uint level, const vector_level_flags flag) const -> bool { return level != vector_none && (region.levels[level].flags & flag) != 0; }
 
-    auto level_at(const uint reference) const -> uint {
-        return reference < region.list.count ? uint(region.placed[region.references[region.list.first + reference].placed].level) : uint(vector_none);
-    }
+    auto level_at(const uint reference) const -> uint { return reference < region.list.count ? uint(region.placed[region.references[region.list.first + reference].placed].level) : uint(vector_none); }
 
     // --- [COVERAGE]
 
@@ -160,8 +158,7 @@ struct Pixel_compositor {
         const metal::float3x3 matrix = framed();
         const metal::float3x3 inverse = metal::transpose(metal::float3x3(metal::cross(matrix[1], matrix[2]), metal::cross(matrix[2], matrix[0]), metal::cross(matrix[0], matrix[1])));
         const uint2 page = pixel + uint2(window.origin[0], window.origin[1]);
-        const float4 color =
-            paint_color(region.drawing.paints()[item.paint], ramps.stops, ramps.points, ramps.boxes, window.encoding, window.dither, shading::sample_position(pixel), page, inverse);
+        const float4 color = paint_color(region.drawing.paints()[item.paint], ramps.stops, ramps.points, ramps.boxes, window.encoding, window.dither, shading::sample_position(pixel), page, inverse);
         return color * premultiply(float4(shape.tint));
     }
 
@@ -184,7 +181,8 @@ struct Pixel_compositor {
                 const auto mode = static_cast<Blending_mode_code>(level.blend_mode);
                 return below.under(flagged(level.parent, vector_level_flags_knockout), mode, dissolved(mode, share * top.own(), level.id), shape);
             };
-            held[at.depth - 1U] = (level.flags & vector_level_flags_mask) != 0 ? below.masked(mask_value(level, region.drawing.values(), region.outlines.window.encoding, float4(top.color))) : composited();
+            held[at.depth - 1U] =
+                (level.flags & vector_level_flags_mask) != 0 ? below.masked(mask_value(level, region.drawing.values(), region.outlines.window.encoding, float4(top.color))) : composited();
             at.depth -= 1U;
         };
         (level.flags & vector_level_flags_held) != 0 ? joined() : void();
@@ -305,11 +303,13 @@ template <typename Levels>
 [[gnu::always_inline]] auto compositor(const uint2 pixel, const Levels held) -> Pixel_compositor<Levels> {
     constant vector_window& window = *drawn_window;
     const uint2 tile = pixel / vector_tile_side;
-    return {{levels, placed_shapes, strips, references, {drawing_bytes}, {window, tiles, segments, areas}, lists[tile_index(window, tile)], tile},
+    return {
+        {levels, placed_shapes, strips, references, {drawing_bytes}, {window, tiles, segments, areas}, lists[tile_index(window, tile)], tile},
         batches,
         {ramp_stops, mesh_points, mesh_boxes},
         pixel,
-        held};
+        held
+    };
 }
 
 auto window_pixel(const float2 position) -> uint2 { return uint2(position) - uint2(drawn_window->place[0], drawn_window->place[1]) + uint2(drawn_window->first[0], drawn_window->first[1]); }
@@ -376,9 +376,7 @@ auto continued(constant vector_deep_request& request, device Pixel_progress& sav
     return {float4(metal::fma(float2(pixel) / float2(request.page), float2(2.0F, -2.0F), float2(-1.0F, 1.0F)), 0.0F, 1.0F), tile};
 }
 
-[[fragment]] auto vector_tile_fragment(const Tile_vertex in [[stage_in]], const float4 backdrop [[color(0)]]) -> float4 {
-    return float4(composited(window_pixel(in.position.xy), backdrop).color);
-}
+[[fragment]] auto vector_tile_fragment(const Tile_vertex in [[stage_in]], const float4 backdrop [[color(0)]]) -> float4 { return float4(composited(window_pixel(in.position.xy), backdrop).color); }
 
 [[fragment]] auto vector_deep_tile_fragment(const Tile_vertex in [[stage_in]],
     const float4 backdrop [[color(0)]],

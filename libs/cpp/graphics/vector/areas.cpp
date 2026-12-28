@@ -16,12 +16,12 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
+#include "glyphs.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/fields/strokes.h"
 #include "graphics/shading/vectors.h"
-#include "glyphs.h"
 #include "paths.h"
 #include "paths.hpp"
 

@@ -282,10 +282,11 @@ auto changes() -> std::vector<Changed> {
         {"a color", [](Drawing& drawing) static { drawing.paints[1].tint = {0, 1, 1, 1}; }, {20, 4, 28, 12}},
         {"a place", [](Drawing& drawing) static { drawing.nodes[0].transform.rows[2] = {6, 7}; }, {4, 4, 14, 15}},
         {"the order of painting", [](Drawing& drawing) static { std::ranges::rotate(drawing.nodes.begin(), drawing.nodes.begin() + 1, drawing.nodes.begin() + 3); }, {4, 4, 12, 12}},
-        {"a node below all others", [](Drawing& drawing) static {
-             drawing.draw(drawing.path(Outline::rectangle(50, 2, 4, 4)), 0U);
-             std::ranges::rotate(drawing.nodes, std::prev(drawing.nodes.end()));
-         },
+        {"a node below all others",
+            [](Drawing& drawing) static {
+                drawing.draw(drawing.path(Outline::rectangle(50, 2, 4, 4)), 0U);
+                std::ranges::rotate(drawing.nodes, std::prev(drawing.nodes.end()));
+            },
             {50, 2, 54, 6}},
         {"a node gone", [](Drawing& drawing) static { drawing.nodes.erase(drawing.nodes.begin() + 1); }, {20, 4, 28, 12}},
         {"a line sized in pixels", [](Drawing& drawing) static { drawing.strokes[0].width = 4; }, {4, 30, 40, 30}, 2 * std::numbers::sqrt2_v<float>},

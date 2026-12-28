@@ -626,9 +626,9 @@ auto looks_of(const Block& block) -> std::vector<Look> {
         return look_of(stroke, dashed, shaped);
     }) | std::ranges::to<std::vector>();
     const auto paints = block.rows<vector_paint>(header.paints) | std::views::transform([&](vector_paint paint) {
-        const auto mixed = paint.kind == vector_paint_kind_mesh       ? content(run_of(points, paint.source, paint.count))
-                           : vector_paint_has_ramp(paint.kind) ? content(run_of(stops, paint.source, paint.count))
-                                                               : std::uint64_t{};
+        const auto mixed = paint.kind == vector_paint_kind_mesh ? content(run_of(points, paint.source, paint.count))
+                           : vector_paint_has_ramp(paint.kind)  ? content(run_of(stops, paint.source, paint.count))
+                                                                : std::uint64_t{};
         paint.first = 0U;
         paint.source = 0U;
         return look_of(paint, mixed);
@@ -682,8 +682,7 @@ auto looks_of(const Block& block) -> std::vector<Look> {
             return item.stroke != vector_none && (strokes[item.stroke].bristle_length > 0.0F || strokes[item.stroke].start.stray > 0.0F || strokes[item.stroke].end.stray > 0.0F);
         };
         const auto inside = shapes(batch) | std::views::transform([&](const vector_item& item) { return item_look(item, level_of(item.level).digest); }) | std::ranges::to<std::vector>();
-        const auto one =
-            std::ranges::fold_left(shapes(batch), Drawn_area{}, [&](const Drawn_area& held, const vector_item& item) { return held.joined(Drawn_area::of(item, strokes)); });
+        const auto one = std::ranges::fold_left(shapes(batch), Drawn_area{}, [&](const Drawn_area& held, const vector_item& item) { return held.joined(Drawn_area::of(item, strokes)); });
         const auto lattice = std::array{batch.column.x, batch.column.y, batch.row.x, batch.row.y, batch.row_shift};
         const auto cell = look_of(batch.transform, content(std::span<const std::uint64_t>{inside}), look_of(lattice));
         const bool endless = batch.column.x != 0.0F || batch.column.y != 0.0F;
@@ -735,8 +734,9 @@ MEANING("Area of all that is not in both in one order") auto differing(std::span
     const auto new_looks = new_rest.first(new_rest.size() - closing);
     const auto old_rows = numbered(old_looks);
     const auto new_rows = numbered(new_looks);
-    auto pairs = std::views::zip_transform([](const Numbered& one, const Numbered& other) static { return Pair{.before = one.row, .after = other.row}; }, shared(old_rows, new_rows), shared(new_rows, old_rows))
-                 | std::ranges::to<std::vector>();
+    auto pairs =
+        std::views::zip_transform([](const Numbered& one, const Numbered& other) static { return Pair{.before = one.row, .after = other.row}; }, shared(old_rows, new_rows), shared(new_rows, old_rows))
+        | std::ranges::to<std::vector>();
     std::ranges::sort(pairs, {}, &Pair::after);
 
     std::vector<std::size_t> last{};
@@ -754,7 +754,8 @@ MEANING("Area of all that is not in both in one order") auto differing(std::span
         new_areas[pairs[pair].after] = {};
         pair = link[pair];
     });
-    return std::ranges::fold_left(std::array{std::span{old_areas}, std::span{new_areas}} | std::views::join, Drawn_area{}, [](const Drawn_area& held, const Drawn_area& area) static { return held.joined(area); });
+    return std::ranges::fold_left(
+        std::array{std::span{old_areas}, std::span{new_areas}} | std::views::join, Drawn_area{}, [](const Drawn_area& held, const Drawn_area& area) static { return held.joined(area); });
 }
 
 // --- [DRAWING]
@@ -796,8 +797,7 @@ struct Prepared_drawing {
             .mixed_stops = paints.stops,
             .mixed_points = paints.points,
             .encoding = rows.encoding,
-            .depth =
-                std::ranges::fold_left(prepared.levels | std::views::transform(&vector_level::depth), 0U, [](std::uint32_t most, std::uint32_t next) static { return std::max(most, next); }),
+            .depth = std::ranges::fold_left(prepared.levels | std::views::transform(&vector_level::depth), 0U, [](std::uint32_t most, std::uint32_t next) static { return std::max(most, next); }),
             .length = static_cast<std::uint32_t>(writer.used() / vector_block_alignment),
         };
         const bool fits = writer.used() <= room.size();
