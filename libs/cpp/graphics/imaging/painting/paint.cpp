@@ -218,7 +218,7 @@ auto brushed(Plan& plan, const Studio& studio, const imaging_paint_step& step, c
     const auto marked = plan.run({.function = "imaging_paint_mark"},
         outputs,
         {.resources = {held.paint, held.ground, follows ? Resource::none : placed(plan, studio, brush, side, held), drawing.deposit, drawing.contact, studio.optics, studio.labels, studio.numbers},
-            .records = {Record{brush}, Record{studio.work.sheet}, Record{side}}});
+            .records = {Record{brush}, Record{studio.work.sheet}, Record{side}, Record{studio.medium.water}}});
     const Painting painted{.paint = marked[0], .ground = marked[1], .depth = std::max(held.depth, brush.film), .brushes = held.brushes + (follows ? 0U : 1U), .medium = held.medium};
     return step.seconds > 0.0F ? washed(plan, studio, {.seconds = step.seconds, .wash = {.ending = 1.0F, .seed = brush.seed}}, {}, painted) : painted;
 }
