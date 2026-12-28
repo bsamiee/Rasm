@@ -212,23 +212,23 @@ static inline auto hatch_grown(const hatch_start start, const float grown, const
         const float2 reach(metal::abs(place.along.x) + metal::abs(place.along.y), metal::abs(place.across.x) + metal::abs(place.across.y));
         const float crowded = metal::smoothstep(0.5F, 1.0F, metal::max(reach.x / metal::max(repeat, FLT_MIN), reach.y));
         const auto row = [&](const float line, const float spread) {
-            const float along = place.cell.x - skew * line;
+            const float distance = place.cell.x - skew * line;
             const float beside = place.cell.y - line;
-            const auto dot = [&](const float start) {
+            const auto dot = [&](const float beginning) {
                 const auto resolved = [&] {
-                    const float2 offset(repeat * (metal::fract((along - start) / repeat + 0.5F) - 0.5F), beside);
+                    const float2 offset(repeat * (metal::fract((distance - beginning) / repeat + 0.5F) - 0.5F), beside);
                     const float scale = 2.0F / round;
-                    return disc_moments(scale * offset, scale * float2(place.along.x, place.across.x), scale * float2(place.along.y, place.across.y)).covered().value;
+                    return disc_moments(scale * offset, scale * float2(place.distance.x, place.across.x), scale * float2(place.distance.y, place.across.y)).covered().value;
                 };
                 return crowded < 1.0F && round > 0.0F ? resolved() : 0.0F;
             };
             return fold(Steps<hatch_most_dashes>(family.dashes), Drawn{0.0F, 0.0F, 0.0F}, [&](const uint index, const Drawn held) {
                 const float length = inverse * family.lengths[index];
-                const float inked = length > 0.0F ? periodic_area(held.start / repeat, length / repeat, along / repeat, spread / repeat) : 0.0F;
+                const float inked = length > 0.0F ? periodic_area(held.start / repeat, length / repeat, distance / repeat, spread / repeat) : 0.0F;
                 return Drawn{held.start + metal::abs(length), held.lines + inked, held.dots + (length == 0.0F ? dot(held.start) : 0.0F)};
             });
         };
-        const auto ruled = [&](const float line, const Drawn drawn) { return outline_coverage(place.cell.y - line, width, reach.y) * drawn.lines + drawn.dots; };
+        const auto ruled = [&](const float line, const Drawn coverage) { return outline_coverage(place.cell.y - line, width, reach.y) * coverage.lines + coverage.dots; };
         const float lower = metal::floor(place.cell.y);
         const auto resolved = [&] { return ruled(lower, row(lower, reach.x)) + ruled(lower + 1.0F, row(lower + 1.0F, reach.x)); };
         const auto averaged = [&] {
