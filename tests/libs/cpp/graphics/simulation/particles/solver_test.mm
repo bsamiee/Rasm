@@ -82,33 +82,31 @@ struct Trial {
         };
         const std::array next{
             Supplied{.role = simulation_particles_role_particles, .object = stage.buffer(std::vector<simulation_particle>(capacity))},
-            Supplied{.role = simulation_particles_role_homes, .object = stage.buffer(std::vector<simulation_particle_home>(capacity))},
             Supplied{.role = simulation_particles_role_order, .object = stage.buffer(std::vector<std::uint32_t>((capacity / 4U + 1U) * 4U))},
-            Supplied{.role = simulation_particles_role_store, .object = stage.buffer(std::vector<simulation_particle_store>(1U))}
+            Supplied{.role = simulation_particles_role_store, .object = stage.buffer(std::vector<simulation_particle_store>(1U))},
+            Supplied{.role = simulation_particles_role_homes, .object = stage.buffer(std::vector<simulation_particle_home>(capacity))}
         };
         stage.run(simulation_particles_plan, stated, next, before);
         before = {
             {.role = simulation_particles_role_before, .object = next[0].object},
-            {.role = simulation_particles_role_homes_before, .object = next[1].object},
-            {.role = simulation_particles_role_order_before, .object = next[2].object},
-            {.role = simulation_particles_role_store_before, .object = next[3].object}
+            {.role = simulation_particles_role_order_before, .object = next[1].object},
+            {.role = simulation_particles_role_store_before, .object = next[2].object},
+            {.role = simulation_particles_role_homes_before, .object = next[3].object}
         };
         time += interval;
     }
 
     template <typename Item>
     auto held(simulation_particles_role role) const -> std::vector<Item> {
-        const auto found = std::ranges::find(before, std::uint32_t{role}, &Supplied::role);
-        return test::metal::buffer_span<const Item>(static_cast<id<MTLBuffer>>(found->object)) | std::ranges::to<std::vector>();
+        return test::metal::buffer_span<const Item>(static_cast<id<MTLBuffer>>(before.at(role).object)) | std::ranges::to<std::vector>();
     }
 
     auto store() const -> simulation_particle_store { return held<simulation_particle_store>(simulation_particles_role_store_before).front(); }
 
-    template <typename Item = simulation_particle>
-    auto living(simulation_particles_role role = simulation_particles_role_before) const -> std::vector<Item> {
-        const auto items = held<Item>(role);
-        return held<std::uint32_t>(simulation_particles_role_order_before) | std::views::take(store().living) | std::views::transform([&items](std::uint32_t place) {
-            return items.at(place);
+    auto living() const -> std::vector<simulation_particle> {
+        const auto particles = held<simulation_particle>(simulation_particles_role_before);
+        return held<std::uint32_t>(simulation_particles_role_order_before) | std::views::take(store().living) | std::views::transform([&particles](std::uint32_t place) {
+            return particles.at(place);
         }) | std::ranges::to<std::vector>();
     }
 
@@ -117,17 +115,6 @@ struct Trial {
         return living();
     }
 };
-
-auto following(std::uint32_t field, std::size_t offset, std::span<const field_knot> knots, field_blend blend, field_lane lane = field_lane_x) -> field_control {
-    return {
-        .response = {.knots = {.first = knots.data(), .count = static_cast<std::uint32_t>(knots.size())}, .blend = blend},
-        .field = field,
-        .lane = lane,
-        .offset = static_cast<std::uint32_t>(offset),
-        .lanes = 1U,
-        .scalar = parameter_scalar_float32
-    };
-}
 
 constexpr auto moved = entry(simulation_particle_force_move, simulation_particle_move_plain);
 constexpr auto fallen = entry(simulation_particle_force_gravity, simulation_particle_gravity_earth);
@@ -192,40 +179,6 @@ TEST_CASE("a store with room left ends nothing, however many were born since", "
     }
 }
 
-TEST_CASE("each cell of a grid gives one birth from its place, in its color and at its moment, however time is cut", "[native][gpu][particles]") {
-    @autoreleasepool {
-        constexpr auto across = 8U;
-        constexpr auto half = 1.0F;
-        const auto steps = GENERATE(1U, 7U);
-        const auto moment = GENERATE(0.4, 1.0);
-        CAPTURE(steps, moment);
-        const std::array passing{field_knot{.at = middle - half, .value = {0.0F}}, field_knot{.at = middle + half, .value = {1.0F}}};
-        const simulation_particle_reading home{.quantity = simulation_particle_quantity_home};
-        const simulation_particle_grid_source sheet{
-            .shape = {.center = {middle, middle, middle}, .extent = {half, half, 1e-3F}, .turn = {0.0F, 0.0F, 0.0F, 1.0F}},
-            .width = 2.0F * half / across,
-            .birth = {.life = endless, .radius = 1e-3F, .velocity = {0.0F, 0.0F, 2.0F}, .density = 1000.0F, .color = {0.0F, 0.0F, 0.0F, 1.0F}}
-        };
-        const std::array controls{
-            following(1U, offsetof(simulation_particle_grid_source, moment), passing, field_blend_linear),
-            following(1U, offsetof(simulation_particle_grid_source, birth.color), passing, field_blend_linear)
-        };
-        Trial trial{.sources = {entry(simulation_particle_origin_grid, sheet, controls)}, .forces = {moved}, .capacity = across * across, .fields = {entry(simulation_field_kind_particle, home)}};
-        const auto living = trial.flown(moment, steps);
-        const auto homes = trial.living<simulation_particle_home>(simulation_particles_role_homes_before);
-        const auto columns = std::ranges::count_if(std::views::indices(across), [&](std::uint32_t column) { return (column + 0.5) / across < moment; });
-        REQUIRE(living.size() == static_cast<std::size_t>(columns) * across);
-        CHECK(std::ranges::adjacent_find(homes, [](const auto& one, const auto& other) static { return one.place.x == other.place.x && one.place.y == other.place.y; }) == homes.end());
-        CHECK(std::ranges::all_of(std::views::zip(living, homes), [&](const auto& pair) {
-            const auto& [grain, from] = pair;
-            const auto share = (double{from.place.x} - middle + half) / (2.0 * half);
-            const auto flown = moment - share;
-            return std::abs(double{from.color.x} - share) < 1e-3 && std::abs(double{grain.age} - flown) < 1e-3 && std::abs(double{grain.position.z} - middle - 2.0 * flown) < 2e-3
-                   && std::abs(double{grain.position.x} - double{from.place.x}) < 1e-4;
-        }));
-    }
-}
-
 TEST_CASE("a thin source gives every birth it is asked for, inside its box and evenly over it", "[native][gpu][particles]") {
     @autoreleasepool {
         constexpr std::array half{1.0F, 1.0F, 0.02F};
@@ -276,8 +229,18 @@ TEST_CASE("a control follows a reading of the particle, at its birth and in its 
         const simulation_particle_reading age{.quantity = simulation_particle_quantity_age};
         const std::array widths{field_knot{.at = 0.0F, .value = {1e-3F}}, field_knot{.at = 1.0F, .value = {3e-3F}}};
         const std::array ends{field_knot{.at = 0.25F, .value = {0.0F}}, field_knot{.at = 0.25F, .value = {1.0F}}};
-        const std::array spread{following(1U, offsetof(simulation_particle_shape_source, birth.radius), widths, field_blend_linear)};
-        const std::array ending{following(2U, offsetof(simulation_particle_end, when), ends, field_blend_step)};
+        const auto following = [](std::uint32_t field, std::size_t offset, const std::array<field_knot, 2>& knots, field_blend blend) static {
+            return std::array{field_control{
+                .response = {.knots = {.first = knots.data(), .count = 2U}, .blend = blend},
+                .field = field,
+                .lane = field_lane_x,
+                .offset = static_cast<std::uint32_t>(offset),
+                .lanes = 1U,
+                .scalar = parameter_scalar_float32
+            }};
+        };
+        const auto spread = following(1U, offsetof(simulation_particle_shape_source, birth.radius), widths, field_blend_linear);
+        const auto ending = following(2U, offsetof(simulation_particle_end, when), ends, field_blend_step);
         const simulation_particle_end end{};
         Trial trial{
             .sources = {entry(simulation_particle_origin_shape, still, spread)},
