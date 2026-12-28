@@ -1,8 +1,25 @@
-#include "graphics/effects/viewport_operations.h"
+#include "graphics/effects/viewport.h"
 #include "graphics/imaging/analysis/pyramids.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/visibility.h"
+#include "graphics/viewport/view.h"
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Mip_grid {
+    uint2 base;
+    uint level;
+
+    auto extent() const -> uint2 { return metal::max(uint2(1U), base >> level); }
+
+    auto cell(const uint2 at) const -> uint2 { return metal::min(at >> level, extent() - 1U); }
+
+    auto bounds(const uint2 at) const -> uint4 {
+        const uint2 end = at + 1U;
+        return uint4(at << level, metal::select(end << level, base, end == extent()));
+    }
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -38,7 +55,7 @@ static inline auto reflection_distance(const metal::texture2d<float, metal::acce
         const float2 projected = shading::on_screen(clip, size).xy;
         const float2 pixel = metal::select(projected, metal::nextafter(projected, toward), direction != 0.0F);
         const auto advanced = [&] {
-            const viewport::Mip_grid grid{size, held.mip};
+            const Mip_grid grid{size, held.mip};
             const uint2 cell = grid.cell(uint2(pixel));
             const uint4 bounds = grid.bounds(cell);
             const float nearest = pyramid.read(cell, held.mip).r;
@@ -202,11 +219,11 @@ static inline auto reflection_distance(const metal::texture2d<float, metal::acce
     const uint2 p [[thread_position_in_grid]]) {
     constexpr metal::sampler blurred(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear, metal::mip_filter::linear);
     const viewport::View view = viewport::View::from(settings.camera);
-    const shader_view_plane ground = settings.plane;
+    const viewport_plane ground = settings.plane;
     const float4 surface = positions.read(p);
-    const float3 orientation = metal::cross(ground.across, ground.up);
+    const float3 orientation = ground.normal();
     const float3 normal = safe_normalize(normals.read(p).xyz);
-    const bool floor = surface.w > 0.0F && metal::abs(metal::dot(surface.xyz - ground.origin, orientation)) < settings.plane_tolerance && metal::length_squared(normal) > 0.5F
+    const bool floor = surface.w > 0.0F && metal::abs(metal::dot(surface.xyz - float3(ground.origin), orientation)) < settings.plane_tolerance && metal::length_squared(normal) > 0.5F
                        && metal::abs(metal::dot(normal, orientation)) >= settings.normal_alignment;
     const float4 environment = premultiply(settings.environment);
     const auto reflected = [&]() {

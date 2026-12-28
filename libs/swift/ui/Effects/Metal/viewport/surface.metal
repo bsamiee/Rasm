@@ -1,9 +1,10 @@
-#include "graphics/effects/viewport_operations.h"
+#include "graphics/effects/viewport.h"
 #include "graphics/shading/color/blending.h"
+#include "graphics/shading/color/perceptual.h"
 #include "graphics/shading/fields/lines.h"
 #include "graphics/shading/fields/noise.h"
-#include "graphics/shading/color/perceptual.h"
 #include "graphics/shading/textures.h"
+#include "graphics/viewport/view.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -28,27 +29,27 @@ constant bool print_dots [[function_constant(1)]];
     const constant shader_reference_grid& settings [[buffer(0)]],
     const uint2 p [[thread_position_in_grid]]) {
     const viewport::View view = viewport::View::from(settings.camera);
-    const shader_view_plane grid = settings.plane;
+    const viewport_plane grid = settings.plane;
     const float finest = metal::max(settings.spacing, 1e-6F);
     const float subdivisions = metal::max(settings.subdivisions, 2.0F);
     const float4 surface = positions.read(p);
     const auto ray_at = [&](const float2 offset) { return view.ray(shading::sample_position(p) + offset); };
     const shading::Ray_segment center = ray_at(0.0F);
-    const float distance = viewport::plane_hit(grid, center);
+    const float distance = grid.hit(center);
     const bool intersects = distance > 0.0F && distance < settings.reach;
-    const float3 point = intersects ? center.origin + center.direction * distance : grid.origin;
+    const float3 point = intersects ? center.origin + center.direction * distance : float3(grid.origin);
     const bool visible = intersects && view.distance(point) <= view.distance(surface);
     const auto mark = [&]() {
-        const float2 center_uv = viewport::plane_uv(grid, point);
+        const float2 center_uv = grid.place(point);
         const auto difference = [&](const float2 axis) {
-            const auto delta = [&](const shading::Ray_segment ray, const float travel) { return metal::abs(viewport::plane_uv(grid, ray.origin + ray.direction * travel) - center_uv); };
+            const auto delta = [&](const shading::Ray_segment ray, const float travel) { return metal::abs(grid.place(ray.origin + ray.direction * travel) - center_uv); };
             const auto reverse = [&] {
                 const auto ray = ray_at(-axis);
-                const float travel = viewport::plane_hit(grid, ray);
+                const float travel = grid.hit(ray);
                 return travel > 0.0F && metal::isfinite(travel) ? delta(ray, travel) : float2(0.0F);
             };
             const auto ray = ray_at(axis);
-            const float travel = viewport::plane_hit(grid, ray);
+            const float travel = grid.hit(ray);
             return travel > 0.0F && metal::isfinite(travel) ? delta(ray, travel) : reverse();
         };
         const float2 footprint = difference(float2(1.0F, 0.0F)) + difference(float2(0.0F, 1.0F));

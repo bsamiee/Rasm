@@ -3,6 +3,7 @@ internal import EffectsLayout
 public import Rendering
 public import ShadingLayout
 public import simd
+internal import ViewportLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -95,5 +96,5 @@ public struct ViewportPlane: Sendable {
         }
     }
 
-    var uniforms: shader_view_plane { .init(origin: origin, across: xAxis, up: yAxis) }
+    var uniforms: viewport_plane { .init(origin: packed_float3(origin), across: packed_float3(xAxis), up: packed_float3(yAxis)) }
 }
