@@ -224,6 +224,11 @@ public sealed class InterfaceTests(Fixtures fixtures) {
         RhinoHost.PointsClose(new(8d, 0d, 0d), wider.Stood[1].Span.Start, 1e-9);
         Arch ended = ArchParameters.Foot.Written(InMetres(arch with { Row = new Arcade(2) { Piers = [2d] } }), 1.5).ThrowIfFail().Arch;
         Assert.All([ended.Stood[0].Ends.Right, ended.Stood[1].Ends.Left], static line => Assert.Equal(1d, line.IfNone(0d), 1e-9));
+        Assert.All(ended.Stood, static bay => {
+            ArcPolygon opening = bay.Stonework.ThrowIfFail().Opening(0d, ArchStone.Drawn, bay.Floor);
+            double reach = bay.Ends.Right.IsSome ? opening.Bounds.Max.X : -opening.Bounds.Min.X;
+            Assert.Equal(1d, (reach - 0.5d) * bay.Length, 1e-9);
+        });
     }
 
     // --- [HANDLES]

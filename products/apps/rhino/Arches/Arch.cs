@@ -38,6 +38,7 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
 
     private static readonly ConditionalWeakTable<Arch, Lazy<Fin<Seq<Arch>>>> s_bays = [];
     private static readonly ConditionalWeakTable<Arch, Lazy<Seq<Point3d>>> s_contours = [];
+    private static readonly ConditionalWeakTable<Arch, Lazy<(double Clear, double Ring)>> s_reaches = [];
 
     private static readonly ICache<(ArchShape Shape, Option<RingSection> Section, double Floor), Seq<Complex>> s_envelopes =
         new ConcurrentLruBuilder<(ArchShape, Option<RingSection>, double), Seq<Complex>>().WithCapacity(128).WithAtomicGetOrAdd().Build();
@@ -62,7 +63,8 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
 
     internal Fin<RingSection> Stonework => Ring.ToFin(Fault.Of(ArchReason.Line, subject: null)).Bind(ring => SectionOf(ring));
 
-    internal Seq<Complex> OpeningRoof => Section.Map(static section => section.Roof).IfNone(() => Shape.Profile.Line.Sampled());
+    internal Seq<Complex> OpeningOutline => Section.Map(section => section.Opening(0d, ArchStone.Drawn, Floor).Flattened(ArchStone.Drawn)[0])
+        .IfNone(() => Shape.Profile.Line.Opening(ArchStone.Drawn, Floor).Flattened(ArchStone.Drawn)[0]);
 
     private Fin<RingSection> SectionOf(ArchRing ring, double tolerance = RhinoMath.ZeroTolerance)
         => s_sections.GetOrAdd((Shape, ring.Facing(), Ends, ring.CourseHeight > 0d ? Floor : 0d, Length, tolerance), static key => {
@@ -129,7 +131,7 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
     [Description("Width of a pier at which the rings beside it just meet")]
     internal double PierMeeting => Widest(FeetAfter);
 
-    internal bool RingsMeet => Pier < PierMeeting - RhinoMath.ZeroTolerance;
+    internal bool RingsMeet => Row.Rail.IsNone && !Row.Piers.IsEmpty && Piers.Map((pier, bay) => pier < FeetAfter(bay) - RhinoMath.ZeroTolerance).Exists(identity);
 
     private double Widest(Func<int, double> width)
         => toSeq(Range(0, int.Max(1, Row.Bays - 1))).Filter(bay => Row.Piers.IsEmpty || bay % Row.Piers.Count == PierBay % Row.Piers.Count).Map(width).Max(0d);
@@ -137,25 +139,30 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
     internal double FootLimit
         => Row.Piers.IsEmpty || Row.Rail.IsNone ? double.PositiveInfinity : toSeq(Range(0, int.Max(0, Row.Bays - 1))).Choose(bay => {
             Seq<int> altered = Seq(bay, bay + 1).Filter(side => Row.OwnAt(side).IsSome).Strict();
-            return altered.Count < 2 ? Some((PierAfter(bay) - altered.Sum(side => FootAt(side))) / (2 - altered.Count)) : None;
+            return altered.Count < 2 ? Some((PierAfter(bay) - altered.Sum(side => ReachAt(side).Ring)) / (2 - altered.Count)) : None;
         }).Min(double.PositiveInfinity);
 
     private double PierAfter(int bay) => Row.Piers.IsEmpty ? FeetAfter(bay) : Row.Piers[bay % Row.Piers.Count];
 
-    private double FeetAfter(int bay) => FootAt(bay) + FootAt(bay + 1);
+    private double FeetAfter(int bay) => ReachAt(bay).Ring + ReachAt(bay + 1).Ring;
 
-    private double LeastAfter(int bay) => Row.Rail.IsSome ? FeetAfter(bay) : OverhangAt(bay) + OverhangAt(bay + 1);
+    private double LeastAfter(int bay) => Row.Rail.IsSome ? FeetAfter(bay) : ReachAt(bay).Clear + ReachAt(bay + 1).Clear;
 
-    [Description("How far an opening reaches out past its feet, as that of a horseshoe does")]
-    private double OverhangAt(int bay) {
-        Arch own = Row.OwnAt(bay).IfNone(this);
-        return double.Max(0d, own.Shape.Profile.Line.Sampled().Map(static at => double.Abs(at.Real)).Max(0d) - 0.5d) * own.Length;
-    }
+    [Description("How far the opening and then the whole ring reach beyond a foot, including a horseshoe's haunches and a hood's returns")]
+    private (double Clear, double Ring) ReachAt(int bay)
+        => s_reaches.GetValue(Row.OwnAt(bay).IfNone(this), static own => new(() => {
+            double clear = Beyond(own.Shape.Profile.Line.Opening(ArchStone.Drawn, own.Floor));
+            return (clear, own.Section.Map(section => double.Max(clear, Beyond(section.Opening(0d, ArchStone.Drawn, own.Floor)))).IfNone(clear));
+
+            double Beyond(ArcPolygon face) => double.Max(0d, face.Bounds.Max.X + ArchProfile.Foot.Real) * own.Length;
+        })).Value;
 
     [Description("How far out from the foot of a bay the line over a pier beside it stands, none where the rings do not meet. Rings of unlike thickness lose the same share")]
     private Option<double> LineAt(int bay, int pier) {
         (double width, double feet, double least) = (PierAfter(pier), FeetAfter(pier), LeastAfter(pier));
-        return Conversions.Present(Row.Rail.IsNone && width < feet - RhinoMath.ZeroTolerance, OverhangAt(bay) + (width - least) * FootAt(bay) / feet);
+        (double clear, double ring) = ReachAt(bay);
+        return Row.Rail.IsNone && width < feet - RhinoMath.ZeroTolerance && feet > least
+            ? Some(double.Lerp(clear, ring, (width - least) / (feet - least))) : None;
     }
 
     private RingEnds EndsAt(int bay)
@@ -163,8 +170,6 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
             ( { IsNone: true }, { IsNone: true }) => s_free,
             var (left, right) => new RingEnds(left, right) { Shared = Row.SharesSpringers },
         };
-
-    private double FootAt(int bay) => Row.OwnAt(bay).IfNone(this).Ring.Map(static ring => ring.Foot).IfNone(0d);
 
     internal int RowCapacity => int.Max(1, ArchRing.MaximumStones * ArchRing.MaximumStones /
         int.Max(int.Max(1, Shape.Profile.Arcs.Count), Ring.Map(ring => ring.Orders.Sum(static order => order.Headers) * int.Clamp(ring.Count, 1, ArchRing.MaximumStones)

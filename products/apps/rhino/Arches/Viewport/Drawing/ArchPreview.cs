@@ -75,18 +75,18 @@ internal static class ArchPreview {
     internal static Widget XRay(Arch arch) {
         WidgetStyle ink = s_beds.Stroked(GuideDrawing.Ink, 1.15d).Faded(0.62d) with { HaloWidth = 0d, Depth = WidgetDepth.XRay, OccludedOpacity = 0.3d };
         return Shaded(arch, s_section, settled: true) + Contour(arch, ink)
-            + new Widget(arch.Stood.Choose(bay => bay.Ring.Map(_ => Linework(ink.Faded(0.22d) with { Width = Some<Scalar>(0.85d) },
-                Joints(bay).Add(GuideDrawing.Path(bay.Contour.Map(bay.Back), closed: true))))));
+            + new Widget(ArchGeometry.Shown(arch).Choose(row => row.Bay.Ring.Map(_ => Linework(ink.Faded(0.22d) with { Width = Some<Scalar>(0.85d) },
+                Joints(row.Stones).Add(GuideDrawing.Path(row.Bay.Contour.Map(row.Bay.Back), closed: true))))));
     }
 
     internal static Widget Contour(Arch arch, WidgetStyle style)
         => new(arch.Stood.Map(bay => Linework(style, GuideDrawing.Path(bay.Contour, bay.Ring.IsSome))));
 
     internal static Widget Seams(Arch arch, WidgetStyle style)
-        => new(arch.Stood.Filter(static bay => bay.Ring.IsSome).Map(bay => Linework(style, Joints(bay))));
+        => new(ArchGeometry.Shown(arch).Filter(static row => row.Bay.Ring.IsSome).Map(row => Linework(style, Joints(row.Stones))));
 
-    private static Seq<Primitive> Joints(Arch bay)
-        => ArchStone.Shown(bay).Map<Primitive>(stone => GuideDrawing.Path(bay.At(stone.Face), closed: true)).Strict();
+    private static Seq<Primitive> Joints(Seq<ArchStone> stones)
+        => stones.Map<Primitive>(static stone => GuideDrawing.Path(stone.Bay.At(stone.Face), closed: true)).Strict();
 
     private static WidgetPart Linework(WidgetStyle style, params Seq<Primitive> paths) => new(paths) { Role = WidgetRole.Line, Style = style };
 
@@ -112,16 +112,17 @@ internal static class ArchPreview {
 
     internal static Widget Preview(Arch arch, WidgetStyle contour, WidgetStyle seams, WidgetStyle rear, WireframePreview? relief = null, bool settled = false)
         => Optional(relief).Filter(_ => arch.Ring.IsSome).Map(style => Shaded(arch, style, settled)).IfNone(Widget.Empty)
-            + new Widget(arch.Stood.Bind(bay => OutlineStones(ArchStone.Shown(bay), seams, rear)
-                .Add(Linework(contour, GuideDrawing.Path(bay.Contour, bay.Ring.IsSome)))).Strict());
+            + new Widget(ArchGeometry.Shown(arch).Bind(row => OutlineStones(row.Stones, seams, rear)
+                .Add(Linework(contour, GuideDrawing.Path(row.Bay.Contour, row.Bay.Ring.IsSome)))).Strict());
 
     private static Widget Shaded(Arch arch, WireframePreview style, bool settled)
-        => Monoid.combine(arch.Stood.Map(placed => ReliefFor(placed, style, settled).In(new PartFrame.Model(placed.Span.Frame))));
+        => Monoid.combine((arch.Row.SharesSpringers && arch.RingsMeet ? Seq(arch) : arch.Stood)
+            .Map(placed => ReliefFor(placed, style, settled).In(new PartFrame.Model(placed.Span.Frame))));
 
     private static Widget ReliefFor(Arch arch, WireframePreview style, bool settled) {
         double half = arch.Length / 2d;
         Arch bay = new(arch.Shape, ArchSpan.Create(new Point3d(-half, 0d, 0d), new Point3d(half, 0d, 0d), Vector3d.ZAxis)) {
-            Stilt = arch.Stilt, Ring = arch.Ring, OutwardDepth = arch.OutwardDepth,
+            Stilt = arch.Stilt, Ring = arch.Ring, OutwardDepth = arch.OutwardDepth, Ends = arch.Ends, Row = arch.Row,
         };
         return style.Of(new Primitive.Built(bay, conditions => conditions.Quality == Quality.Draft
             ? DraftMesh(bay)
@@ -135,7 +136,7 @@ internal static class ArchPreview {
 
     private static IO<Seq<GeometryBase>> DraftMesh(Arch bay)
         => Scopes.Transfer(static () => new Mesh(), mesh => IO.lift(() => {
-            ArchStone.Shown(bay).Iter(stone => Append(mesh, stone.Outline, bay.Inward));
+            ArchGeometry.Shown(bay).Iter(row => row.Stones.Iter(stone => Append(mesh, stone.Outline, row.Bay.Inward)));
             mesh.Unweld(Rhino.RhinoMath.DefaultAngleTolerance, modifyNormals: true);
             mesh.Normals.ComputeNormals();
             return Seq<GeometryBase>(mesh);

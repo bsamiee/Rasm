@@ -80,7 +80,11 @@ internal static class ArchPlacement {
         ArchParameters.Type.Key, ArchParameters.Name.Key, ArchParameters.Crown.Key, ArchParameters.Lobes.Key);
 
     private static readonly Seq<Dimension> s_dimensions = toSeq(ArchParts.All.Filter(static handle => !s_picked.Contains(handle.Value.Key)).Map(static handle => new Dimension(handle))
-        .OrderByDescending(static setting => setting.Handle.Value is Property<ArchState, bool>)).Strict();
+        .OrderBy(static setting => setting.Handle.Value switch {
+            Property<ArchState, bool> value when value.Key == ArchParameters.OneSpringer.Key || value.Key == ArchParameters.JambsFollow.Key => 2,
+            Property<ArchState, bool> => 0,
+            _ => 1,
+        })).Strict();
 
     private static readonly Seq<(Property<PlacementSession> Value, Func<PlacementSession, bool> Offered)> s_options = [
         (s_family, static _ => true),
@@ -261,6 +265,7 @@ internal static class ArchPlacement {
             .Map(static value => value.Under<PlacementSession>(static placing => placing.Shown, static (placing, _) => placing)),
         remembered: Some(Seq<Property<PlacementSession>>(Type, s_crown, s_lobes, s_plane, s_stones,
             Property.Of(static (PlacementSession placing) => placing.Row.Bays), Property.Of(static (PlacementSession placing) => placing.Row.Piers),
+            Property.Of(static (PlacementSession placing) => placing.Row.SharesSpringers),
             Property.Of(static (PlacementSession placing) => placing.StiltRatio), Property.Of(static (PlacementSession placing) => placing.Reach),
             Property.Of(static (PlacementSession placing) => placing.Ring.Deepest))
             + Property.Derived<ArchRing>().Filter(static property => !s_derivedDimensions.Contains(property.Key))

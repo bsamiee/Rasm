@@ -253,9 +253,6 @@ internal static class GuideDrawing {
         }) + axes + snap;
     }
 
-    public static Widget Opening(Arch arch) => new(arch.Stood.Map(bay => {
-        Seq<Complex> roof = bay.OpeningRoof;
-        return Trace(Path(bay.At(roof.Add(new Complex(roof[^1].Real, bay.Floor)).Add(new Complex(roof[0].Real, bay.Floor))), closed: true),
-            s_enclosing with { Stroke = Some<WidgetPaint>(Active), Fill = WidgetStyleSheet.Tint(Active, 0.085d), OccludedOpacity = 0.55d });
-    }).Strict());
+    public static Widget Opening(Arch arch) => new(arch.Stood.Map(bay => Trace(Path(bay.At(bay.OpeningOutline), closed: true),
+        s_enclosing with { Stroke = Some<WidgetPaint>(Active), Fill = WidgetStyleSheet.Tint(Active, 0.085d), OccludedOpacity = 0.55d })).Strict());
 }

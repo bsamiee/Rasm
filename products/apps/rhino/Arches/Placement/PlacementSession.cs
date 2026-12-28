@@ -167,7 +167,7 @@ internal sealed record PlacementSession(ArchShape Shape, RingProportions Ring) {
         => this with {
             Shape = arch.Shape.Oriented(1d),
             Stones = arch.Ring.IsSome,
-            Row = new Arcade(arch.Row.Bays) { Piers = arch.Row.Piers.Map(pier => pier / arch.Length).Strict() },
+            Row = new Arcade(arch.Row.Bays) { Piers = arch.Row.Piers.Map(pier => pier / arch.Length).Strict(), SharesSpringers = arch.Row.SharesSpringers },
             StiltRatio = arch.Stilt / arch.Length,
             Reach = arch.Length * Metres,
             Ring = arch.Ring.Map(ring => Ring.Remembered(ring, arch.Length, Metres,

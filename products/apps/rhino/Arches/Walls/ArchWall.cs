@@ -123,7 +123,7 @@ internal sealed record ArchWall(double Top, double Depth) {
 
     private static Fin<Seq<Contact>> Samples(Interior.Solid wall, Arch bay, BoundingBox bound, Interval depths, Tolerances tolerances) {
         Rhino.Geometry.Plane frame = bay.Facing;
-        Seq<Complex> roof = bay.OpeningRoof;
+        Seq<Complex> roof = bay.OpeningOutline;
         double inset = tolerances.Absolute / bay.Length;
         double left = double.Max(roof.Map(static point => point.Real).Min(double.PositiveInfinity), bound.Min.X / bay.Length);
         double right = double.Min(roof.Map(static point => point.Real).Max(double.NegativeInfinity), bound.Max.X / bay.Length);

@@ -150,19 +150,23 @@ internal static class ArchGeometry {
            from laid in bays.Traverse(bay => ArchStone.Of(bay, conditions.Tolerances.Absolute)).As()
            select Sprung(laid.Strict(), conditions.Tolerances.Absolute).Map(static (stones, row) => stones.Map(stone => (Row: row, Stone: stone))).Flatten().Strict();
 
+    internal static Seq<(Arch Bay, Seq<ArchStone> Stones)> Shown(Arch arch) {
+        Seq<Arch> bays = arch.Stood;
+        return bays.Zip(Sprung(bays.Map(ArchStone.Shown).Strict(), ArchStone.Drawn * arch.Length), static (bay, stones) => (bay, stones)).Strict();
+    }
+
     [Description("The stones of a row, those at the foot of two neighbors made one where the row shares its springers. The arch on the left keeps it")]
     private static Seq<Seq<ArchStone>> Sprung(Seq<Seq<ArchStone>> bays, double tolerance) {
-        return toSeq(Range(0, int.Max(0, bays.Count - 1))).Fold(bays, (held, bay) => (
-            from near in Foot(held[bay], static stone => stone.Bay.Ends.Right, 1d)
-            from far in Foot(held[bay + 1], static stone => stone.Bay.Ends.Left, -1d)
+        return !bays.Exists(static row => row.Head.Exists(static stone => stone.Bay.Ends.Shared)) ? bays : toSeq(Range(0, int.Max(0, bays.Count - 1))).Fold(bays, (held, bay) => (
+            from near in Foot(held[bay], left: false)
+            from far in Foot(held[bay + 1], left: true)
             from one in Joined(near, far, tolerance)
             select held.Map((row, index) => index == bay ? row.Map(stone => ReferenceEquals(stone, near) ? one : stone).Strict()
                 : index == bay + 1 ? row.Filter(stone => !ReferenceEquals(stone, far)).Strict() : row).Strict()).IfNone(held));
 
-        Option<ArchStone> Foot(Seq<ArchStone> row, Func<ArchStone, Option<double>> line, double side)
-            => row.Head.Filter(static first => first.Bay.Ends.Shared).Bind(first => line(first).Map(reach => 0.5d + (reach - tolerance) / first.Bay.Length)).Bind(edge =>
-                toSeq(row.Filter(stone => double.Max(side * stone.Unit.Face.Bounds.Min.X, side * stone.Unit.Face.Bounds.Max.X) >= edge && !stone.Unit.Beds.IsEmpty)
-                    .OrderBy(static stone => stone.Unit.Face.Bounds.Min.Y).ThenBy(static stone => stone.Unit.Address.Course)).Head);
+        static Option<ArchStone> Foot(Seq<ArchStone> row, bool left)
+            => row.Head.Map(static stone => stone.Bay).Filter(bay => bay.Ends.Shared && (left ? bay.Ends.Left : bay.Ends.Right).IsSome)
+                .Bind(static bay => bay.Section).Bind(section => row.Find(stone => section.AtFoot(stone.Unit.Address, left)));
     }
 
     private static Option<ArchStone> Joined(ArchStone near, ArchStone far, double tolerance) {
@@ -171,7 +175,10 @@ internal static class ArchGeometry {
         bool alike = Seq(near, far).ForAll(static stone => stone.Bay.Ring.ForAll(static ring => ring.Square)) && double.Abs(near.Through.T0 - far.Through.T0) <= tolerance
             && double.Abs(near.Through.T1 - far.Through.T1) <= tolerance;
         return alike && near.Unit.Face.Union(far.Unit.Face.Placed(origin, Into(Complex.One) - origin), tolerance / bay.Length) is [{ Holes.IsEmpty: true } face]
-            ? Some(near with { Unit = MasonryUnit.Of(UnitKind.Springer, near.Unit.Address, face, Complex.ImaginaryOne) with { Depth = near.Unit.Depth, Work = near.Unit.Work } }) : None;
+            ? Some(near with {
+                Unit = MasonryUnit.Of(UnitKind.Springer with { Projection = near.Unit.Kind.Projection }, near.Unit.Address, face, Complex.ImaginaryOne)
+                with { Depth = near.Unit.Depth, Work = near.Unit.Work }
+            }) : None;
 
         Complex Into(Complex at) => far.Bay.At(at).ToComplex(bay.Facing) / bay.Length;
     }

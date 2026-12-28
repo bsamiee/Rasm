@@ -14,7 +14,6 @@ namespace Rasm.Masonry;
 [Description("A ring of stones on an arch, its lengths as shares of the clear span. Stations run along the soffit, 0 at the left foot, 1 at the crown and 2 at the right foot")]
 public sealed class RingSection {
     internal const double Drawn = 1e-5;
-    private const double Beyond = 1e2;
     private const double Sliver = 0.02;
 
     [Description("An order in its place: its layer through the wall, the headers of its layer laid before it, the thickness its lengths are counted in, and how far each of its own headers runs from the soffit")]
@@ -293,28 +292,43 @@ public sealed class RingSection {
     public Seq<Complex> Outline(double floor) {
         Seq<Complex> jamb = floor < 0d ? [JambAt(floor), new(ArchProfile.Foot.Real, floor)] : [];
         Seq<Complex> whole = (Profile.Line.Sampled() + jamb.Rev().Map(static at => -Complex.Conjugate(at)) + Roof.Rev() + jamb + ArchProfile.Foot).Strict();
-        Seq<ArcPolygon> cuts = Cuts(0d);
-        return cuts.IsEmpty ? whole : toSeq(cuts.Fold(Seq(new ArcPolygon(whole.Init.Map(static at => new ArcVertex(at)).Strict())), static (held, cut) => held.Bind(part => part.Difference(cut, Drawn)).Strict())
-            .OrderByDescending(static part => part.Area)).Head.Map(static part => part.Flattened(Drawn)[0]).IfNone(whole);
+        return Ends.Left.IsNone && Ends.Right.IsNone ? whole : BetweenPiers(new ArcPolygon(whole.Init.Map(static at => new ArcVertex(at)).Strict()), Drawn).Flattened(Drawn)[0];
     }
 
     [Description("What lies past the lines the ring ends on, and the gap before them")]
-    private Seq<ArcPolygon> Cuts(double gap)
-        => (Ends.Left.Map(line => ArcPolygon.Rectangle(-Beyond, -Beyond, ArchProfile.Foot.Real - line + gap, Beyond)).ToSeq()
-            + Ends.Right.Map(line => ArcPolygon.Rectangle(-ArchProfile.Foot.Real + line - gap, -Beyond, Beyond, Beyond)).ToSeq()).Strict();
+    private Seq<ArcPolygon> Cuts(ArcPolygon face, double gap)
+        => Ends.Left.IsNone && Ends.Right.IsNone ? [] : Cuts(face.Bounds, gap);
+
+    private Seq<ArcPolygon> Cuts(Bounds box, double gap) {
+        double margin = double.Max(1d, double.Max(box.Size.X, box.Size.Y));
+        double low = box.Min.Y - margin;
+        double high = box.Max.Y + margin;
+        return (Ends.Left.Map(line => ArchProfile.Foot.Real - line + gap).Filter(edge => edge > box.Min.X)
+            .Map(edge => ArcPolygon.Rectangle(box.Min.X - margin, low, edge, high)).ToSeq()
+            + Ends.Right.Map(line => -ArchProfile.Foot.Real + line - gap).Filter(edge => edge < box.Max.X)
+                .Map(edge => ArcPolygon.Rectangle(edge, low, box.Max.X + margin, high)).ToSeq()).Strict();
+    }
+
+    private ArcPolygon BetweenPiers(ArcPolygon face, double tolerance)
+        => toSeq(Cuts(face, 0d).Fold(Seq(face), (held, cut) => held.Bind(part => part.Difference(cut, tolerance)).Strict())
+            .OrderByDescending(static part => part.Area)).Head.IfNone(face);
+
+    [Description("The first stone of the bearing ring at either foot")]
+    public bool AtFoot(UnitAddress address, bool left)
+        => address == new UnitAddress((left ? 0 : Ring.Count - 1) - Ring.Count / 2, _courses[_first].Before, _courses[_first].Layer);
 
     [Description("What the lines leave of a unit. A sliver no mason would lay goes")]
     private Seq<MasonryUnit> Ended(MasonryUnit unit, double tolerance) {
-        bool shared = Ends.Shared && unit.IntradosSides > 0 && unit.Address.Course == _courses[_first].Before && unit.Face.Bounds.Min.Y <= tolerance;
-        return toSeq(Cuts(shared ? 0d : Ring.Joint / 2d).Filter(cut => cut.Bounds.Max.X > unit.Face.Bounds.Min.X && cut.Bounds.Min.X < unit.Face.Bounds.Max.X)
+        bool shared = Ends.Shared && (AtFoot(unit.Address, left: true) || AtFoot(unit.Address, left: false));
+        return toSeq(Cuts(unit.Face, shared ? 0d : Ring.Joint / 2d)
             .Fold(Seq(unit), (held, cut) => held.Bind(part => part.Less(cut, tolerance)).Strict()).Filter(part => part.Face.Area > Sliver * unit.Face.Area)
             .OrderByDescending(static part => part.Face.Area)).Take(1).Strict();
     }
 
     [Description("Outline of the ring with its level returns and what it spans down to a floor, grown by the joint around it")]
     public ArcPolygon Opening(double joint, double tolerance, double floor = 0d)
-        => _courses.Bind(course => Returns(course, -1, 0d) + Returns(course, 1, 0d)).Fold(Spanned(joint, tolerance, floor),
-            (held, brick) => held.Union(brick.Inflated(joint), tolerance).Head.IfNone(held));
+        => BetweenPiers(_courses.Bind(course => Returns(course, -1, 0d) + Returns(course, 1, 0d)).Fold(Spanned(joint, tolerance, floor),
+            (held, brick) => held.Union(brick.Inflated(joint), tolerance).Head.IfNone(held)), tolerance);
 
     private ArcPolygon Spanned(double joint, double tolerance, double floor) {
         Complex sill = floor < 0d ? JambAt(floor) : ArchProfile.Foot;

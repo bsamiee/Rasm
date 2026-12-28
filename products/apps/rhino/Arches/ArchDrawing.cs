@@ -87,15 +87,16 @@ internal static class ArchDrawing {
     }
 
     private static DrawingMarks Elevations(DocumentUnits units, StyleMetrics style, Arch arch)
-        => toSeq(arch.Stood.GroupBy(bay => (bay.Shape, bay.Ring, bay.Stilt, Span: units.Format(bay.Length))))
-            .Map(alike => Elevation(units, style, alike.First(), alike.Count()))
+        => toSeq(ArchGeometry.Shown(arch).GroupBy(row => (row.Bay.Shape, row.Bay.Ring, row.Bay.Stilt, row.Bay.Ends, Span: units.Format(row.Bay.Length),
+                Springer: row.Stones.Find(static stone => stone.Unit.Kind with { Projection = 0d } == UnitKind.Springer).Map(static stone => stone.Unit.Face))))
+            .Map(alike => Elevation(units, style, alike.First().Bay, alike.First().Stones, alike.Count()))
             .Fold(new DrawingMarks(), (row, next) => (from before in row.Bounds
                                                       from own in next.Bounds
                                                       select row + next.Moved(before.Right - own.Left + 4 * style.TitleHeight, UnitsNet.Length.Zero)).IfNone(next));
 
     // --- [ELEVATION]
 
-    private static DrawingMarks Elevation(DocumentUnits units, StyleMetrics style, Arch arch, int count) {
+    private static DrawingMarks Elevation(DocumentUnits units, StyleMetrics style, Arch arch, Seq<ArchStone> stones, int count) {
         double size = style.Scale.ToPaper(Quantities.From(arch.Length, units.Length)).Millimeters.ToDouble();
         (double turn, double letter) = (double.CopySign(1d, arch.Shape.Rise), style.Height.Millimeters.ToDouble() / size);
         UnitsNet.Length first = style.Dimensions.FirstOffset;
@@ -110,7 +111,7 @@ internal static class ArchDrawing {
 
         Seq<double> levels = toSeq(Seq(arch.Floor, 0d, arch.Shape.Profile.Rise, top).Order());
         DrawingMarks drawn = new DrawingMarks([
-                .. ArchStone.Shown(arch).Map(stone => Line(LineRole.MaterialBoundary, stone.Face.Add(stone.Face[0]))),
+                .. stones.Map(stone => Line(LineRole.MaterialBoundary, stone.Face)),
                 Line(LineRole.Outline, contour),
                 Line(LineRole.Center, [new(-edge - letter, 0d), new(edge + letter, 0d)]),
                 Line(LineRole.Center, [new(0d, arch.Floor), new(0d, top + letter)]),
@@ -146,7 +147,7 @@ internal static class ArchDrawing {
             }, points.Map(at => GuideDrawing.Reflect(at, side)))) : [];
 
         DrawingMarks Courses() {
-            Seq<double> beds = toSeq((ArchStone.Shown(arch).Filter(static stone => stone.Unit.Kind with { Projection = 0d } == UnitKind.Jamb).Map(static stone => stone.Face.Map(static at => at.Imaginary).Max(double.NegativeInfinity))
+            Seq<double> beds = toSeq((stones.Filter(static stone => stone.Unit.Address.Course < 0).Map(static stone => stone.Face.Map(static at => at.Imaginary).Max(double.NegativeInfinity))
                 + arch.Section.Map(static section => section.Beds.Filter(static along => along <= 1d).Map(along => section.Inner(along).Imaginary)).IfNone([]))
                 .Filter(at => at - arch.Floor > ArchProfile.Tolerance).Distinct().Order()).Strict();
             double rod = -edge - first.Millimeters.ToDouble() / size;
