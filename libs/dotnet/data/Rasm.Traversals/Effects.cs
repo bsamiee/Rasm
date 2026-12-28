@@ -110,6 +110,18 @@ public static class IOResources {
 
         public IO<T> Uninterrupted => IO.liftVAsync(scope => RunUncancelledAsync(body, scope));
 
+        [Description("Gives the body, and all it starts, a value of its own in an ambient cell")]
+        public IO<T> Holding<TValue>(AsyncLocal<TValue> cell, TValue value)
+            => IO.liftVAsync(async scope => {
+                TValue? prior = cell.Value;
+                cell.Value = value;
+                try {
+                    return await body.RunAsync(scope).ConfigureAwait(false);
+                } finally {
+                    cell.Value = prior;
+                }
+            });
+
         public IO<T> Ensuring<TCleanup>(K<IO, TCleanup> cleanup) => body.Ensuring(_ => cleanup);
 
         public IO<T> Ensuring<TCleanup>(Func<Fin<T>, K<IO, TCleanup>> cleanup)
