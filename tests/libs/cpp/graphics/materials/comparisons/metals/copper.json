@@ -50,11 +50,64 @@
         "reference": "Weathered Oxidized Copper Metal WallTexture_11588_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_alloy", "base": "copper" },
-            { "stage": "material_metal_finish", "base": "roll_ground", "name": "roll" },
-            { "stage": "material_units", "base": "sheets", "size": [1.385, 0.278], "lap": [0.0018, 0.0006], "bond": "third", "angle": 1.570796, "joint": [0.004, 0.001], "depth": 0.003 },
-            { "stage": "material_profile", "base": "standing_seam", "pitch": 0.278 },
-            { "stage": "material_corrosion", "base": "green_copper", "age": 80, "climate": "marine", "system": { "crust": { "crystal": 0.0018, "variation": 0.32, "relief": 0.19 }, "attack": { "preference": { "seam": 1.5, "reach": 0.012 } } } }
+            {
+                "stage": "material_alloy",
+                "base": "copper"
+            },
+            {
+                "stage": "material_metal_finish",
+                "base": "roll_ground",
+                "name": "roll"
+            },
+            {
+                "stage": "material_units",
+                "base": "sheets",
+                "size": [
+                    1.385,
+                    0.278
+                ],
+                "lap": [
+                    0.0018,
+                    0.0006
+                ],
+                "bond": {
+                    "base": "third",
+                    "scatter": [
+                        0.29,
+                        0
+                    ]
+                },
+                "angle": 1.570796,
+                "joint": [
+                    0.007,
+                    0.004
+                ],
+                "depth": 0.009
+            },
+            {
+                "stage": "material_profile",
+                "base": "standing_seam",
+                "pitch": 0.278
+            },
+            {
+                "stage": "material_corrosion",
+                "base": "green_copper",
+                "age": 104,
+                "climate": "marine",
+                "system": {
+                    "crust": {
+                        "crystal": 0.0018,
+                        "variation": 0.17,
+                        "relief": 0.19
+                    },
+                    "attack": {
+                        "preference": {
+                            "seam": 1.5,
+                            "reach": 0.012
+                        }
+                    }
+                }
+            }
         ]
     },
     {

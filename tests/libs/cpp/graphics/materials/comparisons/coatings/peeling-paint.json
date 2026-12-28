@@ -189,10 +189,10 @@
                                 "runoff": 1.1
                             },
                             "sites": {
-                                "spacing": 0.1,
-                                "delay": 80,
-                                "speed": 0.0015,
-                                "generations": 4,
+                                "spacing": 0.023,
+                                "delay": 4,
+                                "speed": 0.0022,
+                                "generations": 5,
                                 "speed_spread": 0.77
                             },
                             "scoring": 0.53,
@@ -496,17 +496,17 @@
                                     "runoff": 0.35
                                 },
                                 "sites": {
-                                    "spacing": 0.35,
+                                    "spacing": 0.26,
                                     "delay": 2.5,
-                                    "speed": 0.05,
+                                    "speed": 0.036,
                                     "speed_spread": 0.77,
-                                    "raggedness": 0.62,
+                                    "raggedness": 0.47,
                                     "generations": 3
                                 },
                                 "seed": 83,
-                                "scoring": 0.88,
+                                "scoring": 0.63,
                                 "drift": [
-                                    0.142,
+                                    0.198,
                                     0
                                 ]
                             },
@@ -582,9 +582,9 @@
                                 {
                                     "pigment": {
                                         "color": [
-                                            0.416,
-                                            0.361,
-                                            0.294
+                                            0.68,
+                                            0.623,
+                                            0.519
                                         ],
                                         "scattering": 200000
                                     },
@@ -624,7 +624,7 @@
                             "scatter": 0.02,
                             "refuge": 2.5,
                             "crazing": 0.13,
-                            "age": 1.67,
+                            "age": 1.98,
                             "crumbling": 0.0031
                         },
                         "cracks": {
@@ -698,30 +698,134 @@
         "reference": "Peeling Painted Wood Wall_10005_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_units", "base": "fence", "size": [1.05, 0.096], "joint": [0.0012, 0.0015], "depth": 0.007, "tolerance": { "size": [0, 0.00055], "thickness": 0.0006 }, "edge": { "width": 0.001, "depth": 0.001 } },
-            { "stage": "material_sawing", "base": "plain" },
-            { "stage": "material_log", "wood": "larch", "stem": "conifer", "grain": "straight", "trees": 12 },
-            { "stage": "material_tooling", "base": "bandsawn" },
-            { "stage": "material_greying", "base": "silver" },
+            {
+                "stage": "material_units",
+                "base": "fence",
+                "size": [
+                    1.05,
+                    0.096
+                ],
+                "joint": [
+                    0.003,
+                    0.004
+                ],
+                "depth": 0.011,
+                "tolerance": {
+                    "size": [
+                        0,
+                        0.00055
+                    ],
+                    "thickness": 0.0006
+                },
+                "edge": {
+                    "width": 0.002,
+                    "depth": 0.0016
+                }
+            },
+            {
+                "stage": "material_sawing",
+                "base": "plain"
+            },
+            {
+                "stage": "material_log",
+                "wood": "larch",
+                "stem": "conifer",
+                "grain": "straight",
+                "trees": 12
+            },
+            {
+                "stage": "material_tooling",
+                "base": "bandsawn"
+            },
+            {
+                "stage": "material_greying",
+                "base": "silver"
+            },
             {
                 "stage": "material_paint",
                 "coats": [
                     {
                         "name": "first",
-                        "film": { "thickness": 0.0002, "leveling": 0.002, "cling": 0.3, "roughness": 0.7, "ior": 1.5 },
-                        "pigments": { "colorants": [{ "name": "sage", "pigment": { "color": [0.103, 0.125, 0.102], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.025 },
+                        "film": {
+                            "thickness": 0.0002,
+                            "leveling": 0.002,
+                            "cling": 0.3,
+                            "roughness": 0.7,
+                            "ior": 1.5
+                        },
+                        "pigments": {
+                            "colorants": [
+                                {
+                                    "name": "sage",
+                                    "pigment": {
+                                        "color": [
+                                            0.103,
+                                            0.125,
+                                            0.102
+                                        ],
+                                        "scattering": 250000
+                                    },
+                                    "share": 0.32
+                                }
+                            ],
+                            "chalking": 0.025
+                        },
                         "strokes": "brush",
                         "seed": 87
                     },
                     {
                         "name": "second",
-                        "film": { "thickness": 0.00035, "leveling": 0.002, "cling": 0.3, "roughness": 0.88, "ior": 1.5 },
-                        "pigments": { "colorants": [{ "name": "umber", "pigment": { "color": [0.052, 0.029, 0.022], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.025 },
-                        "strokes": { "base": "brush", "missed": 0.0012, "compliance": 0.011, "load": 0.126, "wiping": 0.055 },
+                        "film": {
+                            "thickness": 0.00035,
+                            "leveling": 0.002,
+                            "cling": 0.3,
+                            "roughness": 0.88,
+                            "ior": 1.5
+                        },
+                        "pigments": {
+                            "colorants": [
+                                {
+                                    "name": "umber",
+                                    "pigment": {
+                                        "color": [
+                                            0.052,
+                                            0.029,
+                                            0.022
+                                        ],
+                                        "scattering": 250000
+                                    },
+                                    "share": 0.32
+                                }
+                            ],
+                            "chalking": 0.025
+                        },
+                        "strokes": {
+                            "base": "brush",
+                            "missed": 0.0012,
+                            "compliance": 0.011,
+                            "load": 0.126,
+                            "wiping": 0.055
+                        },
                         "seed": 88,
                         "loss": {
                             "age": 2.08,
-                            "fronts": { "sites": { "spacing": 0.29, "delay": 25, "speed": 0.0039, "speed_spread": 0.8, "raggedness": 0.37, "generations": 3 }, "preference": { "reach": 0.018, "clustering": 0.37, "cluster": 0.41, "seam": 1.5 }, "seed": 13 },
+                            "fronts": {
+                                "sites": {
+                                    "spacing": 0.29,
+                                    "delay": 25,
+                                    "speed": 0.0039,
+                                    "speed_spread": 0.8,
+                                    "raggedness": 0.37,
+                                    "generations": 3
+                                },
+                                "preference": {
+                                    "reach": 0.018,
+                                    "clustering": 0.37,
+                                    "cluster": 0.41,
+                                    "seam": 1.5
+                                },
+                                "seed": 13
+                            },
                             "breakage": 0.023,
                             "scatter": 0.00045,
                             "crazing": 0.0011
@@ -730,10 +834,16 @@
                             "base": "aged_paint",
                             "pattern": {
                                 "network": {
-                                    "walls": { "amplitude": 0.000447, "wavelength": 0.112, "hurst": 0.9 },
+                                    "walls": {
+                                        "amplitude": 0.000447,
+                                        "wavelength": 0.112,
+                                        "hurst": 0.9
+                                    },
                                     "spacing": 0.03,
                                     "length": 0.09,
-                                    "attitude": { "strike": 1.5708 },
+                                    "attitude": {
+                                        "strike": 1.5708
+                                    },
                                     "turn": 0.2,
                                     "spread": 0.8,
                                     "bend": 0.5,

@@ -36,17 +36,82 @@
         "reference": "Hammered Brass_Textures",
         "width": 0.3,
         "formed": [
-            { "stage": "material_alloy", "base": "brass" },
-            { "stage": "material_metal_finish", "base": "roll_ground", "roughness": 0.24 },
+            {
+                "stage": "material_alloy",
+                "base": "brass"
+            },
+            {
+                "stage": "material_metal_finish",
+                "base": "roll_ground",
+                "roughness": 0.24
+            },
             {
                 "stage": "material_stamping",
-                "shapes": { "rows": { "spacing": [0.019, 0.0158], "stagger": 0.5, "stray": 0.0026, "seed": 39 }, "extent": [0.0204, 0.0204], "raggedness": 0.0002 },
-                "section": { "corners": [{ "place": -0.9, "height": -0.042, "radius": 18 }, { "place": -0.29, "height": -0.028, "radius": 3.2 }, { "radius": 0.47 }] },
+                "shapes": {
+                    "rows": {
+                        "spacing": [
+                            0.0108,
+                            0.0096
+                        ],
+                        "stagger": 0.5,
+                        "stray": 0.0025,
+                        "seed": 39
+                    },
+                    "extent": [
+                        0.0114,
+                        0.0114
+                    ],
+                    "raggedness": 0.0007
+                },
+                "section": {
+                    "corners": [
+                        {
+                            "place": -0.9,
+                            "height": -0.042,
+                            "radius": 18
+                        },
+                        {
+                            "place": -0.29,
+                            "height": -0.028,
+                            "radius": 3.2
+                        },
+                        {
+                            "radius": 0.47
+                        }
+                    ]
+                },
                 "gauge": 0.01,
                 "slump": 0.67,
                 "failing": 0.39
             },
-            { "stage": "material_tarnish", "base": "aged_brass", "thickness": 0.574, "spread": 0.182, "rubbed": 0.00038, "size": 0.012, "matter": { "base": "brass_oxide", "fresh": { "color": [0.157, 0.11, 0.044], "roughness": 0.27 }, "aged": { "color": [0.076, 0.058, 0.033], "roughness": 0.25 } }, "polish": 0.12 }
+            {
+                "stage": "material_tarnish",
+                "base": "aged_brass",
+                "thickness": 0.574,
+                "spread": 0.182,
+                "rubbed": 0.00021,
+                "size": 0.012,
+                "matter": {
+                    "base": "brass_oxide",
+                    "fresh": {
+                        "color": [
+                            0.157,
+                            0.11,
+                            0.044
+                        ],
+                        "roughness": 0.27
+                    },
+                    "aged": {
+                        "color": [
+                            0.076,
+                            0.058,
+                            0.033
+                        ],
+                        "roughness": 0.25
+                    }
+                },
+                "polish": 0.31
+            }
         ]
     },
     { "name": "brass-polished", "reference": "Polished Brass Metal_13344_Poliigon", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "brass" }, { "stage": "material_metal_finish", "base": "mirror_polish" }, { "stage": "material_tarnish", "base": "brass" }, { "chain": "handling_marks" }] },
@@ -111,10 +176,40 @@
         "reference": "Foil 002_ambientCG#procedural",
         "width": 0.3,
         "formed": [
-            { "stage": "material_alloy", "base": "gold" },
-            { "stage": "material_metal_finish", "base": "mirror_polish", "name": "buff" },
-            { "stage": "material_metal_finish", "base": "polish", "roughness": 0.32, "tool": { "grit": { "grooves": { "density": 1.2 }, "grades": 3 }, "removal": 6e-7 }, "loss": 0.13, "rebound": 0 },
-            { "stage": "material_folding", "base": "foil", "crushing": { "size": 0.032, "slope": 0.59, "evenness": 0.9 } }
+            {
+                "stage": "material_alloy",
+                "base": "gold"
+            },
+            {
+                "stage": "material_metal_finish",
+                "base": "mirror_polish",
+                "name": "buff"
+            },
+            {
+                "stage": "material_metal_finish",
+                "base": "polish",
+                "roughness": 0.32,
+                "tool": {
+                    "grit": {
+                        "grooves": {
+                            "density": 1.2
+                        },
+                        "grades": 3
+                    },
+                    "removal": 6e-7
+                },
+                "loss": 0.13,
+                "rebound": 0
+            },
+            {
+                "stage": "material_folding",
+                "base": "foil",
+                "crushing": {
+                    "size": 0.016,
+                    "slope": 0.59,
+                    "evenness": 0.9
+                }
+            }
         ]
     }
 ]

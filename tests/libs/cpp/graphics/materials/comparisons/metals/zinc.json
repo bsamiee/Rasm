@@ -26,43 +26,115 @@
         "reference": "Galvanized Corrugated Metal, Gray_11184_Poliigon",
         "width": 1.35467,
         "formed": [
-            { "stage": "material_units", "base": "corrugated_sheets", "angle": 1.570796 },
+            {
+                "stage": "material_units",
+                "base": "corrugated_sheets",
+                "angle": 1.570796
+            },
             {
                 "stage": "material_profile",
                 "base": "corrugated",
                 "section": {
                     "corners": [
-                        { "height": -0.004, "radius": 0.014 },
-                        { "place": 0.0338667, "height": 0.024, "radius": 0.021 }
+                        {
+                            "height": -0.004,
+                            "radius": 0.01
+                        },
+                        {
+                            "place": 0.007,
+                            "height": -0.004,
+                            "radius": 0.008
+                        },
+                        {
+                            "place": 0.0338667,
+                            "height": 0.024,
+                            "radius": 0.013
+                        }
                     ]
                 }
             },
-            { "stage": "material_alloy", "base": "zinc" },
-            { "stage": "material_metal_finish", "base": "hot_dipped" },
-            { "stage": "material_grain_structure", "base": "regular_spangle", "habit": { "size": 0.0038 }, "dull_share": 0.86, "dull_tint": [0.32, 0.36, 0.4] },
+            {
+                "stage": "material_alloy",
+                "base": "zinc"
+            },
+            {
+                "stage": "material_metal_finish",
+                "base": "hot_dipped"
+            },
+            {
+                "stage": "material_grain_structure",
+                "base": "regular_spangle",
+                "habit": {
+                    "size": 0.0038
+                },
+                "dull_share": 0.86,
+                "dull_tint": [
+                    0.32,
+                    0.36,
+                    0.4
+                ]
+            },
             {
                 "stage": "material_corrosion",
                 "base": "weathered_zinc",
                 "age": {
-                    "field": { "stage": "material_reading", "property": "height" },
+                    "field": {
+                        "stage": "material_reading",
+                        "property": "height"
+                    },
                     "knots": [
-                        [0, 14],
-                        [0.016, 5],
-                        [0.024, 1.3]
+                        [
+                            0,
+                            14
+                        ],
+                        [
+                            0.016,
+                            5
+                        ],
+                        [
+                            0.024,
+                            1.3
+                        ]
                     ],
                     "blend": "smooth"
                 }
             },
             {
                 "stage": "material_tarnish",
-                "matter": { "base": "zincite", "fresh": { "color": [0.108, 0.105, 0.101], "roughness": 0.91 }, "scattering": 280000 },
+                "matter": {
+                    "base": "zincite",
+                    "fresh": {
+                        "color": [
+                            0.108,
+                            0.105,
+                            0.101
+                        ],
+                        "roughness": 0.91
+                    },
+                    "scattering": 280000
+                },
                 "thickness": {
-                    "field": { "stage": "material_reading", "property": "height" },
+                    "field": {
+                        "stage": "material_reading",
+                        "property": "height"
+                    },
                     "knots": [
-                        [-0.004, 1.3],
-                        [0.003, 0.62],
-                        [0.012, 0.088],
-                        [0.024, 0.034]
+                        [
+                            -0.004,
+                            1.3
+                        ],
+                        [
+                            0.003,
+                            0.62
+                        ],
+                        [
+                            0.012,
+                            0.088
+                        ],
+                        [
+                            0.024,
+                            0.034
+                        ]
                     ],
                     "blend": "smooth"
                 },

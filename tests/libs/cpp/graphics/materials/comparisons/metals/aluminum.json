@@ -4,9 +4,30 @@
         "reference": "Aluminium Close Cell Foam_Substance",
         "width": 0.05,
         "formed": [
-            { "stage": "material_alloy", "base": "aluminum" },
-            { "stage": "material_metal_finish", "base": "bead_blast", "name": "beads" },
-            { "stage": "material_foaming", "base": "closed_cell_metal" }
+            {
+                "stage": "material_alloy",
+                "base": "aluminum"
+            },
+            {
+                "stage": "material_metal_finish",
+                "base": "bead_blast",
+                "name": "beads"
+            },
+            {
+                "stage": "material_foaming",
+                "base": "closed_cell_metal",
+                "size": 0.00225,
+                "depth": 0.29,
+                "wall": 0.135,
+                "openings": [
+                    {
+                        "base": "gas_pores",
+                        "size": 0.00036,
+                        "share": 0.13,
+                        "depth": 0.17
+                    }
+                ]
+            }
         ]
     },
     {
