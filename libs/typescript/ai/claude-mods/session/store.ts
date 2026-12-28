@@ -20,22 +20,22 @@ class Store extends Context.Service<Store>()('@rasm/claude-mods/session/store', 
         return {
             get: <A, I>(key: string, schema: Schema.Codec<A, I>): Effect.Effect<Option.Option<A>, ModError> => Effect.flatMap(store.get(key), codec(key, schema).decode),
             set: <A, I>(key: string, schema: Schema.Codec<A, I>, value: NoInfer<A>): Effect.Effect<void, ModError> => Effect.flatMap(codec(key, schema).encode(value), (encoded) => store.set(key, encoded)),
-            update: <A, I>(key: string, schema: Schema.Codec<A, I>, change: (current: Option.Option<A>) => Option.Option<A>, backoff: Schedule.Schedule<unknown, ModError> = BACKOFF): Effect.Effect<Option.Option<A>, ModError> =>
-                Effect.gen(function* () {
-                    const { decode, encode } = codec(key, schema);
+            update: <A, I>(key: string, schema: Schema.Codec<A, I>, change: (current: Option.Option<A>) => Option.Option<A>, backoff: Schedule.Schedule<unknown, ModError> = BACKOFF): Effect.Effect<Option.Option<A>, ModError> => {
+                const { decode, encode } = codec(key, schema);
+                return Effect.gen(function* () {
                     const { value, version } = yield* store.get(key, { isVersioned: true });
-                    const changed = change(yield* decode(value));
-                    yield* Option.map(changed, (next) =>
-                        encode(next).pipe(
-                            Effect.flatMap((encoded) => store.set(key, encoded, { ifVersion: version })),
-                            Effect.filterOrFail(
-                                ({ isSet }) => isSet,
-                                () => ModError.of({ _tag: 'Conflict', owner: key }, key),
-                            ),
+                    return yield* change(yield* decode(value)).pipe(
+                        Option.map(
+                            Effect.fnUntraced(function* (next: A) {
+                                const encoded = yield* encode(next);
+                                const { isSet } = yield* Effect.uninterruptible(store.set(key, encoded, { ifVersion: version }));
+                                return yield* isSet ? Effect.succeed(next) : ModError.of({ _tag: 'Conflict', owner: key }, key);
+                            }),
                         ),
-                    ).pipe(Effect.transposeOption);
-                    return changed;
-                }).pipe(Effect.retry({ schedule: backoff, while: ({ reason }) => reason._tag === 'Conflict' })),
+                        Effect.transposeOption,
+                    );
+                }).pipe(Effect.retry({ schedule: backoff, while: ({ reason }) => reason._tag === 'Conflict' }));
+            },
             lock: Effect.fnUntraced(function* (key: string, { owner, ttl, isAlive = () => Effect.succeed(true) }: { readonly owner: string; readonly ttl: Duration.Input; readonly isAlive?: (owner: string) => Effect.Effect<boolean> }): Effect.fn.Return<boolean, ModError, Scope.Scope> {
                 const lease = (ifVersion: number) => Effect.flatMap(Clock.currentTimeMillis, (now) => store.set(key, { owner, expiresAtMs: now + Duration.toMillis(ttl) }, { ifVersion }));
                 const lastWrite = yield* Effect.acquireRelease(

@@ -29,7 +29,7 @@ catalog:
     '@adobe/premierepro': 27.1.0-beta.68
     '@exodus/bytes': 1.16.0 # WHATWG TextEncoder and TextDecoder for hosts without them
     '@types/photoshop': 27.11.0
-    ag-psd: 34.2.9 # Photoshop action descriptor reader for settings files
+    ag-psd: 34.4.1 # Photoshop action descriptor reader for settings files
     core-js: 3.52.0 # Web APIs UXP lacks, URL.canParse that Effect's URL schemas call
     es5-shim: 4.6.7 # ECMAScript 5 built-ins for the ES3 ExtendScript engine that swc helpers call
     extendscript-compat: 1.2.1 # Source edits around syntax the ExtendScript parser reads wrongly
@@ -51,9 +51,9 @@ catalog:
     '@vitejs/devtools-vite': 0.9.2
     lightningcss: 1.33.0 # Names of the features `uiVite` has Vite compile and leave alone
     postcss: 8.5.35
-    tsdown: 0.23.12
+    tsdown: 0.23.13
     unplugin-macros: 0.23.6
-    unplugin-typegpu: 0.12.9 # Reads `'use gpu'` functions as Node loads them, so a generator can resolve them
+    unplugin-typegpu: 0.13.0-nightly-20261226191751-48a3fb1f5 # Reads `'use gpu'` functions as Node loads them, so a generator can resolve them
     vite: 8.5.0-beta.0
 
     # --- [CHARTS]
@@ -74,7 +74,7 @@ catalog:
 
     '@texel/color': 1.1.11 # Cusp gamut mapping, Okhsl and Okhsv over RGB gamuts
     '@types/culori': 4.0.1
-    color-space: 3.6.0 # Conformance vectors, CVD, CCT, wavelength, illuminant whitepoints, gamut primaries, ICC v2 profile writer
+    color-space: 3.6.1 # Conformance vectors, CVD, CCT, wavelength, illuminant whitepoints, gamut primaries, ICC v2 profile writer
     colorjs.io: 0.7.1
     culori: 4.0.2 # Spline interpolators and hue fixups
     jscolorengine: 1.7.3 # ICC profile decode, rendering intents, black point, proofing
@@ -128,7 +128,7 @@ catalog:
     pdfjs-dist: 6.5.438
     pdfnative: 1.9.0 # Page boxes and printer marks
     pkijs: 4.0.1 # CMS signature and RFC 3161 timestamp verification with certificate path building
-    playwright-core: 1.67.0-alpha-2026-12-24 # Chromium printing HTML, SVG, and web pages to tagged PDF with an outline, at the @playwright/test release
+    playwright-core: 1.67.0-alpha-2026-12-27 # Chromium printing HTML, SVG, and web pages to tagged PDF with an outline, at the @playwright/test release
     ppu-paddle-ocr: 6.12.0 # PaddleOCR page orientation, layout, tables, formulas, and script readers recognizing scanned pages
     printing-services: 1.7.0 # Cover dimensions and print service constants
 
@@ -162,7 +162,7 @@ catalog:
     '@types/d3-shape': 3.2.0
     clipper2-ts: 3.0.1 # Integer-grid Minkowski sums and fill-rule resolution into nested polygons with holes
     d3-array: 3.2.5 # Bisection of sorted runs by a key
-    d3-hierarchy: 3.1.2 # Trees from rows, and their nested boxes
+    d3-hierarchy: 3.1.3 # Trees from rows, and their nested boxes
     d3-path: 3.1.1 # Canvas path context the curves of `d3-shape` draw into
     d3-sankey: 0.12.3 # Columns, places and link widths of a flow between nodes
     d3-shape: 3.2.1 # Curves through points and between edges, and sectors with corner radii and padding
@@ -172,20 +172,20 @@ catalog:
     flo-boolean: 6.0.5 # Exact Bezier shape area, centroid, and second moments of inertia
     flo-mat: 5.0.7 # Medial and scale axis transform for skeleton and stroke thickness
     flo-vector2d: 4.0.6 # Exact adaptive-precision 2D orientation and segment predicates
-    paper: 1.0.0-rc.8 # Curve-preserving Bezier booleans, offsets, stroke outlines with joins, caps, and dashes, and fill-rule containment
+    paper: 1.0.0-rc.9 # Curve-preserving Bezier booleans, offsets, stroke outlines with joins, caps, and dashes, and fill-rule containment
     svg-path-commander: 2.4.4 # SVG path grammar parsing, normalization, bounds, resampling, and matching of paths for morphing
     transformation-matrix: 3.1.0 # 2D affine matrix algebra and SVG transform attribute parsing
 
     # --- [GRAPHICS]
 
     '@google/model-viewer': 4.4.0
-    '@typegpu/color': 0.12.2 # Conversions between RGB and OKLab as shader functions
-    '@typegpu/gl': 0.12.11 # GLSL ES 3.0 generator for shader functions written in TypeGPU
-    '@typegpu/sdf': 0.12.2 # Distance fields of lines, boxes and smooth unions as shader functions
+    '@typegpu/color': 0.13.0-nightly-20261226191751-48a3fb1f5 # Conversions between RGB and OKLab as shader functions
+    '@typegpu/gl': 0.13.0-nightly-20261226191751-48a3fb1f5 # GLSL ES 3.0 generator for shader functions written in TypeGPU
+    '@typegpu/sdf': 0.13.0-nightly-20261226191751-48a3fb1f5 # Distance fields of lines, boxes and smooth unions as shader functions
     '@types/three': 0.188.0 # Its node language and addons, which `three` ships without declarations
     three: 0.188.0
     twgl.js: 7.0.6 # WebGL 2 programs linked in the background, nested uniforms, textures and framebuffers
-    typegpu: 0.12.12 # Typed shader functions in TypeScript, resolved to WGSL or GLSL
+    typegpu: 0.13.0-nightly-20261226191751-48a3fb1f5 # Typed shader functions in TypeScript, resolved to WGSL or GLSL
 
     # --- [HOSTING]
 
@@ -203,7 +203,7 @@ catalog:
     http-message-sig: 0.4.0 # RFC 9421 HTTP Message Signatures parser, signer, and verifier
     ipaddr.js: 2.5.0 # IANA special-purpose IPv4 and IPv6 address registry read as range names
     statuses: 3.0.0 # HTTP status codes and their reason phrases
-    structured-headers: 2.1.1 # RFC 9651 and RFC 8941 structured field values parser and serializer
+    structured-headers: 2.1.2 # RFC 9651 and RFC 8941 structured field values parser and serializer
 
     # --- [ICONS]
 
@@ -231,15 +231,15 @@ catalog:
 
     # --- [INFRASTRUCTURE]
 
-    '@pulumi/cloudflare': '6.26.0-alpha.1798114607'
-    '@pulumi/command': '1.4.0-alpha.1798140405'
-    '@pulumi/docker': '5.4.0-alpha.1798092139'
-    '@pulumi/docker-build': '0.1.0-alpha.1798141769'
-    '@pulumi/gcp': 10.7.0-alpha.1798135226
-    '@pulumi/github': '6.16.0-alpha.1798092684'
+    '@pulumi/cloudflare': '6.26.0-alpha.1798267074'
+    '@pulumi/command': '1.4.0-alpha.1798350702'
+    '@pulumi/docker': '5.4.0-alpha.1798264936'
+    '@pulumi/docker-build': '0.1.0-alpha.1798264723'
+    '@pulumi/gcp': 10.7.0-alpha.1798267038
+    '@pulumi/github': '6.16.0-alpha.1798265489'
     '@pulumi/pulumi': '3.284.0-alpha.x86a5f47'
-    '@pulumi/tailscale': '1.0.0-alpha.1798110979'
-    '@pulumi/tls': '5.7.0-alpha.1798097170'
+    '@pulumi/tailscale': '1.0.0-alpha.1798269597'
+    '@pulumi/tls': '5.7.0-alpha.1798269937'
 
     # --- [LINTING]
 
@@ -264,7 +264,7 @@ catalog:
     eslint-plugin-regexp: 3.3.3
     globals: 17.15.1 # Global names of each JavaScript host
     refa: 0.12.1
-    knip: 6.58.0 # Unused files, internal exports, and dependencies per package, catalog rows never reported
+    knip: 6.59.0 # Unused files, internal exports, and dependencies per package, catalog rows never reported
     oxlint: 1.99.0
     postcss-selector-parser: 7.2.1 # Spec-compliant CSS selector AST parser for Shadow DOM, :nth-child, and variant selectors
     publint: 0.3.25 # Published package layout checked over the tarball its package manager packs
@@ -309,7 +309,7 @@ catalog:
 
     # --- [PARSING]
 
-    '@decimalturn/toml-patch': 3.3.6 # TOML edits keeping layout and comments
+    '@decimalturn/toml-patch': 3.3.7 # TOML edits keeping layout and comments
     '@e2b/dockerfile-utils': 0.1.3 # BuildKit's Dockerfile parser and shell lexer ported to TypeScript
     '@types/css-tree': 3.2.0
     '@types/whatwg-mimetype': 5.0.0
@@ -319,10 +319,10 @@ catalog:
     css-tree: 3.2.1
     detect-indent: 8.0.0 # Indentation a text states, for edits inserting in its style
     jsonc-parser: 4.0.0-next.2 # JSON edits keeping layout
-    magic-string: 1.5.0 # Edits of a source by position
+    magic-string: 1.5.3 # Edits of a source by position
     oxc-parser: 0.164.0
     sh-syntax: 0.8.7 # mvdan/sh shell parser compiled to WebAssembly, typed syntax trees of POSIX, Bash, mksh, Bats, and Zsh
-    whatwg-mimetype: 5.0.0 # WHATWG MIME type parser, the algorithm Node MIMEType implements, for runtimes with no node:util
+    whatwg-mimetype: 7.0.0 # WHATWG MIME type parser, the algorithm Node MIMEType implements, for runtimes with no node:util
     yaml: 3.0.0-2
 
     # --- [PLAYBACK]
@@ -365,17 +365,17 @@ catalog:
     '@cloudflare/vitest-plugin': 1.13.2
     '@effect/vitest': 4.2.2
     '@modelcontextprotocol/conformance': 0.2.0
-    '@playwright/test': 1.67.0-alpha-2026-12-24
-    '@testcontainers/azurite': 12.2.3
-    '@testcontainers/clickhouse': 12.2.3
-    '@testcontainers/postgresql': 12.2.3
+    '@playwright/test': 1.67.0-alpha-2026-12-27
+    '@testcontainers/azurite': 12.2.4
+    '@testcontainers/clickhouse': 12.2.4
+    '@testcontainers/postgresql': 12.2.4
     '@vitest/browser-playwright': 5.2.0-beta.3
     '@vitest/ui': 5.2.0-beta.3
-    ajv: 8.20.0 # JSON Schema validation of resolved Nx project configuration against Nx's own schema
+    ajv: 8.21.0 # JSON Schema validation of resolved Nx project configuration against Nx's own schema
     axe-core: 4.14.1
     chrome-devtools-mcp: 1.17.0 # `chrome-devtools`, the command that drives a running Chrome
     html-validate: 11.30.0
-    testcontainers: 12.2.3
+    testcontainers: 12.2.4
     tinybench: 6.2.6 # High-resolution hrtimeNow timing engine and timer-overhead calibration for custom Vitest benchmark providers
     vitest: 5.2.0-beta.3
 
@@ -396,11 +396,11 @@ catalog:
 
     # --- [TYPOGRAPHY]
 
-    '@fontsource-variable/google-sans-flex': 5.3.5
-    '@fontsource-variable/inter': 5.3.2 # Inter variable font files for renders identical on every host
-    '@fontsource-variable/noto-naskh-arabic': 5.3.1
-    '@fontsource-variable/noto-nastaliq-urdu': 5.3.1
-    '@fontsource-variable/source-serif-4': 5.3.2
+    '@fontsource-variable/google-sans-flex': 6.0.1
+    '@fontsource-variable/inter': 6.0.1 # Inter variable font files for renders identical on every host
+    '@fontsource-variable/noto-naskh-arabic': 6.0.0
+    '@fontsource-variable/noto-nastaliq-urdu': 6.0.0
+    '@fontsource-variable/source-serif-4': 6.0.1
     '@ot-builder/io-bin-sfnt': 1.8.1 # Tables of an OpenType file read and written with their checksums
     '@types/emscripten': 1.41.6
     '@types/opentype.js': 1.3.10
@@ -429,7 +429,7 @@ catalog:
     '@shikijs/primitive': 4.8.2 # TextMate grammars read line by line
     '@shikijs/themes': 4.8.2 # Published themes, read for their colors
     '@tanstack/hotkeys': 1.1.0 # Shortcut matching across layouts, Caps Lock and AltGr, with scopes and labels per system
-    '@xterm/headless': 6.0.0 # Terminal without a window, what shown output is held against
+    '@xterm/headless': 6.1.0-beta.338 # Terminal without a window, what shown output is held against
     anser: 2.4.0 # Colors, styles and links of terminal output
     focus-trap: 8.2.6 # Tab order inside a region drawn in place, shadow roots and nested regions included
     motion-dom: 15.0.3 # Springs, inertia, press, pan and pinch
@@ -441,7 +441,7 @@ catalog:
     prosemirror-model: 1.26.0 # Document model of the rich text editor, with rules for pasted HTML
     prosemirror-schema-list: 1.6.1
     prosemirror-state: 1.4.4
-    prosemirror-view: 1.45.0
+    prosemirror-view: 1.46.0
     tabbable: 6.5.3 # Elements the Tab key reaches in a region, in its order
 
     # --- [VERSIONING]
@@ -523,7 +523,8 @@ catalogs:
         '@shikijs/engine-javascript': ^4.8.2
         '@shikijs/primitive': ^4.8.2
         '@tanstack/charts': ^1.6.1
-        '@typegpu/gl': ^0.12.11
+        '@typegpu/color': ^0.13.0-nightly-20261226191751-48a3fb1f5
+        '@typegpu/gl': ^0.13.0-nightly-20261226191751-48a3fb1f5
         '@types/chrome': ^0.3.10
         '@types/node': ^26.6.12
         '@types/photoshop': ^27.11.0
@@ -532,7 +533,7 @@ catalogs:
         '@videojs/html': ^10.10.0
         '@vitest/browser-playwright': ^5.2.0-0
         anser: ^2.4.0
-        ag-psd: ^34.2.9
+        ag-psd: ^34.4.1
         '@vscode/debugadapter': ^1.68.0
         '@vscode/debugprotocol': ^1.68.0
         acorn-loose: ^8.5.2
@@ -543,7 +544,7 @@ catalogs:
         hls.js: ^1.7.6-0
         html-validate: ^11.30.0
         indesign-uxp-types: ^2.0.0
-        knip: ^6.58.0
+        knip: ^6.59.0
         kura-pdf: ^1.4.1
         lucide: ^1.96.0
         mediabunny: ^1.66.8
@@ -565,7 +566,7 @@ catalogs:
         prosemirror-model: ^1.26.0
         prosemirror-schema-list: ^1.6.1
         prosemirror-state: ^1.4.4
-        prosemirror-view: ^1.45.0
+        prosemirror-view: ^1.46.0
         publint: ^0.3.25
         sharp: ^0.35.6
         resvg-napi: ^0.15.2
@@ -574,7 +575,7 @@ catalogs:
         tinybench: ^6.2.6
         tsrs: ^7.1.0
         types-for-adobe: ^7.2.6
-        typegpu: ^0.12.12
+        typegpu: ^0.13.0-nightly-20261226191751-48a3fb1f5
         vite: ^8.4.6
         vitest: ^5.1.2 || ^5.2.0-0
 
@@ -596,7 +597,7 @@ patchedDependencies:
     '@projectwallace/stylelint-plugin@1.1.1': .config/patches/pnpm/@projectwallace__stylelint-plugin@1.1.1.patch # `no-unused-custom-properties` counts `style()` queries (values and `@container` preludes), names `transition` and `will-change` list, and `@property` shorthand/list names, and `no-unused-layers` resolves nested `@layer` paths and caches reference roots, until a release handles style queries, listed names, `@property` syntax, and nested layers upstream
     '@types/node@26.6.12': .config/patches/pnpm/@types__node@26.6.12.patch # `ListenOptions.fd`, number arguments for 64-bit FFI types, and `ZipFile` disposal, until the declarations reach Node 27
     '@types/opentype.js@1.3.10': .config/patches/pnpm/@types__opentype.js@1.3.10.patch # Members of opentype.js 2.0 the icon font writer and its suites read (`Font.palettes`, `Font.layers`, `Path.fromSVG`, ligature substitution), without the reference to the DOM library, until the declarations reach the 2.0 sources
-    '@types/whatwg-mimetype@5.0.0': .config/patches/pnpm/@types__whatwg-mimetype@5.0.0.patch # `MIMEType.toString`, which serializes the type, until the declarations state the member their own example calls
+    '@types/whatwg-mimetype@5.0.0': .config/patches/pnpm/@types__whatwg-mimetype@5.0.0.patch # `MIMEType.toString` and the `MIMETypeParameters` passed to `forEach`, until the declarations cover version 7
     '@vitest/browser@5.2.0-beta.3': .config/patches/pnpm/@vitest__browser@5.2.0-beta.3.patch # Custom benchmark providers need `TestRunner.moduleRunner` until `BrowserTestRunner` assigns it upstream
     avsc@5.7.9: .config/patches/pnpm/avsc@5.7.9.patch # Entries of a map named `__proto__` read and cloned as data in the release `@confluentinc/schemaregistry` loads, where assignment handed them to the prototype setter and lost them, until that client loads a release that defines them
     avsc@6.0.0-alpha.15: .config/patches/pnpm/avsc@6.0.0-alpha.15.patch # Entries of a map named `__proto__` read and cloned as data, where assignment handed them to the prototype setter and lost them, until upstream defines them
@@ -604,13 +605,14 @@ patchedDependencies:
     clipper2-ts@3.0.1: .config/patches/pnpm/clipper2-ts@3.0.1.patch # `InternalClipper` value read without the deprecation the `UInt128Struct` type namespace merged into it, until the declarations tag only the namespace member
     colorjs.io@0.7.1: .config/patches/pnpm/colorjs.io@0.7.1.patch # `ColorSpace` `hueId` and `hueIndex` getters, until the package's `ColorSpace.d.ts` declares the getters its source defines, and `types.d.ts` without its reference to the DOM library
     effect@4.2.2: .config/patches/pnpm/effect@4.2.2.patch # Single-pass O(n) `Array.chunksOf` and `Array.groupWith`, `Schema.isPattern` exporting JSON Schema `pattern` for u-compatible `/v` regexes, and `HttpTraceContext.toHeaders` declared over the external spans its code takes, until upstream fixes the quadratic loops, `/v` pattern export and that type. `dist/ui` with the faults a person meets in `effect/ui/kit` mended (focus, dismissal, hover, touch, typing and placement of its popups, fields and sliders), `Select` reporting the item it highlights and `NumberField` the text it refuses, until a release holds the cases of `tests/libs/typescript/web/ui/kit/`. `h.reads` in the view closure of a provider answering from that provider, until a release passes `tests/libs/typescript/web/ui/localization.test.ts`
+    fetch-blob@3.2.0: .config/patches/pnpm/fetch-blob@3.2.0.patch # Native DOMException and streams in Node, until node-fetch accepts fetch-blob 4
     jscolorengine@1.7.3: .config/patches/pnpm/jscolorengine@1.7.3.patch # Declarations of the embedded profile reader and of `Spectral`'s illuminant, observer and integration members, until the package declares them
     kura-pdf-wasm@1.4.1: .config/patches/pnpm/kura-pdf-wasm@1.4.1.patch # `engine/kura.d.ts` declaring the raw engine module and its `convert` member, until the package ships types beside its `./engine/kura.js` export
     mediabunny@1.66.8: .config/patches/pnpm/mediabunny@1.66.8.patch # An ID3 frame that is too short or names an unknown text encoding skipped, as compressed and encrypted ones are, where it refused the whole sound, until a release skips it
     nx@24.2.1: .config/patches/pnpm/nx@24.2.1.patch # Commit scopes (nrwl/nx#36427), pnpm edge changes (#36929), prerequisites of filtered publishing, sync in noninteractive shells, shared DB lifetime, batch slots (#37804), results and order of batch members, uploads to the self-hosted cache beside and after a run, tried once and only with its token, pnpm's version read for npm scripts alone, a configuration a `dependsOn` entry names, an edit of the file `nx.json` extends as an edit of `nx.json` in `nx affected`, one part of a run's tasks by `--shard`
-    paper@1.0.0-rc.8: .config/patches/pnpm/paper@1.0.0-rc.8.patch # Arcs and ellipses split into the fewest cubics whose 2/27 sin^6(φ/4) / cos^2(φ/4) error stays within 2^-24 of their radius, in place of one cubic per 90° straying 2.7e-4 of it, so stroke and offset round caps, joins and dots hold to binary32 rounding of the circle, until paper bounds the error of its arcs upstream. Round caps overlap their line, as one in a hundred short wide lines lost half a cap
+    paper@1.0.0-rc.9: .config/patches/pnpm/paper@1.0.0-rc.9.patch # Arcs and ellipses split into the fewest cubics whose 2/27 sin^6(φ/4) / cos^2(φ/4) error stays within 2^-24 of their radius, in place of one cubic per 90° straying 2.7e-4 of it, so stroke and offset round caps, joins and dots hold to binary32 rounding of the circle, until paper bounds the error of its arcs upstream. Round caps overlap their line, as one in a hundred short wide lines lost half a cap
     pdfjs-dist@6.5.438: .config/patches/pnpm/pdfjs-dist@6.5.438.patch # The header promise of a whole-file request guarded as that of a range request is, as a request refused before the worker asks for its headers left the refusal unhandled, until a release guards it
-    playwright-core@1.67.0-alpha-2026-12-24: .config/patches/pnpm/playwright-core@1.67.0-alpha-2026-12-24.patch # Clean up temporary directories on synchronous `amendEnvironment`/`spawn` errors and kill the launched process on cancellation during `launchProcess` (microsoft/playwright#44744 already covers `_prepareToLaunch`), until upstream covers `launchProcess` cleanup and cancellation, and no line on stderr where `PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS` is set
+    playwright-core@1.67.0-alpha-2026-12-27: .config/patches/pnpm/playwright-core@1.67.0-alpha-2026-12-27.patch # Clean up temporary directories on synchronous `amendEnvironment`/`spawn` errors and kill the launched process on cancellation during `launchProcess` (microsoft/playwright#44744 already covers `_prepareToLaunch`), until upstream covers `launchProcess` cleanup and cancellation, and no line on stderr where `PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS` is set
     ppu-paddle-ocr@6.12.0: .config/patches/pnpm/ppu-paddle-ocr@6.12.0.patch # Table cells keep the recognized items `fillCells` placed in them as `lines`, moved to the source image beside each cell box, so a cell's words keep their boxes; `readWithScripts` keeps each script reader's words holding letters the default dictionary lacks and fills the rest from the default reading at the same CTC position along the box, so the Arabic reader dropping `123` and script readers reading noise as Latin letters replace no default reading; until `TableCell` carries its items and script readings merge upstream
     spectral.js@3.0.0: .config/patches/pnpm/spectral.js@3.0.0.patch # `spectral.d.ts` declaring the reflectance, luminance and tinting strength of a `Color`, until the package includes declarations
     stylelint-order@9.0.0: .config/patches/pnpm/stylelint-order@9.0.0.patch # Splits declaration sorting at nested rules, at-rules, `all`, and `!important`-aware shorthand/longhand collisions (adding logical size properties, `word-wrap`, `font-synthesis-position`, `border-image`, and `mask-border` to `shorthandData`), so fixes preserve cascade order, until upstream splits runs and completes `shorthandData`
@@ -627,6 +629,9 @@ overrides:
     '@tanstack/charts>d3-shape': 'catalog:'
     '@types/node': 'catalog:' # Single patched Node 27 declaration copy across transitive deps (apache-arrow, @types/ssh2)
     'bun-ffi-structs@0.3.1>typescript:peer': '^5 || ^6' # Its declarations type-check with the catalog's TypeScript 6 compiler alias
+    'fetch-blob@3.2.0>node-domexception': '-'
+    'fetch-blob@3.2.0>web-streams-polyfill': '-'
+    'http-message-sig>structured-headers': 'catalog:'
     rimraf@5: 'catalog:'
     # Workers runners hold no browser or UI projects, so the workspace's beta plugins stay out of their dependency graph
     'vitest@~5.1.2>@vitest/browser-playwright:peer': '-'

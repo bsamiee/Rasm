@@ -1,6 +1,6 @@
 import { linearToSrgb } from '@typegpu/color';
 import { sdRoundedBox2d } from '@typegpu/sdf';
-import { type TgpuFragmentFn, d, std, tgpu } from 'typegpu';
+import { d, std, tgpu } from 'typegpu';
 import { Front } from '#/shaders/front.gpu';
 import { ShaderInputs } from '#/shaders/inputs.gpu';
 import { Random } from '#/shaders/random.gpu';
@@ -48,9 +48,9 @@ const PARAMS = {
     opacity: 1,
 } as const;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+const layout = tgpu.bindGroupLayout({ toneValues: { uniform: Stage.uniforms(PARAMS) }, layerValues: { uniform: d.struct({ colored: d.f32, over: d.f32, beneath: d.f32, beat: d.f32 }) } });
 
-const layout = tgpu.bindGroupLayout({ toneValues: { uniform: Stage.uniforms(PARAMS) }, layerValues: { uniform: Stage.uniforms({ colored: 0, over: 0, beneath: 0, beat: 0 }) } });
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const orderedThreshold = (site: d.v2f, order: number) => {
     'use gpu';
@@ -118,7 +118,7 @@ const glow = (uv: d.v2f) => {
 
 const height = (uv: d.v2f) => {
     'use gpu';
-    const texel = ShaderInputs.drawing.sampleBicubic(uv, 0);
+    const texel = ShaderInputs.drawing.sampleBicubic(uv);
     return std.select(texel.x, ShaderInputs.luminance(texel.rgb), layout.$.layerValues.colored > 0.5);
 };
 
@@ -172,7 +172,7 @@ const mapTone = (pixel: d.v2f) => {
     const isCellAligned = std.length(texels.sub(std.ceil(extent.div(cell)))) < 0.5 && look.angle === 0;
     const middle = std.select(ShaderInputs.rotate(site.add(0.5).mul(cell), -look.angle).div(extent), site.add(0.5).div(texels), isCellAligned);
     const share = d.vec2f(middle.x, 1 - middle.y);
-    const value = std.select(ShaderInputs.drawing.sampleLevel(middle, 0), ShaderInputs.drawing.sampleBicubic(middle, 0), texels.x < extent.x && cell.x === 1);
+    const value = std.select(ShaderInputs.drawing.sampleLevel(middle), ShaderInputs.drawing.sampleBicubic(middle), texels.x < extent.x && cell.x === 1);
     const colored = layer.colored > 0.5;
     const own = colored && look.gradientMap < 0.5;
 
@@ -220,20 +220,14 @@ const mapTone = (pixel: d.v2f) => {
     const row = tint + look.tintShift + std.dot(share.sub(0.5), look.tintAcross);
     const whole = std.select(ShaderInputs.rampColor(std.mix(inked.x, 1, look.swell * std.step(1e-4, level.x)), row).mul(alpha), d.vec4f(std.min(inked, d.vec3f(alpha)), alpha), own);
     const layerColor = whole.mul(cover * look.opacity * std.select(1, frontCoverage, own));
-    const compositeColor = layerColor.add(ShaderInputs.encoded(ShaderInputs.source(ShaderInputs.uv(d.vec2f()), 0)).mul(layer.over * (1 - layerColor.a)));
+    const compositeColor = layerColor.add(ShaderInputs.encoded(ShaderInputs.source(ShaderInputs.uv())).mul(layer.over * (1 - layerColor.a)));
     const noise = (Random.hash(d.vec3f(std.floor(pixel), 11)).x - 0.5) * 0.7 * std.step(look.screen, 0.5);
     return std.select(d.vec4f(std.clamp(compositeColor.rgb.add(noise / 255), d.vec3f(), d.vec3f(compositeColor.a)), compositeColor.a), ShaderInputs.linear(compositeColor), layer.beneath > 0.5);
 };
 
-const main: TgpuFragmentFn = tgpu.fragmentFn({ in: { pixel: d.builtin.position }, out: d.vec4f })(({ pixel }) => {
-    'use gpu';
-    ShaderInputs.position.$ = d.vec2f(pixel.xy);
-    return mapTone(pixel.xy);
-});
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const ToneMap = { params: PARAMS, screens: ['none', 'step', 'ordered', 'interleaved', 'noise', 'dot', 'line', 'cross'], vertex: Stage.vertex(), fragment: Stage.fragment(main) } as const;
+const ToneMap = { params: PARAMS, screens: ['none', 'step', 'ordered', 'interleaved', 'noise', 'dot', 'line', 'cross'], vertex: Stage.vertex(), fragment: Stage.fragment(mapTone) } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

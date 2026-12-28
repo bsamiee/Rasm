@@ -35,6 +35,7 @@
     },
     "dependencies": {
         "@opentelemetry/semantic-conventions": "catalog:",
+        "@rasm/errors": "workspace:*",
         "@rasm/intl": "workspace:*",
         "@rasm/process": "workspace:*",
         "@rasm/vector": "workspace:*"

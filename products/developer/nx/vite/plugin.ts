@@ -5,7 +5,7 @@ import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
 import { getEnvPathsForTask, getGraphTimeDotEnvForTask, getServerAddress } from '@nx/devkit/internal';
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Cache, Effect, Glob, Option, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Cache, Effect, Option, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
 import { matchGlobPaths } from 'nx/src/native';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -14,15 +14,11 @@ const Exports = Schema.Struct({ exports: Schema.Unknown });
 const Input = Schema.declare((input): input is NonNullable<TargetConfiguration['inputs']>[number] => Predicate.isString(input) || Predicate.isObject(input));
 const Env = Schema.Struct(Struct.Record(['files', 'prefixes', 'keys'], Schema.Array(Schema.String)));
 const Reply = Schema.Struct({
-    indexHtml: Schema.String,
-    cacheDir: Schema.String,
-    library: Schema.Boolean,
-    buildable: Schema.Boolean,
-    readySignal: Schema.Boolean,
-    hasServer: Schema.Boolean,
-    servers: Schema.Record(Schema.Literals(['serve', 'preview']), Schema.Struct({ port: Schema.Int, host: Schema.optionalKey(Schema.String) })),
+    ...Struct.Record(['indexHtml', 'root', 'previewRoot'], Schema.String),
+    ...Struct.Record(['cacheDirs', 'outputs'], Schema.Array(Schema.String)),
+    ...Struct.Record(['library', 'buildable', 'hasServer'], Schema.Boolean),
+    servers: Schema.Record(Schema.Literals(['serve', 'preview']), Schema.Struct({ port: Schema.Int, host: Schema.optionalKey(Schema.String), readySignal: Schema.Boolean })),
     inputs: Schema.Array(Input),
-    outputs: Schema.Array(Schema.String),
     buildEnv: Env,
     serveEnvs: Schema.Array(Env),
 });
@@ -41,6 +37,7 @@ const plugin = Plugin({
     nodes: Effect.fnUntraced(function* (_missed, context) {
         const { options, workspaceRoot, commands, targetName, isProject, namedInput, readJson, readProjectSettings, relativize, resolveOutput, glob, codegenModuleAt, codegen } = context;
         const relativeWithin = (path: string) => Option.liftPredicate(relativize(path), NxWorkspace.isContained);
+        const ownedPaths = (paths: readonly string[]) => Array.dedupe(paths.map(relativize)).filter((path) => path !== '.' && NxWorkspace.isContained(path));
         const packages = yield* Cache.make({
             capacity: Infinity,
             lookup: Effect.fnUntraced(function* (root: string) {
@@ -60,10 +57,12 @@ const plugin = Plugin({
             const root = NxWorkspace.normalizeRoot(posix.dirname(file));
             return isProject(root)
                 ? Effect.gen(function* () {
-                      const outDir = UndefinedOr.map(options.outputPath, (template) => posix.relative(root, resolveOutput(template, root)) || '.');
+                      const outDir = UndefinedOr.map(options.outputPath, (template) => resolveOutput(template, root));
                       const { platforms, implicitDependencies, ...sections } = readProjectSettings(root);
                       const build = targetName('build');
-                      const { evaluated, ...config } = yield* Plugin.config({ context, file, module: import.meta.resolve('#/resolve-config'), reply: Reply, specifiers: ['vite'], task: { environment: getGraphTimeDotEnvForTask(root, build), ...(outDir !== undefined && { outDir }) }, codegen: targetName('codegen') });
+                      const serve = targetName('serve');
+                      const environment = { build: getGraphTimeDotEnvForTask(root, build), serve: getGraphTimeDotEnvForTask(root, serve) };
+                      const { evaluated, ...config } = yield* Plugin.config({ context, file, module: import.meta.resolve('#/resolve-config'), reply: Reply, specifiers: ['vite'], task: { environment, ...(outDir !== undefined && { outDir: join(workspaceRoot, outDir) }) }, codegen: targetName('codegen') });
                       const { workspace } = Plugin.imports({ workspaceRoot, file, files: evaluated.loaded, specifiers: NxWorkspace.dependencyNames(sections) });
                       const linkedPackages = yield* Effect.forEach(
                           workspace.filter((dependency) => dependency.root !== root && isProject(dependency.root)),
@@ -72,9 +71,10 @@ const plugin = Plugin({
                       );
                       const prerequisites = [...implicitDependencies, ...linkedPackages.filter(Struct.get('needsBuild')).map((dependency) => NxWorkspace.projectSelector(dependency.root))];
                       const prerequisiteDeps = prerequisites.length > 0 ? [{ projects: prerequisites, target: build }] : [];
-                      const outDirArgs = outDir === undefined ? [] : ['--outDir', outDir];
+                      const outDirArgs = (basedir: string) => (outDir === undefined ? [] : ['--outDir', posix.relative(relativize(basedir), outDir) || '.']);
                       const { files, keys } = evaluated.buildEnv;
-                      const folders = Array.dedupe(evaluated.outputs.map(relativize));
+                      const folders = ownedPaths(evaluated.outputs);
+                      const caches = ownedPaths(evaluated.cacheDirs);
                       const targets = [
                           ...(evaluated.buildable
                               ? [
@@ -83,7 +83,7 @@ const plugin = Plugin({
                                         platforms,
                                         target: {
                                             executor: context.nxExecutor('run'),
-                                            options: { cwd: root, commands: [['vite', 'build', '--configLoader', 'native', ...outDirArgs, ...(outDir === undefined ? [] : ['--emptyOutDir'])]] },
+                                            options: { cwd: root, commands: [['vite', 'build', '--configLoader', 'native', ...outDirArgs(evaluated.root), ...(outDir === undefined ? [] : ['--emptyOutDir'])]] },
                                             dependsOn: [...config.dependsOn, ...prerequisiteDeps],
                                             cache: true,
                                             inputs: [
@@ -103,14 +103,15 @@ const plugin = Plugin({
                                     },
                                 ]
                               : []),
-                          ...Record.collect({ serve: { words: ['vite'], flags: [], after: prerequisiteDeps }, preview: { words: ['vite', 'preview'], flags: outDirArgs, after: [build] } }, (verb, { words, flags, after }) => {
-                              const address = getServerAddress(evaluated.servers[verb].port, evaluated.servers[verb].host);
+                          ...Record.collect({ serve: { words: ['vite'], flags: [], after: prerequisiteDeps }, preview: { words: ['vite', 'preview'], flags: outDirArgs(evaluated.previewRoot), after: [build] } }, (verb, { words, flags, after }) => {
+                              const { port, host, readySignal } = evaluated.servers[verb];
+                              const address = getServerAddress(port, host);
                               const target = {
                                   executor: 'nx:run-commands',
                                   options: { cwd: root, command: [...words, '--configLoader', 'native', ...flags] },
                                   dependsOn: [...config.dependsOn, ...after],
                                   continuous: true,
-                                  readyWhen: evaluated.readySignal ? { signal: true } : { port: `{options.port ?? ${address?.port ?? 0}}`, ...UndefinedOr.map(address?.host, (host) => ({ host: `{options.host ?? ${host}}` })) },
+                                  readyWhen: readySignal ? { signal: true } : { port: `{options.port ?? ${address?.port ?? 0}}`, ...UndefinedOr.map(address?.host, (hostname) => ({ host: `{options.host ?? ${hostname}}` })) },
                                   metadata: { help: Plugin.help(`${commands().exec} ${words.join(' ')} --help`, '--port', '<port>') },
                               } satisfies TargetConfiguration;
                               return evaluated.hasServer && (verb === 'serve' || evaluated.buildable) ? [{ verb, platforms, target }] : [];
@@ -122,14 +123,14 @@ const plugin = Plugin({
                               [root]: {
                                   ...(evaluated.buildable && { projectType: evaluated.library ? ('library' as const) : ('application' as const) }),
                                   targets,
-                                  ...Option.match(relativeWithin(evaluated.cacheDir), { onNone: () => ({}), onSome: (cache) => ({ clean: { cachePatterns: [Glob.escape(cache)], metadata: { description: `Under configuration cache, removes Vite cacheDir ${cache}` } } }) }),
+                                  ...(caches.length > 0 && { clean: { cachePatterns: caches.map(escapeGlob), metadata: { description: 'Under configuration cache, removes the resolved Vite caches' } } }),
                               },
                           },
                           folders: workspace.map(Struct.get('root')),
                           sources: [...config.sources, ...Option.toArray(relativeWithin(evaluated.indexHtml)).map(escapeGlob), ...linkedPackages.flatMap(Struct.get('sources'))],
                           listings: linkedPackages.flatMap(Struct.get('listings')),
-                          installed: [...config.installed, ...envs.flatMap(Struct.get('files')), ...getEnvPathsForTask(root, build).map((envFile) => join(workspaceRoot, envFile)), ...Array.fromNullishOr(NxWorkspace.findManifest(pathToFileURL(join(workspaceRoot, file)).href))],
-                          environment: ['NODE_ENV', ...envs.flatMap(Struct.get('prefixes')).map((prefix) => `${prefix}*`)],
+                          installed: [...config.installed, ...envs.flatMap(Struct.get('files')), ...[build, serve].flatMap((target) => getEnvPathsForTask(root, target).map((envFile) => join(workspaceRoot, envFile))), ...Array.fromNullishOr(NxWorkspace.findManifest(pathToFileURL(join(workspaceRoot, file)).href))],
+                          environment: ['NODE_ENV', 'NX_LOAD_DOT_ENV_FILES', 'CACHE_DIR', ...envs.flatMap(Struct.get('prefixes')).map((prefix) => `${prefix}*`)],
                       };
                   })
                 : {};

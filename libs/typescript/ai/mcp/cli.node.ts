@@ -9,7 +9,7 @@ import { layerNodeHttpOptions } from '@effect/platform-node/NodeHttpClient';
 import { layer as httpPlatformLayer } from '@effect/platform-node/NodeHttpPlatform';
 import { make } from '@effect/platform-node/NodeHttpServer';
 import { layer as sqliteLayer } from '@effect/sql-sqlite-node/SqliteClient';
-import { main } from '@rasm/process/main.node';
+import { nodeConfigProvider } from '@rasm/process/config-provider.node';
 import { lookup } from '@rasm/search/lookup';
 import { NodeTelemetry } from '@rasm/telemetry/telemetry.node';
 import { Array, type Cause, Config, ConfigProvider, Console, Context, DateTime, Deferred, Duration, Effect, FileSystem, Function, Layer, Match, Option, Path, type PlatformError, Record, Schema, String, Struct } from 'effect';
@@ -40,7 +40,7 @@ class Cli extends Context.Service<Cli, { readonly identifier: string; readonly c
         address,
         descriptors = [],
         gracefulShutdownTimeout,
-        configProvider = ConfigProvider.fromEnv(),
+        configProvider,
         ended,
         telemetry = NodeTelemetry.layer,
         protocols = Server.protocols,
@@ -182,7 +182,7 @@ class Cli extends Context.Service<Cli, { readonly identifier: string; readonly c
                             : CliOutput.defaultPresenter.present(event),
                 }),
             ),
-        ).pipe(Effect.provideService(ConfigProvider.ConfigProvider, main.configProvider({ name, providers: [configProvider] })));
+        ).pipe(Effect.provideService(ConfigProvider.ConfigProvider, nodeConfigProvider({ name, providers: Array.fromNullishOr(configProvider) })));
     };
 }
 

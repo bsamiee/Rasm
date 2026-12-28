@@ -1,4 +1,4 @@
-import { Array, Match, Number, Option } from 'effect';
+import { Array, Match, Option } from 'effect';
 import type { BraceExp, DblQuoted, Word, WordPart } from 'sh-syntax';
 import type { Dialect } from '#/syntax/dialect';
 import { Tree } from '#/syntax/tree';
@@ -15,30 +15,36 @@ type Reader = { readonly dialect: Dialect; readonly split: (node: Word | DblQuot
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [SEQUENCES]
+const expandBraces = (word: Word, reader: Reader, braced: Option.Option<Word>): Alternatives => {
+    const { dialect } = reader;
+    const isPlain = Option.isNone(braced) && !dialect.options.braceccl && dialect.quotesExpandingBraces(word.parts).length === 0;
+    return isPlain ? Option.some([word.parts]) : alternate(Option.getOrElse(braced, () => word).parts, reader, false, (parts): readonly WordPart[] => parts);
+};
 
-const count = ([start = '', end = '', step]: readonly string[], dialect: Dialect): Option.Option<readonly string[]> => {
-    const width = dialect.supports('sequencePadding') && [start, end].some((text) => /^[+\-]?0\d/v.test(text)) ? Math.max(start.length, end.length) : 0;
-    const digits = { read: Number.Number, write: (value: number) => (value < 0 ? `-${`${-value}`.padStart(Math.max(width - 1, 0), '0')}` : `${value}`.padStart(width, '0')) };
-    const letters = { read: (text: string) => text.codePointAt(0) ?? 0, write: (code: number) => (code === 0x5c && !dialect.isZsh ? '' : String.fromCodePoint(code)) };
-    const isDigits = integral.test(start) && integral.test(end);
-    const isLetters = [...start].length === 1 && [...end].length === 1 && (step === undefined || !dialect.isZsh);
-    const isStepped = step === undefined || (integral.test(step) && dialect.supports('sequenceIncrement'));
-    const { read, write } = isDigits ? digits : letters;
+const count = (bounds: readonly string[], dialect: Dialect): Option.Option<readonly string[]> => {
+    const [start = '', end = '', step] = bounds;
+    const { isZsh } = dialect;
+    const isNumber = (text: string) => integral.test(text) && (!isZsh || !text.startsWith('+'));
+    const numeric = isNumber(start) && isNumber(end);
+    const letters = (step === undefined || !isZsh) && [start, end].every((text) => (isZsh ? [...text].length === 1 : /^[A-Za-z]$/v.test(text)));
+    const stepped = step === undefined || (isNumber(step) && dialect.supports('sequenceIncrement'));
+    const padding = (isZsh ? bounds : [start, end]).filter((text) => /^-?0\d/v.test(text));
+    const width = dialect.supports('sequencePadding') && padding.length > 0 ? (isZsh ? padding : [start, end]).reduce((longest, word) => Math.max(longest, word.length), 0) : 0;
+    const read = numeric ? Number : (text: string) => text.codePointAt(0) ?? 0;
+    const digit = (value: number) => (value < 0 ? `-${(-value).toString().padStart(width - 1, '0')}` : value.toString().padStart(width, '0'));
+    const write = numeric ? digit : (code: number) => (code === 0x5c && !isZsh ? '' : String.fromCodePoint(code));
     const from = read(start);
     const to = read(end);
-    const increment = Number.Number(step ?? 1);
-    const gap = Math.abs(increment) || 1;
+    const increment = Number(step ?? 1);
+    const gap = increment === 0 ? 1 : Math.abs(increment);
     const total = Math.floor(Math.abs(to - from) / gap) + 1;
-    const isBounded = total <= MAX_BRACE_WORDS && [from, to, increment].every(Number.Number.isSafeInteger);
-    const values = isBounded ? Option.some(Array.makeBy(total, (index) => write(from + Math.sign(to - from || 1) * index * gap))) : Option.none();
-    const literal = `{${[start, end, ...Array.fromNullishOr(step)].join('..')}}`;
-    const ordered = dialect.isZsh && increment < 0 ? Option.map(values, Array.reverse) : values;
-    return isStepped && (isDigits || isLetters) ? ordered : Option.some([literal]);
+    const valid = (size: number) => size <= MAX_BRACE_WORDS && [from, to, increment].every(Number.isSafeInteger) && (!isZsh || increment !== 0);
+    const format = (index: number) => write(from + Math.sign(to - from) * (isZsh && increment < 0 ? total - index - 1 : index) * gap);
+    return stepped && (numeric || letters) ? Option.map(Option.liftPredicate(total, valid), (size) => Array.makeBy(size, format)) : Option.some([`{${bounds.join('..')}}`]);
 };
 const sequence = ({ elems, start, end, lbrace, rbrace }: BraceExp, dialect: Dialect): Alternatives => {
     const bounds = Option.all(elems.map((word) => Tree.literal(word)));
-    const counted = Option.flatMap(bounds, (texts) => (dialect.isZsh && texts[2] === '0' && dialect.supports('sequenceIncrement') ? Option.none() : count(texts, dialect)));
+    const counted = Option.flatMap(bounds, (texts) => count(texts, dialect));
     return Option.map(
         counted,
         Array.map((value) => [{ type: 'SglQuoted', start, end, left: lbrace, right: rbrace, dollar: false, value }] as const),
@@ -62,8 +68,7 @@ const choose = (part: WordPart, reader: Reader): Alternatives =>
         Match.when({ type: 'DblQuoted' }, (quoted) => {
             const split = reader.dialect.quotesExpandingBraces([quoted]).filter((quote) => Option.isSome(reader.split(quote.quoted)));
             const isOpaque = split.some((quote) => quote.parent === 'CmdSubst' || quote.quoted.parts.some((inner) => inner.type === 'Lit' && inner.value.includes("'")));
-            const alternatives = split.length === 0 ? Option.some([[quoted]]) : alternate(quoted.parts, reader, true, (parts): readonly WordPart[] => [{ ...quoted, parts }]);
-            return isOpaque ? Option.none() : alternatives;
+            return isOpaque ? Option.none() : Array.match(split, { onEmpty: () => Option.some([[quoted]]), onNonEmpty: () => alternate(quoted.parts, reader, true, (parts): readonly WordPart[] => [{ ...quoted, parts }]) });
         }),
         Match.orElse((plain) => Option.some([[plain]])),
     );
@@ -81,13 +86,6 @@ const unfold = (part: WordPart, reader: Reader): Alternatives =>
         }),
         Match.orElse((plain) => Option.some([[plain]])),
     );
-
-const expandBraces = (word: Word, reader: Reader): Alternatives => {
-    const { dialect, split } = reader;
-    const braced = split(word);
-    const isPlain = Option.isNone(braced) && !dialect.options.braceccl && dialect.quotesExpandingBraces(word.parts).length === 0;
-    return isPlain ? Option.some([word.parts]) : alternate(Option.getOrElse(braced, () => word).parts, reader, false, (parts): readonly WordPart[] => parts);
-};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

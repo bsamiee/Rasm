@@ -25,7 +25,7 @@
     },
     "dependencies": {
         "@opentelemetry/semantic-conventions": "catalog:",
-        "@rasm/process": "workspace:*"
+        "@rasm/errors": "workspace:*"
     },
     "devDependencies": {
         "@effect/opentelemetry": "catalog:",

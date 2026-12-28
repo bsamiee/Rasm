@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { DISK_IO_DIRECTION_VALUE_READ, DISK_IO_DIRECTION_VALUE_WRITE, NETWORK_IO_DIRECTION_VALUE_RECEIVE, NETWORK_IO_DIRECTION_VALUE_TRANSMIT } from '@opentelemetry/semantic-conventions/incubating';
-import { systemError } from '@rasm/process/system-error';
+import { systemError } from '@rasm/errors/system-error';
 import { Array, ByteSize, Context, Effect, Iterable, Layer, Option, type PlatformError, Predicate, Record, Result, Schema, String, UndefinedOr, flow } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------

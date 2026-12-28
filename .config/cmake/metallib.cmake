@@ -61,7 +61,13 @@ function(target_metallib target)
     cmake_parse_arguments(PARSE_ARGN library "" "LISTING" "SOURCES;INCLUDE_TARGETS;OPTIONS;EMBEDDED_IN;INTERFACE")
     set(nx "${CMAKE_SOURCE_DIR}/products/developer/nx")
     set(driver "${nx}/metal/compile.node.ts")
-    set(driver_sources "${driver}" "${nx}/metal/compiler.ts" "${nx}/cpp/content-store.ts" "${CMAKE_SOURCE_DIR}/libs/typescript/system/process/clone-file.node.ts")
+    set(driver_sources
+        "${driver}"
+        "${nx}/metal/compiler.ts"
+        "${nx}/cpp/content-store.ts"
+        "${CMAKE_SOURCE_DIR}/libs/typescript/system/files/clone-file.ts"
+        "${CMAKE_SOURCE_DIR}/libs/typescript/observability/errors/system-error.ts"
+    )
     if(CMAKE_CXX_CLANG_TIDY)
         set(debug_info "0")
     else()

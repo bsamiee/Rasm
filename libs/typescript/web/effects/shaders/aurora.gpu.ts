@@ -1,15 +1,15 @@
 import { d, std } from 'typegpu';
 import { ShaderInputs } from '#/shaders/inputs.gpu';
-import { Program } from '#/shaders/program.gpu';
+import { program } from '#/shaders/program.gpu';
 import { Random } from '#/shaders/random.gpu';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Aurora = Program.field({
+const Aurora = program({
     params: { altitude: -0.12, height: 0.2, hem: 0.018, folds: 1.7, sway: 0.16, rays: 9, streak: 0.8, speed: 0.1, layers: 3, spacing: 0.07, attenuation: 0.6 },
     moves: ['speed'],
     quality: 0.6,
-    draw: (p, params) => {
+    field: (p, params) => {
         'use gpu';
         let light = d.f32(0);
         let rise = d.f32(0);

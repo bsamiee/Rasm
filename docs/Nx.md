@@ -27,7 +27,8 @@ Workspace configuration and operations for Nx plugins.
 - Projects carry the tags Nx infers from a manifest (`npm:*`) and those `release` in `.config/nx.json` selects by (`release`)
 - OS, technology, host, and engine facts live in project `metadata` (`platforms`, `technologies`, `host`, `engines`)
 - Rows only some systems can run state them in `platforms`, and every system keeps them in its graph
-- Other systems hold such rows uncached and without inputs, and their executor ends each without running it
+- Other systems keep these rows uncached, and their executor ends each without running it
+- `test`, `test-host` and their `explore` and qualified targets keep their file inputs and `^default` so `nx affected` selects changed suites and lists those awaiting another system under `not run:`. Other kept rows have no inputs
 - Kept rows depend on upstream rows alone (`^` entries), as an ended row needs no producer in its own project or a named one
 - Plugins state one row per system where a system changes its content, and rows of one name join into one target on every system
 - Rows the running system takes give that target its options, and each configuration of the other rows stays with its own systems

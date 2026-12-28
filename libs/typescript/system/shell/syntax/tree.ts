@@ -1,4 +1,4 @@
-import { Array, Data, Function, Match, Number, Option, Struct } from 'effect';
+import { Array, Data, Function, Iterable, Match, Option } from 'effect';
 import { BinTestOperator, type CmdSubst, createSourceIndex, type File, type Node, type ProcSubst, type Redirect, RedirOperator, type Stmt, UnTestOperator, walk, type Word, type WordPart } from 'sh-syntax';
 import { Scope } from '#/evaluation/scope';
 
@@ -10,18 +10,18 @@ const subscripts: ReadonlySet<string | null> = new Set(['index', 'offset', 'leng
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Link = { readonly node: Node; readonly parent: Node | null; readonly prop: string | null; readonly index: number | null; readonly children: Link[] };
+type Link = { readonly node: Node; readonly parent: Node | null; readonly prop: string | null; readonly index: number | null };
 
-class Tree extends Data.Class<{ readonly syntax: File; readonly sourceIndex: (offset: number) => number; readonly links: ReadonlyMap<Node, Link> }> {
+class Tree extends Data.Class<{ readonly syntax: File; readonly sourceIndex: ReturnType<typeof createSourceIndex> }> {
+    readonly #links = indexLinks(this.syntax);
+    readonly #children = Function.memoize((links: ReadonlyMap<Node, Link>) => Map.groupBy(links.values(), ({ parent }) => parent));
+    readonly #nodeTypes = Function.memoize((links: ReadonlyMap<Node, Link>) => Map.groupBy(links.keys(), ({ type }) => type));
+
     static index(source: string, syntax: File): Tree {
-        const links = new Map<Node, Link>();
-        walk(syntax, (node, parent, prop, index) => {
-            const link = { node, parent, prop, index, children: [] };
-            links.set(node, link);
-            if (parent !== null) links.get(parent)?.children.push(link);
-        });
-        return new Tree({ syntax, sourceIndex: createSourceIndex(source), links });
+        return new Tree({ syntax, sourceIndex: createSourceIndex(source) });
     }
+
+    // --- [SYNTAX]
 
     static isAsynchronous({ background, disown }: Stmt): boolean {
         return background || disown;
@@ -37,66 +37,73 @@ class Tree extends Data.Class<{ readonly syntax: File; readonly sourceIndex: (of
 
     // --- [STRUCTURE]
 
-    get heredocs(): readonly Redirect[] {
-        return this.nodes('Redirect').filter(({ hdoc }) => hdoc !== null);
+    nodes(): readonly Node[];
+    nodes<T extends Node['type']>(...types: readonly [T, ...T[]]): readonly Extract<Node, { readonly type: T }>[];
+    nodes(...types: readonly Node['type'][]): readonly Node[] {
+        return types.length === 0 ? Array.fromIterable(this.#links.keys()) : types.flatMap((type) => this.#nodeTypes(this.#links).get(type) ?? []);
     }
 
-    nodes<T extends Node['type']>(type: T): readonly Extract<Node, { readonly type: T }>[] {
-        return this.links
-            .keys()
-            .filter((node): node is Extract<Node, { readonly type: T }> => node.type === type)
-            .toArray();
+    link(node: Node): Link | undefined {
+        return this.#links.get(node);
     }
 
     parent(node: Node): Option.Option<Node> {
-        return Option.fromNullishOr(this.links.get(node)?.parent);
+        return Option.fromNullishOr(this.link(node)?.parent);
     }
 
     path(node: Node): readonly Link[] {
-        return Array.unfold(this.links.get(node), (link) => (link === undefined ? Option.none() : Option.some([link, link.parent === null ? undefined : this.links.get(link.parent)] as const))).toReversed();
+        return Array.unfold(this.link(node), (link) => Option.map(Option.fromUndefinedOr(link), (local) => [local, local.parent === null ? undefined : this.link(local.parent)] as const)).reverse();
     }
 
     reach(node: Node): readonly Link[] {
-        return Array.fromNullishOr(this.links.get(node)).flatMap(reach);
+        const visit = (link: Link): Iterable<Link> => Iterable.prepend(isSubstitution(link.node) ? [] : Iterable.flatMap(this.#childrenOf(link.node), visit), link);
+        return Array.fromIterable(Iterable.flatMap(Array.fromNullishOr(this.link(node)), visit));
     }
 
     readonly reads = Function.memoize((node: Node): { readonly names: readonly string[]; readonly substitutions: readonly (CmdSubst | ProcSubst)[] } => {
         const nodes = this.reach(node);
-        const names = nodes.flatMap((link) => {
-            const isArithmetic = link.node.type === 'Word' && (arithmetic.has(link.parent?.type) || subscripts.has(link.prop));
-            const arithmeticNames = isArithmetic ? Tree.unquoted(link.node).flatMap((part) => (part.type === 'Lit' || part.type === 'SglQuoted' ? (part.value.match(/[A-Z_a-z]\w*/gv) ?? []) : [])) : [];
-            const appended = link.node.type === 'Assign' && link.node.append ? Array.fromNullishOr(link.node.name?.value) : arithmeticNames;
-            return link.node.type === 'ParamExp' ? Array.fromNullishOr(link.node.param?.value) : appended;
-        });
-        return { names, substitutions: nodes.flatMap((link) => (isSubstitution(link.node) ? [link.node] : [])) };
+        return { names: nodes.flatMap(readNames), substitutions: nodes.flatMap((link) => (isSubstitution(link.node) ? [link.node] : [])) };
     });
 
     siblings(stmt: Stmt): Option.Option<readonly Stmt[]> {
         return Option.map(
-            Option.filter(Option.fromUndefinedOr(this.links.get(stmt)), ({ index }) => index !== null),
+            Option.filter(Option.fromUndefinedOr(this.link(stmt)), ({ index }) => index !== null),
             (link) => this.#childrenOf(link.parent).flatMap(({ node, prop }) => (node.type === 'Stmt' && prop === link.prop ? [node] : [])),
         );
     }
 
     #childrenOf(node: Node | null): readonly Link[] {
-        return node === null ? [] : (this.links.get(node)?.children ?? []);
+        return this.#children(this.#links).get(node) ?? [];
+    }
+
+    // --- [WORDS]
+
+    get heredocs(): readonly Redirect[] {
+        return this.nodes('Redirect').filter(({ op }) => op === RedirOperator.Hdoc || op === RedirOperator.DashHdoc);
     }
 
     heredoc(word: Word): Option.Option<{ readonly redirect: Redirect; readonly expands: boolean; readonly strips: boolean }> {
-        const redirect = this.links.get(word)?.parent;
+        const redirect = this.link(word)?.parent;
         return redirect?.type === 'Redirect' && redirect.hdoc === word ? Option.some({ redirect, expands: redirect.word?.parts.every((part) => part.type === 'Lit' && !part.value.includes('\\')) ?? false, strips: redirect.op === RedirOperator.DashHdoc }) : Option.none();
     }
 
     role(word: Word): ReturnType<typeof roleIn> | 'Heredoc' | 'VerbatimHeredoc' {
-        return Option.match(this.heredoc(word), { onSome: ({ expands }) => (expands ? 'Heredoc' : 'VerbatimHeredoc'), onNone: () => roleIn(this.links.get(word)) });
+        return Option.match(this.heredoc(word), { onSome: ({ expands }) => (expands ? 'Heredoc' : 'VerbatimHeredoc'), onNone: () => roleIn(this.link(word)) });
     }
 
     // --- [POSITIONS]
 
     readonly #ends = Function.memoize((node: Node): number => {
-        const inner = this.#childrenOf(node).map((link) => ({ end: link.node.end, visibleEnd: link.node.type === 'Comment' || (node.type === 'Redirect' && link.node === node.hdoc) ? Number.ReducerMax.initialValue : this.#ends(link.node) }));
-        const own = inner.some(({ end, visibleEnd }) => end === node.end && visibleEnd !== end) ? Number.ReducerMax.combineAll(inner.map(Struct.get('visibleEnd'))) : node.end;
-        return node.type === 'Stmt' && node.semicolon.line > 0 ? Math.max(own, node.semicolon.offset + 1) : own;
+        const [inner, extendsPastBody] = this.#childrenOf(node).reduce<readonly [number, boolean]>(
+            ([end, deferred], link) => {
+                const visible = link.node.type === 'Comment' || link.prop === 'hdoc' ? node.start : this.#ends(link.node);
+                return [Math.max(end, visible), deferred || (link.node.end === node.end && visible !== link.node.end)];
+            },
+            [node.start, false],
+        );
+        const own = extendsPastBody ? inner : node.end;
+        const width = node.type === 'Stmt' && (node.coprocess || node.disown) ? 2 : 1;
+        return node.type === 'Stmt' && node.semicolon.line > 0 ? Math.max(own, node.semicolon.offset + width) : own;
     });
 
     start(node: Node): number {
@@ -104,11 +111,10 @@ class Tree extends Data.Class<{ readonly syntax: File; readonly sourceIndex: (of
     }
 
     end(node: Node): number {
-        return Match.value(node).pipe(
-            Match.when({ type: 'Word', parts: Array.isArrayNonEmpty<WordPart> }, ({ parts }) => this.end(Array.lastNonEmpty(parts))),
-            Match.when({ type: 'Lit' }, (literal) => (Option.exists(this.parent(literal), (parent) => parent.type === 'Word' && Option.isSome(this.heredoc(parent))) ? this.sourceIndex(literal.start) + literal.value.length : this.sourceIndex(literal.end))),
-            Match.orElse(() => this.sourceIndex(node.end)),
-        );
+        const part = node.type === 'Word' ? (node.parts.at(-1) ?? node) : node;
+        const parent = this.link(part)?.parent;
+        const redirect = parent?.type === 'Word' ? this.link(parent)?.parent : undefined;
+        return part.type === 'Lit' && redirect?.type === 'Redirect' && redirect.hdoc === parent ? this.start(part) + part.value.length : this.sourceIndex(part.end);
     }
 
     visibleEnd(node: Node): number {
@@ -122,8 +128,30 @@ class Tree extends Data.Class<{ readonly syntax: File; readonly sourceIndex: (of
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [STRUCTURE]
+
+const indexLinks = (syntax: File) => {
+    const links = new Map<Node, Link>();
+    walk(syntax, (node, parent, prop, index) => {
+        links.set(node, { node, parent, prop, index });
+    });
+    return links;
+};
 const isSubstitution = (node: Node): node is CmdSubst | ProcSubst => node.type === 'CmdSubst' || node.type === 'ProcSubst';
-const isDeclaring = ([name]: readonly Word[]) => name?.parts[0]?.type === 'Lit' && declaring.has(name.parts[0].value);
+
+// --- [REFERENCES]
+
+const readNames = Match.type<Link>().pipe(
+    Match.withReturnType<readonly string[]>(),
+    Match.when({ node: { type: 'ParamExp' } }, ({ node }) => Array.fromNullishOr(node.param?.value)),
+    Match.when({ node: { type: 'Assign', append: true } }, ({ node }) => Array.fromNullishOr(node.name?.value)),
+    Match.when({ node: { type: 'Word' } }, ({ node, parent, prop }) => (arithmetic.has(parent?.type) || subscripts.has(prop) ? Tree.unquoted(node).flatMap((part) => (part.type === 'Lit' || part.type === 'SglQuoted' ? (part.value.match(/[A-Z_a-z]\w*/gv) ?? []) : [])) : [])),
+    Match.orElse(() => []),
+);
+
+// --- [ROLES]
+
+const isDeclaring = ([command]: readonly Word[]) => command !== undefined && Option.exists(Tree.literal(command), (name) => declaring.has(name));
 const isAssigning = (node: Node) => node.type === 'Word' && node.parts[0]?.type === 'Lit' && Scope.assignment.test(node.parts[0].value);
 const roleIn = Match.type<Pick<Link, 'node' | 'parent' | 'prop'> | undefined>().pipe(
     Match.withReturnType<'Argument' | 'Assignment' | 'Declared' | 'Evaluated' | 'Operand' | 'Pattern' | 'Redirect' | 'Regex'>(),
@@ -143,7 +171,6 @@ const roleIn = Match.type<Pick<Link, 'node' | 'parent' | 'prop'> | undefined>().
     Match.when(undefined, () => 'Argument'),
     Match.orElse(() => 'Evaluated'),
 );
-const reach = (link: Link): readonly Link[] => (isSubstitution(link.node) ? [link] : [link, ...link.children.flatMap(reach)]);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

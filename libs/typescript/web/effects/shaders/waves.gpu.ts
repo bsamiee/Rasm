@@ -1,15 +1,15 @@
 import { d, std } from 'typegpu';
 import { ShaderInputs } from '#/shaders/inputs.gpu';
-import { Program } from '#/shaders/program.gpu';
+import { program } from '#/shaders/program.gpu';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Waves = Program.field({
+const Waves = program({
     params: { angle: 60, frequency: 6, sharpness: 5, speed: 0.1, layers: 1, fan: 0 },
     moves: ['speed'],
     domain: { warp: 0.1, warpScale: 1.3, warpSpeed: 0.05 },
     quality: 0.6,
-    draw: (p, params) => {
+    field: (p, params) => {
         'use gpu';
         let crest = d.f32(0);
         let tint = d.f32(0);
