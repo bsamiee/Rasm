@@ -23,7 +23,7 @@ import PyOpenColorIO
 
 from rasm.addons.addon import Addon
 from rasm.bindings.metal import Queue, Texture
-from rasm.compositing.effects.declaration import CompositorEffect, EffectScale, Mix, Prepared, Stage, StagedEffect, stated, Stateful
+from rasm.compositing.effects.declaration import CompositorEffect, EffectScale, Mix, Prepared, Stage, StagedEffect, Start, stated, Stateful
 from rasm.compositing.effects.entries import PlacedEffect
 from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.effects.halftone import HalftoneInks
@@ -535,7 +535,12 @@ class Datamosh(DrawnEffect, frozen=True, kw_only=True):
                 "base": "datamosh",
                 **{role: record for role, (_, record) in motions.items()},
                 "partition": {"largest": side, "smallest": side},
-                "damage": {"corrections": (self.light_loss, self.color_loss), "blocks": (1.0 - self.breakthrough,) * 2, "overshoot": self.force - 1.0, "recovery": self.recovery},
+                "damage": {
+                    "corrections": (self.light_loss, self.color_loss),
+                    "blocks": tuple((1.0 - self.breakthrough) * loss for loss in (self.light_loss, self.color_loss)),
+                    "overshoot": self.force - 1.0,
+                    "recovery": self.recovery,
+                },
                 "interval": step / fps,
                 "time": since / fps,
                 "frame": since // step,
@@ -702,7 +707,19 @@ def _beside[E: DrawnEffect](kind: type[E], /) -> Callable[[bpy.types.Scene], E]:
 
 
 film_burn: Final = CompositorEffect(
-    FilmBurn, category="Creative", mix=Mix.RESULT, source=_beside(FilmBurn), synonyms=("fire", "melt", "projector", "celluloid", "stuck frame", "burn through", "emulsion", "hole")
+    FilmBurn,
+    category="Creative",
+    mix=Mix.RESULT,
+    source=_beside(FilmBurn),
+    starts=(
+        Start(
+            name="Melting Emulsion",
+            record=FilmBurn(look=FilmBurnLook.CLEARED_EMULSION, center=(0.5, 0.87), radius=0.24, absorption=0.85, unevenness=0.08),
+            synonyms=("film melt", "runs off", "clear film", "bleached"),
+        ),
+        Start(name="Burn Through", record=FilmBurn(seconds=12.0, reveal=True), synonyms=("transition", "hole", "reveal", "next shot")),
+    ),
+    synonyms=("fire", "melt", "projector", "celluloid", "stuck frame", "emulsion"),
 )
 datamosh: Final = CompositorEffect(
     Datamosh,
@@ -710,6 +727,10 @@ datamosh: Final = CompositorEffect(
     mix=Mix.RESULT,
     scale=EffectScale.FINE,
     source=lambda scene: msgspec.structs.replace(_beside(Datamosh)(scene), start=scene.frame_start),
+    starts=(
+        Start(name="Stale Color", record=Datamosh(light_loss=0.0, breakthrough=0.0), synonyms=("ghost color", "color smear", "chroma", "old color")),
+        Start(name="Healing Smear", record=Datamosh(recovery=1.0), synonyms=("fading trail", "recover", "motion trail")),
+    ),
     rows=(_states_shown,),
     synonyms=("tear", "glitch", "pixel bleeding", "codec", "compression", "smear", "drag", "motion transfer", "p-frames"),
 )
@@ -719,7 +740,17 @@ contour_halftone: Final = CompositorEffect(
     mix=Mix.RESULT,
     scale=EffectScale.FINE,
     source=_beside(ContourHalftone),
-    synonyms=("engraving", "folds", "form", "dots", "lines", "hatching", "banknote", "screen", "comic", "flow"),
+    starts=(
+        Start(
+            name="Engraving",
+            record=ContourHalftone(screen=FormScreen.ENGRAVED_ALONG_FORM, press=HalftonePress.OFFSET, ruling=60.0),
+            synonyms=("banknote", "crosshatch", "hatching", "copperplate", "etching"),
+        ),
+        Start(name="Comic Print", record=ContourHalftone(inks=HalftoneInks.PROCESS, ruling=56.4), synonyms=("pop art", "color dots", "cmyk", "pulp")),
+        Start(name="Stippling", record=ContourHalftone(screen=FormScreen.DOTS_SLIDING_ALONG_FORM, press=HalftonePress.OFFSET, ruling=60.0), synonyms=("pointillism", "ink dots", "dotwork")),
+        Start(name="Swelling Lines", record=ContourHalftone(screen=FormScreen.LINES_ALONG_FORM), synonyms=("line halftone", "contour lines", "waves")),
+    ),
+    synonyms=("folds", "form", "dots", "lines", "screen", "comic", "flow"),
 )
 
 # --- [EXPORTS] --------------------------------------------------------------------------

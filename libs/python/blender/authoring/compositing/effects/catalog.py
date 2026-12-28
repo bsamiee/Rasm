@@ -79,8 +79,7 @@ class Offer(msgspec.Struct, frozen=True, kw_only=True):
 
     def entry(self, scene: bpy.types.Scene, /) -> Outcome[Entry]:
         """Returns what the row adds to a scene, with seeds no effect there has."""
-        record = self.effect.seeded(scene) if self.start is None else Ok(self.start.record)
-        return record.bind(lambda held: numbered(held, scene)).map(Entry)
+        return self.effect.seeded(scene, self.start).bind(lambda held: numbered(held, scene)).map(Entry)
 
 
 @final
@@ -169,7 +168,8 @@ class EffectCatalog(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def standalone(self, scene: bpy.types.Scene, /) -> Outcome[tuple[Offer, ...]]:
         """Returns the menu rows a picture alone can show, which need no render, no step before it and no chosen file."""
-        rows = (row.entry(scene).map(lambda entry, row=row: (row, entry.record.standalone)) for row in self.offers.values() if not isinstance(row.effect.source, FromFile))
+        offered = ((row, row.effect.seeded(scene) if row.start is None else Ok(row.start.record)) for row in self.offers.values() if not isinstance(row.effect.source, FromFile))
+        rows = (record.map(lambda record, row=row: (row, record.standalone)) for row, record in offered)
         return accumulated(rows).map(lambda found: tuple(row for row, alone in found if alone))
 
     # --- [ORDER]

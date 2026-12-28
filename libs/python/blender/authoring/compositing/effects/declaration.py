@@ -224,7 +224,10 @@ class FromFile(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class Start(msgspec.Struct, frozen=True, kw_only=True):
-    """Settings a new effect can begin at, listed and searched under a name of their own beside the effect."""
+    """Settings a new effect can begin at, listed and searched under a name of their own beside the effect.
+
+    What `record` leaves at its default begins as it does for the effect itself, so a value `source` takes from the scene stays one.
+    """
 
     name: str
     record: CompositorRecord
@@ -310,15 +313,18 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
         """Record at its class defaults, `None` for a class only a scene or a file can fill."""
         return None if any(field.required for field in msgspec.structs.fields(self.record)) else self.record()
 
-    def seeded(self, scene: bpy.types.Scene, /) -> Outcome[R]:
-        """Returns the record a new effect starts with."""
+    def seeded(self, scene: bpy.types.Scene, start: Start | None = None, /) -> Outcome[R]:
+        """Returns the record a new effect begins with, at one of its starts where one is given."""
         match self.source:
+            case None | FromFile() if start is not None:
+                return typed(self.record, self.kind, start.record)
             case FromFile():
                 return Error(Fault.of(Reason.ABSENT, self.kind, member="file"))
             case None:
                 return Ok(self.record())
             case source:
-                return typed(self.record, self.kind, source(scene))
+                first = typed(self.record, self.kind, source(scene))
+                return first if start is None else first.map(lambda record: msgspec.structs.replace(record, **stated_fields(start.record)))
 
     def interface_of(self, entry: Entry[CompositorRecord], /) -> Interface:
         """Inputs of the group an entry needs: its controls, the hidden inputs, and the blend where the result mixes."""
@@ -400,6 +406,12 @@ def numbered[R: CompositorRecord](record: R, scene: bpy.types.Scene, /) -> Outco
         if isinstance(socket, bpy.types.NodeTreeInterfaceSocketInt) and socket.name in names
     )
     return held.map(lambda values: replace_controls(record, dict.fromkeys(seeds, int(max(values, default=-1.0)) + 1)))
+
+
+def stated_fields(record: CompositorRecord, /) -> dict[str, object]:
+    """Returns the fields of a record that hold another value than their default."""
+    fields = ((field.name, field.default if field.default_factory is msgspec.NODEFAULT else field.default_factory()) for field in msgspec.structs.fields(record))
+    return {name: value for name, default in fields if (value := getattr(record, name)) != default}
 
 
 def stated[T](control: T | Expr, /) -> T:
