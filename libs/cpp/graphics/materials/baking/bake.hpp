@@ -14,6 +14,7 @@
 #include <variant>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "delivery.hpp"
 #include "domain.hpp"
 #include "graphics/materials/bake.h"
@@ -78,6 +79,8 @@ struct material_bake {
 
     auto edit(const material_program& program, std::optional<const material_instance&> instance) -> std::expected<void, graphics::scheduling::Failure>;
 
+    auto weather(graphics::materials::Progress progress = {}) -> std::expected<bool, graphics::scheduling::Failure>;
+
     auto survey(const graphics::materials::Window& window, graphics::materials::Progress progress = {}) -> std::expected<void, graphics::scheduling::Failure>;
 
     auto measure(std::uint64_t rows, graphics::materials::Progress progress = {}) -> std::expected<std::optional<material_measure>, graphics::scheduling::Failure>;
@@ -96,6 +99,8 @@ struct material_bake {
 
     auto finished() const -> bool { return steps_.empty(); }
 
+    auto storms() const -> std::optional<const material_bake&> { return data::outcomes::borrowed(storms_.get()); }
+
     auto inputs() const -> const std::vector<id<MTLTexture>>&;
 
     graphics::materials::Domain domain;
@@ -109,6 +114,8 @@ struct material_bake {
 private:
     auto count() const -> std::size_t { return stages.program->surfaces.nodes.size(); }
 
+    auto room() const -> double { return budget_ - static_cast<double>(cost_.bytes); }
+
     auto work_over(const graphics::materials::Window& window, std::size_t surface) const -> double;
     auto surveys_over(const graphics::materials::Window& window, std::size_t surface) const -> double;
     auto part_steps(const graphics::materials::Window& window, std::size_t surface, bool lasts, const std::function<void(const graphics::materials::Window&)>& work)
@@ -118,6 +125,9 @@ private:
     auto preparing_steps() -> std::vector<graphics::materials::Forming_task>;
     auto comparing_steps(material_bake& other, const std::function<void(const graphics::materials::Window&)>& compared) -> std::vector<graphics::materials::Forming_task>;
 
+    auto plan_storms() -> void;
+    auto adopt(std::shared_ptr<const graphics::materials::Program> stated, graphics::materials::Host_object owner) -> void;
+    auto entire_steps() -> std::vector<graphics::materials::Forming_task>;
     auto fit(std::uint32_t reduction, double beside = 0.0) -> void;
     auto fitted(std::uint32_t reduction, double beside = 0.0) -> std::expected<void, graphics::scheduling::Failure>;
     auto begin_writing(const material_window& window) -> std::expected<void, graphics::scheduling::Failure>;
@@ -131,6 +141,7 @@ private:
     std::vector<id<MTLTexture>> supplied_;
     std::variant<std::monostate, graphics::materials::Output, graphics::materials::Range_request, graphics::materials::Window> request_{};
     graphics::materials::Forming_queue steps_;
+    std::unique_ptr<material_bake> storms_{};
     id<MTLBuffer> _Nullable range_{};
     mutable std::mutex guard_{};
     material_cost cost_{};
