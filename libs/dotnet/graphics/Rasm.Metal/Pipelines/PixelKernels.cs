@@ -42,7 +42,7 @@ internal static class PixelKernels {
                     SignalLight above = overlay.Above.IfNone(overlay.Line);
                     imaging_overlay drawn = new() {
                         field = bind(overlay.Field), above = bind(ColorKernels.Lit(above)), below = bind(ColorKernels.Lit(overlay.Line)),
-                        measure = overlay.Of, light = new Light_weights { rgb = overlay.Working.Luminance }, reference = overlay.Reference.IfNone(0f),
+                        measure = overlay.Of, light = overlay.Working.Weights, reference = overlay.Reference.IfNone(0f),
                         origin = overlay.Origin, spacing = overlay.Spacing, origin_width = overlay.OriginWidth, line_width = overlay.LineWidth,
                         above_opacity = overlay.LineOpacity * above.Linear.W, below_opacity = overlay.LineOpacity * overlay.Line.Linear.W,
                         kept_from = overlay.KeptFrom, saturation = overlay.Saturation, dim = overlay.Dim, hatched_from = float.PositiveInfinity,
@@ -92,7 +92,7 @@ internal static class PixelKernels {
             }),
             PositionalOperation.Alpha { Convention: var held } => held.Map(straight: Unpremultiply, associated: Premultiply, opaque: new KernelRecord(ShaderFunction.ImagingOpaque)),
             PositionalOperation.EdgeSource edge => KernelRecord.Of(new imaging_edge_source {
-                measure = edge.Channel.Measure, light = edge.Channel == EdgeChannel.Luma ? new Light_weights { rgb = edge.Working.Luminance } : default,
+                measure = edge.Channel.Measure, light = edge.Channel == EdgeChannel.Luma ? edge.Working.Weights : default,
             }),
             PositionalOperation.Reciprocal => new KernelRecord(ShaderFunction.ImagingReciprocal),
         };

@@ -3,7 +3,6 @@ using System.Drawing;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using MetalPerformanceShaders;
-using Rasm.ClangSharp;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
@@ -38,60 +37,51 @@ internal static class QuantizationKernels {
 
     // --- [PASSES]
 
-    internal static IO<Unit> Diffused(CommandScope scope, QuantizationScheme.Uniform uniform, MPSImage input, MPSImage destination)
-        => Planned(scope, Rounding(uniform), uniform.Pattern, input, None, destination);
+    [Description("Rounds a picture by a plan: one that passes errors on, or one that paints in a palette, which is found in the picture where only its size is stated")]
+    internal static IO<Unit> Rounded(CommandScope scope, QuantizationScheme scheme, MPSImage input, MPSImage destination)
+        => (from size in IO.lift(input.Dimensions)
+            from entries in scheme is QuantizationScheme.Palettized { Colors: var colors }
+                ? colors.Match(Left: count => Reduced(scope, input, size, count), Right: scope.Image).Map(Some) : IO.pure(Option<MPSImage>.None)
+            from held in IO.lift(Fault.Unless(entries.ForAll(static colors => (long)colors.Width * (long)colors.Height <= (long)Palette_limit.entries), ImagingReason.Range, scheme))
+            from operation in IO.lift(Stated(scheme, input, entries.Map(static colors => colors.Texture)))
+            from rounded in scope.Record(operation, size, destination)
+            select unit).Bracket();
 
-    internal static IO<Unit> Painted(CommandScope scope, QuantizationScheme.Palettized palette, MPSImage input, MPSImage destination) {
-        DitherPattern pattern = palette.Strength is 0f ? Dither.Off : palette.Pattern;
-        return (from entries in palette.Colors.Match(Left: count => Reduced(scope, input, count), Right: lights => scope.Image(lights))
-                let colors = (long)entries.Width * (long)entries.Height
-                from held in IO.lift(Fault.Unless(colors <= (long)Palette_limit.entries, ImagingReason.Range, colors))
-                from written in Planned(scope, Rounding(palette, pattern), pattern, input, Some(entries), destination)
-                select written).Bracket();
-    }
-
-    private static unsafe IO<MPSImage> Reduced(CommandScope scope, MPSImage input, int count)
-        => from extent in input.Colored
-           from strip in IO.lift(PixelExtent.Validated(count, 1))
+    private static unsafe IO<MPSImage> Reduced(CommandScope scope, MPSImage input, PixelExtent size, int count)
+        => from strip in IO.lift(PixelExtent.Validated(count, 1))
            from entries in scope.Scratch(strip)
-           from found in scope.Record(nameof(Planners.imaging_measurement_plan), pins => new imaging_measurement {
-               rows = pins.Of<Imaging_measured>(new[] { Statistics.Colors(Statistics.Whole(extent), None, stored: true) with { coverage = 1u } }), row_count = 1,
-               palette = pins.Of<imaging_palette>(new[] { new imaging_palette { count = (uint)count, turns = 20u } }), samples = uint.CreateSaturating(count * SamplesPerColor),
-           }, (imaging_measurement_role.entries, entries), [(imaging_measurement_role.picture, input)], size: extent)
+           from found in scope.Record(PlannedOperation.Of(nameof(Planners.imaging_measurement_plan), pins => new imaging_measurement {
+               rows = pins.Of(Some(Statistics.Colors() with { coverage = 1u })), row_count = 1,
+               palette = pins.Of(Some(new imaging_palette { count = (uint)count, turns = 20u })), samples = uint.CreateSaturating(count * SamplesPerColor),
+           }, imaging_measurement_role.entries, [(imaging_measurement_role.picture, input)]), size, entries)
            select (MPSImage)entries;
-
-    private static IO<Unit> Planned(CommandScope scope, Quantized rounding, DitherPattern pattern, MPSImage input, Option<MPSImage> palette, MPSImage destination)
-        => from thresholds in Supplied(scope, pattern)
-           from rounded in scope.Record(nameof(Planners.imaging_dither_plan), _ => Stated(rounding, pattern), (imaging_dither_role.picture, destination), [
-               (imaging_dither_role.scene, input), (imaging_dither_role.palette, palette), (imaging_dither_role.thresholds, thresholds),
-           ])
-           select rounded;
-
-    private static IO<PlannedSource> Supplied(CommandScope scope, DitherPattern pattern)
-        => pattern switch {
-            DitherPattern.Ordered ordered => IO.lift(Screen(ordered)).Bind(scope.Table).Map(static screen => new PlannedSource(screen)),
-            DitherPattern.Noise { Values: var values } => IO.pure(new PlannedSource(values)),
-            DitherPattern.Diffusion => IO.pure(new PlannedSource(Option<Picture>.None)),
-        };
-
-    // --- [REACH]
 
     [Description("How far a scheme that passes errors on reads around a pixel. One that takes its colors from the picture reads all of it")]
     internal static Fin<EffectReach> Reach(QuantizationScheme scheme)
-        => scheme switch {
-            QuantizationScheme.Uniform { Pattern: DitherPattern.Diffusion } uniform => Planned(Rounding(uniform), uniform.Pattern, imaging_dither_role.scene),
-            QuantizationScheme.Palettized { Colors.IsRight: true, Pattern: DitherPattern.Diffusion } palette
-                => Planned(Rounding(palette, palette.Pattern), palette.Pattern, imaging_dither_role.scene, imaging_dither_role.palette),
-            QuantizationScheme.Uniform or QuantizationScheme.Palettized or QuantizationScheme.Jpeg => Fault.Of(ImagingReason.Unsupported, scheme.GetType()),
+        => scheme is QuantizationScheme.Uniform { Pattern: DitherPattern.Diffusion } or QuantizationScheme.Palettized { Colors.IsRight: true, Pattern: DitherPattern.Diffusion }
+            ? Stated(scheme, new Picture.Frame(), new Picture.Frame()).Bind(operation => operation.Reach(PixelExtent.Reference, scheme.GetType()))
+            : Fault.Of(ImagingReason.Unsupported, scheme.GetType());
+
+    private static Fin<PlannedOperation> Stated(QuantizationScheme scheme, PlannedSource input, PlannedSource entries) {
+        return scheme switch {
+            QuantizationScheme.Uniform uniform => Passed(Rounding(uniform), uniform.Pattern),
+            QuantizationScheme.Palettized palette => palette.Strength is 0f ? Passed(Rounding(palette, Dither.Off), Dither.Off) : Passed(Rounding(palette, palette.Pattern), palette.Pattern),
+            QuantizationScheme.Jpeg => Fault.Of(ImagingReason.Unsupported, scheme.GetType()),
         };
 
-    private static Fin<EffectReach> Planned(Quantized rounding, DitherPattern pattern, params Seq<imaging_dither_role> filled)
-        => PlannedOperation.Asked(nameof(Planners.imaging_dither_plan), _ => Stated(rounding, pattern), PixelExtent.Reference, imaging_dither_role.picture, filled).Reach(pattern.GetType());
+        Fin<PlannedOperation> Passed(Quantized rounding, DitherPattern pattern)
+            => (pattern switch {
+                DitherPattern.Ordered ordered => Screen(ordered).Map(static screen => Some(Picture.Of(screen))),
+                DitherPattern.Noise { Values: var values } => values,
+                DitherPattern.Diffusion => Option<Picture>.None,
+            }).Map(thresholds => PlannedOperation.Of(nameof(Planners.imaging_dither_plan), new imaging_dither {
+                rounding = rounding, errors = pattern is DitherPattern.Diffusion { Errors: var errors } ? errors.Parameters() : default,
+            }, imaging_dither_role.picture, [
+                (imaging_dither_role.scene, input), (imaging_dither_role.palette, scheme is QuantizationScheme.Palettized ? entries : new PlannedSource(Option<Picture>.None)), (imaging_dither_role.thresholds, thresholds),
+            ]));
+    }
 
     // --- [RECORDS]
-
-    private static imaging_dither Stated(Quantized rounding, DitherPattern pattern)
-        => new() { rounding = rounding, errors = pattern is DitherPattern.Diffusion { Errors: var errors } ? errors.Parameters() : default };
 
     private static Quantized Rounding(QuantizationScheme.Uniform uniform)
         => new() {

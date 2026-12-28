@@ -86,13 +86,11 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
         internal PacedQueue Paced { get; } = new();
         internal PipelineCache Pipelines { get; }
         internal TexturePool Textures { get; }
-        internal MpsKernelCache MpsKernels { get; }
 
         internal SharedDevice(IMTLDevice device) {
             Queue = Optional(device.CreateCommandQueue()).ToFin(Fault.Of(MetalReason.Refused, device.Name)).ThrowIfFail();
             Pipelines = new PipelineCache(device);
             Textures = new TexturePool(device);
-            MpsKernels = new MpsKernelCache(device);
             _nativeQueue = new HeldResource<IMTL4CommandQueue>(() => Optional(device.CreateMTL4CommandQueue()).ToFin(Fault.Of(MetalReason.Refused, device.Name)));
         }
 
@@ -101,7 +99,7 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
 
         public void Dispose() {
             using NSAutoreleasePool pool = new();
-            _ = (toSeq(_opened.Values) + Seq<IDisposable>(_nativeQueue, MpsKernels, Pipelines, Textures, Queue))
+            _ = (toSeq(_opened.Values) + Seq<IDisposable>(_nativeQueue, Pipelines, Textures, Queue))
                 .Map(static owned => Try.lift(owned.Dispose).Run()).Strict().Traverse(identity).As().ThrowIfFail();
         }
     }
@@ -153,12 +151,11 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
     [Description("Compiled pipelines of the graphics library this renderer draws with. State a file a product ships through With, on top of these")]
     public PipelineFiles Pipelines { get; }
 
-    internal MpsKernelCache MpsKernels => _shared.MpsKernels;
     internal Fin<IDenoiser> Denoiser => _denoiser.Value;
 
     public Fin<EffectReach> Reach(GuidePrefilter prefilter) => Denoiser.Bind(held => held.Reach(prefilter));
 
-    public Fin<EffectReach> Reach(PictureStep step, PixelExtent whole) => Filtering.Reach(step, whole);
+    public Fin<EffectReach> Reach(PictureStep step, PixelExtent whole) => PictureOperations.Reach(step, whole);
 
     private MetalRenderer(
         IMTLDevice device, Lifetime<SharedDevice> shared, GpuSupport support, WorkPace pace, PipelineFiles pipelines, Option<Func<IMTLDevice, Fin<IDenoiser>>> denoising) {

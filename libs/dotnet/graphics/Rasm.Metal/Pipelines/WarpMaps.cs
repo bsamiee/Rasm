@@ -155,8 +155,8 @@ internal static class WarpMaps {
 
     internal static Picture Brushwork(Seq<LiquifyStroke> strokes, Picture input) => new Picture.Filtered(input, new ImageFilter.Brushwork(strokes));
 
-    internal static unsafe IO<Unit> Brushed(Target target, Seq<LiquifyStroke> strokes)
-        => target.Scope.Record(nameof(Planners.imaging_warp_strokes_plan), pins => new Warp_brushing {
+    internal static unsafe PlannedOperation Brushed(Seq<LiquifyStroke> strokes)
+        => PlannedOperation.Of(nameof(Planners.imaging_warp_strokes_plan), pins => new Warp_brushing {
             work = new Warp_brushwork { count = (uint)strokes.Count }, strokes = pins.Of<Warp_stroke>(strokes.Map(Stroke).ToArray()),
-        }, (warp_strokes_role.offsets, target.Destination));
+        }, warp_strokes_role.offsets);
 }

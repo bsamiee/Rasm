@@ -1,0 +1,299 @@
+using System.ComponentModel;
+using System.Drawing;
+using System.Numerics;
+using Metal;
+using MetalPerformanceShaders;
+using Rasm.Imaging;
+using Rasm.Imaging.Color;
+using Rasm.Imaging.Color.Grading;
+using Rasm.Imaging.Depth;
+using Rasm.Imaging.Effects;
+using Rasm.Imaging.Filters;
+using Rasm.Imaging.Media;
+using Rasm.Imaging.Painting;
+using Rasm.Imaging.Patterns;
+using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Print;
+using Rasm.Imaging.Video;
+using Rasm.Imaging.Warping;
+using Rasm.Metal.Commands;
+using Rasm.Metal.Pictures;
+using Rasm.Metal.Pipelines;
+
+namespace Rasm.Metal.Passes;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+[Description("What each filter and each drawn field asks of the native library: one plan, its record and the pictures in its roles")]
+internal static class PictureOperations {
+    // --- [WORK]
+
+    internal static Fin<Work> Plan(Picture.Filtered pass)
+        => pass.Filter switch {
+            ImageFilter.AdaptiveSharpen sharpen => Fault.Unless(
+                    sharpen.Amount is >= 0f and < float.PositiveInfinity && sharpen.Radius is >= 0f and < float.PositiveInfinity
+                    && sharpen.Onset >= 0f && sharpen.Ceiling >= sharpen.Onset && float.IsFinite(sharpen.Ceiling), ImagingReason.Range, sharpen)
+                .Map(Work (_) => KernelRecord.Dispatch(KernelRecord.Of(sharpen.Parameters(sharpen.Working.Weights)).Called(ShaderFunction.ImagingSharpen), pass.Input)),
+            ImageFilter.EdgeMatte { Matte: var matte } edge => Fault.Unless(edge.Reach is >= 0f and < float.PositiveInfinity, ImagingReason.Range, edge.Reach)
+                .Map(Work (_) => KernelRecord.Dispatch(KernelRecord.Of(new Edge_matte {
+                    matte = new Threshold_matte {
+                        foreground = matte.Foreground, background = matte.Background, threshold = matte.Threshold, softness = matte.Softness, luminance = matte.Working.Luminance,
+                    },
+                    reach = edge.Reach,
+                }).Called(ShaderFunction.ImagingEdgeMatte), pass.Input)),
+            ImageFilter.FringeRemoval fringes => Fault.Unless(fringes.Radius is > 0f and < float.PositiveInfinity && fringes.Contrast is > 0f and < float.PositiveInfinity
+                    && fringes.Amount is >= 0f and <= 1f && float.IsFinite(fringes.Hue) && fringes.HueWidth is > 0f and <= 0.5f, ImagingReason.Range, fringes)
+                .Map(Work (_) => KernelRecord.Dispatch(KernelRecord.Of(fringes.Parameters(fringes.Working.Weights)).Called(ShaderFunction.ImagingFringesRemoved), pass.Input)),
+            ImageFilter.FlickerRemoval flicker => Fault.Unless(flicker.Amount is >= 0f and <= 1f && flicker.Limit is >= 0f and < float.PositiveInfinity, ImagingReason.Range, flicker)
+                .Map(Work (_) => KernelRecord.Dispatch(KernelRecord.Of(flicker.Parameters()).Called(ShaderFunction.ImagingFlickerRemoved), pass.Input, flicker.Levels, flicker.Steady)),
+            ImageFilter.Residual residual => Work.Transform(pass.Input, residual, static (scope, held, source, destination) =>
+                from reference in scope.Image(held.Reference)
+                from estimate in scope.Image(held.Estimate)
+                let denoised = held.Estimate is Picture.Denoised
+                from fitted in IO.lift(Fault.Unless(!denoised || (reference.Width, reference.Height) == (estimate.Width, estimate.Height), MetalReason.Mismatch, held.Reference))
+                from restored in scope.Dispatch(
+                    new KernelRecord(ShaderFunction.ImagingResidualRestored) with { Constants = [(InternalMetalTypes.residual_constant_denoised, denoised.Flag)] },
+                    destination, [source, reference, estimate])
+                select restored),
+            ImageFilter.Crop crop => Work.Transform(pass.Input, crop, static (scope, held, source, destination) => scope.Copy(destination, [(source, held.Region, Point.Empty)]),
+                static (held, source) => Fault.Unless(new Rectangle(0, 0, source.Width, source.Height).Contains(held.Region), ImagingReason.Range, (held.Region, source))
+                    .Bind(_ => PixelExtent.Validated(held.Region.Width, held.Region.Height))),
+            ImageFilter.Worn worn => Films.Worn(pass.Input, worn),
+            ImageFilter.ReliefMap { Measure.Halved: not 0 } relief => Reliefs.Leveled(pass.Input, relief),
+            var filter => Work.Operation((Content: pass.Input.Content, Pass: pass), pass.Input, static (held, size, textures) => Stated(held.Pass.Filter, held.Pass.Input, size, textures),
+                stable: filter is not (ImageFilter.Hatched { Lead.Motion.IsSome: true } or ImageFilter.Stippled { Lead.Motion.IsSome: true } or ImageFilter.Painted { Lead.Motion.IsSome: true })),
+        };
+
+    [Description("How far a step over a picture of a size reads around a pixel, refused where the whole picture decides")]
+    internal static Fin<EffectReach> Reach(PictureStep step, PixelExtent whole) {
+        return step switch {
+            ImageFilter.Worn worn => Films.Reach(worn),
+            ImageFilter filter => Stated(filter, new Picture.Frame(), whole, Unread).Bind(operation => operation.Reach(whole, filter.GetType())),
+            ProceduralField field => Stated(field, whole, Unread).Bind(operation => operation.Reach(whole, field.GetType())),
+            QuantizationScheme scheme => QuantizationKernels.Reach(scheme),
+        };
+
+        static Fin<IMTLTexture> Unread(Picture picture) => Fault.Of(ImagingReason.Unsupported, picture.GetType());
+    }
+
+    // --- [FILTERS]
+
+    private static Fin<PlannedOperation> Stated(ImageFilter filter, Picture input, PixelExtent size, Func<Picture, Fin<IMTLTexture>> textures)
+        => filter switch {
+            ImageFilter.Gaussian gaussian => Blurred(gaussian, input),
+            ImageFilter.Smeared smeared => Blurred(smeared, input),
+            ImageFilter.Correlation correlation => Correlated(input, [correlation], imaging_correlation_joining.sum),
+            ImageFilter.EdgeResponse { Operator: var edge } => Correlated(input, edge.Kernels, edge.Strongest ? imaging_correlation_joining.strongest : imaging_correlation_joining.norm, edge.Gain),
+            ImageFilter.Scale scale => Scaled(scale, input, size),
+            ImageFilter.Transpose => Resized(input, size, size.Transposed, new imaging_resizing {
+                shrinking = Resampling.Nearest.Parameters(), growing = Resampling.Nearest.Parameters(), across = WrapMode.Clamp, down = WrapMode.Clamp, numbers = 1u,
+                orientation = imaging_orientation.left_mirrored,
+            }),
+            ImageFilter.CumulativeSum sum => Fault.Unless(sum.Axis is 0 or 1, ImagingReason.Range, sum.Axis)
+                .Map(_ => Statistics.Lanes(input, imaging_measurement_role.sums, new imaging_running_sum { upright = (uint)sum.Axis, exclusive = sum.Exclusive.Flag })),
+            ImageFilter.NormalScores => Statistics.Lanes(input, imaging_measurement_role.scores),
+            ImageFilter.Photographed film => Films.Stated(film, input),
+            ImageFilter.Burned film => Films.Stated(film, input),
+            ImageFilter.Captured captured => Sensors.Stated(captured, input),
+            ImageFilter.BrightPass bright => Lenses.Stated(bright, input),
+            ImageFilter.Defocused lens => Lenses.Stated(lens, input, size),
+            ImageFilter.Glare glare => Lenses.Stated(glare, input),
+            ImageFilter.Brushwork brushwork => WarpMaps.Brushed(brushwork.Strokes),
+            ImageFilter.Glazed glazed => Panes.Stated(glazed, input, size),
+            ImageFilter.LocalTone tone => LocalContrast.Stated(tone, input),
+            ImageFilter.Extremum extremum => PlannedOperation.Of(nameof(Planners.imaging_extremum_plan), new imaging_extremum {
+                radius = (float)extremum.Radius,
+                shape = extremum.Shape.Map(row: imaging_extremum_shape.row, column: imaging_extremum_shape.column, square: imaging_extremum_shape.square, octagon: imaging_extremum_shape.octagon),
+            }, imaging_extremum_role.extreme, [(imaging_extremum_role.picture, input)]),
+            ImageFilter.Dilate dilate => PixelFrame.Row([.. dilate.Probe.Select(Vector4.CreateScalar)], new PixelContent.Values(), dilate.Width).Map(heights => PlannedOperation.Of(nameof(Planners.imaging_extremum_plan),
+                new imaging_extremum { radius = 1f, shape = imaging_extremum_shape.table, columns = (uint)dilate.Width, rows = (uint)dilate.Height }, imaging_extremum_role.extreme,
+                [(imaging_extremum_role.picture, input), (imaging_extremum_role.table, Picture.Of(heights))])),
+            ImageFilter.NoiseReduction noise => Restoration.Stated(noise, input, size),
+            ImageFilter.Defects defects => Restoration.Stated(defects, input, size),
+            ImageFilter.Repair repair => Restoration.Stated(repair, input, size),
+            ImageFilter.Deblurred blurred => Restoration.Stated(blurred, input, size, textures),
+            ImageFilter.Foreground parts => Selections.Stated(parts, input),
+            ImageFilter.Canny canny => PlannedOperation.Of(nameof(Planners.imaging_edge_trace_plan), new imaging_edge_trace {
+                source = new imaging_edge_source {
+                    measure = canny.Perceptual ? PixelMeasure.PerceivedLightness : PixelMeasure.Light, light = new Light_weights { rgb = new Vector3(1f / 3f) },
+                },
+                deviation = float.Max(0.5f, canny.Sigma.IfNone(1.6f)), low = canny.Low, high = canny.High, rounds = (uint)canny.HysteresisPasses.IfNone(1),
+            }, imaging_edge_trace_role.edges, [(imaging_edge_trace_role.scene, input)]),
+            ImageFilter.CoherentLines lines => PlannedOperation.Of(nameof(Planners.imaging_coherent_lines_plan), new imaging_coherent_lines {
+                ink = lines.Ink, paper = lines.Paper, light = lines.Working.Weights, width = lines.Width, threshold = lines.Threshold, softness = lines.Softness,
+                coherence = lines.Coherence, fill = lines.Fill, structure = new imaging_structure { deviation = (float)lines.Smoothing, faint = MediaTypes.imaging_structure_faint },
+            }, imaging_coherent_lines_role.drawing, [(imaging_coherent_lines_role.picture, input), (imaging_coherent_lines_role.form, lines.Form)]),
+            ImageFilter.Guided guided => PlannedOperation.Of(nameof(Planners.imaging_guided_filter_plan), new imaging_guided_filter {
+                guide = new Guide_measure { light = guided.Working.Weights, color = guided.Color, black = guided.Black },
+                tolerance = guided.Tolerance, radius = (uint)guided.Radius, reduction = (uint)guided.Downsample.IfNone(0), scalar = guided.Scalar.Flag,
+            }, imaging_guided_role.smoothed, [(imaging_guided_role.picture, input), (imaging_guided_role.guide, guided.Guide), (imaging_guided_role.weights, guided.Weights)]),
+            ImageFilter.Flattened flattened => Painting.Stated(flattened, input, textures),
+            ImageFilter.Hatched hatched => Painting.Stated(hatched, input, size),
+            ImageFilter.Stippled stippled => Painting.Stated(stippled, input),
+            ImageFilter.Painted painted => Painting.Stated(painted, input, size, textures),
+            ImageFilter.ReliefMap relief => Reliefs.Stated(relief, input),
+            ImageFilter.Outlines outlines => Contours.Stated(outlines, input, size, textures),
+            ImageFilter.AdaptiveSharpen or ImageFilter.EdgeMatte or ImageFilter.FringeRemoval or ImageFilter.FlickerRemoval or ImageFilter.Residual or ImageFilter.Crop
+                or ImageFilter.Worn => Fault.Of(ImagingReason.Unsupported, filter.GetType()),
+        };
+
+    // --- [BLUR]
+
+    private static PlannedOperation Blurred(ImageFilter.Gaussian gaussian, Picture input) {
+        const float Softness = 0.25f;
+        return PlannedOperation.Of(nameof(Planners.imaging_blur_plan), new imaging_blur_work {
+            blur = new imaging_blur {
+                radius = new Vector2((float)gaussian.SigmaX, (float)gaussian.SigmaY) / Softness, opening = imaging_blur_opening.even, softness = Softness, edge = Edge(gaussian.Border),
+            },
+            frame = new imaging_blur_frame { pixel = 1f, reads = 256u, exact = 1 },
+        }, imaging_blur_role.picture, [(imaging_blur_role.scene, input)]);
+    }
+
+    private static PlannedOperation Blurred(ImageFilter.Smeared smeared, Picture input)
+        => PlannedOperation.Of(nameof(Planners.imaging_path_blur_plan), new imaging_path_blur_work {
+            blur = new imaging_path_blur {
+                travel = smeared.Travel, center = smeared.Center, zoom = smeared.Zoom, spin = smeared.Spin, order = smeared.Order, roundness = smeared.Roundness, shutter = smeared.Shutter.Parameters(),
+                reach = smeared.Reach, softness = smeared.Softness, dispersion = smeared.Dispersion, steadiness = smeared.Steadiness,
+                edge = smeared.Border.Map(Edge).IfNone(imaging_blur_edge.normalize),
+            },
+            motion = smeared.Motion.Map(static held => held.Field).IfNone(default(motion_field)),
+            frame = new imaging_blur_frame { pixel = 1f, reads = 256u, primaries = ColorEncoding.Linear(smeared.Working).Stored.primaries },
+        }, imaging_blur_role.picture, [
+            (imaging_blur_role.scene, input), (imaging_blur_role.share, smeared.Share), (imaging_blur_role.motion, smeared.Motion.Map(static held => held.Vectors)),
+        ]);
+
+    private static imaging_blur_edge Edge(WrapMode border)
+        => border switch {
+            WrapMode.Black => imaging_blur_edge.transparent,
+            WrapMode.Clamp => imaging_blur_edge.clamp,
+            WrapMode.Periodic => imaging_blur_edge.periodic,
+            WrapMode.Mirror => imaging_blur_edge.mirror,
+        };
+
+    // --- [CONVOLUTION]
+
+    internal static unsafe PlannedOperation Correlated(PlannedSource input, Seq<ImageFilter.Correlation> kernels, imaging_correlation_joining joining, float gain = 1f) {
+        float[] weights = [.. kernels.SelectMany(static kernel => kernel.Weights)];
+        WrapMode beyond = kernels.Head.Map(static kernel => kernel.Border).IfNone(WrapMode.Clamp);
+        return PlannedOperation.Of(nameof(Planners.imaging_correlation_plan), pins => new imaging_correlation {
+            filters = pins.Of<imaging_correlation_filter>(kernels.Map(static kernel => new imaging_correlation_filter {
+                width = (uint)kernel.Width, height = (uint)kernel.Height, left = -(kernel.Width / 2), top = -(kernel.Height / 2),
+            }).ToArray()), filter_count = (nuint)kernels.Count,
+            weights = pins.Of<float>(weights), weight_count = (nuint)weights.Length, joining = joining, gain = gain, across = beyond, down = beyond,
+        }, imaging_correlation_role.answer, [(imaging_correlation_role.picture, input)]);
+    }
+
+    internal static Work Plan(Picture.Convolved pass)
+        => Work.Operation(pass, pass.Input, static (held, _, textures) => textures(held.Spread).Map(taps => PlannedOperation.Of(nameof(Planners.imaging_convolution_plan), new imaging_convolution {
+            width = (uint)taps.Width, height = (uint)taps.Height, across = held.Border, down = held.Border, share = 1f, lanes = convolution_lanes.all,
+        }, imaging_convolution_role.picture, [(imaging_convolution_role.scene, held.Input), (imaging_convolution_role.spread, held.Spread)])));
+
+    // --- [RESIZING]
+
+    private static PlannedOperation Scaled(ImageFilter.Scale scale, Picture input, PixelExtent size)
+        => Resized(input, size, scale.Extent, new imaging_resizing {
+            region = scale.Region.Map(Statistics.Region).IfNone(default(Sample_region)), origin = scale.Window.Corner, whole = scale.Window.Size,
+            shrinking = scale.Shrinking.Parameters(), growing = scale.Growing.Parameters(), across = scale.Border.Across, down = scale.Border.Down,
+            pixels = new metal_pixel_encoding { encoding = input.Content.Encoding.Map(static held => held.Stored).IfNone(default(shading_color_encoding)), alpha = input.Content.Code() },
+            numbers = (scale.Apart || input.Content is PixelContent.Values).Flag,
+        });
+
+    [Description("Numbers a pass holds, at another size")]
+    internal static IO<MPSImage> Resized(CommandScope scope, MPSImage source, PixelExtent extent)
+        => IO.lift(source.Dimensions).Bind(size => size == extent ? IO.pure(source)
+            : from held in scope.Scratch(extent, (int)source.FeatureChannels)
+              from resized in scope.Record(Resized(source, size, extent, new imaging_resizing {
+                  shrinking = Resampling.Linear.Parameters(), growing = Resampling.Linear.Parameters(), across = WrapMode.Clamp, down = WrapMode.Clamp, numbers = 1u,
+              }), extent, held)
+              select (MPSImage)held);
+
+    private static PlannedOperation Resized(PlannedSource input, PixelExtent size, PixelExtent extent, imaging_resizing stated)
+        => PlannedOperation.Of(nameof(Planners.imaging_resizing_plan), stated with { columns = (uint)size.Width, rows = (uint)size.Height }, imaging_resizing_role.resized,
+            [(imaging_resizing_role.picture, input)]) with { Size = extent, Resizes = true };
+
+    // --- [ORDER]
+
+    internal static Work Plan(Picture.Sorted pass)
+        => Work.Operation(pass, pass.Input, static (held, _, _) => held.Order switch {
+            SortOrder.Keyed keyed => PlannedOperation.Of(nameof(Planners.imaging_row_sort_plan), new imaging_row_sort { channel = keyed.Descending ? -1 - keyed.Channel : 1 + keyed.Channel },
+                imaging_row_sort_role.sorted, [(imaging_row_sort_role.table, held.Input)]),
+            SortOrder.Spans spans => Spanned(spans, held.Input),
+        }, stable: !Remembers(pass.Order));
+
+    private static bool Remembers(SortOrder order) => order is SortOrder.Spans and ({ Margin: > 0f } or { Hold.IsSome: true });
+
+    private static unsafe PlannedOperation Spanned(SortOrder.Spans spans, Picture input)
+        => PlannedOperation.Of(nameof(Planners.imaging_sort_plan), pins => new imaging_sort {
+            spans = new Spans_parameters {
+                measure = spans.Measure, stops = spans.Stops.Flag, encoding = spans.Encoding.Stored, light = spans.Encoding.Gamut.Weights,
+                low = spans.Low, high = spans.High, margin = spans.Margin, descending = spans.Descending.Flag, jitter = spans.Jitter, length = (uint)spans.Length,
+                raggedness = spans.Raggedness, angle = (float)spans.Heading.Radians, share = spans.Share, seed = spans.Seed.Parameters(),
+            },
+            motion = pins.Of(spans.Motion.Map(static motion => motion.Field)),
+            hold = spans.Hold.Map(static hold => (float)hold.Time.TotalSeconds).IfNone(0f), interval = spans.Hold.Map(static hold => (float)hold.Interval.TotalSeconds).IfNone(0f),
+        }, imaging_sort_role.picture, [
+            (imaging_sort_role.scene, input), (imaging_sort_role.mask, spans.Within), (imaging_sort_role.share, spans.Weight),
+            (imaging_sort_role.motion, spans.Motion.Map(static motion => motion.Vectors)),
+        ]).Following(Remembers(spans));
+
+    // --- [FIELDS]
+
+    [Description("A field whose settings state all there is to its operation. What has to be lowered or asked first stands in the graph")]
+    internal static Fin<PlannedOperation> Stated(ProceduralField field, PixelExtent size, Func<Picture, Fin<IMTLTexture>> textures)
+        => field switch {
+            Reprojection moved => Reprojections.Stated(moved),
+            Finishing.Antialiasing edges => PlannedOperation.Of(nameof(Planners.imaging_antialiasing_plan), new Antialias {
+                light = new Light_weights { rgb = edges.Luminance }, threshold = edges.Threshold, search = (uint)edges.Search, encoded = edges.Encoded.Flag,
+            }, imaging_antialiasing_role.smooth, [(imaging_antialiasing_role.picture, edges.Picture), (imaging_antialiasing_role.kept, edges.Protection)]),
+            SurfacePicture drawn => Surfaces.Stated(drawn, textures),
+            ProceduralField.FilmTable table => PlannedOperation.Of(nameof(Planners.imaging_film_table_plan), table.Process.Parameters(table.Working), imaging_film_role.table),
+            ProceduralField.Flare flare => Flares.Stated(flare),
+            ProceduralField.Spread spread => Lenses.Stated(spread),
+            ProceduralField.Weather weather => Storms.Stated(weather),
+            StreamFrame frame => Streams.Stated(frame, size, textures),
+            ProceduralField.GroundWeather ground => Grounds.Stated(ground),
+            ProceduralField.Sea sea => Waters.Stated(sea),
+            ProceduralField.Volumes volumes => LitVolumes.Stated(volumes),
+            ProceduralField.Bolt bolt => Bolts.Stated(bolt),
+            ProceduralField.IndirectLight light => PlannedOperation.Of(nameof(Planners.effect_indirect_light_plan),
+                light.Settings.Parameters(working: Gamut.StandardRgb, source: default, destination: default), effect_indirect_light_role.picture,
+                [(effect_indirect_light_role.scene, light.Scene), (effect_indirect_light_role.sources, light.Sources), (effect_indirect_light_role.walls, light.Walls)]),
+            ProceduralField.SkyView sky => Atmospheres.Stated(sky),
+            ProceduralField.Fog fog => Atmospheres.Stated(fog),
+            ProceduralField.SkyProfile sky => Found(imaging_sky_role.profile, new imaging_sky { band = sky.Band }, sky.Input, [(imaging_sky_role.matte, sky.Matte)], textures),
+            ProceduralField.SkyKey sky => Found(imaging_sky_role.sky, new imaging_sky { band = 1f, retention = sky.ReachRetention }, sky.Input, [
+                (imaging_sky_role.matte, sky.Matte), (imaging_sky_role.profile, Some(sky.Profile)),
+            ], textures),
+            ProceduralField.Peaks peaks => PlannedOperation.Of(nameof(Planners.imaging_peak_key_plan), new imaging_peak_key {
+                light = peaks.Working.Weights, size = peaks.Size, stops = peaks.Stops, within = peaks.Within,
+            }, imaging_peak_key_role.matte, [(imaging_peak_key_role.picture, peaks.Input)]),
+            ProceduralField.NoiseMask mask => PlannedOperation.Of(nameof(Planners.imaging_noise_mask_plan), new imaging_noise_mask {
+                domain = mask.Domain, frames = (uint)mask.Frames, seed = mask.Seed, spread = mask.Deviation, persistence = mask.Persistence,
+            }, imaging_noise_mask_role.mask),
+            Finishing or DrawnIsolines or Matching or Printing or Tiling or VectorView or ProceduralField.DepthVeil or ProceduralField.DepthMeters or ProceduralField.UnitNormals
+                or ProceduralField.PaintedFlame or ProceduralField.Slice or ProceduralField.Starfield or ProceduralField.ScatterSites or ProceduralField.PopulationLayer or ProceduralField.ReferencePicture
+                or ProceduralField.DensityLayer or ProceduralField.ColorFieldLayer or ProceduralField.DamagedSignal or ProceduralField.STMap => Fault.Of(ImagingReason.Unsupported, field.GetType()),
+        };
+
+    private static Fin<PlannedOperation> Found(
+        imaging_sky_role written, imaging_sky asked, Picture input, Seq<(imaging_sky_role Role, PlannedSource Source)> beside, Func<Picture, Fin<IMTLTexture>> textures)
+        => textures(input).Bind(static scene => PixelExtent.Validated((int)scene.Width, (int)scene.Height))
+            .Map(size => PlannedOperation.Of(nameof(Planners.imaging_sky_plan), asked, written, [(imaging_sky_role.picture, input), .. beside]) with { Size = size });
+}
+
+internal static class LocalContrast {
+    internal static unsafe PlannedOperation Stated(ImageFilter.LocalTone filter, Picture input) {
+        Option<Picture> given = filter.Haze.Bind(static removal => removal.Veil);
+        return PlannedOperation.Of(nameof(Planners.imaging_local_tone_plan), pins => new Tone_by_area {
+            tone = new Local_tone {
+                light = filter.Working.Weights, pivot = float.Log2(filter.Pivot), contrast = filter.Contrast, lift = filter.Lift, reach = filter.Reach,
+                detail = filter.Detail, edge = filter.Edge, noise = filter.Noise, darkest = filter.Range.Low, brightest = filter.Range.High,
+                equalization = filter.Equalization.Map(static tiles => tiles.Parameters(tiles.Range.Low, tiles.Range.High - tiles.Range.Low)).IfNone(default(Tone_equalization)),
+                haze = filter.Haze.Map(static removal => removal.Parameters(removal.Air.IfNone(Vector3.One))).IfNone(default(Haze)),
+            },
+            gains = pins.Of<Detail_gain>(filter.Gains.Map(static band => new Detail_gain { width = band.Width, gain = band.Gain }).ToArray()), gain_count = (nuint)filter.Gains.Count,
+            area = filter.Area, veil = filter.Haze.Bind(static removal => removal.VeilWidth).IfNone(given.IsSome ? 0f : 1f / 64f),
+            measures_air = filter.Haze.Exists(static removal => removal.Air.IsNone).Flag,
+        }, local_tone_role.picture, [(local_tone_role.scene, input), (local_tone_role.veil, given)]);
+    }
+}

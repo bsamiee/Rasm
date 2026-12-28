@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
-using MetalPerformanceShaders;
 using Rasm.ClangSharp;
 using Rasm.Imaging;
 using Rasm.Imaging.Cameras;
@@ -9,7 +8,6 @@ using Rasm.Imaging.Filters;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
-using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
 
 namespace Rasm.Metal.Passes;
@@ -17,35 +15,9 @@ namespace Rasm.Metal.Passes;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Lenses {
-    internal static IO<Unit> Defocused(Target target, ImageFilter.Defocused pass)
-        => target.Scope.Record(nameof(Planners.imaging_defocus_plan), _ => Stated(pass, target.Extent), (Wanted(pass), target.Destination), [
-            (imaging_defocus_role.scene, target.Source), .. Given(pass).Map(static row => (row.Role, new PlannedSource(row.Picture))),
-        ], Some(target.Extent));
-
-    internal static PlannedOperation Planned(ImageFilter.Defocused pass, PixelExtent size)
-        => PlannedOperation.Asked(nameof(Planners.imaging_defocus_plan), _ => Stated(pass, size), size, Wanted(pass), [
-            imaging_defocus_role.scene, .. Given(pass).Filter(static row => row.Picture.IsSome).Map(static row => row.Role),
-        ]);
-
-    private static imaging_defocus_role Wanted(ImageFilter.Defocused pass) => pass.Gives.Map(Spread).IfNone(imaging_defocus_role.picture);
-
-    private static imaging_defocus_role Spread((bool Front, bool Radius) far)
-        => far switch {
-            (true, false) => imaging_defocus_role.front,
-            (true, true) => imaging_defocus_role.front_radius,
-            (false, false) => imaging_defocus_role.back,
-            (false, true) => imaging_defocus_role.back_radius,
-        };
-
-    private static Seq<(imaging_defocus_role Role, Option<Picture> Picture)> Given(ImageFilter.Defocused pass)
-        => [
-            (imaging_defocus_role.depth, pass.Depth), (imaging_defocus_role.radius, pass.Radii), (imaging_defocus_role.share, pass.Share), (imaging_defocus_role.behind, pass.Behind), (imaging_defocus_role.aperture, pass.Opening),
-            .. pass.Far.AsIterable().Map(static row => (Spread(row.Key), Some(row.Value))),
-        ];
-
-    private static imaging_defocus_shot Stated(ImageFilter.Defocused pass, PixelExtent size) {
+    internal static PlannedOperation Stated(ImageFilter.Defocused pass, Picture input, PixelExtent size) {
         float radius = (float)(pass.Radius / pass.Window.Map(static held => held.Extent).IfNone(size).Height);
-        return new() {
+        return PlannedOperation.Of(nameof(Planners.imaging_defocus_plan), new imaging_defocus_shot {
             defocus = new imaging_defocus {
                 lens = pass.Lens.Map(static held => new Rasm.Imaging.Shading.Lens { projection = held.View.Parameters(), focus = held.Focus.Parameters() }).IfNone(default(Rasm.Imaging.Shading.Lens)) with {
                     pupil = pass.Pupil.Parameters(),
@@ -58,49 +30,53 @@ internal static class Lenses {
                 detail = pass.Detail, highlight_detail = pass.HighlightDetail, border = pass.Border,
             },
             halvings = (uint)pass.Halvings, origin = pass.Window.Corner, whole = pass.Window.Size,
-        };
+        }, pass.Gives.Map(Spread).IfNone(imaging_defocus_role.picture), [
+            (imaging_defocus_role.scene, input), (imaging_defocus_role.depth, pass.Depth), (imaging_defocus_role.radius, pass.Radii), (imaging_defocus_role.share, pass.Share),
+            (imaging_defocus_role.behind, pass.Behind), (imaging_defocus_role.aperture, pass.Opening), .. pass.Far.AsIterable().Map(static row => (Spread(row.Key), new PlannedSource(row.Value))),
+        ]).Asking(beside: [imaging_defocus_role.aperture]) with { Resizes = pass.Gives.IsSome };
     }
 
-    internal static IO<Unit> Glared(Target target, ImageFilter.Glare pass)
-        => target.Scope.Record(nameof(Planners.imaging_glare_plan), pins => Stated(pass, pins), (pass.Gathers ? imaging_glare_role.far : imaging_glare_role.picture, target.Destination), [
-            (imaging_glare_role.scene, target.Source), (imaging_glare_role.coverage, pass.From), (imaging_glare_role.distance, pass.Distance), (imaging_glare_role.dirt, pass.Soil),
-            (imaging_glare_role.far, pass.Gathers ? None : pass.Far),
-        ]);
+    private static imaging_defocus_role Spread((bool Front, bool Radius) far)
+        => far switch {
+            (true, false) => imaging_defocus_role.front,
+            (true, true) => imaging_defocus_role.front_radius,
+            (false, false) => imaging_defocus_role.back,
+            (false, true) => imaging_defocus_role.back_radius,
+        };
 
-    internal static PlannedOperation Planned(ImageFilter.Glare pass, PixelExtent size)
-        => PlannedOperation.Asked(nameof(Planners.imaging_glare_plan), pins => Stated(pass, pins), size, imaging_glare_role.picture, [
-            imaging_glare_role.scene, .. pass.Far.Map(static _ => imaging_glare_role.far).ToSeq(),
-        ]);
-
-    private static imaging_glare_scene Stated(ImageFilter.Glare pass, PinnedMemory pins)
-        => pass.Scene.Parameters(
+    internal static PlannedOperation Stated(ImageFilter.Glare pass, Picture input)
+        => PlannedOperation.Of(nameof(Planners.imaging_glare_plan), pins => pass.Scene.Parameters(
             glare_spread: default(imaging_glare_spread), glare_radian: (float)pass.Radian, glare_stored: default(shading_color_encoding), glare_destination: default(shading_color_encoding),
-            halvings: (uint)pass.Halvings, origin: pass.Window.Corner, whole: pass.Window.Size, working: pass.Working, pins: pins);
+            halvings: (uint)pass.Halvings, origin: pass.Window.Corner, whole: pass.Window.Size, working: pass.Working, pins: pins), pass.Gathers ? imaging_glare_role.far : imaging_glare_role.picture, [
+            (imaging_glare_role.scene, input), (imaging_glare_role.coverage, pass.From), (imaging_glare_role.distance, pass.Distance), (imaging_glare_role.dirt, pass.Soil),
+            (imaging_glare_role.far, pass.Gathers ? None : pass.Far),
+        ]).Asking(beside: [imaging_glare_role.coverage, imaging_glare_role.distance, imaging_glare_role.dirt]);
 
-    internal static IO<Unit> Selected(Target target, ImageFilter.BrightPass pass)
-        => target.Scope.Record(nameof(Planners.imaging_glare_plan), _ => new imaging_glare_scene {
+    internal static PlannedOperation Stated(ImageFilter.BrightPass pass, Picture input)
+        => PlannedOperation.Of(nameof(Planners.imaging_glare_plan), new imaging_glare_scene {
             glare = new imaging_glare { threshold = pass.Threshold, knee = pass.Knee, highlights = pass.Highlights, tint = Vector3.One, opacity = 1f }, strength = 1f, size = 1f,
-        }, (imaging_glare_role.source, target.Destination), [(imaging_glare_role.scene, target.Source), (imaging_glare_role.coverage, pass.From)]);
+        }, imaging_glare_role.source, [(imaging_glare_role.scene, input), (imaging_glare_role.coverage, pass.From)]);
 
-    internal static IO<Unit> Spread(CommandScope scope, ProceduralField.Spread spread, MPSImage destination)
+    internal static PlannedOperation Stated(ProceduralField.Spread spread)
         => spread.Function switch {
-            PointSpread.Diffraction star => scope.Record(nameof(Planners.imaging_diffraction_plan), _ => star.Star.Parameters(spread.Frame, star.Working), (imaging_diffraction_role.picture, destination), [(imaging_diffraction_role.aperture, star.Opening)]),
-            PointSpread.Bokeh bokeh => scope.Record(nameof(Planners.imaging_defocus_plan), _ => new imaging_defocus_shot {
+            PointSpread.Diffraction star => PlannedOperation.Of(nameof(Planners.imaging_diffraction_plan), star.Star.Parameters(spread.Frame, star.Working), imaging_diffraction_role.picture,
+                [(imaging_diffraction_role.aperture, star.Opening)]),
+            PointSpread.Bokeh bokeh => PlannedOperation.Of(nameof(Planners.imaging_defocus_plan), new imaging_defocus_shot {
                 defocus = new imaging_defocus {
                     lens = new Rasm.Imaging.Shading.Lens { pupil = bokeh.Pupil.Parameters(), glass = bokeh.Glass.Parameters() }, channel_scale = bokeh.Widest is 0f ? Vector4.Zero : bokeh.Radii / bokeh.Widest,
                 },
                 shapes = new imaging_defocus_shapes { radii = new Vector2(bokeh.Widest), columns = 1, rows = 1 },
-            }, (imaging_defocus_role.shapes, destination)),
+            }, imaging_defocus_role.shapes),
         };
 }
 
 internal static class Flares {
-    internal static IO<Unit> Drawn(CommandScope scope, ProceduralField.Flare flare, MPSImage destination)
-        => scope.Record(nameof(Planners.imaging_flare_plan), pins => Stated(flare, pins), (imaging_flare_role.light, destination), [
+    internal static PlannedOperation Stated(ProceduralField.Flare flare)
+        => PlannedOperation.Of(nameof(Planners.imaging_flare_plan), pins => Scene(flare, pins), imaging_flare_role.light, [
             (imaging_flare_role.scene, flare.Scene), (imaging_flare_role.coverage, flare.From), (imaging_flare_role.depth, flare.Depth), (imaging_flare_role.aperture, flare.Opening),
         ]);
 
-    private static unsafe imaging_flare_scene Stated(ProceduralField.Flare flare, PinnedMemory pins) {
+    private static unsafe imaging_flare_scene Scene(ProceduralField.Flare flare, PinnedMemory pins) {
         FlareScene settings = flare.Settings;
         shading_camera_pose camera = flare.Camera.Map(static held => held.Parameters()).IfNone(default(shading_camera_pose));
         imaging_lamp[] lamps = [.. flare.Lamps.Map(lamp => {
@@ -118,21 +94,11 @@ internal static class Flares {
 }
 
 internal static class Sensors {
-    internal static IO<Unit> Captured(Target target, ImageFilter.Captured pass)
-        => target.Scope.Record(nameof(Planners.imaging_sensor_plan), _ => Stated(pass), (Wanted(pass), target.Destination), [
-            (imaging_sensor_role.scene, target.Source), (imaging_sensor_role.infrared, pass.Infrared), (imaging_sensor_role.lamp, pass.Lamp), (imaging_sensor_role.columns, pass.Columns),
-        ], Some(target.Extent));
-
-    internal static PlannedOperation Planned(ImageFilter.Captured pass, PixelExtent size)
-        => PlannedOperation.Asked(nameof(Planners.imaging_sensor_plan), _ => Stated(pass), size, Wanted(pass), [
-            imaging_sensor_role.scene, .. pass.Columns.Map(static _ => imaging_sensor_role.columns).ToSeq(),
-        ]);
-
-    private static imaging_sensor_role Wanted(ImageFilter.Captured pass) => pass.Result.Map(
-        picture: imaging_sensor_role.picture, raw: imaging_sensor_role.raw, developed: imaging_sensor_role.developed, columns: imaging_sensor_role.columns);
-
-    private static imaging_sensor_capture Stated(ImageFilter.Captured pass)
-        => pass.Camera.Parameters(working: pass.Working, seed: pass.Frame.Parameters(), origin: pass.Window.Corner, whole: pass.Window.Size);
+    internal static PlannedOperation Stated(ImageFilter.Captured pass, Picture input)
+        => PlannedOperation.Of(nameof(Planners.imaging_sensor_plan), pass.Camera.Parameters(working: pass.Working, seed: pass.Frame.Parameters(), origin: pass.Window.Corner, whole: pass.Window.Size),
+            pass.Result.Map(picture: imaging_sensor_role.picture, raw: imaging_sensor_role.raw, developed: imaging_sensor_role.developed, columns: imaging_sensor_role.columns), [
+                (imaging_sensor_role.scene, input), (imaging_sensor_role.infrared, pass.Infrared), (imaging_sensor_role.lamp, pass.Lamp), (imaging_sensor_role.columns, pass.Columns),
+            ]).Asking(beside: [imaging_sensor_role.infrared, imaging_sensor_role.lamp]) with { Resizes = pass.Result != SensorResult.Picture };
 }
 
 internal static class PictureWindows {

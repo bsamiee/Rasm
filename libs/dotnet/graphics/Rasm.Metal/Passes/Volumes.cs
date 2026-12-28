@@ -1,10 +1,8 @@
 using System.ComponentModel;
 using System.Numerics;
 using Rasm.ClangSharp;
-using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Patterns;
-using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Volumes;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
@@ -18,12 +16,11 @@ internal static class LitVolumes {
     [Description("Turn from the axes of the world, z up, to those of a plan, y up")]
     private static readonly Quaternion s_upright = Quaternion.CreateFromAxisAngle(Vector3.UnitX, -float.Pi / 2f);
 
-    internal static Work Encode(ProceduralField.Volumes volumes, PixelExtent extent)
-        => Work.Draw(volumes, extent, static (scope, held, destination) =>
-            scope.Record(nameof(NativeMethods.effect_volume_plan), pins => Stated(held, pins), (effect_volume_role.picture, destination), [
-                (effect_volume_role.scene, held.Scene), (effect_volume_role.depth, held.Depth),
-                .. held.Grids.Map(static (grid, number) => (effect_volume_role.grid + (uint)number, new PlannedSource(grid.Cells))),
-            ]));
+    internal static PlannedOperation Stated(ProceduralField.Volumes volumes)
+        => PlannedOperation.Of(nameof(NativeMethods.effect_volume_plan), pins => Stated(volumes, pins), effect_volume_role.picture, [
+            (effect_volume_role.scene, volumes.Scene), (effect_volume_role.depth, volumes.Depth),
+            .. volumes.Grids.Map(static (grid, number) => (effect_volume_role.grid + (uint)number, new PlannedSource(grid.Cells))),
+        ]);
 
     internal static Fin<Work> Encode(ProceduralField.PaintedFlame painted) {
         effect_volume placed = Placed(painted.Burning, painted.Time, painted.Stream, []);

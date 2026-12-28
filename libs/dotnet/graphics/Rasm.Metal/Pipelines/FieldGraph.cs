@@ -18,17 +18,15 @@ namespace Rasm.Metal.Pipelines;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 [Description("A lowered graph: the record with its even numbers in place, the chain that answers the others, and the pictures the chain reads by number")]
-internal sealed record FieldChain<TSource>(ReadOnlyMemory<byte> Record, ReadOnlyMemory<byte> Bytes, Seq<TSource> Pictures) where TSource : notnull {
+internal sealed record FieldChain(ReadOnlyMemory<byte> Record, ReadOnlyMemory<byte> Bytes, Seq<Picture> Pictures) {
     [Description("The record with the chain and the handles of its pictures behind it. A word of the record at the offset states how far on the chain begins")]
-    internal BoundRecord<TBound> Behind<TBound>(Seq<(int Offset, TBound Source)> handles, Func<TSource, TBound> bind, Option<int> offset = default) {
+    internal BoundRecord<TBound> Behind<TBound>(Seq<(int Offset, TBound Source)> handles, Func<Picture, TBound> bind, Option<int> offset = default) {
         int start = checked((Record.Length + ShadingTypes.field_alignment - 1) / ShadingTypes.field_alignment * ShadingTypes.field_alignment);
         int stride = Unsafe.SizeOf<metal_table_texture>();
         byte[] bytes = [.. Record.Span, .. new byte[start - Record.Length], .. Bytes.Span, .. new byte[Pictures.Count * stride]];
         offset.Iter(at => MemoryMarshal.Write(bytes.AsSpan(at), (uint)start));
         return Bytes.IsEmpty ? new(Record, handles) : new(bytes, handles + Pictures.Map((picture, index) => (start + Bytes.Length + index * stride, bind(picture))).Strict());
     }
-
-    internal IO<FieldChain<TBound>> Bound<TBound>(Func<TSource, IO<TBound>> bind) where TBound : notnull => Pictures.MapM(bind).Map(bound => new FieldChain<TBound>(Record, Bytes, bound));
 }
 
 [Description("Numbers side by side in a record that follow a field, by the bytes before them")]
@@ -53,12 +51,12 @@ internal sealed record FieldGraph(params Seq<Field> Results) {
 
     // --- [LOWERING]
 
-    internal Fin<FieldChain<Picture>> Lowered(ReadOnlyMemory<byte> record = default)
-        => Results.IsEmpty && Controls.IsEmpty ? new FieldChain<Picture>(record, default, [])
+    internal Fin<FieldChain> Lowered(ReadOnlyMemory<byte> record = default)
+        => Results.IsEmpty && Controls.IsEmpty ? new FieldChain(record, default, [])
             : Fault.Unless(!Field.Ordered(Results + Controls.Map(static control => control.Field)).Exists(static field => field.Parts.Exists(static part => part is FieldPart.Showing { Resource.IsSome: true, Picture.IsNone: true })),
                 MetalReason.Unsupported, nameof(KernelVolume)).Bind(_ => Chained(record));
 
-    private unsafe Fin<FieldChain<Picture>> Chained(ReadOnlyMemory<byte> record) {
+    private unsafe Fin<FieldChain> Chained(ReadOnlyMemory<byte> record) {
         List<object> held = [];
         List<Picture> sources = [];
         Seq<Field> results = Results.Map(static field => field.Shown).Strict();
@@ -81,7 +79,7 @@ internal sealed record FieldGraph(params Seq<Field> Results) {
         field_lowered lowered = sized.refusal is field_refusal.none ? NativeMethods.field_graph_lower(&graph, &room) : sized;
         GC.KeepAlive(held);
         return Fault.Unless(lowered.refusal is field_refusal.none, MetalReason.Invalid, (lowered.refusal, lowered.field, lowered.reason, lowered.entry, lowered.part))
-            .Map(_ => new FieldChain<Picture>(answered, chain, toSeq(slots).Map(slot => sources[(int)(nint)slot.texture - 1]).Strict()));
+            .Map(_ => new FieldChain(answered, chain, toSeq(slots).Map(slot => sources[(int)(nint)slot.texture - 1]).Strict()));
 
         uint Number(Field field) => (uint)fields.IndexOf(field.Source) + 1u;
 
@@ -157,7 +155,7 @@ internal static class DrawnEffect {
             ],
         });
 
-        byte[] Placed(FieldChain<Picture> chain) {
+        byte[] Placed(FieldChain chain) {
             Vector4 area = window.Map(static held => new Vector4(-held.Origin.X, -held.Origin.Y, held.Canvas.Width, held.Canvas.Height)
                 / new Vector4(held.Drawn.Width, held.Drawn.Height, held.Drawn.Width, held.Drawn.Height)).IfNone(new Vector4(0f, 0f, 1f, 1f));
             ReadOnlySpan<byte> parts = MemoryMarshal.AsBytes<effect_picture_part>([.. chain.Pictures.Map(_ => new effect_picture_part { area = area })]);

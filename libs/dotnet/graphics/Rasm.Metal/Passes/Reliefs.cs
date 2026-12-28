@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Numerics;
 using Foundation;
 using Metal;
@@ -8,7 +9,6 @@ using Rasm.Imaging.Relief;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
-using Rasm.Traversals;
 
 namespace Rasm.Metal.Passes;
 
@@ -21,24 +21,25 @@ internal static class Reliefs {
         => Fault.Unless(halvings >= 0 && halvings <= int.Log2(int.Max(source.Width, source.Height)), ImagingReason.Range, (source, halvings))
             .Bind(_ => PixelExtent.Validated(int.Max(source.Width >> halvings, 1), int.Max(source.Height >> halvings, 1)));
 
-    internal static IO<Unit> Measured(Target target, ImageFilter.ReliefMap relief) {
+    internal static Fin<PlannedOperation> Stated(ImageFilter.ReliefMap relief, Picture input) {
         (imaging_relief_role role, imaging_relief asked, Seq<(imaging_relief_role Role, Option<Picture> Picture)> beside) = Asked(relief);
         imaging_relief_role source = relief.Source is ReliefSource.Normals ? imaging_relief_role.normals : imaging_relief_role.heights;
-        int halvings = relief.Measure.Halved;
-        return (from other in IO.lift(Fault.Unless(role != source, ImagingReason.Unsupported, relief.Measure))
-                from made in target.Scope.Record(nameof(Planners.imaging_relief_plan), _ => asked, target.Extent, [(role, Some(target.Destination).Filter(_ => halvings is 0))],
-                    [(source, target.Source), .. beside.Map(static row => (row.Role, new PlannedSource(row.Picture)))])
-                from placed in halvings is 0 ? IO.pure(unit) : Placed(target, made.Find(role), halvings)
-                select placed).Bracket();
+        return Fault.Unless(role != source, ImagingReason.Unsupported, relief.Measure)
+            .Map(_ => PlannedOperation.Of(nameof(Planners.imaging_relief_plan), asked, role, [(source, input), .. beside.Map(static row => (row.Role, new PlannedSource(row.Picture)))]));
     }
 
-    private static IO<Unit> Placed(Target target, Option<IMTLResource> made, int level)
-        => from view in use(IO.lift(() => made.Bind(static resource => Optional(resource as IMTLTexture))
-               .Bind(levels => Optional(levels.CreateTextureView(levels.PixelFormat, MTLTextureType.k2D, new NSRange(level, 1), new NSRange(0, 1))))
-               .ToFin(Fault.Of(MetalReason.Refused, (nameof(imaging_relief), level)))))
-           from image in target.Scope.Wrap(view)
-           from copied in target.Scope.Dispatch(new KernelRecord(ShaderFunction.ImagingPresentCopy), target.Destination, [image])
-           select copied;
+    [Description("One of the smaller copies of a map, which the library makes together")]
+    internal static Work Leveled(Picture input, ImageFilter.ReliefMap relief)
+        => Work.Transform(input, (Input: input, Relief: relief), static (scope, held, source, destination) =>
+            (from size in IO.lift(source.Dimensions)
+             from operation in IO.lift(Stated(held.Relief, held.Input))
+             from made in scope.Record(operation, size)
+             from level in use(IO.lift(() => made.Find(operation.Written[0]).Bind(static resource => resource.As<IMTLTexture>())
+                 .Bind(levels => Optional(levels.CreateTextureView(levels.PixelFormat, MTLTextureType.k2D, new NSRange(held.Relief.Measure.Halved, 1), new NSRange(0, 1))))
+                 .ToFin(Fault.Of(MetalReason.Refused, (nameof(imaging_relief), held.Relief.Measure.Halved)))))
+             from image in scope.Wrap(level)
+             from copied in scope.Dispatch(new KernelRecord(ShaderFunction.ImagingPresentCopy), destination, [image])
+             select copied).Bracket(), static (held, source) => Halved(source, held.Relief.Measure.Halved));
 
     // --- [RECORDS]
 

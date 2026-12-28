@@ -1,7 +1,7 @@
 using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.CompilerServices;
-using MetalPerformanceShaders;
+using Metal;
 using Rasm.ClangSharp;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
@@ -19,65 +19,51 @@ namespace Rasm.Metal.Passes;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Surfaces {
-    internal static Fin<Work> Encode(SurfacePicture drawn, PixelExtent extent)
-        => (drawn.Work switch {
-            SunShadow shadow => Fault.Unless(shadow.Direction.IsSome, ImagingReason.Missing, nameof(SunShadow.Direction)).Map(_ => drawn),
-            DepthRelight relight => relight.Lamps.Traverse(lamp => lamp.Place.From(drawn.View.Camera).ToFin(Fault.Of(ImagingReason.Missing, lamp.Place))).As().Map(_ => drawn),
-            SurfaceTones tones => drawn.Table.Match<Fin<SurfacePicture>>(
-                Some: _ => drawn,
-                None: () => from ramp in RampTable.Of(tones.Colors, drawn.View.Working)
-                            from row in PixelFrame.Row(ramp.Samples.AsSpan(), new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Linear(drawn.View.Working)))
-                            select drawn with { Table = Picture.Of(row) }),
-            SurfacePrint print => Fault.Unless(!print.Marks.IsEmpty && print.Marks.ForAll(static mark => mark.Family.Lengths.Count <= (int)ShadingTypes.hatch_most_dashes), ImagingReason.Miscounted, print.Marks).Map(_ => drawn),
-            AmbientOcclusion or SurfaceReflection or SurfaceRelief or TriplanarTexture or SurfaceReading => Fin.Succ(drawn),
-        }).Map(ready => Work.Draw(ready, extent, Drawn));
-
-    private static unsafe IO<Unit> Drawn(CommandScope scope, SurfacePicture drawn, MPSImage destination) {
+    internal static unsafe Fin<PlannedOperation> Stated(SurfacePicture drawn, Func<Picture, Fin<IMTLTexture>> textures) {
         ViewSurface view = drawn.View;
         return drawn.Work switch {
-            AmbientOcclusion search => scope.Record(nameof(Planners.viewport_occlusion_plan), _ => Searched(view, search),
-                (viewport_occlusion_role.picture, destination), [.. Seen<viewport_occlusion_role>(view), (viewport_occlusion_role.scene, drawn.Scene)]),
-            SurfaceReading.Openness open => scope.Record(nameof(Planners.viewport_occlusion_plan), _ => Searched(view, open.Search),
-                (viewport_occlusion_role.open, destination), Seen<viewport_occlusion_role>(view)),
-            SurfaceReading.Bounce bounce => scope.Record(nameof(Planners.viewport_occlusion_plan), _ => Searched(view, bounce.Search),
-                (viewport_occlusion_role.bounced, destination), [.. Seen<viewport_occlusion_role>(view), (viewport_occlusion_role.light, bounce.Light)]),
-            SurfaceReading.Shade shade => scope.Record(nameof(Planners.imaging_relight_plan), pins => Relit(view, shade.Compared with { Lamps = [] }, pins),
-                (relighting_role.light, destination), [(relighting_role.scene, shade.Scene), (relighting_role.depth, view.Points)]),
-            SurfaceReading.Fitted fit => scope.Record(nameof(Planners.viewport_normal_plan),
-                _ => new viewport_normal_fit { camera = view.Camera.Metric(), reach = (float)fit.Reach.Meters, samples = (uint)fit.Samples },
-                (viewport_normal_role.picture, destination), Seen<viewport_normal_role>(view)),
-            SurfaceReading reading => scope.Record(nameof(Planners.viewport_measure_plan), pins => Read(view, reading, pins),
-                (viewport_measure_role.picture, destination), [
-                    .. Seen<viewport_measure_role>(view), (viewport_measure_role.scene, reading is SurfaceReading.Hidden hidden ? Some(hidden.Scene) : None),
-                ]),
-            SunShadow shadow => scope.Record(nameof(Planners.viewport_shadow_plan), _ => Cast(view, shadow),
-                (viewport_shadow_role.picture, destination), [.. Seen<viewport_shadow_role>(view), (viewport_shadow_role.scene, drawn.Scene)]),
-            SurfaceReflection mirror => scope.Record(nameof(Planners.viewport_reflection_plan), _ => Mirrored(view, mirror),
-                (viewport_reflection_role.picture, destination), [.. Seen<viewport_reflection_role>(view), (viewport_reflection_role.scene, drawn.Scene)]),
-            SurfaceRelief relief => scope.Record(nameof(Planners.viewport_relief_plan), _ => new viewport_relief {
+            AmbientOcclusion search => Occluded(search, viewport_occlusion_role.picture, (viewport_occlusion_role.scene, drawn.Scene)),
+            SurfaceReading.Openness open => Occluded(open.Search, viewport_occlusion_role.open),
+            SurfaceReading.Bounce bounce => Occluded(bounce.Search, viewport_occlusion_role.bounced, (viewport_occlusion_role.light, bounce.Light)),
+            SurfaceReading.Shade shade => PlannedOperation.Of(nameof(Planners.imaging_relight_plan), pins => Relit(view, shade.Compared with { Lamps = [] }, pins),
+                relighting_role.light, [(relighting_role.scene, shade.Scene), (relighting_role.depth, view.Points)]),
+            SurfaceReading.Fitted fit => PlannedOperation.Of(nameof(Planners.viewport_normal_plan),
+                new viewport_normal_fit { camera = view.Camera.Metric(), reach = (float)fit.Reach.Meters, samples = (uint)fit.Samples }, viewport_normal_role.picture, Seen<viewport_normal_role>(view)),
+            SurfaceReading reading => PlannedOperation.Of(nameof(Planners.viewport_measure_plan), pins => Read(view, reading, pins), viewport_measure_role.picture, [
+                .. Seen<viewport_measure_role>(view), (viewport_measure_role.scene, reading is SurfaceReading.Hidden hidden ? Some(hidden.Scene) : None),
+            ]),
+            SunShadow shadow => shadow.Direction.ToFin(Fault.Of(ImagingReason.Missing, nameof(SunShadow.Direction))).Map(sun => PlannedOperation.Of(nameof(Planners.viewport_shadow_plan), Cast(view, shadow, sun),
+                viewport_shadow_role.picture, [.. Seen<viewport_shadow_role>(view), (viewport_shadow_role.scene, drawn.Scene)])),
+            SurfaceReflection mirror => PlannedOperation.Of(nameof(Planners.viewport_reflection_plan), Mirrored(view, mirror), viewport_reflection_role.picture,
+                [.. Seen<viewport_reflection_role>(view), (viewport_reflection_role.scene, drawn.Scene)]),
+            SurfaceRelief relief => PlannedOperation.Of(nameof(Planners.viewport_relief_plan), new viewport_relief {
                 camera = view.Camera.Metric(), whole = view.Window.Whole(view.Camera.Metric()),
                 pixel = 1f, ridge = relief.Ridge, valley = relief.Valley, edge = relief.Depth, reach = (float)relief.Reach.Meters,
                 near_radius = (float)relief.Near.Pixels(Canvas(view)), far_radius = (float)relief.Far.Pixels(Canvas(view)), far_share = relief.Broad,
-            }, (viewport_relief_role.picture, destination), [.. Seen<viewport_relief_role>(view), (viewport_relief_role.color, drawn.Scene)]),
-            SurfaceTones tones => scope.Record(nameof(Planners.viewport_tone_plan), pins => new viewport_toning {
-                table = Toned(view, tones), colors = pins.Of<Vector4>(tones.Materials.Map(view.Working.Linear).ToArray()),
-            }, (viewport_tone_role.picture, destination), [
-                .. Seen<viewport_tone_role>(view), (viewport_tone_role.table, drawn.Table), (viewport_tone_role.color, drawn.Scene),
-                (viewport_tone_role.measure, view.Measure), (viewport_tone_role.tint, view.Tint),
-            ]),
-            TriplanarTexture texture => from texels in scope.Texture(texture.Picture)
-                                        from laid in scope.Record(nameof(Planners.viewport_texture_plan), _ => Textured(view, texture, (uint)texels.Width, (uint)texels.Height),
-                                            (viewport_texture_role.result, destination), [
-                                                .. Seen<viewport_texture_role>(view), (viewport_texture_role.picture, texture.Picture), (viewport_texture_role.under, drawn.Scene),
-                                            ])
-                                        select laid,
-            DepthRelight relight => scope.Record(nameof(Planners.imaging_relight_plan), pins => Relit(view, relight, pins), (relighting_role.picture, destination), [
-                (relighting_role.scene, drawn.Scene), (relighting_role.depth, view.Points), (relighting_role.normals, view.Normals), (relighting_role.albedo, view.Albedo),
-                (relighting_role.light, view.Light), (relighting_role.hidden, view.Hidden), (relighting_role.open, view.Open), (relighting_role.bounced, view.Bounced),
-            ]),
-            SurfacePrint print => scope.Record(nameof(Planners.viewport_mark_plan), pins => Laid(view, print, pins),
-                (viewport_mark_role.picture, destination), [.. Seen<viewport_mark_role>(view), (viewport_mark_role.tone, drawn.Scene)]),
+            }, viewport_relief_role.picture, [.. Seen<viewport_relief_role>(view), (viewport_relief_role.color, drawn.Scene)]),
+            SurfaceTones tones =>
+                from table in drawn.Table.Match(Some: static held => Fin.Succ(held), None: () => RampTable.Of(tones.Colors, view.Working)
+                    .Bind(ramp => PixelFrame.Row(ramp.Samples.AsSpan(), new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Linear(view.Working)))).Map(Picture.Of))
+                select PlannedOperation.Of(nameof(Planners.viewport_tone_plan), pins => new viewport_toning {
+                    table = Toned(view, tones), colors = pins.Of<Vector4>(tones.Materials.Map(view.Working.Linear).ToArray()),
+                }, viewport_tone_role.picture, [
+                    .. Seen<viewport_tone_role>(view), (viewport_tone_role.table, table), (viewport_tone_role.color, drawn.Scene),
+                    (viewport_tone_role.measure, view.Measure), (viewport_tone_role.tint, view.Tint),
+                ]),
+            TriplanarTexture texture => textures(texture.Picture).Map(texels => PlannedOperation.Of(nameof(Planners.viewport_texture_plan), Textured(view, texture, (uint)texels.Width, (uint)texels.Height),
+                viewport_texture_role.result, [.. Seen<viewport_texture_role>(view), (viewport_texture_role.picture, texture.Picture), (viewport_texture_role.under, drawn.Scene)])),
+            DepthRelight relight => relight.Lamps.Traverse(lamp => lamp.Place.From(view.Camera).ToFin(Fault.Of(ImagingReason.Missing, lamp.Place))).As()
+                .Map(_ => PlannedOperation.Of(nameof(Planners.imaging_relight_plan), pins => Relit(view, relight, pins), relighting_role.picture, [
+                    (relighting_role.scene, drawn.Scene), (relighting_role.depth, view.Points), (relighting_role.normals, view.Normals), (relighting_role.albedo, view.Albedo),
+                    (relighting_role.light, view.Light), (relighting_role.hidden, view.Hidden), (relighting_role.open, view.Open), (relighting_role.bounced, view.Bounced),
+                ])),
+            SurfacePrint print => Fault.Unless(!print.Marks.IsEmpty && print.Marks.ForAll(static mark => mark.Family.Lengths.Count <= (int)ShadingTypes.hatch_most_dashes), ImagingReason.Miscounted, print.Marks)
+                .Map(_ => PlannedOperation.Of(nameof(Planners.viewport_mark_plan), pins => Laid(view, print, pins), viewport_mark_role.picture,
+                    [.. Seen<viewport_mark_role>(view), (viewport_mark_role.tone, drawn.Scene)])),
         };
+
+        PlannedOperation Occluded(AmbientOcclusion search, viewport_occlusion_role wanted, params Seq<(viewport_occlusion_role Role, PlannedSource Source)> beside)
+            => PlannedOperation.Of(nameof(Planners.viewport_occlusion_plan), Searched(view, search), wanted, Seen<viewport_occlusion_role>(view) + beside);
     }
 
     // --- [LIGHT]
@@ -95,14 +81,14 @@ internal static class Surfaces {
             },
         };
 
-    private static viewport_shadow Cast(ViewSurface view, SunShadow shadow)
+    private static viewport_shadow Cast(ViewSurface view, SunShadow shadow, Vector3 sun)
         => new() {
             camera = view.Camera.Metric(),
             contact = new metal_contact_parameters {
                 bias = (float)shadow.Bias.Meters, thickness = (float)shadow.Thickness.Meters, growth = shadow.Growth, soft = new Vector2(shadow.Softness.Near, shadow.Softness.Far),
                 clearance = shadow.Clearance, fade = shadow.Fade, steps = (uint)shadow.Steps,
             },
-            sun = Vector3.Normalize(shadow.Direction.IfNone(Vector3.UnitZ)), sun_cosine = float.Cos((float)shadow.Radius.Radians),
+            sun = Vector3.Normalize(sun), sun_cosine = float.Cos((float)shadow.Radius.Radians),
             up = shadow.Up == Vector3.Zero ? Vector3.Zero : Vector3.Normalize(shadow.Up), reach = (float)shadow.Reach.Meters, lift = (float)shadow.Bias.Meters,
             strength = shadow.Strength, grazing = shadow.Grazing, samples = (uint)shadow.Samples, seed = unchecked((uint)shadow.Seed), frame = view.Frame,
         };
@@ -272,17 +258,10 @@ internal static class Surfaces {
                    && lines.Channel.Key is >= 0 and <= 3 && float.IsFinite(settings.Origin) && float.IsFinite(high - low) && low < high && (!settings.Logarithmic || low > 0f),
                ImagingReason.Range, (lines.Settings, lines.Channel))
            from ramp in RampTable.Of(lines.Settings.Ramp, lines.Working)
-           select Work.Draw((Lines: lines, Ramp: ramp), extent, Banded);
-
-    private static unsafe IO<Unit> Banded(CommandScope scope, (DrawnIsolines Lines, RampTable Ramp) drawn, MPSImage destination)
-        => from numbers in scope.Texture(drawn.Lines.Numbers)
-           from page in IO.lift(destination.Dimensions)
-           from recorded in scope.Record(nameof(Planners.chart_scaled_plan), pins => Scaled(drawn.Lines, drawn.Ramp, ((uint)numbers.Width, (uint)numbers.Height), page, pins),
-               (chart_scaled_role.picture, destination), [
-                   (chart_scaled_role.values, drawn.Lines.Numbers), (chart_scaled_role.labels, drawn.Lines.Labels),
-                   (chart_scaled_role.tones, drawn.Lines.Relief.Map(static relief => relief.Picture)),
-               ])
-           select recorded;
+           select Work.Operation((Lines: lines, Ramp: ramp), extent, static (held, size, textures) => textures(held.Lines.Numbers).Map(numbers =>
+               PlannedOperation.Of(nameof(Planners.chart_scaled_plan), pins => Scaled(held.Lines, held.Ramp, ((uint)numbers.Width, (uint)numbers.Height), size, pins), chart_scaled_role.picture, [
+                   (chart_scaled_role.values, held.Lines.Numbers), (chart_scaled_role.labels, held.Lines.Labels), (chart_scaled_role.tones, held.Lines.Relief.Map(static relief => relief.Picture)),
+               ])));
 
     private static unsafe chart_scaled_drawing Scaled(DrawnIsolines lines, RampTable ramp, (uint Columns, uint Rows) cells, PixelExtent page, PinnedMemory pins) {
         Isolines settings = lines.Settings;
