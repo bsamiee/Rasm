@@ -8,7 +8,7 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hxx"
-#include "graphics/shading/primitives.h"
+#include "data/parameters/vectors.h"
 
 namespace {
 

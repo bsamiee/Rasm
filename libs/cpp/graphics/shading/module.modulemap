@@ -1,4 +1,5 @@
 module ShadingLayout {
+    use ParametersLayout
     umbrella "."
     export *
 }

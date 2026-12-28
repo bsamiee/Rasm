@@ -1,5 +1,6 @@
 #pragma once
 
+#include "data/parameters/vectors.h"
 #include "fibers.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/primitives.h"

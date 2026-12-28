@@ -1,5 +1,5 @@
 module Meshes {
-    use ShadingLayout
+    use ParametersLayout
     umbrella "."
     export *
 }

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "graphics/shading/parameter.h"
+#include "data/parameters/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifndef __METAL_VERSION__
 #include "graphics/scheduling/plan.h"

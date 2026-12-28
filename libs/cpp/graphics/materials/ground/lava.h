@@ -1,5 +1,6 @@
 #pragma once
 
+#include "data/parameters/parameter.h"
 #include "graphics/materials/aggregates/heap.h"
 #include "graphics/materials/aggregates/matrix.h"
 #include "graphics/materials/breakage/fractures.h"
@@ -7,7 +8,6 @@
 #include "graphics/materials/structure/crests.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/fields/control.h"
-#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__

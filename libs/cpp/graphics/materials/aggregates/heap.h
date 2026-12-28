@@ -1,9 +1,9 @@
 #pragma once
 
+#include "data/parameters/parameter.h"
 #include "graphics/materials/slots.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/tooling/impressions.h"
-#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "marks.h"
 

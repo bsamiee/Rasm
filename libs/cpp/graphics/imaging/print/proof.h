@@ -3,11 +3,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "data/parameters/parameter.h"
 #include "graphics/imaging/color/dither.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/motion.h"
-#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "halftones.h"
 #include "inks.h"

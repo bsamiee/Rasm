@@ -1,6 +1,7 @@
 #pragma once
 
 #include "cordage.h"
+#include "data/parameters/vectors.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/repeats.h"

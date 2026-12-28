@@ -2,8 +2,8 @@ internal import Color
 internal import ColorUI
 internal import Encoding
 public import Interface
+public import ParametersLayout
 internal import Rendering
-public import ShadingLayout
 public import SwiftUI
 internal import simd
 

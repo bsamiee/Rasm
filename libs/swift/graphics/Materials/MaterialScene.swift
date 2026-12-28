@@ -5,6 +5,7 @@ internal import MemberwiseInit
 public import Meshes
 @unsafe @preconcurrency public import Metal
 public import OrderedCollections
+public import ParametersLayout
 public import Rendering
 public import SchedulingLayout
 public import ShadingLayout

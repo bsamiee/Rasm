@@ -16,6 +16,8 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hxx"
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 #include "graphics/imaging/analysis/sorting.hxx"
 #include "graphics/imaging/analysis/stripes.h"
 #include "graphics/imaging/analysis/stripes.hxx"
@@ -25,8 +27,6 @@
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/kernel.h"
-#include "graphics/shading/parameter.h"
-#include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/folding.h"
 #include "halftones.h"

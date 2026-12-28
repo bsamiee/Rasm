@@ -3,9 +3,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "data/parameters/parameter.h"
 #include "graphics/scheduling/pace.h"
 #include "graphics/scheduling/queue.h"
-#include "graphics/shading/parameter.h"
 #ifdef __OBJC__
 #import <Metal/Metal.h>
 #endif

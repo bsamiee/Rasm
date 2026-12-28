@@ -1,8 +1,8 @@
 #pragma once
 
 #include "air.h"
-#include "graphics/shading/parameter.h"
-#include "graphics/shading/primitives.h"
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -2,6 +2,7 @@ public import Foundation
 internal import MaterialsLayout
 @unsafe @preconcurrency internal import Metal
 internal import OrderedCollections
+internal import ParametersLayout
 public import Rendering
 public import ShadingLayout
 

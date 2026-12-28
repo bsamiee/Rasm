@@ -7,10 +7,10 @@
 #import <Metal/Metal.h>
 #endif
 
+#include "data/parameters/parameter.h"
 #include "graphics/scheduling/pace.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/queue.h"
-#include "graphics/shading/parameter.h"
 
 #ifdef __cplusplus
 extern "C" {

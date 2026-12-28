@@ -19,13 +19,13 @@
 #include <utility>
 #include <vector>
 
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 #include "drawings.hxx"
 #include "graphics/scheduling/limits.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/shading/fields/paths.h"
-#include "graphics/shading/parameter.h"
 #include "graphics/shading/random/hash.h"
-#include "graphics/shading/vectors.h"
 #include "graphics/shading/vectors.hxx"
 #include "paths.h"
 

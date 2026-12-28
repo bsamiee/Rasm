@@ -6,6 +6,7 @@ internal import ImagingLayout
 internal import Interface
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
+internal import ParametersLayout
 public import Rendering
 public import ShadingLayout
 public import SimulationLayout

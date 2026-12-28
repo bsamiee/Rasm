@@ -12,9 +12,9 @@ target_interface(${PROJECT_NAME})
 target_limits(${PROJECT_NAME})
 target_link_libraries(
     ${PROJECT_NAME}
-    PRIVATE rasm-effects rasm-imaging rasm-outcomes rasm-scheduling rasm-shading
+    PRIVATE rasm-effects rasm-imaging rasm-outcomes rasm-parameters rasm-scheduling rasm-shading
 )
 target_exports(${PROJECT_NAME} simulation_)
 target_frameworks(${PROJECT_NAME} PRIVATE Foundation Metal)
 target_metallib(${PROJECT_NAME} KERNELS ${PROJECT_NAME} rasm-scheduling-abi SOURCES ../imaging/potentials/multigrid.metal INCLUDE_TARGETS rasm-imaging)
-target_listing(${PROJECT_NAME} FROM graphics/effects)
+target_listing(${PROJECT_NAME} FROM graphics/effects graphics/shading)

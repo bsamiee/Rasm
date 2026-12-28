@@ -1,5 +1,6 @@
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
+public import ParametersLayout
 internal import Rendering
 public import ShadingLayout
 public import VectorLayout

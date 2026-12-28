@@ -6,10 +6,10 @@ public import Effects
 internal import EffectsLayout
 internal import Interface
 internal import MemberwiseInit
+internal import ParametersLayout
 internal import Processes
 internal import QuartzCore
 internal import Rendering
-internal import ShadingLayout
 internal import SwiftUI
 internal import Tagged
 internal import WindowServer

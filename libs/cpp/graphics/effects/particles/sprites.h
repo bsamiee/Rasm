@@ -4,12 +4,12 @@
 #include <stddef.h>
 #endif
 
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 #include "graphics/effects/exposure.h"
 #include "graphics/effects/volumes/froxels.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/shading/camera.h"
-#include "graphics/shading/parameter.h"
-#include "graphics/shading/primitives.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

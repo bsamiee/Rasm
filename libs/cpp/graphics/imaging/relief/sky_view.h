@@ -1,7 +1,7 @@
 #pragma once
 
+#include "data/parameters/parameter.h"
 #include "domain.h"
-#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------

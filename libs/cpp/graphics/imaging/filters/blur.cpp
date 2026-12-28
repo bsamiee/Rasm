@@ -11,12 +11,12 @@
 #include <vector>
 
 #include "blur.hxx"
+#include "data/parameters/vectors.h"
 #include "downsampling.hxx"
 #include "graphics/imaging/camera/lens.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/motion.h"
-#include "graphics/shading/primitives.h"
 
 namespace graphics::imaging {
 

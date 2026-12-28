@@ -3,6 +3,7 @@ internal import Encoding
 internal import Imaging
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
+public import ParametersLayout
 public import Rendering
 public import ShadingLayout
 internal import simd

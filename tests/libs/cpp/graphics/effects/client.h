@@ -1,6 +1,6 @@
 #pragma once
 
-#include "graphics/shading/primitives.h"
+#include "data/parameters/vectors.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

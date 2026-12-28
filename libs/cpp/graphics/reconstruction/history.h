@@ -1,10 +1,10 @@
 #pragma once
 
 #include "accumulation.h"
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/motion.h"
-#include "graphics/shading/parameter.h"
-#include "graphics/shading/primitives.h"
 
 #ifndef __METAL_VERSION__
 #include "graphics/scheduling/plan.h"

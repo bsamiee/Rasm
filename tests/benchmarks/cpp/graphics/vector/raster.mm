@@ -19,10 +19,10 @@
 
 #include "bench/results.hxx"
 #include "bench/runner.hxx"
+#include "data/parameters/vectors.h"
 #include "graphics/scheduling/queue.h"
 #include "graphics/session/session.h"
 #include "graphics/shading/color/blending.h"
-#include "graphics/shading/primitives.h"
 #include "graphics/vector/drawings.h"
 #include "graphics/vector/paints.h"
 #include "graphics/vector/paths.h"

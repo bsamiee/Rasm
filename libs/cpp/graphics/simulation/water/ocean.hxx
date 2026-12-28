@@ -1,8 +1,8 @@
 #pragma once
 
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 #include "graphics/effects/water/surface.h"
-#include "graphics/shading/parameter.h"
-#include "graphics/shading/primitives.h"
 #include "ocean.h"
 
 #ifndef __METAL_VERSION__

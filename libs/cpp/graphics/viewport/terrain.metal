@@ -1,5 +1,6 @@
 #include <metal_stdlib>
 
+#include "data/parameters/vectors.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"

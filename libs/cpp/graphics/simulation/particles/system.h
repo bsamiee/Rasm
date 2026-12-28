@@ -1,7 +1,7 @@
 #pragma once
 
+#include "data/parameters/parameter.h"
 #include "graphics/scheduling/queue.h"
-#include "graphics/shading/parameter.h"
 #include "graphics/simulation/domain.h"
 #include "graphics/simulation/world.h"
 #include "solver.h"

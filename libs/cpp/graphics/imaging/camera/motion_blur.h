@@ -1,10 +1,11 @@
 #pragma once
 
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 #include "exposure.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/motion.h"
-#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 

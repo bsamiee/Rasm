@@ -106,7 +106,7 @@ class NativeBuildHook(BuildHookInterface[BuilderConfig]):
         self._scratch = TemporaryDirectory()
         listing = Path(self._scratch.name, name)
         environment = {**os.environ, "LISTING_EXPORTS": " ".join(self.config.get("exports", ()))}
-        subprocess.run((include / "graphics/shading/listing/listing.sh", listing, include, *self.config["headers"]), check=True, env=environment)
+        subprocess.run((include / "data/parameters/listing/listing.sh", listing, include, *self.config["headers"]), check=True, env=environment)
         return {str(listing): self._placed(name)}
 
 

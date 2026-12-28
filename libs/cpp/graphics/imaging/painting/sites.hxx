@@ -1,8 +1,9 @@
 #pragma once
 
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 #include "graphics/imaging/analysis/stripes.h"
 #include "graphics/imaging/analysis/stripes.hxx"
-#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/iteration.h"

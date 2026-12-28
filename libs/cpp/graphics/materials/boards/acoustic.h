@@ -1,5 +1,7 @@
 #pragma once
 
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 #include "graphics/materials/aggregates/embedded_fibers.h"
 #include "graphics/materials/aggregates/marks.h"
 #include "graphics/materials/aggregates/matrix.h"
@@ -7,7 +9,6 @@
 #include "graphics/materials/layouts/units.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/constituents.h"
-#include "graphics/shading/parameter.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"

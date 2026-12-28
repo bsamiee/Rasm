@@ -5,8 +5,8 @@ internal import EffectsLayout
 internal import Encoding
 internal import Foundation
 internal import MemberwiseInit
+internal import ParametersLayout
 public import Rendering
-internal import ShadingLayout
 internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------

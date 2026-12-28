@@ -1,7 +1,8 @@
 #pragma once
 
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 #include "graphics/shading/fields/evaluation.h"
-#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/simulation/domain.h"
 #include "neighbors.h"

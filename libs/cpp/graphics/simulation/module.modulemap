@@ -1,5 +1,6 @@
 module SimulationLayout {
     use EffectsLayout
+    use ParametersLayout
     use SchedulingLayout
     use ShadingLayout
     umbrella "."

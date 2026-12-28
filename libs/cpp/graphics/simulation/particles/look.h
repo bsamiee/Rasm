@@ -1,11 +1,11 @@
 #pragma once
 
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 #include "graphics/effects/particles/sprites.h"
 #include "graphics/effects/volumes/froxels.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/light/transport.h"
-#include "graphics/shading/parameter.h"
-#include "graphics/shading/primitives.h"
 #include "graphics/simulation/domain.h"
 #include "state.h"
 #ifndef __METAL_VERSION__

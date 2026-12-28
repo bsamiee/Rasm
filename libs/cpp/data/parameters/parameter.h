@@ -1,7 +1,8 @@
 #pragma once
 
-#include "primitives.h" // IWYU pragma: export
-#ifndef __METAL_VERSION__
+#ifdef __METAL_VERSION__
+#include <metal_stdlib>
+#else
 #include <stdint.h>
 #ifdef __cplusplus
 #include <cmath> // IWYU pragma: export

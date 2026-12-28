@@ -16,13 +16,13 @@
 #include "chains.hxx"
 #include "contours.hxx"
 #include "data/outcomes/borrowed.hxx"
+#include "data/parameters/vectors.h"
 #include "graphics/scheduling/limits.hxx"
 #include "graphics/scheduling/ordering.h"
 #include "graphics/scheduling/ordering.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/kernel.h"
-#include "graphics/shading/vectors.h"
 #include "paths.h"
 
 #pragma clang assume_nonnull begin

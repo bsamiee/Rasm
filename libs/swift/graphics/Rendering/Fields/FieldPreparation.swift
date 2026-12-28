@@ -3,6 +3,7 @@ internal import Foundation
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 internal import OrderedCollections
+internal import ParametersLayout
 public import ShadingLayout
 internal import Synchronization
 internal import simd

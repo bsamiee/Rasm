@@ -3,6 +3,7 @@ internal import EffectsLayout
 internal import Encoding
 public import Foundation
 internal import MemberwiseInit
+internal import ParametersLayout
 internal import Rendering
 public import ShadingLayout
 public import SwiftUI

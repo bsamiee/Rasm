@@ -1,6 +1,6 @@
 #pragma once
 
-#include "graphics/shading/parameter.h"
+#include "data/parameters/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "structure_tensor.h"
 #ifndef __METAL_VERSION__

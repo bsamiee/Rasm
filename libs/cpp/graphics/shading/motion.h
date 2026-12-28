@@ -1,6 +1,7 @@
 #pragma once
 
-#include "parameter.h"
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 #include "primitives.h"
 #include "textures.h"
 #ifdef __METAL_VERSION__

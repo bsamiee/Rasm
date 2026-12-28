@@ -4,9 +4,9 @@ internal import EffectsLayout
 internal import Fixtures
 internal import Imaging
 @unsafe @preconcurrency internal import Metal
+internal import ParametersLayout
 internal import ReconstructionLayout
 internal import Rendering
-internal import ShadingLayout
 internal import Vector
 internal import VectorLayout
 internal import Viewport

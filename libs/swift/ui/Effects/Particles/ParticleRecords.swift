@@ -2,8 +2,8 @@ internal import Darwin
 internal import Encoding
 internal import Imaging
 internal import Interface
+internal import ParametersLayout
 public import Rendering
-internal import ShadingLayout
 public import SimulationLayout
 public import SwiftUI
 

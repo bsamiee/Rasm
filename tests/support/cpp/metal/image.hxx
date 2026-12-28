@@ -23,7 +23,7 @@
 #include "data/outcomes/overloaded.hxx"
 
 extern "C" {
-#include "graphics/shading/parameter.h"
+#include "data/parameters/parameter.h"
 #include "graphics/shading/primitives.h"
 }
 

@@ -12,12 +12,12 @@
 #include <utility>
 #include <vector>
 
+#include "data/parameters/vectors.h"
 #include "geometry/meshes/atlas.h"
 #include "geometry/meshes/body.h"
 #include "geometry/meshes/drainage.h"
 #include "geometry/meshes/lines.h"
 #include "geometry/meshes/scene.h"
-#include "graphics/shading/primitives.h"
 
 namespace test::meshes {
 

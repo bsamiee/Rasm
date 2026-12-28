@@ -4,6 +4,7 @@ internal import Effects
 internal import EffectsLayout
 internal import Fixtures
 @unsafe @preconcurrency internal import Metal
+internal import ParametersLayout
 internal import Rendering
 internal import ShadingLayout
 internal import SimulationLayout

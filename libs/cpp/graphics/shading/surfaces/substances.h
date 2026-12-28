@@ -1,9 +1,10 @@
 #pragma once
 
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/light/media.h"
-#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------

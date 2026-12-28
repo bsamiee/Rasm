@@ -3,9 +3,9 @@
 #include <stddef.h>
 
 #include "bake.h"
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 #include "design.h"
-#include "graphics/shading/parameter.h"
-#include "graphics/shading/primitives.h"
 #include "layouts/unit_list.h"
 #include "library.h"
 

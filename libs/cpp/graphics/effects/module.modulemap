@@ -1,6 +1,7 @@
 module EffectsLayout {
     use ChartsLayout
     use ImagingLayout
+    use ParametersLayout
     use ReconstructionLayout
     use SchedulingLayout
     use ShadingLayout

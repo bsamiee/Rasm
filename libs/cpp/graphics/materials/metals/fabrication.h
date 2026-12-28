@@ -1,6 +1,7 @@
 #pragma once
 
 #include "alloys.h"
+#include "data/parameters/vectors.h"
 #include "graphics/materials/aggregates/marks.h"
 #include "graphics/materials/fibers/interlacing.h"
 #include "graphics/materials/stage.h"

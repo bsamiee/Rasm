@@ -1,8 +1,8 @@
 #pragma once
 
+#include "data/parameters/parameter.h"
 #include "graphics/imaging/relief/regions.h"
 #include "graphics/shading/fields/paths.h"
-#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "unit_list.h"
 

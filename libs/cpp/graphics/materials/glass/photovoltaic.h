@@ -1,5 +1,7 @@
 #pragma once
 
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 #include "graphics/materials/layouts/units.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/constituents.h"
@@ -7,7 +9,6 @@
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/star_crack.h"
-#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------

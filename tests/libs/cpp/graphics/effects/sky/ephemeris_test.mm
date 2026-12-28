@@ -4,8 +4,8 @@
 #include <cmath>
 #include <numbers>
 
+#include "data/parameters/vectors.h"
 #include "graphics/effects/sky/ephemeris.h"
-#include "graphics/shading/primitives.h"
 
 namespace effects {
 

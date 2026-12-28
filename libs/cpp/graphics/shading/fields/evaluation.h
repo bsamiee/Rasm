@@ -1,12 +1,12 @@
 #pragma once
 
 #include "control.h"
+#include "data/parameters/parameter.h"
 #include "field.h"
 #include "graphics/shading/fields/ornament.h"
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/fields/pictures.h"
 #include "graphics/shading/fields/shapes.h"
-#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "noise.h"
 #include "scatter.h"

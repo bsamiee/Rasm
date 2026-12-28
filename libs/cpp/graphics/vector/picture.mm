@@ -20,6 +20,7 @@
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/traversal.hxx"
+#include "data/parameters/parameter.h"
 #include "drawings.h"
 #include "drawings.hxx"
 #include "graphics/scheduling/outcome.hxx"
@@ -27,7 +28,6 @@
 #include "graphics/scheduling/queue.h"
 #include "graphics/scheduling/queue.hxx"
 #include "graphics/scheduling/transients.hxx"
-#include "graphics/shading/parameter.h"
 
 #pragma clang assume_nonnull begin
 

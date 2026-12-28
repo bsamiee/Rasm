@@ -1,10 +1,11 @@
 #pragma once
 
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/crystals.h"
 #include "graphics/materials/structure/layering.h"
-#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "rock.h"
 

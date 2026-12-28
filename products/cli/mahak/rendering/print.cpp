@@ -21,6 +21,7 @@
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/traversal.hxx"
+#include "data/parameters/vectors.h"
 #include "graphics/emulation/image.hxx"
 #include "graphics/emulation/kernel.hxx"
 #include "graphics/emulation/plans.hxx"
@@ -29,7 +30,6 @@
 #include "graphics/imaging/print/proof.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
-#include "graphics/shading/primitives.h"
 
 using data::outcomes::borrowed;
 using data::outcomes::each;

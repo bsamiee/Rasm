@@ -1,6 +1,7 @@
 #pragma once
 
 #include "chipping.h"
+#include "data/parameters/vectors.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/layering.h"

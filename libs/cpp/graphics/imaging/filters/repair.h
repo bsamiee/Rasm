@@ -1,9 +1,9 @@
 #pragma once
 
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/motion.h"
-#include "graphics/shading/parameter.h"
-#include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 #include "restoration.h"
 

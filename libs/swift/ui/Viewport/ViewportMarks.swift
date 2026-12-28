@@ -1,5 +1,6 @@
 internal import Effects
 @unsafe @preconcurrency public import Metal
+internal import ParametersLayout
 public import Rendering
 public import ShadingLayout
 public import SwiftUI

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 #include "fire.h"
 #include "froxels.h"
 #include "graphics/effects/billows.h"
@@ -10,7 +12,6 @@
 #include "graphics/shading/light/media.h"
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/light/transport.h"
-#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/visibility.h"

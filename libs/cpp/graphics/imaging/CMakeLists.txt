@@ -16,4 +16,4 @@ target_sources(
     ${PROJECT_NAME}
     PUBLIC FILE_SET HEADERS FILES analysis/pyramids.hxx analysis/scores.hxx filters/distance_transform.hxx filters/downsampling.hxx potentials/multigrid.hxx
 )
-target_link_libraries(${PROJECT_NAME} PUBLIC rasm-scheduling-abi rasm-shading PRIVATE rasm-outcomes)
+target_link_libraries(${PROJECT_NAME} PUBLIC rasm-parameters rasm-scheduling-abi rasm-shading PRIVATE rasm-outcomes)

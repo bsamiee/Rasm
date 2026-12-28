@@ -1,6 +1,6 @@
 #pragma once
 
-#include "graphics/shading/parameter.h"
+#include "data/parameters/parameter.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

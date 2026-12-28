@@ -4,6 +4,7 @@ internal import Encoding
 package import Foundation
 public import ImagingLayout
 @unsafe @preconcurrency internal import Metal
+internal import ParametersLayout
 public import Rendering
 public import ShadingLayout
 internal import simd

@@ -5,6 +5,7 @@ internal import CoreGraphics
 public import Interface
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
+internal import ParametersLayout
 public import Rendering
 public import ShadingLayout
 public import Vector

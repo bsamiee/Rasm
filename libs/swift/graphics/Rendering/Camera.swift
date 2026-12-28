@@ -1,6 +1,7 @@
 internal import Darwin
 internal import MemberwiseInit
 @unsafe @preconcurrency package import Metal
+internal import ParametersLayout
 public import ShadingLayout
 public import simd
 

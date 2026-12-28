@@ -1,10 +1,10 @@
 #pragma once
 
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 #include "graphics/imaging/print/sheet_light.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/paper.h"
-#include "graphics/shading/parameter.h"
-#include "graphics/shading/primitives.h"
 #include "graphics/shading/surfaces/substances.h"
 #ifndef __METAL_VERSION__
 #include "graphics/scheduling/plan.h"

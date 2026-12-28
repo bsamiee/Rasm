@@ -1,6 +1,7 @@
 #pragma once
 
-#include "graphics/shading/parameter.h" // IWYU pragma: export
+#include "data/parameters/parameter.h" // IWYU pragma: export
+#include "data/parameters/vectors.h"
 #include "graphics/shading/primitives.h"
 #include "slots.h" // IWYU pragma: export
 #ifdef __METAL_VERSION__

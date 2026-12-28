@@ -1,6 +1,7 @@
 #pragma once
 
-#include "parameter.h"
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 #include "primitives.h"
 
 // --- [VALUES] --------------------------------------------------------------------------

@@ -1,8 +1,8 @@
 internal import Effects
 public import EffectsLayout
 @unsafe @preconcurrency public import Metal
+internal import ParametersLayout
 public import Rendering
-internal import ShadingLayout
 public import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------

@@ -41,7 +41,7 @@ class Shaders(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def channels(self) -> Outcome[bytes]:
         """Listing of the properties a texel holds."""
-        return self.listed(Path("/dev/stdout"), self.materials / "texel.h", self.folder / "graphics/shading/surfaces")
+        return self.listed(Path("/dev/stdout"), self.materials / "texel.h", self.folder / "graphics/shading")
 
     @cached_property
     def kernels(self) -> Mapping[str, Path]:
@@ -70,7 +70,7 @@ class Shaders(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def listed(self, out: Path, *headers: Path) -> Outcome[bytes]:
         """Lists the records some headers state, or the presets beside them as constants."""
-        return self.run("bash", self.folder / "graphics/shading/listing/listing.sh", out, ".", *headers)
+        return self.run("bash", self.folder / "data/parameters/listing/listing.sh", out, ".", *headers)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

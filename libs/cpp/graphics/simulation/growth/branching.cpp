@@ -24,12 +24,11 @@
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/traversal.hxx"
+#include "data/parameters/vectors.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/fields/paths.h"
-#include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
-#include "graphics/shading/vectors.h"
 #include "graphics/simulation/domain.hxx"
 
 namespace graphics::simulation {

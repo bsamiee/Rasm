@@ -1,5 +1,7 @@
 #pragma once
 
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 #include "deposits.h"
 #include "fronts.h"
 #include "graphics/materials/stage.h"
@@ -8,7 +10,6 @@
 #include "graphics/materials/structure/solids.h"
 #include "graphics/materials/tooling/impressions.h"
 #include "graphics/shading/fields/field.h"
-#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 // --- [VALUES] --------------------------------------------------------------------------

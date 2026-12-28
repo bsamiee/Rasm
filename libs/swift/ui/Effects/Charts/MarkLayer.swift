@@ -1,8 +1,8 @@
 public import ChartsLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
+internal import ParametersLayout
 public import Rendering
-internal import ShadingLayout
 public import SwiftUI
 internal import simd
 

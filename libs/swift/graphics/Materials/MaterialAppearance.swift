@@ -5,6 +5,7 @@ public import Imaging
 public import ImagingLayout
 public import MaterialsLayout
 internal import MemberwiseInit
+internal import ParametersLayout
 public import Rendering
 internal import ShadingLayout
 

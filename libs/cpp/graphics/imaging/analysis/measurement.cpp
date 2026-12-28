@@ -17,6 +17,7 @@
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/traversal.hxx"
+#include "data/parameters/vectors.h"
 #include "graphics/imaging/color/measures.h"
 #include "graphics/imaging/pixel_format.h"
 #include "graphics/scheduling/plan.h"

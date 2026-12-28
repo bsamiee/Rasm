@@ -2,6 +2,7 @@ public import CoreGraphics
 internal import EffectsLayout
 internal import Foundation
 @unsafe @preconcurrency internal import Metal
+internal import ParametersLayout
 public import Rendering
 public import ShadingLayout
 public import SwiftUI

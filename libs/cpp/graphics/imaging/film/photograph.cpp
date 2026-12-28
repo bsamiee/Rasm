@@ -17,6 +17,7 @@
 #include "burn.h"
 #include "damage.h"
 #include "data/outcomes/borrowed.hxx"
+#include "data/parameters/vectors.h"
 #include "emulsions.h"
 #include "frame.h"
 #include "grain.h"
@@ -24,7 +25,6 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/kernel.h"
-#include "graphics/shading/primitives.h"
 #include "light_leaks.h"
 #include "stocks.h"
 

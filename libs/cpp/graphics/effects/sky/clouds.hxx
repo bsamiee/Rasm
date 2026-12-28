@@ -2,8 +2,9 @@
 
 #include "air.h"
 #include "clouds.h"
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 #include "graphics/effects/billows.h"
-#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "picture.h"
 #ifdef __METAL_VERSION__

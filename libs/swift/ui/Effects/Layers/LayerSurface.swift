@@ -2,6 +2,7 @@ public import CoreGraphics
 public import EffectsLayout
 internal import Encoding
 internal import MemberwiseInit
+internal import ParametersLayout
 internal import Rendering
 public import ShadingLayout
 internal import SwiftUI

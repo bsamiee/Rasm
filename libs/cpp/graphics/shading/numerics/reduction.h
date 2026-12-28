@@ -1,7 +1,7 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/parameter.h"
+#include "data/parameters/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "iteration.h"
 

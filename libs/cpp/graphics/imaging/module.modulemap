@@ -1,4 +1,5 @@
 module ImagingLayout {
+    use ParametersLayout
     use SchedulingLayout
     use ShadingLayout
     umbrella "."

@@ -18,7 +18,7 @@
 #include <utility>
 #include <vector>
 
-#include "graphics/shading/parameter.h"
+#include "data/parameters/parameter.h"
 #include "paints.hxx"
 #include "rhino/enumerations.hxx"
 #include "rhino/viewport/passes.hxx"

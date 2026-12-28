@@ -18,8 +18,9 @@
 #include <tuple>
 #include <vector>
 
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 #include "graphics/shading/dispatch.hxx"
-#include "graphics/shading/parameter.h"
 #include "testing/tolerance.hxx"
 
 extern "C" {

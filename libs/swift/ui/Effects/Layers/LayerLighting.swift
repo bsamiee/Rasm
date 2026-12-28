@@ -4,6 +4,7 @@ internal import EffectsLayout
 internal import Foundation
 internal import Interface
 internal import MemberwiseInit
+internal import ParametersLayout
 public import Rendering
 public import ShadingLayout
 public import SwiftUI

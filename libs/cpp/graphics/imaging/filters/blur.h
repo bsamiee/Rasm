@@ -1,11 +1,12 @@
 #pragma once
 
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 #include "downsampling.h"
 #include "graphics/imaging/camera/exposure.h"
 #include "graphics/imaging/camera/lens.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/motion.h"
-#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__

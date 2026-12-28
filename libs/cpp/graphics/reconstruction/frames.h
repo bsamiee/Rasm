@@ -2,11 +2,11 @@
 
 #include <stdint.h>
 
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 #include "graphics/scheduling/queue.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/motion.h"
-#include "graphics/shading/parameter.h"
-#include "graphics/shading/primitives.h"
 #include "history.h"
 #ifdef __OBJC__
 #import <Metal/Metal.h>

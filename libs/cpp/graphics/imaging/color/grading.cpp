@@ -11,7 +11,7 @@
 #include <span>
 #include <vector>
 
-#include "graphics/shading/primitives.h"
+#include "data/parameters/vectors.h"
 
 #pragma clang assume_nonnull begin
 

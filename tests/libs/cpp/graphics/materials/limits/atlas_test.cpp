@@ -6,10 +6,10 @@
 #include <memory>
 #include <utility>
 
+#include "data/parameters/vectors.h"
 #include "geometry/meshes/atlas.h"
 #include "geometry/meshes/body.h"
 #include "geometry/meshes/scene.h"
-#include "graphics/shading/primitives.h"
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

@@ -1,8 +1,8 @@
 #pragma once
 
+#include "data/parameters/parameter.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/kernel.h"
-#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "step_arguments.h"
 

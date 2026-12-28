@@ -1,5 +1,7 @@
 #pragma once
 
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 #include "graphics/materials/aggregates/marks.h"
 #include "graphics/materials/aggregates/packing.h"
 #include "graphics/materials/fibers/strands.h"
@@ -9,7 +11,6 @@
 #include "graphics/materials/structure/solids.h"
 #include "graphics/materials/textiles/weave.h"
 #include "graphics/materials/textiles/yarn.h"
-#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__

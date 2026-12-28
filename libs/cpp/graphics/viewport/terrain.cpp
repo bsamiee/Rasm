@@ -10,13 +10,13 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hxx"
+#include "data/parameters/vectors.h"
 #include "graphics/imaging/analysis/pyramids.h"
 #include "graphics/imaging/analysis/pyramids.hxx"
 #include "graphics/scheduling/limits.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/camera.h"
-#include "graphics/shading/vectors.h"
 #include "plans.h"
 #include "view.h"
 #include "visibility.h"

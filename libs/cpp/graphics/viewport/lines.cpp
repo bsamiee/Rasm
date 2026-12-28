@@ -17,13 +17,13 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hxx"
+#include "data/parameters/vectors.h"
 #include "graphics/scheduling/limits.hxx"
 #include "graphics/scheduling/ordering.h"
 #include "graphics/scheduling/ordering.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/camera.h"
-#include "graphics/shading/vectors.h"
 #include "graphics/vector/chains.hxx"
 #include "graphics/vector/paths.h"
 #include "graphics/vector/ribbons.h"

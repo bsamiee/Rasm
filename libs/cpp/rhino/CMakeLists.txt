@@ -19,7 +19,7 @@ target_interface(${PROJECT_NAME}-objects)
 target_link_libraries(
     ${PROJECT_NAME}-objects
     PUBLIC rasm-outcomes rhino_sdk_cpp::RhCore Boost::scope magic_enum::magic_enum unordered_dense::unordered_dense
-    PRIVATE "$<COMPILE_ONLY:rasm-materials>" rasm-imaging rasm-scheduling rasm-shading rasm-vector rhino_sdk_cpp::RhCommon rhino_sdk_cpp::RhMaterialEditor
+    PRIVATE "$<COMPILE_ONLY:rasm-materials>" rasm-imaging rasm-parameters rasm-scheduling rasm-shading rasm-vector rhino_sdk_cpp::RhCommon rhino_sdk_cpp::RhMaterialEditor
 )
 target_frameworks(
     ${PROJECT_NAME}-objects

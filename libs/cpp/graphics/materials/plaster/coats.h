@@ -1,5 +1,6 @@
 #pragma once
 
+#include "data/parameters/parameter.h"
 #include "graphics/materials/aggregates/embedded_fibers.h"
 #include "graphics/materials/aggregates/packing.h"
 #include "graphics/materials/breakage/detachment.h"
@@ -10,7 +11,6 @@
 #include "graphics/materials/tooling/application.h"
 #include "graphics/materials/tooling/tool_marks.h"
 #include "graphics/shading/fields/field.h"
-#include "graphics/shading/parameter.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"

@@ -1,9 +1,9 @@
 #pragma once
 
 #include "air.h"
+#include "data/parameters/parameter.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/parameter.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/light/transport.h"
 #include "graphics/shading/textures.h"

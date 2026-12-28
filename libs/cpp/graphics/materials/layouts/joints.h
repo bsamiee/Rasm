@@ -1,5 +1,6 @@
 #pragma once
 
+#include "data/parameters/vectors.h"
 #include "graphics/materials/aggregates/packing.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/primitives.h"

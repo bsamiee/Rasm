@@ -2,6 +2,7 @@ public import CoreGraphics
 public import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
+internal import ParametersLayout
 public import Rendering
 public import ShadingLayout
 internal import simd

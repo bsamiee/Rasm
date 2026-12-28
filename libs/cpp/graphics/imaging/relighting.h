@@ -1,9 +1,10 @@
 #pragma once
 
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/light/rigs.h"
 #include "graphics/shading/light/sources.h"
-#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__

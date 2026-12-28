@@ -1,5 +1,7 @@
 #pragma once
 
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 #include "graphics/materials/breakage/detachment.h"
 #include "graphics/materials/layouts/unit_finish.h"
 #include "graphics/materials/metals/alloys.h"
@@ -7,7 +9,6 @@
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/materials/tooling/embossing.h"
-#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "pane.h"
 

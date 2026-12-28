@@ -1,10 +1,11 @@
 #pragma once
 
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 #include "graphics/imaging/film/damage.h"
 #include "graphics/imaging/film/frame.h"
 #include "graphics/imaging/film/grain.h"
 #include "graphics/imaging/film/light_leaks.h"
-#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
 #include "graphics/effects/effect.h"

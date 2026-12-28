@@ -5,12 +5,12 @@
 
 #include "burn.h"
 #include "damage.h"
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 #include "emulsions.h"
 #include "frame.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/shading/kernel.h"
-#include "graphics/shading/parameter.h"
-#include "graphics/shading/primitives.h"
 #include "light_leaks.h"
 
 #ifdef __cplusplus

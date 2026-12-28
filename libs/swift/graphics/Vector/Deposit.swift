@@ -1,8 +1,8 @@
 internal import Imaging
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
+public import ParametersLayout
 public import Rendering
-public import ShadingLayout
 public import VectorLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------

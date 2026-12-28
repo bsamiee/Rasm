@@ -7,9 +7,10 @@
 #include <stdint.h>
 #endif
 
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 #include "forms.h"
 #include "graphics/shading/light/sources.h"
-#include "graphics/shading/parameter.h"
 #include "graphics/shading/surfaces/properties.h"
 #include "regions.h"
 #include "styles.h"

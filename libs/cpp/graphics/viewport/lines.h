@@ -6,8 +6,8 @@
 #include <stdint.h>
 #endif
 
-#include "graphics/shading/parameter.h"
-#include "graphics/shading/primitives.h"
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 #include "graphics/vector/ribbons.h"
 #include "model.h"
 #include "view.h"

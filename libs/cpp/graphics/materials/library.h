@@ -2,10 +2,10 @@
 
 #include <stddef.h>
 
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 #include "graphics/scheduling/queue.h"
 #include "graphics/shading/fields/control.h"
-#include "graphics/shading/parameter.h"
-#include "graphics/shading/primitives.h"
 #include "stage.h"
 #include "texel.h"
 

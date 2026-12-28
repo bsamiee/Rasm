@@ -1,6 +1,6 @@
 #pragma once
 
-#include "graphics/shading/parameter.h"
+#include "data/parameters/parameter.h"
 
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>

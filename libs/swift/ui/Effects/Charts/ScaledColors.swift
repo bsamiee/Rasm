@@ -5,6 +5,7 @@ internal import Encoding
 internal import Foundation
 internal import ImagingLayout
 internal import MemberwiseInit
+internal import ParametersLayout
 public import Rendering
 public import ShadingLayout
 

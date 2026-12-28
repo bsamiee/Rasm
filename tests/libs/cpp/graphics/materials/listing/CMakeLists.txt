@@ -8,7 +8,7 @@ function(document_test name presets want)
     file(CONFIGURE OUTPUT "${folder}/specimen.json" CONTENT "{\"specimen_ground\": ${presets}}\n" @ONLY)
     add_test(
         NAME "${PROJECT_NAME}::${name}"
-        COMMAND "${script_shell}" "${native_include_root}/graphics/shading/listing/listing.sh" /dev/stdout "${native_include_root}" "${folder}"
+        COMMAND "${script_shell}" "${native_include_root}/data/parameters/listing/listing.sh" /dev/stdout "${native_include_root}" "${folder}"
     )
     set_tests_properties("${PROJECT_NAME}::${name}" PROPERTIES PASS_REGULAR_EXPRESSION "${want}" TIMEOUT 20)
 endfunction()

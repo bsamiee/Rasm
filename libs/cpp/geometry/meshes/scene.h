@@ -4,8 +4,8 @@
 #include <stdint.h>
 
 #include "body.h" // IWYU pragma: export
-#include "graphics/shading/parameter.h"
-#include "graphics/shading/primitives.h"
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 
 #ifdef __cplusplus
 extern "C" {

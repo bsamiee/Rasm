@@ -11,11 +11,11 @@
 #include <ranges>
 #include <vector>
 
+#include "data/parameters/vectors.h"
 #include "graphics/effects/effect.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/textures.h"
-#include "graphics/shading/vectors.h"
 
 namespace graphics::effects {
 

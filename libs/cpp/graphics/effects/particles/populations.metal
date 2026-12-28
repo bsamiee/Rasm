@@ -1,11 +1,11 @@
 #include <metal_stdlib>
 
+#include "data/parameters/parameter.h"
 #include "graphics/shading/fields/evaluation.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/scatter.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
-#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"

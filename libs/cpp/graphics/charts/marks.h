@@ -1,9 +1,9 @@
 #pragma once
 
 #include "cells.h"
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 #include "frame.h"
-#include "graphics/shading/parameter.h"
-#include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/shapes.h"
 #else

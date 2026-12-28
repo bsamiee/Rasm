@@ -31,6 +31,7 @@
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/lookup.hxx"
+#include "data/parameters/vectors.h"
 #include "graphics/imaging/analysis/appearance.h"
 #include "graphics/materials/bake.h"
 #include "graphics/materials/design.h"
@@ -44,7 +45,6 @@
 #include "graphics/scheduling/pace.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 
 namespace graphics::materials {

@@ -4,9 +4,10 @@
 #include <simd/matrix_types.h>
 #endif
 
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 #include "graphics/materials/texel.h"
 #include "graphics/shading/light/sources.h"
-#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 #ifndef __METAL_VERSION__

@@ -1,5 +1,6 @@
 internal import Concurrency
 public import MaterialsLayout
+public import ParametersLayout
 public import Rendering
 public import ShadingLayout
 

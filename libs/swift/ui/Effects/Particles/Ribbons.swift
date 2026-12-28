@@ -5,6 +5,7 @@ internal import Encoding
 internal import Imaging
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
+internal import ParametersLayout
 public import Rendering
 internal import ShadingLayout
 internal import SwiftUI

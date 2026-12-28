@@ -1,8 +1,8 @@
 #pragma once
 
 #include "combustion.h"
-#include "graphics/shading/parameter.h"
-#include "graphics/shading/primitives.h"
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 #include "graphics/simulation/domain.h"
 #include "graphics/simulation/fields.h"
 #include "matter.h"

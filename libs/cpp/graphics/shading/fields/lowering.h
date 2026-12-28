@@ -1,10 +1,10 @@
 #pragma once
 
 #include "control.h"
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 #include "evaluation.h"
 #include "graphics/shading/fields/pictures.h"
-#include "graphics/shading/parameter.h"
-#include "graphics/shading/primitives.h"
 #include "preparation.h"
 
 #ifndef __METAL_VERSION__

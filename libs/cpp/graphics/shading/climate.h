@@ -1,7 +1,7 @@
 #pragma once
 
-#include "parameter.h"
-#include "primitives.h"
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 #include "weather.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------

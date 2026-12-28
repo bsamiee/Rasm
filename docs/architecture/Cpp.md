@@ -184,7 +184,7 @@ C headers declare the interface used by foreign bindings:
 
 ## [10]-[IMPORTS]
 
-Swift, C#, Python and shaders read one C declaration, so each fact stands on it once. `graphics/shading/parameter.h` declares the forms:
+Swift, C#, Python and shaders read one C declaration, so each fact stands on it once. `data/parameters/parameter.h` declares the forms:
 
 | [INDEX] | [FORM]                                                    | [STATES]                                         | [READ_AS]                                             |
 | :-----: | :-------------------------------------------------------- | :----------------------------------------------- | :---------------------------------------------------- |

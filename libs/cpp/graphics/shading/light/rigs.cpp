@@ -9,9 +9,9 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hxx"
+#include "data/parameters/vectors.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/color/spectra.h"
-#include "graphics/shading/vectors.h"
 #include "sources.h"
 
 #pragma clang assume_nonnull begin

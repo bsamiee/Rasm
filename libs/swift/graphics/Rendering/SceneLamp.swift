@@ -1,5 +1,6 @@
 internal import Encoding
 internal import MemberwiseInit
+internal import ParametersLayout
 public import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------

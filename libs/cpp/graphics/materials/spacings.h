@@ -3,10 +3,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 #include "design.h"
 #include "graphics/shading/fields/repeats.h"
-#include "graphics/shading/parameter.h"
-#include "graphics/shading/primitives.h"
 #include "library.h"
 
 #ifdef __cplusplus

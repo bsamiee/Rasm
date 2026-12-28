@@ -1,6 +1,6 @@
 module Denoising {
+    use ParametersLayout
     use SchedulingLayout
-    use ShadingLayout
     umbrella "."
     export *
 }

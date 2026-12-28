@@ -6,6 +6,7 @@ internal import MaterialsLayout
 internal import Meshes
 @unsafe @preconcurrency internal import Metal
 internal import OrderedCollections
+internal import ParametersLayout
 public import Rendering
 internal import ShadingLayout
 internal import simd

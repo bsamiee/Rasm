@@ -1,4 +1,5 @@
 module ViewportLayout {
+    use ParametersLayout
     use SchedulingLayout
     use ShadingLayout
     use VectorLayout

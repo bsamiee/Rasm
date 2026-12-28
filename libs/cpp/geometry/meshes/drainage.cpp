@@ -30,7 +30,7 @@
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
-#include "graphics/shading/primitives.h"
+#include "data/parameters/vectors.h"
 #include "lines.hxx"
 #include "scene.hxx"
 

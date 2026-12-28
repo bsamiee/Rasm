@@ -2,8 +2,8 @@ internal import Algorithms
 internal import Effects
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
+internal import ParametersLayout
 public import Rendering
-internal import ShadingLayout
 public import Vector
 public import VectorLayout
 internal import ViewportLayout

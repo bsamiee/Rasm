@@ -1,7 +1,7 @@
 #pragma once
 
+#include "data/parameters/parameter.h"
 #include "forces.h"
-#include "graphics/shading/parameter.h"
 #include "graphics/simulation/domain.h"
 #include "neighbors.h"
 #include "sources.h"

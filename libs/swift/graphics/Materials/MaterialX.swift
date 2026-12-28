@@ -2,8 +2,8 @@ internal import Foundation
 internal import Imaging
 internal import MaterialsLayout
 internal import OrderedCollections
+internal import ParametersLayout
 internal import Rendering
-internal import ShadingLayout
 
 // --- [TEXT] ----------------------------------------------------------------------------
 

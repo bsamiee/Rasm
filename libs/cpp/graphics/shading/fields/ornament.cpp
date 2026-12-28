@@ -20,8 +20,8 @@
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
+#include "data/parameters/vectors.h"
 #include "field.h"
-#include "graphics/shading/vectors.h"
 #include "graphics/shading/vectors.hxx"
 #include "symmetry.h"
 

@@ -1,5 +1,6 @@
 internal import Encoding
 public import Foundation
+package import ParametersLayout
 public import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------

@@ -25,7 +25,7 @@ Files of the C++ workspace, each the one place to edit what it owns:
 |  [15]   | `assets/sdks/rhino/rhino/cpp/`                     | Reference Windows libraries, Mac link stubs, and Xcode settings                  |
 |  [16]   | `libs/cpp/<package path>/CMakeLists.txt`           | Project, targets, and links of one package                                       |
 |  [17]   | `libs/cpp/<package path>/module.modulemap`         | Clang module of one package and the headers it leaves out                        |
-|  [19]   | `libs/cpp/graphics/shading/listing/`               | Listings and preset constants from package headers and JSON                      |
+|  [19]   | `libs/cpp/data/parameters/listing/`               | Listings and preset constants from package headers and JSON                      |
 |  [20]   | `libs/cpp/graphics/emulation/lower.cmake`          | Shader and host units for CPU execution                                          |
 |  [21]   | `tests/CMakeLists.txt`                             | Order and systems of support, suites, and benchmarks                             |
 |  [22]   | `tests/libs/cpp/<package path>/`                   | Suites of one package                                                            |

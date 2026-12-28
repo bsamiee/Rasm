@@ -1,5 +1,6 @@
 public import ImagingLayout
 @unsafe @preconcurrency public import Metal
+public import ParametersLayout
 public import ReconstructionLayout
 public import Rendering
 public import ShadingLayout

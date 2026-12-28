@@ -5,6 +5,7 @@ internal import Imaging
 internal import ImagingLayout
 internal import Interface
 internal import MemberwiseInit
+internal import ParametersLayout
 internal import Rendering
 internal import ShadingLayout
 public import SwiftUI

@@ -3,6 +3,7 @@ internal import Imaging
 public import MaterialsLayout
 @unsafe @preconcurrency public import Metal
 public import OrderedCollections
+public import ParametersLayout
 public import Rendering
 public import SchedulingLayout
 public import ShadingLayout

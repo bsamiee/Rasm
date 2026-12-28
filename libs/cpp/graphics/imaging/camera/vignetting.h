@@ -1,8 +1,9 @@
 #pragma once
 
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 #include "graphics/imaging/color/step_arguments.h"
 #include "graphics/shading/fields/shapes.h"
-#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "lens.h"
 

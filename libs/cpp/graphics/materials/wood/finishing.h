@@ -1,12 +1,13 @@
 #pragma once
 
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 #include "graphics/materials/breakage/fractures.h"
 #include "graphics/materials/fibers/strands.h"
 #include "graphics/materials/layouts/fixings.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/tooling/tool_marks.h"
 #include "graphics/materials/weathering/liquids.h"
-#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "log.h"
 #ifdef __METAL_VERSION__

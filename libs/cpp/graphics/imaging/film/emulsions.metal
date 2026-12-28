@@ -1,5 +1,6 @@
 #include <metal_stdlib>
 
+#include "data/parameters/parameter.h"
 #include "emulsions.h"
 #include "grain.h"
 #include "graphics/shading/color/spaces.h"
@@ -8,7 +9,6 @@
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/reduction.h"
-#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"

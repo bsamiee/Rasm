@@ -2,6 +2,7 @@
 
 #ifdef __METAL_VERSION__
 
+#include "data/parameters/vectors.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/sequences.h"

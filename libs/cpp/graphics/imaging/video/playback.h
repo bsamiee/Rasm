@@ -3,10 +3,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "data/parameters/parameter.h"
 #include "displays.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/shading/kernel.h"
-#include "graphics/shading/parameter.h"
 #include "signals.h"
 
 #ifdef __cplusplus

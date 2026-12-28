@@ -1,12 +1,13 @@
 #pragma once
 
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 #include "graphics/imaging/analysis/structure_tensor.h"
 #include "graphics/imaging/color/measures.h"
 #include "graphics/imaging/masks/keying.h"
 #include "graphics/imaging/masks/selection.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/kernel.h"
-#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 

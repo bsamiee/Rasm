@@ -9,7 +9,7 @@
 #include <span>
 #include <vector>
 
-#include "graphics/shading/vectors.h"
+#include "data/parameters/vectors.h"
 #include "graphics/vector/paths.h"
 
 // --- [TESTS] ---------------------------------------------------------------------------

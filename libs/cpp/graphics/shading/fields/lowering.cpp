@@ -20,11 +20,10 @@
 
 #include "control.h"
 #include "data/outcomes/borrowed.hxx"
+#include "data/parameters/vectors.h"
 #include "evaluation.h"
 #include "field.h"
 #include "graphics/shading/fields/paths.h"
-#include "graphics/shading/parameter.h"
-#include "graphics/shading/primitives.h"
 #include "members.hxx"
 #include "noise.h"
 #include "ornament.h"

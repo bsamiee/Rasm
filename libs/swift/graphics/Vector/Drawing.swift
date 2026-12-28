@@ -1,6 +1,7 @@
 internal import Algorithms
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
+public import ParametersLayout
 public import Rendering
 internal import SchedulingLayout
 public import ShadingLayout

@@ -3,6 +3,7 @@ public import Color
 public import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
+public import ParametersLayout
 public import Rendering
 public import ShadingLayout
 internal import simd

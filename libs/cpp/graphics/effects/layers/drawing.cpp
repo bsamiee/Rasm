@@ -18,6 +18,7 @@
 
 #include "body.h"
 #include "data/outcomes/borrowed.hxx"
+#include "data/parameters/vectors.h"
 #include "finishes.h"
 #include "forms.h"
 #include "graphics/effects/effect.h"
@@ -37,7 +38,6 @@
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/surfaces/tile.h"
 #include "graphics/shading/textures.h"
-#include "graphics/shading/vectors.h"
 #include "lines.h"
 #include "regions.h"
 #include "styles.h"

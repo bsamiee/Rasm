@@ -1,9 +1,10 @@
 #pragma once
 
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 #include "forms.h"
 #include "graphics/effects/transitions/scene.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "regions.h"
 

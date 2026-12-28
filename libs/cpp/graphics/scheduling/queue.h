@@ -7,7 +7,7 @@
 #import <objc/NSObject.h>
 #endif
 
-#include "graphics/shading/parameter.h"
+#include "data/parameters/parameter.h"
 
 #ifdef __cplusplus
 extern "C" {

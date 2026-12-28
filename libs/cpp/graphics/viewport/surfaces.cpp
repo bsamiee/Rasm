@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hxx"
+#include "data/parameters/vectors.h"
 #include "graphics/imaging/analysis/pyramids.h"
 #include "graphics/imaging/analysis/pyramids.hxx"
 #include "graphics/imaging/analysis/scores.hxx"
@@ -25,7 +26,6 @@
 #include "graphics/shading/camera.h"
 #include "graphics/shading/fields/strokes.h"
 #include "graphics/shading/light/sources.h"
-#include "graphics/shading/vectors.h"
 #include "graphics/shading/vectors.hxx"
 #include "graphics/shading/visibility.h"
 #include "marks.h"

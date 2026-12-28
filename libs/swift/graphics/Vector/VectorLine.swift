@@ -2,6 +2,7 @@ internal import Algorithms
 internal import CoreGraphics
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
+internal import ParametersLayout
 public import Rendering
 public import ShadingLayout
 public import VectorLayout

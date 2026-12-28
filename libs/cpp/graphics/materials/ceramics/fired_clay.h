@@ -1,6 +1,7 @@
 #pragma once
 
 #include "clay_forming.h"
+#include "data/parameters/vectors.h"
 #include "graphics/materials/aggregates/packing.h"
 #include "graphics/materials/layouts/fixings.h"
 #include "graphics/materials/layouts/units.h"

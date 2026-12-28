@@ -1,3 +1,4 @@
+#include "data/parameters/vectors.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/primitives.h"

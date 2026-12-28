@@ -10,12 +10,12 @@
 #include <numbers>
 #include <ranges>
 
+#include "data/parameters/vectors.h"
 #include "graphics/effects/presets.h"
 #include "graphics/effects/sky/air.h"
 #include "graphics/effects/sky/picture.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/light/sources.h"
-#include "graphics/shading/primitives.h"
 #include "metal/operation.hxx"
 
 namespace effects {

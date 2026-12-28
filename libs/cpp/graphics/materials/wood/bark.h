@@ -1,5 +1,6 @@
 #pragma once
 
+#include "data/parameters/vectors.h"
 #include "graphics/materials/aggregates/marks.h"
 #include "graphics/materials/aggregates/matrix.h"
 #include "graphics/materials/breakage/fractures.h"

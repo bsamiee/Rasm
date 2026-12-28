@@ -1,9 +1,10 @@
 #pragma once
 
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 #include "graphics/imaging/warping/maps.h"
 #include "graphics/imaging/warping/pixel_sort.h"
 #include "graphics/imaging/warping/resampling.h"
-#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
 #include "graphics/effects/effect.h"

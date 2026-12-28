@@ -14,7 +14,7 @@
 #include <type_traits>
 #include <vector>
 
-#include "graphics/shading/vectors.h"
+#include "data/parameters/vectors.h"
 #include "graphics/vector/contours.h"
 #include "graphics/vector/paths.h"
 #include "metal/operation.hxx"

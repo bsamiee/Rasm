@@ -16,6 +16,6 @@ target_interface(${PROJECT_NAME})
 target_exports(${PROJECT_NAME} mesh_)
 target_link_libraries(
     ${PROJECT_NAME}
-    PRIVATE Eigen3::Eigen embree rasm-outcomes rasm-shading TBB::tbb xxHash::xxhash
+    PRIVATE Eigen3::Eigen embree rasm-outcomes rasm-parameters TBB::tbb xxHash::xxhash
 )
 target_listing(${PROJECT_NAME})

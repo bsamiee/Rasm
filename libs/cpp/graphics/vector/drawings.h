@@ -1,8 +1,8 @@
 #pragma once
 
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 #include "graphics/shading/color/blending.h"
-#include "graphics/shading/parameter.h"
-#include "graphics/shading/primitives.h"
 #include "paths.h"
 
 #ifndef __METAL_VERSION__

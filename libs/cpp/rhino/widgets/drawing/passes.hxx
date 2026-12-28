@@ -12,7 +12,7 @@
 #include <span>
 #include <vector>
 
-#include "graphics/shading/primitives.h"
+#include "data/parameters/vectors.h"
 #include "graphics/vector/paints.h"
 #include "rhino/errors.hxx"
 #include "rhino/viewport/passes.hxx"

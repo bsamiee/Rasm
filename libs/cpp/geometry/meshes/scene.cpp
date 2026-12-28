@@ -37,8 +37,8 @@
 #include "data/outcomes/lookup.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
+#include "data/parameters/vectors.h"
 #include "geometry/meshes/interface_digest.h"
-#include "graphics/shading/primitives.h"
 #include "scene.hxx"
 
 namespace geometry::meshes {

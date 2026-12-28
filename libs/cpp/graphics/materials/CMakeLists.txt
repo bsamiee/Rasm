@@ -33,7 +33,7 @@ foreach(library IN LISTS libraries)
     target_link_libraries(
         ${library}
         PUBLIC rasm-meshes
-        PRIVATE cavalier-contours::cavalier-contours glaze::glaze magic_enum::magic_enum rasm-imaging rasm-outcomes rasm-scheduling-abi rasm-shading rasm-vector utf8proc::utf8proc
+        PRIVATE cavalier-contours::cavalier-contours glaze::glaze magic_enum::magic_enum rasm-imaging rasm-outcomes rasm-parameters rasm-scheduling-abi rasm-shading rasm-vector utf8proc::utf8proc
     )
     install(FILES "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${library}.json" DESTINATION "${CMAKE_INSTALL_DATADIR}/${PROJECT_NAME}")
 endforeach()
@@ -49,7 +49,7 @@ target_metal_sources(${PROJECT_NAME}-processor SOURCES ${lowered} INCLUDES "${na
 target_link_libraries(${PROJECT_NAME}-processor PRIVATE rasm-emulation-scheduling)
 interface_digest(${PROJECT_NAME}-processor)
 set(listing "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${PROJECT_NAME}-processor.json")
-package_listing("${listing}" INTERFACE_DIGEST "${interface_digest}" DIGEST "${interface_digest}" PACKAGES "${CMAKE_CURRENT_SOURCE_DIR}")
+package_listing("${listing}" INTERFACE_DIGEST "${interface_digest}" DIGEST "${interface_digest}" PACKAGES "${CMAKE_CURRENT_SOURCE_DIR}" FROM graphics/shading)
 set_source_files_properties(processor/opening.cpp PROPERTIES OBJECT_DEPENDS "${listing}" COMPILE_OPTIONS "--embed-dir=${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
 set_source_files_properties(processor/refusals.cpp PROPERTIES SKIP_LINTING ON COMPILE_OPTIONS "-Wno-unused-parameter")
 
@@ -71,6 +71,7 @@ if(TARGET rasm-scheduling)
     target_metallib(
         ${PROJECT_NAME}
         INTERFACE interface.h ${stages}
+        FROM graphics/shading
         KERNELS ${PROJECT_NAME} rasm-reconstruction rasm-scheduling-abi rasm-shading
         SOURCES ${relief}
         INCLUDE_TARGETS rasm-imaging rasm-viewport

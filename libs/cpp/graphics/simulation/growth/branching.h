@@ -2,10 +2,10 @@
 
 #include <stddef.h>
 
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/shading/fields/paths.h"
-#include "graphics/shading/parameter.h"
-#include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/simulation/domain.h"
 

@@ -1,7 +1,7 @@
 #pragma once
 
+#include "data/parameters/parameter.h"
 #include "domain.h"
-#include "graphics/shading/parameter.h"
 #ifndef __METAL_VERSION__
 #include <stddef.h>
 

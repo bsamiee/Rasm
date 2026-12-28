@@ -12,4 +12,4 @@ from rasm.textures.materials.listing import Listing
 @pytest.fixture(scope="session")
 def listing(tmp_path_factory: pytest.TempPathFactory) -> Listing:
     """List the declarations of a texel alone, as no case here needs a material."""
-    return settled(Listing.read([material_listing(tmp_path_factory.mktemp("listing") / "materials.json", "graphics/materials/texel.h")]))
+    return settled(Listing.read([material_listing(tmp_path_factory.mktemp("listing") / "materials.json", "graphics/materials/texel.h", "graphics/shading")]))

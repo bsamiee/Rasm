@@ -5,6 +5,7 @@ internal import Imaging
 public import Interface
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
+internal import ParametersLayout
 public import Rendering
 internal import SchedulingLayout
 internal import ShadingLayout

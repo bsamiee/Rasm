@@ -1,6 +1,7 @@
 internal import Foundation
 public import ImagingLayout
 @unsafe @preconcurrency public import Metal
+public import ParametersLayout
 public import Rendering
 public import ShadingLayout
 

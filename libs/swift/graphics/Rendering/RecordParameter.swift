@@ -2,7 +2,7 @@ internal import Encoding
 public import Foundation
 internal import MemberwiseInit
 public import OrderedCollections
-public import ShadingLayout
+public import ParametersLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

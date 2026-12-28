@@ -21,9 +21,9 @@
 #include <utility>
 #include <vector>
 
+#include "data/parameters/vectors.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 #include "graphics/vector/drawing.hxx"
 #include "graphics/vector/drawings.h"

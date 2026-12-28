@@ -4,9 +4,9 @@ public import CoreText
 internal import Foundation
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
+internal import ParametersLayout
 public import Rendering
 internal import SchedulingLayout
-internal import ShadingLayout
 internal import VectorLayout
 public import simd
 

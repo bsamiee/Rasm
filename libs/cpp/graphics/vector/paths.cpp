@@ -8,8 +8,8 @@
 #include <ranges>
 #include <span>
 
+#include "data/parameters/vectors.h"
 #include "drawings.hxx"
-#include "graphics/shading/vectors.h"
 #include "paths.hxx"
 
 namespace {

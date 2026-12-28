@@ -1,3 +1,4 @@
+public import ParametersLayout
 public import ShadingLayout
 internal import Synchronization
 

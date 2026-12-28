@@ -3,9 +3,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 #include "graphics/imaging/analysis/appearance.h"
-#include "graphics/shading/parameter.h"
-#include "graphics/shading/primitives.h"
 #include "library.h"
 
 #ifdef __cplusplus

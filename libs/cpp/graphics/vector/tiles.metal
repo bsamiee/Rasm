@@ -1,6 +1,7 @@
 #include <metal_stdlib>
 
 #include "coverage.hxx"
+#include "data/parameters/vectors.h"
 #include "drawings.h"
 #include "drawings.hxx"
 #include "graphics/shading/color/blending.h"

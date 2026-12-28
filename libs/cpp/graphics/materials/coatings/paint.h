@@ -1,5 +1,6 @@
 #pragma once
 
+#include "data/parameters/parameter.h"
 #include "flake_pigments.h"
 #include "graphics/materials/breakage/detachment.h"
 #include "graphics/materials/breakage/fractures.h"
@@ -8,7 +9,6 @@
 #include "graphics/materials/tooling/application.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/field.h"
-#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__

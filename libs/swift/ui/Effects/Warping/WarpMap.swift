@@ -5,6 +5,7 @@ internal import Foundation
 public import Imaging
 public import ImagingLayout
 @unsafe @preconcurrency internal import Metal
+public import ParametersLayout
 public import Rendering
 public import ShadingLayout
 internal import simd

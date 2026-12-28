@@ -1,5 +1,6 @@
 #include <metal_stdlib>
 
+#include "data/parameters/parameter.h"
 #include "distance_transform.h"
 #include "edges.h"
 #include "graphics/imaging/analysis/structure_tensor.h"
@@ -13,7 +14,6 @@
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
-#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 

@@ -2,13 +2,13 @@
 
 #include <metal_stdlib>
 
+#include "data/parameters/parameter.h"
 #include "graphics/effects/effect.h"
 #include "graphics/effects/transitions/letters.h"
 #include "graphics/effects/transitions/sheets.h"
 #include "graphics/effects/transitions/solids.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
-#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"

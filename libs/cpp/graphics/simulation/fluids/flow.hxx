@@ -1,7 +1,8 @@
 #pragma once
 
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 #include "flow.h"
-#include "graphics/shading/parameter.h"
 #include "matter.h"
 #ifdef __METAL_VERSION__
 #include "combustion.h"

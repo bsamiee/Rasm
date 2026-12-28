@@ -1,6 +1,7 @@
 module MaterialsLayout {
     use ImagingLayout
     use Meshes
+    use ParametersLayout
     use SchedulingLayout
     use ShadingLayout
     use VectorLayout

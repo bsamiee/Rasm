@@ -1,11 +1,12 @@
 #pragma once
 
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 #include "fire.h"
 #include "graphics/effects/billows.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/pictures.h"
 #include "graphics/shading/light/media.h"
-#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "lit_scene.h"
 #ifdef __METAL_VERSION__

@@ -3,9 +3,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 #include "geometry/meshes/scene.h"
-#include "graphics/shading/parameter.h"
-#include "graphics/shading/primitives.h"
 
 #ifdef __cplusplus
 extern "C" {

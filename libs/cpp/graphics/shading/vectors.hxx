@@ -2,7 +2,7 @@
 
 #include <cmath>
 
-#include "vectors.h"
+#include "data/parameters/vectors.h"
 
 namespace graphics::shading {
 

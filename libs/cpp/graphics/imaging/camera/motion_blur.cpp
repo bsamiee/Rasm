@@ -10,11 +10,11 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hxx"
+#include "data/parameters/vectors.h"
 #include "exposure.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/kernel.h"
-#include "graphics/shading/primitives.h"
 #include "motion_blur.hxx"
 
 namespace graphics::imaging {

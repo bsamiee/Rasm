@@ -11,11 +11,11 @@
 #include <numbers>
 #include <ranges>
 
+#include "data/parameters/vectors.h"
 #include "graphics/effects/volumes/lit_scene.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/light/media.h"
 #include "graphics/shading/light/sources.h"
-#include "graphics/shading/primitives.h"
 #include "metal/operation.hxx"
 
 namespace effects {

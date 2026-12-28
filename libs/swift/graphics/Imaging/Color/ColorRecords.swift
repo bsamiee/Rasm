@@ -1,6 +1,7 @@
 public import Color
 internal import Darwin
 public import ImagingLayout
+public import ParametersLayout
 internal import Rendering
 public import ShadingLayout
 public import simd

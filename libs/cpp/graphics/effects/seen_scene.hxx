@@ -11,12 +11,12 @@
 #include <optional>
 #include <ranges>
 
+#include "data/parameters/vectors.h"
 #include "graphics/imaging/analysis/pyramids.h"
 #include "graphics/imaging/analysis/pyramids.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/camera.h"
-#include "graphics/shading/primitives.h"
 #include "graphics/shading/vectors.hxx"
 
 namespace graphics::effects {

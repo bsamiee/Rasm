@@ -6,7 +6,7 @@
 #include <stdint.h> // IWYU pragma: export
 #endif
 
-#include "vectors.h" // IWYU pragma: export
+#include "data/parameters/vectors.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

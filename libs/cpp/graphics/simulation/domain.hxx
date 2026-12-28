@@ -7,11 +7,11 @@
 #include <string>
 #include <vector>
 
+#include "data/parameters/parameter.h"
 #include "domain.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/fields/pictures.h"
-#include "graphics/shading/parameter.h"
 
 namespace graphics::simulation {
 

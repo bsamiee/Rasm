@@ -16,9 +16,8 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hxx"
-#include "graphics/shading/primitives.h"
+#include "data/parameters/vectors.h"
 #include "graphics/shading/random/hash.h"
-#include "graphics/shading/vectors.h"
 #include "graphics/shading/vectors.hxx"
 
 namespace {

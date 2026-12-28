@@ -3,12 +3,12 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 #include "graphics/imaging/masks/selection.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/preparation.h"
-#include "graphics/shading/parameter.h"
-#include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 
 #ifdef __cplusplus

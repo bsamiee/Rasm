@@ -26,7 +26,7 @@ target_compile_definitions(rasm-bench-metal PRIVATE "GRAPHICS_SHADERS=\"$<TARGET
 add_library(rasm-test-metal INTERFACE)
 target_sources(rasm-test-metal INTERFACE FILE_SET HEADERS BASE_DIRS .. FILES chains.hxx compute_harness.hxx image.hxx)
 set_source_files_properties(compute_harness.hxx image.hxx PROPERTIES LANGUAGE OBJCXX)
-target_link_libraries(rasm-test-metal INTERFACE rasm-test-metal-compute rasm-test-catch2 rasm-shading)
+target_link_libraries(rasm-test-metal INTERFACE rasm-test-metal-compute rasm-test-catch2 rasm-parameters rasm-shading)
 
 add_library(rasm-test-operations INTERFACE)
 target_sources(rasm-test-operations INTERFACE FILE_SET HEADERS BASE_DIRS .. FILES operation.hxx pictures.hxx)

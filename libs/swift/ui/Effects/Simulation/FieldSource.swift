@@ -1,8 +1,8 @@
 internal import CoreGraphics
 internal import Encoding
 @unsafe @preconcurrency internal import Metal
+public import ParametersLayout
 public import Rendering
-public import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

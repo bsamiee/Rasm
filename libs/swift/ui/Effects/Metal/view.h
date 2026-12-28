@@ -4,10 +4,10 @@
 
 #include <metal_stdlib>
 
+#include "data/parameters/parameter.h"
 #include "graphics/effects/effect.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/kernel.h"
-#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------

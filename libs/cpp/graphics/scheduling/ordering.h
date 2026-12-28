@@ -5,7 +5,7 @@
 #include <stdint.h>
 #endif
 
-#include "graphics/shading/parameter.h"
+#include "data/parameters/parameter.h"
 #include "plan.h"
 
 #ifdef __cplusplus

@@ -25,7 +25,7 @@
 #include "atlas.hxx"
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/requirements.hxx"
-#include "graphics/shading/primitives.h"
+#include "data/parameters/vectors.h"
 #include "scene.hxx"
 
 namespace geometry::meshes {

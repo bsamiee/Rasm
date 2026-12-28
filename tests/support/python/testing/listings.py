@@ -15,7 +15,7 @@ def material_listing(target: Path, /, *packages: str) -> Path:
     """Lists packages or headers under `libs/cpp` from their declarations, with no shader compiled."""
     include = _ROOT / "libs/cpp"
     enter = ("env", "-u", "LD_LIBRARY_PATH", "flakenv", "exec", "--dev-shell", "default", "--")
-    subprocess.run((*enter, include / "graphics/shading/listing/listing.sh", target, include, *packages), check=True)
+    subprocess.run((*enter, include / "data/parameters/listing/listing.sh", target, include, *packages), check=True)
     return target
 
 

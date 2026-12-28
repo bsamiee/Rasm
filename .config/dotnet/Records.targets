@@ -4,6 +4,7 @@
 
     <PropertyGroup Label="Records">
         <_RecordOutputDir Condition="'$(IntermediateOutputPath)' != ''">$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'records'))</_RecordOutputDir>
+        <_ParametersRoot>$(NativeIncludeRoot)data/parameters/</_ParametersRoot>
         <_ShadingRoot>$(NativeIncludeRoot)graphics/shading/</_ShadingRoot>
     </PropertyGroup>
 
@@ -23,7 +24,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Inputs" Condition="'@(RecordHeader)' != ''">
-        <_RecordInput Include="@(RecordHeader);@(RecordHeader->'%(RootDir)%(Directory)%(Filename).json'->Exists());$(_ShadingRoot)**/*.h;$(_ShadingRoot)**/*.json;$(_ShadingRoot)listing/*;$(MSBuildThisFileDirectory)Records.*" />
+        <_RecordInput Include="@(RecordHeader);@(RecordHeader->'%(RootDir)%(Directory)%(Filename).json'->Exists());$(_ParametersRoot)**/*;$(_ShadingRoot)**/*.h;$(_ShadingRoot)**/*.json;$(MSBuildThisFileDirectory)Records.*" />
         <UpToDateCheckInput Include="@(_RecordInput)" />
         <NxRuntimeInput Include="clang -dumpversion;jq --version" />
     </ItemGroup>
@@ -39,7 +40,7 @@
     <Target Name="ListRecords" DependsOnTargets="ListRecordHeaders" Condition="'@(RecordHeader)' != '' and '$(DesignTimeBuild)' != 'true'"
         Inputs="@(_RecordInput);$(_RecordOutputDir)headers" Outputs="$(_RecordOutputDir)records.json;$(_RecordOutputDir)homes">
         <Exec Command="grep -HoE '\} \w+;$' @(RecordHeader->'&quot;%(FullPath)&quot;', ' ') &gt; homes" WorkingDirectory="$(_RecordOutputDir)" />
-        <Exec Command="bash &quot;$(_ShadingRoot)listing/listing.sh&quot; records.json &quot;$(NativeIncludeRoot)&quot; &quot;@(RecordHeader->'%(FullPath)', ';')&quot;" WorkingDirectory="$(_RecordOutputDir)" CustomErrorRegularExpression="^\S+:\d+: error: " />
+        <Exec Command="bash &quot;$(_ParametersRoot)listing/listing.sh&quot; records.json &quot;$(NativeIncludeRoot)&quot; &quot;@(RecordHeader->'%(FullPath)', ';')&quot; graphics/shading" WorkingDirectory="$(_RecordOutputDir)" CustomErrorRegularExpression="^\S+:\d+: error: " />
     </Target>
 
     <Target Name="GenerateRecords" BeforeTargets="CoreCompile" DependsOnTargets="ListRecords" Condition="'@(RecordHeader)' != '' and '$(DesignTimeBuild)' != 'true'"

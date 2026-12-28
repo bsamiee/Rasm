@@ -4,6 +4,7 @@ internal import Fixtures
 internal import Imaging
 internal import ImagingLayout
 @unsafe @preconcurrency internal import Metal
+internal import ParametersLayout
 internal import Rendering
 internal import ShadingLayout
 internal import TestSupport

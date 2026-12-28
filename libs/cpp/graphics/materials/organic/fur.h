@@ -1,11 +1,12 @@
 #pragma once
 
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
 #include "graphics/materials/fibers/nap.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/textiles/fibers.h"
 #include "graphics/materials/textiles/hairs.h"
 #include "graphics/shading/fields/field.h"
-#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "skin.h"
 
