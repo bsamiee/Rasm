@@ -146,7 +146,7 @@ Each case names the production change that turns it red and the metric that show
 - `ImageFile` `Png16`: deflate runs serially or in one band, or decoded rows convert serially (`wall_ns`)
 - `ImageFile` `FloatTiff`: strips encode serially or allocate per strip (`wall_ns`, `alloc_bytes`)
 - `ImageFile` EXR cases: chunks decode serially or lose pooled scratch (`wall_ns`, `alloc_bytes`)
-- `PixelStreams` `Reduced`: target rows average serially, or a strip holds the whole source (`wall_ns`, `alloc_bytes`)
+- `PixelStream` `Reduced`: target rows average serially, or a strip holds the whole source (`wall_ns`, `alloc_bytes`)
 - `Document`: layers lose `AsParallel` or allocate per row (`wall_ns`, `alloc_bytes`)
 - `LutFormat` text formats: writers split strings or build with `string.Create` in place of `TryFormat` (`alloc_bytes`, `wall_ns`)
 - `LutFormat` `DirectDrawSurface`: scalar RGB9E5 loop replaces the shared-exponent kernel (`wall_ns`)

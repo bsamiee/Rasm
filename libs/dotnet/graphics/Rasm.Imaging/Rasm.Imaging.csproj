@@ -18,6 +18,7 @@
         <PackageReference Include="BitFaster.Caching" />
         <PackageReference Include="BitMiracle.LibTiff.NET" />
         <PackageReference Include="CommunityToolkit.HighPerformance" />
+        <PackageReference Include="Egami" />
         <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="LanguageExt.Json" />
         <PackageReference Include="MathNet.Numerics" />

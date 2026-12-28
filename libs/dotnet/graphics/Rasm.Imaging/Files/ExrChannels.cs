@@ -28,7 +28,7 @@ public sealed record ExrTiles(int Edge = 64, bool Levels = false);
 public sealed record ExrPlane(int Part, Option<string> PartName, Option<string> Layer, Seq<string> Channels, bool Deep, PixelContent Content) {
     public Option<PixelExtent> DisplayExtent { get; init; }
     public int Levels { get; init; } = 1;
-    internal Option<(FileGeneration File, Box2i Data, Box2i Display, TinyEXR.Compression Compression, Seq<(PixelType Type, int X, int Y, bool Linear)> Samples)> Generation { get; init; }
+    internal Option<(Box2i Data, Box2i Display, TinyEXR.Compression Compression, Seq<(PixelType Type, int X, int Y, bool Linear)> Samples)> Generation { get; init; }
 
     public Option<string> Name => Layer | PartName;
     public Seq<string> Components => Channels.Map(Component);

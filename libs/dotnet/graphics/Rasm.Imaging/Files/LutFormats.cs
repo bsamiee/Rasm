@@ -16,6 +16,7 @@ using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Advanced;
 using SixLabors.ImageSharp.PixelFormats;
 using TinyEXR;
+using static Rasm.Imaging.Files.LutText;
 
 namespace Rasm.Imaging.Files;
 

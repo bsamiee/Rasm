@@ -101,7 +101,7 @@ internal static class ProofImages {
                 return IO.lift(Fault.Unless(!planes.IsEmpty, ImagingReason.NoSamples, path))
                     .Map(_ => planes.Map(plane => ExrSheet(path, plane, multipart, coordinates, culture)).Strict());
             }),
-            var format when format == Some(s_tif) || format == Some(s_tiff) => Rasm.Imaging.Files.ImageFile.Document.Sources(path).Map(layers => layers.IsEmpty
+            var format when format == Some(s_tif) || format == Some(s_tiff) => Rasm.Imaging.Files.ImageFile.Document.Sources(path.To()).Map(layers => layers.IsEmpty
                 ? Flat(path, culture)
                 : new OutputProof.Sheet(new OutputProof.SheetSource.Picture(), Wording.Write(culture, "Files.Layer.Composite"),
                     Rasm.Imaging.Files.ImageFile.Read(path.To())).Cons(layers.Map((source, index) => {

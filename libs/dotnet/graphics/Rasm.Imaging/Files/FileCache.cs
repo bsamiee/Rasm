@@ -45,7 +45,7 @@ internal readonly record struct FileGeneration(long Length, DateTime Created, Da
     internal static FileGeneration Of(SafeFileHandle file) => new(RandomAccess.GetLength(file), File.GetCreationTimeUtc(file), File.GetLastWriteTimeUtc(file));
 
     internal static Option<FileGeneration> At(string path) => Try.lift(() => {
-        using SafeFileHandle file = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        using SafeFileHandle file = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         return Of(file);
     }).Run().ToOption();
 }

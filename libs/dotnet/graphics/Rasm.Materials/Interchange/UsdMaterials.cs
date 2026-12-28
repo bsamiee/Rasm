@@ -418,7 +418,7 @@ internal sealed class UsdNetwork {
     // --- [OPEN_PBR]
 
     private IO<MaterialImport> Graph(UsdPrim surface, MaterialExr.Description description)
-        => from imports in MaterialX.Read(Document(surface), path => _asset(path).Bind(data => ImageFile.Read(data, path, values: true)))
+        => from imports in MaterialX.Read(Document(surface), path => _asset(path).Bind(data => ImageFile.Read(new(path, data), values: true)))
            from held in IO.lift(imports.Head.ToFin(Fault.Of(ImagingReason.Missing, _material.Path)))
            let missing = description.Values.Properties.Filter(property => !held.Maps.States(property)).Strict()
            from restored in IO.lift(missing.IsEmpty ? held.Maps
@@ -438,7 +438,7 @@ internal sealed class UsdNetwork {
         => Terminal("outputs:surface").Filter(static node => Identifier(node) is UsdAsset.PreviewId).Bind(preview => Linked(preview, "inputs:occlusion"))
             .Filter(static found => Identifier(found.Prim) is UsdAsset.TextureId).Bind(found => Opened("occlusion", color: false, found.Prim, found.Port)).Match(
                 Some: texture => from data in _asset(texture.File)
-                                 from pixels in ImageFile.Read(data, texture.File, values: true)
+                                 from pixels in ImageFile.Read(new(texture.File, data), values: true)
                                  let shade = PropertyPlane.Of(material_property.visibility, pixels.Map(new PixelContent.Values(), texture.Decoded))
                                  from shaded in IO.lift(maps.Planes.IsEmpty || (shade.Extent, shade.Window) == (maps.Extent, maps.Window) ? MaterialMaps.Of(maps.Values, toSeq(maps.Planes).Add(shade)) : maps)
                                  select shaded,
@@ -496,7 +496,7 @@ internal sealed class UsdNetwork {
         Seq<material_property> stated = description.Values.Properties.Filter(static property => !FidelityTable.PreviewSurface.States(property)).Strict();
         Seq<material_property> read = s_read.Filter(row => row.Input.ForAll(name => surface.Attribute($"{Inputs}{name}").IsSome)).Bind(static row => row.Properties).Strict();
         bool clear = Value(surface, "inputs:opacityMode").Bind(static value => value.Word) != Some("presence");
-        return from pictures in textures.DistinctBy(static texture => (texture.File, texture.Color)).MapM(texture => _asset(texture.File).Bind(data => ImageFile.Read(data, texture.File, values: !texture.Color))
+        return from pictures in textures.DistinctBy(static texture => (texture.File, texture.Color)).MapM(texture => _asset(texture.File).Bind(data => ImageFile.Read(new(texture.File, data), values: !texture.Color))
                    .Map(pixels => (Key: (texture.File, texture.Color), Pixels: MaterialMaps.Measured(pixels, texture.Color, ColorEncoding.Srgb))))
                let decoded = pictures.ToFrozenDictionary(static row => row.Key, static row => row.Pixels)
                let edges = textures.Head.Map(static texture => texture.Edges).IfNone((WrapMode.Periodic, WrapMode.Periodic))

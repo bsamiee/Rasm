@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing;
 using System.IO.Hashing;
@@ -129,6 +130,9 @@ public closed record PixelContent {
         };
 }
 
+[Description("Part of a picture whose pixels are not in the file, are cut short or cannot be decoded, with what was wrong. The damage lies somewhere inside the area")]
+public sealed record PixelDamage(Rectangle Area, Error Cause);
+
 public sealed class PixelFrame {
     private readonly struct Sampling(Vector4[] pixels, Func<int, Vector4> sample) : IAction {
         public void Invoke(int i) => pixels[i] = sample(i);
@@ -168,6 +172,9 @@ public sealed class PixelFrame {
     public PixelExtent Extent { get; }
     public PixelContent Content { get; }
     public Option<ReadOnlyMemory2D<uint>> UInt32Samples { get; }
+
+    [Description("Areas a damaged or unfinished file could not fill. They hold clear pixels")]
+    public Seq<PixelDamage> Damage { get; init; }
 
     public PixelFrame(Point origin, PixelExtent size, PixelExtent extent, PixelContent content, Action<Span<float>> fill) : this(origin, size, extent, content)
         => fill(MemoryMarshal.Cast<Vector4, float>(_pixels.AsSpan()));
@@ -256,32 +263,79 @@ public sealed class PixelFrame {
     internal static IO<PixelFrame> Filled(PixelExtent extent, PixelContent content, Func<Memory2D<Vector4>, IO<Unit>> fill) => Filled(default, extent, extent, content, fill);
 
     internal static IO<PixelFrame> Filled(Point origin, PixelExtent size, PixelExtent extent, PixelContent content, Func<Memory2D<Vector4>, IO<Unit>> fill)
-        => from frame in IO.lift(() => new PixelFrame(origin, size, extent, content))
-           from filled in fill(new(frame._pixels, size.Height, size.Width))
-           select frame;
+        => from blank in IO.lift(() => Blank(origin, size, extent, content))
+           from filled in fill(blank.Pixels)
+           select blank.Frame;
+
+    [Description("A frame and the memory its pixels are still to be written to")]
+    internal static (PixelFrame Frame, Memory2D<Vector4> Pixels) Blank(Point origin, PixelExtent size, PixelExtent extent, PixelContent content) {
+        PixelFrame frame = new(origin, size, extent, content);
+        return (frame, new(frame._pixels, size.Height, size.Width));
+    }
 
     // --- [CONVERSIONS]
 
     private PixelFrame WithUInt32Samples(ReadOnlyMemory2D<uint> samples) => new(Origin, Size, Extent, Content, _pixels, Some(samples));
 
-    public PixelFrame As(PixelContent content) => new(Origin, Size, Extent, content, _pixels, UInt32Samples);
+    public PixelFrame As(PixelContent content) => new(Origin, Size, Extent, content, _pixels, UInt32Samples) { Damage = Damage };
 
-    public PixelFrame Rebased() => Origin.IsEmpty && Size == Extent ? this : new(default, Size, Size, Content, _pixels, UInt32Samples);
+    public PixelFrame Rebased() => Origin.IsEmpty && Size == Extent ? this : Placed(default, Size);
+
+    [Description("The whole picture turned upright, from the orientation a camera or a scanner states: 1 to 8, as EXIF and TIFF count them")]
+    internal PixelFrame Turned(int orientation) {
+        (bool transposed, bool mirrored, bool inverted) = (orientation >= 5, orientation is 2 or 3 or 7 or 8, orientation is 3 or 4 or 6 or 7);
+        return orientation is < 2 or > 8 ? this : Upright(transposed ? Size.Transposed : Size);
+
+        PixelFrame Upright(PixelExtent size) {
+            PixelFrame frame = new(default, size, size, Content) { Damage = Damage.Map(held => held with { Area = new Rectangle(0, 0, size.Width, size.Height) }).Strict() };
+            ParallelHelper.For(0, frame._pixels.Length, new Sampling(frame._pixels, at => {
+                (int column, int row) = transposed ? (at / size.Width, at % size.Width) : (at % size.Width, at / size.Width);
+                return _pixels[(inverted ? Size.Height - 1 - row : row) * Size.Width + (mirrored ? Size.Width - 1 - column : column)];
+            }), 1 << 12);
+            return frame;
+        }
+    }
+
+    [Description("The same pixels at another place in a picture of another size")]
+    internal PixelFrame Placed(Point origin, PixelExtent extent) => new(origin, Size, extent, Content, _pixels, UInt32Samples) {
+        Damage = Damage.Map(held => held with { Area = held.Area with { X = held.Area.X - Origin.X + origin.X, Y = held.Area.Y - Origin.Y + origin.Y } }),
+    };
+
+    [Description("The part of these pixels inside a region of the picture")]
+    public Fin<PixelFrame> Cut(Rectangle region)
+        => Rectangle.Intersect(Window, region) switch {
+            var held when held == Window => this,
+            var held => PixelExtent.Validated(held.Width, held.Height).MapFail(_ => Fault.Of(ImagingReason.NoSamples, region)).Map(size => {
+                (int row, int column) = (held.Y - Origin.Y, held.X - Origin.X);
+                PixelFrame frame = new(held.Location, size, Extent, Content);
+                View.Span.Slice(row, column, held.Height, held.Width).CopyTo(frame._pixels);
+                return (UInt32Samples.Match(Some: samples => frame.WithUInt32Samples(samples.Slice(row, column, held.Height, held.Width)), None: () => frame))
+                    .Marked(Damage.Filter(part => part.Area.IntersectsWith(held)));
+            }),
+        };
+
+    [Description("This frame with the damage met while it was filled, or a failure on the first of it where every pixel is needed")]
+    internal Fin<PixelFrame> Checked(string path, bool partial, IEnumerable<PixelDamage> damage)
+        => partial ? Marked(toSeq(damage)) : toSeq(damage.Take(1)).Head.Match(
+            Some: Fin<PixelFrame> (first) => Fault.Of(ImagingReason.Damaged, (path, first.Area), inner: first.Cause),
+            None: () => this);
+
+    internal PixelFrame Marked(Seq<PixelDamage> damage) => new(Origin, Size, Extent, Content, _pixels, UInt32Samples) { Damage = damage.Strict() };
 
     public PixelFrame Straight
         => Content is PixelContent.Colors colors && colors.Alpha != AlphaConvention.Straight
             ? new PixelFrame(Origin, Size, Extent, colors with { Alpha = AlphaConvention.Straight },
-                block => Content.To(AlphaConvention.Straight)(_pixels, MemoryMarshal.Cast<float, Vector4>(block)))
+                block => Content.To(AlphaConvention.Straight)(_pixels, MemoryMarshal.Cast<float, Vector4>(block))) { Damage = Damage }
             : this;
 
     public PixelFrame Map(PixelContent content, Func<Vector4, Vector4> transform)
         => new(Origin, Size, Extent, content,
-            block => ((ReadOnlySpan<Vector4>)_pixels).Into(MemoryMarshal.Cast<float, Vector4>(block), new Transforming(transform)));
+            block => ((ReadOnlySpan<Vector4>)_pixels).Into(MemoryMarshal.Cast<float, Vector4>(block), new Transforming(transform))) { Damage = Damage };
 
     public Fin<PixelFrame> Converted(ColorEncoding target)
         => Content.Encoding.ToFin(Fault.Of(ImagingReason.Missing, Content)).Map(stated => stated == target ? this
             : new PixelFrame(Origin, Size, Extent, Content.Encoded(target), block => ((ReadOnlySpan<Vector4>)_pixels).Into(MemoryMarshal.Cast<float, Vector4>(block),
-                new Encoding(stated, target, Content is PixelContent.Colors { Alpha: var alpha } && alpha == AlphaConvention.Associated))));
+                new Encoding(stated, target, Content is PixelContent.Colors { Alpha: var alpha } && alpha == AlphaConvention.Associated))) { Damage = Damage });
 
     // --- [COPIES]
 

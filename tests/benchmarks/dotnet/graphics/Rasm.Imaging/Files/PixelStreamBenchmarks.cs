@@ -11,7 +11,7 @@ namespace Rasm.Imaging.Benchmarks.Files;
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Files", CpuCounterDiagnoser.ProcessCounters)]
-public class PixelStreamsBenchmarks {
+public class PixelStreamBenchmarks {
     private const int LongSide = 480;
 
     private PixelStream? _reduced;

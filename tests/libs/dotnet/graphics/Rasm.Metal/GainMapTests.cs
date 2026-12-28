@@ -93,6 +93,26 @@ public sealed class GainMapTests(Fixtures fixtures, GainMapReader reader) : ICla
         Expect.Close(s_highlight, bright, 0.7f);
     }
 
+    [Fact]
+    public async Task AHeicSavedAsJpegKeepsItsGainMapAndItsStandardPicture() {
+        string heic = await fixtures.PathAsync("phone.heic");
+        string jpeg = await fixtures.PathAsync("phone.jpg");
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+        await WriteAsync(heic, new ImageFile.GainMap(s_scene, ImageFormat.Heic, 100), FileMetadata.Empty with { Software = Some("Studio") });
+
+        await ImageFile.Open(heic, image => image.Save(jpeg, OutputDepth.UInt8)).RunAsync(cancellation);
+
+        PixelFrame light = await ImageFile.Read(jpeg).RunAsync(cancellation);
+        (PixelFrame before, PixelFrame after) = (await StandardAsync(heic), await StandardAsync(jpeg));
+        Assert.Equal(Some(s_linearSrgb), light.Content.Encoding);
+        Expect.Close(s_highlight, light.View.Span[s_extent.Height / 2, 3 * s_extent.Width / 4], 0.7f);
+        Expect.Close(before.View.Span[s_extent.Height / 2, 3 * s_extent.Width / 4], after.View.Span[s_extent.Height / 2, 3 * s_extent.Width / 4], 0.03f);
+        Assert.Equal(Some("Studio"), (await ImageFile.Metadata(jpeg).RunAsync(cancellation)).Software);
+
+        async Task<PixelFrame> StandardAsync(string path)
+            => await ImageFile.Open(path, static image => IO.lift(image.Standard.ToFin(Errors.None)).Bind(static standard => standard).Bind(static pixels => pixels.Cut())).RunAsync(cancellation);
+    }
+
     [Theory]
     [MemberData(nameof(Containers), DisableDiscoveryEnumeration = true)]
     public async Task CaptureTimeAndCreditSurviveExportWithoutASoftwareTag(ImageFormat container) {

@@ -11,7 +11,7 @@ namespace Rasm.Imaging.Tests.Files;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class PixelStreamsTests {
+public sealed class PixelStreamTests {
     private static readonly PixelContent s_light = new PixelContent.Colors(AlphaConvention.Associated, ColorEncoding.Linear(Gamut.StandardRgb));
 
     private static readonly Gen<(PixelExtent Full, PixelExtent Size, Rectangle Region)> s_reductions =
@@ -30,7 +30,7 @@ public sealed class PixelStreamsTests {
             static at => new Vector4(at.X * at.X % 17, at.Y % 7, (at.X + 3 * at.Y) % 11, (at.X * 5 + at.Y) % 4 / 3f)));
 
     private static PixelStream Stream(PixelFrame frame)
-        => PixelStream.Declared(frame.Extent, frame.Content) with { Read = region => IO.lift(PixelStream.Cropped(frame, region)) };
+        => PixelStream.Declared(frame.Extent, frame.Content) with { Read = region => IO.lift(frame.Cut(region)) };
 
     [Fact]
     public void EachPixelIsTheMeanOfTheAreaItCoversWhateverPartOfThePictureIsRead()

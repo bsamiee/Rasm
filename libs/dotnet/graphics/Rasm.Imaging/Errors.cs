@@ -15,6 +15,7 @@ public sealed partial class ImagingReason : IFaultReason {
     public static readonly ImagingReason Malformed = new("malformed");
     public static readonly ImagingReason Refused = new("refused");
     public static readonly ImagingReason Unreadable = new("unreadable");
+    public static readonly ImagingReason Damaged = new("damaged");
     public static readonly ImagingReason Oversize = new("too large");
     public static readonly ImagingReason Missing = new("not found");
     public static readonly ImagingReason Repeated = new("repeated");
