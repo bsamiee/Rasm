@@ -53,6 +53,7 @@ internal static class Lenses {
         => drawn.Function switch {
             PointSpread.Diffraction star => scope.Record(nameof(Planners.imaging_diffraction_plan), _ => new imaging_diffraction {
                 iris = star.Pupil.Parameters(), glass = star.Glass.Parameters(), radius = (float)star.Airy, dispersion = star.SpectralSpread, gamut = star.Working.Parameters(),
+                bands = star.Bands, bandwidth = star.Bandwidth, samples = (uint)star.Samples,
             }, drawn.Extent, ((uint)imaging_diffraction_role.picture, destination), []),
             PointSpread.Bokeh bokeh => scope.Record(nameof(Planners.imaging_defocus_plan), _ => new imaging_defocus_shot {
                 defocus = new imaging_defocus {
