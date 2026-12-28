@@ -180,7 +180,8 @@ internal static class MaterialFiles {
         => from read in Maps(state, finish, state.Bench.Delivery.Texels, format.Properties)
            from laid in IO.lift(() => read.Maps.At(finish.Width))
            from saved in format.Write(laid, file.To()).OffMainThread
-           from told in when(read.Former, Notice.Tell(string.Create(LocalText.Culture, $"{Path.GetFileName(file.To())} holds the maps as they were last formed, {read.Maps.Extent.Width:N0} pixels a side."))).As()
+           from told in when(read.Former, Notice.Tell(LocalText.Write("{file} holds the maps as they were last formed, {width, number} pixels a side.",
+               ("file", LocalText.Isolated(Path.GetFileName(file.To()))), ("width", read.Maps.Extent.Width)))).As()
            select unit;
 
     private static IO<Unit> Streamed(RhinoDoc doc, MaterialFinish finish, int texels, FilePath file)

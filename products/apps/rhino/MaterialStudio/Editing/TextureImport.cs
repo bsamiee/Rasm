@@ -88,7 +88,7 @@ internal sealed record TextureImport(HashMap<TextureType, FilePath> Slots) {
             Row.Show<TextureImport>("Channels", static plan => new View.Text(plan.Slots.Count switch {
                 0 => "Choose a channel for each image to use.",
                 1 => "One map selected. Choosing its channel again moves it to the new image.",
-                var count => string.Create(LocalText.Culture, $"{count} maps selected. Each channel uses one image."),
+                var count => LocalText.Write("{count, number} maps selected. Each channel uses one image.", ("count", count)),
             }) { Role = TypeRole.Note }),
             .. files.Map(static file => Row.Of<TextureImport, TextureType>(Path.GetFileName(file.To()),
                 plan => Some(plan.Slots.AsIterable().ToSeq().Find(row => row.Value == file).Map(static row => row.Key).IfNone(TextureType.None)),

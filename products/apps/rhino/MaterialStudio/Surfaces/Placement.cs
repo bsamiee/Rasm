@@ -146,8 +146,9 @@ internal static class Placement {
             None: static () => "Only a material with a design has bricks to count.");
 
     private static string Summed(StudioState state, LaidRun run)
-        => string.Create(LocalText.Culture, $"{run.Whole:N0} whole, {(run.Cuts.IsEmpty ? "none cut"
-            : $"{run.Cuts.Count:N0} cut, {run.Cuts.Count(run.IsShort):N0} of them shorter than half a brick. The shortest is {state.Units.Format(run.Narrowest)}")}. {run.Bought:N0} to buy.")
+        => (run.Cuts.IsEmpty ? LocalText.Write("{whole, number} whole, none cut. {bought, number} to buy.", ("whole", run.Whole), ("bought", run.Bought))
+                : LocalText.Write("{whole, number} whole, {cut, number} cut, {short, number} of them shorter than half a brick. The shortest is {least}. {bought, number} to buy.",
+                    ("whole", run.Whole), ("cut", run.Cuts.Count), ("short", run.Cuts.Count(run.IsShort)), ("least", state.Units.Format(run.Narrowest)), ("bought", run.Bought)))
             + LaidSurface.Told(run.Left, "a bond is set out on flat faces alone");
 
     internal static Seq<Group<StudioState>> Groups { get; } = [
@@ -169,7 +170,9 @@ internal static class Placement {
                 Shown = static state => state.Bench.SettingOut.Exists(static held => held.Counted.IsSome),
                 Identity = Some<Func<(string Name, double Along, double Narrowest, int Bought), Key>>(static start => new Key.Named(string.Create(CultureInfo.InvariantCulture, $"{start.Name} {start.Along:R}"))),
                 Face = static (state, start) => new Item<(string Name, double Along, double Narrowest, int Bought)>(start.Name) {
-                    Note = Some(string.Create(LocalText.Culture, $"{(double.IsFinite(start.Narrowest) ? $"Narrowest cut {state.Units.Format(start.Narrowest)}" : "Nothing cut")}, {start.Bought:N0} to buy")),
+                    Note = Some(double.IsFinite(start.Narrowest)
+                        ? LocalText.Write("Narrowest cut {least}, {bought, number} to buy", ("least", state.Units.Format(start.Narrowest)), ("bought", start.Bought))
+                        : LocalText.Write("Nothing cut, {bought, number} to buy", ("bought", start.Bought))),
                 },
                 Activated = Some<Func<StudioState, (string Name, double Along, double Narrowest, int Bought), IO<Unit>>>(static (state, start) => state.Bring(bench => bench with {
                     SettingOut = bench.SettingOut.Map(held => held with { Along = start.Along }),

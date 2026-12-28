@@ -34,16 +34,19 @@ internal sealed record ViewedMaterial(MaterialResolution Found, MaterialResoluti
         => Ready.Forms && !Ready.IsFine && state.Materials.Find(entry => entry.Id == Ready.Material).Bind(static entry => entry.Finish).Exists(static finish => !finish.IsMapped);
 
     internal string Told(StudioState state) {
-        string found = string.Create(LocalText.Culture, $"{Found.Coarse:P0} of the picture was coarser than a pixel");
+        (string Name, MessageValue Value) found = ("found", LocalText.Write("{share, number, percent} of the picture was coarser than a pixel", ("share", Found.Coarse)));
+        Seq<(string Name, MessageValue Value)> sizes = [
+            found, ("width", Ready.Held.Width), ("height", Ready.Held.Height), ("across", Ready.Enough.Width), ("up", Ready.Enough.Height), ("needed", Needed),
+        ];
         return (Ready.Forms, Ready.IsFine, CanNarrow(state)) switch {
-            (true, true, _) => string.Create(LocalText.Culture, $"{found}. Formed again at {Ready.Held.Width:N0} texels, from {Found.Held.Width:N0}, and fine enough now."),
-            (true, false, true) => string.Create(LocalText.Culture,
-                $"{found}. It has {Ready.Held.Width:N0} texels and needs {Needed:N0}. A repeat of {state.Units.Format(Ready.Width * Quantities.Exact(Narrower))} is fine enough with what it has."),
-            (true, false, false) => string.Create(LocalText.Culture, $"{found}. It has {Ready.Held.Width:N0} texels and needs {Needed:N0}."),
-            (false, _, _) when Ready.Design.IsSome => string.Create(LocalText.Culture,
-                $"{found}. The maps of this wall are {Ready.Held.Width:N0} by {Ready.Held.Height:N0} texels and this view needs {Ready.Enough.Width:N0} by {Ready.Enough.Height:N0}. More texels in its design form them finer, up to {Building.Forming.Side:N0} on the longer side."),
-            (false, _, _) => string.Create(LocalText.Culture,
-                $"{found}. Its images are {Ready.Held.Width:N0} by {Ready.Held.Height:N0} pixels and this view needs {Ready.Enough.Width:N0} by {Ready.Enough.Height:N0}. Only larger images help."),
+            (true, true, _) => LocalText.Write("{found}. Formed again at {width, number} texels, from {before, number}, and fine enough now.", sizes.Add(("before", Found.Held.Width))),
+            (true, false, true) => LocalText.Write("{found}. It has {width, number} texels and needs {needed, number}. A repeat of {repeat} is fine enough with what it has.",
+                sizes.Add(("repeat", state.Units.Format(Ready.Width * Quantities.Exact(Narrower))))),
+            (true, false, false) => LocalText.Write("{found}. It has {width, number} texels and needs {needed, number}.", sizes),
+            (false, _, _) when Ready.Design.IsSome => LocalText.Write(
+                "{found}. The maps of this wall are {width, number} by {height, number} texels and this view needs {across, number} by {up, number}. More texels in its design form them finer, up to {most, number} on the longer side.",
+                sizes.Add(("most", Building.Forming.Side))),
+            (false, _, _) => LocalText.Write("{found}. Its images are {width, number} by {height, number} pixels and this view needs {across, number} by {up, number}. Only larger images help.", sizes),
         };
     }
 }

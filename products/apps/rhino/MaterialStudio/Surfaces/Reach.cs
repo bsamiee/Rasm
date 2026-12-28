@@ -1,4 +1,3 @@
-using Rasm.Editing;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Render.Materials;
@@ -16,11 +15,11 @@ namespace MaterialStudio.Surfaces;
 
 [SmartEnum]
 internal sealed partial class Reach {
-    public static readonly Reach Faces = new("{count, plural, one {# face} other {# faces}}",
+    public static readonly Reach Faces = new("{count, plural, one {{count, number} face} other {{count, number} faces}}",
         static state => On(state, static row => row.Target.Face.IsSet, static rows => new MaterialTarget.Surfaces(rows.Map(static row => row.Target))),
         static state => state.Selected.Count(static row => row.Target.Face.IsSet) is 1 ? "This face" : "These faces");
 
-    public static readonly Reach Block = new("{count, plural, one {# block} other {# blocks}}",
+    public static readonly Reach Block = new("{count, plural, one {{count, number} block} other {{count, number} blocks}}",
         static state => On(state, static row => row.Block.IsSome, static rows => new MaterialTarget.Surfaces(rows.Map(static row => row.Target))),
         static state => state.Selected.Count(static row => row.Block.IsSome) is 1 ? "This block" : "These blocks");
 
@@ -28,7 +27,7 @@ internal sealed partial class Reach {
         static state => On(state, static row => row.Block.IsSome, static rows => new MaterialTarget.Surfaces(rows.Map(static row => row.Target)) { Blocks = RenderMaterial.AssignToBlockChoices.Always }),
         static state => Named(state.Selected.Choose(static row => row.Block), "Every", "Every block like these"));
 
-    public static readonly Reach Objects = new("{count, plural, one {# object} other {# objects}}",
+    public static readonly Reach Objects = new("{count, plural, one {{count, number} object} other {{count, number} objects}}",
         static state => On(state, static row => row.Block.IsNone, rows =>
             new MaterialTarget.Surfaces(rows.Map(static row => SurfaceTarget.Whole(row.Target.Object)).Distinct().Strict()) { Faces = state.Bench.Faces }),
         static state => state.Selected.Filter(static row => row.Block.IsNone).Map(static row => row.Target.Object).Distinct().Count is 1 ? "This object" : "These objects");
@@ -95,7 +94,7 @@ internal sealed partial class Reach {
             : s_outline.Of(new Primitive.Built(studio.Reached, _ => toSeq(studio.Reached.Filter(static row => row.Placed.Shows())
                     .DistinctBy(static row => row.Placed.Owner.Id)).MapM(Marked).Map(static marks => marks.Flatten())) { RequiredForPresentation = false })
                 + (held.IsValid ? new WidgetPart(new Primitive.Label(
-                    Messages.Of(typeof(Reach).Assembly).Write(LocalText.Culture, studio.Reach.Tally, ("count", studio.Reach.Count(studio))),
+                    LocalText.Write(studio.Reach.Tally, ("count", studio.Reach.Count(studio))),
                     held.PointAt(0.5d, 0.5d, 1d)) { Places = LabelPlace.Beside }) { Role = WidgetRole.Readout } : Widget.Empty);
     }
 

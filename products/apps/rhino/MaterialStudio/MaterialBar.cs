@@ -137,13 +137,12 @@ internal static class MaterialBar {
 
     // --- [WORDING]
 
-    private static string Used(MaterialEntry entry) => Messages.Of(typeof(MaterialBar).Assembly)
-        .Write(LocalText.Culture, "{count, plural, =0 {Not used} one {# use} other {# uses}}", ("count", entry.Uses));
+    private static string Used(MaterialEntry entry) => LocalText.Write("{count, plural, =0 {Not used} one {{count, number} use} other {{count, number} uses}}", ("count", entry.Uses));
 
     private static (string Title, Option<string> Standing) Described(StudioState state) => (state.Shown, state.Wearing.Count) switch {
         ( { Entry.IsSome: true } shown, _) => (shown.Title, shown.Entry.Map(Used)),
         ( { Appearance.IsSome: true } shown, _) => (shown.Title, "Draft"),
-        (_, > 1 and var mixed) => (string.Create(LocalText.Culture, $"{mixed} materials"), None),
+        (_, > 1 and var mixed) => (LocalText.Write("{count, number} materials", ("count", mixed)), None),
         (var none, _) => (none.Title, None),
     };
 

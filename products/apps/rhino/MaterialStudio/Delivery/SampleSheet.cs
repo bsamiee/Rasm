@@ -240,12 +240,12 @@ internal static class SampleSheet {
 
     private static string Heading(StudioState state, MaterialFinish finish, DeliverySettings asked, AgedDesign aged, bool last)
         => $"Shown at {Named(state, asked.Printed)}. It repeats every {state.Units.Format(finish.Width)}."
-            + (aged.Now > 0d ? string.Create(LocalText.Culture, $" The large picture is {aged.Now:N0} years old.") : "")
+            + (aged.Now > 0d ? LocalText.Write(" The large picture is {years, plural, one {{years, number} year} other {{years, number} years}} old.", ("years", double.Round(aged.Now))) : "")
             + (last ? " This is how it was last formed, by color alone." : "");
 
     private static string Aged(double years) => years switch {
         0d => "As laid",
-        _ => string.Create(LocalText.Culture, $"After {years:N0} years"),
+        _ => LocalText.Write("After {years, plural, one {{years, number} year} other {{years, number} years}}", ("years", double.Round(years))),
     };
 
     // --- [PICTURES]
@@ -347,7 +347,7 @@ internal static class SampleSheet {
         int columns = int.Max(1, (int)(at.Width / (SampleLayout.Lettering * 0.55m)).ToDouble());
         int most = int.Max(1, (int)(at.Height / SampleLayout.Leading).ToDouble());
         Seq<string> lines = notes.Bind(note => Wrapped(note, columns)).Strict();
-        Seq<string> shown = lines.Count > most ? lines.Take(most - 1).Add(string.Create(LocalText.Culture, $"and {lines.Count - most + 1:N0} more lines")) : lines;
+        Seq<string> shown = lines.Count > most ? lines.Take(most - 1).Add(LocalText.Write("and {count, number} more lines", ("count", lines.Count - most + 1))) : lines;
         return shown.Map((line, index) => lettered(line, at.Left, at.Top - SampleLayout.Leading * index)).Strict();
     }
 
@@ -371,11 +371,11 @@ internal static class SampleSheet {
             string.Equals(narrow, wide, StringComparison.Ordinal)
                 ? $"Units of {Sized(length)} by {Sized(height)}, joints of {wide}"
                 : $"Units of {Sized(length)} by {Sized(height)}, joints of {narrow} to {wide}",
-            string.Create(LocalText.Culture, $"{perArea:N1} units to a square meter"),
+            LocalText.Write("{count, number} units to a square meter", ("count", double.Round(perArea, 1))),
             .. wall.ToSeq().Bind(run => Told(state, run)),
             .. Mix(finish.Design).Map(lot => bought.TryGetValue(lot.Entry, out int count)
-                ? string.Create(LocalText.Culture, $"{lot.Name}: {lot.Share:P0} of the mix, {count:N0} to buy")
-                : string.Create(LocalText.Culture, $"{lot.Name}: {lot.Share:P0} of the mix, {lot.Share * perArea:N1} to a square meter")),
+                ? LocalText.Write("{name}: {share, number, percent} of the mix, {count, number} to buy", ("name", lot.Name), ("share", lot.Share), ("count", count))
+                : LocalText.Write("{name}: {share, number, percent} of the mix, {count, number} to a square meter", ("name", lot.Name), ("share", lot.Share), ("count", double.Round(lot.Share * perArea, 1)))),
         ];
 
         string Sized(double meters) => state.Units.Format(UnitsNet.Length.FromMeters(Quantities.Exact(meters * finish.Scale)));
@@ -383,11 +383,11 @@ internal static class SampleSheet {
 
     private static Seq<string> Told(StudioState state, LaidRun run) {
         double square = double.Pow(Quantities.From(1d, state.Units.Length).Meters.ToDouble(), 2d);
-        return Conversions.Present(!run.Faces.IsEmpty, string.Create(LocalText.Culture,
-                $"This wall: {square * run.Faces.Sum(static face => face.Area):N2} m², {run.Whole:N0} whole units and {run.Cuts.Count:N0} cut")).ToSeq()
-            + Conversions.Present(!run.Meshes.IsEmpty, string.Create(LocalText.Culture,
-                $"Faces on which it bends: {square * run.Meshes.Sum(static mesh => mesh.Area):N2} m², about {run.Meshes.Bind(static mesh => mesh.Order.Bought).Sum(static units => units.Count):N0} units")).ToSeq()
-            + Conversions.Present(!run.Orders.IsEmpty, string.Create(LocalText.Culture, $"{run.Bought:N0} units to buy before breakage")).ToSeq()
+        return Conversions.Present(!run.Faces.IsEmpty, LocalText.Write("This wall: {area, number} m², {whole, number} whole units and {cut, number} cut",
+                ("area", double.Round(square * run.Faces.Sum(static face => face.Area), 2)), ("whole", run.Whole), ("cut", run.Cuts.Count))).ToSeq()
+            + Conversions.Present(!run.Meshes.IsEmpty, LocalText.Write("Faces on which it bends: {area, number} m², about {count, number} units",
+                ("area", double.Round(square * run.Meshes.Sum(static mesh => mesh.Area), 2)), ("count", run.Meshes.Bind(static mesh => mesh.Order.Bought).Sum(static units => units.Count)))).ToSeq()
+            + Conversions.Present(!run.Orders.IsEmpty, LocalText.Write("{count, number} units to buy before breakage", ("count", run.Bought))).ToSeq()
             + Conversions.Present(LaidSurface.Told(run.Left, "nothing says how the bond runs over it").Trim()).ToSeq();
     }
 
