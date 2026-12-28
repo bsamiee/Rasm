@@ -150,7 +150,7 @@ internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms
                 Primitive.Built built => rows.Failing(Fault.Of(RhinoReason.Missing, built.Identity), unit),
                 Primitive.Sector sector => Add(rhino_primitive_kind.sector, new() {
                     sector = new() {
-                        plane = sector.Plane, origin = sector.Origin.Map(programs.Lowered).IfNone(DisplayPrograms.At(sector.Plane.Origin)),
+                        xaxis = sector.Plane.XAxis, yaxis = sector.Plane.YAxis, origin = sector.Origin.Map(programs.Lowered).IfNone(DisplayPrograms.At(sector.Plane.Origin)),
                         inner = programs.Lowered(sector.Inner), outer = programs.Lowered(sector.Outer), from = programs.Lowered(sector.From), to = programs.Lowered(sector.To),
                         start_arrow = sector.Start, end_arrow = sector.End,
                     }
@@ -248,12 +248,11 @@ internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms
             UnitRect crop = picture.Clip.IfNone(UnitRect.Unit);
             (Vector2 from, Vector2 to) = picture.Side.Map(static edge => (edge.From.Vector, edge.To.Vector)).IfNone((Vector2.Zero, Vector2.Zero));
             PictureProjection.Worn? worn = picture.Projection as PictureProjection.Worn;
-            LengthUnit units = Units;
             return fun(() => _pictures.Add(_primitives.Add(new rhino_primitive {
                 kind = rhino_primitive_kind.picture,
                 data = new() {
                     picture = new() {
-                        camera = camera.Pose.Frame, across = sheet.X, up = sheet.Y, depth = camera.TargetDepth, meters_per_unit = LengthUnit.Scale(in units, in LengthUnit.Meters),
+                        camera = camera.Pose.Frame, across = sheet.X, up = sheet.Y, depth = camera.TargetDepth,
                         crop_across = new Interval((float)crop.Low.X, (float)crop.High.X), crop_down = new Interval((float)crop.Low.Y, (float)crop.High.Y),
                         edge_from = new Vector2d(from.X, from.Y), edge_to = new Vector2d(to.X, to.Y),
                         width = (uint)camera.Pixels.Width, height = (uint)camera.Pixels.Height,

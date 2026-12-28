@@ -194,12 +194,14 @@ internal sealed unsafe class DisplayList {
     private static bool Heads(DimensionStyle.ArrowType start, DimensionStyle.ArrowType end)
         => start is not DimensionStyle.ArrowType.None || end is not DimensionStyle.ArrowType.None;
 
-    private rhino_part Framed(PartFrame frame)
-        => frame switch {
-            PartFrame.Model { Plane: var plane } => new rhino_part { frame_kind = rhino_frame_kind.model, frame = plane, origin = DisplayPrograms.At(plane.Origin) },
-            PartFrame.Sized { Plane: var plane } => new rhino_part { frame_kind = rhino_frame_kind.sized, frame = plane, origin = DisplayPrograms.At(plane.Origin) },
-            PartFrame.Facing { Origin: var origin } => new rhino_part { frame_kind = rhino_frame_kind.facing, frame = Plane.WorldXY, origin = _programs.Lowered(origin) },
+    private rhino_part Framed(PartFrame frame) {
+        (rhino_frame_kind kind, Plane axes, rhino_place origin) = frame switch {
+            PartFrame.Model { Plane: var plane } => (rhino_frame_kind.model, plane, DisplayPrograms.At(plane.Origin)),
+            PartFrame.Sized { Plane: var plane } => (rhino_frame_kind.sized, plane, DisplayPrograms.At(plane.Origin)),
+            PartFrame.Facing { Origin: var at } => (rhino_frame_kind.facing, Plane.WorldXY, _programs.Lowered(at)),
         };
+        return new() { frame_kind = kind, xaxis = axes.XAxis, yaxis = axes.YAxis, origin = origin };
+    }
 
     private rhino_input Lowered(PartInput input, uint candidate)
         => input switch {
