@@ -29,7 +29,7 @@ public class SectionBenchmarks {
         => _scope = RhinoBenchHost.OpenSession(use(() => DeterministicFixtures.CreateClosedMeshBoxes(1, Subdivisions, cellSize: 60d, perturbation: 0d)[0]), (shell, cancellation) => {
             _box = shell.GetBoundingBox(accurate: true);
             Vector3d step = Vector3d.ZAxis * (_box.Diagonal.Z / (Planes + 1));
-            FrameArray.Linear floors = new(new Plane(_box.Min + step, Vector3d.ZAxis), step, Planes);
+            FrameArray.Grid floors = new(new Plane(_box.Min + step, Vector3d.ZAxis), [(step, Planes)]);
             _section = new Section(floors).Run(ModelGrid.Model, [new DrawingSubject(shell)]);
             using SectionShapes probe = RhinoBenchHost.Run(_section, cancellation);
             _expected = Validate(probe);

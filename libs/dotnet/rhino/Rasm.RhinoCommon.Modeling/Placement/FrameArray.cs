@@ -15,8 +15,6 @@ public sealed record Station(double Parameter, double Normalized, Plane Frame);
 public closed record FrameArray {
     public sealed record Through(Seq<Plane> At) : FrameArray;
 
-    public sealed record Linear(Plane Start, Vector3d Step, [property: Range(1, int.MaxValue)] int Count) : FrameArray;
-
     public sealed record Grid(Plane Start, Seq<(Vector3d Step, int Count)> Axes) : FrameArray;
 
     public sealed record Polar(Plane Start, Line Axis, [property: Range(1, int.MaxValue)] int Count, double Sweep) : FrameArray {
@@ -33,13 +31,12 @@ public closed record FrameArray {
     internal Seq<GeometryBase> Guides => this switch {
         Along along => along.Rail.Guides,
         OnSurface grid => [grid.Surface],
-        Through or Linear or Grid or Polar => [],
+        Through or Grid or Polar => [],
     };
 
     public Fin<Seq<Station>> Stations(Tolerances tolerances)
         => this switch {
             Through through => Indexed(through.At),
-            Linear linear => new Grid(linear.Start, [(linear.Step, linear.Count)]).Stations(tolerances),
             Grid grid =>
                 from axes in Calls.Each(grid.Axes, static (axis, index) =>
                     Fault.Unless(axis.Count > 0, RhinoReason.OutOfRange, axis.Count, index)
