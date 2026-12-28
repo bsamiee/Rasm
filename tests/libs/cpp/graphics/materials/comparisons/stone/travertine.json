@@ -40,10 +40,25 @@
             {
                 "stage": "material_rock",
                 "base": "travertine_noce",
-                "veils": { "size": 0.018, "stretch": 2, "contrast": 0.87, "hurst": 0.38 },
+                "veils": { "size": 0.018, "stretch": 2, "contrast": 1.13, "hurst": 0.38 },
                 "mottle": { "size": 0.08, "stretch": 2.7, "contrast": 0.84, "hurst": 0.48 },
-                "layering": { "folds": { "terrace": { "amplitude": 0.033, "roughness": 0.56 }, "ripple": { "amplitude": 0.0046 } }, "beds": { "thickness": 0.022 }, "laminae": { "thickness": 0.0024 } },
-                "minerals": { "calcite": { "body": { "color": [0.427, 0.239, 0.19] } }, "ochre": { "body": { "color": [0.19, 0.063, 0.05] } }, "clay": { "body": { "color": [0.132, 0.064, 0.054] } }, "spar": { "body": { "color": [0.57, 0.398, 0.347] } } }
+                "layering": { "folds": { "terrace": { "amplitude": 0.107, "roughness": 0.46, "wavelength": 0.714, "persistence": 0.49, "hinge": 0.77, "octaves": 3 }, "ripple": { "amplitude": 0.008 } }, "beds": { "thickness": 0.021, "variation": 1.08, "extent": 12, "doublings": 3 }, "laminae": { "thickness": 0.0024 } },
+                "minerals": { "calcite": { "body": { "color": [0.538, 0.377, 0.31] } }, "ochre": { "body": { "color": [0.171, 0.043, 0.033] } }, "clay": { "body": { "color": [0.102, 0.068, 0.066] } }, "spar": { "body": { "color": [0.823, 0.718, 0.624] } } },
+                "inclusions": {
+                    "fenestrae": {
+                        "bodies": {
+                            "grading": { "sieves": [{ "opening": 0.083, "passing": 1 }, { "opening": 0.036, "passing": 0.44 }, { "opening": 0.012, "passing": 0.19 }, { "opening": 0.004 }] },
+                            "shape": { "flatness": 0.36, "elongation": 0.67, "roundness": 0.88, "raggedness": 0.18 },
+                            "volume": 0.045,
+                            "clustering": { "reach": [0.195, 0.047, 0.153], "contrast": 1.24 }
+                        },
+                        "lining": 0.0017,
+                        "openness": 0.085,
+                        "concentration": 0.91,
+                        "draping": 0.64
+                    },
+                    "coated_grains": { "bodies": { "volume": 0.11, "film": 0.003 }, "concentration": 0.94 }
+                }
             },
             { "stage": "material_abrasion", "base": "polished" }
         ]
@@ -93,21 +108,21 @@
                 "inclusions": {
                     "fenestrae": {
                         "bodies": {
-                            "grading": {
-                                "sieves": [
-                                    { "opening": 0.012, "passing": 1 },
-                                    { "opening": 0.000748, "passing": 0 }
-                                ]
-                            },
-                            "clustering": { "reach": [0.14, 0.14, 0.14], "contrast": 0.64 },
-                            "volume": 0.039
-                        }
+                            "grading": { "sieves": [{ "opening": 0.023, "passing": 1 }, { "opening": 0.011, "passing": 0.44 }, { "opening": 0.003 }] },
+                            "shape": { "flatness": 0.54, "elongation": 0.67, "roundness": 0.88, "raggedness": 0.18 },
+                            "volume": 0.093,
+                            "clustering": { "reach": [0.145, 0.048, 0.127], "contrast": 0.74 }
+                        },
+                        "lining": 0.00075,
+                        "openness": 1,
+                        "concentration": 0.91,
+                        "draping": 0.37
                     }
                 },
-                "veils": { "size": 0.018, "stretch": 2, "contrast": 0.87, "hurst": 0.38 },
+                "veils": { "size": 0.018, "stretch": 2, "contrast": 1.13, "hurst": 0.38 },
                 "mottle": { "size": 0.08, "stretch": 2.7, "contrast": 0.84, "hurst": 0.48 },
-                "layering": { "folds": { "terrace": { "amplitude": 0.033, "roughness": 0.56 }, "ripple": { "amplitude": 0.0046 } }, "beds": { "thickness": 0.022 }, "laminae": { "thickness": 0.0024 } },
-                "minerals": { "calcite": { "body": { "color": [0.483, 0.389, 0.326] } }, "ochre": { "body": { "color": [0.255, 0.177, 0.111] } }, "clay": { "body": { "color": [0.272, 0.211, 0.168] } }, "spar": { "body": { "color": [0.699, 0.589, 0.48] } } }
+                "layering": { "folds": { "terrace": { "amplitude": 0.034, "roughness": 0.46, "wavelength": 0.714, "persistence": 0.49, "hinge": 0.77, "octaves": 3 }, "ripple": { "amplitude": 0.008 } }, "beds": { "thickness": 0.014, "variation": 0.81, "extent": 12, "doublings": 3 }, "laminae": { "thickness": 0.0024 } },
+                "minerals": { "calcite": { "body": { "color": [0.483, 0.389, 0.326] } }, "ochre": { "body": { "color": [0.255, 0.177, 0.111] } }, "clay": { "body": { "color": [0.272, 0.211, 0.168] } }, "spar": { "body": { "color": [0.823, 0.718, 0.624] } } }
             },
             { "stage": "material_abrasion", "base": "honed" }
         ]
@@ -124,21 +139,21 @@
                 "inclusions": {
                     "fenestrae": {
                         "bodies": {
-                            "grading": {
-                                "sieves": [
-                                    { "opening": 0.0151, "passing": 1 },
-                                    { "opening": 0.000945, "passing": 0 }
-                                ]
-                            },
-                            "clustering": { "reach": [0.18, 0.18, 0.18], "contrast": 0.64 },
-                            "volume": 0.039
-                        }
+                            "grading": { "sieves": [{ "opening": 0.023, "passing": 1 }, { "opening": 0.011, "passing": 0.44 }, { "opening": 0.003 }] },
+                            "shape": { "flatness": 0.54, "elongation": 0.67, "roundness": 0.88, "raggedness": 0.18 },
+                            "volume": 0.093,
+                            "clustering": { "reach": [0.145, 0.048, 0.127], "contrast": 0.74 }
+                        },
+                        "lining": 0.00075,
+                        "openness": 1,
+                        "concentration": 0.91,
+                        "draping": 0.37
                     }
                 },
-                "veils": { "size": 0.018, "stretch": 2, "contrast": 0.87, "hurst": 0.38 },
+                "veils": { "size": 0.018, "stretch": 2, "contrast": 1.13, "hurst": 0.38 },
                 "mottle": { "size": 0.08, "stretch": 2.7, "contrast": 0.84, "hurst": 0.48 },
-                "layering": { "folds": { "terrace": { "amplitude": 0.033, "roughness": 0.56 }, "ripple": { "amplitude": 0.0046 } }, "beds": { "thickness": 0.022 }, "laminae": { "thickness": 0.0024 } },
-                "minerals": { "calcite": { "body": { "color": [0.483, 0.389, 0.326] } }, "ochre": { "body": { "color": [0.255, 0.177, 0.111] } }, "clay": { "body": { "color": [0.272, 0.211, 0.168] } }, "spar": { "body": { "color": [0.699, 0.589, 0.48] } } }
+                "layering": { "folds": { "terrace": { "amplitude": 0.034, "roughness": 0.46, "wavelength": 0.714, "persistence": 0.49, "hinge": 0.77, "octaves": 3 }, "ripple": { "amplitude": 0.008 } }, "beds": { "thickness": 0.014, "variation": 0.81, "extent": 12, "doublings": 3 }, "laminae": { "thickness": 0.0024 } },
+                "minerals": { "calcite": { "body": { "color": [0.483, 0.389, 0.326] } }, "ochre": { "body": { "color": [0.255, 0.177, 0.111] } }, "clay": { "body": { "color": [0.272, 0.211, 0.168] } }, "spar": { "body": { "color": [0.823, 0.718, 0.624] } } }
             },
             { "stage": "material_abrasion", "base": "rubbed" }
         ]
