@@ -412,7 +412,7 @@ let layouts: [Target] = [
     .systemLibrary(name: "SimulationLayout", path: "libs/cpp/graphics/simulation"),
     .target(
         name: "VectorLayout", dependencies: ["SchedulingLayout", "ShadingLayout"], path: "libs/cpp/graphics/vector",
-        exclude: ["chains.metal", "compositing.metal", "contours.metal", "coverage.metal", "glyphs.metal", "media.json", "media.metal", "nearest.metal", "outlines.metal", "paints.metal", "picture.mm", "ribbons.metal", "tiles.metal"],
+        exclude: ["chains.metal", "compositing.metal", "contours.metal", "coverage.metal", "glyphs.metal", "hands.json", "media.json", "media.metal", "nearest.metal", "outlines.metal", "paints.metal", "picture.mm", "ribbons.metal", "tiles.metal"],
         sources: ["contours.cpp", "drawings.cpp", "fitting.cpp", "glyphs.cpp", "hands.cpp", "hatching.cpp", "nearest.cpp", "paths.cpp", "windows.cpp"], publicHeadersPath: ".",
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
     .target(

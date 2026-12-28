@@ -6,7 +6,9 @@ add_library(
     ${PROJECT_NAME}
     STATIC
     contours.cpp
+    fitting.cpp
     glyphs.cpp
+    hands.cpp
     hatching.cpp
     nearest.cpp
     paths.cpp

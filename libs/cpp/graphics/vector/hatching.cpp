@@ -133,16 +133,16 @@ auto crossings(const vector_curve& curve, const Ruled_line& line) -> std::vector
 auto inside(std::span<const vector_curve> outline, const Ruled_line& line, vector_fill_rule rule) -> std::vector<Interval> {
     auto met = outline | std::views::transform([&](const vector_curve& curve) { return crossings(curve, line); }) | std::views::join | std::ranges::to<std::vector>();
     std::ranges::sort(met, {}, &Crossing::along);
-    const auto held = [&](int winding) { return rule == vector_fill_rule_evenodd ? winding % 2 != 0 : winding != 0; };
+    const auto held = [&](int winding) { return rule == vector_fill_rule_even_odd ? winding % 2 != 0 : winding != 0; };
     std::vector<double> edges{};
     static_cast<void>(std::ranges::fold_left(met, 0, [&](int winding, const Crossing& crossing) {
         const auto next = winding + crossing.winding;
         edges.append_range(std::views::repeat(crossing.along, held(winding) != held(next) ? 1 : 0));
         return next;
     }));
-    return edges | std::views::chunk(2) | std::views::filter([](const auto& pair) static { return pair.size() == 2; }) | std::views::transform([](const auto& pair) static {
-        return Interval{.low = pair[0], .high = pair[1]};
-    }) | std::ranges::to<std::vector>();
+    return std::views::indices(edges.size() / 2U)
+           | std::views::transform([&](std::size_t pair) { return Interval{.low = edges[2U * pair], .high = edges[2U * pair + 1U]}; })
+           | std::ranges::to<std::vector>();
 }
 
 // --- [LINES]
@@ -154,7 +154,7 @@ struct Hatcher {
     simd_double2 heading{std::cos(double{hatch.family.angle}), std::sin(double{hatch.family.angle})};
     Ruled_line base{.origin = simd_double(simd_float2(hatch.family.origin)), .heading = heading};
     Draws draws{.seed = hatch.seed};
-    double spacing{hatch.family.spacing};
+    double spacing{static_cast<double>(hatch.family.spacing)};
 
     auto spread(auto measure) const -> Interval {
         constexpr auto far = std::numeric_limits<double>::infinity();
@@ -200,7 +200,7 @@ struct Hatcher {
                      static_cast<void>(std::ranges::fold_left(lengths(), phase + (first + static_cast<double>(turn)) * whole, [&](double start, float length) {
                          const auto end = start + std::abs(double{length});
                          const auto piece = drawn.cut({.low = start, .high = end});
-                         pieces.append_range(std::views::repeat(piece, length > 0.0F ? int{piece.low < piece.high} : int{length == 0.0F && piece.low == piece.high}));
+                         pieces.append_range(std::views::repeat(piece, length > 0.0F ? int{piece.low < piece.high} : int{!(length < 0.0F) && piece.low <= piece.high}));
                          return end;
                      }));
                      return pieces;
@@ -232,7 +232,7 @@ struct Hatcher {
     static auto draw(Path_record& made, const Bent_line& line, const Interval& piece) -> void {
         const std::array straight{packed(line.at(piece.low)), packed(line.at(piece.high))};
         const std::array bent{straight[0], packed(line.control(piece.low, piece.high)), straight[1]};
-        const bool bends = line.height != 0 && piece.length() > 0;
+        const bool bends = std::abs(line.height) > 0 && piece.length() > 0;
         made.verbs.append_range(std::array{vector_verb_move, bends ? vector_verb_quadratic : vector_verb_line});
         made.points.append_range(bends ? std::span<const packed_float2>{bent} : std::span<const packed_float2>{straight});
     }
@@ -359,7 +359,7 @@ auto hatched(std::span<const vector_hatch> hatches, const vector_paths& area, ve
             const Hatcher hatcher{.hatch = hatch, .outline = curves, .rule = rule};
             const auto pieces = hatcher.most() + static_cast<double>(made.verbs.size());
             const auto widest = double{std::numeric_limits<float>::max()};
-            return within("hatches.family.spacing", hatch.family.spacing, double{hatch.family.spacing} * pieces / vector_curve_limit, widest, row).transform([&] {
+            return within("hatches.family.spacing", hatch.family.spacing, double{hatch.family.spacing} * pieces / static_cast<double>(vector_curve_limit), widest, row).transform([&] {
                 std::ranges::for_each(std::views::repeat(hatcher, curves.empty() ? 0 : 1), [&](const Hatcher& held) { held.cover(made); });
                 return std::move(made);
             });

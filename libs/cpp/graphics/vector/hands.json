@@ -1,0 +1,42 @@
+{
+    "vector_smoothing": {
+        "as_drawn": { "source": "Estimated. Every place kept, for a drawing traced from samples", "window": 0.0, "corner": 0.8, "tolerance": 0.25 },
+        "clean": { "base": "as_drawn", "source": "Estimated. Takes out a tremor of 8 to 12 Hz and keeps the shape", "window": 0.25, "trimmed": 0.2 },
+        "steady": { "base": "as_drawn", "source": "Estimated. A slow hand made even, with a little of its life left", "window": 0.6, "trimmed": 0.3, "returned": 0.15, "corner": 1.0, "tolerance": 0.4 },
+        "flowing": { "base": "steady", "source": "Estimated. Long curves for lettering and inking", "window": 1.2, "returned": 0.0, "corner": 1.2, "tolerance": 0.6 }
+    },
+    "vector_hand": {
+        "drawing": {
+            "source": "Medians over recorded strokes. Time of a straight line and speed in a bend from 34 people on paper (NicIcon, doi.org/10.5281/zenodo.8004751), pressure and pace from designers and writers (OpenSketch, OUHD-L, SVC2004, HelpingHand). How far a hand looks into a bend after Huh and Sejnowski (2015), pmc.ncbi.nlm.nih.gov/articles/PMC4517202, equation 7. Pressure and azimuth estimated. One unit is a millimeter",
+            "unit": 0.001,
+            "duration": 0.305,
+            "lengthening": 0.37,
+            "bending": 0.028,
+            "pace": [0.14, 0.47, 0.75, 0.9, 0.82, 0.43],
+            "pressure": 0.6,
+            "pressure_spread": 0.28,
+            "landing": 0.19,
+            "settling": 0.2,
+            "lifting": 0.45,
+            "release": 0.02,
+            "wavering": 0.07,
+            "memory": 0.06,
+            "bow": 0.011,
+            "wobble": 0.00014,
+            "altitude": 0.986,
+            "azimuth": 0.7,
+            "azimuth_drift": 1.48,
+            "sway": 0.052,
+            "twist": 0.11
+        },
+        "outline": { "base": "drawing", "source": "Pressure 1.1 and time 0.91 of the usual (OpenSketch)", "pressure": 0.66, "duration": 0.278, "bending": 0.031 },
+        "construction": { "base": "drawing", "source": "Pressure 0.84 and time 0.72 of the usual (OpenSketch)", "pressure": 0.504, "duration": 0.22, "bending": 0.039 },
+        "hatching": { "base": "drawing", "source": "Medians over 48 hatched patches of 7 designers (OpenSketch). The hand is in motion as it lands", "pressure": 0.492, "pressure_spread": 0.09, "landing": 0.44, "bow": 0.0, "duration": 0.22, "bending": 0.039 },
+        "writing": { "base": "drawing", "source": "Roll of recorded writing", "bow": 0.0, "twist": 0.044, "bending": 0.036 },
+        "ruled": { "base": "drawing", "source": "Estimated. The same hand along a ruler", "bow": 0.0, "wobble": 0.0, "bending": 0.0 }
+    },
+    "vector_hatch": {
+        "ruled": { "source": "Even lines, as drafting files state them", "family": { "spacing": 1.0 }, "same_side": 1.0 },
+        "by_hand": { "base": "ruled", "source": "Medians over 48 hatched patches of 7 designers (OpenSketch)", "gap": 0.41, "turn": 0.028, "drift": 0.044, "starts": 0.07, "ends": 0.11, "bow": 0.012, "same_side": 0.7 }
+    }
+}
