@@ -139,7 +139,7 @@ auto planned(const imaging_foreground& settings, const scheduling_request& reque
     const bool resumes = includes(request.held, imaging_foreground_role_front) || includes(request.held, imaging_foreground_role_back);
     const bool coarse = includes(request.held, imaging_foreground_role_light) || includes(request.held, imaging_foreground_role_mask);
     const bool gathers = includes(request.wanted, imaging_foreground_role_light) || includes(request.wanted, imaging_foreground_role_mask);
-    return every(scheduling::sized(request, settings.halvings == 0U ? double{shading_grid_longest_side} : double{shading_grid_longest_side} * shading_grid_longest_side),
+    return every(scheduling::sized(request, settings.halvings == 0U ? double{shading_grid_longest_side} : double{shading_grid_longest_side} * double{shading_grid_longest_side}),
         scheduling::inside_whole(settings, request),
         scheduling::within("halvings", settings.halvings, resumes || coarse || gathers ? 1.0 : 0.0, std::bit_width(static_cast<std::uint32_t>(shading_grid_longest_side)) - 1U),
         supplies(request, imaging_foreground_role_front, "front", resumes),
