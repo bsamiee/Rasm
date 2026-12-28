@@ -34,13 +34,13 @@ typedef struct SUBJECT(pattern) imaging_stipple {
         "picture") USUAL(0.3F, 1.5F);
     float faint PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Darkness under which the paper stays bare") USUAL(0.0F, 0.1F);
     float stretch PARAMETER(parameter_unit_one, 1.0F, __FLT_MAX__, "Length over width along the form in the light, or at every tone when dark stretch is zero") USUAL(1.0F, 4.0F);
-    float dark_stretch PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Length over width on black, from 1 for a dot. Zero uses one stretch and keeps the original placement") USUAL(0.0F, 12.0F);
-    float stretch_power PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Exponent on darkness between the two lengths. Above 1 delays the change into shadow. Zero uses 1") USUAL(0.25F, 4.0F);
-    float joining PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How closely tips meet when dark stretch is set. At 0 the gaps stretch with the marks, at 1 spacing is equal in all directions");
     float uniformity PARAMETER(parameter_unit_short_side, 0.0F, 1.0F, "Distance over which the direction of form is averaged") USUAL(0.001F, 0.02F);
     uint32_t seed SEED("Draw of the places dots start from");
     float interval SUPPLIED("Seconds since the frame before, for dots that stay on what moves");
     shading_motion_field motion SUPPLIED("What the picture of motion holds");
+    float dark_stretch PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Length over width on black, from 1 for a dot. Zero uses one stretch and keeps the original placement") USUAL(0.0F, 12.0F);
+    float stretch_power PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Exponent on darkness between the two lengths. Above 1 delays the change into shadow. Zero uses 1") USUAL(0.25F, 4.0F);
+    float joining PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How closely tips meet when dark stretch is set. At 0 the gaps stretch with the marks, at 1 spacing is equal in all directions");
 } imaging_stipple;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_stipple_role : uint32_t {
