@@ -7,6 +7,7 @@ using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Depth;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using Rasm.Metal.Commands;
@@ -304,7 +305,7 @@ internal static class Surfaces {
                 },
                 colors = new field_response { knots = new field_knot_rows { count = (uint)knots.Length }, blend = field_blend.linear },
                 tones = lines.Relief.Map(static relief => new Vector2(relief.Light.Low, relief.Light.High)).IfNone(Vector2.One),
-                value = (field_lane)lines.Channel.Key, coverage = field_lane.w,
+                value = (FieldLane)lines.Channel.Key, coverage = FieldLane.W,
             },
             knots = pins.Of<field_knot>(knots), knot_count = (nuint)knots.Length,
         };

@@ -114,7 +114,7 @@ internal sealed record FieldGraph(params Seq<Field> Results) {
 
         field_control Control(FieldControl control)
             => new() {
-                field = Number(control.Field), lane = control is { Lanes: 1, Field.Lane: FieldLane.Each } ? field_lane.x : (field_lane)control.Field.Lane,
+                field = Number(control.Field), lane = control is { Lanes: 1, Field.Lane: FieldLane.Each } ? FieldLane.X : control.Field.Lane,
                 reach = control.Reach, offset = (uint)control.Offset, lanes = (uint)control.Lanes, scalar = control.Scalar,
                 response = control.Field.Response.Map(curve => new field_response {
                     blend = curve.Blend.Map(smooth: field_blend.smooth, linear: field_blend.linear, step: field_blend.step, pigment: field_blend.pigment, perceptual: field_blend.perceptual),

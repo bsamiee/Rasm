@@ -1,5 +1,6 @@
 using System.Numerics;
 using Rasm.Editing.Values;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Shading;
 using Rasm.Materials;
 using Rasm.Materials.Designs;
@@ -82,7 +83,7 @@ internal sealed record RepairPlan(MaterialDesign Design, string Name, double Dat
             + Design.Control(Named(Strokes), static (ref field_stroke stroke) => ref stroke.width).Follow(Named(Since), (-Day, 0f), (-Day, 1f));
 
     internal MaterialEdit Lightly
-        => MaterialEdit.Field(Named(Left), new field_combination { operation = field_operation.over, mask_lane = field_lane.z, share = 1f })
+        => MaterialEdit.Field(Named(Left), new field_combination { operation = field_operation.over, mask_lane = FieldLane.Z, share = 1f })
             + MaterialEdit.Set($"{Named(Left)}.{nameof(field_combination.first)}", Years)
             + MaterialEdit.Set($"{Named(Left)}.{nameof(field_combination.second)}", Named(Since))
             + MaterialEdit.Set($"{Named(Left)}.{nameof(field_combination.mask)}", Named(Strokes));
@@ -93,13 +94,13 @@ internal sealed record RepairPlan(MaterialDesign Design, string Name, double Dat
         Option<double> course = Course;
         double edge = course.Map(static height => height / 2d).IfNone(0d);
         return Design.Control(Name, share).Follow(Named(Strokes), new Response<float>(new Knot<float>(edge - Border, 1f), new Knot<float>(edge + Border, 0f)) { Blend = ResponseBlend.Linear },
-            field_lane.x, course.IsSome ? field_reach.piece : field_reach.texel);
+            FieldLane.X, course.IsSome ? field_reach.piece : field_reach.texel);
     }
 
     internal MaterialEdit Covered<TStage>(MaterialMember<TStage, float> amount, float most) where TStage : unmanaged
         => MaterialEdit.Field(Named(Bare), new field_combination { operation = field_operation.above, softness = Feather, share = 1f })
             + MaterialEdit.Set($"{Named(Bare)}.{nameof(field_combination.first)}", Named(Strokes))
-            + MaterialEdit.Field(Named(Cover), new field_combination { operation = field_operation.over, first_lane = field_lane.z, share = 1f })
+            + MaterialEdit.Field(Named(Cover), new field_combination { operation = field_operation.over, first_lane = FieldLane.Z, share = 1f })
             + MaterialEdit.Set($"{Named(Cover)}.{nameof(field_combination.first)}", Named(Strokes))
             + MaterialEdit.Set($"{Named(Cover)}.{nameof(field_combination.mask)}", Named(Bare))
             + Design.Control(Name, amount).Follow(Named(Cover), (0d, 0f), (1d, most));

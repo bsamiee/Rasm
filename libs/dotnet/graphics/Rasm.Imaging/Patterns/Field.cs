@@ -14,8 +14,6 @@ namespace Rasm.Imaging.Patterns;
 
 // --- [RECORDS]
 
-public enum FieldLane { X, Y, Z, W, Each, Luminance }
-
 [Description("Member of a record, as (ref field_noise noise) => ref noise.distortion")]
 public delegate ref TMember FieldMember<TRecord, TMember>(ref TRecord record) where TRecord : unmanaged where TMember : unmanaged;
 
@@ -229,7 +227,7 @@ public class Field {
         Field Stepped() {
             (Field left, Field right, Option<Field> mask) = (first.Worked, second.Worked, within.Map(static held => held.Worked.Single));
             RecordField<field_combination> started = Of(new field_combination {
-                operation = operation, first_lane = (field_lane)left.Lane, second_lane = (field_lane)right.Lane, mask_lane = (field_lane)mask.Map(static read => read.Lane).IfNone(FieldLane.X),
+                operation = operation, first_lane = left.Lane, second_lane = right.Lane, mask_lane = mask.Map(static read => read.Lane).IfNone(FieldLane.X),
                 other = plain.IfNone(Vector4.Zero), share = share, softness = softness,
             }).Reading(static (ref field_combination joined) => ref joined.first, left.Source);
             RecordField<field_combination> both = plain.IsSome ? started : started.Reading(static (ref field_combination joined) => ref joined.second, right.Source);
