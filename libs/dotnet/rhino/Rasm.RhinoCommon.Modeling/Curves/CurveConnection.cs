@@ -40,36 +40,36 @@ public sealed partial class CornerTrim {
     internal static Point3d Tip(Curve curve, CurveEnd end) => end is CurveEnd.Start ? curve.PointAtStart : curve.PointAtEnd;
 }
 
-public closed record CurveJoint : IOperation<(CurvePick First, CurvePick Second), Shapes<Curve>> {
-    public sealed record Blend(BlendContinuity First, BlendContinuity Second) : CurveJoint {
+public closed record CurveConnection : IOperation<(CurvePick First, CurvePick Second), Shapes<Curve>> {
+    public sealed record Blend(BlendContinuity First, BlendContinuity Second) : CurveConnection {
         public Option<(double First, double Second)> Bulges { get; init; }
     }
 
-    public sealed record Match(BlendContinuity Continuity) : CurveJoint {
+    public sealed record Match(BlendContinuity Continuity) : CurveConnection {
         public PreserveEnd OtherEnd { get; init; } = PreserveEnd.None;
 
         public bool Average { get; init; }
     }
 
-    public sealed record Fillet(double Radius) : CurveJoint {
+    public sealed record Fillet(double Radius) : CurveConnection {
         public CornerTrim Trim { get; init; } = CornerTrim.Trimmed;
 
         public bool ArcExtension { get; init; } = true;
     }
 
-    public sealed record Chamfer(double First, double Second) : CurveJoint {
+    public sealed record Chamfer(double First, double Second) : CurveConnection {
         public CornerTrim Trim { get; init; } = CornerTrim.Trimmed;
     }
 
-    public sealed record Arcs : CurveJoint {
+    public sealed record Arcs : CurveConnection {
         public double LengthRatio { get; init; } = 1d;
     }
 
-    public sealed record ArcLineArc(double Radius) : CurveJoint;
+    public sealed record ArcLineArc(double Radius) : CurveConnection;
 
-    public sealed record Meet : CurveJoint;
+    public sealed record Meet : CurveConnection;
 
-    public sealed record TangentCircle : CurveJoint {
+    public sealed record TangentCircle : CurveConnection {
         public Option<CurvePick> Third { get; init; }
     }
 

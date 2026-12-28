@@ -110,16 +110,16 @@ public closed record Sweep : IOperation<Seq<Curve>, Shapes<Brep>> {
         public bool Closed { get; init; }
         public Option<Point3d> Start { get; init; }
         public Option<Point3d> End { get; init; }
-        public CurveRebuild Fit { get; init; } = new CurveRebuild.AsIs();
+        public Option<CurveRebuild> Fit { get; init; }
 
         internal IO<Seq<Brep>> Drawn(Tolerances tolerances, Seq<Curve> profiles) {
             Point3d start = Conversions.Unset(Start);
             Point3d end = Conversions.Unset(End);
-            (SweepRebuild rebuild, int count, double accuracy) = Fit.Settings;
+            (SweepRebuild rebuild, int count, double accuracy) = CurveRebuild.Settings(Fit);
             return this switch {
                 OnRail one => IO.lift(() => one.Rail.ForSweep).Bind(rail => Calls.Many(() => Brep.CreateFromSweep(
                     rail.Path, profiles, start, end, rail.Frame, rail.Up, Closed, one.Blend, one.Miter, tolerances.Absolute, rebuild, count, accuracy, one.RefitRail))),
-                OnRails { InParts: true } two when Fit is CurveRebuild.AsIs && !two.MaintainHeight && two.AutoAdjust && Start.IsNone && End.IsNone && !two.Constrained =>
+                OnRails { InParts: true } two when Fit.IsNone && !two.MaintainHeight && two.AutoAdjust && Start.IsNone && End.IsNone && !two.Constrained =>
                     Calls.Many(() => Brep.CreateFromSweepInParts(two.First, two.Second, profiles, [], Closed, tolerances.Absolute)),
                 OnRails { InParts: true } two => IO.fail<Seq<Brep>>(Fault.Of(RhinoReason.Unsupported, two)),
                 OnRails two when !two.Constrained => Calls.Many(() => Brep.CreateFromSweep(
@@ -193,7 +193,7 @@ public closed record Sweep : IOperation<Seq<Curve>, Shapes<Brep>> {
                     MiterType = (int)one.Miter,
                 }
                 from aligned in when(frame.Frame is SweepFrame.Roadlike, IO.lift(() => sweeper.SetRoadlikeUpDirection(frame.Up))).As()
-                from made in one.Placing.WithProfiles(conditions, one.Rail, profiles, (shapes, parameters) => Calls.Many(() => one.Fit.Match(
+                from made in one.Placing.WithProfiles(conditions, one.Rail, profiles, (shapes, parameters) => Calls.Many(() => CurveRebuild.Applied(one.Fit,
                     () => sweeper.PerformSweep(frame.Path, shapes, parameters),
                     count => sweeper.PerformSweepRebuild(frame.Path, shapes, parameters, count),
                     accuracy => sweeper.PerformSweepRefit(frame.Path, shapes, parameters, accuracy))))
@@ -217,7 +217,7 @@ public closed record Sweep : IOperation<Seq<Curve>, Shapes<Brep>> {
                 }
                 let firsts = stations.Map(static pair => pair.First)
                 let seconds = stations.Map(static pair => pair.Second)
-                from made in Calls.Many(() => two.Fit.Match(
+                from made in Calls.Many(() => CurveRebuild.Applied(two.Fit,
                     () => sweeper.PerformSweep(two.First, two.Second, profiles, firsts, seconds),
                     count => sweeper.PerformSweepRebuild(two.First, two.Second, profiles, firsts, seconds, count),
                     accuracy => sweeper.PerformSweepRefit(two.First, two.Second, profiles, firsts, seconds, accuracy)))

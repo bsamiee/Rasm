@@ -20,7 +20,7 @@ public sealed class RailOutlinesTests {
             Line start = new(insideRail.PointAt(0.25d), outsideRail.PointAt(0.25d));
             Line middle = new(insideRail.PointAt(joint), outsideRail.PointAt(joint));
             Line end = new(insideRail.PointAt(2.5d), outsideRail.PointAt(2.5d));
-            using Shapes<Curve> stones = await RhinoHost.RunAsync(new RailOutlines([end, start, middle]).Run(ModelGrid.Model, (inner, outer)));
+            using Shapes<Curve> stones = await RhinoHost.RunAsync(new RailOutlines(Seq(end, start, middle)).Run(ModelGrid.Model, (inner, outer)));
             Assert.Equal(2, stones.Values.Count);
             Assert.All(stones.Values, (stone, index) => {
                 Assert.True(stone.IsClosed);
@@ -42,7 +42,7 @@ public sealed class RailOutlinesTests {
         Line middle = new(new Point3d(4d, 0d, 0d), new Point3d(4d, 3d, 0d));
         Line last = new(new Point3d(9d, 0d, 0d), new Point3d(9d, 3d, 0d));
         Fault<RhinoReason> fault = await Expect.FailReasonAsync(
-            new RailOutlines([first, middle, last]).Run(ModelGrid.Model, (inner, outer)), RhinoReason.Missing);
+            new RailOutlines(Seq(first, middle, last)).Run(ModelGrid.Model, (inner, outer)), RhinoReason.Missing);
         Assert.Equal(last, Assert.IsType<Line>(fault.Subject));
         Assert.Equal(Some(2), fault.Index);
     }

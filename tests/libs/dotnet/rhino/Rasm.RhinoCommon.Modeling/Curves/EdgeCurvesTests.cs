@@ -12,7 +12,7 @@ public sealed class EdgeCurvesTests {
     [InlineData((EdgeAdjacency)int.MaxValue)]
     public async Task AnUnknownValenceCannotBeReportedAsAnEmptyEdgeSelection(EdgeAdjacency valence) {
         using Mesh sheet = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(0, 4), new Interval(0, 3), 1, 1);
-        _ = await Expect.FailReasonAsync(new EdgeCurves(new EdgeFilter.Valence(valence)).Run(ModelGrid.Model, sheet), RhinoReason.Unsupported);
+        _ = await Expect.FailReasonAsync(new EdgeCurves { Valence = Some(valence) }.Run(ModelGrid.Model, sheet), RhinoReason.Unsupported);
     }
 
     [Fact]
@@ -21,7 +21,7 @@ public sealed class EdgeCurvesTests {
         using SubD source = SubD.CreateFromMesh(cage);
         Assert.NotNull(source);
         source.ClearEvaluationCache();
-        using Shapes<Curve> curves = await RhinoHost.RunAsync(new EdgeCurves(new EdgeFilter.Valence(EdgeAdjacency.Naked)).Run(ModelGrid.Model, source));
+        using Shapes<Curve> curves = await RhinoHost.RunAsync(new EdgeCurves { Valence = Some(EdgeAdjacency.Naked) }.Run(ModelGrid.Model, source));
         Assert.Empty(curves.Values);
         Assert.False(source.SurfaceMeshCacheExists(bTextureCoordinatesExist: false, bCurvaturesExist: false, bColorsExist: false));
     }
@@ -32,7 +32,7 @@ public sealed class EdgeCurvesTests {
         using SubD source = SubD.CreateFromMesh(cage);
         Assert.NotNull(source);
         source.ClearEvaluationCache();
-        using Shapes<Curve> curves = await RhinoHost.RunAsync(new EdgeCurves(new EdgeFilter.All()).Run(ModelGrid.Model, source));
+        using Shapes<Curve> curves = await RhinoHost.RunAsync(new EdgeCurves().Run(ModelGrid.Model, source));
         _ = source.UpdateSurfaceMeshCache(lazyUpdate: false);
         using Shapes<Curve> limit = new([.. source.DuplicateEdgeCurves()]);
         Assert.Equal(source.Edges.Select(static edge => edge.ComponentIndex().Index).Order(), curves.Sources.Select(static row => Assert.Single(row)).Order());

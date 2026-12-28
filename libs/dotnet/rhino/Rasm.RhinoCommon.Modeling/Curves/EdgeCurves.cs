@@ -8,17 +8,11 @@ namespace Rasm.RhinoCommon.Modeling.Curves;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public closed record EdgeFilter {
-    public sealed record All : EdgeFilter;
+public sealed record EdgeCurves : IOperation<GeometryBase, Shapes<Curve>> {
+    public Option<EdgeAdjacency> Valence { get; init; }
 
-    public sealed record Valence(EdgeAdjacency Adjacency) : EdgeFilter;
+    public Option<ComponentIndex> Around { get; init; }
 
-    public sealed record Face(int Index) : EdgeFilter;
-
-    public sealed record Loop(int Index) : EdgeFilter;
-}
-
-public sealed record EdgeCurves(EdgeFilter Filter) : IOperation<GeometryBase, Shapes<Curve>> {
     public Option<CurveCombination.Joined> Join { get; init; }
 
     public bool ClampEnds { get; init; } = true;
@@ -46,8 +40,11 @@ public sealed record EdgeCurves(EdgeFilter Filter) : IOperation<GeometryBase, Sh
                 brep,
                 toSeq(brep.Edges),
                 static edge => edge.Valence,
-                index => brep.Within(ComponentIndexType.BrepFace, [index]).Map(_ => toSeq(brep.Faces[index].Loops).Bind(Boundary).Distinct(static row => row.Edge.EdgeIndex)),
-                index => brep.Within(ComponentIndexType.BrepLoop, [index]).Map(_ => Boundary(brep.Loops[index])))
+                component => component.ComponentIndexType switch {
+                    ComponentIndexType.BrepFace => Some(toSeq(brep.Faces[component.Index].Loops).Bind(Boundary).Distinct(static row => row.Edge.EdgeIndex)),
+                    ComponentIndexType.BrepLoop => Some(Boundary(brep.Loops[component.Index])),
+                    _ => None,
+                })
             .Map(static rows => rows.Map(static row => (row.Edge.EdgeIndex, row.Reversed, Calls.Of(row.Edge.DuplicateCurve))).Strict());
     }
 
@@ -56,8 +53,9 @@ public sealed record EdgeCurves(EdgeFilter Filter) : IOperation<GeometryBase, Sh
                 mesh,
                 toSeq(Range(0, mesh.TopologyEdges.Count)),
                 edge => Adjacent(mesh.TopologyEdges.GetConnectedFaces(edge).Length),
-                index => mesh.Within(ComponentIndexType.MeshFace, [index])
-                    .Map(_ => toSeq(mesh.TopologyEdges.GetEdgesForFace(index, out bool[] forward)).Map((edge, at) => (Edge: edge, Reversed: !forward[at]))))
+                component => component.ComponentIndexType is ComponentIndexType.MeshFace
+                    ? Some(toSeq(mesh.TopologyEdges.GetEdgesForFace(component.Index, out bool[] forward)).Map((edge, at) => (Edge: edge, Reversed: !forward[at])))
+                    : None)
             .Map(rows => rows.Map(row => (row.Edge, row.Reversed, Calls.Of<Curve>(() => new LineCurve(mesh.TopologyEdges.EdgeLine(row.Edge))))).Strict());
 
     private Fin<Seq<(int Index, bool Reversed, IO<Curve> Piece)>> Subdivided(SubD subd)
@@ -65,24 +63,19 @@ public sealed record EdgeCurves(EdgeFilter Filter) : IOperation<GeometryBase, Sh
                 subd,
                 toSeq(subd.Edges),
                 static edge => Adjacent(edge.FaceCount),
-                index => subd.Within(ComponentIndexType.SubdFace, [index])
-                    .Map(_ => subd.Faces.Find((uint)index))
-                    .Map(static found => toSeq(Range(0, found.EdgeCount)).Map(at => (Edge: found.EdgeAt(at), Reversed: !found.EdgeDirectionMatchesFaceOrientation(at)))))
+                component => component.ComponentIndexType is ComponentIndexType.SubdFace && subd.Faces.Find((uint)component.Index) is { } found
+                    ? Some(toSeq(Range(0, found.EdgeCount)).Map(at => (Edge: found.EdgeAt(at), Reversed: !found.EdgeDirectionMatchesFaceOrientation(at))))
+                    : None)
             .Map(rows => rows.Map(row => (row.Edge.ComponentIndex().Index, row.Reversed, Calls.Of<Curve>(() => row.Edge.ToNurbsCurve(ClampEnds)))).Strict());
 
     private Fin<Seq<(TEdge Edge, bool Reversed)>> Filtered<TEdge>(
-        GeometryBase source,
-        Seq<TEdge> all,
-        Func<TEdge, EdgeAdjacency> valence,
-        Func<int, Fin<Seq<(TEdge Edge, bool Reversed)>>> face,
-        Func<int, Fin<Seq<(TEdge Edge, bool Reversed)>>>? loop = null)
-        => Filter switch {
-            EdgeFilter.All => all.Map(static edge => (Edge: edge, Reversed: false)),
-            EdgeFilter.Valence filter => Conversions.Known(filter.Adjacency)
-                .Map(adjacency => all.Filter(edge => valence(edge) == adjacency).Map(static edge => (Edge: edge, Reversed: false))),
-            EdgeFilter.Face filter => face(filter.Index),
-            EdgeFilter.Loop filter => loop is null ? Fault.Of(RhinoReason.Mismatched, (Filter, source.ObjectType)) : loop(filter.Index),
-        };
+        GeometryBase source, Seq<TEdge> all, Func<TEdge, EdgeAdjacency> valence, Func<ComponentIndex, Option<Seq<(TEdge Edge, bool Reversed)>>> around)
+        => from adjacency in Valence.Traverse(static held => Conversions.Known(held)).As()
+           from edges in Around.Match(
+               Some: component => source.Within([component])
+                   .Bind(_ => around(component).ToFin(Fault.Of(RhinoReason.Mismatched, (component.ComponentIndexType, source.ObjectType)))),
+               None: () => Fin.Succ(all.Map(static edge => (Edge: edge, Reversed: false))))
+           select adjacency.Match(Some: wanted => edges.Filter(row => valence(row.Edge) == wanted).Strict(), None: () => edges);
 
     private static EdgeAdjacency Adjacent(int faces)
         => faces switch {

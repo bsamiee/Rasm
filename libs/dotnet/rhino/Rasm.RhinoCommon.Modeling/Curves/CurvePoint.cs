@@ -41,15 +41,7 @@ public sealed partial class CurveMeasure {
     internal partial Fin<Seq<(double Parameter, double Coordinate)>> Read(Curve curve, Interval span, Seq<double> stations);
 }
 
-public closed record CurveAddress {
-    public sealed record Along(CurveMeasure Measure, double Value) : CurveAddress;
-
-    public sealed record OnSegment(int Segment, double T) : CurveAddress;
-
-    public sealed record Nearest(Point3d To) : CurveAddress {
-        public Option<double> MaximumDistance { get; init; }
-    }
-}
+public readonly union CurveAddress((CurveMeasure Measure, double Value), (int Segment, double Parameter), Point3d, (Point3d To, double Within));
 
 public sealed record CurvePoint(
     double Parameter, Point3d Point, CurveEvaluationSide Side, Seq<Vector3d> Derivatives,
@@ -72,17 +64,21 @@ public static class CurvePoints {
 
         public Fin<double> Parameter(CurveAddress at)
             => at switch {
-                CurveAddress.Along { Measure: var measure, Value: var value } => measure.Resolve(curve, value),
-                CurveAddress.OnSegment { Segment: var segment, T: var t } when curve is PolyCurve polycurve =>
+                ValueTuple<CurveMeasure, double>(var measure, var value) => measure.Resolve(curve, value),
+                ValueTuple<int, double>(var segment, var t) when curve is PolyCurve polycurve =>
                     from held in polycurve.Within(ComponentIndexType.PolycurveSegment, [segment])
                     from piece in Conversions.Required(polycurve.SegmentCurve(segment), segment)
                     from local in Conversions.Within(piece.Domain, t)
                     from global in Conversions.Required(Conversions.Present(polycurve.PolyCurveParameter(segment, local)))
                     select global,
-                CurveAddress.OnSegment => Fault.Of(RhinoReason.Mismatched, curve.ObjectType),
-                CurveAddress.Nearest nearest => Closest.Foot(curve, nearest.To, nearest.MaximumDistance)
-                    .Bind(found => found.Bind(static point => point.Parameters.Head).ToFin(Fault.Of(RhinoReason.Declined, nearest.To))),
+                ValueTuple<int, double> => Fault.Of(RhinoReason.Mismatched, curve.ObjectType),
+                Point3d to => curve.Foot(to, None),
+                ValueTuple<Point3d, double>(var to, var within) => curve.Foot(to, Some(within)),
+                null => Fault.Of(RhinoReason.Missing, nameof(CurveAddress)),
             };
+
+        private Fin<double> Foot(Point3d to, Option<double> within)
+            => Closest.Foot(curve, to, within).Bind(found => found.Bind(static point => point.Parameters.Head).ToFin(Fault.Of(RhinoReason.Declined, to)));
 
         public Fin<double> LengthAt(CurveAddress at) => curve.Parameter(at).Bind(t => Spacing.Measured(curve, curve.Domain.T0, t));
 
