@@ -75,7 +75,8 @@ auto typeset(std::uint32_t count) {
                 .luminance = {.x = 0.2126F, .y = 0.7152F, .z = 0.0722F},
                 .coloring = glyph_coloring_code_input,
                 .shaping = 1.0F,
-                .cell = {0.0075F, 0.0075F},
+                .size = 0.0075F,
+                .aspect = 1.0F,
                 .side = side,
                 .count = count,
                 .areas = imaging_glyph_areas
@@ -99,14 +100,15 @@ auto typeset(std::uint32_t count) {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 auto register_painting(const std::expected<std::shared_ptr<Bench_context>, std::string>&) -> void {
-    constexpr packed_float2 piece{0.011F, 0.011F};
+    constexpr auto size = 0.011F;
     constexpr imaging_mosaic_rows shrinking{.stagger = 0.5F, .following = 1.0F, .finest = 10.0F, .crowding = {1.0F, 1.0F}, .ground = 0.1F};
     const auto add = [](const std::string& name, auto stated) { sized(register_plan(name, std::move(stated)), resolutions); };
-    add("imaging/painting/mosaic", laid({.arrangement = imaging_mosaic_arrangement_lattice, .piece = piece, .cuts = {.scatter = 1.0F, .exponent = 2.0F}, .setting = lamplit}));
+    add("imaging/painting/mosaic", laid({.arrangement = imaging_mosaic_arrangement_lattice, .size = size, .proportion = 1.0F, .cuts = {.scatter = 1.0F, .exponent = 2.0F}, .setting = lamplit}));
     add("imaging/painting/tesserae",
         laid(
             {.arrangement = imaging_mosaic_arrangement_rows,
-                .piece = piece,
+                .size = size,
+                .proportion = 1.0F,
                 .rows = shrinking,
                 .smoothing = 0.004F,
                 .contrast = 0.1F,

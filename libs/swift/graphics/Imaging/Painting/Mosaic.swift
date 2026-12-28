@@ -18,9 +18,9 @@ extension imaging_mosaic_setting {
 }
 
 extension imaging_mosaic {
-    public init(piece: SIMD2<Float>, cuts: imaging_mosaic_cuts = .init(), setting: imaging_mosaic_setting = .init()) {
+    public init(size: Float, proportion: Float = 1, cuts: imaging_mosaic_cuts = .init(), setting: imaging_mosaic_setting = .init()) {
         self.init()
-        (arrangement, self.piece, self.cuts, self.setting) = (.lattice, piece, cuts, setting)
+        (arrangement, self.size, self.proportion, self.cuts, self.setting) = (.lattice, size, proportion, cuts, setting)
     }
 
     public func plan(
@@ -39,13 +39,13 @@ extension imaging_mosaic {
 
 extension imaging_glyph_page {
     public init(
-        text: SIMD4<Float> = .one, paper: SIMD4<Float> = SIMD4(0, 0, 0, 1), luminance: packed_float3, coloring: Glyph_coloring_code = .glyph_coloring_code_input, cell: SIMD2<Float>, areas: UInt32 = 4,
+        text: SIMD4<Float> = .one, paper: SIMD4<Float> = SIMD4(0, 0, 0, 1), luminance: packed_float3, coloring: Glyph_coloring_code = .glyph_coloring_code_input, size: Float, aspect: Float = 1, areas: UInt32 = 4,
         shaping: Float = 1, evenness: Float = 0, follow: Float = 0
     ) {
         self.init()
         (self.text, inking) = (.init(x: text.x, y: text.y, z: text.z), text.w)
         (self.paper, covering) = (.init(x: paper.x, y: paper.y, z: paper.z), paper.w)
-        (self.luminance, self.coloring, self.cell) = (luminance, coloring, cell)
+        (self.luminance, self.coloring, self.size, self.aspect) = (luminance, coloring, size, aspect)
         (self.areas, self.shaping, self.evenness, self.follow) = (areas, shaping, evenness, follow)
     }
 

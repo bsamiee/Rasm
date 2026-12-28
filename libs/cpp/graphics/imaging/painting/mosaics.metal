@@ -426,7 +426,7 @@ inline auto summed(const device imaging_mosaic_sum& sum) -> float4 {
     const float4 room = summed(sums[field.number(int2(position)) - 1U]);
     const float2 center = field.scale * safe_div(room.xy, float2(room.z));
     const bool started = !metal::is_null_texture(sites);
-    const auto pointed = [&] { return Tessera{center, room.z > 0.0F ? float2(record.half_extent) : float2(0.0F), float2(1.0F, 0.0F)}; };
+    const auto pointed = [&] { return Tessera{center, room.z > 0.0F ? float2(record.half_extent) : float2(0.0F), bearing(record.hand)}; };
     const Tessera own = started ? field.read(sites, position) : pointed();
     const auto moved = [&] {
         const float2 home = field.middle(int2(position));
@@ -518,7 +518,8 @@ inline auto summed(const device imaging_mosaic_sum& sum) -> float4 {
         const float2 place = shading::sample_position(position);
         const metal::float2x3 own = changed(place);
         const float2 along = Orientation::of(structure_tensor(own[0], own[1])).along;
-        const float2 across(-along.y, along.x);
+        const float2 turned(-along.y, along.x);
+        const float2 across = metal::copysign(1.0F, metal::dot(own * turned, float3(1.0F))) * turned;
         const float apart = metal::max(0.5F / rate.x, 1.0F);
         const auto climb = [&](const metal::float2x3 change) { return metal::length(change * across); };
         const float3 climbs(climb(changed(place - apart * across)), climb(own), climb(changed(place + apart * across)));
@@ -544,11 +545,22 @@ inline auto summed(const device imaging_mosaic_sum& sum) -> float4 {
     const auto lined = [&] {
         const float2 found = outlines.read(uint2(site)).zw;
         const float2 way = safe_normalize(place - middle(site));
-        const auto sided = [&] { return float4(middle(site) + (metal::all(near == far) ? 0.0F : 0.5F) * way, metal::any(way != 0.0F) ? way : float2(1.0F, 0.0F)); };
+        const auto sided = [&] {
+            const bool apart = metal::any(near != far);
+            return float4(middle(site) + (apart ? 0.5F : 0.0F) * way, metal::any(way != 0.0F) ? (apart && !beyond ? -way : way) : float2(1.0F, 0.0F));
+        };
         const auto peaked = [&] { return float4(middle(site) + (metal::length(found) - 2.0F) * metal::normalize(found), metal::normalize(found)); };
         return metal::any(found != 0.0F) ? peaked() : sided();
     };
     contours.write(site.x >= 0 ? lined() : float4(0.0F), position);
+}
+
+[[kernel]] void imaging_mosaic_course(
+    metal::texture2d<float, metal::access::write> course [[texture(0)]], metal::texture2d<float, metal::access::read> lines [[texture(1)]], constant imaging_mosaic_laying& record [[buffer(0)]]) {
+    const uint2 position = grid_position();
+    const Cut cut = Contours::over(lines, float2(record.extent)).cut(shading::sample_position(position));
+    const float beside = metal::saturate(1.0F + record.bordering - cut.distance / (2.0F * record.half_extent.y));
+    course.write(float4(metal::mix(float3(0.5F, 0.0F, 0.5F), structure_along(float2(cut.slope.y, -cut.slope.x)), beside), beside), position);
 }
 
 // --- [DRAWINGS]
@@ -634,8 +646,12 @@ inline auto summed(const device imaging_mosaic_sum& sum) -> float4 {
 
 [[kernel]] void imaging_mosaic_colors(metal::texture2d<float, metal::access::write> colors [[texture(0)]],
     metal::texture2d<float, metal::access::read> glasses [[texture(1)]],
+    metal::texture2d<float, metal::access::read> borders [[texture(2)]],
+    metal::texture2d<uint, metal::access::read> sites [[texture(3)]],
+    metal::texture2d<float, metal::access::read> lines [[texture(4)]],
     const device imaging_mosaic_sum* sums [[buffer(0)]],
-    constant imaging_mosaic_setting& setting [[buffer(1)]]) {
+    constant imaging_mosaic_setting& setting [[buffer(1)]],
+    constant imaging_mosaic_laying& record [[buffer(2)]]) {
     struct Match {
         float missed;
         float share;
@@ -662,7 +678,17 @@ inline auto summed(const device imaging_mosaic_sum& sum) -> float4 {
         const Match beside = matched(1.0F, nearest.rgb);
         return unit_draws(piece, seeded(setting.seed)).x < setting.mingling * beside.share ? table_entry(glasses, beside.glass) : nearest;
     };
-    colors.write(light.a > 0.0F ? (metal::is_null_texture(glasses) ? float4(mean, setting.metal) : on_hand()) : float4(0.0F), position);
+    const auto beside = [&] {
+        const Tessera tessera = Tessera_field(texture_extent(sites), record).read(sites, position);
+        const Contours contours = Contours::over(lines, float2(record.extent));
+        const Contours::Line line = contours.nearest(tessera.middle / contours.scale);
+        const float row = tessera.laid() ? line.distance() * contours.scale.x / (2.0F * tessera.half_extent.y) : INFINITY;
+        return uint2(uint(metal::min(row, float(grid_longest_side))), metal::min(uint(line.way.x < 0.0F), borders.get_height() - 1U));
+    };
+    const bool bordered = !metal::is_null_texture(borders) && !metal::is_null_texture(sites) && !metal::is_null_texture(lines);
+    const uint2 row = bordered ? beside() : uint2(0U);
+    const auto chosen = [&] { return bordered && row.x < borders.get_width() ? borders.read(row) : metal::is_null_texture(glasses) ? float4(mean, setting.metal) : on_hand(); };
+    colors.write(light.a > 0.0F ? chosen() : float4(0.0F), position);
 }
 
 // --- [SETTING]

@@ -38,7 +38,8 @@ auto glyph_page(std::uint32_t count, std::uint32_t areas) -> imaging_glyph_page 
         .luminance = {.x = 0.2126F, .y = 0.7152F, .z = 0.0722F},
         .coloring = glyph_coloring_code_text,
         .shaping = 1.0F,
-        .cell = {1.0F, 1.0F},
+        .size = 1.0F,
+        .aspect = 1.0F,
         .side = side,
         .count = count,
         .areas = areas

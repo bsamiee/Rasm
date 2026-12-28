@@ -65,6 +65,7 @@ typedef struct imaging_mosaic_rows {
     float turn PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction of the rows from the form, 0 along it and a quarter turn around it");
     float hand PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction the form is taken to have where nothing shows it");
     float following PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share in which rows turn along the form");
+    float bordering PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Rows that run along a contour before the rest lie along the hand. 0 lets every row follow the form") USUAL(0.0F, 5.0F);
     float finest PARAMETER(parameter_unit_one, 1.0F, 16.0F, "Times smaller than stated a tessera is in full detail, and most times a tessera at a point departs from its size") USUAL(1.0F, 10.0F);
     packed_float2 crowding LANES("rows", "tesserae") PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that by which rows close up, and by which tesserae do along a row");
     packed_float4 weights PARAMETER(parameter_unit_one, -4.0F, 4.0F, "Weights of the four channels of the picture of detail, whose sum with the ground is 1 in full detail");
@@ -85,6 +86,8 @@ typedef struct imaging_mosaic_laying {
     uint32_t rows;
     uint32_t stride MEANING("Texels from one place to the next in this round of the search for the nearest tessera");
     float stagger MEANING("Shift of each row along the last, in tesserae, as the solved rows hold it");
+    float hand;
+    float bordering;
     float contrast;
     imaging_mosaic_cuts cuts;
     imaging_mosaic_fitting fitting;
@@ -161,6 +164,8 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_mosaic_role : u
     imaging_mosaic_role_points MEANING("A point in each texel, its place in pixels to the right and down, below 0 for none"),
     imaging_mosaic_role_drawing MEANING("Number of the region at each pixel, from 1. 0 on a drawn line and on empty ground"),
     imaging_mosaic_role_glasses MEANING("The glasses on hand, a texel for each: linear color, and in alpha the share of it that the face mirrors, 1 for gold leaf"),
+    imaging_mosaic_role_borders MEANING("Colors of the rows beside a contour, a texel for each row counted from it, as a glass is. The first line is for the lighter side, or the red side of an "
+                                        "outline, and the second for the other"),
     imaging_mosaic_role_tesserae
     MEANING("Tesserae as they were laid, one or none in each texel: middle in shares of the picture, then half its length and width in shares of the shorter side, then its direction"),
     imaging_mosaic_role_contours MEANING("The nearest point of a contour that tesserae are cut along, in pixels of this picture, and the direction across it. 0 where there is none"),
@@ -177,8 +182,8 @@ static_assert(sizeof(Mosaic_finish) == 16U && alignof(Mosaic_finish) == 4U);
 static_assert(sizeof(Mosaic_sites) == 160U && alignof(Mosaic_sites) == 4U);
 static_assert(__builtin_offsetof(Mosaic_sites, seed) == 132U);
 static_assert(
-    sizeof(imaging_mosaic_cuts) == 24U && sizeof(imaging_mosaic_fitting) == 12U && sizeof(imaging_mosaic_leading) == 12U && sizeof(imaging_mosaic_rows) == 48U && sizeof(imaging_mosaic_sum) == 32U);
-static_assert(sizeof(imaging_mosaic_laying) == 92U && alignof(imaging_mosaic_laying) == 4U && __builtin_offsetof(imaging_mosaic_laying, cuts) == 44U);
+    sizeof(imaging_mosaic_cuts) == 24U && sizeof(imaging_mosaic_fitting) == 12U && sizeof(imaging_mosaic_leading) == 12U && sizeof(imaging_mosaic_rows) == 52U && sizeof(imaging_mosaic_sum) == 32U);
+static_assert(sizeof(imaging_mosaic_laying) == 100U && alignof(imaging_mosaic_laying) == 4U && __builtin_offsetof(imaging_mosaic_laying, cuts) == 52U);
 static_assert(sizeof(imaging_mosaic_face) == 20U && sizeof(imaging_mosaic_setting) == 120U + sizeof(Sheet_light) && alignof(imaging_mosaic_setting) == 4U);
 static_assert(__builtin_offsetof(imaging_mosaic_setting, stone) == 52U && __builtin_offsetof(imaging_mosaic_setting, lamp) == 120U);
 

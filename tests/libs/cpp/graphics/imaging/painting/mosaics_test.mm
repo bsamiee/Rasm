@@ -69,8 +69,15 @@ auto pieces_of(const Operation_stage& stage, const imaging_mosaic& work, std::in
 
 constexpr auto along(float angle) -> std::array<float, 4> { return {0.5F * (1.0F - std::cos(2.0F * angle)), -0.5F * std::sin(2.0F * angle), 0.5F * (1.0F + std::cos(2.0F * angle)), 1.0F}; }
 
-constexpr auto rows_of(packed_float2 piece) -> imaging_mosaic {
-    return {.arrangement = imaging_mosaic_arrangement_rows, .piece = piece, .rows = {.following = 1.0F, .finest = 1.0F}, .fitting = {.settled = 1.0F, .fitted = 0.0F, .slack = 0.1F}, .setting = flat};
+constexpr auto rows_of(float size) -> imaging_mosaic {
+    return {
+        .arrangement = imaging_mosaic_arrangement_rows,
+        .size = size,
+        .proportion = 1.0F,
+        .rows = {.following = 1.0F, .finest = 1.0F},
+        .fitting = {.settled = 1.0F, .fitted = 0.0F, .slack = 0.1F},
+        .setting = flat
+    };
 }
 
 }
@@ -93,7 +100,8 @@ TEST_CASE("The color of a piece is the mean of the pixels it covers, at the edge
         const auto picture = stage.plane(light);
         const imaging_mosaic work{
             .arrangement = imaging_mosaic_arrangement_lattice,
-            .piece = {static_cast<float>(width) / (columns * height), 1.0F / rows},
+            .size = 1.0F / rows,
+            .proportion = static_cast<float>(width * rows) / (columns * height),
             .cuts = {.scatter = scatter, .exponent = 2.0F, .seed = {.seed = 7}},
             .setting = flat
         };
@@ -143,7 +151,7 @@ TEST_CASE("A flat face under light from all sides keeps its color, and the joint
     @autoreleasepool {
         const Operation_stage stage{side, side};
         const auto picture = stage.plane([](std::uint32_t, std::uint32_t) static { return std::array<float, 4>{0.6F, 0.4F, 0.2F, 1.0F}; });
-        imaging_mosaic work{.arrangement = imaging_mosaic_arrangement_lattice, .piece = {0.5F, 1.0F}, .setting = flat};
+        imaging_mosaic work{.arrangement = imaging_mosaic_arrangement_lattice, .size = 1.0F, .proportion = 0.5F, .setting = flat};
         work.setting.joint = 4.0F / side;
         const auto shown = stage.picture(imaging_mosaic_plan, work, imaging_mosaic_role_shown, {{imaging_mosaic_role_picture, picture}});
         std::ranges::for_each(std::views::enumerate(shown), [](const auto& row) static {
@@ -167,7 +175,7 @@ TEST_CASE("Rows of an even form give tesserae of the stated size, and tenths of 
     @autoreleasepool {
         const Operation_stage stage{side, side};
         const auto even = [&](std::array<float, 4> texel) { return stage.plane([texel](std::uint32_t, std::uint32_t) { return texel; }); };
-        auto work = rows_of({length / side, length / side});
+        auto work = rows_of(length / side);
         work.rows = {.stagger = 0.5F, .following = 1.0F, .finest = 10.0F, .crowding = {1.0F, 1.0F}, .weights = {1.0F, 0.0F, 0.0F, 0.0F}};
         const auto numbers = pieces_of(stage,
             work,
@@ -191,7 +199,7 @@ TEST_CASE("No tessera lies across a contour of the picture, and a part drawn on 
         const auto lit = [&](std::uint32_t x, std::uint32_t y) { return beyond(x, y) > 0.0F ? std::array<float, 4>{0.8F, 0.7F, 0.6F, 1.0F} : std::array<float, 4>{0.1F, 0.1F, 0.2F, 1.0F}; };
         const auto picture = stage.plane(lit);
         const auto form = stage.plane([](std::uint32_t, std::uint32_t) static { return along(0.9F); });
-        auto work = rows_of({0.125F, 0.125F});
+        auto work = rows_of(0.125F);
         work.smoothing = 2.0F / side;
         work.contrast = 0.1F;
         work.rounds = 1U;
