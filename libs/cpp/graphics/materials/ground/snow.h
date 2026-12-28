@@ -96,7 +96,9 @@ static inline auto lying_snow(const thread Surface_state& held) -> Dual<2> {
     const Surface_state host = ground.with<&Surface_state::surroundings>(with<&Surface_surroundings::loose, &Surface_surroundings::matter>(around, loose, float3(snow.body.color)));
 
     const auto covering = [&] {
-        const Surface_state bare = ground.with<&Surface_state::height, &Surface_state::coat, &Surface_state::wear, &Surface_state::moisture>(Dual<2>(), Dual<2>(), 0.0F, Dual<2>());
+        const Surface_state bare =
+            ground.with<&Surface_state::height, &Surface_state::coat, &Surface_state::recess, &Surface_state::moisture, &Surface_state::wear, &Surface_state::pieces, &Surface_state::age>(
+                Dual<2>(), Dual<2>(), Dual<2>(), Dual<2>(), 0.0F, Surface_pieces{}, age);
         const Surface_state face = snow.formed(bare).surface();
         const float gathered = metal::clamp(thickness.value / metal::max(left.value, finest), 1.0F, dirtiest);
         const float3 absorption = float3(grains.absorption) * settled + float3(dirt) * gathered;
@@ -111,25 +113,11 @@ static inline auto lying_snow(const thread Surface_state& held) -> Dual<2> {
         const float facets = hoar > 0.0F ? grown : metal::saturate(faceted / grain);
         const float warmed = (1.0F - luminance(surface_color(ground.surface))) * metal::exp(-thickness.value / sunlit);
         const Dual<2> firm = ground.coat - older + face.height;
-        const Surface_state skin = face.with<&Surface_state::surface,
-            &Surface_state::surroundings,
-            &Surface_state::height,
-            &Surface_state::coat,
-            &Surface_state::pores,
-            &Surface_state::moisture,
-            &Surface_state::recess,
-            &Surface_state::pieces,
-            &Surface_state::age,
-            &Surface_state::flakes>(phase_mixed(phase_mixed(lit, face.surface, facets), beneath, body.transmission.a),
-            host.surroundings,
-            firm,
-            firm + loose,
-            Dual<2>(1.0F - settled),
-            Dual<2>(metal::saturate(snow.moisture * (1.0F + warmed))),
-            Dual<2>(),
-            Surface_pieces{},
-            age,
-            shading::Flakes::of(facets / (M_PI_F * crystal * crystal), metal::mix(0.05F, 0.4F, snow.moisture)));
+        const auto seen = phase_mixed(phase_mixed(lit, face.surface, facets), beneath, body.transmission.a);
+        const auto flakes = shading::Flakes::of(facets / (M_PI_F * crystal * crystal), metal::mix(0.05F, 0.4F, snow.moisture));
+        const Surface_state pored =
+            face.with<&Surface_state::pores, &Surface_state::moisture, &Surface_state::flakes>(Dual<2>(1.0F - settled), Dual<2>(metal::saturate(snow.moisture * (1.0F + warmed))), flakes);
+        const Surface_state skin = pored.with<&Surface_state::surface, &Surface_state::surroundings, &Surface_state::height, &Surface_state::coat>(seen, host.surroundings, firm, firm + loose);
         return covered(host, skin, shape_coverage(-left, seam));
     };
     return thickness.value <= 0.0F || settled * grain <= 0.0F ? ground : left.value > 0.0F ? covering() : host;
