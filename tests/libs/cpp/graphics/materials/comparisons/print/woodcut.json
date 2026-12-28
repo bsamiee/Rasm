@@ -4,8 +4,8 @@
         "medium": "print",
         "reference": "woodcut",
         "families": ["relief print", "block print", "woodcut in black line"],
-        "source": "Sheet widths span those of the eight real sheets opposite, 0.046 to 0.154 m. One block of black line on laid paper. Rulings, the knife and the inks are choices",
-        "missing": "Color, which hands laid on two of the eight real sheets and blocks on two others",
+        "source": "Sheet widths span those of the eight real sheets opposite, 0.046 to 0.154 m. One block of black line on laid paper. Two sheets are colored by hand in thin washes and two take blocks of color under the line, as the real ones at their places do. Rulings, the knife, the inks and the washes are choices",
+        "missing": "Gold, which one colorist laid on Saint Dorothy",
         "formed": [
             { "stage": "picture", "file": "pictures/la-tour.jpg", "width": 0.1181 },
             {
@@ -20,11 +20,75 @@
             "Strozzi": { "edits": { "formed.0.file": "pictures/strozzi.jpg", "formed.0.width": 0.0428, "formed.1.process.stock": "laid", "formed.1.plates.black.ink": "lampblack", "formed.1.plates.black.screen.ruling": 42, "formed.1.sheet.paper.size": [0.046, 0.0662], "formed.1.impression": 0 } },
             "La Tour": { "edits": { "formed.0.file": "pictures/la-tour.jpg", "formed.0.width": 0.1181, "formed.1.process.stock": "laid", "formed.1.plates.black.ink": "lampblack", "formed.1.plates.black.screen.ruling": 24, "formed.1.sheet.paper.size": [0.127, 0.1561], "formed.1.impression": 1 } },
             "Rembrandt": { "edits": { "formed.0.file": "pictures/rembrandt.jpg", "formed.0.width": 0.0895, "formed.1.process.stock": "cotton_rag", "formed.1.plates.black.ink": "carbon_black", "formed.1.plates.black.screen.ruling": 30, "formed.1.sheet.paper.size": [0.0962, 0.1175], "formed.1.impression": 2 } },
-            "Caravaggio": { "edits": { "formed.0.file": "pictures/caravaggio.jpg", "formed.0.width": 0.1432, "formed.1.process.stock": "cotton_rag", "formed.1.plates.black.ink": "carbon_black", "formed.1.plates.black.screen.ruling": 20, "formed.1.sheet.paper.size": [0.154, 0.2034], "formed.1.impression": 3 } },
+            "Caravaggio": {
+                "edits": {
+                    "formed.1.plates": [
+                        { "name": "black", "ink": "lampblack", "neutral": 1.0, "screen": { "base": "engraved_along_form", "mark": "line", "ruling": 24, "least_dot": 0.12, "tool": 0.00012 }, "press": { "base": "letterpress", "spread": 3e-5, "raggedness": 2.5e-5, "starvation": 0.04, "mottle": { "amount": 0.14 } } },
+                        { "name": "ochre", "ink": "yellow_ochre", "screen": { "tool": 0.0008 }, "press": { "base": "woodblock", "film": 2.5e-6, "wash": { "share": 0.95, "size": 0.006, "layers": 1, "pooling": 0.18, "tide": 0.5, "tide_width": 0.0002 }, "misregistration": 0.0006 } },
+                        { "name": "red", "ink": "pyrrole_red", "screen": { "tool": 0.0008 }, "press": { "base": "woodblock", "film": 2.5e-6, "wash": { "share": 0.9, "size": 0.006, "layers": 1, "pooling": 0.18, "tide": 0.5, "tide_width": 0.0002 }, "misregistration": 0.0006 } },
+                        { "name": "blue", "ink": "indigo", "screen": { "tool": 0.0008 }, "press": { "base": "woodblock", "film": 2.5e-6, "wash": { "share": 0.9, "size": 0.006, "layers": 1, "pooling": 0.18, "tide": 0.5, "tide_width": 0.0002 }, "misregistration": 0.0006 } }
+                    ],
+                    "formed.0.file": "pictures/caravaggio.jpg",
+                    "formed.0.width": 0.1432,
+                    "formed.1.process.stock": "cotton_rag",
+                    "formed.1.plates.black.ink": "carbon_black",
+                    "formed.1.plates.black.screen.ruling": 20,
+                    "formed.1.sheet.paper.size": [0.154, 0.2034],
+                    "formed.1.impression": 3
+                }
+            },
             "Ter Borch": { "edits": { "formed.0.file": "pictures/ter-borch.jpg", "formed.0.width": 0.0917, "formed.1.process.stock": "laid", "formed.1.plates.black.ink": "lampblack", "formed.1.plates.black.screen.ruling": 30, "formed.1.sheet.paper.size": [0.0986, 0.1194], "formed.1.impression": 4 } },
-            "Vouet": { "edits": { "formed.0.file": "pictures/vouet.jpg", "formed.0.width": 0.106, "formed.1.process.stock": "cotton_rag", "formed.1.plates.black.ink": "carbon_black", "formed.1.plates.black.screen.ruling": 26, "formed.1.sheet.paper.size": [0.114, 0.144], "formed.1.impression": 5 } },
-            "Poussin": { "edits": { "formed.0.file": "pictures/poussin.jpg", "formed.0.width": 0.1237, "formed.1.process.stock": "cotton_rag", "formed.1.plates.black.ink": "carbon_black", "formed.1.plates.black.screen.ruling": 24, "formed.1.sheet.paper.size": [0.133, 0.0965], "formed.1.impression": 6 } },
-            "Gentileschi": { "edits": { "formed.0.file": "pictures/gentileschi.jpg", "formed.0.width": 0.1255, "formed.1.process.stock": "laid", "formed.1.plates.black.ink": "lampblack", "formed.1.plates.black.screen.ruling": 22, "formed.1.sheet.paper.size": [0.135, 0.1017], "formed.1.impression": 7 } }
+            "Vouet": {
+                "edits": {
+                    "formed.1.plates": [
+                        { "name": "black", "ink": "lampblack", "neutral": 1.0, "screen": { "base": "engraved_along_form", "mark": "line", "ruling": 24, "least_dot": 0.12, "tool": 0.00012 }, "press": { "base": "letterpress", "spread": 3e-5, "raggedness": 2.5e-5, "starvation": 0.04, "mottle": { "amount": 0.14 } } },
+                        { "name": "ochre", "ink": "yellow_ochre", "screen": { "tool": 0.0008 }, "press": { "base": "woodblock", "film": 2.5e-6, "wash": { "share": 0.95, "size": 0.006, "layers": 1, "pooling": 0.18, "tide": 0.5, "tide_width": 0.0002 }, "misregistration": 0.0006 } },
+                        { "name": "red", "ink": "pyrrole_red", "screen": { "tool": 0.0008 }, "press": { "base": "woodblock", "film": 2.5e-6, "wash": { "share": 0.9, "size": 0.006, "layers": 1, "pooling": 0.18, "tide": 0.5, "tide_width": 0.0002 }, "misregistration": 0.0006 } },
+                        { "name": "blue", "ink": "indigo", "screen": { "tool": 0.0008 }, "press": { "base": "woodblock", "film": 2.5e-6, "wash": { "share": 0.9, "size": 0.006, "layers": 1, "pooling": 0.18, "tide": 0.5, "tide_width": 0.0002 }, "misregistration": 0.0006 } }
+                    ],
+                    "formed.0.file": "pictures/vouet.jpg",
+                    "formed.0.width": 0.106,
+                    "formed.1.process.stock": "cotton_rag",
+                    "formed.1.plates.black.ink": "carbon_black",
+                    "formed.1.plates.black.screen.ruling": 26,
+                    "formed.1.sheet.paper.size": [0.114, 0.144],
+                    "formed.1.impression": 5
+                }
+            },
+            "Poussin": {
+                "edits": {
+                    "formed.1.plates": [
+                        { "name": "yellow", "ink": "gamboge", "screen": { "tool": 0.0005 }, "press": "woodblock" },
+                        { "name": "ochre", "ink": "yellow_ochre", "screen": { "tool": 0.0005 }, "press": "woodblock" },
+                        { "name": "blue", "ink": "indigo", "screen": { "tool": 0.0005 }, "press": "woodblock" },
+                        { "name": "black", "ink": "lampblack", "neutral": 1.0, "screen": { "base": "engraved_along_form", "mark": "line", "ruling": 24, "least_dot": 0.12, "tool": 0.00012 }, "press": { "base": "letterpress", "spread": 3e-5, "raggedness": 2.5e-5, "starvation": 0.04, "mottle": { "amount": 0.14 } } }
+                    ],
+                    "formed.0.file": "pictures/poussin.jpg",
+                    "formed.0.width": 0.1237,
+                    "formed.1.process.stock": "cotton_rag",
+                    "formed.1.plates.black.ink": "carbon_black",
+                    "formed.1.plates.black.screen.ruling": 24,
+                    "formed.1.sheet.paper.size": [0.133, 0.0965],
+                    "formed.1.impression": 6
+                }
+            },
+            "Gentileschi": {
+                "edits": {
+                    "formed.1.plates": [
+                        { "name": "yellow", "ink": "gamboge", "screen": { "tool": 0.0005 }, "press": "woodblock" },
+                        { "name": "ochre", "ink": "yellow_ochre", "screen": { "tool": 0.0005 }, "press": "woodblock" },
+                        { "name": "blue", "ink": "indigo", "screen": { "tool": 0.0005 }, "press": "woodblock" },
+                        { "name": "black", "ink": "lampblack", "neutral": 1.0, "screen": { "base": "engraved_along_form", "mark": "line", "ruling": 24, "least_dot": 0.12, "tool": 0.00012 }, "press": { "base": "letterpress", "spread": 3e-5, "raggedness": 2.5e-5, "starvation": 0.04, "mottle": { "amount": 0.14 } } }
+                    ],
+                    "formed.0.file": "pictures/gentileschi.jpg",
+                    "formed.0.width": 0.1255,
+                    "formed.1.process.stock": "laid",
+                    "formed.1.plates.black.ink": "lampblack",
+                    "formed.1.plates.black.screen.ruling": 22,
+                    "formed.1.sheet.paper.size": [0.135, 0.1017],
+                    "formed.1.impression": 7
+                }
+            }
         }
     }
 ]

@@ -71,12 +71,12 @@
         "medium": "pattern",
         "reference": "batik",
         "families": ["batik", "wax-resist cotton", "resist-dyed cotton", "textile"],
-        "source": "Our own foliage from pictures/ornament.py in indigo on poplin, the ground held back by wax. Depth of the dye is an estimate",
-        "missing": "The crackle, where dye ran into breaks of the wax",
+        "source": "Our own foliage from pictures/ornament.py in indigo on poplin, the ground held back by wax. Dye ran into its breaks, which the same program draws where wax lay. Depth of the dye, distance and width of the breaks are estimates",
         "fields": {
             "line": { "stage": "field_picture", "picture": { "path": "pictures/foliage.png", "content": "data" }, "extent": [0.274, 0.3, 0.0], "sides": ["periodic", "periodic", "periodic"], "first": 0, "lanes": 1 },
             "leaves": { "stage": "field_picture", "picture": { "path": "pictures/foliage.png", "content": "data" }, "extent": [0.274, 0.3, 0.0], "sides": ["periodic", "periodic", "periodic"], "first": 1, "lanes": 1 },
-            "flowers": { "stage": "field_picture", "picture": { "path": "pictures/foliage.png", "content": "data" }, "extent": [0.274, 0.3, 0.0], "sides": ["periodic", "periodic", "periodic"], "first": 2, "lanes": 1 }
+            "flowers": { "stage": "field_picture", "picture": { "path": "pictures/foliage.png", "content": "data" }, "extent": [0.274, 0.3, 0.0], "sides": ["periodic", "periodic", "periodic"], "first": 2, "lanes": 1 },
+            "crackle": { "stage": "field_picture", "picture": { "path": "pictures/crackle.png", "content": "data" }, "extent": [0.274, 0.3, 0.0], "sides": ["periodic", "periodic", "periodic"], "first": 0, "lanes": 1 }
         },
         "formed": [
             { "stage": "material_weave", "base": "poplin" },
@@ -115,6 +115,19 @@
                     "knots": [
                         [0.0, 0.0],
                         [1.0, 1.8]
+                    ],
+                    "blend": "linear"
+                }
+            },
+            {
+                "stage": "material_dye",
+                "base": "indigo",
+                "name": "crackle",
+                "depth": {
+                    "field": "crackle",
+                    "knots": [
+                        [0.0, 0.0],
+                        [1.0, 0.9]
                     ],
                     "blend": "linear"
                 }
