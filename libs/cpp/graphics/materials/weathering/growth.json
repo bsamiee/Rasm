@@ -42,6 +42,8 @@
                 "aging": { "least": 0.000625, "most": 0.08, "exponent": 1.8, "reach": 0.24, "contrast": 0.45, "bare": 0.1 }
             },
             "needs": { "wet": 0.5, "store": 0.003, "light": 0.3, "upkeep": 0.55 },
+            "margin": { "color": [0.246, 0.227, 0.084], "roughness": 0.88 },
+            "hem": 0.00155,
             "building": 1.63,
             "thickness": 0.006
         },
@@ -58,6 +60,9 @@
                 "aging": { "least": 0.0001563, "most": 0.02, "exponent": 1.8, "reach": 0.06, "contrast": 0.45, "bare": 0.1 }
             },
             "needs": { "wet": 0.55, "store": 0.0002, "light": 0.8, "upkeep": 0.08 },
+            "margin": { "color": [0.467, 0.471, 0.368], "roughness": 0.94 },
+            "hem": 0.0005,
+            "lobes": { "width": 0.0014, "reach": 0.002, "gap": 0.15, "variety": 0.45, "lift": 0.00013 },
             "building": 3.09,
             "thickness": 0.0005,
             "rim": 0.6,
@@ -69,6 +74,7 @@
         "lichen_rings": { "base": "lichen", "remains": 5e-5, "etching": 1.2e-6 },
         "map_lichen": {
             "base": "lichen",
+            "lobes": { "width": 0 },
             "matter": { "fresh": { "color": [0.42, 0.45, 0.09], "roughness": 0.9 }, "aged": { "color": [0.3, 0.33, 0.1], "roughness": 0.95 } },
             "fronts": { "sites": { "delay": 88, "speed": 0.000347, "speed_spread": 1.2, "raggedness": 0.35, "sizes": { "least": 0.0002734, "most": 0.035, "exponent": 1.235, "reach": 0.105, "contrast": 0.72, "bare": 0.2 } }, "seed": 11 },
             "crust": {
@@ -117,6 +123,7 @@
         },
         "aspicilia": {
             "base": "lichen",
+            "lobes": { "width": 0 },
             "matter": { "fresh": { "color": [0.6, 0.59, 0.54], "roughness": 0.95 }, "aged": { "color": [0.47, 0.46, 0.42], "roughness": 0.95 }, "scattering": 40000.0 },
             "fronts": { "sites": { "delay": 30.2, "speed": 0.00124, "speed_spread": 0.7, "raggedness": 0.18, "sizes": { "least": 0.0004687, "most": 0.06, "exponent": 1.235, "reach": 0.18, "contrast": 0.72, "bare": 0.2 } }, "seed": 16 },
             "crust": {
@@ -137,6 +144,7 @@
         },
         "verrucaria": {
             "base": "lichen",
+            "lobes": { "width": 0 },
             "matter": { "fresh": { "color": [0.06, 0.05, 0.038], "roughness": 0.9 }, "aged": { "color": [0.032, 0.028, 0.023], "roughness": 0.92 }, "scattering": 60000.0 },
             "fronts": { "preference": { "pit": 0.6, "moisture": 0.8, "runoff": 0.6, "reach": 0.006 }, "sites": { "delay": 55, "speed": 0.000686, "speed_spread": 0.8, "raggedness": 0.3, "sizes": { "least": 0.0002344, "most": 0.03, "exponent": 1.47, "reach": 0.4, "contrast": 0.7, "bare": 0.2 } }, "seed": 17 },
             "crust": {
