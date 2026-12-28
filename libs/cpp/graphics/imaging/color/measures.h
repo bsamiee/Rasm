@@ -96,7 +96,7 @@ struct Relative_colorfulness {
 
 // --- [MEASURES]
 
-[[gnu::always_inline]] static inline auto measured(const imaging_measure measure, const Light_weights light, const float4 color) -> float {
+static inline auto measured(const imaging_measure measure, const Light_weights light, const float4 color) -> float {
     constexpr float least_chroma = 1e-4F;
     const float3 rgb = color.rgb;
     const float2 range = channel_range(rgb);

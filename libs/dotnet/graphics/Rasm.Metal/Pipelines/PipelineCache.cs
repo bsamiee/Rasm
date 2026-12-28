@@ -56,7 +56,7 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
     internal IO<Lifetime<IMTLRenderPipelineState>> Drawing(KernelDispatch dispatch, MTLPixelFormat target)
         => IO.lift(() => Cached(_draws, (dispatch.Library, Entry: dispatch.Steps.IsEmpty ? dispatch.Function : $"{dispatch.Function}_fragment", dispatch.Constants, dispatch.Steps, Target: target),
             key => Compiled(key.Library, key.Entry, key.Constants, key.Steps, (library, archive, function, linked) => {
-                return Described(library, "present_vertex").Bind(Linked);
+                return Described(library, dispatch.Vertex).Bind(Linked);
 
                 Fin<IMTLRenderPipelineState> Linked(MTL4FunctionDescriptor triangle) {
                     using MTL4RenderPipelineDescriptor descriptor = new() { Label = key.Entry, VertexFunctionDescriptor = triangle, FragmentFunctionDescriptor = function };

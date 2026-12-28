@@ -1,14 +1,16 @@
 #pragma once
 
+#include "graphics/imaging/masks/selection.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "luminance.h"
 #include "transfers.h"
 #ifdef __METAL_VERSION__
-#include "graphics/imaging/masks/selection.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/color/spectra.h"
+#include "graphics/shading/fields/evaluation.h"
 #include "graphics/shading/textures.h"
+#include "measures.h"
 #include "records.h"
 #include "tone.h"
 #endif
@@ -117,7 +119,8 @@ typedef struct Imaging_selective_grade {
     float stops MEANING("Stops the light moves");
     Imaging_hue_space space MEANING("Where the hue turns and the chroma grows");
     Imaging_selective_view shown;
-    uint32_t terms MEANING("Terms of the selection, as records after this one, 0 to grade everything");
+    uint32_t fields MEANING("1 where the chain of a selection follows this record, with the handles of its pictures. A picture without a slot is the color this step finds. 0 grades everything");
+    imaging_canvas canvas MEANING("Lengths and time those fields are read in");
     Light_weights light;
     Grading_style_parameters style MEANING("How the picture is encoded, which the hexagonal space measures saturation by");
 } Imaging_selective_grade;
@@ -186,7 +189,7 @@ static_assert(sizeof(Hue_curve_parameters) == 104U && alignof(Hue_curve_paramete
 static_assert(sizeof(Hue_weight_parameters) == 132U && alignof(Hue_weight_parameters) == 4U);
 static_assert(sizeof(Hue_range_parameters) == 164U && alignof(Hue_range_parameters) == 4U);
 static_assert(sizeof(Imaging_hue_space) == 4U && sizeof(Imaging_selective_view) == 4U && sizeof(Imaging_color_moves_limit) == 4U);
-static_assert(sizeof(Imaging_selective_grade) == 140U && alignof(Imaging_selective_grade) == 4U);
+static_assert(sizeof(Imaging_selective_grade) == 156U && alignof(Imaging_selective_grade) == 4U);
 static_assert(sizeof(Imaging_color_move) == 36U && alignof(Imaging_color_move) == 4U && sizeof(Imaging_color_moves) == 8U && alignof(Imaging_color_moves) == 4U);
 static_assert(sizeof(Grading_limit) == 4U && alignof(Grading_limit) == 4U);
 static_assert(sizeof(Ink_change) == 16U && alignof(Ink_change) == 4U);
@@ -491,13 +494,8 @@ inline auto dyed(const float3 rgb, const float density) -> float3 {
     return density != 0.0F && peak > 0.0F ? denser() : rgb;
 }
 
-[[gnu::always_inline]] inline auto selective_grade_applied(const float4 color, const Step_site site, const Imaging_selective_grade grade, const Step_records terms) -> float4 {
-    constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
+[[gnu::always_inline]] inline auto selective_graded(const float4 color, const Imaging_selective_grade grade, const float share) -> float4 {
     const float3 weights(grade.light.rgb);
-    const float4 stored = associated(color);
-    const float share = selected(terms.first, grade.terms, [&](const Selection_term term) {
-        return metal::is_null_texture(term.key.picture) ? stored : term.key.picture.sample(smooth, site.point / site.extent, metal::level(0.0F));
-    });
     const auto recolored = [&]() __attribute__((always_inline)) -> float3 {
         switch (grade.space) {
         case imaging_hue_space_hexagonal: {
@@ -528,6 +526,14 @@ inline auto dyed(const float3 rgb, const float density) -> float3 {
     return float4(shown(), color.a);
 }
 
+[[gnu::always_inline]] inline auto selective_grade_applied(const float4 color, const Step_site site, const Imaging_selective_grade grade, const Step_records records) -> float4 {
+    const auto picked = [&]() __attribute__((always_inline)) {
+        const Field_textures textures{chain_pictures(records.first), grade.canvas.lengths(site.extent)};
+        return selected(records.first, grade.canvas.site(site.point, site.extent), Selection_host{textures, associated(color)});
+    };
+    return selective_graded(color, grade, grade.fields != 0U ? picked() : 1.0F);
+}
+
 // --- [MOVES]
 
 inline auto move_weight(const float3 place, const float3 center, const float3 reach) -> float {
@@ -538,9 +544,8 @@ inline auto move_weight(const float3 place, const float3 center, const float3 re
     return left * left * left;
 }
 
-[[gnu::always_inline]] inline auto color_moves_applied(const float3 color, const Imaging_color_moves moves, const Step_records records) -> float3 {
+[[gnu::always_inline]] inline auto color_carried(const float3 start, const Imaging_color_moves moves, const device Imaging_color_move* const rows) -> float3 {
     constexpr float margin = 2.0F;
-    const device Imaging_color_move* const rows = reinterpret_cast<const device Imaging_color_move*>(records.first);
     const Steps<imaging_color_moves_limit_rows> count(moves.count);
     const auto holds = [](const Imaging_color_move row) { return metal::all(float3(row.from) == float3(row.to)); };
     const auto sharpness = [](const Imaging_color_move row) { return 1.0F / metal::min3(row.reach[0], row.reach[1], row.reach[2]); };
@@ -548,8 +553,7 @@ inline auto move_weight(const float3 place, const float3 center, const float3 re
     const auto free = [&](const float3 place) {
         return fold(count, 1.0F, [&](const uint at, const float left) { return holds(rows[at]) ? left * (1.0F - move_weight(place, rows[at].from, rows[at].reach)) : left; });
     };
-    const float3 start = rgb_to_oklab(color);
-    const float3 goal = fold(count, start, [&](const uint at, const float3 before) {
+    return fold(count, start, [&](const uint at, const float3 before) {
         const Imaging_color_move row = rows[at];
         const float3 way = moves.share * (float3(row.to) - float3(row.from));
         const float needed = margin * metal::length(way) * (sharpness(row) + held_sharpness);
@@ -561,6 +565,11 @@ inline auto move_weight(const float3 place, const float3 center, const float3 re
             return weight > 0.0F ? place + weight * reached * free(place) * stride : place;
         });
     });
+}
+
+[[gnu::always_inline]] inline auto color_moves_applied(const float3 color, const Imaging_color_moves moves, const Step_records records) -> float3 {
+    const float3 start = rgb_to_oklab(color);
+    const float3 goal = color_carried(start, moves, reinterpret_cast<const device Imaging_color_move*>(records.first));
     return metal::all(goal == start) ? color : oklab_to_rgb(goal);
 }
 #endif

@@ -12,11 +12,6 @@ Tags:
     - { Name: Plate_limit, EnumKind: CFClosedEnum }
     - { Name: Plate_source, EnumKind: CFClosedEnum }
     - { Name: Paper_limit, EnumKind: CFClosedEnum }
-    - { Name: Selection_measure, EnumKind: CFClosedEnum }
-    - { Name: Selection_answer, EnumKind: CFClosedEnum }
-    - { Name: Selection_join, EnumKind: CFClosedEnum }
-    - { Name: Selection_place, EnumKind: CFClosedEnum }
-    - { Name: Selection_limit, EnumKind: CFClosedEnum }
     - { Name: Sort_metric, EnumKind: CFClosedEnum }
     - { Name: Span_place, EnumKind: CFClosedEnum }
     - { Name: Reduction, EnumKind: CFClosedEnum }
@@ -27,7 +22,6 @@ Tags:
     - { Name: Repair_stage, EnumKind: CFClosedEnum }
     - { Name: Pyramid_reading, EnumKind: CFClosedEnum }
     - { Name: Channel_source_code, EnumKind: CFClosedEnum }
-    - { Name: Layer_limit, EnumKind: CFClosedEnum }
     - { Name: Lut_interpolation_code, EnumKind: CFClosedEnum }
     - { Name: Color_planes_limit, EnumKind: CFClosedEnum }
     - { Name: Lower_segment_code, EnumKind: CFClosedEnum }
