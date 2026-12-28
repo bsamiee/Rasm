@@ -270,7 +270,7 @@ def _faced(face: Face, line: _Line, seats: tuple[_Seat, ...], /, *, after: bool)
             places=places,
             safe=cache(lambda: clear(still, seat.moves).all(axis=0)),
             near=numpy.abs(seat.moves[:, 1]) <= lifts[form.left if after else form.right] * line.upem,
-            obstacles=tuple(_Obstacle(letter=letter, marks=None, clear=row) for letter, row in zip(letters[~still].tolist(), rows, strict=True)),
+            obstacles=tuple(_Obstacle(letter=letter, marks=None, clear=rows[place]) for place, letter in enumerate(letters[~still].tolist())),
         )
 
     return tuple(map(faced, seats))
@@ -385,7 +385,7 @@ class _Rule(msgspec.Struct, frozen=True):
     height: int
 
     @property
-    def rank(self) -> tuple[object, ...]:
+    def rank(self) -> tuple[int, bool, int, int, int, bool, tuple[bool, ...]]:
         """Place among the rules, of which the first that fits applies: more marks before fewer, both neighbors before one, then the highest move, which clears either side, a marked neighbor before a bare one, and the letter before."""
         marks = tuple(tier for _, held in self.beside for tier in held or ())
         return -len(self.kind), "any" in self.kind, -len(self.beside), -self.height, -len(marks), "any" in marks, tuple(after for after, _ in self.beside)
@@ -472,7 +472,7 @@ def _reached(line: _Line, seat: _Seat, facing: _Facing, moves: tuple[int, ...], 
         return ()
     still = ~numpy.isin(facing.letters, [obstacle.letter for obstacle in facing.obstacles])
     rows = _open(seat.areas[after], line.grown[facing.letters[still]], facing.places[False][still], seat.moves)
-    return tuple(_Obstacle(letter=letter, marks=None, clear=row) for letter, row in zip(facing.letters[still].tolist(), rows, strict=True) if not row[used].all())
+    return tuple(_Obstacle(letter=letter, marks=None, clear=rows[place]) for place, letter in enumerate(facing.letters[still].tolist()) if not rows[place, used].all())
 
 
 def _products(rows: Iterable[tuple[int, ...]], /) -> tuple[tuple[frozenset[int], ...], ...]:
@@ -496,16 +496,17 @@ def _grown(areas: Iterable[shapely.Geometry], distance: float, /) -> NDArray[num
     return numpy.atleast_1d(grown)
 
 
-def _moved(area: shapely.Geometry, shifts: NDArray[numpy.float64], /) -> NDArray[numpy.object_]:
+def _moved(area: shapely.Geometry, shifts: NDArray[numpy.float64], /) -> list[shapely.Geometry]:
     """An area at each of several places."""
     size = int(shapely.get_num_coordinates(area))
-    return numpy.atleast_1d(shapely.transform(numpy.full(len(shifts), area, dtype=numpy.object_), lambda points: points + numpy.repeat(shifts, size, axis=0)))
+    moved: list[shapely.Geometry] = shapely.transform(numpy.full(len(shifts), area, dtype=numpy.object_), lambda points: points + numpy.repeat(shifts, size, axis=0)).tolist()
+    return moved
 
 
 def _open(area: shapely.Geometry, blocked: NDArray[numpy.object_], places: NDArray[numpy.float64], moves: NDArray[numpy.float64], /) -> NDArray[numpy.bool]:
     """Whether an area keeps out of each blocked one at each move, the extents alone deciding it where they stand apart."""
     shifts = moves[None] - places[:, None]
-    (left, low, right, high), bounds = area.bounds, shapely.bounds(blocked).reshape(-1, 1, 4)
+    (left, low, right, high), bounds = shapely.bounds(area), shapely.bounds(blocked).reshape(-1, 1, 4)
     near = (left + shifts[..., 0] < bounds[..., 2]) & (right + shifts[..., 0] > bounds[..., 0]) & (low + shifts[..., 1] < bounds[..., 3]) & (high + shifts[..., 1] > bounds[..., 1])
     rows, columns = near.nonzero()
     free = ~near
