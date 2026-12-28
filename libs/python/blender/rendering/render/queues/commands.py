@@ -1,6 +1,6 @@
 """Commands of the render queue: send a plan, resume, stop and inspect a run, and take part in one from this machine."""
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import ExitStack
 import datetime
 from functools import cached_property, partial
@@ -26,7 +26,7 @@ from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.registration.registries import CliCommand
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.preferences import Preference
-from rasm.blend_files.packing import Pack, pack
+from rasm.blend_files.packing import pack
 from rasm.blend_files.paths import external_files
 from rasm.blend_files.session import save_blend
 from rasm.datablocks.operators import call_operator
@@ -37,12 +37,13 @@ from rasm.records.fields import Identifier
 from rasm.records.files import RecordFile, Update
 from rasm.records.hashes import content_hash
 from rasm.records.names import label
+from rasm.records.progress import continued
 from rasm.records.transactions import commit
 from rasm.render.capture.results import RENDERS
 from rasm.render.execution.preflight import file_audit, Preflight, preflight, templated
 from rasm.render.execution.render import NATIVE_RENDERER, Renderer
 from rasm.render.files.controls import FileOutputs
-from rasm.render.paths.templates import OutputPath, ScenePaths
+from rasm.render.paths.templates import ScenePaths
 from rasm.render.queues.jobs import prepared
 from rasm.render.queues.plans import Dispatch, JobScope, Plan, PLAN_DECODER, ranged, scene_of, usual_frames
 from rasm.render.queues.preferences import QueuePreferences, SentPlan
@@ -120,7 +121,7 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
             seed=lambda _properties, _event, _addon: option.of_optional(bpy.context.scene).map(lambda scene: {"frames": usual_frames(scene).name}).default_value({}),
         )(with_service(self.bound, dispatch))
 
-    def _command(self, step: "Callable[[Dispatcher, Call], Outcome[Finished]]", icon: "rna_enums.IconItems") -> Operator:
+    def _command(self, step: "Callable[[Dispatcher, Call], Outcome[Finished] | Generator[float, None, Outcome[Finished]]]", icon: "rna_enums.IconItems") -> Operator:
         return Operator.of(icon=icon, options=frozenset())(with_service(self.bound, step))
 
     @cached_property
@@ -437,23 +438,13 @@ def cancel_shutdown(dispatcher: Dispatcher, call: Call) -> Outcome[Finished]:
     return dispatcher.current(call.context).bind(lambda held: held[1].keep_on()).map(lambda _: Finished(reports=(("INFO", "Shutdown canceled"),)))
 
 
-def pack_blend(dispatcher: Dispatcher, call: Call) -> Outcome[Finished]:
+def pack_blend(dispatcher: Dispatcher, call: Call) -> Generator[float, None, Outcome[Finished]]:
     """Packs the saved blend file and its dependencies beside the render outputs."""
     moment = datetime.datetime.now(datetime.UTC).astimezone()
-
-    def started(path: OutputPath) -> Outcome[Finished]:
-        target = path.base / "packs" / f"{Path(bpy.data.filepath).stem}_{moment:%Y%m%d-%H%M%S}"
-
-        def finished(packed: Outcome[Pack]) -> Outcome[None]:
-            def recorded(held: Pack) -> Outcome[None]:
-                call.addon.log.logger.info("Asset pack written", blend=str(held.blend), files=held.transferred)
-                return accumulated(Error((found,)) for found in held.skipped).map(lambda _: None)
-
-            return packed.bind(recorded)
-
-        return pack(target).bind(lambda job: call.addon.scheduler.run(job.then(finished))).map(lambda _: Finished(reports=(("INFO", f"Packing into {target}"),)))
-
-    return context_member(call.context, bpy.types.Scene).bind(lambda scene: ScenePaths.path(dispatcher.addon, scene, day=moment.date())).bind(started)
+    outputs = context_member(call.context, bpy.types.Scene).bind(lambda scene: ScenePaths.path(dispatcher.addon, scene, day=moment.date()))
+    target = outputs.map(lambda path: path.base / "packs" / f"{Path(bpy.data.filepath).stem}_{moment:%Y%m%d-%H%M%S}")
+    packed = yield from continued(target.bind(pack), lambda job: job.steps)
+    return packed.map(lambda held: msgspec.structs.replace(Finished.wrote((held.blend,)), skipped=held.skipped))
 
 
 def post_test_notice(dispatcher: Dispatcher, call: Call) -> Outcome[Finished]:

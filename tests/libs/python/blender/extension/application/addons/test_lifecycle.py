@@ -18,7 +18,6 @@ from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.lifecycle.telemetry import Telemetry
 from rasm.addons.registration.declarations import Registration
 from rasm.addons.screens.areas import AreaQuery
-from rasm.blend_files.jobs import FileJob
 from rasm.blender_host.addons import Registered
 from rasm.blender_host.plugin import BlendFile, Extension
 from rasm.blender_host.windows import Window
@@ -120,17 +119,17 @@ def test_a_handler_passes_over_scenes_an_extension_keeps_for_itself(registered: 
 # --- [BACKGROUND]
 
 
-def test_background_work_runs_to_its_end_inside_the_call(addon: Addon, tmp_path: Path) -> None:
+def test_background_work_runs_to_its_end_inside_the_call(addon: Addon) -> None:
     """A headless script that packs a thousand files finds each of them copied once the call returns."""
     copied: list[int] = []
 
-    def copying() -> Generator[None, None, Outcome[None]]:
+    def copying() -> Generator[float, None, Outcome[None]]:
         for file in range(1000):
             copied.append(file)
-            yield
+            yield file / 1000
         return Ok(None)
 
-    settled(addon.scheduler.run(FileJob(target=tmp_path, steps=copying())))
+    settled(addon.scheduler.run(copying()))
     assert len(copied) == 1000
 
 

@@ -28,6 +28,7 @@ from rasm.addons.registration.declarations import Declarations
 from rasm.addons.settings.definitions import PropertyCallbacks
 from rasm.blend_files.assets.libraries import asset_libraries
 from rasm.blend_files.assets.publishing import AssetMetadata, publish_assets
+from rasm.blend_files.jobs import FileJob
 from rasm.compositing.color.working_space import unmanaged, WorkingSpace
 from rasm.compositing.effects.catalog import EffectCatalog, Offer, SceneEffects
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Entry, FromFile
@@ -49,6 +50,7 @@ from rasm.nodes.trees.traversal import dependent_trees
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.names import words
+from rasm.records.progress import continued
 from rasm.render.compositor_effects import group_users, strip_users
 from rasm.render.view_layers.passes import PassRequest
 
@@ -351,7 +353,7 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def save_effect(call: Call[Saving]) -> Outcome[OperatorResult]:
+def save_effect(call: Call[Saving]) -> Generator[float, None, Outcome[OperatorResult]]:
     """Save active effect to an asset library."""
     chosen, addon = call.properties, call.addon
 
@@ -359,30 +361,18 @@ def save_effect(call: Call[Saving]) -> Outcome[OperatorResult]:
         running = option.of_optional(scene.compositor_effects.active).bind(lambda entry: option.of_optional(entry.node_group))
         return running.to_result_with(partial(Fault.of, Reason.ABSENT, scene.compositor_effects, member="active"))
 
-    def stored(metadata: AssetMetadata, group: bpy.types.NodeTree, folder: Path) -> Outcome[OperatorResult]:
-        name = group.name
-        published: list[Path] = []
-
-        def finished(result: Outcome[Path]) -> Outcome[object]:
-            def recorded(path: Path) -> None:
-                published.append(path)
-                addon.log.logger.info("Published compositor effect", effect=name, path=str(path))
-
-            return result.map(recorded)
-
-        return (
-            write(group, {"allow_usage_in_scene_compositor_effect": True})
-            .bind(lambda _: publish_assets(folder, bpy.path.clean_name(name), {group: metadata}, namespace=addon.manifest.id, keep_marked=True))
-            .bind(lambda job: addon.scheduler.run(job.then(finished)).map(lambda _: Finished(reports=(("INFO", f"{'Saved' if published else 'Publishing'} {name} to {job.target}"),))))
-        )
+    def stored(metadata: AssetMetadata, group: bpy.types.NodeTree, folder: Path) -> Outcome[FileJob[Path]]:
+        allowed = write(group, {"allow_usage_in_scene_compositor_effect": True})
+        return allowed.bind(lambda _: publish_assets(folder, bpy.path.clean_name(group.name), {group: metadata}, namespace=addon.manifest.id, keep_marked=True))
 
     folder = next((library.folder for library in asset_libraries(call.context) if library.name == chosen.library), None)
     metadata = catch(lambda: AssetMetadata(key="save_effect", catalog=chosen.catalog), exception=msgspec.ValidationError)()
-    return combined(
+    publishing = combined(
         metadata.map_error(partial(Fault.of, Reason.INVALID, chosen.catalog)),
         context_member(call.context, bpy.types.Scene).bind(active),
         option.of_optional(folder).to_result_with(partial(Fault.of, Reason.ABSENT, "Asset libraries", member=chosen.library)),
     ).bind(stored)
+    return (yield from continued(publishing, lambda job: job.steps)).map(lambda path: Finished.wrote((path,)))
 
 
 def searchable(row: Offer, target: OperatorType | OperatorCall, layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, addon: Addon, /) -> None:

@@ -24,7 +24,7 @@ from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.panels import EditorRegion, Panel
 from rasm.addons.registration.declarations import Declaration
 from rasm.addons.screens.areas import EditorArea
-from rasm.addons.screens.arrangements import Arrangement, EditorPlacement, EditorState
+from rasm.addons.screens.arrangements import arrange, EditorPlacement, EditorState
 from rasm.compositing.effects.color.exposure import exposure
 from rasm.compositing.effects.color.primary import tonal_zones, white_balance
 from rasm.compositing.effects.declaration import Entry
@@ -93,9 +93,9 @@ def light_owner(addon: Addon, context: bpy.types.Context) -> Iterable[str]:
 # --- [COMMANDS]
 
 
-def arranged(call: Call, *steps: Outcome[EditorState | EditorPlacement]) -> Outcome[OperatorResult]:
-    """Queues changes to the current editor in order."""
-    return combined(EditorArea.current(call.context), accumulated(steps)).map(lambda at, updates: Arrangement(at=at, steps=updates)).bind(call.addon.scheduler.run).map(lambda _: Finished())
+def arranged(call: Call, *changes: Outcome[EditorState | EditorPlacement]) -> Outcome[OperatorResult]:
+    """Changes the current editor in order."""
+    return combined(EditorArea.current(call.context), accumulated(changes)).bind(lambda at, made: call.addon.scheduler.run(arrange(at, *made))).map(lambda _: Finished())
 
 
 @Operator.of(condition=VIEW_SPACE | IMAGE_SPACE | COMPOSITOR, icon="IMAGE_DATA", options=frozenset())
@@ -116,7 +116,7 @@ def toggle_render_view(call: Call) -> Outcome[OperatorResult]:
             return arranged(call, Ok(EditorPlacement(ui_type=VIEW3D_HT_header.bl_space_type)))
         case _, bpy.types.Scene(render_image=bpy.types.Image() as result):
             shown = EditorState.of(bpy.types.SpaceImageEditor, {"image": result, "show_region_ui": True})
-            return arranged(call, shown.map(lambda state: EditorPlacement(ui_type=IMAGE_HT_header.bl_space_type, state=state)), TAB)
+            return arranged(call, shown.map(lambda state: EditorPlacement(ui_type=IMAGE_HT_header.bl_space_type, changes=(state,))), TAB)
         case _, bpy.types.Scene() as scene:
             stored = HISTORY[call.addon].latest(scene).map(lambda render: HISTORY[call.addon].show(call.context, render).map(lambda _: Finished()))
             return stored.default_value(Ok(Cancelled(reason="Render the scene first")))
