@@ -21,7 +21,7 @@ from rasm.datablocks.ids.blocks import build_id, copy_id
 from rasm.datablocks.rna.values import length_scale
 from rasm.image_data.pixels import write_pixels
 from rasm.image_data.settings import ImageSettings
-from rasm.materials.baking.positions import SurfaceDomain, UnwrappedObject, uv_span
+from rasm.materials.baking.positions import SurfaceDomain, UnwrappedObject, uv_density
 from rasm.materials.slots import assign_material
 from rasm.materials.surfaces.fields import REFERENCE_WHITE, SurfaceFields
 from rasm.materials.surfaces.outputs import install_surface, subdivided
@@ -209,7 +209,7 @@ def install_maps(
             relief = None if edge is None else (lambda file: file.maps(("height", "coat_height")).map(_carried))
             made = yield from SurfaceFields.from_tiles(maps, place, name=name, uv_map=uv_map, white_luminance=white_luminance, relief=relief)
             yield 1.0
-            tiled = made.bind(lambda held: (Ok(None) if receiver is None else uv_span(context, receiver, held[0].uv_map)).map(lambda _: held))
+            tiled = made.bind(lambda held: (Ok(None) if receiver is None else uv_density(context, receiver, held[0].uv_map)).map(lambda _: held))
         case _:
             return Error(Fault.of(Reason.ABSENT, name, member="tiles"))
 
@@ -302,9 +302,9 @@ def _targets(
 def _laid(context: bpy.types.Context, maps: MaterialMaps, receiver: bpy.types.Object | None, uv_map: str, repeat: tuple[float, float] | None, /) -> Outcome[tuple[float, float]]:
     """Times maps lie along one unit of the UV map they follow: a chart once, and a tile as stated or at its real size."""
     rows, columns = maps.extent
-    span = Ok(None) if receiver is None else uv_span(context, receiver, uv_map)
+    density = Ok(None) if receiver is None else uv_density(context, receiver, uv_map)
     pitch = 0.0 if maps.pitch is None or maps.uv_map is not None else maps.pitch
-    return span.map(lambda meters: repeat or ((1.0, 1.0) if meters is None or pitch <= 0.0 else (meters / (columns * pitch), meters / (rows * pitch))))
+    return density.map(lambda held: repeat or ((1.0, 1.0) if held is None or pitch <= 0.0 else (1.0 / (held * columns * pitch), 1.0 / (held * rows * pitch))))
 
 
 def _others(material: bpy.types.Material, receiver: bpy.types.Object, /) -> frozenset[bpy.types.ID]:

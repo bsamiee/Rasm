@@ -218,7 +218,7 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
         One tile of up to 4,096 texels a side goes into images the .blend file holds, or with `packed` off
         into images of this session. Several tiles or larger ones go into files in `folder`, else in
-        `textures` beside the .blend file. The step after 1 is the one that changes the object, so a
+        `textures` beside the .blend file, which has to be saved unless `packed` is off. The step after 1 is the one that changes the object, so a
         caller can give it an undo step of its own. Properties in `channels` become controls of the
         material beside those its shading takes.
 
@@ -253,7 +253,7 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
         whole = folder is None and len(self.tiles) == 1 and rows * columns <= _PACKED_TEXELS
         listing: Outcome[Listing] = packaged_listing() if self.library is None else Ok(self.library.listing)
-        match combined(listing, Ok(None) if whole else _texture_folder() if folder is None else Ok(folder)).outcome:
+        match combined(listing, Ok(None) if whole else _texture_folder(packed=packed) if folder is None else Ok(folder)).outcome:
             case Ok((held, place)):
                 asked = (*OpenPBR.properties(held), *(_TILTED if self.nodes else ()), *channels)
                 made = self.maps(channels=asked) if place is None else self.write(place, name=bpy.path.clean_name(title), channels=asked)
@@ -352,11 +352,11 @@ def _designed(library: MaterialLibrary, designs: Mapping[int, MaterialDesign], r
     return {slot: formed[design.id_data] for slot, design in designs.items()}
 
 
-def _texture_folder() -> Outcome[Path]:
-    """Folder of baked images beside the open file, or a fault for a file nobody saved."""
-    if not bpy.data.filepath:
+def _texture_folder(*, packed: bool) -> Outcome[Path]:
+    """Folder of baked images beside the open file. A file nobody saved has none, so a bake that is not to be kept goes to the folder of this session."""
+    if packed and not bpy.data.filepath:
         return Error(Fault.of(Reason.UNMET, "This bake", "Its images are too large for the .blend file, or lie on several tiles", member="a saved file to stand beside"))
-    folder = Path(bpy.path.abspath("//textures"))
+    folder = Path(bpy.path.abspath("//") if bpy.data.filepath else bpy.app.tempdir, "textures")
     return bpy_call(folder, folder.mkdir, parents=True, exist_ok=True).map(lambda _: folder)
 
 

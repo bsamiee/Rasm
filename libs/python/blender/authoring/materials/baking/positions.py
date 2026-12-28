@@ -395,25 +395,35 @@ def evaluate_as_rendered(scope: ExitStack, scene: bpy.types.Scene, receiver: bpy
             unwrap(write(modifier, {"levels": modifier.render_levels}, scope=scope))
 
 
-def uv_span(context: bpy.types.Context, receiver: bpy.types.Object, uv_map: str = "", /) -> Outcome[float | None]:
-    """Measures the meters one unit of a UV map covers on an object as it stands in the scene, over its whole area.
+def uv_density(context: bpy.types.Context, receiver: bpy.types.Object, uv_map: str = "", /) -> Outcome[float | None]:
+    """Measures the repeats of a UV map along one meter of an object as it stands in the scene.
 
     Returns:
-        Meters, `None` where the object has no UV map or nothing lies on it, or a fault for a named map the object lacks.
+        Repeats, `None` for an object without a UV map, or a fault for a named map it lacks.
     """
 
-    def spanned(mesh: bpy.types.Mesh, /) -> Outcome[float | None]:
-        layer = mesh.uv_layers.get(uv_map) if uv_map else mesh.uv_layers.active
-        if layer is None:
-            return Error(Fault.of(Reason.ABSENT, receiver, member=uv_map)) if uv_map else Ok(None)
-        rows, coordinates = _corner_rows(mesh), member_values(layer, "uv", "vector", numpy.float32)
-        stretch, _ = _split(receiver.matrix_world, Vector(), length_scale(context.scene.unit_settings) if context.scene is not None else 1.0)
-        points = _body(mesh, rows, stretch).positions @ stretch[:3, :3].T
-        covered, laid = (float(numpy.linalg.norm(_doubled(corners), axis=-1).sum()) for corners in (points[rows["POINT"]], coordinates[rows["CORNER"]]))
-        return Ok((covered / laid) ** 0.5 if covered > 0.0 and laid > 0.0 else None)
+    def read(mesh: bpy.types.Mesh, /) -> Outcome[float | None]:
+        active = mesh.uv_layers.active
+        name = uv_map or ("" if active is None else active.name)
+        unit = length_scale(context.scene.unit_settings) if context.scene is not None else 1.0
+        densities = uv_densities(mesh, stretch=numpy.asarray(receiver.matrix_world.to_3x3(), numpy.float64) * unit)
+        return Ok(densities.get(name)) if name in densities or not uv_map else Error(Fault.of(Reason.ABSENT, receiver, member=uv_map))
 
     with evaluated_mesh(receiver, context.evaluated_depsgraph_get()) as held:
-        return held.bind(spanned)
+        return held.bind(read)
+
+
+def uv_densities(mesh: bpy.types.Mesh, /, *, stretch: NDArray[numpy.float64] | None = None) -> dict[str, float]:
+    """Repeats of each UV map along one unit of the mesh, or of the space a 3 by 3 `stretch` maps it into, taken over its whole area."""
+
+    def spread(corners: NDArray[numpy.floating], /) -> float:
+        first, second = (numpy.pad(corners[:, end] - corners[:, 0], ((0, 0), (0, 3 - corners.shape[-1]))) for end in (1, 2))
+        return float(numpy.linalg.norm(numpy.cross(first, second), axis=-1).sum(dtype=numpy.float64))
+
+    rows, places = _corner_rows(mesh), member_values(mesh, "vertices", "co", numpy.float32)
+    area = spread((places if stretch is None else places @ stretch.T)[rows["POINT"]])
+    laid = {layer.name: spread(member_values(layer, "uv", "vector", numpy.float32)[rows["CORNER"]]) for layer in mesh.uv_layers}
+    return {name: (covered / area) ** 0.5 if area > 0.0 and covered > 0.0 else 1.0 for name, covered in laid.items()}
 
 
 # --- [MESHES]
@@ -428,12 +438,6 @@ def _corner_rows(mesh: bpy.types.Mesh, /) -> Mapping[str, NDArray[numpy.int32]]:
 
 def _body(mesh: bpy.types.Mesh, rows: Mapping[str, NDArray[numpy.int32]], stretch: NDArray[numpy.float64], /) -> MeshBody:
     return MeshBody(positions=member_values(mesh, "vertices", "co", numpy.float32), triangles=rows["POINT"].astype(numpy.uint32), frame=stretch)
-
-
-def _doubled(corners: NDArray[numpy.floating], /) -> NDArray[numpy.float64]:
-    """Twice the area of each triangle along its normal, in a plane or in space."""
-    first, second = (numpy.pad(corners[:, end] - corners[:, 0], ((0, 0), (0, 3 - corners.shape[-1]))).astype(numpy.float64) for end in (1, 2))
-    return numpy.cross(first, second)
 
 
 def _slot_materials(evaluated: bpy.types.Object, mesh: bpy.types.Mesh, /) -> tuple[bpy.types.Material | None, ...]:

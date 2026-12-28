@@ -12,8 +12,8 @@ from msgspec import Struct
 import numpy
 from numpy.typing import NDArray
 
+from rasm.materials.baking.positions import uv_densities
 from rasm.materials.interchange.fields import Coordinates, float_values
-from rasm.materials.interchange.materials import uv_densities
 from rasm.textures.errors import MaterialXError
 
 geom, sdf, shade, tf, usd, vt = map(import_module, ("pxr.UsdGeom", "pxr.Sdf", "pxr.UsdShade", "pxr.Tf", "pxr.Usd", "pxr.Vt"))
