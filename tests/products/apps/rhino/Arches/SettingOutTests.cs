@@ -23,7 +23,7 @@ public sealed class SettingOutTests {
         };
         Assert.Equal(radius, shape.Profile.Arcs[0].Radius, 9);
         RingSection section = arch.Section.ToFin().ThrowIfFail();
-        Assert.Equal(visible, SettingOut.JointCenters(section).DistinctBy(static guide => guide.At).Count());
+        Assert.Equal(visible, section.JointCenters.DistinctBy(static guide => guide.At).Count());
         Assert.All(Seq(GuideDrawing.SettingOutOf(arch), GuideDrawing.Joints(arch)), drawing =>
             Assert.Equal(visible, drawing.Parts.Count(static part => part.Frame is PartFrame.Facing && part.Role == WidgetRole.Trace)));
     }

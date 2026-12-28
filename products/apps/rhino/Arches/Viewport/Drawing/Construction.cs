@@ -287,7 +287,7 @@ internal static class Construction {
 
     private static Seq<Handle> Centers(Arch arch, Bound<double> rise, Scale scale, Scalar unit, Func<Complex, ColorBinding> paint) {
         Seq<(double Rise, Complex Center)> samples = s_centers.GetOrAdd((arch.Shape, scale.Rescaled(1d / arch.Length)),
-            static key => SettingOut.Centers(key.Shape, new RiseRange(key.Rise.Low.At, key.Rise.High.At) {
+            static key => key.Shape.Centers(new RiseRange(key.Rise.Low.At, key.Rise.High.At) {
                 Proportions = key.Rise.Landmarks.Map(static mark => (mark.At, mark.Name)).Strict(),
             }));
         return samples.Map(static (sample, index) => (Sample: sample, Index: index))

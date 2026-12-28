@@ -73,14 +73,13 @@ internal static class GuideDrawing {
     // --- [SETTING_OUT]
 
     public static Widget SettingOutOf(Arch arch) {
-        (Seq<(CircularArc Arc, bool Enclosing, Seq<Complex> FrontEnds, Seq<Complex> BackEnds)> arcs,
-            Option<(Complex From, Complex To)> crown, bool traced) = SettingOut.Compass(arch.Shape);
-        Func<Complex, ColorBinding> paint = CompassPaints(arcs.Filter(static row => !row.Enclosing).Map(static row => row.Arc));
-        Widget marks = Monoid.combine(SettingOut.Marks(arch.Shape, arch.Section).Bind(mark =>
+        (Seq<CompassStroke> strokes, Option<(Complex From, Complex To)> crown, bool traced) = arch.Shape.Compass();
+        Func<Complex, ColorBinding> paint = CompassPaints(strokes.Filter(static stroke => !stroke.Enclosing).Map(static stroke => stroke.Arc));
+        Widget marks = Monoid.combine(arch.Shape.Marks(arch.Section).Bind(mark =>
             (mark.Whole ? Seq(1d) : Seq(1d, -1d)).Map(side => Sided(arch, mark, side))));
         Widget struck = traced
             ? TracedProfile(arch, s_struck)
-            : Monoid.combine(arcs.Map(row => Arced(arch, row.Arc, row.Enclosing ? Ink : paint(row.Arc.Center), row.Enclosing, row.FrontEnds, row.BackEnds)));
+            : Monoid.combine(strokes.Map(stroke => Arced(arch, stroke, stroke.Enclosing ? Ink : paint(stroke.Arc.Center))));
         Widget bridge = crown.Map(segment =>
             (Widget)Trace(new Primitive.Path(arch.At(segment.From), arch.At(segment.To)), s_struck)).IfNone(Widget.Empty);
         return marks + struck + bridge;
@@ -154,11 +153,12 @@ internal static class GuideDrawing {
                 ScalarPoint.Polar(plane, 1.75d * radius, (from + to) / 2d), LabelPlace.Beside) : Widget.Empty);
     }
 
-    private static Widget Arced(Arch arch, CircularArc arc, ColorBinding paint, bool enclosing, Seq<Complex> front, Seq<Complex> back) {
+    private static Widget Arced(Arch arch, CompassStroke stroke, ColorBinding paint) {
+        CircularArc arc = stroke.Arc;
         PlanarCircle circle = arc.Circle;
-        WidgetStyle style = (enclosing ? s_enclosing : s_struck) with { Stroke = Some<WidgetPaint>(paint) };
+        WidgetStyle style = (stroke.Enclosing ? s_enclosing : s_struck) with { Stroke = Some<WidgetPaint>(paint) };
         double start = double.Asin(double.Clamp((-arch.Stilt / arch.Length - circle.Center.Imaginary) / circle.Radius, -1d, 1d));
-        return Monoid.combine(Seq((Side: 1d, Ends: front), (Side: -1d, Ends: back)).Map(row => {
+        return Monoid.combine(Seq((Side: 1d, Ends: stroke.FrontEnds), (Side: -1d, Ends: stroke.BackEnds)).Map(row => {
             Complex pole = Reflect(circle.Center, row.Side);
             Rhino.Geometry.Plane plane = arch.Facing with { Origin = arch.At(pole) };
             double from = Reflect(arc.Start - circle.Center, row.Side).Phase;
@@ -169,7 +169,7 @@ internal static class GuideDrawing {
                 ? Trace(new Primitive.Sector(plane, circle.Radius * arch.Length, start, double.Pi - start),
                     half with { Width = Some<Scalar>(1d), Dash = Broken, Opacity = Some(0.32d * half.Opacity.IfNone(1d)) })
                 : Widget.Empty;
-            return continuation + curve + (SettingOut.Reaches(circle.Radius) ? Radii(arch, circle, half, paint, row.Side, row.Ends) : Widget.Empty);
+            return continuation + curve + (stroke.CenterInReach ? Radii(arch, circle, half, paint, row.Side, row.Ends) : Widget.Empty);
         }));
     }
 
@@ -191,7 +191,7 @@ internal static class GuideDrawing {
 
     public static Widget Joints(Arch arch)
         => arch.Section.Map(section => {
-            Seq<(Complex At, Complex Foot)> guides = SettingOut.JointCenters(section);
+            Seq<(Complex At, Complex Foot)> guides = section.JointCenters;
             return Beds(arch, section).Styled(new WidgetStyle { Opacity = Some<Scalar>(0.8d) })
                 + Traces(s_ink with { Width = Some<Scalar>(1d), Opacity = Some<Scalar>(0.3d), HaloWidth = 0d },
                     guides.Map<Primitive>(guide => new Primitive.Path(arch.At(guide.Foot), arch.At(guide.At))))

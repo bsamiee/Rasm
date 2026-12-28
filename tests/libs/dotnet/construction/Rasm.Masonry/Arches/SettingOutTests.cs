@@ -100,7 +100,7 @@ public sealed class SettingOutTests {
     [InlineData(0.8d)]
     public void ThePinsOfAnEllipseSlideOnOneAxisAndHoldOneStringThroughTheCrownAndTheFoot(double rise) {
         ArchShape shape = ArchShape.First(ArchType.Elliptical).Risen(rise);
-        Seq<(double Rise, Complex Center)> centers = SettingOut.Centers(shape, shape.Type.Own.ToFin().ThrowIfFail());
+        Seq<(double Rise, Complex Center)> centers = shape.Centers(shape.Type.Own.ToFin().ThrowIfFail());
         Assert.Contains(centers, sample => sample.Rise == rise);
         Assert.True(centers.Count > 2);
         Assert.All(centers, sample => {
@@ -116,7 +116,7 @@ public sealed class SettingOutTests {
     public void TheCenterOfAPointedArchRunsAlongTheSpringingLineFromTheHalfCircleAndStrikesBothFootAndCrown(double rise) {
         ArchShape shape = ArchShape.First(ArchType.Drop).Risen(rise);
         RiseRange family = ArchFamily.Gothic.Range.ToFin().ThrowIfFail();
-        Seq<(double Rise, Complex Center)> centers = SettingOut.Centers(shape, family);
+        Seq<(double Rise, Complex Center)> centers = shape.Centers(family);
         Assert.Equal(0.5, centers[0].Rise, 12);
         Assert.Contains(centers, sample => sample.Rise == rise);
         Assert.All(centers, sample => {
