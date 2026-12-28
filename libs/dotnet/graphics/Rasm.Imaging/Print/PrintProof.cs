@@ -72,9 +72,8 @@ public sealed partial record PagePhotograph {
 
     [Description("The lens as it draws a photograph of this many pixels")]
     public Fin<LensProjection> Projected(PixelExtent extent)
-        => from window in ViewWindow.Centered((float)(Focus.SensorHeight / Focus.FocalLength) * extent.Width / extent.Height, extent)
-           from seen in Lens.Of(new LensProjection.Rectilinear(extent, window))
-           select seen;
+        => ViewWindow.Centered((float)(Focus.SensorHeight / Focus.FocalLength) * extent.Width / extent.Height, extent)
+            .Bind(window => Lens.Of(new LensProjection.Rectilinear(extent, window)));
 }
 
 public sealed partial record WholeSheet {
