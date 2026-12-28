@@ -161,7 +161,7 @@ static_assert(__builtin_offsetof(vector_stroke, start) == 20U && __builtin_offse
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline float vector_end_reach(const vector_end end, const float line) {
-    const float arrow = 2.0F * (end.arrow[0] + end.arrow[1]);
+    const float arrow = 2.0F * (end.arrow.x + end.arrow.y);
     return end.reach + (line > arrow ? line : arrow);
 }
 
