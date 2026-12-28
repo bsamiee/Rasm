@@ -326,7 +326,7 @@ class GizmoGroup[S](Keyed, frozen=True, kw_only=True):
         native = native_class(
             Drawn,
             addon.name(bpy.types.GizmoGroup, self.key),
-            condition=self.condition,
+            self.condition,
             bl_label=label(self.key),
             bl_space_type=self.space,
             bl_region_type=self.region,

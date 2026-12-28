@@ -50,7 +50,7 @@ class Job:
         match bpy_call(self.title, self.steps.__next__):
             case Ok(float() | int() as share):
                 self.share = share
-            case Ok(answer):
+            case Ok(Ok() | Error() as answer):
                 self.answer = answer
             case Error((fault, *_)):
                 self.answer = Error(Fault.of(Reason.FAILED, self.title, fault.cause))
@@ -124,10 +124,14 @@ class Jobs:
             manager.event_timer_remove(timer)
         return job if self.running is job else None
 
+    def _waiting(self) -> bool:
+        """Whether an operator waits for the event that ends the running job."""
+        return self._ending is not None
+
     def _advance(self) -> Outcome[float | None]:
         """Takes the steps of a twentieth of a second, one at least, so that many short ones wait for few redraws, and none more once one has started a render."""
         job, until = self.running, monotonic() + 0.05
-        if job is None or self._ending is not None:
+        if job is None or self._waiting():
             return Ok(None)
         captured = job.captured
         with nullcontext() if captured is None else captured.override() or captured.override(editor=False) or nullcontext():
@@ -135,12 +139,12 @@ class Jobs:
                 job.advance()
             if not job.going:
                 called = call_operator(_ending_name(self.addon), {}, context="INVOKE_DEFAULT", accept=frozenset())
-                if self.running is job and self._ending is None:
+                if self.running is job and not self._waiting():
                     self.addon.log.faults(called)
                     self._queue.popleft().steps.close()
         AreaQuery().redraw(region="UI")
         AreaQuery(space=bpy.types.SpaceProperties).redraw()
-        return Ok(0.0 if self._queue and self._ending is None else None)
+        return Ok(0.0 if self._queue and not self._waiting() else None)
 
     def close(self, *, edits: bool = False) -> None:
         """Stops every job, or those alone that change the file, each taking back what it had not finished."""

@@ -115,7 +115,7 @@ class Menu(PopupClass, frozen=True, kw_only=True):
         return native_class(
             bpy.types.Menu,
             name,
-            condition=self.condition,
+            self.condition,
             bl_label=title,
             bl_description=self.description,
             bl_owner_id=addon.package,

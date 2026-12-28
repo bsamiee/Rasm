@@ -7,7 +7,7 @@ import inspect
 import logging
 from pathlib import Path
 from types import FunctionType, MappingProxyType, MethodType
-from typing import override, Protocol, TYPE_CHECKING, TypedDict, Unpack
+from typing import Final, override, Protocol, TYPE_CHECKING, TypedDict, Unpack
 
 import bpy
 from expression import Error, Ok
@@ -45,7 +45,7 @@ class Call[T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](msgspec.Struct,
 
     addon: Addon
     context: bpy.types.Context
-    properties: T
+    properties: Final[T]
     paths: tuple[Path, ...] = ()
     options: bpy.types.OperatorOptions | None = None
 
@@ -123,7 +123,7 @@ class OperatorType(Keyed, frozen=True, kw_only=True):
         return native_class(
             base,
             self.idname(addon),
-            condition=self.condition,
+            self.condition,
             bl_label=f"{self.label}..." if asks else self.label,
             bl_description=self.description,
             bl_options=(options - {"UNDO"}) | {"UNDO_GROUPED"} if self.undo_group is not None or "UNDO_GROUPED" in options else options,

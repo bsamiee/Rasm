@@ -4,7 +4,7 @@ from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
 from contextlib import AbstractContextManager, contextmanager
 import graphlib
 from inspect import get_annotations
-from types import FunctionType, MappingProxyType
+from types import FunctionType, MappingProxyType, prepare_class
 from typing import Final, get_args, Literal, Never, ReadOnly, TypedDict, TypeGuard, TypeIs
 
 import bpy
@@ -105,9 +105,21 @@ def redeclared(prop: bpy.types.FloatProperty | bpy.types.IntProperty | bpy.types
             return replaced_keywords(bpy.props.EnumProperty(items=enum_items(prop.enum_items)), text | flags)
 
 
+def subclass[T](base: type[T], name: str, members: Mapping[str, object], /) -> type[T]:
+    """Return a class of a name that derives from another one and has these members."""
+    bases = (base,)
+    factory, namespace, keywords = prepare_class(name, bases)
+    derived: object = factory(name, bases, {**namespace, **members}, **keywords)
+    match derived:
+        case type() if issubclass(derived, base):
+            return derived
+        case _:
+            raise TypeError(derived)
+
+
 def annotated_subclass[T](form: type[T], name: str, annotations: Mapping[str, object], /) -> type[T]:
     """Return a subclass with annotations of its own, in the module of the class it derives from."""
-    return type(name, (form,), {"__module__": form.__module__, "__annotations__": dict(annotations)})
+    return subclass(form, name, {"__module__": form.__module__, "__annotations__": dict(annotations)})
 
 
 def group_target(definition: bpy.props._PropertyDeferred, /) -> type[bpy.types.PropertyGroup] | None:

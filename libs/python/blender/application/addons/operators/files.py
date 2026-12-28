@@ -133,7 +133,7 @@ class SaveFile[T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](msgspec.Str
                     return Error(Fault.of(Reason.UNREADABLE, paths, error))
 
         def extension(operator: bpy.types.Operator) -> str:
-            return (self.extensions(body.properties(operator)) if callable(self.extensions) else self.extensions)[0]
+            return (self.extensions if isinstance(self.extensions, tuple) else self.extensions(body.properties(operator)))[0]
 
         def opened(operator: _Saving, context: bpy.types.Context, event: bpy.types.Event) -> Outcome[Flags]:
             show: Callable[[bpy.types.Context, bpy.types.Event], Flags] = MethodType(ExportHelper.invoke, operator)
@@ -243,7 +243,7 @@ def _globbed[T: bpy.types.PropertyGroup](extensions: tuple[str, ...] | Callable[
     """File browser `filter_glob` property over the extensions stated or chosen by the properties."""
 
     def glob(properties: T) -> str:
-        return ";".join(f"*{extension}" for extension in (extensions(properties) if callable(extensions) else extensions))
+        return ";".join(f"*{extension}" for extension in (extensions if isinstance(extensions, tuple) else extensions(properties)))
 
     return bpy.props.StringProperty(options={"HIDDEN", "SKIP_SAVE"}, get=glob)
 

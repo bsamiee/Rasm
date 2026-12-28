@@ -56,7 +56,7 @@ class _Work:
 
     title: str
     advance: Callable[[], Outcome[bool]]
-    close: Callable[[], None]
+    close: Callable[[], object]
 
 
 type _Queue = dict[Hashable, _Work]
@@ -136,7 +136,7 @@ class Scheduler(AbstractContextManager["Scheduler"]):
 
     def _tick(self) -> float:
         queue = self._queue
-        if not queue or blocked():
+        if queue is None or not queue or blocked():
             return _PAUSE
         with self._lock:
             works = queue.copy()
@@ -190,8 +190,8 @@ class Scheduler(AbstractContextManager["Scheduler"]):
 
         work, queue = _Work(getattr(steps, "__qualname__", "Steps"), advance, steps.close), self._queue
         if self._background or current_thread() is not main_thread() or queue is None or blocked():
-            return self._submit(steps, work, queue)
-        return _advanced(work).bind(lambda going: self._submit(steps, work, queue) if going else Ok(None))
+            return self._submit(id(steps), work, queue)
+        return _advanced(work).bind(lambda going: self._submit(id(steps), work, queue) if going else Ok(None))
 
     def captured(self) -> CapturedContext | None:
         """Capture the current editor on Blender's GUI thread."""

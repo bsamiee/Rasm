@@ -130,7 +130,7 @@ class GroupValues(msgspec.Struct, frozen=True):
 class Attached[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True):
     """Settings of the enabled add-on on the data-blocks, or other owners, of a type: the registered class and the property holding it."""
 
-    form: type[G]
+    form: Final[type[G]]
     name: str
     owner: type[PropertyOwner]
 
