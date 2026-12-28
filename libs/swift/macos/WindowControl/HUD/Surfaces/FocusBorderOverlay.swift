@@ -316,11 +316,14 @@ internal import os
         }
     }
 
-    func hide() {
+    func hide(animated: Bool = true) {
         (target, ordered) = (nil, nil)
-        surface.take()?.fade(to: 0, lasting: configuration.fadeDuration)
+        switch animated {
+        case true: surface.take()?.fade(to: 0, lasting: configuration.fadeDuration)
+        case false: surface = nil
+        }
         surfaceDisplay = nil
-        panel?.dismiss()
+        panel?.dismiss(animated: animated)
     }
 
     private func refreshAppearance() {

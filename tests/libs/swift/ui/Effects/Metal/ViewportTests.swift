@@ -41,7 +41,7 @@ internal import simd
         let camera = try #require(ViewportCamera(clipFromWorld: matrix_identity_float4x4))
         let depths = try [Float(0.2), 0.9].map { moved in try device.texture(.r32, 2, 1) { x, _ in x == 0 ? 0.2 : moved } }
         func sample(_ value: Float) throws -> any MTLTexture { try device.texture(.rgba32, 2, 1) { _, _ in SIMD4<Float>(value, value, value, 1) } }
-        let views = try colors.map { _ in try AccumulatedView(color: device.output(.rgba32, 2, 1), state: device.output(.rgba32, 2, 1), surface: device.output(Texels<SIMD2<UInt32>>(.rg32Uint), 2, 1))
+        let views = try colors.map { _ in try AccumulatedView(color: device.output(.rgba32, 2, 1), state: device.output(.rgba32, 2, 1), surface: device.texture(.rg32Uint, 2, 1))
         }
         let passes = try [
             views[0].accumulating(sample(colors[0]), depth: depths[0], camera: camera), views[1].accumulating(sample(colors[1]), depth: depths[0], camera: camera, onto: views[0]),

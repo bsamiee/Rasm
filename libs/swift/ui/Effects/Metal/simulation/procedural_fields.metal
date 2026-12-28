@@ -33,7 +33,7 @@ struct Starfield {
         const Site site = at;
         const Starfield_layer sky = record.sky;
         const auto color = [&](const float2 position) { return at.clamped(position); };
-        const auto read = [&](const thread shader_scatter_coverage& coverage) __attribute__((always_inline)) {
+        const auto read = [&](const shader_scatter_coverage coverage) __attribute__((always_inline)) {
             return scatter_reader({coverage.density, coverage.size, coverage.gain, coverage.attractor, {}}, site, color);
         };
         const auto palette = [&](const uint index) __attribute__((always_inline)) { return site.linear(site.colors[index]).rgb; };
