@@ -6,6 +6,7 @@ using Foundation;
 using Metal;
 using ObjCRuntime;
 using Rasm.ClangSharp;
+using Rasm.Imaging;
 using Rasm.Metal.Pipelines;
 using Rasm.Metal.Textures;
 
@@ -34,11 +35,11 @@ internal sealed unsafe class GraphicsSession : IDisposable {
     private static Fin<GraphicsSession> Opened(IMTL4CommandQueue queue, TexturePool textures) {
         using PinnedMemory pins = new();
         (nint room, nint context) = textures.NativeRoom;
-        graphics_opening opening = new() {
+        scheduling_opening opening = new() {
             archives = pins.Text(Path.Join(PipelineArchive.Folder().FullName, nameof(GraphicsSession))),
             memory = new scheduling_memory { room = (delegate* unmanaged[Cdecl]<void*, ulong, ulong>)room, context = (void*)context },
         };
-        graphics_opening* stated = &opening;
+        scheduling_opening* stated = &opening;
         graphics_session* session = null;
         graphics_session** opened = &session;
         void* error = null;

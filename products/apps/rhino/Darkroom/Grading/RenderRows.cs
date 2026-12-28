@@ -99,17 +99,17 @@ internal static class RenderRows {
                 RenderStatus.Paused => "Run.Paused",
                 _ => "Pill.Rendering",
             });
-            Row<Workspace> Control(string label, Func<RenderSession, IO<Unit>> act)
+            Row<Workspace> Control(string label, SessionControl control)
                 => Row.Run<Workspace>(Wording.Write(culture, label), _ =>
-                    RenderSession.Find(active.Id).Bind(found => found.Map(act).IfNone(unitIO)));
+                    RenderSession.Find(active.Id).Bind(found => found.Traverse(render => render.Control(control)).As().Map(unit)));
             Display<Workspace> words = Row.Show<Workspace>(caption, _ => new View.Text(caption) {
                 Role = TypeRole.Heading,
                 MaxLines = 1,
                 Accessibility = new() { Role = AccessibilityRole.Status, Label = caption, Live = LiveRegion.Polite },
             });
-            Row<Workspace> stop = Control("Pill.Stop", static render => render.Stop);
+            Row<Workspace> stop = Control("Pill.Stop", SessionControl.Stop);
             return paused || active.State.CanPause
-                ? Seq(words, Control(paused ? "Pill.Continue" : "Run.Pause", render => render.SetPaused(!paused)), stop)
+                ? Seq(words, paused ? Control("Pill.Continue", SessionControl.Resume) : Control("Run.Pause", SessionControl.Pause), stop)
                 : Seq(words, stop);
         }).IfNone([]);
 

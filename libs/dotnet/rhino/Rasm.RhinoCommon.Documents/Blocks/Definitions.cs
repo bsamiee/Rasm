@@ -117,12 +117,8 @@ public sealed record DefinitionGraph {
                 IdefObjects = true,
                 ReferenceObjects = true,
                 IncludeMarkups = true,
-            })).Bind(Overridden));
-
-    private static Seq<(Guid Block, Guid User)> Overridden(RhinoObject drawn) {
-        using DimensionStyle? style = drawn.Geometry is AnnotationBase { HasPropertyOverrides: true } annotation ? annotation.DimensionStyle : null;
-        return Optional(style).ToSeq().Bind(RelationKind.Arrows).Map(arrow => (arrow.Target, drawn.Id)).Strict();
-    }
+            })).Bind(drawn => (drawn.Geometry is AnnotationBase annotation ? RelationKind.Arrows(annotation, id => doc.DimStyles.Find(id, ignoreDeleted: false)) : [])
+                .Map(arrow => (arrow.Target, drawn.Id))));
 
     private static HashMap<Guid, Seq<Guid>> ByArrowBlock(Seq<(Guid Block, Guid User)> arrows)
         => toHashMap(arrows.GroupBy(static pair => pair.Block, static pair => pair.User)

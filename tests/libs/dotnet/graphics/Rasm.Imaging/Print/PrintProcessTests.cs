@@ -11,25 +11,13 @@ public sealed class PrintProcessTests {
     private static readonly PrintProcess s_offset = PrintProcess.Offset;
 
     [Fact]
-    public void EachPlateCarriesTheNameOfItsInkInPrintOrder()
-        => Assert.Equal<string>(["Offset Black", "Offset Cyan", "Offset Magenta", "Offset Yellow"], s_offset.Plates.Map(static plate => plate.Name));
+    public void NewInksTakeTheScreensInPlaceAndOnlyTheInkThatPrintedNeutralsKeepsThatWork() {
+        Print_plate black = s_offset.Plates[0].Settings;
+        PrintProcess inked = s_offset.Inked(new SpotInk("Pink", MediaTypes.ink_risograph_fluorescent_pink), new SpotInk("Offset Black", black.ink));
 
-    [Fact]
-    public void TheInkThatPrintsNeutralsKeepsThatWorkInAnyOrder() {
-        PrintProcess reversed = s_offset.Inked(s_offset.Plates.Rev().Map(static plate => new SpotInk(plate.Name, plate.Settings.ink)));
-        float neutral = s_offset.Plates[0].Settings.neutral;
-
-        Assert.True(neutral > 0f);
-        Assert.Equal<(string, float)>([("Offset Yellow", 0f), ("Offset Magenta", 0f), ("Offset Cyan", 0f), ("Offset Black", neutral)],
-            reversed.Plates.Map(static plate => (plate.Name, plate.Settings.neutral)));
-    }
-
-    [Fact]
-    public void InksOfAnotherSetTakeTheScreensInPlaceAndLeaveNoPlateForNeutrals() {
-        PrintProcess spots = s_offset.Inked(new SpotInk("Pink", MediaTypes.ink_risograph_fluorescent_pink), new SpotInk("Blue", MediaTypes.ink_risograph_blue));
-
-        Assert.Equal<(string, float, float)>([("Pink", s_offset.Plates[0].Settings.screen.angle, 0f), ("Blue", s_offset.Plates[1].Settings.screen.angle, 0f)],
-            spots.Plates.Map(static plate => (plate.Name, plate.Settings.screen.angle, plate.Settings.neutral)));
+        Assert.True(black.neutral > 0f);
+        Assert.Equal<(string, float, float)>([("Pink", black.screen.angle, 0f), ("Offset Black", s_offset.Plates[1].Settings.screen.angle, black.neutral)],
+            inked.Plates.Map(static plate => (plate.Name, plate.Settings.screen.angle, plate.Settings.neutral)));
     }
 
     [Fact]

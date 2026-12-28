@@ -1,7 +1,5 @@
-using System.Drawing;
 using System.Numerics;
 using Rasm.Imaging;
-using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Depth;
@@ -24,8 +22,6 @@ namespace Rasm.Metal.Pipelines;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class ProceduralKernels {
-    private const float GhostRim = -0.2f;
-    private const float GhostClipping = 0.35f;
     private static readonly PixelExtent s_rampBins = PixelExtent.Validated(64, 64).ThrowIfFail();
     private static readonly PixelExtent s_rampBlocks = PixelExtent.Validated(8, 8).ThrowIfFail();
 
@@ -57,13 +53,7 @@ internal static class ProceduralKernels {
             ProceduralField.InstrumentReach reach => new Work.Kernel(new KernelRecord(ShaderFunction.StarInstrumentReach), [reach.Instrument]),
             ProceduralField.FilmTable film => Films.Table(film, generated.Extent),
             ProceduralField.ScatterSites sites => Work.Draw((sites, generated.Extent), generated.Extent, Populations.Relaxed),
-            ProceduralField.PopulationLayer population =>
-                from visits in Populations.Visits(population)
-                let colors = ColorKernels.Table([.. population.Colors.Samples, Vector4.Zero], population.Encoding.Transfer)
-                from work in population.Outline.Match(
-                    Some: outline => Interpreted(outline, Matrix3x2.Identity, program => KernelRecord.Of(bind => Populations.Layer(population, plane => bind(plane), program)), [colors]),
-                    None: () => Dispatch(bind => Populations.Layer(population, plane => bind(plane), default), [colors]))
-                select work,
+            ProceduralField.PopulationLayer population => Populations.Encode(population, generated.Extent),
             ProceduralField.SkyProfile profile => Skies.Encode(profile, generated.Extent),
             ProceduralField.SkyKey sky => Skies.Encode(sky, generated.Extent),
             ProceduralField.Peaks peaks => new Work.Kernel(
@@ -75,40 +65,8 @@ internal static class ProceduralKernels {
                 from table in Picture.Table([.. lighting.Highlights.Bind(static lamp => Seq(
                     new Vector4(lamp.Center, lamp.Sharpness, lamp.Intensity), new Vector4(lamp.Gel.Color, 0f))), Vector4.Zero])
                 select (Work)new Work.Kernel(KernelRecord.Of(lighting.Parameters()).Called(ShaderFunction.ImagingReferencePicture), [table]),
-            ProceduralField.Flare flare =>
-                from visible in Visible(flare, generated.Extent)
-                let ramps = Seq<(Option<(RampTable Colors, float Stops)> Band, Func<Flare_spectra, Flare_ramp, Flare_spectra> Place)>(
-                    (flare.Hotspot, static (held, ramp) => held with { hotspot = ramp }),
-                    (flare.Starburst, static (held, ramp) => held with { starburst = ramp }),
-                    (flare.Bar, static (held, ramp) => held with { bar = ramp }),
-                    (flare.Ring, static (held, ramp) => held with { ring = ramp }),
-                    (flare.Ghosts, static (held, ramp) => held with { ghosts = ramp }))
-                    .Choose(static row => row.Band.Map(band => (band.Colors, row.Place))).Strict()
-                let bar = double.SinCos(flare.BarAngle.Radians)
-                select (Work)Dispatch(new Flare_layer {
-                    anchor = Anchored(flare.Anchor), streaks = flare.Streaks.Parameters(),
-                    lens = new Lens {
-                        pupil = new Lens_pupil { iris = flare.Aperture.Parameters(), axial_color = flare.Fringe, spherical = GhostRim, barrel = GhostClipping },
-                    },
-                    field = flare.Field.Parameters(), draws = flare.Draws.Parameters(),
-                    spectra = ramps.Fold((Start: 0U, Spectra: default(Flare_spectra)), static (held, row) => (
-                        held.Start + (uint)row.Colors.Samples.Length,
-                        row.Place(held.Spectra, new Flare_ramp { first = held.Start, count = (uint)row.Colors.Samples.Length, offset = row.Colors.Offset }))).Spectra,
-                    frame = flare.Frame, hotspot_gain = Gain(flare.Hotspot.Map(static band => band.Stops)), hotspot_size = flare.HotspotSize, hotspot_band = flare.HotspotBand,
-                    starburst_gain = Gain(flare.Starburst.Map(static band => band.Stops)), starburst_length = flare.StarburstLength, starburst_density = flare.StarburstDensity,
-                    starburst_sharpness = flare.StarburstSharpness, shimmer = flare.Shimmer, bar_gain = Gain(flare.Bar.Map(static band => band.Stops)), bar_length = flare.BarLength,
-                    bar_thickness = flare.BarThickness, bar_turn = new Vector2((float)bar.Sin, (float)bar.Cos),
-                    ring_gain = Gain(flare.Ring.Map(static band => band.Stops)), ring_radius = flare.RingRadius, ring_width = flare.RingWidth, ring_band = flare.RingBand,
-                    ring_magnification = flare.RingMagnification, ghost_gain = Gain(flare.Ghosts.Map(static band => band.Stops)), ghost_size = flare.GhostSize, ghost_first = flare.GhostFirst,
-                    ghost_last = flare.GhostLast, ghost_variation = flare.GhostVariation,
-                    ghost_softness = flare.GhostSoftness, ghost_count = flare.GhostCount,
-                    bar_falloff = flare.BarFalloff, ghost_spacing = flare.GhostSpacing,
-                },
-                [
-                    ramps.IsEmpty ? Clear : ColorKernels.Table([.. ramps.Bind(static row => toSeq(row.Colors.Samples))], flare.Encoding.Transfer),
-                    visible,
-                ]),
-            ProceduralField.Rays rays => Marched(rays, generated.Extent),
+            ProceduralField.Flare flare => Work.Draw((flare, generated.Extent), generated.Extent, Flares.Drawn),
+            ProceduralField.Rays rays => Work.Draw((rays, generated.Extent), generated.Extent, Flares.Marched),
             ProceduralField.Normals normals => new Work.Kernel(NormalDispatch(normals)),
             ProceduralField.Tiled tiled => new Work.Kernel(KernelRecord.Of(bind => new metal_tiled_parameters {
                 tile = bind(tiled.Tile), frame = tiled.Frame, has_seed = tiled.Seed.IsSome.Flag,
@@ -120,9 +78,6 @@ internal static class ProceduralKernels {
                 }, held.Extent, ((uint)imaging_noise_mask_role.mask, destination), [])),
             ProceduralField.Patches patches => Selections.Patched(patches, generated.Extent),
             ProceduralField.Distance distance => Interpreted(distance.Field, distance.Frame, static header => KernelRecord.Of(header).Called(ShaderFunction.Distance)),
-            ProceduralField.ScatterCoverage scattered => new Work.Kernel(KernelRecord.Of(bind => new metal_scatter_coverage_parameters {
-                scatter = Scattering(scattered.Elements, plane => bind(plane)), softness = scattered.Softness,
-            })),
             ProceduralField.Focus focus => Interpreted(focus.Region, focus.Frame, header =>
                 KernelRecord.Of(new metal_focus_parameters { program = header, feather = focus.Feather, power = focus.Power, cap = focus.Cap })),
             ProceduralField.Spread spread => Work.Draw((spread.Function, generated.Extent), generated.Extent, Lenses.Spread),
@@ -160,14 +115,6 @@ internal static class ProceduralKernels {
                     sheet = (float)shape.Sheet, soot = shape.Soot, cooling = (float)shape.Cooling, slices = (uint)shape.Slices,
                 },
                 []),
-            ProceduralField.Embers { Style: var style } embers => Dispatch(
-                bind => new Embers {
-                    glow = bind(ColorKernels.Table(embers.Glow.Samples.AsSpan(), embers.Encoding.Transfer)), sparks = Scattering(embers.Sparks, plane => bind(plane)), frame = embers.Frame, within = embers.Shares,
-                    width = embers.Plume.Map(static shape => (float)shape.Width).IfNone(0f), height = embers.Plume.Map(static shape => (float)shape.Height).IfNone(1f),
-                    lean = embers.Lean, streak = style.Streak, halo = (float)style.Halo, halo_reach = style.HaloReach, reflected = (float)style.Reflected,
-                },
-                []),
-            ProceduralField.Particles particles => Particles.Encode(particles, generated.Extent),
             ProceduralField.RampGradient gradient => Dispatch(
                 new Ramp_gradient {
                     frame = gradient.Frame, extent = gradient.Extent, kind = gradient.Kind.Map(linear: Gradient_kind_code.linear, radial: Gradient_kind_code.radial,
@@ -190,15 +137,8 @@ internal static class ProceduralKernels {
             }, [ColorKernels.Table(layer.Encoding, grid.LineColor, grid.CellColor, grid.AlternateColor)]),
             ProceduralField.ShapeLayer shape => Dispatch(shape.Style.Parameters(shape.Frame, shape.Seed, shape.Band),
                 [shape.Distances, ColorKernels.Table(shape.Encoding, shape.Style.Outline.Cons(shape.Style.Fill.ToSeq()))]),
-            ProceduralField.ShapeCopies copies => Interpreted(copies.Field, Matrix3x2.Identity,
-                    program => KernelRecord.Of(bind => new Shape_copies {
-                        program = program, elements = Scattering(copies.Elements, plane => bind(plane)),
-                        radius = copies.Radius, turn = copies.Turn, size_spread = copies.SizeSpread, thinness = copies.Thinness,
-                        style = copies.Style.Parameters(Matrix3x2.Identity, copies.Seed, copies.Band),
-                    }), [ColorKernels.Table(copies.Encoding, copies.Style.Outline.Cons(copies.Style.Fill.ToSeq()))]),
             ProceduralField.Bolt bolt => Bolts.Encode(bolt, generated.Extent),
-            ProceduralField.DamagedSignal signal => new Work.Kernel(
-                KernelRecord.Of(bind => signal.Parameters(Scattering(signal.Blocks, plane => bind(plane)))).Called(ShaderFunction.ImagingGlitch), [signal.Codes, .. signal.Motion.Map(static motion => motion.Vectors).ToSeq()]),
+            ProceduralField.DamagedSignal signal => Videos.Damaged(signal, generated.Extent),
             PlayedVideo video => Videos.Played(video, generated.Extent),
         })
         .Map(work => work is Work.Kernel kernel ? kernel with { Extent = Some(generated.Extent) } : work);
@@ -209,16 +149,6 @@ internal static class ProceduralKernels {
             has_lines = normals.Lines.IsSome.Flag, lines = normals.Lines.IfNone(0),
         });
 
-    private static Work.Kernel Marched(ProceduralField.Rays rays, PixelExtent extent) {
-        Anchor_parameters anchor = Anchored(rays.Anchor);
-        Picture light = rays.Occluders.Map<Picture>(depth =>
-            PixelKernel.Of(new Ray_occlusion { anchor = anchor }).Drawn(extent, [rays.Light, depth])).IfNone(rays.Light);
-        return Dispatch(new Ray_march {
-            anchor = anchor, seed = rays.Seed.Parameters(), reach = rays.Reach, jitter = rays.Jitter,
-            gain = rays.Strength, falloff = rays.Falloff, samples = (uint)rays.Samples, density = 1f,
-        }, [light, ColorKernels.Table(rays.Encoding, rays.Tint)]);
-    }
-
     private static Work.Kernel Striped(ProceduralField.Stripes stripes) {
         (double sine, double cosine) = double.SinCos(stripes.Bend.Radians);
         return Dispatch(
@@ -227,25 +157,6 @@ internal static class ProceduralKernels {
             },
             Summed(stripes.Colors, stripes.Encoding, stripes.Profile, stripes.Duty));
     }
-
-    private static Fin<Picture> Visible(ProceduralField.Flare flare, PixelExtent extent)
-        => flare.Occluders.Traverse(depth => {
-            float radius = (float)flare.OcclusionRadius.Match(Some: length => length.Pixels(extent), None: () => (double)flare.HotspotSize * extent.ShortSide);
-            int side = int.CreateSaturating(double.Ceiling(2d * radius) + 1d);
-            return PixelExtent.Validated(side, side).Map(size => Total(PixelKernel.Of(new Flare_occlusion { anchor = Anchored(flare.Anchor), radius = radius }).Drawn(size, [depth]), size));
-        }).As().Map(visibility => visibility.IfNone(Clear));
-
-    private static Picture Total(Picture picture, PixelExtent extent)
-        => Seq((Axis: 0, Last: new Rectangle(extent.Width - 1, 0, 1, extent.Height)), (Axis: 1, Last: new Rectangle(0, extent.Height - 1, 1, 1)))
-            .Fold(picture, static (held, line) => new Picture.Filtered(new Picture.Filtered(held, new ImageFilter.CumulativeSum(line.Axis, Exclusive: false)), new ImageFilter.Crop(line.Last)));
-
-    private static Anchor_parameters Anchored(LightAnchor anchor)
-        => anchor switch {
-            LightAnchor.Screen screen => new Anchor_parameters { position = screen.Position },
-            LightAnchor.Projected projected => new Anchor_parameters { camera = projected.Camera.Parameters(), target = projected.Target, projected = 1u },
-        };
-
-    private static float Gain(Option<float> exposure) => exposure.Map(static held => float.Exp2(held)).IfNone(0f);
 
     private static Seq<KernelSource> Summed(RampTable ramp, ColorEncoding encoding, WaveProfile profile, float duty = 0.5f) {
         Picture bins = PixelKernel.Of(new Ramp_bins { profile = profile.Code, offset = ramp.Offset, duty = duty }).Drawn(s_rampBins, [ColorKernels.Table(ramp.Samples.AsSpan(), encoding.Transfer)]);

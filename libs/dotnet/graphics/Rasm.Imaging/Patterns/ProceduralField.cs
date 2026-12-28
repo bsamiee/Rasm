@@ -1,8 +1,8 @@
 using System.ComponentModel;
+using System.Drawing;
 using System.Numerics;
 using System.Text.Json;
 using MathNet.Numerics.Distributions;
-using MathNet.Numerics.Integration;
 using MathNet.Numerics.Random;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Cameras;
@@ -75,9 +75,6 @@ public closed record ProceduralField {
         float Lit, float Risen, float Level, float Bank) : ProceduralField;
 
     public sealed record Flame(FlameShape Shape, RampTable Glow, ColorEncoding Encoding, Matrix3x2 Frame, HashSeed Seed, float Lean, float Climb, float Churn) : ProceduralField;
-
-    public sealed record Embers(
-        PointScatter Sparks, EmberStyle Style, RampTable Glow, ColorEncoding Encoding, Matrix3x2 Frame, Matrix3x2 Shares, Option<FlameShape> Plume, float Lean) : ProceduralField;
 
     // --- [GUIDES]
 
@@ -160,90 +157,24 @@ public closed record ProceduralField {
 
     // --- [PARTICLES]
 
-    public sealed record ScatterCoverage(PointScatter Elements, float Softness) : ProceduralField;
-
     public sealed record FilmTable(FilmProcess Process, Gamut Working) : ProceduralField;
 
     public sealed record ScatterSites(uint Seed, Relaxation Relaxation) : ProceduralField;
 
-    public sealed record PopulationLayer(
-        PointPopulation Points, Matrix3x2 Frame, Matrix3x2 Shares, RampTable Colors, ColorEncoding Encoding, Option<DistanceField> Outline = default, float Radius = 1f,
-        float Softness = 0f, float Thinness = 0f, float Additivity = 0f, float Crowding = 0f) : ProceduralField;
-
-    public sealed record Particles(
-        PointScatter Elements, float Softness, Vector2 Velocity, NoiseBasis Wind, float Eddy, float Evolution, float Depth, float DepthVariation, float FocusPlane,
-        Iris Aperture, float Fringe, double Shutter, float Fade, bool Covering, RampTable Colors, RampTable Coating, RampTable Glow, float Incandescence,
-        float Twinkle, float TwinkleRate, float Turbulence, float Defocus, Option<float> Radiance, float Cooling, float Haze, Option<(Picture Depth, float Nearest)> Scene,
-        GaussLegendreRule Integration, ColorEncoding Encoding, Vector4 Emitter, float Launch, float Rim, float CatEye, float Gravity = 0f) : ProceduralField {
-
-        public double Focal => double.Pow(Depth, -(double)FocusPlane);
-
-        public Seq<Vector2> Nodes => Integration.On(0d, 1d).Samples;
-
-        public Seq<(Vector4 Window, Vector4 Travel, Vector4 Slice)> Lattices(PixelExtent extent, int band) {
-            double spread = DepthVariation / 2d / Elements.Places.Levels;
-            int strata = Emitter.Z > 0f || (Velocity == Vector2.Zero && Gravity is 0f) || spread is 0d || Depth is 1f ? 1 : 4;
-            double side = extent.ShortSide;
-            double pixel = 1d / side;
-            double radius = Elements.Largest(0);
-            double focal = Focal;
-            return toSeq(Range(0, Elements.Places.Levels)).Bind(layer => {
-                double middle = (layer + 0.5d) / Elements.Places.Levels;
-                double cell = Elements.Places.Spacing * double.Pow(Depth, -middle) * double.Sqrt(strata);
-                double low = middle - spread;
-                return strata switch {
-                    1 when Emitter.Z > 0f => Seq(Emitted(cell, low)),
-                    1 => Seq(Stratum(cell, low, 2d * spread)),
-                    _ => toSeq(Range(0, strata)).Map(index => Stratum(cell, low + (index + 0.5d) * 2d * spread / strata, 0d)),
-                };
-            }).Strict();
-
-            static (double First, double Count) Cells(double cell, double low, double high) {
-                double first = double.Floor(low / cell) - 1d;
-                return (first, double.Floor(high / cell) - first + 1d);
-            }
-
-            (Vector4 Window, Vector4 Travel, Vector4 Slice) Emitted(double cell, double low) {
-                (double left, double columns) = Cells(cell, Emitter.X - Emitter.Z, Emitter.X + Emitter.Z);
-                double rows = Cells(cell, Emitter.Y - Emitter.Z, Emitter.Y + Emitter.Z).Count;
-                return (new Vector4((float)cell, (float)left, (float)columns, (float)rows), Vector4.Zero, new Vector4(0f, (float)low, (float)(2d * spread), 0f));
-            }
-
-            (Vector4 Window, Vector4 Travel, Vector4 Slice) Stratum(double cell, double low, double span) {
-                double nearest = double.Pow(Depth, -low);
-                double farthest = span is 0d ? nearest : double.Pow(Depth, -(low + span));
-                double scale = double.Max(nearest, farthest);
-                double blur = Defocus * double.Abs(double.MaxMagnitude(nearest - focal, farthest - focal));
-                double optical = radius * scale + blur;
-                (double across, double down) = Aperture.Footprint(optical, double.Max(pixel, Softness * optical));
-                double tent = pixel / 2d;
-                double halo = Incandescence > 0f && Radiance.Exists(static stops => float.Exp2(stops) > 0f) ? 2.55d * double.Max(optical, tent) : 0d;
-                double minimumReach = double.Max(halo, tent);
-                double drift = Eddy > 0f ? double.Abs(Turbulence) * scale : 0d;
-                double supportX = double.Max(across, minimumReach) + drift;
-                double supportY = double.Max(down, minimumReach) + drift;
-                (double shiftX, double offsetX, double minX, double maxX) = Travel(Velocity.X, 0d);
-                (double shiftY, double offsetY, double minY, double maxY) = Travel(Velocity.Y, Gravity);
-                double halfWidth = extent.Width / 2d / side + supportX;
-                (double left, double columns) = Cells(cell, -halfWidth - offsetX - maxX, halfWidth - offsetX - minX);
-                double lines = double.Ceiling((band / side + maxY - minY + 2d * supportY) / cell) + 2d;
-                return (
-                    new Vector4((float)cell, (float)left, (float)columns, (float)lines),
-                    new Vector4((float)shiftX, (float)shiftY, (float)offsetX, (float)offsetY),
-                    new Vector4((float)(supportY + offsetY + maxY), (float)low, (float)span, 0f));
-
-                (double Shift, double Offset, double Low, double High) Travel(double rate, double acceleration) {
-                    double velocity = rate * nearest;
-                    double travel = velocity * Elements.Time;
-                    double shift = double.Floor(travel / cell);
-                    double offset = double.FusedMultiplyAdd(-shift, cell, travel) + double.FusedMultiplyAdd(velocity, Elements.Time, -travel);
-                    double At(double time) => scale * time * (rate + 0.5d * acceleration * time);
-                    double end = At(-Shutter);
-                    double peak = acceleration is 0d ? 0d : At(double.Clamp(-rate / acceleration, -Shutter, 0d));
-                    return (double.Ieee754Remainder(shift, 1 << 24), offset, double.Min(0d, double.Min(end, peak)), double.Max(0d, double.Max(end, peak)));
-                }
-            }
-        }
+    [Description("Elements scattered over nothing, each a soft disc or a shape, sharp or spread by a lens, still or swayed by wind. Linear light in the primaries of its colors")]
+    public sealed record PopulationLayer(PointPopulation Points, RampTable Colors) : ProceduralField {
+        [Description("Middle of the field in short sides from that of the picture, up")] public Vector2 Center { get; init; }
+        [Description("Turn of the field about that middle")] public Angle Turn { get; init; }
+        [Description("Larger picture this one is a part of, with the place of its first pixel there")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
+        [Description("Shape of an element with its radius in its own units. None draws discs")] public Option<(DistanceField Field, float Radius)> Outline { get; init; }
+        [Description("Feather, outline and rough edge, with the width over which an edge blends")] public Option<(ShapeStyle Style, float Band)> Style { get; init; }
+        [Description("Color of the outline, straight")] public Vector4 Ink { get; init; }
+        public Option<PopulationLens> Lens { get; init; }
+        [Description("Short sides an eddy carries an element at most, the size of the eddies, and the turns they have taken")] public (float Strength, float Eddy, float Turns) Wind { get; init; }
+        [Description("Share of a disc's radius over which its rim fades")] public float Softness { get; init; }
+        [Description("Thickness over width, the least an element narrows to when edge-on")] public float Thinness { get; init; }
+        [Description("0 covers what is behind, 1 adds light to it")] public float Additivity { get; init; }
+        [Description("Elements of a level a pixel holds before it takes their mean, 0 for never")] public float Crowding { get; init; }
     }
 
     // --- [PATTERNS]
@@ -266,10 +197,6 @@ public closed record ProceduralField {
     public sealed record Focus(DistanceField Region, Matrix3x2 Frame, float Feather, int Power, float Cap) : ProceduralField;
 
     public sealed record ShapeLayer(ShapeStyle Style, Picture Distances, Matrix3x2 Frame, float Band, HashSeed Seed, ColorEncoding Encoding) : ProceduralField;
-
-    public sealed record ShapeCopies(
-        ShapeStyle Style, DistanceField Field, PointScatter Elements, float Radius, float Turn, float SizeSpread, float Thinness, float Band, HashSeed Seed,
-        ColorEncoding Encoding) : ProceduralField;
 
     [Description("A scene seen through the volumes around it. Linear Rec.709")]
     public sealed record Volumes(VolumeScene Settings, Camera Camera, double Time, uint Stream) : ProceduralField {

@@ -1,4 +1,5 @@
 using Rasm.Imaging.Cameras;
+using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Masks;
@@ -15,13 +16,14 @@ namespace Rasm.Imaging.Tests.Effects;
 public sealed class EffectNeedsTests {
     private static readonly LensFlare s_dark = LensFlare.Default with { Source = new FlareSource.Sun(), Hotspot = None, Starburst = None, Bar = None, Ring = None, Ghosts = None };
 
-    public static TheoryData<IEffect> Idle => [
+    public static TheoryData<IEffect> Idle => new() {
+        new SceneExposure(),
         s_dark,
         new Fog.Depth { Density = 0f },
         new EdgeDetect { Lines = new EdgeLines { Width = None } },
         new MapDisplacement(MapReading.Gradient) { Source = Some("missing.png") },
         new CornerPin(),
-    ];
+    };
 
     [Theory]
     [MemberData(nameof(Idle), DisableDiscoveryEnumeration = true)]

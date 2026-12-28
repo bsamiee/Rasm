@@ -3,6 +3,7 @@ using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
+using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;
@@ -234,6 +235,17 @@ public sealed record PointPopulation(PointScatter Elements, Option<(PointScatter
                 held.Places.Size.Value * double.Sqrt(double.Pi * Elements.Density.Value * Elements.Places.Strata / held.Places.Gain.Value)
                     * Enumerable.Range(0, Elements.Places.Levels).Min(level => double.ScaleB(held.Shape.Pitch(level), level))))
             .IfNone(Elements.Places.Spacing) * double.Pow(Elements.Places.Recession, 1 - Elements.Places.Layers);
+}
+
+[Description("Opening that spreads each element out of focus, by how far its layer lies from the focal one")]
+public sealed record PopulationLens(Iris Aperture) {
+    [Description("Radius in short sides an element gains for each unit its scale departs from the focal one")] public float Defocus { get; init; }
+    [Description("Scale of elements in focus, 1 for the nearest layer")] public float Focus { get; init; } = 1f;
+    [Description("Distance of the farthest element of a layer over the nearest one")] public float Spread { get; init; } = 1f;
+    [Description("Difference in radius between red and blue")] public float Fringe { get; init; }
+    [Description("Share of the opening the barrel hides at the edge of the picture")] public float Clipping { get; init; }
+    [Description("Light a bright rim adds")] public float Rim { get; init; }
+    [Description("Share of the radius that rim takes")] public float RimWidth { get; init; } = 0.22f;
 }
 
 public sealed record Scatter(

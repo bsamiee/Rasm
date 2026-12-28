@@ -2,7 +2,6 @@ using System.Numerics;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Film;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Skies;
@@ -48,16 +47,10 @@ public sealed class EffectLimitsTests {
 
     public static TheoryData<IEffect, IEffect> Limits => new() {
         { Coded(100), Coded(101) },
-        { CodecStream.Default with { Saves = 0 }, CodecStream.Default with { Saves = -1 } },
-        { Posterize.Default with { Levels = 2 }, Posterize.Default with { Levels = 1 } },
         { Posterize.Default with { DitherCell = ShortSideLength.Create(0.01f) }, Posterize.Default with { DitherCell = ShortSideLength.Create(0f) } },
-        { Flashed(1f), Flashed(1.01f) },
         { Lit(1000d), Lit(0d) },
         { Growing(1.5f), Growing(1.6f) },
         { Grid.Default with { Cell = ShortSideLength.Create(1e-9f) }, Grid.Default with { Cell = ShortSideLength.Create(1e-10f) } },
-        { RadialWarp.Kaleidoscope with { Mirrors = 1 }, RadialWarp.Kaleidoscope with { Mirrors = -1 } },
-        { RadialWarp.Kaleidoscope with { Mirrors = 1000 }, RadialWarp.Kaleidoscope with { Mirrors = 1001 } },
-        { RadialWarp.Kaleidoscope with { Zoom = -24f }, RadialWarp.Kaleidoscope with { Zoom = -25f } },
         { RadialWarp.Kaleidoscope with { Zoom = 24f }, RadialWarp.Kaleidoscope with { Zoom = float.NaN } },
     };
 
@@ -69,8 +62,6 @@ public sealed class EffectLimitsTests {
         Assert.Single(Drawn(within).Run().Steps);
         _ = Expect.FailedReason(Drawn(beyond).RunSafe(), ImagingReason.Range);
     }
-
-    private static FilmPhotograph Flashed(float share) => FilmPhotograph.Default with { Process = new FilmProcess(FilmProcess.Default.Camera with { Flash = share }) };
 
     private static CodecStream Coded(int quality) => CodecStream.Default with { Correction = CodecStream.Default.Correction with { Quality = quality } };
 

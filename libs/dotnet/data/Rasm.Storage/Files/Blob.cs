@@ -202,9 +202,8 @@ public static class Blob {
             }, headers, when));
 
     private static IO<Unit> CopyNative(BlobTarget target, BlobSource.PathWriter native, Stream destination)
-        => from path in IO.lift(() => FilePath.From(Path.Join(Path.GetTempPath(), target is BlobTarget.Named named ? Path.GetFileName(named.Key) : Path.GetRandomFileName())))
-           from copied in FileStage.Use(target, stage => stage.Write(path, native).Bind(staged => BlobSource.Copy(() => IO.lift(staged.OpenRead))(destination)))
-           select copied;
+        => IO.lift(() => FilePath.From(Path.Join(Path.GetTempPath(), target is BlobTarget.Named named ? Path.GetFileName(named.Key) : Path.GetRandomFileName())))
+            .Bind(path => FileStage.Use(target, stage => stage.Write(path, native).Bind(staged => BlobSource.Copy(() => IO.lift(staged.OpenRead))(destination))));
 
     public static Operation<long> Scan(Page page, Func<BlobMeta, IO<bool>> continueAfter)
         => new(Replay.Once, (target, scope, _) =>

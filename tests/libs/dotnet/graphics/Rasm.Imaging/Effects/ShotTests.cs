@@ -4,6 +4,7 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Warping;
+using Rasm.Testing;
 using Xunit;
 
 namespace Rasm.Imaging.Tests.Effects;

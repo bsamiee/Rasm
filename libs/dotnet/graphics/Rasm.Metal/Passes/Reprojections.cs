@@ -71,7 +71,7 @@ internal static class Reprojections {
         Matrix4x4[] poses = Posed(blur.Turned, CameraTypes.imaging_shutter_span(shutter, Vector2.UnitY) / interval);
         imaging_motion_blur record = new() {
             shutter = shutter, motion = ShadingTypes.motion_field_displacement(interval), depth = ShaderTypes.Metered, light = Vector2.UnitY,
-            discontinuity = blur.Discontinuity, reach = (float)blur.Radius, taps = (uint)blur.Taps, poses = (uint)poses.Length,
+            discontinuity = blur.Discontinuity, reach = (float)blur.Radius, taps = (uint)blur.Taps, poses = (uint)poses.Length, seed = blur.Seed.Parameters(),
         };
         return Planned(scope, nameof(Planners.imaging_motion_blur_plan), pins => new imaging_motion_blur_scene { blur = record, poses = pins.Of<Matrix4x4>(poses) },
             pass.Extent, ((uint)imaging_motion_blur_role.picture, destination), ((uint)imaging_motion_blur_role.scene, blur.Picture), ((uint)imaging_motion_blur_role.motion, blur.Motion),

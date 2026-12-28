@@ -270,49 +270,61 @@ public sealed class StatisticsAndMeasurementsTests {
 
     // --- [LIGHTING]
 
-    [Theory]
-    [InlineData(1, 1)]
-    [InlineData(1, 4)]
-    [InlineData(4, 1)]
-    public void LightingOnAThinUniformFrameDoesNotInventDirectionalLight(int width, int height) {
-        PixelExtent extent = PixelExtent.Validated(width, height).ThrowIfFail();
-        Vector4 gray = new(0.36f, 0.36f, 0.36f, 1f);
-        Picture source = TextureSamples.Pass(PixelSamples.Create(width, height, _ => gray), extent);
-
-        MeasuredLighting measured = TestHost.Renderer.Measured(source.Read(new Measurement.Lighting(extent, 1))).Run();
-
-        Assert.Equal(0f, measured.Direction.Length(), 1e-4f);
-        Assert.False(measured.Backlit);
-    }
-
-    public static TheoryData<int, int, float[], Vector2> ThinRamps { get; } = new() {
-        { 8, 1, [0.125f, 0.25f, 0.375f, 0.5f, 0.625f, 0.75f, 0.875f, 1f], Vector2.UnitX },
-        { 8, 1, [1f, 0.875f, 0.75f, 0.625f, 0.5f, 0.375f, 0.25f, 0.125f], -Vector2.UnitX },
-        { 1, 8, [1f, 0.875f, 0.75f, 0.625f, 0.5f, 0.375f, 0.25f, 0.125f], Vector2.UnitY },
-        { 1, 8, [0.125f, 0.25f, 0.375f, 0.5f, 0.625f, 0.75f, 0.875f, 1f], -Vector2.UnitY },
+    public static TheoryData<int, int, float[], Vector2, float> ThinFrames { get; } = new() {
+        { 1, 1, [0.36f], Vector2.Zero, 0f },
+        { 1, 4, [0.36f, 0.36f, 0.36f, 0.36f], Vector2.Zero, 0f },
+        { 8, 1, [0.125f, 0.25f, 0.375f, 0.5f, 0.625f, 0.75f, 0.875f, 1f], Vector2.UnitX, 0f },
+        { 1, 8, [1f, 0.875f, 0.75f, 0.625f, 0.5f, 0.375f, 0.25f, 0.125f], Vector2.UnitY, 0f },
+        { 8, 1, [1f, 1f, 0.125f, 0.125f, 0.125f, 0.125f, 1f, 1f], Vector2.Zero, 3f },
     };
 
     [Theory]
-    [MemberData(nameof(ThinRamps), DisableDiscoveryEnumeration = true)]
-    public void LightingPointsTowardTheBrightEndOfAThinRampWithoutCallingItBacklit(int width, int height, float[] levels, Vector2 toward) {
+    [MemberData(nameof(ThinFrames), DisableDiscoveryEnumeration = true)]
+    public void LightComesFromTheBrightEndOfAThinFrameAndFromBehindWhereItsBorderOutshinesItsCenter(int width, int height, float[] levels, Vector2 toward, float backlight) {
         PixelExtent extent = PixelExtent.Validated(width, height).ThrowIfFail();
         Picture source = TextureSamples.Pass(PixelSamples.Create(width, height, p => new Vector4(new Vector3(levels[p.Index]), 1f)), extent);
 
-        MeasuredLighting measured = TestHost.Renderer.Measured(source.Read(new Measurement.Lighting(extent, 1))).Run();
+        MeasuredLighting measured = TestHost.Renderer.Measured(source.Read(new Measurement.Lighting())).Run();
 
-        Expect.Close(toward, Vector2.Normalize(measured.Direction), 1e-4);
-        Assert.False(measured.Backlit);
+        Vector2 turned = new(measured.Direction.X, measured.Direction.Y);
+        Assert.Equal(toward == Vector2.Zero, measured.TurnSpread.Degrees > 150);
+        Expect.Close(turned.Length() * toward, toward == Vector2.Zero ? Vector2.Zero : turned, 1e-3);
+        Assert.Equal(backlight, measured.Backlight, 0.02f);
     }
 
     [Fact]
-    public void LightingCallsAThinFrameBacklitWhenItsBorderOutshinesItsCenter() {
-        PixelExtent extent = PixelExtent.Validated(8, 1).ThrowIfFail();
-        float[] levels = [1f, 1f, 0.1f, 0.1f, 0.1f, 0.1f, 1f, 1f];
-        Picture source = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, p => new Vector4(new Vector3(levels[p.X]), 1f)), extent);
+    public void LightOnAShapeTellsItsWayItsColorAndItsSurroundings() {
+        const int Side = 64;
+        PixelExtent extent = PixelExtent.Validated(Side, Side).ThrowIfFail();
+        Vector3 toward = Vector3.Normalize(new Vector3(0.6f, 0.5f, 0.7f));
+        (Vector3 lamp, Vector3 surround) = (new(0.8f, 0.5f, 0.3f), new(0.05f, 0.08f, 0.12f));
+        Vector4[] facings = PixelSamples.Create(Side, Side, static p => {
+            Vector2 at = new Vector2(p.X - 31.5f, 31.5f - p.Y) / 28.8f;
+            return new Vector4(at, float.Sqrt(float.Max(1f - at.LengthSquared(), 0f)), 1f);
+        });
+        Picture source = TextureSamples.Pass([.. facings.Select(facing =>
+            facing.Z > 0f ? new Vector4(float.Max(Vector3.Dot(facing.AsVector3(), toward), 0f) * lamp + surround, 1f) : Vector4.Zero)], extent);
 
-        MeasuredLighting measured = TestHost.Renderer.Measured(source.Read(new Measurement.Lighting(extent, 1))).Run();
+        MeasuredLighting measured = TestHost.Renderer.Measured(source.Read(new Measurement.Lighting { Normals = Some(TextureSamples.Pass(facings, extent)) })).Run();
 
-        Assert.True(measured.Backlit);
-        Assert.Equal(0f, measured.Direction.Length(), 1e-4f);
+        Assert.True(Vector3.Dot(toward, measured.Direction) > 0.994f);
+        Expect.Close(lamp, measured.Lamp, 0.08);
+        Expect.Close(surround, measured.Surround, 0.03);
+        Assert.True(measured.SizeSpread.Degrees < 45);
+    }
+
+    [Theory]
+    [InlineData(0f, 0.5f, 1f)]
+    [InlineData(0.5f, 1f, -1f)]
+    public void APartOfAPictureTellsItsOwnLight(float left, float right, float toward) {
+        PixelExtent extent = PixelExtent.Validated(192, 32).ThrowIfFail();
+        Picture source = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static p => new Vector4(new Vector3(0.2f + int.Min(p.X, 191 - p.X) / 160f), 1f)), extent);
+
+        MeasuredLighting measured = TestHost.Renderer.Measured(source.Read(new Measurement.Lighting {
+            Region = new UnitRect(UnitPoint.Clamped(new Vector2(left, 0f)), UnitPoint.Clamped(new Vector2(right, 1f))),
+        })).Run();
+
+        Assert.True(toward * measured.Direction.X > 0.7f);
+        Assert.True(measured.TurnSpread.Degrees < 45);
     }
 }

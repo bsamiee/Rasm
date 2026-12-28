@@ -37,9 +37,13 @@ public sealed record CameraMotionBlur : IEffect<CameraMotionBlur>, IDomains<Came
     [Description("Camera travel in local meters when the render has no previous camera")]
     public Vector3 Travel { get; init; }
 
+    [Description("Seed of the noise between the moments of the exposure")]
+    public int Seed { get; init; }
+    public EffectClock Clock { get; init; } = EffectClock.Default;
+
     private bool Moving => (Shutter.Seconds != NodaTime.Duration.Zero || Shutter.Read > 0d) && Taps is not 1 && (float)MaximumRadius > 0f;
 
-    public EffectNeeds Needs => Moving ? new() { Guides = [PlaneRole.Depth] } : EffectNeeds.None;
+    public EffectNeeds Needs => Moving ? Clock.Reseeding with { Guides = [PlaneRole.Depth] } : EffectNeeds.None;
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => !Moving
@@ -57,6 +61,6 @@ public sealed record CameraMotionBlur : IEffect<CameraMotionBlur>, IDomains<Came
                   ? Option<EffectResult>.None
                   : Some(context.Replacement(new Reprojection.Blur(input, Shutter, -Interval, MaximumRadius, Taps) {
                       Motion = depth.Map(plane => context.Field(new Reprojection.Velocity(plane, camera, unturned))), Turned = turned, Depth = depth,
-                      Discontinuity = (float)Discontinuity.Meters,
+                      Discontinuity = (float)Discontinuity.Meters, Seed = context.Seeded(Seed, Clock.At(context).Period),
                   }));
 }

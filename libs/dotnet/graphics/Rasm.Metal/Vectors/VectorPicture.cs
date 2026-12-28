@@ -121,15 +121,16 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
     public Fin<Unit> Blend(IMTL4RenderCommandEncoder encoder, GpuCommands commands, PassAttachments pass) => Blend((INativeObject)encoder, commands, pass);
 
     private Fin<Unit> Blend(INativeObject encoder, GpuCommands commands, PassAttachments pass) {
-        vector_attachments attachments = new() { depth_format = (uint)pass.Depth, stencil_format = (uint)pass.Stencil, sample_count = (uint)pass.Samples };
+        scheduling_attachments attachments = new() { depth_format = (uint)pass.Depth, stencil_format = (uint)pass.Stencil, sample_count = (uint)pass.Samples };
         foreach ((int index, MTLPixelFormat format) in pass.Colors.Index())
             attachments.color_formats[index] = (uint)format;
-        vector_attachments* stated = &attachments;
+        scheduling_attachments* stated = &attachments;
         lock (_using)
             return _traced.ToFin(Fault.Of(MetalReason.Missing, nameof(Prepare))).Bind(held => held.Picture.Retained(address => {
                 void* retained = null;
                 void* error = null;
-                Fin<Unit> blended = NativeMethods.vector_picture_blend((vector_picture*)address, stated, (void*)(nint)encoder.Handle, &retained, &error).Answered(error, nameof(PassAttachments));
+                scheduling_commands into = new() { current = (void*)(nint)encoder.Handle, attachments = stated };
+                Fin<Unit> blended = NativeMethods.vector_picture_draw((vector_picture*)address, null, &into, &retained, &error).Answered(error, nameof(PassAttachments));
                 ignore(Optional(Runtime.GetNSObject<NSObject>((nint)retained, owns: true)).Iter(owner => commands.Keep(owner)));
                 return blended;
             }));
