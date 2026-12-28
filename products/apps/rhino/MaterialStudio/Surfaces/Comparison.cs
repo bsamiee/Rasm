@@ -13,6 +13,11 @@ using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Styling;
+using Rasm.RhinoCommon.Viewport;
+using Rasm.RhinoCommon.Viewport.Cameras;
+using Rasm.RhinoCommon.Widgets;
+using Rasm.RhinoCommon.Widgets.Interaction;
+using Rasm.RhinoCommon.Widgets.Pictures;
 using Rasm.Skia;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Forms;
@@ -43,7 +48,7 @@ internal sealed record DesignChange(string Section, string Name, Differences<Mat
     private static string Sectioned(Difference<MaterialDesign> row) => row.Place.Count > 1 ? string.Join(" · ", row.Place.Init) : "Steps";
 
     private static Seq<DesignChange> Listed(MaterialDesign mine, MaterialDesign theirs, string section, Differences<MaterialDesign> part) {
-        Seq<(Difference<MaterialDesign> Row, Option<Unicolour> Color)> rows = part.Rows.Map(row => (Row: row, Color: Colored(theirs, row.Key))).Strict();
+        Seq<(Difference<MaterialDesign> Row, Option<Unicolour> Color)> rows = part.Rows.Map(row => (Row: row, Color: Colored(theirs, row))).Strict();
         Seq<(Difference<MaterialDesign> Row, Option<Unicolour> Color)> colors = rows.Filter(static row => row.Color.IsSome).Strict();
         return Together(colors, "colors") + (colors.Count < rows.Count ? Together(rows, "settings") : [])
             + rows.Map(row => new DesignChange(section, Named(row.Row), part with { Rows = [row.Row] }) { Color = row.Color });
@@ -57,10 +62,11 @@ internal sealed record DesignChange(string Section, string Name, Differences<Mat
             => row.Place is [var only] ? (theirs.Step(only) || mine.Step(only)).Map(static step => step.Title).IfNone(only) : row.Place.Last.IfNone(section);
     }
 
-    private static Option<Unicolour> Colored(MaterialDesign design, Key key)
-        => key is Key.Path { Segments: [Key.Named { Name: var step }, Key.Named { Name: var path }, ..] }
-            ? design.Field($"{step}.{path}").Bind(static field => Optional(field.Property as Property<MaterialDesign, Driven<Unicolour>>)).Bind(property => property.Read(design)).Map(static held => held.Value)
-            : None;
+    private static Option<Unicolour> Colored(MaterialDesign theirs, Difference<MaterialDesign> row)
+        => from place in Optional(row as MaterialDifference).Map(static held => held.There)
+           from property in theirs.Field(place).Bind(static field => Optional(field.Property as Property<MaterialDesign, Driven<Unicolour>>))
+           from color in property.Read(theirs)
+           select color.Value;
 
     internal Option<string> Worded(StudioState state)
         => Change.Rows is [var only] ? only.Values(RhinoQuantities.Of(state.Document)) switch {
@@ -72,6 +78,8 @@ internal sealed record DesignChange(string Section, string Name, Differences<Mat
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal static class Comparison {
+    private const double Level = 1e-3;
+
     private static Fin<StudioState> Exchanged(StudioState state)
         => state.Bench.Rival.ToFin(Fault.Of(RhinoReason.Missing, nameof(Workbench.Rival)))
             .Map(rival => state with {
@@ -87,17 +95,29 @@ internal static class Comparison {
 
     // --- [SPLIT]
 
-    private static readonly Field<StudioState, double> s_across = Lined("Line across the view", static line => line.Through.X, static (line, share) => line with { Through = new Point2d(share, share) },
-        Scale.Percent with { Landmarks = [new Landmark(0.5, "Middle")] });
+    private static readonly Property<StudioState, ViewLine> s_line = Row.Of<StudioState, ViewLine>("Line between the two", static state => state.Bench.Split,
+        static (state, line) => state with { Bench = state.Bench with { Split = Some(line) } }).Member;
+
+    private static readonly Field<StudioState, double> s_across = Lined("Line across the view", static line => line.Through.X, static (line, share) => line with { Through = new Point2d(share, line.Through.Y) },
+        Scale.Percent with { Landmarks = [new Landmark(0.5, "Middle")] }, static line => double.Abs(double.Cos(line.Turn.Radians.ToDouble())) > Level);
+
+    private static readonly Field<StudioState, double> s_up = Lined("Line up the view", static line => line.Through.Y, static (line, share) => line with { Through = new Point2d(line.Through.X, share) },
+        Scale.Percent with { Landmarks = [new Landmark(0.5, "Middle")] }, static line => double.Abs(double.Sin(line.Turn.Radians.ToDouble())) > Level);
 
     private static readonly Field<StudioState, double> s_turn = Lined("Turn of the line", static line => line.Turn.Radians.ToDouble(),
         static (line, radians) => line with { Turn = UnitsNet.Angle.FromRadians(Quantities.Exact(radians)) },
-        Scale.Angle.Within(-double.Pi / 2d, double.Pi / 2d) with { Landmarks = [new Landmark(0d, "Upright"), new Landmark(double.Pi / 2d, "Level")] });
+        Scale.Angle.Above(-double.Pi) with { Curve = new ScaleCurve.Periodic(double.Tau), Landmarks = [new Landmark(0d, "Upright"), new Landmark(double.Pi / 2d, "Level")] }, static _ => true);
 
-    private static Field<StudioState, double> Lined(string name, Func<ViewLine, double> read, Func<ViewLine, double, ViewLine> write, Scale scale)
-        => Row.Of<StudioState, double>(name, state => state.Bench.Split.Map(read),
-            (state, value) => state with { Bench = state.Bench with { Split = state.Bench.Split.Map(line => write(line, value)) } },
-            _ => new Domain<double>.Measured(scale)) with { Shown = static state => state.Bench.Split.IsSome && state.Rival.IsSome };
+    private static Field<StudioState, double> Lined(string name, Func<ViewLine, double> read, Func<ViewLine, double, ViewLine> write, Scale scale, Func<ViewLine, bool> moves)
+        => Row.Of<StudioState, double>(name, state => state.Bench.Split.Map(read), (state, value) => state.Bench.Split.Map(line => s_line.Written(state, write(line, value))).IfNone(state),
+            _ => new Domain<double>.Measured(scale)) with { Shown = state => state.Rival.IsSome && state.Bench.Split.Exists(moves) };
+
+    internal static Widget Divided(WidgetState<StudioState> state, ViewportRef port)
+        => (from line in state.Value.Bench.Split
+            where line.Viewport == Some(port.Id) && !state.Value.Bench.Original && !state.Value.Realtime
+            from rival in state.Value.Rival
+            from camera in CameraSource.Viewed(state.Document, port.Viewport).ToOption()
+            select camera.Sheet.Divider(state, state.Of(s_line), state.Value.Bench.ShowsRival ? (state.Value.Title, rival.Title) : (rival.Title, state.Value.Title))).IfNone(Widget.Empty);
 
     private static IO<Unit> Halved(StudioState state)
         => IO.lift(() => Optional(state.Document.Views.ActiveView).Map(static view => view.ActiveViewport.Id).ToFin(Fault.Of(RhinoReason.Missing, nameof(RhinoView)))).OnMainThread
@@ -129,7 +149,7 @@ internal static class Comparison {
                 Shown = static state => state.Rival.IsSome && state.Bench.Split.IsNone && !state.Realtime,
                 Help = "The material in hand on the left of a line, the other on the right. Raytraced views show the model as the file has it.",
             },
-            s_across, s_turn,
+            s_across, s_up, s_turn,
             Row.Run<StudioState>("Back to a Whole View", static state => state.Bring(static bench => bench with { Split = None })) with {
                 Shown = static state => state.Bench.Split.IsSome && state.Rival.IsSome,
             },
