@@ -4,6 +4,7 @@ using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.Traversals;
+using Rhino;
 using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Modeling;
@@ -21,6 +22,8 @@ public interface IOperation<in TSubject, TShapes> : IOperation<TSubject> where T
 }
 
 public abstract record GeometryEdit<T> : IOperation<T, Shapes<T>> where T : GeometryBase {
+    internal virtual bool SelfContained => false;
+
     public abstract Step<T> Stepped(Conditions conditions);
 
     internal virtual IO<Step<T>> Prepared(Conditions conditions) => IO.lift(() => Stepped(conditions));
@@ -45,14 +48,19 @@ public sealed record EditSequence<T>(params Seq<GeometryEdit<T>> Steps) : IOpera
     internal static EditStage<T> Stage { get; } = EditStage.Geometry<T>() with { Unchanged = ReferenceEquals };
 
     public IO<Shapes<T>> Run(Conditions conditions, T subject)
-        => IO.lift(() => Steps.Map(edit => edit.Stepped(conditions)).Strict())
-            .Bind(steps => Apply(subject, steps))
-            .Map(static edited => new Shapes<T>(edited));
+        => from token in cancelToken
+           from steps in IO.lift(() => Steps.Map(edit => edit.Stepped(conditions.Until(token))).Strict())
+           from edited in Steps.ForAll(static edit => edit.SelfContained)
+               ? Operations.Abandonable(Seq(subject), held => Edited(held[0], steps))
+               : Apply(subject, steps)
+           select new Shapes<T>(edited);
 
     public IO<Shapes<T>> Run(Conditions conditions, Seq<T> subjects)
         => Steps.MapM(edit => edit.Prepared(conditions)).Bind(steps => Copies(subjects, [steps])).Bracket();
 
-    internal static IO<T> Apply(T subject, params Seq<Step<T>> steps)
+    internal static IO<T> Apply(T subject, params Seq<Step<T>> steps) => Operations.Detached(Seq(subject), held => Edited(held[0], steps));
+
+    private static IO<T> Edited(T subject, Seq<Step<T>> steps)
         => Stage.Apply(subject, steps).Bind(edited => ReferenceEquals(edited, subject) ? Calls.Copied(subject) : IO.pure(edited));
 
     internal static IO<Shapes<T>> Copies(Seq<T> subjects, Seq<Seq<Step<T>>> placements) {
@@ -66,9 +74,41 @@ file sealed class ProgressPart(IProgress<double> target, int index, int count) :
     public void Report(double value) => target.Report((index + double.Clamp(value, 0d, 1d)) / count);
 }
 
+file sealed class ProgressUntil(IProgress<double> target, CancellationToken token) : IProgress<double> {
+    public void Report(double value) => Conversions.Present(!token.IsCancellationRequested, target).Iter(live => live.Report(value));
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Operations {
+
+    // --- [THREADS]
+
+    internal static IO<TOut> Detached<T, TOut>(Seq<T> sources, Func<Seq<T>, IO<TOut>> work) where T : GeometryBase
+        => IO.lift(() => !RhinoApp.IsOnMainThread && sources.Exists(static source => source.IsDocumentControlled)).Bind(apart => apart
+            ? sources.MapM(static source => source.IsDocumentControlled ? Scopes.Acquired(Calls.Copied(source)) : IO.pure(source)).Bind(work).Bracket()
+            : Calls.OnGeometry([.. sources], work(sources)));
+
+    internal static IO<TOut> Abandonable<T, TOut>(Seq<T> sources, Func<Seq<T>, IO<TOut>> work) where T : GeometryBase where TOut : IDisposable
+        => IO.env.Bind(scope => RhinoApp.IsOnMainThread || !scope.Token.CanBeCanceled
+            ? Detached(sources, work)
+            : (from copies in Scopes.Transfer(sources.Map(static source => Calls.Copied(source))).Scoped(Some(scope))
+               from running in Session.Detached(Scopes.Acquired(IO.pure(copies)).Bind(work).Bracket()).Scoped(Some(scope))
+               from outcome in IO.liftAsync(() => Awaited(running, scope.Token))
+               from made in IO.lift(outcome)
+               select made).Uninterrupted);
+
+    private static Task<Fin<T>> Awaited<T>(Task<Fin<T>> running, CancellationToken token) where T : IDisposable
+        => running.WaitAsync(token).ContinueWith(Fin<T> (waited) => waited switch {
+            { IsCompletedSuccessfully: true } => waited.Result,
+            { Exception: { } cause } => Error.New(cause),
+            _ => ignore(running.ContinueWith(static ended => ended.Result.Iter(static made => made.Dispose()),
+                CancellationToken.None, TaskContinuationOptions.OnlyOnRanToCompletion | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default))
+                .Return(Errors.Cancelled),
+        }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+
+    // --- [PROGRESS]
+
     extension(CancellationToken token) {
         internal IO<Unit> Active => IO.lift(() => token.IsCancellationRequested ? Fin.Fail<Unit>(Errors.Cancelled) : unit);
     }
@@ -77,9 +117,14 @@ public static class Operations {
         internal Conditions Part(int index, int count)
             => conditions with { Progress = conditions.Progress.Map<IProgress<double>>(target => new ProgressPart(target, index, count)) };
 
+        internal Conditions Until(CancellationToken token)
+            => conditions with { Progress = conditions.Progress.Map<IProgress<double>>(target => new ProgressUntil(target, token)) };
+
         internal IO<Unit> Report(double fraction, CancellationToken token)
             => IO.lift(() => conditions.Progress.Iter(progress => progress.Report(fraction))) >> token.Active;
     }
+
+    // --- [RUNS]
 
     extension<TSubject, T>(IOperation<TSubject, Shapes<T>> operation) where T : GeometryBase {
         public IO<T> Single(Conditions conditions, TSubject subject) => operation.With(conditions, subject, static made => made.Only);
@@ -104,6 +149,8 @@ public static class Operations {
                 .BracketFail());
         }
     }
+
+    // --- [ERRORS]
 
     extension(Error error) {
         internal Error Indexed(int index) => Error.Many(error.FoldM(leaf => Seq(leaf is Fault<RhinoReason> { Index.IsNone: true } fault ? fault.At(index) : leaf)).As());
