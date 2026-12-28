@@ -56,6 +56,13 @@ public sealed record ListedMaterial([property: Description("Tells it from every 
     [Description("Text of its design, none for a material that has a name alone")]
     public Option<string> Design { get; init; }
 
+    [Description("Where a design takes it over the body it has, none for a body of its own")]
+    public Option<StageList> List => Role.Bind(static role => role switch {
+        material_role.finish => Some(StageList.Formed),
+        material_role.wear => Some(StageList.Weathered),
+        material_role.part or material_role.substance or material_role.join or material_role.field => None,
+    });
+
     [Description("The material as a design to edit, save and form")]
     public Fin<MaterialDesign> Open(MaterialLibrary? library = null) => Design.ToFin(Fault.Of(MaterialReason.Missing, Title)).Bind(text => MaterialDesign.Read(text, library));
 }
@@ -404,9 +411,8 @@ public sealed record MaterialListing {
     [Description("That of the library every design can use, on every system and without its native part")]
     public static MaterialListing Current { get; } = Read(Source.Span);
 
-    private static readonly FrozenDictionary<string, MaterialChannel> s_channels = Current.Channels.ToFrozenDictionary(static channel => channel.Exchange, StringComparer.Ordinal);
-
-    internal static Option<MaterialChannel> Channel(string exchange) => Optional(s_channels.GetValueOrDefault(exchange));
+    [Description("Property by the name files give it")]
+    internal static Option<MaterialChannel> Channel(string exchange) => toSeq(Current.Channels).Find(channel => string.Equals(channel.Exchange, exchange, StringComparison.Ordinal));
 
     [Description("Reads what a library states about itself, with the file of looks it made of its presets where there is one. A preset that file leaves out has no look")]
     public static MaterialListing Read(ReadOnlySpan<byte> source, ReadOnlySpan<byte> looks = default)

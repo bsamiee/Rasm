@@ -84,7 +84,7 @@ internal sealed class TileCatalog {
 
     private Fin<(Seq<MaterialMatch> Bodies, Seq<MaterialMatch> Finishes)> Ranked(MaterialSearch asked, MaterialLooks looks, Option<HashSet<Guid>> worn)
         => from bodies in _materials.Find(asked, material => Tile(material).Bind(looks.Find).Bind(static look => look.ToOption()), material => Tile(material).Exists(tile => tile.IsAmong(worn)))
-           from finishes in asked.Words.Length is 0 ? Seq<MaterialMatch>() : _materials.Find(asked, among: static material => Stages(material).IsSome)
+           from finishes in asked.Words.Length is 0 ? Seq<MaterialMatch>() : _materials.Find(asked, among: static material => material.List.IsSome)
            select (bodies, finishes.Filter(match => Named(match) switch {
                [] => false,
                var named => match.Missed.IsEmpty || !bodies.Exists(body => named.ForAll(word => Answers(body, word))),
@@ -99,18 +99,11 @@ internal sealed class TileCatalog {
 
     // --- [LAYERS]
 
-    private static Option<StageList> Stages(ListedMaterial material)
-        => material.Role.Bind(static role => role switch {
-            material_role.finish => Some(StageList.Formed),
-            material_role.wear => Some(StageList.Weathered),
-            material_role.part or material_role.substance or material_role.join or material_role.field => None,
-        });
-
     private static Seq<string> Layers(MaterialMatch match)
         => match.Why.Choose(static clue => clue is MaterialClue.Told { Fact: MaterialFact.Layer, Text: var layer } ? Some(layer) : None).Distinct().Strict();
 
     private static Option<MaterialTile> Over((Key Key, string Title, MaterialDesign Design) body, MaterialMatch match)
-        => Stages(match.Material).Map(list => MaterialTile.Laid(body.Key, body.Title, "On the material in hand", (body.Design, match.Material.Design), match.Material.Title.Cons(Layers(match)),
+        => match.Material.List.Map(list => MaterialTile.Laid(body.Key, body.Title, "On the material in hand", (body.Design, match.Material.Design), match.Material.Title.Cons(Layers(match)),
             () => match.Material.Open().Bind(part => body.Design.Edit(MaterialEdit.Lay(part, list)))));
 
     private static MaterialTile Answering(MaterialTile tile, MaterialMatch match)
