@@ -288,13 +288,13 @@ def _origins(identity: Identity) -> Generator[_Origins]:
 
         config = PyOpenColorIO.GetCurrentConfig()
         prepared = tuple((row.codes, row.capture(scene, config)) for row in service.consumers)
-        frame = _metadata(scene, job.layer, config, tuple(consumer for _, consumer in prepared))
+        framed = color_space(config, PyOpenColorIO.ROLE_SCENE_LINEAR).map(lambda linear: _metadata(scene, job.layer, config, linear.getName(), tuple(consumer for _, consumer in prepared)))
         settings, slot = scene.render.image_settings, active_render_slot(scene)
         wants_codes = any(codes and consumer.is_ok() for codes, consumer in prepared) and storage_depth(settings).to_optional() in {Depth.UINT8, Depth.UINT16}
         preview = receipts.map(lambda files: tuple(file for file in files if file.output is Output.PREVIEW))
         written = (*job.routed, *receipts.to_option().default_value(()))
 
-        def saved(temporary: TemporaryDirectory[str]) -> Outcome[None]:
+        def saved(frame: FrameCapture, temporary: TemporaryDirectory[str]) -> Outcome[None]:
             with ExitStack() as scope:
                 folder = Path(scope.enter_context(temporary))
                 save = partial(save_slot, scene, slot)
@@ -304,7 +304,8 @@ def _origins(identity: Identity) -> Generator[_Origins]:
                 defer(partial(consume_capture, frame, slot, codes, written, exr), scope.pop_all(), job.origin)
                 return Ok(None)
 
-        return catch(lambda: TemporaryDirectory(dir=bpy.app.tempdir), exception=OSError)().map_error(partial(Fault.of, Reason.UNWRITABLE, bpy.app.tempdir)).bind(saved)
+        directory = catch(lambda: TemporaryDirectory(dir=bpy.app.tempdir), exception=OSError)
+        return framed.bind(lambda frame: directory().map_error(partial(Fault.of, Reason.UNWRITABLE, bpy.app.tempdir)).bind(partial(saved, frame)))
 
     def request(scene: bpy.types.Scene) -> _Request | None:
         return None if scene.session_uid in intermediates else service.requests.get(scene.session_uid)
@@ -384,8 +385,7 @@ def _origins(identity: Identity) -> Generator[_Origins]:
         yield service
 
 
-def _metadata(scene: bpy.types.Scene, layer: Option[str], config: PyOpenColorIO.Config, consumers: tuple[Outcome[Consume], ...]) -> FrameCapture:
-    linear = config.getColorSpace(PyOpenColorIO.ROLE_SCENE_LINEAR).getName()
+def _metadata(scene: bpy.types.Scene, layer: Option[str], config: PyOpenColorIO.Config, linear: str, consumers: tuple[Outcome[Consume], ...]) -> FrameCapture:
     view = viewed(scene)
     enabled = (entry for entry in scene.compositor_effects if entry.enable_for_render) if scene.render.use_compositing else ()
 
