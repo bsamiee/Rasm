@@ -83,10 +83,11 @@ public sealed record SolvedTheme {
             return (shade, visible.Cons(s_cvds.Map(cvd => visible.Simulate(cvd))).Strict());
         }).Strict();
         return SuperEnumerable.Generate((Picked: shades.Take(1).Strict(), Left: shades.Skip(1).Strict()), static step => {
-            (Unicolour Color, Seq<Unicolour> Views) next = step.Left.AsEnumerable().MaxBy(candidate =>
-                step.Picked.Min(held => held.Views.Zip(candidate.Views).Min(static pair => pair.First.Difference(pair.Second, DeltaE.Ok))));
+            (Unicolour Color, Seq<Unicolour> Views) next = step.Left.AsEnumerable().MaxBy(candidate => step.Picked.Min(held => Apart(held.Views, candidate.Views)));
             return (step.Picked.Add(next), step.Left.Filter(held => !ReferenceEquals(held.Color, next.Color)).Strict());
         }).First(static step => step.Left.IsEmpty).Picked.Map(static held => held.Color).Strict();
+
+        static double Apart(Seq<Unicolour> views, Seq<Unicolour> others) => views.Zip(others).Min(static pair => pair.First.Difference(pair.Second, DeltaE.Ok));
     }
 
     // --- [PANES]
