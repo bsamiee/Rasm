@@ -115,13 +115,8 @@ struct Volume_frame {
     packed_float3 sun;
 };
 
-struct Volume_cells {
-    uint32_t volume;
-    uint32_t cells[3];
-};
-
 static_assert(sizeof(Volume_box) == 48U && sizeof(Volume_matter) == sizeof(effect_volume) + 304U && alignof(Volume_matter) == 8U);
-static_assert(sizeof(Volume_emitter) == 32U && sizeof(Volume_fire) == 120U && sizeof(Volume_frame) == 344U && sizeof(Volume_cells) == 16U);
+static_assert(sizeof(Volume_emitter) == 32U && sizeof(Volume_fire) == 120U && sizeof(Volume_frame) == 344U);
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 }
