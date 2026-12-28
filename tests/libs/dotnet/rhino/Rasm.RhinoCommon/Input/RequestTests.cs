@@ -11,10 +11,14 @@ public sealed class RequestTests {
     private static IO<GumballMove> Dragged(Func<GumballRequest, GumballRequest> change)
         => RhinoHost.Headless(doc => Prompt.Of(nameof(GumballMove), change(new GumballRequest(new() { Plane = Plane.WorldXY }, []))).Ask(doc));
 
-    [Fact]
-    public async Task EveryStepThatIsNoPositiveNumberIsRefusedInItsOwnUnit() {
-        Error refusal = await Dragged(static request => request with {
-            Steps = Some(new GumballSteps { Move = Some(UnitsNet.Length.FromMillimeters(double.NaN)), Turn = Some(UnitsNet.Angle.FromDegrees(0d)), Scale = Some(-1d) }),
+    [Theory]
+    [InlineData(-1d)]
+    [InlineData(0d)]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    public async Task DraggingRejectsANonpositiveOrNonfiniteStepInItsOwnUnit(double value) {
+        Error refusal = await Dragged(request => request with {
+            Steps = Some(new GumballSteps { Move = Some(UnitsNet.Length.FromMillimeters(value)), Turn = Some(UnitsNet.Angle.FromDegrees(value)), Scale = Some(value) }),
         }).RequireFailureAsync();
 
         Seq<Fault<RhinoReason>> faults = refusal.Failures<Fault<RhinoReason>>();

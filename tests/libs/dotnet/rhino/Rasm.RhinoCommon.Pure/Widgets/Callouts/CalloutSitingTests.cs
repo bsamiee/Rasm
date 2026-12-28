@@ -58,18 +58,24 @@ public sealed class CalloutSitingTests {
     }
 
     [Fact]
-    public void ASquareLensReachesFartherAlongItsCornerThanADiscAndSignsItsInterior() {
-        LensOutline outline = Assert.Single(LensOutline.Of([new(-1d, -1d), new(1d, -1d), new(1d, 1d), new(-1d, 1d)]).ToSeq());
-        CalloutFootprint square = s_disc with { Outline = outline };
+    public void SquareOutlineReachesItsCornersAndSignsItsInterior() {
+        LensOutline square = Assert.Single(LensOutline.Of([new(-1d, -1d), new(1d, -1d), new(1d, 1d), new(-1d, 1d)]).ToSeq());
         Vector2d diagonal = new Vector2d(1d, 1d) / double.Sqrt(2d);
 
-        Assert.Equal(Radius, square.Reach(new Vector2d(1d, 0d)), 9);
-        Assert.Equal(Radius * double.Sqrt(2d), square.Reach(diagonal), 9);
-        Assert.Equal(Radius * double.Sqrt(2d), square.Support(diagonal), 9);
-        Assert.Equal((1d, -1d), (outline.Signed(Vector2d.Zero), outline.Signed(new Vector2d(2d, 0d))));
-        Assert.Equal(Radius, s_disc.Reach(diagonal));
+        Assert.Equal(1d, square.Reach(new Vector2d(1d, 0d)), 12);
+        Assert.Equal(double.Sqrt(2d), square.Reach(diagonal), 12);
+        Assert.Equal(double.Sqrt(2d), square.Support(diagonal), 12);
+        Assert.Equal(1d, square.Signed(Vector2d.Zero), 12);
+        Assert.Equal(-1d, square.Signed(new Vector2d(2d, 0d)), 12);
+        Assert.True(LensOutline.Of([new(0.2d, 0.2d), new(0.8d, 0.2d), new(0.8d, 0.8d)]).IsNone);
     }
 
     [Fact]
-    public void AnOutlineBesideTheLensCenterIsNoLens() => Assert.True(LensOutline.Of([new(0.2d, 0.2d), new(0.8d, 0.2d), new(0.8d, 0.8d)]).IsNone);
+    public void AClippedFootprintReachesFartherAlongItsCornerThanADisc() {
+        Vector2d diagonal = new Vector2d(1d, 1d) / double.Sqrt(2d);
+        CalloutFootprint square = s_disc with { Outline = LensOutline.Of([new(-1d, -1d), new(1d, -1d), new(1d, 1d), new(-1d, 1d)]) };
+
+        Assert.Equal(Radius, s_disc.Reach(diagonal), 12);
+        Assert.Equal(Radius * double.Sqrt(2d), square.Reach(diagonal), 9);
+    }
 }

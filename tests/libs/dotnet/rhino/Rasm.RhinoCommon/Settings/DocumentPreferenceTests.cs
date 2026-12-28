@@ -28,7 +28,7 @@ public sealed class DocumentPreferenceTests(Fixtures fixtures) {
             from saved in RhinoHost.Write(doc, path)
             select saved));
 
-        using File3dm model = File3dm.Read(path);
+        using File3dm model = Assert.IsType<File3dm>(File3dm.Read(path));
         Assert.Equal(s_contrast.Identifier, Assert.Single(model.Strings.GetEntryNames(Section)));
         Assert.Equal(-7, JsonSerializer.Deserialize<int>(model.Strings.GetValue(Section, s_contrast.Identifier)));
     }

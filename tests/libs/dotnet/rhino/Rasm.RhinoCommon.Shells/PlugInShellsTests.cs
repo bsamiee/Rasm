@@ -17,6 +17,8 @@ file sealed class Options(IReadOnlyDictionary<string, string> settings) : Analyz
 }
 
 file sealed class ProjectOptions(string shells, string registrations, string kind) : AnalyzerConfigOptionsProvider {
+    private static readonly Options s_empty = new(FrozenDictionary<string, string>.Empty);
+
     public override AnalyzerConfigOptions GlobalOptions { get; } = new Options(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) {
         ["build_property.PlugInBody"] = shells.Length is 0 ? "" : "lib/Body.dll",
         ["build_property.PlugInShellTypes"] = shells,
@@ -24,9 +26,9 @@ file sealed class ProjectOptions(string shells, string registrations, string kin
         ["build_property.RhinoOutputKind"] = kind,
     });
 
-    public override AnalyzerConfigOptions GetOptions(SyntaxTree tree) => GlobalOptions;
+    public override AnalyzerConfigOptions GetOptions(SyntaxTree tree) => s_empty;
 
-    public override AnalyzerConfigOptions GetOptions(AdditionalText textFile) => GlobalOptions;
+    public override AnalyzerConfigOptions GetOptions(AdditionalText textFile) => s_empty;
 }
 
 public sealed class ShellFixture {
@@ -131,9 +133,14 @@ public sealed class PlugInShellsTests(ShellFixture fixture) : IClassFixture<Shel
             }
             """, Shells, body: body);
         Assert.Empty(errors);
-        Assert.DoesNotContain(shell.GetDiagnostics(TestContext.Current.CancellationToken), static error => error.Severity is DiagnosticSeverity.Error);
-        IMethodSymbol render = Assert.Single(Assert.IsType<INamedTypeSymbol>(shell.GetTypeByMetadataName("Draft"), exactMatch: false).GetMembers("Render").OfType<IMethodSymbol>());
-        Assert.Equal(2, render.Parameters.Length);
+        using MemoryStream image = new();
+        EmitResult emitted = shell.Emit(image, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
+        INamedTypeSymbol engine = Assert.IsType<INamedTypeSymbol>(shell.GetTypeByMetadataName("Draft"), exactMatch: false);
+        INamedTypeSymbol host = Assert.IsType<INamedTypeSymbol>(engine.BaseType, exactMatch: false);
+        IMethodSymbol overload = Assert.Single(host.GetMembers("Render").OfType<IMethodSymbol>(), static method => method.Parameters.Length is 2);
+        IMethodSymbol render = Assert.Single(engine.GetMembers(overload.Name).OfType<IMethodSymbol>());
+        Assert.True(SymbolEqualityComparer.Default.Equals(overload, render.OverriddenMethod));
     }
 
     [Fact]
@@ -188,7 +195,7 @@ public sealed class PlugInShellsTests(ShellFixture fixture) : IClassFixture<Shel
             public static class PlugInEntry { {{entry}} }
             """).Output;
         Diagnostic diagnostic = Assert.Single(fixture.Generate("", "T:Hosts.Binding", body: body).Diagnostics);
-        Assert.Equal((code, Location.None), (diagnostic.Id, diagnostic.Location));
+        Assert.Equal((code, DiagnosticSeverity.Error, Location.None), (diagnostic.Id, diagnostic.Severity, diagnostic.Location));
     }
 
     [Theory]
@@ -245,6 +252,8 @@ public sealed class PlugInShellsTests(ShellFixture fixture) : IClassFixture<Shel
         Diagnostic diagnostic = Assert.Single(diagnostics);
         Location expected = subject is null ? Location.None : output.SyntaxTrees.First().GetRoot(TestContext.Current.CancellationToken)
             .DescendantTokens().Single(token => string.Equals(token.ValueText, subject, StringComparison.Ordinal)).GetLocation();
-        Assert.Equal((code, expected.GetLineSpan(), expected.GetMappedLineSpan()), (diagnostic.Id, diagnostic.Location.GetLineSpan(), diagnostic.Location.GetMappedLineSpan()));
+        Assert.Equal((code, DiagnosticSeverity.Error), (diagnostic.Id, diagnostic.Severity));
+        Assert.Equal((expected.SourceSpan, expected.GetLineSpan(), expected.GetMappedLineSpan()),
+            (diagnostic.Location.SourceSpan, diagnostic.Location.GetLineSpan(), diagnostic.Location.GetMappedLineSpan()));
     }
 }

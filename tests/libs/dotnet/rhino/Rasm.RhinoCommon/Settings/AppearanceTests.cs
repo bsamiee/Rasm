@@ -12,16 +12,18 @@ namespace Rasm.RhinoCommon.Tests.Settings;
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
 public sealed class AppearanceTests {
     [Fact]
-    public Task AToolbarHeldOnTheMiddleButtonLeavesThePersonsMacroAlone() {
+    public Task AToolbarShortcutDoesNotReplaceTheMiddleMouseMacroWhenSwitchingBack() {
         const string Macro = "! _Zoom _Extents";
-        IO<(MiddleMouseMode, string)> shown = IO.lift(static () => (GeneralSettings.MiddleMouseMode, GeneralSettings.MiddleMouseMacro));
         return RhinoHost.RunAsync(RhinoHost.Bound(
             from script in OpenToolbars.MiddleMouse.Held((MiddleMouseMode.RunMacro, Macro))
             from popup in Scopes.Owned(OpenToolbars.MiddleMouse.Held((MiddleMouseMode.PopupToolbar, nameof(AppearanceTests))))
-            from during in shown
+            from during in IO.lift(static () => (GeneralSettings.MiddleMouseMode, GeneralSettings.MiddleMousePopupToolbar, GeneralSettings.MiddleMouseMacro))
             from closed in popup.Release
-            from after in shown
-            from compared in IO.lift(() => Assert.Equal(((MiddleMouseMode.PopupToolbar, Macro), (MiddleMouseMode.RunMacro, Macro)), (during, after)))
+            from after in IO.lift(static () => (GeneralSettings.MiddleMouseMode, GeneralSettings.MiddleMouseMacro))
+            from compared in IO.lift(() => {
+                Assert.Equal((MiddleMouseMode.PopupToolbar, nameof(AppearanceTests), Macro), during);
+                Assert.Equal((MiddleMouseMode.RunMacro, Macro), after);
+            })
             select unit));
     }
 
