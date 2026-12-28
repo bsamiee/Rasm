@@ -50,13 +50,13 @@ type Projection = Equirectangular | MirrorBall | FisheyeEquidistant | FisheyeEqu
 class OvercastSky(Case, frozen=True, kw_only=True):
     """Clouds over the whole sky, `stops` the exposure they alone give a level card against the rig's, `horizon` the light there over that overhead: 1 for an even sky.
 
-    `ground` is what comes back from below by primary, over what the sky puts on a level card. Where it is left out, the light of the horizon goes on.
+    `ground` is the share of the light on level ground that comes back from below. Where it is left out, the light of the horizon goes on.
     """
 
     file: ClassVar[None] = None
     sun: ClassVar[None] = None
     horizon: Positive = msgspec.convert(laid("shading_light_sky", "overcast")["horizon"], float)
-    ground: Rgb | None = None
+    ground: Unit | None = None
     temperature: Positive | None = None
     color: Rgb = (1.0, 1.0, 1.0)
     stops: Finite = 0.0
@@ -66,6 +66,11 @@ class OvercastSky(Case, frozen=True, kw_only=True):
         """Light it puts on a level card over that from overhead."""
         return 2.0 * math.pi * float((SHARES * PLACES) @ self.gradation(PLACES, ARRAYS))
 
+    @property
+    def fallen(self) -> NDArray[numpy.float64]:
+        """Light on level ground by primary, over what the sky puts there."""
+        return numpy.ones(3)
+
     def gradation[V: Elementwise, B](self, rise: V, ns: Namespace[V, B], /) -> V:
         """Returns the light at a height over that overhead, by the sine of the height above zero, after the gradation of the CIE for general skies."""
         return self.horizon + (1.0 - self.horizon) * ns.exp2(0.54 * math.log2(math.e) * (1.0 - 1.0 / rise))
@@ -74,14 +79,15 @@ class OvercastSky(Case, frozen=True, kw_only=True):
 class ClearSky(Case, frozen=True, kw_only=True):
     """Scattered light of a sun, `stops` the exposure it alone gives a level card against the rig's, `haze` the optical depth of dust and mist straight up, 0.02 on a high mountain, 0.15 on a summer day and 0.45 over a city, and `altitude` meters above the sea.
 
-    `ground` is what comes back from below by primary, that of its sun too, over what the sky puts on a level card. Where it is left out, the light of the horizon goes on.
+    `ground` is the share of the light on level ground that comes back from below, that of its sun too, of which `sunlit` is the share that arrives there over that of the sky. Where it is left out, the light of the horizon goes on.
     """
 
     file: ClassVar[None] = None
     sun: Angle = Angle(elevation=math.pi / 4.0)
     haze: Haze = CLEAR_HAZE
     altitude: Finite = 0.0
-    ground: Rgb | None = None
+    ground: Unit | None = None
+    sunlit: NonNegative = 1.0
     color: Rgb = (1.0, 1.0, 1.0)
     stops: Finite = 0.0
 
@@ -96,6 +102,13 @@ class ClearSky(Case, frozen=True, kw_only=True):
     def level(self) -> float:
         """Lux it puts on a level card."""
         return float(self.light[1] @ BT709_RGB_TO_XYZ[1])
+
+    @property
+    def fallen(self) -> NDArray[numpy.float64]:
+        """Light of its sun and its own on level ground by primary, over what the sky puts there and before its color, which the light of the sun does not have."""
+        beam, above = self.light
+        reached = self.sunlit * max(math.sin(self.sun.elevation), 0.0)
+        return numpy.asarray((above + reached * beam / numpy.maximum(self.color, 2.0**-20)) / self.level, dtype=numpy.float64)
 
     def scattered(self, air: NDArray[numpy.float64], /) -> tuple[float, NDArray[numpy.float64]]:
         """Returns what a host multiplies its own air without haze by, and by primary what it multiplies `haze_light` by, for the lux of this sky. `air` is what the first puts on a level card by primary."""

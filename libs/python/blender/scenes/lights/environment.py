@@ -225,7 +225,7 @@ def _grounded(above: Expr, sky: ClearSky | OvercastSky, rise: Expr, /) -> Expr:
     """Returns the light of a sky over what its ground gives back below the horizon."""
     if sky.ground is None:
         return above
-    red, green, blue = (sky.level / math.pi * share for share in sky.ground)
+    red, green, blue = (sky.level / math.pi * sky.ground * sky.fallen).tolist()
     return mix(array_api.greater(rise, 0.0), (red, green, blue, 1.0), above, socket_type=bpy.types.NodeSocketColor)
 
 

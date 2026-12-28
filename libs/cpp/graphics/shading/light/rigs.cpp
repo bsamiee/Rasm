@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <numbers>
 #include <ranges>
 #include <vector>
@@ -54,6 +55,19 @@ auto stored(simd_float3 value) -> packed_float3 { return {.x = value.x, .y = val
 
 auto loaded(packed_float3 value) -> simd_float3 { return {value.x, value.y, value.z}; }
 
+auto covered(float wide, float tall, bool round, float focus) -> float {
+    constexpr auto ways = 512U;
+    const auto power = 1.0F + 0.5F * focus;
+    const auto passed = [&](std::uint32_t way) {
+        const auto turn = 0.5F * std::numbers::pi_v<float> * (static_cast<float>(way) + 0.5F) / static_cast<float>(ways);
+        const auto across = std::cos(turn) / wide;
+        const auto up = std::sin(turn) / tall;
+        const auto nearest = round ? across * across + up * up : std::max(across * across, up * up);
+        return -std::expm1(-power * std::log1p(1.0F / nearest));
+    };
+    return std::ranges::fold_left(std::views::indices(ways) | std::views::transform(passed), 0.0F, std::plus{}) / (static_cast<float>(ways) * power);
+}
+
 auto placed(const shading_light_rig_lamp& lamp, const Stand& stand, std::uint32_t spectrum) -> shading_light {
     constexpr auto turn = 2.0F * std::numbers::pi_v<float>;
     const Facing facing{lamp.azimuth, lamp.elevation};
@@ -64,22 +78,20 @@ auto placed(const shading_light_rig_lamp& lamp, const Stand& stand, std::uint32_
     const auto half = 0.5F * std::clamp(lamp.size, 0.0092502F, 3.1F);
     const auto wide = std::tan(half);
     const auto tall = distant || lamp.shape == shading_light_shape_sphere ? wide : wide / lamp.aspect;
-    const auto slant = [](float side) static { return std::sqrt(1.0F + side * side); };
-    const auto turned = [&](float first, float second) { return first / slant(first) * std::atan(second / slant(first)); };
-    const auto covered = round ? wide * tall / (slant(wide) * slant(tall)) : 2.0F * std::numbers::inv_pi_v<float> * (turned(wide, tall) + turned(tall, wide));
+    const auto focus = std::max(lamp.focus, 0.0F);
     const bool upright = lamp.aspect <= 1.0F;
     const simd_float3 side = lamp.distance * wide * facing.side;
     const simd_float3 rise = lamp.distance * tall * facing.rise;
     const auto fade = (lamp.fade - 1.0F) / (lamp.fade + 1.0F);
     return {
         .shape = lamp.shape == shading_light_shape_sphere && coned ? shading_light_shape_ellipse : lamp.shape,
-        .focus = std::max(lamp.focus, 0.0F),
+        .focus = focus,
         .center = stored(distant ? stand(facing.toward) : simd_float3{stand.middle + lamp.distance * stand(facing.toward)}),
         .angular_radius = distant ? half : 0.0F,
         .across = stored(ball ? simd_float3{lamp.distance * std::sin(half) * stand.right} : stand(upright ? rise : -side)),
         .up = stored(ball ? simd_float3{} : stand(upright ? side : rise)),
         .edge = std::clamp(lamp.edge - 1.0F, -1.0F, 0.5F),
-        .radiance = stored(std::exp2(lamp.stops) / covered * loaded(shading_gel_color(lamp.temperature, lamp.gel))),
+        .radiance = stored(std::exp2(lamp.stops) / covered(wide, tall, round, focus) * loaded(shading_gel_color(lamp.temperature, lamp.gel))),
         .emitter = spectrum,
         .fade = upright ? fade : -fade,
         .beam = coned && !distant ? lamp.beam : 0.0F,

@@ -1,9 +1,9 @@
 """Controls of a rig: what an add-on stores of it on its empty, placing it anew, and making its reference image."""
 
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Iterator
 from contextlib import contextmanager, ExitStack
 from functools import partial
-from typing import Annotated, Final
+from typing import Annotated, Final, Literal
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, Some
@@ -44,8 +44,10 @@ from rasm.image_data.generated import GeneratedImage
 from rasm.image_data.images import read_image
 from rasm.image_data.settings import ImageSettings
 from rasm.lighting_design.references.setups import DISTRIBUTIONS, fitted_lighting, GELS
+from rasm.lighting_design.rigs.emitters import Light
 from rasm.lighting_design.rigs.placement import Matched, Rig
 from rasm.lighting_design.rigs.stated import read_rig, RIGS, StatedRig
+from rasm.lights.emitters import eevee_omissions
 from rasm.lights.placement import match_rig, place_rig, remove_rig, RIG_EMPTY, rig_frame, RIG_OWNERSHIPS, RigAxes, RigFocus, StandingRig
 from rasm.rasters.color.processors import REC709_SCENE, space_processor
 from rasm.rasters.files.buffers import applied
@@ -201,11 +203,11 @@ def stated_rig(state: RigState, reference: bpy.types.Image | None) -> Outcome[Ri
 # --- [PLACEMENT]
 
 
-def place_from_settings(target: bpy.types.Object, existing: Option[bpy.types.Object], context: bpy.types.Context, addon: Addon) -> Outcome[tuple[bpy.types.Object, ...]]:
-    """Places the rig a target's settings state, or changes an existing one, and takes it all back on failure."""
+def place_from_settings(target: bpy.types.Object, existing: Option[bpy.types.Object], context: bpy.types.Context, addon: Addon) -> Outcome[tuple[tuple[bpy.types.Object, Light], ...]]:
+    """Places the rig a target's settings state, or changes an existing one, and takes it all back on failure. Returns each light with the lamp it stands for."""
     source, namespace = existing.default_value(target), addon.manifest.id
 
-    def place(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, attached: Attached[RigSetup], state: RigState, /) -> Outcome[tuple[bpy.types.Object, ...]]:
+    def place(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, attached: Attached[RigSetup], state: RigState, /) -> Outcome[tuple[tuple[bpy.types.Object, Light], ...]]:
         setup, region = attached.struct(source), context.region_data if context.view_layer == layer else None
         members = (target, *descendants(target, layer))
         view = region.view_rotation if isinstance(region, bpy.types.RegionView3D) else None
@@ -223,11 +225,10 @@ def place_from_settings(target: bpy.types.Object, existing: Option[bpy.types.Obj
             copied = Snapshot.capture(setup).bind(lambda values: values.apply(attached.struct(standing.center)).outcome)
             return copied.bind(lambda _: rig_store(addon).write(standing.center, state)).map(lambda _: standing.lights)
 
-        return (
-            combined(stated_rig(state, setup.reference).map(lambda rig: rig.turned(0.0, side=-1 if setup.mirrored else 1)), evaluated_depsgraph(layer))
-            .bind(lambda rig, depsgraph: frame(rig, depsgraph).bind(partial(stand, rig)))
-            .bind(keep)
-        )
+        def lit(rig: Rig, depsgraph: bpy.types.Depsgraph) -> Outcome[tuple[tuple[bpy.types.Object, Light], ...]]:
+            return frame(rig, depsgraph).bind(partial(stand, rig)).bind(keep).map(lambda lights: tuple(zip(lights, rig.lights, strict=True)))
+
+        return combined(stated_rig(state, setup.reference).map(lambda rig: rig.turned(0.0, side=-1 if setup.mirrored else 1)), evaluated_depsgraph(layer)).bind(lit)
 
     with ExitStack() as rollback:
         return commit(combined(context_member(context, bpy.types.Scene), context_member(context, bpy.types.ViewLayer), RIG_SETTINGS.bound(addon), rig_state(addon, source)).bind(place), rollback)
@@ -304,6 +305,11 @@ def active_reference(addon: Addon, context: bpy.types.Context) -> Outcome[Stated
 def rig_place(call: Call) -> Outcome[Finished]:
     """Places the rig about the active object, or about the target of the active rig empty. A rig whose settings can't be read starts from the default ones."""
 
+    def lacking(lights: tuple[tuple[bpy.types.Object, Light], ...]) -> Iterator[tuple[Literal["WARNING"], str]]:
+        """Tells what EEVEE leaves out of each light where the scene renders with it."""
+        shown = lights if call.context.scene is not None and call.context.scene.render.engine == "BLENDER_EEVEE" else ()
+        return (("WARNING", f"EEVEE shows {item.name} without its {' and '.join(parts)}") for item, lamp in shown if (parts := eevee_omissions(lamp)))
+
     def placed(target: bpy.types.Object) -> Outcome[Finished]:
         existing = RIG_EMPTY.find(call.addon.manifest.id, source=target)
         store, holder = rig_store(call.addon), existing.default_value(target)
@@ -312,7 +318,7 @@ def rig_place(call: Call) -> Outcome[Finished]:
         return (
             (Ok(None) if readable else store.write(holder, RigState()))
             .bind(lambda _: place_from_settings(target, existing, call.context, call.addon))
-            .map(lambda lights: Finished(reports=(("INFO", f"Placed {len(lights)} lights"), *notes)))
+            .map(lambda lights: Finished(reports=(("INFO", f"Placed {len(lights)} lights"), *notes, *lacking(lights))))
         )
 
     return context_member(call.context, bpy.types.ViewLayer).bind(active_object).bind(lambda item: rig_target(call.addon, item)).bind(placed)

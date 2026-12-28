@@ -40,7 +40,7 @@ class Spot(Case, frozen=True, kw_only=True):
     focus: NonNegative = 0.0
 
     def kept(self, half: float, /) -> float:
-        """Returns the share of its light on the axis that the middle gets from all of a bulb of this half width at a meter."""
+        """Returns what its focus leaves of the light a card a meter away gets from a bulb of this half width in meters."""
         return float(SHARES @ (1.0 - PLACES * half**2 / (1.0 + half**2)) ** (self.focus / 2.0))
 
 
@@ -57,17 +57,17 @@ class Area(Case, frozen=True, kw_only=True):
     fade: Positive = 1.0
     focus: NonNegative = 0.0
 
-    @property
-    def mean(self) -> float:
-        """Mean light over the face, the middle of an even one being 1."""
-        if self.shape == "RECTANGLE":
-            return float(SHARES @ self._light(PLACES[:, None], PLACES) @ SHARES)
-        turns = PLACES * math.pi / 2.0
-        return 2.0 * float((SHARES * PLACES) @ self._light(PLACES[:, None] * numpy.cos(turns), PLACES[:, None] * numpy.sin(turns)) @ SHARES)
-
     def flux(self, half: float, /) -> float:
-        """Returns the watts that put one watt per square meter on a card a meter away, `half` the panel's half width in meters, through the falloff of Cycles' grid."""
-        area, norm = (math.pi, numpy.hypot) if self.shape == "ELLIPSE" else (4.0, numpy.maximum)
+        """Returns the watts by which an even panel puts one watt per square meter on a card a meter away, `half` its half width in meters."""
+        return math.pi * (math.pi if self.shape == "ELLIPSE" else 4.0) * half**2 / self.aspect / self._even.filled(half)
+
+    def kept(self, half: float, /) -> float:
+        """Returns what its edge, fade and focus leave of the light a card a meter away gets from an even panel of this half width in meters."""
+        return self.filled(half) / self._even.filled(half)
+
+    def filled(self, half: float, /) -> float:
+        """Returns the share of a full view that the panel fills for a card a meter away, through the falloff of Cycles' grid."""
+        norm = numpy.hypot if self.shape == "ELLIPSE" else numpy.maximum
         corner, limit = math.atan(1.0 / self.aspect), self.spread / 2.0
         spans = numpy.array((corner, math.pi / 2.0 - corner))
         turns = numpy.array(((0.0,), (corner,))) + spans[:, None] * PLACES
@@ -76,8 +76,11 @@ class Area(Case, frozen=True, kw_only=True):
         angles = edges[..., None] * PLACES
         away = numpy.tan(angles) / half
         light = self._light(away * x[..., None], away * y[..., None]) * (math.tan(limit) - numpy.tan(angles)) * numpy.sin(angles) * numpy.cos(angles) ** (1.0 + self.focus)
-        delivered = 4.0 * float(spans @ (edges * (light @ SHARES)) @ SHARES) / (math.tan(limit) - limit)
-        return math.pi * area * half**2 / self.aspect * self.mean / delivered
+        return 4.0 * float(spans @ (edges * (light @ SHARES)) @ SHARES) / (math.tan(limit) - limit)
+
+    @property
+    def _even(self) -> Self:
+        return msgspec.structs.replace(self, edge=1.0, fade=1.0, focus=0.0)
 
     def _light(self, x: NDArray[numpy.float64], y: NDArray[numpy.float64], /) -> NDArray[numpy.float64]:
         """Light at places from the middle to the rim, 0 to 1 across and up, averaged over the four quarters of the face."""
@@ -151,15 +154,13 @@ class Light(Angle, frozen=True, kw_only=True):
         return 2.0 * distance * (math.tan(half) if isinstance(self.emitter, Area) else math.sin(half))
 
     def flux(self, distance: float, /) -> float:
-        """Returns the watts that put one watt per square meter on a card facing the lamp from a distance, one for a sun."""
+        """Returns the watts that put one watt per square meter on a card facing an even lamp from a distance, one for a sun. Who draws its edge, fade or focus divides by what they leave."""
         half = self.width(0.5)
         match self.emitter:
             case Sun():
                 return 1.0
-            case Point():
+            case Point() | Spot():
                 return distance**2 * 4.0 * math.pi * (1.0 + half**2)
-            case Spot() as bulb:
-                return distance**2 * 4.0 * math.pi * (1.0 + half**2) / bulb.kept(half)
             case Area() as panel:
                 return distance**2 * panel.flux(half)
 

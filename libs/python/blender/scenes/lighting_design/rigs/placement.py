@@ -93,11 +93,10 @@ class Rig(Case, frozen=True, kw_only=True):
         if not level:
             around = _room(stated)
         elif sky.kind == "clear":
-            held, color, (sun, above) = sky.clear, _level_color(sky.temperature, sky.gel.color), stated.exposure[1]
-            red, green, blue = map(float, sky.ground * (above + math.sin(sky.elevation) * sun / numpy.maximum(color, 2.0**-20)) / level)
-            around = msgspec.structs.replace(held, sun=held.sun.turned(0.0, side=stated.side), stops=math.log2(level), color=color, ground=(red, green, blue))
+            held, color = sky.clear, _level_color(sky.temperature, sky.gel.color)
+            around = msgspec.structs.replace(held, sun=held.sun.turned(0.0, side=stated.side), stops=math.log2(level), color=color, ground=sky.ground, sunlit=sky.sun / sky.level)
         else:
-            around = OvercastSky(horizon=sky.horizon, ground=_ground(stated), stops=math.log2(level), color=_level_color(0.0, sky.gel.color), temperature=sky.temperature or None)
+            around = OvercastSky(horizon=sky.horizon, ground=_ground(stated), stops=math.log2(level), color=_gel_color(sky.temperature, sky.gel.color), temperature=sky.temperature or None)
         return _standing(stated, (*stated.lit, *stated.beside), around)
 
     @classmethod
@@ -151,7 +150,7 @@ class Rig(Case, frozen=True, kw_only=True):
     def outdoors(self) -> bool:
         """Whether its sky has a horizon, which lies level however a camera tilts."""
         match self.sky:
-            case None | RoomSky() | OvercastSky(horizon=1.0, ground=None):
+            case None | OvercastSky(horizon=1.0, ground=None):
                 return False
             case _:
                 return True
@@ -172,8 +171,9 @@ class Rig(Case, frozen=True, kw_only=True):
         """Stands the first light where a level surface mirrors it into a view: a lamp there alone, a sun at the light of its new height, and a photographed sky turned, as its height is fixed."""
         seen, others = view.turned(math.pi), self.lights[1:]
         match self.sky:
-            case ClearSky(haze=haze, altitude=altitude):
-                day = self.daylight(max(seen.elevation, 0.0), azimuth=seen.azimuth, haze=haze, altitude=altitude)
+            case ClearSky() as held:
+                sky = msgspec.structs.replace(held, sun=Angle(azimuth=seen.azimuth, elevation=max(seen.elevation, 0.0)), sunlit=float(bool(self.lights)))
+                day = self._outdoors(sky.sun, sky.light[0], sky.level, sky)
                 return msgspec.structs.replace(self, illuminance=day.illuminance, lights=(*day.lights[: len(self.lights)], *others), sky=day.sky)
             case PhotographedSky(sun=sun):
                 return self.turned(seen.azimuth - sun.azimuth)
@@ -186,7 +186,8 @@ class Rig(Case, frozen=True, kw_only=True):
 
         def stood(rig: Rig) -> tuple[str | None, tuple[tuple[float, float, float], ...]]:
             sky = rig.sky or OvercastSky()
-            return sky.file, tuple(angle.direction for angle in (*rig.lights, sky.sun) if angle is not None)
+            front = Angle(azimuth=sky.turn) if isinstance(sky, RoomSky) and sky.room.softbox_width else sky.sun
+            return sky.file, tuple(angle.direction for angle in (*rig.lights, front) if angle is not None)
 
         (file, own), (other_file, held) = stood(self), stood(other)
         return file == other_file and len(own) == len(held) and all(math.sumprod(first, second) >= math.cos(within) for first, second in zip(own, held, strict=True))
@@ -329,9 +330,9 @@ def _standing(stated: StatedRig, lamps: Iterable[StatedLamp], sky: Sky | None, /
     )
 
 
-def _ground(stated: StatedRig, /) -> Rgb | None:
-    share, horizon = stated.sky.ground, stated.sky.horizon
-    return None if (share, horizon) == (1.0, 1.0) else (share, share, share)
+def _ground(stated: StatedRig, /) -> float | None:
+    """Returns the share its ground gives back, nothing under an even sky that goes on below."""
+    return None if (stated.sky.ground, stated.sky.horizon) == (1.0, 1.0) else stated.sky.ground
 
 
 def _room(stated: StatedRig, /) -> RoomSky | None:
@@ -340,6 +341,13 @@ def _room(stated: StatedRig, /) -> RoomSky | None:
 
 def _level_color(temperature: float, gel: ArrayLike, /) -> Rgb:
     red, green, blue = map(float, shining(temperature, gel))
+    return red, green, blue
+
+
+def _gel_color(temperature: float, gel: ArrayLike, /) -> Rgb:
+    """Returns the color of a gel by which a body of this temperature shines through it at a luminance of 1, as Blender keeps the two apart."""
+    color = numpy.asarray(gel, dtype=numpy.float64)
+    red, green, blue = map(float, color / (float(shining(temperature, (1.0, 1.0, 1.0)) * color @ BT709_RGB_TO_XYZ[1]) or 1.0))
     return red, green, blue
 
 
@@ -361,7 +369,7 @@ def _light(lamp: StatedLamp, /) -> Light:
         distance=lamp.distance or None,
         size=min(lamp.size, math.pi),
         stops=lamp.stops,
-        color=_level_color(0.0, lamp.gel.color),
+        color=_gel_color(lamp.temperature, lamp.gel.color),
         temperature=lamp.temperature or None,
     )
 

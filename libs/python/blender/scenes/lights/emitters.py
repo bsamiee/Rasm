@@ -161,13 +161,10 @@ def _light_values(light: Light, width: float, /) -> tuple["rna_enums.LightTypeIt
 
 
 def _shape_beam(data: bpy.types.Light, light: Light, namespace: str, scope: ExitStack | None, /) -> Outcome[None]:
-    """Gives a Blender light the beam of a fixture's IES file, its focus and the uneven face of a panel, or an even one again. Cycles renders them, and EEVEE reads no nodes of a light. Nodes someone else made stay as they are."""
-    emitter, profile = light.emitter, light.ies_profile
-    face = _face_strength(emitter) if isinstance(emitter, Area) and (emitter.edge, emitter.fade) != (1.0, 1.0) else None
-    aimed = _axis_cosine() ** emitter.focus if isinstance(emitter, Area | Spot) and emitter.focus else None
-    beam = None if profile is None else Expr(kind=bpy.types.ShaderNodeTexIES, inputs=(("Strength", 1.0),), members={"mode": "EXTERNAL", "filepath": profile}, socket="Fac")
-    shares = tuple(share for share in (face, aimed, beam) if share is not None)
-    emission = Expr(kind=bpy.types.ShaderNodeEmission, inputs=(("Color", (1.0, 1.0, 1.0, 1.0)), ("Strength", reduce(mul, shares) if shares else 1.0)), socket="Emission")
+    """Gives a Blender light what shapes the beam of a lamp, as bright at the target as an even one, or an even one again. Nodes someone else made stay as they are."""
+    emitter, shares = light.emitter, tuple(_beam_shares(light).values())
+    kept = emitter.kept(light.width(0.5)) if isinstance(emitter, Area | Spot) else 1.0
+    emission = Expr(kind=bpy.types.ShaderNodeEmission, inputs=(("Color", (1.0, 1.0, 1.0, 1.0)), ("Strength", reduce(mul, shares) / kept if shares else 1.0)), socket="Emission")
     output = Expr(kind=bpy.types.ShaderNodeOutputLight, inputs=(("Surface", emission),), members={"is_active_output": True})
 
     def shape(tree: bpy.types.ShaderNodeTree) -> Outcome[bool]:
@@ -177,6 +174,21 @@ def _shape_beam(data: bpy.types.Light, light: Light, namespace: str, scope: Exit
     return tree_of(data).bind(shape).map(lambda _: None)
 
 
+def _beam_shares(light: Light, /) -> dict[str, Expr]:
+    """Returns the share of its light a lamp lets through by place and direction, under the name of each part that shapes it."""
+    emitter, profile = light.emitter, light.ies_profile
+    return {
+        **({"uneven face": _face_strength(emitter)} if isinstance(emitter, Area) and (emitter.edge, emitter.fade) != (1.0, 1.0) else {}),
+        **({"focus": _axis_cosine() ** emitter.focus} if isinstance(emitter, Area | Spot) and emitter.focus else {}),
+        **({"IES file": Expr(kind=bpy.types.ShaderNodeTexIES, inputs=(("Strength", 1.0),), members={"mode": "EXTERNAL", "filepath": profile}, socket="Fac")} if profile is not None else {}),
+    }
+
+
+def eevee_omissions(light: Light, /) -> tuple[str, ...]:
+    """Names the parts of a lamp that EEVEE leaves out, as Cycles alone reads the nodes of a light and the spread of a panel."""
+    return (*_beam_shares(light), *(("grid",) if isinstance(light.emitter, Area) and light.emitter.spread < math.pi else ()))
+
+
 def _axis_cosine() -> Expr:
     """Returns the cosine between the axis of a light, its own -Z, and the way from it to what it lights."""
     toward = Expr.of(bpy.types.ShaderNodeNewGeometry, socket="Incoming", socket_type=bpy.types.NodeSocketVector)
@@ -184,12 +196,12 @@ def _axis_cosine() -> Expr:
 
 
 def _face_strength(panel: Area, /) -> Expr:
-    """Returns the light at each place of a panel over its mean."""
+    """Returns the light at each place of a panel by its edge and fade, 1 in the middle of one that does not fade."""
     place = Expr.of(bpy.types.ShaderNodeNewGeometry, socket="Parametric", socket_type=bpy.types.NodeSocketVector)
     x, y = (2.0 * place[axis] - 1.0 for axis in ("X", "Y"))
     rim = x * x + y * y - (0.5 * (x * y) ** 2.0 if panel.shape == "RECTANGLE" else 0.0)
     along = place["Y"] if panel.aspect <= 1.0 else place["X"]
-    return 2.0 ** (rim * math.log2(panel.edge) + along * math.log2(panel.fade) - math.log2(panel.mean))
+    return 2.0 ** (rim * math.log2(panel.edge) + along * math.log2(panel.fade))
 
 
 # --- [PANELS]
