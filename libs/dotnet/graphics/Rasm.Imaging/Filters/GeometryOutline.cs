@@ -25,58 +25,73 @@ public sealed record GeometryOutline(float Step = 0.05f, float Alignment = 0f) :
     public Angle CreaseAngle { get; init; } = Angle.FromDegrees(45.6m);
     public ContourStroke Outer { get; init; } = ContourStroke.Default;
     public ContourStroke Inner { get; init; } = ContourStroke.Default with { Width = ShortSideLength.Create(PixelExtent.Reference.Share(1.8d)) };
+
+    [Description("Line where a surface ends in front of another")]
     public Option<LineClass> Silhouette { get; init; } = LineClass.Outer;
+
+    [Description("Line where a surface turns by more than the crease angle")]
     public Option<LineClass> Crease { get; init; } = LineClass.Inner;
     public Option<LineClass> Object { get; init; } = LineClass.Outer;
     public Option<LineClass> Material { get; init; }
+
+    [Description("Line around a mask, such as a selection, the sky or a part of the picture, with or without a scene behind it")]
+    public Option<MaskOutline> Mask { get; init; }
     public Option<OutlineTaper> Taper { get; init; }
     public Option<Unicolour> Paper { get; init; }
 
     public static GeometryOutline Default { get; } = new();
 
-    private Seq<(OutlineSource Source, LineClass Line)> Sources
-        => toSeq(OutlineSource.Items).Choose(source => Line(source).Filter(line => {
-            ContourStroke stroke = Drawn(line).Stroke;
-            return (float)stroke.Width.Value > 0f && stroke.World.ForAll(static world => world != UnitsNet.Length.Zero);
-        }).Map(line => (source, line)));
+    private Seq<(PlaneRole Role, ContourMarks Marks, LineClass Line)> Surfaces
+        => Seq<(PlaneRole Role, ContourMarks Marks, Option<LineClass> Line)>(
+                (PlaneRole.Depth, new ContourMarks.Silhouette(Step), Silhouette), (PlaneRole.Normal, new ContourMarks.Crease(CreaseAngle), Crease),
+                (PlaneRole.ObjectId, new ContourMarks.Identity(), Object), (PlaneRole.MaterialId, new ContourMarks.Identity(), Material))
+            .Choose(row => row.Line.Filter(Shows).Map(line => (row.Role, row.Marks, Line: line)));
+
+    private Option<MaskOutline> Masked => Mask.Filter(mask => Shows(mask.Line));
+
+    private Seq<ContourStroke> Strokes => (Surfaces.Map(static row => row.Line) + Masked.Map(static mask => mask.Line).ToSeq()).Distinct().Map(line => Drawn(line).Stroke).Strict();
+
+    private bool Measured => !Surfaces.IsEmpty || (Masked.IsSome && Taper.IsSome) || Strokes.Exists(static stroke => stroke.World.IsSome);
 
     public EffectNeeds Needs
-        => Sources.Strict() switch {
-            [] when Paper.IsNone => EffectNeeds.None,
-            var sources => sources.Fold(
-                new EffectNeeds { Guides = PlaneRole.Depth.Cons(sources.Map(static item => item.Source.Role)).Distinct() },
-                (needs, item) => needs + Drawn(item.Line).Stroke.Needs),
-        };
+        => Strokes.Fold(Masked.Map(static mask => mask.Place.Needs).IfNone(EffectNeeds.None), static (needs, stroke) => needs + stroke.Needs)
+            + new EffectNeeds { Guides = ((Measured ? Seq(PlaneRole.Depth) : []) + Surfaces.Map(static row => row.Role)).Distinct() };
 
-    public Option<LineClass> Line(OutlineSource source) => source.Map(silhouette: Silhouette, crease: Crease, @object: Object, material: Material);
+    private (ContourStroke Stroke, float Alignment) Drawn(LineClass line) => line.Map(outer: (Outer, Alignment), inner: (Inner, 0f));
 
-    public (ContourStroke Stroke, float Alignment) Drawn(LineClass line) => line.Map(outer: (Outer, Alignment), inner: (Inner, 0f));
-
-    public ContourMarks Marks(OutlineSource source)
-        => source.Switch(this,
-            silhouette: static ContourMarks (outline) => new ContourMarks.Silhouette(outline.Step),
-            crease: static outline => new ContourMarks.Crease(outline.CreaseAngle),
-            @object: static _ => new ContourMarks.Identity(),
-            material: static _ => new ContourMarks.Identity());
+    private bool Shows(LineClass line) => Drawn(line).Stroke is var stroke && (float)stroke.Width.Value > 0f && stroke.World.ForAll(static across => across != UnitsNet.Length.Zero);
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
-        Seq<(OutlineSource Source, LineClass Line)> sources = Sources.Strict();
-        bool viewed = sources.Exists(item => item.Source == OutlineSource.Silhouette || Drawn(item.Line).Stroke.World.IsSome);
-        return sources.IsEmpty && Paper.IsNone ? Option<EffectResult>.None :
-            from depth in context.Required(PlaneRole.Depth)
+        bool viewed = Surfaces.Exists(static row => row.Role == PlaneRole.Depth) || Strokes.Exists(static stroke => stroke.World.IsSome);
+        return Strokes.IsEmpty && Paper.IsNone ? Option<EffectResult>.None :
+            from depth in Measured ? context.Required(PlaneRole.Depth).Map(Some) : Fin.Succ(context.Guide(PlaneRole.Depth))
             from lens in viewed ? context.View.Map(static camera => Some(camera.Lens)) : Fin.Succ(Option<Projection>.None)
-            from guides in sources.Traverse(item => (item.Source.Role == PlaneRole.Depth ? depth : context.Required(item.Source.Role))
-                .Map(guide => (item.Line, Source: (Marks(item.Source), guide)))).As()
+            from surfaces in Surfaces.Traverse(row => context.Required(row.Role).Map(guide => (row.Line, Source: (row.Marks, Guide: guide)))).As()
+            from masked in Masked.Traverse(mask => mask.Place.Plane(input, context)
+                .Map(plane => plane.Map(covered => (mask.Line, Source: (Marks: (ContourMarks)new ContourMarks.Identity(), Guide: Halved(covered, context)))))).As()
+            let sources = surfaces + masked.Flatten().ToSeq()
             from lines in toSeq(LineClass.Items)
-                .Map(line => (Style: Drawn(line), Sources: guides.Filter(source => source.Line == line).Map(static source => source.Source).Strict()))
+                .Map(line => (Style: Drawn(line), Sources: sources.Filter(source => source.Line == line).Map(static source => source.Source).Strict()))
                 .Filter(static line => !line.Sources.IsEmpty)
                 .Traverse(line => line.Style.Stroke.Along(line.Sources, input, context).Map(drawn => drawn with {
-                    Alignment = new VaryingNumber(line.Style.Alignment), Taper = Taper.Map(static held => held.Shares).IfNone([]),
+                    Alignment = new VaryingNumber(line.Style.Alignment),
+                    Taper = Taper.Map(static held => held.Shares).IfNone([]),
                 })).As()
-            select Some<EffectResult>(new EffectResult.Layer(context.Encoded(new Picture.Filtered(input, new ImageFilter.Outlines(lines) {
-                Depth = Some(depth), Lens = lens, Paper = Paper.Map(context.Working.Linear).IfNone(Vector4.Zero),
+            select lines.IsEmpty && Paper.IsNone ? None : Some<EffectResult>(new EffectResult.Layer(context.Encoded(new Picture.Filtered(input, new ImageFilter.Outlines(lines) {
+                Depth = depth, Lens = lens, Paper = Paper.Map(context.Working.Linear).IfNone(Vector4.Zero),
             }))));
     }
+
+    [Description("One number inside a mask and another outside, parted where it covers half, so a soft edge takes one line")]
+    private static Picture Halved(Picture covered, EffectContext context)
+        => new Picture.Masked(covered, [
+            new Mask(MaskOperation.Multiply, MaskKey.Lightness(context.Working) with { Levels = Some(new LevelRange(0.5f, float.PositiveInfinity)) }, None, Inverted: false),
+        ]);
+}
+
+[Description("Line along the edge of a mask")]
+public sealed record MaskOutline(Coverage Place) {
+    public LineClass Line { get; init; } = LineClass.Outer;
 }
 
 public sealed record ContourStroke {
@@ -130,14 +145,4 @@ public sealed record OutlineTaper(UnitsNet.Length Near) {
 public sealed partial class LineClass {
     public static readonly LineClass Outer = new("outer");
     public static readonly LineClass Inner = new("inner");
-}
-
-[SmartEnum<string>]
-public sealed partial class OutlineSource {
-    public static readonly OutlineSource Silhouette = new("silhouette", PlaneRole.Depth);
-    public static readonly OutlineSource Crease = new("crease", PlaneRole.Normal);
-    public static readonly OutlineSource Object = new("object", PlaneRole.ObjectId);
-    public static readonly OutlineSource Material = new("material", PlaneRole.MaterialId);
-
-    public PlaneRole Role { get; }
 }
