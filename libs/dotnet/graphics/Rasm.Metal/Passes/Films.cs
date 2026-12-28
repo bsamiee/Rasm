@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using Metal;
 using MetalPerformanceShaders;
 using Rasm.ClangSharp;
@@ -123,8 +124,10 @@ internal static class Films {
         Film_gate opened = Opened(shown.Gate);
         Film_frame placed = Placed(shown.Frame, shown.Extent, shown.Origin, shown.Seed);
         Film_marks[] marks = Marks(shown.Wear, placed.gauge.pitch);
-        return target.Dispatch(KernelRecord.Of(opened with { marking = opened.marking with { frame = placed, marks = (uint)marks.Length } })
-            .Called(ShaderFunction.ImagingFilmGate).Joined<Film_marks>(marks), [Some(target.Source)]);
+        Film_gate gate = opened with { marking = opened.marking with { frame = placed, marks = (uint)marks.Length } };
+        return target.Dispatch(new KernelRecord(ShaderFunction.ImagingFilmGate) {
+            Buffers = [KernelRecord.Rows<byte>([.. MemoryMarshal.AsBytes(new ReadOnlySpan<Film_gate>(in gate)), .. MemoryMarshal.AsBytes<Film_marks>(marks)])],
+        }, [Some(target.Source)]);
     }
 
     // --- [PHOTOGRAPHS]
