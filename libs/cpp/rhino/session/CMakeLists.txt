@@ -10,7 +10,8 @@ set(subsystems
     rasm-rhino-events
     rasm-rhino-render
     rasm-rhino-viewport
-    rasm-rhino-interactive
+    rasm-rhino-widgets
+    rasm-rhino-input
 )
 file(GLOB units CONFIGURE_DEPENDS "*.mm")
 file(GLOB public_headers CONFIGURE_DEPENDS "*.h")
