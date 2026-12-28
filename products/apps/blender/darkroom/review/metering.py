@@ -68,7 +68,7 @@ from rasm.rasters.color.processors import basis, GRAY, processor, WorkingSpace
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.buffers import applied
 from rasm.rasters.files.images import ImageFile
-from rasm.rasters.geometry.frames import Quad, Region
+from rasm.rasters.geometry.frames import Quad, Rectangle
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed
 from rasm.render_sessions.capture.results import INTERMEDIATES
 from rasm.render_sessions.editors.viewers import READ
@@ -119,14 +119,14 @@ class Metering(bpy.types.PropertyGroup):
     follow: Annotated[Follow, bpy.props.PointerProperty(type=Follow, name="Viewport Response")]
 
     @property
-    def bounds(self) -> Option[Region]:
+    def bounds(self) -> Option[Rectangle]:
         """Normalizes the stored corners when the region is enabled."""
-        return Some(Region.bounding(numpy.asarray(self.region, dtype=numpy.float64).reshape(2, 2))) if self.use_region else NOTHING
+        return Some(Rectangle.bounding(numpy.asarray(self.region, dtype=numpy.float64).reshape(2, 2))) if self.use_region else NOTHING
 
     @property
     def meter(self) -> Meter:
         """Luminance meter covering the whole frame while the region is off."""
-        return Meter(low=self.low, high=self.high, center_weight=self.center, region=self.bounds.default_value(Region()))
+        return Meter(low=self.low, high=self.high, center_weight=self.center, region=self.bounds.default_value(Rectangle()))
 
 
 class ViewportDigest(msgspec.Struct, frozen=True, kw_only=True):
@@ -262,10 +262,10 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True):
         def read_region(context: bpy.types.Context) -> Outcome[Option[QuadEdit]]:
             def captured(scene: bpy.types.Scene, metering: Metering) -> Option[QuadEdit]:
                 def write(quad: Quad) -> Outcome[None]:
-                    return handle.resolve().bind(lambda owner: self.attachment.read(identity, owner)).bind(lambda live: write_meter_region(live, Region.bounding(quad.samples)))
+                    return handle.resolve().bind(lambda owner: self.attachment.read(identity, owner)).bind(lambda live: write_meter_region(live, Rectangle.bounding(quad.samples)))
 
                 handle = Handle.of(scene)
-                return metering.bounds.map(lambda box: QuadEdit(quad=Quad.of_region(box), write=write))
+                return metering.bounds.map(lambda box: QuadEdit(quad=Quad.of_rectangle(box), write=write))
 
             return root_in(bpy.types.Scene, context).map(lambda scene: self.attachment.read(identity, scene).map(partial(captured, scene))).default_value(Ok(NOTHING))
 
@@ -329,7 +329,7 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True):
                     *Subscription.on(bpy.types.ColorManagedDisplaySettings, "display_device", body=on_settings_change),
                     *Subscription.on(bpy.types.View3DShading, "type", "use_compositor", body=on_settings_change),
                     Overlay(area=VIEWPORTS, read=partial(self.hud_read, identity, schedule_viewport), drawn=self.hud_drawn, refreshes=(SIGNAL[identity],)),
-                    FrameRegion(key="meter_region", read=read_region, bounds=Some(Region())),
+                    FrameRegion(key="meter_region", read=read_region, bounds=Some(Rectangle())),
                 )
             )
 
@@ -578,10 +578,10 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True):
     # --- [HUD_OVERLAY]
 
     @staticmethod
-    def hud_read(identity: Identity, schedule_viewport: Callable[[Observation], None], _metrics: Metrics) -> Outcome[Option[tuple[Option[float], Option[Region]]]]:
+    def hud_read(identity: Identity, schedule_viewport: Callable[[Observation], None], _metrics: Metrics) -> Outcome[Option[tuple[Option[float], Option[Rectangle]]]]:
         """Schedules changed projections and exposes the cached EV and bounds to the draw handler."""
 
-        def read(viewport: Viewport, metering: Metering) -> Option[tuple[Option[float], Option[Region]]]:
+        def read(viewport: Viewport, metering: Metering) -> Option[tuple[Option[float], Option[Rectangle]]]:
             if not metering.use_follow:
                 return NOTHING
 
@@ -603,7 +603,7 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True):
         )
 
     @staticmethod
-    def hud_drawn(state: tuple[Option[float], Option[Region]], canvas: Canvas) -> None:
+    def hud_drawn(state: tuple[Option[float], Option[Rectangle]], canvas: Canvas) -> None:
         """Draws the sampled region's center and latest exposure reading."""
         extent, metrics = canvas.extent, canvas.metrics
         ui = metrics.theme.user_interface
@@ -729,7 +729,7 @@ def meter_exposure(call: Call[Empty]) -> Outcome[Answer]:
     )
 
 
-def pick_meter_region(call: Call[Picked], box: Region) -> Outcome[Answer]:
+def pick_meter_region(call: Call[Picked], box: Rectangle) -> Outcome[Answer]:
     """Meter the next frame over the picked square."""
     return (
         rooted(bpy.types.Scene, call.context)
@@ -739,7 +739,7 @@ def pick_meter_region(call: Call[Picked], box: Region) -> Outcome[Answer]:
     )
 
 
-def write_meter_region(metering: Metering, box: Region) -> Outcome[None]:
+def write_meter_region(metering: Metering, box: Rectangle) -> Outcome[None]:
     """Writes a normalized box with region metering enabled."""
     return assigned(metering, {("use_region",): True, ("region",): (box.left, box.bottom, box.right, box.top)})
 

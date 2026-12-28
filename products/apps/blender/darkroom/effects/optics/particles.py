@@ -35,7 +35,7 @@ from rasm.nodes.interfaces.records import decoded, item_key
 from rasm.rasters.color.processors import WorkingSpace
 from rasm.rasters.files.buffers import located, pixels
 from rasm.rasters.geometry.apertures import Aperture
-from rasm.rasters.geometry.frames import Region
+from rasm.rasters.geometry.frames import Rectangle
 from rasm.rasters.geometry.lenses import fringed
 from rasm.rasters.sampling.integration import Estimate, Population, Precision
 from rasm.rasters.sampling.noise import Seed, stream, uniforms
@@ -93,7 +93,7 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
         return float(self.depth ** (-self.focus))
 
     def layered(
-        self, bounds: Region, held: float, shutter: tuple[float, float], reach: float, rate: float
+        self, bounds: Rectangle, held: float, shutter: tuple[float, float], reach: float, rate: float
     ) -> tuple[NDArray[numpy.int64], NDArray[numpy.float64], NDArray[numpy.float64], NDArray[numpy.float64], NDArray[numpy.float64], NDArray[numpy.float64]]:
         """Draws occupied cells that can reach bounds across shutter, ordered near to far by depth then lattice key.
 
@@ -147,7 +147,7 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
         self,
         identity: Identity,
         plane: OpenImageIO.ImageBuf,
-        bounds: Region,
+        bounds: Rectangle,
         *,
         frame: float,
         rate: float,
@@ -193,7 +193,7 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
     def _scattered(
         self,
         identity: Identity,
-        bounds: Region,
+        bounds: Rectangle,
         shape: tuple[int, int],
         timing: tuple[float, float, tuple[float, float], float],
         precision: Precision,
@@ -232,7 +232,7 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
     def _integrated(
         self,
         identity: Identity,
-        bounds: Region,
+        bounds: Rectangle,
         shape: tuple[int, int],
         timing: tuple[float, float, tuple[float, float], float],
         precision: Precision,

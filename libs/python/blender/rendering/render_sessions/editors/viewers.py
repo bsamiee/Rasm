@@ -42,7 +42,7 @@ from rasm.nodes.trees.ownership import OwnedNodes
 from rasm.rasters.color.processors import called
 from rasm.rasters.color.viewing import captured_scene_source, converted_image
 from rasm.rasters.files.images import ImageFile
-from rasm.rasters.geometry.frames import Region
+from rasm.rasters.geometry.frames import Rectangle
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.render_sessions.capture.results import INTERMEDIATES
 from rasm.render_sessions.staging.preview import captured_input
@@ -75,7 +75,7 @@ class PendingRead(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     name: str
     encoding: Option[PyOpenColorIO.Processor]
-    region: Option[Region]
+    region: Option[Rectangle]
     consume: Callable[[Identity, bpy.types.Scene, bpy.types.SceneCompositorEffect, ImageFile], Outcome[Option[str]]]
 
 
@@ -102,7 +102,7 @@ class ViewerRead(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True)
         scene: bpy.types.Scene,
         entry: bpy.types.SceneCompositorEffect,
         consume: Callable[[Identity, bpy.types.Scene, bpy.types.SceneCompositorEffect, ImageFile], Outcome[Option[str]]],
-        region: Option[Region] = NOTHING,
+        region: Option[Rectangle] = NOTHING,
         *,
         native: bool = False,
     ) -> Outcome[None]:

@@ -24,7 +24,7 @@ from rasm.image_data.sources.proxies import LongestSide, proxied, restored, Scal
 from rasm.rasters.files.buffers import Depth
 from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.images import ImageFile
-from rasm.rasters.geometry.frames import Region
+from rasm.rasters.geometry.frames import Rectangle
 from rasm.records.faults import Reason
 from rasm.render_jobs.outputs import Output
 from rasm.render_outputs.formats.images import code_step, OutputFormat, rounds_straight
@@ -99,7 +99,7 @@ def test_framing_bounds_overscan_grown_and_recovery(registered: Registered, came
         pixel_aspect_x=1.0,
         pixel_aspect_y=1.0,
         density=1.0,
-        extent=RenderRegion(region=Region(left=0.25, bottom=0.1, right=0.75, top=0.9), crop=True),
+        extent=RenderRegion(region=Rectangle(left=0.25, bottom=0.1, right=0.75, top=0.9), crop=True),
     )
     canvas, roi = bordered.bounds
     assert canvas == (200, 100)
@@ -116,7 +116,7 @@ def test_framing_bounds_overscan_grown_and_recovery(registered: Registered, came
 def test_compositor_capacity_enforces_device_limit(camera_scene: bpy.types.Scene, device: Literal["GPU", "CPU"], tmp_path: Path) -> None:
     """Compare compositor limits with a native cropped GPU render."""
     camera_scene.render.compositor_device = device
-    region = Region(right=0.5)
+    region = Rectangle(right=0.5)
 
     def compare_limits(device_limit: int, final_limit: int) -> None:
         settled(capacity(camera_scene, (device_limit, 32)))

@@ -6,7 +6,7 @@ from numpy.typing import NDArray
 import OpenImageIO
 import pytest
 
-from rasm.rasters.geometry.frames import displaced, Homography, Quad, Raster, Region, slope, softened, StMap, tapped
+from rasm.rasters.geometry.frames import displaced, Homography, Quad, Raster, Rectangle, slope, softened, StMap, tapped
 from rasm.testing.outcomes import settled
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -18,31 +18,31 @@ from rasm.testing.outcomes import settled
 def test_region_rejects_inverted_sides(kwargs: dict[str, float]) -> None:
     """Out-of-order left/right or bottom/top sides raise ValueError."""
     with pytest.raises(ValueError, match="Region"):
-        Region(**kwargs)
+        Rectangle(**kwargs)
 
 
 @pytest.mark.parametrize(
     "region, height, width",
     [
-        (Region(left=0.25, bottom=0.25, right=0.75, top=0.75), 4, 4),
-        (Region(left=0.1, bottom=0.2, right=0.9, top=0.8), 7, 11),
-        (Region(left=0.5, bottom=0.5, right=0.5, top=0.5), 5, 5),
-        (Region(left=-0.5, bottom=-0.5, right=1.5, top=1.5), 3, 5),
-        (Region(left=0.125, bottom=0.125, right=0.875, top=0.875), 4, 4),
+        (Rectangle(left=0.25, bottom=0.25, right=0.75, top=0.75), 4, 4),
+        (Rectangle(left=0.1, bottom=0.2, right=0.9, top=0.8), 7, 11),
+        (Rectangle(left=0.5, bottom=0.5, right=0.5, top=0.5), 5, 5),
+        (Rectangle(left=-0.5, bottom=-0.5, right=1.5, top=1.5), 3, 5),
+        (Rectangle(left=0.125, bottom=0.125, right=0.875, top=0.875), 4, 4),
     ],
 )
-def test_region_mask_matches_strict_pixel_center_inclusion(region: Region, height: int, width: int) -> None:
+def test_region_mask_matches_strict_pixel_center_inclusion(region: Rectangle, height: int, width: int) -> None:
     """Window and mask include exactly the pixels whose centers lie strictly inside the region."""
     cx = (numpy.arange(width) + 0.5) / width
     cy = 1.0 - (numpy.arange(height) + 0.5) / height
     expected = (cx[None, :] > region.left) & (cx[None, :] < region.right) & (cy[:, None] > region.bottom) & (cy[:, None] < region.top)
     numpy.testing.assert_array_equal(region.mask(height, width), expected)
     pts = numpy.array([[region.left, region.bottom, 5.0], [region.right, region.top, -2.0]])
-    assert Region.bounding(pts) == region
+    assert Rectangle.bounding(pts) == region
 
 
-@pytest.mark.parametrize("bounds", [Region(left=0.5, right=0.5), Region(bottom=0.2, top=0.2)])
-def test_raster_rejects_zero_area_bounds(bounds: Region) -> None:
+@pytest.mark.parametrize("bounds", [Rectangle(left=0.5, right=0.5), Rectangle(bottom=0.2, top=0.2)])
+def test_raster_rejects_zero_area_bounds(bounds: Rectangle) -> None:
     """Zero-width or zero-height bounds raise ValueError."""
     with pytest.raises(ValueError, match="Region"):
         Raster(bounds=bounds, shape=(4, 4))
@@ -50,7 +50,7 @@ def test_raster_rejects_zero_area_bounds(bounds: Region) -> None:
 
 def test_raster_corners_and_centers_are_top_first_with_exact_steps() -> None:
     """Row 0 lies along the top edge and column 0 along the left edge."""
-    raster = Raster(bounds=Region(left=-2.0, bottom=10.0, right=6.0, top=16.0), shape=(3, 4))
+    raster = Raster(bounds=Rectangle(left=-2.0, bottom=10.0, right=6.0, top=16.0), shape=(3, 4))
     numpy.testing.assert_allclose(raster.step, [2.0, 2.0])
     numpy.testing.assert_allclose(raster.corners[[0, -1], [0, -1]], [[-2.0, 14.0], [4.0, 10.0]])
     numpy.testing.assert_allclose(raster.centers[[0, -1], [0, -1]], [[-1.0, 15.0], [5.0, 11.0]])
@@ -116,7 +116,7 @@ def test_stmap_warp_honors_all_four_oiio_wrap_modes(wrap: OpenImageIO.Wrap) -> N
 
 def test_slope_tapped_softened_and_displaced_match_analytic_fields() -> None:
     """Sobel slope is exact on linear planes, tapped on bilinear planes, softened conserves sum, and identity displaced preserves image."""
-    raster = Raster(bounds=Region(left=-1.0, bottom=2.0, right=5.0, top=6.0), shape=(9, 11))
+    raster = Raster(bounds=Rectangle(left=-1.0, bottom=2.0, right=5.0, top=6.0), shape=(9, 11))
     centers = raster.centers
     x, y = centers[..., 0], centers[..., 1]
 

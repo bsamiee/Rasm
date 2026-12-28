@@ -18,7 +18,7 @@ from rasm.compositing.effects.records import Entry
 from rasm.compositing.effects.registration import SceneEffects
 from rasm.compositing.operations.emission import Emission
 from rasm.datablocks.rna.edits import assigned
-from rasm.rasters.geometry.frames import Raster, Region
+from rasm.rasters.geometry.frames import Raster, Rectangle
 from rasm.rasters.sampling.integration import Population
 from rasm.records.faults import Reason
 from rasm.render_sessions.previews.rig import CameraPose
@@ -253,7 +253,7 @@ def test_particles_cpu_prepared_early_out_and_emissive_energy_conservation(insta
     base = uniform_rgba((0.1, 0.1, 0.1), shape=(16, 16))
     base[2:8, 4:11, 3] = 0.4
     buf = OpenImageIO.ImageBuf(base)
-    bounds = installed.symbol(Region)()
+    bounds = installed.symbol(Rectangle)()
     precision = integration.Precision(power=2, replicates=2)
 
     empty_cases = (

@@ -36,7 +36,7 @@ from rasm.nodes.interfaces.declarations import Interface
 from rasm.nodes.trees.editing import group_set
 from rasm.nodes.trees.reconciliation import install_group
 from rasm.nodes.trees.traversal import nested
-from rasm.rasters.geometry.frames import Raster, Region
+from rasm.rasters.geometry.frames import Raster, Rectangle
 from rasm.records.faults import accumulated, combined, Fault, Outcome
 from rasm.render_sessions.execution.render import reads_render
 from rasm.render_sessions.previews.rig import CameraPose, PreviewMesh
@@ -92,7 +92,7 @@ def compose_preview(identity: Identity, staging: Staging, scene: bpy.types.Scene
     """Installs the input, routed entries and optional placement under the preview scene's lifetime."""
     width, height = staging.size
     greater = max(width, height)
-    rasters = Some(staging.rasters.default_with(lambda: (raster := Raster(bounds=Region(right=width / greater, top=height / greater), shape=(height, width)), raster)))
+    rasters = Some(staging.rasters.default_with(lambda: (raster := Raster(bounds=Rectangle(right=width / greater, top=height / greater), shape=(height, width)), raster)))
 
     def copied(held: RoutedEntry, entry: bpy.types.SceneCompositorEffect) -> Outcome[None]:
         return (

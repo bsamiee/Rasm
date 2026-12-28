@@ -32,7 +32,7 @@ from rasm.editors.resources.previews import PreviewKey
 from rasm.image_data.color.views import viewed
 from rasm.nodes.graphs.topology import Graph
 from rasm.rasters.color.viewing import DisplayView
-from rasm.rasters.geometry.frames import Raster, Region
+from rasm.rasters.geometry.frames import Raster, Rectangle
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.hashes import ContentHash
 from rasm.render_sessions.previews.cache import PreviewCache
@@ -74,7 +74,7 @@ class TileState:
         self.proxy: Option[Proxy] = NOTHING
         capacity = bpy.app.render_preview_size**2 * 4 * numpy.dtype(numpy.float32).itemsize * 256
         self.cache: LRUCache[ContentHash, EffectPreview] = LRUCache(capacity, getsizeof=lambda preview: int(preview.pixels.nbytes))
-        self.requests: PreviewCache[tuple[PreviewPriority, Hashable], tuple[Tiled, int, EffectScale, Option[Region]], EffectPreview | PreviewKey] = PreviewCache()
+        self.requests: PreviewCache[tuple[PreviewPriority, Hashable], tuple[Tiled, int, EffectScale, Option[Rectangle]], EffectPreview | PreviewKey] = PreviewCache()
 
     def invalidated(self, *, source_changed: bool = False) -> None:
         """Retires stale completions, drops LRU cache on source change, and requeues active requests."""
@@ -165,7 +165,7 @@ class TileRenderer(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=Fals
     # --- [RENDERING]
 
     def rendered(
-        self, identity: Identity, record: Tiled, side: int, scene: bpy.types.Scene, *, scale: EffectScale = EffectScale.BROAD, crop: Option[Region] = NOTHING
+        self, identity: Identity, record: Tiled, side: int, scene: bpy.types.Scene, *, scale: EffectScale = EffectScale.BROAD, crop: Option[Rectangle] = NOTHING
     ) -> Outcome[NDArray[numpy.float32]]:
         """Renders a tiled record over the render proxy fitted (`BROAD`) or cropped 1:1 (`FINE`), or over the preview surface without a proxy."""
         lighting = PreviewLighting()

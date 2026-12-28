@@ -35,7 +35,7 @@ from rasm.editors.elements.gizmos.groups import Gizmo, GizmoGroup
 from rasm.editors.elements.gizmos.handles import point_handle
 from rasm.editors.elements.gizmos.targets import TargetHandler
 from rasm.editors.images.views import framed, HANDLE, overlaid, RESULT
-from rasm.rasters.geometry.frames import Quad, Region
+from rasm.rasters.geometry.frames import Quad, Rectangle
 from rasm.records.faults import combined, Fault, Outcome, Reason
 
 if TYPE_CHECKING:
@@ -70,7 +70,7 @@ class FrameRegion(msgspec.Struct, frozen=True, kw_only=True):
     read: Callable[[bpy.types.Context], Outcome[Option[QuadEdit]]]
     transform: frozenset[Literal["TRANSLATE", "ROTATE", "SCALE", "SCALE_UNIFORM"]] = frozenset({"TRANSLATE", "SCALE"})
     corners: bool = False
-    bounds: Option[Region] = NOTHING
+    bounds: Option[Rectangle] = NOTHING
     shown: Condition = msgspec.field(default_factory=lambda: RESULT)
     refreshes: tuple[Refresh, ...] = ()
 
@@ -169,8 +169,8 @@ class FrameRegion(msgspec.Struct, frozen=True, kw_only=True):
 # --- [PICKING]
 
 
-def picking[P: Picked](cursor: "rna_enums.WindowCursorItems", form: type[P], taken: Callable[[Call[P], Region], Outcome[Answer]], shown: Option[Condition] = NOTHING) -> Operator[P]:
-    """Returns an operator reading a pick in the main region while `shown` holds as the normalized `Region` `taken` edits."""
+def picking[P: Picked](cursor: "rna_enums.WindowCursorItems", form: type[P], taken: Callable[[Call[P], Rectangle], Outcome[Answer]], shown: Option[Condition] = NOTHING) -> Operator[P]:
+    """Returns an operator reading a pick in the main region while `shown` holds as the normalized `Rectangle` `taken` edits."""
 
     @wraps(taken)
     def ran(call: Call[P]) -> Outcome[Answer]:
@@ -185,7 +185,7 @@ def picking[P: Picked](cursor: "rna_enums.WindowCursorItems", form: type[P], tak
     return Operator(form=form, run=ran, invoke=Some(Pick(cursor=cursor)), seed=Some(lambda _properties, event, _identity: {"x": event.mouse_region_x, "y": event.mouse_region_y}))
 
 
-def regioned(record: Picked, located: tuple[bpy.types.SpaceImageEditor, bpy.types.Region]) -> Outcome[Region]:
+def regioned(record: Picked, located: tuple[bpy.types.SpaceImageEditor, bpy.types.Region]) -> Outcome[Rectangle]:
     """Returns the picked pixel region in normalized coordinates for the native editor's active buffer."""
     space, region = located
     image = space.image
@@ -201,7 +201,7 @@ def regioned(record: Picked, located: tuple[bpy.types.SpaceImageEditor, bpy.type
         return Error(Fault.of(Reason.ABSENT, image, member=coordinate))
     column, row = math.floor(across * width), math.floor(up * height)
     radius = record.radius
-    return Ok(Region(left=max(column - radius, 0) / width, bottom=max(row - radius, 0) / height, right=min(column + radius + 1, width) / width, top=min(row + radius + 1, height) / height))
+    return Ok(Rectangle(left=max(column - radius, 0) / width, bottom=max(row - radius, 0) / height, right=min(column + radius + 1, width) / width, top=min(row + radius + 1, height) / height))
 
 
 # --- [CAGES]

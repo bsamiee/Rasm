@@ -13,7 +13,7 @@ import msgspec
 
 from rasm.datablocks.errors import HostReason
 from rasm.datablocks.evaluation.transforms import matrix_rows
-from rasm.rasters.geometry.frames import Region
+from rasm.rasters.geometry.frames import Rectangle
 from rasm.records.faults import combined, Fault, Outcome, Reason
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -104,7 +104,7 @@ class CameraProjection(msgspec.Struct, frozen=True, kw_only=True):
         """World-to-camera transform."""
         return catch(self.pose.inverted, exception=ValueError)().map_error(lambda error: Fault.of(HostReason.REFUSED, "camera pose", error))
 
-    def cropped(self, bounds: Region, /) -> Self:
+    def cropped(self, bounds: Rectangle, /) -> Self:
         """Fills the raster with the given normalized left, bottom, right, and top bounds."""
         left, bottom, right, top = bounds.left, bounds.bottom, bounds.right, bounds.top
         sx, sy = 1.0 / max(right - left, 1e-4), 1.0 / max(top - bottom, 1e-4)

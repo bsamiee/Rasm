@@ -22,7 +22,7 @@ from rasm.editors.layout.rows import RowDraw
 from rasm.editors.resources.previews import PreviewKey, PREVIEWS
 from rasm.rasters.color.viewing import captured_scene_source, converted_image
 from rasm.rasters.files.images import ImageFile
-from rasm.rasters.geometry.frames import Raster, Region
+from rasm.rasters.geometry.frames import Raster, Rectangle
 from rasm.records.faults import combined, Faults, Outcome, Reason
 from rasm.records.hashes import ContentHash
 from rasm.render_outputs.framing.overscan import FrameSize
@@ -53,7 +53,7 @@ class EffectTiles(TileRenderer, frozen=True, kw_only=True, eq=False):
     # --- [PREVIEWS]
 
     def sample(
-        self, identity: Identity, scene: bpy.types.Scene, slot: Hashable, record: Tiled, /, *, side: int, scale: EffectScale = EffectScale.BROAD, crop: Option[Region] = NOTHING
+        self, identity: Identity, scene: bpy.types.Scene, slot: Hashable, record: Tiled, /, *, side: int, scale: EffectScale = EffectScale.BROAD, crop: Option[Rectangle] = NOTHING
     ) -> Option[EffectPreview]:
         """Requests a picture preview (`BROAD` fit or `FINE` 1:1 crop) and returns it when ready; schedules event-driven queue if missing."""
         match side > 0 and self.has_proxy(identity, scene):

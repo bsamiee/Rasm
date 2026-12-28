@@ -10,14 +10,13 @@ import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 from rasm.rasters.errors import RasterReason
-from rasm.rasters.geometry.units import Percent
 
 from rasm.rasters.color.colorimetry import st2084_eotf
 from rasm.rasters.color.processors import basis, GRAY, WorkingSpace
 from rasm.rasters.files.buffers import unassociated
-from rasm.rasters.geometry.frames import Region
+from rasm.rasters.geometry.frames import Rectangle
 from rasm.records.faults import Fault, Outcome
-from rasm.records.fields import Unit
+from rasm.records.fields import Percent, Unit
 from rasm.records.structs import ArrayRecord
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -130,8 +129,8 @@ class Meter(msgspec.Struct, frozen=True, kw_only=True):
     low: Percent = 0.0
     high: Percent = 100.0
     center_weight: Unit = 0.0
-    middle: Region = Region(left=0.25, bottom=0.25, right=0.75, top=0.75)
-    region: Region = Region()
+    middle: Rectangle = Rectangle(left=0.25, bottom=0.25, right=0.75, top=0.75)
+    region: Rectangle = Rectangle()
 
     def stops(self, config: PyOpenColorIO.Config, plane: NDArray[numpy.float32], *, working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR) -> Outcome[Option[float]]:
         """Returns stops to scene gray in explicit `working` space, or absence without weighted samples."""

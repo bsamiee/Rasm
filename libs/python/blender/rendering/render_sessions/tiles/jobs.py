@@ -20,7 +20,7 @@ from rasm.editors.resources.previews import PreviewKey, PREVIEWS
 from rasm.image_data.color.views import viewed
 from rasm.nodes.graphs.topology import Graph
 from rasm.rasters.color.viewing import DisplayView
-from rasm.rasters.geometry.frames import Region
+from rasm.rasters.geometry.frames import Rectangle
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.hashes import content_hash, ContentHash
 from rasm.render_sessions.previews.compositor import RoutedEntry
@@ -34,7 +34,7 @@ from rasm.render_sessions.tiles.sources import effect_preview, EffectPreview, pr
 
 type TileSlot = tuple[Handle[bpy.types.Scene], PreviewPriority, Hashable]
 type FrameContext = tuple[Snapshot, DisplayView, float | None, float, ContentHash | None, int]
-type RequestedTile = tuple[TileSlot, int, EffectScale, Option[Region], object, TilePlan, FrameContext]
+type RequestedTile = tuple[TileSlot, int, EffectScale, Option[Rectangle], object, TilePlan, FrameContext]
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -83,7 +83,7 @@ def schedule_tiles(tiles: TileRenderer, identity: Identity, /) -> Outcome[tuple[
         return tiles.routed(identity, live[source])
 
     @cache
-    def input_at(source: Handle[bpy.types.Scene], side: int, scale: EffectScale, crop: Option[Region]) -> Outcome[Option[Proxy]]:
+    def input_at(source: Handle[bpy.types.Scene], side: int, scale: EffectScale, crop: Option[Rectangle]) -> Outcome[Option[Proxy]]:
         return prepare_proxy(config, sources[source].proxy, side, scale=scale, crop=crop)
 
     def job(request: RequestedTile, demand: Hashable, world: Graph) -> tuple[PreviewJob, ...]:
@@ -149,7 +149,7 @@ def schedule_tiles(tiles: TileRenderer, identity: Identity, /) -> Outcome[tuple[
         entries = tuple(dict.fromkeys(item.entry for _slot, _side, _scale, _crop, _token, plan, _context in plans for item in plan.routed))
         return content_fingerprint((*entries, *prepared[1])).map(partial(keyed, plans, entries, prepared[0]))
 
-    def planned(slot: TileSlot, record: Tiled, side: int, scale: EffectScale, crop: Option[Region], token: object) -> tuple[Outcome[RequestedTile], tuple[PreviewJob, ...]]:
+    def planned(slot: TileSlot, record: Tiled, side: int, scale: EffectScale, crop: Option[Rectangle], token: object) -> tuple[Outcome[RequestedTile], tuple[PreviewJob, ...]]:
         result = context(slot[0]).bind(lambda captured_ctx: tiles.planned_tile(identity, live[slot[0]], record, routes(slot[0])).map(lambda plan: (slot, side, scale, crop, token, plan, captured_ctx)))
         return result, (PreviewJob(place=slot, key=token, rank=slot[1], run=lambda: result.map(lambda _: None)),) if result.is_error() else ()
 

@@ -10,11 +10,10 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 from rasm.rasters.geometry.arithmetic import ARRAYS, Elementwise, Namespace
-from rasm.rasters.geometry.units import Bearing, Inclination
 from scipy.spatial.transform import RigidTransform, Rotation
 
 from rasm.rasters.geometry.frames import Quad
-from rasm.records.fields import Finite, NonNegative, Positive, Unit
+from rasm.records.fields import Bearing, Finite, Inclination, NonNegative, Positive, Unit
 from rasm.records.structs import Case
 
 # --- [TYPES] ----------------------------------------------------------------------------

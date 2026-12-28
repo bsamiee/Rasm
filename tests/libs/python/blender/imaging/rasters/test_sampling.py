@@ -9,7 +9,7 @@ import PyOpenColorIO
 import pytest
 
 from rasm.rasters.geometry.apertures import Aperture, Pupil
-from rasm.rasters.geometry.frames import Raster, Region
+from rasm.rasters.geometry.frames import Raster, Rectangle
 from rasm.rasters.sampling import noise
 from rasm.rasters.sampling.integration import footprint, integrated, Population, Precision, transmitted
 from rasm.rasters.sampling.noise import blue_noise_tile, ranks, rng, SEED_BOUND, Specks, stream, uniforms
@@ -35,7 +35,7 @@ def test_precision_estimate_integrated_and_footprint_match_analytic_integrals() 
     est_linear = settled(integrated(precision, lambda pts: Ok((2.0 * pts[:, 0] + 3.0 * pts[:, 1])[:, None]), ((0.0, 0.0), (2.0, 3.0)), precision=precision))
     assert float(est_linear.value[0]) == pytest.approx(39.0, rel=1e-2)
 
-    raster = Raster(bounds=Region(right=4.0, top=2.0), shape=(2, 4))
+    raster = Raster(bounds=Rectangle(right=4.0, top=2.0), shape=(2, 4))
     estimate = settled(footprint(lambda pts: Ok(numpy.column_stack((numpy.full(len(pts), -5.0), 1.5 * pts[:, 0] - 0.5 * pts[:, 1] + 4.0))), raster, precision))
     numpy.testing.assert_allclose(estimate.value[..., 0], -5.0, atol=1e-12)
     centers = raster.centers
@@ -45,11 +45,11 @@ def test_precision_estimate_integrated_and_footprint_match_analytic_integrals() 
 def test_population_coverage_matches_a_disc_split_by_an_offset_pixel_boundary() -> None:
     """Compare estimated coverage with the analytic area of a circular segment."""
     population = Population(spacing=0.5, density=1.0, size=0.1, variation=0.0, spread=0.0, softness=0.0)
-    discs = population.discs(Region(left=-1.0, bottom=-1.0, right=2.0, top=2.0), stream=3)
+    discs = population.discs(Rectangle(left=-1.0, bottom=-1.0, right=2.0, top=2.0), stream=3)
     disc = next(item for item in discs if item.cell in {(0, 0), (0, 1), (1, 0), (1, 1)} and all(item is other or math.dist(item.center, other.center) > 4 * item.radius for other in discs))
     x, y = disc.center
     radius = disc.radius
-    image = Raster(bounds=Region(left=x - 1.5 * radius, right=x + 2.5 * radius, bottom=y - radius, top=y + radius), shape=(2, 2))
+    image = Raster(bounds=Rectangle(left=x - 1.5 * radius, right=x + 2.5 * radius, bottom=y - radius, top=y + radius), shape=(2, 2))
     estimate = settled(population.integrated(image, precision=Precision(power=11, seed=5), stream=3, paint=lambda tone: 0.2 + tone))
     cap = math.pi / 3 - math.sqrt(3) / 4
     expected = numpy.array([[(math.pi - cap) / 4, cap / 4]] * 2)
@@ -67,7 +67,7 @@ def test_transmittance_multiplies_opacity_from_overlapping_specks() -> None:
 
 def test_pupil_kernel_has_unit_rgb_sums_centrosymmetry_and_respects_closed_or_zero_core(ocio_config: PyOpenColorIO.Config) -> None:
     """Diffraction kernel sums to 1 per RGB channel, is centrosymmetric for even blades, and yields NOTHING when closed."""
-    data, camera = (Raster(bounds=Region(), shape=shape) for shape in ((4, 5), (8, 8)))
+    data, camera = (Raster(bounds=Rectangle(), shape=shape) for shape in ((4, 5), (8, 8)))
 
     assert settled(Pupil(core=0.0).kernel(ocio_config, data, camera=camera)) is NOTHING
     assert settled(Pupil(iris=Aperture(obstruction=1.0)).kernel(ocio_config, data, camera=camera)) is NOTHING

@@ -31,7 +31,7 @@ from rasm.datablocks.snapshots.restoration import BeforeAfter
 from rasm.datablocks.snapshots.storage import Stored
 from rasm.editors.elements.menus import Append
 from rasm.editors.layout.text import Label
-from rasm.rasters.geometry.frames import Raster, Region
+from rasm.rasters.geometry.frames import Raster, Rectangle
 from rasm.records.faults import accumulated, combined, Fault, Outcome
 from rasm.render_outputs.framing.regions import Extents, Framing, RenderRegion, Whole
 from rasm.scene_editing.cameras.framing import widened
@@ -119,7 +119,7 @@ class Framed(msgspec.Struct, frozen=True, kw_only=True):
 
     # --- [REGIONS]
 
-    def bordered(self, scene: bpy.types.Scene, region: Region) -> Outcome[Answer]:
+    def bordered(self, scene: bpy.types.Scene, region: Rectangle) -> Outcome[Answer]:
         """Writes region with scene's existing crop preference."""
         extent = RenderRegion(region=region, crop=scene.render.use_crop_to_border)
         return answered(msgspec.structs.replace(self.read(scene), extent=extent).snapshot(scene.render.ppm_base).apply(scene.render), "Render region covers area", (("INFO", "Render region set"),))
@@ -175,7 +175,7 @@ class FrameSize(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def projected_region(scene: bpy.types.Scene, objects: Iterable[bpy.types.Object]) -> Outcome[Region]:
+def projected_region(scene: bpy.types.Scene, objects: Iterable[bpy.types.Object]) -> Outcome[Rectangle]:
     """Project object bounds clipped to the scene camera's depth interval and frame."""
     camera = scene.camera
     if camera is None or not isinstance(optics := camera.data, bpy.types.Camera):
@@ -199,14 +199,14 @@ def projected_region(scene: bpy.types.Scene, objects: Iterable[bpy.types.Object]
         )
 
     points = tuple(world_to_camera_view(scene, camera, point).to_tuple() for point in chain.from_iterable(map(clipped_bounds, objects)))
-    region = Some(Region.bounding(numpy.clip(numpy.asarray(points), 0.0, 1.0))) if points else NOTHING
+    region = Some(Rectangle.bounding(numpy.clip(numpy.asarray(points), 0.0, 1.0))) if points else NOTHING
     return region.filter(lambda rect: rect.left < rect.right and rect.bottom < rect.top).to_result_with(partial(Fault.of, HostReason.REQUIRED, scene, member="selection in the camera frame"))
 
 
 @Operator.of(Empty, condition=Some(CAMERA_VIEW))
 def camera_border(call: Call[Empty]) -> Outcome[Answer]:
     """Set render region to camera frame."""
-    return combined(rooted(bpy.types.Scene, call.context), FrameSize().bound(call.identity)).bind(lambda scene, size: size.bordered(scene, Region()))
+    return combined(rooted(bpy.types.Scene, call.context), FrameSize().bound(call.identity)).bind(lambda scene, size: size.bordered(scene, Rectangle()))
 
 
 @Operator.of(Empty, condition=Some(CAMERA_VIEW & Count(collection=Descriptor(root=bpy.types.ViewLayer, owner=("objects",), prop=bpy.types.LayerObjects.bl_rna.properties["selected"]))))

@@ -10,7 +10,6 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.rasters.geometry.units import Percent
 from scipy.cluster.vq import kmeans, vq
 from scipy.spatial.distance import cdist
 
@@ -18,9 +17,9 @@ from rasm.rasters.analysis.metering import Samples
 from rasm.rasters.color.colorimetry import srgb_eotf, WhitePoint, xyz_to_oklab
 from rasm.rasters.color.processors import WorkingSpace
 from rasm.rasters.files.buffers import fitted
-from rasm.rasters.geometry.frames import Region
+from rasm.rasters.geometry.frames import Rectangle
 from rasm.records.faults import Outcome
-from rasm.records.fields import AtLeastOne, Count, NonNegative, Positive, Unit
+from rasm.records.fields import AtLeastOne, Count, NonNegative, Percent, Positive, Unit
 from rasm.records.structs import ArrayRecord
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -87,9 +86,9 @@ class Lighting(msgspec.Struct, frozen=True, kw_only=True):
     split_range: Positive = math.log2(6.0)
     rim_percentile: Percent = 85.0
     gel_chroma: Unit = 0.18
-    subject: Region = Region(left=0.12, bottom=0.12, right=0.88, top=0.88)
-    center: Region = Region(left=0.25, bottom=0.25, right=0.75, top=0.75)
-    core: Region = Region(left=0.18, bottom=0.18, right=0.82, top=0.82)
+    subject: Rectangle = Rectangle(left=0.12, bottom=0.12, right=0.88, top=0.88)
+    center: Rectangle = Rectangle(left=0.25, bottom=0.25, right=0.75, top=0.75)
+    core: Rectangle = Rectangle(left=0.18, bottom=0.18, right=0.82, top=0.82)
     border_ratio: AtLeastOne = 1.35
     center_ratio: AtLeastOne = 1.08
     ring_ratio: AtLeastOne = 1.25

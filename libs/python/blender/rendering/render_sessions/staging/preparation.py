@@ -36,7 +36,7 @@ from rasm.nodes.trees.traversal import nested
 from rasm.rasters.files.buffers import checked, pixels
 from rasm.rasters.files.images import emitted, Subimage
 from rasm.rasters.files.multilayer import Layer, Multilayer
-from rasm.rasters.geometry.frames import Raster, Region
+from rasm.rasters.geometry.frames import Raster, Rectangle
 from rasm.rasters.sampling.integration import Estimate, Precision
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.hashes import content_hash
@@ -95,11 +95,11 @@ class PreparedStages:
 
                 def prepared(image: OpenImageIO.ImageBuf, bounds: NDArray[numpy.float32]) -> Outcome[tuple[str, Option[Prepared], tuple[Raster, Raster]]]:
                     left, bottom, right, top = bounds[0, 0]
-                    region = Region(left=float(left), bottom=float(bottom), right=float(right), top=float(top))
+                    region = Rectangle(left=float(left), bottom=float(bottom), right=float(right), top=float(top))
 
-                    def projected(source: Region) -> Region:
+                    def projected(source: Rectangle) -> Rectangle:
                         factor = max(source.right - source.left, source.top - source.bottom)
-                        return Region(
+                        return Rectangle(
                             left=source.left + region.left * factor, bottom=source.bottom + region.bottom * factor, right=source.left + region.right * factor, top=source.bottom + region.top * factor
                         )
 
