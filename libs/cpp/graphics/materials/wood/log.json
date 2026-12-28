@@ -1,10 +1,11 @@
 {
+    "material_constituent": { "oak_bark": { "source": "Mean of furrow and ridge, estimated", "color": [0.11, 0.085, 0.06], "roughness": 0.92, "ior": 1.5 }, "pine_bark": { "source": "Mean of furrow and ridge, estimated", "color": [0.1, 0.065, 0.04], "roughness": 0.92, "ior": 1.5 } },
     "material_log": {
-        "oak": { "wood": "oak", "stem": "broadleaf", "grain": "straight", "trees": 12 },
+        "oak": { "wood": "oak", "stem": "broadleaf", "grain": "straight", "bark": "oak_bark", "trees": 12 },
         "knotty_oak": { "base": "oak", "stem": "limby" },
-        "pine": { "wood": "pine", "stem": "conifer", "grain": "straight", "trees": 12 },
+        "pine": { "wood": "pine", "stem": "conifer", "grain": "straight", "bark": "pine_bark", "trees": 12 },
         "sapele_burl": { "wood": "sapele", "stem": { "base": "burl", "years": { "rhythm": { "gradation": 0.3 } } }, "grain": "burl", "trees": 12 },
-        "walnut": { "wood": "walnut", "stem": "broadleaf", "grain": "straight", "trees": 12 },
+        "walnut": { "wood": "walnut", "stem": "broadleaf", "grain": "straight", "bark": "oak_bark", "trees": 12 },
         "wormy_oak": { "base": "knotty_oak", "defects": { "borers": "furniture_beetle" } },
         "shaken_oak": { "base": "oak", "defects": { "shakes": "heart" } },
         "spalted_beech": { "wood": "beech", "stem": "broadleaf", "grain": "straight", "defects": { "stain": "spalted" }, "trees": 12 },
@@ -13,9 +14,9 @@
         "pommele_sapele": { "wood": "sapele", "stem": "tropical", "grain": "pommele", "trees": 12 },
         "mottled_mahogany": { "wood": "mahogany", "stem": "tropical", "grain": "bees_wing", "trees": 12 },
         "one_limb_oak": { "base": "oak", "stem": "one_limb" },
-        "oak_in_bark": { "base": "knotty_oak", "bark": { "color": [0.11, 0.085, 0.06], "roughness": 0.92, "ior": 1.5 }, "bark_thickness": 0.014 },
-        "pine_in_bark": { "base": "pine", "bark": { "color": [0.12, 0.07, 0.04], "roughness": 0.92, "ior": 1.5 }, "bark_thickness": 0.008 },
-        "leaning_larch": { "wood": "larch", "stem": { "base": "conifer", "eccentricity": 0.35, "reaction": 0.4 }, "grain": "straight", "trees": 12 }
+        "oak_in_bark": { "base": "knotty_oak", "bark_thickness": 0.014 },
+        "pine_in_bark": { "base": "pine", "bark_thickness": 0.008 },
+        "leaning_larch": { "wood": "larch", "stem": { "base": "conifer", "eccentricity": 0.35, "reaction": 0.4 }, "grain": "straight", "bark": "pine_bark", "trees": 12 }
     },
     "material_log_anatomy": {
         "oak": {
