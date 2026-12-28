@@ -937,12 +937,7 @@ LANE_ALONE(simd_and)
 LANE_ALONE(simd_xor)
 LANE_ALONE(simd_any)
 LANE_ALONE(simd_all)
-LANE_ALONE(simd_broadcast)
 LANE_ALONE(simd_broadcast_first)
-LANE_ALONE(simd_shuffle)
-LANE_ALONE(simd_shuffle_xor)
-LANE_ALONE(simd_shuffle_up)
-LANE_ALONE(simd_shuffle_down)
 LANE_ALONE(simd_prefix_inclusive_sum)
 LANE_ALONE(quad_sum)
 LANE_ALONE(quad_min)
@@ -950,9 +945,21 @@ LANE_ALONE(quad_max)
 LANE_ALONE(quad_or)
 LANE_ALONE(quad_any)
 LANE_ALONE(quad_all)
-LANE_ALONE(quad_broadcast)
-LANE_ALONE(quad_shuffle)
 #undef LANE_ALONE
+
+#define LANE_ACROSS(name)                                                                                                                                                                               \
+    template <typename T>                                                                                                                                                                               \
+    auto name(const T, const auto...) -> T {                                                                                                                                                            \
+        __builtin_verbose_trap("Metal emulation", #name " reads another lane, and a group holds one");                                                                                                  \
+    }
+LANE_ACROSS(simd_broadcast)
+LANE_ACROSS(simd_shuffle)
+LANE_ACROSS(simd_shuffle_xor)
+LANE_ACROSS(simd_shuffle_up)
+LANE_ACROSS(simd_shuffle_down)
+LANE_ACROSS(quad_broadcast)
+LANE_ACROSS(quad_shuffle)
+#undef LANE_ACROSS
 
 template <typename T>
 constexpr auto simd_prefix_exclusive_sum(const T) -> T {

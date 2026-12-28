@@ -7,7 +7,6 @@ include(support/cpp/package/package.cmake)
 
 add_subdirectory(support/cpp/testing)
 add_subdirectory(support/cpp/bench)
-add_subdirectory(support/cpp/msl)
 if(APPLE AND NOT CMAKE_OSX_ARCHITECTURES)
     add_subdirectory(support/cpp/metal)
     add_subdirectory(support/cpp/materials)

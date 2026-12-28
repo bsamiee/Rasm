@@ -1,4 +1,6 @@
 /^#/b
+/\[\[function_constant\(/s/^constant_space ([^(){}=;]* \[\[[^;]*\]\];)$/inline \1/
+/\[\[function_constant\(/!s/^([A-Za-z_][^(){}=;]*[^ (){}=;]) \[\[[^;]*\]\];$/static thread_local \1;/
 s/template \[\[host_name\(("[^"]*"( "[^"]*")*)\)\]\] \[\[[^]]*\]\]/template __attribute__((annotate("host_name=" \1)))/g
 s/\b(0x[0-9a-fA-F.]+p[+-]?[0-9]+|([0-9]+\.[0-9]*|\.[0-9]+)(e[+-]?[0-9]+)?|[0-9]+e[+-]?[0-9]+)[hH]\b/\1_H/g
 s/\[\[threadgroup_space\([^)]*\)\]\]//g
