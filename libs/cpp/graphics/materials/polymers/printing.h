@@ -148,8 +148,8 @@ inline auto material_printing::step() const -> float {
         return terraced(screen.path.along, cell * (screen.step.x / run), facing, 0.0F);
     };
     const auto grained = [&](const Surface_state so) {
-        const float facets = sparkle > 0.0F ? grains.share / (grains.size * grains.size) : 0.0F;
-        return so.with<&Surface_state::glint_density, &Surface_state::glint_roughness>(facets, sparkle).raised(grains.landed(at, turn).rise);
+        const auto facets = shading::Flakes::of(sparkle > 0.0F ? grains.share / (grains.size * grains.size) : 0.0F, sparkle);
+        return so.with<&Surface_state::flakes>(facets).raised(grains.landed(at, turn).rise);
     };
     const auto snapped = [&](const Surface_state so) {
         const Impression torn = stubs.landed(at, turn);

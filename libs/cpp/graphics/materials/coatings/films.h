@@ -408,7 +408,7 @@ template <typename Body>
     const Dual<2> least = film.cling * total * min(share, 1.0F);
     const Dual<2> full = smooth_maximum(fill + built - sunk + hand.rise + sagged, least, metal::min(least.value, total - least.value));
 
-    const Layer_loss own = loss.lost(bare, split, crack, {.thickness = full * (1.0F / total), .broken = laying.broken}).joined(blisters(crack.stock, metal::float3x3(0.0F), branch(seed, 4U)));
+    const Layer_loss own = loss.lost(bare, split, crack, {.thickness = full * (1.0F / total), .broken = laying.broken}).joined(blisters(crack.stock, branch(seed, 4U)));
     const Layer_loss gone = own.joined(torn);
     const bool sheeted = metal::isfinite(own.removed.value);
     const Dual<2> rolled = loss.profile(with<&Layer_loss::inside>(gone, min(min(gone.inside, crack.edge), laying.margin)), full);
@@ -444,7 +444,7 @@ template <typename Body>
             &Surface_state::hardness,
             &Surface_state::oxide,
             &Surface_state::deposit,
-            &Surface_state::glint_density,
+            &Surface_state::flakes,
             &Surface_state::constituent,
             &Surface_state::constituent_edge,
             &Surface_state::constituent_breadth,
@@ -457,7 +457,7 @@ template <typename Body>
             film.hardness > 0.0F ? mix(ground.hardness, film.hardness, area) : ground.hardness,
             ground.oxide * open.value,
             ground.deposit * open.value,
-            ground.glint_density * (1.0F - opaque.value),
+            ground.flakes.thinned(1.0F - opaque.value),
             ground.constituent + uint(area.value > 0.5F),
             hidden_grain ? Dual<2>(-FLT_MAX) : ground.constituent_edge,
             hidden_grain ? INFINITY : ground.constituent_breadth,

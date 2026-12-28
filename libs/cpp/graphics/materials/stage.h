@@ -9,6 +9,7 @@
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/flakes.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
 #include "graphics/shading/surfaces/sheets.h"
@@ -273,8 +274,7 @@ struct Surface_state {
     float deposit;
     float wear;
     float local_visibility = 1.0F;
-    float glint_density;
-    float glint_roughness;
+    shading::Flakes flakes MEANING("Facets of the face that flash on their own, fine and coarse"){};
     uint element;
     uint part;
     uint constituent;
@@ -464,8 +464,8 @@ template <typename Stage>
         .constituent_breadth = near(held.constituent_breadth),
         .joint_width = held.gap.value,
         .joint_depth = metal::abs(held.gap_depth),
-        .glint_density = held.glint_density,
-        .glint_roughness = held.glint_roughness,
+        .glint_density = held.flakes.density.x,
+        .glint_roughness = held.flakes.roughness.x,
         .spread_slope = reach > 0.0F ? held.shape(reach).slope : base.slope,
         .slope_covariance = directional(base.slope_covariance),
         .coat_slope_covariance = directional(coat.slope_covariance),
@@ -473,6 +473,9 @@ template <typename Stage>
         .recess_extent = held.recess_extent,
         .constituent_cleavage = held.constituent_cleavage.value,
         .leveled = held.leveled.value,
+        .coarse_glint_density = held.flakes.density.y,
+        .coarse_glint_roughness = held.flakes.roughness.y,
+        .coarse_glint_share = held.flakes.coarse,
         .wall = float4(way, wall.lean, wall.roughness),
     };
 }

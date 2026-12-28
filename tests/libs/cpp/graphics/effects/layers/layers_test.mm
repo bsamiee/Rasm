@@ -67,7 +67,7 @@ auto box(float width) -> effect_layer_region {
     return {.rectangle = {0, 0, width, float{side}}, .radii = {}, .arc = {}, .hole = 0, .rounding = 0, .smoothness = 0, .range = 0, .drawn = 0, .reserved = 0};
 }
 
-auto ribs(float turn) -> field_pressing { return {.corners = {}, .pitch = {16, 0}, .origin = {}, .turn = turn, .depth = 2, .fillet = 0, .crossing = 1, .alternation = 0}; }
+auto ribs(float turn) -> field_pressing { return {.corners = {}, .pitch = {16, 0}, .origin = {}, .turn = turn, .depth = 2, .fillet = 0, .crossing = 1, .alternation = 0, .skew = 0, .path = 0}; }
 
 auto even(std::array<float, 4> color) {
     return [color](std::uint32_t, std::uint32_t) -> std::array<float, 4> { return color; };

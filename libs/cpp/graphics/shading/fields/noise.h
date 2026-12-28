@@ -1200,7 +1200,6 @@ static inline auto wander(const float3 at,
 
 template <uint Most = wander_octaves>
 static inline auto self_affine_fields(const Surface_location at,
-    const metal::float3x3 bend,
     const float wavelength,
     const float hurst,
     const float ductility,

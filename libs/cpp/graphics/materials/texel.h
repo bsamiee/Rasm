@@ -3,6 +3,9 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/surfaces/properties.h"
+#ifdef __METAL_VERSION__
+#include "graphics/shading/surfaces/flakes.h"
+#endif
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -283,11 +286,11 @@ typedef enum material_property : uint32_t {
     material_property_region STORED(region) TRANSFORM(identity) PARAMETER(parameter_unit_one, 0.0F, 65535.0F, "Region the texel lies in") = 145U,
     material_property_part STORED(part) TRANSFORM(identity) PARAMETER(parameter_unit_one, 0.0F, 65535.0F, "Kind of the unit within its pattern") = 146U,
     material_property_piece_depth STORED(piece_depth) PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Depth the walls around that piece reach below the face") = 115U,
-    material_property_wall STORED(wall) TRANSFORM(gradient)
-        PARAMETER(parameter_unit_one,
-            -__FLT_MAX__,
-            __FLT_MAX__,
-            "Way in meters to the right and down to the nearest wall inside the body, as a crack, a cut edge or a cleft, the largest number where none is near. Then the angle it leans from square, above 0 where its foot lies farther off, and its roughness") = 168U,
+    material_property_wall STORED(wall) TRANSFORM(gradient) PARAMETER(parameter_unit_one,
+        -__FLT_MAX__,
+        __FLT_MAX__,
+        "Way in meters to the right and down to the nearest wall inside the body, as a crack, a cut edge or a cleft, the largest number where none is near. Then the angle it leans from square, above "
+        "0 where its foot lies farther off, and its roughness") = 168U,
 
     // --- [FACETS]
 
@@ -521,6 +524,12 @@ template <typename Step>
     return each_row(texel, step, metal::make_integer_sequence<uint, material_texel_rows>{});
 }
 
+// --- [FACETS]
+
+static inline auto flakes_of(const thread material_texel& texel) -> shading::Flakes {
+    return {float2(texel.glint_density, texel.coarse_glint_density), float2(texel.glint_roughness, texel.coarse_glint_roughness), texel.coarse_glint_share};
+}
+
 // --- [REDUCTION]
 
 [[gnu::always_inline]] inline auto Material_area::joined(const thread material_texel& next) const -> Material_area {
@@ -541,9 +550,7 @@ template <typename Step>
         const auto spread = [&](const float2 d) { return share * (1.0F - share) * float3(metal::dot(d, d), d.x * d.x - d.y * d.y, 2.0F * d.x * d.y); };
         const float3 base = spread(float2(next.slope) - float2(mean.slope));
         const float3 coat = spread(float2(next.coat_slope) - float2(mean.coat_slope));
-        const float density = average(mean.glint_density, next.glint_density);
-        const float coarse = average(mean.coarse_glint_density, next.coarse_glint_density);
-        const auto glinting = [](const float crowd, const float roughness) { return crowd * roughness * roughness; };
+        const auto flakes = flakes_of(mean).mixed(flakes_of(next), share);
         const auto porous = carried(mean.pores, next.pores);
         const auto& front = visible > largest ? next : mean;
         return {
@@ -598,18 +605,17 @@ template <typename Step>
             .constituent_breadth = front.constituent_breadth,
             .joint_width = average(mean.joint_width, next.joint_width),
             .joint_depth = average(mean.joint_depth, next.joint_depth),
-            .glint_density = density,
-            .glint_roughness = metal::sqrt(safe_div(average(glinting(mean.glint_density, mean.glint_roughness), glinting(next.glint_density, next.glint_roughness)), density)),
+            .glint_density = flakes.density.x,
+            .glint_roughness = flakes.roughness.x,
             .spread_slope = average(float2(mean.spread_slope), float2(next.spread_slope)),
             .slope_covariance = average(float2(mean.slope_covariance), float2(next.slope_covariance)) + base.yz,
             .coat_slope_covariance = average(float2(mean.coat_slope_covariance), float2(next.coat_slope_covariance)) + coat.yz,
             .recess = average(mean.recess, next.recess),
             .recess_extent = (1.0F - share) * mean.recess_extent[0] < share * next.recess_extent[0] ? float2(next.recess_extent) : float2(mean.recess_extent),
             .constituent_cleavage = front.constituent_cleavage,
-            .coarse_glint_density = coarse,
-            .coarse_glint_roughness =
-                metal::sqrt(safe_div(average(glinting(mean.coarse_glint_density, mean.coarse_glint_roughness), glinting(next.coarse_glint_density, next.coarse_glint_roughness)), coarse)),
-            .coarse_glint_share = safe_div(average(mean.coarse_glint_share * mean.coarse_glint_density, next.coarse_glint_share * next.coarse_glint_density), coarse),
+            .coarse_glint_density = flakes.density.y,
+            .coarse_glint_roughness = flakes.roughness.y,
+            .coarse_glint_share = flakes.coarse,
             .leveled = average(mean.leveled, next.leveled),
             .wall = front.wall,
         };

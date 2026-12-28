@@ -77,9 +77,7 @@ inline auto material_paper_coating::operator()(const Surface_state held) const -
 inline auto material_calendering::operator()(const Surface_state held) const -> Surface_state {
     constexpr float hardest = 0.0000001F;
     const Surface_location at = held.stock;
-    const float2 heading = bearing(engraving.turn);
-    const Strand_guide roll = straight_guide(at, engraving.turn);
-    const Dual<2> cut = engraving(roll.along - metal::dot(float2(engraving.origin), heading), roll.across - wedge(heading, float2(engraving.origin)), engraving.corners.first);
+    const Dual<2> cut = engraving(at, held.period, engraving.corners.first);
     const Dual<2> relief = held.height.without_unresolved_variance();
     const Dual<2> standing = relief + cut.without_unresolved_variance() - plane - metal::max(engraving.depth, 0.0F);
     const float yielding = metal::sqrt(metal::max(give * give, hardest * hardest) + held.height.variance + cut.variance);

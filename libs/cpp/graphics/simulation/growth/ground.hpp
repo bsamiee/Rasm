@@ -76,6 +76,38 @@ public:
         return lanes([&](std::size_t axis) { return repeats_[axis] ? way[axis] - (size_[axis] * std::round(way[axis] / size_[axis])) : way[axis]; });
     }
 
+    auto stated() const -> bool { return !openness_.empty(); }
+
+    auto cells() const -> std::size_t { return std::size_t{counts_[0]} * counts_[1] * counts_[2]; }
+
+    auto pitch(std::size_t axis) const -> float { return side_[axis]; }
+
+    auto cell(simd_float3 place) const -> simd_int3 { return whole(place / side_); }
+
+    auto cell(std::size_t row) const -> simd_int3 {
+        const auto part = [&](std::size_t number) { return static_cast<std::int32_t>(number); };
+        return simd_make_int3(part(row % counts_[0]), part(row / counts_[0] % counts_[1]), part(row / (std::size_t{counts_[0]} * counts_[1])));
+    }
+
+    auto middle(simd_int3 cell) const -> simd_float3 {
+        return laid(lanes([&](std::size_t axis) { return (static_cast<float>(cell[axis]) + 0.5F) * side_[axis]; }));
+    }
+
+    auto row(simd_int3 cell) const -> std::optional<std::size_t> {
+        const auto along = [&](std::size_t axis) -> std::int32_t {
+            const auto count = static_cast<std::int32_t>(counts_[axis]);
+            return flat_[axis] ? 0 : repeats_[axis] ? ((cell[axis] % count) + count) % count : cell[axis];
+        };
+        const auto at = simd_make_int3(along(0U), along(1U), along(2U));
+        const bool within = std::ranges::all_of(std::views::indices(axes), [&](std::size_t axis) { return at[axis] >= 0 && at[axis] < static_cast<std::int32_t>(counts_[axis]); });
+        const auto part = [&](std::size_t axis) { return static_cast<std::size_t>(at[axis]); };
+        return within ? std::optional{part(0U) + (counts_[0] * (part(1U) + (counts_[1] * part(2U))))} : std::nullopt;
+    }
+
+    auto openness(simd_int3 cell) const -> float {
+        return row(cell).transform([&](std::size_t at) { return openness_.empty() ? 1.0F : openness_[at]; }).value_or(0.0F);
+    }
+
     auto openness(simd_float3 place) const -> float { return openness(cell(place)); }
 
     auto opening(simd_float3 place) const -> float {
@@ -105,23 +137,6 @@ private:
     static auto whole(simd_float3 place) -> simd_int3 {
         const auto lane = [&](std::size_t axis) { return static_cast<std::int32_t>(std::floor(place[axis])); };
         return simd_make_int3(lane(0U), lane(1U), lane(2U));
-    }
-
-    auto cell(simd_float3 place) const -> simd_int3 { return whole(place / side_); }
-
-    auto row(simd_int3 cell) const -> std::optional<std::size_t> {
-        const auto along = [&](std::size_t axis) -> std::int32_t {
-            const auto count = static_cast<std::int32_t>(counts_[axis]);
-            return flat_[axis] ? 0 : repeats_[axis] ? ((cell[axis] % count) + count) % count : cell[axis];
-        };
-        const auto at = simd_make_int3(along(0U), along(1U), along(2U));
-        const bool within = std::ranges::all_of(std::views::indices(axes), [&](std::size_t axis) { return at[axis] >= 0 && at[axis] < static_cast<std::int32_t>(counts_[axis]); });
-        const auto part = [&](std::size_t axis) { return static_cast<std::size_t>(at[axis]); };
-        return within ? std::optional{part(0U) + (counts_[0] * (part(1U) + (counts_[1] * part(2U))))} : std::nullopt;
-    }
-
-    auto openness(simd_int3 cell) const -> float {
-        return row(cell).transform([&](std::size_t at) { return openness_.empty() ? 1.0F : openness_[at]; }).value_or(0.0F);
     }
 
     simd_float3 size_;

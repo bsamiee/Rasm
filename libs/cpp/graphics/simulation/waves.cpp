@@ -18,6 +18,7 @@ namespace graphics::simulation {
 namespace {
 
 using scheduling::as_role;
+using scheduling::each_row;
 using scheduling::Plan;
 using scheduling::Record;
 using scheduling::Resource;
@@ -42,14 +43,10 @@ auto cells_crossed(const simulation_wave_step& frame) -> double {
 auto divisible(const simulation_wave_step& frame, double crossed) -> std::expected<void, scheduling_refusal> {
     constexpr auto unbounded = double{std::numeric_limits<float>::max()};
     const std::array sizes{frame.domain.size.x, frame.domain.size.y, frame.domain.size.z};
-    const auto resolved = std::ranges::fold_left(std::views::zip(std::views::iota(1U), std::span{frame.cells}, sizes),
-        std::expected<void, scheduling_refusal>{},
-        [](const std::expected<void, scheduling_refusal>& held, const auto& axis) static {
-            const auto& [row, count, size] = axis;
-            return held.and_then([&] { return within("cells", count, 1.0, +simulation_most_side, row); }).and_then([&] {
-                return within("domain.size", double{size}, double{std::numeric_limits<float>::min()}, unbounded, row);
-            });
-        });
+    const auto resolved = each_row(std::views::zip(std::span{frame.cells}, sizes), [](const auto& axis, std::uint32_t row) static {
+        const auto& [count, size] = axis;
+        return within("cells", count, 1.0, +simulation_most_side, row).and_then([&] { return within("domain.size", double{size}, double{std::numeric_limits<float>::min()}, unbounded, row); });
+    });
     return resolved.and_then([&] { return within("speed", double{frame.speed}, 0.0, unbounded); }).and_then([&] {
         return within("interval", double{frame.interval}, 0.0, crossed > 0.0 ? std::min(most_steps * stable_crossing / crossed, unbounded) : unbounded);
     });
@@ -75,7 +72,7 @@ auto planned(const simulation_wave_step& frame, const scheduling_request& reques
         // --- [START]
 
         const bool runs_on = raised == Resource::none && state.previous != Resource::none;
-        const auto start = runs_on ? state.previous : plan.run({.function = "simulation_wave_raise"}, motion, {.resources = {raised, openness}});
+        const auto start = runs_on ? state.previous : plan.run({.function = "simulation_wave_raise"}, motion, {.resources = {raised, openness}, .records = {Record{frame}}});
 
         // --- [STEPS]
 

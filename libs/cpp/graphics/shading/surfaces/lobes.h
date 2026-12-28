@@ -7,7 +7,6 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/random/hash.h"
 
 namespace shading {
 
@@ -416,68 +415,6 @@ struct Light_response {
     Value value;
 
     auto operator()(const Incidence at) const -> float3 { return value(at); }
-};
-
-struct Glints {
-    float2 place = float2(0.0F);
-    metal::float2x2 footprint = metal::float2x2(0.0F);
-    float density = 0.0F;
-    float roughness = 0.0F;
-
-    static constexpr constant float finest = 0x1p-10F;
-    static constexpr constant int orientations = 8;
-
-    auto operator()(const Microfacets facets, const float3 half_vector, const float radius) const -> float {
-        const float area = metal::abs(wedge(footprint[0], footprint[1]));
-        const auto flashing = [&] {
-            const float grain = metal::max3(2.0F * roughness * roughness, radius, finest);
-            const float cosine = half_vector.z;
-            const float chance = metal::min(facets.distribution(half_vector) * cosine * cosine * (cosine * cosine) * grain * grain, 1.0F);
-            const float expected = density * area * chance;
-            const float2 slope = half_vector.xy / (cosine * grain);
-
-            const auto counted = [&](const uint4 word, const float share) {
-                const float mean = expected * share;
-                const float empty = metal::exp(-mean);
-                const float survival = exprel(-mean, empty);
-                const float spread = metal::sqrt(3.0F * metal::fdim(survival, empty));
-                const float2 draw = unit_draws(pcg(word)).xy;
-                return float(draw.x < -expm1(-mean, empty)) * metal::fma(spread, 2.0F * draw.y - 1.0F, 1.0F) / survival;
-            };
-            const auto lattice = [&](const float3 scale, const float share) {
-                const uint heading = scale.y > 0.0F ? uint(int(scale.z) & (orientations - 1)) : 0U;
-                const float2 size = metal::exp2(scale.x) * float2(metal::exp2(scale.y), 1.0F);
-                const float4 position(place * rotation(float(heading) * M_PI_F / float(orientations)) / size - 0.5F, slope);
-                const uint4 cell = wrap_hash_cell<uint4>(metal::floor(position));
-                const uint4 salt(mixed_word(as_type<uint2>(scale.xy) ^ heading), 0U, 0U);
-                const float4 part = metal::saturate(smootherstep(metal::fract(position)));
-                const float2 upper = metal::max(part.xy, part.zw);
-                const float2 lower = metal::min(part.xy, part.zw);
-                const float2 middle(metal::min(upper.x, upper.y), metal::max(lower.x, lower.y));
-                const float4 cuts(metal::max(upper.x, upper.y), metal::max(middle.x, middle.y), metal::min(middle.x, middle.y), metal::min(lower.x, lower.y));
-                const float4 weights = cuts - float4(cuts.yzw, 0.0F);
-                return fold(Steps<4U>(), counted(cell ^ salt, share * (1.0F - cuts.x)), [&](const uint index, const float sum) {
-                    return sum + counted((cell + metal::select(uint4(0U), uint4(1U), part >= cuts[index])) ^ salt, share * weights[index]);
-                });
-            };
-
-            const float2 squares = footprint[0] * footprint[0] + footprint[1] * footprint[1];
-            const float2 lean(0.5F * (squares.x - squares.y), footprint[0].x * footprint[0].y + footprint[1].x * footprint[1].y);
-            const float longest = metal::sqrt(0.5F * (squares.x + squares.y) + metal::length(lean));
-            const float turn = metal::any(lean != 0.0F) ? 0.5F * M_1_PI_F * metal::precise::atan2(lean.y, lean.x) : 0.0F;
-            const float3 scale(metal::log2(area / longest), metal::max(metal::log2(longest * longest / area), 0.0F), turn * float(orientations));
-            const float3 below = metal::floor(scale);
-            const float3 fraction = metal::saturate(smootherstep(scale - below));
-            const float3 part(fraction.xy, below.y > 0.0F ? fraction.z : fraction.z * fraction.y);
-            const float3 cuts(metal::max3(part.x, part.y, part.z), metal::max(metal::min(part.x, part.y), metal::min(metal::max(part.x, part.y), part.z)), metal::min3(part.x, part.y, part.z));
-            const float3 weights = cuts - float3(cuts.yz, 0.0F);
-            const float total = fold(Steps<3U>(), lattice(below, 1.0F - cuts.x), [&](const uint index, const float sum) {
-                return weights[index] > 0.0F ? sum + lattice(below + float3(part >= cuts[index]), weights[index]) : sum;
-            });
-            return safe_div(total, expected, 1.0F);
-        };
-        return density > 0.0F && area > 0.0F && half_vector.z > finest ? flashing() : 1.0F;
-    }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

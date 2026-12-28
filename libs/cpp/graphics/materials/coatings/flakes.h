@@ -84,11 +84,8 @@ inline auto material_flakes::over(const Surface_state held, const Surface_locati
             &metal_surface_properties::film_ior>(
             held.surface, float4(color, 1.0F), edge, 1.0F, roughness, float(shell > 0.0F), thickness, metal::select(held.surface.film_ior, shell_ior, shell > 0.0F));
         const Dual<2> facing = sample.plane * resolved + hidden(sample.plane, resolved.value * (1.0F - resolved.value)) + at.hidden(2.0F * unresolved * tilt * tilt);
-        const float inherited = held.glint_density * (1.0F - shown);
-        const float added = unresolved / (size * size);
-        const float density = inherited + added;
-        const float width = metal::sqrt(safe_div(inherited * held.glint_roughness * held.glint_roughness + added * roughness * roughness, density));
-        return held.replaced(flake, shown, held.constituent + 1U).with<&Surface_state::height, &Surface_state::glint_density, &Surface_state::glint_roughness>(held.height + facing, density, width);
+        const auto flashing = held.flakes.mixed(shading::Flakes::of(safe_div(unresolved, shown * size * size), roughness), shown);
+        return held.replaced(flake, shown, held.constituent + 1U).with<&Surface_state::height, &Surface_state::flakes>(held.height + facing, flashing);
     };
     return cover * opacity * size * carrier.value > 0.0F ? apply_flakes() : held;
 }

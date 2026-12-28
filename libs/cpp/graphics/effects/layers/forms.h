@@ -67,7 +67,7 @@ typedef struct effect_layer_face {
 static_assert(sizeof(effect_layer_swell) == 52U && alignof(effect_layer_swell) == 4U);
 static_assert(sizeof(effect_layer_brushing) == 44U && alignof(effect_layer_brushing) == 4U);
 static_assert(sizeof(effect_layer_relief) == 12U && alignof(effect_layer_relief) == 4U);
-static_assert(sizeof(effect_layer_face) == 176U && alignof(effect_layer_face) == 8U);
+static_assert(alignof(effect_layer_face) == 8U && sizeof(effect_layer_face) == sizeof(field_pressing) + sizeof(effect_layer_swell) + sizeof(effect_layer_brushing) + sizeof(effect_layer_relief) + 4U);
 
 // --- [OUTLINES]
 

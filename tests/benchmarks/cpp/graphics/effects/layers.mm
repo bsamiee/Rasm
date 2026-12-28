@@ -110,7 +110,7 @@ auto glazed(const Page& page [[clang::lifetimebound]], const Look& look) -> effe
     body.outline.section = effect_layer_section_smooth;
     body.outline.center = {0.5F, 0.5F};
     body.outline.stretch = {1, 1};
-    body.front.pressing = {.corners = {}, .pitch = {16, 0}, .origin = {}, .turn = 0, .depth = look.rib, .fillet = 0, .crossing = 1, .alternation = 0};
+    body.front.pressing = {.corners = {}, .pitch = {16, 0}, .origin = {}, .turn = 0, .depth = look.rib, .fillet = 0, .crossing = 1, .alternation = 0, .skew = 0, .path = 0};
     body.back.pressing = body.front.pressing;
     body.back.pressing.turn = std::numbers::pi_v<float> / 2;
     body.regions = static_cast<std::uint32_t>(page.panels.size());

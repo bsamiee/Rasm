@@ -58,15 +58,15 @@ TEST_CASE_METHOD(Library, "ripples leave through open sides and stay between clo
     CHECK((left / thrown < 0.01) == (side == simulation_side_open));
 }
 
-TEST_CASE_METHOD(Library, "a surface starts from the heights it is given, and again where an edit gives others", "[native][gpu][simulation]") {
+TEST_CASE_METHOD(Library, "a surface starts from the heights it is given at any size, and again where an edit gives others", "[native][gpu][simulation]") {
     constexpr auto cells = 32UZ;
     const simulation_domain pond{.size = {.x = 1.0F, .y = 1.0F, .z = 1.0F / float{cells}}, .lower = {}, .upper = {}};
-    const auto level = [&](float height) {
-        const std::vector<float> heights(cells * cells, height);
-        return checked(gpu.texture(MTLSizeMake(cells, cells, 1U), MTLPixelFormatR32Float, MTLTextureUsageShaderRead, std::as_bytes(std::span{heights}), {.volume = true}));
+    const auto level = [&](float height, std::size_t side) {
+        const std::vector<float> heights(side * side, height);
+        return checked(gpu.texture(MTLSizeMake(side, side, 1U), MTLPixelFormatR32Float, MTLTextureUsageShaderRead, std::as_bytes(std::span{heights}), {.volume = true}));
     };
-    const auto low = level(0.25F);
-    const auto high = level(0.5F);
+    const auto low = level(0.25F, cells);
+    const auto high = level(0.5F, 3U);
     simulation_wave_scene scene{.speed = 1.0F, .raised = low};
     const World world{*this, {.frame = 1.0 / 60.0, .history = 1ULL << 26U}};
     const auto waves =

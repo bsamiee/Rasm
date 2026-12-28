@@ -39,6 +39,12 @@ static inline auto filter_slope_covariance(const device material_part& part, con
     return (part.varying >> row & 1UL) != 0UL ? gathered() : float3(0.0F);
 }
 
+static inline auto flakes_at(const device material_part& part, const float2 place, const float area) -> shading::Flakes {
+    const float4 fine = row_at(part, place, material_property_glint_density / 4U);
+    const float4 coarse = row_at(part, place, material_property_coarse_glint_density / 4U);
+    return shading::Flakes{float2(fine.x, coarse.x), float2(fine.y, coarse.y), coarse.z}.thinned(area);
+}
+
 template <uint... Property>
 static constexpr auto rows_of(const metal::integer_sequence<uint, Property...>) -> ulong {
     return (... | (1UL << (Property / 4U)));
@@ -100,7 +106,7 @@ template <uint... Row>
         .visibility = texel.visibility,
         .coat_depth = metal::fdim(texel.coat_height, texel.height),
     };
-    return shading::Lit_surface::facing(texel.surface, relief, plane, toward, {place, footprint, texel.glint_density, texel.glint_roughness});
+    return shading::Lit_surface::facing(texel.surface, relief, plane, toward, {place, footprint, flakes_of(texel)});
 }
 
 #endif

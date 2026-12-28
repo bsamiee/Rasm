@@ -120,16 +120,14 @@ inline auto material_snow::operator()(const Surface_state substrate) const -> Su
             &Surface_state::moisture,
             &Surface_state::wear,
             &Surface_state::age,
-            &Surface_state::glint_density,
-            &Surface_state::glint_roughness>(phase_mixed(seen, iced, glazed),
+            &Surface_state::flakes>(phase_mixed(seen, iced, glazed),
             mix(top, substrate.height, clear),
             top,
             1.0F - solid,
             Dual<2>(snow.moisture),
             shape.traffic.pressed.value,
             age,
-            facets / (M_PI_F * crystal * crystal),
-            metal::mix(0.05F, 0.4F, snow.moisture));
+            shading::Flakes::of(facets / (M_PI_F * crystal * crystal), metal::mix(0.05F, 0.4F, snow.moisture)));
         const Surface_state plated = crust.plates.network.active() ? fractured(crust.plates, skin, [](const Surface_state whole_crust) { return whole_crust; }) : skin;
         return covered(substrate, plated, shape_coverage(-depth, seam));
     };

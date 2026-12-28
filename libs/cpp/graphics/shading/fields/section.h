@@ -59,6 +59,8 @@ struct Drawn_section {
         float reach;
         float before;
         float after;
+
+        auto level() const -> float { return height + 0.25F * reach * (after - before); }
     };
 
     struct Piece {
@@ -111,7 +113,7 @@ struct Drawn_section {
         };
 
         const Bend seam = bend(0);
-        const float level = seam.height + 0.25F * seam.reach * (seam.after - seam.before);
+        const float level = seam.level();
         const auto rounded = [&](const Bend own) -> Piece {
             return {own.place - own.reach, 2.0F * own.reach, own.height - own.reach * own.before - level, own.before, safe_div(0.5F * (own.after - own.before), own.reach)};
         };
@@ -131,19 +133,37 @@ struct Drawn_section {
         return met.at(metal::clamp(x - met.start, 0.0F, met.length), lost);
     }
 
+    auto ending(const float x) const -> Section_moments {
+        const Piece met = walked(Piece{}, [&](const Piece held, const Piece next) { return next.start < x ? next : held; });
+        const Section_moments left = met.at(metal::clamp(x - met.start, 0.0F, met.length));
+        return corner(int(count) - 1).place < x ? with<&Section_moments::height, &Section_moments::square>(left, 0.0F, 0.0F) : left;
+    }
+
     auto over(const float x, const float from, const float to) const -> Section_moments {
         struct Crossed {
             Section_moments sum;
             Section_moments left;
+            float length = 0.0F;
         };
 
         return walked(Crossed{}, [&](const Crossed held, const Piece next) -> Crossed {
             const float ahead = next.start - x;
             const float near = metal::max(from, ahead);
             const float far = metal::min(to, ahead + next.length);
-            const Section_moments joined = ahead > from && ahead < to ? held.sum + held.left.stepped(next.at(0.0F)) : held.sum;
-            return {far > near ? joined + next.over(near - ahead, far - ahead) : joined, next.at(next.length)};
+            const Section_moments right = next.at(0.0F);
+            const bool upright = held.length + next.length <= 0.0F;
+            const Section_moments step = upright ? held.left.stepped(right) : Section_moments{.bend = right.slope - held.left.slope};
+            const Section_moments joined = ahead > from && ahead < to ? held.sum + step : held.sum;
+            return {far > near ? joined + next.over(near - ahead, far - ahead) : joined, next.at(next.length), next.length};
         }).sum;
+    }
+
+    auto levels() const -> float2 {
+        const float seam = bend(0).level();
+        return fold(Steps<field_rows_limit>(count), float2(0.0F), [&](const uint index, const float2 held) {
+            const float level = bend(int(index)).level() - seam;
+            return float2(metal::min(held.x, level), metal::max(held.y, level));
+        });
     }
 };
 
