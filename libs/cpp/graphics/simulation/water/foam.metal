@@ -141,10 +141,14 @@ struct Crest {
     const simulation_particle prior = before[index];
     const float4 draw = unit_draws(index, step.turn);
     const uint side = metal::is_null_texture(current) ? 0U : current.get_width();
+    const auto location = [&](const effect_water_window window, const float2 place) {
+        const float2 relative = (place - float2(window.center)) / window.size + 0.5F;
+        return step.bands.tile > 0.0F ? metal::fract(relative) : relative;
+    };
     const auto move = [&] {
         const float2 origin = float2(step.before.center);
         const float width = step.before.size;
-        const float2 uv = prior.ended() ? draw.xy : (float3(prior.position).xz - origin) / width + 0.5F;
+        const float2 uv = prior.ended() ? draw.xy : location(step.before, float3(prior.position).xz);
         const float4 flow = current.sample(grid_linear, float3(uv, 0.5F));
         const float4 birth = emission.sample(grid_linear, float3(uv, 0.5F));
         const float chance = (birth.x + birth.y) * width * width / float(step.foam.capacity);
@@ -179,10 +183,14 @@ struct Crest {
     };
     simulation_particle point = side > 0U && !metal::is_null_texture(emission) ? move() : simulation_particle{};
     const auto landed = [&] {
-        const float2 uv = (float3(point.position).xz - float2(step.before.center)) / step.before.size + 0.5F;
-        const float depth = current.sample(grid_linear, float3(uv, 0.5F)).w - point.position.y;
-        const uint2 cell = uint2(metal::clamp(uv * float(side), 0.0F, float(side - 1U)));
-        return (point.density > 500.0F ? depth >= -point.radius : depth <= point.radius) ? cell.x + side * cell.y : side * side;
+        const float2 place = float3(point.position).xz;
+        const float2 earlier = location(step.before, place);
+        const float2 uv = location(step.window, place);
+        const float depth = current.sample(grid_linear, float3(earlier, 0.5F)).w - point.position.y;
+        const bool inside = metal::all(earlier >= 0.0F && earlier < 1.0F && uv >= 0.0F && uv < 1.0F);
+        const bool touches = point.density > 500.0F ? depth >= -point.radius : depth <= point.radius;
+        const uint2 cell = uint2(metal::saturate(uv) * float(side));
+        return inside && touches ? cell.x + side * cell.y : side * side;
     };
     const uint hit = point.ended() ? side * side : landed();
     point.life = hit < side * side ? 0.0F : point.life;
