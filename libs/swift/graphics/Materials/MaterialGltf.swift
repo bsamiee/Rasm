@@ -236,7 +236,7 @@ private struct GltfAsset {
         let wraps = [domain.across, domain.down].map { mode in JSONValue.integer(mode.names.gltf) }
         let bytes = JSONValue.integer(Int128(buffer.count))
         let whole: [String: JSONValue] = isPacked ? ["byteLength": bytes] : ["byteLength": bytes, "uri": link("\(name).bin")]
-        let buffers: [String: JSONValue] = buffer.isEmpty ? [:] : ["bufferViews": .array(buffer.views), "buffers": .array([.object(whole)])]
+        let buffers: [String: JSONValue] = buffer.count == 0 ? [:] : ["bufferViews": .array(buffer.views), "buffers": .array([.object(whole)])]
         let textures: [String: JSONValue] =
             order.isEmpty
             ? [:]
@@ -249,7 +249,7 @@ private struct GltfAsset {
         let encoder = JSONEncoder()
         encoder.outputFormatting = isPacked ? [.sortedKeys, .withoutEscapingSlashes] : [.sortedKeys, .withoutEscapingSlashes, .prettyPrinted]
         let text = try RenderingError.bridging(as: RenderingError.unwritten) { try encoder.encode(JSONValue.object(document)) }
-        let binary = isPacked || buffer.isEmpty ? file : "\(name).bin"
+        let binary = isPacked || buffer.count == 0 ? file : "\(name).bin"
         let opened = try [binary: Data()].merging([file: isPacked ? Self.head(text, before: buffer.count) : text]) { _, latest in latest }
         try RenderingError.bridging(as: RenderingError.unwritten) {
             try opened.forEach { name, data in try data.write(to: folder.appending(component: name)) }

@@ -41,7 +41,7 @@ struct WindowHUDSurfacesTests {
             }
         }
         expectNoDifference(arcs.count, 1)
-        #expect(try abs(#require(arcs.first) - middle) < 1e-9)
+        #expect(try abs(#require(arcs.first.flatMap(\.self)) - middle) < 1e-9)
     }
 
     @Test(

@@ -155,7 +155,7 @@ internal import simd
         writing: [effect_sky_role: Pass.Plan.Resource] = [:], encoding: shading_color_encoding = shading_color_encoding(), following stream: Pass.Plan.Stream? = nil,
         opening open: (FieldPicture, (any MTLDevice)?) throws(RenderingError) -> Pass.Plan.Resource = { picture, device throws(RenderingError) in .texture(try picture.texture(on: device)) }
     ) throws(RenderingError) -> Pass.Plan {
-        try RenderingError.require(aurora == nil || (given[.aurora]) != nil, .requiredInput)
+        try RenderingError.require(aurora == nil || given[.aurora, default: nil] != nil, .requiredInput)
         let device = writing.values.firstNonNil { made in made.texture?.device }
         func held(_ picture: FieldPicture?) throws(RenderingError) -> Pass.Plan.Resource? { try picture.map { picture throws(RenderingError) in try open(picture, device) } }
         var named = SkyTextures(bound: clouds?.textures ?? [])

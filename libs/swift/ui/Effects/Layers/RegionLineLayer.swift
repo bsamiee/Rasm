@@ -127,7 +127,7 @@ private struct RegionStrand: Equatable, Sendable {
         let middle = CGPoint(x: region.midX, y: region.midY)
         let way = cyclesPerSecond < 0 ? -wave.drift : wave.drift
         let start = wave.drift * line.phase - wave.offset
-        let play = { (keyPath: String, value: Any?, layer: CALayer) in
+        let animate = { (keyPath: String, value: Any?, layer: CALayer) in
             let motion = CABasicAnimation(keyPath: keyPath)
             motion.byValue = value
             play(value == nil ? nil : motion, on: layer, at: drawing.frameRate, since: epoch)
@@ -137,11 +137,11 @@ private struct RegionStrand: Equatable, Sendable {
             let (paint, motion) = (CALayer(framed: bounds, scale: drawing.scale), CAKeyframeAnimation(keyPath: #keyPath(CALayer.backgroundColor)))
             let colors = colors(from: start, by: way)
             (paint.backgroundColor, motion.values) = (colors[0], colors)
-            self.play(motion, on: paint, at: drawing.frameRate, since: epoch)
+            play(motion, on: paint, at: drawing.frameRate, since: epoch)
             return paint
         case .turning:
             let cone = CAGradientLayer(around: middle, over: bounds, colors: colors(from: start, by: wave.turns.x))
-            play("transform.rotation.z", -2 * Double.pi * Double(way / wave.turns.x), cone)
+            animate("transform.rotation.z", -2 * Double.pi * Double(way / wave.turns.x), cone)
             return cone
         case .sweeping:
             let (waves, heading) = (abs(wave.turns.z), CGVector(dx: CGFloat(wave.heading.x), dy: CGFloat(wave.heading.y)))
@@ -156,7 +156,7 @@ private struct RegionStrand: Equatable, Sendable {
             sheet.endPoint = CGPoint(x: 0.5 + heading.dx / 2, y: 0.5 + heading.dy / 2)
             (sheet.bounds, sheet.position) = (CGRect(x: 0, y: 0, width: length, height: length), CGPoint(x: side / 2, y: side / 2))
             let shift = -side * CGFloat(way / wave.turns.z)
-            play(#keyPath(CALayer.position), NSValue(point: CGPoint(x: heading.dx * shift, y: heading.dy * shift)), sheet)
+            animate(#keyPath(CALayer.position), NSValue(point: CGPoint(x: heading.dx * shift, y: heading.dy * shift)), sheet)
             (stretched.bounds, stretched.position) = (CGRect(x: 0, y: 0, width: side, height: side), middle)
             (stretched.transform, stretched.sublayers) = (CATransform3DMakeScale(region.width / side, region.height / side, 1), [sheet])
             return stretched
@@ -174,7 +174,7 @@ private struct RegionStrand: Equatable, Sendable {
                 let dashes: [Double] = [stretch.length * turn, (1 - stretch.length) * turn]
                 band.lineDashPattern = isDashed ? dashes.map { length in NSNumber(value: length) } : nil
                 band.lineDashPhase = CGFloat((from - stretch.start) * turn)
-                play(#keyPath(CAShapeLayer.lineDashPhase), isDashed ? laps * length : nil, band)
+                animate(#keyPath(CAShapeLayer.lineDashPhase), isDashed ? laps * length : nil, band)
                 return band
             }
             paint.mask = lit

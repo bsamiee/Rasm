@@ -124,7 +124,7 @@ public import Rendering
     public func design(of match: Match) throws(RenderingError) -> MaterialDesign? {
         let directory: URL? =
             switch match.origin {
-            case .entry(let index): directories.dropFirst(index).first
+            case .entry(let index): directories.dropFirst(index).first.flatMap(\.self)
             case .look, .chain: nil
             }
         return try match.design.map { text throws(RenderingError) in try MaterialDesign(text, in: library, relativeTo: directory) }

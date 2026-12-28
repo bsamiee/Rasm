@@ -151,7 +151,7 @@ public struct RecordLayout: Equatable, Sendable {
         let placed = members.map { member -> (name: String, offset: Int, content: Content) in
             let numbers = member.scalar.map { scalar in Content.numbers(scalar, count: member.lanes, stating: member.parameter) }
             let entry: Content = numbers ?? .scalars(.opaque, width: member.stride, stating: member.parameter)
-            return (name: member.parameter.name, offset: member.offset, content: member.isEmpty ? entry : .array(entry, count: member.count, stride: member.stride))
+            return (name: member.parameter.name, offset: member.offset, content: member.count == 0 ? entry : .array(entry, count: member.count, stride: member.stride))
         }
         self.init(stride: stride, isRecord: true, Content.members(placed).fields())
     }

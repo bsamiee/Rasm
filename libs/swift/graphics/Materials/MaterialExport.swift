@@ -104,7 +104,7 @@ extension MaterialBake {
                 values.lazy.filter { value in simd_reduce_max(simd_abs(value)) < .greatestFiniteMagnitude }.reduce(into: MeasuredPicture.Bounds()) { held, value in held.take(value) }
             }.merging(bounds) { one, other in one.joined(other) }
         }
-        return bounds.filter { _, bounds in !bounds.isEmpty }
+        return bounds.filter { _, bounds in bounds.count > 0 }
     }
 
     func findings() async throws(RenderingError) -> MaterialFindings {

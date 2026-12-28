@@ -145,7 +145,7 @@ public struct TextTransition: InlineSurfaceEffect, TextRenderer, UnkeptEffect {
                 return Letter(slices: pieces.map(\.slice), shown: first.shown, line: line(around: frame, rank: first.rank, pixel: pixel))
             }
         }
-        let played = (settled ? nil : picture).map { picture in
+        let resolved = (settled ? nil : picture).map { picture in
             played(
                 picture, over: letters.map(\.line), in: EffectFrame(size: .zero, context: EffectContext(resolving: context.environment, authoredColors: picture.authoredColors, time: Double(elapsed))))
         }
@@ -154,7 +154,7 @@ public struct TextTransition: InlineSurfaceEffect, TextRenderer, UnkeptEffect {
             switch letter.shown {
             case 0: ()
             case 1: letter.slices.forEach { slice in context.draw(slice) }
-            default: draw(letter, look: look, played: played, pixel: Float(pixel), in: context)
+            default: draw(letter, look: look, played: resolved, pixel: Float(pixel), in: context)
             }
         }
     }
@@ -178,8 +178,8 @@ public struct TextTransition: InlineSurfaceEffect, TextRenderer, UnkeptEffect {
         let look = frame.budget.prefersTransitionCrossfade ? .fade : profile
         let within = 0..<Float(axis == .vertical ? frame.bounds.width : frame.bounds.height)
         let seen = lines.map { line in Line(span: line.span.clamped(to: within), slots: line.slots) }
-        let played = look.change.picture.map { picture in played(picture, over: seen, in: frame) }
-        let (shader, reach) = shader(of: seen, alone: false, look: look, played: played, from: .boundingRect, pixel: Float(frame.context.pixelLength))
+        let resolved = look.change.picture.map { picture in played(picture, over: seen, in: frame) }
+        let (shader, reach) = shader(of: seen, alone: false, look: look, played: resolved, from: .boundingRect, pixel: Float(frame.context.pixelLength))
         return seen.isEmpty ? .disabled : .layer(shader, maxSampleOffset: reach)
     }
 

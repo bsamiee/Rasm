@@ -285,7 +285,7 @@ extension MaterialDesign {
                 }
                 return rows.isEmpty ? nil : Dictionary(rows) { first, _ in first }
             }.first
-            return named.map { rows in (0...(rows.keys.max() ?? 0)).map { row in rows[row] } } ?? []
+            return named.map { rows in (0...(rows.keys.max() ?? 0)).map { row in rows[row, default: nil] } } ?? []
         }
 
         @unsafe fileprivate init?(_ node: material_node, at index: Int, isField: Bool, of design: MaterialDesign) {
