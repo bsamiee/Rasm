@@ -435,18 +435,18 @@ public sealed record CameraView(CameraPose Pose, FrustumWindow Window, Size Pixe
     private static IO<Seq<Guid>> Written(RhinoDoc doc, ViewportSet viewports, Func<ViewportRef, IO<CameraView>> camera, Option<Redraw> redraw, bool record)
         => Viewports.Edit(doc, viewports, row =>
             from view in camera(row)
-            from placed in IO.lift(() => view.Fitted(doc, row).Bind(fitted => fitted.Placed(doc, row, record)))
+            from placed in IO.lift(() => view.Fitted(doc, row).Bind(fitted => fitted.Placed(row, record)))
             from drawn in when(redraw.IsNone, IO.lift(row.View.Redraw)).As()
             select placed, redraw.IfNone(static () => new Redraw.Silent()));
 
     internal Fin<CameraView> Fitted(RhinoDoc doc, ViewportRef row) => In(Viewports.Units(doc, row.Viewport)).Sized(row.Viewport.Size);
 
-    internal unsafe Fin<Unit> Placed(RhinoDoc doc, ViewportRef row, bool record)
+    internal unsafe Fin<Unit> Placed(ViewportRef row, bool record)
         => Fault.Unless(!row.ProjectionLocked, RhinoReason.Declined, row.Viewport.Id).Bind(_ => {
             using ViewportInfo projection = new(row.Viewport);
             return Projected(projection)
                 .Bind(_ => row.View is not RhinoPageView && Native.Available
-                    ? HostNative.rhino_viewport_camera_set(doc.RuntimeSerialNumber, row.Viewport.Id, (ON_Viewport*)Interop.NativeNonConstPointer(projection), record).ToFin(row.Viewport.Id, unit)
+                    ? row.Write(new() { projection = (ON_Viewport*)Interop.NativeNonConstPointer(projection), records_projection = record }, projection)
                     : CameraPose.Applied(row.Viewport, projection, record))
                 .Map(_ => Blur.Iter(blur => Focus(row.Viewport, blur)));
         });

@@ -267,15 +267,12 @@ public static class NamedViews {
                 Clipping: ViewportClipping.Linked(doc, row))),
             (row, state) => Restored(doc, row, state.Copy, state.Size, state.Clipping));
 
-    private static IO<Unit> Restored(RhinoDoc doc, ViewportRef row, RhinoViewport copy, Option<Size> size, HashSet<Guid> planes)
+    private static unsafe IO<Unit> Restored(RhinoDoc doc, ViewportRef row, RhinoViewport copy, Option<Size> size, HashSet<Guid> planes)
         => Calls.Each(Seq(
             size.Traverse(held => unless(row.Viewport.Size == held, IO.lift(() => Viewports.Resize(row.View, held))).As()).As().Map(unit),
-            IO.lift(() => Native.Available ? RestoreState(row, copy) : RestoreManaged(row.Viewport, copy)),
+            IO.lift(() => row.Pending.IsNone && Native.Available
+                ? row.Write(new() { state = (CRhinoViewport*)Interop.NativeNonConstPointer(copy) }, copy) : RestoreManaged(row.Viewport, copy)),
             ViewportClipping.Restore(doc, row, planes))).Map(unit);
-
-    private static unsafe Fin<Unit> RestoreState(ViewportRef row, RhinoViewport copy)
-        => Native.Value<Unit>(row.Target, _ => HostNative.rhino_viewport_state_restore(
-            (CRhinoViewport*)Interop.NativeNonConstPointer(row.Viewport), (CRhinoViewport*)Interop.NativeNonConstPointer(copy)), row.Viewport, copy);
 
     private static Fin<Unit> RestoreManaged(RhinoViewport viewport, RhinoViewport copy) {
         using ViewInfo view = new(copy);

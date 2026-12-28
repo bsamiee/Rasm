@@ -62,6 +62,10 @@ public sealed class ViewportRef : IDisposable {
 
     public bool ProjectionLocked => Viewport.LockedProjection || Detail.Exists(static detail => detail.DetailGeometry is { IsProjectionLocked: true });
 
+    internal unsafe Fin<Unit> Write(rhino_viewport_edit edit, object held)
+        => Native.Value<Unit>(Target, _ => Native.Sent<rhino_viewport_edit, rhino_status>(edit,
+            stated => HostNative.rhino_viewport_edit_apply(View.Document.RuntimeSerialNumber, Id, stated)), held);
+
     public IO<Unit> Commit => Pending.Traverse(static detail => Calls.Accepted(detail.CommitViewportChanges)).As().Map(static _ => unit).OnMainThread;
 
     public void Dispose() => Viewport.Dispose();

@@ -282,7 +282,7 @@ public sealed class MotionHandle {
         => when(_move.Shown is not null && before.Head.Bind(static leg => leg.Share) != after.Head.Bind(static leg => leg.Share),
             after.Head.Traverse(leg => _move.Shown?.Invoke(leg.At) ?? unitIO).As().Map(unit)).As().Map(_ => after);
 
-    private IO<Unit> Written(ViewportRef row, CameraView camera) => IO.lift(() => camera.Placed(_document, row, record: false)) >> row.Commit;
+    private IO<Unit> Written(ViewportRef row, CameraView camera) => IO.lift(() => camera.Placed(row, record: false)) >> row.Commit;
 
     private IO<Seq<Leg>> Drawn(Seq<Leg> before, IO<Seq<Leg>> body)
         => Unrecorded(before, _move.Drawing.Match(
