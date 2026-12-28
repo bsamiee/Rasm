@@ -24,31 +24,6 @@ public delegate rhino_status NativeRegistration(rhino_session* session, void* co
 
 public delegate T SentEntry<TValue, out T>(TValue* value) where TValue : unmanaged;
 
-internal static unsafe class NativeSession {
-    public static Fin<NativeResource> Open(Guid product)
-        => OperatingSystem.IsMacOS()
-            ? Try.lift(() => {
-                rhino_session* opened = null;
-                rhino_status status = SessionNative.rhino_session_open(product, &opened);
-                NativeResource held = new((nint)opened, static address => SessionNative.rhino_session_close((rhino_session*)address));
-                return status.ToFin(product, held).MapFail(error => Calls.Disposed(Seq(held)).Return(error));
-            }).Run().MapFail(static error => error.ToException() is TypeInitializationException { InnerException: { } cause } ? Error.New(cause) : error)
-            : Fault.Of(RhinoReason.Unsupported, product);
-
-    extension(NativeResource session) {
-        public Fin<T> Invoke<T>(object subject, SessionEntry<T> entry) where T : unmanaged {
-            try {
-                return session.Retained(address => {
-                    T value = default;
-                    return entry((rhino_session*)address, &value).ToFin(subject, value);
-                });
-            } catch (ObjectDisposedException) when (session.IsClosed) {
-                return Fault.Of(RhinoReason.Missing, subject);
-            }
-        }
-    }
-}
-
 public sealed unsafe class RowReceiver<T> : IDisposable {
     internal delegate Fin<T> Reading(void* rows, int count, Func<int, Fin<Option<GeometryBase>>> take);
 
@@ -100,6 +75,31 @@ public sealed unsafe class RowReceiver<T> : IDisposable {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+internal static unsafe class NativeSession {
+    internal static Fin<NativeResource> Open(Guid product)
+        => OperatingSystem.IsMacOS()
+            ? Try.lift(() => {
+                rhino_session* opened = null;
+                rhino_status status = SessionNative.rhino_session_open(product, &opened);
+                NativeResource held = new((nint)opened, static address => SessionNative.rhino_session_close((rhino_session*)address));
+                return status.ToFin(product, held).MapFail(error => Calls.Disposed(Seq(held)).Return(error));
+            }).Run().MapFail(static error => error.ToException() is TypeInitializationException { InnerException: { } cause } ? Error.New(cause) : error)
+            : Fault.Of(RhinoReason.Unsupported, product);
+
+    extension(NativeResource session) {
+        internal Fin<T> Invoke<T>(object subject, SessionEntry<T> entry) where T : unmanaged {
+            try {
+                return session.Retained(address => {
+                    T value = default;
+                    return entry((rhino_session*)address, &value).ToFin(subject, value);
+                });
+            } catch (ObjectDisposedException) when (session.IsClosed) {
+                return Fault.Of(RhinoReason.Missing, subject);
+            }
+        }
+    }
+}
 
 public static unsafe class Native {
     // --- [HOST_ACCESSORS]

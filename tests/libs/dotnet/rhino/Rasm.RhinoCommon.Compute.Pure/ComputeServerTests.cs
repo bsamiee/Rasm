@@ -15,6 +15,12 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Compute.Pure.Tests;
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+public static class WallFunctions {
+    public static double Offset(double distance) => distance;
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class ComputeServerTests {
@@ -44,7 +50,7 @@ public sealed class ComputeServerTests {
             "/Rhino/Geometry/Intersect/Intersection/CurveBrep-Curve_Brep_Double_CurveArray_Point3dArray", 3);
         await SentAsync(ComputeCall.Of<Mesh>(() => stored.As<Mesh>().Flip(true, true, true)), "/Rhino/Geometry/Mesh/Flip-Mesh_Bool_Bool_Bool", 4);
         await SentAsync(ComputeCall.Of<double>("/walls/offset", 1, 2d), "/walls/offset", 2);
-        await SentAsync(ComputeCall.Of(() => WallFunctions.Offset(0.2d)), "/Rasm/RhinoCommon/Documents/Pure/Tests/Compute/WallFunctions/Offset-Double", 1);
+        await SentAsync(ComputeCall.Of(() => WallFunctions.Offset(0.2d)), $"/{typeof(WallFunctions).FullName?.Replace('.', '/')}/{nameof(WallFunctions.Offset)}-Double", 1);
         await SentAsync(ComputeCall.Of(() => WallFunctions.Offset(0.2d), "office.walls"), "/office/walls/Offset-Double", 1);
 
         static async Task SentAsync<T>(ComputeCall<T> call, string route, int arguments) where T : notnull {
@@ -356,8 +362,4 @@ public sealed class ComputeServerTests {
             return new HttpResponseMessage(HttpStatusCode.OK);
         }
     }
-}
-
-public static class WallFunctions {
-    public static double Offset(double distance) => distance;
 }
