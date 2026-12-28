@@ -135,7 +135,7 @@ auto finite(std::span<const Texel> texels) -> bool {
 auto formed(const benchmark::State&) -> Work {
     return {
         .planner = reinterpret_cast<scheduling_planner>(imaging_structure_plan),
-        .record = std::make_shared<const Imaging_structure>(Imaging_structure{.deviation = 2.0F, .faint = 0.01F}),
+        .record = std::make_shared<const imaging_structure>(imaging_structure{.deviation = 2.0F, .faint = 0.01F}),
         .picture = imaging_structure_role_form,
         .given = {{.role = imaging_structure_role_picture, .texel = folds}},
         .holds = finite
@@ -147,14 +147,17 @@ auto followed(bool parted) {
         constexpr auto border = 64U;
         const auto side = [](std::uint32_t x) static { return x / border % 2U; };
         const auto width = extent_of(state).width;
-        std::vector<Given> given{{.role = imaging_stripes_role_picture, .texel = folds}};
+        std::vector<Given> given{{.role = imaging_stripes_role_form, .texel = [](std::uint32_t x, std::uint32_t y) static {
+                                      const auto angle = 1.2F * std::sin(0.03F * static_cast<float>(x)) + 0.8F * std::sin(0.021F * static_cast<float>(y));
+                                      return texel_of(std::sin(angle) * std::sin(angle), -std::sin(angle) * std::cos(angle), std::cos(angle) * std::cos(angle));
+                                  }}};
         given.resize(parted ? 2U : 1U, {.role = imaging_stripes_role_outlines, .texel = [=](std::uint32_t x, std::uint32_t) {
                                             const bool leaves = side(x) != side(std::min(x + 1U, width - 1U)) || (x > 0U && side(x) != side(x - 1U));
                                             return texel_of(leaves && side(x) == 1U ? 1.0F : 0.0F, leaves && side(x) == 0U ? 1.0F : 0.0F, 0.0F);
                                         }});
         return {
             .planner = reinterpret_cast<scheduling_planner>(imaging_stripes_plan),
-            .record = std::make_shared<const Imaging_stripes>(Imaging_stripes{
+            .record = std::make_shared<const imaging_stripe_field>(imaging_stripe_field{
                 .rows =
                     {.spacing = 4.0F,
                         .pitch = 1.0F,
@@ -170,7 +173,6 @@ auto followed(bool parted) {
                         .slack = 0.0F,
                         .interval = 0.0F,
                         .level = 0U},
-                .structure = {.deviation = 2.0F, .faint = 0.01F},
                 .motion = {}
             }),
             .picture = imaging_stripes_role_stripes,

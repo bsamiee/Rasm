@@ -3,11 +3,11 @@
 #include "graphics/shading/motion.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "structure_tensor.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/strokes.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/textures.h"
+#include "structure_tensor.h"
 #else
 #include "graphics/scheduling/plan.h"
 
@@ -22,10 +22,8 @@ enum { stripes_constant_stage, stripes_rounds = 2 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Imaging_stripes_role : uint32_t {
-    imaging_stripes_role_picture MEANING("Picture or normal map whose form the rows follow"),
-    imaging_stripes_role_strokes MEANING("Drawn directions in red and green, 0 where nothing is drawn. Rows follow them before the picture, the farther the longer the vectors are"),
-    imaging_stripes_role_form MEANING("Directions as imaging_structure_spread writes them, held in place of the picture and the strokes"),
+typedef enum __attribute__((enum_extensibility(closed))) imaging_stripes_role : uint32_t {
+    imaging_stripes_role_form MEANING("Directions the rows follow, as imaging_structure_plan measures them. Straight rows where absent"),
     imaging_stripes_role_tone MEANING("Picture whose darkness moves rows and marks closer"),
     imaging_stripes_role_outlines MEANING("Red on the near side of an outline and green on its far side, as the outlines kernels write them, and both on a drawn line. No row passes"),
     imaging_stripes_role_motion MEANING("Motion that carries the rows of the frame before"),
@@ -35,7 +33,7 @@ typedef enum Imaging_stripes_role : uint32_t {
     imaging_stripes_role_waves MEANING(
         "Rows a texel to the right and down, marks a texel along the row, and in alpha the trust in the direction, plus 2, 4, 8 and 16 where an outline lies on the way to "
         "the right, left, lower and upper texel")
-} Imaging_stripes_role;
+} imaging_stripes_role;
 
 typedef enum Stripes_stage : uint32_t {
     stripes_stage_descent MEANING("Phases of one level from the level above, or the first texel of all where none is bound"),
@@ -63,20 +61,39 @@ typedef struct Stripes {
     uint32_t level MEANING("Halvings of the picture this pass solves");
 } Stripes;
 
-typedef struct Imaging_stripes {
-    Stripes rows MEANING("Its spacing is in pixels of the finished picture");
-    Imaging_structure structure MEANING("How directions are measured from the picture and the strokes");
+typedef struct imaging_stripe_field {
+    Stripes rows MEANING("Its spacing is in pixels of the picture");
     motion_field motion;
-} Imaging_stripes;
+} imaging_stripe_field;
 
 static_assert(sizeof(Stripes) == 72U && alignof(Stripes) == 4U);
-static_assert(sizeof(Imaging_stripes) == 112U && alignof(Imaging_stripes) == 4U);
+static_assert(sizeof(imaging_stripe_field) == 104U && alignof(imaging_stripe_field) == 4U);
 
 #ifndef __METAL_VERSION__
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wold-style-cast"
+
+MEANING("Texels a side of the solved pictures takes, where rows crowd at most so many times closer than their spacing in pixels")
+
+static inline uint32_t imaging_stripes_side(const uint32_t side, const float spacing, const float closest) {
+    const float texels = closest > 1.6F ? 2.5F * closest : 4.0F;
+    const float scaled = __builtin_ceilf((texels < spacing ? texels / spacing : 1.0F) * (float)side);
+    return scaled > 1.0F ? (uint32_t)scaled : 1U;
+}
+
+MEANING("Times closer than their spacing the rows crowd in the darkest places")
+
+static inline float imaging_stripes_crowded(const Stripes rows) {
+    const float closer = __builtin_powf(rows.middle, -rows.crowding.x);
+    return closer < 1.0F ? 1.0F : closer > rows.reach ? rows.reach : closer;
+}
+
+#pragma clang diagnostic pop
+
 [[gnu::nothrow]] size_t imaging_stripes_plan(
-    const Imaging_stripes* _Nonnull stripes, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+    const imaging_stripe_field* _Nonnull field, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus
 }

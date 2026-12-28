@@ -66,7 +66,7 @@ constant uint structure_source = is_function_constant_defined(stated_source) ? s
 [[kernel]] void imaging_structure_gather(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> finer [[texture(1)]],
     metal::texture2d<float, metal::access::read> outlines [[texture(2)]],
-    constant Imaging_structure_level& record [[buffer(0)]]) {
+    constant imaging_structure_level& record [[buffer(0)]]) {
     const uint2 position = grid_position();
     const Outline_marks marks{outlines};
     const Halved_grid own{uint2(record.width, record.height), record.level};
@@ -85,7 +85,7 @@ constant uint structure_source = is_function_constant_defined(stated_source) ? s
     metal::texture2d<float, metal::access::read> coarser [[texture(2)]],
     metal::texture2d<float, metal::access::read> outlines [[texture(3)]],
     metal::texture2d<float, metal::access::read> under [[texture(4)]],
-    constant Imaging_structure_level& record [[buffer(0)]]) {
+    constant imaging_structure_level& record [[buffer(0)]]) {
     const uint2 position = grid_position();
     const Outline_marks marks{outlines};
     const Halved_grid grid{uint2(record.width, record.height), record.level};

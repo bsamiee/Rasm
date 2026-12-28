@@ -28,7 +28,7 @@ struct Form_guide {
 inline auto form(scheduling::Plan& plan,
     std::initializer_list<Form_guide> guides,
     const scheduling_resource& content,
-    const Imaging_structure& structure,
+    const imaging_structure& structure,
     scheduling::Resource outlines = scheduling::Resource::none) -> scheduling::Resource {
     const auto levels = std::views::indices(static_cast<std::uint32_t>(std::bit_width(std::max({content.extent[0], content.extent[1], 1U}) - 1U)));
     const auto leveled = [&](std::uint32_t level) {
@@ -36,7 +36,7 @@ inline auto form(scheduling::Plan& plan,
         return scheduling::plane(content.format, side(content.extent[0]), side(content.extent[1]));
     };
     const auto staged = [&](const char* function, std::uint32_t level, const scheduling_resource& output, std::vector<scheduling::Resource> read) {
-        const Imaging_structure_level record{.structure = structure, .level = level, .width = content.extent[0], .height = content.extent[1]};
+        const imaging_structure_level record{.structure = structure, .level = level, .width = content.extent[0], .height = content.extent[1]};
         return plan.run({.function = function}, output, {.resources = std::move(read), .records = {scheduling::Record{record}}});
     };
     const auto shown = [](const Form_guide& guide) static { return guide.picture != scheduling::Resource::none; };
@@ -55,7 +55,7 @@ inline auto form(scheduling::Plan& plan,
 }
 
 inline auto form(scheduling::Plan& plan, std::initializer_list<Form_guide> guides, const scheduling_resource& content, float deviation) -> scheduling::Resource {
-    return form(plan, guides, content, Imaging_structure{.deviation = deviation, .faint = 0.01F});
+    return form(plan, guides, content, imaging_structure{.deviation = deviation, .faint = 0.01F});
 }
 
 }
