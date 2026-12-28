@@ -24,11 +24,9 @@ using Catch::Matchers::WithinRel;
 
 namespace {
 
-constexpr metal_varying_parameters whole{.coverage = {}, .value = 1, .least = 1};
-
 auto overcast() -> effect_cloud_deck {
     return {
-        .places = {.cover = whole, .growth = whole, .lift = {.coverage = {}, .value = 0, .least = 1}, .water = whole, .refinement = whole, .within = {}, .center = {}, .extent = 1.0e9F},
+        .places = {.site = {.cover = 1, .growth = 1, .lift = 0, .water = 1, .refinement = 1}, .tallest = 1, .extent = 1.0e9F},
         .sheet = {.base = 1000, .depth = 1000, .cell = 2000, .cells = effect_cloud_cells_closed, .coverage = 1, .roll = 1, .wavelength = 1000, .pouch = 1000},
         .edge = {.turbulence = 200, .protrusion = 0.2F, .roughness = 1, .interface = 10, .stretch = 1},
         .matter = {.condensate = 1, .water = 1.0e-3F, .diameter = 14.0e-6F, .freezing = 20000, .glaciation = 1000, .crystal = 60.0e-6F},
