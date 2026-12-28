@@ -18,7 +18,7 @@ public struct ColorCube: Equatable, Sendable {
     public let minimum: SIMD3<Float>
     public let maximum: SIMD3<Float>
     public let interpolation: imaging_lut_interpolation
-    internal let table: ColorTable
+    let table: ColorTable
 
     public init(size: Int, samples: [SIMD3<Float>], minimum: SIMD3<Float> = .zero, maximum: SIMD3<Float> = .one, interpolation: imaging_lut_interpolation = .tetrahedral) throws(RenderingError) {
         let isCube = size > 0 && samples.count / size / size == size && samples.count.isMultiple(of: size * size)

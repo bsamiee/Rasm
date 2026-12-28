@@ -2,7 +2,7 @@ public import ImagingLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
 
-// --- [KEYS] ----------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension imaging_peak_key {
     public func plan(of picture: any MTLTexture, into matte: any MTLTexture) -> Pass.Plan {

@@ -215,6 +215,21 @@ public final class FrameInterpolator: Sendable {
     public func reset() { stream.reset() }
 }
 
+// --- [UPSCALING]
+
+extension TemporalUpscaler {
+    public func passes(
+        _ frame: Frame, from camera: Camera, after previous: Camera? = nil, identifiers: (any MTLTexture)? = nil, moved objects: [reconstruction_object_motion] = []
+    ) throws(RenderingError) -> [Pass] {
+        let (isReversed, isWhole) = (camera.order == .reversed, frame.motionScale == .one)
+        try RenderingError.require(!frame.motionIncludesJitter && isWhole && frame.depthReversed == isReversed, .parameters)
+        let view = try reconstruction_frame_motion(camera, after: previous, covering: frame.motion, jitter: frame.jitter)
+        let results: [reconstruction_history_role: (any MTLTexture)?] = [.motion: frame.motion, .reactive: frame.reactiveMask]
+        let moved = reconstruction_frame_history.live.plan(seeing: view, reading: [.depth: frame.depth, .identifiers: identifiers], moved: objects, writing: results.compactMapValues(\.self))
+        return [.plan(moved), .upscale(frame, using: self)]
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [NATIVE_RECORDS]
@@ -364,21 +379,6 @@ extension reconstruction_frame_motion {
         let (area, width, height) = (SIMD4(Float(origin.x), Float(origin.y), Float(size.x), Float(size.y)), UInt32(clamping: size.x), UInt32(clamping: size.y))
         let earlier = shading_camera_view(camera: previous, depth: current.depth, jitter: .zero)
         return Self(current: shading_camera_part(current, area, width, height), previous: shading_camera_part(earlier, area, width, height).camera, objects: objects)
-    }
-}
-
-// --- [UPSCALING]
-
-extension TemporalUpscaler {
-    public func passes(
-        _ frame: Frame, from camera: Camera, after previous: Camera? = nil, identifiers: (any MTLTexture)? = nil, moved objects: [reconstruction_object_motion] = []
-    ) throws(RenderingError) -> [Pass] {
-        let (isReversed, isWhole) = (camera.order == .reversed, frame.motionScale == .one)
-        try RenderingError.require(!frame.motionIncludesJitter && isWhole && frame.depthReversed == isReversed, .parameters)
-        let view = try reconstruction_frame_motion(camera, after: previous, covering: frame.motion, jitter: frame.jitter)
-        let results: [reconstruction_history_role: (any MTLTexture)?] = [.motion: frame.motion, .reactive: frame.reactiveMask]
-        let moved = reconstruction_frame_history.live.plan(seeing: view, reading: [.depth: frame.depth, .identifiers: identifiers], moved: objects, writing: results.compactMapValues(\.self))
-        return [.plan(moved), .upscale(frame, using: self)]
     }
 }
 

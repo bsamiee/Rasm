@@ -66,8 +66,6 @@ public struct ImageWarp: FieldFollower, Sendable {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 // --- [MAPS]
 
 extension ImageWarp.Map {
@@ -100,50 +98,6 @@ extension ImageWarp.Map {
         stated.map = Self.stated(Record.kind, share: share, across: across, down: down)
         self.init(stated, members, reads: [plane])
     }
-}
-
-extension imaging_warp_homography: WarpRecord { public static var kind: imaging_warp_map_kind { .homography } }
-extension imaging_warp_lens: WarpRecord { public static var kind: imaging_warp_map_kind { .lens } }
-extension imaging_warp_picture: WarpPicture { public static var kind: imaging_warp_map_kind { .picture } }
-extension imaging_warp_motion: WarpPicture { public static var kind: imaging_warp_map_kind { .motion } }
-extension imaging_warp_polar: WarpRecord { public static var kind: imaging_warp_map_kind { .polar } }
-extension imaging_warp_waves: WarpRecord { public static var kind: imaging_warp_map_kind { .waves } }
-extension imaging_warp_turbulence: WarpRecord { public static var kind: imaging_warp_map_kind { .turbulence } }
-extension imaging_warp_edges: WarpRecord { public static var kind: imaging_warp_map_kind { .edges } }
-extension imaging_warp_ripple: WarpRow { public static var kind: imaging_warp_map_kind { .ripples } }
-extension imaging_warp_pole: WarpRow { public static var kind: imaging_warp_map_kind { .poles } }
-extension imaging_warp_stroke: WarpRow { public static var kind: imaging_warp_map_kind { .strokes } }
-extension imaging_warp_face: WarpRow { public static var kind: imaging_warp_map_kind { .faces } }
-
-extension imaging_warp_sampling {
-    public init(
-        _ sampling: shading_texture_filter, across: shading_texture_wrap = .clamp, down: shading_texture_wrap = .clamp, taps: UInt32 = 64, shutter: imaging_shutter = .init(), moments: UInt32 = 1,
-        time: Float = 0
-    ) {
-        self.init()
-        (self.sampling, self.reach, self.overshoot, self.across, self.down) = (sampling, 3, 0.75, across, down)
-        (self.share, self.axis, self.fringe_power) = (1, SIMD2(0.5, 0.5), 2)
-        (self.taps, self.shutter, self.moments, self.frames, self.time) = (taps, shutter, moments, 1, time)
-    }
-}
-
-extension imaging_warp_picture {
-    public init(
-        _ reading: imaging_warp_reading, gain: packed_float4x4 = .identity, farthest: SIMD2<Float> = .zero, sampling: shading_texture_filter = .linear, carried: Float = 0, shift: SIMD2<Float> = .zero
-    ) { self.init(map: .init(), reading: reading, plane: .init(handle: 0), gain: gain, farthest: farthest, sampling: sampling, reach: 3, carried: carried, shift: shift, reserved: 0) }
-
-    public static func refraction(depth: SIMD2<Float>, refractiveIndex: Float = 1.5, carried: Float = 0) -> Self {
-        let ways = depth * (1 - 1 / refractiveIndex)
-        return Self(.slopes, gain: .moving(by: ways), carried: carried)
-    }
-}
-
-extension shading_sample_region { fileprivate var size: SIMD2<Float> { SIMD2(Float(right - left), Float(bottom - top)) } }
-
-extension packed_float4x4 {
-    public static var identity: Self { Self(rows: (SIMD4(1, 0, 0, 0), SIMD4(0, 1, 0, 0), SIMD4(0, 0, 1, 0), SIMD4(0, 0, 0, 1))) }
-
-    public static func moving(by ways: SIMD2<Float>) -> Self { Self(rows: (SIMD4(ways.x, 0, 0, 0), SIMD4(0, ways.y, 0, 0), .zero, SIMD4(0, 0, 0, 1))) }
 }
 
 // --- [ENCODING]
@@ -236,6 +190,52 @@ extension ImageWarp {
             }
         }
     }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension imaging_warp_homography: WarpRecord { public static var kind: imaging_warp_map_kind { .homography } }
+extension imaging_warp_lens: WarpRecord { public static var kind: imaging_warp_map_kind { .lens } }
+extension imaging_warp_picture: WarpPicture { public static var kind: imaging_warp_map_kind { .picture } }
+extension imaging_warp_motion: WarpPicture { public static var kind: imaging_warp_map_kind { .motion } }
+extension imaging_warp_polar: WarpRecord { public static var kind: imaging_warp_map_kind { .polar } }
+extension imaging_warp_waves: WarpRecord { public static var kind: imaging_warp_map_kind { .waves } }
+extension imaging_warp_turbulence: WarpRecord { public static var kind: imaging_warp_map_kind { .turbulence } }
+extension imaging_warp_edges: WarpRecord { public static var kind: imaging_warp_map_kind { .edges } }
+extension imaging_warp_ripple: WarpRow { public static var kind: imaging_warp_map_kind { .ripples } }
+extension imaging_warp_pole: WarpRow { public static var kind: imaging_warp_map_kind { .poles } }
+extension imaging_warp_stroke: WarpRow { public static var kind: imaging_warp_map_kind { .strokes } }
+extension imaging_warp_face: WarpRow { public static var kind: imaging_warp_map_kind { .faces } }
+
+extension imaging_warp_sampling {
+    public init(
+        _ sampling: shading_texture_filter, across: shading_texture_wrap = .clamp, down: shading_texture_wrap = .clamp, taps: UInt32 = 64, shutter: imaging_shutter = .init(), moments: UInt32 = 1,
+        time: Float = 0
+    ) {
+        self.init()
+        (self.sampling, self.reach, self.overshoot, self.across, self.down) = (sampling, 3, 0.75, across, down)
+        (self.share, self.axis, self.fringe_power) = (1, SIMD2(0.5, 0.5), 2)
+        (self.taps, self.shutter, self.moments, self.frames, self.time) = (taps, shutter, moments, 1, time)
+    }
+}
+
+extension imaging_warp_picture {
+    public init(
+        _ reading: imaging_warp_reading, gain: packed_float4x4 = .identity, farthest: SIMD2<Float> = .zero, sampling: shading_texture_filter = .linear, carried: Float = 0, shift: SIMD2<Float> = .zero
+    ) { self.init(map: .init(), reading: reading, plane: .init(handle: 0), gain: gain, farthest: farthest, sampling: sampling, reach: 3, carried: carried, shift: shift, reserved: 0) }
+
+    public static func refraction(depth: SIMD2<Float>, refractiveIndex: Float = 1.5, carried: Float = 0) -> Self {
+        let ways = depth * (1 - 1 / refractiveIndex)
+        return Self(.slopes, gain: .moving(by: ways), carried: carried)
+    }
+}
+
+extension shading_sample_region { fileprivate var size: SIMD2<Float> { SIMD2(Float(right - left), Float(bottom - top)) } }
+
+extension packed_float4x4 {
+    public static var identity: Self { Self(rows: (SIMD4(1, 0, 0, 0), SIMD4(0, 1, 0, 0), SIMD4(0, 0, 1, 0), SIMD4(0, 0, 0, 1))) }
+
+    public static func moving(by ways: SIMD2<Float>) -> Self { Self(rows: (SIMD4(ways.x, 0, 0, 0), SIMD4(0, ways.y, 0, 0), .zero, SIMD4(0, 0, 0, 1))) }
 }
 
 // --- [STROKES]

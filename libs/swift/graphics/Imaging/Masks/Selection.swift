@@ -48,7 +48,7 @@ extension Field {
 // --- [PLANS]
 
 extension Field {
-    internal func chain(
+    func chain(
         on canvas: imaging_canvas, over target: any MTLTexture, made: (any PictureSource) throws(RenderingError) -> any MTLTexture
     ) throws(RenderingError) -> (record: LoweredRecord, pictures: [any MTLTexture]) {
         try AuthoredRecord(UInt32.zero, [.field(self, at: \.self)]).chain(on: canvas, over: target, types: .keys, made: made)
@@ -56,7 +56,7 @@ extension Field {
 }
 
 extension AuthoredRecord {
-    internal func chain(
+    func chain(
         on canvas: imaging_canvas, over target: any MTLTexture, types: FieldTypes = .shared, made: (any PictureSource) throws(RenderingError) -> any MTLTexture
     ) throws(RenderingError) -> (record: LoweredRecord, pictures: [any MTLTexture]) {
         let extent = canvas.extent.min() > 0 ? canvas.extent : SIMD2(Float(target.width), Float(target.height))

@@ -383,7 +383,7 @@ public enum ImageSource: Hashable, Sendable {
     }
 }
 
-// --- [FRAMES] --------------------------------------------------------------------------
+// --- [FRAMES]
 
 private struct SourceFrame {
     let source: CGImageSource

@@ -6,10 +6,12 @@ internal import Rendering
 public import ShadingLayout
 public import simd
 
-// --- [LIGHT] ---------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [LIGHT]
 
 extension packed_float3 {
-    internal static let luminance = Self(Gamut.sRGB.luminanceWeights)
+    static let luminance = Self(Gamut.sRGB.luminanceWeights)
 
     public init(oklab color: PerceptualColor) { self.init(SIMD3<Float>(color.oklab)) }
 }
@@ -25,7 +27,7 @@ extension shading_color_gamut {
     }
 }
 
-// --- [GRADING] -------------------------------------------------------------------------
+// --- [GRADING]
 
 extension imaging_affine {
     public init(_ matrix: simd_double3x3, offset: SIMD3<Float> = .zero) {
@@ -45,7 +47,7 @@ extension imaging_affine {
 }
 
 extension imaging_cube {
-    internal init(size: Int, minimum: SIMD3<Float>, maximum: SIMD3<Float>, interpolation: imaging_lut_interpolation, keptTone: Float, keptColor: Float, isExtended: Bool) {
+    init(size: Int, minimum: SIMD3<Float>, maximum: SIMD3<Float>, interpolation: imaging_lut_interpolation, keptTone: Float, keptColor: Float, isExtended: Bool) {
         self.init(
             interpolation: interpolation, size: UInt32(size), domain_minimum: .init(minimum), domain_maximum: .init(maximum), lattice: .init(), volume: .init(), kept_tone: keptTone,
             kept_color: keptColor, extended: isExtended ? 1 : 0, reserved: 0)
@@ -70,7 +72,7 @@ extension imaging_photoreceptor {
         intensity: 0, has_contrast: 0, contrast: 0, light: 0, chromatic: 0, luminance: .luminance, log_mean: .init(), log_maximum: .init(), log_minimum: .init(), mean_color: .init())
 }
 
-// --- [TRANSFERS] -----------------------------------------------------------------------
+// --- [TRANSFERS]
 
 extension shading_log_curve {
     public init(log2Slope: Float, logSideOffset: Float, linearSideSlope: Float = 1, linearSideOffset: Float = 0, below knee: Float? = nil) {
@@ -116,7 +118,7 @@ extension shading_transfer {
     }
 }
 
-// --- [OVERLAYS] ------------------------------------------------------------------------
+// --- [OVERLAYS]
 
 extension imaging_difference_settings {
     public static let standard = Self(reference: .init(), reach: .init(), gain: 1, low: 0, high: 0, floor: 0, midpoint: 0.5, alpha_base: 1, alpha_limit: 1, alpha_slope: 0, scaled: 0, pad: 0)

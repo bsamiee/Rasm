@@ -47,6 +47,37 @@ public import ShadingLayout
     public var sheet: imaging_contour_sheet = .init(paper: .zero)
 }
 
+extension ImageContours {
+    public func plan(
+        into drawing: any MTLTexture, made: (any PictureSource) throws(RenderingError) -> any MTLTexture = { _ throws(RenderingError) in throw .unmet(.requiredInput) }
+    ) throws(RenderingError) -> Pass.Plan {
+        let chains = try strokes.map { stroke throws(RenderingError) in try AuthoredRecord(stroke.line, stroke.members).chain(on: sheet.canvas, over: drawing, made: made) }
+        let marks = strokes.flatMap(\.marks)
+        let pictures = marks.map(\.guide) + chains.flatMap(\.pictures)
+        try RenderingError.requireDisjoint(pictures, from: drawing)
+        let read = pictures.enumerated().compactMap { index, texture in
+            imaging_contour_role(rawValue: imaging_contour_role.guide.rawValue + UInt32(index)).map { role in (role, Pass.Plan.Resource?.some(.texture(texture))) }
+        }
+        let reading = Dictionary(uniqueKeysWithValues: read).merging([.depth: depth.map { .texture($0) }, .under: under.map { .texture($0) }]) { _, own in own }
+        let fields = chains.map { chain in chain.record.chain }
+        let (lines, counts, guides, sheet) = (strokes.map(\.line), strokes.map { stroke in UInt32(stroke.marks.count) }, marks.map(\.record), sheet)
+        return Pass.Plan(reading: reading, writing: [.drawing: .texture(drawing)], library: .imaging) { request, storage, size, refusal in
+            let arena = RecordArena()
+            defer { withExtendedLifetime(arena) {} }
+            let rows = unsafe lines.indices.map { index in
+                unsafe imaging_contour_stroke(line: lines[index], marks: counts[index], fields: fields[index].isEmpty ? nil : UnsafeRawPointer(arena.copy(fields[index])))
+            }
+            return rows.withUnsafeBufferPointer { rows in
+                guides.withUnsafeBufferPointer { guides in
+                    let contours = unsafe imaging_contours(
+                        strokes: rows.baseAddress.unsafelyUnwrapped, stroke_count: rows.count, marks: guides.baseAddress.unsafelyUnwrapped, mark_count: guides.count, sheet: sheet)
+                    return withUnsafePointer(to: contours) { contours in unsafe imaging_contours_plan(contours, request, storage, size, refusal) }
+                }
+            }
+        }
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension imaging_edge_trace {
@@ -85,35 +116,4 @@ extension imaging_contour_sheet {
         paper: SIMD4<Float>, kept: Float = 1, widest: Float = 0, lens: shading_camera_lens = .init(), canvas: imaging_canvas = .pixels, from origin: shading_kernel_origin = .init(),
         in whole: shading_kernel_origin = .init()
     ) { self.init(lens: lens, canvas: canvas, paper: .init(x: paper.x * paper.w, y: paper.y * paper.w, z: paper.z * paper.w, w: paper.w), kept: kept, widest: widest, origin: origin, whole: whole) }
-}
-
-extension ImageContours {
-    public func plan(
-        into drawing: any MTLTexture, made: (any PictureSource) throws(RenderingError) -> any MTLTexture = { _ throws(RenderingError) in throw .unmet(.requiredInput) }
-    ) throws(RenderingError) -> Pass.Plan {
-        let chains = try strokes.map { stroke throws(RenderingError) in try AuthoredRecord(stroke.line, stroke.members).chain(on: sheet.canvas, over: drawing, made: made) }
-        let marks = strokes.flatMap(\.marks)
-        let pictures = marks.map(\.guide) + chains.flatMap(\.pictures)
-        try RenderingError.requireDisjoint(pictures, from: drawing)
-        let read = pictures.enumerated().compactMap { index, texture in
-            imaging_contour_role(rawValue: imaging_contour_role.guide.rawValue + UInt32(index)).map { role in (role, Pass.Plan.Resource?.some(.texture(texture))) }
-        }
-        let reading = Dictionary(uniqueKeysWithValues: read).merging([.depth: depth.map { .texture($0) }, .under: under.map { .texture($0) }]) { _, own in own }
-        let fields = chains.map { chain in chain.record.chain }
-        let (lines, counts, guides, sheet) = (strokes.map(\.line), strokes.map { stroke in UInt32(stroke.marks.count) }, marks.map(\.record), sheet)
-        return Pass.Plan(reading: reading, writing: [.drawing: .texture(drawing)], library: .imaging) { request, storage, size, refusal in
-            let arena = RecordArena()
-            defer { withExtendedLifetime(arena) {} }
-            let rows = unsafe lines.indices.map { index in
-                unsafe imaging_contour_stroke(line: lines[index], marks: counts[index], fields: fields[index].isEmpty ? nil : UnsafeRawPointer(arena.copy(fields[index])))
-            }
-            return rows.withUnsafeBufferPointer { rows in
-                guides.withUnsafeBufferPointer { guides in
-                    let contours = unsafe imaging_contours(
-                        strokes: rows.baseAddress.unsafelyUnwrapped, stroke_count: rows.count, marks: guides.baseAddress.unsafelyUnwrapped, mark_count: guides.count, sheet: sheet)
-                    return withUnsafePointer(to: contours) { contours in unsafe imaging_contours_plan(contours, request, storage, size, refusal) }
-                }
-            }
-        }
-    }
 }

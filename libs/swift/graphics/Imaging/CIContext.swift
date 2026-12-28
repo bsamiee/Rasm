@@ -29,7 +29,9 @@ enum ImagingContextCache {
     }
 }
 
-// --- [SIZES] ---------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [SIZES]
 
 extension CGSize {
     package func fittedPixels(longestSide: Int) throws(RenderingError) -> (width: Int, height: Int) {
@@ -70,7 +72,7 @@ extension CIImage {
     }
 }
 
-// --- [RENDERING] -----------------------------------------------------------------------
+// --- [RENDERING]
 
 extension CIContext {
     func samples<Sample: BitwiseCopyable & Sendable>(

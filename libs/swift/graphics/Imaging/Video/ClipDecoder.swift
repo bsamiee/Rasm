@@ -249,13 +249,13 @@ struct ClipSamples {
     func cancel() { reader.cancelReading() }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension ClipDecoder: Hashable {
     public static func == (left: ClipDecoder, right: ClipDecoder) -> Bool { left === right }
 
     public nonisolated func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension AVURLAsset { func shownVideoTrack() async throws(any Error) -> AVAssetTrack? { try await loadTracks(withMediaType: .video).async.first { track in try await track.load(.isEnabled) } } }
 

@@ -179,8 +179,6 @@ public final class RasterCache<Key: Hashable & Sendable, Raster: Sendable>: Memo
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension RasterCache where Raster == CGImage {
     public convenience init<C: Clock<Duration>>(_ limits: Limits = Limits(), clock: C = ContinuousClock()) { self.init(limits, clock: clock) { image in image.bytesPerRow * image.height } }
 }

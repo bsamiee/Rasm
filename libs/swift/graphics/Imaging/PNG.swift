@@ -93,6 +93,8 @@ public actor PNGWriter {
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 extension Data {
     fileprivate static func chunk(_ type: String, _ content: Data) -> Data {
         let body = Data(type.utf8) + content

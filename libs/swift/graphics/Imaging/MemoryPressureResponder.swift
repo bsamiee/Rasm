@@ -25,8 +25,6 @@ public protocol MemoryPressureResponder: AnyObject, Sendable {
     @discardableResult func applyMemoryPressure(_ level: MemoryPressure) async -> Released
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension MemoryPressureResponder {
     public func observeSystemPressure() { observePressure(MemoryPressure.levels().filter { level in level > .normal }) }
 

@@ -174,8 +174,6 @@ public import ShadingLayout
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 // --- [PRESSES]
 
 extension ImagePrint {
@@ -205,6 +203,8 @@ extension ImagePrint.Sheet {
             marks: listed(sheet.marks.first, sheet.marks.count))
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 @unsafe private func listed<Row>(_ first: UnsafePointer<Row>?, _ count: UInt32) -> [Row] { unsafe Array(UnsafeBufferPointer(start: first, count: first == nil ? 0 : Int(count))) }
 

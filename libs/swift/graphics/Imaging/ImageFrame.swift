@@ -13,8 +13,6 @@ public import ShadingLayout
 
 public protocol PictureSequence: Sendable { func picture(at time: Duration, eye: ImageFrame.Eye?) async throws(RenderingError) -> ImageTexture }
 
-extension ImageTexture: PictureSequence { public func picture(at _: Duration, eye _: ImageFrame.Eye?) -> Self { self } }
-
 public struct ImageFrame: Sendable {
     public enum Eye: Int, CaseIterable, Sendable {
         case left
@@ -50,6 +48,8 @@ public struct ImageFrame: Sendable {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension ImageTexture: PictureSequence { public func picture(at _: Duration, eye _: ImageFrame.Eye?) -> Self { self } }
 
 extension ImagingQueue {
     // --- [PICTURES]

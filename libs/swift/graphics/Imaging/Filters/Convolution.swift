@@ -30,8 +30,6 @@ public import ShadingLayout
     public var down: shading_texture_wrap = .clamp
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension ImageCorrelation {
     public func plan(of picture: any MTLTexture, into answer: any MTLTexture) -> Pass.Plan {
         let (records, weights) = (filters.map(\.record), filters.flatMap(\.weights))
@@ -48,6 +46,8 @@ extension ImageCorrelation {
         }
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension imaging_detail {
     public init(isDenoised: Bool = false) { self.init(denoised: isDenoised ? 1 : 0, origin: .init(), whole: .init()) }

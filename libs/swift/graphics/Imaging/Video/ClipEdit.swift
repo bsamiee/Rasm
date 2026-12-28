@@ -135,7 +135,7 @@ public struct ClipEdit: ExpressibleByArrayLiteral, Hashable, PictureSequence {
     public init(_ clip: ClipDecoder, ending: Ending = .loop) { self.init([ClipCut(clip)], ending: ending) }
 }
 
-// --- [DOCUMENTS] -----------------------------------------------------------------------
+// --- [DOCUMENTS]
 
 extension ClipSpeed: Codable {
     public init(from decoder: any Decoder) throws(any Error) {
@@ -192,10 +192,6 @@ extension ClipEdit: Codable {
         self.init(try stated.decode(forKey: .cuts), ending: try stated.decode(forKey: .ending, default: .loop))
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension imaging_flow: @retroactive Hashable { public func hash(into hasher: inout Hasher) { withUnsafeBytes(of: self) { bytes in unsafe hasher.combine(bytes: bytes) } } }
 
 // --- [CUTS]
 
@@ -309,6 +305,10 @@ extension ClipEdit {
         }
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension imaging_flow: @retroactive Hashable { public func hash(into hasher: inout Hasher) { withUnsafeBytes(of: self) { bytes in unsafe hasher.combine(bytes: bytes) } } }
 
 // --- [EXPORT]
 

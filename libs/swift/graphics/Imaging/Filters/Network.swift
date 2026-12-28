@@ -14,24 +14,6 @@ public import Rendering
     public var layers: [Layer]
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension imaging_neural_layer {
-    public static func products(
-        of guides: Int, into targets: Int, width: Int = 32, hidden: Int, side: Int = 3, negativeSlope slope: Float = 0, spacing: Float = 1, narrowing: Float = 0, widening: Float = 0, kept: Float = 0
-    ) -> Self {
-        Self(
-            guides: UInt32(clamping: guides), targets: UInt32(clamping: targets), weighs: 0, width: UInt32(clamping: width), hidden: UInt32(clamping: hidden), side: UInt32(clamping: side),
-            slope: slope, spacing: spacing, narrowing: narrowing, widening: widening, kept: kept)
-    }
-
-    public var weighingNeighborhood: Self {
-        var weighing = self
-        (weighing.weighs, weighing.targets) = (1, 1)
-        return weighing
-    }
-}
-
 extension ImageNetwork {
     public func plan(from guides: [any MTLTexture], into targets: [any MTLTexture]) -> Pass.Plan { plan(reading: Self.roles(.guide, guides), writing: Self.roles(.target, targets), grade: nil) }
 
@@ -60,5 +42,23 @@ extension ImageNetwork {
                 }
             }
         }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension imaging_neural_layer {
+    public static func products(
+        of guides: Int, into targets: Int, width: Int = 32, hidden: Int, side: Int = 3, negativeSlope slope: Float = 0, spacing: Float = 1, narrowing: Float = 0, widening: Float = 0, kept: Float = 0
+    ) -> Self {
+        Self(
+            guides: UInt32(clamping: guides), targets: UInt32(clamping: targets), weighs: 0, width: UInt32(clamping: width), hidden: UInt32(clamping: hidden), side: UInt32(clamping: side),
+            slope: slope, spacing: spacing, narrowing: narrowing, widening: widening, kept: kept)
+    }
+
+    public var weighingNeighborhood: Self {
+        var weighing = self
+        (weighing.weighs, weighing.targets) = (1, 1)
+        return weighing
     }
 }

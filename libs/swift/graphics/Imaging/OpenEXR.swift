@@ -48,8 +48,6 @@ internal import zlib
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension OpenEXR {
     public func write(to url: URL, linesAtOnce: Int = 256, _ values: (Range<Int>) async throws(RenderingError) -> [[SIMD4<Float>]]) async throws(RenderingError) {
         let planes = planes
@@ -126,6 +124,8 @@ extension OpenEXR {
         return Data(joining: [words([20_000_630, hasLongNames ? 0x402 : 2])] + parts + [Data([0])])
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension [UInt8] {
     fileprivate func packed() throws(RenderingError) -> Self {

@@ -18,13 +18,13 @@ public struct ImageColorTable: Sendable {
     }
 }
 
+extension ImageKernel { public static var library: Pass.Library { .imaging } }
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ShaderBundle { public static let imaging = Self(.module, digest: shaderInterfaceDigest) }
 
 extension Pass.Library { public static var imaging: Self { .bundle(.imaging) } }
-
-extension ImageKernel { public static var library: Pass.Library { .imaging } }
 
 extension RawRepresentable<UInt32> where Self: Hashable {
     package func numbering<Value>(_ values: [Value], limit: Int = .max) throws(RenderingError) -> [Self: Value] {

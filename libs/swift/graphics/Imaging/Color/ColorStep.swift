@@ -16,8 +16,8 @@ internal import simd
 public struct ColorTable: Equatable, Sendable {
     public static let empty = Self(width: 0, texels: [])
 
-    internal let width: Int
-    internal let texels: [SIMD4<Float>]
+    let width: Int
+    let texels: [SIMD4<Float>]
 
     public init(_ rows: [[SIMD4<Float>]]) {
         let width = rows.lazy.map(\.count).max() ?? 0
@@ -33,7 +33,7 @@ public struct ColorTable: Equatable, Sendable {
         }
     }
 
-    internal init(width: Int, texels: [SIMD4<Float>]) { (self.width, self.texels) = (width, texels) }
+    init(width: Int, texels: [SIMD4<Float>]) { (self.width, self.texels) = (width, texels) }
 
     private init(width: Int, bytes: Data) {
         let count = bytes.count / MemoryLayout<SIMD4<Float>>.stride
@@ -64,7 +64,7 @@ public struct ColorTable: Equatable, Sendable {
 public protocol ColorStepRecord: ColorRecord, NativeRecord {}
 
 public struct ColorStep: Equatable, Sendable {
-    internal let code: imaging_color_step_code
+    let code: imaging_color_step_code
     private let body: AuthoredRecord
     private let space: imaging_working_space
     private var mix: Varying = 1
@@ -97,8 +97,6 @@ public struct ColorStep: Equatable, Sendable {
         return AuthoredRecord(imaging_color_step(stride: UInt32(stride), code: code, space: space, kept: Float(1 - mix.value)), kept).followed(by: body)
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [LIGHT]
 
@@ -360,7 +358,7 @@ extension ColorStep {
     ) -> Self { Self(imaging_threshold_matte(at: threshold, softness: softness, foreground: foreground, background: background), members) }
 }
 
-// --- [DOCUMENTS] -----------------------------------------------------------------------
+// --- [DOCUMENTS]
 
 extension ColorTable: Codable {
     private enum CodingKeys: CodingKey { case width, texels }
@@ -449,7 +447,9 @@ extension ColorStep: Codable {
     }
 }
 
-// --- [RECORDS] -------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [RECORDS]
 
 extension imaging_affine: ColorStepRecord, @retroactive Decodable, @retroactive Encodable, @retroactive Equatable { public static let code = imaging_color_step_code.affine }
 extension imaging_range: ColorStepRecord { public static let code = imaging_color_step_code.range }
@@ -485,7 +485,7 @@ extension imaging_channels: ColorStepRecord, @retroactive Decodable, @retroactiv
 extension imaging_film: ColorStepRecord { public static let code = imaging_color_step_code.film }
 extension imaging_vignette: ColorStepRecord { public static let code = imaging_color_step_code.vignette }
 
-// --- [VALUES] --------------------------------------------------------------------------
+// --- [VALUES]
 
 extension imaging_threshold_matte {
     package init(at threshold: Float, softness: Float, foreground: PerceptualColor, background: PerceptualColor) {
@@ -495,4 +495,4 @@ extension imaging_threshold_matte {
     }
 }
 
-extension imaging_color_step_code { internal var function: String { unsafe String(cString: imaging_color_step_name(self)) } }
+extension imaging_color_step_code { var function: String { unsafe String(cString: imaging_color_step_name(self)) } }

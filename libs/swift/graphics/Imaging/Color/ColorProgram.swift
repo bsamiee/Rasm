@@ -23,7 +23,7 @@ public struct ImageColorStep: Sendable {
     fileprivate let reads: [(offset: Int, texture: any MTLTexture)]
     fileprivate let refusals: [RenderingError.Refusal]
 
-    internal init<Record: BitwiseCopyable>(
+    init<Record: BitwiseCopyable>(
         _ code: imaging_color_step_code, _ record: Record, rows: RecordRows = RecordRows(), reading held: [(PartialKeyPath<Record>, (any MTLTexture)?)] = [], in space: imaging_working_space = .stored
     ) {
         let authored = AuthoredRecord(record).followed(by: rows)
@@ -85,8 +85,6 @@ public struct ImageColorProgram: Sendable {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension ImageColorStep {
     public static let premultiply = Self(.premultiplied, ())
     public static let unpremultiply = Self(.unpremultiplied, ())
@@ -111,10 +109,10 @@ extension ImageColorStep {
 
     public static func halftone(_ screens: ImagePrint.Screens, corner: SIMD2<Float>? = nil) -> Self { screens.step(at: corner) }
 
-    internal static func stored(as color: imaging_present_color) -> Self { Self(.present_step, color) }
+    static func stored(as color: imaging_present_color) -> Self { Self(.present_step, color) }
 }
 
-// --- [RECORDS]
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension imaging_photoreceptor: ColorRecord { public static let code = imaging_color_step_code.photoreceptor }
 extension imaging_matte: ColorRecord { public static let code = imaging_color_step_code.matte }
