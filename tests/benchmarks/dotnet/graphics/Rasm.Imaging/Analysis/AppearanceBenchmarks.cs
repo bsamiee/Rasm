@@ -48,7 +48,7 @@ public class AppearanceSearchBenchmarks {
     [GlobalSetup(Target = nameof(Rank))]
     public void PreparePresets() {
         PixelExtent extent = Plates.Extent(PictureSize.Proxy480);
-        PixelContent.Colors content = new(AlphaConvention.Opaque, ColorEncoding.Linear(Gamut.StandardRgb));
+        PixelContent.Colors content = new(AlphaConvention.Opaque, ColorEncoding.LinearSrgb);
         Seq<PictureAppearance> looks = toSeq(Range(0, 25)).Map(at => PictureAppearance.Measured(
             Plates.Hdr(extent, content, at + 1, sample => sample * new Vector4(0.2f + 0.03f * at, 0.9f - 0.03f * at, 0.5f, 1f)),
             PictureRegion.Of(new RectangleF(8f * at, 4f * at, 400f, 300f)).ThrowIfFail() with { Width = Some(UnitsNet.Length.FromMeters(0.5d + 0.1d * at)) }).ThrowIfFail()).Strict();

@@ -15,7 +15,7 @@ namespace Rasm.Imaging.Tests.Files;
 
 [Collection<ImageProbeGroup>]
 public sealed class TiffTests(ImageProbeFixture probe, Fixtures fixtures) {
-    private static readonly PixelContent.Colors s_linear = new(AlphaConvention.Opaque, ColorEncoding.Linear(Gamut.StandardRgb));
+    private static readonly PixelContent.Colors s_linear = new(AlphaConvention.Opaque, ColorEncoding.LinearSrgb);
 
     // --- [SAMPLES]
 

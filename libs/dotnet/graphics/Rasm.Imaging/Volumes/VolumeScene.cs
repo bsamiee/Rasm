@@ -95,7 +95,6 @@ public sealed record VolumeMask(LampMask Mask) : IDomains<VolumeMask> {
 public sealed record VolumeScene : IEffect<VolumeScene> {
     private const int MostShades = 8;
 
-    private static readonly ColorEncoding s_light = ColorEncoding.Linear(Gamut.StandardRgb);
     private static readonly VolumeView s_daylit = VolumeView.Standard with { Sky = new DomeLight { Above = new Vector3(0.25f, 0.3f, 0.38f), Below = new Vector3(0.08f) } };
 
     public static VolumeScene Default { get; } = Bank(Volume.Fog);
@@ -109,13 +108,10 @@ public sealed record VolumeScene : IEffect<VolumeScene> {
     public static VolumeScene Lighter { get; } = Burning(Volume.Candle with { Flame = Flame.Lighter, Fire = Fire.Gas, Rise = 0.35f, Turnover = 0.5f }, 5_000d);
     public static VolumeScene GasJet { get; } = Burning(Volume.GasJet with { Rise = 0.5f, Turnover = 0.5f }, 150d);
 
-    [MaxLength(64)]
     public Seq<Volume> Volumes { get; init; }
 
-    [MaxLength(64)]
     public Seq<EffectLamp> Lamps { get; init; }
 
-    [MaxLength(8)]
     public Seq<VolumeMask> Masks { get; init; }
 
     public bool Shadows { get; init; } = true;
@@ -146,9 +142,9 @@ public sealed record VolumeScene : IEffect<VolumeScene> {
         => from given in Given(context.Supply.Volumes.Count)
            from embers in Volumes.Exists(static volume => volume.Form is VolumeForm.Sprites) ? context.Supply.Embers.ToFin(Fault.Of(ImagingReason.Missing, nameof(Volume.Embers))).Map(Some) : Option<Func<VolumeScene, Picture, EffectContext, Fin<Picture>>>.None
            from drawn in embers.Match(
-               Some: draw => draw(this, input.Converted(context.Encoding, s_light), context with { Camera = camera }),
+               Some: draw => draw(this, input.Converted(context.Encoding, ColorEncoding.LinearSrgb), context with { Camera = camera }),
                None: () => Lit(input, camera, depth, context).Map(lit => context.Generated(lit)))
-           select drawn.Converted(s_light, context.Encoding);
+           select drawn.Converted(ColorEncoding.LinearSrgb, context.Encoding);
 
     public Fin<Seq<Option<Picture>>> Pictured(Func<string, Fin<Picture>> file) => Masks.Traverse(mask => mask.Picture.Traverse(file).As()).As();
 
@@ -161,8 +157,8 @@ public sealed record VolumeScene : IEffect<VolumeScene> {
         => Volumes.Bind(static volume => volume.Grids).Find(number => number < 1 || number > volumes).Match<Fin<Unit>>(Some: static number => Fault.Of(ImagingReason.Missing, (nameof(Volume), number)), None: static () => unit);
 
     private Fin<VolumePicture> Lit(Picture input, Camera camera, Option<Picture> depth, EffectContext context)
-        => Pictured(file => context.Image(file).Map(static frame => Picture.Of(frame, s_light))).Map(masks => new VolumePicture(this, camera, Clock.At(context).Time.TotalSeconds, context.Stream) {
-            Scene = Some(input.Converted(context.Encoding, s_light)), Depth = depth, Grids = context.Supply.Volumes, Masks = masks, Shades = Shaded(context.Sights),
+        => Pictured(file => context.Image(file).Map(static frame => Picture.Of(frame, ColorEncoding.LinearSrgb))).Map(masks => new VolumePicture(this, camera, Clock.At(context).Time.TotalSeconds, context.Stream) {
+            Scene = Some(input.Converted(context.Encoding, ColorEncoding.LinearSrgb)), Depth = depth, Grids = context.Supply.Volumes, Masks = masks, Shades = Shaded(context.Sights),
         });
 
     private static VolumeScene Burning(Volume flame, double white) => new() { Volumes = [flame], White = UnitsNet.Luminance.FromCandelasPerSquareMeter(white) };

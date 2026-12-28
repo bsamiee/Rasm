@@ -14,8 +14,6 @@ namespace Rasm.Imaging.Skies;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record GroundWeather : IEffect<GroundWeather> {
-    private static readonly ColorEncoding s_light = ColorEncoding.Linear(Gamut.StandardRgb);
-
     public static GroundWeather Default { get; } = new();
     public static GroundWeather Downpour { get; } = new() { Storm = WeatherStorm.Downpour };
     public static GroundWeather Drying { get; } = new() { Start = NodaTime.Duration.FromHours(1) };
@@ -58,12 +56,12 @@ public sealed record GroundWeather : IEffect<GroundWeather> {
            select reach | place.IfNone(new EffectReach(0));
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => context.Mirrored(s_light).Bind(whole => Settled(input, context, whole)).Map(ground => Some<EffectResult>(context.Generated(ground).Converted(s_light, context.Encoding)));
+        => context.Mirrored(ColorEncoding.LinearSrgb).Bind(whole => Settled(input, context, whole)).Map(ground => Some<EffectResult>(context.Generated(ground).Converted(ColorEncoding.LinearSrgb, context.Encoding)));
 
     private Fin<GroundWeatherView> Settled(Picture input, EffectContext context, (Option<Picture> Light, Option<Picture> Depth) whole)
         => from camera in context.View
            from cover in Cover.Traverse(held => held.Plane(input, context)).As()
-           select new GroundWeatherView(this, input.Converted(context.Encoding, s_light), camera, (Start + Clock.At(context).Time).TotalSeconds) {
+           select new GroundWeatherView(this, input.Converted(context.Encoding, ColorEncoding.LinearSrgb), camera, (Start + Clock.At(context).Time).TotalSeconds) {
                Depth = context.Guide(PlaneRole.Depth), SunlightShare = context.Above.Map(sky => context.Sunlight(sky, Level)), Cover = cover.Flatten(), Surroundings = context.Surroundings, Window = context.Window,
                Whole = whole.Light, WholeDepth = whole.Depth, Shelter = Sights(context).Choose(context.Sights.Find).Head,
            };

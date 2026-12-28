@@ -37,7 +37,7 @@ public static class CoreImageFrames {
 
     extension(PixelFrame frame) {
         public IO<CIImage> ToCoreImage()
-            => from space in AppleColorSpaces.Of(frame.Content.Encoding.IfNone(ColorEncoding.Linear(Gamut.StandardRgb)))
+            => from space in AppleColorSpaces.Of(frame.Content.Encoding.IfNone(ColorEncoding.LinearSrgb))
                from data in use(IO.lift(() => frame.Read(AlphaConvention.Associated, Copied)))
                from image in use(() => CIImage.FromData(data, RowBytes(frame.Extent), new CGSize(frame.Extent.Width, frame.Extent.Height), CIFormat.Rgbaf, space))
                select image;

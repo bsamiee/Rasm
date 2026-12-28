@@ -35,8 +35,6 @@ public sealed record Lightning : IEffect<Lightning> {
     public static Lightning Argon { get; } = Arc with { Gas = LightningGas.Argon };
     public static Lightning Xenon { get; } = Arc with { Gas = LightningGas.Xenon };
 
-    private static readonly ColorEncoding s_light = ColorEncoding.Linear(Gamut.StandardRgb);
-
     public LightningWay Way { get; init; } = new LightningWay.Flat();
 
     public LightningChannel Channel { get; init; } = LightningChannel.CloudToGround;
@@ -77,7 +75,7 @@ public sealed record Lightning : IEffect<Lightning> {
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Seen(context).Map(bolt => Some<EffectResult>(
-            context.Generated(bolt with { Scene = Some(input.Converted(context.Encoding, s_light)) }).Converted(s_light, context.Encoding)));
+            context.Generated(bolt with { Scene = Some(input.Converted(context.Encoding, ColorEncoding.LinearSrgb)) }).Converted(ColorEncoding.LinearSrgb, context.Encoding)));
 
     public Fin<LightningBolt> Seen(EffectContext context) {
         bool still = Rate is 0f || context.Time.IsNone;

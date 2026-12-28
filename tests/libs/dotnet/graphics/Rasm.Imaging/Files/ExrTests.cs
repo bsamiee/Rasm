@@ -15,7 +15,7 @@ namespace Rasm.Imaging.Tests.Files;
 
 [Collection<ImageProbeGroup>]
 public sealed class ExrTests(ImageProbeFixture probe, Fixtures fixtures) {
-    private static readonly PixelContent.Colors s_linear = new(AlphaConvention.Straight, new ColorEncoding(Gamut.StandardRgb, new Transfer.Linear()));
+    private static readonly PixelContent.Colors s_linear = new(AlphaConvention.Straight, ColorEncoding.LinearSrgb);
     private static readonly PixelContent.Colors s_associated = s_linear with { Alpha = AlphaConvention.Associated };
 
     private static void AssertChannels(ExrPartReport part, string dtype, params (string Name, double[] Values)[] channels)

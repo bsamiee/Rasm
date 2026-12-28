@@ -151,9 +151,9 @@ public sealed record ViewTransform(ColorEncoding Scene, Seq<ColorTransform> Step
 
     // --- [CURVES]
 
-    public static ViewTransform PbrNeutral { get; } = Of(ColorEncoding.Linear(Gamut.StandardRgb), new ColorTransform.FixedFunction(FixedFunctionStyle.PbrNeutral));
+    public static ViewTransform PbrNeutral { get; } = Of(ColorEncoding.LinearSrgb, new ColorTransform.FixedFunction(FixedFunctionStyle.PbrNeutral));
 
-    public static ViewTransform AcesFitted { get; } = Of(ColorEncoding.Linear(Gamut.StandardRgb), new ColorTransform.FixedFunction(FixedFunctionStyle.AcesFitted));
+    public static ViewTransform AcesFitted { get; } = Of(ColorEncoding.LinearSrgb, new ColorTransform.FixedFunction(FixedFunctionStyle.AcesFitted));
 
     internal static Fin<ViewTransform> Aces(DisplayDevice device)
         => Fault.Unless(device.Peak.Nits.ToDouble() is >= 100d and <= 10_000d, ImagingReason.Range, device.Peak).Map(_ => new ViewTransform(

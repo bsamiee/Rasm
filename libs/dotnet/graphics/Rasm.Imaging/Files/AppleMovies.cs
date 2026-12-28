@@ -23,8 +23,6 @@ internal static class AppleMovies {
     private const int TicksPerSecond = 1_000_000_000;
     private const double SteadyWithin = 0.005d;
 
-    private static readonly ColorEncoding s_light = ColorEncoding.Linear(Gamut.StandardRgb);
-
     internal static Seq<string> Extensions { get; } = toSeq(AVUrlAsset.AudiovisualContentTypes).Filter(static type => type.ConformsTo(UTTypes.Movie))
         .Choose(static type => Optional(type.PreferredFilenameExtension)).Map(static extension => $".{extension}").Strict();
 
@@ -81,7 +79,7 @@ internal static class AppleMovies {
             return made.Task.WaitAsync(environment.Token);
         }))
             from image in use(() => new CIImage(drawn))
-            from space in AppleColorSpaces.Of(s_light)
-            from frame in image.ToFrame(new PixelContent.Colors(AlphaConvention.Associated, s_light), space)
+            from space in AppleColorSpaces.Of(ColorEncoding.LinearSrgb)
+            from frame in image.ToFrame(new PixelContent.Colors(AlphaConvention.Associated, ColorEncoding.LinearSrgb), space)
             select frame).Bracket();
 }

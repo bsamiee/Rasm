@@ -63,8 +63,6 @@ public sealed partial record WeatherStorm {
 }
 
 public sealed record Weather : IEffect<Weather> {
-    private static readonly ColorEncoding s_light = ColorEncoding.Linear(Gamut.StandardRgb);
-
     public static Weather Default { get; } = new();
     public static Weather Downpour { get; } = new() { Storm = WeatherStorm.Downpour, Look = Precipitation.DrivenRain };
     public static Weather Snowfall { get; } = new() { Storm = WeatherStorm.Snowfall, Look = Precipitation.Snow };
@@ -81,7 +79,6 @@ public sealed record Weather : IEffect<Weather> {
     [Usual(0d, 3600d)]
     public NodaTime.Duration Start { get; init; } = NodaTime.Duration.FromSeconds(300);
 
-    [MaxLength(64)]
     public Seq<EffectLamp> Lamps { get; init; }
 
     public Vector3 Travel { get; init; }
@@ -98,12 +95,12 @@ public sealed record Weather : IEffect<Weather> {
         => context.Reads.Bind(reads => Falling(new Picture.Frame(), context, Some((Input: (Picture)new Picture.Frame(), Context: context))).Bind(falling => reads(falling)).ToOption());
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => context.Surveyed().Bind(whole => Falling(input, context, whole)).Map(falling => Some<EffectResult>(context.Generated(falling).Converted(s_light, context.Encoding)));
+        => context.Surveyed().Bind(whole => Falling(input, context, whole)).Map(falling => Some<EffectResult>(context.Generated(falling).Converted(ColorEncoding.LinearSrgb, context.Encoding)));
 
     private Fin<WeatherView> Falling(Picture input, EffectContext context, Option<(Picture Input, EffectContext Context)> whole)
         => context.View.Map(camera => new WeatherView(this, camera, (Start + Clock.At(context).Time).TotalSeconds) {
-            Scene = Some(input.Converted(context.Encoding, s_light)), Depth = context.Guide(PlaneRole.Depth), Window = context.Window, Surroundings = context.Surroundings,
-            Whole = whole.Map(static held => held.Input.Converted(held.Context.Encoding, s_light)), Shelter = Sights(context).Choose(sight => context.Sights.Find(sight)).Head,
+            Scene = Some(input.Converted(context.Encoding, ColorEncoding.LinearSrgb)), Depth = context.Guide(PlaneRole.Depth), Window = context.Window, Surroundings = context.Surroundings,
+            Whole = whole.Map(static held => held.Input.Converted(held.Context.Encoding, ColorEncoding.LinearSrgb)), Shelter = Sights(context).Choose(sight => context.Sights.Find(sight)).Head,
         });
 }
 
@@ -117,8 +114,6 @@ public sealed record WeatherView(Weather Settings, Camera Camera, double Time) :
 }
 
 public sealed record WetPane : IEffect<WetPane> {
-    private static readonly ColorEncoding s_light = ColorEncoding.Linear(Gamut.StandardRgb);
-
     public static WetPane Default { get; } = new();
     public static WetPane Downpour { get; } = new() { Storm = WeatherStorm.Downpour, Pane = Drops.Downpour };
     public static WetPane AfterRain { get; } = new() { Storm = new WeatherStorm { Spells = [WeatherSpell.Clearing] }, Pane = Drops.AfterRain };
@@ -129,7 +124,6 @@ public sealed record WetPane : IEffect<WetPane> {
 
     public Drops Pane { get; init; } = Drops.Rain;
 
-    [MaxLength(64)]
     public Seq<DropsStroke> Strokes { get; init; }
 
     [Range(0d, double.PositiveInfinity)]
@@ -155,11 +149,11 @@ public sealed record WetPane : IEffect<WetPane> {
                Some: shot => Streamed(shot.Rate, context),
                None: () => new PaneFrame(this, input) { Time = Clock.At(context).Time, Runs = Runs && context.Time.IsSome })
            select Some<EffectResult>(context.Generated(pane with {
-               Picture = input.Converted(context.Encoding, s_light),
+               Picture = input.Converted(context.Encoding, ColorEncoding.LinearSrgb),
                Passing = None,
                Window = context.Window,
-               Whole = whole.Map(static held => held.Input.Converted(held.Context.Encoding, s_light)),
-           }).Converted(s_light, context.Encoding));
+               Whole = whole.Map(static held => held.Input.Converted(held.Context.Encoding, ColorEncoding.LinearSrgb)),
+           }).Converted(ColorEncoding.LinearSrgb, context.Encoding));
 
     private Fin<PaneFrame> Streamed(double rate, EffectContext context) {
         int steps = int.Max(int.CreateSaturating(double.Ceiling(double.Abs(Clock.Pace) / rate / Step.TotalSeconds)), 1);

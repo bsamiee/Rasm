@@ -71,7 +71,7 @@ internal static class Plates {
 
     internal static Seq<ExrLayer<PixelFrame>> Render(PixelExtent extent, Gamut gamut, Option<Rectangle> guideWindow = default, int seed = 0) {
         (int width, int height) = (extent.Width, extent.Height);
-        PixelContent.Colors colors = new(AlphaConvention.Associated, new ColorEncoding(gamut, new Transfer.Linear()));
+        PixelContent.Colors colors = new(AlphaConvention.Associated, ColorEncoding.Linear(gamut));
         Option<(Point Origin, PixelExtent Size)> guides = guideWindow.Map(static window =>
             (window.Location, PixelExtent.Validated(window.Width, window.Height).ThrowIfFail()));
         Random random = new(seed);

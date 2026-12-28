@@ -20,8 +20,6 @@ public sealed record SeaRelief(
 }
 
 public sealed record Sea : IEffect<Sea> {
-    private static readonly ColorEncoding s_light = ColorEncoding.Linear(Gamut.StandardRgb);
-
     public static Sea Default { get; } = new();
     public static Sea Harbor { get; } = new() { Look = WaterLook.Harbor, Wind = Blown(4d, 1.5d), Fetch = UnitsNet.Length.FromKilometers(1.5) };
     public static Sea Peat { get; } = Harbor with { Look = WaterLook.Peat };
@@ -40,7 +38,6 @@ public sealed record Sea : IEffect<Sea> {
 
     public UnitsNet.Length Level { get; init; }
 
-    [MaxLength(WaterTypes.effect_water_most_lamps)]
     public Seq<EffectLamp> Lamps { get; init; }
 
     [Range(1, 128)]
@@ -59,10 +56,10 @@ public sealed record Sea : IEffect<Sea> {
         => context.Reads.Bind(reads => Drawn(new Picture.Frame(), context, (Some<Picture>(new Picture.Frame()), context.Guide(PlaneRole.Depth))).Bind(water => reads(water)).ToOption());
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => context.Mirrored(s_light).Bind(whole => Drawn(input, context, whole)).Map(water => Some<EffectResult>(context.Generated(water).Converted(s_light, context.Encoding)));
+        => context.Mirrored(ColorEncoding.LinearSrgb).Bind(whole => Drawn(input, context, whole)).Map(water => Some<EffectResult>(context.Generated(water).Converted(ColorEncoding.LinearSrgb, context.Encoding)));
 
     private Fin<SeaView> Drawn(Picture input, EffectContext context, (Option<Picture> Light, Option<Picture> Depth) whole)
-        => (context.View, Waves.Traverse(number => context.Supply.Seas.At(number - 1).ToFin(Fault.Of(ImagingReason.Missing, (nameof(Waves), number)))).As()).Apply((camera, relief) => new SeaView(this, input.Converted(context.Encoding, s_light), camera) {
+        => (context.View, Waves.Traverse(number => context.Supply.Seas.At(number - 1).ToFin(Fault.Of(ImagingReason.Missing, (nameof(Waves), number)))).As()).Apply((camera, relief) => new SeaView(this, input.Converted(context.Encoding, ColorEncoding.LinearSrgb), camera) {
             Depth = context.Guide(PlaneRole.Depth), SunlightShare = context.Above.Map(sky => context.Sunlight(sky, Level)), Relief = relief, Surroundings = context.Surroundings, Window = context.Window,
             Whole = whole.Light, WholeDepth = whole.Depth,
         }).As();

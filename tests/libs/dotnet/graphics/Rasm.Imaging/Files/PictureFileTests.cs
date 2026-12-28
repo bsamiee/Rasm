@@ -17,7 +17,7 @@ namespace Rasm.Imaging.Tests.Files;
 [Collection<ImageProbeGroup>]
 public sealed class PictureFileTests(ImageProbeFixture probe, Fixtures fixtures) {
     private static readonly PixelContent.Colors s_srgb = new(AlphaConvention.Straight, ColorEncoding.Srgb);
-    private static readonly PixelContent.Colors s_linear = new(AlphaConvention.Straight, ColorEncoding.Linear(Gamut.StandardRgb));
+    private static readonly PixelContent.Colors s_linear = new(AlphaConvention.Straight, ColorEncoding.LinearSrgb);
     private static readonly PixelFrame s_white = PixelFrame.Row([Vector4.One], s_srgb).ThrowIfFail();
     private static readonly PixelFrame s_light = PixelFrame.Row([new(2f, 0.5f, -0.25f, 1f)], s_linear).ThrowIfFail();
     private static readonly PixelFrame s_displayP3 = PixelFrame.Row([new(0.75f, 0.25f, 0.5f, 1f)],
@@ -210,7 +210,7 @@ public sealed class PictureFileTests(ImageProbeFixture probe, Fixtures fixtures)
     public async Task RadianceKeepsLightAboveWhiteAcrossRunsAndRows() {
         PixelExtent extent = PixelExtent.Validated(140, 3).ThrowIfFail();
         Vector4[] samples = PixelSamples.Create(extent.Width, extent.Height, static at => at.X < 130 ? new(96f * (at.Y + 1), 0.5f, 0.0625f, 1f) : new(at.X / 128f, at.Y, 0f, 1f));
-        PixelFrame frame = new(Point.Empty, extent, extent, new PixelContent.Colors(AlphaConvention.Opaque, ColorEncoding.Linear(Gamut.StandardRgb)), PixelSamples.Fill(samples));
+        PixelFrame frame = new(Point.Empty, extent, extent, new PixelContent.Colors(AlphaConvention.Opaque, ColorEncoding.LinearSrgb), PixelSamples.Fill(samples));
         string path = await fixtures.PathAsync("light.hdr");
         CancellationToken cancellation = TestContext.Current.CancellationToken;
 

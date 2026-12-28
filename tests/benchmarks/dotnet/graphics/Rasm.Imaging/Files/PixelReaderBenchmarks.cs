@@ -25,7 +25,7 @@ public class PixelReaderBenchmarks {
 
     [GlobalSetup]
     public void Prepare() {
-        PixelFrame full = Plates.Hdr(Plates.Extent(Size), new PixelContent.Colors(AlphaConvention.Associated, ColorEncoding.Linear(Gamut.StandardRgb)));
+        PixelFrame full = Plates.Hdr(Plates.Extent(Size), new PixelContent.Colors(AlphaConvention.Associated, ColorEncoding.LinearSrgb));
         PixelExtent size = full.Extent.Fitted(PixelExtent.Validated(LongSide, LongSide).ThrowIfFail());
         _reduced = ((PixelReader)full).Reduced(size, Averaged).ThrowIfFail();
         PixelFrame read = Reduced();

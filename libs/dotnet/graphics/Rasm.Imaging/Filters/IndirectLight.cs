@@ -38,8 +38,6 @@ public closed record LitRelief {
 }
 
 public sealed partial record IndirectLight : IEffect<IndirectLight> {
-    private static readonly ColorEncoding s_light = ColorEncoding.Linear(Gamut.StandardRgb);
-
     public Option<Coverage> Sources { get; init; }
 
     public Option<Coverage> Walls { get; init; }
@@ -53,11 +51,11 @@ public sealed partial record IndirectLight : IEffect<IndirectLight> {
         => from sources in Sources.Traverse(held => held.Plane(input, context)).As()
            from walls in Walls.Traverse(held => held.Plane(input, context)).As()
            let pixel = (float)context.Canvas.ShortSide / PixelExtent.Reference.ShortSide
-           let light = input.Converted(context.Encoding, s_light)
+           let light = input.Converted(context.Encoding, ColorEncoding.LinearSrgb)
            select Some<EffectResult>(context.Generated(new IndirectLightPicture(
                this with { Reach = float.Max(1f, pixel * Reach), Falloff = Falloff / pixel, Interval = pixel * Interval }, light) {
                Sources = sources.Flatten(), Walls = walls.Flatten(), Normals = Relief.Bind(held => held.Normals(light, pixel, context)),
-           }).Converted(s_light, context.Encoding));
+           }).Converted(ColorEncoding.LinearSrgb, context.Encoding));
 }
 
 public sealed record IndirectLightPicture(IndirectLight Settings, Picture Scene) : PictureGenerator {

@@ -220,6 +220,6 @@ public sealed record ReferenceGamutCompression(Option<Gamut> Target, GamutCompre
         [DomainRule.Of(static (ReferenceGamutCompression state) => state.Target, static _ => Gamut.Known)];
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => EffectResult.Graded(input, LutSpace.Of(new ColorEncoding(Target.IfNone(context.Working), new Transfer.Linear())).Around(
+        => EffectResult.Graded(input, LutSpace.Of(ColorEncoding.Linear(Target.IfNone(context.Working))).Around(
             context.Encoding, ShowOutOfGamut ? new ColorTransform.FixedFunction(FixedFunctionStyle.GamutCheck) : new ColorTransform.GamutCompression(Compression)));
 }

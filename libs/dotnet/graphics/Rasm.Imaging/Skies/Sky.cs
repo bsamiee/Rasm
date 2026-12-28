@@ -102,24 +102,20 @@ public sealed record Sky : IEffect<Sky> {
 
     public static Sky PolarNight { get; } = Starlit with { Aurora = Skies.Aurora.Default, White = UnitsNet.Luminance.FromCandelasPerSquareMeter(0.03d) };
 
-    private static readonly ColorEncoding s_light = ColorEncoding.Linear(Gamut.StandardRgb);
     private static readonly Matrix4x4 s_middle = new(0f, -1f, 0f, 0f, 0f, 0f, 1f, 0f, -1f, 0f, 0f, 0f, 0f, 0f, 0f, 1f);
 
     public SkyAir Air { get; init; } = SkyAir.Earth;
 
-    [MaxLength(4)]
     public Seq<SkyLight> Lights { get; init; } = [new(new Vector3(-0.45f, -0.55f, 0.7f))];
 
     public bool Discs { get; init; } = true;
 
-    [MaxLength(4)]
     public Seq<SkyTown> Towns { get; init; }
 
     public Option<SkyNight> Night { get; init; }
 
     public Option<Aurora> Aurora { get; init; }
 
-    [MaxLength(8)]
     public Seq<CloudDeck> Clouds { get; init; }
 
     public bool Shades { get; init; } = true;
@@ -128,7 +124,6 @@ public sealed record Sky : IEffect<Sky> {
 
     public UnitsNet.Length ShadowBias { get; init; }
 
-    [MaxLength(16)]
     public Seq<EffectLamp> Lamps { get; init; }
 
     public Option<CloudDrawing> Drawing { get; init; }
@@ -161,7 +156,7 @@ public sealed record Sky : IEffect<Sky> {
     public Fin<Picture> Panorama(EffectContext context)
         => from shape in Fault.Unless(context.Extent.Width == 2 * context.Extent.Height, ImagingReason.Range, context.Extent)
            from seen in Seen(context with { Camera = Some(new Camera(s_middle, new LensProjection.Equirectangular(context.Extent), None)) })
-           select context.Generated(seen).Converted(s_light, context.Encoding);
+           select context.Generated(seen).Converted(ColorEncoding.LinearSrgb, context.Encoding);
 
     public Fin<Picture> Sunlight(EffectContext context, UnitsNet.Length level = default) => Lighting(context).Map(seen => context.Sunlight(seen, level));
 
@@ -180,14 +175,14 @@ public sealed record Sky : IEffect<Sky> {
         => from seen in Seen(context)
            from depth in context.Required(PlaneRole.Depth)
            from open in Coverage.Sky.Masks(input, context)
-           let behind = context.Generated(Distance ? seen with { Scene = Some(input.Converted(context.Encoding, s_light)), Depth = Some(depth) } : seen).Converted(s_light, context.Encoding)
+           let behind = context.Generated(Distance ? seen with { Scene = Some(input.Converted(context.Encoding, ColorEncoding.LinearSrgb)), Depth = Some(depth) } : seen).Converted(ColorEncoding.LinearSrgb, context.Encoding)
            select Some<EffectResult>(Distance ? behind : BlendingMode.Normal.Mixed(input, behind.Opaque, 1f, open).IfNone(input));
 
     public Fin<SkyView> Lighting(EffectContext context) {
         CloudDrawing drawing = Drawing.IfNone(context.Live ? CloudDrawing.Live : CloudDrawing.Still);
         Seq<uint> numbers = Clouds.Choose(static deck => deck.Grid).Distinct().Strict();
         return from camera in context.View
-               from maps in Maps.Traverse(path => context.Image(path).Map(frame => (Path: path, Map: Picture.Of(frame, s_light)))).As()
+               from maps in Maps.Traverse(path => context.Image(path).Map(frame => (Path: path, Map: Picture.Of(frame, ColorEncoding.LinearSrgb)))).As()
                from grids in numbers.Traverse(number =>
                    from found in Fault.Unless(number >= 1u && number <= context.Supply.Volumes.Count, ImagingReason.Missing, (nameof(CloudVolume), number))
                    let grid = context.Supply.Volumes[(int)number - 1]
@@ -207,7 +202,7 @@ public sealed record Sky : IEffect<Sky> {
         return (Lighting(context), Faces.Traverse(Pictured).As(), Pictured(Night.Bind(static night => night.Galaxy)), Pictured(current.Map(static held => held.Picture)), Pictured(current.Bind(static held => held.Energy)))
             .Apply((view, faces, galaxy, electrons, energy) => view with { Settings = view.Settings with { Night = Night, Aurora = Aurora }, Faces = faces, Galaxy = galaxy, Electrons = electrons, Energy = energy }).As();
 
-        Fin<Option<Picture>> Pictured(Option<string> path) => path.Traverse(file => context.Image(file).Map(static frame => Picture.Of(frame, s_light))).As();
+        Fin<Option<Picture>> Pictured(Option<string> path) => path.Traverse(file => context.Image(file).Map(static frame => Picture.Of(frame, ColorEncoding.LinearSrgb))).As();
     }
 }
 

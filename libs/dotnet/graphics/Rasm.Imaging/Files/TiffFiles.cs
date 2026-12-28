@@ -228,7 +228,7 @@ internal static class TiffFiles {
                             .Map(ColorEncoding.Linear),
                     _ => None,
                 },
-            _ => Some((SampleFormat)tiff.Field(TiffTag.SAMPLEFORMAT) is SampleFormat.IEEEFP ? ColorEncoding.Linear(Gamut.StandardRgb) : ColorEncoding.Srgb),
+            _ => Some((SampleFormat)tiff.Field(TiffTag.SAMPLEFORMAT) is SampleFormat.IEEEFP ? ColorEncoding.LinearSrgb : ColorEncoding.Srgb),
         };
 
     private static void Decoded<T>(ReadOnlySpan<byte> bytes, Span<float> samples, float maximum = 1f) where T : unmanaged, INumberBase<T> {

@@ -82,7 +82,7 @@ public sealed record PictureRegion {
     public Fin<PixelFrame> Swatch(PixelFrame picture, int shortSide = 256) {
         (float width, float height) = Sides(float.Min);
         float rows = float.Min(float.Min(height, width / Proportion), float.Min(shortSide / float.Min(1f, Proportion), 3f * shortSide / float.Max(1f, Proportion)));
-        ColorEncoding linear = ColorEncoding.Linear(Gamut.StandardRgb);
+        ColorEncoding linear = ColorEncoding.LinearSrgb;
         return from encoding in picture.Content.Encoding.ToFin(Fault.Of(ImagingReason.Missing, picture.Content))
                from extent in PixelExtent.Validated(int.Max(1, (int)float.Round(rows * Proportion, MidpointRounding.ToEven)), int.Max(1, (int)rows))
                let decoded = encoding == linear ? static color => color : encoding.Transform(linear)
