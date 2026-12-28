@@ -251,7 +251,9 @@ auto Delivery::pad(const Output& output, const Padded_output& padded) -> void {
         const auto type = pixel_type(plane.texture.pixelFormat);
         return type == MTLDataTypeUInt ? imaging_padding_numbers_unsigned : type == MTLDataTypeInt ? imaging_padding_numbers_signed : imaging_padding_numbers_real;
     };
-    const auto alike = [&](std::size_t one, std::size_t other) { return one / imaging_relief_planes == other / imaging_relief_planes && numbers_of(output.planes[one]) == numbers_of(output.planes[other]); };
+    const auto alike = [&](std::size_t one, std::size_t other) {
+        return one / imaging_relief_planes == other / imaging_relief_planes && numbers_of(output.planes[one]) == numbers_of(output.planes[other]);
+    };
     std::ranges::for_each(std::views::indices(output.planes.size()) | std::views::chunk_by(alike), [&](const auto& run) {
         imaging_padding asked{
             .reach = stages.domain.bounds.padding,

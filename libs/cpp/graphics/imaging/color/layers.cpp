@@ -36,9 +36,7 @@ using scheduling::within;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr imaging_layer ground_layer{
-    .blending = {.mode = shading_blend_mode_normal, .space = shading_blend_space_signal, .white = 1.0F}, .opacity = 1.0F, .alpha = shading_blend_operator_source
-};
+constexpr imaging_layer ground_layer{.blending = {.mode = shading_blend_mode_normal, .space = shading_blend_space_signal, .white = 1.0F}, .opacity = 1.0F, .alpha = shading_blend_operator_source};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

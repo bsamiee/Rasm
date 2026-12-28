@@ -216,8 +216,8 @@ template <typename Tap>
     return record.bend != 0.0F && record.relief != imaging_hatch_relief_none ? record.bend * risen() : float2(0.0F);
 }
 
-[[gnu::always_inline]] static inline auto straight_hatching(const imaging_hatching record, const imaging_hatch_layer layer, const float2 point, const float pixel, const float2 shift, const float strayed)
-    -> Hatched_rows<> {
+[[gnu::always_inline]] static inline auto straight_hatching(
+    const imaging_hatching record, const imaging_hatch_layer layer, const float2 point, const float pixel, const float2 shift, const float strayed) -> Hatched_rows<> {
     const auto ruled = [&]() -> Hatched_rows<> {
         const Ruled_place rows = straight_rows(point, bearing(record.course.hand + layer.angle), layer.spacing, layer.pitch);
         const float2 along = rows.along - layer.stagger * rows.across;
@@ -231,7 +231,8 @@ struct Even_ground {
 };
 
 template <typename Layers, typename Rows, typename Ground = Even_ground>
-[[gnu::always_inline]] static inline auto hatched(const imaging_hatching record, const Layers stated_layers, const Rows rows, const float2 shift, const float darkness, const Ground ground = {}) -> float {
+[[gnu::always_inline]] static inline auto hatched(const imaging_hatching record, const Layers stated_layers, const Rows rows, const float2 shift, const float darkness, const Ground ground = {})
+    -> float {
     constexpr float darkest = 0.999F;
     const auto layers = [&](const uint index) {
         const imaging_hatch_layer layer = stated_layers(index);

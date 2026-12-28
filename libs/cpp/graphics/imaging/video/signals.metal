@@ -581,7 +581,8 @@ struct Oscillators {
 };
 
 template <typename Read>
-[[gnu::always_inline]] static inline auto swept(const Raster_clock clock, const imaging_video_receiver receiver, const float along, const float4 drawn, const float4 color, const Read signal) -> float3 {
+[[gnu::always_inline]] static inline auto swept(const Raster_clock clock, const imaging_video_receiver receiver, const float along, const float4 drawn, const float4 color, const Read signal)
+    -> float3 {
     const imaging_video_raster raster = clock.signal.standard.raster;
     const float place = (raster.lead + along * raster.picture + drawn.y * raster.line) * clock.rate;
     const float4 held = clock.between()(place, [&](const int column) { return signal(column, int(drawn.x)); });

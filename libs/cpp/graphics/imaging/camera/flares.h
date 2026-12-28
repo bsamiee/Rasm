@@ -180,8 +180,8 @@ typedef struct imaging_flare_part {
 static_assert(sizeof(imaging_flare_part) == 16U && alignof(imaging_flare_part) == 4U);
 static_assert(sizeof(imaging_anchor) == 164U && alignof(imaging_anchor) == 4U && sizeof(imaging_lamp) == 184U && alignof(imaging_lamp) == 4U);
 static_assert(sizeof(imaging_flare_answer) == 40U && sizeof(imaging_flare_element) == 352U && alignof(imaging_flare_element) == 4U);
-static_assert(
-    sizeof(imaging_flare) == sizeof(field_noise) + sizeof(imaging_lens) + 12U && alignof(imaging_flare) == 4U && sizeof(imaging_ghost_copies) == 28U && sizeof(imaging_shafts) == 232U && alignof(imaging_shafts) == 4U);
+static_assert(sizeof(imaging_flare) == sizeof(field_noise) + sizeof(imaging_lens) + 12U && alignof(imaging_flare) == 4U && sizeof(imaging_ghost_copies) == 28U && sizeof(imaging_shafts) == 232U
+              && alignof(imaging_shafts) == 4U);
 static_assert(__builtin_offsetof(imaging_anchor, target) == 136U && __builtin_offsetof(imaging_anchor, flags) == 160U);
 static_assert(__builtin_offsetof(imaging_flare, dust) == sizeof(imaging_lens) && __builtin_offsetof(imaging_flare, reflected) == sizeof(field_noise) + sizeof(imaging_lens));
 static_assert(__builtin_offsetof(imaging_flare_element, first) == 20U && __builtin_offsetof(imaging_flare_element, answer) == 112U && __builtin_offsetof(imaging_flare_element, colors) == 152U);

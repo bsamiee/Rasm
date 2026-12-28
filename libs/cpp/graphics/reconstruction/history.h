@@ -66,8 +66,9 @@ typedef enum __attribute__((enum_extensibility(closed))) reconstruction_history_
 } reconstruction_history_role;
 
 typedef enum __attribute__((enum_extensibility(closed))) reconstruction_refinement_role : uint32_t {
-    reconstruction_refinement_role_light MEANING("Linear light of this frame with every ray through the shifted middle of its pixel, as large as the picture or smaller. A pixel that holds no number was not drawn. "
-                                  "None to show the moving picture alone"),
+    reconstruction_refinement_role_light
+    MEANING("Linear light of this frame with every ray through the shifted middle of its pixel, as large as the picture or smaller. A pixel that holds no number was not drawn. "
+            "None to show the moving picture alone"),
     reconstruction_refinement_role_moving MEANING("The same frame as a scaler or a filter cleaned it, of any size"),
     reconstruction_refinement_role_gathered MEANING("Light of the frames at rest, with its coverage and samples"),
     reconstruction_refinement_role_picture
@@ -75,8 +76,9 @@ typedef enum __attribute__((enum_extensibility(closed))) reconstruction_refineme
 
 typedef struct reconstruction_frame_history {
     reconstruction_accumulation accumulation;
-    reconstruction_frame_motion view MEANING("Cameras of this frame and the one before, and the coding of depth. Two equal cameras with no objects are a view at rest. All 0 beside a picture of motion, which a "
-                              "layer of reflections then follows as its surface does");
+    reconstruction_frame_motion view
+        MEANING("Cameras of this frame and the one before, and the coding of depth. Two equal cameras with no objects are a view at rest. All 0 beside a picture of motion, which a "
+                "layer of reflections then follows as its surface does");
     shading_motion_field motion MEANING("How a supplied picture of motion is stored");
     float frames PARAMETER(parameter_unit_one, 1.0F, INFINITY, "Most frames a mean holds. Up to 64 it is kept in 16 bits, above that in 32") USUAL(16.0F, 64.0F);
     float settled PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Samples after which a pixel keeps its own light") USUAL(8.0F, 64.0F);
@@ -143,8 +145,8 @@ PRESET(reconstruction_frame_history, still) = {
 #ifndef __METAL_VERSION__
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] RECORD(reconstruction_history_role) size_t
-    reconstruction_history_plan(const reconstruction_frame_history* _Nonnull history, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] RECORD(reconstruction_history_role) size_t reconstruction_history_plan(
+    const reconstruction_frame_history* _Nonnull history, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 [[gnu::nothrow]]
 MEANING("Leads a moving view over to a finished picture. While nothing changes, each frame adds its own light at the size of the picture, which takes the place of the cleaned one without a jump and "

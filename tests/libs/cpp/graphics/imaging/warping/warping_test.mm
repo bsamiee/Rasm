@@ -49,9 +49,13 @@ auto stepped(const auto&... parts) -> std::vector<std::byte> {
 
 auto chained(const auto&... maps) -> std::vector<std::byte> { return stepped(stepped(maps)...); }
 
-constexpr auto map_of(imaging_warp_map_kind kind, imaging_warp_edge edge = imaging_warp_edge_open) -> imaging_warp_map { return {.kind = kind, .share = 1.0F, .across = edge, .down = edge, .fields = 0U}; }
+constexpr auto map_of(imaging_warp_map_kind kind, imaging_warp_edge edge = imaging_warp_edge_open) -> imaging_warp_map {
+    return {.kind = kind, .share = 1.0F, .across = edge, .down = edge, .fields = 0U};
+}
 
-auto listed(imaging_warp_map_kind kind, const auto& rows) -> std::vector<std::byte> { return padded(padded(imaging_warp_rows{.map = map_of(kind), .count = static_cast<std::uint32_t>(rows.size())}), rows); }
+auto listed(imaging_warp_map_kind kind, const auto& rows) -> std::vector<std::byte> {
+    return padded(padded(imaging_warp_rows{.map = map_of(kind), .count = static_cast<std::uint32_t>(rows.size())}), rows);
+}
 
 constexpr auto homography(std::array<packed_float4, 4> rows, imaging_warp_edge edge = imaging_warp_edge_open) -> imaging_warp_homography {
     return {.map = map_of(imaging_warp_map_kind_homography, edge), .matrix = {.rows = {rows[0], rows[1], rows[2], rows[3]}}};
@@ -188,7 +192,9 @@ TEST_CASE("The bound of a tile holds what its pixels read through each kind of m
         chained(through_a_fisheye(side, 0.4F)),
         chained(imaging_warp_polar{.map = map_of(imaging_warp_map_kind_polar), .center = {0.4F, 0.6F}, .radius = 0.4F, .turn = 0.6F, .falloff = 1.0F, .zoom = 0.5F}),
         chained(imaging_warp_polar{.map = map_of(imaging_warp_map_kind_polar), .center = {0.4F, 0.9F}, .held = {0.0F, 1.0F}, .radius = 0.2F, .swell = 1.0F}),
-        chained(imaging_warp_waves{.map = map_of(imaging_warp_map_kind_waves), .center = {0.3F, 0.4F}, .wavelength = {0.4F, 0.6F}, .amplitude = {0.5F, 1.0F}, .amount = {0.05F, 0.03F}, .decay = 1.0F, .count = 3U}),
+        chained(imaging_warp_waves{
+            .map = map_of(imaging_warp_map_kind_waves), .center = {0.3F, 0.4F}, .wavelength = {0.4F, 0.6F}, .amplitude = {0.5F, 1.0F}, .amount = {0.05F, 0.03F}, .decay = 1.0F, .count = 3U
+        }),
         chained(imaging_warp_edges{.map = map_of(imaging_warp_map_kind_edges), .band = 0.3F, .curl = 0.1F, .pinch = 0.4F}),
         chained(listed(imaging_warp_map_kind_ripples, std::array{imaging_warp_ripple{.center = {0.3F, 0.4F}, .age = 1.0F, .amplitude = 0.1F, .frequency = 12.0F, .speed = 0.5F, .decay = 2.0F}})),
         chained(listed(imaging_warp_map_kind_poles, std::array{imaging_warp_pole{.center = {0.25F, 0.3F}, .strength = 0.05F, .circulation = 0.03F, .exponent = 1.0F, .core = 0.1F}}))

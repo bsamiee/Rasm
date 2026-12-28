@@ -30,7 +30,8 @@ enum : uint32_t {
     imaging_rip_table_steps = 256U,
     imaging_rip_table_run = 16U,
     imaging_rip_table_runs = imaging_rip_table_steps / imaging_rip_table_run,
-    imaging_rip_table_width MEANING("Points of the path, then the circle around each run of them, then the length of the whole, the side torn away and whether it starts inside the sheet") = imaging_rip_table_steps
+    imaging_rip_table_width MEANING("Points of the path, then the circle around each run of them, then the length of the whole, the side torn away and whether it starts inside the sheet") =
+            imaging_rip_table_steps
         + imaging_rip_table_runs + 1U
 };
 
@@ -229,7 +230,8 @@ typedef struct imaging_whole_sheet {
 } imaging_whole_sheet;
 
 static_assert(sizeof(imaging_paper_marks) == 92U && sizeof(imaging_paper_stock) == 276U && alignof(imaging_paper_stock) == 4U);
-static_assert(sizeof(imaging_rip_point) == 8U && alignof(imaging_rip_point) == 4U && sizeof(imaging_paper_tear) == 24U && sizeof(imaging_paper_rip) == 40U && sizeof(imaging_paper_fastener) == 48U && alignof(imaging_paper_fastener) == 4U);
+static_assert(sizeof(imaging_rip_point) == 8U && alignof(imaging_rip_point) == 4U && sizeof(imaging_paper_tear) == 24U && sizeof(imaging_paper_rip) == 40U && sizeof(imaging_paper_fastener) == 48U
+              && alignof(imaging_paper_fastener) == 4U);
 static_assert(sizeof(imaging_paper_curl) == 28U && sizeof(imaging_paper_waves) == 20U && sizeof(imaging_paper_plate_mark) == 36U && sizeof(imaging_paper_rubbing) == 16U);
 static_assert(sizeof(imaging_paper_burn) == 68U && sizeof(imaging_paper_age) == 32U && sizeof(imaging_paper_punches) == 16U);
 static_assert(sizeof(imaging_paper_sheet) == 256U && alignof(imaging_paper_sheet) == 4U && sizeof(imaging_whole_sheet) == 368U && alignof(imaging_whole_sheet) == 8U);

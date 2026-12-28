@@ -348,8 +348,8 @@ static inline auto composite(const shading_blend_settings blending, const shadin
 }
 
 template <typename Threshold>
-static inline auto composite(
-    const shading_blend_settings blending, const shading_blend_operator mode, const float4 backdrop, const Light_layer layer, const float share, const Threshold threshold) -> float4 {
+static inline auto composite(const shading_blend_settings blending, const shading_blend_operator mode, const float4 backdrop, const Light_layer layer, const float share, const Threshold threshold)
+    -> float4 {
     const bool dissolves = blending.mode == shading_blend_mode_dissolve;
     return composite(blending, mode, backdrop, dissolves ? layer.weighted(share).dissolved(threshold()) : layer, dissolves ? 1.0F : share);
 }

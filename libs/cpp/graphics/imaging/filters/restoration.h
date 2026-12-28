@@ -168,8 +168,8 @@ static_assert(sizeof(imaging_flicker_removal) == 24U && alignof(imaging_flicker_
 [[gnu::nothrow]] MEANING("Pass that evens the steps a code leaves in smooth light") RECORD(imaging_restoration_role) size_t
     imaging_debanding_plan(const imaging_debanding* _Nonnull debanding, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
-[[gnu::nothrow]] MEANING("Pass that takes the colored fringe of a lens off the edges") RECORD(imaging_restoration_role) size_t
-    imaging_fringe_removal_plan(const imaging_fringe_removal* _Nonnull fringes, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Pass that takes the colored fringe of a lens off the edges") RECORD(imaging_restoration_role) size_t imaging_fringe_removal_plan(
+    const imaging_fringe_removal* _Nonnull fringes, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 [[gnu::nothrow]] MEANING("Pass that brings the areas of a picture to the exposure they hold over time") size_t imaging_flicker_plan(
     const imaging_flicker_removal* _Nonnull flicker, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
@@ -187,7 +187,9 @@ constexpr constant float3 opponent_variance(1.0F / 3.0F, 1.0F / 2.0F, 3.0F / 8.0
 
 static inline auto noise_bounded(const float2 found) -> imaging_noise_profile { return {metal::max(found.x, 0.0F), metal::max(found.y, FLT_EPSILON * FLT_EPSILON)}; }
 
-static inline auto stabilized(const float3 light, const imaging_noise_profile noise) -> float3 { return 2.0F * light / (metal::sqrt(noise.shot * metal::abs(light) + noise.read) + metal::sqrt(noise.read)); }
+static inline auto stabilized(const float3 light, const imaging_noise_profile noise) -> float3 {
+    return 2.0F * light / (metal::sqrt(noise.shot * metal::abs(light) + noise.read) + metal::sqrt(noise.read));
+}
 
 static inline auto unstabilized(const float3 level, const imaging_noise_profile noise) -> float3 { return level * (0.25F * noise.shot * metal::abs(level) + metal::sqrt(noise.read)); }
 

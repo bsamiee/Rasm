@@ -523,7 +523,8 @@ MEANING("Light that layers inside a body send back in a color of their own, take
     return with<&shading_surface_properties::metamerism>(beneath(host, reflected.color()), reflected.metamerism());
 }
 
-[[gnu::always_inline]] static inline auto overlaid(const shading_surface_properties bed, const float3 passed, const float index, const float roughness, const float depth) -> shading_surface_properties {
+[[gnu::always_inline]] static inline auto overlaid(const shading_surface_properties bed, const float3 passed, const float index, const float roughness, const float depth)
+    -> shading_surface_properties {
     const float4 seen(passed * metal::mix(float3(1.0F), bed.coat.rgb, bed.coat.a), 1.0F);
     const float flesh = (1.0F - bed.transmission.a) * bed.subsurface.a * (1.0F - bed.thin_wall) * float(bed.thickness > 0.0F);
     return with<&shading_surface_properties::coat,

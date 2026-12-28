@@ -223,7 +223,9 @@ auto planned(const effect_precipitation_scene& scene, const scheduling_request& 
         const auto populations = populations_of(scene, camera, spells);
         const auto frame = frame_of(scene, spells, seen, populations.size());
         const std::vector<Handle> handles{
-            {.record = 0U, .offset = offsetof(effect_precipitation_scene, surroundings) + offsetof(shading_light_environment, radiance), .texture = given_whole(plan, effect_precipitation_role_surroundings)}
+            {.record = 0U,
+                .offset = offsetof(effect_precipitation_scene, surroundings) + offsetof(shading_light_environment, radiance),
+                .texture = given_whole(plan, effect_precipitation_role_surroundings)}
         };
 
         const auto down = std::max(static_cast<std::uint32_t>(std::lround(static_cast<float>(across) * static_cast<float>(camera.lens.height) / static_cast<float>(camera.lens.width))), 2U);

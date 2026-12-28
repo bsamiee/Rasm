@@ -224,7 +224,8 @@ void transfer_pixel(const Target output, const Source source, const Map map) {
     return {clip, clip, corner(index)};
 }
 
-[[fragment]] Present_pixel imaging_present_fragment(const Present_sheet in [[stage_in]], const metal::texture2d<float> source [[texture(0)]], constant imaging_present_uniforms& uniforms [[buffer(0)]]) {
+[[fragment]] Present_pixel imaging_present_fragment(
+    const Present_sheet in [[stage_in]], const metal::texture2d<float> source [[texture(0)]], constant imaging_present_uniforms& uniforms [[buffer(0)]]) {
     return presented(in, source, uniforms);
 }
 

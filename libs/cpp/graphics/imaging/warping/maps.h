@@ -53,7 +53,8 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_warp_edge : uin
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_warp_reading : uint32_t {
     imaging_warp_reading_places MEANING("Places in the source as shares of its width and height, with frames back in the third lane and coverage in the fourth"),
-    imaging_warp_reading_offsets MEANING("Ways to move, in short sides of the source, with the same two lanes. Nearest sampling takes each pixel whole with the texel at its middle, as the moves of a sort"),
+    imaging_warp_reading_offsets
+    MEANING("Ways to move, in short sides of the source, with the same two lanes. Nearest sampling takes each pixel whole with the texel at its middle, as the moves of a sort"),
     imaging_warp_reading_slopes MEANING("Rise of the height in the third lane, over a short side of the source"),
     imaging_warp_reading_lattice MEANING("Control points from corner to corner, each the place in the source it shows, as shares"),
     imaging_warp_reading_landings MEANING("Nodes that say where the picture lands, in the plane imaging_warp_mesh_plane writes. The higher part lies in front where two land on one place")
@@ -191,7 +192,8 @@ typedef struct imaging_warp_face {
 } imaging_warp_face;
 
 static_assert(sizeof(imaging_warp_map) == 20U && alignof(imaging_warp_map) == 4U && sizeof(imaging_warp_rows) == 24U);
-static_assert(sizeof(imaging_warp_homography) == 84U && sizeof(imaging_warp_lens) == 180U && sizeof(imaging_warp_picture) == 128U && sizeof(imaging_warp_motion) == 72U && sizeof(imaging_warp_polar) == 88U);
+static_assert(
+    sizeof(imaging_warp_homography) == 84U && sizeof(imaging_warp_lens) == 180U && sizeof(imaging_warp_picture) == 128U && sizeof(imaging_warp_motion) == 72U && sizeof(imaging_warp_polar) == 88U);
 static_assert(sizeof(imaging_warp_waves) == 96U && sizeof(imaging_warp_turbulence) == sizeof(field_noise) + 28U && sizeof(imaging_warp_edges) == 32U);
 static_assert(sizeof(imaging_warp_ripple) == 32U && sizeof(imaging_warp_pole) == 24U && sizeof(imaging_warp_face) == 128U);
 static_assert(__builtin_offsetof(imaging_warp_picture, plane) == 24U && __builtin_offsetof(imaging_warp_picture, shift) == 116U && __builtin_offsetof(imaging_warp_motion, field) == 32U);
@@ -566,7 +568,8 @@ struct Warp_chain {
     uint kinds = ~0U;
     bool posed = false;
 
-    [[gnu::always_inline]] auto moved(const device uchar* const record, const imaging_warp_map_kind kind, const thread Field_answers<imaging_warp_most_answers>& answers, const float2 at) const -> Warp_point {
+    [[gnu::always_inline]] auto moved(const device uchar* const record, const imaging_warp_map_kind kind, const thread Field_answers<imaging_warp_most_answers>& answers, const float2 at) const
+        -> Warp_point {
         const auto by = [&](const auto plain, const auto... given) __attribute__((always_inline)) {
             const auto placed = [&]() __attribute__((always_inline)) { return warp_moved(answers.stated(plain), given..., Warp_site{at, extent, period}); };
             return (kinds >> uint(kind) & 1U) != 0U ? placed() : Warp_point{at, 1.0F, 0.0F};

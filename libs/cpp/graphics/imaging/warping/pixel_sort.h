@@ -23,7 +23,12 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { imaging_sort_view_run MEMBER(imaging_spans, view_run) = 1U << 10U, imaging_sort_walk_taps MEMBER(imaging_spans, walk_taps) = 1U << 8U, imaging_sort_heading_cell = 4U, imaging_sort_constant_path = 0U };
+enum {
+    imaging_sort_view_run MEMBER(imaging_spans, view_run) = 1U << 10U,
+    imaging_sort_walk_taps MEMBER(imaging_spans, walk_taps) = 1U << 8U,
+    imaging_sort_heading_cell = 4U,
+    imaging_sort_constant_path = 0U
+};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -249,7 +254,10 @@ struct Spans {
         const auto walked = [&](const int stop, const int step) {
             const int next = at.x + step;
             return fold(
-                       Steps<imaging_sort_view_run>(uint(metal::abs(stop - next))), next, [=](const uint, const int held) { return held + step; }, [&](const int held) { return ordered(held) != absent; })
+                       Steps<imaging_sort_view_run>(uint(metal::abs(stop - next))),
+                       next,
+                       [=](const uint, const int held) { return held + step; },
+                       [&](const int held) { return ordered(held) != absent; })
                    - step;
         };
         const auto sorted = [&] {

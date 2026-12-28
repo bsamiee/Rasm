@@ -143,8 +143,7 @@ PRESET(effect_sky_night, clear) SOURCE(
     .starlight = 2.5e-4F
 };
 
-PRESET(effect_sky_star_counts, counted) SOURCE(
-    "Within 2% of Gaia DR3 to magnitude 10 and 7% above it at 11 (doi.org/10.1051/0004-6361/202243940)") = {.first = 0.865F, .rise = 0.545F, .bend = 0.00533F};
+PRESET(effect_sky_star_counts, counted) SOURCE("Within 2% of Gaia DR3 to magnitude 10 and 7% above it at 11 (doi.org/10.1051/0004-6361/202243940)") = {.first = 0.865F, .rise = 0.545F, .bend = 0.00533F};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -288,7 +287,8 @@ static inline auto night_light(const float3 ray, const float3 sun, const constan
     const bool smooth = metal::is_null_texture(galaxy);
     const float3 band = smooth ? banded() : pictured();
     const float4 stars = with_luminance(glowing(mean_temperature), night.starlight) * (smooth ? float4(luminance(band)) : float4(shading_air_shares(packed_float3(band))));
-    return with_luminance(lines, night.airglow) * metal::rsqrt(1.0F - shell * shell * (1.0F - ray.y * ray.y)) + with_luminance(float4(shading_air_light_daylit.irradiance), night.zodiacal) * zodiacal() + stars;
+    return with_luminance(lines, night.airglow) * metal::rsqrt(1.0F - shell * shell * (1.0F - ray.y * ray.y)) + with_luminance(float4(shading_air_light_daylit.irradiance), night.zodiacal) * zodiacal()
+           + stars;
 }
 
 // --- [SPREAD]

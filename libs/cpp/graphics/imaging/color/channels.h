@@ -66,7 +66,9 @@ static_assert(sizeof(imaging_world_position) == 200U && alignof(imaging_world_po
 inline auto channels_applied(const float4 color, const Step_site site, const imaging_channels routes) -> float4 {
     const uint2 position = site.texel;
     const float4 second = !metal::is_null_texture(routes.source) && metal::all(position < texture_extent(routes.source)) ? routes.source.read(position) : float4(0.0F);
-    const auto picked = [&](const imaging_channel_source route) { return route < imaging_channel_source_source_red ? color[uint(route)] : second[uint(route) - uint(imaging_channel_source_source_red)]; };
+    const auto picked = [&](const imaging_channel_source route) {
+        return route < imaging_channel_source_source_red ? color[uint(route)] : second[uint(route) - uint(imaging_channel_source_source_red)];
+    };
     return float4(picked(routes.red), picked(routes.green), picked(routes.blue), picked(routes.alpha));
 }
 

@@ -201,10 +201,11 @@ typedef struct SUBJECT(light) effect_volume_scene {
         parameter_unit_one, 0, effect_volume_most, "Volumes in the scene, which may overlap. Up to 8 hold matter and the rest are flames of up to 8 kinds, as candles of one kind are measured once");
     const effect_volume* _Nullable volumes;
     const shading_light* _Nullable lamps MEANING("Lamps, screens, softboxes and the sun, as they light a surface. The handles of a picture and a profile hold their numbers among the pictures the "
-                                               "caller gives, counted from 1, 0 for none. "
-                                               "Their own masks stay empty, as those below stand before them all");
-    const shading_light_mask* _Nullable masks MEANING("Windows, blinds, leaves and dark cards that cut shafts, as a light rig holds them. Each hides every lamp behind it. The handle of a picture holds its "
-                                              "number as that of a lamp does, 0 for a card");
+                                                 "caller gives, counted from 1, 0 for none. "
+                                                 "Their own masks stay empty, as those below stand before them all");
+    const shading_light_mask* _Nullable masks
+        MEANING("Windows, blinds, leaves and dark cards that cut shafts, as a light rig holds them. Each hides every lamp behind it. The handle of a picture holds its "
+                "number as that of a lamp does, 0 for a card");
     const effect_volume_shade* _Nullable shades MEANING("Depths of the scene drawn from lamps, which cut shafts into their light, one role for each");
     uint32_t lamp_count PARAMETER(parameter_unit_one, 0, effect_volume_most_lamps, "Lamps, the sun among them");
     uint32_t mask_count PARAMETER(parameter_unit_one, 0, shading_light_most_masks, "Masks");

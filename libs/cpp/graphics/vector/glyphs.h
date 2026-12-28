@@ -266,7 +266,8 @@ struct Glyph_picture {
         const float4 bounds(picture.bounds);
         const float2 uv = (local - bounds.xy) / bounds.zw;
         const bool inside = metal::all(uv >= 0.0F && uv <= 1.0F);
-        return inside ? bilinear(*this, float2(uv.x, 1.0F - uv.y) * float2(picture.width, picture.height), shading_texture_wrap_transparent_black, shading_texture_wrap_transparent_black) : float4(0.0F);
+        return inside ? bilinear(*this, float2(uv.x, 1.0F - uv.y) * float2(picture.width, picture.height), shading_texture_wrap_transparent_black, shading_texture_wrap_transparent_black)
+                      : float4(0.0F);
     }
 };
 

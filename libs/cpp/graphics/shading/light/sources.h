@@ -28,7 +28,13 @@ typedef struct shading_texture_picture {
 
 enum { shading_most_lamps = 256, shading_light_most_masks = 8 };
 
-typedef enum shading_light_shape : uint32_t { shading_light_shape_rectangle, shading_light_shape_ellipse, shading_light_shape_sphere, shading_light_shape_tube, shading_light_shape_distant } shading_light_shape;
+typedef enum shading_light_shape : uint32_t {
+    shading_light_shape_rectangle,
+    shading_light_shape_ellipse,
+    shading_light_shape_sphere,
+    shading_light_shape_tube,
+    shading_light_shape_distant
+} shading_light_shape;
 
 typedef struct SUBJECT(light) shading_light_mask {
     shading_texture_picture picture
@@ -41,7 +47,8 @@ typedef struct SUBJECT(light) shading_light_mask {
 
 typedef struct SUBJECT(light) shading_light {
     shading_texture_picture picture MEANING("Emission across the face a point sees, which multiplies the radiance. Null for an even one");
-    shading_texture_picture profile MEANING("Intensity of a luminaire over its largest, the angle off the axis across from 0 to 180 degrees and the turn about it down. Null for the beam focus states");
+    shading_texture_picture profile
+        MEANING("Intensity of a luminaire over its largest, the angle off the axis across from 0 to 180 degrees and the turn about it down. Null for the beam focus states");
     DEVICE_POINTER(shading_light_mask) masks MEANING("Address of the first mask before it. All of them hide the same lamp, so a bar behind a leaf hides nothing twice");
     shading_light_shape shape;
     float focus PARAMETER(parameter_unit_one, 0.0F, 1024.0F, "Power of the cosine off the axis of a face. 0 shines evenly, as a softbox does") USUAL(0.0F, 16.0F);

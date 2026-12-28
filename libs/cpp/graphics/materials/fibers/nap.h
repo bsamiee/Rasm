@@ -915,8 +915,9 @@ inline auto material_nap::operator()(const Surface_state held) const -> Surface_
         const float shaded = 1.0F - bare * lost(-metal::log(bare) / metal::max(metal::tan(lean), FLT_EPSILON));
         const auto matted = [&](const float smooth) { return metal::mix(smooth, 1.0F, cover); };
         const auto beneath = held.surface;
-        const auto surface = with<&shading_surface_properties::roughness, &shading_surface_properties::diffuse_roughness, &shading_surface_properties::fuzz, &shading_surface_properties::fuzz_roughness>(
-            beneath, matted(beneath.roughness), matted(beneath.diffuse_roughness), float4(metal::sqrt(beneath.base.rgb), cover), metal::mix(0.8F, 0.25F, stand.value));
+        const auto surface =
+            with<&shading_surface_properties::roughness, &shading_surface_properties::diffuse_roughness, &shading_surface_properties::fuzz, &shading_surface_properties::fuzz_roughness>(
+                beneath, matted(beneath.roughness), matted(beneath.diffuse_roughness), float4(metal::sqrt(beneath.base.rgb), cover), metal::mix(0.8F, 0.25F, stand.value));
         const Dual<2> rise = (cover * length * stand * (1.0F + tuft.rise * 0.5F)).pulled_back(metal::float2x2(at.dx.xy, at.dy.xy));
         return held.raised(rise).with<&Surface_state::surface, &Surface_state::local_visibility>(tuft.lie.combed(surface, at), held.local_visibility * shaded);
     };

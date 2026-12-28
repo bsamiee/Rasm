@@ -120,8 +120,9 @@ INSTANTIATE_EFFECT(effect_population_layer);
     (index < count && crowded()) ? void(elements[index].share = 0.0F) : void();
 }
 
-[[kernel]] void population_relax(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> sites [[texture(1)]], constant effect_population_relaxation& relaxation [[buffer(0)]]) {
+[[kernel]] void population_relax(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::read> sites [[texture(1)]],
+    constant effect_population_relaxation& relaxation [[buffer(0)]]) {
     const uint2 position = grid_position();
     constexpr int around = 2;
     constexpr uint span = 2U * uint(around) + 1U;

@@ -28,7 +28,11 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_codec_limit : u
 
 // --- [JPEG]
 
-typedef enum __attribute__((enum_extensibility(closed))) imaging_jpeg_limit : uint32_t { imaging_jpeg_limit_tile_width = 32U, imaging_jpeg_limit_tile_height = 16U, imaging_jpeg_limit_steps = 192U } imaging_jpeg_limit;
+typedef enum __attribute__((enum_extensibility(closed))) imaging_jpeg_limit : uint32_t {
+    imaging_jpeg_limit_tile_width = 32U,
+    imaging_jpeg_limit_tile_height = 16U,
+    imaging_jpeg_limit_steps = 192U
+} imaging_jpeg_limit;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_jpeg_color : uint32_t {
     imaging_jpeg_color_luminance = 0x01U,

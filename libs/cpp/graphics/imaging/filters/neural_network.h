@@ -76,7 +76,8 @@ MEANING("Pass of a layer that reads as many pictures of the layer before it") st
     return pass;
 }
 
-MEANING("Weights a layer takes: the rows of its products side by side, then a bias for each number of each product") static inline uint32_t imaging_neural_weight_count(const imaging_neural_pass pass) {
+MEANING("Weights a layer takes: the rows of its products side by side, then a bias for each number of each product") static inline uint32_t imaging_neural_weight_count(
+    const imaging_neural_pass pass) {
     return (imaging_neural_columns(pass) + pass.layer.hidden + 1U) * pass.layer.width;
 }
 

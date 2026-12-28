@@ -48,11 +48,12 @@ MEANING("Thin sheet a renderer lights, from what the planes of a finished one ho
     const float open = 1.0F - plated;
     const float3 given = safe_div(emission.rgb, float3(open));
     const float glow = metal::max3(given.x, given.y, given.z);
-    const auto face = with<&shading_surface_properties::roughness, &shading_surface_properties::conductor, &shading_surface_properties::fluorescence, &shading_surface_properties::fluorescence_band>(bare,
-        specular.a,
-        float4(safe_div(specular.rgb - open * shading_surface_index_reflect(bare.ior), float3(plated), bare.conductor.rgb), plated),
-        float4(safe_div(given, float3(glow), bare.fluorescence.rgb), metal::min(glow, 1.0F)),
-        float2(emission.a > 0.0F ? emission.a : bare.fluorescence_band.x, bare.fluorescence_band.y));
+    const auto face =
+        with<&shading_surface_properties::roughness, &shading_surface_properties::conductor, &shading_surface_properties::fluorescence, &shading_surface_properties::fluorescence_band>(bare,
+            specular.a,
+            float4(safe_div(specular.rgb - open * shading_surface_index_reflect(bare.ior), float3(plated), bare.conductor.rgb), plated),
+            float4(safe_div(given, float3(glow), bare.fluorescence.rgb), metal::min(glow, 1.0F)),
+            float2(emission.a > 0.0F ? emission.a : bare.fluorescence_band.x, bare.fluorescence_band.y));
     return shading::lit_through(face, shading::Sheet{metal::saturate(safe_div(color, float3(open)) - given), metal::saturate(transmission.rgb)});
 }
 
@@ -104,7 +105,8 @@ inline auto imaging_sheet_light::reaching(const Rise rise, const float highest, 
     return level > 0.0F && ambient < 1.0F && highest > 0.0F ? shadowed() : 1.0F;
 }
 
-inline auto imaging_sheet_light::operator()(const float3 color, const float2 slope, const float4 specular, const float4 transmission, const float lit, const float open, const float3 view) const -> float3 {
+inline auto imaging_sheet_light::operator()(const float3 color, const float2 slope, const float4 specular, const float4 transmission, const float lit, const float open, const float3 view) const
+    -> float3 {
     const float3 mirrored = highlight(slope, specular.a, [&](const float cosine) { return fresnel_schlick(cosine, specular.rgb); }, view);
     return color * shade(slope, lit, open) + lit * mirrored + ambient * open * transmission.a * specular.rgb + behind * transmission.rgb;
 }

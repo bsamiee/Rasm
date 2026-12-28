@@ -102,7 +102,8 @@ SUBJECT(light) shading_light_daylight {
     float thinning PARAMETER(parameter_unit_per_meter, 0.0F, 0.001F, "Optical depth each meter of altitude takes away");
     float elevations PARAMETER(parameter_unit_radian, 0.0F, 1.5707964F, "Heights of the sun, from the horizon up")[shading_light_daylight_heights];
     float depths PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Optical depths of all the air straight up at 0.555 um, its haze included")[shading_light_daylight_depths];
-    packed_float3 sun PARAMETER(parameter_unit_lux, 0.0F, 200000.0F, "Light on a card that faces the sun, whose luminance is the lux, linear Rec.709")[shading_light_daylight_heights * shading_light_daylight_depths];
+    packed_float3 sun PARAMETER(
+        parameter_unit_lux, 0.0F, 200000.0F, "Light on a card that faces the sun, whose luminance is the lux, linear Rec.709")[shading_light_daylight_heights * shading_light_daylight_depths];
     packed_float3 sky PARAMETER(parameter_unit_lux, 0.0F, 200000.0F, "Light of the sky alone on a level card")[shading_light_daylight_heights * shading_light_daylight_depths];
 } shading_light_daylight;
 
@@ -211,9 +212,10 @@ typedef struct MEANING("Ranges a seed draws a rig from. Its light counts before 
     float dapples_chance PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of rigs with dapples");
 } shading_light_rig_distribution;
 
-static_assert(sizeof(shading_light_gel) == 12U && sizeof(shading_light_rig_lamp) == 68U && sizeof(shading_light_rig_card) == 32U && sizeof(shading_light_sky) == 52U && sizeof(shading_light_rim) == 24U);
-static_assert(sizeof(shading_light_daylight) == 68U + 2U * shading_light_daylight_heights * shading_light_daylight_depths * sizeof(packed_float3) && sizeof(shading_light_day) == 24U && sizeof(shading_light_blinds) == 8U
-              && sizeof(shading_light_dapples) == 24U);
+static_assert(
+    sizeof(shading_light_gel) == 12U && sizeof(shading_light_rig_lamp) == 68U && sizeof(shading_light_rig_card) == 32U && sizeof(shading_light_sky) == 52U && sizeof(shading_light_rim) == 24U);
+static_assert(sizeof(shading_light_daylight) == 68U + 2U * shading_light_daylight_heights * shading_light_daylight_depths * sizeof(packed_float3) && sizeof(shading_light_day) == 24U
+              && sizeof(shading_light_blinds) == 8U && sizeof(shading_light_dapples) == 24U);
 static_assert(sizeof(shading_light_rig) == 248U && alignof(shading_light_rig) == 8U && __builtin_offsetof(shading_light_rig, lamps) == 128U && __builtin_offsetof(shading_light_rig, tint) == 228U);
 
 #ifndef __METAL_VERSION__
@@ -253,7 +255,8 @@ static inline packed_float3 shading_light_daylight_color(const packed_float3* co
     return light;
 }
 
-MEANING("Light of a clear day by the elevation of its sun, its haze and altitude. Below the horizon the sky falls to dusk, within 0.3 stops of an almanac down to 6 degrees") static inline shading_light_day
+MEANING("Light of a clear day by the elevation of its sun, its haze and altitude. Below the horizon the sky falls to dusk, within 0.3 stops of an almanac down to 6 "
+        "degrees") static inline shading_light_day
 shading_light_daylight_read(const shading_light_daylight* days, const float elevation, const float haze, const float altitude) {
     const float* const elevations = &days->elevations[0];
     const float* const depths = &days->depths[0];
@@ -313,7 +316,8 @@ shading_light_lamp_of(const packed_float2 center, const float sharpness, const p
 
 // --- [RIGS]
 
-MEANING("What a rig is exposed for, and what the sun and the sky of a clear day give over that") static inline shading_light_rig_exposure shading_light_rig_exposed(const shading_light_rig* rig, const shading_light_daylight* days) {
+MEANING("What a rig is exposed for, and what the sun and the sky of a clear day give over that") static inline shading_light_rig_exposure shading_light_rig_exposed(
+    const shading_light_rig* rig, const shading_light_daylight* days) {
     const shading_light_sky sky = rig->sky;
     const shading_light_day dark = {{0.0F, 0.0F, 0.0F}, {0.0F, 0.0F, 0.0F}};
     const shading_light_day day = sky.kind == shading_light_sky_kind_clear ? shading_light_daylight_read(days, sky.elevation, sky.haze, sky.altitude) : dark;
@@ -327,7 +331,8 @@ MEANING("What a rig is exposed for, and what the sun and the sky of a clear day 
     return exposure;
 }
 
-MEANING("Sky of a rig over its exposure, that of a clear day as even light in its color") static inline shading_light_sky shading_light_rig_sky(const shading_light_rig* rig, const shading_light_daylight* days) {
+MEANING("Sky of a rig over its exposure, that of a clear day as even light in its color") static inline shading_light_sky shading_light_rig_sky(
+    const shading_light_rig* rig, const shading_light_daylight* days) {
     const packed_float3 light = shading_light_rig_exposed(rig, days).day.sky;
     const packed_float3 through = {light.x * rig->sky.gel.color.x, light.y * rig->sky.gel.color.y, light.z * rig->sky.gel.color.z};
     shading_light_sky even = rig->sky;
@@ -338,7 +343,8 @@ MEANING("Sky of a rig over its exposure, that of a clear day as even light in it
     return rig->sky.kind == shading_light_sky_kind_clear ? even : rig->sky;
 }
 
-MEANING("Lamp of a rig around the subject: its own in their order, then the sun of a clear sky, the slope and the rim, whose stops are minus infinity where it has none") static inline shading_light_rig_lamp
+MEANING("Lamp of a rig around the subject: its own in their order, then the sun of a clear sky, the slope and the rim, whose stops are minus infinity where it has "
+        "none") static inline shading_light_rig_lamp
 shading_light_rig_lamp_at(const shading_light_rig* rig, const shading_light_daylight* days, const uint32_t index) {
     const shading_light_sky sky = shading_light_rig_sky(rig, days);
     const packed_float2 slope = rig->gradient;
@@ -374,7 +380,8 @@ shading_light_rig_lamp_at(const shading_light_rig* rig, const shading_light_dayl
 
 [[gnu::nothrow]]
 MEANING("A rig as renderers read it, its light over what a white card shows as 1. It stands by the directions to the right, up and toward the camera, each as long as the radius of the "
-        "subject, and the middle of the subject, the rows of the view_to_world of a camera. Lamps and their spectra take room for those of the rig and shading_light_rig_added_lamps more") shading_light_rig_placed
+        "subject, and the middle of the subject, the rows of the view_to_world of a camera. Lamps and their spectra take room for those of the rig and shading_light_rig_added_lamps more")
+shading_light_rig_placed
 shading_rig_place(const shading_light_rig* rig, const shading_light_daylight* days, packed_float4x4 stand, shading_light* lamps, shading_lamp* emitters, shading_light_mask* _Nullable cards);
 
 #pragma clang assume_nonnull end

@@ -91,7 +91,8 @@ struct Lit_surface {
     static constexpr constant float grazing_cosine = 0x1p-7F;
 
     [[gnu::always_inline]] static auto facing(
-        const thread shading_surface_properties& surface, const Surface_relief relief, const Tangent_plane held, const float3 toward, const Glints glints = {}, const bool walks = false) -> Lit_surface {
+        const thread shading_surface_properties& surface, const Surface_relief relief, const Tangent_plane held, const float3 toward, const Glints glints = {}, const bool walks = false)
+        -> Lit_surface {
         const Tangent_plane plane = is_opaque(surface.transmission.a, surface.conductor.a, surface.thin_wall) ? held.turned(toward) : held;
         const float pooled = surface.coat_thickness > 0.0F && relief.coat_depth > 0.0F ? relief.coat_depth / surface.coat_thickness : 1.0F;
         const float side = plane.is_behind(toward) ? -1.0F : 1.0F;
@@ -146,8 +147,8 @@ struct Lit_surface {
         const auto base = framed(relief.base.mean);
         const auto coat = framed(relief.coat.mean);
         return {
-            .surface =
-                with<&shading_surface_properties::haze_lean, &shading_surface_properties::coat>(surface, side * surface.haze_lean, float4(metal::powr(surface.coat.rgb, float3(pooled)), surface.coat.a)),
+            .surface = with<&shading_surface_properties::haze_lean, &shading_surface_properties::coat>(
+                surface, side * surface.haze_lean, float4(metal::powr(surface.coat.rgb, float3(pooled)), surface.coat.a)),
             .frame = base,
             .coat_frame = coat,
             .outward = outward,

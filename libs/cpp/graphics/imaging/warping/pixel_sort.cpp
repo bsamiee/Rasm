@@ -83,7 +83,8 @@ auto headings_of(Plan& plan, const imaging_sort& sort, const imaging_sort_frame&
     content.step = side;
     const scheduling_pass pass{.function = "imaging_sort_headings", .grid = {content.extent[0], content.extent[1], 1U}, .cut = scheduling_axis_flags_all};
     const auto kept = plan.kept(pair_of_headings, content);
-    plan.update(pass, kept.next, {.resources = {motion, kept.previous}, .records = {Record{*sort.motion}, Record{frame}}, .reach = {around(imaging_sort_heading_cell + 1U)}}, scheduling_access_written);
+    plan.update(
+        pass, kept.next, {.resources = {motion, kept.previous}, .records = {Record{*sort.motion}, Record{frame}}, .reach = {around(imaging_sort_heading_cell + 1U)}}, scheduling_access_written);
     return kept.next;
 }
 

@@ -91,7 +91,8 @@ static inline float shading_pattern_line_change(const float ahead, const float a
     return ahead <= 0.0F ? __FLT_MAX__ : lean > spacing ? lean : spacing;
 }
 
-static inline shading_pattern_fit shading_pattern_joined(const shading_pattern_fit held, const shading_pattern_turned lines, const shading_pattern_reach across, const shading_pattern_reach down, const uint32_t closes) {
+static inline shading_pattern_fit shading_pattern_joined(
+    const shading_pattern_fit held, const shading_pattern_turned lines, const shading_pattern_reach across, const shading_pattern_reach down, const uint32_t closes) {
     const float cosine = lines.cosine;
     const float sine = lines.sine;
     const packed_float2 own = {cosine * across.x + sine * across.y, cosine * down.x + sine * down.y};
@@ -112,8 +113,8 @@ static inline shading_pattern_reach shading_pattern_step(
     return shading_pattern_reached(lines, width, height, column + STATIC_CAST(float, beyond), up);
 }
 
-MEANING("Nearest pattern that comes round on the sides of a tile, or on one of them, within the change its author allows. A side of 0 stays open") static inline shading_pattern_fit shading_pattern_fitted(
-    const shading_pattern_turned lines, const float width, const float height, const float stretch) {
+MEANING("Nearest pattern that comes round on the sides of a tile, or on one of them, within the change its author allows. A side of 0 stays open") static inline shading_pattern_fit
+shading_pattern_fitted(const shading_pattern_turned lines, const float width, const float height, const float stretch) {
     const float most = shading_pattern_most_change(stretch);
     const bool repeats = lines.along.x * lines.along.x + lines.along.y * lines.along.y > 0.0F;
     const shading_pattern_fit open = {{0.0F, 0.0F, 1.0F, 0.0F}, {0.0F, 0.0F, 0.0F, 1.0F}, 0.0F, 0U};
@@ -123,7 +124,8 @@ MEANING("Nearest pattern that comes round on the sides of a tile, or on one of t
         const shading_pattern_reach down = shading_pattern_step(lines, 0.0F, height, 0.0F, height, false, first / 2 - 1, first % 2);
         for (int32_t second = 0; second < 10; second++) {
             const bool square = second > 7;
-            const shading_pattern_reach across = shading_pattern_step(lines, width, 0.0F, square ? width * down.y : width, square ? -width * down.x : 0.0F, true, square ? 0 : second / 2 - 1, second % 2);
+            const shading_pattern_reach across =
+                shading_pattern_step(lines, width, 0.0F, square ? width * down.y : width, square ? -width * down.x : 0.0F, true, square ? 0 : second / 2 - 1, second % 2);
             fit = shading_pattern_joined(fit, lines, across, down, shading_pattern_side_flags_across | shading_pattern_side_flags_down);
         }
     }
@@ -135,7 +137,8 @@ MEANING("Nearest pattern that comes round on the sides of a tile, or on one of t
         for (int32_t trial = 0; trial < 8 && sought; trial++) {
             const shading_pattern_reach reach = shading_pattern_step(lines, wide, high, wide, high, level, trial / 2 - 1, trial % 2);
             const shading_pattern_reach turned = {0.0F, 0.0F, level ? -reach.y : reach.y, level ? reach.x : -reach.x};
-            const shading_pattern_fit straight = shading_pattern_joined(fit, lines, level ? reach : open.across, level ? open.down : reach, level ? shading_pattern_side_flags_across : shading_pattern_side_flags_down);
+            const shading_pattern_fit straight =
+                shading_pattern_joined(fit, lines, level ? reach : open.across, level ? open.down : reach, level ? shading_pattern_side_flags_across : shading_pattern_side_flags_down);
             fit = shading_pattern_joined(straight, lines, level ? reach : turned, level ? turned : reach, level ? shading_pattern_side_flags_across : shading_pattern_side_flags_down);
         }
     }

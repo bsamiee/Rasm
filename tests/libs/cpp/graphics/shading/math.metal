@@ -108,10 +108,8 @@ static_assert(sizeof(shading_lamp_input) == 116 && sizeof(shading_shown_input) =
 
 // --- [FIELDS]
 
-[[kernel]] void primitive_probe(device packed_float2* output [[buffer(0)]],
-    const device field_instruction* instructions [[buffer(1)]],
-    const device packed_float2* points [[buffer(2)]],
-    uint index [[thread_position_in_grid]]) {
+[[kernel]] void primitive_probe(
+    device packed_float2* output [[buffer(0)]], const device field_instruction* instructions [[buffer(1)]], const device packed_float2* points [[buffer(2)]], uint index [[thread_position_in_grid]]) {
     const Shape_sample<float> drawn = shape_composed(instructions[index], points[index].x, points[index].y, {}, {});
     output[index] = packed_float2(drawn.distance, drawn.width);
 }

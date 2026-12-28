@@ -408,7 +408,9 @@ auto averaged(Plan& plan, const effect_volume_scene& scene, const effect_froxels
     const auto& [roles, content] = slices;
     const auto& settings = scene.accumulation;
     const auto left = std::exp2(-double{settings.interval} / double{std::max(settings.half_life, settings.response)});
-    const reconstruction_froxel_history history{.accumulation = settings, .current = {.camera = scene.view.camera.camera, .reach = froxels.reach, .growth = froxels.growth}, .previous = scene.previous};
+    const reconstruction_froxel_history history{
+        .accumulation = settings, .current = {.camera = scene.view.camera.camera, .reach = froxels.reach, .growth = froxels.growth}, .previous = scene.previous
+    };
     const auto kept = [&](std::uint32_t role, scheduling_format format) {
         constexpr auto half_digits = 11.0;
         constexpr auto averaging = std::numbers::log2e;

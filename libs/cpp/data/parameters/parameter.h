@@ -20,8 +20,12 @@
 #define EQUATABLE
 #define MEMBER(record, name)
 #define PROPERTY(record, name)
-#define PRESET(record, look) constant MEMBER(record, look) record record##_##look
-#define PRESETS(record, look) constant MEMBER(record, look) record record##_##look[]
+#define PRESET(record, look) \
+    constant MEMBER(record, look) \
+    record record##_##look
+#define PRESETS(record, look) \
+    constant MEMBER(record, look) \
+    record record##_##look[]
 #define PARAMETER_HALF half
 #else
 #define DESCRIBED(meaning, ...) [[clang::annotate(meaning, __VA_ARGS__)]]

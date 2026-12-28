@@ -94,8 +94,9 @@
     write_bound(filled, float4(pool.x), pixel);
 }
 
-[[kernel]] void imaging_height_fill(
-    metal::texture2d<float, metal::access::read_write> heights [[texture(0)]], metal::texture2d<float, metal::access::read> coarser [[texture(1)]], constant imaging_relief_domain& domain [[buffer(1)]]) {
+[[kernel]] void imaging_height_fill(metal::texture2d<float, metal::access::read_write> heights [[texture(0)]],
+    metal::texture2d<float, metal::access::read> coarser [[texture(1)]],
+    constant imaging_relief_domain& domain [[buffer(1)]]) {
     const uint2 pixel = grid_position();
     const auto around = [&] {
         const float2 at = shading::sample_position(pixel) * float2(texture_extent(coarser)) / float2(texture_extent(heights)) - 0.5F;

@@ -17,7 +17,10 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_film_mark : uin
     imaging_film_mark_path MEANING("Scratch a maker drew, as points")
 } imaging_film_mark;
 
-typedef enum __attribute__((enum_extensibility(closed))) imaging_film_place : uint32_t { imaging_film_place_strip MEANING("Travels with the film"), imaging_film_place_gate MEANING("Stays in place as the film passes") } imaging_film_place;
+typedef enum __attribute__((enum_extensibility(closed))) imaging_film_place : uint32_t {
+    imaging_film_place_strip MEANING("Travels with the film"),
+    imaging_film_place_gate MEANING("Stays in place as the film passes")
+} imaging_film_place;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_film_damage_limit : uint32_t {
     imaging_film_damage_limit_populations = 64U,
@@ -193,15 +196,16 @@ MEANING("Where the gate holds the film of this frame") static inline imaging_fil
 
 #ifndef __METAL_VERSION__
 
-MEANING("Gate while film stands in it. The film creeps on and the lamp flickers through the frames it would have shown") MEMBER(imaging_film_gate, stopped(self:by:rate:at:)) static inline imaging_film_gate imaging_film_gate_stopped(
-    const imaging_film_gate gate, const imaging_film_stop stop, const float rate, const double seconds) {
+MEANING("Gate while film stands in it. The film creeps on and the lamp flickers through the frames it would have shown") MEMBER(imaging_film_gate,
+    stopped(self:by:rate:at:)) static inline imaging_film_gate imaging_film_gate_stopped(const imaging_film_gate gate, const imaging_film_stop stop, const float rate, const double seconds) {
     imaging_film_gate stopped = gate;
     stopped.shift.y -= imaging_film_crawled(stop, seconds);
     stopped.stood += STATIC_CAST(int32_t, imaging_film_stood(stop, seconds) * STATIC_CAST(double, rate) + 0.5);
     return stopped;
 }
 
-MEANING("Um across and down the picture from a place on the screen to the farthest film that lights it, infinite once the frame leaves for the next") MEMBER(imaging_film_gate, reach(self:)) static inline packed_float2
+MEANING("Um across and down the picture from a place on the screen to the farthest film that lights it, infinite once the frame leaves for the next")
+MEMBER(imaging_film_gate, reach(self:)) static inline packed_float2
 imaging_film_gate_reach(const imaging_film_gate gate) {
     const imaging_film_gauge gauge = gate.marking.frame.gauge;
     const imaging_film_motion held = gate.marking.frame.motion;
@@ -756,8 +760,12 @@ struct Film_marked {
         const float2 place_of = scattered ? at.at : at.at - float2(kind.across, pitch() * (kind.along + running(kind).y));
         const uint field = pcg(uint4(frame.draws(kind.seed), uint(kind.shape), uint(kind.place), 0U)).x;
         const Lattice<2> lattice = lattice_at(place_of / cell);
-        const auto points = Poisson_points<2>::around(
-            with<&Lattice<2>::cell>(lattice, lattice.neighbor(int2(0, at.turn))), cell, margin, lifted * density(kind) * bursts(kind).strongest() * cell.x * cell.y, imaging_film_damage_limit_crowd, field);
+        const auto points = Poisson_points<2>::around(with<&Lattice<2>::cell>(lattice, lattice.neighbor(int2(0, at.turn))),
+            cell,
+            margin,
+            lifted * density(kind) * bursts(kind).strongest() * cell.x * cell.y,
+            imaging_film_damage_limit_crowd,
+            field);
         const float step = strip ? kind.interval * pitch() : 0.0F;
         const float last = kind.span.count > 0U ? metal::ceil(float(kind.span.count) / metal::max(kind.interval, FLT_MIN)) - 1.0F : INFINITY;
         const float2 copies(metal::max(metal::ceil((place_of.y - margin.y) / step), 0.0F), metal::min(metal::floor((place_of.y + margin.y) / step), last));

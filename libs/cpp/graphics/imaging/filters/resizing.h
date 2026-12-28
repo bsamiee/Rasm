@@ -49,8 +49,9 @@ typedef struct imaging_resampling {
 typedef struct SUBJECT(quality) imaging_resizing {
     uint32_t columns MEANING("Texels across the picture given");
     uint32_t rows;
-    shading_sample_region region MEANING("Texels the whole result shows, all 0 for every one. Where the picture given is a part of a larger one, the region is that one and reaches past the texels at hand. "
-                                 "Nothing lies there where the sides are black, so a picture can stand within a wider frame, and its own edge goes on there otherwise");
+    shading_sample_region region
+        MEANING("Texels the whole result shows, all 0 for every one. Where the picture given is a part of a larger one, the region is that one and reaches past the texels at hand. "
+                "Nothing lies there where the sides are black, so a picture can stand within a wider frame, and its own edge goes on there otherwise");
     shading_kernel_origin origin SUPPLIED("First pixel of the result in the whole one, for a part of it");
     shading_kernel_origin whole SUPPLIED("Pixels of the whole result, 0 where the result is all of it");
     imaging_resampling shrinking MEANING("Along an axis with more texels than pixels. The filter widens with them, so that each texel counts");

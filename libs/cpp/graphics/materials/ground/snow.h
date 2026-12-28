@@ -179,7 +179,8 @@ constexpr constant float clinging_water MEANING("Share of the volume of melting 
         const float forward = metal::mix(asymmetry, grains.asymmetry, safe_div(inside, inside + boundaries));
         const material_constituent pack = grains.attenuating(absorption, inclusions + boundaries, forward).solved();
         const auto body = pack.filling(face.surface, depth);
-        const auto lit = with<&shading_surface_properties::transmission>(recolored(body, pack.over(shading_surface_color(ground.surface), depth) * face.surface.base.rgb), float4(body.transmission.rgb, 0.0F));
+        const auto lit =
+            with<&shading_surface_properties::transmission>(recolored(body, pack.over(shading_surface_color(ground.surface), depth) * face.surface.base.rgb), float4(body.transmission.rgb, 0.0F));
         const auto beneath = with<&shading_surface_properties::roughness, &shading_surface_properties::ior, &shading_surface_properties::haze>(ground.surface, lit.roughness, lit.ior, lit.haze);
         const float crystal = metal::max(0.5F * hoar, grain);
         const float facets = hoar > 0.0F ? grown : metal::saturate(faceted / grain);

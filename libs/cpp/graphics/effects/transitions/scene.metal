@@ -28,7 +28,12 @@ struct Picture {
     static auto fitted(const metal::texture2d<float> image, const shading_color_pixel stored, const effect_transition_scene& scene, const float2 extent) -> Picture {
         const float2 size = metal::is_null_texture(image) ? extent : float2(texture_extent(image));
         return {
-            image, stored, scene.frame.surround, float2(shading_picture_fitted_scale(scene.frame.fit, packed_float2(extent), packed_float2(size))), scene.frame.mirrored != 0U, scene.frame.window[2] > 0.0F
+            image,
+            stored,
+            scene.frame.surround,
+            float2(shading_picture_fitted_scale(scene.frame.fit, packed_float2(extent), packed_float2(size))),
+            scene.frame.mirrored != 0U,
+            scene.frame.window[2] > 0.0F
         };
     }
 

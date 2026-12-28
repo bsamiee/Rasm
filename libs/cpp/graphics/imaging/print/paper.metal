@@ -513,8 +513,8 @@ template <typename Reached>
     };
     output.write(float4(first, 0.0F, 0.0F), uint2(0U, row));
     const Rip_tip end = fold(Steps<imaging_rip_table_steps - 1U>(), Rip_tip{first, 0.0F, false, first, first}, stepped);
-    output.write(
-        float4(end.walked, closed ? metal::copysign(1.0F, measure.y) : -1.0F, float(least(edge_depths(float2(sheet.size), first)) > rip.straying), 0.0F), uint2(imaging_rip_table_steps + imaging_rip_table_runs, row));
+    output.write(float4(end.walked, closed ? metal::copysign(1.0F, measure.y) : -1.0F, float(least(edge_depths(float2(sheet.size), first)) > rip.straying), 0.0F),
+        uint2(imaging_rip_table_steps + imaging_rip_table_runs, row));
 }
 
 // --- [FORM]

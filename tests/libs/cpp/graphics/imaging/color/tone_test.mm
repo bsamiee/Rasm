@@ -145,8 +145,7 @@ TEST_CASE("A picture edited in display space returns to the light that shows it,
             CHECK_THAT(restored | std::views::take(dark) | std::views::join, Catch::Matchers::RangeEquals(scene | std::views::take(dark) | std::views::join, test::Tolerance{1e-6, 1e-2}));
         };
         returns("imaging_tone_curve_sigmoid", sigmoid);
-        returns(
-            "imaging_tone_curve_sigmoid", [](imaging_tone_curve display) static { return imaging_tone_curve_sigmoid{.tone_curve = display, .exponent = 0.9F, .skew = 3, .shown_gray = 0.1F}; });
+        returns("imaging_tone_curve_sigmoid", [](imaging_tone_curve display) static { return imaging_tone_curve_sigmoid{.tone_curve = display, .exponent = 0.9F, .skew = 3, .shown_gray = 0.1F}; });
         returns("imaging_tone_curve_rational", reinhard);
         returns("imaging_tone_curve_rational", [](imaging_tone_curve display) static { return rational(Tone_curve_rational_parameters_reinhard, display, 16); });
         returns("imaging_tone_curve_rational", [](imaging_tone_curve display) static { return imaging_tone_curve_hable(display, 0.22F, 0.3F, 0.1F, 0.2F, 0.01F, 0.3F, 11.2F); });

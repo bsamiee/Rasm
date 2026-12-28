@@ -85,7 +85,8 @@ typedef struct imaging_print_head {
 ROWS(imaging_print_plate);
 
 typedef struct imaging_print_proof {
-    imaging_print_process process MEANING("The plan takes the count from the plates, the size of the whole sheet where size is 0, and the scale from the width of the picture asked for where texel_size is 0");
+    imaging_print_process process
+        MEANING("The plan takes the count from the plates, the size of the whole sheet where size is 0, and the scale from the width of the picture asked for where texel_size is 0");
     imaging_print_plate_rows plates MEANING("Plates in print order, first ink lowest");
     uint32_t impression SUPPLIED("Sheets of the run printed before this one. Each sheet has fibers, register and faults of the press of its own, and finds the plates worn by the ones before");
     uint32_t columns SUPPLIED("Pixels of the picture and its separations, over the whole printed size");

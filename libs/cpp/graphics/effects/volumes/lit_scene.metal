@@ -317,7 +317,7 @@ effect_volume_surface(metal::texture3d<float, metal::access::write> output [[tex
         const shading_medium_smoke smoke = held.medium.smoke;
         const float taken = 1.0F - shading::channel_mean(float3(smoke.albedo));
         return held.medium.code == shading_medium_form_smoke ? taken * smoke.extinction * metal::powr(photopic_wavelength / at.length, float4(smoke.exponent))
-                                                           : float4(shading::channel_mean(shading::medium_of(held.medium).absorption));
+                                                             : float4(shading::channel_mean(shading::medium_of(held.medium).absorption));
     };
     const auto reacting = [&](const Wavelengths at) {
         return shading::isotropic_phase * unrolled<0, int(effect_fire_most_bands)>(float4(0.0F), [&](const int band, const float4 sum) {

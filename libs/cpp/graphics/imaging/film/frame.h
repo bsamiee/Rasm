@@ -91,7 +91,9 @@ MEMBER(imaging_film_frame, draws(self:stream:)) static inline uint32_t imaging_f
     return shading_mixed_word(shading_mixed_word(shading_mixed_word(frame.reel ^ 0x9E3779B9U) ^ STATIC_CAST(uint32_t, frame.stage)) ^ stream);
 }
 
-MEMBER(imaging_film_frame, drift(self:stream:pace:)) static inline float imaging_film_drift(const imaging_film_frame frame, const uint32_t stream, const float pace) { return shading_drift_at(imaging_film_draws(frame, stream), frame.index, frame.gauge.rate, pace); }
+MEMBER(imaging_film_frame, drift(self:stream:pace:)) static inline float imaging_film_drift(const imaging_film_frame frame, const uint32_t stream, const float pace) {
+    return shading_drift_at(imaging_film_draws(frame, stream), frame.index, frame.gauge.rate, pace);
+}
 
 #ifndef __METAL_VERSION__
 
@@ -121,7 +123,8 @@ MEMBER(imaging_film_gauge, covering(self:picture:)) static inline imaging_film_g
     return covering;
 }
 
-MEMBER(imaging_film_gauge, frame(self:width:height:at:)) static inline imaging_film_frame imaging_film_frame_shown(const imaging_film_gauge gauge, const uint32_t width, const uint32_t height, const double seconds) {
+MEMBER(imaging_film_gauge, frame(self:width:height:at:)) static inline imaging_film_frame imaging_film_frame_shown(
+    const imaging_film_gauge gauge, const uint32_t width, const uint32_t height, const double seconds) {
     const float pixel = gauge.picture.x / STATIC_CAST(float, width);
     const packed_float2 picture = {gauge.picture.x, pixel * STATIC_CAST(float, height)};
     const imaging_film_frame shown = {
@@ -136,7 +139,8 @@ MEMBER(imaging_film_gauge, frame(self:width:height:at:)) static inline imaging_f
     return shown;
 }
 
-MEMBER(imaging_film_frame, printed(self:on:enlargement:)) static inline imaging_film_frame imaging_film_frame_printed(const imaging_film_frame negative, const imaging_film_gauge gauge, const float enlargement) {
+MEMBER(imaging_film_frame, printed(self:on:enlargement:)) static inline imaging_film_frame imaging_film_frame_printed(
+    const imaging_film_frame negative, const imaging_film_gauge gauge, const float enlargement) {
     const packed_float2 picture = {enlargement * negative.gauge.picture.x, enlargement * negative.gauge.picture.y};
     const imaging_film_gauge camera = {.picture = picture, .pitch = enlargement * negative.gauge.pitch, .travel = negative.gauge.travel, .rate = negative.gauge.rate};
     const imaging_film_gauge print = {.picture = gauge.picture, .pitch = gauge.pitch, .travel = gauge.travel, .rate = negative.gauge.rate};

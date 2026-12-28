@@ -9,7 +9,11 @@ enum { imaging_film_layer_limit = 4, imaging_film_dye_count = 3, imaging_film_po
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum __attribute__((enum_extensibility(closed))) imaging_film_image_crystals : uint32_t { imaging_film_image_crystals_published, imaging_film_image_crystals_exposed, imaging_film_image_crystals_unexposed } imaging_film_image_crystals;
+typedef enum __attribute__((enum_extensibility(closed))) imaging_film_image_crystals : uint32_t {
+    imaging_film_image_crystals_published,
+    imaging_film_image_crystals_exposed,
+    imaging_film_image_crystals_unexposed
+} imaging_film_image_crystals;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_film_provenance : uint32_t {
     imaging_film_provenance_chosen,
@@ -110,7 +114,8 @@ typedef struct SUBJECT(tone) imaging_film_stock {
 } imaging_film_stock;
 
 static_assert(sizeof(imaging_film_spectrum) == 336U && sizeof(imaging_film_characteristic) == 20U && sizeof(imaging_film_population) == 8U && sizeof(imaging_film_layer) == 400U);
-static_assert(sizeof(imaging_film_granularity) == 120U && sizeof(imaging_film_halation) == 28U && sizeof(imaging_film_support) == 340U && sizeof(imaging_film_developer) == 28U && sizeof(imaging_film_evidence) == 32U);
+static_assert(sizeof(imaging_film_granularity) == 120U && sizeof(imaging_film_halation) == 28U && sizeof(imaging_film_support) == 340U && sizeof(imaging_film_developer) == 28U
+              && sizeof(imaging_film_evidence) == 32U);
 static_assert(sizeof(imaging_film_stock) == 3180U && alignof(imaging_film_stock) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

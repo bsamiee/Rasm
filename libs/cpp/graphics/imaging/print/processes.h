@@ -200,12 +200,14 @@ typedef struct SUBJECT(tone) imaging_halftone {
 } imaging_halftone;
 
 static_assert(sizeof(imaging_ink_wash) == 24U && sizeof(imaging_feed_roller) == 16U);
-static_assert(sizeof(imaging_print_press) == 248U && alignof(imaging_print_press) == 4U && __builtin_offsetof(imaging_print_press, mottle) == 116U && __builtin_offsetof(imaging_print_press, wash) == 164U);
+static_assert(
+    sizeof(imaging_print_press) == 248U && alignof(imaging_print_press) == 4U && __builtin_offsetof(imaging_print_press, mottle) == 116U && __builtin_offsetof(imaging_print_press, wash) == 164U);
 static_assert(sizeof(imaging_print_plate) == sizeof(imaging_ink) + sizeof(imaging_print_screen) + sizeof(imaging_print_press) + 64U && alignof(imaging_print_plate) == 4U);
 static_assert(sizeof(imaging_plate_curve) == 12U && sizeof(imaging_plate_marks) == 24U && sizeof(imaging_plate_setter) == 52U && __builtin_offsetof(imaging_plate_setter, marks) == 28U);
 static_assert(sizeof(imaging_print_separation) == 20U && alignof(imaging_print_separation) == 4U);
 static_assert(sizeof(imaging_print_process) % 16U == 0U && sizeof(imaging_print_process) == 60U + 4U * sizeof(shading_random_seed) + sizeof(imaging_paper_stock));
-static_assert(sizeof(imaging_halftone) == 32U + sizeof(imaging_print_process) && alignof(imaging_halftone) == 8U && sizeof(imaging_halftone) % 16U == 0U && __builtin_offsetof(imaging_halftone, process) == 32U);
+static_assert(
+    sizeof(imaging_halftone) == 32U + sizeof(imaging_print_process) && alignof(imaging_halftone) == 8U && sizeof(imaging_halftone) % 16U == 0U && __builtin_offsetof(imaging_halftone, process) == 32U);
 
 #ifdef __METAL_VERSION__
 
@@ -460,7 +462,8 @@ static inline auto screen_bend(const metal::texture2d<float, metal::access::samp
 
 template <typename Fields>
 static inline auto followed_bend(
-    const imaging_print_screen screen, const Screen_bend bend, const Fields stripes, const Fields waves, const Fields swells, const Fields swell_waves, const float2 size, const float2 point) -> Screen_bend {
+    const imaging_print_screen screen, const Screen_bend bend, const Fields stripes, const Fields waves, const Fields swells, const Fields swell_waves, const float2 size, const float2 point)
+    -> Screen_bend {
     const uint field = metal::min(screen.field, uint(imaging_screen_tile_fields) - 1U);
     const float2 uv = point / size + 0.5F;
     const float2 pixel = 1.0F / size;

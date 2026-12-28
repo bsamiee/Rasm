@@ -71,7 +71,7 @@ typedef struct SUBJECT(tone) imaging_scan {
     imaging_film_variation wipes MEANING("Smears a cloth leaves on the glass");
     imaging_scan_debris debris;
     shading_random_seed seed MEANING("The seed names the scanner with its streaks and the scars of its drum. The stream is the dirt and the wipes on its glass, which stay until it is cleaned. The "
-                                       "draw is one page, with its place, its slips and its toner");
+                                     "draw is one page, with its place, its slips and its toner");
 } imaging_scan;
 
 // --- [PHOTOGRAPH]

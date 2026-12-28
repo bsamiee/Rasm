@@ -97,7 +97,9 @@ static inline imaging_warp_outline imaging_warp_corners_outline(const imaging_wa
     const packed_float2 second = corners.places[1];
     const packed_float2 third = corners.places[2];
     const packed_float2 fourth = corners.places[3];
-    const imaging_warp_outline outline = {imaging_warp_corner_turn(fourth, first, second), imaging_warp_corner_turn(first, second, third), imaging_warp_corner_turn(second, third, fourth), imaging_warp_corner_turn(third, fourth, first)};
+    const imaging_warp_outline outline = {
+        imaging_warp_corner_turn(fourth, first, second), imaging_warp_corner_turn(first, second, third), imaging_warp_corner_turn(second, third, fourth), imaging_warp_corner_turn(third, fourth, first)
+    };
     return outline;
 }
 

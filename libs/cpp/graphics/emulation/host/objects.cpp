@@ -47,7 +47,9 @@ auto level_of(const shading_texture_memory& memory) -> Image_level {
     return {.first = memory.first, .row = memory.row, .slice = memory.slice, .width = memory.width, .height = memory.height, .depth = std::max({memory.depth, memory.pictures, 1U})};
 }
 
-auto key_of(const shading_texture_memory& memory) { return std::tuple{memory.first, memory.row, memory.slice, memory.width, memory.height, memory.depth, memory.pictures, memory.lanes, memory.scalar}; }
+auto key_of(const shading_texture_memory& memory) {
+    return std::tuple{memory.first, memory.row, memory.slice, memory.width, memory.height, memory.depth, memory.pictures, memory.lanes, memory.scalar};
+}
 
 // --- [REGISTRY]
 

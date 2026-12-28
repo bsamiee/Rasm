@@ -1042,7 +1042,8 @@ auto matches_for(std::shared_ptr<const Search_index> index, std::span<const std:
     return std::make_unique<material_matches>(std::move(index), std::move(results), std::move(terms));
 }
 
-auto alike(const material_matches& matches, std::span<const imaging_appearance_measurement* _Nullable const> looks, const material_likeness& likeness, float least) -> std::unique_ptr<material_matches> {
+auto alike(const material_matches& matches, std::span<const imaging_appearance_measurement* _Nullable const> looks, const material_likeness& likeness, float least)
+    -> std::unique_ptr<material_matches> {
     const auto answered = [&](std::size_t at) { return std::ranges::any_of(matches.results, [=](const Search_result& result) { return result.answers[at].worth > 0.0F; }); };
     const auto spoken =
         std::ranges::fold_left(std::views::indices(matches.terms.size()) | std::views::filter(answered), 0.0, [&](double sum, std::size_t at) { return sum + matches.terms[at].weight; });
@@ -1124,7 +1125,8 @@ extern "C" auto material_appearance_measure(
     }));
 }
 
-extern "C" auto material_appearance_compare(const imaging_appearance_measurement* first, const imaging_appearance_measurement* second, imaging_appearance_comparison comparison) noexcept -> imaging_appearance_difference {
+extern "C" auto material_appearance_compare(const imaging_appearance_measurement* first, const imaging_appearance_measurement* second, imaging_appearance_comparison comparison) noexcept
+    -> imaging_appearance_difference {
     std::array<float, imaging_appearance_comparison_workspace> workspace{};
     return imaging_appearance_difference_of(first, second, comparison, workspace.data());
 }

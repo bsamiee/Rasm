@@ -28,9 +28,9 @@ typedef enum __attribute__((enum_extensibility(closed))) shading_distance_field 
     shading_distance_field_triangle,
     shading_distance_field_capsule,
     shading_distance_field_picture MEANING("Figure read from the picture of distances its shape holds and cut off at its edges: half its size, the texels one stored number stands for, 0 for one, "
-                                              "and the layer it lies in where the picture is an array. The second row starts with the number its outline lies at"),
+                                           "and the layer it lies in where the picture is an array. The second row starts with the number its outline lies at"),
     shading_distance_field_repeated MEANING("Next steps read at the nearest copy of a pattern, with both steps of it and the middle of a figure as the frame, and their number third in the second "
-                                               "row. A repeat among them stands in the copy of this one"),
+                                            "row. A repeat among them stands in the copy of this one"),
     shading_distance_field_inverted,
     shading_distance_field_banded MEANING("Outline on top of the stack as a line of the width given"),
     shading_distance_field_union,

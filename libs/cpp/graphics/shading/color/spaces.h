@@ -43,7 +43,11 @@ typedef enum __attribute__((enum_extensibility(closed))) shading_color_mixing : 
     shading_color_mixing_encoded MEANING("On the curve of sRGB, as drawing programs mix stored values, with grayed colors between opposite hues")
 } shading_color_mixing;
 
-typedef enum __attribute__((enum_extensibility(closed))) shading_color_alpha : uint32_t { shading_color_alpha_premultiplied, shading_color_alpha_straight, shading_color_alpha_opaque } shading_color_alpha;
+typedef enum __attribute__((enum_extensibility(closed))) shading_color_alpha : uint32_t {
+    shading_color_alpha_premultiplied,
+    shading_color_alpha_straight,
+    shading_color_alpha_opaque
+} shading_color_alpha;
 
 typedef struct shading_color_pixel {
     shading_color_encoding encoding;
@@ -148,9 +152,7 @@ MEANING("Gamut of a camera, a grading suite or a display by its published primar
     const packed_float3 from = shading_tristimulus(primaries.white);
     const packed_float3 to = shading_tristimulus(day);
     const packed_float3x3 own = shading_primary_matrix(primaries);
-    const packed_float3x3 seen = {
-        .c0 = shading_white_converted(own.c0, from, to, 1.0F), .c1 = shading_white_converted(own.c1, from, to, 1.0F), .c2 = shading_white_converted(own.c2, from, to, 1.0F)
-    };
+    const packed_float3x3 seen = {.c0 = shading_white_converted(own.c0, from, to, 1.0F), .c1 = shading_white_converted(own.c1, from, to, 1.0F), .c2 = shading_white_converted(own.c2, from, to, 1.0F)};
     const shading_color_gamut gamut = {.to_xyz = seen, .from_xyz = shading_inverted(seen)};
     return gamut;
 }
@@ -232,7 +234,9 @@ MEANING("Length of the step from one Oklab color to another, with a and b double
 
 // --- [CODES]
 
-static inline float shading_luminance(const packed_float3 rgb) { return shading_color_gamut_rec709.to_xyz.c0.y * rgb.x + shading_color_gamut_rec709.to_xyz.c1.y * rgb.y + shading_color_gamut_rec709.to_xyz.c2.y * rgb.z; }
+static inline float shading_luminance(const packed_float3 rgb) {
+    return shading_color_gamut_rec709.to_xyz.c0.y * rgb.x + shading_color_gamut_rec709.to_xyz.c1.y * rgb.y + shading_color_gamut_rec709.to_xyz.c2.y * rgb.z;
+}
 
 MEANING("Code of sRGB for the light of one channel, straight on below 0") static inline float shading_srgb_encoded(const float light) {
     return light > 0.0031308F ? 1.055F * __builtin_powf(light, 1.0F / 2.4F) - 0.055F : 12.92F * light;
@@ -440,7 +444,8 @@ static inline auto gamut_share(const float3 lab, const shading_color_gamut gamut
     });
 }
 
-static inline auto gamut_mapped(const float3 rgb, const shading_color_gamut source = shading_color_gamut_rec709, const shading_color_gamut target = shading_color_gamut_rec709, const float peak = INFINITY) -> float3 {
+static inline auto gamut_mapped(
+    const float3 rgb, const shading_color_gamut source = shading_color_gamut_rec709, const shading_color_gamut target = shading_color_gamut_rec709, const float peak = INFINITY) -> float3 {
     const float3 held = gamut_conversion(source, target) * rgb;
     const float3 magnitude = metal::abs(held);
     const float rounding = float(CHAR_BIT) * FLT_EPSILON * metal::max3(magnitude.r, magnitude.g, magnitude.b);

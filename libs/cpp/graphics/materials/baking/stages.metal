@@ -82,7 +82,8 @@
 
     // --- [PLACES]
 
-    const float2 range = over_marks(float2(INFINITY, 0.0F), [](const float2 held, const material_stored_loss mark) { return float2(metal::min(held.x, mark.deep()), metal::max(held.y, mark.deep())); });
+    const float2 range =
+        over_marks(float2(INFINITY, 0.0F), [](const float2 held, const material_stored_loss mark) { return float2(metal::min(held.x, mark.deep()), metal::max(held.y, mark.deep())); });
     const float border = range.y > apart * range.x ? metal::sqrt(range.x * range.y) : range.y;
     const auto place_of = [&](const material_stored_loss loss) { return !loss.marks() ? 0U : loss.deep() > border ? 2U : 1U; };
     const float clear = over_marks(1.0F, [&](const float held, const material_stored_loss mark) { return place_of(mark) == place ? held * (1.0F - mark.struck) : held; });

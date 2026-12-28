@@ -114,8 +114,8 @@ auto measured(const benchmark::State&) -> Work {
         .expected =
             [](std::span<const Texel> texels) static {
                 const auto near = [](_Float16 found, float stated) static { return std::abs(float{found} - stated) < 1.0e-3F; };
-                return near(texels[imaging_measured_column_mean].lanes[0], 0.5F) && near(texels[imaging_measured_column_deviation].lanes[0], 0.25F) && near(texels[imaging_measured_column_least].lanes[0], 0.25F)
-                       && near(texels[imaging_measured_column_greatest].lanes[0], 0.75F);
+                return near(texels[imaging_measured_column_mean].lanes[0], 0.5F) && near(texels[imaging_measured_column_deviation].lanes[0], 0.25F)
+                       && near(texels[imaging_measured_column_least].lanes[0], 0.25F) && near(texels[imaging_measured_column_greatest].lanes[0], 0.75F);
             },
         .size = Extent{.width = imaging_measured_columns, .height = 1U}
     };

@@ -440,8 +440,8 @@ auto Surveys::finish(std::size_t index, const Window& over, const Window& need) 
     const auto averaged = [&](const Relief_field& field) {
         const auto side = pieces_side(over.texels());
         const Tile whole{.first = {}, .width = domain.bounds.width, .height = domain.bounds.height};
-        const auto measure =
-            scheduling::bytes(material_piece_measure{.property = static_cast<std::uint32_t>(field.shelters ? material_property_sky : material_property_convexity), .radius = field.radius, .side = side});
+        const auto measure = scheduling::bytes(
+            material_piece_measure{.property = static_cast<std::uint32_t>(field.shelters ? material_property_sky : material_property_convexity), .radius = field.radius, .side = side});
         const id<MTLBuffer> sums = recorder.storing.copy(std::vector<material_piece_sums>(std::size_t{side} * side));
         const id<MTLTexture> means = recorder.image(MTLPixelFormatRGBA32Float, MTLSizeMake(2U * side, side, 1U));
         const auto pass = [&](const char* kernel, MTLSize grid, std::vector<id<MTLTexture> _Nullable> textures) {

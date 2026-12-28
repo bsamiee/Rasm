@@ -58,7 +58,8 @@ auto curvature(const Light light) {
 
 // --- [NOISE]
 
-[[host_name("imaging_noise_measurement")]] [[kernel, required_threads_per_threadgroup(noise_side, noise_side, 1U)]] void noise_measurement(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[host_name("imaging_noise_measurement")]] [[kernel, required_threads_per_threadgroup(noise_side, noise_side, 1U)]] void noise_measurement(metal::texture2d<float, metal::access::write> output
+    [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
     constant imaging_noise_measurement& parameters [[buffer(0)]],
     const uint2 cell [[thread_position_in_threadgroup]],
@@ -263,8 +264,9 @@ auto curvature(const Light light) {
     output.write(metal::saturate(1.0F - by_place(kept, shading::sample_position(position) / float2(texture_extent(marks)), 0.0F)) * marks.read(position), position);
 }
 
-[[kernel]] void imaging_fringes_removed(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::sample> source [[texture(1)]], constant imaging_fringe_removal& parameters [[buffer(0)]]) {
+[[kernel]] void imaging_fringes_removed(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::sample> source [[texture(1)]],
+    constant imaging_fringe_removal& parameters [[buffer(0)]]) {
     constexpr uint directions = 8U;
     constexpr uint rings = 2U;
     constexpr float red = 1.0F / 6.0F;
@@ -339,7 +341,8 @@ auto curvature(const Light light) {
 
 // --- [BANDING]
 
-[[host_name("imaging_deband")]] [[kernel]] void deband(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float> source [[texture(1)]], constant imaging_debanding& settings [[buffer(0)]]) {
+[[host_name("imaging_deband")]] [[kernel]] void deband(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float> source [[texture(1)]], constant imaging_debanding& settings [[buffer(0)]]) {
     const uint2 pixel = grid_position();
     const auto tap = [&](const float2 point) { return transfer_encoded(source.sample(half_step, point), settings.output); };
     output.write(transfer_decoded(debanded(tap, shading::sample_position(pixel), int2(pixel) + int2(settings.origin.x, settings.origin.y), settings.deband), settings.output), pixel);

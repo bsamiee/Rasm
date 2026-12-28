@@ -260,8 +260,8 @@ inline auto whole_extent(constant imaging_glyph_page& page) -> float2 { return f
         return reads ? float2(parts.ink(shapes, glyph), float(glyph)) : tones.read(uint2(index, 0U)).xy;
     };
     const Match best = fold(Steps<shading_grid_longest_side>(!stands ? 0U
-                                                     : reads ? page.count / characters
-                                                             : page.count),
+                                                             : reads ? page.count / characters
+                                                                     : page.count),
         Match{INFINITY, 0U},
         [&](const uint index, const Match held) {
             const float2 next = candidate(index);

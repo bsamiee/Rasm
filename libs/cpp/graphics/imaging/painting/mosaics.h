@@ -107,8 +107,9 @@ typedef struct SUBJECT(pattern) imaging_mosaic {
         "which the plan counts where this is 0. A part states those of the whole, the colors less twice imaging_mosaic_margin");
     uint32_t numbers SUPPLIED("Greatest number in a drawing or in pieces of the caller's own");
     shading_kernel_origin origin SUPPLIED("Pixel of the whole picture at the first pixel of this one");
-    shading_kernel_origin whole SUPPLIED("Pixels of the whole picture where this one is a part of it, 0 where it is all of it. A part takes the colors, and any tesserae, contours and drawing, that the "
-                                     "whole was laid with at any size");
+    shading_kernel_origin whole SUPPLIED(
+        "Pixels of the whole picture where this one is a part of it, 0 where it is all of it. A part takes the colors, and any tesserae, contours and drawing, that the "
+        "whole was laid with at any size");
     imaging_mosaic_setting setting;
 } imaging_mosaic;
 

@@ -309,12 +309,12 @@ struct Nearest_shape {
     const auto dyed = darkening > 0.0F ? redyed(held, [&](const Band_spectrum own) { return own * deepened; }).surface : held.surface;
     const auto cleared = [&] { return shading::repigmented(dyed, [&](const Pigment own) { return Pigment{own.absorption, own.scattering * (1.0F - shut)}; }); };
     const float standing_fibers = 1.0F - pressure * borne;
-    const auto finished =
-        with<&shading_surface_properties::roughness, &shading_surface_properties::diffuse_roughness, &shading_surface_properties::fuzz, &shading_surface_properties::thickness>(shut > 0.0F ? cleared() : dyed,
-            dyed.roughness * (1.0F - glazing * borne),
-            dyed.diffuse_roughness * standing_fibers,
-            dyed.fuzz * float4(float3(1.0F), standing_fibers),
-            dyed.thickness * (1.0F - shut));
+    const auto finished = with<&shading_surface_properties::roughness, &shading_surface_properties::diffuse_roughness, &shading_surface_properties::fuzz, &shading_surface_properties::thickness>(
+        shut > 0.0F ? cleared() : dyed,
+        dyed.roughness * (1.0F - glazing * borne),
+        dyed.diffuse_roughness * standing_fibers,
+        dyed.fuzz * float4(float3(1.0F), standing_fibers),
+        dyed.thickness * (1.0F - shut));
     const bool bears = area.value > 0.5F;
     return held.with<&Surface_state::surface,
         &Surface_state::height,

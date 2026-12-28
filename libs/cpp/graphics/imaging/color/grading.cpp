@@ -99,13 +99,13 @@ auto zoned(const imaging_tone_zone& zone, const Make make) -> Zone {
 }
 
 auto shadows_of(const imaging_tone_zone& zone) -> Zone {
-    return zoned(
-        zone, [&](const float value) { return eased(value < 1.0F ? imaging_zone_curve_forward : imaging_zone_curve_inverse, zone.width, std::max(zone.start, zone.width + least), slope_of(value), 1.0F); });
+    return zoned(zone,
+        [&](const float value) { return eased(value < 1.0F ? imaging_zone_curve_forward : imaging_zone_curve_inverse, zone.width, std::max(zone.start, zone.width + least), slope_of(value), 1.0F); });
 }
 
 auto highlights_of(const imaging_tone_zone& zone) -> Zone {
-    return zoned(
-        zone, [&](const float value) { return eased(value > 1.0F ? imaging_zone_curve_forward : imaging_zone_curve_inverse, std::min(zone.start, zone.width - least), zone.width, 1.0F, slope_of(value)); });
+    return zoned(zone,
+        [&](const float value) { return eased(value > 1.0F ? imaging_zone_curve_forward : imaging_zone_curve_inverse, std::min(zone.start, zone.width - least), zone.width, 1.0F, slope_of(value)); });
 }
 
 auto midtones_of(const imaging_tone_zone& zone, const Span span) -> Zone {

@@ -84,7 +84,8 @@ static_assert(sizeof(chart_band) == 312U && alignof(chart_band) == 8U && __built
 
 MEANING("Buckets over a frame, none wider than so many units of its page, unless more than the most would be needed. Those that begin beside the frame carry the line in and out. The origin is the "
         "value "
-        "its scale across is measured from") MEMBER(chart_buckets, init(over:page:most:from:)) static inline chart_buckets chart_buckets_over(const chart_frame frame, const float page, const uint32_t most, const double origin) {
+        "its scale across is measured from")
+MEMBER(chart_buckets, init(over:page:most:from:)) static inline chart_buckets chart_buckets_over(const chart_frame frame, const float page, const uint32_t most, const double origin) {
     const float beside = 4.0F;
     const float start = shading_value_scale_coordinate(frame.across, frame.across.lowest);
     const float end = shading_value_scale_coordinate(frame.across, frame.across.highest);
@@ -102,7 +103,8 @@ MEANING("Buckets over a frame, none wider than so many units of its page, unless
 
 MEANING("Most parts gaps cut one line into") PROPERTY(chart_buckets, runs) static inline uint32_t chart_series_runs(const chart_buckets buckets) { return buckets.count / 2U + 2U; }
 
-MEANING("Bytes of a result for so many series") MEMBER(chart_buckets, size(self:count:role:)) static inline size_t chart_series_size(const chart_buckets buckets, const uint32_t count, const chart_series_role role) {
+MEANING("Bytes of a result for so many series") MEMBER(chart_buckets, size(self:count:role:)) static inline size_t chart_series_size(
+    const chart_buckets buckets, const uint32_t count, const chart_series_role role) {
     const size_t held = STATIC_CAST(size_t, count) * buckets.count;
     switch (role) {
     case chart_series_role_buckets:
@@ -131,7 +133,8 @@ MEANING("Joints of one line among those of all") MEMBER(chart_buckets, path(self
     return path;
 }
 
-MEANING("Eye that sees lines where the page lies, for vector_ribbon_slot_view") MEMBER(chart_page, view(self:nearest:)) static inline vector_ribbon_view chart_page_view(const chart_page page, const float nearest) {
+MEANING("Eye that sees lines where the page lies, for vector_ribbon_slot_view") MEMBER(chart_page, view(self:nearest:)) static inline vector_ribbon_view chart_page_view(
+    const chart_page page, const float nearest) {
     const float right = __builtin_hypotf(page.extent.x * page.clip.rows[0].x, page.extent.y * page.clip.rows[0].y);
     const float down = __builtin_hypotf(page.extent.x * page.clip.rows[1].x, page.extent.y * page.clip.rows[1].y);
     const vector_ribbon_view view = {page.clip, page.extent, 0.5F * __builtin_fmaxf(right, down), nearest, 0U};

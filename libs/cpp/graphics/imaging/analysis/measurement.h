@@ -227,7 +227,7 @@ typedef struct imaging_part {
     shading_kernel_origin origin SUPPLIED("Pixel of the whole picture at the first pixel of the one given");
     shading_kernel_origin whole SUPPLIED("Pixels of the whole picture, 0 where the one given is all of it");
     shading_sample_region counted SUPPLIED("Pixels of the whole this part answers for, all 0 for every one given. A slope needs its neighbors, so parts then overlap by a pixel "
-                                   "at least and each counts its own");
+                                           "at least and each counts its own");
 } imaging_part;
 
 #ifndef __METAL_VERSION__

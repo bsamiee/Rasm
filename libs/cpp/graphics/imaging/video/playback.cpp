@@ -200,7 +200,8 @@ auto routed(const imaging_video_path& path) -> Route {
     auto route = std::ranges::fold_left(path.links, Route{.stages = {}, .wiring = imaging_video_wiring_component}, [&](Route held, const imaging_video_link& link) {
         return std::ranges::fold_left(std::views::indices(link.copies), std::move(held), [&](Route before, std::uint32_t) { return crossed(path, std::move(before), link); });
     });
-    const auto wiring = std::ranges::fold_left(path.links, imaging_video_wiring_component, [](imaging_video_wiring held, const imaging_video_link& link) static { return link.copies > 0U ? link.channel.wiring : held; });
+    const auto wiring = std::ranges::fold_left(
+        path.links, imaging_video_wiring_component, [](imaging_video_wiring held, const imaging_video_link& link) static { return link.copies > 0U ? link.channel.wiring : held; });
     return {.stages = joined(std::move(route.stages), rewiring(path, path.receiver.decoder, route.wiring, wiring)), .wiring = wiring};
 }
 
@@ -210,8 +211,8 @@ auto until_settled(const imaging_video_receiver& receiver, const imaging_video_r
     constexpr auto settled = 8.0;
     const double fields = imaging_raster_fields(raster.active);
     const auto lines = raster.lines / fields;
-    const auto eased =
-        receiver.vertical_flywheel > 0.0F ? std::log(lines) / std::log1p(1.0 / double{receiver.vertical_flywheel}) : double{imaging_video_pull_in} * lines / std::max(double{receiver.vertical_slip}, 0.0);
+    const auto eased = receiver.vertical_flywheel > 0.0F ? std::log(lines) / std::log1p(1.0 / double{receiver.vertical_flywheel})
+                                                         : double{imaging_video_pull_in} * lines / std::max(double{receiver.vertical_slip}, 0.0);
     return raster.field_sync > 0U ? std::max({1.0, settled * (1.0 + double{receiver.flywheel}) / raster.lines, eased / fields}) : std::numeric_limits<double>::infinity();
 }
 

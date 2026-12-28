@@ -83,7 +83,9 @@ static_assert(sizeof(imaging_threshold_matte) == 52U && alignof(imaging_threshol
     };
 
     const float2 place = site.point / site.extent;
-    const auto read = [&](const shading_texture_table picture, const float3 absent) { return metal::is_null_texture(picture) ? absent : bilinear(picture, place * float2(texture_extent(picture))).rgb; };
+    const auto read = [&](const shading_texture_table picture, const float3 absent) {
+        return metal::is_null_texture(picture) ? absent : bilinear(picture, place * float2(texture_extent(picture))).rgb;
+    };
     const bool plated = !metal::is_null_texture(key.plate);
     const float3 plate = read(key.plate, float3(0.0F));
     const float core = metal::saturate(read(key.core, float3(0.0F)).r);
@@ -112,5 +114,7 @@ inline auto matted(const imaging_threshold_matte matte, const float level, const
     return metal::mix(float4(matte.background) * alpha, float4(matte.foreground), share);
 }
 
-inline auto threshold_matte_applied(const float4 color, const float2, const imaging_threshold_matte matte) -> float4 { return matted(matte, luminance(color, float3(matte.luminance)), 1.0F) * color.a; }
+inline auto threshold_matte_applied(const float4 color, const float2, const imaging_threshold_matte matte) -> float4 {
+    return matted(matte, luminance(color, float3(matte.luminance)), 1.0F) * color.a;
+}
 #endif

@@ -32,7 +32,8 @@ typedef struct SUBJECT(color) shading_pigment_share {
 ROWS(shading_pigment_share);
 
 typedef struct SUBJECT(color) shading_dissolved_colorant {
-    float oxidized PARAMETER(parameter_unit_per_meter, 0.0F, 1.0e+7F, "Light absorbed per meter of melt every 0.03 um from 0.43 um, at a share of 1 with its ion fully oxidized")[shading_spectral_bands];
+    float oxidized PARAMETER(
+        parameter_unit_per_meter, 0.0F, 1.0e+7F, "Light absorbed per meter of melt every 0.03 um from 0.43 um, at a share of 1 with its ion fully oxidized")[shading_spectral_bands];
     float reduced PARAMETER(parameter_unit_per_meter, 0.0F, 1.0e+7F, "The same with its ion fully reduced")[shading_spectral_bands];
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Weight of the substance in a weight of melt") USUAL(0.0F, 0.1F);
 } shading_dissolved_colorant;

@@ -71,7 +71,8 @@ auto share_steps(const thread shading_surface_properties& a, const thread shadin
     return metal::abs(a.opacity - b.opacity) + metal::abs(a.film_weight - b.film_weight) + metal::abs(a.thin_wall - b.thin_wall)
            + metal::min(a.film_weight, b.film_weight) * (relative(a.film_thickness, b.film_thickness) + relative(a.film_ior, b.film_ior))
            + metal::min(a.subsurface.a, b.subsurface.a) * safe_div(metal::distance(spread, other), widest)
-           + depth_steps<&shading_surface_properties::transmission, &shading_surface_properties::transmission_depth, &shading_surface_properties::thickness, &shading_surface_properties::dispersion>(a, b)
+           + depth_steps<&shading_surface_properties::transmission, &shading_surface_properties::transmission_depth, &shading_surface_properties::thickness, &shading_surface_properties::dispersion>(
+               a, b)
            + depth_steps<&shading_surface_properties::coat, &shading_surface_properties::coat_thickness, &shading_surface_properties::coat_darkening>(a, b);
 }
 

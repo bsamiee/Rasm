@@ -64,9 +64,7 @@ PRESET(simulation_particle_look, dust) = {.albedo = {0.6F, 0.56F, 0.5F}, .opacit
 
 PRESET(simulation_particle_look, confetti) = {.albedo = {0.8F, 0.2F, 0.3F}, .opacity = 1.0F, .size = 1.0F, .aspect = 0.65F, .turn = 12.0F, .shape = effect_sprite_shape_sheet};
 
-PRESET(simulation_particle_look, ember) = {
-    .albedo = {0.05F, 0.05F, 0.05F}, .emissivity = 0.9F, .opacity = 1.0F, .softness = 0.3F, .size = 1.0F, .aspect = 1.0F, .shape = effect_sprite_shape_disc
-};
+PRESET(simulation_particle_look, ember) = {.albedo = {0.05F, 0.05F, 0.05F}, .emissivity = 0.9F, .opacity = 1.0F, .softness = 0.3F, .size = 1.0F, .aspect = 1.0F, .shape = effect_sprite_shape_disc};
 
 #ifndef __METAL_VERSION__
 

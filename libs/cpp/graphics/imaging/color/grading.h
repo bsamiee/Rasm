@@ -21,7 +21,11 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum __attribute__((enum_extensibility(closed))) imaging_grading_style : uint32_t { imaging_grading_style_log, imaging_grading_style_linear, imaging_grading_style_video } imaging_grading_style;
+typedef enum __attribute__((enum_extensibility(closed))) imaging_grading_style : uint32_t {
+    imaging_grading_style_log,
+    imaging_grading_style_linear,
+    imaging_grading_style_video
+} imaging_grading_style;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_zone_curve : uint32_t {
     imaging_zone_curve_forward,
@@ -240,8 +244,8 @@ typedef struct imaging_ink_change {
 
 typedef struct SUBJECT(color) imaging_selective_color {
     shading_texture_table families MEANING("Density each channel gains by hue, black included, as three periodic curves laid out like those of imaging_hue_curve. 0 is magenta, 1/6 is red. A slope "
-                                         "of 0 at each family holds its "
-                                         "ink. None changes neutrals alone");
+                                           "of 0 at each family holds its "
+                                           "ink. None changes neutrals alone");
     imaging_ink_change whites;
     imaging_ink_change neutrals;
     imaging_ink_change blacks;
@@ -407,7 +411,9 @@ private:
     const float3 hsy = parameters.style.to_hsy(color, weights);
     const float level = parameters.style.applied<false>(float3(hsy.z)).x;
     const float3 hued = curves(float3(hsy.x), uint3(imaging_hue_curve_kind_hue_vs_hue, imaging_hue_curve_kind_hue_vs_saturation, imaging_hue_curve_kind_hue_vs_luma), float3(hsy.x, 1.0F, 1.0F));
-    const float3 leveled = curves(float3(hsy.y, level, level), uint3(imaging_hue_curve_kind_saturation_vs_saturation, imaging_hue_curve_kind_luma_vs_saturation, imaging_hue_curve_kind_luma_vs_luma), float3(hsy.y, 1.0F, level));
+    const float3 leveled = curves(float3(hsy.y, level, level),
+        uint3(imaging_hue_curve_kind_saturation_vs_saturation, imaging_hue_curve_kind_luma_vs_saturation, imaging_hue_curve_kind_luma_vs_luma),
+        float3(hsy.y, 1.0F, level));
     const float3 shares = metal::max(float3(leveled.xy, hued.y), 0.0F);
     const float saturation = shares.x * shares.y * shares.z;
     const float luma_gain = 1.0F - (1.0F - metal::max(hued.z, 0.0F)) * metal::min(saturation, 1.0F);

@@ -291,17 +291,11 @@ PRESET(simulation_particle_air, coarse_sand) = {.wind = {1.6F, 0.2F, 0.0F}, .rat
 
 PRESET(simulation_particle_air, dust) = {.wind = {2.2F, 0.9F, 0.0F}, .rate = 9.80665F / 0.25F};
 
-PRESET(simulation_particle_turbulence, breeze) = {
-    .strength = 0.6F, .size = 0.8F, .turnover = 1.5F, .roughness = 0.63F, .octaves = 3U, .form = simulation_turbulence_form_air
-};
+PRESET(simulation_particle_turbulence, breeze) = {.strength = 0.6F, .size = 0.8F, .turnover = 1.5F, .roughness = 0.63F, .octaves = 3U, .form = simulation_turbulence_form_air};
 
-PRESET(simulation_particle_turbulence, coarse_sand) = {
-    .strength = 0.12F, .size = 0.35F, .turnover = 1.0F, .roughness = 0.5F, .octaves = 1U, .form = simulation_turbulence_form_air
-};
+PRESET(simulation_particle_turbulence, coarse_sand) = {.strength = 0.12F, .size = 0.35F, .turnover = 1.0F, .roughness = 0.5F, .octaves = 1U, .form = simulation_turbulence_form_air};
 
-PRESET(simulation_particle_turbulence, dust) = {
-    .strength = 0.35F, .size = 0.3F, .turnover = 1.0F, .roughness = 0.5F, .octaves = 1U, .form = simulation_turbulence_form_air
-};
+PRESET(simulation_particle_turbulence, dust) = {.strength = 0.35F, .size = 0.3F, .turnover = 1.0F, .roughness = 0.5F, .octaves = 1U, .form = simulation_turbulence_form_air};
 
 PRESET(simulation_particle_burning, iron) SOURCE("Iron to FeO, its bright stage. Reaches 2,500 K in flight, where 2,506 K is measured on grains 26 to 54 um wide (Ning)") = {
     .ignition = 500.0F, .heat = 4.76e6F, .supply = 4.7e-5F, .fresh = 7870.0F, .burnt = 5750.0F, .residue = 1.286F, .capacity = 800.0F

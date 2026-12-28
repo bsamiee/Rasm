@@ -247,9 +247,11 @@ inline auto material_pool::waved(const Dual_vector<2, 2> place) const -> Dual<2>
     const Dual<2> solid = set <= 0.0F ? Dual<2>() : set < 1.0F ? shape_coverage(way - set) : Dual<2>(1.0F);
     const Dual<2> level = powr(max(1.0F - min(max(way, 0.0F), set), last_to_set), shrinkage);
 
-    const auto liquid =
-        with<&shading_surface_properties::roughness, &shading_surface_properties::anisotropy, &shading_surface_properties::haze, &shading_surface_properties::film_weight, &shading_surface_properties::opacity>(
-            held.surface, roughness, float2(0.0F), float4(held.surface.haze.rgb, 0.0F), 0.0F, held.surface.opacity * (rimmed ? shape_coverage(-inward).value : 1.0F));
+    const auto liquid = with<&shading_surface_properties::roughness,
+        &shading_surface_properties::anisotropy,
+        &shading_surface_properties::haze,
+        &shading_surface_properties::film_weight,
+        &shading_surface_properties::opacity>(held.surface, roughness, float2(0.0F), float4(held.surface.haze.rgb, 0.0F), 0.0F, held.surface.opacity * (rimmed ? shape_coverage(-inward).value : 1.0F));
     const Surface_state cast = held.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::recess, &Surface_state::recess_extent>(
         with<&shading_surface_properties::roughness>(liquid, set_roughness), Dual<2>(), Dual<2>(), Dual<2>(), float2(0.0F));
     const Surface_state frozen = solid.value > 0.0F ? crystals(cast) : cast;

@@ -98,12 +98,13 @@ struct Neighbor_cells {
         const uint count = metal::subsat(end, start);
         const uint width = count / simulation_neighbor_grid_most_in_row;
         const uint extra = count % simulation_neighbor_grid_most_in_row;
-        return fold(Steps<simulation_neighbor_grid_most_in_row>(metal::min(count, uint(simulation_neighbor_grid_most_in_row))), initial, [&](const uint at, const State seen) __attribute__((always_inline)) {
-            const uint first = start + at * width + metal::min(at, extra);
-            const uint span = width + uint(at < extra);
-            const uint chosen = span > 1U ? branch(seed, at) % span : 0U;
-            return step(first + chosen, float(span), seen);
-        });
+        return fold(
+            Steps<simulation_neighbor_grid_most_in_row>(metal::min(count, uint(simulation_neighbor_grid_most_in_row))), initial, [&](const uint at, const State seen) __attribute__((always_inline)) {
+                const uint first = start + at * width + metal::min(at, extra);
+                const uint span = width + uint(at < extra);
+                const uint chosen = span > 1U ? branch(seed, at) % span : 0U;
+                return step(first + chosen, float(span), seen);
+            });
     }
 
     template <typename State, typename Step>
@@ -111,7 +112,8 @@ struct Neighbor_cells {
         return rows(offsets, point, initial, [&](const uint row, const uint start, const uint end, const State held) { return drawn(start, end, branch(draw, row), held, step); });
     }
 
-    MEANING("Nearest points within a reach of up to simulation_neighbor_grid_most_shells cells, by a distance squared that is infinite for one left out. Shells of cells are read until no nearer point can "
+    MEANING("Nearest points within a reach of up to simulation_neighbor_grid_most_shells cells, by a distance squared that is infinite for one left out. Shells of cells are read until no nearer "
+            "point can "
             "follow, and a random part of a row too full to read") template <uint Most, typename Distance>
     [[gnu::always_inline]] auto nearest(const device uint* const offsets, const float3 point, const float reach, const uint wanted, const uint draw, const Distance squared) const
         -> Nearest_points<Most> {

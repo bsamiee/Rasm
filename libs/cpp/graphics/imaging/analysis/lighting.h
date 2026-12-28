@@ -129,7 +129,8 @@ extern "C" {
 [[gnu::nothrow]]
 MEANING("The rig with its lamps where the lights of a picture stood, in their colors and as bright beside each other. The rig says what no picture tells: which roles have a lamp, how wide "
         "each is and how far away. Its key, fill and rim follow, the sun of a clear day as its key where no lamp is one, and one from above stays. Then comes a lamp for each accent, up to most, 3 "
-        "as a rule. Colors are linear Rec.709. Lamps take room for most, and cards for those of the rig, which turn with the key. What a day is exposed for is written as its illuminance") shading_light_rig
+        "as a rule. Colors are linear Rec.709. Lamps take room for most, and cards for those of the rig, which turn with the key. What a day is exposed for is written as its illuminance")
+shading_light_rig
 imaging_rig_follow(const shading_light_rig* _Nonnull rig,
     const shading_light_daylight* _Nonnull daylight,
     const imaging_light* _Nonnull light,

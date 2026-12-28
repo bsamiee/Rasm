@@ -65,7 +65,8 @@ auto planned(const imaging_sky& sky, const scheduling_request& request) -> std::
             {.resources = {picture, matte}, .records = {Record{sky}}});
         const auto halvings = static_cast<std::uint32_t>(std::bit_width((std::max(std::min(request.width, request.height), 1U) - 1U) / analysis_side));
         const auto small = level_of(content, halvings);
-        const auto cells = plane(content.format, (small.extent[0] + imaging_sky_coarse_stride - 1U) / imaging_sky_coarse_stride, (small.extent[1] + imaging_sky_coarse_stride - 1U) / imaging_sky_coarse_stride);
+        const auto cells =
+            plane(content.format, (small.extent[0] + imaging_sky_coarse_stride - 1U) / imaging_sky_coarse_stride, (small.extent[1] + imaging_sky_coarse_stride - 1U) / imaging_sky_coarse_stride);
         const auto source = reduced(plan, picture, content, halvings, {.reduction = imaging_pyramid_reduction_mean, .reading = imaging_pyramid_reading_picture});
         const auto key = plan.run({.function = "imaging_sky_key"}, small, {.resources = {source, profile, matte}});
         const auto coarse = plan.run({.function = "imaging_sky_coarse"}, cells, {.resources = {key}});

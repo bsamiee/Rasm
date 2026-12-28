@@ -96,7 +96,8 @@ MEANING("Texels from one arrow to the next along one axis") static inline float 
     return SCALAR(exp2)(SCALAR(floor)(level + 0.5F));
 }
 
-MEANING("Columns and rows of arrows that cover a page") MEMBER(chart_flow, arrows(self:width:height:)) static inline packed_float2 chart_flow_arrows_over(const chart_flow flow, const float width, const float height) {
+MEANING("Columns and rows of arrows that cover a page") MEMBER(chart_flow, arrows(self:width:height:)) static inline packed_float2 chart_flow_arrows_over(
+    const chart_flow flow, const float width, const float height) {
     const float across = width * SCALAR(fabs)(flow.step.x) / chart_flow_pitch(flow.spacing, flow.step.x);
     const float down = height * SCALAR(fabs)(flow.step.y) / chart_flow_pitch(flow.spacing, flow.step.y);
     const packed_float2 arrows = {SCALAR(ceil)(across) + 1.0F, SCALAR(ceil)(down) + 1.0F};

@@ -30,8 +30,8 @@ struct Piece_sum {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-MEANING("Entry of a piece in the table, taken where nobody has it yet, 0 where its turns are all held by others") auto claimed(device material_piece_sums* const pieces, const uint key, const uint entries)
-    -> uint {
+MEANING("Entry of a piece in the table, taken where nobody has it yet, 0 where its turns are all held by others") auto claimed(
+    device material_piece_sums* const pieces, const uint key, const uint entries) -> uint {
     struct Claim {
         uint probe;
         uint holder;

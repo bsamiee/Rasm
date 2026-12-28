@@ -391,7 +391,8 @@ template <typename Read>
     };
 }
 
-[[kernel, required_threads_per_threadgroup(imaging_jpeg_limit_tile_width, imaging_jpeg_limit_tile_height, 1)]] void imaging_codec_prediction(metal::texture2d<float, metal::access::write> shown [[texture(0)]],
+[[kernel, required_threads_per_threadgroup(imaging_jpeg_limit_tile_width, imaging_jpeg_limit_tile_height, 1)]] void imaging_codec_prediction(metal::texture2d<float, metal::access::write> shown
+    [[texture(0)]],
     metal::texture2d<float, metal::access::write> clean [[texture(1)]],
     metal::texture2d<float, metal::access::read> picture [[texture(2)]],
     metal::texture2d<float, metal::access::read> shown_before [[texture(3)]],
@@ -497,7 +498,8 @@ template <typename Read>
 
 // --- [JPEG]
 
-[[kernel, required_threads_per_threadgroup(imaging_jpeg_limit_tile_width, imaging_jpeg_limit_tile_height, 1)]] void imaging_jpeg_generation(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[kernel, required_threads_per_threadgroup(imaging_jpeg_limit_tile_width, imaging_jpeg_limit_tile_height, 1)]] void imaging_jpeg_generation(metal::texture2d<float, metal::access::write> output
+    [[texture(0)]],
     metal::texture2d<float, metal::access::read> input [[texture(1)]],
     constant imaging_jpeg_copy& copy [[buffer(0)]],
     constant shading_color_pixel* pixels [[buffer(1)]]) {

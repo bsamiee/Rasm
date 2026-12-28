@@ -21,7 +21,8 @@
     output.write(columns[metal::min(position.x, uint(imaging_ink_table_width) - 1U)], position);
 }
 
-[[kernel]] void imaging_lamp_table(metal::texture2d<float, metal::access::write> output [[texture(0)]], const device imaging_print_process& process [[buffer(0)]], constant shading_viewing_lamp& lamp [[buffer(2)]]) {
+[[kernel]] void imaging_lamp_table(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], const device imaging_print_process& process [[buffer(0)]], constant shading_viewing_lamp& lamp [[buffer(2)]]) {
     struct Light {
         float3 seen;
         float3 white;

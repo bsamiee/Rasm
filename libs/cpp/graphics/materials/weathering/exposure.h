@@ -38,8 +38,8 @@ static_assert(sizeof(material_eaves) == 12U);
     constexpr float loose_roughness = 0.95F;
     constexpr float loose_pores = 0.4F;
     const float polish = burnish > 0.0F ? taken.value / (taken.value + burnish) : 0.0F;
-    const auto face =
-        with<&shading_surface_properties::roughness, &shading_surface_properties::coat_roughness>(held.surface, held.surface.roughness * (1.0F - polish), held.surface.coat_roughness * (1.0F - polish));
+    const auto face = with<&shading_surface_properties::roughness, &shading_surface_properties::coat_roughness>(
+        held.surface, held.surface.roughness * (1.0F - polish), held.surface.coat_roughness * (1.0F - polish));
     const auto standing = [&] {
         const float kept = 1.0F - weather.ground.yielding(held.hardness.value) / weather.ground.yielding(held.body_hardness);
         const Dual<2> proud = min(max(taken * kept, -0.5F * held.constituent_breadth), 0.5F * held.constituent_breadth);

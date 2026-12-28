@@ -291,7 +291,9 @@ static inline imaging_appearance_octave imaging_appearance_formed(const float* _
     }
     const float count = STATIC_CAST(float, (rows - 1) * (columns - 1));
     const float share = energy > 0.0F ? 1.0F / energy : 0.0F;
-    const imaging_appearance_octave formed = {deviation, 0.0F, size / count, __builtin_tanhf(cube / count), 0.0F, {direction.x * share, direction.y * share}, {crossing.x * share, crossing.y * share}, 0.0F};
+    const imaging_appearance_octave formed = {
+        deviation, 0.0F, size / count, __builtin_tanhf(cube / count), 0.0F, {direction.x * share, direction.y * share}, {crossing.x * share, crossing.y * share}, 0.0F
+    };
     return formed;
 }
 
@@ -423,7 +425,8 @@ static inline void imaging_appearance_centered(float* _Nonnull const planes, con
     }
 }
 
-static inline imaging_appearance_measurement imaging_appearance_measured(const packed_float4* _Nonnull const pixels, const uint32_t columns, const uint32_t rows, const float width, float* _Nonnull const workspace) {
+static inline imaging_appearance_measurement imaging_appearance_measured(
+    const packed_float4* _Nonnull const pixels, const uint32_t columns, const uint32_t rows, const float width, float* _Nonnull const workspace) {
     const int32_t count = STATIC_CAST(int32_t, columns* rows);
     float* const planes = workspace;
     float* const across = planes + 4 * count;
@@ -561,8 +564,10 @@ static inline float imaging_appearance_moved(const imaging_appearance_color* _No
     return total / (1.0F - unmatched);
 }
 
-static inline packed_float3 imaging_appearance_light(
-    const imaging_appearance_measurement* _Nonnull const first, const imaging_appearance_measurement* _Nonnull const second, const float* _Nonnull const flow, const imaging_appearance_comparison comparison) {
+static inline packed_float3 imaging_appearance_light(const imaging_appearance_measurement* _Nonnull const first,
+    const imaging_appearance_measurement* _Nonnull const second,
+    const float* _Nonnull const flow,
+    const imaging_appearance_comparison comparison) {
     const float noise = 0.04F;
     const float exposure = noise * 3.0F / (__builtin_fmaxf(comparison.stops, 1.0e-3F) * 0.6931472F);
     const float tint = noise * 3.0F / __builtin_fmaxf(comparison.tint, 1.0e-3F);
@@ -600,8 +605,10 @@ static inline packed_float3 imaging_appearance_light(
     return light;
 }
 
-static inline imaging_appearance_color_difference imaging_appearance_recolored(
-    const imaging_appearance_measurement* _Nonnull const first, const imaging_appearance_measurement* _Nonnull const second, const imaging_appearance_comparison comparison, float* _Nonnull const workspace) {
+static inline imaging_appearance_color_difference imaging_appearance_recolored(const imaging_appearance_measurement* _Nonnull const first,
+    const imaging_appearance_measurement* _Nonnull const second,
+    const imaging_appearance_comparison comparison,
+    float* _Nonnull const workspace) {
     const float typical = 0.11F;
     const int32_t rows = STATIC_CAST(int32_t, first->color_count);
     const int32_t columns = STATIC_CAST(int32_t, second->color_count);
@@ -666,7 +673,8 @@ static inline imaging_appearance_octave imaging_appearance_between(const imaging
     return mixed;
 }
 
-static inline float imaging_appearance_shown(const imaging_appearance_measurement* _Nonnull const first, const imaging_appearance_measurement* _Nonnull const second, const int32_t at, const float place) {
+static inline float imaging_appearance_shown(
+    const imaging_appearance_measurement* _Nonnull const first, const imaging_appearance_measurement* _Nonnull const second, const int32_t at, const float place) {
     const float seen = 0.012F;
     const float reach = 0.35F;
     const float one = first->octaves[at].contrast;
@@ -749,7 +757,8 @@ static inline imaging_appearance_texture_difference imaging_appearance_aligned(
 
 // --- [COMPARISON]
 
-static inline imaging_appearance_texture_difference imaging_appearance_retextured(const imaging_appearance_measurement* _Nonnull const first, const imaging_appearance_measurement* _Nonnull const second, const uint32_t turning) {
+static inline imaging_appearance_texture_difference imaging_appearance_retextured(
+    const imaging_appearance_measurement* _Nonnull const first, const imaging_appearance_measurement* _Nonnull const second, const uint32_t turning) {
     const float octave = 0.33F;
     const int32_t steps = 4;
     const float width = first->width > 0.0F && second->width > 0.0F ? first->width : 0.0F;
@@ -766,8 +775,10 @@ static inline imaging_appearance_texture_difference imaging_appearance_retexture
     return found;
 }
 
-static inline imaging_appearance_difference imaging_appearance_difference_of(
-    const imaging_appearance_measurement* _Nonnull const first, const imaging_appearance_measurement* _Nonnull const second, const imaging_appearance_comparison comparison, float* _Nonnull const workspace) {
+static inline imaging_appearance_difference imaging_appearance_difference_of(const imaging_appearance_measurement* _Nonnull const first,
+    const imaging_appearance_measurement* _Nonnull const second,
+    const imaging_appearance_comparison comparison,
+    float* _Nonnull const workspace) {
     const imaging_appearance_difference found = {imaging_appearance_recolored(first, second, comparison, workspace), imaging_appearance_retextured(first, second, comparison.turning)};
     return found;
 }

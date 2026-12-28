@@ -227,7 +227,8 @@ extern "C" auto imaging_debanding_plan(const imaging_debanding* debanding, const
     return scheduling::stated([&] { return planned(*debanding, *request); }, storage, size, refusal);
 }
 
-extern "C" auto imaging_fringe_removal_plan(const imaging_fringe_removal* fringes, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
+extern "C" auto imaging_fringe_removal_plan(const imaging_fringe_removal* fringes, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
+    -> std::size_t {
     return scheduling::stated([&] { return planned(*fringes, *request); }, storage, size, refusal);
 }
 

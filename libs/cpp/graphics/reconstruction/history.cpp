@@ -184,7 +184,10 @@ auto planned(const reconstruction_frame_history& history, const scheduling_reque
             const Drawn drawn{.light = reflected, .motion = !seen ? motion : still ? Moved{} : moved(mirror, {}, plan.scratch(between), Resource::none), .albedos = {.specular = albedos.specular}};
             return cleaned(drawn, {reconstruction_history_role_reflected_mean, reconstruction_history_role_reflected_state}, Resource::none, between);
         };
-        const auto lit = cleaned({.light = light, .motion = motion, .albedos = divided, .reflected = reflected}, {reconstruction_history_role_mean, reconstruction_history_role_state}, surface.next, composes ? between : shown);
+        const auto lit = cleaned({.light = light, .motion = motion, .albedos = divided, .reflected = reflected},
+            {reconstruction_history_role_mean, reconstruction_history_role_state},
+            surface.next,
+            composes ? between : shown);
         const auto images = parts ? mirrored() : Resource::none;
         const auto drawn = composes ? composed(shown, lit, divided, images, parts ? albedos.specular : Resource::none) : lit;
         const auto averaged = [&] {
@@ -224,7 +227,8 @@ auto refined(reconstruction_refinement refinement, const scheduling_request& req
 
 }
 
-extern "C" auto reconstruction_history_plan(const reconstruction_frame_history* history, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
+extern "C" auto reconstruction_history_plan(const reconstruction_frame_history* history, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
+    -> std::size_t {
     return scheduling::stated([&] { return planned(*history, *request); }, storage, size, refusal);
 }
 

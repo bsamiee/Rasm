@@ -200,10 +200,17 @@ struct Layer_finish {
             const float spread = metal::sqrt(metal::max(variance.x - shared * shared * variance.y, sharpest));
             const float2 hues = metal::saturate(float2(foil.hues));
             const float2 seen = metal::mix(float2(shading_spectrum_samples_visible.shortest), float2(shading_spectrum_samples_visible.longest), float2(hues.x, metal::max(hues.x, hues.y)));
-            const shading_spectrum_samples range{seen.x, metal::max(seen.y, metal::nextafter(seen.x, INFINITY)), shading_spectrum_samples_visible.count, shading_spectrum_samples_visible.offset, shading_spectrum_samples_visible.averaging};
+            const shading_spectrum_samples range{
+                seen.x,
+                metal::max(seen.y, metal::nextafter(seen.x, INFINITY)),
+                shading_spectrum_samples_visible.count,
+                shading_spectrum_samples_visible.offset,
+                shading_spectrum_samples_visible.averaging
+            };
             const float3 received = observed(Diffraction{foil.grating, range, across.x - shared * across.y, spread, path.z, effect_layer_foil_orders}, shading_spectrum_daylight_d65).received;
             const float aligned = normal_density(across.y / along) / along;
-            return metal::max(transform(shading_color_gamut_rec709.from_xyz) * received, 0.0F) * (aligned / observed(shading_spectrum_samples_visible, shading_spectrum_daylight_d65).received.y) * ray.irradiance;
+            return metal::max(transform(shading_color_gamut_rec709.from_xyz) * received, 0.0F) * (aligned / observed(shading_spectrum_samples_visible, shading_spectrum_daylight_d65).received.y)
+                   * ray.irradiance;
         };
         return metal::abs(across.y) < faintest * along ? parted() : float3(0.0F);
     }

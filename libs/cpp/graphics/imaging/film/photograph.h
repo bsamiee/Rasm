@@ -116,9 +116,12 @@ typedef struct SUBJECT(age) imaging_film_burning {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-MEANING("Burn of a picture that fills a frame of the gauge, from its start. before goes on from a picture drawn earlier") MEMBER(imaging_film_burn, burning(self:stop:gauge:width:height:at:)) static inline imaging_film_burning imaging_film_burning_shown(
-    const imaging_film_burn burn, const imaging_film_stop stop, const imaging_film_gauge gauge, const uint32_t width, const uint32_t height, const double seconds) {
-    const imaging_film_burning shown = {.seconds = seconds, .before = 0.0, .burn = burn, .stop = stop, .frame = imaging_film_frame_shown(gauge, width, height, seconds - imaging_film_stood(stop, seconds))};
+MEANING("Burn of a picture that fills a frame of the gauge, from its start. before goes on from a picture drawn earlier")
+MEMBER(imaging_film_burn, burning(self:stop:gauge:width:height:at:)) static inline imaging_film_burning
+imaging_film_burning_shown(const imaging_film_burn burn, const imaging_film_stop stop, const imaging_film_gauge gauge, const uint32_t width, const uint32_t height, const double seconds) {
+    const imaging_film_burning shown = {
+        .seconds = seconds, .before = 0.0, .burn = burn, .stop = stop, .frame = imaging_film_frame_shown(gauge, width, height, seconds - imaging_film_stood(stop, seconds))
+    };
     return shown;
 }
 

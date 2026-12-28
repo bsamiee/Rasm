@@ -183,7 +183,9 @@ static inline auto hatch_grown(const shading_hatch_start start, const float grow
     const float2 right = along(step[0]);
     const float2 down = along(step[1]);
     const float2 across(right.y, down.y);
-    const auto run = [&] { return fold(Steps<shading_hatch_most_dashes>(family.dashes), 0.0F, [&](const uint index, const float sum) { return sum + metal::abs(family.lengths[index]); }) / family.spacing; };
+    const auto run = [&] {
+        return fold(Steps<shading_hatch_most_dashes>(family.dashes), 0.0F, [&](const uint index, const float sum) { return sum + metal::abs(family.lengths[index]); }) / family.spacing;
+    };
     const float repeat = family.dashes > 0U ? run() : shading_hatch_pitch(family.marks);
     const float skew = family.shift / family.spacing;
     const auto wandered = [&] {

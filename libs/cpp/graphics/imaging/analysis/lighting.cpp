@@ -465,7 +465,8 @@ auto lamps_of(const shading_light_rig& rig, const shading_light_daylight& daylig
     return std::views::concat(std::views::single(sun) | std::views::take(sunlit ? 1 : 0), own | std::views::transform(sided)) | std::ranges::to<std::vector>();
 }
 
-auto followed_by(const shading_light_rig& rig, std::span<const shading_light_rig_lamp> own, const imaging_light& light, std::span<const imaging_light_accent> accents) -> std::vector<shading_light_rig_lamp> {
+auto followed_by(const shading_light_rig& rig, std::span<const shading_light_rig_lamp> own, const imaging_light& light, std::span<const imaging_light_accent> accents)
+    -> std::vector<shading_light_rig_lamp> {
     const auto in_role = [&](shading_light_rig_role role) { return data::outcomes::borrowed(std::ranges::find(own, role, &shading_light_rig_lamp::role), own.end()); };
     const auto level = in_role(shading_light_rig_role_key).transform([](const shading_light_rig_lamp& key) static { return key.stops; }).value_or(0.0F);
     const auto stood = [&](shading_light_rig_lamp lamp, simd_float3 toward, float stops, packed_float3 color) {

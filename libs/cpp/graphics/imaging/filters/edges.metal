@@ -330,9 +330,8 @@ inline auto stroke_coverage(const float2 across, const float distance, const flo
 
 // --- [SHARPNESS]
 
-[[kernel]] void imaging_sharpen(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::sample> input [[texture(1)]],
-    constant imaging_adaptive_sharpen& record [[buffer(0)]]) {
+[[kernel]] void imaging_sharpen(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::sample> input [[texture(1)]], constant imaging_adaptive_sharpen& record [[buffer(0)]]) {
     const uint2 position = grid_position();
     output.write(sharpened_detail(input.read(position), record, [&](const float2 offset) { return input.sample(linear_clamp, shading::sample_position(position) + offset); }), position);
 }

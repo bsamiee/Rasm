@@ -55,7 +55,8 @@ inline auto fill_levels(scheduling::Plan& plan, scheduling::Resource picture, co
         {.kind = scheduling_argument_kind_texture, .slot = imaging_pyramid_level_slots, .resource = std::to_underlying(picture), .access = scheduling_access_read, .reach = {1U, 1U}},
         scheduling::storage(2U, plan.scratch(scheduling::buffer(sizeof(std::uint32_t), true)), scheduling_access_updated),
         scheduling::storage(3U, plan.scratch(scheduling::buffer((cells(imaging_pyramid_tile_levels) + cells(2U * imaging_pyramid_tile_levels)) * sizeof(packed_float4))), scheduling_access_updated),
-        scheduling::memory(0U, (std::uint64_t{imaging_pyramid_tile_reach} * imaging_pyramid_tile_reach + std::uint64_t{imaging_pyramid_tile_threads} * imaging_pyramid_tile_threads + 1U) * sizeof(packed_float4))
+        scheduling::memory(
+            0U, (std::uint64_t{imaging_pyramid_tile_reach} * imaging_pyramid_tile_reach + std::uint64_t{imaging_pyramid_tile_threads} * imaging_pyramid_tile_threads + 1U) * sizeof(packed_float4))
     };
     std::ranges::transform(
         levels, std::back_inserter(arguments), [](const Pyramid_level& level) static { return scheduling::texture(level.halvings, level.target, scheduling_access_written, level.mip + 1U); });

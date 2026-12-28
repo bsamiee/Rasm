@@ -81,8 +81,8 @@ typedef struct imaging_stripes {
 } imaging_stripes;
 
 static_assert(sizeof(imaging_course) == 64U && alignof(imaging_course) == 4U && __builtin_offsetof(imaging_course, motion) == 32U);
-static_assert(
-    sizeof(imaging_site) == 16U && alignof(imaging_site) == 4U && sizeof(imaging_rows) == 40U && sizeof(imaging_stripes) == 116U && alignof(imaging_stripes) == 4U && __builtin_offsetof(imaging_stripes, course) == 52U);
+static_assert(sizeof(imaging_site) == 16U && alignof(imaging_site) == 4U && sizeof(imaging_rows) == 40U && sizeof(imaging_stripes) == 116U && alignof(imaging_stripes) == 4U
+              && __builtin_offsetof(imaging_stripes, course) == 52U);
 
 #ifndef __METAL_VERSION__
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -104,7 +104,8 @@ MEANING("Times closer than their spacing the rows crowd in the darkest places") 
     return closer < 1.0F ? 1.0F : closer > rows.reach ? rows.reach : closer;
 }
 
-[[gnu::nothrow]] size_t imaging_stripes_plan(const imaging_stripes* _Nonnull rows, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] size_t imaging_stripes_plan(
+    const imaging_stripes* _Nonnull rows, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus
 }

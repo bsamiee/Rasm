@@ -143,7 +143,9 @@ auto moving(Plan& plan, const imaging_frame_between& between, const std::array<R
     const auto backward = Moving{.motion = plan.supplied(imaging_flow_role_backward, any), .field = between.backward};
     const auto measured = [&] {
         const auto flow = found(plan, between.flow, pictures, request);
-        return std::array{Moving{.motion = flow.forward, .field = shading_motion_field_displacement(between.interval)}, Moving{.motion = flow.backward, .field = shading_motion_field_displacement(-between.interval)}};
+        return std::array{
+            Moving{.motion = flow.forward, .field = shading_motion_field_displacement(between.interval)}, Moving{.motion = flow.backward, .field = shading_motion_field_displacement(-between.interval)}
+        };
     };
     return forward.motion != Resource::none    ? std::array{forward, backward.motion != Resource::none ? backward : forward.read_after(between.interval)}
            : backward.motion != Resource::none ? std::array{backward.read_after(-between.interval), backward}

@@ -411,11 +411,12 @@ struct Scatter {
     template <typename T, typename Average>
     [[gnu::always_inline]] auto averaged(const float area, const T initial, const Average average) const -> T {
         const float finest = metal::ldexp(settings.spacing, start()) * recession(layers() - 1);
-        return ::fold(Steps<shading_scatter_strata>(area > float(shading_scatter_crowd) * finest * finest ? strata() : 0U), initial, [&](const uint stratum, const T held) __attribute__((always_inline)) {
-            const Scatter_lattice level = lattice(start() + int(stratum));
-            const float unseen = level.share * (1.0F - resolved(level, area));
-            return unseen > 0.0F ? average(held, level, unseen * present(settings.density) / (level.cell * level.cell)) : held;
-        });
+        return ::fold(
+            Steps<shading_scatter_strata>(area > float(shading_scatter_crowd) * finest * finest ? strata() : 0U), initial, [&](const uint stratum, const T held) __attribute__((always_inline)) {
+                const Scatter_lattice level = lattice(start() + int(stratum));
+                const float unseen = level.share * (1.0F - resolved(level, area));
+                return unseen > 0.0F ? average(held, level, unseen * present(settings.density) / (level.cell * level.cell)) : held;
+            });
     }
 
 private:

@@ -127,7 +127,8 @@ auto shading_gel_color(float temperature, shading_light_gel gel) noexcept -> pac
     return stored(level > 0.0F ? light / level : simd_float3{});
 }
 
-auto shading_rig_place(const shading_light_rig* rig, const shading_light_daylight* days, packed_float4x4 stand, shading_light* lamps, shading_lamp* emitters, shading_light_mask* _Nullable cards) noexcept
+auto shading_rig_place(
+    const shading_light_rig* rig, const shading_light_daylight* days, packed_float4x4 stand, shading_light* lamps, shading_lamp* emitters, shading_light_mask* _Nullable cards) noexcept
     -> shading_light_rig_placed {
     const Stand frame{stand};
     const auto exposure = shading_light_rig_exposed(rig, days);

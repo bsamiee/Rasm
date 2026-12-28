@@ -44,8 +44,8 @@ shading_motion_field_displacement(const float seconds) {
     return field;
 }
 
-MEANING("Velocities in meters a second, right and up, on texels that lie so many meters apart across and down, as a fluid writes them") static inline shading_motion_field shading_motion_field_velocity(
-    const packed_float2 spacing) {
+MEANING("Velocities in meters a second, right and up, on texels that lie so many meters apart across and down, as a fluid writes them") static inline shading_motion_field
+shading_motion_field_velocity(const packed_float2 spacing) {
     const shading_motion_field field = {.across = {1.0F / spacing.x, 0.0F}, .down = {0.0F, -1.0F / spacing.y}, .span = 1.0F, .moment = 0.0F, .confident = 0U, .fit = shading_picture_fit_stretched};
     return field;
 }

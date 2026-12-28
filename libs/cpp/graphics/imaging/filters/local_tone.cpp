@@ -129,7 +129,8 @@ auto level_content(const Averaged& averages, const scheduling_resource& picture,
     return averages.last == 0U ? scheduling_resource{} : content;
 }
 
-auto begun(Plan& plan, const imaging_local_tone_pass& pass, const scheduling_resource& picture, const Averaged& bases, const Averaged& hazes, const std::vector<Resource>& reads) -> std::array<Resource, 2> {
+auto begun(Plan& plan, const imaging_local_tone_pass& pass, const scheduling_resource& picture, const Averaged& bases, const Averaged& hazes, const std::vector<Resource>& reads)
+    -> std::array<Resource, 2> {
     const auto built = [&](const Averaged& base, const Averaged& haze, std::uint32_t level) {
         const auto taps = static_cast<float>(1U << (2U * level));
         const auto beside = around(static_cast<std::uint16_t>((1U << level) / 2U));
@@ -184,10 +185,11 @@ auto planned(const imaging_tone_by_area& settings, const scheduling_request& req
         };
         const auto any_air = standing_whole(plane(scheduling_format_rgba16_float, imaging_airlight_side, imaging_airlight_side));
         const auto lit = [&] {
-            return settings.measures_air != 0U ? plan.run({.function = "imaging_airlight", .grid = {1U, 1U, 1U}, .unit = scheduling_unit_groups, .group = {imaging_airlight_side, imaging_airlight_side, 1U}},
-                                                     as_role(imaging_local_tone_role_air, any_air),
-                                                     {.resources = {scene}, .records = {controls}})
-                                               : plan.supplied(imaging_local_tone_role_air, any_air);
+            return settings.measures_air != 0U
+                       ? plan.run({.function = "imaging_airlight", .grid = {1U, 1U, 1U}, .unit = scheduling_unit_groups, .group = {imaging_airlight_side, imaging_airlight_side, 1U}},
+                             as_role(imaging_local_tone_role_air, any_air),
+                             {.resources = {scene}, .records = {controls}})
+                       : plan.supplied(imaging_local_tone_role_air, any_air);
         };
         const auto veil = clears(tone) || plan.wants(imaging_local_tone_role_veil) ? veiled() : Resource::none;
         const auto air = clears(tone) || plan.wants(imaging_local_tone_role_air) ? lit() : Resource::none;

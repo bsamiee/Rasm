@@ -482,7 +482,8 @@ static inline auto aimed(const float2 turns) -> metal::float3x3 {
     return metal::float3x3(right, metal::cross(forward, right), forward);
 }
 
-[[gnu::always_inline]] static inline auto sighted(const imaging_display_face face, const float tall, const imaging_display_viewing view, const float2 center, const float2 pixel, const float2 output) -> Sight {
+[[gnu::always_inline]] static inline auto sighted(const imaging_display_face face, const float tall, const imaging_display_viewing view, const float2 center, const float2 pixel, const float2 output)
+    -> Sight {
     const metal::float3x3 frame = aimed(float2(view.tilt));
     const float scale = tall / (view.zoom * output.y * view.distance);
     const float2 image = (pixel - 0.5F * output) * scale;
@@ -690,8 +691,8 @@ static inline auto pulsed(const float3 now, const float3 prior, const Afterglow 
 }
 
 template <typename Display, typename Masked, typename Read, typename Zones>
-[[gnu::always_inline]] static inline auto cell_light(const Display display, const imaging_display_viewing view, const Sight sight, const Wall_face face, const Masked mask, const Read read, const Zones zones)
-    -> float3 {
+[[gnu::always_inline]] static inline auto cell_light(
+    const Display display, const imaging_display_viewing view, const Sight sight, const Wall_face face, const Masked mask, const Read read, const Zones zones) -> float3 {
     const auto screen = &display->screen;
     const auto cells = &display->cells;
     const bool indexed = screen->layout.indexed != 0U;
@@ -795,8 +796,8 @@ template <typename Display, typename Masked, typename Read, typename Zones>
 // --- [VIEWS]
 
 template <typename Display, typename Light, typename Glow, typename Surface>
-[[gnu::always_inline]] static inline auto seen(const Display display, const imaging_display_viewing view, const float2 pixel, const float2 output, const Light light, const Glow glow, const Surface surface)
-    -> float4 {
+[[gnu::always_inline]] static inline auto seen(
+    const Display display, const imaging_display_viewing view, const float2 pixel, const float2 output, const Light light, const Glow glow, const Surface surface) -> float4 {
     const imaging_display_face face = display->screen.face;
     const imaging_display_wall wall = display->screen.wall;
     const imaging_display_projection projection = display->projection;

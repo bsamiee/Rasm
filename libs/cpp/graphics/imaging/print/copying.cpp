@@ -59,7 +59,8 @@ auto softenable(Plan& plan, Resource picture, const scheduling_resource& content
 // --- [CAPTURES]
 
 auto pictured(std::uint32_t columns, std::uint32_t rows, const packed_float2& size) -> std::expected<void, scheduling_refusal> {
-    return every(within("columns", columns, 1.0, shading_grid_longest_side), within("rows", rows, 1.0, shading_grid_longest_side), within("size", std::min(size.x, size.y), least_normal, greatest_finite));
+    return every(
+        within("columns", columns, 1.0, shading_grid_longest_side), within("rows", rows, 1.0, shading_grid_longest_side), within("size", std::min(size.x, size.y), least_normal, greatest_finite));
 }
 
 auto densest(const scheduling_resource& content, const packed_float2& size) -> float {
@@ -104,8 +105,8 @@ auto planned(const imaging_scanned_picture& stated, const scheduling_request& re
         within("keys", moved.size(), 0.0, double{imaging_scan_key_limit}),
         within("copies", copies, copiers.empty() ? 0.0 : 1.0, most_copies))
         .and_then([&] {
-            return each_row(
-                copiers, [](const imaging_photocopier& copier, std::uint32_t) { return within("copier.drum_length", copier.drum_length, copier.scars.spacing > 0.0F ? least_normal : 0.0, greatest_finite); });
+            return each_row(copiers,
+                [](const imaging_photocopier& copier, std::uint32_t) { return within("copier.drum_length", copier.drum_length, copier.scars.spacing > 0.0F ? least_normal : 0.0, greatest_finite); });
         })
         .transform([&] {
             Plan plan{request, imaging_scan_role_picture};

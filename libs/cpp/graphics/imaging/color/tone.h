@@ -14,7 +14,11 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum __attribute__((enum_extensibility(closed))) imaging_tone_curve_white : uint32_t { imaging_tone_curve_white_none, imaging_tone_curve_white_scaled, imaging_tone_curve_white_bent } imaging_tone_curve_white;
+typedef enum __attribute__((enum_extensibility(closed))) imaging_tone_curve_white : uint32_t {
+    imaging_tone_curve_white_none,
+    imaging_tone_curve_white_scaled,
+    imaging_tone_curve_white_bent
+} imaging_tone_curve_white;
 
 typedef struct imaging_tone_curve {
     float preserve_hue PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the hue of the light a curve on each channel keeps");

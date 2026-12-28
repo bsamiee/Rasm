@@ -109,8 +109,8 @@ static_assert(sizeof(imaging_lens_pupil) == 64U && alignof(imaging_lens_pupil) =
 static_assert(sizeof(imaging_lens_glass) == 48U && alignof(imaging_lens_glass) == 4U);
 static_assert(sizeof(imaging_lens) == 396U && alignof(imaging_lens) == 4U);
 static_assert(sizeof(imaging_lens_face) == 40U && alignof(imaging_lens_face) == 4U && sizeof(imaging_lens_prescription) == 964U);
-static_assert(__builtin_offsetof(imaging_lens, focus) == 72U && __builtin_offsetof(imaging_lens, pupil) == 100U && __builtin_offsetof(imaging_lens, glass) == 164U && __builtin_offsetof(imaging_lens, exposure) == 212U
-              && __builtin_offsetof(imaging_lens, closing) == 248U && __builtin_offsetof(imaging_lens_face, blades) == 36U);
+static_assert(__builtin_offsetof(imaging_lens, focus) == 72U && __builtin_offsetof(imaging_lens, pupil) == 100U && __builtin_offsetof(imaging_lens, glass) == 164U
+              && __builtin_offsetof(imaging_lens, exposure) == 212U && __builtin_offsetof(imaging_lens, closing) == 248U && __builtin_offsetof(imaging_lens_face, blades) == 36U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -155,7 +155,9 @@ static inline float imaging_lens_exposed(const imaging_lens lens) {
     return received / imaging_white_exposure(lens.exposure.sensitivity);
 }
 
-static inline bool imaging_lens_glass_clear(const imaging_lens_glass glass) { return glass.ring_depth == 0.0F && glass.density == 0.0F && glass.closed == 0.0F && glass.dust == 0.0F && glass.vanes == 0U; }
+static inline bool imaging_lens_glass_clear(const imaging_lens_glass glass) {
+    return glass.ring_depth == 0.0F && glass.density == 0.0F && glass.closed == 0.0F && glass.dust == 0.0F && glass.vanes == 0U;
+}
 
 static inline float imaging_lens_reach(const imaging_lens_pupil pupil) {
     const float bent = 1.0F + 3.0F * __builtin_fabsf(pupil.coma) + __builtin_fabsf(pupil.astigmatism);
@@ -308,8 +310,8 @@ inline auto imaging_lens_glass::passed(const float2 point, const float rim, cons
     return ringed * metal::exp10(-density * height * height) * held * beside;
 }
 
-static inline auto opening_light(const metal::texture2d<float, metal::access::read> hung, const imaging_lens_glass glass, const float circumradius, const float2 point, const float rim, const float width)
-    -> float4 {
+static inline auto opening_light(
+    const metal::texture2d<float, metal::access::read> hung, const imaging_lens_glass glass, const float circumradius, const float2 point, const float rim, const float width) -> float4 {
     const auto drawn = [&] {
         const float2 extent = float2(texture_extent(hung));
         return iris_channels(area_average(hung, (0.5F + 0.5F * point / circumradius) * extent, (0.5F * width / circumradius) * extent).rgb);

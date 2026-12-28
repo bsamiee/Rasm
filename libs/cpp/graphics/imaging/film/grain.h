@@ -70,14 +70,19 @@ static inline imaging_film_layer_crystals imaging_film_layer_crystals_of(const i
 MEANING("Crystals of a stage as its development leaves them, at their size on that gauge") static inline imaging_film_crystals imaging_film_crystals_of(const imaging_film_stage stage) {
     const imaging_film_stock stock = stage.stock;
     const float area = stage.crystal_size * stage.crystal_size;
-    const packed_float4 gain = {imaging_film_gain(stage, stock.layers[0]), imaging_film_gain(stage, stock.layers[1]), imaging_film_gain(stage, stock.layers[2]), imaging_film_gain(stage, stock.layers[3])};
+    const packed_float4 gain = {
+        imaging_film_gain(stage, stock.layers[0]), imaging_film_gain(stage, stock.layers[1]), imaging_film_gain(stage, stock.layers[2]), imaging_film_gain(stage, stock.layers[3])
+    };
     const imaging_film_layer_crystals first = imaging_film_layer_crystals_of(stock.grain.layers[0], gain.x, area);
     const imaging_film_layer_crystals second = imaging_film_layer_crystals_of(stock.grain.layers[1], gain.y, area);
     const imaging_film_layer_crystals third = imaging_film_layer_crystals_of(stock.grain.layers[2], gain.z, area);
     const imaging_film_layer_crystals fourth = imaging_film_layer_crystals_of(stock.grain.layers[3], gain.w, area);
     const imaging_film_granularity developed = {.layers = {first, second, third, fourth}, .size_spread = stock.grain.size_spread, .cloud_density = stock.grain.cloud_density};
     const packed_float4 ceiling = {
-        gain.x * imaging_film_ceiling(stock.layers[0].curve), gain.y * imaging_film_ceiling(stock.layers[1].curve), gain.z * imaging_film_ceiling(stock.layers[2].curve), gain.w * imaging_film_ceiling(stock.layers[3].curve)
+        gain.x * imaging_film_ceiling(stock.layers[0].curve),
+        gain.y * imaging_film_ceiling(stock.layers[1].curve),
+        gain.z * imaging_film_ceiling(stock.layers[2].curve),
+        gain.w * imaging_film_ceiling(stock.layers[3].curve)
     };
     const uint32_t unexposed = imaging_film_image(stock.image, stage.development) == imaging_film_image_crystals_unexposed ? 1U : 0U;
     const imaging_film_crystals crystals = {.developed = developed, .ceiling = ceiling, .unexposed = unexposed};
@@ -120,8 +125,8 @@ struct Film_noise {
             const auto observed = [&] {
                 const float4 weight = scale * (overlap - (halving < halvings ? 0.25F * whole : 0.0F)) / (extent * extent * scale * scale);
                 const uint level = uint(finest + int(halving)) * uint(imaging_film_layer_limit);
-                const float4 added =
-                    lanes_of<imaging_film_layer_limit, float>([&](const int layer) { return metal::dot(weight, normal_quantile(unit_draws(pcg(uint4(uint2(int2(parent)), field, level + uint(layer)))))); });
+                const float4 added = lanes_of<imaging_film_layer_limit, float>(
+                    [&](const int layer) { return metal::dot(weight, normal_quantile(unit_draws(pcg(uint4(uint2(int2(parent)), field, level + uint(layer)))))); });
                 return Drawn{held.sum + added, held.variance + metal::length_squared(weight)};
             };
             return whole > 0.0F ? observed() : held;
@@ -270,7 +275,8 @@ struct Crystal_lattice {
     return {grain.amount[0] * (fluctuation(0) + veil), grain.amount[1] * fluctuation(1), grain.amount[2] * fluctuation(2)};
 }
 
-[[gnu::always_inline]] static inline auto apply_picture_grain(const float4 color, const float2 corner, const imaging_film_grain grain, const float chroma, const shading_texture_table scan = {}) -> float4 {
+[[gnu::always_inline]] static inline auto apply_picture_grain(const float4 color, const float2 corner, const imaging_film_grain grain, const float chroma, const shading_texture_table scan = {})
+    -> float4 {
     const imaging_film_frame frame = grain.frame;
     const imaging_film_crystals film = grain.crystals;
     const float4 ceiling = film.ceiling;

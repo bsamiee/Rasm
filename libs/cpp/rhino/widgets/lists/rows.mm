@@ -260,9 +260,9 @@ auto check(const Rows& rows, const rhino_curve& curve) -> std::expected<void, va
 auto check(const Rows& rows, const rhino_track& track) -> std::expected<void, values::Rhino_error> {
     return all(check(rows, track.path), within(rows.track_maps.size(), track.mappings), check(track.curve)).and_then([&rows, &track] {
         return track.path.places.count != 0U ? require(track.path.places.count >= pair * coordinates && track.path.degree >= 1, values::Rhino_error::invalid)
-                                            : within(rows.geometries.size(), track.geometry).and_then([&rows, &track] {
-                                                  return require(as<ON_Curve>(rows.geometries[track.geometry]).has_value(), values::Rhino_error::mismatched);
-                                              });
+                                             : within(rows.geometries.size(), track.geometry).and_then([&rows, &track] {
+                                                   return require(as<ON_Curve>(rows.geometries[track.geometry]).has_value(), values::Rhino_error::mismatched);
+                                               });
     });
 }
 

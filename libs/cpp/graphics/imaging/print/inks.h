@@ -58,7 +58,9 @@ static_assert(sizeof(imaging_ink) == 360U && alignof(imaging_ink) == 4U && __bui
 
 // --- [TABLES]
 
-typedef enum __attribute__((enum_extensibility(closed))) imaging_plate_limit { imaging_plate_limit_count MEANING("Most plates of one job, as many colorants as one DeviceN separation holds") = 32U } imaging_plate_limit;
+typedef enum __attribute__((enum_extensibility(closed))) imaging_plate_limit {
+    imaging_plate_limit_count MEANING("Most plates of one job, as many colorants as one DeviceN separation holds") = 32U
+} imaging_plate_limit;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_ink_table {
     imaging_ink_table_passed MEANING("Light one crossing of a full film passes, two columns of four bands") = 0U,
@@ -84,8 +86,7 @@ struct Ink_layer {
 PRESET(shading_spectrum_table, coated_paper) SOURCE("color.org/chardata/FOGRA51_Spectral.txt patch 1: premium coated paper, 115 g/m2") = {
     .shortest = 0.38F, .interval = 0.025F, .values = {0.276F, 0.541F, 1.026F, 0.97F, 0.932F, 0.9098F, 0.8805F, 0.8628F, 0.8565F, 0.8645F, 0.887F, 0.9118F, 0.919F, 0.9258F, 0.936F, 0.936F}
 };
-PRESET(shading_spectrum_table, gray_board) SOURCE(
-    "zenodo.org/records/3269922 paper400_700_10.tar.gz cardboardsce.asc line 120: unnamed board, nearest in color to the newsprint of IFRA26S") = {
+PRESET(shading_spectrum_table, gray_board) SOURCE("zenodo.org/records/3269922 paper400_700_10.tar.gz cardboardsce.asc line 120: unnamed board, nearest in color to the newsprint of IFRA26S") = {
     .shortest = 0.38F, .interval = 0.025F, .values = {0.6179F, 0.6162F, 0.5989F, 0.5915F, 0.604F, 0.6429F, 0.6735F, 0.6839F, 0.7011F, 0.6896F, 0.6751F, 0.6834F, 0.6912F, 0.7162F, 0.7162F, 0.7162F}
 };
 PRESET(shading_spectrum_table, office_paper) SOURCE("exploriso.info RISO_MZ770_YellowFPinkBlueBlack.icc, targ tag: bare sheet") = {

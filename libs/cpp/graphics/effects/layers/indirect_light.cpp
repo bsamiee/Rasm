@@ -92,7 +92,8 @@ auto occupancy(Plan& plan, const Cascade& cascade, Resource matter) -> Resource 
     const auto written = std::views::indices((tiles.levels + tile_halvings - 1U) / tile_halvings)
                          | std::views::transform([&](std::uint32_t step) { return imaging::Pyramid_level{.halvings = (step + 1U) * tile_halvings, .target = greatest, .mip = step * tile_halvings}; })
                          | std::ranges::to<std::vector>();
-    imaging::fill_levels(plan, matter, plane(scheduling_format_rgba16_float, width, height), written, {.reduction = imaging_pyramid_reduction_greatest, .reading = imaging_pyramid_reading_picture, .restraint = 0.0F});
+    imaging::fill_levels(
+        plan, matter, plane(scheduling_format_rgba16_float, width, height), written, {.reduction = imaging_pyramid_reduction_greatest, .reading = imaging_pyramid_reading_picture, .restraint = 0.0F});
     return greatest;
 }
 

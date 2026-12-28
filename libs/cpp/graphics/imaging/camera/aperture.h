@@ -53,8 +53,8 @@ MEANING("Distance from the middle to a corner of an opening as large as a circle
     return __builtin_sqrtf(half_turn / (half_chord * (__builtin_cosf(half_turn) + half_chord * segment)));
 }
 
-MEANING("The opening of a lens closed to this f-number. Its shape and turn pass evenly from stop to stop, and hold beyond the first and the last") static inline imaging_iris
-imaging_iris_closed(imaging_iris iris, const imaging_iris_closing closing, const float f_number) {
+MEANING("The opening of a lens closed to this f-number. Its shape and turn pass evenly from stop to stop, and hold beyond the first and the last") static inline imaging_iris imaging_iris_closed(
+    imaging_iris iris, const imaging_iris_closing closing, const float f_number) {
     imaging_iris_stop from = closing.stops[0];
     imaging_iris_stop to = closing.stops[0];
     for (uint32_t at = 1U; at < closing.count; at++) {
@@ -93,8 +93,7 @@ typedef struct imaging_iris_boundary {
 
 static inline int32_t imaging_iris_blades(const imaging_iris iris) { return iris.blades > 3 ? iris.blades : 3; }
 
-MEANING("Turn of a blade away from its even place, and the share of the opening it stands out by") static inline packed_float2 imaging_iris_strayed(
-    const imaging_iris iris, const int32_t blade) {
+MEANING("Turn of a blade away from its even place, and the share of the opening it stands out by") static inline packed_float2 imaging_iris_strayed(const imaging_iris iris, const int32_t blade) {
     const int32_t count = imaging_iris_blades(iris);
     const uint32_t word = shading_mixed_word(iris.seed ^ shading_mixed_word(STATIC_CAST(uint32_t, (blade % count + count) % count) + 1U));
     const packed_float2 strayed = {iris.skew * (STATIC_CAST(float, word & 0xFFFFU) / 32767.5F - 1.0F), iris.play * (STATIC_CAST(float, word >> 16U) / 32767.5F - 1.0F)};
@@ -209,8 +208,8 @@ static inline auto iris_circular(const imaging_iris iris) -> bool { return iris.
 
 // --- [AREAS]
 
-MEANING("Area of the opening over the square of its radius. Even blades hold as much as a circle, as their circumradius is worked out for that") static inline auto iris_area(
-    const imaging_iris iris) -> float {
+MEANING("Area of the opening over the square of its radius. Even blades hold as much as a circle, as their circumradius is worked out for that") static inline auto iris_area(const imaging_iris iris)
+    -> float {
     const imaging_iris_boundary boundary = imaging_iris_bounds(iris);
     const auto uneven = [&] {
         const float half_sector = 0.5F * boundary.sector;

@@ -31,7 +31,11 @@ CONSTANT float effect_layer_face_spread = 0.85440037F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum __attribute__((enum_extensibility(closed))) effect_layer_content : uint32_t { effect_layer_content_beneath, effect_layer_content_color, effect_layer_content_emission } effect_layer_content;
+typedef enum __attribute__((enum_extensibility(closed))) effect_layer_content : uint32_t {
+    effect_layer_content_beneath,
+    effect_layer_content_color,
+    effect_layer_content_emission
+} effect_layer_content;
 
 typedef struct SUBJECT(light) effect_layer_light {
     shading_light_studio room MEANING("Room the body mirrors, its sky toward the top of the layer");

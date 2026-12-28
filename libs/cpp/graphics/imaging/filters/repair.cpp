@@ -124,9 +124,9 @@ auto found_places(Plan& plan, const imaging_picture_repair& settings, const Spre
             return texel;
         };
         const auto pass = [&](std::uint32_t step) {
-            return Record{
-                imaging_patch_pass{.search = search, .origin = {.x = settings.origin.x >> level, .y = settings.origin.y >> level}, .level = static_cast<std::uint32_t>(level), .step = step, .draw = draw++}
-            };
+            return Record{imaging_patch_pass{
+                .search = search, .origin = {.x = settings.origin.x >> level, .y = settings.origin.y >> level}, .level = static_cast<std::uint32_t>(level), .step = step, .draw = draw++
+            }};
         };
         const auto joined = [&](Resource filled) {
             return plan.run(
@@ -160,8 +160,9 @@ auto grain_sizes(Plan& plan, const imaging_repair_grain& grain, Resource picture
         return noise_seen(plan, {.reduction = {.measured = 1U}, .measurement = grain.measurement, .levels = sizes}, picture, imaging_repair_role_noise).profile;
     };
     const auto row = plan.holds(imaging_repair_role_noise) ? plan.supplied(imaging_repair_role_noise, standing_whole(plane(scheduling_format_any, 0U, 0U))) : measured();
-    return plan.run(
-        {.function = "imaging_grain_sizes", .grid = {1U, 1U, 1U}, .group = {1U, 1U, 1U}}, standing_whole(plane(scheduling_format_rgba32_float, 1U + imaging_noise_most_sizes, 1U)), {.resources = {row}});
+    return plan.run({.function = "imaging_grain_sizes", .grid = {1U, 1U, 1U}, .group = {1U, 1U, 1U}},
+        standing_whole(plane(scheduling_format_rgba32_float, 1U + imaging_noise_most_sizes, 1U)),
+        {.resources = {row}});
 }
 
 // --- [PICTURE]

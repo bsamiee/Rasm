@@ -495,7 +495,8 @@ auto separated(Plan& plan, const Shop& shop, Resource films) -> Resource {
     const auto& proof = shop.proof;
     const auto content = stacked(scheduling_format_rgba16_float, proof.columns, proof.rows, shop.groups);
     const auto over_planes = [&](const char* function) { return scheduling_pass{.function = function, .grid = {0U, 0U, shop.groups}}; };
-    const auto channels = std::ranges::max(shop.plates | std::views::transform([](const imaging_print_plate& plate) static { return plate.tones == imaging_plate_source_artwork ? plate.channel / 4U + 1U : 1U; }));
+    const auto channels =
+        std::ranges::max(shop.plates | std::views::transform([](const imaging_print_plate& plate) static { return plate.tones == imaging_plate_source_artwork ? plate.channel / 4U + 1U : 1U; }));
     const bool altered = shop.proof.process.separation.trap > 0.0F || std::ranges::any_of(shop.plates, [](const imaging_print_plate& plate) static { return std::abs(plate.growth) > 0.0F; });
     return plan.prepared(imaging_print_role_separations, content, [&](Plan& made) {
         const auto finished = as_role(imaging_print_role_separations, content);

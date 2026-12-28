@@ -47,7 +47,8 @@ typedef struct SUBJECT(light) imaging_relighting {
     float shadow_bias PARAMETER(parameter_unit_meter, 0.0F, 1.0e+6F, "Distance behind a surface where its shadow starts");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the surfaces under the new lamps");
     uint32_t lamps PARAMETER(parameter_unit_one, 0, shading_most_lamps, "Lamps bound");
-    uint32_t rays PARAMETER(parameter_unit_one, 0, imaging_relighting_most_rays, "Rays spread over a lamp that has a size, which soften the edge of its shadow. 0 counts as 1, toward its middle") USUAL(1, 16);
+    uint32_t rays PARAMETER(parameter_unit_one, 0, imaging_relighting_most_rays, "Rays spread over a lamp that has a size, which soften the edge of its shadow. 0 counts as 1, toward its middle")
+        USUAL(1, 16);
 } imaging_relighting;
 
 typedef struct SUBJECT(light) imaging_present_light {

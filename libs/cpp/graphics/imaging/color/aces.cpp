@@ -68,9 +68,7 @@ auto rendered(double peak, const shading_color_gamut& limit) -> imaging_aces_ren
     const double white = compressed(adaptation);
     const double gamma = surround * (1.48 + std::sqrt(background / reference));
     const auto unit = static_cast<float>(1.0 / (3.05 * white));
-    const packed_float3x3 opponents{
-        .c0 = {2.0F * unit, chroma, chroma / 9.0F}, .c1 = {unit, -12.0F / 11.0F * chroma, chroma / 9.0F}, .c2 = {unit / 20.0F, chroma / 11.0F, -2.0F / 9.0F * chroma}
-    };
+    const packed_float3x3 opponents{.c0 = {2.0F * unit, chroma, chroma / 9.0F}, .c1 = {unit, -12.0F / 11.0F * chroma, chroma / 9.0F}, .c2 = {unit / 20.0F, chroma / 11.0F, -2.0F / 9.0F * chroma}};
     constexpr float per_opponent = 1.0F / (1403.0F * chroma);
     const auto lightness = [&](double luminance) { return reference * std::pow(compressed(luminance * adaptation / reference) / white, gamma); };
 

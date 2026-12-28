@@ -109,7 +109,8 @@ typedef struct imaging_warp_placement {
 
 typedef struct imaging_warp_regions {
     uint32_t tile PARAMETER(parameter_unit_pixel, 1, 16384, "Side of the tiles of the result, the first at its first pixel");
-    uint32_t cuts PARAMETER(parameter_unit_one, 1, imaging_warp_most_cuts, "Cells along the side of a tile, each traced at its middle and its four sides. As many as the tile has pixels leaves nothing out");
+    uint32_t cuts PARAMETER(
+        parameter_unit_one, 1, imaging_warp_most_cuts, "Cells along the side of a tile, each traced at its middle and its four sides. As many as the tile has pixels leaves nothing out");
 } imaging_warp_regions;
 
 typedef struct imaging_warp_box {
@@ -124,7 +125,8 @@ typedef struct imaging_warp_bounds {
 } imaging_warp_bounds;
 
 static_assert(sizeof(imaging_warp_frame) == 56U && alignof(imaging_warp_frame) == 8U && __builtin_offsetof(imaging_warp_frame, field) == 16U);
-static_assert(sizeof(imaging_warp_sampling) == 144U && alignof(imaging_warp_sampling) == 8U && __builtin_offsetof(imaging_warp_sampling, shutter) == 72U && __builtin_offsetof(imaging_warp_sampling, origin) == 112U);
+static_assert(sizeof(imaging_warp_sampling) == 144U && alignof(imaging_warp_sampling) == 8U && __builtin_offsetof(imaging_warp_sampling, shutter) == 72U
+              && __builtin_offsetof(imaging_warp_sampling, origin) == 112U);
 static_assert(sizeof(imaging_warp_placement) == 12U && sizeof(imaging_warp_regions) == 8U && sizeof(imaging_warp_bounds) == 32U);
 
 // --- [PLAN]
@@ -203,11 +205,15 @@ struct Warp_exposure {
     float covered;
 };
 
-inline auto imaging_warp_sampling::filter(const bool colored) const -> Texture_filter { return {sampling, reach, across, down, colored, colored ? float2(softness, overshoot) : float2(catmull_rom_bend)}; }
+inline auto imaging_warp_sampling::filter(const bool colored) const -> Texture_filter {
+    return {sampling, reach, across, down, colored, colored ? float2(softness, overshoot) : float2(catmull_rom_bend)};
+}
 
 inline auto imaging_warp_sampling::period(const float2 extent) const -> float2 { return extent * float2(across == shading_texture_wrap_periodic, down == shading_texture_wrap_periodic); }
 
-inline auto imaging_warp_sampling::shows(const metal::float2x2 stretch) const -> bool { return sides == imaging_warp_sides_both || (metal::determinant(stretch) < 0.0F) == (sides == imaging_warp_sides_back); }
+inline auto imaging_warp_sampling::shows(const metal::float2x2 stretch) const -> bool {
+    return sides == imaging_warp_sides_both || (metal::determinant(stretch) < 0.0F) == (sides == imaging_warp_sides_back);
+}
 
 inline auto imaging_warp_sampling::knot(const float light, const float2 place) const -> float {
     const float first = imaging_warp_moment(*this, 0U);
@@ -261,10 +267,11 @@ struct Warp_path {
         const auto lit = [&](const float2 at, const Warp_point point, const metal::float2x2 stretch)
                              __attribute__((always_inline)) { return Warp_exposure{point.coverage * read(at, point.delay, stretch), point.coverage}; };
         const auto summed = [&](const auto take) __attribute__((always_inline)) {
-            const Warp_exposure sum = fold(Steps<uint(imaging_warp_most_taps)>(count), Warp_exposure{float4(0.0F), 0.0F}, [&](const uint index, const Warp_exposure held) __attribute__((always_inline)) {
-                const Warp_exposure next = seen(index, float2(0.0F), take);
-                return Warp_exposure{held.light + next.light, held.covered + next.covered};
-            });
+            const Warp_exposure sum =
+                fold(Steps<uint(imaging_warp_most_taps)>(count), Warp_exposure{float4(0.0F), 0.0F}, [&](const uint index, const Warp_exposure held) __attribute__((always_inline)) {
+                    const Warp_exposure next = seen(index, float2(0.0F), take);
+                    return Warp_exposure{held.light + next.light, held.covered + next.covered};
+                });
             return Warp_exposure{sum.light / float(count), sum.covered / float(count)};
         };
         const auto spread = [&]() __attribute__((always_inline)) {

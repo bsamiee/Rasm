@@ -2464,8 +2464,9 @@ auto material_lighting_environment_read(const material_lighting* lighting, void*
     const auto lit = lighting->standing();
     std::ranges::for_each(data::outcomes::borrowed(radiance), [&](void* _Nullable& into) { into = (__bridge void*)lit->maps.radiance; });
     std::ranges::for_each(data::outcomes::borrowed(filtered), [&](void* _Nullable& into) { into = (__bridge void*)lit->maps.filtered; });
-    std::ranges::for_each(data::outcomes::borrowed(sun),
-        [&](shading_light& into) { into = lit->maps.sun.transform([&](const Panorama_sun& found) { return sun_lamp(found, lit->rig); }).value_or(shading_light{.shape = shading_light_shape_distant}); });
+    std::ranges::for_each(data::outcomes::borrowed(sun), [&](shading_light& into) {
+        into = lit->maps.sun.transform([&](const Panorama_sun& found) { return sun_lamp(found, lit->rig); }).value_or(shading_light{.shape = shading_light_shape_distant});
+    });
     return lit->environment;
 }
 

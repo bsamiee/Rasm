@@ -38,7 +38,9 @@ inline auto grain_filter_axes(const imaging_screen_grain grain) -> Grain_filter_
 
 inline auto exposed_place(const device imaging_print_process& process, const uint index, const float2 sheet) -> float2 {
     const device imaging_print_press& press = print_plates(process)[index].press;
-    const float2 away = exposure == uint(imaging_plate_exposure_ghost) ? float2(press.ghost_offset) : exposure == uint(imaging_plate_exposure_track) ? float2(0.0F, press.feed.circumference) : float2(0.0F);
+    const float2 away = exposure == uint(imaging_plate_exposure_ghost)   ? float2(press.ghost_offset)
+                        : exposure == uint(imaging_plate_exposure_track) ? float2(0.0F, press.feed.circumference)
+                                                                         : float2(0.0F);
     return plate_place(process, index, sheet + away);
 }
 
@@ -193,7 +195,9 @@ inline auto share_under(const metal::texture2d<float, metal::access::read> sorte
     const float resolved = screen_resolved(metal::min(span.x, span.y));
     const auto edges = [&](const float2 point) { return marks_edge(settings, point, texture_extent(raster), [&](const uint2 at) { return raster.read(at); }) / texel; };
     const float2 first = float2(uint2(settings.origin.x, settings.origin.y));
-    const auto mean = [&](const float2 point) { return 0.5F - area_average(raster, point / pitch - first, metal::select(float2(1.0F), metal::min(span, float(imaging_print_limit_footprint)), span > 1.0F)); };
+    const auto mean = [&](const float2 point) {
+        return 0.5F - area_average(raster, point / pitch - first, metal::select(float2(1.0F), metal::min(span, float(imaging_print_limit_footprint)), span > 1.0F));
+    };
     const auto marked = [&](const uint index, const uint lane) {
         return smeared(process, index, sheet, [&](const float2 place) {
             const float2 point = place - float2(process.place) + 0.5F * float2(process.size);

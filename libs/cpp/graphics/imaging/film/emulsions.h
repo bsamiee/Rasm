@@ -16,7 +16,12 @@
 
 enum { imaging_film_wavelengths = 109, imaging_film_halation_rays = 128 };
 
-enum { imaging_film_table_rows = 5, imaging_film_lattice_points = 32, imaging_film_table_width = imaging_film_lattice_points * imaging_film_lattice_points, imaging_film_table_height = imaging_film_table_rows + 3 * imaging_film_lattice_points };
+enum {
+    imaging_film_table_rows = 5,
+    imaging_film_lattice_points = 32,
+    imaging_film_table_width = imaging_film_lattice_points * imaging_film_lattice_points,
+    imaging_film_table_height = imaging_film_table_rows + 3 * imaging_film_lattice_points
+};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -135,7 +140,8 @@ MEANING("Contrast of a layer against the published one after a dose of developme
     return completion > 1.0e-3F ? (1.0F - __builtin_expf(-completion * dose)) / (1.0F - __builtin_expf(-completion)) : dose;
 }
 
-MEANING("Crystals that take the dye, those of the development where it states them") static inline imaging_film_image_crystals imaging_film_image(const imaging_film_image_crystals published, const imaging_film_development development) {
+MEANING("Crystals that take the dye, those of the development where it states them") static inline imaging_film_image_crystals imaging_film_image(
+    const imaging_film_image_crystals published, const imaging_film_development development) {
     return development.image == imaging_film_image_crystals_published ? published : development.image;
 }
 
@@ -152,7 +158,9 @@ MEANING("Distance at which a spread of that deviation ends, wider with the halo 
     return 3.0F * halo_width * deviation;
 }
 
-MEANING("Most image a layer forms in the published development") static inline float imaging_film_ceiling(const imaging_film_characteristic curve) { return curve.contrast * (curve.shoulder - curve.toe); }
+MEANING("Most image a layer forms in the published development") static inline float imaging_film_ceiling(const imaging_film_characteristic curve) {
+    return curve.contrast * (curve.shoulder - curve.toe);
+}
 
 #ifdef __METAL_VERSION__
 
@@ -264,7 +272,9 @@ struct Film_table {
         const uint3 low = metal::min(uint3(place), uint(imaging_film_lattice_points - 2));
         const float3 part = place - float3(low);
         const float3 rank = float3(part.yzx < part) + float3(part.zxy <= part);
-        const auto read = [&](const uint3 node) { return texels.read(uint2(node.x + node.z * uint(imaging_film_lattice_points), uint(imaging_film_table_rows) + first * uint(imaging_film_lattice_points) + node.y)); };
+        const auto read = [&](const uint3 node) {
+            return texels.read(uint2(node.x + node.z * uint(imaging_film_lattice_points), uint(imaging_film_table_rows) + first * uint(imaging_film_lattice_points) + node.y));
+        };
         const float most = metal::max3(part.x, part.y, part.z);
         const float least = metal::min3(part.x, part.y, part.z);
         const float middle = part.x + part.y + part.z - most - least;

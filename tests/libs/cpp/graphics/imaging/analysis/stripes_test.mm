@@ -33,7 +33,10 @@ constexpr imaging_stripes four_pixels_apart{
     .reach = 4.0F,
     .tone = {1.0F, 0.0F, 0.0F, 0.0F},
     .course = {
-        .following = 1.0F, .slack = 0.5F, .interval = 1.0F, .motion = {.across = {1.0F, 0.0F}, .down = {0.0F, 1.0F}, .span = -1.0F, .moment = 0.0F, .confident = 0U, .fit = shading_picture_fit_stretched}
+        .following = 1.0F,
+        .slack = 0.5F,
+        .interval = 1.0F,
+        .motion = {.across = {1.0F, 0.0F}, .down = {0.0F, 1.0F}, .span = -1.0F, .moment = 0.0F, .confident = 0U, .fit = shading_picture_fit_stretched}
     }
 };
 

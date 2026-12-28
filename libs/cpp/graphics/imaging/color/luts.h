@@ -151,7 +151,7 @@ static_assert(sizeof(imaging_channel_curve) == 80U && alignof(imaging_channel_cu
     const auto mapped = [&] {
         const float3 value = (parameters.flags & imaging_channel_curve_flag_inverted) != 0U      ? float3(inverse(parameters.red, 0U), inverse(parameters.green, 1U), inverse(parameters.blue, 2U))
                              : (parameters.flags & imaging_channel_curve_flag_half_domain) != 0U ? coded()
-                                                                                         : linear();
+                                                                                                 : linear();
         return parameters.hue_adjust != 0U && present(color) ? restored(value) : value;
     };
     return parameters.length == 0U ? color : mapped();

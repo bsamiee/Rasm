@@ -68,9 +68,7 @@ static inline auto quaternion_about(const float3 turn) -> float4 {
 static inline auto flown(const effect_transition_shard_pose pose, const float fall, const float time) -> effect_transition_shard_pose {
     const float3 pull(0.0F, fall * time, 0.0F);
     const float4 turned = shading::quaternion_product(quaternion_about(time * float3(pose.spin)), float4(pose.attitude));
-    return {
-        packed_float3(float3(pose.position) + time * (float3(pose.velocity) + 0.5F * pull)), packed_float3(float3(pose.velocity) + pull), pose.spin, packed_quaternion(metal::normalize(turned))
-    };
+    return {packed_float3(float3(pose.position) + time * (float3(pose.velocity) + 0.5F * pull)), packed_float3(float3(pose.velocity) + pull), pose.spin, packed_quaternion(metal::normalize(turned))};
 }
 
 static inline auto pane_thickness(const effect_transition_scene& scene) -> float {

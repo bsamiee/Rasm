@@ -287,7 +287,14 @@
                 ],
                 "subsurface_radius": [{ "fidelity": "dropped", "reason": "Light travels no distance under the surface here" }],
                 "subsurface_scatter_anisotropy": [
-                    { "when": "thin", "as": "diffuseTransmissionTexture", "conversion": "shading_surface_sheet_pass", "extension": "KHR_materials_diffuse_transmission", "fidelity": "approximated", "reason": "It decides how much light passes through the sheet, in viewers that read this extension, which is not final yet" },
+                    {
+                        "when": "thin",
+                        "as": "diffuseTransmissionTexture",
+                        "conversion": "shading_surface_sheet_pass",
+                        "extension": "KHR_materials_diffuse_transmission",
+                        "fidelity": "approximated",
+                        "reason": "It decides how much light passes through the sheet, in viewers that read this extension, which is not final yet"
+                    },
                     { "fidelity": "dropped", "reason": "Light travels no distance under the surface here" }
                 ],
                 "coat": [

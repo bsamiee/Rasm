@@ -32,7 +32,9 @@ TEST_CASE("Relighting sums the first and last lamps of a full table, reads one l
         const auto relit = [&](std::uint32_t count, std::regular_invocable<std::uint32_t> auto share, float retained = 1.0F) {
             const auto lamps = std::views::indices(count) | std::views::transform([&](std::uint32_t row) {
                 const float held = std::invoke(share, row);
-                return imaging_relighting_lamp{.light = shading_light_facing(shading_light_shape_distant, {.x = 0.3F, .y = 0.2F, .z = 1.0F}, 0.0F, {.x = 0.8F * held, .y = 0.6F * held, .z = 0.4F * held})};
+                return imaging_relighting_lamp{
+                    .light = shading_light_facing(shading_light_shape_distant, {.x = 0.3F, .y = 0.2F, .z = 1.0F}, 0.0F, {.x = 0.8F * held, .y = 0.6F * held, .z = 0.4F * held})
+                };
             }) | std::ranges::to<std::vector>();
             const imaging_relit_scene asked{
                 .relighting =

@@ -107,7 +107,8 @@ template <typename Slice>
             const float repeats = float(overhang.y) + float(count % 2U);
             return before + (repeats > 0.0F ? repeats * tap(float(last - inset.y)) : float4(0.0F));
         };
-        const float4 pairs = fold_share<shading_grid_longest_side / 2U>(count / 2U, taps, float4(0.0F), [&](const uint pair, const float4 sum) { return sum + 2.0F * tap(float(inset.x + 2U * pair) + 0.5F); });
+        const float4 pairs =
+            fold_share<shading_grid_longest_side / 2U>(count / 2U, taps, float4(0.0F), [&](const uint pair, const float4 sum) { return sum + 2.0F * tap(float(inset.x + 2U * pair) + 0.5F); });
         const float4 common = earlier == 0U ? pairs + edge_sum() : pairs;
         const auto window_sum = [&] {
             const float4 before = later > 0U ? tap(float(metal::subsat(center.x, radius))) : float4(0.0F);

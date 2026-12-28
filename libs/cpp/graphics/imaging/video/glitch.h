@@ -269,7 +269,8 @@ template <typename Tap>
     };
     const float streak = smear * metal::length(parted) * metal::max3(metal::abs(lean.x), metal::abs(lean.y), metal::abs(lean.z));
     const float taps = metal::clamp(metal::ceil(streak), 1.0F, float(imaging_glitch_limit_smear));
-    const float4 color = fold(Steps<imaging_glitch_limit_smear>(taps), float4(0.0F), [&](const uint index, const float4 held) { return held + channels(1.0F - smear * (float(index) + 0.5F) / taps); }) / taps;
+    const float4 color =
+        fold(Steps<imaging_glitch_limit_smear>(taps), float4(0.0F), [&](const uint index, const float4 held) { return held + channels(1.0F - smear * (float(index) + 0.5F) / taps); }) / taps;
     const auto bent = [&] {
         const float2 weights = light.shares().rb;
         const float3 range(1.0F, 1.0F - weights.yx);

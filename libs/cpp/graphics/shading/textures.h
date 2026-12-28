@@ -184,7 +184,9 @@ static inline auto wrapped_index(const shading_texture_wrap wrap, const Index in
         const Index positive = metal::select(remainder, remainder + period, remainder < 0);
         return wrap == shading_texture_wrap_mirror ? metal::min(positive, period - 1 - positive) : positive;
     };
-    return metal::all(inside) ? index : period > 0 ? cycled() : metal::select(metal::min(metal::max(index, Index(0)), Index(extent - 1)), Index(-1), wrap == shading_texture_wrap_transparent_black && !inside);
+    return metal::all(inside) ? index
+           : period > 0       ? cycled()
+                              : metal::select(metal::min(metal::max(index, Index(0)), Index(extent - 1)), Index(-1), wrap == shading_texture_wrap_transparent_black && !inside);
 }
 
 static inline auto wrapped_point(const shading_texture_wrap across, const shading_texture_wrap down, const float2 point, const float2 size, const float2 offset = float2(0.0F)) -> float3 {

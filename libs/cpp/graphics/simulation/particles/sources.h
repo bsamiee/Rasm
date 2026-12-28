@@ -133,8 +133,7 @@ PRESET(simulation_particle_emission, puff) = {.burst = 400U, .length = INFINITY}
 
 PRESET(simulation_particle_emission, pulsed) = {.rate = 400.0F, .length = INFINITY, .on = 0.2F, .off = 0.8F};
 
-PRESET(simulation_particle_birth, spark) SOURCE(
-    "Iron without carbon, which burns out and never bursts. Radius 50 +- 20 um at the 34 m/s of an angle grinder's disk (Guillen 2019)") = {
+PRESET(simulation_particle_birth, spark) SOURCE("Iron without carbon, which burns out and never bursts. Radius 50 +- 20 um at the 34 m/s of an angle grinder's disk (Guillen 2019)") = {
     .life = 2.0F, .radius = 5.0e-5F, .radius_spread = 0.6F, .speed = 34.0F, .speed_spread = 0.2F, .cone = 0.25F, .temperature = 500.0F, .density = 7870.0F
 };
 
@@ -145,9 +144,7 @@ PRESET(simulation_particle_birth, steel_spark) SOURCE(
 
 PRESET(simulation_particle_birth, ember) = {.life = INFINITY, .radius = 5.0e-4F, .radius_spread = 0.7F, .scatter = 0.3F, .temperature = 1200.0F, .density = 299.0F};
 
-PRESET(simulation_particle_birth, dust) = {
-    .life = 12.0F, .life_spread = 0.5F, .radius = 1.0e-5F, .radius_spread = 0.8F, .scatter = 0.02F, .temperature = 293.0F, .density = 1500.0F
-};
+PRESET(simulation_particle_birth, dust) = {.life = 12.0F, .life_spread = 0.5F, .radius = 1.0e-5F, .radius_spread = 0.8F, .scatter = 0.02F, .temperature = 293.0F, .density = 1500.0F};
 
 PRESET(simulation_particle_child_source, steel_burst) SOURCE(
     "Star at the end of a spark, whose drops keep its velocity on the whole. A tenth as wide as the spark (Kimura and Inoue 2022), thrown at the 4 to 14 m/s that the tension of liquid iron gives. "

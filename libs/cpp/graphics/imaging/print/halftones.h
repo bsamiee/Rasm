@@ -103,7 +103,13 @@ struct Screen_names {
 
 // --- [MARKS]
 
-typedef enum __attribute__((enum_extensibility(closed))) imaging_mark_outline : uint32_t { imaging_mark_outline_ellipse, imaging_mark_outline_box, imaging_mark_outline_star, imaging_mark_outline_cross, imaging_mark_outline_heart } imaging_mark_outline;
+typedef enum __attribute__((enum_extensibility(closed))) imaging_mark_outline : uint32_t {
+    imaging_mark_outline_ellipse,
+    imaging_mark_outline_box,
+    imaging_mark_outline_star,
+    imaging_mark_outline_cross,
+    imaging_mark_outline_heart
+} imaging_mark_outline;
 
 typedef struct SUBJECT(pattern) imaging_screen_mark {
     imaging_mark_outline outline MEANING("Shape every mark of the screen has, unless a picture gives it");
@@ -225,7 +231,9 @@ typedef struct SUBJECT(pattern) imaging_print_screen {
     auto place(float2 point, Plate_tone tone, uint draw, Screen_bend bent) const -> Screen_place;
     auto density(float2 along, float2 across) const -> float;
 
-    auto uneven() const -> bool { return grain.dot == 0.0F && (sequence.dispersion > 0.0F || sequence.jitter > 0.0F || mark.outline == imaging_mark_outline_star || mark.outline == imaging_mark_outline_heart); }
+    auto uneven() const -> bool {
+        return grain.dot == 0.0F && (sequence.dispersion > 0.0F || sequence.jitter > 0.0F || mark.outline == imaging_mark_outline_star || mark.outline == imaging_mark_outline_heart);
+    }
 
     template <typename Name>
     auto held(float2 cell, float tone, uint draw, Name name) const -> float;
@@ -249,9 +257,10 @@ typedef struct SUBJECT(pattern) imaging_print_raster {
     shading_kernel_origin origin SUPPLIED("Dot of the whole print at the first one of the raster handed in, which covers what a view shows");
 } imaging_print_raster;
 
+static_assert(sizeof(imaging_screen_mark) == 52U && sizeof(imaging_screen_lattice) == 12U && sizeof(imaging_screen_sequence) == 16U && sizeof(imaging_screen_grain) == 44U
+              && sizeof(imaging_screen_drops) == 24U && sizeof(imaging_screen_mesh) == 16U);
 static_assert(
-    sizeof(imaging_screen_mark) == 52U && sizeof(imaging_screen_lattice) == 12U && sizeof(imaging_screen_sequence) == 16U && sizeof(imaging_screen_grain) == 44U && sizeof(imaging_screen_drops) == 24U && sizeof(imaging_screen_mesh) == 16U);
-static_assert(sizeof(imaging_print_screen) == 252U && alignof(imaging_print_screen) == 4U && __builtin_offsetof(imaging_print_screen, wave) == 48U && __builtin_offsetof(imaging_print_screen, grain) == 148U);
+    sizeof(imaging_print_screen) == 252U && alignof(imaging_print_screen) == 4U && __builtin_offsetof(imaging_print_screen, wave) == 48U && __builtin_offsetof(imaging_print_screen, grain) == 148U);
 static_assert(sizeof(imaging_print_raster) == 52U && alignof(imaging_print_raster) == 4U);
 static_assert(__builtin_offsetof(imaging_print_raster, band) == 28U && __builtin_offsetof(imaging_print_raster, seed) == 40U);
 
@@ -370,7 +379,7 @@ inline auto imaging_print_screen::place(const float2 point, const Plate_tone ton
         const float ring = radius * frequency / lattice.aspect - wound_arms * turns;
         const float count = metal::max(1.0F, metal::rint(math_tau * (metal::floor(ring) + 0.5F) * lattice.aspect));
         return layout == imaging_screen_layout_rays ? Screen_place{{radius * frequency, turns * wound_arms}, outward * frequency, around * wound_arms}
-                                            : Screen_place{{turns * count, ring}, around * count, outward * frequency / lattice.aspect - around * wound_arms};
+                                                    : Screen_place{{turns * count, ring}, around * count, outward * frequency / lattice.aspect - around * wound_arms};
     };
     const bool centered = layout == imaging_screen_layout_rings || layout == imaging_screen_layout_rays;
     const Screen_place laid = centered ? wound() : Screen_place{plane * axes.rates, axes.right * axes.rates.x, swung * axes.rates.y};
@@ -516,7 +525,9 @@ static inline auto screen_resolved(const float cells_per_texel) -> float { retur
 
 inline auto imaging_print_screen::contrast(const float scattered) const -> float { return ruling > 0.0F ? metal::exp(-math_tau * scattered * ruling / meters_per_inch) : 0.0F; }
 
-inline auto imaging_print_screen::unresolved_contrast(const float scattered, const float texel) const -> float { return contrast(scattered) * (1.0F - screen_resolved(ruling / meters_per_inch * texel)); }
+inline auto imaging_print_screen::unresolved_contrast(const float scattered, const float texel) const -> float {
+    return contrast(scattered) * (1.0F - screen_resolved(ruling / meters_per_inch * texel));
+}
 
 template <typename Name>
 inline auto imaging_print_screen::held(const float2 cell, const float tone, const uint draw, const Name name) const -> float {
@@ -555,7 +566,8 @@ inline auto Plate_tone::cut(const float radius, const float texel) const -> floa
 
 template <typename Threshold>
 static inline auto screened_edge(
-    const imaging_print_screen screen, const Threshold threshold, const float2 point, const Plate_tone tone, const float texel, const uint field, const Screen_bend bend, const float allowed) -> float {
+    const imaging_print_screen screen, const Threshold threshold, const float2 point, const Plate_tone tone, const float texel, const uint field, const Screen_bend bend, const float allowed)
+    -> float {
     const bool ruled = screen.mark.growth.x == 0.0F && screen.mark.crossing == 0.0F && metal::all(screen.heading() == int2(1, 0));
     const auto screened = [&] {
         const Screen_place place = screen.place(point, tone, field, bend);

@@ -215,7 +215,9 @@ class WornFilm(DrawnEffect, frozen=True, kw_only=True):
 
         def worn(marks: tuple[Mapping[str, object], ...]) -> Mapping[str, object]:
             """Marks of a strip or gate, most of them where the reel ends, as the event rises to the middle of its frames."""
-            lifted = {"events": ({"base": "reel_end", "span": {"first": begun(events.reel_end) + 1 - int(looks("imaging_film_event", "reel_end")["span.count"][0]) // 2}},)} if events.reel_end > 0 else {}
+            lifted = (
+                {"events": ({"base": "reel_end", "span": {"first": begun(events.reel_end) + 1 - int(looks("imaging_film_event", "reel_end")["span.count"][0]) // 2}},)} if events.reel_end > 0 else {}
+            )
             return {"wear": {"marks": marks, **lifted}} if marks else {}
 
         kinds = ("dust", "short_fibers", "lint", "scratches", "abrasion", "cinch", "chips", "mold", "water")

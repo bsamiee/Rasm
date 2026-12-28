@@ -70,8 +70,8 @@ auto sampled(const imaging_diffraction& diffraction, const scheduling_request& r
     const auto side = std::max(static_cast<float>(request.width), height);
     return {
         .pupil = static_cast<std::uint32_t>(std::clamp(std::ceil(margin * std::max(width, height) * turns), least, float{imaging_diffraction_pupil_limit})),
-        .finer = static_cast<std::uint32_t>(
-            std::clamp(std::ceil(0.5F * samples_per_wave * turns / std::min(diffraction.iris.squeeze, 1.0F)), 1.0F, std::clamp(std::floor(static_cast<float>(shading_grid_longest_side) / side), 1.0F, finest)))
+        .finer = static_cast<std::uint32_t>(std::clamp(
+            std::ceil(0.5F * samples_per_wave * turns / std::min(diffraction.iris.squeeze, 1.0F)), 1.0F, std::clamp(std::floor(static_cast<float>(shading_grid_longest_side) / side), 1.0F, finest)))
     };
 }
 
@@ -162,9 +162,9 @@ auto profile_along(const imaging_diffraction& diffraction, const std::vector<Edg
     const packed_float2 way{std::cos(angle), std::sin(angle)};
     const auto landed = [&](float length) {
         const auto ring = diffraction.radius * diffraction.scale * (1.0F + diffraction.dispersion * (length / imaging_airy_wavelength - 1.0F));
-        auto light = std::views::indices(taps)
-                     | std::views::transform([&](std::uint32_t index) { return power_along(edges, way, diffraction.iris.obstruction, imaging_airy_zero / ring * step * (static_cast<float>(index) + 0.5F)); })
-                     | std::ranges::to<std::vector>();
+        auto light = std::views::indices(taps) | std::views::transform([&](std::uint32_t index) {
+            return power_along(edges, way, diffraction.iris.obstruction, imaging_airy_zero / ring * step * (static_cast<float>(index) + 0.5F));
+        }) | std::ranges::to<std::vector>();
         const auto whole = std::max(std::ranges::fold_left(light, 0.0F, std::plus{}), std::numeric_limits<float>::min());
         std::ranges::for_each(light, [whole](float& energy) { energy /= whole; });
         return light;

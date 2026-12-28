@@ -76,7 +76,9 @@ inline auto diffuse(scheduling::Plan& plan, const imaging_dither& dither, const 
                          .cut = scheduling_axis_flags_all,
                          .weight = static_cast<float>(length * spread.columns * rows)},
                 arguments,
-                {.records = {scheduling::Record{dither}, scheduling::Record{imaging_diffusion_pass{.distance = distance, .run = number, .rows = rows, .sides = sides, .length = length, .ratio = from.ratio}}},
+                {.records =
+                        {scheduling::Record{dither},
+                            scheduling::Record{imaging_diffusion_pass{.distance = distance, .run = number, .rows = rows, .sides = sides, .length = length, .ratio = from.ratio}}},
                     .constants = {scheduling::constant(imaging_dither_constant_plates, from.plane != 0U)}});
         });
     };

@@ -929,7 +929,8 @@ MEANING("Face a list of tools leaves, each cutting through the marks before it, 
 
 // --- [FINISH]
 
-[[gnu::always_inline]] inline auto Abraded::finished(const shading_surface_properties surface, const material_tool_marks::Scratches cut, const Surface_location at) const -> shading_surface_properties {
+[[gnu::always_inline]] inline auto Abraded::finished(const shading_surface_properties surface, const material_tool_marks::Scratches cut, const Surface_location at) const
+    -> shading_surface_properties {
     constexpr float mirrorless = 0.99F;
     const auto worked = [&] {
         const Dual<2> tilted = metric_relief(at, cut.relief);

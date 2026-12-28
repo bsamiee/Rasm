@@ -133,7 +133,9 @@ auto drawable(const effect_population_layer& layer, std::uint32_t width, std::ui
     const auto& sprite = layer.sprite;
     const auto crowd = sprite.crowding > 0.0F && sprite.style.inverted == 0U ? 2.0F * sprite.crowding / (pixel * pixel) : std::numeric_limits<float>::infinity();
     const auto ends = shading::largest_elements(layer.population.elements);
-    const auto reach = [&](const shading::Element_seen& element) { return shading::Element_reach{.radius = effect_population_sprite_reach(sprite, element.size, element.scale, pixel), .swept = 0.0F}; };
+    const auto reach = [&](const shading::Element_seen& element) {
+        return shading::Element_reach{.radius = effect_population_sprite_reach(sprite, element.size, element.scale, pixel), .swept = 0.0F};
+    };
     constexpr Population_controls controls{.elements = "population.elements.spacing", .clusters = "population.clusters.spacing", .members = "population.clusters.gain"};
     return within_visits(layer.population, float{effect_population_most_painted}, controls, [&](const effect_population_scatter& asked) { return visited(asked, ends, reach, crowd); });
 }

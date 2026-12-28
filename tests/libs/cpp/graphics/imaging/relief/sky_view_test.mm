@@ -61,8 +61,8 @@ TEST_CASE("Sheets with nothing to hide the sky, no size or no height at a texel 
 }
 
 TEST_CASE("Walls hide the sky through a periodic or mirrored edge and none stand past a clamped or empty one", "[gpu][relief]") {
-    const auto [wrap, hidden] = GENERATE(
-        table<shading_texture_wrap, bool>({{shading_texture_wrap_transparent_black, false}, {shading_texture_wrap_clamp, false}, {shading_texture_wrap_periodic, true}, {shading_texture_wrap_mirror, true}}));
+    const auto [wrap, hidden] = GENERATE(table<shading_texture_wrap, bool>(
+        {{shading_texture_wrap_transparent_black, false}, {shading_texture_wrap_clamp, false}, {shading_texture_wrap_periodic, true}, {shading_texture_wrap_mirror, true}}));
     const bool turned = GENERATE(false, true);
     constexpr auto side = 16U;
     const test::metal::Operation_stage stage{side, side};

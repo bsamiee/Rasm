@@ -183,7 +183,8 @@ static inline auto stacked_index(const float ior, const float sheets) -> float {
         const Dual<2> made =
             pulls.relief(straight_guide(own, 0.0F, tile)) + woven * mix(print_through, 1.0F, border.pulled) + left * wound.layers + wound.ridge + (stuck ? positive_part(pulled.rise) : pulled.rise);
         const Dual<2> ironed = held.height * (1.0F - flattening);
-        const auto bare = with<&shading_surface_properties::thin_wall, &shading_surface_properties::thickness>(held.surface, stuck ? held.surface.thin_wall : 1.0F, stuck ? held.surface.thickness : mass);
+        const auto bare =
+            with<&shading_surface_properties::thin_wall, &shading_surface_properties::thickness>(held.surface, stuck ? held.surface.thin_wall : 1.0F, stuck ? held.surface.thickness : mass);
         const Folded_sheet creases = folding.laid(held.with<&Surface_state::surface, &Surface_state::height>(bare, stuck ? ironed : made));
         const Sheet_rest rest = contact.met(held, own, seed, pulled.rise + creases.tented(), stuck);
         const float between =

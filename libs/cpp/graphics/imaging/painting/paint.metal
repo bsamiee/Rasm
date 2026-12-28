@@ -321,7 +321,11 @@ inline auto quartered(const Texture finer, const uint2 at, const Plane... plane)
         const float sinking = (paint.density - 1000.0F) * shading_standard_gravity * radius * radius * (2.0F / (9.0F * water_viscosity * micrometers));
         const float coarse = paint.grain * paint.grain;
         return metal::array<float, imaging_paint_table_columns>{
-            {sinking, 1.0F - paint.staining, 1.0F / paint.share, float(shading_spectral_bands) / metal::max((body.absorption + body.scattering).total(), FLT_MIN), coarse / (coarse + lodging * lodging)}
+            {sinking,
+                1.0F - paint.staining,
+                1.0F / paint.share,
+                float(shading_spectral_bands) / metal::max((body.absorption + body.scattering).total(), FLT_MIN),
+                coarse / (coarse + lodging * lodging)}
         };
     };
     const auto lanes = [&] {

@@ -538,7 +538,8 @@ PRESET(shading_lamp, sodium_high_pressure) SOURCE("CIE 15:2018 HP1, standard hig
     .sampled = {.shortest = 0.42F, .interval = 0.018F, .values = {0.0748F, 0.0F, 0.0745F, 0.0203F, 0.0625F, 0.0754F, 0.0F, 0.027F, 0.282F, 1.0F, 0.895F, 0.301F, 0.103F, 0.118F, 0.0453F, 0.00955F}}
 };
 PRESET(shading_lamp, sodium_low_pressure) SOURCE("NIST, the pair of sodium lines at 0.5890 and 0.5896 um") = {
-    .spectrum = shading_lamp_spectrum_sampled, .sampled = {.shortest = 0.582F, .interval = 0.001F, .values = {0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 1.0F, 0.5F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F}}
+    .spectrum = shading_lamp_spectrum_sampled,
+    .sampled = {.shortest = 0.582F, .interval = 0.001F, .values = {0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 1.0F, 0.5F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F}}
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -626,9 +627,11 @@ extern "C" {
 #endif
 
 [[gnu::nothrow]]
-MEANING("What a lamp makes of colors. The columns of color together are its own, at a luminance of 1. All 0 for a lamp without visible light") shading_lamp_colors shading_lamp_rendering(shading_lamp lamp);
+MEANING("What a lamp makes of colors. The columns of color together are its own, at a luminance of 1. All 0 for a lamp without visible light") shading_lamp_colors shading_lamp_rendering(
+    shading_lamp lamp);
 
-[[gnu::nothrow]] MEANING("The same to an eye that takes part of the lamp's color for white. White stays white at an adaptation of 1") shading_lamp_colors shading_lamp_viewed(shading_viewing_lamp viewing);
+[[gnu::nothrow]] MEANING("The same to an eye that takes part of the lamp's color for white. White stays white at an adaptation of 1") shading_lamp_colors shading_lamp_viewed(
+    shading_viewing_lamp viewing);
 
 #ifdef __cplusplus
 }
@@ -660,9 +663,12 @@ static inline packed_float4 shading_air_emitted(const packed_float3 light) {
 
 static inline packed_float3 shading_air_seen(const packed_float4 light) {
     const packed_float3 seen = {
-        light.x * shading_air_light_daylit.colors[0].x + light.y * shading_air_light_daylit.colors[1].x + light.z * shading_air_light_daylit.colors[2].x + light.w * shading_air_light_daylit.colors[3].x,
-        light.x * shading_air_light_daylit.colors[0].y + light.y * shading_air_light_daylit.colors[1].y + light.z * shading_air_light_daylit.colors[2].y + light.w * shading_air_light_daylit.colors[3].y,
-        light.x * shading_air_light_daylit.colors[0].z + light.y * shading_air_light_daylit.colors[1].z + light.z * shading_air_light_daylit.colors[2].z + light.w * shading_air_light_daylit.colors[3].z
+        light.x * shading_air_light_daylit.colors[0].x + light.y * shading_air_light_daylit.colors[1].x + light.z * shading_air_light_daylit.colors[2].x
+            + light.w * shading_air_light_daylit.colors[3].x,
+        light.x * shading_air_light_daylit.colors[0].y + light.y * shading_air_light_daylit.colors[1].y + light.z * shading_air_light_daylit.colors[2].y
+            + light.w * shading_air_light_daylit.colors[3].y,
+        light.x * shading_air_light_daylit.colors[0].z + light.y * shading_air_light_daylit.colors[1].z + light.z * shading_air_light_daylit.colors[2].z
+            + light.w * shading_air_light_daylit.colors[3].z
     };
     return seen;
 }
@@ -724,7 +730,9 @@ struct Tristimulus {
 
     auto color(const shading_color_gamut gamut = shading_color_gamut_rec709) const -> float3 { return transform(gamut.from_xyz) * safe_div(received, float3(received.y)); }
 
-    auto reflectance(const shading_color_gamut gamut = shading_color_gamut_rec709) const -> float3 { return transform(gamut.from_xyz) * (transform(gamut.to_xyz) * float3(1.0F) * safe_div(received, emitted)); }
+    auto reflectance(const shading_color_gamut gamut = shading_color_gamut_rec709) const -> float3 {
+        return transform(gamut.from_xyz) * (transform(gamut.to_xyz) * float3(1.0F) * safe_div(received, emitted));
+    }
 };
 
 template <typename Samples, typename Emitter, typename Response>
@@ -784,7 +792,8 @@ inline auto shading_lamp::operator()(const Wavelengths at) const -> float4 {
 }
 
 inline auto shading_lamp::visible() const -> shading_spectrum_samples {
-    const float2 steps = spectrum == shading_lamp_spectrum_sampled ? sampled.shortest + sampled.interval * float2(0.0F, 15.0F) : float2(shading_spectrum_samples_visible.shortest, shading_spectrum_samples_visible.longest);
+    const float2 steps = spectrum == shading_lamp_spectrum_sampled ? sampled.shortest + sampled.interval * float2(0.0F, 15.0F)
+                                                                   : float2(shading_spectrum_samples_visible.shortest, shading_spectrum_samples_visible.longest);
     return with<&shading_spectrum_samples::shortest, &shading_spectrum_samples::longest>(
         shading_spectrum_samples(shading_spectrum_samples_visible), metal::max(steps.x, shading_spectrum_samples_visible.shortest), metal::min(steps.y, shading_spectrum_samples_visible.longest));
 }
@@ -835,7 +844,9 @@ inline auto Band_spectrum::color(const Band_spectrum light) const -> float3 {
 inline auto Band_spectrum::metamerism() const -> float4 {
     const float3 seen = color();
     const Band_spectrum left = *this - reflecting(seen);
-    const auto blacks = [](const uint first) { return metal::float4x4(float4(shading_band_blacks[first]), float4(shading_band_blacks[first + 1U]), float4(shading_band_blacks[first + 2U]), float4(shading_band_blacks[first + 3U])); };
+    const auto blacks = [](const uint first) {
+        return metal::float4x4(float4(shading_band_blacks[first]), float4(shading_band_blacks[first + 1U]), float4(shading_band_blacks[first + 2U]), float4(shading_band_blacks[first + 3U]));
+    };
     return safe_div(blacks(0U) * left.shorter + blacks(4U) * left.longer, float4(mean_level(seen)));
 }
 
@@ -848,7 +859,8 @@ static inline auto weighed(const float4 light) -> metal::float2x4 { return {ligh
 static inline auto weighed(const metal::float2x4 light) -> metal::float2x4 { return light; }
 
 template <uint Most = shading_spectral_most_wavelengths, typename Tap>
-static inline auto dispersed(const uint count, const Tap tap, const shading_color_gamut gamut = shading_color_gamut_rec709, const shading_spectrum_samples range = shading_spectrum_samples_visible) -> float4 {
+static inline auto dispersed(const uint count, const Tap tap, const shading_color_gamut gamut = shading_color_gamut_rec709, const shading_spectrum_samples range = shading_spectrum_samples_visible)
+    -> float4 {
     struct Spread {
         float4 seen;
         float3 color;

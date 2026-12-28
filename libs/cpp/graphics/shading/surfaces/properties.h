@@ -240,7 +240,8 @@ static inline auto slope_moment(const float anisotropy, const float angle) -> fl
 
 static inline auto dielectric_surface(const float3 color = shading_surface_properties_dielectric.base.rgb, const float roughness = shading_surface_properties_dielectric.roughness)
     -> shading_surface_properties {
-    return with<&shading_surface_properties::base, &shading_surface_properties::roughness>(shading_surface_properties_dielectric, float4(color, shading_surface_properties_dielectric.base.a), roughness);
+    return with<&shading_surface_properties::base, &shading_surface_properties::roughness>(
+        shading_surface_properties_dielectric, float4(color, shading_surface_properties_dielectric.base.a), roughness);
 }
 
 MEANING("A wider highlight on the face, the share of its shine it takes. A surface holds one second highlight, so where a flash from inside the body has it, that share returns as a pale "

@@ -47,14 +47,10 @@ static_assert(sizeof(Field_record) == 80 && offsetof(Field_record, instruction) 
 
 constexpr auto primitive =
     [](shading_distance_field operation, std::array<float, 4> first = {}, std::array<float, 4> second = {}, std::array<std::array<float, 2>, 3> frame = {{{1, 0}, {0, 1}, {0, 0}}}) static {
-        return field_instruction{
-            .operation = operation, .frame = std::bit_cast<packed_float3x2>(frame), .first = std::bit_cast<packed_float4>(first), .second = std::bit_cast<packed_float4>(second)
-        };
+        return field_instruction{.operation = operation, .frame = std::bit_cast<packed_float3x2>(frame), .first = std::bit_cast<packed_float4>(first), .second = std::bit_cast<packed_float4>(second)};
     };
 
-constexpr auto record = [](field_instruction instruction) static {
-    return Field_record{.header = {.stride = sizeof(Field_record), .reserved = {}}, .instruction = instruction, .reserved = 0};
-};
+constexpr auto record = [](field_instruction instruction) static { return Field_record{.header = {.stride = sizeof(Field_record), .reserved = {}}, .instruction = instruction, .reserved = 0}; };
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -107,9 +103,7 @@ TEST_CASE_METHOD(shading::Probes, "Smoothed field boundaries minimize the weight
     const auto rows = shading::crossed([](float first, float second, float weight) static { return std::array{first, second, weight}; }, distances, distances, std::array{0.0F, 0.5F, 1.0F});
     const auto fields = rows | std::views::transform([](const auto& row) static { return std::array{row[0], 2.0F, row[1], 4.0F}; }) | std::ranges::to<std::vector>();
     const auto amounts = rows | std::views::elements<2> | std::ranges::to<std::vector<float>>();
-    constexpr std::array steps{
-        shading_distance_field_inverted, shading_distance_field_union, shading_distance_field_difference, shading_distance_field_intersection, shading_distance_field_morph
-    };
+    constexpr std::array steps{shading_distance_field_inverted, shading_distance_field_union, shading_distance_field_difference, shading_distance_field_intersection, shading_distance_field_morph};
     const auto actual = probe<std::array<float, 2>, steps>("csg_probe", fields.size(), fields, amounts);
     std::ranges::for_each(actual.zip(rows), [](const auto& observation) static {
         const auto& [row, inverted, joined, difference, intersection, morph] = observation;
@@ -236,9 +230,7 @@ TEST_CASE_METHOD(shading::Probes, "A repeat inside a repeat stands in each copy,
 TEST_CASE_METHOD(shading::Probes, "A cut thinner than a pixel takes away its own width of ink", "[gpu][shading][fields]") {
     constexpr float half_width = 0.05F;
     const std::array records{
-        record(primitive(shading_distance_field_box, {20, 20, 0, 0})),
-        record(primitive(shading_distance_field_box, {half_width, 30, 0, 0})),
-        record(primitive(shading_distance_field_difference))
+        record(primitive(shading_distance_field_box, {20, 20, 0, 0})), record(primitive(shading_distance_field_box, {half_width, 30, 0, 0})), record(primitive(shading_distance_field_difference))
     };
     const std::array program{field_program{.count = static_cast<std::uint32_t>(records.size()), .depth = 2}};
     constexpr std::array<std::array<float, 2>, 3> points{{{0, 0}, {0.25F, 0}, {3, 0}}};
@@ -250,9 +242,7 @@ TEST_CASE_METHOD(shading::Probes, "A cut thinner than a pixel takes away its own
 
 TEST_CASE_METHOD(shading::Probes, "A limb traced into a picture covers its share of a pixel, near and far, and leaves the rest of the plate it is cut from", "[gpu][shading][fields]") {
     constexpr float limb = 3.0F;
-    const std::array steps{
-        primitive(shading_distance_field_box, {0.4F, 0.4F, 0, 0}), primitive(shading_distance_field_picture, {0.5F, 0.5F, 0, 0}), primitive(shading_distance_field_difference)
-    };
+    const std::array steps{primitive(shading_distance_field_box, {0.4F, 0.4F, 0, 0}), primitive(shading_distance_field_picture, {0.5F, 0.5F, 0, 0}), primitive(shading_distance_field_difference)};
     constexpr std::array<std::array<float, 2>, 10> rows{{{0.25F, 1}, {1, 2}, {1.5F, 2}, {0.25F, 6}, {0.25F, 12}, {0.25F, 24}, {4, 1}, {4, 6}, {4, 12}, {4, 24}}};
     const auto actual = probe<std::array<float, 2>>("traced_probe", rows.size(), steps, rows, std::array{limb});
     std::ranges::for_each(std::views::zip(rows, actual), [](const auto& entry) static {

@@ -367,7 +367,8 @@ inline auto scope_bin(const thread imaging_scope& scope, const thread Scoped_pix
 
 // --- [READINGS]
 
-[[host_name("imaging_measured")]] [[kernel, required_threads_per_threadgroup(measured_group_side, measured_group_side, 1)]] void measured_kernel(metal::texture2d<float, metal::access::write> table [[texture(0)]],
+[[host_name("imaging_measured")]] [[kernel, required_threads_per_threadgroup(measured_group_side, measured_group_side, 1)]] void measured_kernel(metal::texture2d<float, metal::access::write> table
+    [[texture(0)]],
     const metal::array<metal::texture2d<float, metal::access::read>, 3U> pictures [[texture(1)]],
     metal::texture2d<float> selection [[texture(4)]],
     constant Placed_reading* const rows [[buffer(0)]],

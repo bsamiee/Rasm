@@ -281,7 +281,8 @@ struct Nearest_scale {
         const float edged = shading * metal::mix(2.0F * shaded * (1.0F - shaded * (1.0F - metal::exp(-1.0F / shaded))), metal::exp(-distance.value / (shaded * narrow)), seen.value);
         const float3 tone = tinted(marked, float3(metal::exp(variety * seen.value * normal_quantile(draw.w)))) * ((1.0F - edged) * (1.0F - stain * cleft.value));
         const auto substance = plate.surface(held.surface);
-        const auto horn = hazed(with<&shading_surface_properties::base, &shading_surface_properties::subsurface>(substance, float4(tone, 1.0F), float4(tone, substance.subsurface.a)), haze, haze_spread);
+        const auto horn =
+            hazed(with<&shading_surface_properties::base, &shading_surface_properties::subsurface>(substance, float4(tone, 1.0F), float4(tone, substance.subsurface.a)), haze, haze_spread);
         const float hung = scales.overlap > 0.0F ? scales.hang * seen.value * metal::smoothstep(0.5F, 1.0F, found.rise.value) : 0.0F;
         const Surface_state grown =
             held.raised(stood - (scales.grinding > 0.0F ? positive_part(stood - plane) : Dual<2>()) - skin.width * scales.depth + laid + hidden_slope)

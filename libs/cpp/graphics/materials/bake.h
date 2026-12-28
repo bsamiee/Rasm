@@ -161,8 +161,9 @@ typedef struct material_supply {
 
 typedef struct material_passes {
     const uint32_t* _Nullable cycles MEANING("Cycles that settle heights found from normals, null for 2 and 0 for what the slopes add up to");
-    const imaging_relief_sky_view* _Nullable exposure MEANING("Search for the sky. A radius of 0 is a sixteenth of the width the program shows itself at, counts of 0 are 8. Null searches with those values "
-                                                      "where a plane or row reads the sky and nowhere else");
+    const imaging_relief_sky_view* _Nullable exposure
+        MEANING("Search for the sky. A radius of 0 is a sixteenth of the width the program shows itself at, counts of 0 are 8. Null searches with those values "
+                "where a plane or row reads the sky and nowhere else");
     const imaging_relief_erosion* _Nullable weathering MEANING("Erosion and deposition, null for a sheltered surface");
     const material_wash* _Nullable wash MEANING("Matter water carries down the relief, read as the property washed");
     const material_grouping* _Nullable grouping MEANING("Areas that become regions, null for none");

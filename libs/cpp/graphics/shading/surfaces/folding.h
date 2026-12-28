@@ -105,7 +105,8 @@ struct Creased_sheet {
 
 // --- [FOLDS]
 
-[[gnu::always_inline]] static inline auto creased(const thread Creased_sheet& sheet, const shading_sheet_crease crease, const shading_sheet_stiffness stiffness, const Dual<2> strayed = 0.0F) -> Creased_sheet {
+[[gnu::always_inline]] static inline auto creased(const thread Creased_sheet& sheet, const shading_sheet_crease crease, const shading_sheet_stiffness stiffness, const Dual<2> strayed = 0.0F)
+    -> Creased_sheet {
     constexpr float finest = 1.0e-7F;
     constexpr float alone = 1024.0F;
     const float2 from(crease.from);

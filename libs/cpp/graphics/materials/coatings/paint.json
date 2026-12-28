@@ -302,7 +302,10 @@
         "candy": {
             "source": "A dyed clear over bright flake, 2 coats. The dye is an estimate",
             "base": "metallic",
-            "coats": { "color": { "pigments": { "colorants": [{ "name": "titanium_white", "pigment": "shading_pigment_titanium_white", "share": 0.02 }] } }, "clear": { "film": { "coats": 2 }, "pigments": { "colorants": [{ "name": "dye", "pigment": { "color": [0.45, 0.004, 0.006], "scattering": 6000.0 }, "share": 0.3 }] } } }
+            "coats": {
+                "color": { "pigments": { "colorants": [{ "name": "titanium_white", "pigment": "shading_pigment_titanium_white", "share": 0.02 }] } },
+                "clear": { "film": { "coats": 2 }, "pigments": { "colorants": [{ "name": "dye", "pigment": { "color": [0.45, 0.004, 0.006], "scattering": 6000.0 }, "share": 0.3 }] } }
+            }
         },
         "coarse_metallic": { "base": "metallic", "coats": { "color": { "pigments": { "colorants": [{ "name": "ivory_black", "pigment": "shading_pigment_ivory_black", "share": 0.2 }] }, "flakes": "coarse_aluminum" }, "clear": { "pigments": { "colorants": [] } } } },
         "pearl": { "base": "coarse_metallic", "coats": { "color": { "pigments": { "colorants": [{ "name": "titanium_white", "pigment": "shading_pigment_titanium_white", "share": 0.18 }] }, "flakes": "mica" } } },

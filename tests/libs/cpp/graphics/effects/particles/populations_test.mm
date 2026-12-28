@@ -107,7 +107,9 @@ TEST_CASE("Farther layers are stored first, in the same order every time", "[gpu
 TEST_CASE("Elements kept in contact never overlap", "[gpu][effects][populations]") {
     @autoreleasepool {
         const auto held = emitted(clustered(0.006F), 32, 1);
-        const auto gap = [](const effect_population_element& one, const effect_population_element& other) static { return std::hypot(one.site.x - other.site.x, one.site.y - other.site.y) - one.size - other.size; };
+        const auto gap = [](const effect_population_element& one, const effect_population_element& other) static {
+            return std::hypot(one.site.x - other.site.x, one.site.y - other.site.y) - one.size - other.size;
+        };
         const auto nearest = [&](std::size_t at) {
             return std::ranges::min(held | std::views::drop(at + 1U) | std::views::transform([&](const effect_population_element& other) { return gap(held[at], other); }));
         };

@@ -14,7 +14,12 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { imaging_pyramid_tile_levels = 6U, imaging_pyramid_tile_threads = 1U << (imaging_pyramid_tile_levels - 2U), imaging_pyramid_tile_reach = 2U * imaging_pyramid_tile_threads - 1U, imaging_pyramid_level_slots = 16U };
+enum {
+    imaging_pyramid_tile_levels = 6U,
+    imaging_pyramid_tile_threads = 1U << (imaging_pyramid_tile_levels - 2U),
+    imaging_pyramid_tile_reach = 2U * imaging_pyramid_tile_threads - 1U,
+    imaging_pyramid_level_slots = 16U
+};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

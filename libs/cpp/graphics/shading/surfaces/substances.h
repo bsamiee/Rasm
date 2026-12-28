@@ -44,8 +44,7 @@ PRESET(shading_pigment, lead_white) SOURCE(
     "fligt/revigo-spectra, CC0, oil film of 100 um, per meter of paint. Index of Gettens and Stout, Painting Materials, 1942. Grain fitted to the fall of scattering with wavelength") = {
     .color = {0.93F, 0.928F, 0.871F}, .scattering = 6.4e+04F, .index = 2.02F, .grain = 0.15F, .reflectance = {0.842F, 0.891F, 0.91F, 0.921F, 0.927F, 0.928F, 0.928F, 0.935F}
 };
-PRESET(shading_pigment, chalk) SOURCE(
-    "fligt/revigo-spectra, CC0, oil film of 100 um. Index of Gettens and Stout, Painting Materials, 1942. Grain fitted to the fall of scattering with wavelength") = {
+PRESET(shading_pigment, chalk) SOURCE("fligt/revigo-spectra, CC0, oil film of 100 um. Index of Gettens and Stout, Painting Materials, 1942. Grain fitted to the fall of scattering with wavelength") = {
     .color = {0.231F, 0.224F, 0.121F}, .scattering = 1.0e+03F, .index = 1.6F, .grain = 0.16F, .packing = 0.47F, .reflectance = {0.097F, 0.14F, 0.191F, 0.213F, 0.224F, 0.225F, 0.229F, 0.233F}
 };
 PRESET(shading_pigment, lime) SOURCE("Assumed, no measurement found") = {.color = {0.87F, 0.86F, 0.82F}, .scattering = 9.0e+04F};
@@ -104,7 +103,7 @@ PRESET(shading_pigment, cobalt_blue) SOURCE("fligt/revigo-spectra, CC0, oil film
     .color = {0.0F, 0.023F, 0.171F}, .scattering = 8.7e+04F, .packing = 0.18F, .reflectance = {0.144F, 0.168F, 0.124F, 0.046F, 0.008F, 0.005F, 0.006F, 0.016F}
 };
 PRESET(shading_pigment, ultramarine) SOURCE("fligt/revigo-spectra, CC0, oil film of 100 um, scattering above 0.5 um taken as below it. Index of Gettens and Stout, Painting Materials, 1942. Grain "
-                                                "assumed within the 1 to 50 um of webexhibits.org/pigments") = {
+                                        "assumed within the 1 to 50 um of webexhibits.org/pigments") = {
     .color = {0.003F, 0.0F, 0.07F}, .scattering = 1.0e+04F, .index = 1.5F, .grain = 2.0F, .packing = 0.36F, .reflectance = {0.063F, 0.073F, 0.017F, 0.006F, 0.003F, 0.002F, 0.002F, 0.003F}
 };
 PRESET(shading_pigment, ivory_black) SOURCE(
@@ -699,71 +698,45 @@ PRESET(shading_medium, skin_2) SOURCE("Jensen 2001 through pbrt-v4 src/pbrt/medi
 PRESET(shading_medium, spectralon) SOURCE("Jensen 2001 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {0.0F, 0.0F, 0.0F}, .scattering = {11600.0F, 20400.0F, 14900.0F}};
 PRESET(shading_medium, wholemilk) SOURCE("Jensen 2001 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {1.1F, 2.4F, 14.0F}, .scattering = {2550.0F, 3210.0F, 3770.0F}};
 PRESET(shading_medium, lowfat_milk) SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {2.875F, 5.75F, 11.5F}, .scattering = {891.87F, 1513.6F, 2532.0F}};
-PRESET(shading_medium, reduced_milk) SOURCE(
-    "Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {2.5556F, 5.1111F, 12.778F}, .scattering = {2485.8F, 3166.9F, 4521.4F}};
+PRESET(shading_medium, reduced_milk) SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {2.5556F, 5.1111F, 12.778F}, .scattering = {2485.8F, 3166.9F, 4521.4F}};
 PRESET(shading_medium, regular_milk) SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {1.5333F, 4.6F, 19.933F}, .scattering = {4551.3F, 5829.4F, 7136.0F}};
 PRESET(shading_medium, espresso) SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {4798.4F, 6575.1F, 8849.3F}, .scattering = {723.78F, 845.57F, 1024.7F}};
-PRESET(shading_medium, mint_mocha_coffee) SOURCE(
-    "Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {3772.0F, 5822.8F, 7820.0F}, .scattering = {316.02F, 385.38F, 481.31F}};
-PRESET(shading_medium, lowfat_soy_milk) SOURCE(
-    "Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {1.4375F, 7.1875F, 35.937F}, .scattering = {305.76F, 342.33F, 616.64F}};
-PRESET(shading_medium, regular_soy_milk) SOURCE(
-    "Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {1.9167F, 9.5833F, 65.167F}, .scattering = {592.23F, 738.66F, 1469.3F}};
-PRESET(shading_medium, lowfat_chocolate_milk) SOURCE(
-    "Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {11.5F, 36.8F, 156.4F}, .scattering = {649.25F, 839.16F, 1105.7F}};
-PRESET(shading_medium, regular_chocolate_milk) SOURCE(
-    "Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {10.063F, 43.125F, 143.75F}, .scattering = {1458.5F, 2128.9F, 2952.7F}};
+PRESET(shading_medium, mint_mocha_coffee) SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {3772.0F, 5822.8F, 7820.0F}, .scattering = {316.02F, 385.38F, 481.31F}};
+PRESET(shading_medium, lowfat_soy_milk) SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {1.4375F, 7.1875F, 35.937F}, .scattering = {305.76F, 342.33F, 616.64F}};
+PRESET(shading_medium, regular_soy_milk) SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {1.9167F, 9.5833F, 65.167F}, .scattering = {592.23F, 738.66F, 1469.3F}};
+PRESET(shading_medium, lowfat_chocolate_milk) SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {11.5F, 36.8F, 156.4F}, .scattering = {649.25F, 839.16F, 1105.7F}};
+PRESET(shading_medium, regular_chocolate_milk) SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {10.063F, 43.125F, 143.75F}, .scattering = {1458.5F, 2128.9F, 2952.7F}};
 PRESET(shading_medium, coke) SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {100.14F, 165.03F, 246.8F}, .scattering = {0.089053F, 0.08372F, 0.0F}};
 PRESET(shading_medium, pepsi) SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {91.641F, 141.58F, 207.29F}, .scattering = {0.061697F, 0.042564F, 0.0F}};
-PRESET(shading_medium, sprite) SOURCE(
-    "Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {1.886F, 1.8308F, 2.0025F}, .scattering = {0.0060306F, 0.0064139F, 0.0065504F}};
+PRESET(shading_medium, sprite) SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {1.886F, 1.8308F, 2.0025F}, .scattering = {0.0060306F, 0.0064139F, 0.0065504F}};
 PRESET(shading_medium, gatorade) SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {24.794F, 19.289F, 8.878F}, .scattering = {2.4574F, 3.007F, 3.7325F}};
-PRESET(shading_medium, chardonnay) SOURCE(
-    "Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {10.782F, 11.855F, 23.997F}, .scattering = {0.017982F, 0.013758F, 0.012023F}};
-PRESET(shading_medium, white_zinfandel) SOURCE(
-    "Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {12.072F, 16.184F, 19.843F}, .scattering = {0.017501F, 0.019069F, 0.01288F}};
+PRESET(shading_medium, chardonnay) SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {10.782F, 11.855F, 23.997F}, .scattering = {0.017982F, 0.013758F, 0.012023F}};
+PRESET(shading_medium, white_zinfandel) SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {12.072F, 16.184F, 19.843F}, .scattering = {0.017501F, 0.019069F, 0.01288F}};
 PRESET(shading_medium, merlot) SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {116.32F, 251.91F, 294.34F}, .scattering = {0.021129F, 0.0F, 0.0F}};
-PRESET(shading_medium, budweiser_beer) SOURCE(
-    "Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {11.492F, 24.911F, 57.786F}, .scattering = {0.024356F, 0.024079F, 0.010564F}};
-PRESET(shading_medium, coors_light_beer) SOURCE(
-    "Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {6.164F, 13.984F, 34.983F}, .scattering = {0.050922F, 0.04301F, 0.0F}};
+PRESET(shading_medium, budweiser_beer) SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {11.492F, 24.911F, 57.786F}, .scattering = {0.024356F, 0.024079F, 0.010564F}};
+PRESET(shading_medium, coors_light_beer) SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {6.164F, 13.984F, 34.983F}, .scattering = {0.050922F, 0.04301F, 0.0F}};
 PRESET(shading_medium, clorox) SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {3.3542F, 14.892F, 26.297F}, .scattering = {2.4035F, 3.1373F, 3.991F}};
-PRESET(shading_medium, apple_juice) SOURCE(
-    "Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {12.957F, 23.741F, 52.184F}, .scattering = {0.13612F, 0.15836F, 0.227F}};
-PRESET(shading_medium, cranberry_juice) SOURCE(
-    "Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {39.437F, 94.223F, 124.26F}, .scattering = {0.10402F, 0.11646F, 0.078139F}};
+PRESET(shading_medium, apple_juice) SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {12.957F, 23.741F, 52.184F}, .scattering = {0.13612F, 0.15836F, 0.227F}};
+PRESET(shading_medium, cranberry_juice) SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {39.437F, 94.223F, 124.26F}, .scattering = {0.10402F, 0.11646F, 0.078139F}};
 PRESET(shading_medium, grape_juice) SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {104.04F, 239.58F, 293.25F}, .scattering = {0.05382F, 0.0F, 0.0F}};
-PRESET(shading_medium, ruby_grapefruit_juice) SOURCE(
-    "Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {85.867F, 183.14F, 252.62F}, .scattering = {11.002F, 10.927F, 11.036F}};
-PRESET(shading_medium, white_grapefruit_juice) SOURCE(
-    "Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {13.8F, 18.831F, 56.781F}, .scattering = {228.26F, 239.98F, 327.48F}};
+PRESET(shading_medium, ruby_grapefruit_juice) SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {85.867F, 183.14F, 252.62F}, .scattering = {11.002F, 10.927F, 11.036F}};
+PRESET(shading_medium, white_grapefruit_juice) SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {13.8F, 18.831F, 56.781F}, .scattering = {228.26F, 239.98F, 327.48F}};
 PRESET(shading_medium, shampoo) SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {14.107F, 45.693F, 61.717F}, .scattering = {0.7176F, 0.8303F, 0.9016F}};
-PRESET(shading_medium, strawberry_shampoo) SOURCE(
-    "Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {14.49F, 57.96F, 75.823F}, .scattering = {0.15671F, 0.15947F, 0.01518F}};
-PRESET(shading_medium, head_shoulders_shampoo) SOURCE(
-    "Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {84.621F, 156.88F, 203.65F}, .scattering = {23.805F, 28.804F, 34.306F}};
-PRESET(shading_medium, lemon_tea_powder) SOURCE(
-    "Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {2428.8F, 4575.7F, 7212.7F}, .scattering = {40.224F, 45.264F, 51.081F}};
-PRESET(shading_medium, orange_powder) SOURCE(
-    "Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {1.449F, 3.441F, 7.863F}, .scattering = {0.15617F, 0.17482F, 0.1762F}};
-PRESET(shading_medium, pink_lemonade_powder) SOURCE(
-    "Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {1.165F, 2.366F, 3.195F}, .scattering = {0.12103F, 0.13073F, 0.12528F}};
-PRESET(shading_medium, cappuccino_powder) SOURCE(
-    "Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {35844.0F, 49547.0F, 61084.0F}, .scattering = {1843.6F, 2585.1F, 2166.2F}};
-PRESET(shading_medium, salt_powder) SOURCE(
-    "Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {284.15F, 325.7F, 341.48F}, .scattering = {27.333F, 32.451F, 31.979F}};
-PRESET(shading_medium, sugar_powder) SOURCE(
-    "Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {12.638F, 31.051F, 50.124F}, .scattering = {0.22272F, 0.25513F, 0.271F}};
-PRESET(shading_medium, suisse_mocha_powder) SOURCE(
-    "Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {17502.0F, 27004.0F, 35433.0F}, .scattering = {2797.9F, 3545.2F, 4336.5F}};
-PRESET(shading_medium, pacific_ocean_surface_water) SOURCE(
-    "Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {31.845F, 31.324F, 30.147F}, .scattering = {0.1764F, 0.32095F, 0.19617F}};
+PRESET(shading_medium, strawberry_shampoo) SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {14.49F, 57.96F, 75.823F}, .scattering = {0.15671F, 0.15947F, 0.01518F}};
+PRESET(shading_medium, head_shoulders_shampoo) SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {84.621F, 156.88F, 203.65F}, .scattering = {23.805F, 28.804F, 34.306F}};
+PRESET(shading_medium, lemon_tea_powder) SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {2428.8F, 4575.7F, 7212.7F}, .scattering = {40.224F, 45.264F, 51.081F}};
+PRESET(shading_medium, orange_powder) SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {1.449F, 3.441F, 7.863F}, .scattering = {0.15617F, 0.17482F, 0.1762F}};
+PRESET(shading_medium, pink_lemonade_powder) SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {1.165F, 2.366F, 3.195F}, .scattering = {0.12103F, 0.13073F, 0.12528F}};
+PRESET(shading_medium, cappuccino_powder) SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {35844.0F, 49547.0F, 61084.0F}, .scattering = {1843.6F, 2585.1F, 2166.2F}};
+PRESET(shading_medium, salt_powder) SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {284.15F, 325.7F, 341.48F}, .scattering = {27.333F, 32.451F, 31.979F}};
+PRESET(shading_medium, sugar_powder) SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {12.638F, 31.051F, 50.124F}, .scattering = {0.22272F, 0.25513F, 0.271F}};
+PRESET(shading_medium, suisse_mocha_powder) SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {17502.0F, 27004.0F, 35433.0F}, .scattering = {2797.9F, 3545.2F, 4336.5F}};
+PRESET(shading_medium, pacific_ocean_surface_water) SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {31.845F, 31.324F, 30.147F}, .scattering = {0.1764F, 0.32095F, 0.19617F}};
 
 // --- [LOBES]
 
 PRESET(shading_lobe, alum_bronze) SOURCE("MERL alum-bronze.binary, backscatter slice fit") = {.base = {0.019F, 0.014F, 0.009F}, .roughness = 0.159F, .haze = 0.943F, .haze_spread = 0.371F};
-PRESET(shading_lobe, alumina_oxide) SOURCE(
-    "MERL alumina-oxide.binary, backscatter slice fit") = {.base = {0.329F, 0.306F, 0.273F}, .roughness = 0.063F, .haze = 0.66F, .haze_spread = 0.054F};
+PRESET(shading_lobe, alumina_oxide) SOURCE("MERL alumina-oxide.binary, backscatter slice fit") = {.base = {0.329F, 0.306F, 0.273F}, .roughness = 0.063F, .haze = 0.66F, .haze_spread = 0.054F};
 PRESET(shading_lobe, aluminium) SOURCE("MERL aluminium.binary, backscatter slice fit") = {.base = {0.004F, 0.004F, 0.005F}, .roughness = 0.114F, .haze = 0.579F, .haze_spread = 0.222F};
 PRESET(shading_lobe, aventurnine) SOURCE("MERL aventurnine.binary, backscatter slice fit") = {.base = {0.054F, 0.062F, 0.054F}, .roughness = 0.063F, .haze = 0.771F, .haze_spread = 0.117F};
 PRESET(shading_lobe, beige_fabric) SOURCE("MERL beige-fabric.binary, backscatter slice fit") = {.base = {0.185F, 0.125F, 0.11F}, .roughness = 0.778F, .haze = 0.203F, .haze_spread = 1.0F};
@@ -771,14 +744,11 @@ PRESET(shading_lobe, black_fabric) SOURCE("MERL black-fabric.binary, backscatter
 PRESET(shading_lobe, black_obsidian) SOURCE("MERL black-obsidian.binary, backscatter slice fit") = {.base = {0.0F, 0.0F, 0.0F}, .roughness = 0.063F, .haze = 0.83F, .haze_spread = 0.064F};
 PRESET(shading_lobe, black_oxidized_steel) SOURCE(
     "MERL black-oxidized-steel.binary, backscatter slice fit") = {.base = {0.008F, 0.006F, 0.005F}, .roughness = 0.471F, .haze = 0.824F, .haze_spread = 0.354F};
-PRESET(shading_lobe, black_phenolic) SOURCE(
-    "MERL black-phenolic.binary, backscatter slice fit") = {.base = {0.001F, 0.001F, 0.001F}, .roughness = 0.134F, .haze = 0.551F, .haze_spread = 0.174F};
-PRESET(shading_lobe, black_soft_plastic) SOURCE(
-    "MERL black-soft-plastic.binary, backscatter slice fit") = {.base = {0.001F, 0.001F, 0.001F}, .roughness = 0.605F, .haze = 0.331F, .haze_spread = 1.0F};
+PRESET(shading_lobe, black_phenolic) SOURCE("MERL black-phenolic.binary, backscatter slice fit") = {.base = {0.001F, 0.001F, 0.001F}, .roughness = 0.134F, .haze = 0.551F, .haze_spread = 0.174F};
+PRESET(shading_lobe, black_soft_plastic) SOURCE("MERL black-soft-plastic.binary, backscatter slice fit") = {.base = {0.001F, 0.001F, 0.001F}, .roughness = 0.605F, .haze = 0.331F, .haze_spread = 1.0F};
 PRESET(shading_lobe, blue_acrylic) SOURCE("MERL blue-acrylic.binary, backscatter slice fit") = {.base = {0.012F, 0.036F, 0.106F}, .roughness = 0.081F, .haze = 0.625F, .haze_spread = 0.174F};
 PRESET(shading_lobe, blue_fabric) SOURCE("MERL blue-fabric.binary, backscatter slice fit") = {.base = {0.014F, 0.016F, 0.04F}, .roughness = 0.778F, .haze = 0.549F, .haze_spread = 1.0F};
-PRESET(shading_lobe, blue_metallic_paint) SOURCE(
-    "MERL blue-metallic-paint.binary, backscatter slice fit") = {.base = {0.0F, 0.0F, 0.0F}, .roughness = 0.337F, .haze = 0.963F, .haze_spread = 0.145F};
+PRESET(shading_lobe, blue_metallic_paint) SOURCE("MERL blue-metallic-paint.binary, backscatter slice fit") = {.base = {0.0F, 0.0F, 0.0F}, .roughness = 0.337F, .haze = 0.963F, .haze_spread = 0.145F};
 PRESET(shading_lobe, blue_metallic_paint_2) SOURCE(
     "MERL blue-metallic-paint2.binary, backscatter slice fit") = {.base = {0.002F, 0.002F, 0.004F}, .roughness = 0.088F, .haze = 0.595F, .haze_spread = 0.216F};
 PRESET(shading_lobe, blue_rubber) SOURCE("MERL blue-rubber.binary, backscatter slice fit") = {.base = {0.036F, 0.071F, 0.149F}, .roughness = 0.433F, .haze = 0.919F, .haze_spread = 0.397F};
@@ -786,25 +756,20 @@ PRESET(shading_lobe, brass) SOURCE("MERL brass.binary, backscatter slice fit") =
 PRESET(shading_lobe, cherry_235) SOURCE("MERL cherry-235.binary, backscatter slice fit") = {.base = {0.033F, 0.015F, 0.008F}, .roughness = 0.398F, .haze = 0.445F, .haze_spread = 1.0F};
 PRESET(shading_lobe, chrome) SOURCE("MERL chrome.binary, backscatter slice fit") = {.base = {0.001F, 0.001F, 0.001F}, .roughness = 0.088F, .haze = 0.063F, .haze_spread = 0.378F};
 PRESET(shading_lobe, chrome_steel) SOURCE("MERL chrome-steel.binary, backscatter slice fit") = {.base = {0.0F, 0.0F, 0.0F}, .roughness = 0.081F, .haze = 0.36F, .haze_spread = 0.345F};
-PRESET(shading_lobe, colonial_maple_223) SOURCE(
-    "MERL colonial-maple-223.binary, backscatter slice fit") = {.base = {0.064F, 0.023F, 0.012F}, .roughness = 0.433F, .haze = 0.73F, .haze_spread = 0.858F};
+PRESET(shading_lobe, colonial_maple_223) SOURCE("MERL colonial-maple-223.binary, backscatter slice fit") = {.base = {0.064F, 0.023F, 0.012F}, .roughness = 0.433F, .haze = 0.73F, .haze_spread = 0.858F};
 PRESET(shading_lobe, color_changing_paint_1) SOURCE(
     "MERL color-changing-paint1.binary, backscatter slice fit") = {.base = {0.0F, 0.001F, 0.0F}, .roughness = 0.204F, .haze = 0.537F, .haze_spread = 0.167F};
 PRESET(shading_lobe, color_changing_paint_2) SOURCE(
     "MERL color-changing-paint2.binary, backscatter slice fit") = {.base = {0.003F, 0.004F, 0.005F}, .roughness = 0.204F, .haze = 0.773F, .haze_spread = 0.133F};
 PRESET(shading_lobe, color_changing_paint_3) SOURCE(
     "MERL color-changing-paint3.binary, backscatter slice fit") = {.base = {0.001F, 0.001F, 0.0F}, .roughness = 0.173F, .haze = 0.767F, .haze_spread = 0.166F};
-PRESET(shading_lobe, dark_blue_paint) SOURCE(
-    "MERL dark-blue-paint.binary, backscatter slice fit") = {.base = {0.002F, 0.004F, 0.018F}, .roughness = 0.605F, .haze = 0.614F, .haze_spread = 0.61F};
-PRESET(shading_lobe, dark_red_paint) SOURCE(
-    "MERL dark-red-paint.binary, backscatter slice fit") = {.base = {0.232F, 0.032F, 0.003F}, .roughness = 0.557F, .haze = 0.965F, .haze_spread = 0.358F};
+PRESET(shading_lobe, dark_blue_paint) SOURCE("MERL dark-blue-paint.binary, backscatter slice fit") = {.base = {0.002F, 0.004F, 0.018F}, .roughness = 0.605F, .haze = 0.614F, .haze_spread = 0.61F};
+PRESET(shading_lobe, dark_red_paint) SOURCE("MERL dark-red-paint.binary, backscatter slice fit") = {.base = {0.232F, 0.032F, 0.003F}, .roughness = 0.557F, .haze = 0.965F, .haze_spread = 0.358F};
 PRESET(shading_lobe, dark_specular_fabric) SOURCE(
     "MERL dark-specular-fabric.binary, backscatter slice fit") = {.base = {0.013F, 0.005F, 0.003F}, .roughness = 0.512F, .haze = 0.857F, .haze_spread = 0.417F};
 PRESET(shading_lobe, delrin) SOURCE("MERL delrin.binary, backscatter slice fit") = {.base = {0.268F, 0.253F, 0.21F}, .roughness = 0.31F, .haze = 0.932F, .haze_spread = 0.428F};
-PRESET(shading_lobe, fruitwood_241) SOURCE(
-    "MERL fruitwood-241.binary, backscatter slice fit") = {.base = {0.056F, 0.041F, 0.024F}, .roughness = 0.285F, .haze = 0.411F, .haze_spread = 0.207F};
-PRESET(shading_lobe, gold_metallic_paint) SOURCE(
-    "MERL gold-metallic-paint.binary, backscatter slice fit") = {.base = {0.0F, 0.0F, 0.0F}, .roughness = 0.433F, .haze = 0.06F, .haze_spread = 0.218F};
+PRESET(shading_lobe, fruitwood_241) SOURCE("MERL fruitwood-241.binary, backscatter slice fit") = {.base = {0.056F, 0.041F, 0.024F}, .roughness = 0.285F, .haze = 0.411F, .haze_spread = 0.207F};
+PRESET(shading_lobe, gold_metallic_paint) SOURCE("MERL gold-metallic-paint.binary, backscatter slice fit") = {.base = {0.0F, 0.0F, 0.0F}, .roughness = 0.433F, .haze = 0.06F, .haze_spread = 0.218F};
 PRESET(shading_lobe, gold_metallic_paint_2) SOURCE(
     "MERL gold-metallic-paint2.binary, backscatter slice fit") = {.base = {0.025F, 0.019F, 0.011F}, .roughness = 0.063F, .haze = 0.986F, .haze_spread = 0.324F};
 PRESET(shading_lobe, gold_metallic_paint_3) SOURCE(
@@ -813,62 +778,48 @@ PRESET(shading_lobe, gold_paint) SOURCE("MERL gold-paint.binary, backscatter sli
 PRESET(shading_lobe, gray_plastic) SOURCE("MERL gray-plastic.binary, backscatter slice fit") = {.base = {0.104F, 0.105F, 0.096F}, .roughness = 0.134F, .haze = 0.805F, .haze_spread = 0.174F};
 PRESET(shading_lobe, grease_covered_steel) SOURCE(
     "MERL grease-covered-steel.binary, backscatter slice fit") = {.base = {0.001F, 0.001F, 0.001F}, .roughness = 0.104F, .haze = 0.355F, .haze_spread = 0.26F};
-PRESET(shading_lobe, green_acrylic) SOURCE(
-    "MERL green-acrylic.binary, backscatter slice fit") = {.base = {0.016F, 0.074F, 0.041F}, .roughness = 0.088F, .haze = 0.579F, .haze_spread = 0.146F};
+PRESET(shading_lobe, green_acrylic) SOURCE("MERL green-acrylic.binary, backscatter slice fit") = {.base = {0.016F, 0.074F, 0.041F}, .roughness = 0.088F, .haze = 0.579F, .haze_spread = 0.146F};
 PRESET(shading_lobe, green_fabric) SOURCE("MERL green-fabric.binary, backscatter slice fit") = {.base = {0.029F, 0.025F, 0.029F}, .roughness = 0.716F, .haze = 0.773F, .haze_spread = 0.718F};
 PRESET(shading_lobe, green_latex) SOURCE("MERL green-latex.binary, backscatter slice fit") = {.base = {0.048F, 0.064F, 0.03F}, .roughness = 0.658F, .haze = 0.861F, .haze_spread = 0.549F};
-PRESET(shading_lobe, green_metallic_paint) SOURCE(
-    "MERL green-metallic-paint.binary, backscatter slice fit") = {.base = {0.001F, 0.0F, 0.005F}, .roughness = 0.398F, .haze = 0.828F, .haze_spread = 0.189F};
+PRESET(shading_lobe, green_metallic_paint) SOURCE("MERL green-metallic-paint.binary, backscatter slice fit") = {.base = {0.001F, 0.0F, 0.005F}, .roughness = 0.398F, .haze = 0.828F, .haze_spread = 0.189F};
 PRESET(shading_lobe, green_metallic_paint_2) SOURCE(
     "MERL green-metallic-paint2.binary, backscatter slice fit") = {.base = {0.001F, 0.003F, 0.001F}, .roughness = 0.124F, .haze = 0.534F, .haze_spread = 0.244F};
-PRESET(shading_lobe, green_plastic) SOURCE(
-    "MERL green-plastic.binary, backscatter slice fit") = {.base = {0.015F, 0.087F, 0.096F}, .roughness = 0.063F, .haze = 0.758F, .haze_spread = 0.102F};
+PRESET(shading_lobe, green_plastic) SOURCE("MERL green-plastic.binary, backscatter slice fit") = {.base = {0.015F, 0.087F, 0.096F}, .roughness = 0.063F, .haze = 0.758F, .haze_spread = 0.102F};
 PRESET(shading_lobe, hematite) SOURCE("MERL hematite.binary, backscatter slice fit") = {.base = {0.003F, 0.002F, 0.002F}, .roughness = 0.114F, .haze = 0.565F, .haze_spread = 0.252F};
-PRESET(shading_lobe, ipswich_pine_221) SOURCE(
-    "MERL ipswich-pine-221.binary, backscatter slice fit") = {.base = {0.04F, 0.014F, 0.004F}, .roughness = 0.366F, .haze = 0.589F, .haze_spread = 1.0F};
-PRESET(shading_lobe, light_brown_fabric) SOURCE(
-    "MERL light-brown-fabric.binary, backscatter slice fit") = {.base = {0.034F, 0.013F, 0.007F}, .roughness = 0.778F, .haze = 0.864F, .haze_spread = 1.0F};
-PRESET(shading_lobe, light_red_paint) SOURCE(
-    "MERL light-red-paint.binary, backscatter slice fit") = {.base = {0.42F, 0.033F, 0.002F}, .roughness = 0.605F, .haze = 0.236F, .haze_spread = 1.0F};
-PRESET(shading_lobe, maroon_plastic) SOURCE(
-    "MERL maroon-plastic.binary, backscatter slice fit") = {.base = {0.194F, 0.036F, 0.034F}, .roughness = 0.063F, .haze = 0.725F, .haze_spread = 0.117F};
+PRESET(shading_lobe, ipswich_pine_221) SOURCE("MERL ipswich-pine-221.binary, backscatter slice fit") = {.base = {0.04F, 0.014F, 0.004F}, .roughness = 0.366F, .haze = 0.589F, .haze_spread = 1.0F};
+PRESET(shading_lobe, light_brown_fabric) SOURCE("MERL light-brown-fabric.binary, backscatter slice fit") = {.base = {0.034F, 0.013F, 0.007F}, .roughness = 0.778F, .haze = 0.864F, .haze_spread = 1.0F};
+PRESET(shading_lobe, light_red_paint) SOURCE("MERL light-red-paint.binary, backscatter slice fit") = {.base = {0.42F, 0.033F, 0.002F}, .roughness = 0.605F, .haze = 0.236F, .haze_spread = 1.0F};
+PRESET(shading_lobe, maroon_plastic) SOURCE("MERL maroon-plastic.binary, backscatter slice fit") = {.base = {0.194F, 0.036F, 0.034F}, .roughness = 0.063F, .haze = 0.725F, .haze_spread = 0.117F};
 PRESET(shading_lobe, natural_209) SOURCE("MERL natural-209.binary, backscatter slice fit") = {.base = {0.068F, 0.019F, 0.008F}, .roughness = 0.366F, .haze = 0.747F, .haze_spread = 1.0F};
-PRESET(shading_lobe, neoprene_rubber) SOURCE(
-    "MERL neoprene-rubber.binary, backscatter slice fit") = {.base = {0.248F, 0.206F, 0.18F}, .roughness = 0.366F, .haze = 0.808F, .haze_spread = 0.551F};
+PRESET(shading_lobe, neoprene_rubber) SOURCE("MERL neoprene-rubber.binary, backscatter slice fit") = {.base = {0.248F, 0.206F, 0.18F}, .roughness = 0.366F, .haze = 0.808F, .haze_spread = 0.551F};
 PRESET(shading_lobe, nickel) SOURCE("MERL nickel.binary, backscatter slice fit") = {.base = {0.0F, 0.0F, 0.0F}, .roughness = 0.104F, .haze = 0.996F, .haze_spread = 0.176F};
 PRESET(shading_lobe, nylon) SOURCE("MERL nylon.binary, backscatter slice fit") = {.base = {0.201F, 0.213F, 0.195F}, .roughness = 0.104F, .haze = 0.994F, .haze_spread = 0.229F};
 PRESET(shading_lobe, orange_paint) SOURCE("MERL orange-paint.binary, backscatter slice fit") = {.base = {0.398F, 0.124F, 0.002F}, .roughness = 0.658F, .haze = 0.293F, .haze_spread = 0.765F};
 PRESET(shading_lobe, pearl_paint) SOURCE("MERL pearl-paint.binary, backscatter slice fit") = {.base = {0.14F, 0.136F, 0.122F}, .roughness = 0.512F, .haze = 0.128F, .haze_spread = 1.0F};
-PRESET(shading_lobe, pickled_oak_260) SOURCE(
-    "MERL pickled-oak-260.binary, backscatter slice fit") = {.base = {0.143F, 0.103F, 0.081F}, .roughness = 0.366F, .haze = 0.834F, .haze_spread = 1.0F};
+PRESET(shading_lobe, pickled_oak_260) SOURCE("MERL pickled-oak-260.binary, backscatter slice fit") = {.base = {0.143F, 0.103F, 0.081F}, .roughness = 0.366F, .haze = 0.834F, .haze_spread = 1.0F};
 PRESET(shading_lobe, pink_fabric) SOURCE("MERL pink-fabric.binary, backscatter slice fit") = {.base = {0.252F, 0.187F, 0.18F}, .roughness = 0.778F, .haze = 0.395F, .haze_spread = 1.0F};
 PRESET(shading_lobe, pink_fabric_2) SOURCE("MERL pink-fabric2.binary, backscatter slice fit") = {.base = {0.178F, 0.046F, 0.042F}, .roughness = 0.204F, .haze = 1.0F, .haze_spread = 0.643F};
 PRESET(shading_lobe, pink_felt) SOURCE("MERL pink-felt.binary, backscatter slice fit") = {.base = {0.251F, 0.175F, 0.171F}, .roughness = 0.716F, .haze = 0.109F, .haze_spread = 0.718F};
 PRESET(shading_lobe, pink_jasper) SOURCE("MERL pink-jasper.binary, backscatter slice fit") = {.base = {0.232F, 0.143F, 0.113F}, .roughness = 0.069F, .haze = 0.89F, .haze_spread = 0.128F};
 PRESET(shading_lobe, pink_plastic) SOURCE("MERL pink-plastic.binary, backscatter slice fit") = {.base = {0.343F, 0.085F, 0.062F}, .roughness = 0.471F, .haze = 0.89F, .haze_spread = 1.0F};
 PRESET(shading_lobe, polyethylene) SOURCE("MERL polyethylene.binary, backscatter slice fit") = {.base = {0.185F, 0.224F, 0.224F}, .roughness = 0.605F, .haze = 0.698F, .haze_spread = 0.797F};
-PRESET(shading_lobe, polyurethane_foam) SOURCE(
-    "MERL polyurethane-foam.binary, backscatter slice fit") = {.base = {0.067F, 0.019F, 0.013F}, .roughness = 0.778F, .haze = 0.976F, .haze_spread = 1.0F};
+PRESET(shading_lobe, polyurethane_foam) SOURCE("MERL polyurethane-foam.binary, backscatter slice fit") = {.base = {0.067F, 0.019F, 0.013F}, .roughness = 0.778F, .haze = 0.976F, .haze_spread = 1.0F};
 PRESET(shading_lobe, pure_rubber) SOURCE("MERL pure-rubber.binary, backscatter slice fit") = {.base = {0.283F, 0.248F, 0.222F}, .roughness = 0.433F, .haze = 0.965F, .haze_spread = 0.498F};
 PRESET(shading_lobe, purple_paint) SOURCE("MERL purple-paint.binary, backscatter slice fit") = {.base = {0.279F, 0.031F, 0.025F}, .roughness = 0.262F, .haze = 0.596F, .haze_spread = 0.399F};
 PRESET(shading_lobe, pvc) SOURCE("MERL pvc.binary, backscatter slice fit") = {.base = {0.032F, 0.035F, 0.04F}, .roughness = 0.134F, .haze = 0.915F, .haze_spread = 0.148F};
 PRESET(shading_lobe, red_fabric) SOURCE("MERL red-fabric.binary, backscatter slice fit") = {.base = {0.157F, 0.02F, 0.0F}, .roughness = 0.337F, .haze = 0.987F, .haze_spread = 0.665F};
 PRESET(shading_lobe, red_fabric_2) SOURCE("MERL red-fabric2.binary, backscatter slice fit") = {.base = {0.127F, 0.015F, 0.002F}, .roughness = 0.716F, .haze = 0.853F, .haze_spread = 1.0F};
-PRESET(shading_lobe, red_metallic_paint) SOURCE(
-    "MERL red-metallic-paint.binary, backscatter slice fit") = {.base = {0.007F, 0.001F, 0.0F}, .roughness = 0.104F, .haze = 0.617F, .haze_spread = 0.229F};
+PRESET(shading_lobe, red_metallic_paint) SOURCE("MERL red-metallic-paint.binary, backscatter slice fit") = {.base = {0.007F, 0.001F, 0.0F}, .roughness = 0.104F, .haze = 0.617F, .haze_spread = 0.229F};
 PRESET(shading_lobe, red_phenolic) SOURCE("MERL red-phenolic.binary, backscatter slice fit") = {.base = {0.167F, 0.024F, 0.008F}, .roughness = 0.124F, .haze = 0.725F, .haze_spread = 0.184F};
 PRESET(shading_lobe, red_plastic) SOURCE("MERL red-plastic.binary, backscatter slice fit") = {.base = {0.251F, 0.038F, 0.012F}, .roughness = 0.557F, .haze = 0.214F, .haze_spread = 1.0F};
 PRESET(shading_lobe, red_specular_plastic) SOURCE(
     "MERL red-specular-plastic.binary, backscatter slice fit") = {.base = {0.255F, 0.037F, 0.018F}, .roughness = 0.081F, .haze = 0.556F, .haze_spread = 0.134F};
-PRESET(shading_lobe, silicon_nitrade) SOURCE(
-    "MERL silicon-nitrade.binary, backscatter slice fit") = {.base = {0.007F, 0.007F, 0.007F}, .roughness = 0.069F, .haze = 0.728F, .haze_spread = 0.111F};
-PRESET(shading_lobe, silver_metallic_paint) SOURCE(
-    "MERL silver-metallic-paint.binary, backscatter slice fit") = {.base = {0.0F, 0.0F, 0.0F}, .roughness = 0.398F, .haze = 0.122F, .haze_spread = 0.189F};
+PRESET(shading_lobe, silicon_nitrade) SOURCE("MERL silicon-nitrade.binary, backscatter slice fit") = {.base = {0.007F, 0.007F, 0.007F}, .roughness = 0.069F, .haze = 0.728F, .haze_spread = 0.111F};
+PRESET(shading_lobe, silver_metallic_paint) SOURCE("MERL silver-metallic-paint.binary, backscatter slice fit") = {.base = {0.0F, 0.0F, 0.0F}, .roughness = 0.398F, .haze = 0.122F, .haze_spread = 0.189F};
 PRESET(shading_lobe, silver_metallic_paint_2) SOURCE(
     "MERL silver-metallic-paint2.binary, backscatter slice fit") = {.base = {0.029F, 0.031F, 0.032F}, .roughness = 0.337F, .haze = 0.905F, .haze_spread = 0.145F};
 PRESET(shading_lobe, silver_paint) SOURCE("MERL silver-paint.binary, backscatter slice fit") = {.base = {0.134F, 0.103F, 0.087F}, .roughness = 0.173F, .haze = 0.998F, .haze_spread = 0.361F};
-PRESET(shading_lobe, special_walnut_224) SOURCE(
-    "MERL special-walnut-224.binary, backscatter slice fit") = {.base = {0.009F, 0.004F, 0.002F}, .roughness = 0.398F, .haze = 0.874F, .haze_spread = 0.263F};
+PRESET(shading_lobe, special_walnut_224) SOURCE("MERL special-walnut-224.binary, backscatter slice fit") = {.base = {0.009F, 0.004F, 0.002F}, .roughness = 0.398F, .haze = 0.874F, .haze_spread = 0.263F};
 PRESET(shading_lobe, specular_black_phenolic) SOURCE(
     "MERL specular-black-phenolic.binary, backscatter slice fit") = {.base = {0.002F, 0.003F, 0.003F}, .roughness = 0.063F, .haze = 0.647F, .haze_spread = 0.102F};
 PRESET(shading_lobe, specular_blue_phenolic) SOURCE(
@@ -890,32 +841,22 @@ PRESET(shading_lobe, specular_yellow_phenolic) SOURCE(
 PRESET(shading_lobe, ss_440) SOURCE("MERL ss440.binary, backscatter slice fit") = {.base = {0.002F, 0.002F, 0.002F}, .roughness = 0.081F, .haze = 0.19F, .haze_spread = 0.197F};
 PRESET(shading_lobe, steel) SOURCE("MERL steel.binary, backscatter slice fit") = {.base = {0.002F, 0.001F, 0.001F}, .roughness = 0.081F, .haze = 0.234F, .haze_spread = 0.197F};
 PRESET(shading_lobe, teflon) SOURCE("MERL teflon.binary, backscatter slice fit") = {.base = {0.291F, 0.28F, 0.26F}, .roughness = 0.337F, .haze = 0.986F, .haze_spread = 0.484F};
-PRESET(shading_lobe, tungsten_carbide) SOURCE(
-    "MERL tungsten-carbide.binary, backscatter slice fit") = {.base = {0.001F, 0.001F, 0.001F}, .roughness = 0.081F, .haze = 0.091F, .haze_spread = 0.383F};
-PRESET(shading_lobe, two_layer_gold) SOURCE(
-    "MERL two-layer-gold.binary, backscatter slice fit") = {.base = {0.016F, 0.011F, 0.005F}, .roughness = 0.075F, .haze = 0.989F, .haze_spread = 0.35F};
-PRESET(shading_lobe, two_layer_silver) SOURCE(
-    "MERL two-layer-silver.binary, backscatter slice fit") = {.base = {0.028F, 0.03F, 0.031F}, .roughness = 0.075F, .haze = 0.988F, .haze_spread = 0.35F};
-PRESET(shading_lobe, violet_acrylic) SOURCE(
-    "MERL violet-acrylic.binary, backscatter slice fit") = {.base = {0.041F, 0.011F, 0.017F}, .roughness = 0.081F, .haze = 0.944F, .haze_spread = 0.31F};
-PRESET(shading_lobe, violet_rubber) SOURCE(
-    "MERL violet-rubber.binary, backscatter slice fit") = {.base = {0.222F, 0.051F, 0.107F}, .roughness = 0.366F, .haze = 0.867F, .haze_spread = 0.551F};
-PRESET(shading_lobe, white_acrylic) SOURCE(
-    "MERL white-acrylic.binary, backscatter slice fit") = {.base = {0.325F, 0.312F, 0.278F}, .roughness = 0.063F, .haze = 0.912F, .haze_spread = 0.15F};
-PRESET(shading_lobe, white_diffuse_bball) SOURCE(
-    "MERL white-diffuse-bball.binary, backscatter slice fit") = {.base = {0.288F, 0.236F, 0.16F}, .roughness = 0.337F, .haze = 0.966F, .haze_spread = 0.571F};
+PRESET(shading_lobe, tungsten_carbide) SOURCE("MERL tungsten-carbide.binary, backscatter slice fit") = {.base = {0.001F, 0.001F, 0.001F}, .roughness = 0.081F, .haze = 0.091F, .haze_spread = 0.383F};
+PRESET(shading_lobe, two_layer_gold) SOURCE("MERL two-layer-gold.binary, backscatter slice fit") = {.base = {0.016F, 0.011F, 0.005F}, .roughness = 0.075F, .haze = 0.989F, .haze_spread = 0.35F};
+PRESET(shading_lobe, two_layer_silver) SOURCE("MERL two-layer-silver.binary, backscatter slice fit") = {.base = {0.028F, 0.03F, 0.031F}, .roughness = 0.075F, .haze = 0.988F, .haze_spread = 0.35F};
+PRESET(shading_lobe, violet_acrylic) SOURCE("MERL violet-acrylic.binary, backscatter slice fit") = {.base = {0.041F, 0.011F, 0.017F}, .roughness = 0.081F, .haze = 0.944F, .haze_spread = 0.31F};
+PRESET(shading_lobe, violet_rubber) SOURCE("MERL violet-rubber.binary, backscatter slice fit") = {.base = {0.222F, 0.051F, 0.107F}, .roughness = 0.366F, .haze = 0.867F, .haze_spread = 0.551F};
+PRESET(shading_lobe, white_acrylic) SOURCE("MERL white-acrylic.binary, backscatter slice fit") = {.base = {0.325F, 0.312F, 0.278F}, .roughness = 0.063F, .haze = 0.912F, .haze_spread = 0.15F};
+PRESET(shading_lobe, white_diffuse_bball) SOURCE("MERL white-diffuse-bball.binary, backscatter slice fit") = {.base = {0.288F, 0.236F, 0.16F}, .roughness = 0.337F, .haze = 0.966F, .haze_spread = 0.571F};
 PRESET(shading_lobe, white_fabric) SOURCE("MERL white-fabric.binary, backscatter slice fit") = {.base = {0.279F, 0.19F, 0.108F}, .roughness = 0.716F, .haze = 0.396F, .haze_spread = 1.0F};
-PRESET(shading_lobe, white_fabric_2) SOURCE(
-    "MERL white-fabric2.binary, backscatter slice fit") = {.base = {0.046F, 0.04F, 0.049F}, .roughness = 0.716F, .haze = 0.809F, .haze_spread = 0.718F};
+PRESET(shading_lobe, white_fabric_2) SOURCE("MERL white-fabric2.binary, backscatter slice fit") = {.base = {0.046F, 0.04F, 0.049F}, .roughness = 0.716F, .haze = 0.809F, .haze_spread = 0.718F};
 PRESET(shading_lobe, white_marble) SOURCE("MERL white-marble.binary, backscatter slice fit") = {.base = {0.24F, 0.228F, 0.199F}, .roughness = 0.104F, .haze = 0.689F, .haze_spread = 0.153F};
 PRESET(shading_lobe, white_paint) SOURCE("MERL white-paint.binary, backscatter slice fit") = {.base = {0.335F, 0.332F, 0.325F}, .roughness = 0.285F, .haze = 0.925F, .haze_spread = 0.448F};
 PRESET(shading_lobe, yellow_matte_plastic) SOURCE(
     "MERL yellow-matte-plastic.binary, backscatter slice fit") = {.base = {0.281F, 0.109F, 0.02F}, .roughness = 0.173F, .haze = 0.893F, .haze_spread = 0.199F};
 PRESET(shading_lobe, yellow_paint) SOURCE("MERL yellow-paint.binary, backscatter slice fit") = {.base = {0.287F, 0.176F, 0.024F}, .roughness = 0.337F, .haze = 0.999F, .haze_spread = 0.571F};
-PRESET(shading_lobe, yellow_phenolic) SOURCE(
-    "MERL yellow-phenolic.binary, backscatter slice fit") = {.base = {0.281F, 0.202F, 0.089F}, .roughness = 0.075F, .haze = 0.845F, .haze_spread = 0.14F};
-PRESET(shading_lobe, yellow_plastic) SOURCE(
-    "MERL yellow-plastic.binary, backscatter slice fit") = {.base = {0.219F, 0.184F, 0.04F}, .roughness = 0.433F, .haze = 0.9F, .haze_spread = 0.397F};
+PRESET(shading_lobe, yellow_phenolic) SOURCE("MERL yellow-phenolic.binary, backscatter slice fit") = {.base = {0.281F, 0.202F, 0.089F}, .roughness = 0.075F, .haze = 0.845F, .haze_spread = 0.14F};
+PRESET(shading_lobe, yellow_plastic) SOURCE("MERL yellow-plastic.binary, backscatter slice fit") = {.base = {0.219F, 0.184F, 0.04F}, .roughness = 0.433F, .haze = 0.9F, .haze_spread = 0.397F};
 
 // --- [COLORS]
 
@@ -924,25 +865,21 @@ PRESET(shading_measured_color, construction_concrete) SOURCE(
 PRESET(shading_measured_color, asphaltic_concrete) SOURCE("ECOSTRESS manmade.concrete.pavingconcrete.solid.all.0425uuuasp.jhu.becknic") = {.mean = {0.2198F, 0.1744F, 0.1343F}, .samples = 1U};
 PRESET(shading_measured_color, red_smooth_faced_brick) SOURCE(
     "ECOSTRESS manmade.generalconstructionmaterial.brick.solid.all.0097uuubrk.jhu.becknic") = {.mean = {0.2251F, 0.1318F, 0.1001F}, .samples = 1U};
-PRESET(shading_measured_color, weathered_red_brick) SOURCE(
-    "ECOSTRESS manmade.generalconstructionmaterial.brick.solid.all.0412uuubrk.jhu.becknic") = {.mean = {0.206F, 0.0651F, 0.0325F}, .samples = 1U};
+PRESET(shading_measured_color, weathered_red_brick) SOURCE("ECOSTRESS manmade.generalconstructionmaterial.brick.solid.all.0412uuubrk.jhu.becknic") = {.mean = {0.206F, 0.0651F, 0.0325F}, .samples = 1U};
 PRESET(shading_measured_color, bare_red_brick) SOURCE("ECOSTRESS manmade.generalconstructionmaterial.brick.solid.all.0413uuubrk.jhu.becknic") = {.mean = {0.2114F, 0.0705F, 0.0376F}, .samples = 1U};
 PRESET(shading_measured_color, ashen_cinders) SOURCE("ECOSTRESS manmade.generalconstructionmaterial.cinder.solid.all.0101uuucin.jhu.becknic") = {.mean = {0.044F, 0.0408F, 0.0368F}, .samples = 1U};
-PRESET(shading_measured_color, plate_window_glass) SOURCE(
-    "ECOSTRESS manmade.generalconstructionmaterial.glas.solid.all.0796uuugls.jhu.becknic") = {.mean = {0.1061F, 0.1144F, 0.118F}, .samples = 1U};
+PRESET(shading_measured_color, plate_window_glass) SOURCE("ECOSTRESS manmade.generalconstructionmaterial.glas.solid.all.0796uuugls.jhu.becknic") = {.mean = {0.1061F, 0.1144F, 0.118F}, .samples = 1U};
 PRESET(shading_measured_color, white_marble) SOURCE("ECOSTRESS, 2 samples: 0722uuumbl, marble6") = {.mean = {0.8291F, 0.8083F, 0.7372F}, .deviation = {0.0018F, 0.0303F, 0.0879F}, .samples = 2U};
 PRESET(shading_measured_color, olive_green_gloss_paint) SOURCE(
     "ECOSTRESS, 2 samples: 0385uuupnt, 0386uuupnt") = {.mean = {0.0988F, 0.1934F, 0.1011F}, .deviation = {0.0008F, 0.0013F, 0.0007F}, .samples = 2U};
 PRESET(shading_measured_color, black_gloss_paint) SOURCE(
     "ECOSTRESS, 3 samples: 0402uuupnt, 0403uuupnt, 0405uuupnt") = {.mean = {0.038F, 0.0395F, 0.0381F}, .deviation = {0.003F, 0.0033F, 0.0056F}, .samples = 3U};
 PRESET(shading_measured_color, black_paint) SOURCE("ECOSTRESS manmade.generalconstructionmaterial.paint.solid.all.0406uuupnt.jhu.becknic") = {.mean = {0.0356F, 0.0358F, 0.0335F}, .samples = 1U};
-PRESET(shading_measured_color, olive_green_paint) SOURCE(
-    "ECOSTRESS, 2 samples: 0407uuupnt, 0408uuupnt") = {.mean = {0.0981F, 0.195F, 0.1041F}, .deviation = {0.0041F, 0.0053F, 0.0038F}, .samples = 2U};
+PRESET(shading_measured_color, olive_green_paint) SOURCE("ECOSTRESS, 2 samples: 0407uuupnt, 0408uuupnt") = {.mean = {0.0981F, 0.195F, 0.1041F}, .deviation = {0.0041F, 0.0053F, 0.0038F}, .samples = 2U};
 PRESET(shading_measured_color, pine_wood) SOURCE("ECOSTRESS, 2 samples: 0404uuuwod, 0410uuuwod") = {.mean = {0.7232F, 0.4634F, 0.2153F}, .deviation = {0.038F, 0.0203F, 0.0032F}, .samples = 2U};
 PRESET(shading_measured_color, construction_asphalt) SOURCE(
     "ECOSTRESS, 3 samples: 0095uuuasp, 0096uuuasp, 0674uuuasp") = {.mean = {0.0842F, 0.0724F, 0.0587F}, .deviation = {0.0046F, 0.0026F, 0.0097F}, .samples = 3U};
-PRESET(shading_measured_color, construction_tar) SOURCE(
-    "ECOSTRESS, 2 samples: 0099uuutar, 0100uuutar") = {.mean = {0.0596F, 0.0622F, 0.0654F}, .deviation = {0.0143F, 0.0153F, 0.019F}, .samples = 2U};
+PRESET(shading_measured_color, construction_tar) SOURCE("ECOSTRESS, 2 samples: 0099uuutar, 0100uuutar") = {.mean = {0.0596F, 0.0622F, 0.0654F}, .deviation = {0.0143F, 0.0153F, 0.019F}, .samples = 2U};
 PRESET(shading_measured_color, aluminum) SOURCE("ECOSTRESS manmade.roofingmaterial.metal.solid.all.0384uuualm.jhu.becknic") = {.mean = {0.5275F, 0.4961F, 0.4418F}, .samples = 1U};
 PRESET(shading_measured_color, galvanized_steel_rusted) SOURCE("ECOSTRESS manmade.roofingmaterial.metal.solid.all.0525uuustla.jhu.becknic") = {.mean = {0.092F, 0.0356F, 0.0213F}, .samples = 1U};
 PRESET(shading_measured_color, galvanized_steel) SOURCE("ECOSTRESS manmade.roofingmaterial.metal.solid.all.0525uuustlb.jhu.becknic") = {.mean = {0.2821F, 0.3034F, 0.2973F}, .samples = 1U};
@@ -950,15 +887,13 @@ PRESET(shading_measured_color, galvanized_steel_oxidized) SOURCE("ECOSTRESS manm
 PRESET(shading_measured_color, copper_tarnished) SOURCE("ECOSTRESS manmade.roofingmaterial.metal.solid.all.0681uuucop.jhu.becknic") = {.mean = {0.178F, 0.1531F, 0.12F}, .samples = 1U};
 PRESET(shading_measured_color, copper_bare) SOURCE("ECOSTRESS manmade.roofingmaterial.metal.solid.all.0682uuucop.jhu.becknic") = {.mean = {0.3865F, 0.1525F, 0.0566F}, .samples = 1U};
 PRESET(shading_measured_color, copper_green) SOURCE("ECOSTRESS manmade.roofingmaterial.metal.solid.all.0692uuucop.jhu.becknic") = {.mean = {0.2944F, 0.4096F, 0.3211F}, .samples = 1U};
-PRESET(shading_measured_color, black_tar_paper) SOURCE(
-    "ECOSTRESS, 2 samples: 0522uuutar, 0523uuutar") = {.mean = {0.0343F, 0.0334F, 0.0326F}, .deviation = {0.0107F, 0.0119F, 0.0132F}, .samples = 2U};
+PRESET(shading_measured_color, black_tar_paper) SOURCE("ECOSTRESS, 2 samples: 0522uuutar, 0523uuutar") = {.mean = {0.0343F, 0.0334F, 0.0326F}, .deviation = {0.0107F, 0.0119F, 0.0132F}, .samples = 2U};
 PRESET(shading_measured_color, asphalt_shingle) SOURCE("ECOSTRESS manmade.roofingmaterial.roofingshingle.solid.all.0490uuuasp.jhu.becknic") = {.mean = {0.3077F, 0.3013F, 0.2859F}, .samples = 1U};
 PRESET(shading_measured_color, white_rubberized_coating) SOURCE("ECOSTRESS manmade.roofingmaterial.rubber.solid.all.0795uuurbr.jhu.becknic") = {.mean = {0.5642F, 0.511F, 0.4134F}, .samples = 1U};
 PRESET(shading_measured_color, black_rubber) SOURCE("ECOSTRESS manmade.roofingmaterial.rubber.solid.all.0833uuurbr.jhu.becknic") = {.mean = {0.0633F, 0.0622F, 0.0596F}, .samples = 1U};
 PRESET(shading_measured_color, white_fiberglass_rubber) SOURCE("ECOSTRESS manmade.roofingmaterial.rubber.solid.all.0834uuurbr.jhu.becknic") = {.mean = {0.6969F, 0.6529F, 0.5633F}, .samples = 1U};
 PRESET(shading_measured_color, asphalt_roofing_shingle) SOURCE("ECOSTRESS manmade.roofingmaterial.shingle.solid.all.0597uuuasp.jhu.becknic") = {.mean = {0.2966F, 0.275F, 0.2411F}, .samples = 1U};
-PRESET(shading_measured_color, reddish_asphalt_roofing_shingle) SOURCE(
-    "ECOSTRESS manmade.roofingmaterial.shingle.solid.all.0672uuuasp.jhu.becknic") = {.mean = {0.0601F, 0.0382F, 0.0311F}, .samples = 1U};
+PRESET(shading_measured_color, reddish_asphalt_roofing_shingle) SOURCE("ECOSTRESS manmade.roofingmaterial.shingle.solid.all.0672uuuasp.jhu.becknic") = {.mean = {0.0601F, 0.0382F, 0.0311F}, .samples = 1U};
 PRESET(shading_measured_color, slate_stone_shingle) SOURCE("ECOSTRESS manmade.roofingmaterial.shingle.solid.all.0680uuusto.jhu.becknic") = {.mean = {0.184F, 0.17F, 0.1591F}, .samples = 1U};
 PRESET(shading_measured_color, reddish_asphalt_shingle) SOURCE("ECOSTRESS manmade.roofingmaterial.shingle.solid.all.0683uuuasp.jhu.becknic") = {.mean = {0.1997F, 0.0719F, 0.0545F}, .samples = 1U};
 PRESET(shading_measured_color, terra_cotta_tiles) SOURCE("ECOSTRESS manmade.roofingmaterial.tile.solid.all.0484uuupot.jhu.becknic") = {.mean = {0.147F, 0.1098F, 0.085F}, .samples = 1U};
@@ -967,15 +902,11 @@ PRESET(shading_measured_color, acer_rubrum_bark) SOURCE("ECOSTRESS, 2 samples: a
 PRESET(shading_measured_color, betula_papyrifera_bark) SOURCE(
     "ECOSTRESS, 2 samples: bepa-1-85, bepa-2-86") = {.mean = {0.5454F, 0.4993F, 0.4323F}, .deviation = {0.0054F, 0.0051F, 0.0131F}, .samples = 2U};
 PRESET(shading_measured_color, calocedrus_decurrens_bark) SOURCE("ECOSTRESS, 2 samples: vh312, vh316") = {.mean = {0.2686F, 0.1935F, 0.1424F}, .deviation = {0.01F, 0.0092F, 0.0142F}, .samples = 2U};
-PRESET(shading_measured_color, pinus_coulteri_bark) SOURCE(
-    "ECOSTRESS, 3 samples: vh342, vh343, vh344") = {.mean = {0.0984F, 0.0777F, 0.0568F}, .deviation = {0.0207F, 0.0123F, 0.0027F}, .samples = 3U};
-PRESET(shading_measured_color, pinus_lambertiana_bark) SOURCE(
-    "ECOSTRESS nonphotosyntheticvegetation.bark.pinus.lambertiana.vswir.vh317.ucsb.asd") = {.mean = {0.1261F, 0.092F, 0.0717F}, .samples = 1U};
+PRESET(shading_measured_color, pinus_coulteri_bark) SOURCE("ECOSTRESS, 3 samples: vh342, vh343, vh344") = {.mean = {0.0984F, 0.0777F, 0.0568F}, .deviation = {0.0207F, 0.0123F, 0.0027F}, .samples = 3U};
+PRESET(shading_measured_color, pinus_lambertiana_bark) SOURCE("ECOSTRESS nonphotosyntheticvegetation.bark.pinus.lambertiana.vswir.vh317.ucsb.asd") = {.mean = {0.1261F, 0.092F, 0.0717F}, .samples = 1U};
 PRESET(shading_measured_color, pinus_ponderosa_bark) SOURCE("ECOSTRESS, 2 samples: vh313, vh314") = {.mean = {0.2258F, 0.1938F, 0.1666F}, .deviation = {0.0551F, 0.0421F, 0.0342F}, .samples = 2U};
-PRESET(shading_measured_color, pinus_strobus_bark) SOURCE(
-    "ECOSTRESS, 2 samples: pist-1-83, pist-2-84") = {.mean = {0.1348F, 0.0924F, 0.0693F}, .deviation = {0.0062F, 0.0134F, 0.0139F}, .samples = 2U};
-PRESET(shading_measured_color, quercus_rubra_bark) SOURCE(
-    "ECOSTRESS, 2 samples: quru-1-79, quru-2-80") = {.mean = {0.0982F, 0.0848F, 0.0594F}, .deviation = {0.0293F, 0.0296F, 0.0288F}, .samples = 2U};
+PRESET(shading_measured_color, pinus_strobus_bark) SOURCE("ECOSTRESS, 2 samples: pist-1-83, pist-2-84") = {.mean = {0.1348F, 0.0924F, 0.0693F}, .deviation = {0.0062F, 0.0134F, 0.0139F}, .samples = 2U};
+PRESET(shading_measured_color, quercus_rubra_bark) SOURCE("ECOSTRESS, 2 samples: quru-1-79, quru-2-80") = {.mean = {0.0982F, 0.0848F, 0.0594F}, .deviation = {0.0293F, 0.0296F, 0.0288F}, .samples = 2U};
 PRESET(shading_measured_color, rhyolite) SOURCE(
     "ECOSTRESS, 24 samples: ap-936-10, ap-936-185, ap-936-186, ap-936-193b, ap-936-194, ap-937-100, ap-937-168, ap-937-182, ap-937-200, ap-938-226, ap-938-90, ap-938-91, ap-938-93, ap-939-212b, "
     "ap-939-214, ap-939-220a, ap-939-221, ap-939-223, ap-960-134, ap-961-149, ap-980-121, ap-981-175, ap-981-176, rhyolite_h1") = {
@@ -985,14 +916,12 @@ PRESET(shading_measured_color, aplite) SOURCE("ECOSTRESS rock.igneous.felsic.sol
 PRESET(shading_measured_color, altered_volcanic_tuff) SOURCE(
     "ECOSTRESS, 8 samples: cup1, cup2, cup3, cup4, cup5, cup6, cup7, cup8") = {.mean = {0.4187F, 0.3454F, 0.2812F}, .deviation = {0.0869F, 0.1023F, 0.0928F}, .samples = 8U};
 PRESET(shading_measured_color, alkalic_granite) SOURCE("ECOSTRESS rock.igneous.felsic.solid.all.granite_h1.jhu.becknic") = {.mean = {0.1679F, 0.1708F, 0.1517F}, .samples = 1U};
-PRESET(shading_measured_color, granite) SOURCE(
-    "ECOSTRESS, 3 samples: granite_h2, granite_h3, granite_h5") = {.mean = {0.2725F, 0.2238F, 0.1876F}, .deviation = {0.0584F, 0.0443F, 0.0455F}, .samples = 3U};
+PRESET(shading_measured_color, granite) SOURCE("ECOSTRESS, 3 samples: granite_h2, granite_h3, granite_h5") = {.mean = {0.2725F, 0.2238F, 0.1876F}, .deviation = {0.0584F, 0.0443F, 0.0455F}, .samples = 3U};
 PRESET(shading_measured_color, augite_hypersthene_andesite) SOURCE(
     "ECOSTRESS, 2 samples: andesite_h1, andesite_h2") = {.mean = {0.1426F, 0.1414F, 0.1332F}, .deviation = {0.1037F, 0.1042F, 0.1004F}, .samples = 2U};
 PRESET(shading_measured_color, basaltic_andesite) SOURCE("ECOSTRESS rock.igneous.intermediate.solid.all.andesite_h4.jhu.becknic") = {.mean = {0.1138F, 0.1061F, 0.0948F}, .samples = 1U};
 PRESET(shading_measured_color, diorite) SOURCE("ECOSTRESS rock.igneous.intermediate.solid.all.diorite_h1.jhu.becknic") = {.mean = {0.1059F, 0.1162F, 0.1079F}, .samples = 1U};
-PRESET(shading_measured_color, granodiorite) SOURCE(
-    "ECOSTRESS, 2 samples: granodior_h1, granodior_h2") = {.mean = {0.1489F, 0.146F, 0.1288F}, .deviation = {0.0479F, 0.0537F, 0.0568F}, .samples = 2U};
+PRESET(shading_measured_color, granodiorite) SOURCE("ECOSTRESS, 2 samples: granodior_h1, granodior_h2") = {.mean = {0.1489F, 0.146F, 0.1288F}, .deviation = {0.0479F, 0.0537F, 0.0568F}, .samples = 2U};
 PRESET(shading_measured_color, monzonite) SOURCE("ECOSTRESS rock.igneous.intermediate.solid.all.monzonite_h1.jhu.becknic") = {.mean = {0.2966F, 0.2792F, 0.2303F}, .samples = 1U};
 PRESET(shading_measured_color, rhyolitic_obsidian) SOURCE("ECOSTRESS rock.igneous.intermediate.solid.all.obsidian_h1.jhu.becknic") = {.mean = {0.0518F, 0.0514F, 0.0577F}, .samples = 1U};
 PRESET(shading_measured_color, quartz_monzonite) SOURCE("ECOSTRESS rock.igneous.intermediate.solid.all.qmonzonite_h1.jhu.becknic") = {.mean = {0.3267F, 0.2767F, 0.1939F}, .samples = 1U};
@@ -1043,8 +972,7 @@ PRESET(shading_measured_color, chiastolic_slate) SOURCE("ECOSTRESS rock.metamorp
 PRESET(shading_measured_color, fossiliferous_limestone) SOURCE("ECOSTRESS rock.sedimentary.limestone.coarse.all.limestone_1.jhu.becknic") = {.mean = {0.3861F, 0.3123F, 0.2202F}, .samples = 1U};
 PRESET(shading_measured_color, dolomitic_limestone) SOURCE("ECOSTRESS rock.sedimentary.limestone.coarse.all.limestone_2.jhu.becknic") = {.mean = {0.6496F, 0.5497F, 0.3904F}, .samples = 1U};
 PRESET(shading_measured_color, limestone) SOURCE("ECOSTRESS rock.sedimentary.limestone.coarse.all.limestone_3.jhu.becknic") = {.mean = {0.1271F, 0.1301F, 0.125F}, .samples = 1U};
-PRESET(shading_measured_color, oolitic_limestone) SOURCE(
-    "ECOSTRESS, 2 samples: limestone_4, limestone_7") = {.mean = {0.2311F, 0.1734F, 0.119F}, .deviation = {0.0683F, 0.0245F, 0.0081F}, .samples = 2U};
+PRESET(shading_measured_color, oolitic_limestone) SOURCE("ECOSTRESS, 2 samples: limestone_4, limestone_7") = {.mean = {0.2311F, 0.1734F, 0.119F}, .deviation = {0.0683F, 0.0245F, 0.0081F}, .samples = 2U};
 PRESET(shading_measured_color, lithographic_limestone) SOURCE("ECOSTRESS rock.sedimentary.limestone.coarse.all.limestone_5.jhu.becknic") = {.mean = {0.6519F, 0.5331F, 0.3849F}, .samples = 1U};
 PRESET(shading_measured_color, argillaceous_limestone) SOURCE("ECOSTRESS rock.sedimentary.limestone.coarse.all.limestone_6.jhu.becknic") = {.mean = {0.4194F, 0.363F, 0.2924F}, .samples = 1U};
 PRESET(shading_measured_color, greywacke_sandstone) SOURCE("ECOSTRESS rock.sedimentary.sandstone.coarse.all.greywacke_1.jhu.becknic") = {.mean = {0.0945F, 0.091F, 0.0755F}, .samples = 1U};

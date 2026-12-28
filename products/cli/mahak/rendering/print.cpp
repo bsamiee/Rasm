@@ -167,8 +167,8 @@ auto proof_of(std::size_t at) -> imaging_print_proof {
 }
 
 auto tables_of(std::size_t at, const std::filesystem::path& folder) -> std::expected<Images, std::string> {
-    const auto wanted =
-        bits(std::array{imaging_print_role_inks, imaging_print_role_separations, imaging_print_role_thresholds}) | (((std::uint64_t{1U} << (2U * imaging_screen_tile_fields)) - 1U) << imaging_print_role_rows);
+    const auto wanted = bits(std::array{imaging_print_role_inks, imaging_print_role_separations, imaging_print_role_thresholds})
+                        | (((std::uint64_t{1U} << (2U * imaging_screen_tile_fields)) - 1U) << imaging_print_role_rows);
     Images pictures{};
     const auto load = [&](const Picture& picture) -> std::expected<void, std::string> {
         const auto& image = pictures.make(picture.role, {.scalar = Image_scalar::float16, .width = picture.columns, .height = picture.rows});

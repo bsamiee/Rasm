@@ -92,8 +92,8 @@ auto station_maps(const Reader& reader, const rhino_track& track) -> std::vector
 
 auto curve_of(const Reader& reader, const rhino_track& track) -> std::shared_ptr<const ON_Curve> {
     return track.path.places.count != 0U ? std::shared_ptr<const ON_Curve>{curve_through(places_of(reader, track.path.places), track.path)}
-                                        : reader.rows().geometries[track.geometry].visit<std::shared_ptr<const ON_Curve>>(
-                                              Overloaded{[](const std::shared_ptr<const ON_Curve>& curve) static { return curve; }, [](const auto&) static { return nullptr; }});
+                                         : reader.rows().geometries[track.geometry].visit<std::shared_ptr<const ON_Curve>>(
+                                               Overloaded{[](const std::shared_ptr<const ON_Curve>& curve) static { return curve; }, [](const auto&) static { return nullptr; }});
 }
 
 // --- [TRACKS]

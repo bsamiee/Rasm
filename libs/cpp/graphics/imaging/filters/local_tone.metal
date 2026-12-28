@@ -209,7 +209,9 @@ auto equalized(const metal::texture2d<float, metal::access::sample> curves, cons
         });
     });
     const float total = float(cumulative[imaging_tone_curve_bins - 1U]);
-    const auto clipped = [&](const uint bin) { return metal::min(float(metal::atomic_load_explicit(&counts[bin], metal::memory_order_relaxed)), settings.limit * total / float(imaging_tone_curve_bins)); };
+    const auto clipped = [&](const uint bin) {
+        return metal::min(float(metal::atomic_load_explicit(&counts[bin], metal::memory_order_relaxed)), settings.limit * total / float(imaging_tone_curve_bins));
+    };
     each(Steps<1U>(uint(wave == 0U)), [&](const uint) {
         const float spread = (total - simd_scan<imaging_tone_curve_bins>(imaging_tone_curve_bins, clipped, [](const uint, const float) {})) / float(imaging_tone_curve_bins);
         const auto share = [&](const uint bin) { return clipped(bin) + spread; };

@@ -150,14 +150,12 @@ MEANING("Breaks the face over a share of the surface, its tufts standing out of 
         const shading_surface_properties sheet = held.surface;
         const float left = 1.0F - baring;
         const Dual<2> broken = share.value > 0.0F ? patches(rough(held.stock, tuft, ragged, field), share, border) : Dual<2>();
-        const auto bared =
-            with<&shading_surface_properties::base, &shading_surface_properties::metamerism, &shading_surface_properties::roughness, &shading_surface_properties::coat, &shading_surface_properties::film_weight>(
-                sheet,
-                float4(metal::mix(sheet.base.rgb, float3(core), baring), sheet.base.a),
-                sheet.metamerism * left,
-                roughness,
-                float4(sheet.coat.rgb, sheet.coat.a * left),
-                sheet.film_weight * left);
+        const auto bared = with<&shading_surface_properties::base,
+            &shading_surface_properties::metamerism,
+            &shading_surface_properties::roughness,
+            &shading_surface_properties::coat,
+            &shading_surface_properties::film_weight>(
+            sheet, float4(metal::mix(sheet.base.rgb, float3(core), baring), sheet.base.a), sheet.metamerism * left, roughness, float4(sheet.coat.rgb, sheet.coat.a * left), sheet.film_weight * left);
         const auto clouded = turbid(phase_mixed(sheet, bared, broken.value), whitening * loosened, Pigment::from(float3(grime)).absorption * (gathered * loosened));
         return held.with<&Surface_state::surface, &Surface_state::wear>(clouded, metal::max(held.wear, broken.value)).raised(broken * nap);
     };

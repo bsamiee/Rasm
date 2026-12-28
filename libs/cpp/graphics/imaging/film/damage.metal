@@ -12,8 +12,12 @@ constant bool gate_drawn = is_function_constant_defined(gate_drawn_stated) && ga
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::always_inline]] static inline auto listed_marks(
-    const Film_marked marked, const float2 middle, const float2 half_box, const Worker worker, threadgroup metal::atomic_uint& count, threadgroup Film_found (&found)[imaging_film_damage_limit_listed]) {
+[[gnu::always_inline]] static inline auto listed_marks(const Film_marked marked,
+    const float2 middle,
+    const float2 half_box,
+    const Worker worker,
+    threadgroup metal::atomic_uint& count,
+    threadgroup Film_found (&found)[imaging_film_damage_limit_listed]) {
     constexpr uint budget = 0x10000U;
     worker.lane == 0U ? metal::atomic_store_explicit(&count, 0U, metal::memory_order_relaxed) : void();
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);

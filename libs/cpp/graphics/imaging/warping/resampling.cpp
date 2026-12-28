@@ -319,7 +319,9 @@ struct Kind {
 };
 
 #define WARP_STATED(name, type) \
-    Kind{.code = imaging_warp_map_kind_##name, .listed = false, .move = [](const Box& from, std::span<const std::byte> record, const Frame& frame) static { return moved(from, loaded<type>(record), frame); }},
+    Kind{.code = imaging_warp_map_kind_##name, .listed = false, .move = [](const Box& from, std::span<const std::byte> record, const Frame& frame) static { \
+             return moved(from, loaded<type>(record), frame); \
+         }},
 #define WARP_LISTED(name, type) \
     Kind{.code = imaging_warp_map_kind_##name, .listed = true, .move = [](const Box& from, std::span<const std::byte> record, const Frame& frame) static { \
              return moved(from, std::span<const type>{rows_of<type>(record)}, frame); \
@@ -330,12 +332,14 @@ constexpr std::array known_kinds{WARP_MAPS(WARP_STATED, WARP_STATED, WARP_LISTED
 #undef WARP_STATED
 #undef WARP_LISTED
 
-auto kind_of(std::span<const std::byte> record) -> std::optional<const Kind&> { return borrowed(std::ranges::find(known_kinds, loaded<imaging_warp_map>(record).kind, &Kind::code), known_kinds.end()); }
+auto kind_of(std::span<const std::byte> record) -> std::optional<const Kind&> {
+    return borrowed(std::ranges::find(known_kinds, loaded<imaging_warp_map>(record).kind, &Kind::code), known_kinds.end());
+}
 
 // --- [CHAINS]
 
-static_assert(imaging_warp_edge_black == shading_texture_wrap_transparent_black + 1U && imaging_warp_edge_clamp == shading_texture_wrap_clamp + 1U && imaging_warp_edge_periodic == shading_texture_wrap_periodic + 1U
-              && imaging_warp_edge_mirror == shading_texture_wrap_mirror + 1U);
+static_assert(imaging_warp_edge_black == shading_texture_wrap_transparent_black + 1U && imaging_warp_edge_clamp == shading_texture_wrap_clamp + 1U
+              && imaging_warp_edge_periodic == shading_texture_wrap_periodic + 1U && imaging_warp_edge_mirror == shading_texture_wrap_mirror + 1U);
 
 auto edged(const Range& place, std::uint32_t edge, float size) -> Range {
     const Range whole{.low = 0.0F, .high = size};

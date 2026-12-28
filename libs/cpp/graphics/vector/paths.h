@@ -168,8 +168,9 @@ vector_hand_measured(vector_hand usual, vector_paths strokes, vector_smoothing s
 enum : uint32_t { vector_marks_width_count = 18U };
 
 typedef struct SUBJECT(pattern) vector_hatch {
-    shading_hatch_family family MEANING("Direction, spacing and dashes of the lines. Unevenness moves a whole line and leaning turns it, dashed and solid ones too. The stroke that draws them states their "
-                                "width, pressure and tone");
+    shading_hatch_family family
+        MEANING("Direction, spacing and dashes of the lines. Unevenness moves a whole line and leaning turns it, dashed and solid ones too. The stroke that draws them states their "
+                "width, pressure and tone");
     float drift PARAMETER(parameter_unit_radian, 0.0F, 0.5F, "Deviation of a slow turn that builds over ten lines") USUAL(0.0F, 0.044F);
     packed_float2 clearance PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Distance by which a line stops short of the edge at its start and at its end");
     packed_float2 scatter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Deviation of its start and of its end from there, as a share of its length. Without any the tips draw a second outline")

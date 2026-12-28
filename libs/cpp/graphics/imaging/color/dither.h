@@ -88,7 +88,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_threshold : uin
 
 typedef struct SUBJECT(pattern) imaging_dither_thresholds {
     shading_texture_table thresholds MEANING("One screen of offsets around 0, or noise masks of 4 channels stacked by frame. Without it a step of a color program reads them in the first table behind "
-                                           "its record, and the light of the colors it paints in, if any, in the second");
+                                             "its record, and the light of the colors it paints in, if any, in the second");
     uint32_t period MEANING("Frame of a noise, or draw of the place a screen starts at. 0 keeps a screen in its corner");
     uint32_t frames MEANING("Masks stacked down the thresholds");
     uint32_t doublings PARAMETER(parameter_unit_one, 0.0F, 11.0F, "Doublings of a dispersed screen from one pixel, 3 for the screen of 8 by 8");
@@ -249,7 +249,8 @@ template <typename Light, typename Seen>
         const float3 goal = settings.light(color);
         fold(Steps<most>(count), float3(0.0F), [&](const uint part, const float3 owed) {
             const float3 sought = rgb_to_oklab(goal + settings.amount * owed);
-            const uint found = nearest_entry<imaging_dither_palette_limit_cached>(metal::min(colors, uint(imaging_dither_palette_limit_cached)), [&](const uint at) { return metal::distance_squared(sought, seen(at)); });
+            const uint found = nearest_entry<imaging_dither_palette_limit_cached>(
+                metal::min(colors, uint(imaging_dither_palette_limit_cached)), [&](const uint at) { return metal::distance_squared(sought, seen(at)); });
             const float3 taken = light(found);
             parts[part] = {found, luminance(taken)};
             return owed + goal - taken;

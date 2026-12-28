@@ -578,9 +578,11 @@ static inline auto veil(const float3 color, const float share) -> Pigment { retu
     const auto light = shading::Stacked_light{}.under(bloom(other)).under(half_of(1U - beneath)).under(half_of(beneath)).under(bloom(face) + veil(turned.threads.rgb, turned.threads.a));
     const float4 down(float3(face.covering), face.covered * face.upright);
     const auto skin = dielectric_surface(float3(1.0F), metal::mix(1.0F, face.roughness, (1.0F - face.covered) * (1.0F - turned.threads.a)));
-    const auto formed =
-        with<&shading_surface_properties::ior, &shading_surface_properties::opacity, &shading_surface_properties::thickness, &shading_surface_properties::fuzz, &shading_surface_properties::fuzz_roughness>(
-            shading::lit_through(skin, light), ior, occupied, thickness * amount, turned.threads.a > down.a ? turned.threads : down, 0.3F);
+    const auto formed = with<&shading_surface_properties::ior,
+        &shading_surface_properties::opacity,
+        &shading_surface_properties::thickness,
+        &shading_surface_properties::fuzz,
+        &shading_surface_properties::fuzz_roughness>(shading::lit_through(skin, light), ior, occupied, thickness * amount, turned.threads.a > down.a ? turned.threads : down, 0.3F);
 
     const Dual<2> waved = shape.ripple > 0.0F ? undulation(at, float3(shape.wavelength), branch(veins.seed, 8U)) * shape.ripple : Dual<2>();
     const Dual<2> cushion = Blade_profile{0.5F, 1.0F}.filled(net.share, net.resolved) + hidden(net.share, 16.0F / 3.0F, net.resolved);

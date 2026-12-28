@@ -63,7 +63,8 @@ static_assert(sizeof(imaging_diffraction_axis) == 12U && sizeof(imaging_diffract
 
 // --- [RELATIONS]
 
-MEANING("Distance to the first dark ring in shorter sides of a picture that is so many of them high") static inline float imaging_diffraction_radius(const imaging_lens_focus focus, const float height) {
+MEANING("Distance to the first dark ring in shorter sides of a picture that is so many of them high") static inline float imaging_diffraction_radius(
+    const imaging_lens_focus focus, const float height) {
     return 1.0e-6F * imaging_airy_wavelength * imaging_airy_zero / 3.14159265F * focus.f_number / (1.0F - focus.focal_length / focus.distance) * height / focus.sensor_height;
 }
 

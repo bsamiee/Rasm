@@ -65,8 +65,9 @@ typedef struct MEANING("What lights a scene: lamps as they stand in it, what sta
     material_light_sources {
     shading_light_rows lights
         MEANING("Lights with positions in units of size. The handles of their picture and profile hold MTLTextures. Their own masks stay empty, as the masks below stand before them all");
-    shading_light_mask_rows masks MEANING("Up to 8 windows, blinds, leaves and dark cards, with places in units of size and MTLTextures in the handles of their pictures. Each hides what lies behind it, "
-                                  "lights and surroundings alike, in shade and in mirrors, and is itself not in the picture");
+    shading_light_mask_rows masks
+        MEANING("Up to 8 windows, blinds, leaves and dark cards, with places in units of size and MTLTextures in the handles of their pictures. Each hides what lies behind it, "
+                "lights and surroundings alike, in shade and in mirrors, and is itself not in the picture");
     shading_lamp_rows emitters MEANING("Spectra the lights name by their place in this list, counted from 1");
     void* _Nullable panorama MEANING("Equirectangular map of the surroundings in linear light, its middle row level, null for the backdrop");
     shading_light_studio backdrop MEANING("Surroundings without a panorama");
@@ -174,9 +175,10 @@ typedef struct material_shot {
     material_sampling sampling;
     uint32_t centered MEANING("1 to send every ray through the shifted middle of its pixel, as an outside temporal scaler asks. 0 spreads them over the pixel");
     uint32_t restarts MEANING("1 to forget what the texture holds, as for one whose pixels came from elsewhere");
-    imaging_lens_focus focus MEANING("Lens the light comes through, with a round opening as wide as its focal length over its f-number, in meters of the scene. An f-number of 0 is a pinhole, which draws "
-                             "everything sharp. "
-                             "The width of the picture stays that of the camera, and the planes beside the light stay those of the ray through the middle of the lens");
+    imaging_lens_focus focus
+        MEANING("Lens the light comes through, with a round opening as wide as its focal length over its f-number, in meters of the scene. An f-number of 0 is a pinhole, which draws "
+                "everything sharp. "
+                "The width of the picture stays that of the camera, and the planes beside the light stay those of the ray through the middle of the lens");
 } material_shot;
 
 typedef struct material_picture {
@@ -189,8 +191,9 @@ typedef struct material_picture {
     void* _Nullable diffuse MEANING("Share of light the surface scatters, after the panes before it");
     void* _Nullable specular MEANING("Share of light it mirrors straight on, after the panes before it");
     void* _Nullable depths MEANING("Distance along the view in the coding of the shot");
-    void* _Nullable motions MEANING("Pixels right and down from this picture to the one before in the same radiance texture. Two lanes more, as in shading_motion_field_frame, hold the share of its history a "
-                                    "pixel keeps and the meters the surface stood farther away then");
+    void* _Nullable motions
+        MEANING("Pixels right and down from this picture to the one before in the same radiance texture. Two lanes more, as in shading_motion_field_frame, hold the share of its history a "
+                "pixel keeps and the meters the surface stood farther away then");
     void* _Nullable roughness;
     void* _Nullable reflections MEANING("Meters from the surface to what the first surface met mirrors there, so a denoiser can follow a reflection past it. Below 0 where a pane mirrors something "
                                         "nearer than the surface behind it");
@@ -212,9 +215,7 @@ PRESET(material_view, close) = {.toward = {0.0F, 0.0F, 1.0F}, .share = 0.18F};
 
 PRESET(material_view, corner) = {.toward = {-0.56F, -0.7F, 0.45F}, .distance = 6.0F, .share = 1.0F};
 
-PRESET(material_sampling, quick) = {
-    .method = material_method_traced, .samples = 48U, .bounces = 8U, .scatterings = 32U, .brightest = 10.0F, .white_luminance = 1.0F, .exterior_ior = 1.0F
-};
+PRESET(material_sampling, quick) = {.method = material_method_traced, .samples = 48U, .bounces = 8U, .scatterings = 32U, .brightest = 10.0F, .white_luminance = 1.0F, .exterior_ior = 1.0F};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -223,7 +224,8 @@ PRESET(material_sampling, quick) = {
     OPERATION(lighting_create, \
         material_status, \
         (material_library * library, const material_light_sources* _Nullable sources, material_lighting* _Nullable* _Nonnull lighting, const material_error* _Nullable* _Nullable error), \
-        MEANING("Null takes the usual rig, the first look the listing gives a shading_light_rig, at the size of the scene. The lighting retains its textures and makes the levels of any that has one alone. " \
+        MEANING("Null takes the usual rig, the first look the listing gives a shading_light_rig, at the size of the scene. The lighting retains its textures and makes the levels of any that has " \
+                "one alone. " \
                 "A " \
                 "refusal names its place, as lights[2].picture")) \
     OPERATION(lighting_edit, \

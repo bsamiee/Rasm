@@ -53,9 +53,13 @@ struct View {
         return plane(role, [texel](std::uint32_t, std::uint32_t) { return texel; });
     }
 
-    auto shown(std::initializer_list<Supplied> supplied) const -> std::vector<std::array<float, 4>> { return stage.picture(reconstruction_history_plan, history, reconstruction_history_role_picture, supplied); }
+    auto shown(std::initializer_list<Supplied> supplied) const -> std::vector<std::array<float, 4>> {
+        return stage.picture(reconstruction_history_plan, history, reconstruction_history_role_picture, supplied);
+    }
 
-    auto shown(const auto& light, float meters = 2.0F) const -> std::vector<std::array<float, 4>> { return shown({plane(reconstruction_history_role_light, light), plane(reconstruction_history_role_depth, level(meters))}); }
+    auto shown(const auto& light, float meters = 2.0F) const -> std::vector<std::array<float, 4>> {
+        return shown({plane(reconstruction_history_role_light, light), plane(reconstruction_history_role_depth, level(meters))});
+    }
 };
 
 }

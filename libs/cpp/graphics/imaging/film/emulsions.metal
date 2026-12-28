@@ -32,7 +32,8 @@ struct Film_quadrature {
 
     static auto observer(const float wavelength) -> float3 {
         constexpr float rows = float(sizeof(shading_spectrum_observer_cie_1931.matching) / sizeof(packed_float3));
-        return wavelength < shading_spectrum_observer_cie_1931.shortest + shading_spectrum_observer_cie_1931.interval * rows ? shading_spectrum_observer_cie_1931(Wavelengths{wavelength, 0.0F})[0] : float3(0.0F);
+        return wavelength < shading_spectrum_observer_cie_1931.shortest + shading_spectrum_observer_cie_1931.interval * rows ? shading_spectrum_observer_cie_1931(Wavelengths{wavelength, 0.0F})[0]
+                                                                                                                             : float3(0.0F);
     }
 
     static auto value(const constant imaging_film_spectrum& held, const float wavelength) -> float {
@@ -463,10 +464,10 @@ struct Film_pipeline {
         const uint row = at.y - uint(imaging_film_table_rows);
         const float3 place = float3(float(at.x % points), float(row % points), float(at.x / points)) / float(points - 1U);
         return at.y >= uint(imaging_film_table_rows) ? lattice(row / points, place * (1.0F + 2.0F * film_lattice_margin) - film_lattice_margin)
-               : at.y == film_response_row   ? response(at.x)
-               : at.x < film_curve_width     ? curve(at)
-               : at.y == film_values_row     ? value(at.x - film_curve_width)
-                                             : float4(0.0F);
+               : at.y == film_response_row           ? response(at.x)
+               : at.x < film_curve_width             ? curve(at)
+               : at.y == film_values_row             ? value(at.x - film_curve_width)
+                                                     : float4(0.0F);
     }
 };
 

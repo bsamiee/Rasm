@@ -89,9 +89,7 @@ PRESET(simulation_reaction_parameters, holes) = {
 PRESET(simulation_reaction_parameters, rings) = {
     .model = simulation_reaction_model_fitzhugh_nagumo, .spacing = 0.25F, .speed = 0.2F, .rates = {0.1F, 0.004F}, .stretch = 1.0F, .height = 0.002F, .period = 1.25F
 };
-PRESET(simulation_reaction_parameters, spiral) = {
-    .model = simulation_reaction_model_fitzhugh_nagumo, .spacing = 0.25F, .speed = 0.2F, .rates = {0.1F, 0.004F}, .stretch = 1.0F, .height = 0.002F
-};
+PRESET(simulation_reaction_parameters, spiral) = {.model = simulation_reaction_model_fitzhugh_nagumo, .spacing = 0.25F, .speed = 0.2F, .rates = {0.1F, 0.004F}, .stretch = 1.0F, .height = 0.002F};
 
 #ifndef __METAL_VERSION__
 

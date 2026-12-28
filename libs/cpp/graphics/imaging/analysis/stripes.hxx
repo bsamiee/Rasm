@@ -93,7 +93,9 @@ struct Stripe_grid {
     }
 
     MEANING("The grid with finer texels through a part of it, no finer than leaves a picture its longest side") auto refined(float wanted, const packed_float4& part) const -> Stripe_grid {
-        const auto closest = [](float span, float whole, std::uint32_t taken) static { return span * whole / std::max(std::max(whole, float{imaging_stripes_most_texels}) - static_cast<float>(taken), 1.0F); };
+        const auto closest = [](float span, float whole, std::uint32_t taken) static {
+            return span * whole / std::max(std::max(whole, float{imaging_stripes_most_texels}) - static_cast<float>(taken), 1.0F);
+        };
         const auto least = std::max({wanted, closest(part.z - part.x, axes.whole.x, width), closest(part.w - part.y, axes.whole.y, height)});
         const auto texel = std::min({least, axes.coarse.x, axes.coarse.y});
         const auto side = [texel](float whole, float coarse, float first, float last) {
