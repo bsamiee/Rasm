@@ -161,18 +161,16 @@ class Telemetry(Log):
     @override
     @contextmanager
     def commanded(self, command: str, /) -> Generator[None]:
-        """Instrument the whole process under the command's own service name while it runs, where online access allows an export."""
+        """Instrument the whole process under the command's own service name while it runs, in the trace it was started in. No signal leaves it without online access."""
         service, chosen, tracer = self.service, self._choices, self.tracer
         self.service = command
         try:
-            if bpy.app.online_access:
-                self._released()
-                processors = tuple(BatchSpanProcessor(OTLPSpanExporter(endpoint=address or None, timeout=timeout)) for address, timeout in option.of_optional(chosen.export).to_list())
-                with instrument_process(self.folder, service=command, version=self.version, settings=chosen.settings, packages=(self.logger.name,), span_processors=processors):
-                    self.tracer = trace.get_tracer(self.logger.name)
-                    yield
-            else:
-                self._instrumented(msgspec.structs.replace(chosen, export=None))
+            self._released()
+            processors = tuple(BatchSpanProcessor(OTLPSpanExporter(endpoint=address or None, timeout=timeout)) for address, timeout in option.of_optional(chosen.export).to_list())
+            with instrument_process(
+                self.folder, service=command, version=self.version, settings=chosen.settings, packages=(self.logger.name,), export=bpy.app.online_access, span_processors=processors
+            ):
+                self.tracer = trace.get_tracer(self.logger.name)
                 yield
         finally:
             self.service, self.tracer = service, tracer

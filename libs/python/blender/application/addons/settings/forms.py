@@ -1,12 +1,10 @@
 """Property groups an add-on registers under its own names, and the callbacks of their properties."""
 
-from base64 import b32encode
 from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import AbstractContextManager, contextmanager
 import graphlib
 from types import FunctionType, MappingProxyType
 from typing import Final, Literal, Never, ReadOnly, TypedDict, TypeGuard
-from uuid import NAMESPACE_URL, uuid5
 
 import bpy
 from expression import Option, option, Some
@@ -22,7 +20,6 @@ from rasm.records.iterables import reachable
 # --- [VALUES] ---------------------------------------------------------------------------
 
 CALLBACK_ARITIES: Final[Mapping[str, Literal[1, 2, 3, 4]]] = MappingProxyType({"get": 1, "set": 2, "update": 2, "poll": 2, "get_transform": 3, "search": 3, "set_transform": 4, "items": 2})
-MAX_STRUCT_NAME_BYTES: Final = 63
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -129,16 +126,6 @@ def with_callbacks[T: BpyStruct](form: type[T], /, **callbacks: PropertyCallback
     return annotated_subclass(form, form.__name__, {name: replaced_keywords(held[name], bound) for name, bound in callbacks.items()})
 
 
-def scoped_group_name(addon: Addon, cls: type[bpy.types.PropertyGroup], /, *, scope: str = "") -> str:
-    """Return a property group's RNA class name under the add-on, free of collisions and within 63 bytes."""
-    stem = f"{scope}_{cls.__name__}" if scope else cls.__name__
-    candidate = addon.name(bpy.types.PropertyGroup, stem)
-    if len(candidate.encode("utf-8")) <= MAX_STRUCT_NAME_BYTES:
-        return candidate
-    digest = b32encode(uuid5(NAMESPACE_URL, f"{addon.manifest.id}/{stem}").bytes).decode("ascii").rstrip("=")
-    return f"{addon.manifest.id.upper()}_{digest}"[:MAX_STRUCT_NAME_BYTES]
-
-
 def scoped_form[G: bpy.types.PropertyGroup](
     addon: Addon, form: type[G], callbacks: Mapping[str, PropertyCallbacks[Never]], update: Update | None = None, /, *, scope: str = ""
 ) -> tuple[tuple[type[bpy.types.PropertyGroup], ...], type[G]]:
@@ -148,7 +135,7 @@ def scoped_form[G: bpy.types.PropertyGroup](
 
     def rebuilt[P: bpy.types.PropertyGroup](group: type[P], bindings: Mapping[str, PropertyCallbacks[Never]], /) -> type[P]:
         fresh = {name: hosted(definition, remap=groups, callbacks=bindings.get(name), update=update) for name, definition in property_definitions(group).items()}
-        return annotated_subclass(group, scoped_group_name(addon, group, scope=scope), fresh)
+        return annotated_subclass(group, addon.name(bpy.types.PropertyGroup, f"{scope}_{group.__name__}" if scope else group.__name__), fresh)
 
     ordered = tuple(graphlib.TopologicalSorter(dependencies).static_order())
     for group in ordered[:-1]:

@@ -260,7 +260,7 @@ class Body[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True
         def invoke(operator: O, context: bpy.types.Context, event: bpy.types.Event) -> set[str]:
             def seeded(seed: Callable[[T, bpy.types.Event, Addon], Mapping[str, Value]]) -> Outcome[None]:
                 properties = self.properties(operator)
-                return write(properties, {name: value for name, value in seed(properties, event, self.addon).items() if not properties.is_property_set(name)})
+                return write(properties, {name: value for name, value in seed(properties, event, self.addon).items() if not properties.is_property_set(name)}).map(lambda _: None)
 
             def opened(_: None) -> Outcome[Iterable[str] | None]:
                 try:
