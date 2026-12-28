@@ -13,14 +13,14 @@ supported-markers = [
     "platform_machine == 'AMD64' and platform_python_implementation == 'CPython' and sys_platform == 'win32'",
 ]
 required-markers = [
-    "platform_machine == 'arm64' and platform_python_implementation == 'CPython' and platform_release == '22' and sys_platform == 'darwin'",
+    "platform_machine == 'arm64' and platform_python_implementation == 'CPython' and platform_release == '27' and sys_platform == 'darwin'",
     "platform_machine == 'x86_64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
     "platform_machine == 'AMD64' and platform_python_implementation == 'CPython' and sys_platform == 'win32'",
 ]
 
 [options]
 prerelease-mode = "allow"
-minimum-libc-version = { glibc = "2.28" }
+minimum-libc-version = { glibc = "2.34" }
 
 [manifest]
 members = [
