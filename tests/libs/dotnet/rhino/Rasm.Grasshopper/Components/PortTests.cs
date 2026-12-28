@@ -14,6 +14,7 @@ using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Solutions;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Modeling;
 using Rasm.RhinoCommon.Modeling.Deformation;
 using Xunit;
 
@@ -28,6 +29,19 @@ internal sealed class Reach : IDefined<ObjectDefinition> {
             Point3d end => end.DistanceTo(Point3d.Origin),
             double distance => new Point3d(0, 0, distance),
         });
+}
+
+internal sealed class Girth : IDefined<ObjectDefinition> {
+    public static ObjectDefinition Definition { get; } = new ComponentDefinition(
+        new(0x5d0c1b7e, 0x93a4, 0x4f62, 0x8e, 0x17, 0x2b, 0xc9, 0x40, 0xd6, 0x7f, 0x35),
+        static (GeometricPrimitive shape) => shape switch {
+            TruncatedCone cone => cone.Height * (cone.BottomRadius - cone.TopRadius),
+            Revolution { Primitive: Sphere sphere } turned => sphere.Radius * turned.Angles.Length,
+            Rectangle3d or Box or Sphere or Cylinder or Cone or Torus or Revolution => 0d,
+        });
+
+    internal static DocumentEdit Set(Component component, string path, ITree data)
+        => DocumentEdit.SetData(Assert.Single(component.Parameters.Inputs, input => Wire.Keyed(input) == $"shape_{path}"), data);
 }
 
 internal sealed class Bend : IDefined<ObjectDefinition> {
@@ -218,6 +232,31 @@ public sealed class PortTests {
             select solved).Bracket());
         Assert.Contains(RhinoReason.Repeated.Message, Assert.Single(report.Messages, static row => row.Message.Level is MessageLevel.Error).Message.Text, StringComparison.Ordinal);
     }
+
+    [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
+    public Task ARecordCaseIsBuiltFromASocketForEachOfItsMembers()
+        => RhinoHost.RunAsync((
+            from graph in Definition.With<Girth>()
+            from assigned in graph.Document.Edit(("Set", nameof(TruncatedCone)),
+                Girth.Set(graph.Component, $"{nameof(TruncatedCone)}_{nameof(TruncatedCone.Plane)}", Garden.TreeFromList([Plane.WorldXY])),
+                Girth.Set(graph.Component, $"{nameof(TruncatedCone)}_{nameof(TruncatedCone.Height)}", Garden.TreeFromList([4d])),
+                Girth.Set(graph.Component, $"{nameof(TruncatedCone)}_{nameof(TruncatedCone.BottomRadius)}", Garden.TreeFromList([3d])),
+                Girth.Set(graph.Component, $"{nameof(TruncatedCone)}_{nameof(TruncatedCone.TopRadius)}", Garden.TreeFromList([1d])))
+            from solved in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
+            from observed in IO.lift(() => Assert.Equal(8d, Assert.Single(Definition.Output<double>(graph.Component).AllItems), precision: 12))
+            select unit).Bracket());
+
+    [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
+    public Task ARecordCaseKeepsTheDefaultsOfMembersThatReceiveNothing()
+        => RhinoHost.RunAsync((
+            from graph in Definition.With<Girth>()
+            from assigned in graph.Document.Edit(("Set", nameof(Revolution)),
+                Girth.Set(graph.Component, $"{nameof(Revolution)}_{nameof(Revolution.Primitive)}_{nameof(Sphere)}", Garden.TreeFromList([new Sphere(Point3d.Origin, 2d)])))
+            from solved in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
+            from observed in IO.lift(() => Assert.Equal(4d * double.Pi, Assert.Single(Definition.Output<double>(graph.Component).AllItems), precision: 12))
+            select unit).Bracket());
 
     [Fact]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
