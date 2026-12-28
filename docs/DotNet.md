@@ -11,7 +11,7 @@ Files of the .NET workspace and the change each owns:
 |  [01]   | `global.json`                                              | `dotnet test` runner mode alone, never an SDK                              |
 |  [02]   | `NuGet.config`                                             | Feeds, package source mapping, push destination                            |
 |  [03]   | `Workspace.slnx`                                           | Solution membership, folders, configuration mapping of hosted suites       |
-|  [04]   | `Directory.Solution.props`                                 | Static-graph evaluation for solution restore                               |
+|  [04]   | `Directory.Solution.props`                                 | Restore settings shared with projects through root props                               |
 |  [05]   | `Directory.Build.props`                                    | Properties every project reads, runtime lines, runtime identifiers         |
 |  [06]   | `Directory.Build.targets`                                  | SDK-result properties and items, host references, asset rules, imports     |
 |  [07]   | `Directory.Packages.props`                                 | Central package switches and every package version                         |
@@ -28,7 +28,7 @@ Files of the .NET workspace and the change each owns:
 |  [18]   | `.config/licenses/sixlabors.lic`                           | ImageSharp license `Rasm.Imaging` names in its project file                |
 |  [19]   | `libs/dotnet/Directory.Build.props`                        | Packability, tags, `NativeSources`, row of `InterfaceLibrary`, `messages/` |
 |  [20]   | `libs/dotnet/Directory.Build.targets`                      | macOS as the platform of a library that binds `InterfaceLibrary`           |
-|  [21]   | `libs/dotnet/graphics/Directory.Build.props`               | Embedded metallib, image records two packages bind                         |
+|  [21]   | `libs/dotnet/graphics/Directory.Build.props`               | Embedded metallib, image plans, shared records and material headers                         |
 |  [22]   | `libs/dotnet/graphics/Directory.Build.targets`             | `FetchedResource` downloads                                                |
 |  [23]   | `libs/dotnet/rhino/Directory.Build.props`                  | `RhinoHost`, the Rhino C library, its headers and renamed declarations     |
 |  [24]   | `libs/dotnet/rhino/Directory.Build.targets`                | Exact versions among the packages that bind the Rhino C library            |
@@ -50,6 +50,9 @@ Files of the .NET workspace and the change each owns:
 |  [40]   | `products/developer/nx/dotnet/msbuild/`                    | `MsbuildAnalyzer`, run by `@rasm/nx-dotnet/msbuild` for both plugins       |
 |  [41]   | `products/developer/nx/dotnet/`                            | `@rasm/nx-dotnet` plugin and executors                                     |
 |  [42]   | `products/developer/nx/rhino/`                             | `@rasm/nx-rhino` plugin: Yak pack, install, push, registry versions        |
+|  [43]   | `.config/dotnet/ClangSharp.Rewrites.sed`                    | C# corrections after ClangSharp generates bindings                         |
+|  [44]   | `.config/dotnet/Records.jq`                                 | Typed records and parameter writers from the native listing                |
+|  [45]   | `.config/dotnet/workloads.json`                             | Workload manifest versions and SDK feature bands                           |
 
 Placement rules:
 - Properties every project reads go in root props, and properties or items reading SDK results or project items go in root targets
@@ -57,10 +60,10 @@ Placement rules:
 - Properties root targets read from a nested `.targets` file go above that import
 - Settings of one project go in its project file, and package versions go in `Directory.Packages.props` alone
 - Severities of every C# file go in `.globalconfig`, severities of one path in an `.editorconfig` section naming that path
-- Facts of one host or tool go in a file of `.config/dotnet/` that root targets import under a condition, as Nx keys a project by each file it imports
+- Keep settings of one host or generator in `.config/dotnet/`. Nx keys a project by each file it imports
 - `RhinoHost.targets` imports the `buildTransitive/` files of every library in `libs/dotnet/rhino`, in name order, so each file reads what another sets only in items and targets
 - Root targets import these files above their own items, which read the references a file adds
-- Root targets import Metal targets for `EmbedMetalLibrary`, and ClangSharp and SQLite targets always
+- ClangSharp and SQLite targets load for all projects. `EmbedMetalLibrary`, `RhinoHost`, `RecordForm` and `IsPackable` select Metal, Rhino, record generation and consumer items respectively
 - `MacOSDeploymentTarget` reads `.config/xcode/xcode.xcconfig` in projects that state `SupportedPlatforms`, host Rhino, compile Metal or target `-macos`
 - Metal compiles read `.config/metal.cfg`, which root targets name for `EmbedMetalLibrary`
 - Metal sources compile to one object each, rebuilt with the headers it includes, and `LinkMetal` links the current list
@@ -102,7 +105,7 @@ Nix and NuGet ownership:
 - NuGet owns every package, the Roslyn compiler and analyzers included, through `Directory.Packages.props` and each `packages.lock.json`
 - Forge's `modules/packages/pins.json` row `dotnet-sdk` pins the daily SDK build, and `flake.lock` pins the Forge revision
 - SDK moves are a Forge input update in `flake.lock`, and `global.json` names no SDK, as the shell's `DOTNET_ROOT` decides on every machine
-- `RepoTargetFramework` code runs on its own release runtime, the major Rhino loads, in place of roll-forward to a major no Rhino user runs
+- `RepoTargetFramework` takes its major and minor from the lower bound of `DotNetRuntimeLine`, the runtime Rhino loads
 - `ToolTargetFramework` pins server libraries, `MsbuildAnalyzer`, their suites, and debugger fixtures to the newest released runtime
 - Nix SDK is read-only, and `dotnet workload` writes into `DOTNET_CLI_HOME` for each feature band holding a `userlocal` marker
 - Test and benchmark tasks run without `DOTNET_CLI_HOME`, so the SDK reads user-local workloads from `.dotnet` in their temporary `HOME`
@@ -219,7 +222,6 @@ Catalog rules (`Directory.Packages.props`):
 
 - Group suites and benchmarks under their subjects. Full folder paths imply their ancestors
 - `Rhino Tests` and `Rhino Benchmarks` inherit C# defaults and map `Release` to `Interface` and `Headless` respectively
-- Set `RestoreUseStaticGraphEvaluation` in `Directory.Solution.props` for the solution wrapper and `Directory.Build.props` for individual projects
 - `Workspace.slnx` becomes Nx project `rasm`, which owns `upgrade` and a `restore` of every member
 - Builds, packs, formatters, tests and benchmarks restore the projects of their run and what those reference. Cache hits skip it
 - Runs skip a restore while the inputs of its `restore` target, the SDK and the assets file match the last one. `nx restore` always restores
@@ -246,7 +248,7 @@ Settings in force that depart from SDK defaults, root props meaning `Directory.B
 |  [08]   | `ImplicitUsings`                                              | Root props        | SDK global usings                             |
 |  [09]   | `Frozen` and `Immutable` usings in place of `Generic`         | Root targets      | Immutable collections by default              |
 |  [10]   | `RestorePackagesWithLockFile`, `RestoreLockedMode`            | Root props        | Local restores write locks, CI matches them   |
-|  [11]   | `RestoreUseStaticGraphEvaluation`                             | Both props files  | Static-graph restore                          |
+|  [11]   | `RestoreUseStaticGraphEvaluation`                             | Solution props    | Static-graph restore of solutions and projects                          |
 |  [12]   | `DisableImplicitAssetTargetFallback`, `NuGetAudit` `false`    | Root props        | No framework fallback, no audit fetch         |
 |  [13]   | `RestoreEnableAnalyzerAssets`                                 | Root props        | Analyzers under each reference's asset rules  |
 |  [14]   | `CentralPackageVersionOverrideEnabled` `false`                | Catalog           | One version per package                       |
@@ -467,7 +469,7 @@ Release projects state `Version` in their project file and are packable or publi
 - `pack` writes `.artifacts/dotnet/package/<project>/<version>/`, and `build/` and `buildTransitive/` folders pack at their own paths
 - Rhino SDK packages pass their compile assets to consumers of a packed library, and the host supplies their assemblies
 - Libraries naming AppKit or Metal types pass `Microsoft.macOS.Ref` on, and their packed `.props` file references its assembly
-- `PackConsumerItems` writes that `.props` file from `ConsumerItem` rows, as NuGet imports one `<PackageId>.props`
+- Only the first target framework writes `buildTransitive/<PackageId>.props` from `ConsumerItem` rows, as NuGet imports one file for all frameworks
 - Packed `.targets` files read their own folder and what the consumer's project states, as `RepositoryRoot` and folder props exist here alone
 - NuGet imports packages by dependency, then ID, so a packed file reads properties of an unrelated package in items and targets alone
 - `Rasm.Metal` packs the ClangSharp and consumer item targets, resolver, digest script, and `metal.cfg` its build files read
