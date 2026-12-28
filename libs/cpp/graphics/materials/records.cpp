@@ -36,6 +36,7 @@ constexpr auto widest_line = 160UZ;
 constexpr auto indentation = 4UZ;
 constexpr auto longest_offer = 12UZ;
 constexpr auto nearest_offers = 5UZ;
+constexpr auto nested_list = std::numeric_limits<std::uint32_t>::max();
 constexpr std::array<std::string_view, 9U> step_words{"stage", "chain", "on", "with", "fields", "repeat", "name", "base", "source"};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -50,15 +51,22 @@ struct Lane {
     std::uint32_t index;
 };
 
+struct Seat {
+    std::string place{};
+    std::uint32_t list{};
+    std::uint32_t row{};
+    std::size_t offset{};
+};
+
 template <typename Held>
 struct Placed_record {
-    std::string place;
+    Seat seat;
     std::reference_wrapper<Held> record;
 };
 
 template <typename Held>
 struct Placed_value {
-    std::string place;
+    Seat seat;
     std::reference_wrapper<const material_parameter> parameter;
     std::reference_wrapper<std::conditional_t<std::is_const_v<Held>, const Value, Value>> value;
 };
@@ -353,14 +361,21 @@ auto printed(const glz::generic& value, std::size_t indent) -> std::string {
 // --- [STATED]
 
 template <typename Held>
-auto records_in(Held& record, const std::string& place = {}) -> std::vector<Placed_record<Held>> {
-    std::vector<Placed_record<Held>> made{{.place = place, .record = record}};
-    std::ranges::for_each(std::views::zip(record.definition->parameters, record.values), [&](const auto& row) {
-        const auto& [parameter, value] = row;
+auto records_in(Held& record, const Seat& seat = {}) -> std::vector<Placed_record<Held>> {
+    std::vector<Placed_record<Held>> made{{.seat = seat, .record = record}};
+    std::ranges::for_each(std::views::zip(record.definition->parameters, record.definition->parts, record.values), [&](const auto& row) {
+        const auto& [parameter, part, value] = row;
         auto* const parts = std::get_if<std::vector<Record>>(&value.held);
-        const auto at = joined(place, parameter.name);
-        std::ranges::for_each(
-            std::views::indices(parts != nullptr ? parts->size() : 0UZ), [&](std::size_t index) { made.append_range(records_in((*parts)[index], is_list(parameter) ? indexed(at, index) : at)); });
+        const bool apart = parameter.kind == material_parameter_kind_rows;
+        const auto at = joined(seat.place, parameter.name);
+        const auto own = seat.offset + parameter.offset;
+        std::ranges::for_each(std::views::indices(parts != nullptr ? parts->size() : 0UZ), [&](std::size_t index) {
+            const auto place = is_list(parameter) ? indexed(at, index) : at;
+            const auto number = static_cast<std::uint32_t>(index);
+            const auto list = seat.list == 0U ? static_cast<std::uint32_t>(own) + 1U : nested_list;
+            made.append_range(
+                records_in((*parts)[index], apart ? Seat{.place = place, .list = list, .row = number} : Seat{.place = place, .list = seat.list, .row = seat.row, .offset = own + index * part->size}));
+        });
     });
     return made;
 }
@@ -372,7 +387,13 @@ auto values_in(Held& record) -> std::vector<Placed_value<Held>> {
         std::ranges::for_each(std::views::zip(held.record.get().definition->parameters, held.record.get().values), [&](const auto& row) {
             const auto& [parameter, value] = row;
             const bool own = is_list(parameter) || !std::holds_alternative<std::vector<Record>>(value.held);
-            std::ranges::for_each(borrowed(own ? &value : nullptr), [&](auto& leaf) { made.push_back({.place = joined(held.place, parameter.name), .parameter = parameter, .value = leaf}); });
+            std::ranges::for_each(borrowed(own ? &value : nullptr), [&](auto& leaf) {
+                made.push_back({
+                    .seat = {.place = joined(held.seat.place, parameter.name), .list = held.seat.list, .row = held.seat.row, .offset = held.seat.offset + parameter.offset},
+                    .parameter = parameter,
+                    .value = leaf,
+                });
+            });
         });
     });
     return made;
@@ -380,12 +401,12 @@ auto values_in(Held& record) -> std::vector<Placed_value<Held>> {
 
 auto stated_in(const Record& record) -> std::vector<std::string> {
     return values_in(record) | std::views::filter([](const auto& held) static { return held.value.get().stated; }) | std::views::transform([](const auto& held) static {
-        return held.place;
+        return held.seat.place;
     }) | std::ranges::to<std::vector>();
 }
 
 auto state_only(Record& record, std::span<const std::string> places) -> void {
-    std::ranges::for_each(values_in(record), [&](const auto& held) { held.value.get().stated = std::ranges::contains(places, held.place); });
+    std::ranges::for_each(values_in(record), [&](const auto& held) { held.value.get().stated = std::ranges::contains(places, held.seat.place); });
 }
 
 auto state_differences(Record& record, const Record& standard) -> void {
@@ -449,43 +470,22 @@ auto trim(Record& record) -> void {
 
 // --- [ADDRESSES]
 
-auto control_at(Record& record, std::size_t offset) -> std::optional<Lane> {
-    const auto holds = [&](const auto& row) {
-        const auto& [parameter, part] = row;
-        return parameter.kind != material_parameter_kind_rows && offset >= parameter.offset && offset < parameter.offset + entry_size(parameter, part) * std::max(1U, parameter.count);
-    };
-    const auto rows = members(*record.definition);
-    const auto found = std::ranges::find_if(rows, holds);
-    const auto here = [&] -> std::optional<Lane> {
-        const auto& [parameter, part] = *found;
-        const auto size = entry_size(parameter, part);
-        const auto index = (offset - parameter.offset) / size;
-        const auto inside = (offset - parameter.offset) % size;
-        const auto word = parameter_scalar_size(parameter.scalar);
-        auto& held = record.values[static_cast<std::size_t>(found - rows.begin())].held;
-        auto* const controls = std::get_if<std::vector<Control>>(&held);
-        auto* const parts = std::get_if<std::vector<Record>>(&held);
-        return controls != nullptr && inside % word == 0U  ? std::optional{Lane{.control = (*controls)[index], .index = static_cast<std::uint32_t>(inside / word)}}
-               : parts != nullptr && index < parts->size() ? control_at((*parts)[index], inside)
-                                                           : std::nullopt;
-    };
-    return found != rows.end() ? here() : std::nullopt;
-}
-
-auto rows_at(Record& record, std::size_t offset) -> std::vector<Record>* _Nullable {
-    const auto rows = members(*record.definition);
-    const auto found = std::ranges::find_if(rows, [&](const auto& row) {
-        const auto& [parameter, part] = row;
-        const bool list = parameter.kind == material_parameter_kind_rows;
-        return (list || part != nullptr) && offset >= parameter.offset && offset < parameter.offset + (list ? 1UZ : part->size * std::max(1U, parameter.count));
+auto control_at(Record& record, const field_control& wanted) -> std::optional<Lane> {
+    const auto size_of = [](const material_parameter& parameter) static { return entry_size(parameter, nullptr); };
+    const auto values = values_in(record);
+    const auto found = std::ranges::find_if(values, [&](const auto& held) {
+        const auto end = held.seat.offset + size_of(held.parameter) * std::max(1U, held.parameter.get().count);
+        return std::holds_alternative<std::vector<Control>>(held.value.get().held) && held.seat.list == wanted.rows && held.seat.row == (wanted.rows != 0U ? wanted.row : 0U)
+               && wanted.offset >= held.seat.offset && wanted.offset < end;
     });
-    const auto here = [&] {
-        const auto& [parameter, part] = *found;
-        auto& held = std::get<std::vector<Record>>(record.values[static_cast<std::size_t>(found - rows.begin())].held);
-        const auto index = (offset - parameter.offset) / part->size;
-        return parameter.kind == material_parameter_kind_rows ? &held : index < held.size() ? rows_at(held[index], (offset - parameter.offset) % part->size) : nullptr;
+    const auto here = [&] -> std::optional<Lane> {
+        const auto inside = wanted.offset - found->seat.offset;
+        const auto word = parameter_scalar_size(found->parameter.get().scalar);
+        auto& controls = std::get<std::vector<Control>>(found->value.get().held);
+        return inside % word == 0U ? std::optional{Lane{.control = controls[inside / size_of(found->parameter)], .index = static_cast<std::uint32_t>(inside % size_of(found->parameter) / word)}}
+                                   : std::nullopt;
     };
-    return found != rows.end() ? here() : nullptr;
+    return found != values.end() ? here() : std::nullopt;
 }
 
 // --- [FOLLOWING]
@@ -1597,8 +1597,7 @@ auto Importer::step(const material_node& node, const std::string& place) const -
     };
     const auto attach = [&](Record& held, const field_control& control, std::size_t index, bool follows) -> std::expected<void, Refusal> {
         const auto at = std::format("{}.{}[{}]", place, follows ? "controls" : "held", index);
-        auto* const rows = control.rows > 0U ? rows_at(held, control.rows - 1U) : nullptr;
-        const auto lane = control.rows == 0U ? control_at(held, control.offset) : rows != nullptr && control.row < rows->size() ? control_at((*rows)[control.row], control.offset) : std::nullopt;
+        const auto lane = control_at(held, control);
         const auto drive = [&](Source from) -> std::expected<void, Refusal> {
             auto& followers = lane->control.get().followers;
             const bool taken = std::ranges::any_of(followers, [&](const Follower& follower) { return overlaps(follower, lane->index, control.lanes); });
@@ -1675,7 +1674,7 @@ auto updated(const Catalog& catalog, const Record& record) -> Record { return re
 auto state_changes(Record& record, const Record& usual) -> void {
     const auto before = stated_in(record);
     state_differences(record, usual);
-    std::ranges::for_each(values_in(record), [&](const auto& held) { held.value.get().stated = held.value.get().stated || std::ranges::contains(before, held.place); });
+    std::ranges::for_each(values_in(record), [&](const auto& held) { held.value.get().stated = held.value.get().stated || std::ranges::contains(before, held.seat.place); });
 }
 
 // --- [CONVERSIONS]
@@ -1708,7 +1707,7 @@ auto node_of(const Catalog& catalog, const Record& record, const std::string& pl
         return !own.name.empty() || !own.base.empty() || !own.source.empty();
     }) | std::views::transform([](const auto& held) static {
         const Record& own = held.record;
-        return Entry{.place = held.place, .name = own.name, .base = own.base, .source = own.source};
+        return Entry{.place = held.seat.place, .name = own.name, .base = own.base, .source = own.source};
     }) | std::ranges::to<std::vector>();
     return written(record, true).and_then([&](Record_bytes made) {
         const auto usual = standard_of(catalog, record, nullptr);
