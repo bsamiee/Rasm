@@ -75,71 +75,63 @@ struct MaterialInspector: View {
 
 extension MaterialDesign { func shown(in variant: String?) -> MaterialDesign { variant.flatMap { name in try? showing(variant: name) } ?? self } }
 
-private struct MaterialEditing {
+@MainActor private struct MaterialEditing {
     let design: MaterialDesign
     let refusal: RenderingError.Refusal?
     let change: (MaterialDesign.Edit, String) -> Void
     let settle: () -> Void
 
-    func set(_ place: String, _ value: some Encodable & Sendable) {
-        change(.write(place, value), place)
+    func commit(_ place: String, _ edit: MaterialDesign.Edit) {
+        change(edit, place)
         settle()
     }
 
-    func answer(_ place: String, _ response: FieldResponse) {
-        change(.respond(place, response), place)
-        settle()
-    }
-
-    func remove(_ place: String) {
-        change(.restore(place), place)
-        settle()
-    }
+    func binding<Value: Encodable & Sendable>(_ value: Value, at place: String) -> Binding<Value> { Binding(get: { value }, set: { value in commit(place, .write(place, value)) }) }
 }
 
 private struct MaterialStepRows: View {
     let step: MaterialDesign.Step
     let editing: MaterialEditing
 
-    var body: some View {
-        DisclosureGroup {
-            PresetRow(place: step.place, presets: step.stage.presets, preset: step.preset, editing: editing)
-            MaterialControlRows(controls: step.controls, step: step, editing: editing)
-        } label: {
-            Text(verbatim: step.name ?? step.stage.title).help(Text(verbatim: step.stage.meaning))
-        }
-    }
+    var body: some View { MaterialPart(title: step.name ?? step.stage.title, place: step.place, stage: step.stage, controls: step.controls, step: step, editing: editing).help(Text(verbatim: step.stage.meaning)) }
 }
 
-private struct PresetRow: View {
+private struct MaterialPart: View {
+    let title: String
     let place: String
-    let presets: OrderedDictionary<String, MaterialLibrary.Preset>
-    let preset: String?
-    let editing: MaterialEditing
-
-    var body: some View {
-        presets.isEmpty
-            ? nil
-            : Picker(LocalizedStringResource("Preset", bundle: .module), selection: Binding(get: { preset }, set: { name in editing.set("\(place).base", name ?? "") })) {
-                Text(verbatim: "–").tag(String?.none)
-                ForEach(presets.elements, id: \.key) { name, look in Text(verbatim: look.title).tag(String?.some(name)) }
-            }
-    }
-}
-
-private struct MaterialControlRows: View {
+    let stage: MaterialLibrary.Stage?
     let controls: [MaterialDesign.Control]
     let step: MaterialDesign.Step
     let editing: MaterialEditing
+    var isEntry = false
 
     var body: some View {
-        ForEach(controls) { control in
-            VStack(alignment: .leading) {
-                MaterialControlRow(control: control, step: step, editing: editing)
-                editing.refusal.flatMap { refusal in refusal.place == control.place ? Text(verbatim: refusal.description).font(.caption).foregroundStyle(.red) : nil }
-            }.help(Text(verbatim: control.parameter.meaning)).contextMenu {
-                control.isStated ? Button(LocalizedStringResource("Back to preset", bundle: .module)) { editing.remove(control.place) } : nil
+        DisclosureGroup {
+            presets
+            ForEach(controls) { control in
+                VStack(alignment: .leading) {
+                    MaterialControlRow(control: control, step: step, editing: editing)
+                    editing.refusal.flatMap { refusal in refusal.place == control.place ? Text(verbatim: refusal.description).font(.caption).foregroundStyle(.red) : nil }
+                }.help(Text(verbatim: control.parameter.meaning)).contextMenu {
+                    control.isStated ? Button(LocalizedStringResource("Back to preset", bundle: .module)) { editing.commit(control.place, .restore(control.place)) } : nil
+                }
             }
+            isEntry ? Button(LocalizedStringResource("Remove", bundle: .module), role: .destructive) { editing.commit(place, .restore(place)) } : nil
+        } label: {
+            Text(verbatim: title)
+        }
+    }
+
+    @ViewBuilder private var presets: some View {
+        switch stage?.presets {
+        case let presets? where !presets.isEmpty:
+            let path = place == step.place ? "" : String(place.dropFirst(step.place.count + 1))
+            let preset = step.entries.first { entry in entry.place == path }?.preset ?? ""
+            Picker(LocalizedStringResource("Preset", bundle: .module), selection: editing.binding(preset, at: "\(place).base")) {
+                Text(verbatim: "–").tag("")
+                ForEach(presets.elements, id: \.key) { name, look in Text(verbatim: look.title).tag(name) }
+            }
+        case .some, nil: EmptyView()
         }
     }
 }
@@ -151,84 +143,53 @@ private struct MaterialControlRow: View {
     let editing: MaterialEditing
 
     var body: some View {
-        let title = control.parameter.title
+        let (title, place, part) = (control.parameter.title, control.place, control.parameter.part.flatMap { part in editing.design.library.stages[part] })
         switch control.value {
         case .numbers(let numbers) where control.parameter.kind == .color && numbers.count >= 3: color(numbers)
-        case .numbers(let numbers): ForEach(numbers.indices, id: \.self) { lane in MaterialNumber(control: control, lane: numbers.count == 1 ? nil : lane, editing: editing) }
-        case .choice(let names):
-            switch control.parameter.flags.contains(.combined) {
-            case true:
-                ForEach(control.parameter.cases.elements.filter { held in held.value != 0 }, id: \.key) { name, _ in
-                    let isOn = Binding(get: { names.contains(name) }, set: { isOn in editing.set(control.place, isOn ? names + [name] : names.filter { held in held != name }) })
-                    Toggle(isOn: isOn) { Text(verbatim: name) }
-                }
-            case false:
-                Picker(selection: Binding(get: { names.first ?? "" }, set: { name in editing.set(control.place, name) })) {
-                    ForEach(control.parameter.cases.keys, id: \.self) { name in Text(verbatim: name) }
-                } label: {
-                    Text(verbatim: title)
-                }
+        case .numbers(let numbers): ForEach(numbers.indices, id: \.self) { lane in number(numbers, lane) }
+        case .choice(let names) where control.parameter.flags.contains(.combined):
+            ForEach(control.parameter.cases.elements.filter { held in held.value != 0 }, id: \.key) { name, _ in
+                let isOn = Binding(get: { names.contains(name) }, set: { isOn in editing.commit(place, .write(place, isOn ? names + [name] : names.filter { held in held != name })) })
+                Toggle(isOn: isOn) { Text(verbatim: name) }
             }
+        case .choice(let names):
+            Picker(selection: editing.binding(names.first ?? "", at: place)) { ForEach(control.parameter.cases.keys, id: \.self) { name in Text(verbatim: name) } } label: { Text(verbatim: title) }
         case .reference(let number):
-            Picker(selection: Binding(get: { number }, set: { number in editing.set(control.place, number) })) {
+            Picker(selection: editing.binding(number, at: place)) {
                 Text(verbatim: "–").tag(0)
                 ForEach(step.names(for: control).enumerated(), id: \.offset) { index, name in Text(verbatim: name ?? "\(index + 1)").tag(index + 1) }
             } label: {
                 Text(verbatim: title)
             }
-        case .word(let word): TextField(text: Binding(get: { word }, set: { word in editing.set(control.place, word) })) { Text(verbatim: title) }
+        case .word(let word): TextField(text: editing.binding(word, at: place)) { Text(verbatim: title) }
         case .picture(let image):
             LabeledContent {
-                Button {
-                    isChoosing = true
-                } label: {
-                    Text(verbatim: image?.url?.lastPathComponent ?? "…")
-                }.fileImporter(isPresented: $isChoosing, allowedContentTypes: [.image]) { outcome in
+                Button { isChoosing = true } label: { Text(verbatim: image?.url?.lastPathComponent ?? "…") }.fileImporter(isPresented: $isChoosing, allowedContentTypes: [.image]) { outcome in
                     switch outcome {
-                    case .success(let url): editing.set(control.place, url.path(percentEncoded: false))
+                    case .success(let url): editing.commit(place, .write(place, url.path(percentEncoded: false)))
                     case .failure: ()
                     }
                 }
             } label: {
                 Text(verbatim: title)
             }
-        case .part(let controls):
-            DisclosureGroup {
-                PresetRow(place: control.place, presets: presets, preset: preset(at: control.place), editing: editing)
-                MaterialControlRows(controls: controls, step: step, editing: editing)
-            } label: {
-                Text(verbatim: title)
-            }
+        case .part(let controls): MaterialPart(title: title, place: place, stage: part, controls: controls, step: step, editing: editing)
         case .rows(let rows):
             DisclosureGroup {
                 ForEach(rows.enumerated(), id: \.offset) { index, controls in
-                    let place = "\(control.place)[\(index)]"
-                    DisclosureGroup {
-                        PresetRow(place: place, presets: presets, preset: preset(at: place), editing: editing)
-                        MaterialControlRows(controls: controls, step: step, editing: editing)
-                        Button(LocalizedStringResource("Remove", bundle: .module), role: .destructive) { editing.remove(place) }
-                    } label: {
-                        Text(verbatim: "\(title) \(index + 1)")
-                    }
+                    MaterialPart(title: "\(title) \(index + 1)", place: "\(place)[\(index)]", stage: part, controls: controls, step: step, editing: editing, isEntry: true)
                 }
-                Button(LocalizedStringResource("Add", bundle: .module)) { editing.set("\(control.place)[]", ["base": presets.keys.first].compactMapValues(\.self)) }
+                Button(LocalizedStringResource("Add", bundle: .module)) { editing.commit(place, .write("\(place)[]", ["base": part?.presets.keys.first].compactMapValues(\.self))) }
             } label: {
                 Text(verbatim: title)
             }
         case .response(let response), .guide(let response, _, _, _):
             DisclosureGroup {
-                MaterialResponse(response: response, lanes: max(1, control.parameter.lanes)) { response in editing.answer(control.place, response) }
+                MaterialResponse(response: response, lanes: max(1, control.parameter.lanes)) { response in editing.commit(place, .respond(place, response)) }
             } label: {
                 Text(verbatim: title)
             }
         }
-    }
-
-    private var presets: OrderedDictionary<String, MaterialLibrary.Preset> { control.parameter.part.flatMap { part in editing.design.library.stages[part]?.presets } ?? [:] }
-
-    private func preset(at place: String) -> String? {
-        let path = place.dropFirst(step.place.count + 1)
-        return step.entries.first { entry in entry.place == path }?.preset
     }
 
     private func color(_ numbers: [Double]) -> some View {
@@ -240,47 +201,28 @@ private struct MaterialControlRow: View {
                 let light: [Double] = [Double(picked.linearRed), Double(picked.linearGreen), Double(picked.linearBlue)]
                 editing.change(.set(control.place, light + numbers.dropFirst(3)), control.place)
             })
-        let held = control.following.first { held in !held.isHeld }
         let value = SIMD4<Float>(lanes[0], lanes[1], lanes[2], lanes.count > 3 ? lanes[3] : 1)
-        let knots = [FieldResponse.Knot(0, value), FieldResponse.Knot(1, value)]
-        return MaterialFollower(place: control.place, held: held, knots: knots, numbers: numbers, editing: editing) {
+        return MaterialFollower(place: control.place, held: control.following.first { held in !held.isHeld }, knots: [.init(0, value), .init(1, value)], numbers: numbers, editing: editing) {
             ColorPicker(selection: color, supportsOpacity: false) { Text(verbatim: control.parameter.title) }
         }
     }
-}
 
-private struct MaterialNumber: View {
-    let control: MaterialDesign.Control
-    let lane: Int?
-    let editing: MaterialEditing
-
-    var body: some View {
-        let parameter = control.parameter
-        let place = lane.map { lane in "\(control.place)[\(lane)]" } ?? control.place
-        let title = lane.map { lane in "\(parameter.title) \(lane + 1)" } ?? parameter.title
-        let value = Binding(get: { number }, set: { value in editing.change(.set(place, value), place) })
-        let held = control.following.first { held in held.lanes.contains(lane ?? 0) && !held.isHeld }
-        let ends: [Float] = [parameter.usual.lowerBound, parameter.usual.upperBound].map { end in Float(min(max(end, -1e6), 1e6)) }
-        let knots = [FieldResponse.Knot(0, ends[0]), FieldResponse.Knot(1, ends[1])]
+    private func number(_ numbers: [Double], _ lane: Int) -> some View {
+        let (parameter, isSingle) = (control.parameter, numbers.count == 1)
+        let place = isSingle ? control.place : "\(control.place)[\(lane)]"
+        let held = control.following.first { held in held.lanes.contains(lane) && !held.isHeld }
         let isWhole = held.map { held in held.lanes.count > 1 } ?? false
-        MaterialFollower(place: isWhole ? control.place : place, held: held, knots: knots, numbers: isWhole ? numbers : [number], editing: editing) {
-            ParameterControl(parameter, titled: title, value: value, onEditingChanged: settle)
-        }
-    }
-
-    private var numbers: [Double] {
-        switch control.value {
-        case .numbers(let numbers): numbers
-        case .choice, .reference, .picture, .word, .part, .rows, .response, .guide: []
-        }
-    }
-
-    private var number: Double { numbers.dropFirst(lane ?? 0).first ?? 0 }
-
-    private func settle(_ isEditing: Bool) {
-        switch isEditing {
-        case true: ()
-        case false: editing.settle()
+        let ends: [Float] = [parameter.usual.lowerBound, parameter.usual.upperBound].map { end in Float(min(max(end, -1e6), 1e6)) }
+        let value = Binding(get: { numbers[lane] }, set: { value in editing.change(.set(place, value), place) })
+        return MaterialFollower(
+            place: isWhole ? control.place : place, held: held, knots: [.init(0, ends[0]), .init(1, ends[1])], numbers: isWhole ? numbers : [numbers[lane]], editing: editing
+        ) {
+            ParameterControl(parameter, titled: isSingle ? parameter.title : "\(parameter.title) \(lane + 1)", value: value) { isEditing in
+                switch isEditing {
+                case true: ()
+                case false: editing.settle()
+                }
+            }
         }
     }
 }
@@ -299,12 +241,12 @@ private struct MaterialFollower<Content: View>: View {
             Menu {
                 ForEach(editing.design.fields.compactMap(\.name), id: \.self) { name in
                     Button {
-                        change(.follow(place, name, lane: numbers.count > 1 ? .each : .x, response: FieldResponse(knots: knots, blend: .linear)))
+                        editing.commit(place, .follow(place, name, lane: numbers.count > 1 ? .each : .x, response: FieldResponse(knots: knots, blend: .linear)))
                     } label: {
                         Text(verbatim: name)
                     }
                 }
-                held.map { _ in Button(LocalizedStringResource("Stop following", bundle: .module)) { change(.set(place, numbers)) } }
+                held.map { _ in Button(LocalizedStringResource("Stop following", bundle: .module)) { editing.commit(place, .set(place, numbers)) } }
             } label: {
                 Label {
                     Text(verbatim: held.flatMap { held in editing.design.fields.dropFirst(held.field).first?.name } ?? "")
@@ -313,12 +255,7 @@ private struct MaterialFollower<Content: View>: View {
                 }
             }.menuStyle(.button).fixedSize().accessibilityLabel(Text("Follow a field", bundle: .module))
         }
-        held.map { held in MaterialResponse(response: held.response, lanes: held.lanes.count) { response in change(.respond(place, response)) } }
-    }
-
-    private func change(_ edit: MaterialDesign.Edit) {
-        editing.change(edit, place)
-        editing.settle()
+        held.map { held in MaterialResponse(response: held.response, lanes: held.lanes.count) { response in editing.commit(place, .respond(place, response)) } }
     }
 }
 
@@ -339,20 +276,14 @@ private struct MaterialResponse: View {
             }
         }
         HStack {
-            Picker(
-                LocalizedStringResource("Blend", bundle: .module),
-                selection: Binding(get: { response.blend }, set: { blend in write(FieldResponse(knots: response.knots, blend: blend, measure: response.measure)) })
-            ) {
+            Picker(LocalizedStringResource("Blend", bundle: .module), selection: changing(\.blend)) {
                 Text("Smooth", bundle: .module).tag(field_blend.smooth)
                 Text("Linear", bundle: .module).tag(field_blend.linear)
                 Text("Steps", bundle: .module).tag(field_blend.step)
                 Text("Pigment", bundle: .module).tag(field_blend.pigment)
                 Text("Perceptual", bundle: .module).tag(field_blend.perceptual)
             }
-            Picker(
-                LocalizedStringResource("Measure", bundle: .module),
-                selection: Binding(get: { response.measure }, set: { measure in write(FieldResponse(knots: response.knots, blend: response.blend, measure: measure)) })
-            ) {
+            Picker(LocalizedStringResource("Measure", bundle: .module), selection: changing(\.measure)) {
                 Text("Value", bundle: .module).tag(field_measure.value)
                 Text("Area", bundle: .module).tag(field_measure.area)
                 Text("Pieces", bundle: .module).tag(field_measure.piece)
@@ -375,7 +306,17 @@ private struct MaterialResponse: View {
             })
     }
 
-    private func store(_ knots: [FieldResponse.Knot]) { write(FieldResponse(knots: knots.sorted { one, other in one.at < other.at }, blend: response.blend, measure: response.measure)) }
+    private func store(_ knots: [FieldResponse.Knot]) { changing(\.knots).wrappedValue = knots.sorted { one, other in one.at < other.at } }
+
+    private func changing<Value: Sendable>(_ member: WritableKeyPath<FieldResponse, Value> & Sendable) -> Binding<Value> {
+        Binding(
+            get: { response[keyPath: member] },
+            set: { value in
+                var changed = response
+                changed[keyPath: member] = value
+                write(changed)
+            })
+    }
 }
 
 extension SIMD4 {
