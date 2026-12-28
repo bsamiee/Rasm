@@ -110,28 +110,22 @@ internal static class VariationTool {
 
     // --- [HANDLES]
 
-    internal static Widget Drawn(WidgetState<Workspace> workspace, GradedFrame frame, Key setting, Effect effect)
-        => EffectVariation.Of(effect, setting).Bind(static varied => varied.By).Bind(static by => by is VariationSource.Area area ? Some(area.Source) : None)
-            .Map(source => source switch {
-                CoverageSource.Ramp ramp => Ramp(workspace, frame.Camera.Sheet, effect, setting, ramp),
-                CoverageSource.Distance range when MaskTool.Available(workspace.Value, PartBy.Distance) => CoverageControls.Distances(frame, workspace.Of(VaryingSource(
-                    effect.Id, setting, new Key.Named(nameof(CoverageSource.Distance)), nameof(CoverageSource.Distance), CoverageControls.DistanceScale, range,
-                    static (_, source) => Some((source.Near, source.Far)), static (current, _, pair) => current with { Source = new CoverageSource.Distance(pair.Near, pair.Far) })),
-                    (at, first) => Wording.Write(LocalText.Culture, "Vary.AtDistance", ("value",
-                        EndText(workspace.Value, effect, setting, first)), ("distance", MaskTool.Distance(workspace.Value, at)))),
-                CoverageSource.Light light => Lights(workspace, frame.Camera.Sheet, effect.Id, setting, light),
-                CoverageSource.Clouds clouds => Patches(workspace, frame.Camera.Sheet, effect.Id, setting, clouds),
-                CoverageSource.Shape or CoverageSource.Scattered or CoverageSource.Image or CoverageSource.Color or CoverageSource.Peaks or CoverageSource.Elevation or CoverageSource.Distance
-                    or CoverageSource.Sky or CoverageSource.Facing or CoverageSource.Objects or CoverageSource.Materials or CoverageSource.Subject => Widget.Empty,
-            }).IfNone(Widget.Empty);
-
-    private static Widget Ramp(WidgetState<Workspace> workspace, Rectangle3d sheet, Effect effect, Key setting, CoverageSource.Ramp initial) {
-        Bound<UnitLine> line = workspace.Of(VaryingSource(effect.Id, setting, new Key.Named(nameof(CoverageSource.Ramp.Along)),
-            Wording.Write(RhinoQuantities.Of(workspace.Document).Culture, "Vary.Place"), Scale.Free, initial,
-            static (_, source) => Some(source.Along), static (layer, source, along) => layer with { Source = source with { Along = along } }));
-        UnitLine place = line.Value.IfNone(initial.Along);
-        bool firstStrong = EffectVariation.Of(effect, setting).Bind(static varied => varied.Ends).Exists(ends => double.Abs(ends.First) > double.Abs(ends.Second));
-        return CoverageControls.RampAxis(sheet, line, place, firstStrong) + ViewEnds(workspace, sheet, effect.Id, setting, place);
+    internal static Widget Drawn(WidgetState<Workspace> workspace, GradedFrame frame, Key setting, Effect effect) {
+        Rectangle3d sheet = frame.Camera.Sheet;
+        return (from varied in EffectVariation.Of(effect, setting).Filter(static held => held.By.Exists(static by => by is VariationSource.Area))
+                from layer in workspace.Under(setting.Under(PanelInterface.KeyOf(effect.Id)),
+                    state => state.Stack.Find(effect.Id).Bind(held => EffectVariation.Of(held, setting)).Bind(static held => held.Layers.Head),
+                    (state, next) => state.Edited(effect.Id, current => Varied(current, setting).Bind(held => held.WithLayers(next.Cons(held.Layers.Skip(1))))))
+                select layer.Value.Source switch {
+                    CoverageSource.Ramp => CoverageControls.Gradient(layer, sheet, Wording.Write(LocalText.Culture, "Vary.Place"),
+                        varied.Ends.Exists(static ends => double.Abs(ends.First) > double.Abs(ends.Second)), place => ViewEnds(workspace, sheet, effect.Id, setting, place)),
+                    CoverageSource.Distance when MaskTool.Available(workspace.Value, PartBy.Distance) => CoverageControls.Distances(layer, frame, (at, first) => Wording.Write(LocalText.Culture,
+                        "Vary.AtDistance", ("value", EndText(workspace.Value, effect, setting, first)), ("distance", MaskTool.Distance(workspace.Value, at)))),
+                    CoverageSource.Light => CoverageControls.Lights(layer, sheet, ("A", "B")),
+                    CoverageSource.Clouds => Patches(layer, sheet),
+                    CoverageSource.Shape or CoverageSource.Scattered or CoverageSource.Image or CoverageSource.Color or CoverageSource.Peaks or CoverageSource.Elevation or CoverageSource.Distance
+                        or CoverageSource.Sky or CoverageSource.Facing or CoverageSource.Objects or CoverageSource.Materials or CoverageSource.Subject => Widget.Empty,
+                }).IfNone(Widget.Empty);
     }
 
     private static Widget ViewEnds(WidgetState<Workspace> workspace, Rectangle3d sheet, Guid id, Key setting, UnitLine line)
@@ -189,57 +183,16 @@ internal static class VariationTool {
             from ends in varied.Ends
             select RhinoQuantities.Of(workspace.Document).Write(varied.Setting.Measure(effect).IfNone(Scale.Free).Notation, first ? ends.First : ends.Second)).IfNone(setting.Identifier);
 
-    private static Widget Lights(WidgetState<Workspace> workspace, Rectangle3d sheet, Guid id, Key setting, CoverageSource.Light initial)
-        => CoverageControls.LightBar(sheet, Seq<(string Label, Func<LevelRange, float> Read)>(("A", static range => range.Low), ("B", static range => range.High))
-            .Map((end, index) => workspace.Of(VaryingSource(id, setting, new Key.Ordinal((uint)index), end.Label, CoverageControls.LightStops, initial,
-                (_, light) => Some(CoverageControls.StopsAt(end.Read(light.Levels))), (layer, light, stops) => layer with { Source = CoverageControls.LightEnded(light, index is 0, stops) }))));
-
-    private static Widget Patches(WidgetState<Workspace> workspace, Rectangle3d sheet, Guid id, Key setting, CoverageSource.Clouds initial) {
-        CultureInfo culture = RhinoQuantities.Of(workspace.Document).Culture;
-        Bound<float> size = workspace.Of(VaryingSource(id, setting, new Key.Named(nameof(NoiseSource.ScaleX)),
-            Wording.Write(culture, "Vary.PatchSize"), Scale.Percent.Within(0.01d, 1d), initial,
-            static (_, clouds) => Some((float)clouds.Noise.ScaleX),
-            static (layer, clouds, next) => Resized(clouds, next).Map(source => layer with { Source = source })));
-        Bound<float> softness = workspace.Of(VaryingSource(id, setting, new Key.Named(nameof(Octaves.Roughness)),
-            Wording.Write(culture, "Vary.Softness"), Scale.Percent, initial,
-            static (_, clouds) => clouds.Noise.Basis is NoiseBasis.Perlin perlin ? Some(1f - perlin.Noise.Octaves.Roughness) : None,
-            static (layer, clouds, next) => Softened(clouds, next).Map(source => layer with { Source = source })));
+    private static Widget Patches(WidgetState<CoverageLayer> layer, Rectangle3d sheet) {
+        Bound<float> size = layer.Of(CoverageControls.Setting<CoverageSource.Clouds, float>(Wording.Write(LocalText.Culture, "Vary.PatchSize"), Scale.Percent.Within(0.01d, 1d),
+            static clouds => Some((float)clouds.Noise.ScaleX), static (clouds, width) => ShortSideLength.TryCreate(width, out ShortSideLength? next, out Fault<ImagingReason>? fault)
+                ? clouds.Noise.Rescaled(next).Map(noise => clouds with { Noise = noise }) : fault));
+        Bound<float> softness = layer.Of(CoverageControls.Setting<CoverageSource.Clouds, float>(Wording.Write(LocalText.Culture, "Vary.Softness"), Scale.Percent,
+            static clouds => clouds.Noise.Basis is NoiseBasis.Perlin perlin ? Some(1f - perlin.Noise.Octaves.Roughness) : None,
+            static (clouds, share) => clouds.Noise.Basis is NoiseBasis.Perlin { Noise: var noise }
+                ? noise.WithRoughness(1f - share).Map(basis => clouds with { Noise = clouds.Noise with { Basis = new NoiseBasis.Perlin(basis) } }) : clouds));
         Plane plane = sheet.Plane with { Origin = sheet.PointAt(0.5d, 0.5d) };
         return Handles.Radius(size, plane, 12d, 104d)
-            + softness.Value.Map(_ => (Widget)Handles.Along(softness,
-                new LineCurve(sheet.PointAt(0.4d, 0.27d), sheet.PointAt(0.6d, 0.27d)))).IfNone(Widget.Empty);
+            + softness.Value.Map(_ => (Widget)Handles.Along(softness, new LineCurve(sheet.PointAt(0.4d, 0.27d), sheet.PointAt(0.6d, 0.27d)))).IfNone(Widget.Empty);
     }
-
-    private static Fin<CoverageSource.Clouds> Resized(CoverageSource.Clouds clouds, float width)
-        => ShortSideLength.TryCreate(width, out ShortSideLength? next, out Fault<ImagingReason>? fault)
-            ? clouds.Noise.Rescaled(next).Map(noise => clouds with { Noise = noise })
-            : fault;
-
-    private static Fin<CoverageSource.Clouds> Softened(CoverageSource.Clouds clouds, float share)
-        => clouds.Noise.Basis is NoiseBasis.Perlin { Noise: var noise }
-            ? noise.WithRoughness(1f - share).Map(basis => clouds with { Noise = clouds.Noise with { Basis = new NoiseBasis.Perlin(basis) } })
-            : clouds;
-
-    private static Property<Workspace, TValue> VaryingSource<TSource, TValue>(
-        Guid id, Key setting, Key control, string name, Scale scale, TSource initial,
-        Func<CoverageLayer, TSource, Option<TValue>> read, Func<CoverageLayer, TSource, TValue, Fin<CoverageLayer>> write)
-        where TSource : CoverageSource where TValue : notnull
-        => Workspace.Control(id, control.Under(setting), name, scale,
-            effect => ReadSource(EffectVariation.Of(effect, setting).Map(static varied => varied.Layers).IfNone([]), initial, read),
-            (effect, value) => from varied in Varied(effect, setting)
-                               from current in varied.Layers.Head.Bind(static layer => layer.Source is TSource source ? Some((Layer: layer, Source: source)) : None)
-                                   .ToFin(Fault.Of(SkiaReason.Unfit, setting))
-                               from next in write(current.Layer, current.Source, value)
-                               from written in varied.WithLayers(next.Cons(varied.Layers.Skip(1)))
-                               select written);
-
-    private static Option<TValue> ReadSource<TSource, TValue>(Seq<CoverageLayer> layers, TSource initial, Func<CoverageLayer, TSource, Option<TValue>> read)
-        where TSource : CoverageSource where TValue : notnull {
-        (CoverageLayer layer, TSource source) = Selected(layers, initial);
-        return read(layer, source);
-    }
-
-    private static (CoverageLayer Layer, TSource Source) Selected<TSource>(Seq<CoverageLayer> layers, TSource initial) where TSource : CoverageSource
-        => layers.Head.Bind(static layer => layer.Source is TSource source ? Some((layer, source)) : None)
-            .IfNone(() => (new CoverageLayer(initial), initial));
 }

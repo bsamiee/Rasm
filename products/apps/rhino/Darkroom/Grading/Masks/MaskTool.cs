@@ -2,7 +2,6 @@ using System.Globalization;
 using Darkroom.Pictures;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
-using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Color.Grading;
@@ -41,9 +40,7 @@ internal static class MaskTool {
         => Matches(coverage, tool.By).At(tool.Occurrence);
 
     private static Coverage Edited(Coverage coverage, PictureTool.Part tool, Func<Option<CoverageLayer>, Option<CoverageLayer>> change)
-        => Occurrence(coverage, tool).Match(
-            Some: held => new Coverage(coverage.Layers.Map((layer, index) => index == held.Index ? change(Some(layer)) : Some(layer)).Somes().Strict()),
-            None: () => new Coverage(coverage.Layers + change(None).ToSeq()));
+        => coverage.Edited(layer => tool.By.Matches(layer.Source), change, tool.Occurrence);
 
     private static Seq<Guid> OwnerIds(CoverageSource source)
         => source switch {
@@ -54,41 +51,41 @@ internal static class MaskTool {
                 or CoverageSource.Subject => [],
         };
 
-    private static CoverageLayer LightLayer(Coverage where, PictureTool.Part tool)
-        => Occurrence(where, tool).Map(static held => held.Layer).IfNone(static () => new CoverageLayer(CoverageSource.Light.Default));
+    private static Option<CoverageLayer> Layer(Workspace workspace, Coverage where, PictureTool.Part tool)
+        => Occurrence(where, tool).Map(static held => held.Layer) || tool.By.Map<Option<CoverageSource>>(
+            material: None, @object: None, hue: None, light: CoverageSource.Light.Default, gradient: CoverageControls.DefaultRamp,
+            distance: workspace.Picture.Frame.Bind(static frame => frame.DepthRange).Map(static range => (range.Near + range.Far) / 2d)
+                .Map<CoverageSource>(static middle => new CoverageSource.Distance(middle, middle)))
+            .Map(static source => new CoverageLayer(source));
 
-    private static CoverageLayer DistanceLayer(Coverage where, PictureTool.Part tool, UnitsNet.Length start)
-        => Occurrence(where, tool).Map(static held => held.Layer)
-            .IfNone(() => new CoverageLayer(new CoverageSource.Distance(start, start)));
-
-    private static CoverageLayer GradientLayer(Coverage where, PictureTool.Part tool)
-        => Occurrence(where, tool).Map(static held => held.Layer).IfNone(static () => new CoverageLayer(CoverageControls.DefaultRamp));
+    private static Fin<Workspace> Relayered(Workspace workspace, PictureTool.Part tool, Func<CoverageLayer, CoverageLayer> change)
+        => workspace.Edited(tool.Effect, held => held with {
+            Where = Layer(workspace, held.Where, tool).Fold(held.Where, (where, layer) => Edited(where, tool, _ => Some(change(layer)))),
+        });
 
     // --- [HANDLES]
 
     internal static (Widget Handles, Option<PictureKind> Picture) Drawn(WidgetState<Workspace> workspace, GradedFrame frame, PictureTool.Part tool, Effect effect) {
-        QuantityFormat quantities = RhinoQuantities.Of(workspace.Document);
-        (Widget, Option<PictureKind>) Isolated(Widget handles)
-            => (handles, Preview(workspace.Value, frame, effect.Id, effect.Where));
-        (Widget, Option<PictureKind>) Distance(Widget handles)
-            => (handles, Preview(workspace.Value, frame, effect.Id, effect.Where, dim: false));
-        Seq<bool> endpoints = [true, false];
-        return Available(workspace.Value, tool.By) ? tool.By.Switch(
-            (Room: workspace, Frame: frame, Tool: tool, Effect: effect, Quantities: quantities, Endpoints: endpoints,
-                Show: (Func<Widget, (Widget, Option<PictureKind>)>)Isolated, Depth: (Func<Widget, (Widget, Option<PictureKind>)>)Distance),
-            material: static state => Picking(state.Room, state.Frame, state.Tool, state.Effect),
-            @object: static state => Picking(state.Room, state.Frame, state.Tool, state.Effect),
-            light: static state => state.Show(CoverageControls.LightBar(state.Frame.Camera.Sheet, state.Endpoints
-                .Map(first => state.Room.Of(PartLight(state.Quantities.Culture, state.Tool, first)))
-                .Filter(static bound => bound.Value.IsSome))),
-            distance: static state => (from range in state.Frame.DepthRange
-                                       let start = (range.Near + range.Far) / 2d
-                                       let layer = DistanceLayer(state.Effect.Where, state.Tool, start)
-                                       select state.Depth(CoverageControls.Distances(state.Frame, state.Room.Of(PartDistance(state.Quantities.Culture, state.Tool, start)),
-                                           (at, _) => PartDistanceText(state.Quantities, layer, at)))).IfNone(() => state.Show(Widget.Empty)),
-            hue: static state => Coloring(state.Room, state.Frame, state.Tool, state.Effect),
-            gradient: static state => state.Show(PartGradient(state.Room, state.Frame.Camera.Sheet, state.Tool, state.Effect)))
-            : Isolated(Widget.Empty);
+        QuantityFormat format = RhinoQuantities.Of(workspace.Document);
+        Rectangle3d sheet = frame.Camera.Sheet;
+        return !Available(workspace.Value, tool.By) ? Shown(static _ => Widget.Empty) : tool.By.Switch(
+            material: () => Picking(workspace, frame, tool, effect),
+            @object: () => Picking(workspace, frame, tool, effect),
+            hue: () => Coloring(workspace, frame, tool, effect),
+            light: () => Shown(layer => CoverageControls.Lights(layer, sheet, (Wording.Write(format.Culture, "Pill.Light"), Wording.Write(format.Culture, "Pill.Light")))),
+            distance: () => Shown(layer => CoverageControls.Distances(layer, frame, (at, _) => Wording.Write(format.Culture,
+                layer.Value.Inverted ? "Part.WithinDistance" : "Part.BeyondDistance", ("distance", Distance(workspace.Value, at))), joined: true), dim: false),
+            gradient: () => Shown(layer => CoverageControls.Gradient(layer, sheet, Wording.Write(format.Culture, "Part.Gradient"),
+                (float)layer.Value.At(Fraction.MinValue) > (float)layer.Value.At(Fraction.MaxValue),
+                place => Covered(place.From, layer.Value.At(Fraction.MinValue)) + Covered(place.To, layer.Value.At(Fraction.MaxValue)))));
+
+        (Widget, Option<PictureKind>) Shown(Func<WidgetState<CoverageLayer>, Widget> handles, bool dim = true)
+            => (workspace.Under(PartKey(tool), state => state.Stack.Find(tool.Effect).Bind(held => Layer(state, held.Where, tool)),
+                    (state, next) => Relayered(state, tool, _ => next)).Map(handles).IfNone(Widget.Empty),
+                Preview(workspace.Value, frame, effect.Id, effect.Where, dim));
+
+        Widget Covered(UnitPoint at, Fraction share)
+            => new WidgetPart(new Primitive.Label(format.Write(Scale.Percent.Notation, (float)share), sheet.PointAt(at)) { Places = LabelPlace.Beside }) { Role = WidgetRole.Label };
     }
 
     private static (Widget Handles, Option<PictureKind> Picture) Picking(WidgetState<Workspace> workspace, GradedFrame frame, PictureTool.Part tool, Effect effect) {
@@ -134,29 +131,6 @@ internal static class MaskTool {
     private static CoverageSource OwnerSource(PartBy mode, Seq<Guid> ids)
         => mode == PartBy.Material ? new CoverageSource.Materials(ids) : new CoverageSource.Objects(ids);
 
-    private static Property<Workspace, double> PartLight(CultureInfo culture, PictureTool.Part tool, bool first)
-        => Workspace.Control(tool.Effect, new Key.Ordinal(first ? 0u : 1u).Under(PartKey(tool)),
-            Wording.Write(culture, "Pill.Light"), CoverageControls.LightStops,
-            effect => LightLayer(effect.Where, tool).Source is CoverageSource.Light light
-                ? Optional(first ? light.Levels.Low : light.Levels.High).Filter(float.IsFinite).Map(CoverageControls.StopsAt) : None,
-            (effect, stops) => {
-                CoverageLayer layer = LightLayer(effect.Where, tool);
-                CoverageSource.Light light = layer.Source is CoverageSource.Light held ? held : CoverageSource.Light.Default;
-                return effect with { Where = Edited(effect.Where, tool, _ => Some(layer with { Source = CoverageControls.LightEnded(light, first, stops) })) };
-            });
-
-    private static Property<Workspace, (UnitsNet.Length Near, UnitsNet.Length Far)> PartDistance(CultureInfo culture, PictureTool.Part tool, UnitsNet.Length start)
-        => Workspace.Control(tool.Effect, PartKey(tool),
-            Wording.Write(culture, "Pill.Distance"), CoverageControls.DistanceScale,
-            effect => DistanceLayer(effect.Where, tool, start).Source is CoverageSource.Distance held ? Some((held.Near, held.Far)) : None,
-            (effect, pair) => {
-                CoverageLayer layer = DistanceLayer(effect.Where, tool, start);
-                bool edge = layer.Source is CoverageSource.Distance held && held.Near == held.Far;
-                return effect with {
-                    Where = Edited(effect.Where, tool, _ => Some(layer with { Source = new CoverageSource.Distance(pair.Near, edge ? pair.Near : pair.Far) })),
-                };
-            });
-
     private static (Widget Handles, Option<PictureKind> Picture) Coloring(WidgetState<Workspace> workspace, GradedFrame frame, PictureTool.Part tool, Effect effect) {
         CultureInfo culture = RhinoQuantities.Of(workspace.Document).Culture;
         string action = Wording.Write(culture, "Part.SampleHue");
@@ -172,29 +146,6 @@ internal static class MaskTool {
                 None: () => CoverageSource.Color.Hue(rgb, width: 1f / 8f, feather: 1f / 24f)).ToOption()
             .Map(color => Edited(coverage, tool, prior =>
                 Some(prior.IfNone(() => new CoverageLayer(color)) with { Source = color with { FromSource = true } })));
-
-    private static Widget PartGradient(WidgetState<Workspace> workspace, Rectangle3d sheet, PictureTool.Part tool, Effect effect) {
-        CultureInfo culture = LocalText.Culture;
-        CoverageLayer layer = GradientLayer(effect.Where, tool);
-        Bound<UnitLine> line = workspace.Of(Workspace.Control(effect.Id, PartKey(tool),
-            Wording.Write(culture, "Part.Gradient"), Scale.Free,
-            current => GradientLayer(current.Where, tool).Source is CoverageSource.Ramp ramp ? Some(ramp.Along) : None,
-            (current, along) => current with {
-                Where = Edited(current.Where, tool, prior => Some(prior.IfNone(() => GradientLayer(current.Where, tool)) with { Source = new CoverageSource.Ramp(along) })),
-            }));
-        UnitLine place = line.Value.IfNone(CoverageControls.DefaultRamp.Along);
-        Fraction Kept(Fraction value) {
-            Fraction response = layer.Response.At(value);
-            return layer.Inverted ? Fraction.Clamped(1f - (float)response) : response;
-        }
-
-        Fraction first = Kept(Fraction.MinValue);
-        Fraction last = Kept(Fraction.MaxValue);
-        QuantityFormat format = RhinoQuantities.Of(workspace.Document);
-        Widget Label(UnitPoint at, Fraction value) => new WidgetPart(new Primitive.Label(
-            format.Write(Scale.Percent.Notation, (float)value), sheet.PointAt(at)) { Places = LabelPlace.Beside }) { Role = WidgetRole.Label };
-        return CoverageControls.RampAxis(sheet, line, place, (float)first > (float)last) + Label(place.From, first) + Label(place.To, last);
-    }
 
     private static (Widget Handles, Option<PictureKind> Picture) Sampled(WidgetState<Workspace> workspace, GradedFrame frame, Effect effect, PictureTool.Part tool,
         string action, Func<Coverage, FrameSample, Option<Coverage>> change, Func<Option<FrameSample>, bool, Option<(string Title, string Detail)>> caption) {
@@ -233,7 +184,6 @@ internal static class MaskTool {
     internal static Seq<Row<Workspace>> Rows(Workspace workspace, PictureTool.Part tool, Effect effect) {
         Coverage mask = effect.Where;
         CultureInfo culture = RhinoQuantities.Of(workspace.Document).Culture;
-        CoverageLayer light = LightLayer(effect.Where, tool);
         IO<Unit> Select(Workspace state, PartBy mode, int occurrence)
             => Workspace.Write(state.Document, view => view.Held<PictureTool.Part>().Exists(active => active.Effect == tool.Effect)
                 ? view with { Preview = None, Tool = Some<PictureTool>(tool with { By = mode, Occurrence = occurrence }) } : view);
@@ -245,27 +195,13 @@ internal static class MaskTool {
         Seq<Row<Workspace>> sources = matching.Count > 1 ? matching.Map<Row<Workspace>>((held, at) =>
             Row.Run<Workspace>(string.Join(" · ", (at + 1).ToString(culture), Title(workspace, new Coverage(held.Layer), brief: true)),
                 state => Select(state, tool.By, at)) with { Emphasis = at == tool.Occurrence ? Emphasis.Primary : Emphasis.Standard }) : [];
-        Option<UnitsNet.Length> start = workspace.Picture.Frame.Bind(static frame => frame.DepthRange).Map(static range => (range.Near + range.Far) / 2d);
-        Option<CoverageLayer> Present(Coverage coverage) => Occurrence(coverage, tool).Map(static held => held.Layer);
-        Option<CoverageLayer> Selected(Coverage coverage)
-            => Present(coverage) || (tool.By == PartBy.Light ? Some(LightLayer(coverage, tool))
-                : tool.By == PartBy.Distance ? start.Map(at => DistanceLayer(coverage, tool, at))
-                : tool.By == PartBy.Gradient ? Some(GradientLayer(coverage, tool)) : None);
-        Seq<Row<Workspace>> inversion = Selected(effect.Where).Filter(_ => Available(workspace, tool.By)).Map<Row<Workspace>>(picked =>
-            Row.Change<Workspace>(Wording.Write(culture, "Part.Invert"), state => state.Edited(effect.Id, current =>
-                Selected(current.Where).Fold(current, (held, layer) =>
-                    held with { Where = Edited(held.Where, tool, _ => Some(layer with { Inverted = !layer.Inverted })) }))) with {
-                Emphasis = picked.Inverted ? Emphasis.Primary : Emphasis.Standard,
-            }).ToSeq();
-        Seq<Row<Workspace>> bands = Some(light.Source).Filter(_ => tool.By == PartBy.Light && Available(workspace, tool.By))
-            .Bind(static source => source is CoverageSource.Light value ? Some(value) : None).Map<Row<Workspace>>(value =>
-                Row.Change<Workspace>(Wording.Write(culture, "Part.LightBand"), state => state.Edited(effect.Id, current => {
-                    CoverageLayer held = LightLayer(current.Where, tool);
-                    return current with {
-                        Where = Edited(current.Where, tool, _ => Some(held.Source is CoverageSource.Light lightKey
-                            ? held with { Source = lightKey with { Levels = Band(lightKey.Levels) } } : held))
-                    };
-                })) with { Emphasis = IsBand(value.Levels) ? Emphasis.Primary : Emphasis.Standard }).ToSeq();
+        Option<CoverageLayer> present = Occurrence(mask, tool).Map(static held => held.Layer);
+        Row<Workspace> Changed(string key, bool chosen, Func<CoverageLayer, CoverageLayer> change)
+            => Row.Change<Workspace>(Wording.Write(culture, key), state => Relayered(state, tool, change)) with { Emphasis = chosen ? Emphasis.Primary : Emphasis.Standard };
+        Seq<Row<Workspace>> changes = Layer(workspace, mask, tool).Filter(_ => Available(workspace, tool.By)).ToSeq().Bind(picked => Seq(
+            picked.Source is CoverageSource.Light light ? Some(Changed("Part.LightBand", IsBand(light.Levels), static layer => layer.Source is CoverageSource.Light held
+                ? layer with { Source = held with { Levels = Band(held.Levels) } } : layer)) : None,
+            Some(Changed("Part.Invert", picked.Inverted, static layer => layer with { Inverted = !layer.Inverted }))).Somes());
         return [
             CoverageControls.Title(nameof(PictureTool.Part), tool.By == PartBy.Distance && mask.Layers.Exists(static layer => layer.Source is CoverageSource.Distance)
                     ? effect.Kind.Name : Wording.Write(culture, "Part.Title", ("effect", effect.Kind.Name)),
@@ -279,23 +215,20 @@ internal static class MaskTool {
                 })),
             .. modes,
             .. sources,
-            .. Present(mask).Bind(static layer => layer.Source is CoverageSource.Materials { Ids.IsEmpty: false } materials ? Some(materials.Ids) : None)
+            .. present.Bind(static layer => layer.Source is CoverageSource.Materials { Ids.IsEmpty: false } materials ? Some(materials.Ids) : None)
                 .Map<Row<Workspace>>(ids => Row.Run<Workspace>(Wording.Write(culture, "Part.InspectMaterials"), state =>
                     PanelInterface.InspectMaterials(state.Document, ids, culture))).ToSeq(),
             .. !matching.IsEmpty && tool.Occurrence < matching.Count ? Seq<Row<Workspace>>(
                 Row.Run<Workspace>(Wording.Write(culture, "Part.AddOwner", ("name", Wording.Write(culture, tool.By.Caption))),
                     state => Select(state, tool.By, state.Stack.Find(effect.Id).Map(current => Matches(current.Where, tool.By).Count).IfNone(matching.Count)))) : [],
-            .. bands,
-            .. inversion,
+            .. changes,
             .. Occurrence(mask, tool).Filter(static held => held.Index > 0).Map<Row<Workspace>>(_ =>
                 Row.Choose<Workspace, MaskOperation>(Wording.Write(culture, "Part.Combine"), static _ => toSeq(MaskOperation.Items),
-                    (state, operation) => state.Edited(effect.Id, current => Present(current.Where).Fold(current, (held, layer) => held with {
-                        Where = Edited(held.Where, tool, _ => Some(layer with { Operation = operation })),
-                    }))) with {
+                    (state, operation) => Relayered(state, tool, layer => layer with { Operation = operation })) with {
                     Face = (_, operation) => new Item<MaskOperation>(operation.Map(add: Wording.Write(culture, "Part.Union"),
                         subtract: Wording.Write(culture, "Part.Subtract"), multiply: Wording.Write(culture, "Part.Intersect"))),
                 }).ToSeq(),
-            .. Present(mask).Map<Row<Workspace>>(_ => Row.Change<Workspace>(Wording.Write(culture, "Part.ClearSource"),
+            .. present.Map<Row<Workspace>>(_ => Row.Change<Workspace>(Wording.Write(culture, "Part.ClearSource"),
                 state => state.Edited(effect.Id, current => current with {
                     Where = Edited(current.Where, tool, static _ => None),
                 }))).ToSeq(),
@@ -319,10 +252,6 @@ internal static class MaskTool {
 
     internal static string Title(Workspace workspace, Coverage coverage, bool brief = false)
         => Wording.Where(coverage, id => Some(workspace.OwnerName(id)), RhinoQuantities.Of(workspace.Document), brief);
-
-    private static string PartDistanceText(QuantityFormat format, CoverageLayer layer, UnitsNet.Length at)
-        => Wording.Write(format.Culture, layer.Inverted ? "Part.WithinDistance" : "Part.BeyondDistance",
-            ("distance", format.Write(CoverageControls.DistanceScale.Notation, at.Meters.ToDouble())));
 
     internal static string Distance(Workspace workspace, UnitsNet.Length at) => RhinoQuantities.Of(workspace.Document).Write(CoverageControls.DistanceScale.Notation, at.Meters.ToDouble());
 }
