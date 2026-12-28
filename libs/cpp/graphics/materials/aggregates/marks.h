@@ -199,8 +199,7 @@ template <typename Rich>
     return landed(at, lay, [](const Surface_location) { return Dual<2>(1.0F); }, 1.0F, through, beyond);
 }
 
-MEANING("Opens a body wherever marks reach deeper than it is thick, its edge then lying at the hole") [[gnu::always_inline]] static inline auto pierced(
-    const Surface_state held, const Impression marks) -> Surface_state {
+[[gnu::always_inline]] static inline auto pierced(const Surface_state held, const Impression marks) -> Surface_state {
     const float thickness = held.surface.thickness;
     const auto opened = [&] {
         const float share = safe_div(1.0F, marks.pressed.value);

@@ -565,18 +565,10 @@ static inline auto veil(const float3 color, const float share) -> Pigment { retu
     const material_leaf_face other = beneath > 0U ? upper : lower;
     const auto light = shading::Stacked_light{}.under(bloom(other)).under(half_of(1U - beneath)).under(half_of(beneath)).under(bloom(face) + growth.threads);
     const float4 down(float3(face.covering), face.covered * face.upright);
-    const auto formed = with<&metal_surface_properties::ior,
-        &metal_surface_properties::roughness,
-        &metal_surface_properties::opacity,
-        &metal_surface_properties::thickness,
-        &metal_surface_properties::fuzz,
-        &metal_surface_properties::fuzz_roughness>(shading::lit_through(dielectric_surface(), light),
-        ior,
-        metal::mix(1.0F, face.roughness, (1.0F - face.covered) * growth.bare),
-        occupied,
-        thickness * amount,
-        growth.fuzz.a > down.a ? growth.fuzz : down,
-        0.3F);
+    const auto skin = dielectric_surface(float3(1.0F), metal::mix(1.0F, face.roughness, (1.0F - face.covered) * growth.bare));
+    const auto formed =
+        with<&metal_surface_properties::ior, &metal_surface_properties::opacity, &metal_surface_properties::thickness, &metal_surface_properties::fuzz, &metal_surface_properties::fuzz_roughness>(
+            shading::lit_through(skin, light), ior, occupied, thickness * amount, growth.fuzz.a > down.a ? growth.fuzz : down, 0.3F);
 
     const Dual<2> waved = form.ripple > 0.0F ? undulation(at, float3(form.wavelength), branch(veins.seed, 8U)) * form.ripple : Dual<2>();
     const Dual<2> cupped = (squared(blade.outward) * (waved + form.cup) + net.cushion * form.quilting) * (1.0F - 2.0F * float(beneath)) + net.veins.rise * face.relief;
@@ -593,9 +585,9 @@ static inline auto veil(const float3 color, const float share) -> Pigment { retu
     const float pixel = held.stock.footprint();
     const auto stem = along_arc(place[0], place[1], bend);
     const Leaf_veins twig = vein(stem[1], width + thickening * max(stem[0], 0.0F), pixel).ending(max(-stem[0], stem[0] - length));
-    const auto rind = shading::lit_through(dielectric_surface(), shading::Stacked_light{}.under(leaf.wood.pigment(leaf.mass) * metal::max(twig.rise.value / leaf.thickness, 1.0F)));
-    const auto bark =
-        with<&metal_surface_properties::opacity, &metal_surface_properties::roughness, &metal_surface_properties::thickness>(rind, twig.cover.value, leaf.upper.roughness, twig.rise.value);
+    const auto rind = shading::Stacked_light{}.under(leaf.wood.pigment(leaf.mass) * metal::max(twig.rise.value / leaf.thickness, 1.0F));
+    const auto bark = with<&metal_surface_properties::opacity, &metal_surface_properties::thickness>(
+        shading::lit_through(dielectric_surface(float3(1.0F), leaf.upper.roughness), rind), twig.cover.value, twig.rise.value);
     const Surface_state bare = held.with<&Surface_state::surface>(bark).raised(0.5F * twig.rise);
 
     const uint nodes = Steps<material_shoot_nodes>(length / internode).count;
