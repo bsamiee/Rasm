@@ -6,7 +6,6 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Depth;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Pixels;
@@ -297,13 +296,9 @@ public sealed record MeasuredLighting {
     public required LightingStyle Style { get; init; }
 
     [Description("The light as a lamp in the world of the camera, for a scene whose surfaces return a share of the light that falls on them")]
-    public RelightLamp LampIn(Camera camera, float albedo = 0.18f, Option<Gamut> working = default) {
-        float peak = float.Max(float.Max(Lamp.X, float.Max(Lamp.Y, Lamp.Z)), float.Epsilon);
-        return new(new LampPlace.Toward(Vector3.TransformNormal(Direction, camera.ViewToWorld))) {
-            Color = new Unicolour(working.IfNone(Gamut.StandardRgb).Configuration, ColourSpace.RgbLinear, Lamp.X / peak, Lamp.Y / peak, Lamp.Z / peak),
-            Intensity = peak * float.Pi / albedo, AngularRadius = AngularRadius,
-        };
-    }
+    public EffectLamp LampIn(Camera camera, float albedo = 0.18f, Option<Gamut> working = default)
+        => EffectLamp.Facing(new(Vector3.TransformNormal(Direction, camera.ViewToWorld), 0f),
+            Vector3.Transform(Lamp, working.IfNone(Gamut.StandardRgb).MatrixTo(Gamut.StandardRgb)) * (float.Pi / albedo), AngularRadius);
 
     [Description("Colored lights among the two widest colors of the picture, the one on the side of the light first")]
     public Seq<PaletteColor> Gels(Palette palette)

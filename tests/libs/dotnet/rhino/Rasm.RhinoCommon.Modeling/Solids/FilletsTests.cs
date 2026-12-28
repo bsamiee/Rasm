@@ -19,12 +19,12 @@ public sealed class EdgeFilletTests {
     [InlineData(false)]
     public async Task AnEdgeFilletRefusesUnknownBlendOrRailModes(bool invalidBlend) {
         using Brep box = Brick(8, 6, 4);
-        EdgeFillet fillet = new() {
+        EdgeFillet fillet = new(Map<int, Law>((0, 1d))) {
             Blend = invalidBlend ? (BlendType)int.MaxValue : BlendType.Fillet,
             Rail = invalidBlend ? RailType.RollingBall : (RailType)int.MaxValue,
         };
         Fault<RhinoReason> fault = await Expect.FailReasonAsync(
-            fillet.Run(ModelGrid.Model, new EdgeRadii(box, Map<int, Law>((0, 1d)))), RhinoReason.Unsupported);
+            fillet.Run(ModelGrid.Model, box), RhinoReason.Unsupported);
         Assert.Equal(invalidBlend ? fillet.Blend : fillet.Rail, fault.Subject);
     }
 
@@ -32,8 +32,8 @@ public sealed class EdgeFilletTests {
     public Task ChamferingOneBoxEdgeRemovesATriangularPrism()
         => Gen.Int[10, 20].Select(Gen.Int[2, 4]).SampleAsync(static async (height, setback) => {
             using Brep box = Brick(30, 20, height);
-            EdgeFillet chamfer = new() { Blend = BlendType.Chamfer, Rail = RailType.DistanceFromEdge };
-            using Brep cut = await RhinoHost.RunAsync(chamfer.Single(ModelGrid.Model, new EdgeRadii(box, Map<int, Law>((Upright(box, 0, 0), setback)))));
+            EdgeFillet chamfer = new(Map<int, Law>((Upright(box, 0, 0), setback))) { Blend = BlendType.Chamfer, Rail = RailType.DistanceFromEdge };
+            using Brep cut = await RhinoHost.RunAsync(chamfer.Single(ModelGrid.Model, box));
             double volume = 30d * 20d * height;
             double cutArea = setback * (double.Sqrt(2d) * height + setback);
             Assert.True(cut.IsSolid);
@@ -45,7 +45,7 @@ public sealed class EdgeFilletTests {
     public async Task ARadiusThatSwellsMidwayIsFollowedBetweenTheEndsOfItsEdge() {
         using Brep box = Brick(30, 20, 100);
         Law swelling = new(static along => 1d + 2d * double.Sin(double.Pi * along));
-        using Brep rounded = await RhinoHost.RunAsync(new EdgeFillet().Single(ModelGrid.Model, new EdgeRadii(box, Map((Upright(box, 0, 0), swelling)))));
+        using Brep rounded = await RhinoHost.RunAsync(new EdgeFillet(Map((Upright(box, 0, 0), swelling))).Single(ModelGrid.Model, box));
         Point3d corner = new(0, 0, 50);
         Assert.InRange(rounded.ClosestPoint(corner).DistanceTo(corner), 2.9 * (double.Sqrt(2d) - 1d), 3.1 * (double.Sqrt(2d) - 1d));
     }
@@ -66,7 +66,7 @@ public sealed class FaceFilletTests {
             AllowExtend = extend,
             SecondRadius = extend ? None : Some(2d),
         };
-        FaceFillet fillet = new(FilletProfile.Arc) { TangentChain = true };
+        FaceFillet fillet = new(FilletSection.Arc) { TangentChain = true };
         Fault<RhinoReason> fault = await Expect.FailReasonAsync(fillet.Run(ModelGrid.Model, contact), RhinoReason.Unsupported);
         Assert.Equal((contact, fillet.Section), Assert.IsType<(FilletContact.Faces, FilletSection)>(fault.Subject));
     }

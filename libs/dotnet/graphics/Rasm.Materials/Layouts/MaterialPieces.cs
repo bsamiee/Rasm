@@ -18,7 +18,7 @@ public sealed record LayoutEntry(uint Number, Option<string> Name) {
         => new(uint.Max(1u, Encoding.UTF8.GetBytes(name).Aggregate(0u, static (number, letter) => unchecked((number * 31u) + letter))), name);
 }
 
-[Description("Place of a unit: along its course, course from the level line up, and leaf into the wall")]
+[Description("Place of a unit: along its course, course from the level line up, and leaf into the wall. A voussoir has leaf -1")]
 public readonly record struct LayoutPlace(int Along, int Course, int Leaf = 0);
 
 [Description("Draw of one unit, which decides its lot, its color, its wear and the pack it came out of")]
@@ -75,16 +75,32 @@ public sealed record LayoutRing {
     }
 }
 
-[Description("Opening under an arch, or a ring inlaid in the wall. The units around it are cut to the back of its last ring")]
+[Description("What stands inside a soffit in place of the wall as it runs on")]
+public closed record LayoutFilling {
+    [Description("Opening, with the height of its jambs below the springing. Any height opens a soffit that closes")]
+    public sealed record Opening(UnitsNet.Length Jamb) : LayoutFilling;
+
+    [Description("Courses of the wall laid afresh from the first corner of a soffit that closes and turned by the angle, as brick tumbled in to a rake")]
+    public sealed record Panel(UnitsNet.Angle Turn) : LayoutFilling;
+}
+
+[Description("Opening under an arch, a ring inlaid in the wall, or a panel. The units around it are cut to the back of its last ring")]
 public sealed record LayoutZone(
     [property: Description("Curve of the soffit on the wall, in meters with y up. An open one runs from the left springing to the right")] ArcChain Soffit,
     [property: Description("Rings on the soffit, from the inside out")] params Seq<LayoutRing> Rings) {
-    [Description("Height of the opening below its springing. Omit to leave the wall under the soffit whole. Any height opens a soffit that closes")]
-    public Option<UnitsNet.Length> Jamb { get; init; }
+    [Description("Omit to let the wall run on inside the soffit")]
+    public Option<LayoutFilling> Inside { get; init; }
 
     internal unsafe material_zone Parameters(PinnedMemory pins) {
         ArcChain soffit = Soffit.SignedArea.Exists(static area => area > 0d) ? Soffit.Reversed() : Soffit;
-        (Complex middle, Complex across) = soffit.IsClosed ? (soffit.Start, Complex.One) : ((soffit.Start + soffit.End) / 2d, soffit.End - soffit.Start);
+        (double jamb, Option<double> turn) = Inside.Match(
+            Some: static filling => filling switch {
+                LayoutFilling.Opening { Jamb: var height } => (height.Meters, Option<double>.None),
+                LayoutFilling.Panel { Turn: var angle } => (0d, Some(angle.Radians)),
+            },
+            None: static () => (0d, Option<double>.None));
+        (Complex middle, Complex across) = soffit.IsClosed
+            ? (soffit.Start, Complex.FromPolarCoordinates(1d, turn.IfNone(0d))) : ((soffit.Start + soffit.End) / 2d, soffit.End - soffit.Start);
         material_curve_corner[] curve = [.. soffit.Vertices.Map(vertex => vertex with { Position = (vertex.Position - middle) / across })
             .Map(static vertex => new material_curve_corner { place = new((float)vertex.Position.Real, (float)vertex.Position.Imaginary), bulge = (float)vertex.Bulge })];
         material_ring[] rings = [.. Rings.Map(static ring => ring.Parameters)];
@@ -92,9 +108,30 @@ public sealed record LayoutZone(
             curve = new() { first = pins.Of<material_curve_corner>(curve), count = (uint)curve.Length },
             rings = new() { first = pins.Of<material_ring>(rings), count = (uint)rings.Length },
             place = new((float)middle.Real, (float)middle.Imaginary), span = (float)Complex.Abs(across), turn = (float)across.Phase,
-            jamb = Jamb.Map(static height => (float)height.Meters).IfNone(0f), closed = soffit.IsClosed ? 1u : 0u,
+            jamb = (float)jamb, closed = soffit.IsClosed ? 1u : 0u, panel = turn.IsSome ? 1u : 0u,
         };
     }
+}
+
+[Description("Corner where two walls meet. A quoin is one brick on both faces where the two ends state the same number")]
+public sealed record LayoutCorner(uint Number,
+    [property: Description("Angle between the two walls. Omit for a square corner")] Option<UnitsNet.Angle> Angle = default);
+
+[Description("End of the rows of a wall")]
+public sealed record LayoutEnd {
+    [Description("Omit where the wall stops")]
+    public Option<LayoutCorner> Corner { get; init; }
+
+    [Description("Ending of the bond its rows take there, as squint. Omit for the units they lay first and last")]
+    public Option<LayoutEntry> Ending { get; init; }
+
+    [Description("Begins each course there as the next one of its height and kind: at both ends of the second of two walls that meet, at one end alone for reversed bond")]
+    public bool Returns { get; init; }
+
+    internal material_wall_end Parameters => new() {
+        corner = Corner.Map(static corner => corner.Number).IfNone(0u), angle = (float)Corner.Bind(static corner => corner.Angle).Map(static angle => angle.Radians).IfNone(0d),
+        ending = Ending.Map(static ending => ending.Number).IfNone(0u), returns = Returns ? 1u : 0u,
+    };
 }
 
 [Description("""
@@ -127,6 +164,12 @@ public sealed record LayoutWall {
     [Description("What lies on the level line")]
     public material_landing Up { get; init; }
 
+    public LayoutEnd Left { get; init; } = new();
+    public LayoutEnd Right { get; init; } = new();
+
+    [Description("Fewest pieces a cut is shared over, as three alike in the middle of a pier. Omit for as few as the narrowest piece allows")]
+    public Option<int> CutPieces { get; init; }
+
     [Description("Number of the object the draws of the units start from")]
     public uint Object { get; init; }
 
@@ -141,6 +184,7 @@ public sealed record LayoutWall {
             choices = new() { first = pins.Of<material_unit_choice>(choices), count = (uint)choices.Length },
             edges = new() { first = pins.Of<material_set_corner>(edges), count = (uint)edges.Length },
             zones = new() { first = pins.Of<material_zone>(zones), count = (uint)zones.Length },
+            left = Left.Parameters, right = Right.Parameters, shared = (uint)CutPieces.IfNone(0),
         };
     }
 
@@ -222,7 +266,7 @@ public sealed record MaterialPiece {
     [Description("Middle of the whole unit it came from")]
     public required Complex Middle { get; init; }
 
-    [Description("Direction of the length of that unit, radial for a voussoir")]
+    [Description("Direction of the length of that unit, the longer side of a voussoir")]
     public required Complex Along { get; init; }
 
     [Description("Sides of that unit. Its depth is 0 where the design states none")]

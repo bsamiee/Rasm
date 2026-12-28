@@ -8,10 +8,10 @@ namespace Rasm.Storage.Files;
 [Description("State of a file when it was looked at, to tell whether a later read is still of that file")]
 public sealed record FileStamp(Option<(ulong VolumeId, ulong FileId)> Identity, long Length, DateTime Written) {
     public static IO<FileStamp> Of(FilePath path)
-        => FilePublication.Identity(path, follow: true).Bind(identity => IO.lift(() => {
-            FileInfo file = new(path.To());
-            return new FileStamp(identity, file.Length, file.LastWriteTimeUtc);
-        }));
+        => NativeFiles.Answered(path, (
+            from stream in use(path.OpenRead)
+            from identity in FilePublication.Identity(stream.SafeFileHandle, path)
+            select new FileStamp(identity, RandomAccess.GetLength(stream.SafeFileHandle), File.GetLastWriteTimeUtc(stream.SafeFileHandle))).Bracket());
 
     [Description("Reads the file and fails where it changed since the stamp, before the read or during it")]
     public IO<T> Held<T>(FilePath path, IO<T> read) {

@@ -1,6 +1,8 @@
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.PostEffects;
+using Rasm.Storage.Files;
 using Rhino;
 using Rhino.FileIO;
 using Rhino.Render;
@@ -13,7 +15,19 @@ namespace Rasm.RhinoCommon.Tests.Render.PostEffects;
 
 public sealed class EffectListTests(Fixtures fixtures) {
     [Fact]
-    public async Task ACopiedStackBringsBackTheHostSwitchesAndTheOrderOfItsEffects() {
+    public async Task AnEffectInASavedFrameRejectsEditsBeforeTryingToOpenTheFile() {
+        FilePath path = FilePath.From(await fixtures.PathAsync("missing.rimage")).ThrowIfFail();
+        Guid id = Guid.NewGuid();
+        using FrameFile file = new(path, new System.Drawing.Size(1, 1), [new EffectEntry(id, nameof(EffectEntry), PostEffectType.ToneMapping, On: true, Shown: true, Selected: false)]);
+        EffectListSource source = file;
+        ListEdit edit = new ListEdit.Selected(id);
+
+        Fault<RhinoReason> refusal = await Expect.FailReasonAsync(EffectList.Edit(source, edit), RhinoReason.Unsupported);
+        Assert.Equal((source, edit), refusal.Subject);
+    }
+
+    [Fact]
+    public async Task RestoringACopiedStackRestoresTheHostSwitchesAndEffectOrder() {
         RhinoDoc doc = await DocumentWithEffectsAsync();
         (Seq<EffectEntry> held, (EffectEntry First, EffectEntry Second) pair, Seq<EffectEntry> copied) = await RhinoHost.RunAsync((
             from held in EffectList.Read(doc)
@@ -34,7 +48,7 @@ public sealed class EffectListTests(Fixtures fixtures) {
     }
 
     [Fact]
-    public async Task AnUnknownEffectLeavesTheWholeLiveStackAsItWas() {
+    public async Task AnUnknownEffectAbortsTheWholeLiveStackEdit() {
         RhinoDoc doc = await DocumentWithEffectsAsync();
         Seq<EffectEntry> held = await RhinoHost.RunAsync(EffectList.Read(doc));
         EffectEntry known = held.First(static row => row.Stage is not PostEffectType.ToneMapping);

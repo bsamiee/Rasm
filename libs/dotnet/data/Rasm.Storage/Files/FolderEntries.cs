@@ -16,6 +16,8 @@ internal sealed record SidecarEntry(Revision Revision, Option<int> SchemaVersion
 
     internal BlobMeta Describe(string key) => new(key, ByteCount, Some(Digest), Revision, UpdatedAt, Headers);
 
+    internal FileStamp Stamp => new(FileId, ByteCount, new DateTime(Written, DateTimeKind.Utc));
+
     internal Stored<T> Describe<T>(string key, T value) => new(key, value, Revision, UpdatedAt, ByteCount, SchemaVersion);
 }
 
@@ -26,7 +28,7 @@ internal sealed record Sidecar(SidecarEntry Current, Option<SidecarEntry> Prior)
         Seq<SidecarEntry> matches = Current.Cons(Prior.ToSeq()).Filter(entry => entry.ByteCount == bytes && entry.Written == written);
         return matches.IsEmpty
             ? IO.pure(Option<SidecarEntry>.None)
-            : matches.Find(entry => actualId.IsSome && entry.FileId == actualId)
+            : matches.Find(entry => NativeFiles.Same(entry.FileId, actualId))
                 .Match(
                     Some: static entry => IO.pure(Some(entry)),
                     None: () => matches.Map(static entry => entry.Digest.Kind).Distinct().FoldM(
@@ -77,7 +79,7 @@ internal sealed class FolderEntries(FolderAddress address, IO<Instant> now, Opti
            from confined in IO.lift(() => Address.Confined(meta))
            from found in Recorded(meta)
            from matched in found.Match(Some: sidecar => sidecar.Match(stream, bytes, at.Ticks, fileId), None: static () => IO.pure(Option<SidecarEntry>.None))
-           from entry in matched.Map(static held => IO.pure(held)).IfNone(() => HashedStream(stream, DigestKind.Xxh128).Map(hashed =>
+           from entry in matched.Map(held => IO.pure(held with { FileId = fileId })).IfNone(() => HashedStream(stream, DigestKind.Xxh128).Map(hashed =>
                new SidecarEntry(Revision.Of(hashed.Digest), None, at.ToInstant(), hashed.ByteCount, at.Ticks, hashed.Digest, new BlobHeaders()) { FileId = fileId }))
            select entry;
 
@@ -138,7 +140,7 @@ internal sealed class FolderEntries(FolderAddress address, IO<Instant> now, Opti
     internal IO<bool> Landed(FileReceipt receipt, FilePath destination)
         => Address.Owner switch {
             FolderOwner.Store => IO.lift(Beside(destination, FolderAddress.Meta)).Bind(Recorded).Map(sidecar =>
-                sidecar.Exists(meta => receipt.Revision == Some(meta.Current.Revision) && receipt.FileId == meta.Current.FileId)),
+                sidecar.Exists(meta => receipt.Revision == Some(meta.Current.Revision) && NativeFiles.Same(receipt.FileId, meta.Current.FileId))),
             FolderOwner.Caller => IO.pure(value: true),
         };
 
@@ -167,7 +169,7 @@ internal sealed class FolderEntries(FolderAddress address, IO<Instant> now, Opti
             from tested in IO.lift(Tested(when, prior, target))
             from written in IO.lift(() => File.GetLastWriteTimeUtc(staged.Path).Ticks)
             from fileId in FilePublication.Identity(staged.Path)
-            from valid in IO.lift(Fault.Unless(seal.ForAll(receipt => fileId.IsSome && receipt.FileId == fileId), StorageReason.Corrupt, staged.Path))
+            from valid in IO.lift(Fault.Unless(seal.ForAll(receipt => NativeFiles.Same(receipt.FileId, fileId)), StorageReason.Corrupt, staged.Path))
             from stamp in Now
             let revision = seal.Bind(static receipt => receipt.Revision).IfNone(() => Revised(staged.Digest, stamp))
             let entry = new SidecarEntry(revision, schemaVersion, stamp, staged.ByteCount, written, staged.Digest, headers) { FileId = fileId }
@@ -181,14 +183,18 @@ internal sealed class FolderEntries(FolderAddress address, IO<Instant> now, Opti
                     target,
                     when.Exists(static held => held is Precondition.Absent) ? FileWriteMode.CreateNew : FileWriteMode.Overwrite,
                     durable || seal.IsSome ? Address.Durability : Flushing,
-                    previousSidecar.Match(
-                        Some: kept => Record(meta, kept),
-                        None: () => NativeFiles.OffUi(Unrecorded(meta) | @catch(NativeFiles.Missing, static _ => IO.pure(unit)))),
+                    found.Filter(_ => when.Exists(static held => held is Precondition.Matching)).Match(Some: Unchanged, None: static () => unitIO),
+                    Recorded(meta).Bind(held => held.Exists(latest => latest.Current.Revision == revision)
+                        ? previousSidecar.Match(Some: kept => Record(meta, kept), None: () => NativeFiles.OffUi(Unrecorded(meta)))
+                        : unitIO),
                     Touched(target.Folder, receipt).Bind(_ => accepted?.Invoke(entry) ?? unitIO),
                     receipt)
             from superseded in FilePublication.AfterClaim(found.Filter(held => held.Path != target)
                 .Traverse(held => Deleted(held.Path).Bind(_ => Flushing.Flush(target.Folder))).As(), receipt)
             select entry);
+
+    private static IO<Unit> Unchanged((FilePath Path, SidecarEntry Entry) held)
+        => FileStamp.Of(held.Path).Bind(now => IO.lift(Fault.Unless(now == held.Entry.Stamp, StorageReason.Conflict, held.Path)));
 
     internal IO<bool> Removed(FolderPath folder, IO<Option<(FilePath Path, SidecarEntry Entry)>> current, Option<Precondition> when) {
         return IO.lift(() => Address.Confined(folder)).Bind(_ => FolderLocks.Locked(folder, Address,

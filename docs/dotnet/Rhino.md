@@ -114,6 +114,7 @@ Components are functions, and their parameters and result become ports:
 - Solves supply `Tolerances`, `LengthUnit`, `CultureInfo`, `CancellationToken`, and `IProgress<double>` parameters, which take no input port
 - Functions return `T`, `Fin<T>`, or `IO<T>`. `Reported<T>` adds remarks and warnings to a value, and `Previewed<T>` a drawing on the model
 - `Seq<Fin<T>>` writes the items that succeeded and warns for each that failed, where one failed `Fin<Seq<T>>` writes nothing
+- `Seq<Iteration<T>>` takes every iteration of a solve in one call, as a GPU pass needs. With `KeepsIterations` it holds only those whose inputs changed, so no row reads another
 - Functions stay pure, as a solve reruns after every upstream change. Bakes and document edits are actions a person starts
 - Geometry on an input belongs to the component upstream. Duplicate it before an edit
 - Take the narrowest access the result depends on. With `T` the solver pairs inputs, runs items in parallel, and stops between them on a cancel
