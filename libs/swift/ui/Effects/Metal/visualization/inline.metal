@@ -2,12 +2,12 @@
 
 #include <metal_stdlib>
 
-#include "callable.h"
 #include "graphics/effects/visualization.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/textures.h"
+#include "view.h"
 #include "visualization.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -30,7 +30,7 @@ struct Gauge {
         return Shape_contour::of(rounded_box(0.5F * float2(held.tick_length, held.tick_width), 0.0F), point).turned(frame);
     }
 
-    auto operator()(const Site at) const -> float4 {
+    auto shown(const Site at) const -> float4 {
         const float2 local = at.centered();
         const float2 pixel(at.pixel);
         const float turn = metal::fract(metal::precise::atan2(local.y, local.x) / math_tau - held.start);
@@ -58,10 +58,14 @@ struct Gauge {
     }
 };
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto drawn(const thread shader_radial_gauge& gauge, const Site at) -> float4 { return Gauge{gauge}.shown(at); }
+
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-INSTANTIATE_NAMED_VIEW("radial_gauge", Gauge);
-INSTANTIATE_NAMED_EFFECT("image_radial_gauge", Gauge);
+INSTANTIATE_EFFECT(shader_radial_gauge);
+INSTANTIATE_VIEW(shader_radial_gauge);
 
 [[stitchable]] auto glyph_reveal(const float2 position,
     const SwiftUI::Layer layer,

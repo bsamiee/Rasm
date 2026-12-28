@@ -95,8 +95,10 @@ public import SwiftUI
             return light * SIMD4(light.w, light.w, light.w, 1) * Float(opacity.unit)
         }
         let grown = try grown(from: textures, in: frame, into: &graph)
-        try GeneratedLayer.encode(Self.self, over: source, into: textures.destination, context: frame.context, session: textures.session, graph: &graph) { layer throws(RenderingError) in
-            try Self.painted(pigment(of: grown, in: inks), into: layer)
+        let layer = try graph.effectTexture(like: source, format: .rgba16Float, label: "Effects.Reaction.Ink")
+        let painted = try Self.painted(pigment(of: grown, in: inks), into: layer)
+        try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
+            input, output, _ throws(RenderingError) in try painted + [.plan(ImageComposite.plan([.init(picture: layer)], over: input, into: output))]
         }
     }
 
