@@ -182,7 +182,7 @@ extern "C" rhino_status rhino_snapshots_read(uint32_t document, rhino_rows bytes
         values::receiver_of(bytes));
 }
 
-extern "C" rhino_status rhino_snapshots_write(uint32_t document, const uint8_t* bytes, size_t count) noexcept {
+extern "C" rhino_status rhino_snapshots_write(uint32_t document, const uint8_t* _Nullable bytes, size_t count) noexcept {
     return values::boundary([=] {
         return values::require(count != 0UZ, values::Rhino_error::invalid).and_then([=] { return values::elements_of(bytes, count); }).and_then([document](std::span<const std::uint8_t> held) {
             return with_table(document, [held](CRhinoPlugIn& keeper, CRhinoDoc& doc) {
