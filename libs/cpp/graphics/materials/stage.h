@@ -136,6 +136,11 @@ struct Surface_surroundings {
         return up * tilted.x + (right * turned.x + metal::cross(up, right) * turned.y) * tilted.y;
     }
 
+    [[gnu::always_inline]] auto settled(const Dual<2> depth, const float3 grains) const -> Surface_surroundings {
+        const Dual<2> whole = loose + depth;
+        return with<&Surface_surroundings::loose, &Surface_surroundings::matter>(*this, whole, metal::mix(matter, grains, metal::saturate(safe_div(depth.value, whole.value))));
+    }
+
     auto shape(const float reach) const -> Surface_shape {
         const float scale = metal::clamp(metal::log2(safe_div(reach, finest)) / float(material_shape_octaves), 0.0F, float(material_shape_scales - 1));
         const uint below = metal::min(uint(scale), uint(material_shape_scales - 2));

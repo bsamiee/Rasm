@@ -75,11 +75,8 @@ typedef struct ROLE(substance, 1.0F) material_bed {
     const Particle_bed spread = fines.formed(held, {.diameter = stones.aggregate.packing.grading.diameter(), .standing = dry});
     const Surface_state level = spread.state.with<&Surface_state::constituent>(0U).raised(swell(held.stock, branch(fines.seed, 3U)));
     const Surface_state paved = stones.settled(with<&Particle_bed::state>(spread, level), stones.exposure.recess, stones.exposure.hold);
-    const thread Surface_surroundings& around = paved.surroundings;
     const float free = loose * dry;
-    const Dual<2> lying = around.loose + free;
-    const float3 matter = metal::mix(around.matter, spread.host, safe_div(free, lying.value));
-    return paved.with<&Surface_state::surroundings, &Surface_state::height>(with<&Surface_surroundings::loose, &Surface_surroundings::matter>(around, lying, matter), paved.height - free);
+    return paved.with<&Surface_state::surroundings, &Surface_state::height>(paved.surroundings.settled(free, spread.host), paved.height - free);
 }
 
 #endif

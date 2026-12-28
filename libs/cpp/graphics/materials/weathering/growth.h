@@ -334,11 +334,9 @@ static inline auto stained(const Surface_state held, const material_deposit matt
         seen.laid(coated, matter, body.covered).with<&Surface_state::moisture, &Surface_state::age>(max(held.moisture.field(), soaking * progress * body.covered), metal::min(held.age, opened));
     const auto shed = [&] {
         const Dual<2> fallen = (1.0F - left) * body.covered * remains;
-        const Dual<2> loose = held.surroundings.loose + fallen;
-        const float3 mixed = metal::mix(held.surroundings.matter, float3(matter.dried.color), safe_div(fallen.value, loose.value));
         const auto crumbs = with<&metal_surface_properties::diffuse_roughness>(dielectric_surface(float3(matter.dried.color), 1.0F), 1.0F);
         return grown.replaced(crumbs, -expm1(fallen * -matter.scattering), grown.constituent, matter.porosity)
-            .with<&Surface_state::surroundings, &Surface_state::coat>(with<&Surface_surroundings::loose, &Surface_surroundings::matter>(grown.surroundings, loose, mixed), grown.coat + fallen);
+            .with<&Surface_state::surroundings, &Surface_state::coat>(grown.surroundings.settled(fallen, float3(matter.dried.color)), grown.coat + fallen);
     };
     return remains > 0.0F ? shed() : grown;
 }

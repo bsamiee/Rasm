@@ -1,22 +1,43 @@
 {
     "material_capillary_rise": {
-        "one_brick": { "thickness": 0.215, "suction": 0.001, "water_content": 0.25, "evaporation": 0.6, "season": 0.4, "variety": 0.12 },
-        "rendered_brick": { "base": "one_brick", "evaporation": 0.06 },
-        "cellar_brick": { "base": "one_brick", "thickness": 0.33, "evaporation": 0.1, "season": 0.2 },
-        "molded_brick": { "thickness": 0.5, "suction": 0.0021, "water_content": 0.3, "evaporation": 0.8, "season": 0.35, "variety": 0.12 },
-        "limestone": { "thickness": 0.9, "suction": 0.0008, "water_content": 0.2, "evaporation": 0.3, "season": 0.4, "variety": 0.12 },
-        "adobe": { "thickness": 0.6, "suction": 0.0011, "water_content": 0.3, "evaporation": 1.9, "season": 0.35, "variety": 0.15 }
+        "one_brick": { "thickness": 0.215, "suction": 0.001, "water_content": 0.25, "evaporation": [0.5, 0.1], "open": [1.0, 1.0], "season": 0.4, "variety": 0.12 },
+        "rendered_brick": { "base": "one_brick", "open": [0.1, 0.1] },
+        "plastered_brick": { "base": "one_brick", "thickness": 0.25, "evaporation": [0.1, 0.5], "open": [0.5, 1.0], "variety": 0.25 },
+        "cellar_brick": { "base": "one_brick", "thickness": 0.33, "evaporation": [0.05, 0.05], "season": 0.2 },
+        "molded_brick": { "thickness": 0.5, "suction": 0.0021, "water_content": 0.3, "evaporation": [0.7, 0.1], "open": [1.0, 1.0], "season": 0.35, "variety": 0.12 },
+        "limestone": { "thickness": 0.9, "suction": 0.0008, "water_content": 0.2, "evaporation": [0.25, 0.05], "open": [1.0, 1.0], "season": 0.4, "variety": 0.12 },
+        "adobe": { "thickness": 0.6, "suction": 0.0011, "water_content": 0.3, "evaporation": [0.95, 0.95], "open": [1.0, 1.0], "season": 0.35, "variety": 0.15 }
     },
     "material_deposit": { "salt": { "fresh": { "color": [0.85, 0.85, 0.82], "roughness": 0.9 }, "aged": { "color": [0.72, 0.71, 0.66], "roughness": 0.95 }, "turning": 10.0, "scattering": 60000.0, "porosity": 0.7, "ior": 1.49, "fuzz": 0.2 } },
     "material_rising_damp": {
-        "old_wall": { "wall": "one_brick", "salt": "salt", "years": 80.6, "foot": 1.5, "unevenness": 0.12, "reach": 1.1, "fringe": 0.05, "salinity": 0.06, "solubility": 195.0, "bloom": 0.3, "lifetime": 0.5, "bursting": 6.0, "softening": 0.5, "clinging": 0.0006, "patchiness": 0.8, "patch": 0.14, "seed": 5 },
+        "old_wall": {
+            "wall": "one_brick",
+            "salt": "salt",
+            "years": 80.6,
+            "foot": 1.5,
+            "unevenness": 0.12,
+            "reach": 1.1,
+            "fringe": 0.05,
+            "salinity": 0.06,
+            "solubility": 195.0,
+            "bloom": 0.3,
+            "lifetime": 0.5,
+            "bursting": 4.0,
+            "flake": 0.0005,
+            "softening": 0.5,
+            "clinging": 0.0006,
+            "patchiness": 0.8,
+            "patch": 0.14,
+            "seed": 5
+        },
         "damp_line": { "base": "old_wall", "years": 12.6, "bursting": 0.0, "softening": 0.0 },
         "salted_plinth": { "base": "old_wall", "years": 40.6, "salinity": 0.3, "bloom": 0.6, "lifetime": 3.0, "bursting": 3.0 },
+        "dried_wall": { "synonyms": ["old damp mark", "tide mark"], "base": "old_wall", "wall": "plastered_brick", "dry": 10.0, "foot": 2.5, "unevenness": 0.05, "fringe": 0.015, "salinity": 0.02, "solubility": 360.0, "bloom": 0.25, "lifetime": 40.0, "flake": 0.0003, "seed": 24 },
         "rendered_wall": { "base": "old_wall", "wall": "rendered_brick", "years": 30.6, "foot": 2.5, "fringe": 0.1, "seed": 6 },
-        "cellar": { "base": "old_wall", "wall": "cellar_brick", "years": 60.6, "foot": 2.5, "bloom": 0.9, "lifetime": 40.0, "bursting": 2.0, "clinging": 0.003, "seed": 7 },
-        "church_wall": { "base": "old_wall", "wall": "limestone", "years": 400.6, "foot": 2.5, "reach": 1.8, "salinity": 0.1, "solubility": 876.0, "lifetime": 20.0, "deliquescence": 0.8, "bursting": 3.0, "seed": 8 },
+        "cellar": { "base": "old_wall", "wall": "cellar_brick", "years": 60.6, "foot": 2.5, "bloom": 0.9, "lifetime": 40.0, "bursting": 2.0, "flake": 0.0, "clinging": 0.003, "seed": 7 },
+        "church_wall": { "base": "old_wall", "wall": "limestone", "years": 400.6, "foot": 2.5, "reach": 1.8, "salinity": 0.1, "solubility": 876.0, "lifetime": 20.0, "deliquescence": 0.8, "bursting": 3.0, "flake": 0.001, "seed": 8 },
         "gypsum_veil": { "base": "church_wall", "salinity": 0.3, "solubility": 2.6, "bloom": 0.02, "deliquescence": 0.0, "bursting": 0.5, "clinging": 0.0003, "seed": 9 },
-        "adobe_wall": { "base": "old_wall", "wall": "adobe", "years": 60.6, "fringe": 0.08, "salinity": 0.1, "solubility": 360.0, "bloom": 0.2, "lifetime": 0.3, "soaking": 0.5, "clinging": 0.002, "seed": 10 },
+        "adobe_wall": { "base": "old_wall", "wall": "adobe", "years": 60.6, "fringe": 0.08, "salinity": 0.1, "solubility": 360.0, "bloom": 0.2, "lifetime": 0.3, "flake": 0.0, "soaking": 0.5, "clinging": 0.002, "seed": 10 },
         "lagoon_wall": { "base": "old_wall", "wall": "molded_brick", "years": 30.6, "foot": 2.5, "salinity": 0.5, "solubility": 360.0, "bloom": 0.15, "lifetime": 0.3, "bursting": 4.0, "seed": 11 }
     }
 }

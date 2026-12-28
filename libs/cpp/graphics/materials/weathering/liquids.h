@@ -58,15 +58,14 @@ typedef struct ROLE(wear, 0.1F) material_condensation {
     float coverage PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the free face drops of one size cover, those that touch running together and each size filling the gaps larger ones left")
         USUAL(0.2F, 0.6F);
     float contact PARAMETER(parameter_unit_radian, 0.05F, 1.5F, "Angle a drop meets the face at, small on a clean one") USUAL(0.5F, 1.4F);
-    float unevenness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Deviation of an outline over its radius");
+    float unevenness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far a drop strays from round, the length of the longest over its breadth less one") USUAL(0.0F, 0.4F);
     float ior PARAMETER(parameter_unit_one, 1.0F, 2.0F, "Index of refraction of the liquid, 1.333 for water");
-    float fall PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction drops run in");
-    float runs PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between drops that ran, 0 for none");
+    float runs PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between drops that ran down the face, 0 for none");
     float run_share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of those places where one ran");
     float run_length PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Longest run");
     float regrowth PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Size drops grew to again in the way of one that ran, over the largest, 0 for a bare way") USUAL(0.0F, 0.5F);
     float tail PARAMETER(parameter_unit_one, 1.0F, 10.0F, "Length of the half a running drop trails over the half it leads with") USUAL(1.0F, 3.0F);
-    float meander PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Steepest slope of a run against that direction") USUAL(0.0F, 0.4F);
+    float meander PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Steepest slope of a run against the way it fell") USUAL(0.0F, 0.4F);
     packed_float3 lime COLOR("Color of what the drops leave, linear Rec.709");
     float dried PARAMETER(
         parameter_unit_one, 0.0F, 1.0F, "Share of the time the largest drops take to dry that has passed. A drop dries in the square of its size, so the small ones leave their rings first");
@@ -178,17 +177,27 @@ inline auto material_liquid::operator()(const Surface_state held) const -> Surfa
         Dual<2> rise MEANING("Water standing over the face");
         Dual<2> water MEANING("Share of the face under it");
         Dual<2> ring MEANING("Share under the lime of what dried");
-        Dual<2> near MEANING("Nearness of a drop, 1 from its border inward");
-        Dual<2> pull MEANING("Summed pull of the drops of one size, which joins those that touch");
-        Dual<2> weighed MEANING("Their radii weighed by it");
+        Dual<2> clear MEANING("Meters to the border of the nearest drop, below 0 inside") = INFINITY;
+        float open MEANING("Share of the face that drops too small to draw leave between them") = 1.0F;
         float hidden = 0.0F;
+
+        auto beside(const Drops next) const -> Drops { return {max(rise, next.rise), water + next.water, ring + next.ring, min(clear, next.clear), open * next.open, hidden + next.hidden}; }
     };
 
     struct Runs {
         Drops head;
-        Dual<2> swept;
+        Dual<2> way MEANING("Meters to the border of the way they cleared") = INFINITY;
     };
 
+    struct Joined_drops {
+        Dual<2> pull MEANING("Union of the pulls of drops of one size, which joins those that touch");
+        Dual<2> weighed MEANING("Their radii weighed by it");
+        Dual<2> clear = INFINITY;
+        Boolean_level sieve;
+    };
+
+    constexpr float margin = 1.15F;
+    constexpr float strewn = 0.75F;
     const Surface_location at = held.site;
     const float widest = 0.5F * largest;
     const float cap = 1.0F / metal::tan(contact);
@@ -199,10 +208,12 @@ inline auto material_liquid::operator()(const Surface_state held) const -> Surfa
         const Dual<2> full = inside * base / (sqrt(inside + cap * cap) + cap);
         const Dual<2> area = shape_coverage(sqrt(square) - 1.0F);
         const float standing = left(base.value);
-        return Drops{.rise = full * standing, .water = area * float(standing > 0.0F), .ring = exp(full * (-1.0F / tide)) * area * limed(base.value), .near = area};
+        return Drops{.rise = full * standing, .water = area * float(standing > 0.0F), .ring = exp(full * (-1.0F / tide)) * area * limed(base.value)};
     };
+    const float2 gravity = (surface_axes(at) * float3(held.surroundings.facing.xy, 0.0F)).xy;
+    const float share = run_share * metal::length(gravity);
     const auto trailed = [&] {
-        const auto lanes = repeating(metal::float2x2(float2(2.0F * run_length, 0.0F), float2(0.0F, runs)), held.period, fall);
+        const auto lanes = repeating(metal::float2x2(float2(2.0F * run_length, 0.0F), float2(0.0F, runs)), held.period, metal::precise::atan2(gravity.y, gravity.x));
         const auto place = lanes.inverse * Dual_vector<2, 2>{{{plane_axis(at, float2(1.0F, 0.0F)), plane_axis(at, float2(0.0F, 1.0F))}}};
         const float span = metal::length(lanes.cell[0]);
         const float2 heading = lanes.cell[0] / span;
@@ -210,7 +221,6 @@ inline auto material_liquid::operator()(const Surface_state held) const -> Surfa
         const float lean = metal::dot(heading, lanes.cell[1]);
         const float longest = metal::max(metal::min(run_length, span - widest * (1.0F + tail)), 0.0F);
         const float bend = 0.5F * runs;
-        const float share = run_share * metal::length(held.surroundings.facing.xy);
         return fold(Steps<3U>(), Runs{}, [&](const uint index, const Runs over) {
             const int2 cell = int2(metal::floor(place.value())) + int2(0, int(index) - 1);
             const uint4 words = hashed(int4(lanes.wrapped(cell), 0, 5), seed);
@@ -223,51 +233,60 @@ inline auto material_liquid::operator()(const Surface_state held) const -> Surfa
             const Dual<2> beyond = down - metal::mix(trail + widest * tail, metal::max(span - widest, trail + widest * tail), draw.y);
             const Dual<2> behind = beyond * (beyond.value < 0.0F ? 1.0F / tail : 1.0F);
             const auto ran = [&] {
-                const Drops drop = resting(length_squared(Dual_vector<2, 2>{{{across, behind}}} * (1.0F / widest)), widest);
-                const Dual<2> way = shape_coverage(max(abs(across) - widest, max(beyond, -beyond - trail)));
-                return Runs{{.rise = max(over.head.rise, drop.rise), .water = max(over.head.water, drop.water), .ring = max(over.head.ring, drop.ring)}, max(over.swept, max(drop.near, way))};
+                const Dual<2> square = length_squared(Dual_vector<2, 2>{{{across, behind}}} * (1.0F / widest));
+                return Runs{over.head.beside(with<&Drops::clear>(resting(square, widest), (sqrt(square) - 1.0F) * widest)), min(over.way, max(abs(across) - widest, max(beyond, -beyond - trail)))};
             };
             return draw.w < share ? ran() : over;
         });
     };
-    const Runs ran = runs > 0.0F && run_length > 0.0F ? trailed() : Runs{};
+    const Runs ran = metal::min3(runs, run_length, share) > 0.0F ? trailed() : Runs{};
 
-    const float margin = 1.15F + farthest_deviation * unevenness;
-    const float border = 1.0F - 1.0F / (margin * margin);
-    const auto strayed = Dual_vector<2, 2>::made([&](const int lane) {
-        return unevenness > 0.0F ? rough(at, largest, brownian, branch(branch(seed, 1U), uint(lane))).without_unresolved_variance() * (unevenness / margin) : Dual<2>();
-    });
+    const metal::float2x2 pixels = inverted(metal::float2x2(at.dx.xy, at.dy.xy));
     const float steepness = -metal::log(metal::cos(contact)) * (1.0F + cap * cap) - 0.5F;
-    const float crowd = -metal::log(metal::max(1.0F - coverage, FLT_EPSILON)) * margin * margin * float(grades);
-    const auto grown = [&](const Drops over, const Boolean_element<2> place) {
-        const Dual<2> pull = squared(max(1.0F - length_squared(place.local + strayed), 0.0F));
-        return with<&Drops::pull, &Drops::weighed>(over, over.pull + pull, over.weighed + pull * (place.radius / margin));
-    };
-    const auto settled = [&](const Drops over, const Drops drawn, const Boolean_level sieve) {
-        const float base = sieve.radius / margin;
-        const Dual<2> blocked = sieve.size * M_SQRT1_2_F < regrowth * largest * margin ? over.near : max(over.near, ran.swept);
-        const Dual<2> open = 1.0F - blocked;
-        const Dual<2> pull = drawn.pull * open;
-        const Drops found = pull.value > 0.0F ? resting((1.0F - sqrt(min(pull, 1.0F))) * (margin * margin), drawn.weighed / drawn.pull) : Drops{};
-        const float standing = left(base);
-        const float lost = coverage * (1.0F - sieve.seen) * open.value;
-        const float foot = metal::min(2.0F * tide * cap / base, 1.0F);
-        return Drops{
-            .rise = max(over.rise, found.rise * sieve.seen),
-            .water = over.water + found.water * sieve.seen + lost * float(standing > 0.0F),
-            .ring = over.ring + found.ring * sieve.seen + lost * foot * limed(base),
-            .near = over.near + (1.0F - over.near) * (saturate(pull * (1.0F / (border * border))) * sieve.seen + coverage * (1.0F - sieve.seen)),
-            .hidden = over.hidden + coverage * sieve.hidden() * steepness * standing * open.value
+    const Drops wet = fold(Steps<material_condensation_grades>(coverage > 0.0F ? grades : 0U), ran.head, [&](const uint grade, const Drops over) {
+        const float size = metal::ldexp(largest * margin, -int(grade));
+        const Dual<2> room = size < regrowth * largest * margin ? over.clear : min(over.clear, ran.way);
+        const auto grown = [&](const Joined_drops drawn, const Boolean_element<2> place) {
+            const float2 middle = pixels * (place.local.value() * place.radius);
+            const float radius = metal::min(place.radius, margin * (room.value - metal::dot(room.slope, middle)));
+            const auto joined = [&] {
+                const auto lying = rotation(math_tau * place.draw.z) * place.local * (place.radius / radius);
+                const Dual<2> square = squared(lying[0]) + squared(lying[1] * (1.0F + unevenness * place.draw.y));
+                const Dual<2> pulled = squared(max(1.0F - square, 0.0F)) * (1.0F - drawn.pull);
+                return with<&Joined_drops::pull, &Joined_drops::weighed, &Joined_drops::clear>(
+                    drawn, drawn.pull + pulled, drawn.weighed + pulled * (radius / margin), min(drawn.clear, (sqrt(square) - 1.0F / margin) * radius));
+            };
+            return radius > 0.0F ? joined() : drawn;
         };
-    };
-    const Drops still = boolean_fold<2>(Boolean_model{.share = crowd, .size = largest * margin, .least = 0.5F, .levels = grades}, at, branch(seed, 3U), Drops{}, grown, settled);
+        const Joined_drops drawn = boolean_fold<2>(Boolean_model{.share = coverage * margin * margin, .size = size, .least = 0.5F, .stray = 2.0F, .staggered = true, .scatter = strewn},
+            at,
+            branch(seed, 3U + grade),
+            Joined_drops{},
+            grown,
+            [](const Joined_drops, const Joined_drops laid, const Boolean_level sieve) { return with<&Joined_drops::sieve>(laid, sieve); });
+        const float seen = drawn.sieve.seen;
+        const float base = drawn.sieve.radius / margin;
+        const float standing = left(base);
+        const float covering = coverage * over.open * (1.0F - shape_coverage(room).value);
+        const float lost = covering * (1.0F - seen);
+        const Drops found = drawn.pull.value > 0.0F ? resting((1.0F - sqrt(drawn.pull)) * (margin * margin), drawn.weighed / drawn.pull) : Drops{};
+        return over.beside(
+            {found.rise * seen,
+                found.water * seen + lost * float(standing > 0.0F),
+                found.ring * seen + lost * metal::min(2.0F * tide * cap / base, 1.0F) * limed(base),
+                drawn.clear,
+                1.0F - coverage * (1.0F - seen),
+                covering * drawn.sieve.hidden() * steepness * standing});
+    });
 
-    const Dual<2> rise = max(ran.head.rise, still.rise);
-    const Dual<2> water = min(ran.head.water + still.water, 1.0F);
-    const Dual<2> ring = min(ran.head.ring + still.ring, 1.0F);
-    const Dual<2> beaded = at.hidden(2.0F * still.hidden);
+    const Dual<2> water = min(wet.water, 1.0F);
+    const Dual<2> ring = min(wet.ring, 1.0F);
+    const Dual<2> beaded = at.hidden(2.0F * wet.hidden);
     const Surface_state damp = held.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::moisture>(
-        phase_mixed(held.surface, overlaid(held.surface, float3(1.0F), ior, 0.0F, rise.value), water.value), held.height + beaded, held.coat + rise + beaded, max(held.moisture.field(), water));
+        phase_mixed(held.surface, overlaid(held.surface, float3(1.0F), ior, 0.0F, wet.rise.value), water.value),
+        held.height + beaded,
+        held.coat + wet.rise + beaded,
+        max(held.moisture.field(), water));
     const auto spotted = [&] {
         return damp.replaced(with<&metal_surface_properties::diffuse_roughness>(dielectric_surface(float3(lime), 1.0F), 1.0F), ring, held.constituent)
             .raised(ring * crust)

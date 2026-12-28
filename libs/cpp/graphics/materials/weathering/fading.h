@@ -14,7 +14,11 @@ typedef struct ROLE(wear, 0.3F) material_fading {
         10.0F,
         "Light that reaches the place over open daylight, 30000 lux for 3000 hours a year: 1 outdoors, 0.17 beside a window, 0.017 on an office wall, 0.0017 in a gallery") USUAL(0.001F, 1.0F);
     float filtered PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the ultraviolet kept from it, near half by window glass and all by a museum's filter");
-    float lightfastness PARAMETER(parameter_unit_one, 0.0F, 12.0F, "Blue Wool class of the color. 1 pales in a day of open daylight, 4 in two weeks and 8 in a year or more") USUAL(1.0F, 8.0F);
+    packed_float3 lightfastness PARAMETER(parameter_unit_one,
+        0.0F,
+        12.0F,
+        "Blue Wool class of what takes up red, green and blue light, as the cyan, magenta and yellow of a print do. 1 pales in a day of open daylight, 4 in two weeks and 8 in a year or more")
+        USUAL(1.0F, 8.0F);
     float hidden PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that time something hung or stood before the face. A field paints its outline");
     float chalking PARAMETER(parameter_unit_year, 0.0F, 1000.0F, "Time in open daylight after which the binder at the face has perished and left it matte, 0 for one that lasts") USUAL(0.0F, 20.0F);
     float sun PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light that comes straight from the sun, the rest from open sky") USUAL(0.0F, 0.8F);
@@ -59,13 +63,14 @@ static inline float material_fading_dose(const float lightfastness, const float 
 [[gnu::always_inline]] inline auto material_fading::operator()(const Surface_state held) const -> Surface_state {
     constexpr float daylight_year = 90.0F;
     constexpr float noticed = 0.04F;
-    const float light =
-        metal::min(years, held.age) * brightness * (1.0F - hidden) * daylight(held, sun, lean, heading) * uneven(held.stock, reach, unevenness, seed).value;
+    constexpr float behind_glass = 1.585F;
+    const float light = metal::min(years, held.age) * brightness * (1.0F - hidden) * daylight(held, sun, lean, heading) * uneven(held.stock, reach, unevenness, seed).value;
     const float crown = metal::saturate(held.shape(crest).convexity.x * crest);
-    const float lost = light * daylight_year * noticed / material_fading_dose(lightfastness, filtered) + rubbing * crown;
-    const float perished = -expm1(-safe_div(light * (1.0F - filtered), chalking));
+    const auto kept = [&](const float lasting) { return metal::exp(-light * daylight_year * noticed / material_fading_dose(lasting, filtered) - rubbing * crown); };
+    const float3 left(kept(lightfastness.x), kept(lightfastness.y), kept(lightfastness.z));
+    const float perished = -expm1(-safe_div(light * metal::powr(1.0F - filtered, behind_glass), chalking));
     const Band_spectrum bare = Pigment::from(float3(undyed)).absorption;
-    const Surface_state faded = redyed(held, [&](const Band_spectrum own) { return mix(bare, own, metal::exp(-lost)); });
+    const Surface_state faded = redyed(held, [&](const Band_spectrum own) { return bare + (own - bare) * Band_spectrum(left.zzzy, left.yyxx); });
     const auto matte = with<&metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness, &metal_surface_properties::coat_roughness>(
         faded.surface, metal::mix(faded.surface.roughness, 1.0F, perished), metal::mix(faded.surface.diffuse_roughness, 1.0F, perished), metal::mix(faded.surface.coat_roughness, 1.0F, perished));
     return faded.with<&Surface_state::surface>(matte);

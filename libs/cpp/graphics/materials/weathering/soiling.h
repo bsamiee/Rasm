@@ -14,6 +14,12 @@ typedef struct ROLE(wear, 0.3F) material_dust {
         100000.0F,
         "Dust that settles in a day on a level face open to the sky or the ceiling: 3 in a quiet room, 50 in a lived-in house, over 350 beside a works") USUAL(1.0F, 400.0F);
     float years PARAMETER(parameter_unit_year, 0.0F, 1000.0F, "Time since the face was last cleaned") USUAL(0.01F, 10.0F);
+    float rains PARAMETER(parameter_unit_one, 0.0F, 366.0F, "Days of rain in a year") USUAL(0.0F, 180.0F);
+    float washed PARAMETER(parameter_unit_one,
+        0.0F,
+        1.0F,
+        "Share of the layer one such day takes off a face its rain reaches, each millimeter leaving about half: 0.98 for 5.5 mm and 0 under shelter. A field shows where rain blew in");
+    float blown PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Times a year the wind takes as much as lies there, 0 indoors and near 70 on an open roof") USUAL(0.0F, 70.0F);
     float covering PARAMETER(parameter_unit_square_meter_per_kilogram, 0.0F, 10000.0F, "Shadow a kilogram of it casts, the finer the more: 40 for city grit and 100 for house dust")
         USUAL(20.0F, 200.0F);
     float density PARAMETER(parameter_unit_kilogram_per_cubic_meter, 1.0F, 10000.0F, "Weight of the settled layer with the air between its grains") USUAL(100.0F, 1000.0F);
@@ -77,6 +83,7 @@ typedef struct ROLE(wear, 0.1F) material_fingerprints {
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
@@ -95,7 +102,9 @@ typedef struct ROLE(wear, 0.1F) material_fingerprints {
     const float facing = metal::saturate(metal::dot(slope_normal(slope), above));
     const float settled = metal::mix(1.0F, facing * around.visibility.value * held.local_visibility, settling);
     const float kept = gathering * metal::saturate(metal::max(-convexity.y, 0.0F) * reach + metal::exp(safe_div(metal::min(held.edge.value, 0.0F), reach, -INFINITY)));
-    const float load = fall * kilograms_a_year * metal::min(years, held.age) * settled * metal::exp(kept) * uneven(held.site, cloud, clouding, branch(seed, 1U)).value;
+    const float elapsed = metal::min(years, held.age);
+    const float taken = rains * (1.0F - metal::pow(1.0F - washed, around.rain)) + blown;
+    const float load = fall * kilograms_a_year * elapsed * exprel(-taken * elapsed) * settled * metal::exp(kept) * uneven(held.site, cloud, clouding, branch(seed, 1U)).value;
     const Dual<2> depth = max(load / density - around.worn, 0.0F);
     const float shadow = depth.value * density * covering;
     const auto speck = [&](const float clear, const Boolean_element<2> place) {
@@ -110,11 +119,9 @@ typedef struct ROLE(wear, 0.1F) material_fingerprints {
         [](const float clear, const float drawn_clear, const Boolean_level sieve) { return clear * metal::mix(metal::exp(-M_LN2_F * sieve.share), drawn_clear, sieve.seen); });
     const Strand_contact hairs = lint.contact<4U * material_strand_visits>(straight_guide(held.site, 0.0F, held.period));
     const float open = metal::exp(-shadow * (1.0F - specks)) * bare * hairs.clear;
-    const Dual<2> loose = around.loose + depth;
-    const float3 matter = safe_div(around.matter * around.loose.value + float3(color) * depth.value, float3(loose.value), around.matter);
     return held.replaced(with<&metal_surface_properties::diffuse_roughness>(dielectric_surface(float3(color), 1.0F), 1.0F), 1.0F - open, held.constituent, 1.0F - metal::min(density / mineral, 1.0F))
         .with<&Surface_state::surroundings, &Surface_state::coat, &Surface_state::deposit>(
-            with<&Surface_surroundings::loose, &Surface_surroundings::matter>(around, loose, matter), held.coat + depth + hairs.height, metal::max(held.deposit, 1.0F - open));
+            around.settled(depth, float3(color)), held.coat + depth + hairs.height, metal::max(held.deposit, 1.0F - open));
 }
 
 // --- [WIPING]
@@ -134,7 +141,7 @@ typedef struct ROLE(wear, 0.1F) material_fingerprints {
         const Dual<2> beyond = abs(path(held.site)).without_unresolved_variance() - 0.5F * width;
         const float crest = metal::sqrt(held.surroundings.loose.value * 0.5F * width * (1.0F - left) * heaped * repose);
         const Dual<2> ridge = max(crest - abs(beyond - crest / repose) * repose, 0.0F);
-        return held.with<&Surface_state::surroundings, &Surface_state::coat>(with<&Surface_surroundings::loose>(held.surroundings, held.surroundings.loose + ridge), held.coat + ridge);
+        return held.with<&Surface_state::surroundings, &Surface_state::coat>(held.surroundings.settled(ridge, held.surroundings.matter), held.coat + ridge);
     };
     return path.stated() && heaped > 0.0F ? heaped_beside() : held;
 }
