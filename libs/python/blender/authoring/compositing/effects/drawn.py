@@ -160,7 +160,7 @@ class _Stored(msgspec.Struct, frozen=True, kw_only=True):
 
         def reloaded(_path: Path) -> NDArray[numpy.float32]:
             folders = ((image, Path(bpy.path.abspath(image.filepath, library=image.library)).parent) for image in bpy.data.images if image.source == "SEQUENCE")
-            seq.iter(bpy.types.Image.reload)(image for image, folder in folders if folder == self.path.parent)
+            seq.iter(lambda image: image.reload())(image for image, folder in folders if folder == self.path.parent)
             return picture
 
         return emitted(self.path, (part,)).map(reloaded)

@@ -41,6 +41,6 @@ def test_blender_shows_the_file_of_a_frame_and_the_entering_picture_without_one(
     folder.mkdir()
     file = OpenImageIO.ImageBuf(numpy.full((8, 12, 4), stored, dtype=numpy.float32))
     assert file.write(str(folder / "0003.exr")), file.geterror()
-    seq.iter(bpy.types.Image.reload)(image for image in bpy.data.images if image.source == "SEQUENCE")
+    seq.iter(lambda image: image.reload())(image for image in bpy.data.images if image.source == "SEQUENCE")
     assert_shown(3, stored)
     assert_shown(4, wall)
