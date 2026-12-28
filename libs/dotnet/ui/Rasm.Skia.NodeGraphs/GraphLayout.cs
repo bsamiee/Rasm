@@ -93,7 +93,7 @@ public sealed class GraphLayoutSession : IDisposable {
     private Option<((Graph Graph, GraphLayout Layout, Vector2 Facing) Asked, PlacedGraph Shown)> _held;
     private Option<CancellationTokenSource> _work;
     private Option<Error> _failure;
-    private Task _worker = Task.CompletedTask;
+    private readonly ConcurrentExclusiveSchedulerPair _workers = new(TaskScheduler.Default, maxConcurrencyLevel: 1);
     private bool _disposed;
 
     [Description("Whether a layout is on its way, and why the last one failed. It changes when one arrives, which is the time to draw again")]
@@ -108,7 +108,7 @@ public sealed class GraphLayoutSession : IDisposable {
                 CancellationTokenSource source = new();
                 _work.Iter(static work => work.Cancel());
                 (_work, _failure) = (source, None);
-                _worker = SolvedAsync(_worker, asked, source);
+                _ = Task.Factory.StartNew(() => Solve(asked, source), CancellationToken.None, TaskCreationOptions.DenyChildAttach, _workers.ExclusiveScheduler);
             }
 
             _held = (asked, shown);
@@ -116,9 +116,8 @@ public sealed class GraphLayoutSession : IDisposable {
         }
     }
 
-    private async Task SolvedAsync(Task earlier, (Graph Graph, GraphLayout Layout, Vector2 Facing) asked, CancellationTokenSource source) {
-        await earlier.ConfigureAwait(false);
-        Fin<PlacedGraph> solved = await Task.Run(() => Try.lift(() => new PlacedGraph(asked.Graph, asked.Layout, asked.Facing, source.Token)).Run(), CancellationToken.None).ConfigureAwait(false);
+    private void Solve((Graph Graph, GraphLayout Layout, Vector2 Facing) asked, CancellationTokenSource source) {
+        Fin<PlacedGraph> solved = Try.lift(() => new PlacedGraph(asked.Graph, asked.Layout, asked.Facing, source.Token)).Run();
         bool wanted;
         lock (_gate) {
             wanted = _work.Exists(work => ReferenceEquals(work, source));
@@ -137,6 +136,7 @@ public sealed class GraphLayoutSession : IDisposable {
     public void Dispose() {
         lock (_gate) {
             _disposed = true;
+            _workers.Complete();
             _work.Iter(static work => work.Cancel());
             _work = None;
         }
@@ -189,10 +189,10 @@ internal sealed class NodePlacement(Graph graph, GraphLayout layout, HashMap<Key
             .Map(key => (key, BoxOf(following, key), placed.ContainsKey(key), tiered ? Some(Axis.Cross) : None)).Strict(), Gap, token);
 
         Vector2 Drift(Key key) {
-            Seq<Key> neighbors = graph.ConnectedTo(key).Map(wire => wire.From.Node == key ? wire.To.Node : wire.From.Node)
-                .Filter(other => other != key && solved.ContainsKey(other)).Distinct().Strict();
-            return neighbors.Count < 2 || !neighbors.ForAll(placed.ContainsKey) ? Vector2.Zero
-                : neighbors.Fold(Vector2.Zero, (sum, other) => sum + placed[other] - solved[other]) / neighbors.Count;
+            Seq<(Key Key, Vector2 At)> neighbors = graph.ConnectedTo(key).Map(wire => wire.From.Node == key ? wire.To.Node : wire.From.Node)
+                .Filter(other => other != key).Distinct().Choose(other => solved.Find(other).Map(at => (other, at))).Strict();
+            return neighbors.Count < 2 ? Vector2.Zero : neighbors.Traverse(other => placed.Find(other.Key).Map(at => at - other.At)).As()
+                .Map(shifts => shifts.Fold(Vector2.Zero, static (sum, shift) => sum + shift) / neighbors.Count).IfNone(Vector2.Zero);
         }
     }
 
