@@ -88,7 +88,6 @@
             "chips": { "length": 0.05, "length_spread": 0.3, "width": 0.008, "width_spread": 0.3, "depth": 4e-5, "curvature_spread": 4.0, "orientation_spread": 3.1416, "density": 3.0, "taper": 0.02, "effaced": 1.0, "seed": 3 },
             "fiber": "carbon_filament",
             "color": [0.035, 0.036, 0.038],
-            "thickness": 0.00012,
             "tilt": 0.02,
             "shade": 0.25,
             "tow_pitch": 0.00014,
@@ -99,83 +98,197 @@
             "chips": { "length": 0.05, "length_spread": 0.1, "width": 0.0009, "width_spread": 0.6, "depth": 3e-5, "curvature_spread": 22.0, "orientation_spread": 3.1416, "density": 4.0, "density_spread": 0.7, "taper": 0.04, "effaced": 0.7, "seed": 9 },
             "fiber": "e_glass",
             "color": [0.88, 0.9, 0.88],
-            "thickness": 5e-5,
             "tilt": 0.03,
             "shade": 0.04
         }
     },
     "material_honeycomb": {
-        "aramid_paper": { "source": "HexWeb HRH-10 at 48 kg/m3. The wall follows from that density at 1000 kg/m3 of paper and phenolic", "cell": 0.0048, "wall": 8.6e-5, "color": [0.42, 0.25, 0.09], "roughness": 0.55, "dimpling": 9e-6 },
-        "aluminum_foil": { "source": "5052 foil of 0.0015 inch in cells of 1/4 inch", "cell": 0.00635, "wall": 3.8e-5, "color": [0.91, 0.92, 0.92], "metalness": 1.0, "roughness": 0.28, "dimpling": 1.2e-5 }
+        "aramid_paper": { "source": "HexWeb HRH-10 at 48 kg/m3. The wall follows from that density at 1000 kg/m3 of paper and phenolic", "cell": 0.0048, "wall": 8.6e-5, "color": [0.42, 0.25, 0.09], "roughness": 0.55, "dimpling": 9e-6, "fillet": 0.0008 },
+        "aluminum_foil": { "source": "5052 foil of 0.0015 inch in cells of 1/4 inch", "cell": 0.00635, "wall": 3.8e-5, "color": [0.91, 0.92, 0.92], "metalness": 1.0, "roughness": 0.28, "dimpling": 1.2e-5, "fillet": 0.0006 }
+    },
+    "material_marks": { "resin_pinholes": { "share": 4e-5, "size": 0.0003, "least": 0.35, "depth": 0.6, "spread": 0.3, "easing": 0.6, "seed": 6 } },
+    "material_packing": {
+        "laminate_voids": {
+            "grading": {
+                "sieves": [
+                    { "opening": 0.00024, "passing": 1.0 },
+                    { "opening": 7.2e-5, "passing": 0.0 }
+                ],
+                "finest": 7.2e-5
+            },
+            "shape": "bubble",
+            "volume": 0.004,
+            "seed": 1
+        }
     },
     "material_composite": {
         "twill_carbon": {
-            "layup": { "plies": [{ "thickness": 0.000216 }, { "thickness": 0.000216, "turn": 0.7854 }], "count": 2, "repeats": 3, "mirrored": 1, "interleaf": 1.5e-5 },
+            "layup": {
+                "plies": [
+                    { "name": "straight", "thickness": 0.000216 },
+                    { "name": "bias", "thickness": 0.000216, "turn": 0.7854 }
+                ],
+                "repeats": 3,
+                "symmetry": "even",
+                "waves": { "amplitude": 8e-6, "wavelength": 0.012, "finest": 0.006, "hurst": 1.0, "ductility": 1.0 },
+                "adhesive": { "color": [0.008, 0.008, 0.009], "roughness": 0.5, "ior": 1.55 },
+                "bond": 1.5e-5,
+                "seed": 1
+            },
             "cloth": "carbon_twill",
             "resin": "laminating_epoxy",
             "fiber_volume": 0.53,
-            "backing": [0.008, 0.008, 0.009],
             "cover": 0.00015,
             "unevenness": 0.12,
             "reach": 0.03,
             "shrinkage": 0.03,
             "roughness": 0.05,
-            "cut_roughness": 0.5,
-            "pinholes": 0.006,
-            "pinhole_size": 0.0003,
-            "voids": 0.004,
-            "void_size": 0.00024,
-            "seed": 1,
-            "finish": "lacquer"
+            "pinholes": "resin_pinholes",
+            "air": "laminate_voids"
         },
-        "plain_carbon": { "base": "twill_carbon", "layup": { "plies": [{ "thickness": 0.00021 }], "count": 1, "repeats": 5 }, "cloth": "carbon_plain", "cover": 4e-5, "unevenness": 0.3, "shrinkage": 0.05, "roughness": 0.14, "pinholes": 0.03, "voids": 0.008, "finish": { "film": { "thickness": 0.0 } }, "seed": 2 },
-        "spread_tow_carbon": { "base": "plain_carbon", "layup": { "plies": [{ "thickness": 8e-5 }], "count": 1, "repeats": 6 }, "cloth": "carbon_spread_tow", "fiber_volume": 0.6, "cover": 0.0002, "unevenness": 0.08, "roughness": 0.05, "pinholes": 0.0, "voids": 0.002, "seed": 3 },
-        "unidirectional_carbon": { "base": "plain_carbon", "layup": { "plies": [{ "thickness": 0.0003 }, { "thickness": 0.0003, "turn": 1.5708 }], "count": 2, "repeats": 2, "mirrored": 1 }, "cloth": "carbon_unidirectional", "fiber_volume": 0.57, "cover": 5e-5, "roughness": 0.2, "pinholes": 0.01, "seed": 4 },
+        "plain_carbon": {
+            "base": "twill_carbon",
+            "layup": { "plies": [{ "name": "straight", "thickness": 0.00021, "count": 5 }], "repeats": 1, "symmetry": "none", "seed": 2 },
+            "cloth": "carbon_plain",
+            "cover": 4e-5,
+            "unevenness": 0.3,
+            "shrinkage": 0.05,
+            "roughness": 0.14,
+            "pinholes": { "share": 0.00019 },
+            "air": { "volume": 0.008, "seed": 2 }
+        },
+        "spread_tow_carbon": {
+            "base": "plain_carbon",
+            "layup": { "plies": [{ "name": "straight", "thickness": 8e-5, "count": 6 }], "seed": 3 },
+            "cloth": "carbon_spread_tow",
+            "fiber_volume": 0.6,
+            "cover": 0.0002,
+            "unevenness": 0.08,
+            "roughness": 0.05,
+            "pinholes": { "share": 0.0 },
+            "air": { "volume": 0.002, "seed": 3 }
+        },
+        "unidirectional_carbon": {
+            "base": "plain_carbon",
+            "layup": { "plies": [{ "name": "straight", "thickness": 0.0003, "count": 2, "crossing": 1.5708 }], "repeats": 2, "symmetry": "even", "seed": 4 },
+            "cloth": "carbon_unidirectional",
+            "fiber_volume": 0.57,
+            "cover": 5e-5,
+            "roughness": 0.2,
+            "pinholes": { "share": 1.1e-5 },
+            "air": { "seed": 4 }
+        },
         "starved_satin_carbon": {
             "base": "plain_carbon",
-            "layup": { "plies": [{ "thickness": 0.00034 }], "count": 1, "repeats": 4 },
+            "layup": { "plies": [{ "name": "straight", "thickness": 0.00034, "count": 4 }], "seed": 5 },
             "cloth": "carbon_satin",
             "fiber_volume": 0.62,
             "cover": 2e-5,
             "unevenness": 1.6,
             "reach": 0.018,
             "roughness": 0.24,
-            "pinholes": 0.12,
-            "pinhole_size": 0.00045,
-            "voids": 0.03,
-            "void_size": 0.0004,
-            "seed": 5
+            "pinholes": { "share": 0.0064, "size": 0.00045 },
+            "air": {
+                "grading": {
+                    "sieves": [
+                        { "opening": 0.0004, "passing": 1.0 },
+                        { "opening": 0.00012, "passing": 0.0 }
+                    ],
+                    "finest": 0.00012
+                },
+                "volume": 0.03,
+                "seed": 5
+            }
         },
-        "forged_carbon": { "base": "twill_carbon", "layup": { "plies": [{ "reinforcement": "chopped", "thickness": 0.0036 }], "count": 1, "repeats": 1, "mirrored": 0 }, "chopped": "forged", "fiber_volume": 0.545, "cover": 5e-5, "pinholes": 0.02, "voids": 0.006, "void_size": 0.00028, "seed": 6 },
-        "twill_aramid": { "base": "plain_carbon", "layup": { "plies": [{ "thickness": 0.000226 }], "count": 1, "repeats": 5 }, "cloth": "aramid_twill", "fiber_volume": 0.52, "backing": [0.3, 0.17, 0.02], "cover": 0.00012, "unevenness": 0.25, "roughness": 0.08, "seed": 7 },
-        "carbon_aramid": { "base": "twill_aramid", "layup": { "plies": [{ "thickness": 0.000216 }] }, "cloth": "carbon_aramid_twill", "backing": [0.05, 0.035, 0.012], "seed": 8 },
+        "forged_carbon": {
+            "source": "24 to 38 chips through 3.6 mm, HexMC, taken at 30",
+            "base": "twill_carbon",
+            "layup": { "plies": [{ "name": "chips", "body": "mat", "thickness": 0.00012, "count": 30 }], "repeats": 1, "symmetry": "none", "waves": { "amplitude": 6e-5, "wavelength": 0.02, "finest": 0.008 }, "bond": 2e-6, "seed": 6 },
+            "chopped": "forged",
+            "fiber_volume": 0.545,
+            "cover": 5e-5,
+            "pinholes": { "share": 8e-6 },
+            "air": {
+                "grading": {
+                    "sieves": [
+                        { "opening": 0.00028, "passing": 1.0 },
+                        { "opening": 8.4e-5, "passing": 0.0 }
+                    ],
+                    "finest": 8.4e-5
+                },
+                "volume": 0.006,
+                "seed": 6
+            }
+        },
+        "twill_aramid": {
+            "base": "plain_carbon",
+            "layup": { "plies": [{ "name": "straight", "thickness": 0.000226, "count": 5 }], "adhesive": { "color": [0.3, 0.17, 0.02] }, "seed": 7 },
+            "cloth": "aramid_twill",
+            "fiber_volume": 0.52,
+            "cover": 0.00012,
+            "unevenness": 0.25,
+            "roughness": 0.08,
+            "pinholes": { "share": 0.00034 },
+            "air": { "seed": 7 }
+        },
+        "carbon_aramid": { "base": "twill_aramid", "layup": { "plies": [{ "name": "straight", "thickness": 0.000216 }], "adhesive": { "color": [0.05, 0.035, 0.012] }, "seed": 8 }, "cloth": "carbon_aramid_twill", "air": { "seed": 8 } },
         "glass_mat": {
-            "layup": { "plies": [{ "reinforcement": "chopped", "thickness": 0.00115 }], "count": 1, "repeats": 4, "interleaf": 0.0001 },
+            "source": "Four mats of 1.15 mm at 15 % fiber, each 23 strands of 0.05 mm deep",
+            "layup": { "plies": [{ "name": "mat", "body": "mat", "thickness": 5e-5, "count": 23 }], "repeats": 4, "waves": { "amplitude": 0.00015, "wavelength": 0.018, "finest": 0.006, "hurst": 1.0, "ductility": 1.0 }, "adhesive": { "color": [0.42, 0.47, 0.39], "roughness": 0.6, "ior": 1.555 }, "seed": 9 },
             "chopped": "strand_mat",
             "resin": "laminating_polyester",
             "fiber_volume": 0.15,
-            "backing": [0.42, 0.47, 0.39],
             "cover": 0.00012,
             "unevenness": 0.9,
             "reach": 0.012,
             "shrinkage": 0.07,
             "roughness": 0.12,
-            "cut_roughness": 0.6,
-            "pinholes": 0.02,
-            "pinhole_size": 0.0008,
-            "voids": 0.02,
-            "void_size": 0.0016,
-            "seed": 9
+            "pinholes": { "base": "resin_pinholes", "share": 0.0047, "size": 0.0008 },
+            "air": {
+                "base": "laminate_voids",
+                "grading": {
+                    "sieves": [
+                        { "opening": 0.0016, "passing": 1.0 },
+                        { "opening": 0.00048, "passing": 0.0 }
+                    ],
+                    "finest": 0.00048
+                },
+                "volume": 0.02,
+                "seed": 9
+            }
         },
-        "woven_roving": { "base": "glass_mat", "layup": { "plies": [{ "thickness": 0.0007 }, { "reinforcement": "chopped", "thickness": 0.00115 }], "count": 2, "repeats": 3 }, "cloth": "woven_roving", "fiber_volume": 0.33, "backing": [0.05, 0.12, 0.2], "cover": 8e-5, "unevenness": 0.7, "voids": 0.012, "seed": 10 },
+        "woven_roving": {
+            "base": "glass_mat",
+            "layup": { "plies": [{ "name": "roving", "thickness": 0.0007 }, { "name": "mat" }], "repeats": 3, "adhesive": { "color": [0.05, 0.12, 0.2] }, "seed": 10 },
+            "cloth": "woven_roving",
+            "fiber_volume": 0.33,
+            "cover": 8e-5,
+            "unevenness": 0.7,
+            "pinholes": { "share": 0.00024 },
+            "air": { "volume": 0.012, "seed": 10 }
+        },
+        "boat_panel": {
+            "source": "Roving and mat of the two presets above on each side of half an inch of HRH-10. Glue line of 0.15 mm assumed",
+            "base": "woven_roving",
+            "layup": { "plies": [{ "name": "roving" }, { "name": "mat" }, { "name": "core", "body": "core", "thickness": 0.0127 }], "repeats": 1, "symmetry": "odd", "adhesive": { "color": [0.36, 0.27, 0.12] }, "seed": 13 },
+            "core": "aramid_paper"
+        },
         "honeycomb_panel": {
             "base": "plain_carbon",
-            "layup": { "plies": [{ "thickness": 0.00021 }, { "thickness": 0.00021, "turn": 0.7854 }, { "reinforcement": "core", "thickness": 0.0127 }, { "thickness": 0.00021, "turn": 0.7854 }, { "thickness": 0.00021 }], "count": 5, "repeats": 1, "interleaf": 5e-5 },
+            "layup": {
+                "plies": [
+                    { "name": "straight", "thickness": 0.00021, "count": 1 },
+                    { "name": "bias", "thickness": 0.00021, "turn": 0.7854 },
+                    { "name": "core", "body": "core", "thickness": 0.0127 }
+                ],
+                "symmetry": "odd",
+                "bond": 5e-5,
+                "seed": 11
+            },
             "core": "aramid_paper",
             "cover": 9e-5,
-            "roughness": 0.06,
-            "seed": 11
+            "roughness": 0.06
         },
-        "aluminum_honeycomb": { "base": "honeycomb_panel", "layup": { "plies": [{ "reinforcement": "core", "thickness": 0.0127 }], "count": 1 }, "core": "aluminum_foil", "seed": 12 }
+        "aluminum_honeycomb": { "base": "honeycomb_panel", "layup": { "plies": [{ "name": "core" }], "symmetry": "none", "seed": 12 }, "core": "aluminum_foil" }
     }
 }

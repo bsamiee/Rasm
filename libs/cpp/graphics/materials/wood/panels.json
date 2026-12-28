@@ -7,11 +7,20 @@
             "slicing": 1.0,
             "distance": 40.0,
             "shade": 0.35,
-            "resin": [0.26, 0.14, 0.06],
-            "resin_roughness": 0.7,
-            "ply": 0.0014,
-            "core_grading": 0.8,
-            "crossing": 1.5708
+            "layup": {
+                "source": "18 mm board of three layers with flakes of 0.7 mm, its core half the depth and turned across",
+                "plies": [
+                    { "name": "face", "body": "mat", "thickness": 0.0007, "count": 6 },
+                    { "name": "core", "body": "mat", "thickness": 0.0007, "count": 14, "turn": 1.5708, "coarsening": -0.32 },
+                    { "name": "back", "body": "mat", "thickness": 0.0007, "count": 6 }
+                ],
+                "waves": { "amplitude": 0.0003, "wavelength": 0.04, "finest": 0.015, "hurst": 1.0, "ductility": 1.0 },
+                "adhesive": { "color": [0.26, 0.14, 0.06], "roughness": 0.7, "ior": 1.5 },
+                "bond": 4e-5,
+                "dry": { "share": 0.06, "size": 0.02, "finest": 0.01, "hurst": 0.8, "seed": 31 },
+                "gap": 0.0015,
+                "seed": 31
+            }
         },
         "chipboard": {
             "chips": { "length": 0.035, "length_spread": 1.2, "width": 0.008, "width_spread": 1.5, "depth": 5e-5, "depth_spread": 0.8, "curvature_spread": 3.0, "orientation_spread": 3.1416, "density": 6.0, "taper": 0.3, "effaced": 0.8, "seed": 32 },
@@ -19,10 +28,20 @@
             "slicing": 1.0,
             "distance": 40.0,
             "shade": 0.25,
-            "resin": [0.42, 0.25, 0.11],
-            "resin_roughness": 0.7,
-            "ply": 0.0011,
-            "core_grading": 1.7
+            "layup": {
+                "source": "16 mm board of three layers, fine at the faces and coarse inside",
+                "plies": [
+                    { "name": "face", "body": "mat", "thickness": 0.0003, "count": 8 },
+                    { "name": "core", "body": "mat", "thickness": 0.0005, "count": 22, "coarsening": 0.77 },
+                    { "name": "back", "body": "mat", "thickness": 0.0003, "count": 8 }
+                ],
+                "waves": { "amplitude": 0.0002, "wavelength": 0.02, "finest": 0.008, "hurst": 1.0, "ductility": 1.0 },
+                "adhesive": { "color": [0.42, 0.25, 0.11], "roughness": 0.7, "ior": 1.5 },
+                "bond": 2e-5,
+                "dry": { "share": 0.1, "size": 0.008, "finest": 0.004, "hurst": 0.8, "seed": 32 },
+                "gap": 0.001,
+                "seed": 32
+            }
         },
         "oak_flakes": { "base": "oriented", "wood": "knotty_oak", "distance": 0.12, "chips": { "displaced": 0.2 } },
         "veneer_offcuts": { "base": "chipboard", "wood": "sapele_burl", "distance": 0.16 }
@@ -31,19 +50,45 @@
         "birch": {
             "wood": { "wood": "birch", "stem": "pole", "grain": "straight", "trees": 1 },
             "veneer": { "base": "plain", "distance": 0.12, "pith_scatter": 0.018, "stem_scatter": 1.2 },
-            "face": 0.0012,
-            "core": 0.00142,
-            "plies": 13,
-            "adhesive": 0.00008,
-            "glue": [0.22, 0.11, 0.055],
-            "turn": 1.5708,
-            "gap": 0.00025,
-            "separation": 0.035,
-            "voids": 0.04,
-            "seed": 15
+            "layup": {
+                "plies": [
+                    { "name": "face", "thickness": 0.0012 },
+                    { "name": "core", "thickness": 0.00142, "count": 11, "turn": 1.5708, "crossing": 1.5708 },
+                    { "name": "back", "thickness": 0.0012 }
+                ],
+                "waves": { "amplitude": 3e-5, "wavelength": 0.06, "finest": 0.02, "hurst": 1.0, "ductility": 1.0 },
+                "adhesive": { "color": [0.22, 0.11, 0.055], "roughness": 0.8, "ior": 1.5 },
+                "bond": 8e-5,
+                "dry": { "share": 0.04, "size": 0.035, "finest": 0.035, "hurst": 1.0, "seed": 15 },
+                "gap": 0.00025,
+                "seed": 15
+            }
         },
-        "veneered_core": { "base": "birch", "wood": { "wood": "oak" }, "veneer": { "base": "quarter" }, "face": 0.00065, "core": 0.0016, "plies": 9, "voids": 0.08 },
-        "pine": { "base": "birch", "wood": "pine", "veneer": "rotary", "face": 0.0015, "core": 0.003, "plies": 5 },
+        "veneered_core": {
+            "base": "birch",
+            "wood": { "wood": "oak" },
+            "veneer": { "base": "quarter" },
+            "layup": {
+                "plies": [
+                    { "name": "face", "thickness": 0.00065 },
+                    { "name": "core", "thickness": 0.0016, "count": 7 },
+                    { "name": "back", "thickness": 0.00065 }
+                ],
+                "dry": { "share": 0.08 }
+            }
+        },
+        "pine": {
+            "base": "birch",
+            "wood": "pine",
+            "veneer": "rotary",
+            "layup": {
+                "plies": [
+                    { "name": "face", "thickness": 0.0015 },
+                    { "name": "core", "thickness": 0.003, "count": 3, "piece": [0.0, 0.45], "opening": 0.0015 },
+                    { "name": "back", "thickness": 0.0015 }
+                ]
+            }
+        },
         "sapele_burl": { "base": "veneered_core", "wood": "sapele_burl", "veneer": "crown_book" }
     },
     "material_particle_kind": {

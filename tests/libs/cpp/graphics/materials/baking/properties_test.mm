@@ -152,7 +152,7 @@ auto specimens() {
             observe(@{@"stage" : @"material_sheet_metal", @"base" : @"welded_floor", @"weld" : @"stick"}, 0x1p-11F),
             observe(@{@"stage" : @"material_glazing", @"base" : @"fritted_pane"}, 0x1p-10F, {-0.15F, 0.15F}),
             observe(@{@"stage" : @"material_sheeting", @"base" : @"clear_tape"}, 0x1p-10F, {0.04F, 0.04F}),
-            observe(@{@"stage" : @"material_composite", @"base" : @"twill_carbon", @"cloth" : @"brocade", @"finish" : @"enamel"}, 0x1p-8F),
+            observe(@{@"stage" : @"material_composite", @"base" : @"twill_carbon", @"cloth" : @"brocade"}, 0x1p-8F),
             observe(@{@"stage" : @"material_hide", @"base" : @"calf", @"folds" : @"crushed"}, 0x1p-11F),
             observe(
                 @{@"stage" : @"material_leather",
