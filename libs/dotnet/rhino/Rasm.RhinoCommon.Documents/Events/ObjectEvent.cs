@@ -6,12 +6,6 @@ namespace Rasm.RhinoCommon.Documents.Events;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum RenderMeshChange {
-    SingleObject = (int)rhino_render_mesh_change.single_object,
-    WholeDocument = (int)rhino_render_mesh_change.whole_document,
-    DocumentRenderMeshes = (int)rhino_render_mesh_change.document_render_meshes,
-}
-
 public closed record ObjectEvent(uint DocumentSerial) {
     public sealed record MeshUpdated(uint DocumentSerial, ObjectRevision Revision, MeshType Mesh) : ObjectEvent(DocumentSerial);
 

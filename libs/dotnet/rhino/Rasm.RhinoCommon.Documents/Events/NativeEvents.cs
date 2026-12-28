@@ -20,6 +20,12 @@ public sealed record ObjectRevision(Guid Id, uint RuntimeSerialNumber) {
     public static ObjectRevision Of(RhinoObject owner) => new(owner.Id, owner.RuntimeSerialNumber);
 }
 
+public enum RenderMeshChange {
+    SingleObject = (int)rhino_render_mesh_change.single_object,
+    WholeDocument = (int)rhino_render_mesh_change.whole_document,
+    DocumentRenderMeshes = (int)rhino_render_mesh_change.document_render_meshes,
+}
+
 public closed record RaisedEvent(uint DocumentSerial) {
     public sealed record Bare(uint DocumentSerial) : RaisedEvent(DocumentSerial);
 
