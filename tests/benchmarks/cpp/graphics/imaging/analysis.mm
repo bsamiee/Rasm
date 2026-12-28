@@ -4,23 +4,29 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <functional>
 #include <memory>
 #include <ranges>
+#include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "metal/compute.hpp"
 #include "metal/runner.hpp"
+#include "plans.hpp"
 #include "surfaces.hpp"
 
 extern "C" {
 #include "graphics/imaging/analysis/measurement.h"
 #include "graphics/imaging/analysis/palettes.h"
 #include "graphics/imaging/analysis/scopes.h"
+#include "graphics/imaging/analysis/stripes.h"
+#include "graphics/imaging/analysis/structure_tensor.h"
 #include "graphics/imaging/analysis/tones.h"
 }
 
@@ -117,6 +123,63 @@ auto tile_tones(const test::metal::Compute_harness& harness, const benchmark::St
         plane_of(harness, tiles, MTLPixelFormatRGBA32Float));
 }
 
+auto folds(std::uint32_t x, std::uint32_t y) -> Texel {
+    const auto light = 0.5F + 0.2F * std::sin(0.11F * static_cast<float>(x) + 2.0F * std::sin(0.013F * static_cast<float>(y)));
+    return texel_of(light, light, light);
+}
+
+auto finite(std::span<const Texel> texels) -> bool {
+    return std::ranges::all_of(texels, [](const Texel& texel) static { return std::ranges::all_of(texel.lanes, [](_Float16 lane) static { return std::isfinite(float{lane}); }); });
+}
+
+auto formed(const benchmark::State&) -> Work {
+    return {
+        .planner = reinterpret_cast<scheduling_planner>(imaging_structure_plan),
+        .record = std::make_shared<const Imaging_structure>(Imaging_structure{.deviation = 2.0F, .faint = 0.01F}),
+        .picture = imaging_structure_role_form,
+        .given = {{.role = imaging_structure_role_picture, .texel = folds}},
+        .holds = finite
+    };
+}
+
+auto followed(bool parted) {
+    return [parted](const benchmark::State& state) -> Work {
+        constexpr auto border = 64U;
+        const auto side = [](std::uint32_t x) static { return x / border % 2U; };
+        const auto width = extent_of(state).width;
+        std::vector<Given> given{{.role = imaging_stripes_role_picture, .texel = folds}};
+        given.resize(parted ? 2U : 1U, {.role = imaging_stripes_role_outlines, .texel = [=](std::uint32_t x, std::uint32_t) {
+                                            const bool leaves = side(x) != side(std::min(x + 1U, width - 1U)) || (x > 0U && side(x) != side(x - 1U));
+                                            return texel_of(leaves && side(x) == 1U ? 1.0F : 0.0F, leaves && side(x) == 0U ? 1.0F : 0.0F, 0.0F);
+                                        }});
+        return {
+            .planner = reinterpret_cast<scheduling_planner>(imaging_stripes_plan),
+            .record = std::make_shared<const Imaging_stripes>(Imaging_stripes{
+                .rows =
+                    {.spacing = 4.0F,
+                        .pitch = 1.0F,
+                        .stagger = 0.5F,
+                        .angle = 0.0F,
+                        .hand = 0.4F,
+                        .following = 1.0F,
+                        .crowding = {0.0F, 0.0F},
+                        .middle = 0.5F,
+                        .reach = 4.0F,
+                        .tone = {0.0F, 0.0F, 0.0F, 0.0F},
+                        .ground = 0.5F,
+                        .slack = 0.0F,
+                        .interval = 0.0F,
+                        .level = 0U},
+                .structure = {.deviation = 2.0F, .faint = 0.01F},
+                .motion = {}
+            }),
+            .picture = imaging_stripes_role_stripes,
+            .given = std::move(given),
+            .holds = finite
+        };
+    };
+}
+
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -156,6 +219,9 @@ auto register_analysis(const std::expected<std::shared_ptr<Bench_context>, std::
     register_workload(context, "imaging/analysis/palette_labels", palette_labels, Parameter{.name = "clusters", .values = cluster_counts});
     register_workload(context, "imaging/analysis/tile_tones/exact", std::bind_back(tile_tones, 0.0F, 1.0F));
     register_workload(context, "imaging/analysis/tile_tones/quantile", std::bind_back(tile_tones, 0.05F, 0.95F));
+    sized(register_plan("imaging/analysis/structure", formed), resolutions);
+    sized(register_plan("imaging/analysis/stripes", followed(false)), resolutions);
+    sized(register_plan("imaging/analysis/stripes/parted", followed(true)), resolutions);
 }
 
 }

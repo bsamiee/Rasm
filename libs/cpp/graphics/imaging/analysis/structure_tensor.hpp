@@ -2,7 +2,12 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
+#include <cstdint>
 #include <initializer_list>
+#include <ranges>
+#include <utility>
+#include <vector>
 
 #include "graphics/scheduling/plan.hpp"
 #include "structure_tensor.h"
@@ -20,15 +25,37 @@ struct Form_guide {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto form(scheduling::Plan& plan, std::initializer_list<Form_guide> guides, const scheduling_resource& content, float deviation) -> scheduling::Resource {
-    const auto measured = std::ranges::fold_left(guides, scheduling::Resource::none, [&](scheduling::Resource held, const Form_guide& guide) {
-        const std::array constants{scheduling_constant{.index = structure_constant_source, .value = guide.source, .type = scheduling_constant_type_uint}};
-        return plan.run({.function = "imaging_structure_tensor", .constants = constants.data(), .constant_count = constants.size()}, content, {.resources = {guide.picture, held}});
-    });
-    const auto smoothed = [&](scheduling::Resource read, packed_float2 axis) {
-        return plan.run({.function = "imaging_structure_blur"}, content, {.resources = {read}, .records = {scheduling::Record{axis}}});
+inline auto form(scheduling::Plan& plan,
+    std::initializer_list<Form_guide> guides,
+    const scheduling_resource& content,
+    const Imaging_structure& structure,
+    scheduling::Resource outlines = scheduling::Resource::none) -> scheduling::Resource {
+    const auto levels = std::views::indices(static_cast<std::uint32_t>(std::bit_width(std::max({content.extent[0], content.extent[1], 1U}) - 1U)));
+    const auto leveled = [&](std::uint32_t level) {
+        const auto side = [&](std::uint32_t whole) { return (whole + (1U << level) - 1U) >> level; };
+        return scheduling::plane(content.format, side(content.extent[0]), side(content.extent[1]));
     };
-    return deviation > 0.0F ? smoothed(smoothed(measured, {deviation, 0.0F}), {0.0F, deviation}) : measured;
+    const auto staged = [&](const char* function, std::uint32_t level, const scheduling_resource& output, std::vector<scheduling::Resource> read) {
+        const Imaging_structure_level record{.structure = structure, .level = level, .width = content.extent[0], .height = content.extent[1]};
+        return plan.run({.function = function}, output, {.resources = std::move(read), .records = {scheduling::Record{record}}});
+    };
+    const auto shown = [](const Form_guide& guide) static { return guide.picture != scheduling::Resource::none; };
+    const auto* const leading = std::ranges::find_if(guides, shown);
+    return std::ranges::fold_left(guides | std::views::filter(shown) | std::views::reverse, scheduling::Resource::none, [&](scheduling::Resource under, const Form_guide& guide) {
+        const std::array constants{scheduling_constant{.index = structure_constant_source, .value = guide.source, .type = scheduling_constant_type_uint}};
+        std::vector gathered{plan.run(
+            {.function = "imaging_structure_tensor", .constants = constants.data(), .constant_count = constants.size()}, leveled(0U), {.resources = {guide.picture, outlines}})};
+        std::ranges::for_each(levels, [&](std::uint32_t level) { gathered.push_back(staged("imaging_structure_gather", level + 1U, leveled(level + 1U), {gathered.back(), outlines})); });
+        return std::ranges::fold_left(
+            std::views::indices(static_cast<std::uint32_t>(gathered.size())) | std::views::reverse, scheduling::Resource::none, [&](scheduling::Resource above, std::uint32_t level) {
+                const auto ends = level == 0U;
+                return staged("imaging_structure_spread", level, ends && &guide == leading ? content : leveled(level), {gathered[level], above, outlines, ends ? under : scheduling::Resource::none});
+            });
+    });
+}
+
+inline auto form(scheduling::Plan& plan, std::initializer_list<Form_guide> guides, const scheduling_resource& content, float deviation) -> scheduling::Resource {
+    return form(plan, guides, content, Imaging_structure{.deviation = deviation, .faint = 0.01F});
 }
 
 }

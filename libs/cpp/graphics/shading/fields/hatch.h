@@ -30,8 +30,8 @@ typedef struct hatch_family {
     float lengths PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Lengths along the line in order, drawn above 0, left open below 0, and a round dot at 0")[hatch_most_dashes];
 } hatch_family;
 
-static_assert(sizeof(hatch_family) == 96U && alignof(hatch_family) == 4U);
-static_assert(__builtin_offsetof(hatch_family, marks) == 32U && __builtin_offsetof(hatch_family, lengths) == 72U);
+static_assert(sizeof(hatch_family) == 116U && alignof(hatch_family) == 4U);
+static_assert(__builtin_offsetof(hatch_family, marks) == 32U && __builtin_offsetof(hatch_family, lengths) == 92U);
 
 #ifdef __METAL_VERSION__
 namespace shading {

@@ -55,8 +55,8 @@ typedef struct viewport_marks {
     uint32_t seed;
 } viewport_marks;
 
-static_assert(sizeof(viewport_mark) == 120U && alignof(viewport_mark) == 4U);
-static_assert(__builtin_offsetof(viewport_mark, ink) == 96U && __builtin_offsetof(viewport_mark, material) == 112U);
+static_assert(sizeof(viewport_mark) == 140U && alignof(viewport_mark) == 4U);
+static_assert(__builtin_offsetof(viewport_mark, ink) == 116U && __builtin_offsetof(viewport_mark, material) == 132U);
 static_assert(sizeof(viewport_marks) == 312U && alignof(viewport_marks) == 4U);
 static_assert(__builtin_offsetof(viewport_marks, paper) == 212U && __builtin_offsetof(viewport_marks, weights) == 240U && __builtin_offsetof(viewport_marks, ground) == 264U);
 
