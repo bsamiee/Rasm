@@ -9,6 +9,16 @@
 #include "graphics/materials/tooling/tool_marks.h"
 #include "graphics/shading/primitives.h"
 
+#ifdef __METAL_VERSION__
+#include "graphics/shading/fields/filtered.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/shapes.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/location.h"
+#endif
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct SUBJECT(form) material_margin {
@@ -20,7 +30,7 @@ typedef struct SUBJECT(form) material_margin {
     float shoulder PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Width the panel falls to it over") USUAL(0.0F, 0.02F);
     float bruising PARAMETER(parameter_unit_one, 0.0F, 20.0F, "Light the skin its chisels crushed scatters over that of the sound matter") USUAL(0.0F, 2.0F);
 #ifdef __METAL_VERSION__
-    auto active(const Surface_state& held) const -> bool { return width > 0.0F && held.edge.value > -FLT_MAX; }
+    auto active(const Surface_state& held) const -> bool { return width > 0.0F && held.edge.value > -FLT_MAX && metal::any(float4(spared) < 1.0F); }
 
     auto chiselled() const -> bool { return blades.count > 0U || depth > 0.0F; }
 
@@ -47,18 +57,15 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(relief) material_dressing {
     float splitting PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Steepest slope of the planes its crystals split along under a flame or a blow, 0 breaking them flat") USUAL(0.0F, 1.0F);
     float bruising PARAMETER(parameter_unit_one, 0.0F, 20.0F, "Light the skin crushed by a blade, a blow or a flame scatters over that of the sound matter") USUAL(0.0F, 3.0F);
     uint32_t seed SEED("Draw of the scores, the blows and the break");
+    MARKS
 #ifdef __METAL_VERSION__
+
+private:
     auto worked(const Surface_state held) const -> struct Dressed_face;
 #endif
-    MARKS
 } material_dressing;
 
 #ifdef __METAL_VERSION__
-
-#include "graphics/shading/fields/filtered.h"
-#include "graphics/shading/fields/noise.h"
-#include "graphics/shading/fields/shapes.h"
-#include "graphics/shading/numerics/iteration.h"
 
 struct Dressed_face {
     Dual<2> loss MEANING("Meters the tools took from the face they met, below 0 where a break stands over its line");
@@ -68,32 +75,6 @@ struct Dressed_face {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [MARKS]
-
-static inline auto split_open(const Surface_state& held, const float steepest) -> Dual<2> {
-    constexpr float4 levels(0.0694318442F, 0.330009478F, 0.669990522F, 0.930568156F);
-    constexpr float4 weights(0.173927423F, 0.326072577F, 0.326072577F, 0.173927423F);
-    const float limit = steepest * steepest;
-    const Dual<2> plane = held.constituent_cleavage;
-    const float tilt = metal::min(metal::length_squared(metric_relief(held.stock, plane).slope), 1.0F);
-    const auto parted = [&] {
-        const float scale = steepest * metal::rsqrt(tilt + limit * (1.0F - tilt));
-        return max(0.5F * held.constituent_breadth * metal::sqrt(tilt) * scale - plane * scale, 0.0F);
-    };
-    const auto unseen = [&] {
-        const float4 upright = levels * levels;
-        return held.stock.hidden(metal::dot(weights, limit * (1.0F - upright) / (1.0F - upright + limit * upright)));
-    };
-    return tilt > 0.0F ? parted() : unseen();
-}
-
-static inline auto arris_angle(const Surface_location& at, const Dual<2> edge) -> float {
-    const metal::float3x3 axes = surface_axes(at);
-    const float2 rise = metric_relief(at, edge).slope;
-    const float2 outward = axes[0].xy * rise.x + axes[1].xy * rise.y;
-    return metal::any(outward != 0.0F) ? metal::precise::atan2(outward.x, -outward.y) : 0.0F;
-}
 
 inline auto material_margin::inside(const Surface_state& held) const -> Dual<2> {
     const float4 bands = width * (1.0F - float4(spared));
@@ -106,10 +87,9 @@ inline auto material_margin::inside(const Surface_state& held) const -> Dual<2> 
         };
         return min(beyond(0, bands.x, bands.y), beyond(1, bands.z, bands.w));
     };
-    return metal::all(bands == bands.x) || !present(half_extent) ? -held.edge - bands[highest_lane(bands)] : parted();
+    const float widest = bands[highest_lane(bands)];
+    return present(half_extent) && metal::any(bands < widest) ? parted() : -held.edge - widest;
 }
-
-// --- [DRESSING]
 
 [[gnu::always_inline]] inline auto material_dressing::worked(const Surface_state held) const -> Dressed_face {
     return by_reference([&]() __attribute__((always_inline)) -> Dressed_face {
@@ -127,14 +107,35 @@ inline auto material_margin::inside(const Surface_state& held) const -> Dual<2> 
         const Dual<2> band = margin.chiselled() ? 1.0F - panel : Dual<2>();
         const Dual<2> met = panel + band;
 
+        const auto cleavage = [&] {
+            constexpr float4 levels(0.0694318442F, 0.330009478F, 0.669990522F, 0.930568156F);
+            constexpr float4 weights(0.173927423F, 0.326072577F, 0.326072577F, 0.173927423F);
+            const float limit = splitting * splitting;
+            const Dual<2> plane = held.constituent_cleavage;
+            const float tilt = metal::min(metal::length_squared(metric_relief(held.stock, plane).slope), 1.0F);
+            const auto parted = [&] {
+                const float scale = splitting * metal::rsqrt(tilt + limit * (1.0F - tilt));
+                return max(0.5F * held.constituent_breadth * metal::sqrt(tilt) * scale - plane * scale, 0.0F);
+            };
+            const auto unseen = [&] {
+                const float4 upright = levels * levels;
+                return held.stock.hidden(metal::dot(weights, limit * (1.0F - upright) / (1.0F - upright + limit * upright)));
+            };
+            return tilt > 0.0F ? parted() : unseen();
+        };
+        const auto angle = [&] {
+            const metal::float3x3 axes = surface_axes(at);
+            const float2 rise = metric_relief(at, held.edge).slope;
+            const float2 outward = axes[0].xy * rise.x + axes[1].xy * rise.y;
+            return metal::any(outward != 0.0F) ? metal::precise::atan2(outward.x, -outward.y) : 0.0F;
+        };
         const auto dressed = [&]() __attribute__((always_inline)) -> Dressed_face {
             const bool inside = panel.value > 0.5F;
             const bool broken = breaking.active();
             const bool struck = depth > 0.0F;
             const bool parted = broken && !struck;
             const bool faced = struck || broken || blades.count > 0U;
-            const Worked_relief scores =
-                worked_by(inside ? blades : margin.blades, held, Tool_contact().grained(held), at, branch(seed, inside ? panels : bands), inside ? 0.0F : arris_angle(at, held.edge));
+            const Worked_relief scores = worked_by(inside ? blades : margin.blades, held, Tool_contact().grained(held), at, branch(seed, inside ? panels : bands), inside ? 0.0F : angle());
             const Dual<2> burst = broken ? breaking(at, branch(seed, breaks)) * panel : Dual<2>();
             const Dual<2> standing = struck ? (held.coat - face_line(held) + depth) * met : Dual<2>();
             const Dual<2> cut = standing + band * margin.depth - scores.height * abs(panel * 2.0F - 1.0F) - burst;
@@ -143,11 +144,11 @@ inline auto material_margin::inside(const Surface_state& held) const -> Dual<2> 
             const Impression blow = landed(blows, at, lay);
             const Dual<2> pressed = blow.pressed * panel;
             const Dual<2> reached = swept + (1.0F - swept) * pressed;
-            const Dual<2> split = splitting > 0.0F && metal::isfinite(held.constituent_breadth) ? split_open(held, splitting) * reached : Dual<2>();
+            const Dual<2> split = splitting > 0.0F && metal::isfinite(held.constituent_breadth) ? cleavage() * reached : Dual<2>();
             return {
                 ((parted ? cut : positive_part(cut)) - blow.rise * yielding(held.hardness, reference, volume) * panel + split) * area,
                 reached * area,
-                area,
+                area * met,
                 metal::mix(margin.bruising, bruising, panel.value)
             };
         };
