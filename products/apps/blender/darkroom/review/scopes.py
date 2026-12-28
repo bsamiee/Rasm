@@ -178,14 +178,14 @@ def clipped_shares(identity: Identity, context: bpy.types.Context) -> Iterable[s
 
 
 def loupe_read(identity: Identity, _metrics: Metrics) -> Outcome[Option[LoupeState]]:
-    """Returns the shown frame in display colors, or the texture Blender draws any other image from."""
+    """Returns the shown frame in display colors, or the texture Blender draws a file or painted image from. A render or viewer without a frame draws nothing, as its texture lacks the view."""
     context = bpy.context
 
     def pictured() -> Outcome[Option[tuple[gpu.types.GPUTexture, TexelEncoding]]]:
         return (
             shown_frame(identity, context)
             .map(lambda frame: frame.display_texture.map(lambda texture: Some((texture, TexelEncoding.DISPLAY))))
-            .default_with(lambda: Ok(shown_image(context.space_data).bind(image_texture)))
+            .default_with(lambda: Ok(shown_image(context.space_data).filter(lambda image: image.source != "VIEWER").bind(image_texture)))
         )
 
     def shown(held: ScopeSettings) -> Outcome[Option[LoupeState]]:
