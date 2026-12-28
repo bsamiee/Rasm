@@ -85,7 +85,7 @@ public sealed class GrasshopperTreeTests {
             GrasshopperItem sent = Assert.IsType<GrasshopperItem>(Assert.Single(GrasshopperTree.Of(value).Wire("value", 7, static _ => unit).ThrowIfFail().InnerTree["{0}"]));
             Assert.Equal(type, sent.Type);
             Assert.True(JsonElement.DeepEquals(JsonElement.Parse(data), JsonElement.Parse(sent.Data)));
-            Assert.Equal([value], GrasshopperTree.Of(new GrasshopperItem(type, data)).Values<T>().ThrowIfFail());
+            Assert.Equal(value, Assert.Single(GrasshopperTree.Of(new GrasshopperItem(type, data)).Values<T>().ThrowIfFail()));
         }
     }
 
