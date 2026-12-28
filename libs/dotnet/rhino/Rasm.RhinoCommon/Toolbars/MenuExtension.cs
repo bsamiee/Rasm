@@ -55,7 +55,7 @@ public static class MenuEntry {
         Seq<Func<Guid, Seq<MenuEntry<TAction>>>> Placed(CommandItem<TAction> item, bool radio)
             => item switch {
                 { Groups.IsEmpty: true } => [id => Clicks(menu, id, item, radio)],
-                { Exclusive: true } when !nests => item.Groups.Flatten().Choose(member => Narrowed(member, item.Presentation.Platforms, item.Enabled)).Bind(member => Placed(member, radio: true)),
+                { Exclusive: true } when !nests => Opened(item).Flatten().Choose(member => Narrowed(member, item.Presentation.Platforms, item.Enabled)).Bind(member => Placed(member, radio: true)),
                 _ => [id => Walked(id, Opened(item), item.Presentation.Platforms, item.Enabled, "menu_item", nests, item.Exclusive) switch {
                     { IsEmpty: true } => [],
                     var children => [new MenuEntry<TAction>(menu, id, item, children)],

@@ -2,7 +2,6 @@ using System.Globalization;
 using System.Xml.Linq;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Toolbars;
 using Rhino;
 using SuperLinq;
@@ -43,18 +42,11 @@ internal sealed class ToolbarLayout(Guid id, ToolbarDefinition toolbar, HostPlat
         Option<Link> target = child.Map(held => new Link(item.Flyout, held.Id)) || item.Link.Map(held => new Link(item.Flyout, held.Toolbar, held.File));
         return new(group, seed, item, child, toSeq(
             from platform in (scope == HostPlatforms.All ? RuiElement.Hosts : Seq(scope)).AsEnumerable()
-            let presses = Presses(item, platform)
+            let presses = item.Clicks(platforms => platforms.Within(platform).IsSome)
             let link = target.Filter(_ => child.ForAll(held => held._slots.Exists(slot => slot.Routes.Exists(row => row.Scope.Within(platform).IsSome))))
             where link.IsSome || presses.Left.IsSome || presses.Right.IsSome
             group platform by new Clicks(presses.Left, presses.Right, link) into route
             select (RuiElement.Coverage(route), route.Key)).Strict());
-    }
-
-    private static (Option<CommandItem<Macro>> Left, Option<CommandItem<Macro>> Right) Presses(CommandItem<Macro> item, HostPlatforms platform) {
-        Option<HostPlatforms> scope = item.Presentation.Platforms.Within(platform);
-        bool Runs(CommandItem<Macro> press) => press.Action.IsSome && scope.Exists(within => press.Presentation.Platforms.Within(within).IsSome);
-        Option<CommandItem<Macro>> left = Some(item).Filter(Runs) || Conversions.Present(item.Exclusive, item.Groups.Flatten()).Bind(members => members.Find(Runs));
-        return (left, item.Alternate.Filter(Runs) || left.Bind(static press => press.Alternate).Filter(Runs));
     }
 
     // --- [CONTAINERS]

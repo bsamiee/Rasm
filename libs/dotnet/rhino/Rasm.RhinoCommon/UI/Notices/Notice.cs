@@ -91,7 +91,7 @@ public static class Notice {
     private static IO<Unit> Trayed(CommandPresentation presentation, Seq<Seq<CommandItem<IO<Unit>>>> items, Option<CommandItem<IO<Unit>>> pressed)
         => from indicator in Scopes.Acquired(IO.lift(() => new TrayIndicator { Title = presentation.Text }), static held => IO.lift(held.Dispose).OnMainThread)
            from themed in presentation.Drawn.Traverse(icon => Icons.Themed(icon, IconSlot.Small, None, frames => indicator.Image = frames)).As()
-           let primary = pressed.Filter(static run => run.Presentation.Platforms.IsCurrent)
+           let primary = pressed.Bind(static item => item.Clicks(static platforms => platforms.IsCurrent).Left)
            let configured = new CommandMenu<IO<Unit>>(items, static (_, action) => action)
            let hasMenu = !configured.Entries.IsEmpty
            let inMenu = hasMenu && OperatingSystem.IsMacOS()

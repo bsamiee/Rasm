@@ -112,6 +112,13 @@ public sealed record CommandItem<TAction>(CommandPresentation Presentation) wher
         => from enabled in Condition.Applies(Enabled, document)
            from marked in Marked.Traverse(rule => rule.Holds(document)).As()
            select (enabled, marked);
+
+    [Description("What a left and a right click run where a platform is reached")]
+    public (Option<CommandItem<TAction>> Left, Option<CommandItem<TAction>> Right) Clicks(Func<HostPlatforms, bool> reached) {
+        bool Runs(CommandItem<TAction> press) => reached(Presentation.Platforms) && reached(press.Presentation.Platforms) && press.Action.IsSome;
+        Option<CommandItem<TAction>> left = Seq(this).Concat(Exclusive ? Groups.Flatten() : []).Find(Runs);
+        return (left, Alternate.Filter(Runs) || left.Bind(static press => press.Alternate).Filter(Runs));
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
