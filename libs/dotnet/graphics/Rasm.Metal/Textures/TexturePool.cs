@@ -13,6 +13,7 @@ using ObjCRuntime;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Shading;
 using Rasm.Metal.Pictures;
 using TinyEXR;
 

@@ -10,6 +10,7 @@ using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Shading;
 using Rasm.Metal.Pipelines;
 using Rasm.Metal.Textures;
 

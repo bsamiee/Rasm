@@ -4,6 +4,7 @@ using BitFaster.Caching.Lru;
 using CoreFoundation;
 using Foundation;
 using Metal;
+using Rasm.Imaging.Shading;
 using Rasm.Metal.Frames;
 
 namespace Rasm.Metal.Pipelines;
