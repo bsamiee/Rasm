@@ -17,6 +17,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -284,15 +285,19 @@ auto in_controllers(unsigned int document, auto collect) {
     return std::invoke(collect, values::objects_in(objects) | std::views::transform([](const CRhinoObject& row) static { return borrowed(CRhinoMorphControl::Cast(&row)); }) | std::views::join);
 }
 
+template <std::ranges::input_range Matches, typename Match = std::remove_reference_t<std::ranges::range_reference_t<Matches>>>
+auto only_in(Matches matches) -> std::expected<std::reference_wrapper<Match>, values::Rhino_error> {
+    auto next = std::ranges::begin(matches);
+    return present(next == std::ranges::end(matches) ? nullptr : &*next, values::Rhino_error::declined).and_then([&](Match& found) {
+        return require(++next == std::ranges::end(matches), values::Rhino_error::mismatched).transform([&found] { return std::ref(found); });
+    });
+}
+
 auto controller_of(const CRhinoObject& object) -> std::expected<std::reference_wrapper<const CRhinoMorphControl>, values::Rhino_error> {
     const auto find = [id = object.ModelObjectId(), document = object.DocumentRuntimeSerialNumber()] {
         return in_controllers(document, [id](auto controls) {
             const auto holds = [id](const CRhinoMorphControl& candidate) { return captive_ids_of(candidate).transform([id](const ON_UuidList& ids) { return ids.FindUuid(id); }).value_or(false); };
-            auto matches = std::move(controls) | std::views::filter(holds);
-            auto next = matches.begin();
-            return present(next == matches.end() ? nullptr : &*next, values::Rhino_error::declined).and_then([&](const CRhinoMorphControl& owner) {
-                return require(++next == matches.end(), values::Rhino_error::mismatched).transform([&] { return std::cref(owner); });
-            });
+            return only_in(std::move(controls) | std::views::filter(holds));
         });
     };
     return values::as<CRhinoMorphControl>(object).or_else([&](values::Rhino_error) { return find(); });
@@ -631,12 +636,10 @@ namespace {
 auto cv_at(const CRhinoObjectGrips& grips, const rhino_grip_cv& cv) -> std::expected<std::reference_wrapper<const CRhinoGripObject>, values::Rhino_error> {
     const auto grip_of = [](const CRhinoGripObject* _Nullable grip) static { return present(grip, values::Rhino_error::declined); };
     const auto only = [&](auto identify) {
-        auto matches =
-            grips.m_grip_list | std::views::filter([&, id = static_cast<unsigned int>(cv.i)](const CRhinoGripObject* grip) { return grip != nullptr && std::invoke(identify, *grip) == id; });
-        const auto found = matches.begin();
-        return grip_of(found == matches.end() ? nullptr : *found).and_then([&](const CRhinoGripObject& grip) {
-            return require(std::next(found) == matches.end(), values::Rhino_error::mismatched).transform([&grip] { return std::cref(grip); });
-        });
+        return only_in(grips.m_grip_list
+                       | std::views::transform([](const CRhinoGripObject* grip) static { return borrowed(grip); })
+                       | std::views::join
+                       | std::views::filter([&identify, id = static_cast<unsigned int>(cv.i)](const CRhinoGripObject& grip) { return std::invoke(identify, grip) == id; }));
     };
     switch (cv.kind) {
     case rhino_grip_cv_kind_curve:

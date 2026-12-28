@@ -59,6 +59,7 @@ using data::outcomes::borrowed;
 using data::outcomes::build_from;
 using data::outcomes::decode_optional;
 using data::outcomes::each;
+using data::outcomes::find;
 using data::outcomes::present;
 using data::outcomes::require;
 using data::outcomes::traverse;
@@ -218,8 +219,7 @@ struct Viewport {
     std::uint32_t frame{};
 
     auto number_of(std::uint32_t instance) const -> std::uint32_t {
-        const auto material = shown.find(now->scene->part_of(instance).row.slot);
-        return material != shown.end() ? now->scene->number_in(*material->second.visibility->view->scene, instance) : 0U;
+        return find(shown, now->scene->part_of(instance).row.slot).transform([&](const Material& material) { return now->scene->number_in(*material.visibility->view->scene, instance); }).value_or(0U);
     }
 };
 
@@ -334,8 +334,7 @@ auto Visibility::read(const Engine& engine, const rhino_shading_pixels& wanted) 
     static constexpr std::array formats{MTLPixelFormatRGBA32Float, MTLPixelFormatR32Uint, MTLPixelFormatRGBA16Float, MTLPixelFormatRGBA16Snorm};
     const auto texture = [](void* held) static { return (__bridge id<MTLTexture>)held; };
     const std::array outputs{texture(wanted.place_meters_rgba32float), texture(wanted.slot_r32uint), texture(wanted.step_meters_per_pixel_rgba16float), texture(wanted.frame_rgba16snorm)};
-    const auto given = std::ranges::find_if(outputs, [](id<MTLTexture> output) static { return output != nil; });
-    const id<MTLTexture> first = given != outputs.end() ? *given : nil;
+    const id<MTLTexture> first = find(outputs, [](id<MTLTexture> output) static { return output != nil; }).value_or(nil);
     const bool fits = std::ranges::all_of(std::views::zip(outputs, formats), [&](const auto& row) {
         const auto& [output, format] = row;
         return output == nil
@@ -517,12 +516,9 @@ auto Shading::ExecConduit(CRhinoDisplayPipeline& pipeline, UINT channel, bool&) 
 }
 
 auto Shading::hide(const CRhinoDisplayPipeline& pipeline) const -> std::expected<void, values::Rhino_error> {
-    const auto found = viewports.find(viewport::drawn_viewport_of(pipeline));
-    const auto* const live = found != viewports.end() ? &found->second : nullptr;
     const auto drawn = [&](const Viewport& held, const CRhinoObject& object) {
         const Scene& seen = *held.now->scene;
-        const auto instance = seen.objects.find(object.ModelObjectId());
-        return seen.source.surfaces == surfaces && instance != seen.objects.end() && held.number_of(instance->second) != 0U;
+        return seen.source.surfaces == surfaces && find(seen.objects, object.ModelObjectId()).transform([&held](std::uint32_t instance) { return held.number_of(instance) != 0U; }).value_or(false);
     };
     return build_from(
         [&](CDisplayPipelineAttributes& attributes, const CRhinoObject& object, const Viewport& held) {
@@ -530,7 +526,7 @@ auto Shading::hide(const CRhinoDisplayPipeline& pipeline) const -> std::expected
         },
         present(m_pDisplayAttrs, values::Rhino_error::missing),
         present(m_pChannelAttrs, values::Rhino_error::missing).and_then([](const CChannelAttributes& held) static { return present(held.m_pObject, values::Rhino_error::missing); }),
-        present(viewport::output_pass(pipeline) ? (awaited ? &*awaited : nullptr) : live, values::Rhino_error::missing));
+        present(viewport::output_pass(pipeline) ? borrowed<const Viewport>(awaited ? &*awaited : nullptr) : find(viewports, viewport::drawn_viewport_of(pipeline)), values::Rhino_error::missing));
 }
 
 auto Shading::shade(CRhinoDisplayPipeline& pipeline, bool translucent) -> std::expected<void, values::Rhino_error> {
@@ -668,9 +664,8 @@ auto Shading::replace(std::vector<Surface> rows) -> std::expected<void, values::
 }
 
 auto Shading::open(const ON_UUID& viewport, rhino_shading_view& view) -> std::expected<std::unique_ptr<rhino_shading_snapshot>, values::Rhino_error> {
-    const auto found = viewports.find(viewport);
     const bool awaits = awaited && awaited->published != nullptr && awaited->published->viewport_id == viewport;
-    const auto published = awaits ? awaited->published : found != viewports.end() ? found->second.published : nullptr;
+    const auto published = awaits ? awaited->published : find(viewports, viewport).transform(&Viewport::published).value_or(nullptr);
     return require(published != nullptr && engine != nullptr, values::Rhino_error::missing).transform([&] {
         view = {
             .viewport = std::bit_cast<rhino_uuid>(viewport),
@@ -688,17 +683,16 @@ auto Shading::open(const ON_UUID& viewport, rhino_shading_view& view) -> std::ex
 }
 
 auto Shading::show(const View& view, std::vector<Material> materials) -> void {
-    const auto found = viewports.find(view.viewport_id);
     const bool awaits = awaited && awaited->published.get() == &view;
     const auto keep = [&](Viewport& into) {
         const auto newer = [&](const Material& material) {
-            const auto shown = into.shown.find(material.slot);
-            return slots.contains(material.slot) && (shown == into.shown.end() || shown->second.visibility->view->generation <= view.generation);
+            return slots.contains(material.slot)
+                   && find(into.shown, material.slot).transform([&view](const Material& shown) { return shown.visibility->view->generation <= view.generation; }).value_or(true);
         };
         std::ranges::for_each(materials | std::views::filter(newer), [&](Material& material) { into.shown.insert_or_assign(material.slot, std::move(material)); });
     };
     const auto stale = [&] { return awaits ? std::nullopt : std::optional{view.viewport_id}; };
-    const auto into = borrowed(awaits ? &*awaited : found != viewports.end() ? &found->second : nullptr);
+    const auto into = awaits ? borrowed(&*awaited) : find(viewports, view.viewport_id);
     std::ranges::for_each(into, keep);
     std::ranges::for_each(stale(), [this](const ON_UUID& id) {
         std::ignore = viewport::viewport_in(document, std::bit_cast<rhino_uuid>(id)).transform([](const CRhinoViewport& shown) static {

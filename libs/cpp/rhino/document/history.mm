@@ -321,11 +321,11 @@ auto record_of(const ON_UUID& id, const CRhinoDoc& doc) -> std::expected<std::re
     auto records = std::views::concat(std::views::iota(first, std::min(first + 1, count)), std::views::indices(count))
                    | std::views::transform([&table](int index) { return borrowed(table[index]); })
                    | std::views::join;
-    const auto found = std::ranges::find(records, id, &CRhinoHistoryRecord::HistoryRecordId);
-    return present(found == records.end() ? nullptr : &*found, values::Rhino_error::missing).transform([](const CRhinoHistoryRecord& record) static {
-        latest = record.RecordIndex();
-        return std::cref(record);
-    });
+    return present(borrowed(std::ranges::find(records, id, &CRhinoHistoryRecord::HistoryRecordId), records.end()), values::Rhino_error::missing)
+        .transform([](const CRhinoHistoryRecord& record) static {
+            latest = record.RecordIndex();
+            return std::cref(record);
+        });
 }
 
 auto links_in(const CRhinoDoc& doc) -> std::vector<rhino_history_link> {

@@ -100,6 +100,11 @@ auto live_rows(const Table& table [[clang::lifetimebound]]) {
            | std::views::filter([](const Row& row) static { return !row.IsDeleted(); });
 }
 
+inline auto units_in(const CRhinoDoc& document, ON::active_space space) -> const ON_3dmUnitsAndTolerances& {
+    const auto& properties = document.Properties();
+    return space == ON::active_space::page_space ? properties.PageUnitsAndTolerances() : properties.ModelUnitsAndTolerances();
+}
+
 inline constexpr auto uuid_less = [](const ON_UUID& left, const ON_UUID& right) static noexcept { return ON_UuidCompare(left, right) < 0; };
 
 // --- [COMPONENTS]

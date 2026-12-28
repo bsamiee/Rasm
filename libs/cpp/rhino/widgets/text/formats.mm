@@ -55,10 +55,7 @@ struct Kind {
 // --- [DOCUMENTS]
 
 auto units_of(std::optional<const CRhinoDoc&> document, ON::active_space space) -> std::optional<const ON_3dmUnitsAndTolerances&> {
-    return document.and_then([space](const CRhinoDoc& held) {
-        const auto& properties = held.Properties();
-        return std::optional<const ON_3dmUnitsAndTolerances&>{space == ON::page_space ? properties.PageUnitsAndTolerances() : properties.ModelUnitsAndTolerances()};
-    });
+    return document.transform([space](const CRhinoDoc& held) -> const ON_3dmUnitsAndTolerances& { return values::units_in(held, space); });
 }
 
 auto unit_system_of(std::optional<const ON_3dmUnitsAndTolerances&> units) -> const ON_UnitSystem& { return units ? units->m_unit_system : ON_UnitSystem::None; }
