@@ -296,8 +296,8 @@ class Preparation {
 public:
     Preparation(Drawing_rows rows, std::span<const Look> before [[clang::lifetimebound]], std::span<vector_change> changed [[clang::lifetimebound]])
         : rows_{std::move(rows)}, before_{before}, changed_{changed}, first_items_(rows_.nodes.size() + 1U) {
-        const auto& [curves, contours, before] = rows_.outlines;
-        std::ranges::transform(std::views::zip(before, before | std::views::drop(1), rows_.paths), std::back_inserter(paths_), [&](const auto& range) {
+        const auto& [curves, contours, openings] = rows_.outlines;
+        std::ranges::transform(std::views::zip(openings, openings | std::views::drop(1), rows_.paths), std::back_inserter(paths_), [&](const auto& range) {
             const auto& [opening, closing, stated] = range;
             const auto own = std::span{contours}.subspan(opening, closing - opening);
             const auto first = own.empty() ? 0U : own.front().first_curve;
