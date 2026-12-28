@@ -38,9 +38,9 @@ typedef struct material_placement {
 
 typedef struct material_domain {
     material_placement placement;
-    void* _Nullable positions MEANING(
-        "Texture of points in meters with coverage in alpha, null for a plane. Past the border of a chart it can hold the point the surface goes on at with an alpha below 0. That texel is formed too "
-        "and reports a coverage of 0, so both sides of a seam agree near and far");
+    void* _Nullable positions MEANING("Texture of points in meters with coverage in alpha, null for a plane. Past the border of a chart it can hold the point the surface goes on at with an alpha "
+                                      "below 0. That texel is formed too "
+                                      "and reports a coverage of 0, so both sides of a seam agree near and far");
     void* _Nullable charts MEANING("Integer texture naming the chart of each texel and of those it goes on in, null where all texels join");
     void* _Nullable slots MEANING("Integer texture naming the material of each texel, so several programs share one texture of positions. Null forms every covered texel");
     uint32_t width;
@@ -97,11 +97,11 @@ typedef struct material_given {
     void* _Nullable ground MEANING("Bed, loose matter and water in meters");
     void* _Nullable runoff MEANING("Direction and amount of water leaving a texel");
     void* _Nullable regions MEANING("Integer texture naming the region of each texel");
-    void* _Nullable hardness MEANING("Resistance to erosion from 0 to 1, null for a surface that wears freely");
+    void* _Nullable hardness MEANING("Hardness by which the bed resists erosion, Mohs over 10, null for that of the surface");
     void* _Nullable supply MEANING("Share of the rain and of the falling matter each texel receives, null for all of it");
-    void* _Nullable mesh MEANING(
-        "Domain RGBA32Float. X and Y give the largest and smallest mesh convexity in 1/m, Z the open share of sky from 0 to 1, W reserved. Each relief measurement multiplies sky openness and "
-        "adds mean curvature, combining curvature spreads in quadrature for unknown relative directions");
+    void* _Nullable mesh
+        MEANING("Domain RGBA32Float. X and Y give the largest and smallest mesh convexity in 1/m, Z the open share of sky from 0 to 1, W reserved. Each relief measurement multiplies sky openness and "
+                "adds mean curvature, combining curvature spreads in quadrature for unknown relative directions");
 } material_given;
 
 typedef struct material_passes {
