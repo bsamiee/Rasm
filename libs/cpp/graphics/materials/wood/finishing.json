@@ -108,6 +108,7 @@
         "drying_checks": {
             "source": "Splits along the grain that end inside the wood, each generation finer than the one before and filling the wood between: side of a log of 1806 at the Hermitage, Tennessee, seen in 1999, HABS TN-52-B-2, one of 7 mm along its whole length and lesser ones of 2 to 3 mm, 12 to 27 mm apart and 0.1 to 0.5 m long. Stray and taper estimated",
             "walls": { "amplitude": 0.0015, "wavelength": 0.477, "hurst": 0.8 },
+            "attitude": { "strike": 1.5708 },
             "spacing": 0.1,
             "length": 1.5,
             "depth": 0.03,
