@@ -1,7 +1,7 @@
 """Metal: its reflection from measured optical constants, the way its sheet or casting lies, and what the air turns it into at the rate it sets."""
 
 from enum import Enum
-from typing import Annotated, override
+from typing import Annotated, override, Self
 
 import bpy
 import msgspec
@@ -12,6 +12,8 @@ from rasm.materials.surfaces.closures import conductor_colors
 from rasm.materials.surfaces.inputs import Color, Ior
 from rasm.materials.weathering.deposits import Preference
 from rasm.nodes.expressions.values import clamp, Expr, Input, math, mix, positive, vector_math
+from rasm.records.faults import named, Outcome
+from rasm.textures.materials.listing import listed, Listing
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -83,6 +85,16 @@ class Climate(msgspec.Struct, frozen=True, kw_only=True):
     humidity: Annotated[Share, msgspec.Meta(description="Relative humidity, mean of the year"), usual(0.34, 0.93)] = 0.76
     sulfur: Annotated[Settling, msgspec.Meta(description="Sulfur dioxide settling in a day, 2 in the country and 90 beside industry"), usual(0.7, 150.0)] = 15.0
     chloride: Annotated[Settling, msgspec.Meta(description="Sea salt settling in a day, 3 inland and 300 on a shore"), usual(0.4, 760.0)] = 5.0
+
+    @classmethod
+    def of(cls, place: str, /, *, listing: Listing | None = None) -> Outcome[Self]:
+        """Takes the air of a place the shader library lists, as `isfahan`, `urban` or `marine`, from its packaged listing if none is given."""
+        return (
+            listed(listing)
+            .bind(lambda held: named("listing", "shading_climate", held.parts))
+            .bind(lambda part: named(part.title, place, part.bases).map(part.standard))
+            .map(lambda stated: msgspec.structs.replace(cls(), **{name: value for name, value in stated.items() if name in cls.__struct_fields__}))
+        )
 
 
 class Pollutant(msgspec.Struct, frozen=True, kw_only=True):
@@ -228,4 +240,4 @@ class Tarnish(Process, frozen=True, kw_only=True):
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Alloy", "Corroding", "Corrosion", "Metal", "Tarnish"]
+__all__ = ["Alloy", "Climate", "Corroding", "Corrosion", "Metal", "Tarnish"]
