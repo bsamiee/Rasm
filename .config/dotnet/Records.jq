@@ -118,8 +118,9 @@ def native($look; $prefix): "new() { \([.parameters[] | . as $member | "\($prefi
            else map(figure({float32: "f", uint32: "u"}[$member.scalar] // "")) | if length == 1 then .[0] else "new(\(join(", ")))" end end end)
     | "\($member.path | escaped) = \(.)"] | join(", ")) }";
 
-def unrolled($record): .values as $values | reduce ($record.parameters[] | select(.count != null and ($values[.path] | type) == "array")) as $member (.;
-    ($member.lanes // 1) as $lanes | .values += ([range(($values[$member.path] | length) / $lanes) as $index | {"\($member.path)[\($index)]": $values[$member.path][$index * $lanes:][:$lanes]}] | add // {}));
+def unrolled($record): def lists($prefix): .parameters[] | "\($prefix)\(.path)" as $at | if .count != null then {$at, lanes: (.lanes // 1)} elif .kind == "part" then $records[.part] // empty | lists("\($at).") else empty end;
+    .values as $values | reduce ($record | lists("") | select(($values[.at] | type) == "array")) as {$at, $lanes} (.;
+        .values += ([range(($values[$at] | length) / $lanes) as $index | {"\($at)[\($index)]": $values[$at][$index * $lanes:][:$lanes]}] | add // {}));
 
 def texts($firsts; $look; $prefix): def changed($look; $prefix): $firsts[.name] as $first
         | [texts($firsts; $look; $prefix) | select(.text != $first[.name]) | "\(.name) = \(.text)"];
@@ -159,7 +160,7 @@ def record($firsts): . as $record | (.name | bare) as $name | [properties] as $p
     | (meant | described | select(. != null) | "[\(.)]"),
       "public sealed partial record \($name)\(if $looks == [] then "" else " : INamedValues<\($name)>" end) {",
       "    public static \($name) Default { get; } = new();",
-      (.presets[]? as $look | $record | [texts($firsts; $look; "") | select(.text != $first[.name]) | "\(.name) = \(.text)"]
+      ((.presets[]? | unrolled($record)) as $look | $record | [texts($firsts; $look; "") | select(.text != $first[.name]) | "\(.name) = \(.text)"]
           | "    public static \($name) \($look | look($record.name)) { get; } = \(if . == [] then "Default" else "new() { \(join(", ")) }" end);"),
       (if $looks == [] then empty else "    public static Seq<Preset<\($name)>> Presets { get; } = [",
           (.presets[] | "        new(\(.name | tojson), \(.title | tojson), \(look($record.name)))"
@@ -247,7 +248,7 @@ def filling: choices as $choices | . as $record | "    internal static \(.name) 
     reduce ($records[] | select((.presets // []) != []) | .name) as $name ({}; authored($name))) as $authored
 | [$records[] | select($authored[.name] and $spaces[.name] == $space and $types[.name] == null)] as $listed
 | def settled($name): if has($name) or $types[$name] != null then . else reduce ($records[$name].parameters[] | select(given or seeded | not) | .part // empty) as $part (.; settled($part)) | . as $firsts
-      | .[$name] = ($records[$name] | [texts($firsts; .presets[0] // {values: {}}; "")] | map({key: .name, value: .text}) | from_entries) end;
+      | .[$name] = ($records[$name] | . as $record | [texts($firsts; .presets[0] // {values: {}} | unrolled($record); "")] | map({key: .name, value: .text}) | from_entries) end;
   def declared: (reduce $listed[].name as $name ({}; settled($name))) as $firsts | ($listed[] | . as $record | choices as $choices | .parameters[] | select(IN(.path; $choices[])) | union($record)),
       ([$listed[] | choices as $choices | .parameters[] | select(.enumeration != null and (IN(.path; $choices[]) | not) and (given | not) and $types[.enumeration] == null and $spaces[.enumeration] == $space)] | unique_by(.enumeration)[] | enumeration),
       ($listed[] | record($firsts));
