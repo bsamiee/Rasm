@@ -371,6 +371,7 @@
       "rasm.rhinocommon.modeling": {
         "type": "Project",
         "dependencies": {
+          "CavalierContours": "[2.0.0, )",
           "HyperJet": "[0.4.0, )",
           "LanguageExt.Core": "[5.0.0-beta-78.p1adbc611, )",
           "MathNet.Numerics": "[6.0.0-beta2, )",
@@ -654,6 +655,12 @@
           "Meziantou.Framework.Unicode.Dictionaries": "[1.0.10, )",
           "SuperLinq": "[6.5.0, )"
         }
+      },
+      "CavalierContours": {
+        "type": "CentralTransitive",
+        "requested": "[2.0.0, )",
+        "resolved": "2.0.0",
+        "contentHash": "G6nxmrNdChFgMGHZ6vQuA3BU0UTIRqMEU5DfwEKl956BFMKO7SGsVj1AEm79gK1wqhFZY9Hc+lU3Fi0kjVTsMw=="
       },
       "CommunityToolkit.HighPerformance": {
         "type": "CentralTransitive",

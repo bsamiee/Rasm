@@ -487,6 +487,7 @@
       "rasm.rhinocommon.modeling": {
         "type": "Project",
         "dependencies": {
+          "CavalierContours": "[2.0.0, )",
           "HyperJet": "[0.4.0, )",
           "LanguageExt.Core": "[5.0.0-beta-78.p1adbc611, )",
           "MathNet.Numerics": "[6.0.0-beta2, )",
@@ -745,6 +746,12 @@
         "requested": "[2.6.1, )",
         "resolved": "2.6.1",
         "contentHash": "wFFvDHne7d0mzh70dnryCyCs2YhBG5xGOlKPtObLF7SmtNEqNz3RXKffOcrjpi0IcqrvRgsL/MtH5rU++uK17g=="
+      },
+      "CavalierContours": {
+        "type": "CentralTransitive",
+        "requested": "[2.0.0, )",
+        "resolved": "2.0.0",
+        "contentHash": "G6nxmrNdChFgMGHZ6vQuA3BU0UTIRqMEU5DfwEKl956BFMKO7SGsVj1AEm79gK1wqhFZY9Hc+lU3Fi0kjVTsMw=="
       },
       "CommunityToolkit.HighPerformance": {
         "type": "CentralTransitive",
@@ -1984,6 +1991,7 @@
       "rasm.rhinocommon.modeling": {
         "type": "Project",
         "dependencies": {
+          "CavalierContours": "[2.0.0, )",
           "HyperJet": "[0.4.0, )",
           "LanguageExt.Core": "[5.0.0-beta-78.p1adbc611, )",
           "MathNet.Numerics": "[6.0.0-beta2, )",
@@ -2242,6 +2250,12 @@
         "requested": "[2.6.1, )",
         "resolved": "2.6.1",
         "contentHash": "wFFvDHne7d0mzh70dnryCyCs2YhBG5xGOlKPtObLF7SmtNEqNz3RXKffOcrjpi0IcqrvRgsL/MtH5rU++uK17g=="
+      },
+      "CavalierContours": {
+        "type": "CentralTransitive",
+        "requested": "[2.0.0, )",
+        "resolved": "2.0.0",
+        "contentHash": "G6nxmrNdChFgMGHZ6vQuA3BU0UTIRqMEU5DfwEKl956BFMKO7SGsVj1AEm79gK1wqhFZY9Hc+lU3Fi0kjVTsMw=="
       },
       "CommunityToolkit.HighPerformance": {
         "type": "CentralTransitive",
