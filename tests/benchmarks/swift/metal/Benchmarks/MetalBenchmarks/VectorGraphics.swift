@@ -35,7 +35,7 @@ func discs(_ count: Int, moved phase: Float = 0) -> [VectorNode] {
             let (start, end) = (corners[quadrant], corners[(quadrant + 1) % 4])
             return VectorSegment.cubic(start, start + 0.552_284_8 * (end - center), end + 0.552_284_8 * (start - center), end)
         }
-        return .fill(VectorPath(segments), with: VectorPaint(SIMD4(share, 0.45, 1 - share, 0.85)), rule: index.isMultiple(of: 3) ? .evenodd : .nonzero)
+        return .fill(VectorPath(segments), with: VectorPaint(SIMD4(share, 0.45, 1 - share, 0.85)), rule: index.isMultiple(of: 3) ? .even_odd : .nonzero)
     }
 }
 
