@@ -35,7 +35,7 @@ typedef struct effect_scaled {
     uint32_t reserved;
 } effect_scaled;
 
-static_assert(sizeof(effect_scaled) == 136U && alignof(effect_scaled) == 8U && __builtin_offsetof(effect_scaled, alignment) == 96U);
+static_assert(sizeof(effect_scaled) == 152U && alignof(effect_scaled) == 8U && __builtin_offsetof(effect_scaled, alignment) == 112U);
 
 #ifdef __METAL_VERSION__
 
