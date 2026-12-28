@@ -15,7 +15,24 @@ public sealed record ModifierConvention {
         Word = KeyModifiers.Option,
         Line = KeyModifiers.Primary,
         Signs = [(KeyModifiers.Control, "⌃"), (KeyModifiers.Option, "⌥"), (KeyModifiers.Shift, "⇧"), (KeyModifiers.Primary, "⌘")],
-        KeySign = static key => Named(key.Canonical, symbols: true),
+        KeySign = static key => key.Canonical switch {
+            ConsoleKey.Escape => "⎋",
+            ConsoleKey.Tab => "⇥",
+            ConsoleKey.Enter => "↩",
+            ConsoleKey.Backspace => "⌫",
+            ConsoleKey.Delete => "⌦",
+            ConsoleKey.Insert => "⎀",
+            ConsoleKey.Home => "↖",
+            ConsoleKey.End => "↘",
+            ConsoleKey.PageUp => "⇞",
+            ConsoleKey.PageDown => "⇟",
+            ConsoleKey.LeftArrow => "←",
+            ConsoleKey.RightArrow => "→",
+            ConsoleKey.UpArrow => "↑",
+            ConsoleKey.DownArrow => "↓",
+            char glyph and not ' ' => char.ToString(char.ToUpperInvariant(glyph)),
+            char or ConsoleKey or null => None,
+        },
     };
 
     public static ModifierConvention Standard { get; } = new() {
@@ -33,7 +50,7 @@ public sealed record ModifierConvention {
     public KeyModifiers Bypass { get; init; } = KeyModifiers.Option;
     public KeyModifiers Typing { get; init; }
     public Seq<(KeyModifiers Flag, string Sign)> Signs { get; init => field = value.Strict(); }
-    public Func<KeyName, string> KeySign { get; init; } = static key => Named(key.Canonical, symbols: false);
+    public Func<KeyName, Option<string>> KeySign { get; init; } = static _ => None;
     public Func<KeyName, KeyModifiers, Option<Act>> Bindings { get; init; } = Act.Of;
     public Func<Act, bool> Repeats { get; init; } = static act => act.Repeats;
 
@@ -78,33 +95,6 @@ public sealed record ModifierConvention {
     internal TextEditCommand.Delete DeleteFor(KeyModifiers modifiers, bool forward) {
         KeyModifiers normalized = Normalize(modifiers);
         return new(forward, ByWord: normalized.Includes(Word), ToLineEnd: normalized.Includes(Line));
-    }
-
-    private static string Named(KeyName key, bool symbols) {
-        string Sign(string symbol, string name) => symbols ? symbol : name;
-        return key switch {
-            ConsoleKey.Escape => Sign("⎋", "Esc"),
-            ConsoleKey.Tab => Sign("⇥", "Tab"),
-            ConsoleKey.Enter => Sign("↩", "Enter"),
-            ConsoleKey.Backspace => Sign("⌫", "Backspace"),
-            ConsoleKey.Delete => Sign("⌦", "Del"),
-            ConsoleKey.Insert => Sign("⎀", "Insert"),
-            ConsoleKey.Home => Sign("↖", "Home"),
-            ConsoleKey.End => Sign("↘", "End"),
-            ConsoleKey.PageUp => Sign("⇞", "Page up"),
-            ConsoleKey.PageDown => Sign("⇟", "Page down"),
-            ConsoleKey.LeftArrow => Sign("←", "Left arrow"),
-            ConsoleKey.RightArrow => Sign("→", "Right arrow"),
-            ConsoleKey.UpArrow => Sign("↑", "Up arrow"),
-            ConsoleKey.DownArrow => Sign("↓", "Down arrow"),
-            ' ' => Sign("Space", "Spacebar"),
-            ',' => Sign(",", "Comma"),
-            '.' => Sign(".", "Period"),
-            '-' => Sign("-", "Minus sign"),
-            char glyph => char.ToString(char.ToUpperInvariant(glyph)),
-            ConsoleKey named => named.ToString(),
-            null => "",
-        };
     }
 }
 
@@ -170,6 +160,8 @@ public sealed partial class Act {
     private Act(Seq<(KeyName Key, KeyModifiers Required, KeyModifiers Allowed)> keys = default, bool offered = true, bool activates = false, bool repeats = false,
         [CallerMemberName] string name = "")
         : this(None, offered, activates, repeats, name: name, keys: keys) { }
+
+    public string Label(CultureInfo culture) => Messages.Of(typeof(Act).Assembly).Localized(culture, $"{nameof(Act)}.{Name}", Name);
 
     public static Option<Act> Of(KeyName key, KeyModifiers modifiers)
         => s_bindings.Value.Find(key.Canonical)

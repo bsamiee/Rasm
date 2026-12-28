@@ -6,7 +6,6 @@ using ObjCRuntime;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Input;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
@@ -24,8 +23,6 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
         ("accessibilityPerformDecrement", Act.Decrement), ("accessibilityPerformShowMenu", Act.ShowMenu),
         ("accessibilityPerformCancel", Act.Cancel), ("accessibilityPerformConfirm", Act.Confirm),
         ("accessibilityPerformDelete", Act.Delete));
-
-    private static readonly Messages s_messages = Messages.Of(typeof(Act).Assembly);
 
     private readonly AppKitAccessibilityTree? _tree;
     private readonly Option<Key> _target;
@@ -95,7 +92,7 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
         AccessibilityChildrenInNavigationOrder = tree.NavigationFor(node.Children);
         AccessibilityCustomActions = node.Enabled
             ? [.. node.Actions.Filter(static act => !s_actions.Exists((_, standard) => standard == act))
-                .Map(act => new NSAccessibilityCustomAction(s_messages.Localized(tree.Tree.Format.Culture, act.Name), () => Sent(act)))]
+                .Map(act => new NSAccessibilityCustomAction(act.Label(tree.Tree.Format.Culture), () => Sent(act)))]
             : [];
         return unit;
 
