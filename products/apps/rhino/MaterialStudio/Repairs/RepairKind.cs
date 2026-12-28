@@ -145,7 +145,7 @@ internal sealed record RepairEvent(string Strokes, string Name, Option<(string S
             name, name.EndsWith($" {RepairPlan.Strokes}", StringComparison.Ordinal) ? name[..^(RepairPlan.Strokes.Length + 1)] : name,
             design.Fields.Choose(other => from since in other.Name
                                           from record in other.Record<field_combination>()
-                                          where field.Following(since).Exists(static path => path == nameof(field_stroke.width))
+                                          where field.Following(since).Exists(static path => string.Equals(path, nameof(field_stroke.width), StringComparison.Ordinal))
                                           select (since, (double)record.other.X)).Head))).Strict();
 
     internal static double Present(MaterialDesign design)
@@ -195,7 +195,7 @@ internal sealed record RepairEvent(string Strokes, string Name, Option<(string S
                select (dated, made.Strokes);
 
         string Called(MaterialDesign part, string held)
-            => held == Name || held.StartsWith($"{Name} ", StringComparison.Ordinal) ? $"{name}{held[Name.Length..]}"
+            => string.Equals(held, Name, StringComparison.Ordinal) || held.StartsWith($"{Name} ", StringComparison.Ordinal) ? $"{name}{held[Name.Length..]}"
                 : MaterialDesign.Unused(held, taken => design.Step(taken).IsSome || part.Step(taken).IsSome);
     }
 
@@ -206,7 +206,7 @@ internal sealed record RepairEvent(string Strokes, string Name, Option<(string S
     private static Fin<MaterialDesign> Ordered(MaterialDesign design, string name, double date)
         => design.Step(name).ToFin(Fault.Of(RhinoReason.Missing, name)).Bind(own => {
             string list = own.Place[..own.Place.LastIndexOf('[')];
-            return design.Edit(MaterialEdit.Move(name, toSeq(Of(design).Filter(held => held.Name != name && held.Dated.Exists(dated => dated.Date > date))
+            return design.Edit(MaterialEdit.Move(name, toSeq(Of(design).Filter(held => !string.Equals(held.Name, name, StringComparison.Ordinal) && held.Dated.Exists(dated => dated.Date > date))
                     .Bind(held => design.Step(held.Name).ToSeq().Filter(step => step.Place.StartsWith($"{list}[", StringComparison.Ordinal)).Map(step => (step.Place, held.Dated)))
                     .OrderBy(static row => row.Dated.Map(static dated => dated.Date).IfNone(double.PositiveInfinity))).Head
                 .Map(static row => row.Place).IfNone($"{list}[]")));

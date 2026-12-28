@@ -246,7 +246,7 @@ internal static class BondEditor {
                .Map(static (letter, index) => letter.Name.IfNone(() => string.Create(CultureInfo.InvariantCulture, $"[{index}]"))).Strict()
            from first in letters.Head
            select (Row<StudioState>)(Row.Of<StudioState, DrawnBond>(nameof(Drawing),
-               state => state.Finish.Bind(finish => squares.Read(finish.Design)).Map(cells => new DrawnBond(cells, state.Bench.Pen.Filter(pen => pen.Kind is Open || letters.Exists(letter => letter == pen.Kind)).IfNone(new CellPen<string>(first)))),
+               state => state.Finish.Bind(finish => squares.Read(finish.Design)).Map(cells => new DrawnBond(cells, state.Bench.Pen.Filter(pen => pen.Kind is Open || letters.Exists(letter => string.Equals(letter, pen.Kind, StringComparison.Ordinal))).IfNone(new CellPen<string>(first)))),
                (state, drawn) => Drawn(state with { Bench = state.Bench with { Pen = Some(drawn.Pen) } }, squares, drawn.Squares),
                key: Some(new Key.Named(nameof(DrawnBond)).Under(layout.Units.Property.Key)))
                .Drawn(bound => new CellEditor<string>(
@@ -254,7 +254,7 @@ internal static class BondEditor {
                    bound.Focused(static bond => Some(bond.Pen), static (bond, pen) => bond with { Pen = pen }), Open) {
                    Kinds = Some(letters.Add(Open)),
                    Face = static letter => new Item<string>(letter is Open ? "Open" : letter),
-                   Color = Some<Func<string, Option<Unicolour>>>(letter => letters.Map(static (name, index) => (Name: name, Index: index)).Find(row => row.Name == letter)
+                   Color = Some<Func<string, Option<Unicolour>>>(letter => letters.Map(static (name, index) => (Name: name, Index: index)).Find(row => string.Equals(row.Name, letter, StringComparison.Ordinal))
                        .Map(row => new Unicolour(ColourSpace.Oklch, double.Lerp(Darkest, Lightest, (row.Index + 0.5d) / letters.Count), 0d, 0d))),
                    Aspect = Factor.Validated(layout.Proportion(held)).ToOption().IfNone(Factor.Unit),
                }) with {
