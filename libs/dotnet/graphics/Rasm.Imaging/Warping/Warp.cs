@@ -53,6 +53,14 @@ public closed record WarpMap {
     public Option<(WrapMode Across, WrapMode Down)> Border { get; init; }
 }
 
+public closed record WarpEffect {
+    private protected abstract Fin<Warp> Moving(EffectContext context);
+
+    public Option<EffectReach> Reach(EffectContext context) => Moving(context).ToOption().Bind(warp => warp.Reach(context));
+
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => Moving(context).Map(warp => warp.In(context).Result);
+}
+
 public sealed record Warp {
     public static Warp Unmoved { get; } = new();
 

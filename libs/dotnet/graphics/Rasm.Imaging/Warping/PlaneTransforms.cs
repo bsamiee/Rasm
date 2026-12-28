@@ -14,7 +14,7 @@ namespace Rasm.Imaging.Warping;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record AffineTransform([property: Range(0f, float.MaxValue, MinimumIsExclusive = true)][property: Usual(0.5d, 2d)] float Zoom = 1f) : IEffect<AffineTransform> {
+public sealed record AffineTransform([property: Range(0f, float.MaxValue, MinimumIsExclusive = true)][property: Usual(0.5d, 2d)] float Zoom = 1f) : WarpEffect, IEffect<AffineTransform> {
     [Usual(-0.5d, 0.5d)] public Vector2 Offset { get; init; } = Vector2.Zero;
     public Angle Rotation { get; init; } = Angle.Zero;
     [Range(0f, float.MaxValue, MinimumIsExclusive = true)][Usual(0.5d, 2d)] public Vector2 Stretch { get; init; } = Vector2.One;
@@ -32,21 +32,17 @@ public sealed record AffineTransform([property: Range(0f, float.MaxValue, Minimu
 
     public EffectNeeds Needs => Shake is { Still: true } or { Rate: 0f, Sway: 0f } ? EffectNeeds.None : Shake.Clock.Needs;
 
-    public Option<EffectReach> Reach(EffectContext context) => Moving(context).Reach(context);
-
-    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => Moving(context).Result;
-
-    private Warp Moving(EffectContext context) {
+    private protected override Fin<Warp> Moving(EffectContext context) {
         PixelExtent extent = context.Canvas;
         double start = Shake.Clock.At(context).Held.TotalSeconds;
         double open = Shutter.Seconds.TotalSeconds + Shutter.Read;
         bool swept = (Travel, Turn, Zoom) != (Vector2.Zero, Angle.Zero, 1f) || (!Shake.Still && open > 0d);
         Matrix4x4 rest = Back(Offset, (float)Rotation.Radians, Stretch, new Vector2((float)SkewX.Radians, (float)SkewY.Radians));
-        return (Warp.Exposed(Shutter, swept ? Moments(extent, open) : 1, (share, seconds) => {
+        return Warp.Exposed(Shutter, swept ? Moments(extent, open) : 1, (share, seconds) => {
             Matrix4x4 moved = Back(Travel * (float)share, (float)((double)Turn.Radians * share), new Vector2(float.Pow(Zoom, (float)share)), Vector2.Zero)
                 * (Shake.Still ? rest : Shake.At(start + seconds, context.Seeded(Shake.Seed), extent) * rest);
             return moved.IsIdentity ? [] : [new WarpMap.Homography(moved)];
-        }) with { Sampler = Sampler }).In(context);
+        }) with { Sampler = Sampler };
 
         Matrix4x4 Back(Vector2 offset, float turn, Vector2 scale, Vector2 skew) {
             Vector2 pivot = extent.Point(Pivot.Vector);
@@ -88,7 +84,7 @@ public sealed record Shake(
         }, seconds, extent.Point(Vector2.One));
 }
 
-public sealed record CornerPin : IEffect<CornerPin> {
+public sealed record CornerPin : WarpEffect, IEffect<CornerPin> {
     private static readonly Seq<Vector2> s_frame = [Vector2.Zero, Vector2.UnitX, Vector2.One, Vector2.UnitY];
 
     public Seq<Vector2> Taken { get; init; } = s_frame;
@@ -100,19 +96,14 @@ public sealed record CornerPin : IEffect<CornerPin> {
 
     public bool Idle => Taken == Shown;
 
-    public Option<EffectReach> Reach(EffectContext context) => Moving(context).ToOption().Bind(warp => warp.Reach(context));
-
-    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => Moving(context).Map(static warp => warp.Result);
-
-    private Fin<Warp> Moving(EffectContext context) {
+    private protected override Fin<Warp> Moving(EffectContext context) {
         return from paired in Fault.Unless(!Taken.IsEmpty && Taken.Count % 4 is 0 && Taken.Count == Shown.Count, ImagingReason.Miscounted, (Taken.Count, Shown.Count))
                from planes in toSeq(Range(0, Taken.Count / 4)).Traverse(plane => (Quad(Shown, plane), Quad(Taken, plane))
                    .Apply(static (shown, taken) => (Onto: shown.Inverse, Taken: taken.Homography))).As()
-               select new Warp(planes is [var only] ? new WarpMap.Homography(only.Onto * only.Taken) : new WarpMap.Faces(planes)) { Sampler = Sampler, Sides = Sides }.In(context);
+               select new Warp(planes is [var only] ? new WarpMap.Homography(only.Onto * only.Taken) : new WarpMap.Faces(planes)) { Sampler = Sampler, Sides = Sides };
 
         Fin<FrameQuad> Quad(Seq<Vector2> corners, int plane)
-            => corners.Skip(4 * plane).Map(context.Canvas.Point).Strict() is [var topLeft, var topRight, var bottomRight, var bottomLeft, ..]
-                ? FrameQuad.Validated(topLeft, topRight, bottomRight, bottomLeft)
-                : Fault.Of(ImagingReason.Miscounted, corners.Count);
+            => FrameQuad.Validated(context.Canvas.Point(corners[4 * plane]), context.Canvas.Point(corners[4 * plane + 1]),
+                context.Canvas.Point(corners[4 * plane + 2]), context.Canvas.Point(corners[4 * plane + 3]));
     }
 }

@@ -11,7 +11,7 @@ namespace Rasm.Imaging.Cameras;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record LensProfile([property: Usual(0d, 0.15d)] double Dispersion = 0.05d, [property: Range(0d, 1d)] float Fit = 0f) : IEffect<LensProfile> {
+public sealed record LensProfile([property: Usual(0d, 0.15d)] double Dispersion = 0.05d, [property: Range(0d, 1d)] float Fit = 0f) : WarpEffect, IEffect<LensProfile> {
     public static LensProfile Default { get; } = new();
 
     [Range(0f, 8f)]
@@ -21,17 +21,13 @@ public sealed record LensProfile([property: Usual(0d, 0.15d)] double Dispersion 
     public bool Undistorts { get; init; }
 
     [Range(0.5d, 2d)] public float Squeeze { get; init; } = 1f;
-    public Sampler Sampler { get; init; } = new(Sampling.Linear, WrapMode.Clamp, WrapMode.Clamp);
+    public Sampler Sampler { get; init; } = Sampler.Clamped;
 
     public bool Idle => this is { Dispersion: 0d, Lens: { K1: 0d, K2: 0d, P1: 0d, P2: 0d, K3: 0d } };
 
-    public Option<EffectReach> Reach(EffectContext context) => Moving(context).IfNone(Warp.Unmoved).Reach(context);
-
-    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => Moving(context).Bind(static warp => warp.Result);
-
-    private Option<Warp> Moving(EffectContext context)
+    private protected override Fin<Warp> Moving(EffectContext context)
         => context.WholeView.ToOption().Bind(static camera => camera.Rectilinear)
-            .Map(rendering => new Warp(Map(rendering)) { Sampler = Sampler, Fringe = Dispersion is 0d ? None : Some(Fringe(rendering)) }.In(context));
+            .Map(rendering => new Warp(Map(rendering)) { Sampler = Sampler, Fringe = Dispersion is 0d ? None : Some(Fringe(rendering)) }).IfNone(Warp.Unmoved);
 
     public WarpMap.Lens Map(LensProjection.Rectilinear rendering) {
         LensProjection.Rectilinear distorted = rendering with { Window = rendering.Window.Scaled(new Vector2(1f / Squeeze, 1f)), Distortion = Lens };

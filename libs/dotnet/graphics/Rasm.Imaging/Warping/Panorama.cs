@@ -10,7 +10,7 @@ namespace Rasm.Imaging.Warping;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record Panorama : IEffect<Panorama> {
+public sealed record Panorama : WarpEffect, IEffect<Panorama> {
     public PanoramaProjection Output { get; init; } = new PanoramaProjection.Rectilinear();
     [Usual(-double.Pi, double.Pi)] public Angle Heading { get; init; } = Angle.Zero;
     public Angle Elevation { get; init; } = Angle.Zero;
@@ -19,11 +19,7 @@ public sealed record Panorama : IEffect<Panorama> {
 
     public static Panorama Default { get; } = new() { Heading = Angle.FromDegrees(5) };
 
-    public Option<EffectReach> Reach(EffectContext context) => Moving(context).ToOption().Bind(warp => warp.IfNone(Warp.Unmoved).Reach(context));
-
-    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => Moving(context).Map(static moved => moved.Bind(static warp => warp.Result));
-
-    private Fin<Option<Warp>> Moving(EffectContext context)
+    private protected override Fin<Warp> Moving(EffectContext context)
         => (from camera in context.WholeView.ToOption()
             from rendering in camera.Rectilinear
             where Output is not PanoramaProjection.Rectilinear || (Heading, Elevation, Roll) != (Angle.Zero, Angle.Zero, Angle.Zero)
@@ -32,8 +28,8 @@ public sealed record Panorama : IEffect<Panorama> {
                 Vector3 up = Vector3.Transform(Vector3.UnitZ, Quaternion.Conjugate(view.Camera.Orientation));
                 Quaternion turn = new PanoramaView(Heading, Elevation, Roll).Rotation;
                 Quaternion level = Quaternion.CreateFromYawPitchRoll(0f, float.Atan2(-up.Z, float.Hypot(up.X, up.Y)), float.Atan2(up.X, up.Y));
-                return new Warp(new WarpMap.Lens(shown, view.Rendering, Quaternion.Conjugate(shown.Upright ? turn * level : turn))) { Sampler = Sampler }.In(context);
-            })).As();
+                return new Warp(new WarpMap.Lens(shown, view.Rendering, Quaternion.Conjugate(shown.Upright ? turn * level : turn))) { Sampler = Sampler };
+            })).As().Map(static warp => warp.IfNone(Warp.Unmoved));
 }
 
 public closed record PanoramaProjection {
