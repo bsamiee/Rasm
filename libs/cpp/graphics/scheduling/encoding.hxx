@@ -115,7 +115,7 @@ struct Command_slot {
     id<MTL4CommandBuffer> commands;
     id<MTLResidencySet> resident;
     std::array<id<MTL4ArgumentTable>, scheduling_stage_object + 1U> tables;
-    id<MTLBuffer> constants;
+    id<MTLBuffer> _Nullable constants{};
     std::size_t constant_offset{};
     Commands into{};
     id<MTLFence> _Nullable fence{};

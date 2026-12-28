@@ -536,7 +536,7 @@ auto stored(Command_slot& frame, std::span<const std::byte> contents) -> std::ex
         return Range{.buffer = frame.constants, .offset = start};
     };
     const bool fits = length <= frame.constants.length - frame.constant_offset;
-    return length > constant_bytes ? separate() : data::outcomes::require(fits, grown).transform(packed);
+    return length > constant_bytes ? separate() : data::outcomes::require(fits, grown).transform(packed).or_else([&](const Failure&) { return separate(); });
 }
 
 auto bind(Command_slot& frame, const auto& into, const Slots& used, const Bound_stage& stage, std::size_t first = 0U, std::size_t count = 0U) -> std::expected<void, Failure> {
@@ -859,18 +859,15 @@ auto Command_slot::open(const Memory& memory) -> std::expected<std::unique_ptr<C
     };
     return (allocator != nil && commands != nil && resident != nil ? std::expected<void, Failure>{} : failure(error, "command memory ran out", Cause::out_of_memory))
         .and_then([&] { return data::outcomes::traverse(std::views::indices(std::tuple_size_v<decltype(tables)>), opened); })
-        .and_then([&](const std::vector<id<MTL4ArgumentTable>>& made) {
-            return buffer(memory, constant_bytes, MTLResourceStorageModeShared).transform([&](id<MTLBuffer> constants) {
-                return std::make_unique<Command_slot>(
-                    Command_slot{.memory = memory, .allocator = allocator, .commands = commands, .resident = resident, .tables = {made[0], made[1], made[2]}, .constants = constants});
-            });
+        .transform([&](const std::vector<id<MTL4ArgumentTable>>& made) {
+            return std::make_unique<Command_slot>(Command_slot{.memory = memory, .allocator = allocator, .commands = commands, .resident = resident, .tables = {made[0], made[1], made[2]}});
         });
 }
 
 auto Command_slot::begin(Commands given) -> std::expected<void, Failure> {
     into = std::move(given);
     constant_offset = 0U;
-    retain(constants);
+    std::ranges::for_each(filled(constants), [&](id<MTLBuffer> held) { retain(held); });
     return into.visit<std::expected<void, Failure>>(data::outcomes::Overloaded{
         [&](Latest& model) {
             const auto opened = model.pass != nil ? std::expected<void, Failure>{} : scheduling::open(model);
