@@ -38,7 +38,7 @@ public sealed class MaterialPainter : ISurfacePainter {
 
     private sealed record Sample(Rectangle Pixels, PixelExtent Extent, int Spacing, MaterialPoints Points);
 
-    private sealed record Look(ShadingLease Lease, Seq<uint> Slots, Option<Sample> Seen);
+    private sealed record Look(ShadingLease Lease, Option<Sample> Seen);
 
     private sealed record Shown(ulong Generation, Subject Subject, int Spacing);
 
@@ -225,13 +225,10 @@ public sealed class MaterialPainter : ISurfacePainter {
 
     private IO<Look> Looked(Former former, Guid view, Option<int> asked)
         => from lease in _shading.Lease(view)
-           from areas in lease.Areas
-           let slots = areas.Filter(static area => area.status is rhino_status.done or rhino_status.declined).Map(static area => area.slot).Strict()
-           let seen = areas.Filter(static area => area.visible_pixels > 0u).Map(static area => new Rectangle((int)area.first_pixel_x, (int)area.first_pixel_y, (int)area.pixel_width, (int)area.pixel_height)).Strict()
-           from sample in seen.Head.Map(first => seen.Tail.Fold(first, static (whole, area) => Rectangle.Union(whole, area)))
-               .Bind(pixels => Spacing(former.Textures, pixels, asked).Map(spacing => (Pixels: pixels, Spacing: spacing)))
+           from seen in lease.Seen
+           from sample in seen.Bind(pixels => Spacing(former.Textures, pixels, asked).Map(spacing => (Pixels: pixels, Spacing: spacing)))
                .Traverse(found => Sampled(former.Textures, lease, found.Pixels, found.Spacing)).As()
-           select new Look(lease, slots, sample);
+           select new Look(lease, sample);
 
     private Option<int> Spacing(TexturePool textures, Rectangle pixels, Option<int> asked) {
         double points = (double)pixels.Width * pixels.Height;
@@ -267,7 +264,7 @@ public sealed class MaterialPainter : ISurfacePainter {
            let varying = s_lit.Filter(lane => Varies(view.Measure, lane)).Take(MostMaps * Lanes).ToFrozenSet()
            from maps in IO.lift(() => targets.Filter(target => target.Lanes.Exists(varying.Contains)).Take(MostMaps)
                .Map(static target => (target.Lease.Detached(), Floats: target.Lanes.Map(static lane => (int)lane.Channel.Property + lane.Index).Strict())).Strict())
-           from shown in look.Lease.Finish(look.Slots, view.Mean, sample.Pixels.Location, sample.Spacing, maps)
+           from shown in look.Lease.Finish(view.Mean, sample.Pixels.Location, sample.Spacing, maps)
            from kept in _varying.SwapIO(_ => s_lit.Filter(varying.Contains).Strict())
            let translucent = view.Measure.Most.Values(material_property.transmission).W > 0f || view.Measure.Least.Values(material_property.geometry_opacity).X < 1f
            from sorted in unless(translucent == subject.Translucent,
