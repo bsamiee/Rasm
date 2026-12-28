@@ -13,7 +13,7 @@ from rasm.addons.keymaps import Chord, Keymap
 from rasm.addons.menus import Append
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.panels import EditorRegion
-from rasm.compositing.color.displays import scene_view
+from rasm.compositing.effects.color.display import current_view
 from rasm.compositing.effects.color.exposure import Exposure, exposure, gain
 from rasm.datablocks.rna.structs import context_member
 from rasm.nodes.interfaces.controls import item_key
@@ -35,14 +35,9 @@ from .export import delivery
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def formed(addon: Addon, scene: bpy.types.Scene) -> Outcome[DisplayView]:
-    """Reads the view the scene's effects end in, or the scene's own."""
-    return scene_view(addon, scene, reader=effect_chain.stack_editor.view)
-
-
 def exposed(addon: Addon, scene: bpy.types.Scene) -> Outcome[DisplayView]:
-    """Reads the same view brightened by the scene's Exposure effects, which a picture before effects lacks."""
-    return combined(formed(addon, scene), gain(addon, scene)).map(DisplayView.exposed)
+    """Reads the view the scene's effects end in, or the scene's own, brightened by its Exposure effects, which a picture before effects lacks."""
+    return combined(current_view(addon, scene), gain(addon, scene)).map(DisplayView.exposed)
 
 
 def delivered(addon: Addon, scene: bpy.types.Scene) -> Outcome[Option[tuple[str, Depth]]]:
