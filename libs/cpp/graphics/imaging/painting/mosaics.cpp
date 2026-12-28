@@ -215,7 +215,6 @@ auto directions(Plan& plan, const Commission& order, const Outlined& outlined) -
 }
 
 auto along_rows(Plan& plan, const Commission& order, const Outlined& outlined, const scheduling_resource& tesserae) -> Resource {
-    const auto& work = order.work;
     const auto grid = Stripe_grid::over(order.whole.extent[0], order.whole.extent[1], 2.0F * order.laying.half_extent.y, order.finer);
     const auto solved = stripes(plan, solved_rows(order.work), grid, directions(plan, order, outlined), order.supplied(plan, imaging_mosaic_role_detail), {.outlines = outlined.outlines});
     return plan.run({.function = "imaging_mosaic_rows"}, tesserae, order.reads({solved.stripes, solved.waves}));

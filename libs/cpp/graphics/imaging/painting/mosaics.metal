@@ -211,7 +211,7 @@ inline auto summed(const device imaging_mosaic_sum& sum) -> float4 {
     Mosaic_piece{number, cell.cut.distance, Mosaic_piece::visibility(metal::min(side.x, side.y)) * cell.cut.slope, 0.0F}.write(pieces, edges, position);
 }
 
-[[kernel]] void imaging_mosaic_rows(metal::texture2d<uint, metal::access::write> sites [[texture(0)]],
+[[host_name("imaging_mosaic_rows")]] [[kernel]] void mosaic_rows(metal::texture2d<uint, metal::access::write> sites [[texture(0)]],
     metal::texture2d<float, metal::access::read> stripes [[texture(1)]],
     metal::texture2d<float, metal::access::read> waves [[texture(2)]],
     constant imaging_mosaic_laying& record [[buffer(0)]]) {
