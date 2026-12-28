@@ -68,8 +68,28 @@ static_assert(sizeof(imaging_resizing) == 96U && alignof(imaging_resizing) == 4U
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifndef __METAL_VERSION__
-[[gnu::nothrow]] MEANING("Passes that bring a picture to any size. A window of the result holds the same bits as the whole of it") size_t imaging_resizing_plan(
-    const imaging_resizing* _Nonnull resizing, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]]
+MEANING("Passes that bring a picture to any size. A window of the result holds the same bits as the whole of it, drawn from the texels imaging_resizing_source names. What the plan says it "
+        "reaches counts around the place they stand for, turned or mirrored as the result is")
+size_t imaging_resizing_plan(const imaging_resizing* _Nonnull resizing, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+[[gnu::nothrow]] MEANING("Texels of the picture given that a part of the result reads, by the origin and the whole of the record and the pixels of the part. It lies elsewhere than the part where the "
+                         "result is turned or "
+                         "mirrored. imaging_resizing_over then draws the part from those texels alone") Sample_region
+imaging_resizing_source(const imaging_resizing* _Nonnull resizing, uint32_t width, uint32_t height);
+
+static inline imaging_resizing imaging_resizing_over(const imaging_resizing resizing, const Sample_region source) {
+    const Sample_region stated = resizing.region;
+    const bool everything = stated.left == 0 && stated.top == 0 && stated.right == 0 && stated.bottom == 0;
+    const int32_t right = everything ? STATIC_CAST(int32_t, resizing.columns) : stated.right;
+    const int32_t bottom = everything ? STATIC_CAST(int32_t, resizing.rows) : stated.bottom;
+    const Sample_region region = {.left = stated.left - source.left, .top = stated.top - source.top, .right = right - source.left, .bottom = bottom - source.top};
+    imaging_resizing over = resizing;
+    over.columns = STATIC_CAST(uint32_t, source.right - source.left);
+    over.rows = STATIC_CAST(uint32_t, source.bottom - source.top);
+    over.region = region;
+    return over;
+}
 
 #ifdef __cplusplus
 }
