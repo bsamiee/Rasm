@@ -454,6 +454,10 @@ static_assert(sizeof(shading_film_input) == 144 && sizeof(shading_lamp_input) ==
     output[index] = packed_float2(kubelka_munk_reflectance(film.x, film.y, film.z), kubelka_munk_transmittance(film.x, film.y));
 }
 
+[[kernel]] void color_spectrum_probe(device packed_float4* output [[buffer(0)]], const device packed_float4* colors [[buffer(1)]], uint index [[thread_position_in_grid]]) {
+    output[index] = packed_float4(observed(visible_light, illuminant_d65, reflecting(float4(colors[index]).xyz)).reflectance(), 1.0F);
+}
+
 [[kernel]] void pigment_mix_probe(device packed_float4* output [[buffer(0)]], const device shading_mix_input* mixes [[buffer(1)]], uint index [[thread_position_in_grid]]) {
     const shading_mix_input held = mixes[index];
     output[index] = packed_float4(pigment_mix(float4(held.from).xyz, float4(held.to).xyz, held.amount), 1.0F);

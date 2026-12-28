@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_range_equals.hpp>
 
 #include <algorithm>
 #include <array>
@@ -7,6 +8,7 @@
 #include <vector>
 
 #include "graphics/shading/dispatch.hpp"
+#include "testing/tolerance.hpp"
 
 namespace {
 
@@ -20,6 +22,22 @@ struct Lamp {
 };
 
 // --- [TESTS] ---------------------------------------------------------------------------
+
+TEST_CASE_METHOD(shading::Probes, "A color returns from the spectrum rebuilt from it, a filter outside the gamut too", "[gpu][shading][spectra]") {
+    const std::vector<std::array<float, 4>> colors{
+        {0.18F, 0.18F, 0.18F, 1.0F},
+        {0.9F, 0.1F, 0.05F, 1.0F},
+        {0.7F, 0.21F, -0.03F, 1.0F},
+        {0.648F, -0.019F, 0.012F, 1.0F},
+        {-0.274F, 0.807F, -0.014F, 1.0F},
+        {-0.143F, 0.25F, 0.55F, 1.0F}
+    };
+    const auto result = probe<std::array<float, 4>>("color_spectrum_probe", colors.size(), colors);
+    std::ranges::for_each(std::views::zip(colors, result), [](const auto& entry) static {
+        const auto& [color, actual] = entry;
+        CHECK_THAT(actual, Catch::Matchers::RangeEquals(color, test::Tolerance{4e-3}));
+    });
+}
 
 TEST_CASE_METHOD(shading::Probes, "A brightened sheet glows by the ultraviolet of its lamp, not by its brightness", "[gpu][shading][spectra]") {
     constexpr fluorescence brightener{.color = {0.0F, 0.1F, 1.0F}, .yield = 1.0F, .center = 0.375F, .width = 0.02F};
