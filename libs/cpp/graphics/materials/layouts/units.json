@@ -422,5 +422,13 @@
         },
         "broken_back": { "base": "fallen", "synonyms": ["spalled bricks", "broken bricks"], "source": "Units whose front broke away and whose back holds in the wall. Shares and depths are estimates", "share": 0.08, "depth": 0.35, "depth_spread": 0.15 }
     },
-    "material_shade_variation": { "slight": { "shades": [{ "name": "pieces", "spread": [0.1, 0.1, 0.1], "roughness": 0.03 }] } }
+    "material_shade_variation": {
+        "iron_stained": {
+            "base": "slight",
+            "source": "Iron oxides in stone, studies/evidence/masonry/stone.md. Warming on the exposed grain and cut edges. Width and attenuation estimated.",
+            "reach": 0.035,
+            "shades": { "pieces": { "stain": [0.83, 0.58, 0.37] } }
+        },
+        "slight": { "shades": [{ "name": "pieces", "spread": [0.1, 0.1, 0.1], "roughness": 0.03 }] }
+    }
 }

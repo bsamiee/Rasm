@@ -104,25 +104,27 @@ static inline auto uneven(const Surface_location& at, const float patch, const f
     return deviation * patch > 0.0F ? uneven(rough(at, patch_wavelength * patch, brownian, seed), deviation) : Dual<2>(1.0F);
 }
 
+MEANING("Exposure of a surface from -1 in a hollow to 1 on an arris. Reach in meters, local relief and independent variation in point standard deviations") static inline auto
+surface_exposure(const Surface_state& held, const float reach, const float relief, const float variation = 0.0F) -> float {
+    const auto& around = held.surroundings;
+    const float radius = metal::max(reach, finest_relief);
+    const auto bend = [&] {
+        const float scale = metal::clamp(radius, around.narrowest, around.narrowest * metal::exp2(float((material_shape_scales - 1) * material_shape_octaves)));
+        const float2 curvature = around.shape(scale).convexity * scale;
+        return metal::clamp(curvature.x + curvature.y, -1.0F, 1.0F);
+    };
+    const float edge = metal::min(-held.edge.value, held.boundary_distance);
+    const float rim = metal::saturate(1.0F - metal::abs(edge) / radius);
+    const float exposed = metal::max(held.wear, metal::max(held.unit.broken.value, rim * float(edge >= 0.0F)));
+    const float retained = metal::max(held.opened().value * metal::saturate(held.pore_depth.value / radius), 1.0F - around.visibility.value * held.local_visibility);
+    const float form = relief + (around.narrowest > 0.0F ? bend() : 0.0F) + exposed - retained - float(edge < 0.0F) * rim;
+    return metal::precise::tanh(form + 0.125F * variation);
+}
+
 MEANING("Linear albedo multiplier, exp(-contrast) to exp(contrast), neutral at one. Reach in meters, contrast in natural log units, local relief and independent variation in point standard "
         "deviations") static inline auto
 surface_tone(const Surface_state& held, const float reach, const float relief, const float contrast, const float variation = 0.0F) -> float {
-    const auto toned = [&] {
-        const auto& around = held.surroundings;
-        const float radius = metal::max(reach, finest_relief);
-        const auto bend = [&] {
-            const float scale = metal::clamp(radius, around.narrowest, around.narrowest * metal::exp2(float((material_shape_scales - 1) * material_shape_octaves)));
-            const float2 curvature = around.shape(scale).convexity * scale;
-            return metal::clamp(curvature.x + curvature.y, -1.0F, 1.0F);
-        };
-        const float edge = metal::min(-held.edge.value, held.boundary_distance);
-        const float rim = metal::saturate(1.0F - metal::abs(edge) / radius);
-        const float exposed = metal::max(held.wear, metal::max(held.unit.broken.value, rim * float(edge >= 0.0F)));
-        const float retained = metal::max(held.opened().value * metal::saturate(held.pore_depth.value / radius), 1.0F - around.visibility.value * held.local_visibility);
-        const float form = relief + (around.narrowest > 0.0F ? bend() : 0.0F) + exposed - retained - float(edge < 0.0F) * rim;
-        return metal::exp(contrast * metal::precise::tanh(form + 0.125F * variation));
-    };
-    return contrast > 0.0F ? toned() : 1.0F;
+    return contrast > 0.0F ? metal::exp(contrast * surface_exposure(held, reach, relief, variation)) : 1.0F;
 }
 
 MEANING("How far a cut or torn edge lies from its line, by the standard deviation of it") static inline auto ragged_edge(const Surface_location& at, const float deviation, const uint seed)

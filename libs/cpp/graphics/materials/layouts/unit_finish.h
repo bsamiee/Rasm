@@ -31,6 +31,7 @@ typedef struct SUBJECT(variation) material_piece_shade {
     packed_float3 spread PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Standard deviation between them of the natural logarithm of color, red, green and blue moving together")
         USUAL(0.0F, 0.3F) COLOR_SPREAD;
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of roughness between them") USUAL(0.0F, 0.1F);
+    packed_float3 stain TINT("Linear color after full exposure over fresh color, black for no change");
 } material_piece_shade;
 
 ROWS(material_piece_shade);
@@ -38,7 +39,7 @@ ROWS(material_piece_shade);
 typedef struct ROLE(finish, 1.0F) material_shade_variation {
     material_piece_shade_rows shades MEANING("Shade of each kind and lot. A piece takes every one that fits it");
     uint32_t seed SEED("Draw of the pieces");
-    uint32_t reserved;
+    float reach PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Width of a stain across the grain and inward from a cut edge, 0 for fresh pieces") USUAL(0.005F, 0.2F);
     STAGE
 } material_shade_variation;
 
@@ -61,7 +62,7 @@ typedef struct ROLE(wear, 1.0F) SUBJECT(age) material_lost_units {
     WEAR
 } material_lost_units;
 
-static_assert(sizeof(material_piece_shade) == 36U && sizeof(material_shade_variation) == 24U && alignof(material_shade_variation) == 8U);
+static_assert(sizeof(material_piece_shade) == 48U && sizeof(material_shade_variation) == 24U && alignof(material_shade_variation) == 8U);
 
 #ifdef __METAL_VERSION__
 
@@ -131,11 +132,17 @@ struct Lost_unit {
 
     const uint plate = held.pieces.finest().key;
     const uint piece = plate != 0U ? plate : held.unit.own.element != 0U ? held.unit.own.element : held.element != 0U ? held.element : held.surroundings.region;
+    const auto altered = [&] {
+        const float grain = rough(held.stock, patch_wavelength * reach, brownian, branch(seed, piece)).value;
+        return metal::saturate(surface_exposure(held, reach, grain));
+    };
+    const float exposure = reach > 0.0F && piece != 0U && shades.count > 0U ? altered() : 0.0F;
+    const auto density = [](const float3 tint) { return metal::any(tint > 0.0F) ? metal::log(metal::max(tint, FLT_MIN)) : float3(0.0F); };
     const Shade shade = fold(Steps<field_rows_limit>(piece != 0U ? shades.count : 0U), Shade{}, [&](const uint index, const Shade before) {
         const material_piece_shade row = shades.first[index];
         const auto worn = [&] {
             const float4 draw = normal_quantile(unit_draws(piece, seed, row.kind, row.lot));
-            const float3 tint = metal::any(float3(row.tint) > 0.0F) ? metal::log(metal::max(float3(row.tint), FLT_MIN)) : float3(0.0F);
+            const float3 tint = density(float3(row.tint)) + exposure * density(float3(row.stain));
             return Shade{before.density + tint + float3(row.spread) * draw.x, before.roughness + row.roughness * draw.y};
         };
         const bool fits = (row.kind == 0U || row.kind == held.unit.own.kind) && (row.lot == 0U || row.lot == held.unit.own.lot);
