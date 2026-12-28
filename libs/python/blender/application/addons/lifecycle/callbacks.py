@@ -15,10 +15,10 @@ from rasm.addons.addon import Addon
 from rasm.addons.registration.lifetimes import Handlers, timed
 from rasm.addons.settings.definitions import group_targets, property_definitions
 from rasm.datablocks.errors import BlenderReason, bpy_call
-from rasm.datablocks.rna.messages import subscribe_rna
+from rasm.datablocks.evaluation.updates import subscribe_rna
 from rasm.datablocks.rna.structs import BpyStruct, rna_definition
 from rasm.records.faults import Fault, Outcome
-from rasm.records.traversal import reachable
+from rasm.records.iterables import reachable
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

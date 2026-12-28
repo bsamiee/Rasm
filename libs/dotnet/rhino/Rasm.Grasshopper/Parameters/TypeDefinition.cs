@@ -264,7 +264,10 @@ internal static class DerivedDefaults<T> where T : notnull {
         StateShape.Value or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => [],
     };
 
-    internal static T Copied(T value) => value is GeometryBase geometry && geometry.Duplicate() is T copy ? copy : s_copies.Fold(value, static (held, next) => next(held));
+    internal static T Copied(T value)
+        => value is GeometryBase geometry
+            ? Calls.Copied(geometry).RunSafe().Map(copy => copy is T held ? held : value).IfFail(value)
+            : s_copies.Fold(value, static (held, next) => next(held));
 
     // --- [CONTROLS]
 
@@ -336,7 +339,8 @@ internal static class DerivedDefaults<T> where T : notnull {
         public Option<Func<T, T>> Read<TMember>() where TMember : notnull
             => (Leaf, typeof(TMember).IsAssignableTo(typeof(GeometryBase))) switch {
                 (Property<T, TMember> { Write: { IsSome: true } write } typed, true) => write.Map(set => new Func<T, T>(state => typed.Read(state)
-                    .Bind(value => value is GeometryBase geometry && geometry.Duplicate() is TMember copy ? set(state, copy).ToOption() : None)
+                    .Bind(static value => value is GeometryBase geometry ? Calls.Copied(geometry).RunSafe().ToOption() : None)
+                    .Bind(copy => copy is TMember member ? set(state, member).ToOption() : None)
                     .IfNone(state))),
                 _ => None,
             };

@@ -100,10 +100,8 @@ public closed class Picture : KernelResource {
         public SortOrder Order { get; } = order;
     }
 
-    public sealed class Denoised(Picture input, DenoiseFilter<Picture> filter, DenoiseQuality quality) : InputPass(input) {
+    public sealed class Denoised(Picture input, DenoiseFilter<Picture> filter) : InputPass(input) {
         public DenoiseFilter<Picture> Filter { get; } = filter;
-        public DenoiseQuality Quality { get; } = quality;
-        public Option<uint> MemoryBudgetMiB { get; init; }
     }
 
     public sealed class Reconstructed(Picture input, PixelExtent extent, ViewReconstruction method) : InputPass(input) {
@@ -154,7 +152,7 @@ public closed class Picture : KernelResource {
             Composited pass => pass.Backdrop.Content.WithAlpha(AlphaConvention.Associated),
             Positional pass => pass.Operation switch {
                 PositionalOperation.Difference or PositionalOperation.Contours or PositionalOperation.Isolation or PositionalOperation.Pull
-                    or PositionalOperation.PhotonNoise or PositionalOperation.PictureGrain or PositionalOperation.BrightPass
+                    or PositionalOperation.PictureGrain or PositionalOperation.BrightPass
                     or PositionalOperation.PictureDamage or PositionalOperation.FlickerGain
                     or PositionalOperation.ChromaKey or PositionalOperation.ThresholdMatte or PositionalOperation.ColorFill or PositionalOperation.Premultiply
                     => pass.Input.Content.WithAlpha(AlphaConvention.Associated),
@@ -163,12 +161,12 @@ public closed class Picture : KernelResource {
                 PositionalOperation.Channels channels when channels.Alpha == ChannelSource.SourceAlpha
                     && pass.Input.Content is PixelContent.Colors { Alpha: var alpha } && alpha == AlphaConvention.Opaque
                     => pass.Input.Content.WithAlpha(AlphaConvention.Straight),
-                PositionalOperation.Channels or Print.Screening => pass.Input.Content,
+                PositionalOperation.Channels => pass.Input.Content,
                 PositionalOperation.Opaque => pass.Input.Content.WithAlpha(AlphaConvention.Opaque),
                 PositionalOperation.Unpremultiply => pass.Input.Content.WithAlpha(AlphaConvention.Straight),
             },
             Generated { Field: ProceduralField.Slice slice } => slice.Table.Content,
-            Generated pass => pass.Field is ProceduralField.DepthMeters or ProceduralField.UnitNormals or ProceduralField.STMap or (Print.Printing and not (Print.Printing.Stage { Wanted: Print.PrintStage.Proof } or Print.Printing.Overprints))
+            Generated pass => pass.Field is ProceduralField.DepthMeters or ProceduralField.UnitNormals or ProceduralField.STMap or (Print.Printing and not (Print.Printing.Stage { Wanted: Print.PrintStage.Proof } or Print.Printing.Overprints or Print.Printing.Captured))
                 or ProceduralField.Normals or ProceduralField.Surface or ProceduralField.NoiseMask
                 or ProceduralField.FilmTable or ProceduralField.FlickerStops or Filters.Finishing.EncodeGain or Depth.Reprojection.Flow or Depth.Reprojection.Velocity ? s_values : s_colors,
             Filtered { Filter: ImageFilter.ReliefMap { Measure: ReliefMeasure.Carried { Load: var load } } } => load.Content.WithAlpha(AlphaConvention.Associated),

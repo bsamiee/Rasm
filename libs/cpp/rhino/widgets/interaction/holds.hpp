@@ -19,8 +19,8 @@
 #include "rhino/widgets/lists.h"
 #include "rhino/widgets/lists/lists.hpp"
 #include "rhino/widgets/lists/rows.hpp"
+#include "rhino/widgets/lists/scenes.hpp"
 #include "rhino/widgets/styles/transitions.hpp"
-#include "samples.hpp"
 #include "steps.hpp"
 
 namespace rhino::widgets {
@@ -133,5 +133,15 @@ auto resolve(Holding& held, std::span<const std::uint32_t> components, std::span
 auto drop(Hold held, Clock::time_point now, std::optional<void*&> replacement = std::nullopt) -> std::expected<void, values::Rhino_error>;
 
 auto dismiss(Hold held, Clock::time_point now) -> void;
+
+auto gizmo(Scene& state, std::shared_ptr<List> list, const CRhinoDoc& document, Clock::time_point now) -> std::expected<void, values::Rhino_error>;
+
+auto drag(Scene& state,
+    const std::shared_ptr<List>& list,
+    std::uint32_t part,
+    const CRhinoDoc& document,
+    const CRhinoMouseEventArgs& mouse,
+    Clock::time_point now,
+    const std::shared_ptr<Authority>& authority = {}) -> std::optional<CRhinoCommand::result>;
 
 }

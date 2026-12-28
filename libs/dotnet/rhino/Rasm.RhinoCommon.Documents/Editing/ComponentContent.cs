@@ -1,6 +1,8 @@
 using System.Collections.Specialized;
 using System.Drawing;
+using System.Globalization;
 using System.IO.Hashing;
+using System.Reflection;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
@@ -16,6 +18,16 @@ namespace Rasm.RhinoCommon.Documents.Editing;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static unsafe class ComponentContent {
+    private static readonly Seq<PropertyInfo> s_dimensionSettings = Settings(typeof(DimensionStyle)).Filter(static setting => setting.Name is not nameof(DimensionStyle.Name)).Strict();
+
+    // --- [SETTINGS]
+
+    internal static Seq<PropertyInfo> Settings(Type component)
+        => toSeq(component.GetProperties(BindingFlags.Public | BindingFlags.Instance)
+            .Where(static property => property is { GetMethod.IsPublic: true, SetMethod.IsPublic: true } && !property.IsDefined(typeof(ObsoleteAttribute), inherit: false)
+                && (property.PropertyType.IsValueType || property.PropertyType == typeof(string) || property.PropertyType == typeof(Rhino.DocObjects.Font))
+                && (property.Name is nameof(ModelComponent.Name) || typeof(ModelComponent).GetProperty(property.Name) is null))
+            .OrderBy(static property => property.Name, StringComparer.Ordinal)).Strict();
 
     // --- [EQUALITY]
 
@@ -296,49 +308,17 @@ internal static unsafe class ComponentContent {
     }
 
     private static UInt128 DimensionStyleContentHash(DimensionStyle style)
-        => ContentKeys.Of(nameof(DimensionStyle), hash => AppendText(
-            AppendText(
-                AppendText(
-                    AppendText(
-                        hash.Text(style.Font.FamilyName).Text(style.Font.PostScriptName).Text(style.Font.RichTextFontName)
-                            .Integer((int)style.Font.Weight).Integer((int)style.Font.Style).Integer((int)style.Font.Stretch)
-                            .Integer(Convert.ToInt32(style.Font.Underlined)).Integer(Convert.ToInt32(style.Font.Strikeout)).Number(style.Font.PointSize)
-                            .Id(style.ArrowBlockId1).Id(style.ArrowBlockId2).Id(style.LeaderArrowBlockId)
-                            .Integer(Convert.ToInt32(style.SuppressExtension1)).Integer(Convert.ToInt32(style.SuppressExtension2))
-                            .Integer(Convert.ToInt32(style.SuppressArrow1)).Integer(Convert.ToInt32(style.SuppressArrow2))
-                            .Integer(Convert.ToInt32(style.SuppressDimensionLine1)).Integer(Convert.ToInt32(style.SuppressDimensionLine2))
-                            .Integer(Convert.ToInt32(style.AlternateUnitsDisplay)).Integer(Convert.ToInt32(style.AlternateBelowLine))
-                            .Integer(Convert.ToInt32(style.DrawTextMask)).Integer(Convert.ToInt32(style.FixedExtensionOn))
-                            .Integer(Convert.ToInt32(style.LeaderHasLanding)).Integer(Convert.ToInt32(style.DrawForward))
-                            .Integer(Convert.ToInt32(style.TextUnderlined)).Integer(Convert.ToInt32(style.ForceDimensionLineBetweenExtensionLines))
-                            .Number(style.MaskOffset).Number(style.ExtensionLineExtension).Number(style.ExtensionLineOffset)
-                            .Number(style.ArrowLength).Number(style.LeaderArrowLength).Number(style.CentermarkSize)
-                            .Number(style.TextGap).Number(style.TextHeight).Number(style.LengthFactor).Number(style.AlternateLengthFactor)
-                            .Number(style.ToleranceUpperValue).Number(style.ToleranceLowerValue).Number(style.ToleranceHeightScale)
-                            .Number(style.DimensionScale).Number(style.FixedExtensionLength).Number(style.StackHeightScale)
-                            .Number(style.Roundoff).Number(style.AlternateRoundoff).Number(style.LeaderLandingLength)
-                            .Number(style.LeaderTextRotationRadians)
-                            .Integer((int)style.FitText).Integer((int)style.FitArrow)
-                            .Integer((int)style.DimensionLengthDisplay).Integer((int)style.AlternateDimensionLengthDisplay)
-                            .Integer((int)style.AngleFormat).Integer((int)style.ToleranceFormat)
-                            .Integer((int)style.MaskColorSource).Integer((int)style.MaskFrameType).Integer((int)style.StackFractionFormat)
-                            .Integer((int)style.ZeroSuppress).Integer((int)style.AlternateZeroSuppress)
-                            .Integer((int)style.AngleZeroSuppress).Integer((int)style.ToleranceZeroSuppress)
-                            .Integer((int)style.ArrowType1).Integer((int)style.ArrowType2).Integer((int)style.LeaderArrowType)
-                            .Integer((int)style.CenterMarkType).Integer((int)style.LeaderContentAngleType)
-                            .Integer((int)style.TextVerticalAlignment).Integer((int)style.TextHorizontalAlignment)
-                            .Integer((int)style.LeaderTextVerticalAlignment).Integer((int)style.LeaderTextHorizontalAlignment)
-                            .Integer((int)style.DimTextLocation).Integer((int)style.DimRadialTextLocation)
-                            .Integer((int)style.LeaderCurveType).Integer((int)style.DimTextAngleType).Integer((int)style.DimRadialTextAngleType)
-                            .Integer((int)style.TextOrientation).Integer((int)style.LeaderTextOrientation)
-                            .Integer((int)style.DimTextOrientation).Integer((int)style.DimRadialTextOrientation)
-                            .Integer(style.LengthResolution).Integer(style.AlternateLengthResolution).Integer(style.AngleResolution)
-                            .Integer(style.ToleranceResolution).Integer(style.AlternateToleranceResolution)
-                            .Integer(style.MaskColor.ToArgb()).Integer(style.DecimalSeparator),
-                        style.Prefix),
-                    style.Suffix),
-                style.AlternatePrefix),
-            style.AlternateSuffix));
+        => ContentKeys.Of(nameof(DimensionStyle), hash => s_dimensionSettings.Fold(hash.Number(style.DimensionScale), (held, setting) => setting.GetValue(style) switch {
+            null => AppendText(held, null),
+            string text => AppendText(held, text),
+            double number => held.Number(number),
+            Guid id => held.Id(id),
+            Color color => held.Integer(color.ToArgb()),
+            Rhino.DocObjects.Font font => held.Text(font.FamilyName).Text(font.PostScriptName).Text(font.RichTextFontName)
+                .Integer((int)font.Weight).Integer((int)font.Style).Integer((int)font.Stretch)
+                .Integer(Convert.ToInt32(font.Underlined)).Integer(Convert.ToInt32(font.Strikeout)).Number(font.PointSize),
+            var value => held.Integer(Convert.ToInt32(value, CultureInfo.InvariantCulture)),
+        }));
 
     internal static XxHash128 AppendLinetype(XxHash128 hash, Linetype linetype) {
         XxHash128 head = AppendText(hash, linetype.Name)

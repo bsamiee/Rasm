@@ -134,7 +134,7 @@ public sealed record CageControl(CageShape Shape) {
                 (definition.opaque, definition.opaque_size) = (opaque, (nuint)Opaque.Count);
                 return Native.Geometry<MorphControl>(this, control => {
                     rhino_control_definition input = definition;
-                    return ModelingNative.rhino_morph_control_create(&input, (void**)control);
+                    return ModelingNative.rhino_morph_control_create(&input, (ON_Geometry**)control);
                 }, Shape.Guides);
             }
         }
@@ -143,7 +143,7 @@ public sealed record CageControl(CageShape Shape) {
     private static unsafe rhino_control_definition Paired(rhino_control_kind kind, Seq<nint> guides, nint domains, int count)
         => new() {
             kind = kind,
-            shape = new() { pair = new() { origin = (void*)guides[0], target = (void*)guides[1], domains = (Interval*)domains, domain_count = (nuint)count } },
+            shape = new() { pair = new() { origin = (ON_Geometry*)guides[0], target = (ON_Geometry*)guides[1], domains = (Interval*)domains, domain_count = (nuint)count } },
         };
 
     private static unsafe Fin<(rhino_control_kind Kind, CageControl Control, Seq<GeometryBase> Guides)> Defined(GeometryBase cage) {
@@ -151,7 +151,7 @@ public sealed record CageControl(CageShape Shape) {
             cage.ObjectType, static rows => Raised(rows[0]));
         using RowReceiver<Seq<GeometryBase>> guides = RowReceiver.Geometry(cage.ObjectType, static made => Calls.Validated<GeometryBase>(made.ValueUnsafe(), nameof(CageShape)));
         Fin<byte> called = guides.Explained(Native.Value<byte>(cage.ObjectType,
-            _ => ModelingNative.rhino_morph_control_read((void*)Interop.NativeGeometryConstPointer(cage), definition.Rows, guides.Rows), cage));
+            _ => ModelingNative.rhino_morph_control_read((ON_Geometry*)Interop.NativeGeometryConstPointer(cage), definition.Rows, guides.Rows), cage));
         return from stated in definition.Take(called)
                from read in stated
                from held in guides.Take(called)

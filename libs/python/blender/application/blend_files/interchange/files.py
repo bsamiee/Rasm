@@ -16,7 +16,7 @@ from expression import Error, Ok
 import msgspec
 
 from rasm.blend_files.interchange.losses import held_parts, lost_parts
-from rasm.blend_files.interchange.usd import register_hook, translated, untranslated, UsdHookFactory, write_layer
+from rasm.blend_files.interchange.usd import by_translation, register_hook, UsdHookFactory, write_layer
 from rasm.datablocks.ids.blocks import remove_ids
 from rasm.datablocks.operators import call_operator, operator_idname, operator_type, OperatorFunction, OperatorValue
 from rasm.datablocks.rna.structs import context_member, owning_id
@@ -139,7 +139,8 @@ def import_file(operator: OperatorFunction, path: Path, /, *, view_layer: bpy.ty
         case Error(faults):
             return Error((*faults, *remove_ids(created).swap().default_value(())))
         case _:
-            return Ok(ImportedFile(path=path, blocks=created, warnings=warnings, translated=translated(reports), untranslated=untranslated(reports)))
+            translated, untranslated = by_translation(reports)
+            return Ok(ImportedFile(path=path, blocks=created, warnings=warnings, translated=translated, untranslated=untranslated))
 
 
 # --- [WRITING]

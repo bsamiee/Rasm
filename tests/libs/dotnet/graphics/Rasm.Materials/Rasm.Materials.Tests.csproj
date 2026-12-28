@@ -17,6 +17,7 @@
 
     <ItemGroup Label="Projects">
         <ProjectReference Include="../../../../../libs/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/geometry/Rasm.Geometry/Rasm.Geometry.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Materials/Rasm.Materials.csproj" />
     </ItemGroup>

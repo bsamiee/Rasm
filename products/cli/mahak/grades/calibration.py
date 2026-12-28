@@ -1,18 +1,20 @@
 """The scale a judge showed on real originals, untouched and with a measured loss, and how far a count can be trusted."""
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from itertools import combinations, groupby
 import math
 import statistics
 from typing import Final, override, Self
 
 import msgspec
-from scipy import special
+from scipy import stats
 
 from rasm.mahak.judging.responses import Usage
 from rasm.mahak.rubric.attributes import Attribute, Discrimination, PASS
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.captures import Anchor
+from rasm.mahak.views.coverage import worded
+from rasm.mahak.views.frames import Side
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -42,7 +44,7 @@ class Share(msgspec.Struct, frozen=True):
     @property
     def least(self) -> float:
         """The exact lower bound of the true share at 95 percent confidence (Clopper and Pearson)."""
-        return float(special.betaincinv(self.held, self.of - self.held + 1.0, 1.0 - CONFIDENCE)) if self.held > 0.0 else 0.0
+        return float(stats.beta.ppf(1.0 - CONFIDENCE, self.held, self.of - self.held + 1.0)) if self.held > 0.0 else 0.0
 
     @property
     def majority(self) -> bool:
@@ -51,35 +53,38 @@ class Share(msgspec.Struct, frozen=True):
 
     @override
     def __str__(self) -> str:
-        """The count with the share it proves."""
-        return f"{self.held:.3g} of {self.of}, at least {self.least:.2f}"
+        """The count with the share of all such specimens it proves."""
+        return f"{self.held:.3g} of {self.of} (at least {self.least:.0%} of all)"
 
 
 class Scores(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
     """What one judge gave both blind sides of a study, with the model that answered.
 
-    `original` is the mean rating of the hidden photograph, `repeat` the root mean square change of a rating asked again,
-    `fallen` the blind marks the judge did not find again beside the reference, and `usage` what its answers cost.
+    `told` and `wanted` count its pairs by what it said both ways round. `original` is the mean rating of the hidden
+    photograph, `repeat` the root mean square change of a rating asked again and `fallen` the blind marks the judge did
+    not find again beside the reference. `aside` says why it does not count, and `lacking` is how many blind questions
+    it has not answered.
     """
 
     model: str
     candidate: Mapping[Attribute, float] = {}
     reference: Mapping[Attribute, float] = {}
     told: Mapping[Discrimination, int] = {}
+    wanted: Mapping[Side, int] = {}
     original: float | None = None
     repeat: float | None = None
     substance: str = ""
-    replaced: str = ""
-    open: tuple[str, ...] = ()
-    waiting: tuple[str, ...] = ()
+    aside: str = ""
+    lacking: int = 0
     fallen: tuple[str, ...] = ()
     usage: Usage = Usage()
 
 
 class Calibration(msgspec.Struct, frozen=True, kw_only=True):
-    """The scale of one judge in one medium, read from what it gave real originals and the same originals with a known loss."""
+    """The scale of one judge on one model in one medium, read from what it gave real originals and the same originals with a known loss."""
 
     medium: Medium
+    judge: str
     model: str
     originals: frozenset[str]
     attributes: frozenset[Attribute]
@@ -90,8 +95,8 @@ class Calibration(msgspec.Struct, frozen=True, kw_only=True):
     spread: float
 
     @classmethod
-    def of(cls, medium: Medium, sittings: Iterable[tuple[Anchor, Scores]], /) -> "Calibration | None":
-        """Reads the sittings of one model, oldest first, a later one replacing an earlier one on the same step, and counts each original once.
+    def of(cls, medium: Medium, judge: str, sittings: Iterable[tuple[Anchor, Scores]], /) -> "Calibration | None":
+        """Reads the sittings of one judge, oldest first, a later one replacing an earlier one on the same step, and counts each original once.
 
         Returns:
             The scale, or nothing below two originals, which show no spread.
@@ -111,6 +116,7 @@ class Calibration(msgspec.Struct, frozen=True, kw_only=True):
             if len(ladders) < 2 or len(levels) < 2
             else cls(
                 medium=medium,
+                judge=judge,
                 model=next(scores.model for _, scores in steps.values()),
                 originals=frozenset(anchor.original for anchor, _ in steps.values()),
                 attributes=frozenset(attribute for anchor, scores in steps.values() for attribute in anchor.attributes if attribute in scores.candidate),
@@ -134,17 +140,26 @@ class Calibration(msgspec.Struct, frozen=True, kw_only=True):
         claims = ((self.kept, f"gives untouched originals {PASS:g}"), (self.withheld, f"withholds {PASS:g} from a plain loss"), (self.ordered, "puts losses in the order of their size"))
         return tuple(f"{claim} in only {share}" for share, claim in claims if not share.majority)
 
+    def uncovered(self, scores: Scores, /) -> Iterator[str]:
+        """Says why the scale does not yet cover what its judge gave in a study."""
+        yield from self.doubts
+        untested = scores.candidate.keys() - self.attributes
+        if untested:
+            yield f"was never shown a known loss of {worded(untested)}"
+        if scores.original is not None and abs(scores.original - self.center) > self.reach:
+            yield f"gives this photograph {scores.original:.1f} and its originals {self.center:.1f} ± {self.reach:.1f}"
+
     @property
     def reach(self) -> float:
         """How far one more sitting can fall from the center at 95 percent confidence on either side."""
-        return float(special.stdtrit(len(self.originals) - 1, 0.5 + CONFIDENCE / 2.0)) * self.spread * math.sqrt(1.0 + 1.0 / len(self.originals))
+        return float(stats.t.ppf(0.5 + CONFIDENCE / 2.0, len(self.originals) - 1)) * self.spread * math.sqrt(1.0 + 1.0 / len(self.originals))
 
     @override
     def __str__(self) -> str:
         """Whether the scale is settled, with the counts behind it."""
         return (
-            f"{self.medium}  {self.model}  {'open' if self.doubts else 'settled'}  originals kept {self.kept}  plain losses withheld {self.withheld}  order {self.ordered}  "
-            f"originals {self.center:.2f} ± {self.reach:.2f}  tested {' '.join(sorted(self.attributes))}"
+            f"{self.medium}  {self.judge}{f' on {self.model}' if self.model != self.judge else ''}  {'open' if self.doubts else 'settled'}  originals kept {self.kept}  plain losses withheld {self.withheld}  "
+            f"order {self.ordered}  originals {self.center:.2f} ± {self.reach:.2f}  tested on {worded(self.attributes)}"
         )
 
 
@@ -154,4 +169,4 @@ class Calibration(msgspec.Struct, frozen=True, kw_only=True):
 def margin(scales: Iterable[Calibration], /) -> float | None:
     """How far an overall grade of these judges together can lie above the true one at 95 percent confidence, unknown without a scale."""
     held = tuple(scales)
-    return float(special.stdtrit(min(len(scale.originals) for scale in held) - 1, CONFIDENCE)) * math.hypot(*(scale.spread for scale in held)) / len(held) if held else None
+    return float(stats.t.ppf(CONFIDENCE, min(len(scale.originals) for scale in held) - 1)) * math.hypot(*(scale.spread for scale in held)) / len(held) if held else None

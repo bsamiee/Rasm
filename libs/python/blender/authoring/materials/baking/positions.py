@@ -15,9 +15,8 @@ import numpy
 from numpy.typing import NDArray
 
 from rasm.datablocks.errors import bpy_call
-from rasm.datablocks.evaluation.geometry import attribute_values
-from rasm.datablocks.evaluation.meshes import evaluated_mesh
-from rasm.datablocks.rna.units import length_scale
+from rasm.datablocks.evaluation.geometry import attribute_values, evaluated_mesh
+from rasm.datablocks.rna.values import length_scale
 from rasm.datablocks.rna.writes import write
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.hashes import content_hash, ContentHash

@@ -1,29 +1,117 @@
-"""The recorded grades in the order they were given, and the latest of each subject."""
+"""Grades as they are kept: one line for each in the order they were given, the latest of each subject, and the scale of every judge they settle."""
 
-from collections.abc import Iterable
-from functools import partial
+from collections.abc import Iterable, Mapping
+from datetime import datetime
 from pathlib import Path
+from typing import override
 
-from expression.extra.result import catch
+from expression import Ok
 import msgspec
 
-from rasm.mahak.grades.decisions import Grade
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.mahak.grades.calibration import Calibration, CONFIDENCE, Scores, Share
+from rasm.mahak.grades.findings import Finding
+from rasm.mahak.judging.sessions import rubric
+from rasm.mahak.rubric.attributes import Attribute
+from rasm.mahak.rubric.media import Medium
+from rasm.mahak.subjects.captures import Anchor, Provenance
+from rasm.mahak.views.coverage import listed
+from rasm.mahak.views.frames import Side
+from rasm.records.faults import Outcome
 from rasm.records.files import RecordFile
+from rasm.records.iterables import grouped
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+
+class Grade(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
+    """One study: the blind grades, how sure they are, what limits them and the defects behind them.
+
+    `overall` covers the attributes judged, and `margin` is how far it can lie above the true one. `rubric` identifies
+    the text every judge scored by. `hidden` counts the independent specimens in which nobody told the candidate from
+    the real thing, and `wanted` those in which either side was wanted. `capped` and `provisional` keep a grade from
+    passing. `open` names what could still be added and would change neither the number nor the verdict.
+    """
+
+    at: datetime
+    subject: str
+    word: str
+    medium: Medium
+    study: str
+    digest: str
+    rubric: str
+    route: str = ""
+    folder: str = ""
+    scope: str = ""
+    sources: Mapping[Side, str] = {}
+    samples: frozenset[str] = frozenset()
+    origins: Mapping[Side, Provenance] = {}
+    anchor: Anchor | None = None
+    calibrations: Mapping[str, Calibration] = {}
+    attributes: Mapping[Attribute, float] = {}
+    overall: float | None = None
+    margin: float | None = None
+    passed: bool = False
+    unusable: tuple[str, ...] = ()
+    capped: tuple[str, ...] = ()
+    provisional: tuple[str, ...] = ()
+    open: tuple[str, ...] = ()
+    hidden: Share = Share(0.0, 0)
+    wanted: Mapping[Side, Share] = {}
+    measures: Mapping[str, float] = {}
+    statistics: Mapping[str, float] = {}
+    findings: tuple[Finding, ...] = ()
+    keep: tuple[str, ...] = ()
+    judges: Mapping[str, Scores] = {}
+
+    @property
+    def headline(self) -> str:
+        """The number with what it covers and how sure it is, in one line."""
+        absent = tuple(attribute.label.casefold() for attribute in Attribute if attribute not in self.attributes)
+        number = "unusable" if self.unusable else "no grade" if self.overall is None else f"{self.overall:.1f} over {len(self.attributes)} of {len(Attribute)}"
+        states = {"passed": self.passed, "capped": self.capped, "provisional": self.provisional and not self.unusable}
+        return ", ".join(
+            filter(
+                None,
+                (
+                    f"{self.subject}: {number}",
+                    f"{listed(absent)} not shown" if absent and self.attributes else "",
+                    f"above {self.overall - self.margin:.1f} at {CONFIDENCE:.0%}" if self.overall is not None and self.margin is not None else "",
+                    *(state for state, holds in states.items() if holds),
+                ),
+            )
+        )
+
+    @override
+    def __str__(self) -> str:
+        """The number, each attribute, what the pairs show, the weakest place with the files to open, and what is missing, a line for each."""
+        own, other = (self.wanted.get(side, Share(0.0, 0)) for side in (Side.CANDIDATE, Side.REFERENCE))
+        states = (("unusable", self.unusable), ("capped", self.capped), ("still needs", self.provisional), ("open", self.open))
+        return "\n  ".join(
+            filter(
+                None,
+                (
+                    self.headline,
+                    ", ".join(f"{attribute.label.casefold()} {self.attributes[attribute]:g}" for attribute in Attribute if attribute in self.attributes),
+                    self.scope,
+                    f"not told from the real thing in {self.hidden}" if self.hidden.of else "",
+                    f"wanted in {own}, the one beside it in {other.held:.3g} and neither in {own.of - own.held - other.held:.3g}" if own.of else "",
+                    *map(str, self.findings[:1]),
+                    f"{len(self.findings) - 1} more in {self.folder}/defects" if len(self.findings) > 1 else "",
+                    *(f"{name}: {cause}" for name, causes in states for cause in causes),
+                ),
+            )
+        )
+
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
+# --- [FILE]
+
 
 def appended(path: Path, grade: Grade, /) -> Outcome[Grade]:
-    """Adds one grade to the end of the record, leaving earlier lines as they are."""
-
-    def written() -> Grade:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("ab") as lines:
-            lines.write(msgspec.json.encode(grade) + b"\n")
-        return grade
-
-    return catch(written, exception=OSError)().map_error(partial(Fault.of, Reason.UNWRITABLE, path))
+    """Adds one grade to the end of the record, whichever other studies write to it at the same moment."""
+    line = msgspec.json.encode(grade) + b"\n"
+    return RecordFile(path=path, decoder=bytes, encoder=bytes).update(lambda held: Ok(held + line), initial=b"").map(lambda _: grade)
 
 
 def recorded(path: Path, /) -> Outcome[tuple[Grade, ...]]:
@@ -31,7 +119,23 @@ def recorded(path: Path, /) -> Outcome[tuple[Grade, ...]]:
     return RecordFile(path=path, decoder=msgspec.json.Decoder(Grade).decode_lines).found().map(lambda held: held.map(tuple).default_value(()))
 
 
+# --- [HISTORY]
+
+
 def standing(grades: Iterable[Grade], /) -> tuple[Grade, ...]:
     """Keeps the latest study of each subject, medium and route, the unscored and the lowest first, apart from the studies that calibrate judges."""
     latest = {(grade.subject, grade.medium, grade.route): grade for grade in sorted(grades, key=lambda grade: grade.at) if grade.anchor is None}
     return tuple(sorted(latest.values(), key=lambda grade: -1.0 if grade.overall is None else grade.overall))
+
+
+def scales(grades: Iterable[Grade], /) -> Mapping[tuple[Medium, str, str], Calibration]:
+    """Reads the scale of every judge on its model in every medium from the studies of originals it has finished, under the words judges read today."""
+    sittings = grouped(
+        ((grade.medium, judge, scores.model), (grade.anchor, scores))
+        for grade in sorted(grades, key=lambda grade: grade.at)
+        if grade.anchor is not None and not grade.unusable and grade.rubric == rubric(grade.medium)
+        for judge, scores in grade.judges.items()
+        if scores.candidate and not (scores.aside or scores.lacking)
+    )
+    held = ((key, Calibration.of(key[0], key[1], rows)) for key, rows in sittings.items())
+    return {key: scale for key, scale in held if scale is not None}

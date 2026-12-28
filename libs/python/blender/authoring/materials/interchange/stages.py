@@ -16,7 +16,7 @@ import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.datablocks.errors import bpy_call
-from rasm.datablocks.rna.units import length_scale
+from rasm.datablocks.rna.values import length_scale
 from rasm.image_data.settings import ImageSettings
 from rasm.materials.interchange.materials import install_material, material_document, material_plan, MaterialPlan, THICKNESS
 from rasm.materials.interchange.meshes import bound_meshes, BoundMeshes, mesh_charts
@@ -26,7 +26,7 @@ from rasm.materials.interchange.values import Frame, interchange_space, material
 from rasm.nodes.settings.images import FileImage
 from rasm.nodes.trees.editing import tree_of
 from rasm.records.faults import Fault, Faults, Outcome, Reason
-from rasm.records.traversal import reachable
+from rasm.records.iterables import reachable
 from rasm.textures.errors import MaterialXError, TextureReason
 from rasm.textures.materialx.documents import data_library, read_document
 from rasm.textures.materialx.networks import Network, Operand

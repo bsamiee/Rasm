@@ -91,7 +91,7 @@ public sealed class PictureGraphTests {
     public void APictureThatNeedsADenoiserNamesTheEffectBeforeItIsDrawn() {
         PixelExtent extent = PixelExtent.Validated(8, 8).ThrowIfFail();
         Picture picture = new Picture.Denoised(TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, Vector4.One), extent),
-            new DenoiseFilter<Picture>.Lightmap(Directional: false), DenoiseQuality.Fast);
+            new DenoiseFilter<Picture>(DenoiseKind.Lightmap, DenoiseQuality.Fast));
 
         Fault<MetalReason> refusal = Expect.FailedReason(TestHost.Renderer.Rendered(picture, extent).RunSafe(), MetalReason.NoDenoiser);
 

@@ -17,6 +17,7 @@ from rasm.datablocks.rna.writes import write
 from rasm.materials.baking.passes import Bake
 from rasm.materials.baking.routing import field_tree, group_outputs, route_signal
 from rasm.nodes.expressions.values import Expr
+from rasm.nodes.groups.graphs import RESULT
 from rasm.nodes.trees.editing import new_node, tree_of
 from rasm.records.faults import combined, completed, Fault, Outcome, Reason
 from rasm.records.transactions import commit, unwrap
@@ -187,7 +188,7 @@ def _routed(
     if item.kind == "EMIT":
         for cycles in struct_at(scene, "cycles", bpy.types.PropertyGroup).to_list():
             unwrap(write(cycles, {"samples": item.samples, "use_adaptive_sampling": False, "film_exposure": 1.0, "sample_clamp_direct": 0.0, "sample_clamp_indirect": 0.0}, scope=scope))
-    route = field_tree(scope, item.source) if isinstance(item.source, Expr | float | int | tuple) else Ok(item.source)
+    route = field_tree(scope, {RESULT: item.source}) if isinstance(item.source, Expr | float | int | tuple) else Ok(item.source)
     return route.bind(lambda held: completed(route_signal(scope, tree, material, held, ports, name, kind=item.kind, displaced=item.displaced) for material, tree in trees.items())).map(lambda _: None)
 
 

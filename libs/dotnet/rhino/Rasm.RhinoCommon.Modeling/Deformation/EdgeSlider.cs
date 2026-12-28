@@ -56,7 +56,7 @@ public sealed unsafe class EdgeSlider<TGeometry> where TGeometry : GeometryBase 
     private static rhino_status Created(GeometryBase geometry, int[] edges, int[] vertices, double minimumEdgeLength, nint* made) {
         fixed (int* edge = edges, vertex = vertices) {
             return ModelingNative.rhino_edge_slider_create(
-                (void*)Interop.NativeGeometryConstPointer(geometry), edge, (nuint)edges.Length, vertex, (nuint)vertices.Length, minimumEdgeLength, (rhino_edge_slider**)made);
+                (ON_Geometry*)Interop.NativeGeometryConstPointer(geometry), edge, (nuint)edges.Length, vertex, (nuint)vertices.Length, minimumEdgeLength, (rhino_edge_slider**)made);
         }
     }
 

@@ -23,7 +23,7 @@ from rasm.datablocks.snapshots.records import Snapshot
 from rasm.nodes.trees.traversal import nested
 from rasm.rasters.frames import Rectangle
 from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason
-from rasm.records.traversal import reachable
+from rasm.records.iterables import reachable
 from rasm.render.execution.replay import engined, LayerPasses, PassSource, replaying, ScenePasses
 from rasm.render.files.written import movie_files, native_files, node_files, Written
 from rasm.render.resolution.regions import Framing, RenderRegion

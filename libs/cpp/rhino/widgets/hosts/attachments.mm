@@ -1,8 +1,10 @@
 #include "attachments.hpp"
 
+#include <RhinoSdkUiDockbarTab.h>
 #include <magic_enum/magic_enum.hpp>
 #include <magic_enum/magic_enum_flags.hpp>
 
+#include <bit>
 #include <cstdint>
 #include <expected>
 #include <functional>
@@ -11,12 +13,15 @@
 #include <utility>
 
 #include "attachments.h"
+#include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/overloaded.hpp"
 #include "grips.hpp"
 #include "overlay.hpp"
 #include "rhino/boundary.hpp"
 #include "rhino/callbacks.hpp"
+#include "rhino/document/documents.hpp"
 #include "rhino/enumerations.hpp"
+#include "rhino/errors.h"
 #include "rhino/errors.hpp"
 #include "rhino/identities.h"
 #include "rhino/registrations.hpp"
@@ -29,6 +34,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+using data::outcomes::borrowed;
 using data::outcomes::Overloaded;
 
 namespace rhino::widgets {
@@ -103,6 +109,17 @@ auto add(State& state, rhino_handle list, const rhino_host& host, Clock::time_po
             [&](magic_enum::enum_constant<rhino_host_kind_grips>) { return attach_grips(*state.scene, *state.grips, list, host.data.grips, now, deletable); },
             [&](magic_enum::enum_constant<rhino_host_kind_conduit>) { return add_conduit(*state.scene, list, host.data.conduit); }
         });
+}
+
+// --- [PANELS]
+
+extern "C" rhino_status rhino_panel_visible(uint32_t document, rhino_uuid panel, bool selected, bool* visible) noexcept {
+    return values::boundary(
+        borrowed(visible), [=] { return document::document_at(document).transform([=](const CRhinoDoc& doc) { return RhinoUiIsTabVisible(doc, std::bit_cast<ON_UUID>(panel), selected); }); });
+}
+
+extern "C" rhino_status rhino_panel_open(uint32_t document, rhino_uuid panel, bool selected) noexcept {
+    return values::boundary([=] { return document::document_at(document).transform([=](const CRhinoDoc& doc) { RhinoUiShowDockbarTab(doc, std::bit_cast<ON_UUID>(panel), true, selected); }); });
 }
 
 }

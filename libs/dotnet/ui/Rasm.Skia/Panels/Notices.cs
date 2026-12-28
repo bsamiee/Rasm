@@ -32,7 +32,7 @@ public sealed record Toast(string Text) {
     internal NodaTime.Duration Lifetime(Waits waits) => NodaTime.Duration.Max(waits.Reading.Least, waits.Reading.Each * new StringInfo(Text).LengthInTextElements);
 }
 
-public sealed record Notices(Seq<(Key Key, Toast Toast, NodaTime.Duration Lifetime)> Shown, Func<Key, IO<Unit>> Dismissed) : View.Component {
+internal sealed record Notices(Seq<(Key Key, Toast Toast, NodaTime.Duration Lifetime)> Shown, Func<Key, IO<Unit>> Dismissed) : View.Component {
     private static readonly Grips<bool> s_swiped = new(static _ => [], static (shown, _, _) => shown) {
         Placed = Some(static (bool shown, Vector2 _, Option<Key> _, KeyModifiers _) => Some((Value: shown, Key: Grips.Keyed(0)))),
         Removed = Some(static (bool _, Seq<Key> _) => Some(new GripEdit<bool>(Value: false))),

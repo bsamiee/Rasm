@@ -22,8 +22,7 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
-#include "fills.hpp"
-#include "layers.hpp"
+#include "primitives.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/errors.hpp"
@@ -33,13 +32,13 @@
 #include "rhino/viewport/drawings.h"
 #include "rhino/viewport/passes.hpp"
 #include "rhino/widgets/drawing/shaders.hpp"
+#include "rhino/widgets/drawing/uniforms.hpp"
 #include "rhino/widgets/drawing/views.hpp"
 #include "rhino/widgets/lists.h"
 #include "rhino/widgets/lists/evaluations.hpp"
 #include "rhino/widgets/lists/rows.hpp"
 #include "rhino/widgets/lists/scenes.hpp"
 #include "rhino/widgets/styles/styles.hpp"
-#include "stroke_uniforms.hpp"
 
 using data::outcomes::borrowed;
 
@@ -483,6 +482,20 @@ auto draw_stroke(Scene& state, const Trace& trace, const Resolved_style& style, 
         });
     };
     return trace.lines.empty() ? values::all() : draw_shaded(state, pipeline, shade);
+}
+
+// --- [LAYERS]
+
+auto halo_of(const Resolved_style& style) -> std::optional<Layer> {
+    const float spread = pixel_length(style, 2.0 * style.halo_width);
+    return painted(style.halo, spread > 0.0F ? style.opacity : 0.0).transform([spread](const ON_Color& color) { return Layer{.spread = spread, .stroke = color, .accent = color}; });
+}
+
+// --- [PRIMITIVES]
+
+auto point_style(const Resolved_style& resolved, bool visible) -> std::optional<ERhinoPointStyle> {
+    const auto style = point_styles.decode(resolved.row.get().point_style);
+    return visible && style ? std::optional{*style} : std::nullopt;
 }
 
 }

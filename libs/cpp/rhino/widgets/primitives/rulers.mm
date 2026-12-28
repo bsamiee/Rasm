@@ -22,7 +22,6 @@
 #include "primitives.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/viewport/passes.hpp"
-#include "rhino/widgets/drawing/passes.hpp"
 #include "rhino/widgets/drawing/views.hpp"
 #include "rhino/widgets/lists.h"
 #include "rhino/widgets/lists/evaluations.hpp"

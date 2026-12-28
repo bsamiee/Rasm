@@ -41,7 +41,7 @@ public sealed class LinetypesTests {
             from segments in Calls.Accepted(() => pattern.SetSegments([5d, -2d]))
             from tapered in IO.lift(() => pattern.SetTaper(Start, new Point2d(0.5d, 0.75d), End))
             let index = doc.Linetypes.Add(pattern)
-            from changed in Linetypes.Table.Put(doc, index, [Linetypes.SetTaper(Start, None, End)])
+            from changed in Linetypes.Table.Put(doc, index, [Linetypes.SetTaper([new Point2d(0d, Start), new Point2d(1d, End)])])
             select Assert.IsType<Linetype>(doc.Linetypes.FindIndex(index)).GetTaperPoints()));
 
         Assert.Equal([new Point2d(0d, Start), new Point2d(1d, End)], points);

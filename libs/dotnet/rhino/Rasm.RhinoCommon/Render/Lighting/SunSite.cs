@@ -116,7 +116,7 @@ public sealed record SunSite {
     public static Step<Sun> At(LocalDateTime local) => Step.Then<Sun>(sun => IO.lift(() => Read(sun)).Bind(site => site.Dated(local).Run(sun)));
 
     public static Seq<Step<Sun>> Shining(LocalDateTime local, params Seq<Step<Sun>> site)
-        => [.. site, At(local), Step.Set<Sun, bool>(static sun => sun.Enabled, static (sun, on) => sun.Enabled = on, value: true)];
+        => [.. site, At(local), Step.Set(static (Sun sun) => sun.Enabled, value: true)];
 
     public IO<LocalDateTime> Now(TimeProvider clock) => IO.lift(() => clock.GetCurrentInstant().WithOffset(Wall).LocalDateTime.With(TimeAdjusters.TruncateToSecond));
 

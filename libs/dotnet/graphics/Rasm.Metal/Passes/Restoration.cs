@@ -119,7 +119,7 @@ internal static class Restoration {
     internal static IO<Unit> Filled(Target target, HoleFilling filling, MPSImage holes) {
         int levels = BitOperations.Log2((uint)int.Max(target.Extent.Width, target.Extent.Height) * 2u - 1u);
         return from valid in IO.lift(Fault.Unless(
-                   filling.Donors.Count <= (int)InternalMetalTypes.repair_most_donors && filling.Black is > 0f and < float.PositiveInfinity
+                   filling.Donors.Count <= InternalMetalTypes.repair_most_donors && filling.Black is > 0f and < float.PositiveInfinity
                        && filling.Donors.ForAll(static donor => Vector2.AllWhereAllBitsSet(Vector2.IsFinite(donor.Offset))
                            && donor.Motion.ForAll(static motion => motion.Field.span is not 0f && float.IsFinite(motion.Seconds))),
                    ImagingReason.Range, filling))
@@ -146,7 +146,7 @@ internal static class Restoration {
                     [evidence, Some(held.Source), Some(marks), .. donors, Some(spread), before])
                 select repaired).Bracket();
 
-        static Seq<Option<MPSImage>> Slots(Seq<Option<MPSImage>> held) => toSeq(Range(0, (int)InternalMetalTypes.repair_most_donors)).Map(slot => held.At(slot).Flatten());
+        static Seq<Option<MPSImage>> Slots(Seq<Option<MPSImage>> held) => toSeq(Range(0, InternalMetalTypes.repair_most_donors)).Map(slot => held.At(slot).Flatten());
 
         static Imaging_repair Settings(HoleFilling round) {
             Imaging_repair settings = new() {

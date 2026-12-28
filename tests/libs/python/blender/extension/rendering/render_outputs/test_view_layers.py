@@ -107,7 +107,7 @@ def test_pass_flags_routing_two_pass_reconciliation_and_cryptomatte_name_refusal
     layer_routing = routing.routing.struct(layer)
     scene.render.engine = "BLENDER_EEVEE"
     listing = routing.listing()
-    settled(listing.applied(bpy.context, listing.preset.stock["EEVEE Material Rebuild"]))
+    settled(listing.apply(active, bpy.context, listing.preset.stock["EEVEE Material Rebuild"]))
     assert Family.TRANSMISSION in enum_flag(Family, layer_routing.totals)
     settled(enable_passes(scene, (PassRequest.denoising(),)))
     assert layer.eevee.denoising_store_passes

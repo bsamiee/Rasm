@@ -253,7 +253,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
             from mask in IO.lift(key switch {
                 FrameKey.Light { Stops: var stops } => new Mask(
                     MaskOperation.Multiply,
-                    MaskKey.Luminance(_run.Working, new LevelRange(Metering.MiddleGray * float.Exp2(stops), float.PositiveInfinity)),
+                    MaskKey.Luminance(_run.Working, new LevelRange(Metering.Light(stops), float.PositiveInfinity)),
                     Some(StackRun.Scaled(new Picture.Frame(), Extent, extent, Sampling.Lanczos)), Inverted: false),
                 FrameKey.Distance { Within: var within } => frame.Source.Roles.Find(static role => role == PlaneRole.Depth)
                     .ToFin(Fault.Of(RhinoReason.Missing, PlaneRole.Depth)).Map(role => new Mask(

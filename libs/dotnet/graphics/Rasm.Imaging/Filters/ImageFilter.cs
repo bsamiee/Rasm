@@ -83,7 +83,17 @@ public closed record ImageFilter {
     public sealed record FilmGate(Imaging.Film.FilmGate Gate, FilmFrame Frame, PixelExtent Extent, HashSeed Seed) : ImageFilter {
         public Point Origin { get; init; }
     }
-    public sealed record LocalTone(Seq<float> Gains, Gamut Working) : ImageFilter {
+    public sealed record Captured(SensorCapture Camera, HashSeed Frame, Gamut Working) : ImageFilter {
+        [Description("Size of the whole picture and the first pixel of this part in it")]
+        public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
+        [Description("Infrared light on the sensor, in red")]
+        public Option<Picture> Infrared { get; init; }
+        [Description("Part of the light a flickering lamp gives")]
+        public Option<Picture> Lamp { get; init; }
+    }
+    public sealed record LocalTone(
+        [property: Description("Gains on detail by its width as a share of the short side, narrowest first. A width between two takes a gain between theirs, one past the ends the nearest")]
+        Seq<(float Width, float Gain)> Gains, Gamut Working) : ImageFilter {
         public LevelRange Range { get; init; } = new(-9f, 6f);
         public Vector2 Contrast { get; init; } = Vector2.One;
         public Vector2 Lift { get; init; }
@@ -92,8 +102,8 @@ public closed record ImageFilter {
         public float Edge { get; init; } = 1f;
         public float Noise { get; init; } = 0.02f;
         public float Pivot { get; init; } = Color.Metering.MiddleGray;
-        [Description("Halvings of the picture whose averages decide the tone of an area, 0 for each pixel alone. Follows the size of the picture when empty")]
-        public Option<int> Base { get; init; }
+        [Description("Width of the area that shares one tone, as a share of the short side, 0 for each pixel alone")]
+        public float Area { get; init; } = 1f / 8f;
         public Option<ToneEqualization> Equalization { get; init; }
         public Option<HazeRemoval> Haze { get; init; }
     }
@@ -202,8 +212,8 @@ public sealed record HazeRemoval(float Strength, Option<Vector3> Air = default) 
     public float AirTolerance { get; init; } = 0.25f;
     [Description("Share of the light that comes from the air, where the picture alone does not have to tell")]
     public Option<Picture> Veil { get; init; }
-    [Description("Halvings of the picture over which like light shares one haze, 0 to take a given veil as it is. Follows the size of the picture when empty")]
-    public Option<int> VeilLevel { get; init; }
+    [Description("Width over which like light shares one haze, as a share of the short side, 0 to take a veil as it is. A given veil is taken as it is when empty")]
+    public Option<float> VeilWidth { get; init; }
     public float VeilPower { get; init; } = 4f;
     public float Spread { get; init; } = 0.07f;
     public float Selectivity { get; init; } = 1f;

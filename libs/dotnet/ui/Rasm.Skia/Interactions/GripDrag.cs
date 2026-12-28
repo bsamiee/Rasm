@@ -47,6 +47,8 @@ internal sealed record GripDrag<T>(Interaction.Drag<T> Drag, T Current, HitTarge
 
     private int Rising => Track.Map(static axis => MathF.Sign(axis.Axis.Domain.Span)).IfNone(1);
 
+    private PhysicalAxis Leading => Track.Map(static axis => axis.Along).IfNone(PhysicalAxis.Horizontal);
+
     private CursorShape Moves => Frame.Plane is PlotPlane.Track track ? CursorShape.Resizing(track.Along) : CursorShape.Move;
 
     private CursorShape Places => Drag.Ground.IfNone(Moves);
@@ -127,8 +129,8 @@ internal sealed record GripDrag<T>(Interaction.Drag<T> Drag, T Current, HitTarge
             press: static held => held.This.Aimed.Filter(_ => held.This.Walks).Bind(grip => held.This.Replied(start => Some(start with {
                 Selection = start.Selection.Pressed(held.This.Grips.Read(start.Value).Map(static read => read.Key), grip.Key, held.Modifiers, clicked: true),
             }))),
-            increment: static held => held.This.Stepped(1, held.Modifiers),
-            decrement: static held => held.This.Stepped(-1, held.Modifiers),
+            increment: static held => held.This.Shifted(held.This.Leading, held.This.Rising, 1, Granularity.Step, held.Modifiers),
+            decrement: static held => held.This.Shifted(held.This.Leading, -held.This.Rising, -1, Granularity.Step, held.Modifiers),
             reset: static held => held.This.Replied(start => held.This.Drag.Value.Default.Map(rest => start with { Value = rest })),
             delete: static held => held.This.Removable is { IsEmpty: false } keys
                 ? held.This.Replied(start => held.This.Grips.Removed.Bind(remove => remove(start.Value, keys)).Map(edit => Edited(start, edit))) : None,
@@ -157,16 +159,14 @@ internal sealed record GripDrag<T>(Interaction.Drag<T> Drag, T Current, HitTarge
         int step = mapped ? toward.Sign * float.Sign(InputCoordinates.Finite(toward.Along.Of(direction)))
             : toward.Along == PhysicalAxis.Vertical ? -toward.Sign : toward.Sign;
         (int share, int sign) = mapped ? (step, step * Rising) : (step * Rising, step);
-        StepSize size = toward.Granularity == Granularity.Page && modifiers.StepSize == StepSize.Normal ? StepSize.Coarse : modifiers.StepSize;
-        return share is 0 ? None : toward.Granularity == Granularity.End
-            ? Adjusted(new Adjustment.End(sign), modifiers, grip => Frame.Ended(grip.At, along, share))
-            : Adjusted(new Adjustment.Step(sign, size), modifiers, grip => toward.Granularity.Distance(Extent(grip.Key), Spacing)
-                .Map(distance => Frame.Stepped(grip.At, along, share, distance * (float)modifiers.StepSize.Factor)));
+        return share is 0 ? None : Shifted(along, share, sign, toward.Granularity, modifiers);
     }
 
-    private Option<Reply> Stepped(int sign, KeyModifiers modifiers)
-        => Adjusted(new Adjustment.Step(sign, modifiers.StepSize), modifiers, grip => Frame.Stepped(grip.At,
-            Track.Map(static axis => axis.Along).IfNone(PhysicalAxis.Horizontal), sign * Rising, Extent(grip.Key) * (float)modifiers.StepSize.Factor));
+    private Option<Reply> Shifted(PhysicalAxis along, int share, int sign, Granularity by, KeyModifiers modifiers)
+        => by == Granularity.End
+            ? Adjusted(new Adjustment.End(sign), modifiers, grip => Frame.Ended(grip.At, along, share))
+            : Adjusted(new Adjustment.Step(sign, by == Granularity.Page && modifiers.StepSize == StepSize.Normal ? StepSize.Coarse : modifiers.StepSize), modifiers,
+                grip => by.Distance(Extent(grip.Key), Spacing).Map(distance => Frame.Stepped(grip.At, along, share, distance * (float)modifiers.StepSize.Factor)));
 
     private Option<Reply> Adjusted(Adjustment change, KeyModifiers modifiers, Func<Grip, Option<Vector2>> place)
         => Aimed.Bind(grip => Replied(start => Grips.Adjusted.Match(

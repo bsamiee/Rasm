@@ -138,8 +138,7 @@ internal static class GradePanel {
             };
             Seq<View> proof = effect.Kind.Strength.Filter(_ => comparable).Map<View>(main => {
                 string test = Wording.Write(culture, "Picture.Test");
-                IO<Unit> run = EffectRows.Test(workspace, effect, main.Key);
-                return new View.Flex(PhysicalAxis.Horizontal, [
+                return Row.Run<Workspace>(test, _ => EffectRows.Test(workspace, effect, main.Key)).Button(form.State, face: Some<View>(new View.Flex(PhysicalAxis.Horizontal, [
                     new LivePicture(EffectRows.Proof(workspace, effect)) {
                         Spoken = Accessible.Derived with { Role = AccessRole.Image, Label = effect.Kind.Name },
                         BoxSizing = new BoxSizing(PanelInterface.Fixed(EffectRows.PatchSize.Width), PanelInterface.Fixed(EffectRows.PatchSize.Height)),
@@ -150,13 +149,7 @@ internal static class GradePanel {
                         new View.Text(Wording.Write(culture, "Picture.Detail")) { Role = TypeRole.Note }) { Gap = Gap.Inner }
                         .Stretched(PhysicalAxis.Horizontal),
                     .. Overlays.IconFor("Steps").Map<View>(static icon => new View.Glyph(icon)).ToSeq(),
-                ]) {
-                    Key = EffectRows.ProofKey(effect),
-                    Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = test },
-                    Behavior = Behavior.None with { Interaction = new Interaction.Press(_ => run) },
-                    Align = UnitPoint.Center, Gap = Gap.Inset, Style = StyleRole.Button,
-                    BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
-                };
+                ]) { Align = UnitPoint.Center, Gap = Gap.Inset })) with { Key = EffectRows.ProofKey(effect), BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } };
             }).ToSeq();
             Seq<View> tools = (comparable, missing.IsEmpty, workspace.CanRender, workspace.Walking) switch {
                 (true, _, _, _) => [EffectLayers.Comparison(workspace, effect, culture)],
@@ -247,20 +240,14 @@ internal static class GradePanel {
                             state.View.Naming.ToFin(Fault.Of(FinishingReason.Missing, nameof(LookDraft)))
                                 .Map(held => Saved(state, held))) with { Emphasis = Emphasis.Primary }).Button(snapshot)));
             },
-            None: () => new View.Opening(new View.Flex(PhysicalAxis.Horizontal, [
-                new View.Text(workspace.LookHeading(culture)) {
-                    Role = TypeRole.Title, MaxLines = 1,
-                },
+            None: () => new Group<Workspace>(workspace.Looks.Stacks.Map(look => (Row<Workspace>)Row.Run<Workspace>(look.DisplayName(culture), state =>
+                EffectGallery.ApplyLook(state, look, culture) >> Workspace.Write(state.Document, static view => view with { Preview = None })))) {
+                Key = new Key.Named(nameof(Title)), Name = Wording.Write(culture, "Picture.Choose"), Folded = true,
+            }.Button(snapshot, face: Some<View>(new View.Flex(PhysicalAxis.Horizontal, [
+                new View.Text(workspace.LookHeading(culture)) { Role = TypeRole.Title, MaxLines = 1 },
                 .. Overlays.IconFor("Down").Map<View>(static icon => new View.Glyph(icon)).ToSeq(),
-                .. Some(workspace).Filter(static state => state.LookChanged).Map<View>(static _ =>
-                    new View.Text(Wording.Write(LocalText.Culture, "Picture.Changed")) { Role = TypeRole.Label }).ToSeq(),
-            ]) { Align = UnitPoint.Leading }, new Lazy<View>(() => new Menu<Workspace>(workspace.Looks.Stacks.Map(look =>
-                (Row<Workspace>)Row.Run<Workspace>(look.DisplayName(culture), state =>
-                    EffectGallery.ApplyLook(state, look, culture)
-                    >> Workspace.Write(state.Document, static view => view with { Preview = None }))), snapshot))) {
-                Key = new Key.Named(nameof(Title)),
-                Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = Wording.Write(LocalText.Culture, "Picture.Choose") },
-            });
+                .. Conversions.Present<View>(workspace.LookChanged, new View.Text(Wording.Write(culture, "Picture.Changed")) { Role = TypeRole.Label }).ToSeq(),
+            ]) { Align = UnitPoint.Leading })) with { Style = ElementStyle.None });
     }
 
     private static View.Flex Identity(Workspace workspace, View title, Option<Key> hover) {

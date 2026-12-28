@@ -1,38 +1,32 @@
-using System.Numerics;
-using Metal;
+using MetalPerformanceShaders;
 using Rasm.Imaging;
-using Rasm.Imaging.Color;
-using Rasm.Imaging.Filters;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
+using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
-using static Rasm.Metal.Pictures.KernelRecord;
+using Rasm.Metal.Textures;
 
 namespace Rasm.Metal.Passes;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Skies {
-    internal static Fin<Work> Encode(ProceduralField.SkyProfile profile, PixelExtent extent)
-        => Fault.Unless(profile.Band is > 0f and <= 1f, ImagingReason.Range, profile.Band)
-            .Map<Work>(_ => Dispatch(KernelRecord.Of(new Sky_profile { band = profile.Band }) with { Grid = KernelGrid.Groups(1) }, [profile.Input, .. profile.Matte.ToSeq()]));
+    internal static Work Encode(ProceduralField.SkyProfile profile, PixelExtent extent)
+        => Work.Draw(profile, extent, static (scope, held, destination)
+            => Found(scope, (imaging_sky_role.profile, destination), new imaging_sky { band = held.Band }, held.Input, [(imaging_sky_role.matte, held.Matte)]));
 
-    internal static Fin<Work> Encode(ProceduralField.SkyKey sky, PixelExtent frame)
-        => from retention in Fault.Unless(sky.ReachRetention is >= 0f and <= 1f, ImagingReason.Range, sky.ReachRetention)
-           let step = 1 + frame.ShortSide / PixelExtent.Reference.ShortSide
-           from extent in PixelExtent.Validated(frame.Width / step, frame.Height / step)
-           let stride = (int)InternalMetalTypes.sky_coarse_stride
-           from coarseExtent in PixelExtent.Validated((extent.Width - 1) / stride + 1, (extent.Height - 1) / stride + 1)
-           let source = extent == frame ? sky.Input : new Picture.Filtered(sky.Input, new ImageFilter.Scale(extent, Sampling.Linear))
-           let key = Kernel(ShaderFunction.SkyKey).Drawn(extent, source, sky.Profile, KernelResource.Of(sky.Matte))
-           let coarse = Kernel(ShaderFunction.SkyCoarse).Drawn(coarseExtent, key)
-           let rows = KernelGrid.Threads(1, coarseExtent.Height)
-           let columns = KernelGrid.Threads(coarseExtent.Width)
-           let scans = Seq((Axis: 2u, Lines: columns), (Axis: 0u, Lines: rows), (Axis: 1u, Lines: rows), (Axis: 3u, Lines: columns))
-           let marked = new Picture.Point(coarse, new ColorTransform.Affine(new Matrix4x4(0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 1f, 1f, 1f, 0f, 0f, 0f, 0f, 1f)))
-           let reached = (scans + scans).Fold((Picture)marked, (prior, scan) => new KernelRun(
-               PixelKernel.Of(new Sky_sweep { axis = scan.Axis, retention = sky.ReachRetention }) with { Reads = [coarse, prior] }, new KernelOutput.Picture(coarseExtent)) { Grid = scan.Lines }.Picture())
-           let matte = Kernel(ShaderFunction.SkyMatte).Drawn(extent, source, key, reached)
-           select (Work)Dispatch(new KernelRecord(ShaderFunction.SkyRefine), [sky.Input, matte]);
+    internal static Work Encode(ProceduralField.SkyKey sky, PixelExtent extent)
+        => Work.Draw(sky, extent, static (scope, held, destination)
+            => Found(scope, (imaging_sky_role.sky, destination), new imaging_sky { band = 1f, retention = held.ReachRetention }, held.Input, [
+                (imaging_sky_role.matte, held.Matte), (imaging_sky_role.profile, Some(held.Profile)),
+            ]));
+
+    private static IO<Unit> Found(
+        CommandScope scope, (imaging_sky_role Role, MPSImage Image) written, imaging_sky asked, Picture input, Seq<(imaging_sky_role Role, Option<Picture> Picture)> beside)
+        => from picture in scope.Image(input)
+           from extent in picture.Colored
+           from read in beside.MapM(row => row.Picture.Traverse(scope.Image).As().Map(image => ((uint)row.Role, image)))
+           from found in scope.Record(nameof(Planners.imaging_sky_plan), _ => asked, extent, ((uint)written.Role, written.Image), ((uint)imaging_sky_role.picture, Some(picture)).Cons(read))
+           select found;
 }

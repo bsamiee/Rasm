@@ -19,14 +19,14 @@ import PyOpenColorIO
 
 from rasm.addons.screens.areas import AreaQuery, EditorArea
 from rasm.datablocks.errors import BlenderReason, bpy_call
+from rasm.datablocks.evaluation.arrays import frame_delta
 from rasm.datablocks.evaluation.depsgraph import evaluated_depsgraph
-from rasm.datablocks.evaluation.transforms import frame_delta
 from rasm.datablocks.ids.blocks import build_id, remove_ids
 from rasm.datablocks.ids.ownership import Ownership, Persistence, property_identifier
+from rasm.datablocks.ids.scopes import descendants
 from rasm.datablocks.objects.collections import create_collection
 from rasm.datablocks.objects.creation import acquire_object, create_object
 from rasm.datablocks.objects.geometry import bound_corners, write_mesh
-from rasm.datablocks.objects.selection import descendants
 from rasm.datablocks.objects.state import ObjectState, StackEntry
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.datablocks.rna.values import Value

@@ -15,8 +15,8 @@ from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.operator import Call, Draw, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.registration.declarations import Declarations
+from rasm.datablocks.ids.scopes import active_object
 from rasm.datablocks.objects.collections import change_members
-from rasm.datablocks.objects.selection import active_object
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import BpyStruct, context_member, struct_at

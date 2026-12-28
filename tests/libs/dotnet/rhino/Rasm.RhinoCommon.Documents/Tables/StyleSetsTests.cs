@@ -14,8 +14,8 @@ public sealed class StyleSetsTests {
         StyleSpec spec = new() {
             Linetypes = [new RowSpec<Linetype>("Centerline", [Step.Of<Linetype>(static line => line.SetSegments([2d, -1d]))])],
             DimensionStyles = [
-                new DimensionStyleSpec("East", []) { Source = Some<ComponentRef<DimensionStyle>>("West") },
-                new DimensionStyleSpec("West", []) { Source = Some<ComponentRef<DimensionStyle>>("East") },
+                new RowSpec<DimensionStyle>("East", []) { Source = Some<ComponentRef<DimensionStyle>>("West") },
+                new RowSpec<DimensionStyle>("West", []) { Source = Some<ComponentRef<DimensionStyle>>("East") },
             ],
         };
 
@@ -33,7 +33,7 @@ public sealed class StyleSetsTests {
         (Seq<ComponentIdentity> removed, Guid hatchId, Guid lineId, Guid sectionId, bool remains, (bool Valid, string Log) audit) =
             await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
                 from hatch in HatchPatterns.Table.Put(doc, "Obsolete fill", [
-                    Step.Set<HatchPattern, HatchPatternFillType>(static row => row.FillType, static (row, fill) => row.FillType = fill, HatchPatternFillType.Solid),
+                    Step.Set(static (HatchPattern row) => row.FillType, HatchPatternFillType.Solid),
                 ])
                 from line in Linetypes.Table.Put(doc, "Obsolete boundary", [
                     Step.Write<Linetype>(static row => Calls.Accepted(() => row.SetSegments([3d, -1d]))),

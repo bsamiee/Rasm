@@ -41,7 +41,7 @@ public sealed record FaceBend(params Seq<FaceBendConstraint> Constraints) : IOpe
         => IO.lift(() => Calls.Each(Constraints, static (constraint, index) => constraint.Lowered(index))).Bind(lowered =>
             Calls.OnGeometry([face, .. lowered.Choose(static row => row.Target)], cancelToken.Bind(token => IO.lift(() => Native.Cancelable(cancellation =>
                 Operations.Refusing(refused => Native.Geometry<NurbsSurface>(this, made => {
-                    rhino_bend_constraint[] rows = [.. lowered.Map(static row => row.Row with { geometry = (void*)row.Target.Map(Interop.NativeGeometryConstPointer).IfNone(nint.Zero) })];
+                    rhino_bend_constraint[] rows = [.. lowered.Map(static row => row.Row with { geometry = (ON_Geometry*)row.Target.Map(Interop.NativeGeometryConstPointer).IfNone(nint.Zero) })];
                     fixed (rhino_bend_constraint* first = rows) {
                         rhino_face_bend bend = new() {
                             constraints = first,
@@ -51,7 +51,7 @@ public sealed record FaceBend(params Seq<FaceBendConstraint> Constraints) : IOpe
                             cancellation = cancellation,
                             face = face.FaceIndex,
                         };
-                        return ModelingNative.rhino_brep_face_bend((void*)Interop.NativeGeometryConstPointer(face.Brep), &bend, (void**)made, refused);
+                        return ModelingNative.rhino_brep_face_bend((ON_Geometry*)Interop.NativeGeometryConstPointer(face.Brep), &bend, (ON_Geometry**)made, refused);
                     }
                 }, face.Brep, lowered)), token).BindFail(error => token.IsCancellationRequested ? Errors.Cancelled : error))))).Map(static surface => new Shapes<NurbsSurface>(surface));
 }

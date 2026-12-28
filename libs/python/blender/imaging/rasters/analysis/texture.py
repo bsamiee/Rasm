@@ -10,8 +10,7 @@ from numpy.typing import NDArray
 from scipy.ndimage import convolve1d
 
 from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, xyz_to_oklab
-from rasm.records.enums import FieldEnum
-from rasm.records.structs import ArrayRecord
+from rasm.records.structs import ArrayRecord, FieldEnum
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

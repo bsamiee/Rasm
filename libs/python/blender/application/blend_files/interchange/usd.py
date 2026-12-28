@@ -60,22 +60,19 @@ def write_layer(
             networks = settings["export_materials"] and (settings["generate_preview_surface"] or settings["generate_materialx_network"])
             hooked = register_hook(scope, hook, scene, settings, reports.__setitem__) if hook is not None and networks else None
             layered = run(layer) if hooked is None else hooked.bind(lambda _: run(layer))
-            settled = layered.bind(lambda _: accumulated(Error(faults) for faults in untranslated(reports).values()))
+            settled = layered.bind(lambda _: accumulated(reports.values()))
             if layer.suffix.casefold() == ".usdz":
                 return settled.map(lambda _: None)
             return settled.bind(lambda _: bpy_call(path, publish_dependencies, layer, path, relative=bool(settings["relative_paths"])).bind(identity)).map(placed.extend)
 
-    return atomic_write(path, staged).map(lambda _: ((*placed, path), translated(reports)))
+    return atomic_write(path, staged).map(lambda _: ((*placed, path), by_translation(reports)[0]))
 
 
-def translated(reports: Mapping[str, Outcome[tuple[Fault, ...]]], /) -> Mapping[str, tuple[Fault, ...]]:
-    """Returns the losses of each material a hook translated, by prim path."""
-    return MappingProxyType({prim: losses for prim, report in sorted(reports.items()) for losses in report.to_option().to_list()})
-
-
-def untranslated(reports: Mapping[str, Outcome[tuple[Fault, ...]]], /) -> Mapping[str, Faults]:
-    """Returns the faults of each material a hook left to Blender, by prim path."""
-    return MappingProxyType({prim: faults for prim, report in sorted(reports.items()) for faults in report.swap().to_option().to_list()})
+def by_translation(reports: Mapping[str, Outcome[tuple[Fault, ...]]], /) -> tuple[Mapping[str, tuple[Fault, ...]], Mapping[str, Faults]]:
+    """Returns the losses of each material a hook translated and the faults of each it left to Blender, by prim path."""
+    held = sorted(reports.items())
+    translated = {prim: report.ok for prim, report in held if isinstance(report, Ok)}
+    return MappingProxyType(translated), MappingProxyType({prim: report.error for prim, report in held if isinstance(report, Error)})
 
 
 # --- [DEPENDENCIES]

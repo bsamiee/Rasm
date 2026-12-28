@@ -57,7 +57,7 @@ internal static class EffectKernels {
     }
 
     private static Fin<Work> Marked(Drafting.SurfaceMarks surface)
-        => from valid in Fault.Unless(surface.Marks.Count is > 0 and <= (int)InternalMetalTypes.viewport_most_marks
+        => from valid in Fault.Unless(surface.Marks.Count is > 0 and <= InternalMetalTypes.viewport_most_marks
                && surface.Paper is { Unit: > 0f and < float.PositiveInfinity, Least: >= 0f and < float.PositiveInfinity, Growth: >= 2, Aspect: >= 0f and <= 1f, Sharpness: >= 0f and < float.PositiveInfinity, Softness: >= 0f and < float.PositiveInfinity }
                && surface.Gamma > 0f && float.IsFinite(1f / surface.Gamma)
                && surface.Marks.ForAll(static mark => mark.Lines is { Spacing: > 0f, Width: >= 0f and <= 1.414214f, Wander: >= 0f and <= 0.5f, Length: >= 0f and <= 256f }

@@ -265,8 +265,8 @@ public static class Property {
             return new Link<TState, T>(
                 read,
                 from write in Write
-                from set in (Shape is StateShape.Cases { HasPayloads: false, Variants.IsEmpty: false } cases
-                    ? cases.Variants.TraverseM(variant => variant.Shape.FindMember(member.Key)
+                from set in (Shape is StateShape.Cases { HasPayloads: false, Typed.IsEmpty: false } cases
+                    ? cases.Typed.TraverseM(shape => shape.FindMember(member.Key)
                             .Filter(static field => field.Settable)).As()
                         .Map<Func<TOwner, T, Fin<TOwner>>>(fields => (owner, value) => cases.Unmarshal(owner).Bind(held => fields.At(held.Index))
                             .ToFin(Fault.Of(EditingReason.Missing, member.Key)).Bind(held => held.Written(owner, value)))
@@ -285,7 +285,8 @@ public static class Property {
     }
 
     private sealed record Case<TState> : IShapeReader<Seq<Property<TState>>> where TState : notnull {
-        internal static readonly Func<Type, Seq<Property<TState>>> s_of = memoUnsafe(static (Type type) => StateShape.Of(type).Read(new Case<TState>()));
+        internal static readonly Func<Type, Seq<Property<TState>>> s_of = memoUnsafe(static (Type type) =>
+            type != typeof(TState) && StateShape.Of<TState>() is StateShape.Cases && !ClosedRecord.Offers(typeof(TState), type) ? [] : StateShape.Of(type).Read(new Case<TState>()));
 
         public Seq<Property<TState>> Read<TCase>() where TCase : notnull
             => typeof(TCase) == typeof(TState) ? Derived<TState>() : Derived<TCase>().Map(static property => property.Under<TState>(

@@ -25,7 +25,7 @@ from rasm.nodes.trees.editing import group_tree, node_class
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.hashes import content_hash
-from rasm.records.traversal import reachable
+from rasm.records.iterables import reachable
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

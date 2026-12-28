@@ -12,7 +12,7 @@ import mathutils
 
 from rasm.datablocks.rna.structs import BpyStruct, rna_definition
 from rasm.records.faults import Fault, Reason
-from rasm.records.mappings import grouped
+from rasm.records.iterables import grouped
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

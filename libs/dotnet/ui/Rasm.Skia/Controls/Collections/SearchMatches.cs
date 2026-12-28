@@ -54,7 +54,7 @@ internal static class SearchMatches {
         internal View Meter => new View.Layers(View.Empty, ValueTrack.Bar.Filled(match.Score, StyleRole.Span)) { Align = UnitPoint.BottomLeading }.Grown();
 
         internal string Said(CultureInfo culture)
-            => culture.TextInfo.Listed(((float)match.Score).ToString("P0", culture).Cons(match.Facts.Map(fact => string.Join(' ', fact.Text.Cons(fact.Share.Map(share => Percent(share, culture)).ToSeq())))));
+            => new QuantityFormat(culture).Listed(((float)match.Score).ToString("P0", culture).Cons(match.Facts.Map(fact => string.Join(' ', fact.Text.Cons(fact.Share.Map(share => Percent(share, culture)).ToSeq())))));
 
         internal Option<View> Explained(Search asked, CultureInfo culture, Func<SearchFact, Option<IO<Unit>>> followed)
             => match.Facts.IsEmpty ? None : Some<View>(new View.Overflowing(PhysicalAxis.Horizontal, match.Facts.Map(fact => Shown(fact, asked, culture, followed(fact))),

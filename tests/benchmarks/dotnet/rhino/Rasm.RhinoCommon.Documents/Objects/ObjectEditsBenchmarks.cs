@@ -77,12 +77,12 @@ public class ObjectEditsBenchmarks {
                 ObjectCommitKind.AssignLayers => (
                     Commits.Record(document, "Assign layer B",
                         ObjectEdits.Attributes(document, target, _ => [
-                            Step.Set<ObjectAttributes, int>(static a => a.LayerIndex, static (a, layer) => a.LayerIndex = layer, _layerB),
+                            Step.Set(static (ObjectAttributes a) => a.LayerIndex, _layerB),
                         ]),
                         new Redraw.Silent()),
                     Commits.Record(document, "Assign layer A",
                         ObjectEdits.Attributes(document, target, _ => [
-                            Step.Set<ObjectAttributes, int>(static a => a.LayerIndex, static (a, layer) => a.LayerIndex = layer, _layerA),
+                            Step.Set(static (ObjectAttributes a) => a.LayerIndex, _layerA),
                         ]),
                         new Redraw.Silent())),
             };

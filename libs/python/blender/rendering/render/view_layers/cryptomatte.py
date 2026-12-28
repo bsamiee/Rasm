@@ -66,4 +66,4 @@ def located_matte(scene: bpy.types.Scene, matte: Matte, layer: Option[str] = NOT
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Recolor", "Recoloring", "located_matte", "named_entities"]
+__all__ = ()

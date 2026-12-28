@@ -7,9 +7,11 @@ from typing import Annotated, ClassVar, Final
 import bpy
 from expression import Error, NOTHING, Ok, option, Some
 from expression.extra.result import catch
+import gpu
 import msgspec
 
 from rasm.addons.addon import Addon
+from rasm.addons.drawing.textures import ensure_gpu
 from rasm.addons.layout.buttons import Button
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.dialogs import Popup
@@ -28,7 +30,7 @@ from rasm.nodes.trees.traversal import nested
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.render.errors import OutputReason
 from rasm.render.paths.templates import OutputPath, Pathed
-from rasm.render.resolution.regions import capacity, Framing, RenderRegion
+from rasm.render.resolution.regions import Framing
 from rasm.render.session_errors import SessionReason
 from rasm.render.view_layers.selection import used
 from rasm.render_jobs.outputs import NumberKey, Output, TextKey
@@ -37,6 +39,7 @@ from rasm.render_jobs.workers.processes import reap, spawn
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
+INTERACTIVE_GPU_LIMIT: Final = 8192
 HDR_CODECS: Final = frozenset({"H265", "AV1"})
 HDR_DEPTHS: Final = frozenset({"10", "12"})
 
@@ -75,7 +78,7 @@ class Preflight(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @staticmethod
     def audit_file(call: Call) -> Outcome[OperatorResult]:
         """Report missing assets, empty slots and render settings incompatible with the current host."""
-        scene_check = option.of_optional(call.context.scene).map(preflight_scene).default_value(Ok(None))
+        scene_check = option.of_optional(call.context.scene).map(preflight).default_value(Ok(None))
         return Ok(Finished(skipped=combined(file_audit(), scene_check).outcome.swap().default_value(())))
 
     @staticmethod
@@ -176,8 +179,29 @@ def _movie(scene: bpy.types.Scene, /) -> Outcome[None]:
             return Ok(None)
 
 
-def preflight_scene(scene: bpy.types.Scene, *, framing: Framing | None = None, require_lock_interface: bool = False) -> Outcome[None]:
-    """Report color, video, compositor and interface constraints on the requested render."""
+def _canvas(scene: bpy.types.Scene, size: tuple[int, int], /, *, interactive: bool) -> Outcome[None]:
+    """Checks that the compositor device takes a picture of this size, a render started in the interface stopping at 8192 pixels on any GPU."""
+    match scene.render.compositor_device:
+        case "GPU":
+            device = ensure_gpu().map(lambda _: gpu.capabilities.max_texture_size_get()).to_option().filter(lambda limit: limit > 0).default_value(INTERACTIVE_GPU_LIMIT)
+            bound = min(device, INTERACTIVE_GPU_LIMIT) if interactive else device
+        case _:
+            bound = 32768
+    return Ok(None) if max(size) <= bound else Error(Fault.of(Reason.OUTSIDE, "Compositor canvas", " x ".join(map(str, size)), member=f"at most {bound} pixels per side"))
+
+
+def preflight(scene: bpy.types.Scene, /, *, framing: Framing | None = None, interactive: bool = False, require_lock_interface: bool = False) -> Outcome[None]:
+    """Checks what would stop a render of a scene, or leave its picture wrong, before it starts.
+
+    Args:
+        scene: Scene to render.
+        framing: Framing it will have, its own without one.
+        interactive: Whether the render starts in Blender's interface, where the GPU takes smaller pictures.
+        require_lock_interface: Whether handlers change its effects while it renders, for which the interface has to be locked.
+
+    Returns:
+        Nothing, or every fault of the color configuration, the movie format, the size and the interface.
+    """
     has_effects = scene.render.use_compositing and any(entry.enable_for_render for entry in scene.compositor_effects)
     lock_check: Outcome[None] = (
         Error(Fault.of(Reason.UNMET, scene.render, member="use_lock_interface required when mutating SceneCompositorEffect during render"))
@@ -185,10 +209,8 @@ def preflight_scene(scene: bpy.types.Scene, *, framing: Framing | None = None, r
         else Ok(None)
     )
 
-    def canvas(formed: tuple[Framing, tuple[int, int]]) -> Outcome[None]:
-        framed, pixels = formed
-        size = framed.size if isinstance(framed.extent, RenderRegion) and not framed.extent.crop else pixels
-        return capacity(scene, size) if scene.render.use_compositing else Ok(None)
+    def canvas(framed: Framing) -> Outcome[None]:
+        return _canvas(scene, framed.size if interactive else framed.picture_size, interactive=interactive) if scene.render.use_compositing else Ok(None)
 
     return accumulated((preflight_ocio(), _movie(scene), (framing or Framing.of(scene.render)).rendered().bind(canvas), lock_check)).map(lambda _: None)
 
@@ -249,4 +271,4 @@ def shader_rows(kinds: tuple[type[bpy.types.ShaderNode], ...]) -> tuple[tuple[st
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Preflight", "ShaderChoice", "preflight_ocio", "preflight_scene"]
+__all__ = ["Preflight", "preflight"]

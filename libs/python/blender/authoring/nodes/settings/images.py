@@ -15,8 +15,7 @@ import msgspec.structs
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.ownership import OwnershipTag
 from rasm.datablocks.ids.references import IdName
-from rasm.datablocks.rna.availability import find_struct
-from rasm.datablocks.rna.structs import BpyStruct, struct_at
+from rasm.datablocks.rna.structs import BpyStruct, find_struct, struct_at
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import differing, write
 from rasm.image_data.generated import GeneratedImage

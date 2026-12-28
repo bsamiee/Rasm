@@ -83,7 +83,7 @@ public sealed record MeshField {
             from finite in IO.lift(Finite(Values))
             from values in IO.lift(() => Native.Rows<double, double>(Space, static value => value, samples => {
                 fixed (double* input = Values.AsSpan())
-                    return ModelingNative.rhino_mesh_laplacian_read((void*)Interop.NativeGeometryConstPointer(mesh), input, (nuint)Values.Count, *samples);
+                    return ModelingNative.rhino_mesh_laplacian_read((ON_Geometry*)Interop.NativeGeometryConstPointer(mesh), input, (nuint)Values.Count, *samples);
             }, mesh))
             select this with { Values = values });
 

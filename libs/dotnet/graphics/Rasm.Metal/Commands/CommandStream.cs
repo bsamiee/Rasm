@@ -128,7 +128,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
             return KernelRecord.Draw(this, target, [(step, source, [])], coverage: Some(new MTLRegion(origin, size)));
         }
 
-        static Seq<(int Index, uint Value)> Alpha(Present_color conversion) => [((int)InternalMetalTypes.present_constant_alpha, (uint)conversion.destination.alpha)];
+        static Seq<(int Index, uint Value)> Alpha(Present_color conversion) => [(InternalMetalTypes.present_constant_alpha, (uint)conversion.destination.alpha)];
 
         IO<Unit> Dispatched(KernelRecord record)
             => record.Encode(this, [Some(target), Some(source)], coverage: Some(new MTLRegion(origin, new MTLSize(size.Width, size.Height, (nint)slices))));

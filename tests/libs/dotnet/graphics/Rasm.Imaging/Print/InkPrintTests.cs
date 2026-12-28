@@ -31,11 +31,17 @@ public sealed class InkPrintTests {
         PrintedSheet corner = Printed(InkPrint.Default, s_poster with { Window = Some((PixelExtent.Validated(1280, 720).ThrowIfFail(), new Point(960, 540))) });
         float texel = 0.42f / 1280f;
 
-        Assert.Equal(480f * texel, corner.Center.X, 1e-6f);
-        Assert.Equal(270f * texel, corner.Center.Y, 1e-6f);
+        Assert.Equal(480f * texel, corner.View.Center.X, 1e-6f);
+        Assert.Equal(270f * texel, corner.View.Center.Y, 1e-6f);
     }
 
-    private static float Texel(InkPrint print, EffectContext context) => Printed(print, context).TexelSize;
+    [Fact]
+    public void APrintIsDrawnInWindowsUntilTheWholePictureDecidesItsRows() {
+        Assert.True(InkPrint.Default.Reach(s_poster).Exists(static reach => reach.Pixels > 0));
+        Assert.True(InkPrint.AlongForm.Reach(s_poster).IsNone);
+    }
+
+    private static float Texel(InkPrint print, EffectContext context) => Printed(print, context).View.TexelSize;
 
     private static PrintedSheet Printed(InkPrint print, EffectContext context) => print.Printed(new Picture.Frame(), context).ThrowIfFail();
 }

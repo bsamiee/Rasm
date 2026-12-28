@@ -37,7 +37,7 @@ from rasm.records.files import RecordFile
 from rasm.records.hashes import content_hash
 from rasm.records.names import label
 from rasm.records.transactions import commit
-from rasm.render.execution.preflight import file_audit, Preflight, preflight_scene, templated
+from rasm.render.execution.preflight import file_audit, Preflight, preflight, templated
 from rasm.render.execution.renderers import NativeRenderer, Renderer
 from rasm.render.files.routing import RoutingRow
 from rasm.render.queues.controls import cancel_shutdown, open_log, pack_blend, post_test_notice, resume, stop
@@ -50,7 +50,7 @@ from rasm.render.queues.snapshots import prepared
 from rasm.render.queues.supervision import supervised
 from rasm.render.queues.temporal import Temporal
 from rasm.render.queues.worker import commanded, worked
-from rasm.render.resolution.overscan import FrameSize
+from rasm.render.resolution.controls import FrameSize
 from rasm.render.sets.sets import RenderSet
 from rasm.render.view_layers.selection import layer_of
 from rasm.render_jobs.queues.files import RunFile, Watched
@@ -119,10 +119,8 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
 
     def bound(self, addon: Addon) -> Outcome[Dispatcher]:
         """Binds dispatcher to identity stores, render sets, routing, render, planning, and queue preference."""
-        return combined(self.sets.bound(addon), FrameSize().bound(addon), RoutingRow.bound(addon), QueueRun.record.attachment.bound(addon)).map(
-            lambda sets, size, routing, run: Dispatcher(
-                addon, QUEUES[addon], sets, size, routing, run, self.render, self.planning, self.preparing.or_else(self.planning), self.preference, self.temporal
-            )
+        return combined(self.sets.bound(addon), RoutingRow.bound(addon), QueueRun.record.attachment.bound(addon)).map(
+            lambda sets, routing, run: Dispatcher(addon, QUEUES[addon], sets, routing, run, self.render, self.planning, self.preparing.or_else(self.planning), self.preference, self.temporal)
         )
 
     @staticmethod
@@ -237,7 +235,7 @@ def dispatch(dispatcher: Dispatcher, call: Call[Dispatch]) -> Outcome[Finished]:
             )),
             pathed.path(scene, day).bind(partial(templated, scene=scene, frames=frames, layer=scope.layer)),
             option.of_optional(scope.layer).map(lambda name: layer_of(scene, name).map(lambda _: None)).default_value(Ok(None)),
-            preflight_scene(scene, framing=dispatcher.framed.read(scene)),
+            FrameSize.framing(dispatcher.addon, scene).bind(lambda framing: preflight(scene, framing=framing)),
         ).map(lambda *_: None)
 
     def planned(plan: Plan, preferences: QueuePreferences, manager: bpy.types.WindowManager, host_preferences: bpy.types.Preferences) -> Outcome[Finished]:

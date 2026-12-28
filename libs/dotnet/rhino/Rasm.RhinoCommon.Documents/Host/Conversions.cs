@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Reflection;
@@ -160,5 +161,16 @@ public static class Conversions {
     public static Fin<Unit> Unreported(string? report, [CallerArgumentExpression(nameof(report))] string expression = "")
         => string.IsNullOrEmpty(report) ? unit : Fault.Of(RhinoReason.Declined, new HostCall(expression), inner: Error.New(report));
 
-    public static bool Same<T>(T held, T wanted) => (held, wanted) switch { (Color left, Color right) => left.ToArgb() == right.ToArgb(), _ => EqualityComparer<T>.Default.Equals(held, wanted) };
+    public static bool Same<T>(T held, T wanted) {
+        return (held, wanted) switch {
+            (Color left, Color right) => left.ToArgb() == right.ToArgb() || (left.A is 0 && right.A is 0),
+            (Rhino.DocObjects.Font left, Rhino.DocObjects.Font right) => Face(left) == Face(right),
+            (System.Array left, System.Array right) => StructuralComparisons.StructuralEqualityComparer.Equals(left, right),
+            (null, string { Length: 0 }) or (string { Length: 0 }, null) => true,
+            _ => EqualityComparer<T>.Default.Equals(held, wanted),
+        };
+
+        static (string, string, string, Rhino.DocObjects.Font.FontWeight, Rhino.DocObjects.Font.FontStyle, Rhino.DocObjects.Font.FontStretch, bool, bool, double) Face(Rhino.DocObjects.Font font)
+            => (font.FamilyName, font.PostScriptName, font.RichTextFontName, font.Weight, font.Style, font.Stretch, font.Underlined, font.Strikeout, font.PointSize);
+    }
 }

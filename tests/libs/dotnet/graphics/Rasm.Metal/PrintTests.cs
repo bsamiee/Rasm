@@ -6,6 +6,7 @@ using Rasm.Imaging.Files;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Print;
+using Rasm.Imaging.Warping;
 using Rasm.Testing;
 using Xunit;
 
@@ -24,8 +25,8 @@ public sealed class PrintTests {
     [InlineData(0.5f)]
     [InlineData(0.8f)]
     public void ThePlateCoversTheShareOfPaperItsToneStates(float light) {
-        PrintedSheet sheet = Sheet(light);
-        float tone = Pixels(Assert.Single(sheet.Separations).Tones).Average(static pixel => pixel.X);
+        PrintedSheet sheet = Sheet(_ => light);
+        float tone = Listed(Pixels(Assert.Single(sheet.Separations).Tones, s_extent)).Average(static pixel => pixel.X);
         Vector4[] dots = Dots(sheet);
 
         Assert.All(dots, static dot => Assert.True(dot.X is 0f or 1f));
@@ -35,38 +36,71 @@ public sealed class PrintTests {
 
     [Fact]
     public void FaultsOfThePressReachTheProofAndLeaveThePlateClean() {
-        PrintedSheet clean = Sheet(0.5f);
+        PrintedSheet clean = Sheet(static _ => 0.5f);
         PrintedSheet faulty = clean with {
             Process = clean.Process.EachPlate(static plate => plate with { press = plate.press with { misregistration = 0.002f, starvation = 0.5f, wear = 5e-5f, ghost = 0.5f } }),
         };
 
         Assert.Equal(Dots(clean), Dots(faulty));
-        Assert.NotEqual(Pixels(clean.Proof), Pixels(faulty.Proof));
+        Assert.NotEqual(Listed(Pixels(clean.Proof, s_extent)), Listed(Pixels(faulty.Proof, s_extent)));
     }
 
     [Fact]
     public void APartOfAPlateHoldsTheDotsOfTheWholePlate() {
-        InkPlate plate = Plate(Sheet(0.5f));
+        InkPlate plate = Plate(Sheet(static _ => 0.5f));
         Rectangle part = new(13, 40, 101, 57);
         ReadOnlyMemory2D<Vector4> whole = plate.Coverage.Read(plate.Coverage.Window).Run().View;
 
         Assert.Equal(whole.Slice(part.Y, part.X, part.Height, part.Width).ToArray(), plate.Coverage.Read(part).Run().View.ToArray());
     }
 
-    private static PrintedSheet Sheet(float light) {
+    [Fact]
+    public void APartOfASheetShowsWhatTheWholeShowsWithRowsAlongAFormAndAPlateOffRegister() {
+        Rectangle part = new(61, 90, 120, 83);
+        PrintedSheet drawn = Sheet(static at => 0.5f + 0.4f * float.Sin(9f * at.X * at.Y));
+        PrintedSheet sheet = drawn with { Process = drawn.Process.AlongForm().EachPlate(static plate => plate with { offset = new Vector2(3e-4f, -2e-4f) }) };
+        SheetView window = sheet.View.Part(part).ThrowIfFail();
+        Vector4[] whole = Listed(Pixels(sheet.Proof, s_extent).Slice(part.Y, part.X, part.Height, part.Width));
+        Vector4[] shown = Listed(Pixels((sheet with { Window = Some(window) }).Proof, window.Extent));
+
+        Assert.All(whole.Zip(shown), static pair => Assert.True(Vector4.Distance(pair.First, pair.Second) < 0.01f, $"{pair}"));
+    }
+
+    [Fact]
+    public void AStrokeTurnsTheRowsOfAPlateThatFollowsTheForm() {
+        PrintedSheet drawn = Sheet(static _ => 0.5f);
+        PrintedSheet still = drawn with { Process = drawn.Process.EachPlate(static plate => plate with { screen = plate.screen with { mark = MediaTypes.screen_mark_line } }).AlongForm() };
+        PrintedSheet turned = still with { Strokes = [new BrushStroke(Falloff: 0f) { Travel = Vector2.UnitY, Radius = ShortSideLength.Create(1f) }] };
+        (float across, float down) = Changes(still);
+        (float acrossTurned, float downTurned) = Changes(turned);
+
+        Assert.True(down > 4f * across, $"{(across, down)}");
+        Assert.True(acrossTurned > 4f * downTurned, $"{(acrossTurned, downTurned)}");
+    }
+
+    private static PrintedSheet Sheet(Func<Vector2, float> light) {
         PrintProcess process = PrintProcess.BlackNewsprint.EachPlate(static plate => plate with { screen = plate.screen with { angle = 0f, least_dot = 0f } });
-        float texel = s_inch / process.Plates[0].Settings.screen.ruling * CellsPerSide / s_extent.Width;
-        return new(TextureSamples.Pass(Enumerable.Repeat(new Vector4(new Vector3(light), 1f), s_extent.Width * s_extent.Height).ToArray(), s_extent), process,
-            MediaTypes.paper_sheet_flat, s_extent, texel);
+        float side = s_inch / process.Plates[0].Settings.screen.ruling * CellsPerSide;
+        Vector4[] pixels = [.. Enumerable.Range(0, s_extent.Width * s_extent.Height).Select(index =>
+            new Vector4(new Vector3(light(new Vector2(index % s_extent.Width, index / s_extent.Width) / s_extent.Width)), 1f))];
+        return new(TextureSamples.Pass(pixels, s_extent), s_extent, new Vector2(side), process, PaperSheet.Flat);
     }
 
     private static InkPlate Plate(PrintedSheet sheet)
-        => Assert.Single(sheet.Exposed(new Plate_setter { resolution = DotsPerPixel * s_inch / sheet.TexelSize, trim = sheet.Covered.Size }, TestHost.Renderer).ThrowIfFail());
+        => Assert.Single(sheet.Exposed(new Plate_setter { resolution = DotsPerPixel * s_inch / sheet.View.TexelSize, trim = sheet.Size }, TestHost.Renderer).ThrowIfFail());
 
     private static Vector4[] Dots(PrintedSheet sheet) {
         InkPlate plate = Plate(sheet);
-        return [.. plate.Coverage.Read(plate.Coverage.Window).Run().View.Span];
+        return Listed(plate.Coverage.Read(plate.Coverage.Window).Run().View);
     }
 
-    private static Vector4[] Pixels(Picture pass) => [.. TestHost.Renderer.Rendered(pass, s_extent).Run().View.Span];
+    private static Vector4[] Listed(ReadOnlyMemory2D<Vector4> pixels) => [.. pixels.Span];
+
+    private static ReadOnlyMemory2D<Vector4> Pixels(Picture picture, PixelExtent extent) => TestHost.Renderer.Rendered(picture, extent).Run().View;
+
+    private static (float Across, float Down) Changes(PrintedSheet sheet) {
+        Vector4[,] edges = Pixels(sheet.At(PrintStage.Plates), s_extent).ToArray();
+        return (Enumerable.Range(0, s_extent.Height).Sum(y => Enumerable.Range(1, s_extent.Width - 1).Sum(x => float.Abs(edges[y, x].X - edges[y, x - 1].X))),
+            Enumerable.Range(1, s_extent.Height - 1).Sum(y => Enumerable.Range(0, s_extent.Width).Sum(x => float.Abs(edges[y, x].X - edges[y - 1, x].X))));
+    }
 }

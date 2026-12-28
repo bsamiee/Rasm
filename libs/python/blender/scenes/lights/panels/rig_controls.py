@@ -29,7 +29,7 @@ from rasm.addons.settings.presets import Preset
 from rasm.datablocks.evaluation.updates import when_updated
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.ids.references import IdReference
-from rasm.datablocks.objects.selection import active_object
+from rasm.datablocks.ids.scopes import active_object
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.writes import write
@@ -270,11 +270,7 @@ def rig_reference_apply(call: Call) -> Outcome[Finished]:
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 REFERENCE_SETUPS: Final = PresetList(
-    preset=Preset(
-        key="reference_lighting",
-        decoder=lambda path: read_setup(path).map(lambda named: named[1]),
-        stock={title: lighting for title, (_, lighting) in REFERENCES.items()},
-    ),
+    preset=Preset(key="reference_lighting", decoder=lambda path: read_setup(path).map(lambda named: named[1]), stock={title: lighting for title, (_, lighting) in REFERENCES.items()}),
     current=active_reference,
     apply=lambda addon, context, lighting: write_reference(addon, context, lambda _setup, _state: Ok(lighting)),
 )

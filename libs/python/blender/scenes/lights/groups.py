@@ -24,10 +24,9 @@ from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declarations
 from rasm.datablocks.ids.blocks import remove_ids
 from rasm.datablocks.ids.ownership import Ownership, OwnershipTag, Persistence
-from rasm.datablocks.ids.scopes import Scenes
+from rasm.datablocks.ids.scopes import active_object, Scenes
 from rasm.datablocks.objects.collections import change_members
 from rasm.datablocks.objects.creation import create_object
-from rasm.datablocks.objects.selection import active_object
 from rasm.datablocks.objects.state import ObjectState
 from rasm.datablocks.rna.conditions import Equals
 from rasm.datablocks.rna.descriptors import Descriptor

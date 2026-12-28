@@ -186,7 +186,7 @@ public closed record SurfacePatch : IOperation<Seq<BoundaryCurve>, Shapes<Brep>>
                    continuity = (int)continuity.IfNone(BlendContinuity.Position),
                };
                fixed (nint* first = loop)
-                   return ModelingNative.rhino_multi_blend_create((void**)first, (nuint)loop.Length, &options, *surfaces);
+                   return ModelingNative.rhino_multi_blend_create((ON_Geometry**)first, (nuint)loop.Length, &options, *surfaces);
            }, [.. curves])))
            from breps in Scopes.Transfer(faces.Map(static face => Calls.Of(() => Brep.CreateFromSurface(face))))
            select new Shapes<Brep>(breps);

@@ -98,13 +98,11 @@ def decode_pixels(source: Path | Buffer, /, *, region: tuple[tuple[int, int], tu
     `region` holds its lowest and highest corner in pixels, counted from the lower left.
 
     Returns:
-        Float pixels in the file's encoding, or a fault for a relative or missing path or a format Blender does not read.
+        Float pixels in the file's encoding, or a fault for a relative path or a file Blender does not read.
     """
     match source:
         case Path() if not source.is_absolute():
             return Error(Fault.of(Reason.INVALID, source, member="absolute image path"))
-        case Path() if not source.is_file():
-            return Error(Fault.of(Reason.ABSENT, source.parent, member=source.name))
         case Path():
             decode = partial(imbuf.load, os.fspath(source))
         case _:

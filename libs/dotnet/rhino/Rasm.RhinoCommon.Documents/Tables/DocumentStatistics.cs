@@ -12,6 +12,14 @@ namespace Rasm.RhinoCommon.Documents.Tables;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+public sealed record DocumentFileMetrics(Option<FilePath> Path, Option<long> FileLength, bool Modified) {
+    public static IO<DocumentFileMetrics> Read(RhinoDoc doc)
+        => from stored in IO.lift(() => (Path: Conversions.Present(doc.Path), doc.Modified)).OnMainThread
+           from length in stored.Path.Traverse(static path => IO.liftAsync(env => Task.Run(
+               Option<long> () => new FileInfo(path) switch { { Exists: true } file => Some(file.Length), _ => None }, env.Token))).As().Map(static size => size.Flatten())
+           select new DocumentFileMetrics(stored.Path.Bind(static path => FilePath.From(path).ToOption()), length, stored.Modified);
+}
+
 public sealed record DocumentStatistics {
     public HashMap<ObjectType, int> Kinds { get; init; }
 
@@ -52,23 +60,22 @@ public sealed record DocumentStatistics {
     // --- [READS]
 
     public static IO<DocumentStatistics> Read(RhinoDoc doc)
-        => from snapshot in (
+        => from counted in (
                from layers in IO.lift(() => Conversions.Rows(doc.Layers).Filter(static layer => !layer.IsDeleted)
                    .Map(static layer => (layer.Index, layer.Id, layer.ParentLayerId)).Strict())
                from depths in IO.lift(Depths(layers))
                let indices = layers.ToFrozenDictionary(static layer => layer.Index, static layer => layer.Id)
-               from graph in DefinitionGraph.Read(doc)
+               from definitions in Definitions.Live(doc)
                let facts = new DocumentStatistics {
                    LayerDepths = depths,
-                   DefinitionGraph = graph,
+                   DefinitionGraph = DefinitionGraph.Of(doc, definitions),
                    Created = Conversions.PresentUtc(doc.DateCreated).IfNone(Instant.MinValue),
                    Edited = Conversions.PresentUtc(doc.DateLastEdited).IfNone(Instant.MinValue),
                    FileVersion = doc.ReadFileVersion(),
                    Template = Conversions.Present(doc.TemplateFileUsed).Bind(static used => FilePath.From(used).ToOption()),
                }
-               let path = Conversions.Present(doc.Path)
-               from objects in ObjectTarget.All.Every(ObjectType.AnyObject).In(doc)
-               let counted = objects.AggregateBy(
+               from standing in ObjectTarget.All.InSpace(ActiveSpace.None).In(doc)
+               select (standing + definitions.Bind(static definition => Conversions.Rows(definition.GetObjects()))).AggregateBy(
                        static found => {
                            ObjectAttributes attributes = found.Attributes;
                            using Material? material = found.GetMaterial(frontMaterial: true);
@@ -80,10 +87,9 @@ public sealed record DocumentStatistics {
                    .Aggregate(facts, (current, tally) => current.Add(
                        tally.Key.Kind, tally.Key.Space, tally.Key.Mode,
                        indices.TryGetValue(tally.Key.LayerIndex, out Guid layer) ? Some(layer) : None,
-                       tally.Key.MaterialSource, tally.Key.Material, tally.Value))
-               select (Statistics: counted, Path: path)).OnMainThread
-           from fileLength in snapshot.Path.Traverse(static path => IO.liftAsync(env => Task.Run(() => DocumentAudit.FileSize(path), env.Token))).As().Map(static size => size.Flatten())
-           select snapshot.Statistics with { FileLength = fileLength };
+                       tally.Key.MaterialSource, tally.Key.Material, tally.Value))).Bracket().OnMainThread
+           from file in DocumentFileMetrics.Read(doc)
+           select counted with { FileLength = file.FileLength };
 
     private DocumentStatistics Add(
         ObjectType kind, ActiveSpace space, ObjectMode mode, Option<Guid> layer, ObjectMaterialSource source, Option<Guid> material,
@@ -113,9 +119,7 @@ public sealed record DocumentStatistics {
         };
     }
 
-    // --- [MAINTENANCE]
-
-    public static IO<PurgeStatistics> Purge(RhinoDoc doc, PurgeFilter filter = PurgeFilter.All) => IO.lift(() => doc.Purge(filter, quiet: true)).OnMainThread;
+    // --- [INTEGRITY]
 
     public static IO<(bool Sound, string Report)> Audit(RhinoDoc doc, bool attemptRepair = false)
         => use(static () => new TextLog())

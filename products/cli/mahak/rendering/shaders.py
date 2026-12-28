@@ -24,7 +24,7 @@ from rasm.mahak.subjects.captures import Provenance, Route
 from rasm.mahak.subjects.designs import Design
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.hashes import content_hash
-from rasm.records.traversal import reachable
+from rasm.records.iterables import reachable
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -165,12 +165,12 @@ def designed(design: Design, source: Shaders, subject: str, /) -> Outcome[Drawin
         shutil.copy(HERE / "plate.cpp", own)
         own.joinpath("chain.h").write_text(text)
         own.joinpath("design").mkdir()
-        own.joinpath("design/design.h").touch()
+        own.joinpath("design/design.h").write_text("".join(f'#include "{header.relative_to(source.folder)}"\n' for folder in folders for header in sorted(folder.glob("*.h"))))
         own.joinpath("design/design.json").write_bytes(msgspec.json.encode(records))
 
         def lowered(_: bytes, /) -> Outcome[bytes]:
-            lines = own.joinpath("presets.h").read_text().replace(f"{source.folder}/", "").splitlines()
-            own.joinpath("presets.h").write_text("\n".join(line for line in lines if "design.h" not in line and (not line.startswith("PRESET") or "_drawn" in line)))
+            presets = own / "presets.h"
+            presets.write_text(re.sub(r"^#(?:ifndef __METAL_VERSION__|endif)\n", "", presets.read_text(), flags=re.MULTILINE))
             return source.run("bash", source.folder / EMULATION / "lower.sh", own / "plate.ii", own / "plate.cpp", "-I.", f"-I{own}", "-P")
 
         def drawing(_: bytes, channels: bytes, /) -> Drawing:
@@ -180,7 +180,12 @@ def designed(design: Design, source: Shaders, subject: str, /) -> Outcome[Drawin
             provenance = Provenance(route=Route.CPU, producer="plate.cpp", revision=source.revision or name, specimen=subject, input=msgspec.json.encode(design.document).decode())
             return Drawing(name=name, provenance=provenance, files=files)
 
-        return source.run("bash", source.lister, own / "presets.h", ".", own / "design", *folders, source.surfaces).bind(lowered).bind(lambda held: source.channels.map(partial(drawing, held)))
+        return (
+            source
+            .run("bash", source.lister, own / "presets.h", ".", own / "design/design.h", *folders, source.folder / "graphics/shading")
+            .bind(lowered)
+            .bind(lambda held: source.channels.map(partial(drawing, held)))
+        )
 
 
 def chained(stages: Sequence[Mapping[str, object]], finished: Mapping[str, Finished], losses: Container[str], /) -> tuple[Mapping[str, Mapping[str, object]], str]:

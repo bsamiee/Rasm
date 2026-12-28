@@ -1,10 +1,10 @@
 """One view for each camera: its own grade and renders over the scene all of them share."""
 
 from functools import partial
-from typing import Annotated, Final
+from typing import Annotated, Final, override
 
 import bpy
-from expression import Ok, Option, option, Some
+from expression import NOTHING, Ok, Option, option, Some
 import msgspec
 import PyOpenColorIO
 
@@ -24,6 +24,7 @@ from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declarations
 from rasm.addons.screens.areas import EditorArea
 from rasm.compositing.shared_effects import EffectCopy, SharedEffects
+from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.structs import BpyStruct, context_member
 from rasm.datablocks.rna.writes import write
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
@@ -43,7 +44,6 @@ from .render import queue
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-FILES: Final = "{file}/v{version:3}/{camera}/{layer}/{pass}/{frame:4}"
 effects: Final = SharedEffects(editor=effect_chain.stack_editor)
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -61,6 +61,19 @@ class ViewStep(bpy.types.PropertyGroup):
     offset: Annotated[int, bpy.props.IntProperty(name="Offset", description="Views forward, or backward below zero", default=1)]
 
 
+class HasViews(Condition, frozen=True, kw_only=True):
+    """Holds once there is more than one view to choose from."""
+
+    @override
+    def holds(self, context: bpy.types.Context, item: Option[BpyStruct] = NOTHING) -> bool:
+        return len(bpy.data.scenes) > 1
+
+    @property
+    @override
+    def message(self) -> str:
+        return "a second view"
+
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [VIEWS]
@@ -76,8 +89,9 @@ def set_up_views(call: Call) -> Outcome[OperatorResult]:
     """Give each camera a view with its own grade, starting from the one here. Model and lights stay shared."""
     addon = call.addon
 
-    def named(scene: bpy.types.Scene) -> Outcome[None]:
-        return ScenePaths.attachment.read(addon, scene).bind(lambda held: Ok(None) if held.is_property_set("template") else write(held, {"template": FILES}))
+    def named(scene: bpy.types.Scene) -> Outcome[object]:
+        files = {"template": "{file}/v{version:3}/{camera}/{layer}/{pass}/{frame:4}"}
+        return ScenePaths.attachment.read(addon, scene).bind(lambda held: write(held, {} if held.is_property_set("template") else files))
 
     def made(members: Members, source: bpy.types.Scene) -> Outcome[OperatorResult]:
         return camera_sets(members, call.context).bind(
@@ -131,11 +145,14 @@ def latest(addon: Addon, scene: bpy.types.Scene, /) -> Option[StoredRender]:
 
 
 def picture(addon: Addon, render: StoredRender, /) -> FinishedPicture:
-    """Returns a stored render to deliver under the view and frame it was made with."""
+    """Returns a stored render to deliver under the view, version and frame it was made with."""
     origin, sample = render.origin, render.sample
     return FinishedPicture(
         opened=lambda: HISTORY[addon].completed(render, PyOpenColorIO.GetCurrentConfig()),
-        fields=Fields(texts={TextKey.SCENE: origin.scene_name, TextKey.CAMERA: origin.camera_name}, numbers={} if sample is None else {NumberKey.FRAME: sample.frame}),
+        fields=Fields(
+            texts={TextKey.SCENE: origin.scene_name, TextKey.CAMERA: origin.camera_name},
+            numbers={**({} if origin.version is None else {NumberKey.VERSION: origin.version}), **({} if sample is None else {NumberKey.FRAME: sample.frame})},
+        ),
     )
 
 
@@ -214,14 +231,17 @@ views: Final = Panel(
     key="views",
     items=(
         Layout(draw_setup, prerequisites=(set_up_views,)),
-        UIList(
-            key="views",
-            collection=DataPath(bpy.types.BlendData, "scenes"),
-            active=DataPath(bpy.types.Window, "scene"),
-            cells=(draw_state, Property(DataPath(RenderSet.scenes, "rendered"), text="")),
-            side=(Button(set_up_views, text="", icon="ADD"), Button(queue.sets.commands[render_set_remove], text=""), Button(queue.sets.commands[render_set_share_contents], text="")),
-            where=lambda addon, context, _ui, scene: listed(addon, context).map(lambda scenes: scene in scenes),
-            rows=4,
+        Layout(
+            UIList(
+                key="views",
+                collection=DataPath(bpy.types.BlendData, "scenes"),
+                active=DataPath(bpy.types.Window, "scene"),
+                cells=(draw_state, Property(DataPath(RenderSet.scenes, "rendered"), text="")),
+                side=(Button(set_up_views, text="", icon="ADD"), Button(queue.sets.commands[render_set_remove], text=""), Button(queue.sets.commands[render_set_share_contents], text="")),
+                where=lambda addon, context, _ui, scene: listed(addon, context).map(lambda scenes: scene in scenes),
+                rows=4,
+            ),
+            visible=HasViews(),
         ),
         *queue.items,
     ),

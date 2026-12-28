@@ -15,14 +15,12 @@ import msgspec
 import numpy
 
 from rasm.datablocks.errors import BlenderReason
-from rasm.datablocks.rna.availability import effective
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.limits import is_limit
 from rasm.datablocks.rna.paths import indexed, joined, split, steps
-from rasm.datablocks.rna.structs import BpyStruct, defined, is_collection, path_from_id, rna_definition, RnaOwner, struct_at, target_type
-from rasm.datablocks.rna.values import Value
+from rasm.datablocks.rna.structs import BpyStruct, defined, effective, is_collection, path_from_id, rna_definition, RnaOwner, struct_at, target_type
+from rasm.datablocks.rna.values import is_limit, Value
 from rasm.records.faults import accumulated, Fault, Faults, Outcome, Reason
-from rasm.records.mappings import grouped
+from rasm.records.iterables import grouped
 from rasm.records.transactions import unwrap
 from rasm.records.trees import Node, Tree
 

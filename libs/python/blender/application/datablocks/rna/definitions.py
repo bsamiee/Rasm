@@ -9,8 +9,8 @@ import numpy
 
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
-from rasm.datablocks.rna.limits import PATH_SUBTYPES
 from rasm.datablocks.rna.structs import property_at
+from rasm.datablocks.rna.values import PATH_SUBTYPES
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

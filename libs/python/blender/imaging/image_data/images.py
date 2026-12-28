@@ -2,7 +2,6 @@
 
 from collections.abc import Callable
 from contextlib import ExitStack
-from functools import partial
 from itertools import chain
 import os
 from pathlib import Path
@@ -10,8 +9,8 @@ from typing import overload
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, Some
+import msgspec
 import numpy
-from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
 
@@ -22,8 +21,8 @@ from rasm.image_data.color.management import working_space
 from rasm.image_data.pixels import read_pixels, straight_alpha
 from rasm.image_data.settings import has_colorspace, ImageSettings, is_tiled, path_key
 from rasm.rasters.color.processors import color_space, space_processor, WorkingSpace
-from rasm.rasters.files import images
 from rasm.rasters.files.buffers import premultiplied
+from rasm.rasters.files.images import ImageFile, read_file
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.transactions import commit
 
@@ -113,68 +112,66 @@ def _reading(image: bpy.types.Image, /) -> tuple[object, ...] | None:
 
 
 def _created[T](path: str, settings: ImageSettings, use: Callable[[bpy.types.Image], Outcome[T]], scope: ExitStack | None, /) -> Outcome[T]:
-    tiled = is_tiled(path)
-    if tiled and settings.source is not None:
+    if not is_tiled(path):
+        return build_id(_opened(bpy.data, path), lambda image: settings.apply(image).bind(lambda _: use(image)), scope)
+    if settings.source is not None:
         return Error(Fault.of(Reason.OUTSIDE, path, settings.source, member="tiles"))
 
     def configured(image: bpy.types.Image) -> Outcome[T]:
-        source = write(image, {"filepath_raw": path, "source": "TILED"}) if tiled else Ok(None)
-        return source.bind(lambda _: settings.apply(image)).bind(lambda _: use(image))
+        """Blender learned color space and alpha from the first tile, as a path with a placeholder names no file."""
+        return write(image, {"filepath_raw": path, "source": "TILED"}).bind(lambda _: settings.apply(image)).bind(lambda _: use(image))
 
-    if not tiled:
-        return build_id(_opened(bpy.data, path), configured, scope)
-    with bpy.data.temp_data() as data:
-        first = _tiled(data, path).map(lambda image: image.filepath_from_user())
-    return build_id(first.bind(partial(_opened, bpy.data)), configured, scope)
+    return build_id(_tiles(path).bind(lambda held: _opened(bpy.data, str(held[1][0]))), configured, scope)
 
 
 def _opened(data: bpy.types.BlendData, path: str, /) -> Outcome[bpy.types.Image]:
     return bpy_call(path, data.images.load, path)
 
 
-def _tiled(data: bpy.types.BlendData, path: str, /) -> Outcome[bpy.types.Image]:
-    return _opened(data, bpy.path.abspath(path)).bind(lambda image: write(image, {"source": "TILED"}).map(lambda _: image))
+def _tiles(path: str, /) -> Outcome[tuple[str, tuple[Path, ...]]]:
+    """Returns the `<UDIM>` path of a tile, or of a path with a placeholder, and the files beside it that it covers."""
+    with bpy.data.temp_data() as data:
+        opened = _opened(data, bpy.path.abspath(path)).bind(lambda image: write(image, {"source": "TILED"}).map(lambda _: (image.filepath, image_files(image, data=data))))
+        return opened.filter_with(lambda held: bool(held[1]), lambda _: Fault.of(Reason.ABSENT, path, member="tiles"))
 
 
 def udim_path(first: Path, *others: Path) -> Outcome[str]:
     """Returns the `<UDIM>` path whose tiles are these files, or the path of a file given alone."""
     if not others:
         return Ok(str(first))
-    with bpy.data.temp_data() as data:
 
-        def covering(image: bpy.types.Image) -> Outcome[str]:
-            tree = data.node_groups.new(image.name, bpy.types.ShaderNodeTree.__name__)
-            node = tree.nodes.new(bpy.types.ShaderNodeTexImage.__name__)
-            if not isinstance(node, bpy.types.ShaderNodeTexImage):
-                return Error(Fault.of(BlenderReason.REFUSED, node))
+    def covering(path: str, files: tuple[Path, ...]) -> Outcome[str]:
+        tiles = frozenset(path_key(str(file)) for file in files)
+        unmatched = tuple(file for file in (first, *others) if path_key(str(file)) not in tiles)
+        return Error(Fault.of(BlenderReason.TAKEN, unmatched, member=first)) if unmatched else Ok(path)
 
-            def tile_path(tile: bpy.types.UDIMTile) -> str:
-                node.image_user.tile = tile.number
-                return path_key(image.filepath_from_user(image_user=node.image_user))
+    return _tiles(str(first)).bind(lambda held: covering(*held))
 
-            tiles = frozenset(map(tile_path, image.tiles))
-            unmatched = tuple(path for path in (first, *others) if path_key(str(path)) not in tiles)
-            return Error(Fault.of(BlenderReason.TAKEN, unmatched, member=first)) if unmatched else Ok(image.filepath)
 
-        return _tiled(data, str(first)).bind(covering)
+def image_files(image: bpy.types.Image, /, *, data: bpy.types.BlendData | None = None) -> tuple[Path, ...]:
+    """Lists the files an image reads: each tile and each frame on disk, or its one file, present or missing."""
+    files: list[Path] = []
+
+    def visited(_owner: bpy.types.ID, path: str, _metadata: bpy.types.BlendDataPathMeta) -> None:
+        files.append(Path(bpy.path.abspath(path, library=image.library)))
+
+    (bpy.data if data is None else data).file_path_foreach(visited, subset={image}, flags={"EXPAND_TOKENS", "EXPAND_SEQUENCES"})
+    return tuple(files)
 
 
 # --- [READING]
 
 
 def image_colorspace(image: bpy.types.Image, config: PyOpenColorIO.Config, /) -> Outcome[PyOpenColorIO.ColorSpace]:
-    """Returns the color space of an image's file, reading the image where Blender has yet to learn it.
+    """Returns the color space of an image's file, from the file's header alone where Blender holds no pixels.
 
     Returns:
         Ok(color space), an `ABSENT` fault for an unreadable file, or `UNMET` for a multilayer, Viewer or Render Result image, which hold no one space.
     """
-    available = image.source != "VIEWER" and (image.has_data or all(image.size))
-    if image.source == "VIEWER" or image.type == "MULTILAYER":
+    if image.source == "VIEWER" or image.type == "MULTILAYER" or image.layers:
         return Error(Fault.of(Reason.UNMET, image, member="single-layer input image"))
-    return _stated_space(image, config) if available else Error(Fault.of(Reason.ABSENT, image, member=image.filepath))
-
-
-def _stated_space(image: bpy.types.Image, config: PyOpenColorIO.Config, /) -> Outcome[PyOpenColorIO.ColorSpace]:
+    if not has_colorspace(image):
+        return Error(Fault.of(Reason.ABSENT, image, member=image.filepath))
     settings, interop_id = image.colorspace_settings, str(image.colorspace_settings.interop_id)
     space = WorkingSpace(name=settings.name, interop_id=None if interop_id in {"", "NONE"} else interop_id).resolved(config)
     return space.or_else_with(lambda _: color_space(config, PyOpenColorIO.ROLE_DATA)) if settings.is_data else space
@@ -182,7 +179,7 @@ def _stated_space(image: bpy.types.Image, config: PyOpenColorIO.Config, /) -> Ou
 
 def read_image(
     image: bpy.types.Image, config: PyOpenColorIO.Config, /, *, source: WorkingSpace | str | None = None, working: WorkingSpace | str | None = None, image_user: bpy.types.ImageUser | None = None
-) -> Outcome[images.ImageFile]:
+) -> Outcome[ImageFile]:
     """Reads an image as associated float pixels in a working space, rows top first. Data keeps its values.
 
     Args:
@@ -195,31 +192,27 @@ def read_image(
     Returns:
         Ok(pixels with their color space and the file's header), or the fault of the image, file or conversion.
     """
+    linear = working_space().resolved(config).or_else_with(lambda _: color_space(config, PyOpenColorIO.ROLE_SCENE_LINEAR))
 
-    def converted(held: tuple[images.ImageFile, PyOpenColorIO.ColorSpace]) -> Outcome[images.ImageFile]:
-        file, space = held
-        if space.isData():
+    def converted(file: ImageFile) -> Outcome[ImageFile]:
+        if holds_data(file, config):
             return Ok(file)
-        target = color_space(config, working) if working is not None else working_space().resolved(config).or_else_with(lambda _: color_space(config, PyOpenColorIO.ROLE_SCENE_LINEAR))
-        return target.map(PyOpenColorIO.ColorSpace.getName).bind(
-            lambda name: space_processor(config, file.colorspace, name).map(lambda cpu: file.transformed(cpu, name, straight=image.alpha_mode == "CHANNEL_PACKED"))
-        )
+        target = (linear if working is None else color_space(config, working)).map(PyOpenColorIO.ColorSpace.getName)
+        return target.bind(lambda name: space_processor(config, file.colorspace, name).map(lambda cpu: file.transformed(cpu, name, straight=image.alpha_mode == "CHANNEL_PACKED")))
 
-    def buffered(space: PyOpenColorIO.ColorSpace) -> Outcome[tuple[images.ImageFile, PyOpenColorIO.ColorSpace]]:
-        return read_pixels(image).map(lambda pixels: (images.ImageFile(pixels=premultiplied(pixels) if straight_alpha(image) else numpy.ascontiguousarray(pixels), colorspace=space.getName()), space))
+    def buffered(space: PyOpenColorIO.ColorSpace) -> Outcome[ImageFile]:
+        return read_pixels(image).map(lambda pixels: ImageFile(pixels=premultiplied(pixels) if straight_alpha(image) else numpy.ascontiguousarray(pixels), colorspace=space.getName()))
 
-    def held_space(space: PyOpenColorIO.ColorSpace) -> Outcome[PyOpenColorIO.ColorSpace]:
+    def held(space: PyOpenColorIO.ColorSpace) -> Outcome[ImageFile]:
         """Blender converts a float file to the working space as it reads it."""
-        return working_space().resolved(config) if image.is_float and image.source != "GENERATED" and not space.isData() else Ok(space)
+        return (linear if image.is_float and image.source != "GENERATED" and not space.isData() else Ok(space)).bind(buffered)
 
     if source is not None:
         return color_space(config, source).bind(buffered).bind(converted)
-    if image.source == "VIEWER" or image.type == "MULTILAYER":
-        return Error(Fault.of(Reason.UNMET, image, member="color space of its pixels"))
     disk = source_file(image, image_user=image_user) if image_user is not None or not image.has_data else NOTHING
     if image_user is not None and image.source in {"SEQUENCE", "TILED"} and disk.is_none():
         return Error(Fault.of(Reason.ABSENT, image, member=image.filepath_from_user(image_user=image_user)))
-    return disk.map(lambda path: decoded_file(path, image, config)).default_with(lambda: image_colorspace(image, config).bind(held_space).bind(buffered)).bind(converted)
+    return disk.map(lambda path: decoded_file(path, image, config)).default_with(lambda: image_colorspace(image, config).bind(held)).bind(converted)
 
 
 def source_file(image: bpy.types.Image, /, *, image_user: bpy.types.ImageUser | None = None) -> Option[Path]:
@@ -233,33 +226,30 @@ def source_file(image: bpy.types.Image, /, *, image_user: bpy.types.ImageUser | 
     )
 
 
-def decoded_file(path: Path, image: bpy.types.Image, config: PyOpenColorIO.Config, /) -> Outcome[tuple[images.ImageFile, PyOpenColorIO.ColorSpace]]:
+def decoded_file(path: Path, image: bpy.types.Image, config: PyOpenColorIO.Config, /) -> Outcome[ImageFile]:
     """Reads a file as associated pixels under an image's color space and alpha mode."""
     options = OpenImageIO.ImageSpec()
     options.attribute("oiio:UnassociatedAlpha", 1)
 
-    def decoded(reader: OpenImageIO.ImageInput) -> Outcome[tuple[images.ImageFile, PyOpenColorIO.ColorSpace]]:
-        header = reader.spec()
-        if reader.format_name() == "openexr" and (reader.seek_subimage(1, 0) or header.getattribute("multiView") is not None or any(channel.rpartition(".")[0] for channel in header.channelnames)):
-            return Error(Fault.of(Reason.UNMET, path, member="single-layer input image"))
-        known = str(image.colorspace_settings.interop_id) != "NONE"
+    def associated(file: ImageFile) -> ImageFile:
+        alpha = file.header.alpha_channel
+        match image.alpha_mode:
+            case "NONE" if alpha >= 0 and not holds_data(file, config):
+                file.pixels[..., alpha] = 1.0
+                return file
+            case "STRAIGHT" if alpha >= 0 and not holds_data(file, config):
+                return msgspec.structs.replace(file, pixels=premultiplied(file.pixels, alpha_channel=alpha))
+            case _:
+                return file
 
-        def tagged(space: PyOpenColorIO.ColorSpace) -> Outcome[tuple[images.ImageFile, PyOpenColorIO.ColorSpace]]:
-            alpha = -1 if space.isData() else header.alpha_channel
+    return image_colorspace(image, config).bind(lambda space: read_file(path, config, colorspace=Some(space.getName()), options=Some(options))).map(associated)
 
-            def file(pixels: NDArray[numpy.float32]) -> images.ImageFile:
-                if alpha >= 0 and image.alpha_mode == "NONE":
-                    pixels[..., alpha] = 1.0
-                associated = premultiplied(pixels, alpha_channel=alpha) if alpha >= 0 and image.alpha_mode == "STRAIGHT" else pixels
-                return images.ImageFile(pixels=associated, colorspace=space.getName(), header=header)
 
-            return images.read_pixels(path, reader, header).map(lambda pixels: (file(pixels), space))
-
-        return (_stated_space(image, config) if known else image_colorspace(image, config)).bind(tagged)
-
-    return images.opened(path, decoded, options=Some(options))
+def holds_data(file: ImageFile, config: PyOpenColorIO.Config, /) -> bool:
+    """Whether pixels are data, which no conversion or alpha changes."""
+    return color_space(config, file.colorspace).map(PyOpenColorIO.ColorSpace.isData).default_value(value=False)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["image_colorspace", "load_image", "read_image", "source_file", "udim_path"]
+__all__ = ["image_colorspace", "image_files", "load_image", "read_image", "source_file", "udim_path"]
