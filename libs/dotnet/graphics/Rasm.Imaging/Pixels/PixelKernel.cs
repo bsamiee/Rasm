@@ -250,10 +250,34 @@ public closed record KernelOutput {
     public sealed record Updated(KernelResource Prior) : KernelOutput;
 }
 
-[Description("One run of a kernel. Each output is what a later kernel or picture reads, and one run serves all its readers")]
-public sealed class KernelRun(PixelKernel kernel, params Seq<KernelOutput> outputs) {
-    public PixelKernel Kernel { get; } = kernel;
+[Description("Planner a native library exports, which divides one operation into kernels of the library beside it. What it reads and writes takes the numbers its roles have")]
+public sealed record KernelPlan(
+    Assembly Library, nint Planner, [property: Description("Size of the picture the operation is about")] PixelExtent Size,
+    [property: Description("Address of the settings the planner reads, and what keeps them in place until they are read")] Func<(nint Address, IDisposable Owner)> Record) {
+    public Seq<(uint Role, KernelResource Resource)> Reads { get; init; } = [];
+
+    [Description("Role of each output of the run, in their order. The planner gives each the format it needs, other than one picture alone with four channels, which takes that of the pictures around it")]
+    public Seq<uint> Writes { get; init; } = [];
+
+    [Description("Names what the settings hold, so a picture made from them is kept for reuse. None makes it again each time")]
+    public Option<UInt128> Version { get; init; }
+
+    [Description("Names what the planner keeps from frame to frame. None starts each frame anew")]
+    public Option<object> Kept { get; init; }
+}
+
+public readonly union KernelWork(PixelKernel, KernelPlan);
+
+[Description("One run of a kernel or a plan. Each output is what a later kernel or picture reads, and one run serves all its readers")]
+public sealed class KernelRun(KernelWork work, params Seq<KernelOutput> outputs) {
+    public KernelWork Work { get; } = work;
     public Seq<KernelOutput> Outputs { get; } = outputs.Strict();
+
+    public Seq<KernelResource> Reads => Work switch { PixelKernel kernel => kernel.Reads, KernelPlan plan => plan.Reads.Map(static read => read.Resource) };
+
+    [Description("What computes, whatever numbers it computes with")]
+    public object Function => Work switch { PixelKernel kernel => (kernel.Library, kernel.Entry), KernelPlan plan => (plan.Library, plan.Planner) };
+
     public Option<KernelGrid> Grid { get; init; }
     public int GroupBytes { get; init; }
 

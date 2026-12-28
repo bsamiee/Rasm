@@ -167,7 +167,7 @@ internal static unsafe class ReconstructedPicture {
     internal static object Layer(Picture.Reconstructed pass)
         => (pass.Method.GetType(), pass.Input switch {
             Picture.Generated { Field: var field } => field.GetType(),
-            Picture.Kernel { Run.Kernel: var kernel, Output: var output } => (kernel.Library, kernel.Entry, output),
+            Picture.Kernel { Run.Function: var function, Output: var output } => (function, output),
             Picture.Guide { Role: var role } => role,
             Picture input => (object)input.GetType(),
         });
