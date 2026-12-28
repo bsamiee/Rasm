@@ -88,10 +88,10 @@ auto CRhinoDisplayPipeline_Fill2dDisplayPathGradient(CRhinoDisplayPipeline* _Non
     bool has_transform,
     const ON_Xform2d* _Nonnull transform,
     CRhinoCacheHandle* _Nullable cache) noexcept -> void;
-}
 
 auto draw_annotation_with_pen(CRhinoDisplayPipeline& pipeline, ON_Annotation* _Nonnull annotation, const CRhinoDisplayPen& pen, CRhinoCacheHandle* _Nullable cache)
     -> void __asm__("__ZN23CRhinoAnnotationDrawing16DrawOnAnnotationER21CRhinoDisplayPipelineP13ON_AnnotationRK16CRhinoDisplayPenP17CRhinoCacheHandle");
+}
 
 using data::outcomes::all;
 using data::outcomes::borrowed;
