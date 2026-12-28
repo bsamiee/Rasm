@@ -70,6 +70,7 @@ typedef struct ROLE(substance, 0.1F) material_paper {
     float sizing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the pores gelatin, starch or rosin closes, which keeps ink and damp at the face");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the fibers and their size") USUAL(0.4F, 0.9F);
     float diffuse_roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Flattening of the diffuse falloff by loose fibers") USUAL(0.2F, 0.8F);
+    float brightener PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the ultraviolet the sheet takes in that a brightener gives back as blue light") USUAL(0.0F, 0.6F);
     float remaining PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the sheet still there, below 1 where it was cut or eaten away");
     uint32_t seed MEANING("Draw of the vat");
     STAGE
@@ -78,7 +79,7 @@ typedef struct ROLE(substance, 0.1F) material_paper {
 #ifdef __METAL_VERSION__
 
 #include "graphics/materials/structure/relief.h"
-#include "graphics/shading/fields/gradient_noise.h"
+#include "graphics/shading/fields/noise.h"
 #include "optics.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -139,6 +140,7 @@ static inline auto clouded(const Surface_location at, const float reach, const f
 inline auto material_paper::operator()(const Surface_state held) const -> Surface_state {
     constexpr float flocculation = 0.15F;
     constexpr float woolen = 0.5F;
+    constexpr float3 stilbene(0.05F, 0.0F, 1.0F);
     const Surface_location at = held.stock;
     const Strand_guide run = straight_guide(at, mold.direction);
     const float open = (1.0F - pulp.density / cellulose_density) * metal::sqrt(1.0F - pulp.beating);
@@ -196,11 +198,13 @@ inline auto material_paper::operator()(const Surface_state held) const -> Surfac
         &metal_surface_properties::subsurface_radius,
         &metal_surface_properties::thin_wall,
         &metal_surface_properties::thickness,
+        &metal_surface_properties::fluorescence,
         &metal_surface_properties::opacity>(lit_through(matted, strewn.light[0] * 0.5F + strewn.light[1] * 0.5F),
         diffuse_roughness,
         float4(float3(caliper), 1.0F),
         1.0F,
         caliper * mass.value,
+        float4(stilbene, brightener),
         remaining * (mold.bounded() ? coverage(rim).value : 1.0F));
     return held.replaced(sheet, 1.0F, held.constituent)
                .with<&Surface_state::pores, &Surface_state::edge, &Surface_state::element>(open * (1.0F - sizing), mold.bounded() ? max(held.edge, rim) : held.edge, strewn.element)

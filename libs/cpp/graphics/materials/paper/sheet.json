@@ -47,7 +47,7 @@
     },
     "material_paper": {
         "copy": {
-            "source": "Weight, caliper and opacity of 80 g/m2 Soporset Premium Offset (2018). Scattering fitted by two-flux theory at an assumed luminance of 0.86. Formation scaled from 60 g/m2 handsheets (diva2:855738)",
+            "source": "Weight, caliper and opacity of 80 g/m2 Soporset Premium Offset (2018). Scattering fitted by two-flux theory at an assumed luminance of 0.86. Formation scaled from 60 g/m2 handsheets (diva2:855738). Brightener estimated from its CIE whiteness of 161",
             "pulp": "bleached",
             "mold": "forming_wire",
             "calendering": "machine",
@@ -56,7 +56,8 @@
             "sizing": 0.4,
             "roughness": 0.6,
             "diffuse_roughness": 0.4,
-            "remaining": 1.0
+            "remaining": 1.0,
+            "brightener": 0.6
         },
         "newsprint": {
             "source": "UPM News C sheet (2023), 45 g/m2: L* 83.4, bulk 1.5 cm3/g, opacity 94 %. Scattering fitted by two-flux theory. Parker roughness 2.6 to 4.5 um from the PITA test guide",
@@ -190,7 +191,8 @@
             "roughness": 0.6,
             "diffuse_roughness": 0.2,
             "remaining": 1.0,
-            "seed": 11
+            "seed": 11,
+            "brightener": 0.45
         },
         "flecked": {
             "source": "Hand mold sheet with petals and silk, estimated",

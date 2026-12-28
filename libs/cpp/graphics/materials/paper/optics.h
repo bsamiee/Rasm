@@ -28,14 +28,7 @@ struct Sheet_body {
         return {loss * turned, turned};
     }
 
-    auto light() const -> shading::Sheet {
-        const float3 depth = metal::sqrt(absorption * (absorption + 2.0F * scattering));
-        const float3 passed = metal::exp(-depth);
-        const float3 crossing = passed * passed;
-        const float3 decay = metal::max(safe_div(depth * (1.0F + crossing), shading::removed_share(2.0F * depth)), 1.0F);
-        const float3 share = 1.0F / (absorption + scattering + decay);
-        return {scattering * share, 2.0F * decay * passed / (1.0F + crossing) * share};
-    }
+    auto light() const -> shading::Sheet { return {layer_reflectance(absorption, scattering, float3(0.0F)), layer_transmittance(absorption, scattering)}; }
 
     friend auto operator+(const Sheet_body a, const Sheet_body b) -> Sheet_body { return {a.absorption + b.absorption, a.scattering + b.scattering}; }
 
