@@ -19,20 +19,19 @@ public sealed class MergeTests {
 
     [Fact]
     public void RemovingOneLineAndReplacingItsNeighborNeverResurrectsAnEarlierDeletion()
-        => Gen.Const(static () => (Atom(new Order([])), Atom(ImmutableDictionary<int, int>.Empty)))
+        => Gen.Const(static () => (Atom(new MergeOutcome<Order>(new Order([]), [])), Atom(ImmutableDictionary<int, int>.Empty)))
             .SampleModelBased(
-                Gen.Int[0, 3].Select(Gen.Int).Operation<Atom<Order>, Atom<ImmutableDictionary<int, int>>>(
-                    static (actual, edit) => actual.Swap(ancestor => {
+                Gen.Int[0, 3].Select(Gen.Int).Operation<Atom<MergeOutcome<Order>>, Atom<ImmutableDictionary<int, int>>>(
+                    static (actual, edit) => Assert.Empty(actual.Swap(previous => {
+                        Order ancestor = previous.Value;
                         (int remove, int price) = edit;
                         Line replacement = new(remove ^ 1, price);
                         Order local = new([.. ancestor.Lines.Where(row => row.Id != remove)]);
                         Order remote = new([replacement, .. ancestor.Lines.Where(row => row.Id != replacement.Id)]);
-                        MergeOutcome<Order> outcome = s_orders.Merge(ancestor, local, remote).ThrowIfFail();
-                        Assert.Empty(outcome.Conflicts);
-                        return outcome.Value;
-                    }),
+                        return s_orders.Merge(ancestor, local, remote).ThrowIfFail();
+                    }).Conflicts),
                     static (model, edit) => model.Swap(lines => lines.Remove(edit.Item1).SetItem(edit.Item1 ^ 1, edit.Item2))),
-                equal: static (actual, model) => actual.Value.Lines.OrderBy(static row => row.Id)
+                equal: static (actual, model) => actual.Value.Value.Lines.OrderBy(static row => row.Id)
                     .SequenceEqual(model.Value.OrderBy(static pair => pair.Key).Select(static pair => new Line(pair.Key, pair.Value))));
 
     [Fact]
