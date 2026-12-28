@@ -11,16 +11,20 @@ public import SwiftUI
     public var brightness: Float = 1
     public var tint: Color? = nil
     public var tintOpacity: CGFloat = 0
+    @Init(.ignore) private var isSolid = false
 
     public var authoredColors: Set<Color> { .stated(tint) }
-    public var degradesOnReduceTransparency: Bool { true }
+    public var withoutTransparency: Self { with { backdrop in backdrop.isSolid = true } }
 
     private func steps(in context: EffectContext) -> EffectChain {
-        EffectChain {
-            blur
-            ColorGradeEffect.Grade.cdl(slope: SIMD3(repeating: max(0, brightness)), saturation: max(0, saturation), space: .linear)
-            ColorGradeEffect.Blend(color: tint ?? context.themeColor(\.surface), opacity: tintOpacity, space: .sceneLinear())
-        }
+        let surface = ColorGradeEffect.Blend(color: tint ?? context.themeColor(\.surface), opacity: isSolid ? 1 : tintOpacity, space: .sceneLinear())
+        return isSolid
+            ? EffectChain { surface }
+            : EffectChain {
+                blur
+                ColorGradeEffect.Grade.cdl(slope: SIMD3(repeating: max(0, brightness)), saturation: max(0, saturation), space: .linear)
+                surface
+            }
     }
 
     public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] { steps(in: context).passes(context: context, budget: budget) }
