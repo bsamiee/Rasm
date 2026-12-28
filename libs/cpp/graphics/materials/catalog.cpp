@@ -108,7 +108,7 @@ auto definition_of(const glz::generic& row) -> std::expected<Definition, Failure
         .stated = &row,
     };
     const auto keep = [&](const glz::generic& parameter) { return parameter_of(made, parameter).transform([&](const material_parameter& held) { made.parameters.push_back(held); }); };
-    const auto read = rows_in(row, "parameters") | std::views::filter([](const glz::generic& parameter) static {
+    auto read = rows_in(row, "parameters") | std::views::filter([](const glz::generic& parameter) static {
         return text_in(parameter, "kind") != name_of(material_parameter_kind_picture) || text_in(parameter, "type") == "field_picture_slot";
     });
     return made.name.empty() ? failure(Cause::invalid, "a listed record needs a name")

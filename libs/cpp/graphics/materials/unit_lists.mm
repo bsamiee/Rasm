@@ -458,7 +458,7 @@ auto parted(std::span<const material_set_corner> corners, std::span<const cavc::
     auto own = lines_of({corners.begin(), trims});
     const std::vector uncut{Shape{.outline = own.front(), .holes = {own.begin() + 1, own.end()}}};
     const auto whole = std::ranges::fold_left(lines_of({trims, corners.end()}), uncut, each_cut);
-    const auto outlines = lines | std::views::filter(outlined);
+    auto outlines = lines | std::views::filter(outlined);
     const auto walled = outlines | std::views::transform([&](const cavc::Polyline<double>& line) { return each_cut(whole, line); }) | std::views::join | std::ranges::to<std::vector>();
     return std::ranges::fold_left(lines | std::views::filter(std::not_fn(outlined)), std::ranges::empty(outlines) ? whole : walled, each_cut);
 }
@@ -855,7 +855,7 @@ auto start_of(const Set_units& found, const Unit_count& count, material_landing 
         const auto low = std::ranges::fold_left(extents | std::views::keys, none, [](float a, float b) static { return std::min(a, b); });
         const auto high = std::ranges::fold_left(extents | std::views::values, -none, [](float a, float b) static { return std::max(a, b); });
         const auto least = [&](auto touches) {
-            const auto lengths = extents | std::views::filter(touches) | std::views::transform([](const auto& extent) static { return extent.second - extent.first; });
+            auto lengths = extents | std::views::filter(touches) | std::views::transform([](const auto& extent) static { return extent.second - extent.first; });
             const auto shortest = std::ranges::fold_left(lengths, none, [](float a, float b) static { return std::min(a, b); });
             return std::isfinite(shortest) ? shortest : 0.0F;
         };
@@ -906,7 +906,7 @@ auto bound_layout(const Library& library, const Layout_record& layout, material_
     return with_made_lists(*layout.stage, layout.made, {}).and_then([&](const Record_bytes& record) {
         return uploaded(library.queue->memory(), record).transform([&](id<MTLBuffer> held) {
             const auto textures = layout.made.pictures | std::views::transform([&](const Picture_slot& slot) { return borrowed(got<field_picture_slot>(layout.made.at(slot.at)).texture); });
-            const auto present = textures | std::views::filter([](id<MTLTexture> _Nullable texture) static { return texture != nil; });
+            auto present = textures | std::views::filter([](id<MTLTexture> _Nullable texture) static { return texture != nil; });
             return Bound_layout{
                 .library = library,
                 .kernels = layout.kernels,
@@ -943,7 +943,7 @@ auto found_within(const Bound_layout& layout, std::span<const Unit_search> searc
         pass.written = {totals, units, corners};
         return pass;
     };
-    const auto passes = searches | std::views::filter([](const Unit_search& search) static { return search.columns > 0U && search.rows > 0U; }) | std::views::transform(searched);
+    auto passes = searches | std::views::filter([](const Unit_search& search) static { return search.columns > 0U && search.rows > 0U; }) | std::views::transform(searched);
     return storing.outcome.and_then([&] { return layout.run(passes | std::ranges::to<std::vector>()); }).transform([&] -> std::expected<Set_units, material_unit_totals> {
         const auto found = read<material_unit_totals>(totals, 1U).front();
         return found.units <= room.units && found.corners <= room.corners
