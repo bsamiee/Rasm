@@ -123,6 +123,7 @@ disabled_rules:
     - discouraged_optional_boolean # `Bool?` inheriting an environment value when nil
     - discouraged_optional_collection # Collection absent apart from empty
     - empty_collection_literal # `#expect(rows == [])` prints each row, `no-empty-literal-comparison` reads the rest
+    - empty_count # Records of C, tuples and own types hold a `count` and no `isEmpty`, which its fix writes
     - function_default_parameter_at_end # A label names each argument, and SwiftUI too puts `trigger:` and `value:` behind defaulted ones
     - file_types_order # Sections follow docs/FileOrganization.md
     - implicit_optional_initialization # `@MemberwiseInit` reads `= nil` as the default of its parameter
@@ -133,6 +134,7 @@ disabled_rules:
     - optional_data_string_conversion # `String(decoding:as:)` repairs invalid UTF-8 where the caller wants it
     - optional_enum_case_matching # Optional tuple patterns, which match only with `?`
     - prefer_self_in_static_references # Result builder attributes, which `@Self` cannot name
+    - redundant_nil_coalescing # `?? nil` flattens an optional of an optional, and its fix deletes it
     - sorted_enum_cases # Case order carries meaning
     - strict_fileprivate # Members a sibling type of the file reads, where deleting the keyword widens them to `internal`
     - type_contents_order # Sections follow docs/FileOrganization.md
@@ -164,9 +166,6 @@ discouraged_direct_init:
         - NumberFormatter
         - PersonNameComponentsFormatter
         - RelativeDateTimeFormatter
-empty_count:
-    # A bare `count` is the number an `isEmpty` reads
-    only_after_dot: true
 legacy_objc_type:
     # `NSDictionary` compares a property list, which `[String: Any]` cannot, and `NSArray` is what a C callback hands over
     allowed_types: [NSArray, NSDictionary, NSNumber, NSString, NSURL]
