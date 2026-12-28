@@ -77,7 +77,8 @@ typedef struct SUBJECT(age) effect_layer_tube_break {
 typedef struct SUBJECT(light) effect_layer_tube {
     simd_float4 gas PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Light of the gas where it is deepest, and its opacity there") LANES("red", "green", "blue", "opacity") USUAL(0.0F, 1.0F);
     simd_float4 core PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Light of the hot middle, and its opacity") LANES("red", "green", "blue", "opacity") USUAL(0.0F, 1.0F);
-    simd_float4 glass PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Color of the tube, and its opacity at the rim, where it is seen without lit gas") LANES("red", "green", "blue", "opacity") USUAL(0.0F, 1.0F);
+    simd_float4 glass PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Color of the tube, and its opacity at the rim, where it is seen without lit gas") LANES("red", "green", "blue", "opacity")
+        USUAL(0.0F, 1.0F);
     packed_float3 bloom PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Light around the tube, at the tube itself") LANES("red", "green", "blue") USUAL(0.0F, 1.0F);
     packed_float3 wall PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Light the wall behind returns, where it is brightest") LANES("red", "green", "blue") USUAL(0.0F, 1.0F);
     packed_float2 bloom_reach PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Radius in points of the light around the tube, and radii over which it ends") USUAL(0.0F, 64.0F);

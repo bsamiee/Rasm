@@ -56,7 +56,8 @@ typedef struct SUBJECT(light) effect_layer_foil {
     effect_foil_relief relief MEANING("How the grooves turn from place to place");
     metal_grating grating;
     packed_float2 hues PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Part of the rainbow it shows, from violet at 0 to red at 1");
-    packed_float2 center PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Points right and down from the corner of the layer to the middle of the figure") LANES("right", "down") USUAL(0.0F, 1024.0F);
+    packed_float2 center PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Points right and down from the corner of the layer to the middle of the figure") LANES("right", "down")
+        USUAL(0.0F, 1024.0F);
     float span PARAMETER(parameter_unit_drawing, 0x1p-10F, INFINITY, "Points a unit of the figure spans");
     float strength PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Factor on the light the grooves send back, which up to 1 is taken from what lies beneath") USUAL(0.0F, 1.0F);
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Perceptual roughness of the grooves, which blurs one color into the next") USUAL(0.05F, 0.5F);
@@ -68,7 +69,8 @@ typedef struct SUBJECT(light) effect_layer_foil {
 // --- [FLAKES]
 
 typedef struct SUBJECT(pattern) effect_layer_flake {
-    packed_float3 color PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Reflectance of a flake, linear Rec.709, below 0 for a color outside those primaries") LANES("red", "green", "blue") USUAL(0.0F, 1.0F);
+    packed_float3 color PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Reflectance of a flake, linear Rec.709, below 0 for a color outside those primaries") LANES("red", "green", "blue")
+        USUAL(0.0F, 1.0F);
     float strength PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Factor on their light, 0 for no flakes") USUAL(0.0F, 1.0F);
     float glint PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share that flashes as a facet does. The rest shines from every side, as a printed star");
     float tilt PARAMETER(parameter_unit_radian, 0.0F, 1.5707963F, "Farthest a flake leans out of the sheet");
