@@ -23,6 +23,7 @@
 
 extern "C" {
 #include "graphics/imaging/analysis/measurement.h"
+#include "graphics/imaging/analysis/optical_flow.h"
 #include "graphics/imaging/analysis/palettes.h"
 #include "graphics/imaging/analysis/scopes.h"
 #include "graphics/imaging/analysis/stripes.h"
@@ -142,6 +143,20 @@ auto formed(const benchmark::State&) -> Work {
     };
 }
 
+auto between(std::uint32_t halvings) {
+    return [halvings](const benchmark::State&) -> Work {
+        auto flow = imaging_flow_footage;
+        flow.halvings = halvings;
+        return {
+            .planner = reinterpret_cast<scheduling_planner>(imaging_frame_between_plan),
+            .record = std::make_shared<const Imaging_frame_between>(Imaging_frame_between{.flow = flow, .forward = {}, .backward = {}, .interval = 1.0F / 24.0F, .moment = 0.4F}),
+            .picture = imaging_flow_role_picture,
+            .given = {{.role = imaging_flow_role_first, .texel = folds}, {.role = imaging_flow_role_second, .texel = [](std::uint32_t x, std::uint32_t y) static { return folds(x + 9U, y); }}},
+            .holds = finite
+        };
+    };
+}
+
 auto followed(bool parted) {
     return [parted](const benchmark::State& state) -> Work {
         constexpr auto border = 64U;
@@ -222,6 +237,8 @@ auto register_analysis(const std::expected<std::shared_ptr<Bench_context>, std::
     register_workload(context, "imaging/analysis/tile_tones/exact", std::bind_back(tile_tones, 0.0F, 1.0F));
     register_workload(context, "imaging/analysis/tile_tones/quantile", std::bind_back(tile_tones, 0.05F, 0.95F));
     sized(register_plan("imaging/analysis/structure", formed), resolutions);
+    sized(register_plan("imaging/analysis/frame_between", between(0U)), resolutions);
+    sized(register_plan("imaging/analysis/frame_between/half", between(1U)), resolutions);
     sized(register_plan("imaging/analysis/stripes", followed(false)), resolutions);
     sized(register_plan("imaging/analysis/stripes/parted", followed(true)), resolutions);
 }
