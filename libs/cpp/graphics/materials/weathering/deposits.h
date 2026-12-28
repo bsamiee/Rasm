@@ -1,5 +1,6 @@
 #pragma once
 
+#include "fronts.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/strands.h"
 #include "graphics/shading/parameter.h"
@@ -50,12 +51,9 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_dust {
     float blown PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Times a year the wind takes as much as lies there, 0 indoors and near 70 on an open roof") USUAL(0.0F, 70.0F);
     packed_float3 up PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Direction that was up while it settled, out of the face for a piece that lay flat, 0 for the way the object stands");
     float settling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Dust clings everywhere alike at 0 and lies on what faces up into open sky at 1");
-    float gathering PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Extra dust a hollow or a corner keeps, as the logarithm of its load");
-    float reach PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Width of the hollows that keep it") USUAL(0.001F, 0.05F);
+    material_preference preference MEANING("Where more of it stays, as in hollows, on grease or on a damp face. The mean of rich and poor places keeps to the fall");
     float grain PARAMETER(parameter_unit_meter, 0.000001F, 0.01F, "Breadth of the coarsest specks") USUAL(0.0001F, 0.001F);
     float specks PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the dust gathered in specks, the rest too fine to tell apart");
-    float unevenness PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Standard deviation of the logarithm of the dust between places");
-    float patch PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance between dusty places");
     material_strands lint;
     uint32_t seed SEED("Draw of the dust");
     STAGE
@@ -232,14 +230,13 @@ static inline auto stained(const Surface_state held, const material_deposit matt
     constexpr float kilograms_a_year = 365.2425e-6F;
     constexpr float mineral = 2650.0F;
     const auto& around = held.surroundings;
-    const auto [slope, convexity] = held.shape(reach);
     const float3 above = metal::any(float3(up) != 0.0F) ? safe_normalize(float3(up)) : held.upright()[1];
-    const float facing = metal::saturate(metal::dot(slope_normal(slope), above));
+    const float facing = metal::saturate(metal::dot(slope_normal(held.shape(preference.reach).slope), above));
     const float settled = metal::mix(1.0F, facing * around.visibility.value * held.local_visibility, settling);
-    const float kept = gathering * metal::saturate(metal::max(-convexity.y, 0.0F) * reach + metal::exp(safe_div(metal::min(held.edge.value, 0.0F), reach, -INFINITY)));
+    const float kept = with<&material_preference::clustering>(preference, 0.0F)(held, 0U).value * uneven(held.site, preference.cluster, preference.clustering, branch(seed, 1U)).value;
     const float elapsed = metal::min(years, held.age);
     const float taken = rains * (1.0F - metal::pow(1.0F - washed, around.rain)) + blown;
-    const float load = fall * kilograms_a_year * elapsed * exprel(-taken * elapsed) * settled * metal::exp(kept) * uneven(held.site, patch, unevenness, branch(seed, 1U)).value;
+    const float load = fall * kilograms_a_year * elapsed * exprel(-taken * elapsed) * settled * kept;
     const Deposit laid{safe_div(load, mineral * (1.0F - matter.porosity)), elapsed, {}, 0.0F};
     const Deposit layer = laid.worn(around.worn);
     const float left = 1.0F - around.bared(laid.depth.value);

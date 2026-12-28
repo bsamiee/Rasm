@@ -227,8 +227,7 @@ struct Run_course {
         const float lower = metal::saturate(metal::dot(safe_normalize(metric_relief(held.site, held.edge).slope), face.way));
         const Dual<2> hung = hanging > 0.0F && metal::isfinite(held.edge.value) ? exp(min(held.edge, 0.0F) * (1.0F / hanging)) * lower + 1.0F : Dual<2>(1.0F);
         const auto lines = [&] {
-            const Dual<2> drawn =
-                rough(source.site, metal::mix(float3(run.drip), float3(face.run.length), metal::abs(face.down)), growth_hurst, branch(sources.seed, 3U)).without_unresolved_variance();
+            const Dual<2> drawn = rough(source.site, metal::mix(float3(run.drip), float3(face.run.length), metal::abs(face.down)), brownian, branch(sources.seed, 3U)).without_unresolved_variance();
             return 1.0F + (exp(drawn * parting - 0.5F * parting * parting) - 1.0F) * (run.gathering * frequency_clamp(source.site.footprint() / run.drip));
         };
         const float transported = metal::max(around.washed - source.deposit, 0.0F);

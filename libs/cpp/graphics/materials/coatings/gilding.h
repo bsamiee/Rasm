@@ -59,7 +59,7 @@ inline auto material_metal_leaf::operator()(const Surface_state held) const -> S
 
         const Surface_state stretched = held.with<&Surface_state::edge>(leaf.edge);
         const auto cracked = [&] {
-            const auto openings = with<&material_fracture_network::share>(tears, tears.share * growth_rate(loss.fronts.preference, stretched, branch(loss.fronts.seed, 1U)).value);
+            const auto openings = with<&material_fracture_network::share>(tears, tears.share * loss.fronts.preference(stretched, branch(loss.fronts.seed, 1U)).value);
             const Fractured crack = fractures(material_fractures{.network = openings}, stock);
             return crack.presence.value > 0.0F ? crack.within(crack.opening) : Dual<2>();
         };
