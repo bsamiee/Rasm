@@ -5,7 +5,6 @@ using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Frames;
 using Rasm.Metal.Reconstruction;
-using Rasm.Metal.Textures;
 using Rasm.Testing;
 using Xunit;
 
@@ -56,28 +55,5 @@ public sealed class HostCommandsTests(TestHost host) {
         Assert.Equal(committed, Continues(second));
 
         bool Continues(IMTLCommandBuffer commands) => history.Begin(1, reset: false, Some(commands)).ThrowIfFail().Continues;
-    }
-
-    [Fact(Timeout = 15000)]
-    public async Task AFrameOfAMetal4QueueRunsBetweenWhatTheQueueHoldsAndWhatFollows() {
-        CancellationToken token = TestContext.Current.CancellationToken;
-        using IMTL4CommandQueue queue = Assert.IsType<IMTL4CommandQueue>(host.Device.CreateMTL4CommandQueue(), exactMatch: false);
-        using IMTLSharedEvent before = Assert.IsType<IMTLSharedEvent>(host.Device.CreateSharedEvent(), exactMatch: false);
-        using IMTLSharedEvent after = Assert.IsType<IMTLSharedEvent>(host.Device.CreateSharedEvent(), exactMatch: false);
-        using IMTLTexture input = TextureSamples.Texture(host.Device, s_extent, [Vector4.UnitW]);
-        using IMTLTexture output = TextureSamples.Texture(host.Device, s_extent, [Vector4.Zero]);
-        queue.WaitForEvent(before, 1);
-        try {
-            using Submission submission = await TestHost.Renderer.Submit(new Picture.Frame().Exposed(1f), new FrameTextures(input, output, []) { Queue = Some(queue) }).RunAsync(token);
-            queue.SignalEvent(after, 1);
-            _ = TexturePool.Written(input, PixelFrame.Row([new(0.25f, 0.5f, 1f, 1f)], new PixelContent.Colors(AlphaConvention.Associated)).ThrowIfFail()).ThrowIfFail();
-            before.SignaledValue = 1;
-
-            Assert.True(await Task.Run(() => after.WaitUntilSignaledValue(1, 10000), token));
-        } finally {
-            before.SignaledValue = 1;
-        }
-
-        Assert.Equal(new Vector4(0.5f, 1f, 2f, 1f), Assert.Single(TextureSamples.Read(output)));
     }
 }

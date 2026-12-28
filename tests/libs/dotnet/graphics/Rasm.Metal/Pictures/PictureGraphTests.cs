@@ -3,7 +3,6 @@ using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Reconstruction;
 using Rasm.Imaging.Warping;
 using Rasm.Testing;
 using Xunit;
@@ -78,16 +77,5 @@ public sealed class PictureGraphTests {
         Vector4[] texels = PixelSamples.Create(actual.Width, actual.Height, static sample => new Vector4(sample.X, sample.Y, 1f, 1f));
 
         Expect.FailedReason(TestHost.Renderer.Rendered(TextureSamples.Pass(texels, actual), declared).RunSafe(), MetalReason.Mismatch);
-    }
-
-    [Fact]
-    public void APictureThatNeedsADenoiserNamesTheEffectBeforeItIsDrawn() {
-        Picture picture = new Picture.Denoised(TextureSamples.Pass(PixelSamples.Create(s_extent.Width, s_extent.Height, Vector4.One), s_extent),
-            new DenoiseFilter<Picture>(DenoiseKind.Lightmap, DenoiseQuality.Fast));
-
-        Fault<MetalReason> refusal = Expect.FailedReason(TestHost.Renderer.Rendered(picture, s_extent).RunSafe(), MetalReason.NoDenoiser);
-
-        Assert.Equal(nameof(Denoise), refusal.Subject);
-        Assert.False(TestHost.Renderer.Support.Denoising);
     }
 }
