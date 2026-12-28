@@ -134,12 +134,22 @@ inline auto present_share(const metal::texture2d<float, metal::access::read> lig
             const metal_contact_parameters contact{
                 .bias = metal::max(record.shadow_bias, 0.0025F * center), .thickness = limit, .growth = 2.0F, .soft = float2(0.0F), .clearance = 1.5F, .fade = 0.0F, .steps = shadow_steps
             };
-            const auto is_occluded = [&](const float3 offset, const float trail) {
-                const auto blocker = [&](const uint2 texel) {
-                    const float distance = read_depth(shading::sample_position(texel));
-                    return shading::Blocker{distance, float(metal::isfinite(distance))};
-                };
-                return trail > 0.0F && shading::contact_occlusion<shadow_steps>(view, size, id, contact, 1.0F, point, trail * safe_normalize(offset), blocker) > 0.0F;
+            const auto blocker = [&](const uint2 texel) {
+                const float distance = read_depth(shading::sample_position(texel));
+                return shading::Blocker{distance, float(metal::isfinite(distance))};
+            };
+            const auto unhidden = [&](const float3 way, const float radius, const float trail) {
+                const Steps<uint(relighting_most_rays)> rays(radius > 0.0F ? metal::max(record.rays, 1U) : 1U);
+                const bool several = rays.count > 1U;
+                const auto sequence = sample_sequence(id, 0U, 0U, rays.count);
+                const metal::float3x3 lamp = shading::basis(way);
+                const float2 sum = fold(rays, float2(0.0F), [&](const uint ray, const float2 held) {
+                    const float3 toward = several ? lamp * sequence(ray).cap(1.0F - metal::cos(radius)) : way;
+                    const float start = several ? sequence(ray, 1U).scalar() : 1.0F;
+                    const auto open = [&] { return float(shading::contact_occlusion<shadow_steps>(view, size, id, contact, start, point, trail * toward, blocker) <= 0.0F); };
+                    return !several || metal::dot(toward, normal) > 0.0F ? held + float2(open(), 1.0F) : held;
+                });
+                return safe_div(sum.x, sum.y);
             };
             const auto lamp_light = [&](const Relighting_lamp lamp) {
                 const bool placed = lamp.range > 0.0F;
@@ -148,9 +158,10 @@ inline auto present_share(const metal::texture2d<float, metal::access::read> lig
                 const float window = metal::saturate(1.0F - safe_div(square, lamp.range * lamp.range));
                 const float arriving = placed ? window * window / metal::max(1.0F, square) : 1.0F;
                 const float trail = placed ? metal::min(metal::sqrt(square), lamp.shadow_distance) : lamp.shadow_distance;
-                const float3 lobe = arriving > 0.0F ? reflectance.evaluate(safe_normalize(offset), lamp.angular_radius).value : float3(0.0F);
-                const bool arrives = metal::any(lobe > 0.0F) && !is_occluded(offset, trail);
-                return arrives ? arriving * metal::mix(1.0F, grazing * grazing, lamp.rim) * float3(lamp.radiance) * lobe : float3(0.0F);
+                const float3 way = safe_normalize(offset);
+                const float3 lobe = arriving > 0.0F ? reflectance.evaluate(way, lamp.angular_radius).value : float3(0.0F);
+                const float seen = !metal::any(lobe > 0.0F) ? 0.0F : trail > 0.0F ? unhidden(way, lamp.angular_radius, trail) : 1.0F;
+                return seen > 0.0F ? seen * arriving * metal::mix(1.0F, grazing * grazing, lamp.rim) * float3(lamp.radiance) * lobe : float3(0.0F);
             };
             const float3 added = fold(Steps<uint(relighting_most_lamps)>(record.lamps), float3(0.0F), [&](const uint index, const float3 sum) {
                 return metal::any(float3(lamps[index].radiance) > 0.0F) ? sum + lamp_light(lamps[index]) : sum;
