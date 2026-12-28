@@ -16,7 +16,7 @@ from rasm.addons.addon import Addon
 from rasm.addons.drawing.canvas import Canvas
 from rasm.addons.drawing.geometry import Geometry
 from rasm.addons.drawing.overlays import HandlerTrigger, Overlay
-from rasm.addons.image_editor.viewers import image_editors, image_rect, image_shown, RENDER_SHOWN, shown_image
+from rasm.addons.image_editor.viewers import image_editors, image_rect, image_shown, shown_image
 from rasm.addons.lifecycle.resources import bounded_cache, Resource
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attached, Attachment
@@ -84,7 +84,7 @@ class Charting(msgspec.Struct, frozen=True, kw_only=True):
     charts: ClassVar[Attachment[ChartImage]] = Attachment(key="chart", form=ChartImage, owner=bpy.types.Image)
     placed: ClassVar[RecordProperty[PlacedChart]] = RecordProperty(name="placed", decoder=msgspec.msgpack.Decoder(PlacedChart))
     views: ClassVar[Ownership[bpy.types.Image]] = Ownership(kind=bpy.types.Image, key="chart_view", persistence=Persistence.USED)
-    imaged: ClassVar[Condition] = RENDER_SHOWN | image_shown("IMAGE")
+    imaged: ClassVar[Condition] = image_shown("RENDER_RESULT", "IMAGE")
 
     # --- [READS]
 

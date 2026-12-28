@@ -14,7 +14,7 @@ from rasm.addons.addon import Addon
 from rasm.addons.drawing.canvas import Canvas, Widget
 from rasm.addons.drawing.overlays import Overlay, RedrawTrigger
 from rasm.addons.drawing.textures import image_texture, TexelEncoding
-from rasm.addons.image_editor.viewers import draw_masks, image_editors, image_shown, RENDER_SHOWN, shown_image
+from rasm.addons.image_editor.viewers import draw_masks, image_editors, image_shown, shown_image
 from rasm.addons.keymaps import Chord, Keymap
 from rasm.addons.layout.items import Layout
 from rasm.addons.layout.properties import properties
@@ -41,7 +41,7 @@ from .loupe import LoupeState, LoupeZoom
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-PICTURE: Final = RENDER_SHOWN | image_shown("IMAGE")
+PICTURE: Final = image_shown("RENDER_RESULT", "IMAGE")
 KINDS: Final = (("histogram", ScopeKind.STOP_HISTOGRAM, 0.0), ("vectorscope", ScopeKind.VECTORSCOPE, 1.0), ("chromaticity", ScopeKind.CHROMATICITY, 0.5))
 
 # --- [TYPES] ----------------------------------------------------------------------------

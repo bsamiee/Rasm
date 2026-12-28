@@ -57,7 +57,7 @@ class TextureCache[M]:
         return Some(entry)
 
     def stored(self, key: Hashable, plane: NDArray[numpy.float32], limit: int, kept: frozenset[Hashable], *, metadata: M) -> Outcome[tuple[gpu.types.GPUTexture, M]]:
-        """Uploads rows of one channel or RGBA, highlights above 1 included, then drops the oldest textures past `limit` that `kept` leaves out."""
+        """Uploads rows of RGBA or of single numbers, highlights above 1 included, then drops the oldest textures past `limit` that `kept` leaves out."""
 
         def published(texture: gpu.types.GPUTexture) -> tuple[gpu.types.GPUTexture, M]:
             entry = self.held[key] = texture, metadata
@@ -98,14 +98,14 @@ def image_texture(image: bpy.types.Image, /) -> Option[tuple[gpu.types.GPUTextur
 def uploaded(
     plane: NDArray[numpy.float32] | NDArray[numpy.uint8], /, *, existing: gpu.types.GPUTexture | None = None, float_format: Literal["RGBA16F", "RGBA32F"] = "RGBA16F"
 ) -> Outcome[gpu.types.GPUTexture]:
-    """Uploads rows of RGBA, or of one channel in half floats, top row first. RGBA bytes go into `existing` when it has their size."""
+    """Uploads rows of RGBA, or of single numbers as one channel of half floats, top row first. RGBA bytes go into `existing` when it has their size."""
 
     def transfer() -> gpu.types.GPUTexture:
-        height, width, channels = plane.shape
+        height, width = plane.shape[:2]
         size = width, height
         rows = numpy.ascontiguousarray(plane[::-1])
         if rows.dtype != numpy.uint8:
-            return gpu.types.GPUTexture(size, format="R16F" if channels == 1 else float_format, data=gpu.types.Buffer("FLOAT", rows.shape, memoryview(rows)))
+            return gpu.types.GPUTexture(size, format="R16F" if plane.ndim == 2 else float_format, data=gpu.types.Buffer("FLOAT", rows.shape, memoryview(rows)))
 
         data = gpu.types.Buffer("UBYTE", rows.shape, memoryview(rows))
         if existing is not None and (existing.format, existing.width, existing.height) == ("RGBA8", *size) and catch(existing.update, exception=ValueError)(data).is_ok():

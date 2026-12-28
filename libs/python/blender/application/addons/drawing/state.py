@@ -76,4 +76,4 @@ def mapped(rect: Rect, x: tuple[float, float] = (0.0, 1.0), y: tuple[float, floa
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["blended", "depth_tested"]
+__all__ = ["depth_tested"]
