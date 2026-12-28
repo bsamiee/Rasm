@@ -70,7 +70,7 @@ public closed record Spacing {
 
     // --- [MEASURED]
 
-    public sealed record Count([property: Range(1, int.MaxValue)] int Stations) : Spacing;
+    public sealed record Count([property: Range(1, int.MaxValue)] int Places) : Spacing;
 
     public sealed record Distance([property: Range(double.Epsilon, double.MaxValue)] double Step) : Spacing {
         public bool FromEnd { get; init; }
@@ -127,9 +127,9 @@ public closed record Spacing {
         bool trim = span != curve.Domain && this is not (Stations or Discontinuities);
         using Curve? trimmed = trim ? curve.Trim(span) : null;
         return Conversions.Required(trim ? trimmed : curve, subject: span).Bind(piece => this switch {
-            Count count when count.Stations < (piece.IsClosed ? 1 : 2) => Fault.Of(RhinoReason.OutOfRange, count.Stations),
+            Count count when count.Places < (piece.IsClosed ? 1 : 2) => Fault.Of(RhinoReason.OutOfRange, count.Places),
             Distance { Step: not (> 0d and < double.PositiveInfinity) } or Contour { Step: not (> 0d and < double.PositiveInfinity) } => Fault.Of(RhinoReason.OutOfRange, this),
-            Count count => Conversions.Required(piece.DivideByCount(piece.IsClosed ? count.Stations : count.Stations - 1, includeEnds: true)).Map(static divided => toSeq(divided)),
+            Count count => Conversions.Required(piece.DivideByCount(piece.IsClosed ? count.Places : count.Places - 1, includeEnds: true)).Map(static divided => toSeq(divided)),
             Distance { Step: var step } distance => Measured(piece, piece.Domain.T0, piece.Domain.T1).Bind(length =>
                 length < step && !distance.Fitted ? Seq(distance.FromEnd ? piece.Domain.T1 : piece.Domain.T0)
                     : Conversions.Required(distance.Fitted

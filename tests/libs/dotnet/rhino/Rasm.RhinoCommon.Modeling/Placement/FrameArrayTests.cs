@@ -114,7 +114,7 @@ public sealed class FrameArrayTests {
             Spacing.Count spacing = new(96);
             Seq<Station> stations = new FrameArray.Along(path, spacing).Stations(ModelGrid.Model).ThrowIfFail();
 
-            Assert.Equal(spacing.Stations, stations.Count);
+            Assert.Equal(spacing.Places, stations.Count);
             Assert.All(stations, (station, index) => {
                 Plane frame = station.Frame;
                 Plane next = stations[(index + 1) % stations.Count].Frame;
