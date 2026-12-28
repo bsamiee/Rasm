@@ -552,13 +552,13 @@ material_tool_marks::along(const Drawn_stroke way, const Surface_location at, co
         const Spot top = fold(
             Steps<widest * widest>(side * side),
             Spot{origin},
-            [&](const uint index, const Spot held) -> Spot {
+            [&](const uint index, const Spot best) -> Spot {
                 const float2 cell = origin + float(side / 2U) - float2(index % side, index / side);
                 const float apart = metal::distance(at.point.xy, middle(cell)) / radius;
                 const float bearing_down = apart < 1.0F ? (lay.turn > 0.0F ? (1.0F - metal::smoothstep(easing, 1.0F, apart)) * unit_draws(key(cell).x, field, 0U, 3U).x : 1.0F) : 0.0F;
-                return bearing_down > held.weight ? Spot{cell, bearing_down} : held;
+                return bearing_down > best.weight ? Spot{cell, bearing_down} : best;
             },
-            [&](const Spot held) { return lay.turn > 0.0F || held.weight <= 0.0F; });
+            [&](const Spot best) { return lay.turn > 0.0F || best.weight <= 0.0F; });
         const float2 cell = top.cell;
         const float2 center = middle(cell);
         const uint own = key(cell).x;
