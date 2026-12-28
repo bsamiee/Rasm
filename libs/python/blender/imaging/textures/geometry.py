@@ -8,7 +8,7 @@ import math
 from pathlib import Path
 from typing import Any, Final, Self
 
-from expression import Error
+from expression import Error, Ok
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -311,9 +311,12 @@ class MeshAtlas(msgspec.Struct, frozen=True, eq=False):
     # --- [RESULTS]
 
     def _changes(self, function: str, progress: Progress | None, /, **given: object) -> Outcome[NDArray[numpy.void]]:
-        rows, columns = self.shape
-        windows, count = _records(((rows + 127) // 128) * ((columns + 127) // 128), WINDOW), ctypes.c_size_t()
-        return self._measured(function, count, progress, **given, windows=windows, capacity=len(windows), count=count).map(lambda found: windows[: found.value].copy())
+        def read(capacity: int, /) -> Outcome[NDArray[numpy.void]]:
+            windows, count = _records(capacity, WINDOW), ctypes.c_size_t()
+            found = self._measured(function, count, progress, **given, windows=windows, capacity=capacity, count=count)
+            return found.bind(lambda size: read(size.value) if size.value > capacity else Ok(windows[: size.value].copy()))
+
+        return read(max(self.shape))
 
     def _measured[T](self, function: str, made: T, progress: Progress | None, /, **given: object) -> Outcome[T]:
         return self.library.call(function, "atlas", self.native, **(progress or Progress()).members, **given).map(lambda _: made)
