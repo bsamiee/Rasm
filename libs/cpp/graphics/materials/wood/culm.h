@@ -149,10 +149,11 @@ struct Culm_node {
     // --- [NODES]
 
     const bool downward = metal::abs(at.dy.x) > metal::abs(at.dx.x);
-    const Surface_unit piece = held.unit;
-    const bool pieced = present(float3(piece.half_extent).xy);
-    const float walked = pieced ? metal::abs(downward ? piece.within.dy.x : piece.within.dx.x) : metal::length(downward ? held.site.dy : held.site.dx);
-    const float laid = pieced ? 2.0F * piece.half_extent.x : downward ? held.period.length.y : held.period.length.x;
+    const Surface_location within = held.unit.within;
+    const float2 half_extent = float3(held.unit.half_extent).xy;
+    const bool pieced = present(half_extent);
+    const float walked = pieced ? metal::abs(downward ? within.dy.x : within.dx.x) : metal::length(downward ? held.site.dy : held.site.dx);
+    const float laid = pieced ? 2.0F * half_extent.x : downward ? held.period.length.y : held.period.length.x;
     const Lattice_repeat beat =
         Lattice_repeat::fitted(Pattern_period(float2(laid * safe_div(metal::abs(downward ? at.dy.x : at.dx.x), walked), 0.0F), held.period.stretch), float2(nodes.spacing, 1.0F));
     const bool jointed = nodes.spacing * nodes.width > 0.0F;
@@ -202,10 +203,10 @@ struct Culm_node {
     // --- [COLOR]
 
     const float cloud = fibers.sample_mottle(grain.location(), branch(stalk, 5U));
-    const float2 piece = float2(fibers.variety, fibers.soaking) * triangular_quantile(unit_draws(int4(as_type<int>(held.element), 0, 0, 0), seed).xy);
-    const float shade = metal::exp(piece.x + cloud + fibers.contrast * bundle.value);
+    const float2 variety = float2(fibers.variety, fibers.soaking) * triangular_quantile(unit_draws(int4(as_type<int>(held.element), 0, 0, 0), seed).xy);
+    const float shade = metal::exp(variety.x + cloud + fibers.contrast * bundle.value);
     const auto toned = [&](const packed_float3 color) { return reflectance_scaled(float3(color), float3(shade)); };
-    const float3 vascular = reflectance_scaled(float3(strand), float3(shade * metal::exp(piece.y)));
+    const float3 vascular = reflectance_scaled(float3(strand), float3(shade * metal::exp(variety.y)));
     const float3 tissue = metal::mix(metal::mix(toned(ground), toned(lining), lined.value), toned(nodes.color), metal::max(crossing.value * (1.0F - lined.value), sealed.value));
     const float ridged = safe_div(node.ridge.value, metal::max(nodes.rise, nodes.branched_rise));
     const float3 bare = metal::mix(metal::mix(toned(skin), toned(nodes.color), ridged), toned(nodes.scar), metal::max(node.rim.value, node.bud.value));
