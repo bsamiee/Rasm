@@ -76,6 +76,40 @@ typedef struct viewport_section {
     float tolerance PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance from a plane within which a face counts as lying in it") USUAL(0.0F, 0.001F);
 } viewport_section;
 
+// --- [DRAWS]
+
+typedef enum __attribute__((enum_extensibility(closed))) viewport_model_role : uint32_t {
+    viewport_model_role_colors MEANING("Color each corner of a body carries, white on a cut. The surfaces go to the roles before it") = viewport_surface_roles,
+    viewport_model_role_bodies MEANING("One viewport_body for each body. The buffers their addresses name are reached by the operation")
+} viewport_model_role;
+
+typedef enum __attribute__((flag_enum)) viewport_batch_flags : uint32_t {
+    viewport_batch_flags_none = 0U,
+    viewport_batch_flags_faces MEANING("Shows their faces") = 1U << 0U,
+    viewport_batch_flags_solids MEANING("Fills the cuts of the solids among them") = 1U << 1U,
+    viewport_batch_flags_curves MEANING("Fills the cuts of the open meshes and terrains among them") = 1U << 2U,
+    viewport_batch_flags_all = 7U
+} viewport_batch_flags;
+
+typedef struct viewport_batch {
+    uint32_t first MEANING("First of its bodies among those shown");
+    uint32_t count PARAMETER(parameter_unit_one, 1U, 0xFFFFFFFFU, "Bodies, one after the other");
+    uint32_t triangles PARAMETER(parameter_unit_one, 1U, 0x15555555U, "Triangles of the largest of them. Bodies of like size draw together without waste");
+    viewport_batch_flags work;
+} viewport_batch;
+
+#ifndef __METAL_VERSION__
+typedef struct viewport_model {
+    viewport_section section;
+    uint32_t notched MEANING("1 takes away only what lies beyond every plane, as a cutaway does. 0 takes away what lies beyond any of them, as a section box does");
+    uint32_t bodies PARAMETER(parameter_unit_one, 1U, 0xFFFFFFFFU, "Rows of the bodies");
+    const uint32_t* _Nullable shown MEANING("Row of each body shown, so a view can leave some out. Null shows all rows in order");
+    const viewport_batch* _Nullable batches;
+    uint32_t shown_count;
+    uint32_t batch_count;
+} viewport_model;
+#endif
+
 // --- [LAYERS]
 
 typedef struct viewport_layers {
@@ -100,6 +134,7 @@ static_assert(sizeof(viewport_body) == 128U && alignof(viewport_body) == 8U);
 static_assert(__builtin_offsetof(viewport_body, x) == 56U && __builtin_offsetof(viewport_body, object) == 104U && __builtin_offsetof(viewport_body, fill) == 120U);
 static_assert(sizeof(viewport_section) == 456U && alignof(viewport_section) == 4U);
 static_assert(__builtin_offsetof(viewport_section, planes) == 160U && __builtin_offsetof(viewport_section, count) == 448U);
+static_assert(sizeof(viewport_batch) == 16U && alignof(viewport_batch) == 4U);
 static_assert(sizeof(viewport_layers) == 68U && alignof(viewport_layers) == 4U && __builtin_offsetof(viewport_layers, facing) == 16U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

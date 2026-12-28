@@ -6,6 +6,7 @@
 #include "lines.h"
 #include "marks.h"
 #include "measures.h"
+#include "model.h"
 #include "terrain.h"
 #include "tones.h"
 #include "visibility.h"
@@ -17,6 +18,9 @@ extern "C" {
 #pragma clang assume_nonnull begin
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+[[gnu::nothrow]] MEANING("Draws that show the bodies of a model, cut open where a section has planes. They write the four pictures every operation on a surface reads") size_t viewport_model_plan(
+    const viewport_model* model, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 [[gnu::nothrow]] MEANING("Passes that read one number from each pixel of a surface, with its coverage") size_t viewport_measure_plan(
     const viewport_measuring* measuring, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
