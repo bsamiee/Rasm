@@ -1,19 +1,20 @@
 """Repeating materials from a surface whose color, relief, normals and labels are known at every point."""
 
+from collections.abc import Generator
 import math
 
 import numpy
 from numpy.typing import NDArray
 import pytest
 
-from rasm.records.faults import Reason
-from rasm.records.progress import chained, run_steps
+from rasm.records.faults import Outcome, Reason
+from rasm.records.progress import run_steps
 from rasm.testing.outcomes import refused, settled
 from rasm.textures.materials.listing import Channel, Listing, Plane, Transform
-from rasm.textures.materials.maps import MaterialMaps
-from rasm.textures.synthesis.exemplars import Exemplar, Grid, Placement
+from rasm.textures.materials.maps import COVERAGE, MaterialMaps
+from rasm.textures.synthesis.cuts import cut
+from rasm.textures.synthesis.exemplars import Exemplar, Placement
 from rasm.textures.synthesis.plans import PatchPlan
-from rasm.textures.synthesis.seams import cut
 from rasm.textures.synthesis.solver import Guide, Synthesis
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -23,18 +24,19 @@ PITCH = 0.002
 # --- [FIXTURES] -------------------------------------------------------------------------
 
 
-def channel(name: str, lanes: int, transform: Transform, *, color: bool = False, most: float | None = None) -> Channel:
-    """States one property the way a shader library lists it."""
-    return Channel(name=name, exchange=name, inputs=(), property=0, lanes=lanes, color=color, derived=False, transform=transform, code="1", meaning="", most=most, unformed=(0.0,) * lanes)
+def channel(place: int, name: str, lanes: int, transform: Transform, *, color: bool = False, most: float | None = None) -> Channel:
+    """States one property the way a shader library lists it, from its place in a texel."""
+    return Channel(name=name, exchange=name, inputs=(), property=place, lanes=lanes, color=color, derived=False, transform=transform, code="1", meaning="", most=most, unformed=(0.0,) * lanes)
 
 
 LISTING = Listing(
     properties=(
-        channel("height", 1, Transform.HEIGHT),
-        channel("color", 3, Transform.NONE, color=True),
-        channel("geometry_normal", 3, Transform.DIRECTION_UP),
-        channel("slope", 2, Transform.GRADIENT),
-        channel("element", 2, Transform.IDENTITY, most=65535.0),
+        channel(0, "height", 1, Transform.HEIGHT),
+        channel(1, "color", 3, Transform.NONE, color=True),
+        channel(4, "geometry_normal", 3, Transform.DIRECTION_UP),
+        channel(7, "slope", 2, Transform.GRADIENT),
+        channel(9, "element", 2, Transform.IDENTITY, most=65535.0),
+        channel(11, COVERAGE, 1, Transform.NONE),
     )
 )
 
@@ -75,12 +77,17 @@ def surface(side: int = 160) -> MaterialMaps:
     return MaterialMaps.of(LISTING, (("height", plane), ("color", tint(plane)), ("geometry_normal", facing(slope)), ("slope", slope), ("element", label(plane))), pitch=PITCH)
 
 
+def shown(steps: Generator[float, None, Outcome[PatchPlan]]) -> MaterialMaps:
+    """Runs a solve and reads the whole target."""
+    return settled(settled(run_steps(steps)).raster().maps())
+
+
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
 def test_every_property_of_a_texel_comes_from_one_place() -> None:
     """Color and label still state the height they lie on, over a target of the size asked for."""
-    made = settled(run_steps(chained(Synthesis(size=(0.4, 0.36), whole=False, effort=0.5, leveled=False, seed=4).solve((Exemplar(maps=surface()),)), PatchPlan.maps, share=0.8)))
+    made = shown(Synthesis(size=(0.4, 0.36), whole=False, effort=0.5, leveled=False, seed=4).solve((Exemplar(maps=surface()),)))
     assert (made.pitch, made.extent) == (PITCH, (180, 200))
     numpy.testing.assert_allclose(made["color"], tint(made["height"]), atol=1e-5)
     numpy.testing.assert_array_equal(made["element"], label(made["height"]))
@@ -88,7 +95,7 @@ def test_every_property_of_a_texel_comes_from_one_place() -> None:
 
 def test_leveled_relief_keeps_its_normals_across_seams_and_the_edges_of_the_tile() -> None:
     """Normals and slopes agree with the finished height wherever it is smooth, the wrap included."""
-    made = settled(run_steps(chained(Synthesis(size=(0.36, 0.36), effort=1.0).solve((Exemplar(maps=surface()),)), PatchPlan.maps, share=0.8)))
+    made = shown(Synthesis(size=(0.36, 0.36), effort=1.0).solve((Exemplar(maps=surface()),)))
     height = numpy.pad(made["height"][..., 0].astype(numpy.float64), 1, mode="wrap")
     slope = rise(height)[1:-1, 1:-1]
     assert numpy.median(abs(made["slope"] - slope)) < 0.01
@@ -110,11 +117,10 @@ def test_directions_turn_with_their_patch(turn: float, *, mirrored: bool) -> Non
         Transform.DIRECTION_UP: facing(slope),
         Transform.MOMENT: numpy.stack((numpy.cos(2.0 * angle), numpy.sin(2.0 * angle)), axis=2) * numpy.square(slope).sum(axis=2, keepdims=True),
     }
+    listing = Listing(properties=tuple(channel(4 * place, case, plane.shape[2], case) for place, (case, plane) in enumerate(planes.items())))
+    maps = MaterialMaps.of(listing, ((case, plane.astype(numpy.float32)) for case, plane in planes.items()), pitch=PITCH)
     patch = Placement.turned(0, of=(0.4, 0.41), at=(0.12, 0.12), turn=turn, mirrored=mirrored)
-    rows, columns = numpy.indices((window, window)).reshape(2, -1)
-    located = patch.located(rows, columns, PITCH, (10.0, 10.0))
-    usable = numpy.ones((side, side), numpy.bool)
-    laid = {case: patch.carried(case, Grid(plane.astype(numpy.float32), usable, (False, False)).under(located, order=3)[0]).reshape(window, window, -1) for case, plane in planes.items()}
+    laid = settled(PatchPlan(exemplars=(Exemplar(maps=maps),), placements=(patch,), owners=numpy.zeros((window, window), numpy.int32), pitch=PITCH, period=(10.0, 10.0)).raster().maps(tuple(planes)))
     expected = rise(laid[Transform.HEIGHT][..., 0].astype(numpy.float64))
     inner = numpy.s_[3:-3, 3:-3]
     turned = numpy.arctan2(expected[..., 1], expected[..., 0])
@@ -151,7 +157,7 @@ def test_a_held_part_stays_while_the_rest_is_made_again() -> None:
     rows, columns = numpy.indices(first.owners.shape)
     middle = numpy.hypot(rows - rows.mean(), columns - columns.mean()) < 50
     second = settled(run_steps(Synthesis(size=(0.4, 0.4), effort=0.5, seed=2).solve((exemplar,), held=(first, middle))))
-    before, after = (settled(run_steps(plan.maps())) for plan in (first, second))
+    before, after = (settled(plan.raster().maps()) for plan in (first, second))
     for name in LISTING.channels:
         numpy.testing.assert_array_equal(after[name][middle], before[name][middle], err_msg=name)
     assert (abs(after["color"] - before["color"]).max(axis=2) > 0.01)[~middle].mean() > 0.3
@@ -166,7 +172,7 @@ def test_a_patch_an_author_placed_is_kept() -> None:
     owners = numpy.full((200, 200), -1, numpy.int32)
     owners[60:120, 50:130] = 0
     placed = PatchPlan(exemplars=(exemplar,), placements=(Placement.turned(0, of=(0.16, 0.15), at=(0.18, 0.18)),), owners=owners, pitch=PITCH, period=(0.4, 0.4))
-    made = settled(run_steps(chained(Synthesis(size=(0.4, 0.4), whole=False, effort=0.0).solve((exemplar,), held=(placed, owners >= 0)), PatchPlan.maps, share=0.8)))
+    made = shown(Synthesis(size=(0.4, 0.4), whole=False, effort=0.0).solve((exemplar,), held=(placed, owners >= 0)))
     numpy.testing.assert_allclose(made["height"][60:120, 50:130], exemplar.maps["height"][45:105, 40:120], atol=1e-7)
 
 
@@ -174,9 +180,8 @@ def test_a_painted_label_puts_that_label_where_it_was_painted() -> None:
     """Most of each half shows the label asked of it at the strength a guide starts with."""
     high, low = (label(numpy.full((1, 1, 1), height, numpy.float32))[0, 0] for height in (1.0, -1.0))
     asked = numpy.concatenate((numpy.broadcast_to(high, (40, 20, 2)), numpy.broadcast_to(low, (40, 20, 2))), axis=1).astype(numpy.float32)
-    plan = run_steps(Synthesis(size=(0.4, 0.4), patch=(0.05, 0.05), effort=1.0).solve((Exemplar(maps=surface()),), guide=Guide(wanted={"element": asked})))
-    shown = settled(run_steps(settled(plan).maps()))["element"][..., 0] == high[0]
-    left, right = (half.mean() for half in numpy.array_split(shown, 2, axis=1))
+    made = shown(Synthesis(size=(0.4, 0.4), patch=(0.05, 0.05), effort=1.0).solve((Exemplar(maps=surface()),), guide=Guide(wanted={"element": asked})))
+    left, right = (half.mean() for half in numpy.array_split(made["element"][..., 0] == high[0], 2, axis=1))
     assert left > right + 0.3
 
 

@@ -1,31 +1,31 @@
 """Make a material that repeats from pictures of one surface."""
 
+from collections.abc import Generator
 from functools import partial
 from itertools import takewhile
 from pathlib import Path
 from typing import Annotated, Final
 
 import bpy
-from expression import Error, Ok, option
+from expression import option
 from expression.collections import seq
 import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.operators.files import OpenFiles
 from rasm.addons.operators.operator import Call, Operator
-from rasm.addons.operators.results import Finished, Report
+from rasm.addons.operators.results import Finished, OperatorResult, Report
 from rasm.datablocks.rna.conditions import ACTIVE_OBJECT
 from rasm.datablocks.rna.values import length_scale
 from rasm.materials.baking.surfaces import install_maps
+from rasm.materials.designs.materials import active_item
 from rasm.materials.designs.trees import NAMESPACE
-from rasm.materials.designs.work import in_steps, Steps
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.names import words
-from rasm.records.progress import chained
+from rasm.records.progress import chained, continued
 from rasm.textures.materials.maps import MaterialMaps
 from rasm.textures.materials.texture_sets import TextureSet
 from rasm.textures.synthesis.exemplars import Exemplar
-from rasm.textures.synthesis.plans import PatchPlan
 from rasm.textures.synthesis.solver import Synthesis
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -82,8 +82,7 @@ def _exemplar(paths: tuple[Path, ...], width: float, evened: float, /) -> Outcom
 
 
 @Operator.of(RepeatingTile, condition=ACTIVE_OBJECT, invoke=OpenFiles[RepeatingTile](extensions=lambda _: _IMAGE_EXTENSIONS), draw=_tile_controls, icon="TEXTURE")
-@in_steps
-def make_repeating_material(call: Call[RepeatingTile]) -> Outcome[Steps]:
+def make_repeating_material(call: Call[RepeatingTile]) -> Generator[float, None, Outcome[OperatorResult]]:
     """Makes a material that repeats without a seam from a photograph or a scanned set of maps, in the active slot of the active object."""
     form, paths = call.properties, call.paths
     whole, texels, effort, seed = form.use_whole_repeats, form.texels, form.effort, form.seed
@@ -91,23 +90,24 @@ def make_repeating_material(call: Call[RepeatingTile]) -> Outcome[Steps]:
     shared = takewhile(lambda row: len(set(row)) == 1, zip(*(words(path.stem) for path in paths), strict=False))
     name = " ".join(first for first, *_ in shared) or paths[0].stem
 
-    def shown(item: bpy.types.Object, unmatched: tuple[Path, ...], maps: MaterialMaps, /) -> Steps:
+    def shown(item: bpy.types.Object, unmatched: tuple[Path, ...], maps: MaterialMaps, /) -> Generator[float, None, Outcome[OperatorResult]]:
         worn = yield from install_maps(bpy.context, maps, item, name=name, into=name, namespace=NAMESPACE)
         return worn.map(lambda _: Finished(reports=(_measured(maps), *(("INFO", f"{path.name} matches no map kind") for path in unmatched))))
 
-    def steps(item: bpy.types.Object, unit: float, /) -> Steps:
-        yield 0.0
-        match _exemplar(paths, width * unit, evened * unit):
-            case Ok((exemplar, unmatched)):
-                size = across * unit, down * unit
-                plan = Synthesis(size=size, whole=whole, pitch=max(exemplar.pitch, max(size) / texels), effort=effort, seed=seed).solve((exemplar,))
-                return (yield from chained(chained(plan, PatchPlan.maps, share=0.8), partial(shown, item, unmatched), share=0.95))
-            case Error(faults):
-                return Error(faults)
+    def solved(item: bpy.types.Object, unit: float, held: tuple[Exemplar, tuple[Path, ...]], /) -> Generator[float, None, Outcome[OperatorResult]]:
+        exemplar, unmatched = held
+        size = across * unit, down * unit
+        plan = Synthesis(size=size, whole=whole, pitch=max(exemplar.pitch, max(size) / texels), effort=effort, seed=seed).solve((exemplar,))
+        return (yield from chained(chained(plan, lambda laid: laid.raster().reading(), share=0.8), partial(shown, item, unmatched), share=0.95))
 
-    item = option.of_optional(call.context.active_object).to_result_with(lambda: Fault.of(Reason.ABSENT, call.context, member="active object"))
+    def made(held: tuple[bpy.types.Object, bpy.types.Scene], /) -> Generator[float, None, Outcome[OperatorResult]]:
+        item, stage = held
+        unit = length_scale(stage.unit_settings)
+        yield 0.0
+        return (yield from continued(_exemplar(paths, width * unit, evened * unit), partial(solved, item, unit)))
+
     scene = option.of_optional(call.context.scene).to_result_with(lambda: Fault.of(Reason.ABSENT, call.context, member="scene"))
-    return combined(item, scene).map(lambda held, stage: steps(held, length_scale(stage.unit_settings)))
+    return (yield from continued(combined(active_item(call.context), scene).outcome, made))
 
 
 def _measured(maps: MaterialMaps, /) -> Report:
