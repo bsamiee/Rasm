@@ -287,12 +287,12 @@ internal sealed class AppKitPaneView : NSView, INSServicesMenuRequestor, IPaneVi
         bool taken = keypadFirst
             ? Struck(theEvent) || _entering.Exists(open => open.Context.HandleEvent(theEvent))
             : _entering.Exists(open => open.Context.HandleEvent(theEvent)) || Struck(theEvent);
-        Routed(taken, theEvent, base.KeyDown);
+        Routed(taken, theEvent, static (view, input) => view.KeyDown(input));
     }
 
-    public override void KeyUp(NSEvent theEvent) => Routed(_held.Exists(held => held.Host.Released(theEvent)), theEvent, base.KeyUp);
+    public override void KeyUp(NSEvent theEvent) => Routed(_held.Exists(held => held.Host.Released(theEvent)), theEvent, static (view, input) => view.KeyUp(input));
 
-    public override void FlagsChanged(NSEvent theEvent) => Routed(taken: false, theEvent, base.FlagsChanged);
+    public override void FlagsChanged(NSEvent theEvent) => Routed(taken: false, theEvent, static (view, input) => view.FlagsChanged(input));
 
     internal void ModifiersChanged(KeyModifiers modifiers)
         => (_pressed.Map(held => At(held.Event)) || _hovered)
@@ -369,31 +369,31 @@ internal sealed class AppKitPaneView : NSView, INSServicesMenuRequestor, IPaneVi
 
     public override void CursorUpdate(NSEvent theEvent) => _held.Iter(static held => held.Host.Cursor.Set());
 
-    public override void MouseDown(NSEvent theEvent) => Pointed(theEvent, EditPhase.Begin, base.MouseDown);
+    public override void MouseDown(NSEvent theEvent) => Pointed(theEvent, EditPhase.Begin, static (view, input) => view.MouseDown(input));
 
-    public override void MouseDragged(NSEvent theEvent) => Pointed(theEvent, EditPhase.Step, base.MouseDragged);
+    public override void MouseDragged(NSEvent theEvent) => Pointed(theEvent, EditPhase.Step, static (view, input) => view.MouseDragged(input));
 
-    public override void MouseUp(NSEvent theEvent) => Pointed(theEvent, EditPhase.Commit, base.MouseUp);
+    public override void MouseUp(NSEvent theEvent) => Pointed(theEvent, EditPhase.Commit, static (view, input) => view.MouseUp(input));
 
-    public override void RightMouseDown(NSEvent theEvent) => Pointed(theEvent, EditPhase.Begin, base.RightMouseDown);
+    public override void RightMouseDown(NSEvent theEvent) => Pointed(theEvent, EditPhase.Begin, static (view, input) => view.RightMouseDown(input));
 
-    public override void RightMouseDragged(NSEvent theEvent) => Pointed(theEvent, EditPhase.Step, base.RightMouseDragged);
+    public override void RightMouseDragged(NSEvent theEvent) => Pointed(theEvent, EditPhase.Step, static (view, input) => view.RightMouseDragged(input));
 
-    public override void RightMouseUp(NSEvent theEvent) => Pointed(theEvent, EditPhase.Commit, base.RightMouseUp);
+    public override void RightMouseUp(NSEvent theEvent) => Pointed(theEvent, EditPhase.Commit, static (view, input) => view.RightMouseUp(input));
 
-    public override void OtherMouseDown(NSEvent theEvent) => Pointed(theEvent, EditPhase.Begin, base.OtherMouseDown);
+    public override void OtherMouseDown(NSEvent theEvent) => Pointed(theEvent, EditPhase.Begin, static (view, input) => view.OtherMouseDown(input));
 
-    public override void OtherMouseDragged(NSEvent theEvent) => Pointed(theEvent, EditPhase.Step, base.OtherMouseDragged);
+    public override void OtherMouseDragged(NSEvent theEvent) => Pointed(theEvent, EditPhase.Step, static (view, input) => view.OtherMouseDragged(input));
 
-    public override void OtherMouseUp(NSEvent theEvent) => Pointed(theEvent, EditPhase.Commit, base.OtherMouseUp);
+    public override void OtherMouseUp(NSEvent theEvent) => Pointed(theEvent, EditPhase.Commit, static (view, input) => view.OtherMouseUp(input));
 
-    public override void MouseEntered(NSEvent theEvent) => Hovered(theEvent, over: true, base.MouseEntered);
+    public override void MouseEntered(NSEvent theEvent) => Hovered(theEvent, over: true, static (view, input) => view.MouseEntered(input));
 
-    public override void MouseMoved(NSEvent theEvent) => Hovered(theEvent, over: true, base.MouseMoved);
+    public override void MouseMoved(NSEvent theEvent) => Hovered(theEvent, over: true, static (view, input) => view.MouseMoved(input));
 
-    public override void MouseExited(NSEvent theEvent) => Hovered(theEvent, over: false, base.MouseExited);
+    public override void MouseExited(NSEvent theEvent) => Hovered(theEvent, over: false, static (view, input) => view.MouseExited(input));
 
-    private void Hovered(NSEvent theEvent, bool over, Action<NSEvent> onward) {
+    private void Hovered(NSEvent theEvent, bool over, Action<NSResponder, NSEvent> onward) {
         Option<SKPoint> prior = _hovered;
         SKPoint at = At(theEvent);
         _hovered = Some(at).Filter(point => over && _held.Exists(held => held.Pane.Accepts(point, Touches.None)));
@@ -417,14 +417,14 @@ internal sealed class AppKitPaneView : NSView, INSServicesMenuRequestor, IPaneVi
             });
         _scrolls = gesture is not NSEventPhase.Cancelled && momentum is not (NSEventPhase.Cancelled or NSEventPhase.Ended)
             && (owned || (taken && gesture is NSEventPhase.Began or NSEventPhase.Changed));
-        Routed(taken || owned, theEvent, base.ScrollWheel);
+        Routed(taken || owned, theEvent, static (view, input) => view.ScrollWheel(input));
     }
 
     public override void MagnifyWithEvent(NSEvent theEvent)
-        => Routed(Sent(theEvent, new InputEvent.Magnify(theEvent.GesturePhase, At(theEvent), (float)theEvent.Magnification)), theEvent, base.MagnifyWithEvent);
+        => Routed(Sent(theEvent, new InputEvent.Magnify(theEvent.GesturePhase, At(theEvent), (float)theEvent.Magnification)), theEvent, static (view, input) => view.MagnifyWithEvent(input));
 
     public override void RotateWithEvent(NSEvent theEvent)
-        => Routed(Sent(theEvent, new InputEvent.Rotate(theEvent.GesturePhase, At(theEvent), float.DegreesToRadians(theEvent.Rotation))), theEvent, base.RotateWithEvent);
+        => Routed(Sent(theEvent, new InputEvent.Rotate(theEvent.GesturePhase, At(theEvent), float.DegreesToRadians(theEvent.Rotation))), theEvent, static (view, input) => view.RotateWithEvent(input));
 
     public override void PressureChange(NSEvent pressureChangeEvent) {
         bool deep = pressureChangeEvent.Stage is 2 && pressureChangeEvent.StageTransition > 0;
@@ -434,10 +434,10 @@ internal sealed class AppKitPaneView : NSView, INSServicesMenuRequestor, IPaneVi
         if (crossed) _ = Sent(pressureChangeEvent, new InputEvent.Pointer(EditPhase.Cancel, At(pressureChangeEvent), PointerButton.Primary, 0));
         Routed(crossed ? Sent(pressureChangeEvent, new InputEvent.Perform(InputAction.ShowMenu) { At = At(pressureChangeEvent) })
             : Stroked(pressureChangeEvent, new Stylus(Fraction.Clamped(pressureChangeEvent.Pressure), Vector2.Zero, _eraser)),
-            pressureChangeEvent, passed => NextResponder?.PressureChange(passed));
+            pressureChangeEvent, static (view, input) => view.PressureChange(input));
     }
 
-    public override void TabletPoint(NSEvent theEvent) => Routed(Stroked(theEvent, theEvent.Pen(_eraser)), theEvent, base.TabletPoint);
+    public override void TabletPoint(NSEvent theEvent) => Routed(Stroked(theEvent, theEvent.Pen(_eraser)), theEvent, static (view, input) => view.TabletPoint(input));
 
     public override void TabletProximity(NSEvent theEvent) {
         _eraser = theEvent.PointingDeviceType is NSPointingDeviceType.Eraser;
@@ -458,7 +458,7 @@ internal sealed class AppKitPaneView : NSView, INSServicesMenuRequestor, IPaneVi
     private bool Stroked(NSEvent theEvent, Stylus stylus)
         => Sent(theEvent, new InputEvent.Pointer(EditPhase.Step, At(theEvent), PointerButton.Primary, 0) { Stylus = stylus });
 
-    private void Pointed(NSEvent theEvent, EditPhase phase, Action<NSEvent> onward) {
+    private void Pointed(NSEvent theEvent, EditPhase phase, Action<NSResponder, NSEvent> onward) {
         NSEventSubtype kind = (NSEventSubtype)theEvent.Subtype;
         _eraser = kind is NSEventSubtype.TabletProximity ? theEvent.PointingDeviceType is NSPointingDeviceType.Eraser : _eraser;
         Option<(PointerButton Button, NSEvent Event)> prior = _pressed;
@@ -482,15 +482,8 @@ internal sealed class AppKitPaneView : NSView, INSServicesMenuRequestor, IPaneVi
         hovered.Iter(_ => ignore(Sent(new InputEvent.Hover(None))));
     }
 
-    private void Routed(bool taken, NSEvent theEvent, Action<NSEvent> onward)
-        => _held.Filter(_ => !taken).Bind(held => held.Host.Below(this, theEvent)).Iter(below => {
-            NextResponder = below;
-            try {
-                onward(theEvent);
-            } finally {
-                NextResponder = Superview;
-            }
-        });
+    private void Routed(bool taken, NSEvent theEvent, Action<NSResponder, NSEvent> onward)
+        => _held.Filter(_ => !taken).Bind(held => held.Host.Below(this, theEvent) || Optional(NextResponder)).Iter(view => onward(view, theEvent));
 
     // --- [DRAGGING]
 
