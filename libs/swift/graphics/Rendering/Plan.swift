@@ -187,11 +187,11 @@ extension Pass {
 
         public var past: Past {
             get throws(RenderingError) {
-                try unsafe PlanStorage().answered(requested(keeping: .max), by: ask).read { stated in
-                    unsafe Past(pictures: stated.earlier == 0 ? nil : Int(stated.earlier), carried: stated.carried)
-                }
+                try unsafe PlanStorage().answered(requested(keeping: .max), by: ask).read { stated in unsafe Past(pictures: stated.earlier == 0 ? nil : Int(stated.earlier), carried: stated.carried) }
             }
         }
+
+        public var kept: [UInt64] { get throws(RenderingError) { try asked(following: [:]).resources.filter { stated in stated.source == .next }.map(\.identity) } }
 
         func asked(following pairs: [UInt32: Stream.Pair]) throws(RenderingError) -> PlanStorage {
             var request = requested(keeping: pairs.filter { $1.held != nil }.keys.bits)

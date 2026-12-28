@@ -1,4 +1,5 @@
 public import CoreGraphics
+internal import Encoding
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
@@ -10,10 +11,10 @@ internal import Vector
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct Growth: Editable, Equatable, Sendable {
-    public enum Form: Equatable, Sendable {
-        case branches(simulation_branch_parameters = .treeRoot)
-        case discharge(simulation_discharge_parameters = .lightning)
+@DefaultedCodable @MemberwiseInit(.public) public struct Growth: Editable, Equatable, Sendable {
+    @TaggedCodable(tag: "kind") public enum Form: Equatable, Sendable {
+        case branches(_ parameters: simulation_branch_parameters = .treeRoot)
+        case discharge(_ parameters: simulation_discharge_parameters = .lightning)
 
         fileprivate var shared: (step: Float, most: UInt32, girth: field_branch_girth) {
             switch self {
@@ -63,8 +64,8 @@ internal import Vector
         let arena = RecordArena()
         defer { withExtendedLifetime(arena) {} }
         let scene = unsafe simulation_growth_scene(
-            domain: domain, cells: (UInt32(grid.cells.x), UInt32(grid.cells.y), UInt32(grid.cells.z)), openness: arena.list(numbers[0]), opening: arena.list(numbers[1]), tips: arena.list(tips),
-            tip_count: tips.count, targets: arena.list(places), target_count: places.count)
+            domain: domain, cells: grid.counts, openness: arena.list(numbers[0]), opening: arena.list(numbers[1]), tips: arena.list(tips), tip_count: tips.count, targets: arena.list(places),
+            target_count: places.count)
         let stations = try unsafe stations(of: scene, room: Int(most)).map { station in
             station.with { station in (station.position, station.radius, station.distance) = (station.position.scaled(by: 1 / meters), station.radius / meters, station.distance / meters) }
         }
@@ -94,14 +95,12 @@ internal import Vector
         of fields: [Field], on grid: SimulationSpace.Grid, reaching size: SIMD3<Float>, in frame: EffectFrame, over picture: (any MTLTexture)?, using renderer: Renderer
     ) async throws(RenderingError) -> [[Float]] {
         let ring = renderer.offscreen
-        let targets = try fields.map { field throws(RenderingError) in FieldTarget(field, into: try ring.device.texture(grid.descriptor(.r32Float, storage: .shared), label: "Effects.Growth")) }
+        let targets = try fields.map { field throws(RenderingError) in FieldTarget(field, into: try ring.device.texture(.volume(.r32Float, of: grid.cells, storage: .shared), label: "Effects.Growth"))
+        }
         let textures = EffectTextures(source: picture, destination: targets[0].texture, session: ComputeEffectSession(ring: ring))
         let ticket = try await ring.submit(label: "Effects.Growth") { graph throws(RenderingError) in
             let content = try textures.content(for: fields, in: frame, into: &graph)
-            let passes = try Pass.fields(targets, over: FieldBox(size), time: frame.context.time, content: content) { made throws(RenderingError) in
-                try graph.standing(for: made, in: textures, of: frame)
-            }.passes
-            try graph.encode(passes)
+            try graph.write(targets, over: FieldBox(size), showing: content, of: textures, in: frame)
         }
         _ = try await ticket.completion()
         return targets.map { target in target.texture.numbers }

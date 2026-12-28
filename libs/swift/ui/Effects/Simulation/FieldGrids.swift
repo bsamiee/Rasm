@@ -53,8 +53,10 @@ internal import Synchronization
         private var isRunning = false
 
         mutating func asking(for reading: FieldReading, in frame: EffectFrame) -> (grid: Grid, failure: RenderingError?, starts: Bool) {
-            let shown = solved[reading] ?? solved.filter { other, _ in other.kind == reading.kind }.values.max { left, right in left.turn < right.turn }
-            let isAnswered = [solved[reading]?.moment, refused?.moments[reading]].contains(Moment(frame, of: reading))
+            let alike: [Solved] = solved.compactMap { other, held in reading.isAlike(other) ? held : nil }
+            let shown = solved[reading] ?? alike.max { left, right in left.turn < right.turn }
+            let answered: [Moment?] = [solved[reading]?.moment, refused?.moments[reading]]
+            let isAnswered = answered.contains(Moment(frame, of: reading))
             wanted[reading] = isAnswered ? nil : frame
             solved[reading]?.turn = turn
             let starts = !isRunning && !wanted.isEmpty
@@ -129,15 +131,13 @@ internal import Synchronization
             }
         let ring = renderer.offscreen
         let (session, held) = state.withLock { state in (state.session(on: ring), state.solved) }
-        let targets = try batch.map { reading, frame throws(RenderingError) in (reading: reading, frame: frame, target: try reading.target(in: frame, reusing: held[reading]?.target, on: ring.device)) }
+        let targets = try batch.map { reading, frame throws(RenderingError) in (reading: reading, frame: frame, target: try reading.target(in: frame, reusing: held[reading]?.target, on: ring.device))
+        }
         let ticket = try await ring.submit(label: "Effects.FieldGrids") { graph throws(RenderingError) in
             _ = try targets.map { reading, frame, target throws(RenderingError) in
                 let textures = EffectTextures(destination: target, session: session)
                 let field = try reading.field(of: textures, in: frame, into: &graph)
-                let passes = try Pass.fields([FieldTarget(field, into: target)], over: FieldBox(frame.bounds.size.extent), time: frame.context.time) { made throws(RenderingError) in
-                    try graph.standing(for: made, in: textures, of: frame)
-                }.passes
-                try graph.encode(passes)
+                try graph.write([FieldTarget(field, into: target)], over: FieldBox(frame.bounds.size.extent), of: textures, in: frame)
             }
         }
         _ = try await ticket.completion()

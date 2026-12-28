@@ -1,4 +1,3 @@
-internal import ConcurrencyExtras
 @unsafe @preconcurrency internal import Metal
 public import Rendering
 public import ShadingLayout
@@ -14,37 +13,33 @@ public protocol FieldSource: Hashable, Sendable {
 }
 
 internal struct FieldReading: PictureSource {
-    private struct Subject<Source: FieldSource>: Hashable, Sendable {
-        let source: Source
-        let reading: Source.Reading
-    }
-
-    struct Kind: Hashable, Sendable {
-        let source: ObjectIdentifier
-        let reading: ConcurrencyExtras.AnyHashableSendable
-    }
-
-    let drivers: EffectDriver
+    let source: any FieldSource
+    let reading: any Hashable & Sendable
     let cells: Int
-    let kind: Kind
-    private let subject: ConcurrencyExtras.AnyHashableSendable
-    private let solve: @Sendable (EffectTextures, EffectFrame, inout PassGraph) throws(RenderingError) -> Field
+    let drivers: EffectDriver
 
-    init<Source: FieldSource>(_ source: Source, _ reading: Source.Reading, cells: Int) {
-        drivers = source.drivers
-        kind = Kind(source: ObjectIdentifier(Source.self), reading: ConcurrencyExtras.AnyHashableSendable(reading))
-        self.cells = cells
-        subject = ConcurrencyExtras.AnyHashableSendable(Subject(source: source, reading: reading))
-        solve = { textures, frame, graph throws(RenderingError) in try source.looped(reading, of: textures, in: frame, into: &graph) }
-    }
+    init<Source: FieldSource>(_ source: Source, _ reading: Source.Reading, cells: Int) { (self.source, self.reading, self.cells, drivers) = (source, reading, cells, source.drivers) }
 
     var isMoving: Bool { drivers.contains(.clock) }
 
-    static func == (left: Self, right: Self) -> Bool { left.subject == right.subject && left.cells == right.cells }
+    func isAlike(_ other: Self) -> Bool { type(of: source) == type(of: other.source) && AnyHashable(reading) == AnyHashable(other.reading) }
 
-    func hash(into hasher: inout Hasher) { hasher.combine(subject) }
+    static func == (left: Self, right: Self) -> Bool { left.cells == right.cells && left.isAlike(right) && AnyHashable(left.source) == AnyHashable(right.source) }
 
-    func field(of textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> Field { try solve(textures, frame, &graph) }
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(AnyHashable(source))
+        hasher.combine(AnyHashable(reading))
+    }
+
+    func field(of textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> Field {
+        func solved<Source: FieldSource>(by source: Source) throws(RenderingError) -> Field {
+            switch reading as? Source.Reading {
+            case let reading?: try source.looped(reading, of: textures, in: frame, into: &graph)
+            case nil: throw .unmet(.requiredInput)
+            }
+        }
+        return try solved(by: source)
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -70,6 +65,18 @@ extension AuthoredRecord {
 extension Field { public var drivers: EffectDriver { record.drivers.union(isMoving ? .clock : []) } }
 
 extension PassGraph {
+    internal mutating func write(
+        _ targets: [FieldTarget], over box: FieldBox, extent: SIMD2<Float>? = nil, at step: SimulationStep? = nil, showing content: FieldPicture? = nil, of textures: EffectTextures,
+        in frame: EffectFrame
+    ) throws(RenderingError) {
+        let step = step ?? SimulationStep(index: 0, time: frame.context.time, seconds: 0)
+        let moment = frame.at(step.time)
+        let passes = try Pass.fields(targets, over: box, extent: extent, time: frame.context.looped(step).time, shutter: step.seconds, content: content) { made throws(RenderingError) in
+            try standing(for: made, in: textures, of: moment)
+        }.passes
+        try EffectLibrary.encode(passes, into: &self, label: "Effects.Field")
+    }
+
     internal mutating func standing(for made: any PictureSource, in textures: EffectTextures, of frame: EffectFrame) throws(RenderingError) -> any MTLTexture {
         switch made {
         case let reading as FieldReading:

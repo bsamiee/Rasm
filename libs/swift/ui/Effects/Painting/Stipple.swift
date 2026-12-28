@@ -9,7 +9,7 @@ internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct Stipple: ComputeEffect {
+@MemberwiseInit(.public) public struct Stipple: ComputeEffect, Simulated {
     public var drawing: imaging_stipple = .pen
     public var least: EffectLength? = nil
     public var greatest: EffectLength? = nil
@@ -19,12 +19,12 @@ internal import SwiftUI
     public var form: (any MTLTexture)? = nil
     public var stamp: (any MTLTexture)? = nil
     public var motion: PictureMotion? = nil
-    public var clock: SimulationClock? = nil
+    public var settles: Bool = false
+    public var clock: SimulationClock = SimulationClock(stepsPerSecond: 24)
 
     private var colors: (ink: EffectColor, paper: EffectColor) { (ink ?? .light(drawing.ink, opacity: drawing.inking), paper ?? .light(drawing.paper, opacity: drawing.covering)) }
 
-    internal var pace: SimulationClock? { clock ?? motion.map { _ in SimulationClock(stepsPerSecond: 24) } }
-    public var drivers: EffectDriver { pace == nil ? [] : .clock }
+    public var drivers: EffectDriver { settles || motion != nil ? .clock : [] }
     public var authoredColors: [EffectColor] { [colors.ink, colors.paper] }
 
     private func placed(in frame: EffectFrame, over space: PixelColorSpace = .extendedLinearSRGB) -> imaging_stipple {
@@ -44,11 +44,11 @@ internal import SwiftUI
         let placed = try placed(in: frame, over: frame.context.working(for: textures.content())).held
         let (light, encoding) = try textures.working(.linear, in: frame, into: &graph)
         let shown: any MTLTexture
-        switch pace {
-        case nil:
+        switch drivers.contains(.clock) {
+        case false:
             shown = try graph.effectTexture(like: light, format: .rgba16Float, label: "Effects.Stippled")
             try graph.encode(placed.plan(of: light, along: form, stamp: stamp, into: shown))
-        case let clock?:
+        case true:
             shown = try textures.streamed(
                 Self.self, for: (light.pixelFormat, placed.dots, placed.jitter, placed.seed), like: light, by: clock, reading: [motion?.drawn].compactMap(\.self), in: frame, into: &graph
             ) { step, picture, stream, read, _ in
