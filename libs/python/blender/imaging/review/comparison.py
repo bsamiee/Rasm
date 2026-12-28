@@ -358,7 +358,9 @@ class EffectComparison(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict
 
     def _looks(self, _addon: Addon, scene: bpy.types.Scene) -> Outcome[tuple[Candidate[str | None], ...]]:
         effects = scene.compositor_effects
-        return Ok((Candidate(key=None, label="Current", record=effects[-1].name if effects else (), pinned=True), *(Candidate(key=name, label=name, record=look) for name, look in self.looks.items())))
+        current: Candidate[str | None] = Candidate(key=None, label="Current", record=effects[-1].name if effects else (), pinned=True)
+        looks: list[Candidate[str | None]] = [Candidate(key=name, label=name, record=look) for name, look in self.looks.items()]
+        return Ok((current, *looks))
 
     def stepped(self, addon: Addon, scene: bpy.types.Scene) -> Outcome[Stepped]:
         """Reads the active entry and the number its main control holds."""

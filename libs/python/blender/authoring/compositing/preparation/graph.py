@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from typing import Self, TYPE_CHECKING
 
 import bpy
-from expression import Error, NOTHING, Ok, option, Some, try_downcast
+from expression import Error, Ok, option, Some, try_downcast
 from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
@@ -331,7 +331,8 @@ def captured_input(addon: Addon, scene: bpy.types.Scene, entry: bpy.types.SceneC
     with ExitStack() as selected, TemporaryDirectory(dir=bpy.app.tempdir) as directory, bpy.context.temp_override(scene=scene):
         entries = tuple(scene.compositor_effects)
         selected_at = entries.index(entry)
-        seq.iter(lambda pair: unwrap(write(pair[1], {"enable_for_render": pair[1].enable_for_preview if pair[0] < selected_at else pair[1] == entry}, scope=selected)))(enumerate(entries))
+        for index, item in enumerate(entries):
+            unwrap(write(item, {"enable_for_render": item.enable_for_preview if index < selected_at else item == entry}, scope=selected))
         staging = StagedScene(addon, scene)
         path = Path(directory, "entering.exr")
 
@@ -339,7 +340,7 @@ def captured_input(addon: Addon, scene: bpy.types.Scene, entry: bpy.types.SceneC
             def output(tree: bpy.types.NodeTree, socket: bpy.types.NodeSocket, target: bpy.types.Node) -> Outcome[None]:
                 return (
                     FileItems(items={path.stem: FileItem(name=path.stem, socket_type="RGBA")})
-                    .apply(target, addon.manifest.id, NOTHING, selected)
+                    .apply(target, addon.manifest.id, None, selected)
                     .bind(lambda _: write(target, file_output(path.parent, "", exr_format(linear.getName()))))
                     .bind(lambda _: socket_at(target.inputs, 0))
                     .bind(lambda inlet: new_link(tree, socket, inlet))
