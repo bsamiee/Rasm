@@ -462,7 +462,8 @@ internal static class Documents {
         stream.Position = sizeof(ushort);
         bool large = reader.ReadUInt16() is 43;
         stream.Position = large ? 8L : 4L;
-        long directory = stream.Position = large ? reader.ReadInt64() : reader.ReadUInt32();
+        long directory = large ? reader.ReadInt64() : reader.ReadUInt32();
+        stream.Position = directory;
         int entries = large ? checked((int)reader.ReadInt64()) : reader.ReadUInt16();
         return from entry in toSeq(Enumerable.Range(0, entries)).Map(index => directory + (large ? 8L + 20L * index : 2L + 12L * index))
                    .Find(at => {
@@ -509,16 +510,14 @@ internal static class Documents {
     private static IO<Seq<uint>> Coded(OutputDepth depth, PixelReader pixels, Seq<int> components, Stream block)
         => (from whole in IO.lift(pixels.Rebased())
             from planes in components.MapM(component => use(static () => Spooled()).Map(spool => (Component: component, Spool: spool)))
-            from compressed in (
-                from lanes in planes.MapM(plane => use(() => {
-                    plane.Spool.Write(depth == OutputDepth.UInt8 ? [2, 0] : [3, 0]);
-                    return new ZLibStream(plane.Spool, CompressionLevel.Optimal, leaveOpen: true);
-                }).Map(zlib => (plane.Component, Zlib: zlib)))
-                from written in PixelReader.Bands([whole], 1, (_, band, frame) => IO.lift(() => {
+            from compressed in planes.MapM(plane => use(() => {
+                plane.Spool.Write(depth == OutputDepth.UInt8 ? [2, 0] : [3, 0]);
+                return new ZLibStream(plane.Spool, CompressionLevel.Optimal, leaveOpen: true);
+            }).Map(zlib => (plane.Component, Zlib: zlib)))
+                .Bind(lanes => PixelReader.Bands([whole], 1, (_, band, frame) => IO.lift(() => {
                     PixelFrame straight = frame.Straight;
                     Parallel.ForEach(lanes.AsEnumerable(), lane => Encoded(depth, straight, band, lane.Component, lane.Zlib));
-                }))
-                select written).Bracket()
+                }))).Bracket()
             from lengths in planes.MapM(plane => Appended(plane.Spool, block))
             select lengths.Map(static length => checked((uint)length)).Strict()).Bracket();
 
