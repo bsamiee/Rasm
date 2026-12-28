@@ -1,5 +1,6 @@
 internal import Algorithms
 internal import Concurrency
+internal import Containers
 public import Foundation
 @unsafe @preconcurrency public import Metal
 public import QuartzCore
@@ -15,7 +16,7 @@ public final class Renderer: Sendable {
         case mustWait
     }
 
-    private static let renderers = Mutex<[ObjectIdentifier: Renderer]>([:])
+    private static let renderers = Mutex(BoundedCache<ObjectIdentifier, Renderer>())
     private static let defaultDevice = MTLCreateSystemDefaultDevice()
 
     public let device: any MTLDevice
@@ -53,14 +54,7 @@ public final class Renderer: Sendable {
 
     public static func shared(for device: any MTLDevice) throws(RenderingError) -> Renderer {
         try renderers.withLock { renderers throws(RenderingError) in
-            let key = ObjectIdentifier(device)
-            switch renderers[key] {
-            case let renderer?: return renderer
-            case nil:
-                let renderer = try Renderer(device: device, pipelineArchive: PipelineArchives.sharedDirectory)
-                renderers[key] = renderer
-                return renderer
-            }
+            try renderers.value(forKey: ObjectIdentifier(device)) { () throws(RenderingError) in try Renderer(device: device, pipelineArchive: PipelineArchives.sharedDirectory) }
         }
     }
 
