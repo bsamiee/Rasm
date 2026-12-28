@@ -4,6 +4,7 @@
 #include "fronts.h"
 #include "graphics/materials/fibers/strands.h"
 #include "graphics/materials/stage.h"
+#include "graphics/shading/fields/paths.h"
 #include "graphics/shading/primitives.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -174,6 +175,8 @@ static_assert(sizeof(material_crust) == 52U && sizeof(material_needs) == 20U && 
 static_assert(sizeof(material_cover) == 704U && sizeof(material_growth) == 752U && sizeof(material_community) == 64U && alignof(material_community) == 8U);
 
 typedef struct SUBJECT(pattern) material_vine_paths {
+    field_stroke path
+        MEANING("Wire or line of growth in meters from the root to the tip, in place of a wall or column. Plants straddle the line, offset by start. Reach limits how far they spread to either side");
     float foot PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Distance of the line the stems start from, from the origin of the material along gravity, where no object states what it stands on");
     float start PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Distance to the right of the origin at which the wall of the first plant begins");
     material_round_body column MEANING("A column or a trunk they climb, whose way around counts in place of the way across a wall, from the side its first level axis points to");
@@ -194,10 +197,11 @@ typedef struct SUBJECT(pattern) material_vine_paths {
     float tip PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Width of a tip") USUAL(0.001F, 0.004F);
     float thickening PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Width a stem gains in a year") USUAL(0.0005F, 0.003F);
     uint32_t seed SEED("Draw of the stems");
+    uint32_t reserved;
 #ifdef __METAL_VERSION__
     struct Stem;
 
-    MEANING("The two stems nearest a place, which leave one middle at a fork") auto nearest(const Surface_state held) const -> metal::array<Stem, 2>;
+    MEANING("The two stems nearest a place, which leave one middle at a fork") auto nearest(const Surface_state held, const Path_tree tree) const -> metal::array<Stem, 2>;
 #endif
 } material_vine_paths;
 
@@ -220,7 +224,7 @@ typedef struct ROLE(wear, 2.0F) SUBJECT(pattern) material_vines {
     STAGE
 } material_vines;
 
-static_assert(sizeof(material_vine_paths) == 148U && sizeof(material_vine_reading) == 148U);
+static_assert(sizeof(material_vine_paths) == 200U && sizeof(material_vine_reading) == 200U && __builtin_offsetof(material_vine_reading, paths.path) == 0U);
 
 #ifdef __METAL_VERSION__
 
@@ -245,7 +249,7 @@ struct material_vine_paths::Stem {
     Dual<2> across MEANING("Meters to its middle, across it");
     Dual<2> years MEANING("Years since its tip passed");
     float width;
-    float lean MEANING("Meters it runs to the right for each meter it climbs");
+    float direction MEANING("Angle of growth in the plane of the wall");
     float outside MEANING("Meters to its bark") = INFINITY;
     uint name;
 
@@ -569,7 +573,7 @@ inline auto material_cover::tips(const Surface_location& at, const Pattern_perio
 
 // --- [PATHS]
 
-[[gnu::always_inline]] inline auto material_vine_paths::nearest(const Surface_state held) const -> metal::array<Stem, 2> {
+[[gnu::always_inline]] inline auto material_vine_paths::nearest(const Surface_state held, const Path_tree tree) const -> metal::array<Stem, 2> {
     return by_reference([&]() __attribute__((always_inline)) -> metal::array<Stem, 2> {
         struct Climb {
             float years;
@@ -577,19 +581,25 @@ inline auto material_cover::tips(const Surface_location& at, const Pattern_perio
             bool alive;
         };
 
-        const Dual<2> climbed = height_over(held, foot);
+        const bool trained = path.waypoints.count > 1U;
+        const float span = path.reach > 0.0F ? path.reach : spacing * float(metal::max(plants, 1U));
+        const Drawn_stroke wire = trained ? path.drawn(tree, held.site, span) : Drawn_stroke{};
+        const Dual<2> climbed = trained ? wire.along : height_over(held, foot);
         const float planted = metal::min(years.age, held.age);
         const float climbing = speed * years.vigor(needs).value;
         const auto grown = [&]() __attribute__((always_inline)) {
             const Ground_frame frame = Ground_frame::of(held);
             const Repeating_lattice strips = repeating(metal::float2x2(float2(spacing, 0.0F), float2(0.0F)), held.period, metal::precise::atan2(frame.pull[0].y, frame.pull[0].x));
-            const bool round = column.girth > 0.0F;
-            const int count = round ? metal::max(int(metal::rint(column.girth / spacing)), 1) : strips.columns();
+            const bool round = !trained && column.girth > 0.0F;
+            const int count = round ? metal::max(int(metal::rint(column.girth / spacing)), 1) : trained ? 0 : strips.columns();
             const float pitch = round ? column.girth / float(count) : spacing;
             const auto flat = [&] { return material_round_body::Around{held.site.along(frame.axes * float3(strips.stated[0].x, strips.stated[1].x, 0.0F)), 1.0F}; };
-            const material_round_body::Around there = round ? column.around(held) : flat();
+            const auto beside = [&]() { return material_round_body::Around{wire.across + 0.5F * pitch * float(metal::max(plants, 1U)), 1.0F}; };
+            const material_round_body::Around there = trained ? beside() : round ? column.around(held) : flat();
             const float scale = there.scale;
-            const float turned = metal::dot(held.shape(reach).slope, held.surroundings.along_gravity(float2(1.0F, 0.0F)));
+            const float2 right = trained ? metric_relief(held.site, wire.across).slope : held.surroundings.along_gravity(float2(1.0F, 0.0F));
+            const float turned = metal::dot(held.shape(reach).slope, right);
+            const float2 heading = trained ? (metal::transpose(frame.axes) * float3(wire.line.heading)).xy : float2(0.0F, -1.0F);
             const Dual<2> place = there.place + (pull * turned / scale - start);
             const float times = safe_div(climbed.value, forking);
             const int fork = int(metal::min(uint(times), metal::min(forks, uint(material_vine_forks))));
@@ -597,7 +607,7 @@ inline auto material_cover::tips(const Surface_location& at, const Pattern_perio
             const float bump = along * (1.0F - along);
             const auto words = [&](const int strip, const int after) {
                 const int first = strip >> after;
-                return pcg(uint4(as_type<uint>(strip - (first - wrapped_index(first, count)) * (1 << after)), uint(after), seed, 0U));
+                return pcg(uint4(as_type<uint>(strip - (first - wrapped_index(first, count)) * (1 << after)), uint(after), seed, trained ? wire.line.contour : 0U));
             };
             const auto middle = [&](const int strip, const int after) { return (float(strip) + 0.5F + wander * (unit_draws(words(strip, after)).x - 0.5F)) * metal::ldexp(pitch, -after); };
             const int parent = int(metal::floor(metal::ldexp(place.value / pitch, metal::max(fork - 1, 0)))) - 1;
@@ -623,27 +633,29 @@ inline auto material_cover::tips(const Surface_location& at, const Pattern_perio
                 const Dual<2> across = (place * scale - climbed.mapped(metal::mix(from, own, smootherstep(along)) * scale, lean)) * metal::rsqrt(1.0F + lean * lean);
                 const float outside = metal::abs(across.value) - 0.5F * width;
                 const auto ranked = [&]() __attribute__((always_inline)) -> metal::array<Stem, 2> {
-                    const Stem stem{climbed, across, climbed.mapped(climb.years, -climb.slowness), width, lean, outside, words(strip >> fork, 0).x};
+                    const float2 axis = heading + lean * float2(-heading.y, heading.x);
+                    const Stem stem{climbed, across, climbed.mapped(climb.years, -climb.slowness), width, metal::precise::atan2(axis.y, axis.x), outside, words(strip >> fork, 0).x};
                     return outside < best[0].outside ? metal::array<Stem, 2>{{stem, best[0]}} : metal::array<Stem, 2>{{best[0], stem}};
                 };
                 return climb.alive && climb.years > 0.0F && outside < best[1].outside ? ranked() : best;
             });
         };
-        return metal::min3(planted, climbing, spacing) > 0.0F && climbed.value > 0.0F ? grown() : metal::array<Stem, 2>{};
+        return metal::min3(planted, climbing, spacing) > 0.0F && climbed.value > 0.0F && (!trained || (wire.seen.place.found() && wire.upright > 0.0F)) ? grown() : metal::array<Stem, 2>{};
     });
 }
 
 template <typename Read>
 [[gnu::always_inline]] inline auto material_vine_reading::operator()(const Field_site, const Read read) const -> Field_sample {
-    const material_vine_paths::Stem stem = paths.nearest(read.surface(0U))[0];
+    const Path_tree tree{reinterpret_cast<const device field_tree*>(read.rows(paths.path.waypoints))};
+    const material_vine_paths::Stem stem = paths.nearest(read.surface(0U), tree)[0];
     const Dual<2> beside = stem.present() ? max(abs(stem.across) - 0.5F * stem.width, 0.0F) : Dual<2>(paths.spacing);
-    return {stem.years, beside, Dual<2>(metal::precise::atan2(-1.0F, stem.lean)), stem.climbed};
+    return {stem.years, beside, Dual<2>(stem.direction), stem.climbed};
 }
 
 // --- [STEMS]
 
 [[gnu::always_inline]] inline auto material_vines::operator()(const Surface_state held) const -> Surface_state {
-    const auto stems = paths.nearest(held);
+    const auto stems = paths.nearest(held, paths.path.tree());
     const auto drawn = [&](const material_vine_paths::Stem stem) __attribute__((always_inline)) -> Strand_sample {
         const float length = 4.0F * (stem.climbed.value + 1.0F);
         const auto grown = with<&material_strands::density, &material_strands::length, &material_strands::width, &material_strands::depth>(body, 1.0F, length, stem.width, rise * stem.width);

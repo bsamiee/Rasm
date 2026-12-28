@@ -29,10 +29,12 @@
 #include "graphics/shading/fields/evaluation.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/lowering.h"
+#include "graphics/shading/fields/paths.h"
 #include "graphics/shading/fields/preparation.h"
 #include "library.h"
 #include "slots.h"
 #include "texel.h"
+#include "weathering/growth.h"
 
 #pragma clang assume_nonnull begin
 
@@ -62,6 +64,13 @@ constexpr std::array surface_field_members<material_setting>{
     field_member{.kind = field_member_kind_surface, .offset = __builtin_offsetof(material_setting, surface), .size = 0U}
 };
 
+template <>
+constexpr std::array surface_field_members<material_vine_reading>{
+    field_member{.kind = field_member_kind_made, .offset = __builtin_offsetof(material_vine_reading, paths.path.waypoints), .size = sizeof(field_waypoint)}
+};
+
+auto vine_tree(const void* record, void* _Nullable bytes) -> field_made { return field_kind_type(field_kind_stroke)->made(record, bytes); }
+
 #define SURFACE_FIELD_TYPE(type) \
     field_type{ \
         .name = #type, \
@@ -72,7 +81,9 @@ constexpr std::array surface_field_members<material_setting>{
         .constant = std::is_same_v<type, material_setting> ? material_setting_constant : nullptr, \
         .moving = nullptr, \
         .reach = nullptr, \
-        .made = std::is_same_v<type, material_setting> ? material_setting_made : nullptr \
+        .made = std::is_same_v<type, material_setting>        ? material_setting_made \
+                : std::is_same_v<type, material_vine_reading> ? vine_tree \
+                                                              : nullptr \
     },
 constexpr std::array surface_field_types{SURFACE_FIELDS(SURFACE_FIELD_TYPE)};
 #undef SURFACE_FIELD_TYPE

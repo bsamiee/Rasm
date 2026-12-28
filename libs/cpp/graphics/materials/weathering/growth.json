@@ -264,6 +264,18 @@
     },
     "material_needs": { "ivy": { "wet": 0.4, "upkeep": 0.1 } },
     "material_vine_paths": {
+        "window_ivy": {
+            "source": "One stem trained up a wire and over a window. Path, spacing, age and spread are estimates",
+            "base": "ivy",
+            "path": { "waypoints": "M-.68 1.04L-.68 -.42Q-.68 -.68 -.42 -.68L.42 -.68Q.68 -.68 .68 -.42L.68 -.14", "reach": 0.18 },
+            "plants": 1,
+            "spacing": 0.21,
+            "forks": 3,
+            "forking": 0.82,
+            "wander": 0.28,
+            "pull": 0.0,
+            "years": { "age": { "field": { "stage": "material_setting", "base": "north_wall", "quantity": "years", "span": [1998.0, 0.0] } } }
+        },
         "ivy": {
             "spacing": 0.25,
             "forking": 0.6,
@@ -309,8 +321,9 @@
             "seed": 2
         }
     },
-    "material_vine_reading": { "ivy": { "paths": "ivy" }, "corner_ivy": { "paths": "corner_ivy" }, "column_ivy": { "paths": "column_ivy" }, "old_ivy": { "paths": "old_ivy" }, "boston_ivy": { "paths": "boston_ivy" } },
+    "material_vine_reading": { "window_ivy": { "paths": "window_ivy" }, "ivy": { "paths": "ivy" }, "corner_ivy": { "paths": "corner_ivy" }, "column_ivy": { "paths": "column_ivy" }, "old_ivy": { "paths": "old_ivy" }, "boston_ivy": { "paths": "boston_ivy" } },
     "material_vines": {
+        "window_ivy": { "base": "ivy", "synonyms": ["ivy trained over a window", "ivy on a wire"], "paths": "window_ivy" },
         "ivy": { "paths": "ivy", "body": { "stiffness": 1.0 }, "shoot": { "color": [0.13, 0.12, 0.05], "roughness": 0.6 }, "wood": { "color": [0.15, 0.11, 0.075], "roughness": 0.85 }, "ripening": 2.0, "rise": 0.7, "variety": 0.25 },
         "corner_ivy": { "base": "ivy", "synonyms": ["ivy cut back", "ivy at the corner of a house"], "paths": "corner_ivy" },
         "column_ivy": { "base": "ivy", "synonyms": ["ivy round a pillar", "ivy on a tree trunk"], "source": "A column 0.3 m thick on the axis of the object. State column.axis and column.girth for another", "paths": "column_ivy" },
@@ -342,6 +355,7 @@
         }
     },
     "material_fallen_leaf": {
+        "window_ivy": { "base": "ivy", "heap": { "stature": { "field": { "stage": "material_vine_reading", "base": "window_ivy" } } } },
         "ivy": {
             "base": "ivy_cover",
             "heap": {
@@ -403,6 +417,7 @@
         "boston_ivy": { "base": "ivy", "leaf": "boston_ivy", "heap": { "share": 2.4, "standoff": 0.08, "stature": { "field": { "stage": "material_vine_reading", "base": "boston_ivy" } }, "seed": 49 } }
     },
     "material_litter": {
+        "window_ivy": { "leaves": [{ "name": "ivy", "base": "window_ivy" }] },
         "ivy": { "synonyms": ["ivy leaves", "leaves of a climber"], "leaves": [{ "name": "ivy", "base": "ivy" }] },
         "corner_ivy": { "leaves": [{ "name": "ivy", "base": "corner_ivy" }] },
         "old_ivy": {
