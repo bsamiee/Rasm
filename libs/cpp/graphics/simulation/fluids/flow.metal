@@ -95,10 +95,11 @@ template <typename Read>
     const auto smoothed = [&] { return grid.diffusing(fluid.viscosity, step.interval) * laplacian(grid, [&](const int3 beside) { return moment.flow(place + float3(beside)); }); };
     const float3 slowed = fluid.viscosity > 0.0F ? smoothed() : float3(0.0F);
     const float4 own(slowed + confined(moment, fluid.confinement, vorticity, place) + toward(fluid.drag, float3(step.numbers.fluid.wind)), load.y / step.interval);
-    const float4 driven = fold_feeds(step, rows, grid, point, flow_followed != 0U, own, [&](const simulation_fluid_feed feed, const Supplied part, const float4 summed) {
-        const simulation_fluid_source source = feed.source;
-        const float3 pushing = -expm1(-source.push * feed.active) * (float3(source.velocity) - current) + feed.active * moved * float3(source.force);
-        return summed + part.share / step.interval * float4(pushing, feed.active * source.expansion);
+    const float4 driven = fold_feeds(step, rows, grid, point, flow_followed != 0U, own, [&](const Fed fed, const float4 summed) {
+        const simulation_fluid_source source = fed.feed.source;
+        const float active = fed.feed.active;
+        const float3 pushing = -expm1(-source.push * active) * (float3(source.velocity) - current) + active * moved * float3(source.force);
+        return summed + fed.share / step.interval * float4(pushing, active * source.expansion);
     });
     const auto counted = [&] {
         constexpr float most = 8.0F;

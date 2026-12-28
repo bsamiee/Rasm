@@ -99,6 +99,7 @@ private:
     struct Drafts {
         std::vector<Level> levels;
         id<MTLBuffer> balance;
+        id<MTLBuffer> parts;
         id<MTLTexture> _Nullable color;
         id<MTLTexture> _Nullable age;
     };

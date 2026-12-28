@@ -176,6 +176,26 @@ TEST_CASE_METHOD(Library, "a source smaller than a cell gives its whole amount w
     CHECK_THAT(summed(fluid.values(simulation_quantity_smoke)) * std::pow(0.02, 3.0), WithinRel(content * double{density * rate * 0.1F}, 0.06));
 }
 
+TEST_CASE_METHOD(Library, "what a wall or a picture leaves of a shape gives the whole of its total", "[native][gpu][simulation]") {
+    constexpr auto rate = 1e-4F;
+    const auto [walled, cut] = GENERATE(table<bool, bool>({{false, false}, {true, false}, {false, true}}));
+    const auto quarter = filled(2U, 2U, [](NSUInteger column, NSUInteger row) static { return column + row == 0U ? std::array{1.0F, 1.0F, 1.0F, 1.0F} : std::array<float, 4>{}; });
+    const field_picture drawn{
+        .picture = {.texture = (__bridge void*)quarter, .content = field_picture_content_data, .form = field_picture_form_single, .slot = 0U}, .sampling = field_sampling_nearest
+    };
+    const field_node field{.type = field_kind_picture, .record = &drawn};
+    auto setting = Setting::cube(16U, 0.02F, simulation_side_closed);
+    setting.sources = {given(ball({.x = 0.16F, .y = 0.16F, .z = 0.16F}, 0.05F), {.smoke = 1.0F}, rate, {0.0F, 0.1F}, simulation_supply_total)};
+    setting.sources.front().shape.field = cut ? 1U : 0U;
+    setting.sources.front().shape.lane = field_lane_w;
+    setting.scene.follows = {.fields = &field, .field_count = 1U};
+    const simulation_body wall{.shape = {.center = {.x = 0.08F, .y = 0.16F, .z = 0.16F}, .extent = {.x = 0.08F, .y = 0.16F, .z = 0.16F}}};
+    setting.bodies.assign(walled ? 1U : 0U, wall);
+    const Fluid fluid{*this, setting};
+    fluid.world.reach(0.1);
+    CHECK_THAT(summed(fluid.values(simulation_quantity_smoke)) * std::pow(0.02, 3.0), WithinRel(double{rate} * 0.1, 0.02));
+}
+
 // --- [WALLS]
 
 TEST_CASE_METHOD(Library, "a wall thinner than a cell keeps what is on one side of it there", "[native][gpu][simulation]") {

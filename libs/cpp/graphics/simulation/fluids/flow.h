@@ -45,7 +45,12 @@ typedef struct SUBJECT(motion) simulation_fluid_source {
 typedef struct simulation_fluid_feed {
     simulation_fluid_source source;
     float active MEANING("Seconds of the step in which the source gives");
+    uint32_t slot MEANING("Place among the parts of the pass, counted from 1. 0 for a source that states no total");
 } simulation_fluid_feed;
+
+typedef struct simulation_fluid_part {
+    uint32_t within[2] MEANING("Sum over the open cells of the share of each that lies in a shape, in whole numbers, so any order of adding gives the same");
+} simulation_fluid_part;
 
 typedef struct SUBJECT(motion) simulation_fluid_parameters {
     packed_float3 gravity PARAMETER(parameter_unit_meter_per_second_squared, -__FLT_MAX__, __FLT_MAX__, "Acceleration of a free fall, 9.81 downward on the ground");
@@ -79,11 +84,11 @@ typedef struct SUBJECT(motion) simulation_fluid_step {
     uint32_t turn MEANING("Number of the step, which spreads what half floats round off evenly in time");
 } simulation_fluid_step;
 
-static_assert(sizeof(simulation_fluid_source) == 148U && alignof(simulation_fluid_source) == 4U && sizeof(simulation_fluid_feed) == 152U);
+static_assert(sizeof(simulation_fluid_source) == 148U && alignof(simulation_fluid_source) == 4U && sizeof(simulation_fluid_feed) == 156U);
 static_assert(__builtin_offsetof(simulation_fluid_source, rates) == 84U && __builtin_offsetof(simulation_fluid_source, push) == 120U && __builtin_offsetof(simulation_fluid_source, active) == 140U);
 static_assert(sizeof(simulation_fluid_parameters) == 68U && alignof(simulation_fluid_parameters) == 4U && __builtin_offsetof(simulation_fluid_parameters, viscosity) == 52U);
 static_assert(sizeof(simulation_fluid_step) == 216U && alignof(simulation_fluid_step) == 4U && __builtin_offsetof(simulation_fluid_step, time) == 180U);
-static_assert(sizeof(simulation_balance) == 16U && alignof(simulation_balance) == 4U);
+static_assert(sizeof(simulation_balance) == 16U && alignof(simulation_balance) == 4U && sizeof(simulation_fluid_part) == 8U);
 
 #ifndef __METAL_VERSION__
 
@@ -209,9 +214,10 @@ struct Heaviness {
 
 static inline auto gas_of(const simulation_fluid_step step) -> Gas { return {step.air, simulation_fuel_lightness(step.numbers.fuel)}; }
 
-struct Supplied {
-    float share;
-    float density MEANING("Part of what the whole shape gives that a cubic meter here takes");
+struct Fed {
+    simulation_fluid_feed feed;
+    float within MEANING("Share of the place that lies in the shape, at least a cell wide");
+    float share MEANING("The same at the true size of the shape");
 };
 
 struct Moment {
@@ -269,13 +275,18 @@ simulation_fluid_motion_read(
 
 #else
 
-[[gnu::always_inline]] static inline auto supplied(const simulation_shape shape, const Grid grid, const float3 point, const float4 followed) -> Supplied {
-    const simulation_shape held = resolved_shape(shape, grid);
+[[gnu::always_inline]] static inline auto feed_at(const device uchar* const row, const Grid grid, const float3 point, const Field_site at, const bool followed) -> Fed {
     const float width = grid.narrowest();
-    const float within = occupied(held, point, width, followed);
-    const float content = shape_content(held, grid, width);
-    const float3 flat = metal::select(grid.spacing, 1.0F, grid.cells > 1);
-    return {shape.field == 0U ? within * safe_div(shape_content(shape, grid, 0.0F), content) : within, safe_div(within, content * flat.x * flat.y * flat.z)};
+    const simulation_fluid_feed stated = row_record<simulation_fluid_feed>(row);
+    const simulation_shape box = resolved_shape(with<&simulation_shape::field>(stated.source.shape, 0U), grid);
+    const auto given = [&]() __attribute__((always_inline)) {
+        const auto [feed, shaped] = followed ? row_followed(row, stated, stated.source.shape, at) : Followed_row<simulation_fluid_feed>{stated, float4(1.0F)};
+        const simulation_shape shape = feed.source.shape;
+        const simulation_shape held = resolved_shape(shape, grid);
+        const float within = occupied(held, point, width, shaped);
+        return Fed{feed, within, shape.field == 0U ? within * safe_div(shape_content(shape, grid, 0.0F), shape_content(held, grid, width)) : within};
+    };
+    return occupied(box, point, width) > 0.0F ? given() : Fed{stated, 0.0F, 0.0F};
 }
 
 [[gnu::always_inline]] static inline auto numbers_at(constant simulation_fluid_step& step, const device uchar* const rows, const Grid grid, const float3 point, const bool followed)
@@ -289,14 +300,8 @@ template <typename State, typename Give>
     constant simulation_fluid_step& step, const device uchar* const rows, const Grid grid, const float3 point, const bool followed, const State start, const Give give) -> State {
     const Field_site at = cell_site(grid, point, step.time, step.interval);
     return fold_chain<simulation_most_sources>(next_record(rows), step.sources, start, [&](const device uchar* const row, const State held) __attribute__((always_inline)) {
-        const simulation_fluid_feed stated = row_record<simulation_fluid_feed>(row);
-        const simulation_shape box = resolved_shape(with<&simulation_shape::field>(stated.source.shape, 0U), grid);
-        const auto given = [&]() __attribute__((always_inline)) {
-            const auto [feed, shaped] = followed ? row_followed(row, stated, stated.source.shape, at) : Followed_row<simulation_fluid_feed>{stated, float4(1.0F)};
-            const Supplied part = supplied(feed.source.shape, grid, point, shaped);
-            return part.density > 0.0F ? give(feed, part, held) : held;
-        };
-        return occupied(box, point, grid.narrowest()) > 0.0F ? given() : held;
+        const Fed fed = feed_at(row, grid, point, at, followed);
+        return fed.within > 0.0F ? give(fed, held) : held;
     });
 }
 
