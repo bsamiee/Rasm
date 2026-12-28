@@ -316,7 +316,7 @@ internal static class Statistics {
     private static int Sizes(Measurement.Noise noise, Size part) => int.Min(noise.Levels, 1 + BitOperations.Log2((uint)int.Max(part.Width, part.Height)));
 
     private static IO<Unit> Profiled(CommandScope scope, Measurement.Noise noise, Sample sample, MPSImage source, MPSImage destination)
-        => from alike in IO.lift(Fault.Unless(sample.Within.IsNone, ImagingReason.Unsupported, (noise.GetType(), nameof(noise.Within))))
+        => from alike in IO.lift(Fault.Unless(sample.Within.IsNone, ImagingReason.Unsupported, (typeof(Measurement.Noise), nameof(noise.Within))))
            from size in IO.lift(source.Dimensions)
            from extent in IO.lift(PixelExtent.Validated(sample.Region.Width, sample.Region.Height))
            from part in extent == size ? IO.pure(source)
