@@ -9,14 +9,16 @@ set(deployment "$ENV{MACOSX_DEPLOYMENT_TARGET}")
 list(TRANSFORM deployment PREPEND "-mmacosx-version-min=")
 list(TRANSFORM interface_include PREPEND "-I")
 list(TRANSFORM interface_headers PREPEND "-include;" OUTPUT_VARIABLE included)
+list(GET interface_headers 0 source)
 execute_process(
-    COMMAND "${clang}" ${deployment} -MM -MG -MT interface -x c -nostdlibinc ${interface_include} ${included} /dev/null
+    COMMAND "${clang}" ${deployment} -MM -MG -MT interface -w -x c -nostdlibinc ${interface_include} ${included} "${source}"
     OUTPUT_VARIABLE rule
     COMMAND_ERROR_IS_FATAL ANY
 )
 string(REGEX REPLACE "^interface:|\\\\\n" " " rule "${rule}")
+string(REGEX REPLACE "\\\\([^ #])" "/\\1" rule "${rule}")
 separate_arguments(reached UNIX_COMMAND "${rule}")
-list(FILTER reached INCLUDE REGEX "^/")
+list(FILTER reached INCLUDE REGEX "^(/|[A-Za-z]:)")
 set(headers "")
 foreach(header IN LISTS reached)
     file(REAL_PATH "${header}" header)
