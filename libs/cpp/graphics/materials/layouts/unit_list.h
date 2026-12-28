@@ -31,6 +31,15 @@ typedef struct material_set_unit {
 
 MATERIAL_ROWS(material_set_unit);
 
+typedef struct material_unit_choice {
+    int32_t address[3] MEANING("Place the unit lies in: along its course, course, and leaf into the wall");
+    int32_t drawn[3] MEANING("Place whose draw it takes, its own where the unit is kept and another where two change places");
+    uint32_t object MEANING("Object that draw was made for");
+    uint32_t lot ENTRY("lots", "Lot it takes, none where the draw decides");
+} material_unit_choice;
+
+MATERIAL_ROWS(material_unit_choice);
+
 typedef enum material_unit_state : uint32_t {
     material_unit_state_set_out MEANING("As drawn, every side straight and every joint as wide as the row makes it"),
     material_unit_state_laid MEANING("As fired and placed, with shrinkage, tolerance and turn")
@@ -42,7 +51,7 @@ typedef enum material_landing : uint32_t {
     material_landing_wider MEANING("Whichever of the two leaves the wider cut at the ends")
 } material_landing;
 
-static_assert(sizeof(material_set_corner) == 12U && alignof(material_set_corner) == 4U);
+static_assert(sizeof(material_set_corner) == 12U && alignof(material_set_corner) == 4U && sizeof(material_unit_choice) == 32U);
 static_assert(sizeof(material_set_unit) == 72U && alignof(material_set_unit) == 4U && __builtin_offsetof(material_set_unit, address) == 56U);
 
 #ifndef __METAL_VERSION__
@@ -86,6 +95,7 @@ typedef struct material_unit_list {
     material_unit_tally* _Nullable tallies MEANING("One for each kind and lot in use. A unit seen on several faces counts once");
     size_t tally_capacity;
     size_t tally_count MEANING("Tallies there are, whatever the capacity");
+    size_t unplaced MEANING("Kept or exchanged units whose place no region holds");
 } material_unit_list;
 
 typedef struct material_unit_start {
@@ -99,7 +109,7 @@ typedef struct material_unit_start {
 } material_unit_start;
 
 static_assert(sizeof(material_unit_region) == 36U && sizeof(material_unit_request) == 40U && sizeof(material_unit_tally) == 24U);
-static_assert(sizeof(material_unit_list) == 72U && sizeof(material_unit_start) == 48U);
+static_assert(sizeof(material_unit_list) == 80U && sizeof(material_unit_start) == 48U);
 
 #pragma clang assume_nonnull end
 
