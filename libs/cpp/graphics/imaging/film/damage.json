@@ -1,7 +1,13 @@
 {
     "imaging_film_gate": {
         "camera": { "source": "Estimated", "marking": { "amount": 1.0, "defocus": 0.25 }, "opening": [1.0, 1.0], "weave": [2.0, 2.0], "pace": 3.0, "jump": 1.5, "focal_length": 35000.0 },
-        "super8_camera": { "base": "camera", "title": "Super 8 camera", "source": "Estimated. A cartridge presses the film with a plate of plastic and no pin holds it, so it steps three times as far as in the camera gate. The edge is the blur at f/4 of a plate assumed 0.05 mm off the film", "clearance": 50.0, "jump": 4.5 },
+        "super8_camera": {
+            "base": "camera",
+            "title": "Super 8 camera",
+            "source": "Estimated. A cartridge presses the film with a plate of plastic and no pin holds it, so it steps three times as far as in the camera gate. The edge is the blur at f/4 of a plate assumed 0.05 mm off the film",
+            "clearance": 50.0,
+            "jump": 4.5
+        },
         "projector": {
             "source": "Estimated. The edge is the blur at f/3.3 of a plate assumed 0.4 mm off the film",
             "marking": { "amount": 1.0, "lamp": [0.6, 0.4], "defocus": 0.3 },

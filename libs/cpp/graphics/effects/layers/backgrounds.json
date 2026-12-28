@@ -7,10 +7,7 @@
     },
     "effect_background_points": {
         "round": { "source": "A falloff of four gives a Gaussian radius of half a short side. Perceptual color with grain at half an 8-bit step", "grain": "hidden", "mixing": "oklab", "falloff": 4.0 },
-        "brushed": {
-            "source": "A narrow sweep in perceptual color. Radius one twenty-fifth of a short side across, five such radii right and two and a half up along the brush. The grain hides banding",
-            "base": "round", "falloff": 625.0, "streak": [0.2, -0.1]
-        }
+        "brushed": { "source": "A narrow sweep in perceptual color. Radius one twenty-fifth of a short side across, five such radii right and two and a half up along the brush. The grain hides banding", "base": "round", "falloff": 625.0, "streak": [0.2, -0.1] }
     },
     "effect_background_studio": { "sweep": { "title": "Studio sweep", "synonyms": ["cyclorama", "infinity cove"], "grain": { "strength": 0.002, "color": 1.0 }, "mixing": "oklch", "pool": [0.52, 0.66], "horizon": 0.55, "curve": 0.16, "radius": 0.48, "contact": 0.23, "flattening": 3.2, "spread": 0.12, "blend": 0.35 } },
     "effect_background_curtains": {

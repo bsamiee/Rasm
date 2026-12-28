@@ -190,6 +190,7 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         records, members = self.listing.interface.records, self.listing.interface.records[kind].members
         graph = next((name for name, member in members.items() if member.type in records and {"fields", "controls"} <= records[member.type].members.keys()), None)
         if at.fields is None and (graph is not None or ("controls" not in members and any(member.type == "field_node" for member in members.values()))):
+
             def joined(pair: tuple[ctypes.Structure, dict[str, object]], /) -> Outcome[ctypes.Structure]:
                 record, held = pair
                 return self._filled(record, held if graph is None else {graph: held}, at)

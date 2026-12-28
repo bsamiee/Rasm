@@ -150,7 +150,10 @@ class EffectLibrary(NativeLibrary[Queue], frozen=True, kw_only=True, eq=False, d
                     return Ok(plan)
                 first = self.catalog.roles(operation.name)["followed"]
                 kept = {role: value for role, value in plan.inputs.items() if role < first}
-                sources = ((first + index, present(operation.name, f"followed picture {slot.texture}", plan.inputs.get(first + slot.texture - 1) if slot.texture else None)) for index, slot in enumerate(pictures))
+                sources = (
+                    (first + index, present(operation.name, f"followed picture {slot.texture}", plan.inputs.get(first + slot.texture - 1) if slot.texture else None))
+                    for index, slot in enumerate(pictures)
+                )
                 return keyed(sources).map(lambda inputs: msgspec.structs.replace(plan, inputs=kept | inputs))
 
             return lowered(room).bind(bound)

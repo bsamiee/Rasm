@@ -146,8 +146,8 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_film_gate_const
 
 typedef struct SUBJECT(motion) imaging_film_gate {
     imaging_film_marking marking;
-    packed_float2 opening PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Width and height of the opening against the picture. Past 1 the line between frames shows")
-        LANES("width", "height") USUAL(0.9F, 1.1F);
+    packed_float2 opening PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Width and height of the opening against the picture. Past 1 the line between frames shows") LANES("width", "height")
+        USUAL(0.9F, 1.1F);
     packed_float2 center PARAMETER(parameter_unit_micrometer, -1.0e+5F, 1.0e+5F, "Place of the cut from the middle of the frame, independent of the film's motion") LANES("right", "down");
     float corner PARAMETER(parameter_unit_micrometer, 0.0F, 1.0e+4F, "Radius of the corners of the opening");
     float clearance PARAMETER(parameter_unit_micrometer, 0.0F, 1.0e+4F, "Distance from the mask to the film. The lens spreads its shadow by this distance divided by the f-number");
@@ -920,7 +920,8 @@ static inline auto damaged_picture(const float4 color, const float2 at, const im
 // --- [GATE]
 
 template <typename Picture, typename Marks, typename Strip>
-[[gnu::always_inline]] static inline auto projected(const Picture picture, const float2 at, const thread imaging_film_gate& gate, const thread Marks& marks, const float share, const Strip strip) -> float4 {
+[[gnu::always_inline]] static inline auto projected(const Picture picture, const float2 at, const thread imaging_film_gate& gate, const thread Marks& marks, const float share, const Strip strip)
+    -> float4 {
     constexpr uint most = 64U;
     constexpr uint least = 8U;
     const imaging_film_frame frame = gate.marking.frame;
