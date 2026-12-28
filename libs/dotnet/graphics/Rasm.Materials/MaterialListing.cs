@@ -100,7 +100,7 @@ public sealed record MaterialPreset {
     [Description("None for a chain and for an entry of a list, which have the same form")]
     internal Option<(MaterialListing Listing, string Record)> Origin { get; init; }
 
-    internal string Record => Origin.Map(static held => held.Record).IfNone("");
+    internal string Record => MaterialLibrary.Text(Origin.Map(static held => held.Record));
 
     [JsonConstructor]
     internal MaterialPreset() { }
@@ -399,7 +399,7 @@ public sealed record MaterialListing {
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower) },
     };
 
-    private FrozenDictionary<string, MaterialRecord> _records = FrozenDictionary<string, MaterialRecord>.Empty;
+    private readonly FrozenDictionary<string, MaterialRecord> _records = FrozenDictionary<string, MaterialRecord>.Empty;
 
     [JsonInclude] internal ImmutableArray<MaterialChannel> Channels { get; init; } = [];
     [JsonInclude] internal ImmutableDictionary<string, MaterialPreset> Chains { get; init; } = [];

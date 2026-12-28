@@ -53,6 +53,12 @@ public sealed partial record WeatherSpell {
         };
 }
 
+public sealed partial record WeatherPrecipitation {
+    [Description("What falls as a native record states it")]
+    public shading_weather_precipitation Parameters()
+        => new() { rate = (float)Rate.MillimetersPerHour, frozen = Frozen, temperature = (float)Temperature.Kelvins, mist = (float)Mist.InverseMeters, seed = Seed };
+}
+
 public sealed partial record WeatherStorm {
     [Description("Direction in the world its rain and snow come from at a time since it began, by the wind of the spell that blows then. It is that of their water on average, two meters above the ground")]
     public Vector3 FallsFrom(NodaTime.Duration time)
@@ -107,7 +113,7 @@ public sealed record Weather : IEffect<Weather> {
     private Fin<ProceduralField.Weather> Falling(Picture input, EffectContext context, Option<(Picture Input, EffectContext Context)> whole)
         => context.View.Map(camera => new ProceduralField.Weather(this, camera, (Start + Clock.At(context).Time).TotalSeconds) {
             Scene = Some(input.Converted(context.Encoding, s_light)), Depth = context.Guide(PlaneRole.Depth), Window = context.Window, Surroundings = context.Surroundings,
-            Whole = whole.Map(static held => held.Input.Converted(held.Context.Encoding, s_light)), Shelter = context.Seen(Sights(context)).Head,
+            Whole = whole.Map(static held => held.Input.Converted(held.Context.Encoding, s_light)), Shelter = Sights(context).Choose(sight => context.Sights.Find(sight)).Head,
         });
 }
 

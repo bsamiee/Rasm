@@ -30,7 +30,7 @@ public abstract record Conversion(Merit Merit, string Explanation) {
 
     internal abstract Conversion After<TFirst>() where TFirst : notnull;
 
-    internal abstract Fin<Unit> Register();
+    internal abstract Fin<LanguageExt.Unit> Register();
 
     // --- [BRANCHES]
 
@@ -66,7 +66,7 @@ public sealed record Conversion<TSource, TTarget>(Merit Merit, string Explanatio
         => new Conversion<TFirst, TTarget>(Merit, Explanation, first => ConversionServer.ConvertTQ(first, out TSource? source, out _, out string failure) && source is not null
             ? Convert(source) : Fault.Of(RhinoReason.Mismatched, (typeof(TFirst), typeof(TSource)), inner: Error.New(failure)));
 
-    internal override Fin<Unit> Register()
+    internal override Fin<LanguageExt.Unit> Register()
         => Try.lift(() => Fault.Unless(ConversionServer.TryAddConversion(new ConversionMethod(Merit, Explanation, new ConversionDelegate<TSource, TTarget>(Converted))),
             RhinoReason.Declined, (Route, Merit))).Run();
 

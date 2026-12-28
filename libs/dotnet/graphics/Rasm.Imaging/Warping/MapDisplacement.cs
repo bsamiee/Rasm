@@ -60,7 +60,7 @@ public sealed record MapDisplacement(
         };
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
-        ColorEncoding light = new(context.Working, new Transfer.Linear());
+        ColorEncoding light = ColorEncoding.Linear(context.Working);
         Matrix3x2 gain = Matrix3x2.CreateScale(-Amount) * Matrix3x2.CreateRotation(-(float)Rotation.Radians);
         return Reading.Switch(
                 gradient: Lit, luma: Lit, offsets: Lit,
@@ -74,7 +74,7 @@ public sealed record MapDisplacement(
         Fin<Warp> Delayed() {
             double rate = context.Shot.Map(static shot => shot.Rate).IfNone(Files.Clip.PicturesPerSecond);
             NodaTime.Duration now = context.Time.IfNone(NodaTime.Duration.Zero);
-            int count = int.Max(1, int.CreateSaturating(double.Round(Span.TotalSeconds * rate)));
+            int count = int.Max(1, int.CreateSaturating(double.Round(Span.TotalSeconds * rate, MidpointRounding.ToEven)));
             return from earlier in toSeq(Range(1, count)).Traverse(back => Before(NodaTime.Duration.Max(now - NodaTime.Duration.FromSeconds(back / rate), NodaTime.Duration.Zero))).As()
                    from place in Field.Plane(input, context)
                    select new Warp(place.Match<WarpMap>(

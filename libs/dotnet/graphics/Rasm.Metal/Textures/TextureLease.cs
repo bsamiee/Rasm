@@ -108,7 +108,8 @@ public sealed class BufferLease : IGpuResource, IDisposable {
     internal BufferLease(ResourceHold<IMTLBuffer> hold, nuint length, Option<UInt128> digest = default) => (_hold, Length, Digest) = (hold, length, digest);
 
     [Description("Lease of a buffer its caller owns, which no pool takes back")]
-    public static BufferLease Lent(IMTLBuffer buffer, Option<UInt128> digest = default) => new(new ResourceHold<IMTLBuffer>(buffer), buffer.Length, digest);
+    public static BufferLease Lent(IMTLBuffer buffer, Option<UInt128> digest = default, IDisposable? owner = null)
+        => new(new ResourceHold<IMTLBuffer>(buffer, owner is null ? null : (_, _) => fun(owner.Dispose)()), buffer.Length, digest);
 
     public Option<BufferLease> Retain() => _hold.Retained().Map(hold => new BufferLease(hold, Length, Digest));
 

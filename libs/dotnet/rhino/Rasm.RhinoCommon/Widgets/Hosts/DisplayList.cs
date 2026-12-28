@@ -4,6 +4,7 @@ using Rasm.Editing;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.RhinoCommon.Widgets.Pictures;
@@ -174,7 +175,7 @@ internal sealed unsafe class DisplayList {
             primitives = _primitives.Primitives(part.Primitives, style, label, environment, image),
             motions = _primitives.Motions(part.Motions),
             readout = part.Readout.Map(text => _styles.Readout(text, _styles[readout], environment)).IfNone(default(rhino_range)),
-            tooltip = (part.Tooltip | part.Input.Held.Map(static held => held.Name)).Map(_styles.Text).IfNone(default(rhino_range)),
+            tooltip = (part.Tooltip | part.Input.Held.Map(static held => held.Name)).Map(static held => LocalText.Of(held).Local).Map(_styles.Text).IfNone(default(rhino_range)),
             step = DisplayRows.Indexed(part.Step | part.Input.Held | part.Fields.Head, _programs.First),
             scroll = DisplayRows.Indexed(part.Scroll | part.Step | part.Input.Held, _programs.First),
             secondary = DisplayRows.Indexed(part.Secondary, Edited),

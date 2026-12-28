@@ -29,7 +29,8 @@ public sealed record FrustumWindow(double Left, double Right, double Bottom, dou
         => Width is > 0d and < double.PositiveInfinity && Height is > 0d and < double.PositiveInfinity
         && RhinoMath.IsValidDouble(Near) && RhinoMath.IsValidDouble(Far) && Far > Near;
 
-    internal double ShorterHalf => double.Min(Width, Height) / 2d;
+    [Description("Half the shorter side, which the field of view of a lens is measured to")]
+    public double ShorterHalf => double.Min(Width, Height) / 2d;
 
     internal double CenterX => double.Lerp(Left, Right, 0.5d);
 

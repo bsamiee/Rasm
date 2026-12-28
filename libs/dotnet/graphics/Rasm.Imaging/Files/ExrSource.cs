@@ -17,10 +17,12 @@ namespace Rasm.Imaging.Files;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class ExrSource {
-    private sealed record Decoding(ExrLayout Layout, PixelExtent Size) {
-        internal Vector4[] Samples { get; } = new Vector4[Size.Width * Size.Height];
+    private sealed class Decoding(ExrLayout layout, PixelExtent size) {
+        internal ExrLayout Layout { get; } = layout;
+        internal PixelExtent Size { get; } = size;
+        internal Vector4[] Samples { get; } = new Vector4[size.Width * size.Height];
         internal Option<Memory2D<uint>> Integers { get; }
-            = Layout.Integers.Map(_ => new Memory2D<uint>(new uint[Size.Width * Size.Height], Size.Height, Size.Width));
+            = layout.Integers.Map(_ => new Memory2D<uint>(new uint[size.Width * size.Height], size.Height, size.Width));
 
         internal Memory2D<Vector4> Pixels => new(Samples, Size.Height, Size.Width);
     }

@@ -15,7 +15,7 @@ namespace Rasm.Metal.Passes;
 internal static class ColorMatching {
     internal static Fin<Work> Encode(Matching field, PixelExtent extent)
         => field switch {
-            Matching.Lattice lattice => Fault.Unless(extent == Matching.Lattice.Extent && !lattice.References.IsEmpty, ImagingReason.Range, lattice).Map(_ => Work.Operation(lattice, extent, Fitted)),
+            Matching.Lattice lattice => Fault.Unless(extent.Height == lattice.Fit.Side && extent.Width == lattice.Fit.Side * lattice.Fit.Side && !lattice.References.IsEmpty, ImagingReason.Range, lattice).Map(_ => Work.Operation(lattice, extent, Fitted)),
             Matching.Apply apply =>
                 from fits in apply.Parts.Traverse(static Fin<Matching.Lattice> (row) => row.Changes.Field is Matching.Lattice fit ? fit : Fault.Of(ImagingReason.Unsupported, row.Changes.Field)).As()
                 from fit in fits.Head.ToFin(Fault.Of(ImagingReason.Miscounted, nameof(Matching.Apply.Parts)))
@@ -43,13 +43,9 @@ internal static class ColorMatching {
             ]);
 
     private static unsafe Fin<PlannedOperation> Stated(
-        Matching.Lattice fit, imaging_match_region[] regions, Imaging_color_move[] anchors, Picture source, Func<Picture, Fin<IMTLTexture>> textures, imaging_match_role written,
+        Matching.Lattice match, imaging_match_region[] regions, Imaging_color_move[] anchors, Picture source, Func<Picture, Fin<IMTLTexture>> textures, imaging_match_role written,
         Seq<(imaging_match_role Role, PlannedSource Source)> read)
         => textures(source).Bind(static scene => scene.Dimensions).Map(size => PlannedOperation.Of(nameof(Planners.imaging_match_plan), pins => new imaging_match {
-            fit = new imaging_match_fit {
-                rounds = (uint)fit.Rounds, side = (uint)Matching.Lattice.Extent.Height, smoothing = (uint)fit.Smoothing, seed = fit.Seed,
-                adaptation = fit.Adaptation, span = fit.Span, clipping = fit.Clipping, peak = fit.Peak,
-            },
-            regions = pins.Of<imaging_match_region>(regions), region_count = (nuint)regions.Length, anchors = pins.Of<Imaging_color_move>(anchors), anchor_count = (nuint)anchors.Length,
+            fit = match.Fit.Parameters(), regions = pins.Of<imaging_match_region>(regions), region_count = (nuint)regions.Length, anchors = pins.Of<Imaging_color_move>(anchors), anchor_count = (nuint)anchors.Length,
         }, written, [(imaging_match_role.scene, source), .. read]) with { Size = size });
 }

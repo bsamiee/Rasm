@@ -106,6 +106,10 @@ public closed record FluidSupply(Matter Matter) {
         : FluidSupply(new Matter { Fuel = 1f, Smoke = Density.FromKilogramsPerCubicMeter(1), Products = 1f }) {
         [Description("A burner of so much power")]
         public static Total Burner(Power power, Fuel fuel) => new(Fuel: MassFlow.FromKilogramsPerSecond(power.Watts / fuel.Heat.Value.JoulesPerKilogram));
+
+        [Description("A burner whose flame stands so high on average over a round bed so wide, after Heskestad (1983). Its tongues reach higher")]
+        public static Total Burner(UnitsNet.Length height, UnitsNet.Length width, Fuel fuel)
+            => Burner(Power.FromKilowatts(double.Pow((height.Meters.ToDouble() + 1.02d * width.Meters.ToDouble()) / 0.235d, 2.5d)), fuel);
     }
 
     internal (simulation_fluid_source Record, Seq<FieldPart.Following> Follows) Stated(simulation_fluid_source source, AmbientFluid medium) {

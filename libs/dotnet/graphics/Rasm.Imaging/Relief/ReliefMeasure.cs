@@ -86,7 +86,8 @@ public closed record ReliefMeasure {
         public Option<(Picture Rank, int Channel, bool Highest)> Extreme { get; init; }
     }
 
-    internal int Halved => this switch {
+    [Description("How often each side of its picture is halved")]
+    public int Halved => this switch {
         Normals normals => normals.Halvings,
         Variance variance => variance.Halvings,
         Heights or Distance or Sky or Curvature or Downhill or Carried => 0,

@@ -53,7 +53,7 @@ public sealed record UsdMaterials : MaterialFormat {
         => from data in IO.liftAsync(env => File.ReadAllBytesAsync(path, env.Token))
            from source in data is [(byte)'P', (byte)'K', ..] ? UsdPackage.Read(data)
                : IO.pure<(ReadOnlyMemory<byte> Layer, Func<string, IO<byte[]>> Asset)>((data, asset =>
-                   IO.liftAsync(env => File.ReadAllBytesAsync(Path.GetFullPath(asset, Path.GetDirectoryName(Path.GetFullPath(path)) ?? ""), env.Token))))
+                   IO.liftAsync(env => File.ReadAllBytesAsync(Path.GetFullPath(Path.Combine(path, "..", asset)), env.Token))))
            from layer in IO.lift(UsdLayer.Read(source.Layer).MapFail(error => Fault.Wrap(error, ImagingReason.Unreadable, path)))
            let materials = layer.Prims.Filter(static prim => prim.Type is "Material")
            from any in IO.lift(Fault.Unless(!materials.IsEmpty, ImagingReason.NoSamples, $"{path}: {string.Join(", ", layer.Arcs.Map(static arc => $"{arc.Path} {arc.Kind}"))}"))
@@ -340,7 +340,7 @@ internal sealed class UsdNetwork {
 
     // --- [LINKS]
 
-    private static string Identifier(UsdPrim prim) => prim.Attribute("info:id").Bind(static id => id.Value).Bind(static value => value.Word).IfNone("");
+    private static string Identifier(UsdPrim prim) => MaterialLibrary.Text(prim.Attribute("info:id").Bind(static id => id.Value).Bind(static value => value.Word));
 
     private static Option<UsdValue> Stated(Option<UsdValue> data, string key)
         => data.Bind(held => held is UsdValue.Dictionary dictionary ? dictionary.Entries.Find(row => string.Equals(row.Key, key, StringComparison.Ordinal)).Map(static row => row.Value) : None);
@@ -409,7 +409,7 @@ internal sealed class UsdNetwork {
             unit.Map(static held => new XAttribute("unit", held)).ToSeq(), gain.Map(static held => new XAttribute(MaterialExpression.GainAttribute, held)).ToSeq(),
             attribute.Sources.Head.Bind(Producer).Match(
                 Some: Source,
-                None: () => Value(attribute).Map(value => (name, value.Word.IfNone("")) switch {
+                None: () => Value(attribute).Map(value => (name, MaterialLibrary.Text(value.Word)) switch {
                     ("opacityMode", var mode) => mode is "presence" ? "1" : "0",
                     ("varname" or "geomprop", UsdAsset.PrimaryChart) => "",
                     (_, { Length: > 0 } word) => word,

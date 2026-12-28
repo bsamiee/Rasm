@@ -7,10 +7,9 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Skies;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Passes;
+using UnitsNet;
 
 namespace Rasm.Metal;
-
-using UnitsNet;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -35,7 +34,7 @@ public static class SkyLamps {
                 metal_light[] lights = new metal_light[most];
                 fixed (metal_light* first = lights)
                     return toSeq(lights).Take((int)NativeMethods.effect_lightning_lamps_read(&stated, first, (nuint)most))
-                        .Map(static light => new EffectLamp.Tube(light.center - light.across, light.center + light.across, Length.FromMeters(light.up.Length()), light.radiance)).Strict();
+                        .Map(static light => new EffectLamp.Tube(light.center - light.across, light.center + light.across, UnitsNet.Length.FromMeters(light.up.Length()), light.radiance)).Strict();
             });
     }
 }

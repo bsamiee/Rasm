@@ -1,4 +1,5 @@
 using System.Drawing;
+using Darkroom.Grading;
 using Darkroom.Looks;
 using Darkroom.Output;
 using Darkroom.Output.Delivery;
@@ -45,7 +46,7 @@ public sealed class Studio(Fixtures fixtures) : ICollectionFixture<Studio>, IAsy
         };
 
     internal static Workspace Room(RhinoDoc doc)
-        => new(doc, EffectCatalog.Standard.Initial, None, LookLibrary.Empty, ViewList.Empty, new RunReading(None, [], []),
+        => new(doc, new DocumentGrade(EffectCatalog.Standard.Initial, None), LookLibrary.Empty, ViewList.Empty, new RunReading(None, [], []),
             DeliveryReading.Idle, new PictureReading(None), new WorkspaceView());
 
     internal static ViewRun Run(params Seq<(QueuedRender Entry, JobState State, int Saved)> views) {

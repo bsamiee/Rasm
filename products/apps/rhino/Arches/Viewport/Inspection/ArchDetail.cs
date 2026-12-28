@@ -226,7 +226,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Callo
             return pair < 0 ? shells : shells.Add(Gap(plans[pair].Front.To, plans[pair + 1].Front.From));
 
             CalloutMark Gap(Point3d from, Point3d to)
-                => Measured(At(from), At(to), -12d, Readout.Of($"Front gap  {Readout.Length(from.DistanceTo(to))}"), pier);
+                => Measured(At(from), At(to), -12d, Readout.Of($"Between the feet  {Readout.Length(from.DistanceTo(to))}"), pier);
         });
     }
 
@@ -313,14 +313,14 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Callo
                 (_, _, var wide, _) when ring || wide || widget.Active(ArchParameters.StoneCount) || widget.Field.IsSome =>
                     Draw(new Joint(inner[0], inner[^1]), inner + outer.Rev(), Readout.Of($"Stone {ThrustSolutions.Numbered(stone + 1)}"),
                         (face, _) => Blocked(widget, arch, section, stone, face, wide ? None : Some(ring)), whole: true),
-                (_, _, _, true) => Across(section.Across(stone is 0 ? section.Beds[0] : section.Beds[^1]), "Foot", "Springing section"),
-                _ => Across(section.Across(NearestStation(section, Projected, cursor)), "Ring", "Ring section"),
+                (_, _, _, true) => Across(section.Across(stone is 0 ? section.Beds[0] : section.Beds[^1]), "Foot", "Foot, cut through"),
+                _ => Across(section.Across(NearestStation(section, Projected, cursor)), "Ring", "Ring, cut through"),
             };
 
         Option<CalloutPlacement> Key() {
             Joint bed = new(section.Outer(1d), section.Outer(1d, section.Raised(stone)));
             bool flush = Complex.Abs(bed.Span) <= ArchProfile.Tolerance;
-            return Draw(bed, flush ? inner + outer.Rev() : [bed.Intrados, bed.Extrados], "Keystone projection",
+            return Draw(bed, flush ? inner + outer.Rev() : [bed.Intrados, bed.Extrados], "Keystone, how far it stands out",
                 (face, radius) => Keyed(widget.Units, arch, section, stone, face, bed, radius), whole: flush);
         }
 
@@ -398,7 +398,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Callo
                     static index => (index % 5 is 0 ? -6d : -3d, 0.95d, GuideDrawing.Ink)))
                 + Caption(-0.47d * radius, pointed ? "Projection" : "At tip", pointed ? projection : added)
                 + Caption(0.47d * radius, pointed ? "At tip" : "Height", pointed ? added : height)
-            : drawn.Add(Lettered(Point2d.Origin, "Flush with ring"));
+            : drawn.Add(Lettered(Point2d.Origin, "Level with the ring"));
     }
 
     private static Seq<CalloutMark> Opened(double length, RingSection section, int k, Func<Complex, Point2d> face, Complex first, Complex second, double radius) {
@@ -417,7 +417,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Callo
         Readout insideWidth = Readout.Of($"Inside  {Readout.Length(inside * length)}");
         Readout outsideWidth = Readout.Of($"Outside  {Readout.Length(outside * length)}");
         Seq<CalloutMark> dimensions = (double.Max(inside, outside), along.Length) switch {
-            ( <= ArchProfile.Tolerance, _) => [new CalloutMark.Path([Point2d.Origin, middle], GuideDrawing.Active, 1.45d), Lettered(new Point2d(0d, -20d), "Closed joint")],
+            ( <= ArchProfile.Tolerance, _) => [new CalloutMark.Path([Point2d.Origin, middle], GuideDrawing.Active, 1.45d), Lettered(new Point2d(0d, -20d), "No mortar")],
             (_, < 1d) => [Lettered(new Point2d(0d, 10d), insideWidth), Lettered(new Point2d(0d, -10d), outsideWidth)],
             _ => [
                 new CalloutMark.Path([Point2d.Origin, middle], GuideDrawing.Faded(GuideDrawing.Ink, 0.75d), 1d) { Dash = DashPattern.Of(4d, 3d) },
@@ -552,7 +552,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Callo
             return (showDeparture ? [new CalloutMark.Path([edge, hit], ink, 1.15d) { Dash = DashPattern.Of(2d, 2d) }, .. marker] : marker)
                 .Add(new CalloutMark.Label(new Point2d(0d, -margin), words, ink, 11d))
                 + exact.Map<CalloutMark>(joint => Lettered(new Point2d(0d, margin),
-                    Readout.Of($"Normal {ThrustSolutions.Percent(joint.Normal / weight)}   Shear {ThrustSolutions.Percent(joint.Shear / weight)}"), 10.5d)).ToSeq();
+                    Readout.Of($"Pressing {ThrustSolutions.Percent(joint.Normal / weight)}   Sliding {ThrustSolutions.Percent(joint.Shear / weight)}"), 10.5d)).ToSeq();
         }
     }
 
@@ -589,7 +589,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Callo
         int index = upright ? 1 : 0;
         Vector2d delta = live[index] - previous[index];
         (Readout shift, Readout basis) = (turn, upright) switch {
-            (true, _) => (Readout.Of($"Chord  {Readout.Length(delta.Length)}"), Readout.Of($"From X  {Readout.Angle(Euclid.Modulus(State.Heading, double.Tau), places: 1)}")),
+            (true, _) => (Readout.Of($"Straight across  {Readout.Length(delta.Length)}"), Readout.Of($"From X  {Readout.Angle(Euclid.Modulus(State.Heading, double.Tau), places: 1)}")),
             (_, true) => (Readout.Of($"Crown  {Readout.Length(live[1].Y)}"), Readout.Of($"Reach  {Readout.Length(double.Abs(live[1].X - live[0].X))}")),
             _ => (Readout.Of($"X  {Readout.Length(delta.X)}"), Readout.Of($"Y  {Readout.Length(delta.Y)}")),
         };

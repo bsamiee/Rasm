@@ -135,7 +135,7 @@ public closed record Spacing {
             Distance { Step: var step } distance => Measured(piece, piece.Domain.T0, piece.Domain.T1).Bind(length =>
                 length < step && !distance.Fitted ? Seq(distance.FromEnd ? piece.Domain.T1 : piece.Domain.T0)
                     : Conversions.Required(distance.Fitted
-                        ? piece.DivideByCount(int.Max(1, int.CreateSaturating(double.Round(length / step))), includeEnds: true)
+                        ? piece.DivideByCount(int.Max(1, int.CreateSaturating(double.Round(length / step, MidpointRounding.ToEven))), includeEnds: true)
                         : piece.DivideByLength(step, includeEnds: true, distance.FromEnd)).Map(static divided => toSeq(divided))),
             Chords { Steps: [> 0d and < double.PositiveInfinity and var chord], Maximum.IsNone: true } =>
                 Conversions.Required(piece.DivideEquidistant(chord, out double[] parameters)).Map(_ => toSeq(parameters)),

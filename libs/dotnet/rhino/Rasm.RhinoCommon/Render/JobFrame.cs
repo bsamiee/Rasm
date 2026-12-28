@@ -90,9 +90,6 @@ internal sealed record StagedFrame(Option<SequenceNumber> Number, FileWriteMode 
     internal IO<Option<Seq<FileReceipt>>> Recover(FolderPath folder, TimeProvider clock) {
         FolderAddress address = new(folder, Owner: FolderOwner.Caller);
         return FilePublication.Serialized(address, StagedFile.Publication, address.Use(IO.lift(clock.GetCurrentInstant), store =>
-            store.Run(Manifest.Recover(Precondition.Of(Mode))).Bind(recovered => recovered.Match(
-                Some: static row => IO.pure(Some(row.Receipts)),
-                None: () => FileReceipt.Standing(store, Manifest.Receipts).Map(standing =>
-                    Conversions.Present(!standing.IsEmpty && standing.Count == Manifest.Receipts.Count, standing))))));
+            Manifest.Settled(store, Precondition.Of(Mode)).Map(standing => Conversions.Present(standing.Count == Manifest.Entries.Count, standing))));
     }
 }

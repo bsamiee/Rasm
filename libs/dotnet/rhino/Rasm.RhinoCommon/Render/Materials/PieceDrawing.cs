@@ -30,6 +30,9 @@ public sealed record DrawnPiece(
 
 [Description("Pieces drawn flat, each formed as a unit of its own on the face the drawing lies on, as the woods of a marquetry")]
 public sealed record PieceDrawing(Seq<DrawnPiece> Pieces) {
+    [Description("The file it was read from, none for curves of the model")]
+    public Option<string> File { get; init; }
+
     private sealed record Shape(Seq<Curve> Rings, double Area, Option<Plane> Plane, Seq<string> Words) {
         internal bool Covers(Point3d at, Plane plane, double tolerance) => Rings.Count(ring => ring.IsClosed && ring.Contains(at, plane, tolerance) is PointContainment.Inside) % 2 is 1;
     }
@@ -45,12 +48,39 @@ public sealed record PieceDrawing(Seq<DrawnPiece> Pieces) {
             from found in target.In(doc)
             from shapes in found.MapM(held => Drawn(doc, tolerances, held))
             from plane in IO.lift(shapes.Choose(static shape => shape.Plane).Head.ToFin(Fault.Of(RhinoReason.Missing, nameof(Curve.IsClosed))))
-            let curves = shapes.Bind(static shape => shape.Rings).Strict()
-            from flat in IO.lift(Calls.Each(curves, (curve, index) => Fault.Unless(curve.IsInPlane(plane, tolerances.Absolute), RhinoReason.Mismatched, plane, index)))
-            from parted in Scopes.Acquired(new RegionBoolean.Bounded(plane).Run(tolerances, new Operands<Curve>(curves)))
-            from regions in IO.lift(Conversions.Required(parted.Planar))
-            from pieces in regions.Regions.MapM(region => Piece(tolerances, plane, region, shapes))
-            select new Placed<PieceDrawing>(plane.Origin, plane.XAxis, plane.YAxis, plane.ZAxis, new PieceDrawing(pieces.Somes().Strict()))).Bracket().OnMainThread;
+            from flat in IO.lift(Calls.Each(shapes.Bind(static shape => shape.Rings).Strict(), (curve, index) => Fault.Unless(curve.IsInPlane(plane, tolerances.Absolute), RhinoReason.Mismatched, plane, index)))
+            from parted in Parted(tolerances, plane, shapes)
+            select parted).Bracket().OnMainThread;
+
+    [Description("""
+        Lays a drawing of a file on a plane at its own size, the lower left corner of all its shapes at the origin of the plane, and parts it as curves of the model are.
+        A piece has the words its file calls its shape by, or the layer around it, parted by commas
+        """)]
+    public static IO<Placed<PieceDrawing>> Read(RhinoDoc doc, VectorDrawing drawing, Plane corner)
+        => (from tolerances in Tolerances.Read(doc)
+            let laid = drawing.Laid.Filter(static row => !row.Path.Subpaths.IsEmpty).Strict()
+            from box in IO.lift(new VectorPath(laid.Bind(static row => row.Path.Subpaths).Strict()).Bounds.ToFin(Fault.Of(RhinoReason.Missing, nameof(VectorDrawing.Shapes))))
+            let foot = new Complex(-box.Min.X, box.Max.Y)
+            let scale = Quantities.As(UnitsNet.Length.FromMeters(1d), doc.ModelUnits)
+            from shapes in laid.MapM(row => Drawn(tolerances, corner, scale, row.Path.Transformed(Complex.One, -Complex.ImaginaryOne, foot), row.Shape))
+            from parted in Parted(tolerances, corner, shapes)
+            select parted).Bracket().OnMainThread;
+
+    private static IO<Shape> Drawn(Tolerances tolerances, Plane corner, double scale, VectorPath path, VectorDrawing.Shape shape) {
+        bool filled = shape.Inks.Exists(static ink => ink is VectorPaint);
+        return from rings in path.Subpaths.MapM(ring => IO.lift((ring with { Closed = filled || ring.Closed }).Curve().Map(static ParametricCurve (joined) => joined))
+                   .Bind(curve => Scopes.Acquired(new CurveForm.Placed(curve) { Scale = scale }.Run(tolerances, corner))))
+               from areas in rings.Filter(static ring => ring.IsClosed).Strict().MapM(ring => Scopes.Acquired(Calls.Of(() => AreaMassProperties.Compute(ring, tolerances.Absolute))).Map(static mass => mass.Area))
+               select new Shape(rings, areas.IsEmpty ? double.PositiveInfinity : 2d * areas.Max(0d) - areas.Sum(identity), Some(corner), Worded(shape.Name.IfNone("")));
+    }
+
+    private static IO<Placed<PieceDrawing>> Parted(Tolerances tolerances, Plane plane, Seq<Shape> shapes)
+        => from parted in Scopes.Acquired(new RegionBoolean.Bounded(plane).Run(tolerances, new Operands<Curve>(shapes.Bind(static shape => shape.Rings).Strict())))
+           from regions in IO.lift(Conversions.Required(parted.Planar))
+           from pieces in regions.Regions.MapM(region => Piece(tolerances, plane, region, shapes))
+           select new Placed<PieceDrawing>(plane.Origin, plane.XAxis, plane.YAxis, plane.ZAxis, new PieceDrawing(pieces.Somes().Strict()));
+
+    private static Seq<string> Worded(string name) => toSeq(name.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries));
 
     [Description("""
         Reads curves and hatches that lie in one plane as lines a tool, a cut or a coat follows, at their size and as the active view sees them, from the upper left corner of all of them.
@@ -80,7 +110,7 @@ public sealed record PieceDrawing(Seq<DrawnPiece> Pieces) {
     }
 
     private static IO<Shape> Drawn(RhinoDoc doc, Tolerances tolerances, RhinoObject held) {
-        Seq<string> words = toSeq(Conversions.Present(held.Name).IfNone(() => doc.Layers[held.Attributes.LayerIndex].Name).Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries));
+        Seq<string> words = Worded(Conversions.Present(held.Name).IfNone(() => doc.Layers[held.Attributes.LayerIndex].Name));
         return held.Geometry switch {
             Curve { IsClosed: false } line => IO.pure(new Shape([line], double.PositiveInfinity, None, words)),
             Curve ring => from mass in Scopes.Acquired(Calls.Of(() => AreaMassProperties.Compute(ring, tolerances.Absolute)))

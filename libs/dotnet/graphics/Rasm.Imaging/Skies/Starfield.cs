@@ -61,7 +61,7 @@ public sealed record StarInstrument(
     public int Samples { get; init; } = 16;
 
     [Description("Distance from the middle of the spread to the first dark ring in texels, in light of 550 nanometers")]
-    internal double Airy => 1.21967d * 550e-9d / Aperture.Meters.ToDouble() * Resolution / (2d * Field.Radians.ToDouble());
+    public double Airy => 1.21967d * 550e-9d / Aperture.Meters.ToDouble() * Resolution / (2d * Field.Radians.ToDouble());
 
     internal Fin<Unit> Valid => Fault.Unless(Edges is 0 or >= 3 && Resolution >= 16 && Vanes * VaneWidth.Meters < Aperture.Meters, ImagingReason.Range, (Edges, Resolution, Vanes, VaneWidth, Aperture));
 }
@@ -126,7 +126,7 @@ public sealed record Starfield : IEffect<Starfield> {
 
     public static Starfield Globular { get; } = Default with {
         Stars = Magnitudes(count: 700, faintest: 7f, brightest: 0f, slope: 0.36f),
-        Clusters = Clustering.At(UnitPoint.Center, ShortSideLength.Create(0.8f), members: 60_000f) with { Shape = Cluster.Globular },
+        Clusters = Clustering.At(UnitPoint.Center, ShortSideLength.Create(0.8f), members: 60_000f) with { Shape = Patterns.Cluster.Globular },
         View = Angle.FromDegrees(0.3d),
         Halo = 0.08f,
         SkyExposure = -9f,

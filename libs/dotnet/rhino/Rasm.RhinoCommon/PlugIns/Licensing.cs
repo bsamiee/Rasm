@@ -54,7 +54,7 @@ public static class Licensing {
                 Fail: error => SessionLogger.Told(Owner, $"License not held: {error.Message}"));
 
         internal static Error Absent(HostSession owner)
-            => Fault.Of(RhinoReason.Missing, LocalText.Of("License of {0}", owner.PlugIn.Map(static plugIn => plugIn.Name).IfFail("")).Local);
+            => Fault.Of(RhinoReason.Missing, LocalText.Of("License of {0}", Conversions.Unset(owner.PlugIn.ToOption().Map(static plugIn => plugIn.Name))).Local);
     }
 
     private static readonly ConditionalWeakTable<HostSession, Holding> s_held = [];
@@ -218,7 +218,7 @@ public static class Accounts {
             >> IO.lift(static Fin<Option<string>> () => CloudHostUtils.AppliesToThisInstance switch {
                 false => Option<string>.None,
                 true when CloudHostUtils.IsStartupDenied(out string reason) => Refused(RhinoReason.Declined, reason),
-                true when CloudHostUtils.IsEntitled => Some(CloudHostUtils.Signature ?? ""),
+                true when CloudHostUtils.IsEntitled => Some(Conversions.Unset(Optional(CloudHostUtils.Signature))),
                 true => Refused(RhinoReason.Unavailable, CloudHostUtils.DenyReason),
             });
 

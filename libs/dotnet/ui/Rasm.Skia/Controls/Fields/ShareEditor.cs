@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Globalization;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
@@ -16,12 +17,19 @@ namespace Rasm.Skia.Controls.Fields;
 
 public sealed record ShareEditor(Bound<Shares> Value) : View.Component {
     public Func<int, TrackSegment> Face { get; init; } = static index => new TrackSegment(Grips.Keyed(index), (index + 1).ToString(CultureInfo.InvariantCulture), 0f);
+    [Description("Views beside each row of the list")]
+    public Func<int, Seq<View>> Details { get; init; } = static _ => [];
+    [Description("Whole pieces the shares are dealt out in, as packs of brick. Each share then shows its count in place of its percent")]
+    public Option<int> Units { get; init; }
     public bool Lists { get; init; } = true;
 
     public override View Build(BuildContext context) {
         QuantityFormat format = Value.Formatted(context.Format);
-        Seq<TrackSegment> segments = Value.Value.Map(static held => held.Rows).IfNone([])
-            .Map((row, index) => Face(index) with { Weight = (float)row.Part, Value = format.Write(Scale.Percent.Notation, row.Part) }).Strict();
+        Option<Seq<int>> counts = from total in Units from held in Value.Value from dealt in held.Apportioned(total).ToOption() select dealt;
+        Seq<TrackSegment> segments = Value.Value.Map(static held => held.Rows).IfNone([]).Map((row, index) => Face(index) with {
+            Weight = (float)row.Part,
+            Value = counts.Bind(dealt => dealt.At(index)).Map(count => format.Write(Scale.Count.Notation, count)).IfNone(() => format.Write(Scale.Percent.Notation, row.Part)),
+        }).Strict();
         View bar = Value.Value.Map(held => new Interaction.Drag<Shares>(Value, Grips.Shares(PhysicalAxis.Horizontal))
             .Drawn(PlotPlane.Track.Unit(PhysicalAxis.Horizontal), new SegmentTrack(segments) {
                 Boundaries = Some(held.Edges.Map(static edge => (float)edge).Strict()),
@@ -35,11 +43,16 @@ public sealed record ShareEditor(Bound<Shares> Value) : View.Component {
         }.Showing(Value);
     }
 
-    private View Listed(Shares held, Seq<TrackSegment> segments, QuantityFormat format)
-        => new Grid(new Tracks(Sizing.Fill, Sizing.Content), segments.Map((segment, index) => Seq<View>(Typed(held, segment, index), Locked(segment, index, format)))) {
+    private View Listed(Shares held, Seq<TrackSegment> segments, QuantityFormat format) {
+        Seq<Seq<View>> rows = segments.Map((segment, index) => Seq<View>(Typed(held, segment, index)) + Counted(segment) + Seq<View>(Locked(segment, index, format)) + Details(index)).Strict();
+        return new Grid(new Tracks(Seq<Sizing>(Sizing.Fill) + toSeq(Enumerable.Repeat<Sizing>(Sizing.Content, rows.Map(static row => row.Count).Max(1) - 1))), rows) {
             Align = UnitPoint.Leading,
             Width = Sizing.Fill,
         };
+    }
+
+    private Seq<View> Counted(TrackSegment segment)
+        => Units.Bind(_ => segment.Value).Map<View>(static count => new Text(count) { Role = TypeRole.Value, MaxLines = 1, Style = StyleRole.Readout }).ToSeq();
 
     private Slider<double> Typed(Shares held, TrackSegment segment, int index) {
         double kept = held.Rows.Map((row, at) => at != index && row.Held ? row.Part : 0d).Sum(identity);

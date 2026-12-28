@@ -28,6 +28,7 @@ namespace Rasm.RhinoCommon.Render.Materials;
 [Description("A design with its scale, how it lies and how finely it forms, as an object wears it")]
 public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance {
     private const long HeldTexels = 1L << 24;
+    private const int FinestSide = 1 << 13;
 
     internal (Option<MaterialDesign> Previous, Option<string> Shaders, Option<string> Origin) Reading { get; init; }
 
@@ -64,6 +65,16 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
         },
     };
 
+    [Description("The same material with so many of its repeats in one, where they lay, each formed as finely as far as 8,192 texels on a side go. What is drawn over it has that much more room before it comes round")]
+    public MaterialFinish Widened(int repeats)
+        => this with {
+            Placed = Some(Width * repeats),
+            Across = Across / repeats,
+            Up = Up / repeats,
+            MappedScale = MappedScale * repeats,
+            Texels = int.Max(Texels, int.Min(FinestSide, int.CreateSaturating((long)Texels * repeats))),
+        };
+
     // --- [READING]
 
     public static IO<MaterialFinish> Open(FilePath file)
@@ -72,6 +83,7 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
 
     [Description("""
         A finished print as a material: the sheet once in each repeat at its true size, margins included, and nothing around it, with a texel for each of its pixels.
+        Its lower left corner lies where a placement starts, so a panel of its size takes it whole from that corner.
         It takes a graphics processor to draw the print, and none to show it later
         """)]
     public static IO<MaterialFinish> Of(string name, PrintedSheet print)
@@ -80,8 +92,9 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
             from view in IO.lift(print.Window.Match(Some: Fin.Succ, None: () => print.Whole))
             from edit in MaterialEdit.Add(name, print with { Window = view }, renderer)
             from design in IO.lift(MaterialDesign.Of(edit))
+            let side = double.Max(view.Size.X, view.Size.Y)
             select new MaterialFinish(design) {
-                Placed = Some(UnitsNet.Length.FromMeters(Quantities.Exact(double.Max(view.Size.X, view.Size.Y)))), Texels = int.Max(view.Extent.Width, view.Extent.Height),
+                Placed = Some(UnitsNet.Length.FromMeters(Quantities.Exact(side))), Up = 1d - (view.Size.Y / side), Texels = int.Max(view.Extent.Width, view.Extent.Height),
             }).Bracket().OffMainThread;
 
     public static Fin<Option<MaterialFinish>> Of(RenderMaterial material)
@@ -223,7 +236,8 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
             from stated in held.Binding.Change(_ => filed)
             select unit).OnMainThread;
 
-    private IO<MaterialFinish> Filed
+    [Description("The same finish with every picture it holds in memory in a file of this machine, for a design that leaves this process as text")]
+    public IO<MaterialFinish> Filed
         => Design.Images.Exists(static image => image.Picture.IsSome)
             ? (from folder in IO.lift(MaterialBake.Store)
                from identity in Design.Identity

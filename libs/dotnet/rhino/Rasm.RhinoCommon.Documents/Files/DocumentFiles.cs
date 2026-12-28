@@ -182,7 +182,8 @@ public static class DocumentFiles {
 
     [Description("""
         Converts one model after another. Each arrives with all of its files or none, and a person at Rhino gets a turn between two.
-        `stop` ends the run after the model at hand and answers with every model done. A cancellation takes the model at hand back and fails
+        `stop` ends the run after the model at hand and answers with every model done. A cancellation takes the model at hand back and fails.
+        A model whose writer is cancelled in Rhino fails alone, and so does one that would replace a file an earlier model of the run wrote
         """)]
     public static IO<Seq<Fin<Seq<DocumentSave>>>> Convert(
         Seq<FileConversion> items, Func<ConversionProgress, IO<Unit>>? report = null, bool continueOnFailure = true, Option<HostEvent<Unit>> stop = default) {
@@ -193,8 +194,11 @@ public static class DocumentFiles {
 
         IO<(Seq<Fin<Seq<DocumentSave>>> Done, bool Open)> Converted(Atom<bool> stopped, Seq<Fin<Seq<DocumentSave>>> done, FileConversion item) {
             ConversionProgress progress = new(done.Count, items.Count, item);
-            return from started in Told(progress)
-                   from result in item.Source.Use(IO<Seq<DocumentSave>> (RhinoDoc doc) => item.Prepare(doc).OnMainThread.Bind(_ => doc.Write(item.Files, item.Mode)))
+            return from caller in IO.env
+                   from started in Told(progress)
+                   from result in (IO.lift(Unwritten(done, item)) >> item.Source.Use(IO<Seq<DocumentSave>> (RhinoDoc doc) => item.Prepare(doc).OnMainThread
+                           .Bind(_ => doc.Write(item.Files, item.Mode) | @catch(error => error.Is(Errors.Cancelled) && !caller.Token.IsCancellationRequested,
+                               error => IO.fail<Seq<DocumentSave>>(Fault.Of(RhinoReason.Declined, item.Source, inner: error))))))
                        .Map(static written => Fin.Succ(written))
                        | @catch(static error => !error.Is(Errors.Cancelled), static error => IO.pure(Fin.Fail<Seq<DocumentSave>>(error)))
                    from finished in Told(progress with { Result = Some(result) })
@@ -204,6 +208,11 @@ public static class DocumentFiles {
         }
 
         IO<Unit> Told(ConversionProgress progress) => (report?.Invoke(progress) ?? unitIO).OnMainThread;
+
+        static Fin<Unit> Unwritten(Seq<Fin<Seq<DocumentSave>>> done, FileConversion item)
+            => item.Files.Choose(static file => file.Path).Find(path => done.Exists(result => result.ToOption().Exists(saves => saves.Exists(save =>
+                    save.Path.Exists(earlier => string.Equals(earlier.To(), path.To(), StringComparison.OrdinalIgnoreCase))))))
+                .Match<Fin<Unit>>(Some: static path => Fault.Of(RhinoReason.Repeated, path), None: static () => unit);
     }
 
     // --- [COPIES]

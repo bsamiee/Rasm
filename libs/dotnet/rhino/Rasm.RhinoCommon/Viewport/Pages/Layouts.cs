@@ -298,7 +298,7 @@ public static class Layouts {
         static System.Drawing.Color Screened(System.Drawing.Color color, double ink) {
             return System.Drawing.Color.FromArgb(Toned(color.R), Toned(color.G), Toned(color.B));
 
-            int Toned(byte part) => byte.MaxValue - (int)double.Round((byte.MaxValue - part) * ink);
+            int Toned(byte part) => byte.MaxValue - (int)double.Round((byte.MaxValue - part) * ink, MidpointRounding.ToEven);
         }
     }
 }

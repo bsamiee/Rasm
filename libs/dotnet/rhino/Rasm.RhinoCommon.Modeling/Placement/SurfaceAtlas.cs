@@ -147,7 +147,7 @@ public sealed record SurfaceAtlas([property: Range(double.Epsilon, double.MaxVal
 
     private static Mesh Laid(Mesh source, Point3d[] points, (int Width, int Height) texels, IEnumerable<(int Vertex, Point2d At)> corners) {
         (Mesh atlas, (int Vertex, long X, long Y)[] vertices) = Meshed(corners.Select(corner =>
-            (corner.Vertex, X: (long)double.Round(256d * corner.At.X * texels.Width), Y: (long)double.Round(256d * corner.At.Y * texels.Height))), key => points[key.Vertex]);
+            (corner.Vertex, X: (long)double.Round(256d * corner.At.X * texels.Width, MidpointRounding.ToEven), Y: (long)double.Round(256d * corner.At.Y * texels.Height, MidpointRounding.ToEven))), key => points[key.Vertex]);
         _ = atlas.TextureCoordinates.SetTextureCoordinates([.. vertices.Select(key => new Point2f(key.X / (256d * texels.Width), key.Y / (256d * texels.Height)))]);
         _ = source.Normals.Count == source.Vertices.Count
             ? atlas.Normals.SetNormals([.. vertices.Select(key => source.Normals[key.Vertex])])

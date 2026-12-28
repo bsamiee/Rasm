@@ -111,7 +111,7 @@ public static partial class Pointer {
     [Description("The viewport under the pointer, a detail before its page, with the pointer in pixels of its view. None where another window or panel lies over it")]
     public static IO<Option<(ViewportRef Row, System.Drawing.Point At)>> Over(RhinoDoc doc)
         => from rows in Viewports.Resolve(doc, new ViewportSet.Every(ViewTypeFilter.All, Details: true))
-           from pointer in Location.Map(static at => new ScreenPixel((int)double.Round(at.X), (int)double.Round(at.Y)))
+           from pointer in Location.Map(static at => new ScreenPixel((int)double.Round(at.X, MidpointRounding.ToEven), (int)double.Round(at.Y, MidpointRounding.ToEven)))
            from found in IO.lift(() =>
                from view in Viewports.Views(rows).Find(view => IsOver(view, pointer))
                let at = view.ScreenToClient(new System.Drawing.Point(pointer.X, pointer.Y))

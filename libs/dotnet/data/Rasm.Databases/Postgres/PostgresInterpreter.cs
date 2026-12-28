@@ -435,7 +435,7 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
     private static Fin<Func<DataConnection, IO<Seq<(NpgsqlTid Row, double Score)>>>> Worded<TRow>(Seq<(ColumnDescriptor Column, double Weight, string Index, string Config)> sides,
         Expression<Func<TRow, NpgsqlTid>> rowId, Seq<(string Text, bool IsPhrase, bool IsExcluded)> lexemes, Option<Expression<Func<TRow, bool>>> predicate, int depth)
         where TRow : class {
-        (string from, string to) = SearchIndex.Folding;
+        (string accented, string plain) = SearchIndex.Folding;
         string text = string.Join(' ', lexemes.Filter(static lexeme => !lexeme.IsExcluded).Map(static lexeme => lexeme.Text));
         return Fault.Unless(!sides.IsEmpty && text.Length > 0, StorageReason.Unsupported, (Row: typeof(TRow), Words: lexemes))
             .Map(Func<DataConnection, IO<Seq<(NpgsqlTid Row, double Score)>>> (_) => db =>
@@ -443,11 +443,11 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
                 let eligible = lexemes.Map(Held).Fold(Kept(db, predicate), static (rows, held) => rows.Where(held))
                 let ranked = sides
                     .Map(side => eligible
-                        .OrderBy(row => SearchSql.Distance(Sql.Property<string>(row, side.Column.MemberName), text, side.Index, from, to))
+                        .OrderBy(row => SearchSql.Distance(Sql.Property<string>(row, side.Column.MemberName), text, side.Index, accented, plain))
                         .Take(depth)
                         .Select(StoreMapping.Project(rowId, (row, id) => new {
                             Row = id,
-                            Score = -side.Weight * SearchSql.Distance(Sql.Property<string>(row, side.Column.MemberName), text, side.Index, from, to),
+                            Score = -side.Weight * SearchSql.Distance(Sql.Property<string>(row, side.Column.MemberName), text, side.Index, accented, plain),
                         })))
                     .Aggregate(static (left, right) => left.Concat(right))
                     .GroupBy(static hit => hit.Row, static hit => hit.Score)
@@ -458,7 +458,7 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
 
         Expression<Func<TRow, bool>> Held((string Text, bool IsPhrase, bool IsExcluded) term) {
             Expression<Func<TRow, bool>> held = sides
-                .Map(Expression<Func<TRow, bool>> (side) => row => SearchSql.Holds(Sql.Property<string>(row, side.Column.MemberName), side.Config, term.Text, from, to))
+                .Map(Expression<Func<TRow, bool>> (side) => row => SearchSql.Holds(Sql.Property<string>(row, side.Column.MemberName), side.Config, term.Text, accented, plain))
                 .Aggregate(static (left, right) => StoreMapping.Project(left, right, static (one, other) => one || other));
             return term.IsExcluded ? StoreMapping.Compose(held, static found => !found) : held;
         }

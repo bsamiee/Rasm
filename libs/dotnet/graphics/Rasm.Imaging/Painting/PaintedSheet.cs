@@ -31,7 +31,7 @@ public sealed partial record Stipple : IEffect<Stipple> {
     public EffectNeeds Needs => Form.Map(static guides => guides.Needs).IfNone(EffectNeeds.None);
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
-        ColorEncoding light = new(context.Working, new Transfer.Linear());
+        ColorEncoding light = ColorEncoding.Linear(context.Working);
         Picture seen = input.Converted(context.Encoding, light);
         return Form.Traverse(guides => guides.Led(seen, light, (float)Uniformity.Pixels(context.Canvas), context)).As().Map(lead => Some<EffectResult>(
             new Picture.Filtered(seen, new ImageFilter.Stippled(this, context.Working) { Lead = lead.IfNone(static () => new FormLead()) }).Converted(light, context.Encoding)));

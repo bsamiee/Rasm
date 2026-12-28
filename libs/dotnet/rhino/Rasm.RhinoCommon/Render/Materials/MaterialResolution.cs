@@ -272,7 +272,7 @@ file sealed record ShownScene(ViewportInfo Projection, Size Pixels, double Meter
         => (from projection in Scopes.Acquired(IO.lift(() => view.Camera.In(doc.ModelUnits).Projection()))
             from placed in Instances.Placed(SceneMember.Placed(doc).Filter(static item => item.Attributes.Space is ActiveSpace.ModelSpace).Strict(), piece =>
                 piece.Shows(view.Viewport) && (piece.Object is InstanceObject || ((piece.Object.ObjectType & SurfaceTarget.Shapes) is not ObjectType.None
-                    && projection.GetBoundingBoxDepth(ShownSurface.Extent(piece), out double _, out double _))) ? BlockEntry.Open : BlockEntry.Skip)
+                    && projection.GetBoundingBoxDepth(ShownSurface.Extent(piece), out double _, out double _))) ? BlockEntry.Open : BlockEntry.None)
             from ranged in IO.lift(() => {
                 BoundingBox extent = placed.Fold(BoundingBox.Empty, static (held, piece) => BoundingBox.Union(held, ShownSurface.Extent(piece)));
                 bool found = projection.GetBoundingBoxDepth(extent, out double nearest, out double deepest);
@@ -331,7 +331,7 @@ file sealed record ShownScene(ViewportInfo Projection, Size Pixels, double Meter
                     return KeyValuePair.Create((laid.Map, Step(across), Step(up)), new ShownRepeat(across, up, laid.Meters, 1d / ((double)grid.Width * grid.Height)));
                 })));
 
-        static int Step(double pixels) => int.CreateSaturating(double.Round(Steps * double.Log2(pixels)));
+        static int Step(double pixels) => int.CreateSaturating(double.Round(Steps * double.Log2(pixels), MidpointRounding.ToEven));
 
         Seq<(WornMap Map, Vector3d Across, Vector3d Up, double Meters)> Laid(ShownSurface surface, int index) {
             MeshFace face = surface.Shape.Faces[index];

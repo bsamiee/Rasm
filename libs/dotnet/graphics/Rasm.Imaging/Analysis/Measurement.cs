@@ -114,7 +114,8 @@ public closed record Measurement {
         [Description("Time since the last frame of a clip, zero to begin again as after a cut, and the time in which a reading covers 63% of a change. The history of the frame keeps what came before")]
         public Option<(NodaTime.Duration Interval, NodaTime.Duration Settling)> Clip { get; init; }
 
-        internal bool Shaped => Within.IsSome || Normals.IsSome || Depth.IsSome;
+        [Description("Whether more is known of the scene than its colors")]
+        public bool Shaped => Within.IsSome || Normals.IsSome || Depth.IsSome;
     }
 
     [Description("Noise of the picture at so many sizes of grain, each twice as coarse as the one before, from the parts of it that are smooth. A small picture holds fewer")]
@@ -305,31 +306,6 @@ public sealed record MeasuredLighting {
         => toSeq(palette.Colors.Take(2)
             .Filter(static color => Gamut.StandardRgb.Linear(color.Color) switch { var light => new Unicolour(ColourSpace.Rgb, light.X, light.Y, light.Z).Hsb.S >= 0.18d })
             .OrderByDescending(color => Vector2.Dot(color.Place.IfNone(Vector2.Zero) * new Vector2(1f, -1f), new Vector2(Direction.X, Direction.Y))));
-}
-
-public sealed record FlowSettings {
-    public static FlowSettings Default { get; } = new();
-
-    [Description("Lightness step per pixel below which a patch takes the motion around it")]
-    [Range(0f, 1f, MinimumIsExclusive = true)] public float Contrast { get; init; } = 0.004f;
-
-    [Description("Lightness error at which a pixel loses half its say")]
-    [Range(0f, 1f, MinimumIsExclusive = true)] public float Outlier { get; init; } = 0.12f;
-
-    [Description("Refinements of each vector")]
-    [Range(1, 32)] public int Steps { get; init; } = 3;
-
-    [Description("Pixels both directions may disagree by and still be trusted")]
-    [Range(0f, float.MaxValue, MinimumIsExclusive = true)] public float Tolerance { get; init; } = 0.5f;
-
-    [Description("Share of its length a vector may disagree by on top")]
-    [Range(0f, 1f)] public float Relative { get; init; } = 0.02f;
-
-    [Description("Share of the textured picture that has to agree for both to be one shot, 0 to find no cut")]
-    [Range(0f, 1f)] public float Cut { get; init; } = 0.25f;
-
-    [Description("Farthest motion between the pictures")]
-    public ShortSideLength Reach { get; init; } = ShortSideLength.Create(0.12f);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

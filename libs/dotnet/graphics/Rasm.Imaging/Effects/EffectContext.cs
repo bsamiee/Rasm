@@ -27,8 +27,13 @@ namespace Rasm.Imaging.Effects;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDevice Display) {
+[Description("What a host solves for one effect at the moment of a picture. Its settings name volumes and seas by number, counted from 1")]
+public sealed record EffectSupply {
+    public Seq<VolumeGrid> Volumes { get; init; }
+    public Seq<SeaRelief> Seas { get; init; }
+}
 
+public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDevice Display) {
     public Transfer Signal { get; init; } = new Transfer.Linear();
     [Description("Size of the whole picture and the place in it where the drawn window starts")]
     public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
@@ -64,18 +69,17 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     public Option<Picture> Subject { get; init; }
     public Option<NodaTime.Duration> Time { get; init; }
     public HashMap<PlaneRole, Picture> Guides { get; init; }
+    [Description("The picture before the first effect, which a key can read in place of the graded one. It goes along where an effect moves the picture")]
     public Option<(Picture Pass, ColorEncoding Encoding)> SourceColor { get; init; }
     public HashMap<string, PixelFrame> Images { get; init; }
     public HashMap<string, ColorTransform> Luts { get; init; }
     public HashMap<string, PictureSequence> Clips { get; init; }
 
-    [Description("Volumes and seas a host solves for an effect, by the id of the effect, at the moment of the picture that asks. Its settings name them by number, counted from 1. An effect whose solve failed is left out of the picture, and the failure tells why")]
-    public HashMap<Guid, Fin<Func<EffectContext, (Seq<VolumeGrid> Volumes, Seq<SeaRelief> Seas)>>> Solved { get; init; }
+    [Description("What a host solves for an effect, by the id of the effect, at the moment of the picture that asks. An effect whose solve failed is left out of the picture, and the failure tells why")]
+    public HashMap<Guid, Fin<Func<EffectContext, EffectSupply>>> Solved { get; init; }
 
     [Description("Those of the effect drawn")]
-    internal Seq<VolumeGrid> Volumes { get; init; }
-
-    internal Seq<SeaRelief> Seas { get; init; }
+    internal EffectSupply Supply { get; init; } = new();
 
     [Description("Regions found in the picture, as the stones of a wall, which CoverageSource.Regions follows")]
     public Option<RegionMap> Regions { get; init; }
@@ -83,8 +87,8 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     [Description("Light around the scene past the edges of the picture, which water, rain and wet ground mirror: the map a rendered scene is lit by, with the turn that leads from the world to it. A photographic studio without it")]
     public Option<(KernelVolume Radiance, metal_environment Environment)> Surroundings { get; init; }
 
-    [Description("Depths of the scene in meters from beside its camera, as a host drew them for EffectChain.Sights, each with the cameras that saw it. A place among the things of a scene takes several, as no camera takes in every side")]
-    public HashMap<SceneSight, Seq<(Camera Camera, Picture Depth)>> Sights { get; init; }
+    [Description("Depths of the scene in meters from beside its camera, as a host drew them for EffectChain.Sights, each with the camera that saw it. One among the things of a scene takes in every side at once")]
+    public HashMap<SceneSight, (Camera Camera, Picture Depth)> Sights { get; init; }
 
     [Description("Sky drawn before, whose clouds shade the water and the ground of this effect")]
     internal Option<ProceduralField.SkyView> Above { get; init; }
@@ -171,7 +175,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
         => (Clips.Find(clip.Path).ToFin(Fault.Of(ImagingReason.Missing, clip.Path)), Fault.Unless(clip.Rate.ForAll(static rate => rate is > 0d and < double.PositiveInfinity), ImagingReason.Range, clip.Rate))
             .Apply((held, _) => held with { Rate = clip.Rate.IfNone(held.Rate), Picture = index => Lit(held.Picture(index)) }).As();
 
-    private Picture Lit(Picture picture) => picture.Content.Encoding.Fold(picture, (source, stated) => source.Converted(stated, new ColorEncoding(Working, new Transfer.Linear())));
+    private Picture Lit(Picture picture) => picture.Content.Encoding.Fold(picture, (source, stated) => source.Converted(stated, ColorEncoding.Linear(Working)));
 
     [Description("Number of the frame drawn")]
     public int Number => Time.Map(Numbered).IfNone(0);
@@ -214,9 +218,6 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
             Energy = None,
         }, level));
 
-    [Description("Depths of the scene for these looks at it, without those no host drew")]
-    internal Seq<(Camera Camera, Picture Depth)> Seen(Seq<SceneSight> sights) => sights.Choose(sight => Sights.Find(sight)).Flatten();
-
     [Description("Direction toward the sun of the scene")]
     internal Option<Vector3> Sun => Lights.Bind(static lights => lights.Sun.Map(static sun => sun.AsVector3()));
 
@@ -228,6 +229,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
         return this with {
             Guides = Guides.Map((role, plane) => plane.Through(plain, role)),
             Subject = Subject.Map(plane => plane.Through(plain, PlaneRole.Mask)),
+            SourceColor = SourceColor.Map(source => (source.Pass.Through(plain), source.Encoding)),
             Regions = Regions.Filter(held => Window.IsNone && held.Extent == Extent).Map(held => held.Moved(plain)),
         };
     }
@@ -254,7 +256,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     }
 
     [Description("Times a whole picture was halved to one of this size")]
-    internal static int Halvings(PixelExtent whole, PixelExtent size) => (int)double.Round(double.Log2((double)int.Max(whole.Width, whole.Height) / int.Max(size.Width, size.Height)));
+    internal static int Halvings(PixelExtent whole, PixelExtent size) => (int)double.Round(double.Log2((double)int.Max(whole.Width, whole.Height) / int.Max(size.Width, size.Height)), MidpointRounding.ToEven);
 
     [Description("All of the picture as the effect drawn finds it, with what is known of it and the times it was halved: the one in hand, or in a window its overview")]
     public Fin<(Picture Input, EffectContext Context, int Halvings)> Entire(Picture input)
@@ -404,7 +406,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     public Fin<Picture> Table(Seq<Unicolour> colors) => Picture.Table([.. colors.Map(Working.Linear)]).Map(straight => new Picture.Point(straight.Opaque, Signal.Encode).WithAlpha(straight));
 
     public Fin<Picture> Associated(ImmutableArray<Vector4> lights)
-        => PixelFrame.Row(lights.AsSpan(), new PixelContent.Colors(AlphaConvention.Straight, new ColorEncoding(Working, new Transfer.Linear())))
+        => PixelFrame.Row(lights.AsSpan(), new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Linear(Working)))
             .Map(Picture (row) => new Picture.Point(Picture.Of(row), Signal.Encode));
 }
 

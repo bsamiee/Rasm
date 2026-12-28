@@ -189,7 +189,7 @@ public static class DocumentOperations {
         => use(static () => new FileWriteOptions()).Bind(options => data.Held(rhino, options)).Bracket().OnMainThread;
 
     private static string Text<T>(KeyedValues values, StoredValueKey<T> key) where T : notnull
-        => key.Names.Choose(name => Conversions.Present(values.Get(name, ""))).Head.IfNone("");
+        => Conversions.Unset(key.Names.Choose(name => Conversions.Present(values.Get(name, ""))).Head);
 
     private static Fin<string> Written<T>(KeyedValues values, StoredValueKey<T> key, T value) where T : notnull
         => key.Parse(Text(values, key)).Bind(key.Replaceable).Bind(_ => key.Print(value));

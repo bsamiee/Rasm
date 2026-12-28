@@ -233,12 +233,12 @@ internal static class SampleSheet {
 
     private static string Heading(StudioState state, MaterialFinish finish, DeliverySettings asked, AgedDesign aged, bool last)
         => $"Shown at {Named(state, asked.Printed)}. It repeats every {state.Units.Format(finish.Width)}."
-            + (aged.Now > 0d ? LocalText.Write(" The large picture is {years, plural, one {{years, number} year} other {{years, number} years}} old.", ("years", double.Round(aged.Now))) : "")
+            + (aged.Now > 0d ? LocalText.Write(" The large picture is {years, plural, one {{years, number} year} other {{years, number} years}} old.", ("years", double.Round(aged.Now, MidpointRounding.ToEven))) : "")
             + (last ? " This is how it was last formed, by color alone." : "");
 
     private static string Aged(double years) => years switch {
         0d => "As laid",
-        _ => LocalText.Write("After {years, plural, one {{years, number} year} other {{years, number} years}}", ("years", double.Round(years))),
+        _ => LocalText.Write("After {years, plural, one {{years, number} year} other {{years, number} years}}", ("years", double.Round(years, MidpointRounding.ToEven))),
     };
 
     // --- [PICTURES]
@@ -256,7 +256,7 @@ internal static class SampleSheet {
                from bitmap in use(() => new Bitmap(new MemoryStream(stream.ToArray())))
                select (PageMark)new PageMark.Image(bitmap, (at.Left, at.Bottom), (at.Width, at.Height));
 
-        int Dots(UnitsNet.Length length) => int.Max(1, (int)double.Round(length.Inches.ToDouble() * density));
+        int Dots(UnitsNet.Length length) => int.Max(1, (int)double.Round(length.Inches.ToDouble() * density, MidpointRounding.ToEven));
     }
 
     private static IO<PixelFrame> Laid(DesignMaterial formed, UnitsNet.Length width, PixelExtent extent)
@@ -358,17 +358,18 @@ internal static class SampleSheet {
         Seq<double> joints = toSeq(repeat.Joints.Map(static joint => joint.Width).Order()).Strict();
         string narrow = Sized(joints.Head.IfNone(0d));
         string wide = Sized(joints.Last.IfNone(0d));
-        FrozenDictionary<string, int> bought = wall.ToSeq().Bind(static run => run.Orders).Bind(static order => order.Bought).GroupBy(static units => units.Lot.Bind(static lot => lot.Name).IfNone(""), StringComparer.OrdinalIgnoreCase)
+        FrozenDictionary<string, int> bought = wall.ToSeq().Bind(static run => run.Orders).Bind(static order => order.Bought)
+            .Choose(static units => units.Lot.Bind(static lot => lot.Name).Map(name => (Name: name, units.Count))).GroupBy(static lot => lot.Name, StringComparer.OrdinalIgnoreCase)
             .ToFrozenDictionary(static lot => lot.Key, static lot => lot.Sum(static units => units.Count), StringComparer.OrdinalIgnoreCase);
         return [
             string.Equals(narrow, wide, StringComparison.Ordinal)
                 ? $"Units of {Sized(length)} by {Sized(height)}, joints of {wide}"
                 : $"Units of {Sized(length)} by {Sized(height)}, joints of {narrow} to {wide}",
-            LocalText.Write("{count, number} units to a square meter", ("count", double.Round(perArea, 1))),
+            LocalText.Write("{count, number} units to a square meter", ("count", double.Round(perArea, 1, MidpointRounding.ToEven))),
             .. wall.ToSeq().Bind(run => Told(state, run)),
             .. Mix(finish.Design).Map(lot => bought.TryGetValue(lot.Entry, out int count)
                 ? LocalText.Write("{name}: {share, number, percent} of the mix, {count, number} to buy", ("name", lot.Name), ("share", lot.Share), ("count", count))
-                : LocalText.Write("{name}: {share, number, percent} of the mix, {count, number} to a square meter", ("name", lot.Name), ("share", lot.Share), ("count", double.Round(lot.Share * perArea, 1)))),
+                : LocalText.Write("{name}: {share, number, percent} of the mix, {count, number} to a square meter", ("name", lot.Name), ("share", lot.Share), ("count", double.Round(lot.Share * perArea, 1, MidpointRounding.ToEven)))),
         ];
 
         string Sized(double meters) => state.Units.Format(UnitsNet.Length.FromMeters(Quantities.Exact(meters * finish.Scale)));
@@ -377,9 +378,9 @@ internal static class SampleSheet {
     private static Seq<string> Told(StudioState state, LaidRun run) {
         double square = double.Pow(Quantities.From(1d, state.Units.Length).Meters.ToDouble(), 2d);
         return Conversions.Present(!run.Faces.IsEmpty, LocalText.Write("This wall: {area, number} m², {whole, number} whole units and {cut, number} cut",
-                ("area", double.Round(square * run.Faces.Sum(static face => face.Area), 2)), ("whole", run.Whole), ("cut", run.Cuts.Count))).ToSeq()
+                ("area", double.Round(square * run.Faces.Sum(static face => face.Area), 2, MidpointRounding.ToEven)), ("whole", run.Whole), ("cut", run.Cuts.Count))).ToSeq()
             + Conversions.Present(!run.Meshes.IsEmpty, LocalText.Write("Faces on which it bends: {area, number} m², about {count, number} units",
-                ("area", double.Round(square * run.Meshes.Sum(static mesh => mesh.Area), 2)), ("count", run.Meshes.Bind(static mesh => mesh.Order.Bought).Sum(static units => units.Count)))).ToSeq()
+                ("area", double.Round(square * run.Meshes.Sum(static mesh => mesh.Area), 2, MidpointRounding.ToEven)), ("count", run.Meshes.Bind(static mesh => mesh.Order.Bought).Sum(static units => units.Count)))).ToSeq()
             + Conversions.Present(!run.Orders.IsEmpty, LocalText.Write("{count, number} units to buy before breakage", ("count", run.Bought))).ToSeq()
             + Conversions.Present(LaidSurface.Told(run.Left, "nothing says how the bond runs over it").Trim()).ToSeq();
     }

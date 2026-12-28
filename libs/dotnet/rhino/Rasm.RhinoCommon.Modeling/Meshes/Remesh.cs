@@ -134,7 +134,9 @@ internal static class MeshRefinement {
             CreaseEdges.NakedFixed => boundary.Length > 0,
             CreaseEdges.CornerFixedOtherCreased => boundary.Length > 0 && edges.Length > 2,
             CreaseEdges.Auto => edges.Length is 0 || sources.Length > 2 || (boundary.Length > 0 && (split || boundary.Length is not 2))
-                || boundary.Any(edge => adjacent[edge].Length > 2) || Fans(adjacent, edges) > 1,
+                || boundary.Any(edge => adjacent[edge].Length > 2)
+                || TopologyGraph.Partition(edges.SelectMany(edge => adjacent[edge]).Distinct(),
+                    edges.SelectMany(edge => adjacent[edge].Skip(1).Select(face => (adjacent[edge][0], face)))).SetCount > 1,
             CreaseEdges.NakedSmooth => false,
         };
         int[] crease = split && boundary.Length is 0 ? [.. edges.Where(prior.TopologyEdges.IsEdgeUnwelded)] : boundary;
@@ -183,10 +185,6 @@ internal static class MeshRefinement {
 
     private static int[][] Incidence(Mesh mesh)
         => [.. Enumerable.Range(0, mesh.TopologyEdges.Count).Select(edge => mesh.TopologyEdges.GetConnectedFaces(edge))];
-
-    private static int Fans(int[][] adjacent, int[] edges)
-        => TopologyGraph.Partition(edges.SelectMany(edge => adjacent[edge]).Distinct(),
-            edges.SelectMany(edge => adjacent[edge].Skip(1).Select(face => (adjacent[edge][0], face)))).SetCount;
 }
 
 public closed record Tessellation : IOperation<GeometryBase, Shapes<Mesh>> {

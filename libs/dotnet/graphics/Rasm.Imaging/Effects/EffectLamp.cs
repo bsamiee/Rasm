@@ -93,6 +93,26 @@ public closed record EffectLamp {
         };
 }
 
+[Description("A window, blind, leaves or card that hides what lies behind it, lamps and surroundings alike. It faces along across × up and is itself not in the picture")]
+public sealed record LampMask(Vector3 Center, [property: Description("Half its width")] Vector3 Across, [property: Description("Half its height")] Vector3 Up) {
+    [Description("Goes on over the whole plane in place of its rim")] public bool Repeats { get; init; }
+
+    [Description("A mask of a width and a height that stands at one place and faces another, upright under +z unless another direction is given")]
+    public static LampMask Aimed(Vector3 from, Vector3 at, Vector2 size, Vector3 up = default) {
+        EffectLamp.Face face = EffectLamp.Aimed(from, at, size, Vector3.Zero, up);
+        return new(face.Center, face.Across, face.Up);
+    }
+
+    [Description("The mask carried by a frame that turns and moves it and sizes it alike along every axis")]
+    public LampMask Placed(Matrix4x4 frame)
+        => this with { Center = Vector3.Transform(Center, frame), Across = Vector3.TransformNormal(Across, frame), Up = Vector3.TransformNormal(Up, frame) };
+
+    public static LampMask Of(light_mask mask) => new(mask.center, mask.across, mask.up) { Repeats = mask.repeats is not 0u };
+
+    [Description("The mask as every shader of the library reads one, a dark card until a picture is bound to it")]
+    public light_mask Parameters() => new() { center = Center, across = Across, up = Up, repeats = Repeats ? 1u : 0u };
+}
+
 [Description("Where a lamp stands: with the lights of a scene, or where a person puts it")]
 public closed record LampPlace {
     [Description("The sun of the scene, which shines while it is up")]

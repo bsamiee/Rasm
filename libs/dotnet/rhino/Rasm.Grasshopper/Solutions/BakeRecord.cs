@@ -383,7 +383,7 @@ internal sealed record BakedContent(Guid Shape, Guid Dress, Guid Sheet, Guid Sto
     internal static Guid Of(ManifestTable rows, ObjectAttributes attributes)
         => ContentKeys.Of(nameof(ObjectAttributes), hash => {
             using SectionStyle? section = attributes.GetCustomSectionStyle();
-            return hash.Text(attributes.Name ?? "").Text(attributes.Url ?? "").Id(Row<Layer>(rows, attributes.LayerIndex))
+            return hash.Text(Conversions.Unset(Optional(attributes.Name))).Text(Conversions.Unset(Optional(attributes.Url))).Id(Row<Layer>(rows, attributes.LayerIndex))
                 .Integer(attributes.WireDensity).Integer(attributes.DisplayOrder)
                 .Integer((int)attributes.ColorSource).Integer(attributes.ObjectColor.ToArgb())
                 .Integer((int)attributes.LinetypeSource).Id(Row<Linetype>(rows, attributes.LinetypeIndex)).Number(attributes.LinetypePatternScale)
@@ -402,13 +402,13 @@ internal sealed record BakedContent(Guid Shape, Guid Dress, Guid Sheet, Guid Sto
 
     private static Seq<(string Key, string Value)> Texts(int count, Func<NameValueCollection> read) {
         NameValueCollection held = count is 0 ? [] : read();
-        return toSeq(Conversions.Rows(held.AllKeys).Order(StringComparer.Ordinal)).Map(key => (key, held[key] ?? "")).Strict();
+        return toSeq(Conversions.Rows(held.AllKeys).Order(StringComparer.Ordinal)).Map(key => (key, Conversions.Unset(Optional(held[key])))).Strict();
     }
 
     // --- [MATERIALS]
 
     internal static Guid Of(RenderContent content)
-        => ContentKeys.Of(nameof(RenderContent), hash => hash.Rows(Contents.Tree(content), static (tree, part) => tree.Id(part.TypeId).Text(part.ChildSlotName ?? "")
+        => ContentKeys.Of(nameof(RenderContent), hash => hash.Rows(Contents.Tree(content), static (tree, part) => tree.Id(part.TypeId).Text(Conversions.Unset(Optional(part.ChildSlotName)))
             .Rows(toSeq(part.Fields.Cast<Field>().Where(field => part is not IAppearanceContent held || held.States(field.Name))
                 .Select(static field => (field.Name, Value: Stated(field.ValueAsObject()))).OrderBy(static row => row.Name, StringComparer.Ordinal)).Strict(),
                 static (held, row) => held.Text(row.Name).Text(row.Value)))).Id;
@@ -419,7 +419,7 @@ internal sealed record BakedContent(Guid Shape, Guid Dress, Guid Sheet, Guid Sto
         return ContentKeys.Of(nameof(Material), hash => hash
             .Bytes(JsonSerializer.SerializeToUtf8Bytes(PhysicalMaterial.Surface(surface.PhysicallyBased, LengthUnit.Meters, 1d, []), RhinoJson.Options))
             .Rows(toSeq(material.GetTextures()).Strict(), static (held, texture) => held
-                .Integer((int)texture.TextureType).Flag(texture.Enabled).Text(Path.GetFileName(texture.FileReference?.FullPath) ?? "")
+                .Integer((int)texture.TextureType).Flag(texture.Enabled).Text(Conversions.Unset(Optional(Path.GetFileName(texture.FileReference?.FullPath))))
                 .Rows(toSeq(texture.UvwTransform.ToDoubleArray(rowDominant: true)).Strict(), static (row, value) => row.Number(value)))).Id;
     }
 

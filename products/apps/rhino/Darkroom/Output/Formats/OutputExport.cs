@@ -62,7 +62,7 @@ internal sealed record LegendChoice([property: Range(-24f, 0f)] float Low = -16f
         => from range in IO.lift(Fault.Unless(float.IsFinite(Low) && float.IsFinite(High) && Low < High, RhinoReason.OutOfRange, (Low, High)))
            from transform in IO.lift(view.Transform(run.Working, formation.Shown(run.Display)))
            from samples in IO.lift(PixelExtent.Validated(Samples, 1))
-           from rendered in MetalRenderer.Default.Bind(renderer => renderer.Rendered(transform.Legend(new ColorEncoding(run.Working, new Transfer.Linear()), Low, High, samples), samples))
+           from rendered in MetalRenderer.Default.Bind(renderer => renderer.Rendered(transform.Legend(ColorEncoding.Linear(run.Working), Low, High, samples), samples))
            select rendered;
 }
 
@@ -135,16 +135,16 @@ internal closed record OutputExport {
     // --- [RUNS]
 
     public IO<Unit> Run(RhinoDoc doc)
-        => EffectList.State<GradeEffect, EffectChain>(doc).Bind(stack => this switch {
+        => DocumentGrade.WorkedStack(doc).Bind(stack => this switch {
             Legend { Choice: var choice } => Printed(doc, stack, choice),
             Proof =>
                 from workspace in Workspace.Read(doc)
                 from entry in IO.lift(workspace.Chosen.ToFin(Fault.Of(FinishingReason.Missing, nameof(QueuedRender))))
-                from grade in IO.lift(entry.Stack(workspace.Looks, stack))
+                from grade in IO.lift(entry.Stack(workspace.Looks, workspace.Grade.Stack))
                 from newest in KeptFrames.At(entry.Id, 0)
                 from kept in IO.lift(newest.ToFin(Fault.Of(FinishingReason.Missing, entry.Label)))
                 from written in Saved(doc, stream => KeptFrames.Reading(doc, kept, KeptSize.Print, print =>
-                    Encoded(print, grade, stream, entry.Print, entry.Caption(workspace.Looks, workspace.ActiveLook, stack))))
+                    Encoded(print, grade, stream, entry.Print, entry.Caption(workspace.Looks, workspace.Grade.ActiveLook, workspace.Grade.Stack))))
                 select written,
             Lut or StMap or Reference => Saved(doc, stream => Encoded(doc, stack, stream, report: Some<Func<Seq<string>, IO<Unit>>>(
                 static effects => IO.lift(() => RhinoApp.WriteLine(Wording.LutOmitted(effects, LocalText.Culture))).OnMainThread))),

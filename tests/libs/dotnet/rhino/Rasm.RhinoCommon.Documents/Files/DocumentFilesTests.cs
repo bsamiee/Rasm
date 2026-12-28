@@ -132,6 +132,21 @@ public sealed class DocumentFilesTests(Fixtures fixtures) {
     }
 
     [Fact]
+    public async Task AModelThatWouldReplaceAFileOfAnEarlierOneFailsAloneAndLeavesItAsItWas() {
+        FilePath shared = FilePath.From(await fixtures.PathAsync("wall.3dm")).ThrowIfFail();
+        Seq<FileConversion> models = toSeq(Enumerable.Range(1, 2)).Map(points => new FileConversion(new DocumentSource.Headless(), [shared]) {
+            Prepare = doc => IO.lift(() => toSeq(Enumerable.Range(0, points)).Iter(at => ignore(doc.Objects.AddPoint(new Point3d(at, 0, 0))))),
+        }).Strict();
+
+        Seq<Fin<Seq<DocumentSave>>> results = await RhinoHost.RunAsync(DocumentFiles.Convert(models));
+
+        Assert.True(results[0].IsSucc);
+        Assert.Equal(shared, Expect.FailedReason(results[1], RhinoReason.Repeated).Subject);
+        using File3dm kept = Assert.IsType<File3dm>(File3dm.Read(shared));
+        Assert.Single(kept.Objects);
+    }
+
+    [Fact]
     public async Task CancellationEscapesAContinuingBatchBeforeAnyLaterPreparation() {
         Atom<Seq<ConversionProgress>> progress = Atom(Seq<ConversionProgress>());
         FileConversion cancelled = new(new DocumentSource.Headless()) { Prepare = static _ => IO.fail<Unit>(Errors.Cancelled) };

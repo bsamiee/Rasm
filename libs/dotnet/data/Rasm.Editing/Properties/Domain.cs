@@ -195,9 +195,10 @@ public closed record Domain<T> where T : notnull {
 
     internal Fin<T> Clamped(T value) => Admitted(Nearest(value).At);
 
-    public Fin<T> Admitted(T value, QuantityFormat format)
-        => Admitted(value).MapFail(refusal => Measure.Filter(_ => !refusal.IsType<Fault<EditingReason>>()).Bind(scale => scale.Extent(format))
-            .Map(extent => Error.New(refusal.Code, $"{refusal.Message}. {extent}", refusal)).IfNone(() => Refused(refusal, format)));
+    [Description("The value where it is taken, or a refusal a person reads with the limits beside it. Whoever holds the translations of a refusal says its sentence")]
+    public Fin<T> Admitted(T value, QuantityFormat format, Func<string, string>? said = null)
+        => Admitted(value).MapFail(refusal => refusal.IsType<Fault<EditingReason>>() ? Refused(refusal, format)
+            : Error.New(refusal.Code, (said ?? (static sentence => sentence))(refusal.Message) + Measure.Bind(scale => scale.Extent(format)).Map(static extent => $". {extent}").IfNone(""), refusal));
 
     internal Error Refused(Error refusal, QuantityFormat format)
         => refusal.Reasons<EditingReason>().Head.Map(reason =>

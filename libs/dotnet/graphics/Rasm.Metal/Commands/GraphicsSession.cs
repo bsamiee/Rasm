@@ -65,7 +65,7 @@ internal sealed unsafe class GraphicsSession : IDisposable {
     private Fin<Unit> Prepared(PlannedCall call, object subject)
         => Try.lift(() => Native.Retained(session => {
             void* error = null;
-            return NativeMethods.graphics_session_prepare((graphics_session*)session, call.Stated(dated: false), 1u, null, &error).Answered(error, subject);
+            return NativeMethods.graphics_session_prepare((graphics_session*)session, call.Stated(dated: false), 1u, seconds: null, &error).Answered(error, subject);
         })).Run();
 
     [Description("Lets native code write into the commands of a stream, which holds what the call retains and opens further buffers as the work outgrows one")]

@@ -134,7 +134,7 @@ public static unsafe class ClippingPlanes {
                 _ => Fault.Of(RhinoReason.Mismatched, (held.Id, held.ObjectType), index),
             })))
             from owners in cutters.IsEmpty ? IO.pure(Seq<RhinoObject>()) : ObjectTarget.All.Shaped.In(doc)
-            from pieces in Instances.Placed(owners, static piece => piece.Object.Visible ? BlockEntry.Open : BlockEntry.Skip)
+            from pieces in Instances.Placed(owners, static piece => piece.Object.Visible ? BlockEntry.Open : BlockEntry.None)
             let tolerance = doc.ModelAbsoluteTolerance
             from cuts in pieces.MapM(piece => Cut(piece, cutters, tolerance, unclippedFills, scope.Token))
             select cuts.Flatten().Strict()).OnMainThread;

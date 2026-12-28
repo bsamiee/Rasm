@@ -21,12 +21,12 @@ public sealed class UnfoldingTests {
         Point3d[] corners = [.. sheet.Seams.Map(edge => wall.TopologyEdges.EdgeLine(edge)).Filter(static edge => Math.Abs(edge.UnitTangent.Z) > 0.5).Map(static edge => edge.From)
             .Filter(static at => at.X is < 1 or > 9999)];
         Assert.NotEmpty(corners);
-        Assert.All(corners, static at => Assert.Equal((10_000d, 1_000d), (Math.Round(at.X, 2), Math.Round(at.Y, 2))));
+        Assert.All(corners, static at => Assert.Equal((10_000d, 1_000d), (Math.Round(at.X, 2, MidpointRounding.ToEven), Math.Round(at.Y, 2, MidpointRounding.ToEven))));
 
         BoundingBox extent = sheet.Flat.GetBoundingBox(accurate: true);
         using LineCurve drawn = new(new Point3d(extent.Min.X - 1, 1.2, 0), new Point3d(extent.Max.X + 1, 1.2, 0));
         using Shapes<Curve> laid = await RhinoHost.RunAsync(sheet.Curves(ModelGrid.Model, [drawn]));
-        ILookup<double, double> lengths = laid.Values.ToLookup(static curve => Math.Round(curve.GetBoundingBox(accurate: true).Max.Z, 2), static curve => curve.GetLength());
+        ILookup<double, double> lengths = laid.Values.ToLookup(static curve => Math.Round(curve.GetBoundingBox(accurate: true).Max.Z, 2, MidpointRounding.ToEven), static curve => curve.GetLength());
         Assert.Equal(18 * Unit, lengths[1.2 * Unit].Sum(), 0.1);
         Assert.Equal(3 * Unit, lengths[1 * Unit].Sum(), 0.1);
         Assert.Equal(2, lengths.Count);

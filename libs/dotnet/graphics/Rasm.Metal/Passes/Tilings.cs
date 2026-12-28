@@ -1,4 +1,5 @@
 using System.Drawing;
+using System.Runtime.InteropServices;
 using AppKit;
 using CoreGraphics;
 using Foundation;
@@ -77,7 +78,12 @@ internal static class Tilings {
     internal static Fin<Work> Encode(Tiling field, PixelExtent extent)
         => field switch {
             Tiling.Laid laid => Work.Operation(laid, extent, static (held, _, _) => Stated(held), stable: laid.Lead.Motion.IsNone),
-            Tiling.Typeset page => Proportion(page).Map(aspect => Work.Operation((Field: page, Sheet: (Picture)new Picture.Generated(page.Sheet.Extent, page.Sheet), Aspect: aspect), extent, static (held, _, _) => Stated(held.Field, held.Sheet, held.Aspect), stable: page.Lead.Motion.IsNone)),
+            Tiling.Typeset page => (page.Page.FontSpacing
+                ? GlyphFonts.Open(page.Sheet.Fonts.Head, 1).Map(static font => {
+                    using NSFont face = font;
+                    return (float)(face.MaximumAdvancement.Width / (face.Ascender - face.Descender + face.Leading));
+                })
+                : page.Page.Aspect).Map(aspect => Work.Operation((Field: page, Sheet: (Picture)new Picture.Generated(page.Sheet.Extent, page.Sheet), Aspect: aspect), extent, static (held, _, _) => Stated(held.Field, held.Sheet, held.Aspect), stable: page.Lead.Motion.IsNone)),
             Tiling.Glyphs glyphs => Fault.Unless(extent == glyphs.Extent, MetalReason.Mismatch, (extent, glyphs.Extent)).Map(_ => Work.Draw(glyphs, glyphs.Extent, GlyphFonts.Drawn)),
         };
 
@@ -99,12 +105,4 @@ internal static class Tilings {
                 (imaging_glyph_role.picture, page.Input), (imaging_glyph_role.sheet, sheet), (imaging_glyph_role.detail, page.Detail), (imaging_glyph_role.text, page.Letters.Map(static held => held.Places)),
                 .. page.Lead.Guides.Map(static guide => (imaging_glyph_role.guides + (uint)guide.Kind, guide.Source)),
             ]).Following(page.Lead.Motion.IsSome);
-
-    private static Fin<float> Proportion(Tiling.Typeset page)
-        => page.Page.FontSpacing
-            ? GlyphFonts.Open(page.Sheet.Fonts.Head, 1).Map(static font => {
-                using AppKit.NSFont face = font;
-                return (float)(face.MaximumAdvancement.Width / (face.Ascender - face.Descender + face.Leading));
-            })
-            : page.Page.Aspect;
 }

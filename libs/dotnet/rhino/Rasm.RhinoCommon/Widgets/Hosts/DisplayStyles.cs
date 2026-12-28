@@ -10,6 +10,7 @@ using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
+using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.Skia.Media;
@@ -72,7 +73,7 @@ internal sealed class DisplayStyles(DisplayRows rows, DisplayPrograms programs) 
             return style with { Extent = style.Extent || key.Extent };
         });
 
-    internal rhino_range Text(Limit limit) => limit.Refusal.Map(static reason => reason.Message).Map(Text).IfNone(default(rhino_range));
+    internal rhino_range Text(Limit limit) => limit.Refusal.Map(static reason => LocalText.Of(reason.Message).Local).Map(Text).IfNone(default(rhino_range));
 
     internal uint Format(ReadoutFormat format, Option<CultureInfo> language = default)
         => DisplayRows.Intern(_formatted, (Format: format, Language: language.IfNone(_culture)), key => _formats.Add((key.Format switch {

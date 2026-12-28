@@ -23,7 +23,6 @@ using Rasm.RhinoCommon.Documents.States;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Frames;
-using Rasm.RhinoCommon.Render.PostEffects;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.RhinoCommon.Widgets.Callouts;
@@ -204,7 +203,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
     internal static IO<Unit> Drew(RhinoDoc doc, EffectChain stack) => s_arrivals.GetOrCreateValue(doc).Drew(stack);
 
     private static StateReading<PictureReading> Followed(RhinoDoc doc, StateSource<WorkspaceView> view, PictureCache cache) {
-        StateSource<EffectChain> stacks = EffectList.Source<GradeEffect, EffectChain>(doc);
+        StateSource<DocumentGrade> worked = DocumentGrade.Worked(doc);
         StateReading<Option<(Guid Viewport, CameraView Camera)>> live = CameraView.Live(doc, ViewportTarget.Active);
         Atom<long> revisions = Atom(0L);
         Atom<(long Model, long Cameras)> plan = Atom((Model: 0L, Cameras: 0L));
@@ -268,7 +267,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
 
         IO<PictureReading> read =
             from shown in view.Read.Map(static views => views.Head.IfNone(static () => new WorkspaceView()))
-            from stack in stacks.Read.Map(static read => read.Head.IfNone(EffectChain.Empty))
+            from stack in worked.Read.Map(static read => read.Head.Map(static held => held.Stack).IfNone(EffectChain.Empty))
             let displayed = shown.ViewportComparison.IsSome ? stack : shown.DisplayGrade(stack)
             from held in pictures.Held.Map(static last => last.Bind(static answer => answer.Value))
             from local in QueueRun.Capture(doc).Bind(found => found.IsSome ? IO.pure(found) : RenderSession.Latest(document: Some(doc)))
@@ -336,9 +335,9 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
             + RenderEvents.EngineBusy.Signal()
             + (RenderEvents.Finished.In(doc).Signal() + RenderEvents.RhinoSettingsChanged.In(doc).Signal());
         return new StateReading<PictureReading>(cache.Read(read),
-            Source.merge(view.Changed, stacks.Changed, cache.Changed, arrived.Source, live.Changed,
+            Source.merge(worked.Changed, cache.Changed, arrived.Source, live.Changed,
                 model.Feed, cameras.Feed, projections.Feed, styles.Feed, KeptFrames.Changed.Signal().Feed, renderChanged.Feed,
-                RenderJob.Changed.Feed, ViewList.Marks.Choose(serial => Conversions.Present(serial == doc.RuntimeSerialNumber, unit)).Feed));
+                RenderJob.Changed.Feed));
     }
 
     private static HashMap<Key, Transform> Sheeted(RhinoDoc doc, Rectangle3d sheet)

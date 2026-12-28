@@ -68,11 +68,11 @@ public static class StudioRigLights {
     private static (Gel Gel, float Brightness) Seen(RigLight light, float gamma) {
         Vector3 color = light.Color switch {
             Color diffuse => Color4f.ApplyGamma(new Color4f(diffuse), gamma) switch { var linear => new Vector3(linear.R, linear.G, linear.B) },
-            Temperature or ColorFilter => Gamut.StandardRgb.Linear(light.Color.Light) switch { var linear => new Vector3(linear.X, linear.Y, linear.Z) },
+            UnitsNet.Temperature or ColorFilter => Gamut.StandardRgb.Linear(light.Color.Light) switch { var linear => new Vector3(linear.X, linear.Y, linear.Z) },
         };
         return (Gel.Of(color), (float)double.Exp2(light.Stops) * (light.Color is Color ? Vector3.Dot(Gamut.StandardRgb.Luminance, color) : 1f));
     }
 
-    private static Fin<LightColor> Colored(Temperature body, Gel gel, Vector3 light)
+    private static Fin<LightColor> Colored(UnitsNet.Temperature body, Gel gel, Vector3 light)
         => body.Kelvins > 0d && gel.Light == Vector3.One ? Fin.Succ<LightColor>(body) : ColorFilter.Validated(light.X, light.Y, light.Z).Map<LightColor>(static held => held);
 }

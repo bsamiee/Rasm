@@ -219,14 +219,14 @@ internal static unsafe class AccumulatedPicture {
                (history_role.specular_albedo, layer.SpecularAlbedo), (history_role.reflected, layer.Mirrored.Map(static mirrored => mirrored.Light)),
                (history_role.reflections, layer.Mirrored.Bind(static mirrored => mirrored.Distances)), (history_role.roughness, layer.Mirrored.Bind(static mirrored => mirrored.Roughness)),
                .. Moving(layer.Motion),
-           ]).Following(true, ReconstructedPicture.Layer(pass)), extent, destination)
+           ]).Following(follows: true, ReconstructedPicture.Layer(pass)), extent, destination)
            select unit;
 
     internal static IO<Unit> Refined(CommandScope scope, Picture.Reconstructed pass, ViewReconstruction.Refined view, MPSImage moving, MPSImage destination)
         => from extent in IO.lift(destination.Dimensions)
            from recorded in scope.Record(PlannedOperation.Of(nameof(Planners.reconstruction_refinement_plan),
                new reconstruction_refinement { jitter = view.Jitter, frame = view.Frame, samples = view.Samples, settled = view.Settled },
-               refinement_role.picture, [(refinement_role.moving, moving), (refinement_role.light, view.Light)]).Following(true, ReconstructedPicture.Layer(pass)), extent, destination)
+               refinement_role.picture, [(refinement_role.moving, moving), (refinement_role.light, view.Light)]).Following(follows: true, ReconstructedPicture.Layer(pass)), extent, destination)
            select unit;
 
     internal static PlannedOperation Moved(Reprojection.Velocity moved)

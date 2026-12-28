@@ -67,7 +67,7 @@ internal static class Atmospheres {
             time = (float)sky.Time,
             clouds = (effect_cloud_drawing*)Some(sky.Settings.Clouds).Filter(static decks => !decks.IsEmpty).Map(decks => (nint)pins.Of<effect_cloud_drawing>(new[] {
                 sky.Drawing.Parameters(
-                    count: (uint)decks.Count, lamp_count: (uint)sky.Settings.Lamps.Count, frame: unchecked((uint)long.CreateTruncating(double.Round(240d * sky.Time))), interval: (float)interval) with {
+                    count: (uint)decks.Count, lamp_count: (uint)sky.Settings.Lamps.Count, frame: unchecked((uint)long.CreateTruncating(double.Round(240d * sky.Time, MidpointRounding.ToEven))), interval: (float)interval) with {
                     lamps = pins.Of<metal_light>(sky.Settings.Lamps.Map(Upright).ToArray()),
                     decks = pins.Of<effect_cloud_deck>(decks.Map(deck => deck.Parameters(working: Gamut.StandardRgb, pins: pins, paint_look_colors: default, paint_look_glow: default)).ToArray()),
                 },
@@ -105,6 +105,8 @@ internal static class Atmospheres {
 
     [Description("The lamp as a plan reads it in a world with y up")]
     internal static metal_light Upright(EffectLamp lamp) => lamp.Placed(s_upright).Parameters();
+
+    internal static light_mask Upright(LampMask mask) => mask.Placed(s_upright).Parameters();
 
     [Description("The same camera in a world with y up")]
     internal static shading_camera_view Upright(Camera camera) => (camera with { ViewToWorld = camera.ViewToWorld * s_upright }).Metric();

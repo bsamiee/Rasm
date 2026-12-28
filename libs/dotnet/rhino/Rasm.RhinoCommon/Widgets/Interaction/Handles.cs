@@ -315,7 +315,7 @@ public static class Handles {
             Frame = new PartFrame.Model(drag.Motions.Head.Map(static motion => motion.Frame).IfNone(Plane.WorldXY)),
             Motions = drag.Motions,
             Input = new PartInput.Hold(drag),
-            Readout = drag.Motions.Last.Map(static motion => ((Readout)motion.By).Weighted(Font.FontWeight.Semibold) + $" {motion.By.Name}"),
+            Readout = drag.Motions.Last.Map(static motion => ((Readout)motion.By).Weighted(Font.FontWeight.Semibold) + " " + (Readout)motion.By.Name),
         });
 
     public static Handle Point(Bound<Point3d> at, Option<Plane> on = default)

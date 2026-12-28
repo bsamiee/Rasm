@@ -167,7 +167,7 @@ public sealed record GrasshopperDefinition {
            from archive in (wire.Values is { Length: > 0 } ? None : Conversions.Present(wire.Archive?.Data))
                .Traverse(static data => Try.lift(() => (ReadOnlyMemory<byte>)Convert.FromBase64String(data)).Run()).As()
            let solved = new DefinitionResult(toMap(unique), archive, toSeq(wire.Warnings ?? []), toSeq(wire.Errors ?? []),
-               toSeq(timing.IfNone("").Split(',')).Choose(static entry => NameValueWithParametersHeaderValue.TryParse(entry, out NameValueWithParametersHeaderValue? metric)
+               toSeq(Conversions.Unset(timing).Split(',')).Choose(static entry => NameValueWithParametersHeaderValue.TryParse(entry, out NameValueWithParametersHeaderValue? metric)
                    ? toSeq(metric.Parameters).Find(static held => string.Equals(held.Name, "dur", StringComparison.OrdinalIgnoreCase))
                        .Bind(static held => double.TryParse(held.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out double span) && span is >= 0d and < double.PositiveInfinity
                            ? Some(span)

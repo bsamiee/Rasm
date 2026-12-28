@@ -30,7 +30,7 @@ internal sealed record MaterialExpression(Seq<XAttribute> Attributes, Seq<XEleme
         .. s_libraries.SelectMany(static library => library.Elements("nodedef").Select(node => Inherited(library, node))).OrderByDescending(static node => (bool?)node.Attribute("isdefaultversion") ?? true),
     ];
     private static readonly FrozenDictionary<string, XElement> s_named = s_definitions.ToFrozenDictionary(Name, StringComparer.Ordinal);
-    private static readonly ILookup<string, XElement> s_categories = s_definitions.ToLookup(static node => (string?)node.Attribute("node") ?? "", StringComparer.Ordinal);
+    private static readonly ILookup<string, XElement> s_categories = s_definitions.ToLookup(static node => MaterialLibrary.Text(Optional((string?)node.Attribute("node"))), StringComparer.Ordinal);
     private static readonly Seq<XElement> s_graphs = toSeq(s_libraries).Bind(Implementations).Strict();
     private static readonly FrozenDictionary<string, double> s_units = s_standard.Elements("unitdef").SelectMany(static node => node.Elements("unit"))
         .ToFrozenDictionary(Name, static node => (double?)node.Attribute("scale") ?? 1d, StringComparer.Ordinal);
@@ -143,7 +143,7 @@ internal sealed record MaterialExpression(Seq<XAttribute> Attributes, Seq<XEleme
     }
 
     private static MaterialExpression Bound(XElement definition, string name, Seq<(XElement Port, MaterialExpression Value)> inputs) {
-        XElement node = new(Category(Name(definition)).IfNone(""), new XAttribute("name", name), new XAttribute("nodedef", Name(definition)), definition.Elements("output").Single().Attribute("type"),
+        XElement node = new(MaterialLibrary.Text(Category(Name(definition))), new XAttribute("name", name), new XAttribute("nodedef", Name(definition)), definition.Elements("output").Single().Attribute("type"),
             inputs.Map(static row => new XElement("input", row.Port.Attribute("name"), row.Port.Attribute("type"),
                 row.Value.Attributes, row.Port.Attributes().Where(attribute => attribute.Name.LocalName is "unittype" or "unit"
                     && !row.Value.Attributes.Exists(stated => stated.Name == attribute.Name)))));
@@ -204,8 +204,8 @@ internal sealed class MaterialGraph {
         ["acescg"] = ColorEncoding.Linear(Gamut.Acescg), ["lin_ap1"] = ColorEncoding.Linear(Gamut.Acescg), ["lin_ap1_scene"] = ColorEncoding.Linear(Gamut.Acescg),
         ["lin_displayp3"] = ColorEncoding.Linear(Gamut.DisplayP3), ["lin_p3d65_scene"] = ColorEncoding.Linear(Gamut.DisplayP3), ["lin_rec2020_scene"] = ColorEncoding.Linear(Gamut.Rec2020),
         ["srgb_displayp3"] = ColorEncoding.Srgb with { Gamut = Gamut.DisplayP3 }, ["srgb_p3d65_scene"] = ColorEncoding.Srgb with { Gamut = Gamut.DisplayP3 },
-        ["g22_rec709"] = new(Gamut.StandardRgb, new Transfer.Gamma(2.2f)), ["g22_rec709_scene"] = new(Gamut.StandardRgb, new Transfer.Gamma(2.2f)),
-        ["g18_rec709"] = new(Gamut.StandardRgb, new Transfer.Gamma(1.8f)), ["g22_ap1"] = new(Gamut.Acescg, new Transfer.Gamma(2.2f)), ["rec709_display"] = new(Gamut.StandardRgb, Transfer.Gamma.Rec709),
+        ["g22_rec709"] = new(Gamut.StandardRgb, Transfer.Gamma.Of(2.2f).ThrowIfFail()), ["g22_rec709_scene"] = new(Gamut.StandardRgb, Transfer.Gamma.Of(2.2f).ThrowIfFail()),
+        ["g18_rec709"] = new(Gamut.StandardRgb, Transfer.Gamma.Of(1.8f).ThrowIfFail()), ["g22_ap1"] = new(Gamut.Acescg, Transfer.Gamma.Of(2.2f).ThrowIfFail()), ["rec709_display"] = new(Gamut.StandardRgb, Transfer.Gamma.Rec709),
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
     private static readonly FrozenDictionary<string, (ImmutableArray<string> Ports, Operation Apply)> s_operations = new (string Node, ImmutableArray<string> Ports, Operation Apply)[] {

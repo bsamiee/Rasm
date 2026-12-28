@@ -15,6 +15,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Settings;
+using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Notices;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.Viewport;
@@ -57,7 +58,6 @@ internal static class ArchPlacement {
     private static Property<PlacementSession, T> Shaped<T>(Property<ArchState, T> member, Func<PlacementSession, ArchShape, PlacementSession> taking) where T : notnull
         => member.Under<PlacementSession>(static placing => new ArchState(new Arch(placing.Shape, ArchSpan.Unit), [], 1d), (placing, state) => taking(placing, state.Arch.Shape));
 
-    private static readonly Property<PlacementSession, string> s_name = Shaped(ArchParameters.Name, static (placing, named) => placing.Taking(named.Type, Some(named.Rise)));
     private static readonly Property<PlacementSession, ArchCrown> s_crown = Shaped(ArchParameters.Crown, static (placing, crowned) => placing with { Shape = crowned });
     private static readonly Property<PlacementSession, int> s_lobes = Shaped(ArchParameters.Lobes, static (placing, lobed) => placing with { Shape = lobed });
 
@@ -66,7 +66,7 @@ internal static class ArchPlacement {
     };
 
     private static readonly Property<PlacementSession, double> s_rise = new(ArchParameters.Rise.Key, ArchParameters.Rise.Name, static placing => placing.Height) {
-        Help = "Height of the crown over the springing line",
+        Help = "Height of the crown over the feet",
         Domain = static _ => new Domain<double>.Measured(Scale.Length with { Signed = true }),
         Write = Some<Func<PlacementSession, double, Fin<PlacementSession>>>(static (placing, rise) => placing with { Height = Some(rise) }),
     };
@@ -86,7 +86,7 @@ internal static class ArchPlacement {
     private static readonly Seq<(Property<PlacementSession> Value, Func<PlacementSession, bool> Offered)> s_options = [
         (s_family, static _ => true),
         (Type, static _ => true),
-        (s_name, static _ => true),
+        (Shaped(ArchParameters.Name, static (placing, named) => placing.Taking(named.Type, Some(named.Rise))), static _ => true),
         (s_rise, static placing => placing.AtSpan.IsNone && placing.Type.Reach.IsSome),
         (s_crown, static placing => placing.Type.Crowns.Count > 1),
         (s_lobes, static placing => placing.Type.Lobes.IsSome),
@@ -103,14 +103,6 @@ internal static class ArchPlacement {
     private static readonly Property<PlacementSession, ArchRing> s_ring = Property.Of(static (PlacementSession placing) => placing.Ring.Share);
     private static readonly HashSet<Key> s_derivedDimensions = HashSet(
         Property.Of(static (ArchRing ring) => ring.Foot).Key, Property.Of(static (ArchRing ring) => ring.KeyProjection).Key);
-
-    private static readonly Seq<Property<PlacementSession>> s_remembered =
-        Seq<Property<PlacementSession>>(Type, s_crown, s_lobes, s_plane, s_stones,
-            Property.Of(static (PlacementSession placing) => placing.Row.Bays), Property.Of(static (PlacementSession placing) => placing.Row.Piers),
-            Property.Of(static (PlacementSession placing) => placing.StiltRatio), Property.Of(static (PlacementSession placing) => placing.Reach),
-            Property.Of(static (PlacementSession placing) => placing.Ring.Deepest))
-        + Property.Derived<ArchRing>().Filter(static property => !s_derivedDimensions.Contains(property.Key))
-            .Map(static property => property.Under(s_ring.Read, s_ring.Written) with { Key = property.Key.Under(s_ring.Key) });
 
     // --- [PROMPTS]
 
@@ -197,7 +189,7 @@ internal static class ArchPlacement {
         IO<PlacementSession> Reopened() => Current(review).Map(state => stage with { Site = review with { Refusals = [], Snapshot = state } });
         IO<PlacementSession> Edited(Commit<ArchState> change) => review.Source.Write(change).Bind(_ => Reopened());
         Seq<Command<ArchState>> rows = opening ? [] : ArchEditing.RowOptions(doc, review.Source, review.Source.Write);
-        return Prompt.Of("Review the arch or press Enter to place it", Cutting(stage, new WidgetRequest<ArchState>(opening ? ArchWidget.Opening : ArchWidget.Review, review.Source)),
+        return Prompt.Of("Change the arch, or press Enter to place it", Cutting(stage, new WidgetRequest<ArchState>(opening ? ArchWidget.Opening : ArchWidget.Review, review.Source)),
             state => Finished(doc, stage, review.Ground, state.Arch, state.Arch == review.Snapshot.Arch ? review.Refusals : []))
             .Offering(properties, review.Snapshot, Edited, [.. rows], Some(Reopened));
     }
@@ -242,7 +234,7 @@ internal static class ArchPlacement {
 
     private static IO<PlacementSession> FromLine(CommandRun run, PlacementSession stage)
         => from tolerance in IO.lift(() => run.Document.ModelAbsoluteTolerance)
-           from baseline in Prompt.Of("Straight curve for the span", new ObjectRequest(ObjectType.Curve) {
+           from baseline in Prompt.Of("Line from foot to foot", new ObjectRequest(ObjectType.Curve) {
                DeselectAllBeforePostSelect = false, UnselectObjectsOnExit = true,
                Filter = Some<GetObjectGeometryFilter>((found, geometry, _) => found.Attributes.Space is ActiveSpace.ModelSpace
                    && geometry is Curve curve && curve.IsLinear(tolerance)),
@@ -265,12 +257,15 @@ internal static class ArchPlacement {
 
     // --- [COMMAND]
 
-    private static readonly PlacementSession s_first = PlacementSession.First(ArchType.Semicircular);
-
-    public static CommandDefinition Definition { get; } = CommandDefinition.Of(nameof(Arch), s_first, Run,
+    public static CommandDefinition Definition { get; } = CommandDefinition.Of(nameof(Arch), PlacementSession.First(ArchType.Semicircular), Run,
         s_options.Map(static option => option.Value) + ArchEditing.Values.Filter(static value => !s_options.Exists(option => option.Value.Key == value.Key))
             .Map(static value => value.Under<PlacementSession>(static placing => placing.Shown, static (placing, _) => placing)),
-        remembered: Some(s_remembered)) with {
+        remembered: Some(Seq<Property<PlacementSession>>(Type, s_crown, s_lobes, s_plane, s_stones,
+            Property.Of(static (PlacementSession placing) => placing.Row.Bays), Property.Of(static (PlacementSession placing) => placing.Row.Piers),
+            Property.Of(static (PlacementSession placing) => placing.StiltRatio), Property.Of(static (PlacementSession placing) => placing.Reach),
+            Property.Of(static (PlacementSession placing) => placing.Ring.Deepest))
+            + Property.Derived<ArchRing>().Filter(static property => !s_derivedDimensions.Contains(property.Key))
+                .Map(static property => property.Under(s_ring.Read, s_ring.Written) with { Key = property.Key.Under(s_ring.Key) }))) with {
         Presentation = new(nameof(Arch)) { Help = "Draw an arch by its traditional construction, in a wall or free, or edit arches already drawn", Icon = ArchesPlugIn.Icon(nameof(ArchType.Semicircular)) },
     };
 
@@ -283,7 +278,7 @@ internal static class ArchPlacement {
                    ? Conversions.Present<Property<PlacementSession>>(stage.Wall.IsSome, s_opening).ToSeq()
                    : s_options.Filter(option => option.Offered(stage)).Map(static option => option.Value),
                Rewind = static (current, previous) => current with { Site = previous.Site },
-               Undoable = Some<Func<PlacementSession, PlacementSession, bool>>(static (from, next) => from.Site.Map(static site => site.GetType()) != next.Site.Map(static site => site.GetType())),
+               Undoable = Some<Func<PlacementSession, PlacementSession, bool>>(static (prior, next) => prior.Site.Map(static site => site.GetType()) != next.Site.Map(static site => site.GetType())),
                Changed = (stage, change) => Changed(run, stage, change).Map(Step),
            }.Ask(run.Document)
            from done in placed.Site.Bind(static site => site is PlacementSite.Placed held ? Some(held) : None).Match(
@@ -292,7 +287,7 @@ internal static class ArchPlacement {
            select done;
 
     private static IO<Unit> Added(CommandRun run, PlacementSession stage, PlacementSite.Placed placed)
-        => from added in run.Commit($"{placed.Arch.Shape.Type.Title} arch",
+        => from added in run.Commit(LocalText.Of("{0} arch", LocalText.Of(placed.Arch.Shape.Type.Title).Local).Local,
                from wall in stage.Cut.Traverse(held => WallAt(run.Document, held.Revision)).As()
                from id in ArchObjects.Definition.Add(run.Document, placed.Arch with { Wall = None })
                from opened in wall.Map(found => WallOpening.Open(run.Document, found.Id, [id])).IfNone(unitIO)
@@ -300,7 +295,8 @@ internal static class ArchPlacement {
                select unit)
            let format = RhinoQuantities.Of(run.Document)
            let final = new ArchState(placed.Arch, [], stage.Metres)
-           from said in Notice.Tell($"{final.Title} · {ArchParameters.Span.Said(final, format)} · {ArchParameters.Rise.Said(final, format)}")
+           from said in Notice.Tell(LocalText.Of("{0} · Span {1} · Rise {2}", final.Title,
+               format.Write(Scale.Length.Notation, final.Span * stage.Metres), format.Write(Scale.Length.Notation, double.Abs(final.Rise) * stage.Metres)).Local)
            from told in placed.Refusals.IterM(refusal => Notice.Tell(refusal.Written(format)))
            select unit;
 }

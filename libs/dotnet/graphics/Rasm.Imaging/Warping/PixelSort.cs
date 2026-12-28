@@ -54,8 +54,6 @@ public closed record SortOrder {
 
         [Description("Time over which runs give way to those of a new picture, through a cut as well, and the time since the frame before")]
         public Option<(NodaTime.Duration Time, NodaTime.Duration Interval)> Hold { get; init; }
-
-        internal bool Remembers => Margin > 0f || Hold.IsSome;
     }
 
     public sealed record Keyed : SortOrder {

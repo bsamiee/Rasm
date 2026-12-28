@@ -21,9 +21,7 @@ using Rasm.RhinoCommon.UI.Views;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
-using Rasm.Skia;
 using Rasm.Skia.Controls.Forms;
-using Rasm.Skia.Styling;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.Render;
@@ -148,6 +146,16 @@ internal static class Placement {
 
     internal static Seq<Group<StudioState>> Groups { get; } = [
         new Group<StudioState>(
+            StudioTools.Note(nameof(StudioState.Stretched), static state => Some(LocalText.Write(
+                "{count, plural, one {One wall was} other {{count, number} walls were}} cut where Material Studio was not running, and the pattern is stretched over the new faces.", ("count", state.Stretched.Count)))),
+            Row.Run<StudioState>("Lay the New Faces", static state => UnfoldedPlacement.Renew(state.Document, "Lay the New Faces", state.Stretched).Map(static _ => unit)) with {
+                Help = "The pattern runs on from the faces that stand, and those keep theirs.",
+                Emphasis = Emphasis.Primary,
+            },
+            Row.Run<StudioState>("Select These Walls", static state => new MaterialTarget.Surfaces(state.Stretched.Map(SurfaceTarget.Whole).Strict()).Select(state.Document).Map(static _ => unit))) {
+            Name = "Cut elsewhere", Shown = static state => !state.Stretched.IsEmpty,
+        },
+        new Group<StudioState>(
             Row.Run<StudioState>("Set Out on the Selection", static state => Read(state)
                 .Bind(found => IO.lift(found.ToFin(Fault.Of(RhinoReason.Unsupported, nameof(WallFace)))))
                 .Bind(held => state.Bring(bench => bench with { SettingOut = Some(held) }))) with {
@@ -156,9 +164,7 @@ internal static class Placement {
                 Emphasis = Emphasis.Primary,
             },
             s_along, s_up, s_return, s_bed,
-            Row.Show<StudioState>("Cuts", static state => new View.Text(state.Bench.SettingOut.Map(held => Counted(state, held)).IfNone("")) { Role = TypeRole.Note }) with {
-                Shown = static state => state.Bench.SettingOut.IsSome,
-            },
+            StudioTools.Note("Cuts", static state => state.Bench.SettingOut.Map(held => Counted(state, held))),
             Row.Each<StudioState, (string Name, double Along, double Narrowest, int Bought)>("Starts", static state => state.Bench.SettingOut.Bind(static held => held.Counted).Map(static count => count.Starts)) with {
                 Ordered = false,
                 Removable = false,
@@ -205,7 +211,7 @@ internal static class Placement {
                 Shown = static state => state.HasMaps && new MappedPlacement(state.Bench.Shape).IsMeasured,
             },
             Row.Run<StudioState>("Pick a Face", static state => Picked(state, face: true)),
-            Row.Run<StudioState>("Pick an Object", static state => Picked(state, face: false))) { Name = "Place by picking" },
+            Row.Run<StudioState>("Pick an Object", static state => Picked(state, face: false))) { Name = "Place by picking", Shown = static state => state.Appearance.IsSome },
         new Group<StudioState>(
             Row.Of(static (StudioState state) => state.Bench.ReplacesFaces) with {
                 Name = "Replace per-face materials",
@@ -228,7 +234,7 @@ internal static class Placement {
             },
             Row.Run<StudioState>("Texture Mapping in Rhino", static state => new HostPanel(Rhino.UI.PanelIds.ObjectProperties).Show(state.Document)) with {
                 Shown = static state => !state.Selected.IsEmpty,
-            }) { Name = "Elsewhere" },
+            }) { Name = "Elsewhere", Shown = static state => state.Appearance.IsSome },
     ];
 
     // --- [HANDLES]

@@ -1,5 +1,8 @@
 using System.Collections.Generic;
+using System.ComponentModel;
+using System.Globalization;
 using System.Numerics;
+using System.Text.RegularExpressions;
 using CommunityToolkit.HighPerformance;
 using Rasm.Editing.Values;
 using Rasm.Geometry.Curves;
@@ -20,7 +23,7 @@ namespace Rasm.Imaging.Files;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public static class SvgFile {
+public static partial class SvgFile {
     private sealed class Assets : ISvgAssetLoader {
         public bool EnableSvgFonts => true;
 
@@ -84,13 +87,25 @@ public static class SvgFile {
             from outlined in text.Fold(IO.pure(unit), static (_, live) => IO.fail<Unit>(Fault.Of(ImagingReason.Unsupported, live)))
             from picture in IO.lift(() => Optional(scene.CreateModel()).ToFin(Fault.Of(ImagingReason.Unreadable, name)))
             let user = UnitsNet.Length.FromInches(QuantityValue.FromTerms(1, document.Ppi))
-            from drawn in Drawn(picture, user)
+            let names = toSeq(scene.Traverse()).Choose(static node => Optional(node.ElementAddressKey).Bind(key => Named(node.Element).Map(name => (Key: key, Name: name))))
+                .DistinctBy(static row => row.Key).ToFrozenDictionary(static row => row.Key, static row => row.Name, StringComparer.Ordinal)
+            from drawn in Drawn(picture, user, names)
             select drawn with { Unit = Some(user) })
             | @catch(PictureFile.Thrown, error => IO.fail<VectorDrawing>(Fault.Of(ImagingReason.Unreadable, name, inner: error)));
 
+    [Description("Label a drawing program gives a layer or an object, else its id, whose letters that no id takes stand as _x2C_ in it")]
+    private static Option<string> Named(SvgElement? element)
+        => Optional(element).Filter(static held => held is not SvgDocument).Bind(static held =>
+            toSeq(held.CustomAttributes).Find(static row => row.Key.EndsWith(":label", StringComparison.Ordinal)).Map(static row => row.Value)
+                || Optional(held.ID).Map(static id => Escaped.Replace(id, static match => char.ConvertFromUtf32(int.Parse(match.Groups[1].ValueSpan, NumberStyles.HexNumber, CultureInfo.InvariantCulture))).Replace('_', ' ')))
+            .Map(static name => name.Trim()).Filter(static name => name.Length > 0) || Optional(element?.Parent).Bind(Named);
+
+    [GeneratedRegex("_x([0-9A-Fa-f]{2,5})_", RegexOptions.CultureInvariant)]
+    private static partial Regex Escaped { get; }
+
     // --- [LAYERS]
 
-    private static IO<VectorDrawing> Drawn(SKPicture picture, UnitsNet.Length unit)
+    private static IO<VectorDrawing> Drawn(SKPicture picture, UnitsNet.Length unit, FrozenDictionary<string, string> names)
         => toSeq(picture.Commands ?? []).FoldM(Seq(Saved()), (layers, command) => command switch {
             SaveCanvasCommand => IO.pure(Saved().Cons(layers)),
             RestoreCanvasCommand => IO.pure(Closed(layers, layers.TakeWhile(static layer => !layer.Saved).Count + 1)),
@@ -99,9 +114,11 @@ public static class SvgFile {
             ClipPathCanvasCommand { ClipPath: { } clip, Operation: SKClipOperation.Intersect } => IO.pure(Layer.Masked(new VectorMask(Covered(clip))).Cons(layers)),
             ClipRectCanvasCommand { Rect: var frame, Operation: SKClipOperation.Intersect } => IO.pure(Layer.Masked(VectorMask.Clip(new VectorPath(Framed(frame)))).Cons(layers)),
             SaveLayerCanvasCommand { Paint: var paint } => IO.lift(Composited(paint ?? new SKPaint())).Map(layer => layer.Cons(layers)),
-            DrawPathCanvasCommand { Path: { } path, Paint: { } paint } => Inked(path, paint, unit).Map(shape => Added(layers, shape)),
+            DrawPathCanvasCommand { Path: { } path, Paint: { } paint, SourceElementAddress: var address } => Inked(path, paint, unit).Map(shape => Added(layers, shape with {
+                Name = address is not null && names.TryGetValue(address, out string? name) ? Some(name) : None,
+            })),
             DrawImageCanvasCommand { Image.Data: { } data } image => Pictured(data, image).Map(shape => Added(layers, shape)),
-            DrawPictureCanvasCommand { Picture: { } inner } => Drawn(inner, unit).Map(group => Added(layers, group)),
+            DrawPictureCanvasCommand { Picture: { } inner } => Drawn(inner, unit, names).Map(group => Added(layers, group)),
             _ => IO.fail<Seq<Layer>>(Fault.Of(ImagingReason.Unsupported, (command.GetType(), command.SourceElementTypeName, command.SourceElementId))),
         })
             .Map<VectorDrawing>(static layers => new VectorDrawing.Group(Closed(layers, layers.Count - 1)[0].Drawn));
@@ -188,7 +205,7 @@ public static class SvgFile {
                 new VectorPaint.Radial(Ramped(colors, focal.ColorPos, focal.ColorSpace), At(focal.End), focal.EndRadius) {
                     FocalPoint = At(focal.Start), FocalRadius = focal.StartRadius, Wrap = Wrapped(focal.Mode), Transform = Affine(focal.LocalMatrix), Tint = tint,
                 }),
-            PictureShader { Src: { } source, Tile: var tile } repeated => Drawn(source, unit).Map<VectorPaint>(cell =>
+            PictureShader { Src: { } source, Tile: var tile } repeated => Drawn(source, unit, FrozenDictionary<string, string>.Empty).Map<VectorPaint>(cell =>
                 new VectorPaint.Pattern(cell with { Mask = VectorMask.Clip(new VectorPath(Framed(tile))) }, tile.Width, new Complex(0d, tile.Height)) {
                     Transform = Affine(repeated.LocalMatrix), Tint = tint,
                 }),

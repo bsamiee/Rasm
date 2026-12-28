@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Globalization;
 using System.Text.Json.Serialization;
 using Darkroom.Grading;
 using Darkroom.Output;
@@ -21,6 +20,7 @@ using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Storage.Digests;
 using Rasm.Storage.Files;
 using Rasm.Storage.Serialization;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -132,13 +132,13 @@ internal sealed record ViewList(Seq<QueuedRender> Entries, OutputCapture Output)
 
     public ViewList Inserted(Guid after, params Seq<QueuedRender> copies)
         => Entries.Find(entry => entry.Id == after).Map(source => {
-            Seq<QueuedRender> added = copies.Fold(Seq<QueuedRender>(), (held, copy) => held.Add(copy with { Id = Guid.CreateVersion7(), Name = Some(Unused(copy.Label, source.Label, Entries + held)) }));
+            Seq<QueuedRender> added = copies.Fold(Seq<QueuedRender>(), (held, copy) => held.Add(copy with {
+                Id = Guid.CreateVersion7(),
+                Name = Some(copy.Label.Unused(
+                label => (Entries + held).Exists(other => string.Equals(other.Label, label, StringComparison.OrdinalIgnoreCase)), source.Label))
+            }));
             return this with { Entries = Entries.Bind(held => held.Id == after ? held.Cons(added) : Seq(held)).Strict() };
         }).IfNone(this);
-
-    private static string Unused(string wished, string basis, Seq<QueuedRender> taken)
-        => Enumerable.InfiniteSequence(2, 1).Select(number => string.Create(CultureInfo.InvariantCulture, $"{basis} {number}")).Prepend(wished)
-            .First(label => !taken.Exists(other => string.Equals(other.Label, label, StringComparison.OrdinalIgnoreCase)));
 
     public ViewList Replaced(QueuedRender entry)
         => this with { Entries = Entries.Map(held => held.Id == entry.Id ? entry : held) };
@@ -191,5 +191,11 @@ internal sealed record ViewFrames(HashMap<int, KeptGeneration> Frames) {
     [Description("The look it rendered with, where the view was queued without one")]
     public Option<EncodedBytes> Grade { get; init; }
 
-    internal ViewFrames With(KeptGeneration frame) => this with { Frames = Frames.AddOrUpdate(frame.Moment.To(), frame) };
+    [Description("Why effects were left out of a frame, for each frame that lacks one")]
+    public HashMap<int, Seq<string>> Omissions { get; init; }
+
+    internal ViewFrames With(KeptGeneration frame) => this with { Frames = Frames.AddOrUpdate(frame.Moment.To(), frame), Omissions = Omissions.Remove(frame.Moment.To()) };
+
+    internal ViewFrames Without(SequenceNumber frame, string reason)
+        => this with { Omissions = Omissions.AddOrUpdate(frame.To(), held => held.Add(reason).Distinct().Strict(), [reason]) };
 }

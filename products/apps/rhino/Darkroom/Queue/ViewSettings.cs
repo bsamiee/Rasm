@@ -22,7 +22,9 @@ namespace Darkroom.Queue;
 [Description("What a person sets on a view. The panel asks for one of them at a time, the command and a macro list them all")]
 internal static class ViewSettings {
     internal static Field<QueuedRender, Option<Guid>> Look(LookLibrary looks)
-        => Held("Views.Look", Property.Of(static (QueuedRender entry) => entry.Look), looks.Stacks.Map(static look => look.Id),
+        => Held("Views.Look", Property.Of(static (QueuedRender entry) => entry.Look) with {
+            Write = Some<Func<QueuedRender, Option<Guid>, Fin<QueuedRender>>>(static (entry, look) => entry.Wearing(look)),
+        }, looks.Stacks.Map(static look => look.Id),
             id => looks.FindStack(id).Map(static look => look.DisplayName(LocalText.Culture)), (Document: "Views.DocumentLook", Missing: "Views.UnavailableLook"));
 
     internal static Field<QueuedRender, Option<Guid>> Environment(Seq<RenderContent> environments)
@@ -81,7 +83,15 @@ internal static class ViewSettings {
         (Row.Of<(QueuedRender Entry, CameraView Camera), CameraMeasure>("Framing", static held => Some(Measured(held)),
             static (held, measure) => measure.Of(held.Camera).ToFin(Fault.Of(RhinoReason.Unsupported, measure)).Bind(value => Framed(held, new CameraFraming(measure, value))),
             static held => new Domain<CameraMeasure>.Offered(Measures(held.Camera))) with {
-            Face = static (_, measure) => new Item<CameraMeasure>(Wording.Write(LocalText.Culture, Word(measure))),
+            Face = static (_, measure) => new Item<CameraMeasure>(Wording.Write(LocalText.Culture, measure switch {
+                CameraMeasure.FieldOfView { Axis: CameraMeasureAxis.Horizontal } => "Camera.HorizontalAngle",
+                CameraMeasure.FieldOfView { Axis: CameraMeasureAxis.Vertical } => "Camera.VerticalAngle",
+                CameraMeasure.FieldOfView => "Camera.DiagonalAngle",
+                CameraMeasure.Extent { Axis: CameraMeasureAxis.Horizontal } => "Camera.HorizontalExtent",
+                CameraMeasure.Extent { Axis: CameraMeasureAxis.Vertical } => "Camera.VerticalExtent",
+                CameraMeasure.Extent => "Camera.DiagonalExtent",
+                CameraMeasure.FocalLength => "Camera.FocalLength",
+            })),
         }).Styled(control: ControlKind.Menu),
         Row.Of<(QueuedRender Entry, CameraView Camera), double>("Framing Value", static held => Measured(held).Of(held.Camera),
             static (held, value) => Framed(held, new CameraFraming(Measured(held), value)),
@@ -105,17 +115,6 @@ internal static class ViewSettings {
     }
 
     private static Scale Lengths(LengthUnit unit) => new Scale(new Notation.Number { Suffix = $" {unit.DisplaySymbol}" }).Above(new Limit(0d) { Excluded = true });
-
-    private static string Word(CameraMeasure measure)
-        => measure switch {
-            CameraMeasure.FieldOfView { Axis: CameraMeasureAxis.Horizontal } => "Camera.HorizontalAngle",
-            CameraMeasure.FieldOfView { Axis: CameraMeasureAxis.Vertical } => "Camera.VerticalAngle",
-            CameraMeasure.FieldOfView => "Camera.DiagonalAngle",
-            CameraMeasure.Extent { Axis: CameraMeasureAxis.Horizontal } => "Camera.HorizontalExtent",
-            CameraMeasure.Extent { Axis: CameraMeasureAxis.Vertical } => "Camera.VerticalExtent",
-            CameraMeasure.Extent => "Camera.DiagonalExtent",
-            CameraMeasure.FocalLength => "Camera.FocalLength",
-        };
 
     // --- [FORMATS]
 

@@ -83,10 +83,10 @@ internal static class Construction {
         Option<Line> plumb = aids.Bind(grid => grid.Lattice(arch.Span.Frame.YAxis));
         Scalar free = Scalar.Held(KeyModifiers.Option).Max(increments.Enabled || plumb.IsSome ? 0d : 1d - Scalar.Held(KeyModifiers.Shift));
         Readout mode = plumb.Map(line => Readout.Of($"Grid {Readout.Length(line.Length)}")).IfNone(() =>
-            increments.SnapSize is SnapSize.Span ? "Parts of span" : "Document increments");
+            increments.SnapSize is SnapSize.Span ? "Parts of span" : "Steps of the document");
         Readout precision = ((Readout)"Free").Shown(free) + mode.Shown(1d - free);
         Readout follows = state.Held ? proportions + " · " + precision
-            : crown.Grip.Click.IsSome ? proportions + " · Click for profiles" : proportions;
+            : crown.Grip.Click.IsSome ? proportions + " · " + "Click for shapes" : proportions;
         Handle placed = crown.Gripped(grip => grip with { Readout = grip.Readout.Map(readout => profile + readout) })
             .RuledAlong(at => ScalarPoint.On(beside, side * (edge + 29d * unit), at * factor)) with { Follows = follows };
         Option<(Property<ArchState, double> Span, double Anchor)> spanEdit = ArchParameters.Feet.Map(static (end, index) => (end.Span, end.Heading, Anchor: 0.5d * index))
@@ -145,7 +145,7 @@ internal static class Construction {
             Seq<Graduation> ticks = lattice.Map(line => {
                 double step = line.Length * double.Abs(pace);
                 double reach = 2d * (extent + top);
-                return step > 0d && step <= reach ? ArchSnap.Dyadic(step, 0, double.ILogB(reach) - double.ILogB(step))
+                return step > 0d && step <= reach ? Graduation.Dyadic(step, 0, double.ILogB(reach) - double.ILogB(step), Scale.Length.Notation)
                     .Filter(tick => tick.Step <= reach) : [];
             }).IfNone(divisions);
             return new(track, ticks) {
@@ -204,7 +204,8 @@ internal static class Construction {
             Point3d right = arch.Facing.PointAt(0.62d * span, height);
             Point3d apex = next.Top;
             Scalar caught = rise.Is(signed);
-            Readout difference = current == mark.At ? mark.Title : (current > mark.At ? "Down " : "Up ") + Readout.Length(double.Abs(current - mark.At));
+            Readout moved = Readout.Length(double.Abs(current - mark.At));
+            Readout difference = current == mark.At ? mark.Title : current > mark.At ? Readout.Of($"Down {moved}") : Readout.Of($"Up {moved}");
             WidgetPart target = new(new Primitive.Label(mark.Title, Point3d.Origin) {
                 Places = [
                     new LabelPlace(new Vector2d(-8d, 0d)) { Horizontal = TextHorizontalAlignment.Right },

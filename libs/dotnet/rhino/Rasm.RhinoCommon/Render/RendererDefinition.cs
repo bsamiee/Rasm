@@ -97,7 +97,7 @@ public sealed class RenderBody {
     public Guid? InitialChannelToDisplay => _definition.Engine.InitialChannel.Map(static channel => channel.Id).ToNullable();
 
     public string CustomChannelName(Guid id)
-        => toSeq(_definition.Engine.RenderChannels.OfType<RenderChannel.Custom>()).Find(channel => channel.Id == id).Map(static channel => LocalText.Of(channel.Name).Local).IfNone("");
+        => Conversions.Unset(toSeq(_definition.Engine.RenderChannels.OfType<RenderChannel.Custom>()).Find(channel => channel.Id == id).Map(static channel => LocalText.Of(channel.Name).Local));
 
     // --- [CONTENT]
 

@@ -103,7 +103,7 @@ public sealed record MaterialExr : MaterialFormat {
             .. pitch.Map(static length => (PitchAttribute, ((double)length.Meters).ToString("R", CultureInfo.InvariantCulture))).ToSeq(),
             .. placement switch {
                 MapPlacement.Tile { Edges: var edges } => Edges(edges),
-                MapPlacement.Unwrapped { Edges: var edges, UvMap: var map } => Edges(edges).Add((UvAttribute, map.IfNone(""))),
+                MapPlacement.Unwrapped { Edges: var edges, UvMap: var map } => Edges(edges).Add((UvAttribute, MaterialLibrary.Text(map))),
                 MapPlacement.Constant => Seq<(string, string)>(),
             },
         ];

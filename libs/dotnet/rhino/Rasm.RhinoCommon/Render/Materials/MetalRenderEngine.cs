@@ -83,8 +83,8 @@ internal sealed class ModelScene {
     private readonly Tolerances _tolerances;
     private readonly double _meters;
     private readonly Point3d _origin;
-    private readonly Ref<HashMap<Guid, Owned<Shape>>> _shapes = Ref(HashMap<Guid, Owned<Shape>>());
-    private readonly Ref<Option<Owned<Sky>>> _sky = Ref(Option<Owned<Sky>>.None);
+    private readonly LanguageExt.Ref<HashMap<Guid, Owned<Shape>>> _shapes = Ref(HashMap<Guid, Owned<Shape>>());
+    private readonly LanguageExt.Ref<Option<Owned<Sky>>> _sky = Ref(Option<Owned<Sky>>.None);
     private readonly Atom<HashMap<uint, Cover>> _read = Atom(HashMap<uint, Cover>());
     private readonly Atom<Stated> _stated;
     private readonly Atom<Model> _model;
@@ -136,7 +136,7 @@ internal sealed class ModelScene {
             Target = pass.Camera.Target - (Vector3d)_origin,
         }).Imaging)
            from extent in IO.lift(PixelExtent.Validated(pass.Area.Width, pass.Area.Height))
-           from drawn in _scenes.Follow(this, scene with { Cameras = [camera with { Focus = None }] }, extent, sampling: _sampling, steps: 1)
+           from drawn in _scenes.Follow(this, scene with { Cameras = [camera] }, extent, sampling: _sampling, steps: 1)
            from frame in use(IO.lift(drawn.ToFin(Errors.Cancelled)))
            from copied in frame.CopyTo(pixels)
            select frame.Samples;

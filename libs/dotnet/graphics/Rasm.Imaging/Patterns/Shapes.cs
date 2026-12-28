@@ -213,7 +213,7 @@ public sealed record ShapeStyle(Unicolour Outline, bool Inverted) {
     [Description("Colors by the distance from the shape: its fill inside, the outline over that between its two sides, and nothing past both")]
     private Response<Vector4> Edge(Vector4 fill, Vector4 ink) {
         const int Steps = 8;
-        float band = float.Max(Feather.Share, 0x1p - 16f);
+        float band = float.Max(Feather.Share, float.ScaleB(1f, -16));
         (float near, float far) = (OutlineOffset.Share, OutlineOffset.Share + OutlineWidth.Share);
         Seq<float> bends = toSeq(new[] { 0f, near, far }.SelectMany(edge => new[] { edge - band / 2f, edge + band / 2f }).Order()).Strict();
         return new((bends.Zip(bends.Tail).Bind(static span => toSeq(Range(0, Steps)).Map(step => float.Lerp(span.First, span.Second, (float)step / Steps))) + Seq(bends[^1]))

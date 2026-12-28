@@ -52,6 +52,12 @@ public closed class KernelRows(int count, int stride) : KernelResource {
         public long Offset { get; } = offset;
     }
 
+    [Description("Rows known by a key and opened as they are drawn, in the way of KernelVolume.Deferred")]
+    public sealed class Deferred(UInt128 key, int count, int stride, IO<IGpuResource> opened) : KernelRows(count, stride) {
+        public UInt128 Key { get; } = key;
+        public IO<IGpuResource> Opened { get; } = opened;
+    }
+
     public static KernelRows Of<T>(params ReadOnlySpan<T> rows) where T : unmanaged => new Stated(new(MemoryMarshal.AsBytes(rows).ToArray(), []), Unsafe.SizeOf<T>());
 
     [Description("Rows whose texture fields come from the function each is handed, as for a record")]

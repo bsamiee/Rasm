@@ -57,7 +57,7 @@ public sealed record MaterialX : MaterialFormat {
     public override IO<Seq<MaterialImport>> Read(string path)
         => from source in IO.liftAsync(env => File.ReadAllTextAsync(path, env.Token))
            from graph in IO.lift(() => XDocument.Parse(source)).MapFail(error => Fault.Wrap(error, ImagingReason.Unreadable, path))
-           from read in Read(graph, file => PictureFile.Read(Path.GetFullPath(file, Path.GetDirectoryName(Path.GetFullPath(path)) ?? ""), values: true))
+           from read in Read(graph, file => PictureFile.Read(Path.GetFullPath(Path.Combine(path, "..", file)), values: true))
            select read;
 
     [Description("Materials of a document held in memory, whose pictures the caller opens by the names it gives them")]
@@ -156,8 +156,8 @@ public sealed record MaterialX : MaterialFormat {
             LaneRange light = maps.Range(MaterialProperty.Emission);
             Folding folding = new(parts && (maps.Mixed || (tinted && maps.Reaches(MaterialProperty.Conductor, 3))),
                 merged, textures.Joins, Some(light.Most.W).Filter(_ => !strength && light.Varies(3)));
-            Seq<(MaterialProperty Property, Seq<MaterialProperty> Reads)> measured = toSeq(folding.Joined ? s_joined : s_apart).Filter(fold => fold.Value.Exists(maps.Matters)).Map(static fold => (fold.Key, fold.Value))
-                + folding.White.Map(static _ => (MaterialProperty.Emission, Seq<MaterialProperty>())).ToSeq();
+            Seq<(MaterialProperty Property, Seq<MaterialProperty> Reads)> measured = toSeq(folding.Joined ? s_joined : s_apart).Filter(fold => fold.Value.Exists(maps.Matters)).Map(static fold => (Property: fold.Key, Reads: fold.Value))
+                + folding.White.Map(static _ => (Property: MaterialProperty.Emission, Reads: Seq<MaterialProperty>())).ToSeq();
             return new Composition(maps, textures, stem, folding, measured.ToFrozenDictionary(static fold => fold.Property,
                 fold => maps.Range(fold.Property, fold.Reads, (texel, _) => folding.Folded(texel).Values(fold.Property))));
         }
@@ -253,18 +253,6 @@ public sealed record MaterialX : MaterialFormat {
 
         private static Seq<(string Port, MaterialExpression Value)> Given(string port, Option<MaterialExpression> value) => value.Map(held => (port, held)).ToSeq();
 
-        private Seq<(string Port, MaterialExpression Value)> Common => [
-            .. toSeq(MaterialListing.Current.Channels).Filter(static channel => channel.Property is not (MaterialProperty.GeometryThinWalled or MaterialProperty.SubsurfaceRadius))
-                .Bind(channel => channel.Inputs.Map((name, index) => Given(name, index is 0 && channel.Lanes >= 3 ? Triple(channel.Property)
-                    : Scalar(channel.Property, index * 3).Map(value => channel.Unit is parameter_unit.meter ? value.Distance() : value))).Flatten()),
-            .. Given("transmission_scatter", Triple(MaterialProperty.Scattering)), .. Dispersion, .. Radius, .. Direction(MaterialProperty.CoatAnisotropy, "coat"),
-        ];
-
-        private Seq<(string Port, MaterialExpression Value)> Dispersion
-            => (Found(MaterialProperty.Dispersion).Map(static signal => (Scale: Component(signal), Most: signal.Range.High))
-                || Constant(MaterialProperty.Dispersion).Filter(static amount => amount > 0f).Map(static amount => (Scale: Value(1f), Most: amount)))
-                .Map(static spread => Seq(("transmission_dispersion_scale", spread.Scale), ("transmission_dispersion_abbe_number", Value(1f / spread.Most)))).ToSeq().Flatten();
-
         private Seq<(string Port, MaterialExpression Value)> Radius {
             get {
                 Vector3 reach = Range(MaterialProperty.SubsurfaceRadius).Most.AsVector3();
@@ -306,7 +294,16 @@ public sealed record MaterialX : MaterialFormat {
 
         internal XDocument Document {
             get {
-                Seq<(string Port, MaterialExpression Value)> common = Common;
+                Seq<(string Port, MaterialExpression Value)> common = [
+                    .. toSeq(MaterialListing.Current.Channels).Filter(static channel => channel.Property is not (MaterialProperty.GeometryThinWalled or MaterialProperty.SubsurfaceRadius))
+                        .Bind(channel => channel.Inputs.Map((name, index) => Given(name, index is 0 && channel.Lanes >= 3 ? Triple(channel.Property)
+                            : Scalar(channel.Property, index * 3).Map(value => channel.Unit is parameter_unit.meter ? value.Distance() : value))).Flatten()),
+                    .. Given("transmission_scatter", Triple(MaterialProperty.Scattering)),
+                    .. (Found(MaterialProperty.Dispersion).Map(static signal => (Scale: Component(signal), Most: signal.Range.High))
+                        || Constant(MaterialProperty.Dispersion).Filter(static amount => amount > 0f).Map(static amount => (Scale: Value(1f), Most: amount)))
+                        .Map(static spread => Seq(("transmission_dispersion_scale", spread.Scale), ("transmission_dispersion_abbe_number", Value(1f / spread.Most)))).ToSeq().Flatten(),
+                    .. Radius, .. Direction(MaterialProperty.CoatAnisotropy, "coat"),
+                ];
                 Option<MaterialExpression> tint = Triple(MaterialProperty.Haze).Filter(static color => color.Constant.Map(static value => value.AsVector3()) != Some(Vector3.One));
                 MaterialExpression surface = Mix("highlight", Scalar(MaterialProperty.Haze, 3), broad => {
                     string lobe = broad ? "haze" : "core";

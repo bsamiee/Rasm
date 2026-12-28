@@ -207,7 +207,7 @@ internal sealed class GraphicDrawing(Func<DisplayImage, IO<Func<DisplayPipeline,
             Extrusion extrusion => Framed(extrusion.GetWireframe, pen, drawn.Width),
             ClippingPlaneSurface clipping => Paint(pipeline => pipeline.DrawClippingPlaneWires(clipping, color)),
             Surface surface => Solid(surface).Bind(brep => Framed(() => brep.GetWireframe(drawn.WireDensity), pen, drawn.Width)),
-            Mesh mesh => Paint(pipeline => pipeline.DrawMeshWires(mesh, color, int.Max(1, (int)float.Round(Pixels(pipeline))))),
+            Mesh mesh => Paint(pipeline => pipeline.DrawMeshWires(mesh, color, int.Max(1, (int)float.Round(Pixels(pipeline), MidpointRounding.ToEven)))),
             SubD subd => Paint(pipeline => {
                 DisplayPen boundary = pipeline.PenOf(pen, drawn.Width);
                 (DisplayPen smooth, DisplayPen crease, DisplayPen nonmanifold) = drawn.Interior.Match(

@@ -70,7 +70,9 @@ internal sealed record SelectedSurface(
 
 internal closed record Subject(Guid Id) {
     internal sealed record Stored(Guid Id) : Subject(Id);
-    internal sealed record Draft(Guid Id, MaterialAppearance Appearance, Option<string> Name) : Subject(Id);
+    internal sealed record Draft(Guid Id, MaterialAppearance Appearance, Option<string> Name) : Subject(Id) {
+        public Option<uint> Hash { get; init; }
+    }
 }
 
 internal sealed record Candidate(Option<Subject> Subject = default) {
@@ -159,7 +161,7 @@ internal sealed record StudioState {
         internal Atom<bool> Visible { get; } = Atom(value: false);
         internal Atom<ViewLine> Line { get; } = Atom(ViewLine.Middle);
 
-        internal HostEvent<Unit> Changes => HostEvent.Of(Bench).Signal() + Edited + MaterialGallery.Changed(doc) + Building.Changed(doc)
+        internal HostEvent<Unit> Changes => HostEvent.Of(Bench).Signal() + Edited + MaterialGallery.Changed(doc) + Building.Changed(doc) + HostEvent.Of(UnfoldedPlacement.Stale(doc).Changed).Signal()
             + s_materials.Changed(doc).Signal() + Viewports.ModeSwitched.In(doc).Signal()
             + HostEvent.Of<ViewEventArgs>(static handler => RhinoView.SetActive += handler, static handler => RhinoView.SetActive -= handler).Signal();
 
@@ -183,8 +185,9 @@ internal sealed record StudioState {
                 from tried in (bench.Hovered || bench.Tried).Traverse(subject => model.Resolved(subject)).As()
                 from gallery in MaterialGallery.Read(doc)
                 from measured in Building.Read(doc)
+                from stretched in UnfoldedPlacement.Stale(doc).Read
                 from realtime in IO.lift(() => doc.Views.ActiveView?.RealtimeDisplayMode is not null)
-                let state = model with { Held = held, Edited = held, Rival = rival, Tried = tried, Gallery = gallery, Measured = measured, Realtime = realtime }
+                let state = model with { Held = held, Edited = held, Rival = rival, Tried = tried, Gallery = gallery, Measured = measured, Stretched = stretched, Realtime = realtime }
                 from reached in Conversions.Present(state.Differs, state).Bind(static shown => shown.Bench.Aimed.Map(static over => over.Target)
                     || shown.Bench.SettingOut.Bind(static held => held.Walls()) || shown.Reach.Target(shown)).Match(
                     Some: Reached, None: static () => IO.pure(Seq<ReachedSurface>()))
@@ -237,6 +240,7 @@ internal sealed record StudioState {
     internal Option<Candidate> Tried { get; private init; }
     internal GalleryContents Gallery { get; private init; } = new();
     internal BuildingReading Measured { get; private init; } = BuildingReading.Empty;
+    internal Seq<Guid> Stretched { get; private init; }
     internal Seq<ReachedSurface> Reached { get; private init; }
     internal bool Realtime { get; private init; }
     public Workbench Bench { get; init; } = new();
@@ -410,9 +414,9 @@ internal sealed record StudioState {
     internal static IO<Unit> Draft(RhinoDoc doc, MaterialAppearance appearance, Option<string> name = default)
         => IO.lift(Guid.NewGuid).Bind(id => Open(doc, new Subject.Draft(id, appearance, name)));
 
-    internal static IO<Unit> Open(RhinoDoc doc, Subject subject)
+    internal static IO<Unit> Open(RhinoDoc doc, Subject subject, Option<string> sought = default)
         => Take(doc, $"Open {(subject is Subject.Draft { Name: var name, Appearance: var appearance } ? name.IfNone(appearance.Title) : "Material")}", subject)
-            >> StudioPanel.Open(doc, StudioTools.Edit);
+            >> StudioPanel.Open(doc, StudioTools.Edit, sought);
 
     // --- [DOCUMENT]
 
@@ -425,8 +429,9 @@ internal sealed record StudioState {
             target.Assign(Document, appearance, placement, candidate.Name).Bind(material => Take(candidate.Title, new Subject.Stored(material.Id)))));
 
     internal Subject Known(Subject subject)
-        => subject is Subject.Draft { Appearance: MaterialFinish finish, Name: var name }
-            ? Materials.Find(entry => name == Some(entry.Name) && entry.Finish == Some(finish)).Map<Subject>(static entry => new Subject.Stored(entry.Id)).IfNone(subject) : subject;
+        => subject is Subject.Draft { Appearance: var appearance, Name: var name, Hash: var hash }
+            ? Materials.Find(entry => name == Some(entry.Name) && (appearance is MaterialFinish finish ? entry.Finish == Some(finish) : hash == Some(entry.Hash)))
+                .Map<Subject>(static entry => new Subject.Stored(entry.Id)).IfNone(subject) : subject;
 
     internal IO<Unit> Keep
         => (from appearance in Held.Wearable(Document)

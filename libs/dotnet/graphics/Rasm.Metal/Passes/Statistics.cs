@@ -287,7 +287,7 @@ internal static class Statistics {
            from subject in sample.Within.Traverse(within => scope.Image(within).Bind(held => PictureOperations.Resized(scope, held, size))).As()
            from tables in Tables(lighting).MapM(table =>
                IO.lift(PixelExtent.Validated(table.Area.Width, table.Area.Height)).Bind(area => scope.Scratch(area)).Map(image => (table.Role, table.Area, Image: (MPSImage)image)))
-           from read in scope.Record(PlannedOperation.Of(nameof(NativeMethods.imaging_lighting_plan), Parameters(lighting, sample.Working) with { region = Region(sample.Region) },
+           from read in scope.Record(PlannedOperation.Of(nameof(NativeMethods.imaging_lighting_plan), _ => Parameters(lighting, sample.Working) with { region = Region(sample.Region) },
                tables.Map(static table => table.Role), [
                    (imaging_light_role.normals, lighting.Normals), (imaging_light_role.depth, lighting.Depth), (imaging_light_role.scene, source),
                    (imaging_light_role.present, lighting.Present), (imaging_light_role.subject, subject.Map(static held => held.Texture)),
@@ -440,7 +440,7 @@ internal static class Statistics {
                 Direction = light.direction, TurnSpread = UnitsNet.Angle.FromRadians((double)light.turn_spread), HeightSpread = UnitsNet.Angle.FromRadians((double)light.height_spread),
                 AngularRadius = UnitsNet.Angle.FromRadians((double)light.angular_radius), SizeSpread = UnitsNet.Angle.FromRadians((double)light.size_spread),
                 Lamp = light.lamp, Surround = light.surround, Key = light.key, Fill = light.fill, Ambient = light.ambient, Rim = light.rim != Vector3.Zero ? Some(light.rim) : None,
-                Temperature = light.temperature > 0f ? Some(new Temperature(light.temperature, light.tint)) : None, ColorGap = light.color_gap,
+                Temperature = light.temperature > 0f ? Some(new Wacton.Unicolour.Temperature(light.temperature, light.tint)) : None, ColorGap = light.color_gap,
                 Ratio = light.ratio, Range = light.range, Exposure = light.exposure, Mean = light.mean, Split = light.split, Backlight = light.backlight, Steepest = light.steepest,
                 Style = light.style switch {
                     imaging_light_style.low_key => LightingStyle.LowKey,

@@ -1,8 +1,8 @@
-using System.Globalization;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using Arches.Placement;
 using Arches.Viewport.Drawing;
+using Arches.Viewport.Inspection;
 using Arches.Walls;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
@@ -16,6 +16,8 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
+using Rasm.RhinoCommon.UI;
+using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Callouts;
 using Rasm.RhinoCommon.Widgets.Drawing;
@@ -78,7 +80,7 @@ internal static class ArchMenu {
             WidgetPart mark = WidgetPart.Plate(top, position, half * 2d) with {
                 Rank = 0,
                 Input = new PartInput.Press(Toggle(state, Some(viewport.Id))) { Key = s_trigger },
-                Tooltip = open ? "Close profile chooser" : "Choose profile",
+                Tooltip = open ? "Close the shapes" : "Choose a shape",
                 Role = WidgetRole.Content,
                 Style = new WidgetStyle {
                     PickboxRadius = 1d, Width = Some<Scalar>(0d), Corners = Corners.Round((float)radius).ThrowIfFail(), Transition = Some(s_choiceMotion),
@@ -108,20 +110,20 @@ internal static class ArchMenu {
 
     private static double WidthOf(SolvedTheme theme, Readout label, WidgetStyle style) => label.Measure(theme, style).Bounds.Width;
 
-    private static Offer Edit(WidgetState<ArchState> state, SolvedTheme theme, WidgetStyle style, double pad, Key key, string label,
-        string help, Func<ArchState, Fin<ArchState>> change, bool stay, Option<string> reason = default) {
+    private static Offer Edit(WidgetState<ArchState> state, SolvedTheme theme, WidgetStyle style, double pad, Key key, Readout label,
+        Readout help, Func<ArchState, Fin<ArchState>> change, bool stay, Option<string> reason = default) {
         Fin<ArchState> Apply(ArchState held) => change(held).Map(next => next with { Menu = stay ? held.Menu : None });
         Fin<Seq<ArchState>> proposal = reason.Match(static error => Error.New(error), () => state.Targets.Traverse(Apply).As());
         Option<Seq<ArchState>> available = proposal.ToOption();
-        return new(Choice(key, 2d * pad + WidthOf(theme, label, style), label, proposal.Match(_ => help, static error => error.Head.Message),
-            available.Map(_ => state.Press(stay ? help : label, Apply)), style), available);
+        return new(Choice(key, 2d * pad + WidthOf(theme, label, style), label, proposal.Match(_ => help, static error => ArchReason.Said(error)),
+            available.Map(_ => state.Press((stay ? help : label).Written(RhinoQuantities.Of(state.Document)), Apply)), style), available);
     }
 
     public static StateEdit Toggle(WidgetState<ArchState> state, Option<Guid> viewport = default) {
         ArchFamily family = state.Value.Type.Family;
         return new((picked, point, admitted) => {
             Option<Guid> asked = admitted || viewport || state.PointerViewport;
-            return state.Press("Profile chooser", held => held with {
+            return state.Press("Shapes", held => held with {
                 Menu = Conversions.Present(!OpenIn(held.Menu, asked), new ProfileMenu(family, asked)),
             }).Ran(picked, point);
         });
@@ -148,11 +150,11 @@ internal static class ArchMenu {
         Vector2d illustration = new(2d * control, control);
         WidgetStyle captionStyle = new() { FontSize = Some<Scalar>(note), Ink = Some<WidgetPaint>(s_quiet), Weight = Font.FontWeight.Normal };
         double footer = note + 2d * gap;
-        double Width(string text) => WidthOf(theme, text, captionStyle);
-        string Caption(ArchState profile) {
-            string rise = $"{state.Units.Format(double.Abs(profile.Rise))} rise";
-            string measures = $"{state.Units.Format(profile.Span)} span · {rise}";
-            return Seq($"{profile.Type.Title} · {measures}", measures, rise).Find(text => Width(text) + 2d * footer <= room).IfNone(profile.Type.Title);
+        double Width(Readout said) => WidthOf(theme, said, captionStyle);
+        Readout Caption(ArchState shown) {
+            Readout rise = Readout.Of($"{Readout.Length(double.Abs(shown.Rise))} rise");
+            Readout measures = Readout.Of($"{Readout.Length(shown.Span)} span · {rise}");
+            return Seq(Readout.Of($"{shown.Type.Title} · {measures}"), measures, rise).Find(said => Width(said) + 2d * footer <= room).IfNone(shown.Type.Title);
         }
 
         Fin<Seq<ArchState>> Proposed(ArchType type) => targets.Traverse(target => Form(target, type).Map(target.With)).As();
@@ -163,9 +165,9 @@ internal static class ArchMenu {
             ArchShape shape = available.Map(static next => next[0].Arch.Shape).IfNone(() => arch.Shape.Taking(type));
             WidgetStyle style = Lettered(selected ? GuideDrawing.Active : s_quiet, size, selected);
             return (Offer: new Offer(Choice(new Key.Named(type.Key).Under(ArchParameters.Type.Key), WidthOf(theme, type.Title, style), type.Title,
-                proposed.Match(_ => type.Help, static error => error.Head.Message),
-                available.Map(_ => state.Press(type.Title, held => Form(held, type).Map(held.With))), style, selected) with {
-                Caption = available.Map<Readout>(next => Caption(next[0])),
+                proposed.Match<Readout>(_ => type.Help, static error => ArchReason.Said(error)),
+                available.Map(_ => state.Press(LocalText.Of(type.Title).Local, held => Form(held, type).Map(held.With))), style, selected) with {
+                Caption = available.Map(next => Caption(next[0])),
             }, available), Artwork: Sketch(shape.Profile.Line.Sampled()));
         }).Strict();
 
@@ -184,9 +186,9 @@ internal static class ArchMenu {
             bool selected = current.Family == family;
             WidgetStyle style = Lettered(selected ? GuideDrawing.Active : s_quiet, note, selected);
             Option<Seq<ArchState>> available = family == current.Type.Family ? Some(targets) : Proposed(family.Types[0]).ToOption();
-            return new Offer(Choice(new Key.Named(family.Key).Under(ArchParameters.Family.Key), 2d * pad + WidthOf(theme, family.Title, style), family.Title, ArchesPlugIn.Listed(family),
+            return new Offer(Choice(new Key.Named(family.Key).Under(ArchParameters.Family.Key), 2d * pad + WidthOf(theme, family.Title, style), family.Title, string.Join(" · ", family.Types.Map(static type => LocalText.Of(type.Title).Local)),
                 state.Press(ArchParameters.Family, _ => family), style, selected) with {
-                Caption = available.Map<Readout>(next => Caption(next[0])),
+                Caption = available.Map(next => Caption(next[0])),
             }, available);
         }).Strict();
         Seq<Offer> options = Options(state, theme, note, pad);
@@ -204,7 +206,7 @@ internal static class ArchMenu {
             StripRow.Illustrated(room, new Vector2d(pad, gap), gap, control, choices.Map(choice => (Previewed(choice.Offer), choice.Artwork))),
             Row(groups), Row(options, s_divider), Row(actions, s_divider),
         ];
-        string caption = Caption(current);
+        Readout caption = Caption(current);
         double content = double.Max(Width(caption) + 2d * pad, rows.Max(static row => row.Width));
         WidgetStyle surface = new() {
             Fill = GuideDrawing.Wash(s_surface, 0.94d, 0.93d),
@@ -222,17 +224,17 @@ internal static class ArchMenu {
     private static Seq<Offer> Options(WidgetState<ArchState> state, SolvedTheme theme, double size, double pad) {
         ArchState current = state.Value;
         WidgetStyle style = Lettered(s_quiet, size, selected: false);
-        Offer OptionAt(Key key, string label, string help, Func<ArchState, Fin<ArchState>> change)
+        Offer OptionAt(Key key, Readout label, Readout help, Func<ArchState, Fin<ArchState>> change)
             => Edit(state, theme, style, pad, key, label, help, change, stay: true);
 
         Seq<Offer> crowns = current.Type.Crowns.Filter(crown => crown != current.Crown).Map(crown => {
             string name = Item.Named(unit, crown).Name;
-            string caption = $"{name} crown";
+            Readout caption = Readout.Of($"{name} crown");
             return OptionAt(new Key.Named(name).Under(ArchParameters.Crown.Key), caption, caption, held => ArchParameters.Crown.Written(held, crown));
         });
 
-        Seq<Offer> Count(Property<ArchState, int> property, string one, string several) {
-            string Caption(int at) => string.Create(CultureInfo.CurrentCulture, $"{at} {(at is 1 ? one : several)}");
+        Seq<Offer> Count(Property<ArchState, int> property, Readout one, Func<Readout, Readout> several) {
+            Readout Caption(int at) => at is 1 ? one : several(ThrustSolutions.Numbered(at));
             int Requested(ArchState held, int value, int direction) => property.Domain(held) is Domain<int>.Measured { Scale.Step: > 0d and var step }
                 ? int.CreateSaturating(value + direction * step) : int.CreateSaturating(value + (double)direction);
             return property.Read(current).ToSeq().Bind(count => {
@@ -243,16 +245,16 @@ internal static class ArchMenu {
                             .Bind(value => property.Written(held, Requested(held, value, direction))));
                 }
 
-                string measuring = Caption(count);
+                Readout measuring = Caption(count);
                 StripTile countLabel = new(WidthOf(theme, measuring, style), measuring) { Style = style with { States = [] } };
                 return Seq(Step(-1, "−"), new Offer(countLabel), Step(1, "+"));
             });
         }
 
         return (crowns
-            + (current.Type.Lobes.IsSome ? Count(ArchParameters.Lobes, "lobe", "lobes") : [])
-            + (current.Arch.Ring.IsSome ? Count(ArchParameters.StoneCount, "stone", "stones") : [])
-            + Count(ArchParameters.Bays, "bay", "bays")).Strict();
+            + (current.Type.Lobes.IsSome ? Count(ArchParameters.Lobes, "1 lobe", static count => Readout.Of($"{count} lobes")) : [])
+            + (current.Arch.Ring.IsSome ? Count(ArchParameters.StoneCount, "1 stone", static count => Readout.Of($"{count} stones")) : [])
+            + Count(ArchParameters.Bays, "1 arch", static count => Readout.Of($"{count} arches"))).Strict();
     }
 
     private static WidgetStyle Lettered(ColorBinding ink, double size, bool selected) {
@@ -270,10 +272,10 @@ internal static class ArchMenu {
         };
     }
 
-    private static StripTile Choice(Key key, double width, string name, string help, Option<StateEdit> edit, WidgetStyle style, bool selected = false)
+    private static StripTile Choice(Key key, double width, Readout name, Readout help, Option<StateEdit> edit, WidgetStyle style, bool selected = false)
         => new(width, name) {
             Input = edit.Match<PartInput>(Some: static run => new PartInput.Press(run), None: static () => new PartInput.Passive()),
-            Help = (Readout)help, Key = key, UnderlineInset = Conversions.Present(selected, 0d),
+            Help = help, Key = key, UnderlineInset = Conversions.Present(selected, 0d),
             Highlight = WidgetStyleSheet.Tint(GuideDrawing.Active, edit.IsSome ? 0.12d : 0.06d),
             Style = style with { Opacity = Conversions.Present<Scalar>(edit.IsNone, 0.48d) },
         };
@@ -304,29 +306,29 @@ internal static class ArchMenu {
             => Edit(state, theme, style, pad, property.Key, name, help, change, stay: false, reason);
 
         bool keep = placed && (cut || state.Targets.Tail.Exists(held => !WallOpening.Cuts.CutBy(state.Document, held.Owner, held.Arch).IsEmpty));
-        Option<string> split = Requires("Every selected arch needs a stone ring");
+        Option<string> split = Requires("Every selected arch needs stones");
         StripTile Move(string name, string help, bool copy) => Action(new Key.Named(name), name, help, None,
             new StateEdit((on, at, viewport) => close.Ran(on, at) >> MainLoop.Post((viewport || current.Menu.Bind(static held => held.Viewport)).Traverse(port =>
                 ArchEditing.Transformed(state.Document, state.Targets.Map(static target => target.Owner).Strict(), current.Arch.Span.Frame, port, name, copy,
                     (transform, shown) => ArchPreview.Transforming(state, transform, shown).In(port))).Map(static _ => unit).As())),
             _ => GuideDrawing.Plan(current.Arch));
         Seq<StripTile> document = !placed ? [] : [
-            Move("Transform", "Move, lift, turn or scale the selected arches at the springing line", copy: false),
-            Move("Copy", "Place a transformed copy and keep the selected arches", copy: true),
+            Move("Transform", "Move, lift, turn or scale the selected arches by their feet", copy: false),
+            Move("Copy", "Move, turn or scale a copy and keep the selected arches", copy: true),
             Action(new Key.Named(WallOpening.Definition.EnglishName), cut ? "Restore wall" : "Cut opening",
                 cut ? "Remove this opening and keep other cuts" : "Cut a wall with this arch", None,
                 Run(WallOpening.For(state.Document, current.Owner, restore: cut)), _ => GuideDrawing.Plan(current.Arch)),
-            Action(new Key.Named(ArchEditing.Stones.EnglishName), keep ? "Copy stones" : "Split stones",
+            Action(new Key.Named(ArchEditing.Stones.EnglishName), keep ? "Copy stones" : "Make stones",
                 keep ? "Make numbered stone solids and keep the arches that cut the wall" : "Make each stone a solid, numbered from the left foot", split,
                 Run(keep ? (Macro.Of(ArchEditing.Stones, MacroStep.Of(ArchEditing.DeleteInput, value: false), MacroStep.Enter) with { Scripted = true })
                     .Run(state.Document, fromMenu: true) : Menu(ArchEditing.Stones)),
                 _ => Monoid.combine(state.Targets.Map(static held => s_numbers.GetValue(held.Arch, Numbered)))),
             current.Arch.Row.Rail.IsSome
-                ? Action(new Key.Named(ArchEditing.Straight), "Straighten row", "Lay the bays on a straight baseline", None,
-                    state.Press("Straighten row", held => held.Arch.Rowed(held.Arch.Row with { Rail = None }).Map(held.With)), static _ => Widget.Empty)
-                : Action(new Key.Named(ArchEditing.AlongCurve), "Along curve", "Set a guide curve for the bays", None,
+                ? Action(new Key.Named(ArchEditing.Straight), "Straighten row", "Stand the arches in a straight line", None,
+                    state.Press(LocalText.Of("Straighten row").Local, held => held.Arch.Rowed(held.Arch.Row with { Rail = None }).Map(held.With)), static _ => Widget.Empty)
+                : Action(new Key.Named(ArchEditing.AlongCurve), "Along curve", "Pick a curve for the arches to stand along", None,
                     Run(Menu(ArchPlacement.Definition, MacroStep.Word(nameof(ArchEditing.Edit)), MacroStep.Word(ArchEditing.AlongCurve))), static _ => Widget.Empty),
-            Action(new Key.Named(nameof(ArchEditing.Edit)), "Edit values", "Enter dimensions, change one arch of a row or set a curve for the bays", None,
+            Action(new Key.Named(nameof(ArchEditing.Edit)), "Edit values", "Type its sizes, change one arch of a row or stand the row along a curve", None,
                 Run(Menu(ArchPlacement.Definition, MacroStep.Word(nameof(ArchEditing.Edit)))), static _ => Widget.Empty),
         ];
         return [
@@ -345,6 +347,6 @@ internal static class ArchMenu {
             FontSize = Some<Scalar>(11d), Inset = new Vector2d(4d, 2d), Reveal = WidgetReveal.Always,
         };
         return new Widget(arch.Stood.Bind(ArchStone.Shown).Map((stone, index) => new WidgetPart(
-            new Primitive.Label((index + 1).ToString(CultureInfo.CurrentCulture), stone.Bay.At(stone.Unit.Middle))) { Style = label, Role = WidgetRole.Measure }).Strict());
+            new Primitive.Label(ThrustSolutions.Numbered(index + 1), stone.Bay.At(stone.Unit.Middle))) { Style = label, Role = WidgetRole.Measure }).Strict());
     }
 }

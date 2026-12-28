@@ -60,7 +60,7 @@ public abstract class DefinedLightManager<TSelf> : LightManagerSupport where TSe
 
     public sealed override string LightDescription(RhinoDoc doc, ref Light light) {
         Guid id = light.Id;
-        return Session.Run(Held(doc, id).Map(static held => Conversions.Unset(held.Map(static engine => engine.Light.Description)))).IfFail("");
+        return Conversions.Unset(Session.Run(Held(doc, id).Map(static held => held.Map(static engine => engine.Light.Description))).ToOption().Flatten());
     }
 
     private static IO<Option<(LightState Light, Option<uint> ObjectSerial)>> Held(RhinoDoc doc, Guid id)

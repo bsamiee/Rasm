@@ -24,7 +24,12 @@ public sealed record CurveBays(Seq<Option<double>> Widths, Seq<double> Piers) {
             [var only] => Fault.Unless(ends.Length > RhinoMath.ZeroTolerance && only.ForAll(width => double.Abs(width - ends.Length) <= width * RhinoMath.SqrtEpsilon),
                 RhinoReason.OutOfRange, ends.Length).Map(_ => Seq(ends)),
             _ when curve.TryGetArc(out Arc circle) => Around(circle),
-            _ => Along(curve),
+            _ => from shared in Sharing > 0
+                     ? Shared((curve.GetLength() - Stated.Sum(static length => length)) / Sharing).Bind(widest => Fitted(curve, widest)) : Fin.Succ(0d)
+                 let steps = Steps(shared)
+                 from stations in Walked(curve, steps, 4d * steps.Count * RhinoMath.SqrtEpsilon)
+                 from opened in Opened(steps, stations.Map(curve.PointAt).Strict())
+                 select opened,
         };
     }
 
@@ -58,14 +63,6 @@ public sealed record CurveBays(Seq<Option<double>> Widths, Seq<double> Piers) {
     }
 
     // --- [CURVES]
-
-    private Fin<Seq<Line>> Along(Curve curve)
-        => from shared in Sharing > 0
-               ? Shared((curve.GetLength() - Stated.Sum(static length => length)) / Sharing).Bind(widest => Fitted(curve, widest)) : Fin.Succ(0d)
-           let steps = Steps(shared)
-           from stations in Walked(curve, steps, 4d * steps.Count * RhinoMath.SqrtEpsilon)
-           from opened in Opened(steps, stations.Map(curve.PointAt).Strict())
-           select opened;
 
     [Description("The width at which the last opening ends where the curve does. Measured along the curve the openings are at their widest, as a chord is shorter than what it cuts off")]
     private Fin<double> Fitted(Curve curve, double widest) {

@@ -199,7 +199,8 @@ internal sealed record Tweens {
             return this with {
                 Transitions = Transitions.Filter((at, _) => at.Path.Head != Some(next.Pane)).AddOrUpdateRange(
                     next.Transiting.Filter(static layout => layout.Style.Motion != MotionLevel.None && (layout.View.Key.IsSome || Chosen(layout)))
-                        .Choose(layout => Placed(prior, next, layout, lists.Find(layout.Path.Init), now).Map(held => ((layout.Path, (AnimatedProperty)AnimatedProperty.Frame), held)))
+                        .Choose(layout => Placed(prior, next, layout, lists.Find(layout.Path.Init), now)
+                            .Map(held => (At: (layout.Path, Property: (AnimatedProperty)AnimatedProperty.Frame), Transition: held)))
                     + next.Transiting.Bind(layout => AnimatedProperty.Stated.Choose(property => Stated(layout, property)))
                     + next.Layout.Bearing(NodeTrait.Realigning).Choose(layout => Stated(layout, AnimatedProperty.Plane))),
                 Leaving = Leaving.Filter((path, _) => path.Head != Some(next.Pane) || prior.Index.ContainsKey(path) == next.Index.ContainsKey(path))

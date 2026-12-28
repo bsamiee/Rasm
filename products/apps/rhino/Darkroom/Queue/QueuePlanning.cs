@@ -157,7 +157,7 @@ internal static class QueuePlanning {
                                           from doc in IO.lift(() => Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(serial), subject: serial)).OnMainThread
                                           from states in Workspace.Of(doc).Read
                                           from state in IO.lift(states.Head.ToFin(Fault.Of(FinishingReason.Missing, serial)))
-                                          from image in QueueSession.RunPicture(state, entry, state.Run.Grade(entry, state.Looks, state.Stack)).Render(size)
+                                          from image in QueueSession.RunPicture(state, entry, state.Run.Grade(entry, state.Looks, state.Grade.Stack)).Render(size)
                                           select image);
         Option<IO<Unit>> show = other.DocumentSerial.Map(QueueRun.ActivateOther);
         return new(new Bound<Seq<OtherRun>>(key, other.Name, Some(Seq(other)), static _ => unitIO),

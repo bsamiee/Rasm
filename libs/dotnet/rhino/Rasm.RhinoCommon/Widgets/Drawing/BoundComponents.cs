@@ -5,6 +5,7 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.UI;
 using Rhino;
 using Wacton.Unicolour;
 
@@ -157,7 +158,7 @@ internal sealed record ComponentSchema<T>(
     private static Fin<T> Picked(Seq<T> items, Seq<double> values) => items.Nearest(values[0]).ToFin(Fault.Of(RhinoReason.OutOfRange, values[0]));
 
     private static (Scale Scale, ReadoutFormat Format) Counted(Bound<T> bound, Seq<T> items)
-        => (Scale.Count.Within(0d, double.Max(0d, items.Count - 1d)), new ReadoutFormat.Named(items.Map(item => bound.Domain.Written(bound.Format, item))));
+        => (Scale.Count.Within(0d, double.Max(0d, items.Count - 1d)), new ReadoutFormat.Named(items.Map(item => LocalText.Of(bound.Domain.Written(bound.Format, item)).Local)));
 
     private static ComponentSchema<TValue> Components<TValue>(Seq<(Scale, ReadoutFormat)> shape, Func<TValue, Seq<double>> split,
         Func<Seq<double>, Fin<TValue>> join) where TValue : notnull

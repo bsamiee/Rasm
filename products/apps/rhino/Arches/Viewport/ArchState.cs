@@ -10,6 +10,7 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
+using Rasm.RhinoCommon.UI;
 using Rhino;
 using Rhino.DocObjects;
 
@@ -53,8 +54,12 @@ internal sealed record ArchState(Arch Arch, Seq<(Key Id, Arch Bay)> Beside, doub
     public ArchFamily Family => Menu.Map(static menu => menu.Family).IfNone(Arch.Shape.Type.Family);
 
     internal static string Titled(ArchShape shape)
-        => toSeq(shape.Named().Filter(static row => row.Name.Source.IsSome).Map(static row => row.Name.Title).Distinct()) is { IsEmpty: false } names
-            ? string.Join(" · ", names) : shape.Type.Title;
+        => toSeq(shape.Named().Filter(static row => row.Name.Source.IsSome).Map(static row => Called(row.Name)).Distinct()) is { IsEmpty: false } names
+            ? string.Join(" · ", names) : LocalText.Of(shape.Type.Title).Local;
+
+    [Description("The name in the letters of Rhino's language, as its builders write it where one is recorded")]
+    internal static string Called(ArchName name)
+        => (LocalText.Culture.TwoLetterISOLanguageName is "fa" ? name.Persian : None).IfNone(() => LocalText.Of(name.Title).Local);
 
     public double Metre => 1d / Metres;
 
@@ -86,7 +91,7 @@ internal sealed record ArchState(Arch Arch, Seq<(Key Id, Arch Bay)> Beside, doub
     public Fin<ArchState> Shaped(ArchShape shape) => Fitted(Arch with { Shape = shape });
 
     public Fin<ArchState> Risen(double rise)
-        => !double.IsFinite(rise) ? Fault.Of(ArchReason.Degenerate, rise) : Reach.IsSome || Arch.Shape.Rise is 0d
+        => !double.IsFinite(rise) ? Fault.Of(MasonryReason.RiseMissing, rise) : Reach.IsSome || Arch.Shape.Rise is 0d
             ? Shaped(Named ? Arch.Shape.Taking(Type, rise / Span) : Arch.Shape.Risen(rise / Span))
             : Arch.Span.Reaching(double.Abs(rise / Arch.Shape.Rise)).Bind(span => Fitted(Arch with { Span = span, Shape = Arch.Shape.Oriented(rise) }));
 

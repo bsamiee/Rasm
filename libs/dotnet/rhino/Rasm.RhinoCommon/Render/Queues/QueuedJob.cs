@@ -111,7 +111,7 @@ internal static class QueueForecast {
             State = item.Status switch {
                 WorkStatus.Completed => new JobState.Finished(item.UpdatedAt),
                 WorkStatus.Cancelled => new JobState.Cancelled(item.UpdatedAt),
-                WorkStatus.DeadLettered => new JobState.Failed(item.UpdatedAt, item.Detail.IfNone("")),
+                WorkStatus.DeadLettered => new JobState.Failed(item.UpdatedAt, Conversions.Unset(item.Detail)),
                 WorkStatus.Leased or WorkStatus.Ready => item.Owner.Filter(_ => Held(item, now)).Match<JobState>(
                     Some: owner => new JobState.Rendering(owner) {
                         Frame = job.Frame,

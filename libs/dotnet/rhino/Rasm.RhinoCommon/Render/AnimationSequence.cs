@@ -255,7 +255,7 @@ public sealed record AnimationSequence(AnimationKind Kind, int Frames) : IDomain
                 (held.CaptureMethod, held.RenderFull, held.RenderPreview) = (
                     Quality is AnimationQuality.Draft ? "preview" : "full", Quality is AnimationQuality.Rendered, Quality is AnimationQuality.RenderedPreview);
                 (held.FolderName, held.FileExtension, held.AnimationName) = Output
-                    .Map(static output => (output.Folder.To(), output.Extension.Map(static held => held.Name).IfNone(""), Path.GetFileNameWithoutExtension(output.To()))).IfNone(("", "", ""));
+                    .Map(static output => (output.Folder.To(), Conversions.Unset(output.Extension.Map(static held => held.Name)), Path.GetFileNameWithoutExtension(output.To()))).IfNone(("", "", ""));
                 (held.CaptureType, held.CameraPathId, held.TargetPathId) = native;
                 (held.CameraPoints, held.TargetPoints) = (System.Array.ConvertAll(frames, static frame => frame.Eye), System.Array.ConvertAll(frames, static frame => frame.Target));
                 Optional(Kind as AnimationKind.Sun).Iter(sun => {

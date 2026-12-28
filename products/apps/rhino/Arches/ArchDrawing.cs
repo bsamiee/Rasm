@@ -21,6 +21,7 @@ using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Notices;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Pages;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -56,8 +57,8 @@ internal static class ArchDrawing {
                from laid in IO.lift(() => Laid(units, scale, arch))
                from earlier in ObjectTarget.UserString(key).In(doc)
                from name in IO.lift(() => LayoutName.Validated(earlier.Choose(mark => Optional(doc.Views.Find(mark.Attributes.ViewportId) as RhinoPageView)).Head
-                   .Map(static page => page.PageName).IfNone(() => ArchEditing.Free(LocalText.Of(ArchState.Titled(arch.Shape)).Local,
-                       taken => doc.Views.GetPageViews().Any(page => StringComparer.OrdinalIgnoreCase.Equals(page.PageName, taken)))))).OnMainThread
+                   .Map(static page => page.PageName).IfNone(() => ArchState.Titled(arch.Shape).Unused(taken =>
+                       doc.Views.GetPageViews().Any(page => StringComparer.OrdinalIgnoreCase.Equals(page.PageName, taken)))))).OnMainThread
                from layer in Layers.Table.Put(doc, LayerName, [])
                from lettering in DimensionStyles.Table.Current(doc)
                let style = new MarkStyle(layer.Id, lettering.Id)
@@ -159,10 +160,10 @@ internal static class ArchDrawing {
             Seq<Seq<string>> rows = arch.Ring.Map(ring => Seq(LocalText.Of("{0} stones, {1} deep into the wall", LocalText.Culture.Figure(ring.Count), units.Format(ring.Depth)).Local)
                     + (ring.Joint > 0d ? Seq(LocalText.Of("Joints of {0}", units.Format(ring.Joint)).Local) : [])).IfNone([])
                 .Add(LocalText.Of(count is 1 ? "One arch" : "{0} arches alike", LocalText.Culture.Figure(count)).Local).Map(static line => Seq(line))
-                + (centers.IsEmpty ? [] : Seq("Center", "Radius", "From the middle", "Above the springing").Map(static heading => LocalText.Of(heading).Local)
+                + (centers.IsEmpty ? [] : Seq("Center", "Radius", "From the middle", "Above the feet").Map(static heading => LocalText.Of(heading).Local)
                     .Cons(centers.Map((center, index) => Seq(Numbered(index), center.Named, Said(double.Abs(center.At.Real)), Said(center.At.Imaginary)))));
             UnitsNet.Length under = box.Bottom - 2 * style.TitleHeight;
-            return new(Labels: (LocalText.Of(ArchState.Titled(arch.Shape)).Local, (box.Left, under), style.TitleHeight, LabelAnchor.Left).Cons(rows.Map((row, line) => row.Zip(Seq(0, 7, 16, 28))
+            return new(Labels: (ArchState.Titled(arch.Shape), (box.Left, under), style.TitleHeight, LabelAnchor.Left).Cons(rows.Map((row, line) => row.Zip(Seq(0, 7, 16, 28))
                 .Map(cell => (cell.First, (box.Left + cell.Second * style.Height, under - style.TitleHeight - (line + 1) * style.BaselineSpacing), style.Height, LabelAnchor.Left))).Flatten()));
         }
     }

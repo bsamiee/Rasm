@@ -81,11 +81,11 @@ public sealed partial record FieldText {
         return FieldCalls.In(hole)
             ? Formulated(hole).Map(formula => new Hole(format =>
                 $"{Mark}%<{(format is null || hole.Type == typeof(string) ? formula : $"({formula}).ToString({Quoted(format)})")}>%{Mark}"))
-            : Value(hole).Map(value => new Hole(format => value.Map(held => held switch {
+            : Value(hole).Map(value => new Hole(format => Conversions.Unset(value.Map(held => held switch {
                 FieldText field => $"{Mark}{field.Formula}{Mark}",
                 IFormattable number => Isolated(number.ToString(format, CultureInfo.InvariantCulture)),
                 _ => Isolated($"{held}"),
-            }).IfNone("")));
+            }))));
     }
 
     private static string Ordered(string composed) {

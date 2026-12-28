@@ -42,7 +42,7 @@ internal static class GdiPrinting {
            })
            select printed;
 
-    private static int Hundredths(UnitsNet.Length side) => (int)double.Round(side.Inches.ToDouble() * 100d);
+    private static int Hundredths(UnitsNet.Length side) => (int)double.Round(side.Inches.ToDouble() * 100d, MidpointRounding.ToEven);
 
     // --- [MARKS]
 

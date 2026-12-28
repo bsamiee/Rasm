@@ -337,7 +337,7 @@ public sealed class MaterialRows {
             from letter in Letter.ToOption()
             from columns in step.Lanes(MaterialPath.Beside(path, Columns)).Bind(static lanes => lanes.Head)
             let names = step.Names(MaterialPath.Beside(path, letter.List)).Map(MaterialPath.Called).Strict()
-            select new CellGrid<string>((int)columns, [.. step.Each(path, letter.Name).Map(number => names.At(int.Max(0, (int)number - 1)).Filter(_ => number > 0d).IfNone(""))])) {
+            select new CellGrid<string>((int)columns, [.. step.Each(path, letter.Name).Map(number => MaterialLibrary.Text(names.At(int.Max(0, (int)number - 1)).Filter(_ => number > 0d)))])) {
             Section = [Step],
             Write = Some<Func<MaterialDesign, CellGrid<string>, Fin<MaterialDesign>>>((design, drawing) =>
                 from place in Place

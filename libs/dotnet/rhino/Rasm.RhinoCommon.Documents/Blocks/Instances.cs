@@ -14,7 +14,7 @@ namespace Rasm.RhinoCommon.Documents.Blocks;
 
 [Flags]
 public enum BlockEntry {
-    Skip = 0,
+    None = 0,
     Keep = 1 << 0,
     Open = 1 << 1,
 }
@@ -50,14 +50,14 @@ public static partial class Instances {
     extension(InstanceDefinition definition) {
         public IO<Seq<TextFields.InstanceAttributeField>> AttributeFields
             => IO.lift(() => toSeq(Conversions.Rows(definition.GetObjects()).Choose(static member => Optional(member.Geometry as AnnotationBase))
-                .Bind(static text => toSeq(TextFields.GetInstanceAttributeFields(BlockAttributeText.Replace(text.PlainTextWithFields ?? "", "%<UserText(\"block\","))))
+                .Bind(static text => toSeq(TextFields.GetInstanceAttributeFields(BlockAttributeText.Replace(Conversions.Unset(Optional(text.PlainTextWithFields)), "%<UserText(\"block\","))))
                 .DistinctBy(static entry => entry.Key, StringComparer.OrdinalIgnoreCase)).Strict()).OnMainThread;
     }
 
     extension(InstanceObject instance) {
         public IO<Seq<(TextFields.InstanceAttributeField Field, string Value)>> AttributeFields
             => IO.lift(() => Conversions.Required(instance.InstanceDefinition)).Bind(static definition => definition.AttributeFields)
-                .Map(entries => entries.Map(entry => (Field: entry, Value: Conversions.Present(instance.Attributes.GetUserString(entry.Key)).IfNone(entry.DefaultValue ?? ""))).Strict())
+                .Map(entries => entries.Map(entry => (Field: entry, Value: Conversions.Unset(Conversions.Present(instance.Attributes.GetUserString(entry.Key)) || Optional(entry.DefaultValue)))).Strict())
                 .OnMainThread;
 
         public IO<Option<RhinoObject>> SubObject(ComponentIndex component)
@@ -101,7 +101,7 @@ public static partial class Instances {
                     ? Part(child.Piece, nested, child.Start, part) : Entered(child.Piece, child.Start));
 
         private Seq<PlacedObject> Entered(PlacedObject at, int start) => (_enters(at), at.Object) switch {
-            (BlockEntry.Skip, _) => [],
+            (BlockEntry.None, _) => [],
             (var entry, InstanceObject instance) => (entry.HasFlag(BlockEntry.Keep) ? Seq(at) : []) + (entry.HasFlag(BlockEntry.Open) ? Inside(at, instance, start).Bind(child => Entered(child.Piece, child.Start)) : []),
             _ => Seq(at),
         };
@@ -210,7 +210,7 @@ public static partial class Instances {
             from pieces in Placed(found, at => (at.Within.IsEmpty, nested, filter?.Invoke(at) ?? true) switch {
                 (true, _, _) or (_, true, true) => BlockEntry.Open,
                 (_, false, true) => BlockEntry.Keep,
-                (_, _, false) => BlockEntry.Skip,
+                (_, _, false) => BlockEntry.None,
             })
             from baked in Commits.Write(doc,
                 (from added in pieces.Map(static (piece, index) => (Piece: piece, Index: index)).Strict().MapM(row => Baked(doc, row.Piece, row.Index, attributes ?? (static _ => Seq<Step<ObjectAttributes>>())).Bracket())

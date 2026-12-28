@@ -243,7 +243,7 @@ public sealed class InterfaceTests(Fixtures fixtures) {
     public static TheoryData<Key, double, double, IFaultReason> Stops
         => new() {
             { ArchParameters.Span.Key, 0.3, 0.299, ArchReason.SpanClosed },
-            { ArchParameters.Stilt.Key, 0d, -0.01, ArchReason.SpringingSunk },
+            { ArchParameters.Stilt.Key, 0d, -0.01, ArchReason.FeetSunk },
             { ArchParameters.Ring.Key, 0d, -0.01, ArchReason.NoStones },
             { ArchParameters.Foot.Key, 0.25, 0.249, MasonryReason.FootBreaks },
             { ArchParameters.Depth.Key, -0.05, -0.049, ArchReason.DepthClosed },

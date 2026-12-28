@@ -39,6 +39,10 @@ internal sealed record DeliveryReading(Option<(int Done, int Total)> Active, Opt
     public Option<DeliveryPlan> Plan { get; init; }
     public Option<FilePath> Writing { get; init; }
     public HashMap<FilePath, Error> Refused { get; init; }
+
+    [Description("Why effects were left out of a file that was written, for each file that lacks one")]
+    public HashMap<FilePath, Seq<string>> Lacking { get; init; }
+
     public Seq<FolderPath> Recent { get; init; }
     private long Revision { get; init; }
 
@@ -174,7 +178,11 @@ internal sealed record DeliveryReading(Option<(int Done, int Total)> Active, Opt
 
         IO<Seq<Error>> Frame(Seq<PlannedFile.Print> files)
             => Tried(files.Map(static file => file.Destination), plan.Reading(doc, files[0].Source, print => files.MapM(file =>
-                Write(file, IO.lift(plan.Grade(file).Bind(grade => file.Output.Source(print, grade, file.Resolution))))).Map(static failures => failures.Flatten().Strict())));
+                Write(file, IO.lift(plan.Grade(file).Bind(grade => file.Output.Source(print with {
+                    Noted = Some<Func<Error, IO<Unit>>>(error => source.Write(new Commit<DeliveryReading>(nameof(Lacking), current => current with {
+                        Lacking = current.Lacking.AddOrUpdate(file.Destination, held => held.Add(error.Message).Distinct().Strict(), [error.Message]),
+                    }))),
+                }, grade, file.Resolution))))).Map(static failures => failures.Flatten().Strict())));
 
         IO<Seq<Error>> Write(PlannedFile file, IO<BlobSource> prepared)
             => Tried([file.Destination],
@@ -208,6 +216,7 @@ internal sealed record DeliveryReading(Option<(int Done, int Total)> Active, Opt
                    new DeliveryReading(Conversions.Present(active, (written, plan.Files.Count)), failure) {
                        Plan = Some(plan), Revision = active ? current.Revision : current.Revision + 1,
                        Refused = failure.IsSome && current.Plan.Exists(prior => prior.Key == plan.Key) ? current.Refused : [],
+                       Lacking = current.Plan.Exists(prior => prior.Key == plan.Key) ? current.Lacking : [],
                    }))
                select unit;
     }

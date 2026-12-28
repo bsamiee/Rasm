@@ -95,7 +95,42 @@ public closed record SurfacePatch : IOperation<Seq<BoundaryCurve>, Shapes<Brep>>
                     boundary.Exists(static curve => curve.Continues), fitted.PointSpacing, fitted.Flexibility, fitted.Start.Map(static held => held.Pull).IfNone(0d),
                     [.. s_sides.Map(side => fitted.FixedSides.Exists(held => held == side))], tolerance))
                 select new Shapes<Brep>(brep),
-            Variational variational => Varied(conditions, variational, boundary),
+            Variational patch =>
+                (from curves in Drawn(boundary, BlendContinuity.Curvature)
+                 let edges = curves.Zip(boundary, static (curve, stated) => new Brep.CurveConstraint(curve, stated.Continuity.Map(EdgeConnection.Geometric).IfNone(Continuity.None)))
+                 from domain in IO.lift(patch.Domain.Traverse(static mode => Conversions.Known(mode)).As())
+                 from settings in IO.lift(() => {
+                     Brep.VariationalPatchSettings options = new() {
+                         Tolerance = conditions.Tolerances.Absolute,
+                         InternalTolerance = patch.InternalTolerance.IfNone(conditions.Tolerances.Absolute),
+                         AngleToleranceRadians = conditions.Tolerances.Angle,
+                         PreserveEdges = patch.PreserveEdges,
+                     };
+                     patch.Curvature.Iter(value => (options.CurvatureRelativeTolerance, options.CurvatureZeroTolerance) = value);
+                     patch.Degree.Iter(value => (options.DegreeU, options.DegreeV) = value);
+                     patch.Spans.Iter(value => (options.SpanCountU, options.SpanCountV) = value);
+                     domain.Iter(value => options.Domain = value);
+                     patch.Energy.Iter(value => (options.Stretching, options.Bending, options.RocBending) = value);
+                     patch.UVRotation.Iter(value => options.UVRotation = value);
+                     patch.MaxRefinements.Iter(value => options.MaxRefinements = value);
+                     patch.Initial.Iter(value => options.InitialSurface = value);
+                     return options;
+                 })
+                 from environment in IO.env
+                 from patched in Scopes.Captured(() => (Patch: Brep.CreateVariationalPatch(
+                     edges, patch.Inner.Map(static inner => new Brep.CurveConstraint(inner)), patch.Points.Map(static point => new Brep.PointConstraint(point)),
+                     settings, patch.Threaded, environment.Token, conditions.Progress.ValueUnsafe(), out Brep.VariationalPatchResult result), Result: result), static made => [made.Patch])
+                 from held in Calls.Maybe(() => patched.Patch)
+                 from made in IO.lift(environment.Token.IsCancellationRequested
+                     ? Errors.Cancelled
+                     : Conversions.Unreported(held.IsNone ? patched.Result.Error : null).Bind(_ => Conversions.Required(held)))
+                 select new Shapes<Brep>(made) {
+                     Findings = [
+                         .. Conversions.Present<Finding>(patched.Result is { G0: not null } or { G1: not null } or { G2: not null } or { G0Int: not null },
+                             new Finding.Smoothness(patched.Result)).ToSeq(),
+                         .. Conversions.Present(patched.Result.Warning).Map<Finding>(static warning => new Finding.Log(warning)).ToSeq(),
+                     ],
+                 }).BracketFail(),
             Blend blend => Blended(conditions, blend, boundary),
         }).Bracket());
     }
@@ -126,43 +161,6 @@ public closed record SurfacePatch : IOperation<Seq<BoundaryCurve>, Shapes<Brep>>
            select new Shapes<Brep>(brep);
 
     private static int Fitting(Option<BlendContinuity> continuity) => continuity.Map(static asked => (int)asked + 1).IfNone(0);
-
-    private static IO<Shapes<Brep>> Varied(Conditions conditions, Variational patch, Seq<BoundaryCurve> boundary)
-        => (from curves in Drawn(boundary, BlendContinuity.Curvature)
-            let edges = curves.Zip(boundary, static (curve, stated) => new Brep.CurveConstraint(curve, stated.Continuity.Map(EdgeConnection.Geometric).IfNone(Continuity.None)))
-            from domain in IO.lift(patch.Domain.Traverse(static mode => Conversions.Known(mode)).As())
-            from settings in IO.lift(() => {
-                Brep.VariationalPatchSettings options = new() {
-                    Tolerance = conditions.Tolerances.Absolute,
-                    InternalTolerance = patch.InternalTolerance.IfNone(conditions.Tolerances.Absolute),
-                    AngleToleranceRadians = conditions.Tolerances.Angle,
-                    PreserveEdges = patch.PreserveEdges,
-                };
-                patch.Curvature.Iter(value => (options.CurvatureRelativeTolerance, options.CurvatureZeroTolerance) = value);
-                patch.Degree.Iter(value => (options.DegreeU, options.DegreeV) = value);
-                patch.Spans.Iter(value => (options.SpanCountU, options.SpanCountV) = value);
-                domain.Iter(value => options.Domain = value);
-                patch.Energy.Iter(value => (options.Stretching, options.Bending, options.RocBending) = value);
-                patch.UVRotation.Iter(value => options.UVRotation = value);
-                patch.MaxRefinements.Iter(value => options.MaxRefinements = value);
-                patch.Initial.Iter(value => options.InitialSurface = value);
-                return options;
-            })
-            from environment in IO.env
-            from patched in Scopes.Captured(() => (Patch: Brep.CreateVariationalPatch(
-                edges, patch.Inner.Map(static inner => new Brep.CurveConstraint(inner)), patch.Points.Map(static point => new Brep.PointConstraint(point)),
-                settings, patch.Threaded, environment.Token, conditions.Progress.ValueUnsafe(), out Brep.VariationalPatchResult result), Result: result), static made => [made.Patch])
-            from held in Calls.Maybe(() => patched.Patch)
-            from made in IO.lift(environment.Token.IsCancellationRequested
-                ? Errors.Cancelled
-                : Conversions.Unreported(held.IsNone ? patched.Result.Error : null).Bind(_ => Conversions.Required(held)))
-            select new Shapes<Brep>(made) {
-                Findings = [
-                    .. Conversions.Present<Finding>(patched.Result is { G0: not null } or { G1: not null } or { G2: not null } or { G0Int: not null },
-                        new Finding.Smoothness(patched.Result)).ToSeq(),
-                    .. Conversions.Present(patched.Result.Warning).Map<Finding>(static warning => new Finding.Log(warning)).ToSeq(),
-                ],
-            }).BracketFail();
 
     private static unsafe IO<Shapes<Brep>> Blended(Conditions conditions, Blend blend, Seq<BoundaryCurve> boundary)
         => from curves in Drawn(boundary, BlendContinuity.Curvature)

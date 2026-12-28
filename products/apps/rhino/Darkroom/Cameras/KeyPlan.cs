@@ -251,7 +251,7 @@ internal sealed record KeyPlan(Workspace Room) : View.Component {
 
         string Caption(QueuedRender queued, CameraView station) => string.Join(" · ", Seq(Wording.Write(LocalText.Culture, "Views.CameraEntry",
             ("view", Overlays.CameraName(Room, Some(queued))), ("size", ViewSettings.Named(queued.Size, Some(station)))))
-            + queued.LookName(Room.Looks, Room.ActiveLook, Room.Stack).ToSeq());
+            + queued.LookName(Room.Looks, Room.Grade.ActiveLook, Room.Grade.Stack).ToSeq());
 
         IO<Unit> Visit(QueuedRender queued) => ViewRows.Stand(Room, queued,
             Room.View.CameraFrame.Filter(frame => frame.Entry == queued.Id).Map(static frame => frame.Frame), showViewport: true);

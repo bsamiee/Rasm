@@ -104,8 +104,8 @@ public sealed record ParticleField : IEffect<ParticleField>, IDomains<ParticleFi
 
     public Angle Heading { get; init; } = Angle.FromDegrees(40);
     [Description("Short sides the nearest particles travel each second")] public float ScreenSpeed { get; init; } = 0.02f;
-    [Description("Farthest an eddy carries a particle from its way")] public Option<ShortSideLength> Turbulence { get; init; } = ShortSideLength.Create(0.02f);
-    public ShortSideLength Eddy { get; init; } = ShortSideLength.Create(0.2f);
+    [Description("Farthest an eddy carries a particle from its way"), Range(0d, double.PositiveInfinity)] public Option<ShortSideLength> Turbulence { get; init; } = ShortSideLength.Create(0.02f);
+    [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)] public ShortSideLength Eddy { get; init; } = ShortSideLength.Create(0.2f);
     [Description("Turns the eddies take each second")] public float Evolution { get; init; } = 0.16f;
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
@@ -120,6 +120,7 @@ public sealed record ParticleField : IEffect<ParticleField>, IDomains<ParticleFi
     public float DepthVariation { get; init; } = 1f;
 
     [Description("Distance of the nearest particles, which hides those behind the scene. None lets all lie before it")]
+    [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)]
     public Option<UnitsNet.Length> Nearest { get; init; }
 
     [Description("Way from the nearest particles, 0, to the farthest, 1, at which the lens is sharp")] public float Focus { get; init; } = 0.5f;
@@ -175,12 +176,7 @@ public sealed record ParticleField : IEffect<ParticleField>, IDomains<ParticleFi
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => !Visible ? Option<EffectResult>.None
-            : from depths in Fault.Unless(Depth is >= 1f and < float.PositiveInfinity && DepthVariation is >= 0f and < float.PositiveInfinity && Nearest.ForAll(static near => near > UnitsNet.Length.Zero),
-                  ImagingReason.Range, (Depth, DepthVariation, Nearest))
-              from optics in Fault.Unless(Softness is >= 0f and <= 1f && Rim is >= 0f and < float.PositiveInfinity && RimWidth is >= 0f and <= 1f && CatEye is >= 0f and <= 1f,
-                  ImagingReason.Range, (Softness, Rim, RimWidth, CatEye))
-              from eddies in Fault.Unless(Turbulence.ForAll(sway => sway >= 0f && Eddy > 0f), ImagingReason.Range, (Turbulence, Eddy))
-              from scene in Nearest.Traverse(_ => context.Required(PlaneRole.Depth)).As()
+            : from scene in Nearest.Traverse(_ => context.Required(PlaneRole.Depth)).As()
               from colors in context.Ramp(Colors)
               from coating in context.Ramp(Coating)
               from inks in RampTable.From([.. colors.Samples.Zip(coating.Samples, Inked)])

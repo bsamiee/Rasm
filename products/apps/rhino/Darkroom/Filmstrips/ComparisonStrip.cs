@@ -114,17 +114,22 @@ internal sealed record TestStrip(StripSource Source, int StepZoom = 0, Option<(K
             Current = workspace.ShowingModel,
         }.Cons(LooksFor(workspace, Target, ComparisonPage.Of(workspace.Looks.Stacks, Page), culture).Map(band => band with { Current = band.Current && !workspace.ShowingModel }));
 
-    [Description("Looks a person chooses from for a view, or without one for the document. The grade of the document comes first where a view can follow it, or where it is no saved look")]
+    [Description("Looks a person chooses from for a view, or without one for the document. A chosen view with a grade of its own is the one, but over the sheet of every view. The grade of the document comes first where a view can follow it, and one that is no saved look has a band too")]
     internal static Seq<TestBand> LooksFor(Workspace workspace, Option<Guid> view, Seq<Look.Stack> looks, CultureInfo culture) {
-        Option<QueuedRender> target = view.Bind(id => workspace.Queue.Entries.Find(entry => entry.Id == id));
-        Option<Guid> worn = target.Match(Some: static entry => entry.Look, None: () => workspace.WornLook);
-        return Conversions.Present(target.IsSome || worn.IsNone, new TestBand(new Key.Named(nameof(Workspace.Stack)),
-            Wording.Write(culture, target.IsSome ? "Views.DocumentLook" : workspace.Stack == EffectChain.Empty ? "Light.AsRendered" : "Strip.Edits"), Some(workspace.Stack),
-            target.Map(entry => ViewRows.Dressed(workspace, entry.Id, None)).IfNone(unitIO) >> Referred(workspace, None)) { Current = worn.IsNone }).ToSeq()
-            + looks.Map(look => new TestBand(PanelInterface.KeyOf(look.Id), look.DisplayName(culture), (workspace.WornLook == Some(look.Id) ? workspace.Stack : workspace.Picture.Frame.Match(
-                    Some: frame => LookLibrary.ForFrame(look, workspace.Stack, frame),
-                    None: () => workspace.Looks.Resolve(Some(look.Id), workspace.Stack))).Map(Some),
-                when(worn != Some(look.Id), target.Map(entry => ViewRows.Dressed(workspace, entry.Id, Some(look))).IfNone(() => LookLibrary.Apply(workspace.Document, look))).As() >> Referred(workspace, None)) {
+        EffectChain document = workspace.Grade.Stack;
+        Option<QueuedRender> target = view.Bind(id => workspace.Queue.Entries.Find(entry => entry.Id == id)) || workspace.Own.Filter(_ => !workspace.ShowsSheet);
+        DocumentGrade graded = workspace.Grade.For(target, workspace.Looks);
+        Option<Guid> worn = target.Exists(entry => !entry.Graded || entry.Stack(workspace.Looks, document).IsFail) ? None
+            : workspace.Looks.LookOf(graded).Filter(look => look.Matches(graded.Stack)).Map(static look => look.Id);
+        return target.Map(entry => new TestBand(new Key.Named(nameof(Workspace.Grade)), Wording.Write(culture, "Views.DocumentLook"), Some(document),
+                ViewRows.Dressed(workspace, entry.Id, None) >> Referred(workspace, None)) { Current = !entry.Graded }).ToSeq()
+            + Conversions.Present(worn.IsNone && target.ForAll(static entry => entry.Grade.IsSome), new TestBand(new Key.Named(nameof(Workspace.Stack)),
+                Wording.Write(culture, graded.Stack == EffectChain.Empty ? "Light.AsRendered" : "Strip.Edits"), Some(graded.Stack), Referred(workspace, None)) { Current = true }).ToSeq()
+            + looks.Map(look => new TestBand(PanelInterface.KeyOf(look.Id), look.DisplayName(culture), (worn == Some(look.Id) ? graded.Stack : workspace.Picture.Frame.Match(
+                    Some: frame => LookLibrary.ForFrame(look, document, frame),
+                    None: () => workspace.Looks.Resolve(Some(look.Id), document))).Map(Some),
+                when(worn != Some(look.Id), target.Map(entry => ViewRows.Dressed(workspace, entry.Id, Some(look)))
+                    .IfNone(() => LookLibrary.Apply(workspace.Document, look, everyView: true))).As() >> Referred(workspace, None)) {
                 Look = Some(look), Current = worn == Some(look.Id),
             });
     }
@@ -142,7 +147,7 @@ internal sealed record TestStrip(StripSource Source, int StepZoom = 0, Option<(K
         TestBand At(Property<EffectChain, float> setting, float value, string label, Key id) {
             Fin<EffectChain> grade = setting.Written(baseline, value);
             return new(id, label, grade.Map(Some), IO.lift(grade).Bind(stack =>
-                DocumentGrade.Of(workspace.Document).Write(new Commit<DocumentGrade>(label, _ => new DocumentGrade(stack, Some(look.Id)))))) {
+                DocumentGrade.Worked(workspace.Document).Write(new Commit<DocumentGrade>(label, _ => new DocumentGrade(stack, Some(look.Id)))))) {
                 Current = worn && setting.Read(baseline).Exists(current => current == value),
             };
         }
@@ -198,7 +203,7 @@ internal static class ComparisonStrip {
         int pages = strip.PageCount(workspace);
         return [
             .. Menu(title, state, Laid(workspace, strip, bands, theme.Motion).Bands, hint),
-            .. workspace.Chosen.Filter(_ => strip.Source is StripSource.Looks).Map(entry => Row.Change(Wording.Write(culture, "Strip.ThisView", ("view", entry.Label)), (Workspace held) =>
+            .. workspace.Chosen.Filter(entry => strip.Source is StripSource.Looks && !entry.Graded).Map(entry => Row.Change(Wording.Write(culture, "Strip.ThisView", ("view", entry.Label)), (Workspace held) =>
                 held.Tooled(Some<PictureTool>(new PictureTool.Strip(strip with { Target = Conversions.Present(strip.Target.IsNone, entry.Id) })))).Chosen(strip.Target.IsSome)).ToSeq(),
             .. Pages(culture, ComparisonPage.Clamped(strip.Page, pages), pages, (held, page) => held.Tooled(Some<PictureTool>(new PictureTool.Strip(strip with { Page = page })))),
             .. limits.ToSeq().Bind(scale => Seq(-1, 1).Map(shift => Row.Change(Wording.Write(culture, shift < 0 ? "Strip.Finer" : "Strip.Wider"),

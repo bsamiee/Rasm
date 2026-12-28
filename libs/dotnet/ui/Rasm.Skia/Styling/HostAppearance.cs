@@ -51,19 +51,18 @@ public sealed partial class DisplayChoice {
     public static readonly DisplayChoice WithoutColor = new(StyleState.WithoutColor);
 
     private static readonly Atom<HashSet<DisplayChoice>> s_raised = Atom(HashSet<DisplayChoice>());
+    private static readonly Atom<Option<EventHandler>> s_heard = Atom(Option<EventHandler>.None);
     private static readonly Lazy<Unit> s_watched = new(Watched);
-
-    private static event EventHandler? Raised;
 
     internal StyleState State { get; }
 
     public static event EventHandler? Changed {
         add {
             _ = s_watched.Value;
-            Raised += value;
+            _ = s_heard.Swap(held => Optional(held.ValueUnsafe() + value));
         }
 
-        remove => Raised -= value;
+        remove => s_heard.Swap(held => Optional(held.ValueUnsafe() - value));
     }
 
     public static HashSet<DisplayChoice> Current
@@ -81,7 +80,7 @@ public sealed partial class DisplayChoice {
         HashSet<DisplayChoice> next = Current;
         if (s_raised.Value == next) return;
         _ = s_raised.Swap(_ => next);
-        foreach (EventHandler handler in Delegate.EnumerateInvocationList(Raised))
+        foreach (EventHandler handler in Delegate.EnumerateInvocationList(s_heard.Value.ValueUnsafe()))
             _ = IO.lift(() => handler(sender: null, EventArgs.Empty)).RunSafe().IfFail(static error => Trace.TraceError(error.ToString()));
     }
 

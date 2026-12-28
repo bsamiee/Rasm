@@ -28,6 +28,13 @@ internal sealed record ViewJob(QueuedJob Job, ViewWork Work, HashMap<int, KeptGe
 
     internal Option<string> LeftOut => Job.State is JobState.Failed failed ? Some(failed.Reason) : None;
 
+    internal HashMap<int, Seq<string>> Omissions { get; init; }
+
+    [Description("What its saved frames lack, each reason once with the number of frames it holds for")]
+    internal Option<string> Omitted
+        => Conversions.Present(string.Join(" · ", toSeq(Omissions.Values).Bind(static reasons => reasons).CountBy(static reason => reason, StringComparer.Ordinal)
+            .Select(static row => Wording.Write(LocalText.Culture, "Run.Omitted", ("count", row.Value), ("reason", row.Key)))));
+
     internal bool Active => Job.State is JobState.Rendering { Silent.IsNone: true };
 
     internal bool Delivering => Active && Job.Saved >= Job.Frames;
@@ -86,7 +93,7 @@ internal sealed record ViewRun(Guid Id, Seq<ViewJob> Jobs) {
 
     internal static Seq<ViewRun> Of(Seq<QueuedJob> jobs)
         => toSeq(jobs.Choose(static job => ViewRendering.Program.Read(job).ToOption().Map(held => new ViewJob(job,
-                held.Work with { Grade = held.Work.Grade || held.Kept.Bind(static kept => kept.Grade) }, held.Kept.Map(static kept => kept.Frames).IfNone([]))))
+                held.Work with { Grade = held.Work.Grade || held.Kept.Bind(static kept => kept.Grade) }, held.Kept.Map(static kept => kept.Frames).IfNone([])) { Omissions = held.Kept.Map(static kept => kept.Omissions).IfNone([]) }))
             .OrderBy(static job => job.Job.Id).GroupBy(static job => job.Work.Run).OrderBy(static run => run.Key)
             .Select(static run => new ViewRun(run.Key, toSeq(run.GroupBy(static job => job.Entry.Id).Select(static tries => tries.Last())).Strict()))).Strict();
 }
@@ -166,7 +173,8 @@ internal static partial class ViewRendering {
            from stamp in DocumentStamp.Of(doc)
            let view = turn.Work.Alone with { Saved = HashMap((turn.Work.Entry.Id, toHashSet(turn.Job.Rendered.Map(static frame => frame.Number)))) }
            from draft in QueuePlan.Inspect(doc, view, settings, new QueuePlan.Retention(turn.Job.Id, stamp,
-               frame => when(!turn.Job.Rendered.Exists(saved => saved.Number == frame.Moment), turn.Keep(held => held.IfNone(static () => new ViewFrames([])).With(frame))).As()))
+               frame => when(!turn.Job.Rendered.Exists(saved => saved.Number == frame.Moment), turn.Keep(held => held.IfNone(static () => new ViewFrames([])).With(frame))).As(),
+               (frame, error) => turn.Keep(held => held.IfNone(static () => new ViewFrames([])).Without(frame, error.Message))))
            from found in QueueChecks.Find(draft, view, new QueueTarget.Here(), settings)
            from accepted in IO.lift(found.Accepted)
            from planned in IO.lift(draft.Entries.Head.ToFin(Fault.Of(FinishingReason.Missing, turn.Work.Entry.Id)))
@@ -225,7 +233,9 @@ internal static partial class ViewRendering {
             : from armed in settings.After.Filter(_ => settled.Queue.ForAll(static job => job.Ended)).Traverse(Armed).As()
               from picture in s_picture.SwapIO(identity)
               from told in Told(settings, settled.Job, Some<QueueNotice>(new QueueNotice.Complete(run.Jobs.Count(static job => job.Job.State is JobState.Finished), run.Jobs.Count,
-                      run.Jobs.Choose(static job => job.LeftOut.Map(reason => (job.Job.Title, reason))).Strict(), picture)),
+                      run.Jobs.Choose(static job => job.LeftOut.Map(reason => (job.Job.Title, reason))).Strict(), picture) {
+                  Lacking = run.Jobs.Choose(static job => job.Omitted.Map(reason => (job.Job.Title, reason))).Strict(),
+              }),
                   armed.Map(static _ => (Caption: Wording.Write(LocalText.Culture, "Picture.Cancel"), Run: After(None)))
                       || settled.Job.Origin.Map(doc => run.Jobs.Filter(static job => job.Unfinished).Map(static job => job.Entry.Id).Strict() switch {
                           [] => (Caption: Wording.Write(LocalText.Culture, "Results.Review"), Run: QueueSession.Review(doc)),

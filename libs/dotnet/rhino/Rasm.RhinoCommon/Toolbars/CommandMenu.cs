@@ -183,7 +183,8 @@ internal sealed record MenuRows<TState>(StateSource<TState> Source, TState State
                     Groups = [items.Map(item => new CommandItem<IO<Unit>>(field.Face(now, item).Name, Written(item)) { Marked = Owner.Holds(Is(item)) })],
                 },
                 (_, Domain<T>.Measured or Domain<T>.Text or Domain<T>.File) => new CommandItem<IO<Unit>>(Presented(field), new DocumentSource.Modeless().Use(doc =>
-                    Prompt.FromPanel(doc, Prompt.Of(member.Name, new ValueRequest<T>(domain) { Default = member.Read(now) }).Ask(doc)).Bind(value => Written(value)))),
+                    (MainLoop.Turn >> IO.lift(() => RhinoApp.SetFocusToMainWindow(doc)).OnMainThread >> Prompt.Of(member.Name, new ValueRequest<T>(domain) { Default = member.Read(now) }).Ask(doc).OnMainThread)
+                        .Bind(value => Written(value)))),
                 _ => None,
             });
 

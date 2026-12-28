@@ -120,7 +120,7 @@ def literal($values; $at): .member as $member | .shape as $shape
 
 def native($look; $prefix): "new() { \([.parameters[] | . as $member | "\($prefix)\(.path)" as $at
     | (if .kind == "part" then select(any($look.values | keys[]; startswith("\($at)."))) | $records[.part] | native($look; "\($at).")
-       else $look.values[$at] // empty | arrays | if $member.kind == "choice" then "(\($types[$member.enumeration] // ($member.enumeration | bound)))\(.[0])"
+       else $look.values[$at] // empty | arrays | if $member.kind == "choice" then "(\($types[$member.enumeration] // ($member.enumeration | if $form == "Parameters" then . else bound end)))\(.[0])"
            else map(figure({float32: "f", uint32: "u"}[$member.scalar] // "")) | if length == 1 then .[0] else "new(\(join(", ")))" end end end)
     | "\($member.path | escaped) = \(.)"] | join(", ")) }";
 
@@ -198,7 +198,7 @@ def enumeration: ([described, (if .flags then "Flags" else null end)] | attribut
 # --- [FILLING]
 
 def supplied_type: if .type | test("^(packed|simd)_") then "System.Numerics.Vector\(.lanes)"
-    elif .type | IN("metal_packed_float3x2", "metal_packed_float4x4") then "System.Numerics.Matrix\(.type | ltrimstr("metal_packed_float"))" elif .scalar != null and .kind != "choice" then ({float32: "float", float16: "System.Half"} + integers)[.scalar] else $types[.type] // .type end;
+    elif .type | IN("metal_packed_float3x2", "metal_packed_float4x4") then "System.Numerics.Matrix\(.type | ltrimstr("metal_packed_float"))" elif .scalar != null and .kind != "choice" then ({float32: "float", float16: "System.Half"} + integers)[.scalar] else $types[.enumeration // ""] // .type end;
 
 def argued: if . == "source" then "given_source" else . end;
 
@@ -211,13 +211,13 @@ def arguments: [.parameters[] | if gamut or .kind == "color" then {name: "workin
 
 def called($value): .path as $path | "\($value).Parameters(\([$records[.part] | arguments[] | if IN(.name; "working", "pins") then .name else "\($path)_\(.name)" end] | join(", ")))";
 
-def filled: . as $member | .path as $path | (.path | pascal) as $name
+def valued: . as $member | .path as $path | (.path | pascal) as $name
     | if gamut then "working.Parameters()" elif given or seeded then $path | argued | escaped
       elif .counts != null then "(\(integers[.scalar]))source.\(.counts | pascal).Count"
       else shape as $shape | (.scalar // "") as $scalar_name | integers[$scalar_name] as $scalar
           | def read($value): if $shape.form == "quantity" then "(\({float16: "System.Half"}[$scalar_name] // "float"))\($value).\($shape.quantity.to)"
                 elif $shape.form == "half" then "(System.Half)\($value)"
-                elif $shape.form == "color" then "working.Linear(\($value)).AsVector3()"
+                elif $shape.form == "color" then "working.Linear(\($value))\(if $member.lanes == 4 then "" else ".AsVector3()" end)"
                 elif $shape.form == "stated" then "\($value).Parameters()"
                 elif $shape.form | IN("part", "rows") then $member | called($value)
                 elif $shape.form == "choice" then if $types[$member.enumeration] != null then $value else "(\($member.enumeration))\($value)" end
@@ -230,6 +230,8 @@ def filled: . as $member | .path as $path | (.path | pascal) as $name
             elif .count != null then read("held") as $read | if $read == "held" then "source.\($name).ToArray()" else "source.\($name).Map(held => \($read)).ToArray()" end
             elif (.lanes // 1) > 1 and ($shape.form | IN("color", "vector") | not) then "new(\([lanes[] | read("source.\($name)\(pascal)")] | join(", ")))"
             else read("source.\($name)") end end;
+
+def filled: valued as $value | if (.type // "") | startswith("simd_") then "\($value).AsVector128()\(if .lanes == 2 then ".GetLower()" else "" end)" else $value end;
 
 def stated: . as $record | [properties | select(.follows) | .local = (.name | (.[:1] | ascii_downcase) + .[1:])] as $numbers
     | "    internal static (\(.name) Record, Seq<Rasm.Imaging.Patterns.FieldPart.Following> Follows) Stated(\(["this \(.name | typed) source", (arguments[] | "\(.type) \(.name | escaped)")] | join(", "))) {",
@@ -273,7 +275,7 @@ def filling: choices as $choices | . as $record | "    internal static \(.name) 
   def chosen: ($named[] | select(.[2] == "true" and (.[1] | startswith("\($references | split(";")[-1])."))) | $records[.[0]] // empty | select($spaces[.name] == $space) | looks);
   def filled(fill): "internal static unsafe class \($space | split(".") | last)Parameters {", ($listed[] | fill), "}";
   ($form | split(";")) as $forms | ($forms != ["Parameters"]) as $declares | ($forms != ["Records"]) as $fills | ([chosen] != []) as $chooses
-| ([(select($declares) | "System.ComponentModel", "System.ComponentModel.DataAnnotations", (select(references("Rasm.Editing")) | "Rasm.Editing.Properties")),
-      (select($chooses and references("Rasm.Imaging")) | "Rasm.Imaging"),
-      (select($fills) | "System.Numerics", "Rasm.ClangSharp", ($usings | split(";")[] | select(. != "")))] | unique[] | "using \(.);"),
-  "", "namespace \(if $declares then $space else $namespace end);", "", (select($declares) | declared), chosen, (select($fills and $listed != []) | filled(if [properties | select(.follows)] == [] then filling else stated end))
+| [(select($declares) | "System.ComponentModel", "System.ComponentModel.DataAnnotations", (select(references("Rasm.Editing")) | "Rasm.Editing.Properties")),
+    (select(($declares or $chooses) and references("Rasm.Imaging")) | "Rasm.Imaging"),
+    (select($fills) | "System.Numerics", "System.Runtime.Intrinsics", "Rasm.ClangSharp", ($usings | split(";")[] | select(. != "")))] as $imports
+| "namespace \(if $declares then $space else $namespace end);", "", ($imports | unique[] | "using \(.);"), "", (select($declares) | declared), chosen, (select($fills and $listed != []) | filled(if [properties | select(.follows)] == [] then filling else stated end))

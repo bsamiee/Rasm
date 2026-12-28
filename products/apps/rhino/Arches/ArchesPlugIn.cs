@@ -36,7 +36,7 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
 
     public static PlugInDefinition Definition { get; } = new() {
         Logger = PlugInTelemetry.Logger(),
-        Commands = [ArchPlacement.Definition, .. s_actions, ArchSnap.Definition],
+        Commands = (s_actions + Seq(ArchPlacement.Definition, ArchSnap.Definition)).Map(static command => command with { Refusal = static (_, error) => ArchReason.Said(error) }).Strict(),
         Stored = [s_holdsArches],
         Load = [
             ArchSnap.Load,
@@ -91,10 +91,8 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
 
     internal static IconResource Icon(string name) => new IconResource.Embedded(typeof(ArchesPlugIn).Assembly, $"{name}.svg");
 
-    internal static string Listed(ArchFamily family) => string.Join(", ", family.Types.Map(static type => type.Title));
-
     private static CommandItem<Macro> Item(ArchFamily family)
-        => Item(family.Types[0], new(family.Key + nameof(Arch)) { Caption = family.Title, Help = $"{family.Title} arch: {Listed(family)}", Icon = Icon(family.Types[0].Key) }) with {
+        => Item(family.Types[0], new(family.Key + nameof(Arch)) { Caption = family.Title, Notes = family.Types.Map(static type => type.Title).Strict(), Icon = Icon(family.Types[0].Key) }) with {
             Groups = [family.Types.Map(static type => Item(type, new(type.Key) { Caption = type.Title, Help = type.Help, Icon = Icon(type.Key) }))],
         };
 

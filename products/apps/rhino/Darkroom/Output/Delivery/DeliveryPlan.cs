@@ -101,16 +101,17 @@ internal sealed record DeliveryRequest(OutputCapture Capture, Option<FilePath> D
     internal bool IsEmpty => Views.IsEmpty && !Capture.ExportLut && !Capture.ExportStMap;
 
     internal static IO<DeliveryRequest> Of(RhinoDoc doc, OutputCapture capture, LookLibrary looks, Option<Guid> activeLook, EffectChain stack, Seq<QueuedRender> entries,
-        Option<HashMap<Guid, RenderedFrames>> rendered = default, Option<LocalDate> date = default, Option<FilePath> document = default)
+        Option<HashMap<Guid, RenderedFrames>> rendered = default, Option<LocalDate> date = default, Option<FilePath> document = default,
+        Option<EffectChain> table = default)
         => from naming in capture.Scoped(doc, looks, activeLook, stack, date, document)
            from print in OutputTarget.Resolution(doc)
            from lens in Conversions.Present(capture.ExportStMap && entries.IsEmpty && rendered.IsNone, doc)
                .Traverse(static held => OutputExport.MapCamera(held).Try().runFin.As()).As()
            let graded = !capture.Beside.IsEmpty || capture.Targets.Exists(static target => target.UsesGrade)
-           select new DeliveryRequest(capture, naming.Document, naming.Title, print, capture.ExportLut || lens.IsSome ? stack : EffectChain.Empty,
+           select new DeliveryRequest(capture, naming.Document, naming.Title, print, capture.ExportLut || lens.IsSome ? table.IfNone(stack) : EffectChain.Empty,
                entries.Map(entry => (Entry: entry, Run: rendered.Bind(run => run.Find(entry.Id)))).Filter(row => rendered.IsNone || row.Run.IsSome)
                    .Map(row => new DeliveryView(row.Entry, naming.Name(row.Entry),
-                       graded && row.Run.Bind(static run => run.Grade).IsNone ? looks.Resolve(row.Entry.Look, stack) : EffectChain.Empty, row.Run) {
+                       graded && row.Run.Bind(static run => run.Grade).IsNone ? row.Entry.Stack(looks, stack) : EffectChain.Empty, row.Run) {
                        Caption = row.Entry.Caption(looks, activeLook, stack),
                    }).Strict()) { Lens = lens };
 
@@ -126,9 +127,9 @@ internal sealed record DeliveryRequest(OutputCapture Capture, Option<FilePath> D
 
     private static IO<DeliveryRequest> Of(Workspace workspace, Option<Guid> run, Seq<QueuedRender> entries) {
         HashMap<Guid, HashMap<int, KeptGeneration>> committed = run.IsSome ? workspace.Run.Committed : [];
-        return Of(workspace.Document, workspace.Queue.Output, workspace.Looks, workspace.ActiveLook, workspace.Stack, entries.Strict(),
+        return Of(workspace.Document, workspace.Queue.Output, workspace.Looks, workspace.Grade.ActiveLook, workspace.Grade.Stack, entries.Strict(),
                 run.Map(_ => toHashMap(entries.Choose(entry => workspace.Run.JobOf(entry.Id)
-                    .Map(job => (entry.Id, new RenderedFrames(job.Work.Grade, committed.Find(entry.Id).IfNone([]), job.Job.OutputVersion)))))))
+                    .Map(job => (entry.Id, new RenderedFrames(job.Work.Grade, committed.Find(entry.Id).IfNone([]), job.Job.OutputVersion)))))), table: Some(workspace.Stack))
             .Map(request => request with { Run = run, Published = run.IsSome ? workspace.Run.Published : [] });
     }
 }

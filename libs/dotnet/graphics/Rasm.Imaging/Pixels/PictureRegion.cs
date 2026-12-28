@@ -85,7 +85,7 @@ public sealed record PictureRegion {
         float rows = float.Min(float.Min(height, width / Proportion), float.Min(shortSide / float.Min(1f, Proportion), 3f * shortSide / float.Max(1f, Proportion)));
         ColorEncoding linear = ColorEncoding.Linear(Gamut.StandardRgb);
         return from encoding in picture.Content.Encoding.ToFin(Fault.Of(ImagingReason.Missing, picture.Content))
-               from extent in PixelExtent.Validated(int.Max(1, (int)float.Round(rows * Proportion)), int.Max(1, (int)rows))
+               from extent in PixelExtent.Validated(int.Max(1, (int)float.Round(rows * Proportion, MidpointRounding.ToEven)), int.Max(1, (int)rows))
                let decoded = encoding == linear ? static (Vector4 color) => color : encoding.Transform(linear)
                select Averaged(extent, picture.Content is PixelContent.Colors { Alpha: var alpha }
                    ? alpha.Map<Func<Vector4, Vector4>>(

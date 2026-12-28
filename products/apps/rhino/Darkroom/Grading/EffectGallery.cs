@@ -55,8 +55,8 @@ internal static class EffectGallery {
     private static IO<Unit> ApplyPreset(Workspace workspace, Looks.Look.Single look)
         => LookLibrary.Ready(workspace.Document, look.Effect.Needs) >> Add(workspace, look.Effect);
 
-    internal static IO<Unit> ApplyLook(Workspace workspace, Looks.Look.Stack look)
-        => LookLibrary.Apply(workspace.Document, look)
+    internal static IO<Unit> ApplyLook(Workspace workspace, Looks.Look.Stack look, bool everyView = false)
+        => LookLibrary.Apply(workspace.Document, look, everyView: everyView)
             >> Workspace.Write(workspace.Document, static view => view with { ModelReference = None });
 
     private static IO<Unit> Add(Workspace workspace, Effect effect)
@@ -77,7 +77,7 @@ internal static class EffectGallery {
                 .. Cards(new Key.Named(nameof(Looks.Look.Stack)), Wording.Write(culture, "Strip.RenderLooks"), found.Looks, static look => PanelInterface.KeyOf(look.Id),
                     static (state, look) => state.Picture.Frame.Bind(frame => LookLibrary.ForFrame(look, state.Stack, frame).ToOption())
                         .Map<PicturePreview>(static stack => new PicturePreview.Chain(stack)),
-                    ApplyLook,
+                    static (state, look) => ApplyLook(state, look),
                     (state, look) => new Item<Looks.Look.Stack>(look.DisplayName(culture)) {
                         Note = EffectRows.MissingNote(EffectRows.MissingGuides(state, look.Effects.Needs.Guides), culture) || look.Description(culture),
                     }.Styled(picture: state.Picture.Frame.Map<ItemPicture>(frame => {

@@ -179,6 +179,8 @@ internal static class EffectRows {
                 }.Styled(presentation: Some<Func<(View Caption, Option<View> Picture, Option<View> Toggle, Option<View> Value), View>>(parts => {
                     Seq<View> placement = MissingNote(missing, culture).Map<View>(static note => new View.Text(note) {
                         Role = TypeRole.Note, Style = new(StyleRole.Caption) { States = [StyleState.Refused] },
+                    }).ToSeq() + SolvedMatter.Note(effect, snapshot.Format).Filter(_ => effect.On).Map<View>(static note => new View.Text(note.Text) {
+                        Role = TypeRole.Note, Style = new(StyleRole.Caption) { States = note.Refused ? [StyleState.Refused] : [] },
                     }).ToSeq() + EffectLayers.Formation(effect, culture).Map<View>(summary => new View.Text(summary) {
                         Role = TypeRole.Note, MaxLines = 2,
                         Behavior = Behavior.None with { Help = new View.Text(Wording.Write(culture, "Picture.FormationHint")) },

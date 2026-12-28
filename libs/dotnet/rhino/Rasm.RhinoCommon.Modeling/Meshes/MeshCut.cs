@@ -83,16 +83,15 @@ public closed record MeshCut : IOperation<Mesh, MeshPieces> {
 
     public sealed record ExtractFaces(Seq<int> Indices) : MeshCut;
 
-    private Seq<GeometryBase> Guides
-        => this switch {
+    public IO<MeshPieces> Run(Conditions conditions, Mesh mesh) {
+        Seq<GeometryBase> guides = this switch {
             ByMeshes cut => [.. cut.Cutters],
             ByPolylines cut => [.. cut.Curves],
             BySelf or ByPlane or Plain or Partitioned or Batched or ExtractNonManifoldEdges or Duplicates or ExtractFaces => [],
         };
-
-    public IO<MeshPieces> Run(Conditions conditions, Mesh mesh)
-        => cancelToken.Bind(token => Operations.Abandonable(Seq<GeometryBase>(mesh) + Guides, held =>
+        return cancelToken.Bind(token => Operations.Abandonable(Seq<GeometryBase>(mesh) + guides, held =>
             IO.lift(Conversions.Cast<Mesh>(held[0])).Bind(source => Cut(conditions.Until(token), source, held.Tail))));
+    }
 
     private IO<MeshPieces> Cut(Conditions conditions, Mesh mesh, Seq<GeometryBase> cutters) {
         IO<MeshPieces> Split(MeshCutting cutting, Func<MeshSplitOptions, Mesh[]?> cut)

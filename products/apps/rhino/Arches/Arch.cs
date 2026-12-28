@@ -164,7 +164,7 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
 
     internal Fin<Arch> Matched(int bay) => Bays.Bind(bays => Owning(bays, [(bay, None)]));
 
-    [Description("The pier after a bay moved along the row, as far as its opening grows. The openings on both sides give and take the way, and all others stay")]
+    [Description("The pier after an arch moved along the row, as far as its opening grows. The openings on both sides give and take the way, and all others stay")]
     internal Fin<Arch> Shifted(int bay, double by)
         => Varied((bay, arch => arch.Reaching(arch.Length + by, 0d)), (bay + 1, arch => arch.Reaching(arch.Length - by, 1d)));
 
@@ -194,10 +194,10 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
 
     public Fin<Arch> Accepted(double tolerance = RhinoMath.ZeroTolerance, Option<Seq<ArchSpan>> fitted = default)
         => from span in Fault.Unless(Length > tolerance && double.IsFinite(Rise), ArchReason.SpanClosed, Length)
-           from springing in Fault.Unless(Stilt is >= 0d and < double.PositiveInfinity, ArchReason.SpringingSunk, Stilt)
+           from sides in Fault.Unless(Stilt is >= 0d and < double.PositiveInfinity, ArchReason.FeetSunk, Stilt)
            from wall in Fault.Unless(Wall.ForAll(static held => double.IsFinite(held.Top) && held.Depth is > 0d and < double.PositiveInfinity
                && held.CrestElevation.ForAll(double.IsFinite)),
-               ArchReason.Degenerate, Wall)
+               MasonryReason.LoadBroken, Wall)
            from piers in Fault.Unless(Row.Piers.ForAll(static pier => pier is >= 0d and < double.PositiveInfinity), ArchReason.PierUnmeasured, Row.Piers)
            from apart in Fault.Unless(Row.Piers.IsEmpty || Piers.Map((pier, bay) => pier >= FeetAfter(bay) - RhinoMath.ZeroTolerance).ForAll(identity),
                ArchReason.RingsOverlap, Row.Piers)
@@ -238,7 +238,7 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
     public Fin<Arch> Moved(Transform motion) => motion.IsIdentity ? this :
         from frame in FrameChange.Of(Span.Frame, motion).MapFail(inner => Fault.Of(
             inner.FoldM(static leaf => Seq(leaf is Fault<RhinoReason> fault && fault.Reason == RhinoReason.Unsupported)).As().Exists(static unsupported => unsupported)
-                ? ArchReason.ShapeChanged : ArchReason.Degenerate, motion, inner: inner))
+                ? ArchReason.ShapeChanged : ArchReason.FeetMeet, motion, inner: inner))
         let scale = new Vector3d(Unscaled(frame.Scale.X), Unscaled(frame.Scale.Y), Unscaled(frame.Scale.Z))
         let through = double.Abs(scale.Z)
         let skewed = fun((double angle) => scale.X.Equals(through) ? angle : double.Atan2(double.Tan(angle) * scale.X, through))

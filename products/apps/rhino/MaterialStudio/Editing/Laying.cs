@@ -14,9 +14,7 @@ using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
-using Rasm.Skia;
 using Rasm.Skia.Controls.Forms;
-using Rasm.Skia.Styling;
 using Rasm.Traversals;
 using Rhino.DocObjects;
 
@@ -80,6 +78,8 @@ internal sealed record Laying {
     private HashSet<(Seq<Guid> Wall, LayoutPlace Place)> Picked { get; init; }
     private Option<(LaidWall Wall, Seq<MaterialPiece> Bricks, bool Carried)> Dragged { get; init; }
     private HashSet<MaterialSeed> Seen { get; init; }
+
+    internal Seq<string> Lots => Walls.Bind(On).Choose(static piece => piece.Lot.Bind(static lot => lot.Name)).Distinct().Strict();
 
     internal Laying Rested() => this with { Picks = false, Picked = [], Dragged = None };
 
@@ -161,19 +161,16 @@ internal sealed record Laying {
             Shown = static state => DesignMaterial.Forming.IsSucc && state.Laid.Exists(held => IsFormed(state, held)),
             Help = "Click bricks you like on the wall, or drag over them. Drag an outlined brick onto another to swap the two.",
         },
-        Row.Show<StudioState>("Bricks", static state => new View.Text(
-            (DesignMaterial.Forming.IsSucc, state.Laid.Exists(held => IsFormed(state, held)),
-                state.Bench.Laying.Refusal, state.Bench.Laying.Picked.Count, state.Laid.Sum(static wall => wall.Overrides.Units.Count)) switch {
-                    (false, _, _, _, _) => "Saved. The wall shows it once this model is opened where materials can form.",
-                    (_, false, _, _, _) => "Saved. This still shows the bricks it shares with other walls.",
-                    (_, _, { IsSome: true } refusal, _, _) => refusal.Map(static error =>
-                        error.HasReason(RhinoReason.Unsupported) ? "Bricks can be picked on flat faces alone." : error.Message).IfNone(""),
-                    (_, _, _, 0, 0) => "Click a brick you like, or drag over several.",
-                    (_, _, _, 0, var kept) => LocalText.Write("{kept, number} kept", ("kept", kept)),
-                    (_, _, _, var picked, var kept) => LocalText.Write("{picked, number} picked, {kept, number} kept", ("picked", picked), ("kept", kept)),
-                }) { Role = TypeRole.Note }) with {
-            Shown = static state => state.Bench.Laying.Picks || state.Laid.Exists(static wall => !wall.Overrides.Units.IsEmpty),
-        },
+        StudioTools.Note("Bricks", static state => (state.Bench.Laying.Picks, DesignMaterial.Forming.IsSucc, state.Laid.Exists(held => IsFormed(state, held)),
+            state.Bench.Laying.Refusal, state.Bench.Laying.Picked.Count, state.Laid.Sum(static wall => wall.Overrides.Units.Count)) switch {
+                (false, _, _, _, _, 0) => None,
+                (_, false, _, _, _, _) => "Saved. The wall shows it once this model is opened where materials can form.",
+                (_, _, false, _, _, _) => "Saved. This still shows the bricks it shares with other walls.",
+                (_, _, _, { IsSome: true } refusal, _, _) => refusal.Map(static error => error.HasReason(RhinoReason.Unsupported) ? "Bricks can be picked on flat faces alone." : error.Message),
+                (_, _, _, _, 0, 0) => "Click a brick you like, or drag over several.",
+                (_, _, _, _, 0, var kept) => LocalText.Write("{kept, number} kept", ("kept", kept)),
+                (_, _, _, _, var picked, var kept) => LocalText.Write("{picked, number} picked, {kept, number} kept", ("picked", picked), ("kept", kept)),
+            }),
         Row.Change<StudioState>("Keep These", static state => With(Changed(state, (wall, own) => own.Keep(state.Bench.Laying.On(wall))), state.Bench.Laying with { Picked = [] })) with {
             Shown = static state => toSeq(state.Bench.Laying.Picked).Exists(brick => !Keeps(state, brick)),
             Help = "The next draw leaves these bricks alone, and so does a change of shares.",

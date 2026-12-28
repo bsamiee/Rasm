@@ -150,7 +150,7 @@ internal static partial class UsdText {
         string head = $"{Indent(depth)}{(attribute.Uniform ? "uniform " : "")}{attribute.Type} {attribute.Name}";
         string stated = attribute.Sources.Head.Match(
             Some: source => attribute.Type is "rel" ? $" = <{source}>" : $".connect = <{source}>",
-            None: () => attribute.Value.Map(static value => $" = {value.Written}").IfNone(""));
+            None: () => MaterialLibrary.Text(attribute.Value.Map(static value => $" = {value.Written}")));
         return $"{head}{stated}{Enclosed(attribute.Metadata, depth)}\n";
     }
 
@@ -425,7 +425,7 @@ internal sealed class UsdCrate {
             }).Strict());
     }
 
-    private static string Word(Seq<(string Key, UsdValue Value)> fields, string key) => fields.Find(row => string.Equals(row.Key, key, StringComparison.Ordinal)).Bind(static row => row.Value.Word).IfNone("");
+    private static string Word(Seq<(string Key, UsdValue Value)> fields, string key) => MaterialLibrary.Text(fields.Find(row => string.Equals(row.Key, key, StringComparison.Ordinal)).Bind(static row => row.Value.Word));
 
     private static UsdAttribute Attribute(string name, SpecKind kind, Seq<(string Key, UsdValue Value)> fields)
         => new(kind is SpecKind.Relationship ? "rel" : Word(fields, "typeName"), name) {

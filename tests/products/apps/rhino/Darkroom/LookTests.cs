@@ -130,7 +130,7 @@ public sealed class LookTests(Fixtures fixtures) {
             from first in LookLibrary.Apply(doc, dawn)
             from closing in EffectList.Read(doc)
             from library in LookLibrary.Read(doc)
-            let room = Studio.Room(doc) with { Stack = dawn.Effects, ActiveLook = Some(dawn.Id), Looks = library }
+            let room = Studio.Room(doc) with { Grade = new DocumentGrade(dawn.Effects, Some(dawn.Id)), Looks = library }
             let strip = new TestStrip(new StripSource.Looks())
             let band = Assert.Single(toSeq(Range(0, strip.PageCount(room))).Bind(page => (strip with { Page = page }).Bands(room)),
                 item => string.Equals(item.Label, evening.Name, StringComparison.Ordinal))

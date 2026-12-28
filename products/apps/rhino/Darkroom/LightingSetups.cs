@@ -36,8 +36,16 @@ internal static class LightingSetups {
     internal static CommandDefinition Command { get; } = new("DarkroomReference", static run => GradeCommands.Worked(run, "Command.Reference",
         ("Picture", Choosing(run, static _ => true, static (command, setup) => IO.lift(setup.Value)
             .Bind(lighting => new OutputExport.Reference(setup.Name, lighting).Run(command.Document)))),
-        ("FromPhotograph", Photographed(run)),
-        ("Random", Drawn(run)),
+        ("FromPhotograph", from file in GradeCommands.Filed(run.Document, FileChoice.Open, "Reference.Photograph", "Reference.Photograph", [.. PictureFile.Extensions])
+                           from picture in PictureFile.Read(file.To())
+                           from lamps in Counted(run.Document, "Reference.Lamps", 8, 3)
+                           from lighting in IO.lift(() => ReferenceLighting.Of(picture, PictureRegion.Whole(picture.Extent), lamps))
+                           from kept in Added(run.Document, Path.GetFileNameWithoutExtension(file.To()), lighting)
+                           select kept),
+        ("Random", from held in GradeCommands.Chosen(run.Document, "Reference.Distribution", ReferenceDistribution.Presets, static preset => preset.Title)
+                   from seed in Counted(run.Document, "Reference.Seed", int.MaxValue, 0)
+                   from kept in Added(run.Document, $"{held.Title} {seed}", held.Value.Drawn((uint)seed))
+                   select kept),
         ("Import", from file in Setup(run.Document, FileChoice.Open, "Reference.Import")
                    from place in Placed(run.Document)
                    from kept in Kept(run.Document, Path.GetFileNameWithoutExtension(file.To()), said => Saved.Import(Some(run.Document), file, place, Some(said)))
@@ -52,20 +60,6 @@ internal static class LightingSetups {
         })))) { Refusal = GradeCommands.Refused };
 
     // --- [SETUPS]
-
-    private static IO<Unit> Photographed(CommandRun run)
-        => from file in GradeCommands.Filed(run.Document, FileChoice.Open, "Reference.Photograph", "Reference.Photograph", [.. PictureFile.Extensions])
-           from picture in PictureFile.Read(file.To())
-           from lamps in Counted(run.Document, "Reference.Lamps", 8, 3)
-           from lighting in IO.lift(() => ReferenceLighting.Of(picture, PictureRegion.Whole(picture.Extent), lamps))
-           from kept in Added(run.Document, Path.GetFileNameWithoutExtension(file.To()), lighting)
-           select kept;
-
-    private static IO<Unit> Drawn(CommandRun run)
-        => from held in GradeCommands.Chosen(run.Document, "Reference.Distribution", ReferenceDistribution.Presets, static preset => preset.Title)
-           from seed in Counted(run.Document, "Reference.Seed", int.MaxValue, 0)
-           from kept in Added(run.Document, $"{held.Title} {seed}", held.Value.Drawn((uint)seed))
-           select kept;
 
     internal static IO<Unit> Added(RhinoDoc doc, string suggested, LightingSetup lighting)
         => from name in GradeCommands.Named(doc, Some(suggested), "Reference.Name")

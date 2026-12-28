@@ -30,7 +30,7 @@ internal sealed record Arcade(int Bays = 1) {
     [Description("Where each arch of the row stands. Along a curve, those without a width of their own can take what the others leave of it")]
     public Fin<Seq<ArchSpan>> Spans(Arch arch, bool filling = false)
         => from valid in Fault.Unless(Bays > 0, ArchReason.NoArch, Bays)
-           from bounded in Fault.Unless(Bays <= arch.RowCapacity, ArchReason.TooManyBays, Bays)
+           from bounded in Fault.Unless(Bays <= arch.RowCapacity, ArchReason.TooManyArches, Bays)
            let piers = arch.Piers
            from finite in Fault.Unless(piers.ForAll(static pier => pier is >= 0d and < double.PositiveInfinity), ArchReason.PierUnmeasured, piers)
            from spans in Rail.Match(

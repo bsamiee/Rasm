@@ -1,5 +1,6 @@
 using System.Globalization;
 using MaterialStudio.Delivery;
+using MaterialStudio.Editing;
 using MaterialStudio.Surfaces;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
@@ -116,7 +117,7 @@ internal static class MaterialGallery {
             _ => Fault.Of(SkiaReason.Unfit, transfer),
         };
 
-    private static IO<Unit> Looking(StudioState state, FilePath photo) => Asking(state, query => query.By(Some(photo))) >> StudioPanel.Open(state.Document, StudioTools.Find);
+    internal static IO<Unit> Looking(StudioState state, FilePath photo) => Asking(state, query => query.By(Some(photo))) >> StudioPanel.Open(state.Document, StudioTools.Find);
 
     private static IO<Unit> Pasted(StudioState state, SKData picture)
         => from folder in IO.lift(static () => Session.SettingsFolder)
@@ -138,7 +139,7 @@ internal static class MaterialGallery {
 
     private static readonly Seq<Row<StudioState>> s_asked = [
         Row.Of<StudioState, string>("Length of the line",
-            static state => Query(state).Photo.Bind(static photo => photo.Known).Map(known => known.Length.Map(length => state.Units.Format(length)).IfNone("")),
+            static state => Query(state).Photo.Bind(static photo => photo.Known).Bind(static known => known.Length).Map(length => state.Units.Format(length)),
             static (state, text) => Conversions.Present(text.Trim()).Traverse(given => UnitText.ParseLength(given, state.Units.Length).RunSafe()).As()
                 .Map(length => Marked(state, photo => photo with { Known = photo.Known.Map(known => known with { Length = length }) })),
             static _ => new Domain<string>.Text(new TextRules { Placeholder = "215 mm" })) with {
@@ -160,6 +161,11 @@ internal static class MaterialGallery {
         },
         Row.Change<StudioState>("Use Every Color", static state => Marked(state, static photo => photo with { LeftOut = [] })) with {
             Shown = static state => Query(state).Photo.Exists(static photo => !photo.LeftOut.IsEmpty),
+        },
+        Row.Run<StudioState>("Mix From This Photo…", static state => state.Finish.Bind(static finish => Blend.Of(finish.Design).Find(static blend => blend.Kiln.IsSome))
+            .Map(blend => PhotoLots.Ask(state, blend)).ToFin(Fault.Of(RhinoReason.Missing, nameof(Blend)))) with {
+            Shown = static state => state.Gallery.Photo.IsSome && HasPhoto(state) && state.Finish.Exists(static finish => Blend.Of(finish.Design).Exists(static blend => blend.Kiln.IsSome)),
+            Help = "Makes the lots of the material in hand from the colors of the marked wall. The mortar is left out.",
         },
         Row.Change<StudioState>("Stop Looking for the Photo", static state => Asked(state, static query => query.By(None))) with { Shown = HasPhoto },
         Row.Of<StudioState, Seq<PaletteColor>>("Colors", static state => Query(state).Colors.Map(static palette => palette.Colors),
@@ -228,15 +234,18 @@ internal static class MaterialGallery {
         },
         new Group<StudioState> {
             Name = "Change in this material",
-            Content = static (_, words) => words.Value.Map(Search.Of).ForAll(static asked => asked.Terms.IsEmpty) ? [] : Seq<Row<StudioState>>(StudioTools.Controls),
+            Content = static (_, words) => words.Value.Map(Search.Of).ForAll(static asked => asked.Terms.IsEmpty) ? [] : Seq<Row<StudioState>>(ControlEditor.Controls),
             Shown = static state => state.Finish.IsSome,
         },
         new Group<StudioState> {
             Key = new Key.Named(nameof(Found)),
-            Content = static (snapshot, words) => snapshot.Targets.Head.ToSeq().Bind(state => Found(state, words.Value.IfNone("").Trim()) switch {
-                var found => found.Note.Map(note => Kept(Row.Show<StudioState>(nameof(FoundTiles.Note), _ => new View.Text(note) { Role = TypeRole.Note }), words)).ToSeq()
-                    .Add(Results(found, words.Value.Exists(static typed => !string.IsNullOrWhiteSpace(typed)))),
-            }),
+            Content = static (snapshot, words) =>
+                from state in snapshot.Targets.Head.ToSeq()
+                let typed = words.Value.Map(static held => held.Trim()).Filter(static held => held.Length > 0)
+                let found = Found(state, typed)
+                from row in found.Note.Map(note => Kept(Row.Show<StudioState>(nameof(FoundTiles.Note), _ => new View.Text(note) { Role = TypeRole.Note }), words)).ToSeq()
+                    .Add(Results(found, typed.IsSome))
+                select row,
         },
         new Group<StudioState>(
             Row.Run<StudioState>("Choose the Studio Folder…", static state => SavedDesigns.Choose(state.Document)) with { Help = "Everyone who chooses this folder sees the designs kept in it." },
@@ -256,7 +265,7 @@ internal static class MaterialGallery {
 
     private static Row<StudioState> Told(string text) => Row.Show<StudioState>(text, _ => new View.Text(text) { Role = TypeRole.Note });
 
-    private static View Swatches(Bound<Seq<PaletteColor>> bound, bool weighed) {
+    internal static View Swatches(Bound<Seq<PaletteColor>> bound, bool weighed) {
         Seq<PaletteColor> colors = bound.Value.IfNone([]);
         Sizing side = new Sizing.Fixed(new StyleLength { Controls = 0.6f });
         return new View.Flex(PhysicalAxis.Horizontal, colors.Map((color, index) => (View)new View.Flex(PhysicalAxis.Horizontal,
@@ -278,15 +287,13 @@ internal static class MaterialGallery {
 
     // --- [RESULTS]
 
-    private static Option<HashSet<Guid>> Among(StudioState state) => Conversions.Present(state.Bench.Gallery.SelectionOnly && !state.Wearing.IsEmpty, state.Wearing);
-
     private static Seq<MaterialTile> Own(StudioState state) => (state.Materials.Map(MaterialTile.Of) + state.Gallery.Saved).Strict();
 
-    private static FoundTiles Found(StudioState state, string words) {
-        MaterialSearch asked = new() { Words = words, Look = Query(state).Look(state.Gallery.Photo), Likeness = Query(state).Likeness };
-        Option<HashSet<Guid>> worn = Among(state);
+    private static FoundTiles Found(StudioState state, Option<string> words) {
+        MaterialSearch asked = words.Fold(new MaterialSearch { Look = Query(state).Look(state.Gallery.Photo), Likeness = Query(state).Likeness }, static (search, typed) => search with { Words = typed });
+        Option<HashSet<Guid>> worn = Conversions.Present(state.Bench.Gallery.SelectionOnly && !state.Wearing.IsEmpty, state.Wearing);
         FoundTiles offered = new(Own(state).Filter(tile => tile.IsAmong(worn)) + MaterialTile.Stock);
-        return state.Gallery.Catalog.Filter(_ => asked.Words.Length > 0 || asked.Look.IsSome)
+        return state.Gallery.Catalog.Filter(_ => words.IsSome || asked.Look.IsSome)
             .Map(made => made.Bind(catalog => catalog.Find(asked, state.Gallery.Looks, worn, state.Finish.Map(held => (state.Identity, state.Title, held.Design))))
                 .IfFail(error => offered with { Note = Some(error.Message) }))
             .IfNone(offered);
@@ -356,8 +363,8 @@ internal static class MaterialGallery {
                 new SearchFact("color") { Share = Alike(color.Distance) },
                 .. texture.Map(static held => new SearchFact("texture") { Share = Alike(held.Distance) }).ToSeq(),
                 .. texture.Bind(static held => held.Coarseness).Bind(static times => times switch {
-                    >= 1.3f => Some(LocalText.Write("about {times, number} times coarser", ("times", double.Round(times, 1)))),
-                    <= 1f / 1.3f => Some(LocalText.Write("about {times, number} times finer", ("times", double.Round(1d / times, 1)))),
+                    >= 1.3f => Some(LocalText.Write("about {times, number} times coarser", ("times", double.Round(times, 1, MidpointRounding.ToEven)))),
+                    <= 1f / 1.3f => Some(LocalText.Write("about {times, number} times finer", ("times", double.Round(1d / times, 1, MidpointRounding.ToEven)))),
                     _ => Option<string>.None,
                 }).Map(static size => new SearchFact(size)).ToSeq(),
                 .. texture.Bind(static held => held.ImpliedWidth).Map(width => new SearchFact($"if the photo is {state.Units.Format(width)} wide")).ToSeq(),

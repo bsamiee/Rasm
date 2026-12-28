@@ -27,7 +27,7 @@ public sealed partial class GridPattern {
 public sealed record Grid(
     GridPattern Pattern,
     FieldPlacement Placement,
-    [property: Description("Height of a row of cells")][property: Usual(0.02d, 0.5d)] ShortSideLength Cell,
+    [property: Description("Height of a row of cells")][property: Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)][property: Usual(0.02d, 0.5d)] ShortSideLength Cell,
     [property: Description("Brick width over cell height")] Factor Aspect,
     [property: Description("Shift of alternate rows as a share of a brick")] float Offset,
     Unicolour LineColor,
@@ -64,8 +64,7 @@ public sealed record Grid(
     public Option<EffectReach> Reach(EffectContext context) => new EffectReach(0);
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => Fault.Unless(Cell > 0f && (float)Aspect > 0f, ImagingReason.Range, (Cell, Aspect))
-            .Map(_ => Some<EffectResult>(new EffectResult.Layer(context.Painted(Drawn(context.Canvas, context.Seeded(Seed)), softness: Feather.Pixels(context.Canvas)))));
+        => Some<EffectResult>(new EffectResult.Layer(context.Painted(Drawn(context.Canvas, context.Seeded(Seed)), softness: Feather.Pixels(context.Canvas))));
 
     [Description("The grid over a whole picture. A line grows no wider than what covers a whole cell")]
     public Field Drawn(PixelExtent extent, HashSeed seed) {
@@ -112,7 +111,7 @@ public sealed record Grid(
 public sealed record Stripes(
     WaveProfile Profile,
     FieldPlacement Placement,
-    [property: Usual(0.02d, 0.5d)] ShortSideLength Wavelength,
+    [property: Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)][property: Usual(0.02d, 0.5d)] ShortSideLength Wavelength,
     [property: Description("Angle folding the stripes into chevrons about the vertical axis of their placement")] Angle Bend,
     [property: Description("Start of the first wave in turns")] float Phase,
     [property: Description("Waves passing per second")] float Speed,
@@ -143,8 +142,7 @@ public sealed record Stripes(
 
     [Description("The stripes over a whole picture, so many seconds after they began to pass")]
     public Fin<Field> Drawn(PixelExtent extent, double seconds = 0d)
-        => from span in Fault.Unless(Wavelength > 0f, ImagingReason.Range, Wavelength)
-           from colors in Field.Ramped(Colors)
+        => from colors in Field.Ramped(Colors)
            let travel = Speed * seconds
            let start = Phase % 1f + travel % 1d + double.FusedMultiplyAdd(Speed, seconds, -travel) % 1d
            let up = Placement.Way(extent, Vector2.Zero, Vector2.UnitY)

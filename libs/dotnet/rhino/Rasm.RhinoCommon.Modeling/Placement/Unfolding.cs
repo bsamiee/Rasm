@@ -39,7 +39,7 @@ public sealed record UnfoldedMesh(Mesh Source, Mesh Flat, Seq<Plane> Frames, Seq
     public IO<Seq<Seq<Point3d>>> PointsAt(Conditions conditions, Seq<Point2d> sheet)
         => Operations.Detached(Seq(Source), held => Stacked(conditions, held[0]).Bind(stack => IO.lift(() => sheet.Map(at =>
             toSeq(Intersection.MeshLine(stack.Mesh, new Line(new Point3d(at.X, at.Y, -stack.Gap), new Point3d(at.X, at.Y, stack.Gap * (1d + Layers.Max(0)))))
-                .DistinctBy(point => double.Round(point.Z / stack.Gap))).Choose(point => Lifted(held[0], stack.Mesh, point, stack.Gap)).Strict()).Strict())).Bracket());
+                .DistinctBy(point => double.Round(point.Z / stack.Gap, MidpointRounding.ToEven))).Choose(point => Lifted(held[0], stack.Mesh, point, stack.Gap)).Strict()).Strict())).Bracket());
 
     public IO<Shapes<Curve>> Curves(Conditions conditions, Seq<Curve> sheet)
         => Operations.Detached(Seq(Source), held =>
@@ -134,7 +134,7 @@ public sealed record Unfolding : IOperation<Mesh, UnfoldedMesh> {
         Point3d start = Origin.IfNone(() => facets.Centers[faces.MaxBy(Standing)]);
         STaggedUndirectedEdge<int, (EdgePiece Piece, bool Sharp, int Rank)>[] folds = [.. shared.Map(row => (row.Piece, Sharp: row.Place.IsSome, Preferred: Preferred(row.Piece, row.Place)))
             .OrderBy(static row => row.Preferred.Order)
-            .ThenByDescending(row => double.Round(row.Preferred.Share / tolerances.Absolute))
+            .ThenByDescending(row => double.Round(row.Preferred.Share / tolerances.Absolute, MidpointRounding.ToEven))
             .ThenBy(row => row.Piece.Chord.PointAt(0.5d).DistanceToSquared(start))
             .SelectMany(static (row, rank) => row.Piece.Faces.Map(pair => new STaggedUndirectedEdge<int, (EdgePiece Piece, bool Sharp, int Rank)>(pair.First, pair.Second, (row.Piece, row.Sharp, rank))))];
 

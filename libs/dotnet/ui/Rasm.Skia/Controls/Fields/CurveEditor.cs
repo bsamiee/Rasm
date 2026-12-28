@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Numerics;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
@@ -16,14 +17,14 @@ namespace Rasm.Skia.Controls.Fields;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record CurveEditor(Bound<Response<double>> Value) : View.Component {
-    private const int Bins = 64;
-
     public ControlKind Kind { get; init; } = ControlKind.Bar;
     public Scale Along { get; init; } = Scale.Percent;
     public Scale Up { get; init; } = Scale.Percent;
     public Option<string> AlongName { get; init; }
     public Option<string> UpName { get; init; }
     public Option<EmpiricalDistribution> Distribution { get; init; }
+    [Description("Columns that show the distribution behind the curve")]
+    public int Bins { get; init => field = int.Max(1, value); } = 64;
     public Seq<ResponseBlend> Blends { get; init; } = ResponseBlend.Of<double>();
     public PlotPlane.Cartesian Plane { get; init; } = PlotPlane.Cartesian.Unit;
     public Func<Response<double>, Func<double, double>> Fit { get; init; } = static response => at => response.At(at).IfNone(double.NaN);

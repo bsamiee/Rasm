@@ -218,7 +218,7 @@ internal static class KeptFrames {
     private static Option<FilePath> Located(FolderPath folder, KeptGeneration kept, KeptSize size)
         => from held in FolderPath.From(Path.Join(MomentFolder(folder, kept.Entry, kept.Moment.To()), Suffix(kept.Generation))).ToOption()
            let print = held[KeptSize.Print.File, s_layers]
-           where File.Exists(print.To()) && File.GetLastWriteTimeUtc(print.To()) == kept.Written
+           where File.Exists(print.To())
            let requested = held[size.File, s_layers]
            select size == KeptSize.Picture && File.Exists(requested.To()) ? requested : print;
 
@@ -311,7 +311,7 @@ internal static class RenderPreview {
            let entry = queue.Equivalent(draft).Map(existing => draft with { Id = existing.Id }).IfNone(draft)
            from view in Workspace.ViewOf(doc).Read
            from current in LookLibrary.ReadWithGrade(doc)
-           from grade in current.Looks.Resolve(doc, entry.Look, current.Grade.Stack)
+           from grade in current.Looks.Resolve(doc, entry, current.Grade.Stack)
            let moment = int.Clamp(view.Head.Filter(held => held.Entry == Some(entry.Id)).Map(static held => held.Moment).IfNone(0), 0, int.Max(0, entry.Frames - 1))
            from job in entry.JobFor(doc)
            from selected in entry.PreviewMoment(doc, moment, job.Camera)

@@ -18,7 +18,6 @@ using Rasm.Imaging.Reconstruction;
 using Rasm.Metal;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Frames;
-using Rasm.RhinoCommon.Capture;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
@@ -78,7 +77,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
     public Option<PipelinePosition> Position { get; init; }
 
     [Description("Depths of the model drawn for this run, by the document and what they look at, which all its windows and pictures share")]
-    private AtomHashMap<(uint Document, SceneSight Sight), Seq<(Camera Camera, Picture Depth)>> Sighted { get; } = AtomHashMap<(uint Document, SceneSight Sight), Seq<(Camera Camera, Picture Depth)>>();
+    private AtomHashMap<(uint Document, SceneSight Sight), (Camera Camera, Picture Depth)> Sighted { get; } = AtomHashMap<(uint Document, SceneSight Sight), (Camera Camera, Picture Depth)>();
 
     public Fin<EffectChain> Planned => Position.Map(position => position.Sliced(Stack)).IfNone(Stack);
 
@@ -147,9 +146,9 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
         => (from doc in IO.pure(Document)
             let sights = doc.Map(held => chain.Sights(context).Map(sight => (Document: held.RuntimeSerialNumber, Sight: sight))).IfNone([]).Strict()
             from missing in IO.lift(() => sights.Filter(key => !Sighted.ContainsKey(key)).Map(static key => key.Sight).Strict())
-            from drawn in doc.Filter(_ => !missing.IsEmpty).Traverse(held => SightedScene.Read(held, missing).Map(views =>
-                views.AsIterable().Iter(row => Sighted.TryAdd((held.RuntimeSerialNumber, row.Key), row.Value)))).As()
-            from found in IO.lift(() => toHashMap(sights.Choose(key => Sighted.Find(key).Map(views => (key.Sight, views)))))
+            from drawn in doc.Filter(_ => !missing.IsEmpty).Traverse(held => SightedScene.Read(held, missing).Bind(looks =>
+                IO.lift(() => looks.AsIterable().Iter(row => Sighted.TryAdd((held.RuntimeSerialNumber, row.Key), row.Value))))).As()
+            from found in IO.lift(() => toHashMap(sights.Choose(key => Sighted.Find(key).Map(seen => (key.Sight, seen)))))
             select context with { Sights = found })
             | @catch(static error => !error.Is(Errors.Cancelled), error => Noted(error).Map(_ => context));
 
@@ -214,7 +213,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
         (double across, double down) = ((double)source.Width / extent.Width, (double)source.Height / extent.Height);
         Rectangle part = Rectangle.FromLTRB(int.Max(0, (int)(window.Left / across) - 1), int.Max(0, (int)(window.Top / down) - 1),
             int.Min(extent.Width, (int)double.Ceiling(window.Right / across) + 1), int.Min(extent.Height, (int)double.Ceiling(window.Bottom / down) + 1));
-        Rectangle covered = Rectangle.FromLTRB((int)double.Round(part.Left * across), (int)double.Round(part.Top * down), (int)double.Round(part.Right * across), (int)double.Round(part.Bottom * down));
+        Rectangle covered = Rectangle.FromLTRB((int)double.Round(part.Left * across, MidpointRounding.ToEven), (int)double.Round(part.Top * down, MidpointRounding.ToEven), (int)double.Round(part.Right * across, MidpointRounding.ToEven), (int)double.Round(part.Bottom * down, MidpointRounding.ToEven));
         return PixelExtent.Validated(covered.Width, covered.Height).Map(size => Cut(new Picture.Filtered(Cut(whole, part), new ImageFilter.Scale(size, Resampling.Linear)), window with { X = window.X - covered.X, Y = window.Y - covered.Y }));
     }
 
@@ -403,7 +402,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
                   select (PictureFile)file
             : IO.fail<PictureFile>(Fault.Of(RhinoReason.Unsupported, path));
 
-        static DocumentLayer Raster(Option<string> name, PixelReader pixels, bool visible) => new DocumentLayer.Raster(name.IfNone(""), pixels, BlendingMode.Normal, 1f, visible);
+        static DocumentLayer Raster(Option<string> name, PixelReader pixels, bool visible) => new DocumentLayer.Raster(Conversions.Unset(name), pixels, BlendingMode.Normal, 1f, visible);
     }
 
     private IO<(Seq<PixelReader> Pictures, T Value)> Whole<T>(MetalRenderer renderer, IRenderedFrame frame, Option<Rectangle> part, PixelExtent output,

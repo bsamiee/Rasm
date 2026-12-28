@@ -6,6 +6,7 @@ using Rasm.Imaging.Patterns;
 using Rasm.Materials;
 using Rasm.Materials.Designs;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Render.Materials;
 using Rasm.Skia;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Figures;
@@ -130,6 +131,12 @@ internal static class DesignGraph {
             || graph.ConnectedTo(key).Find(wire => wire.From.Node == key && wire.To.Port == s_on)).Map(static wire => Named(wire.To.Node)));
     }
 
+    private static IO<DataTransfer> Written(MaterialDesign design, Seq<Key> keys)
+        => from part in IO.lift(design.Lifted(keys.Map(Named).Strict()))
+           from filed in new MaterialFinish(part).Filed
+           from whole in IO.lift(MaterialDesign.Of(MaterialEdit.Lay(filed.Design)))
+           select (DataTransfer)whole.To();
+
     // --- [DRAWING]
 
     internal static View Drawn(Form<StudioState> form)
@@ -155,7 +162,7 @@ internal static class DesignGraph {
                 Face = node => Listed(design, node).Map(static material => new Item<GraphNode>(material.Title) {
                     Section = material.Kind.Length > 0 ? material.Kind : material.Family, Note = material.Source, Terms = material.Terms,
                 }).IfNone(() => new Item<GraphNode>(node.Title)),
-                Copied = Some<Func<Seq<Key>, IO<DataTransfer>>>(keys => IO.lift(design.Lifted(keys.Map(Named).Strict())).Map(static part => (DataTransfer)part.To())),
+                Copied = Some<Func<Seq<Key>, IO<DataTransfer>>>(keys => Written(design, keys)),
                 Pasted = Some<Func<DataTransfer, Option<Key>, Fin<IO<Unit>>>>((transfer, at) => transfer switch {
                     string text => design.Library.Bind(library => library.Design(text)).Map(part => StudioState.Designed.In(snapshot).Edited(
                         new Property<MaterialDesign, Unit>(new Key.Named(nameof(NodeGraph.Pasted)), "Lay copied stages", static _ => None), new Edit<MaterialDesign>(EditPhase.Commit, held => Laid(held, part, at)))),

@@ -74,8 +74,7 @@ public sealed class FrameArchive : IRenderedFrame {
            select read;
 
     private static IO<UInt128> Generation(FilePath file)
-        => IO.lift(() => new FileInfo(file.To())).Map(info =>
-            new XxHash128().Text(file.To()).Integer(info.Length).Integer(info.LastWriteTimeUtc.Ticks).GetCurrentHashAsUInt128());
+        => FileStamp.Of(file).Map(stamp => stamp.AppendDigest(new XxHash128().Text(file.To())).GetCurrentHashAsUInt128());
 
     private static Fin<T> Stated<T>(FilePath file, Map<string, string> fields, string key) where T : notnull
         => Decoded<T>(fields, key).Bind(found => found.ToFin(Fault.Of(RhinoReason.Missing, (file, key))));

@@ -135,6 +135,9 @@ public unsafe class MaterialLibrary : IDisposable {
     internal static IO<T> Apart<T>(Func<EnvIO, Fin<T>> call)
         => IO.liftAsync(env => Task.Factory.StartNew(() => call(env), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default)).Bind(static outcome => IO.lift(outcome));
 
+    [Description("As a row, a document and a native call take a text that can be missing: empty")]
+    internal static string Text(Option<string> text) => text.IfNone("");
+
     internal static string Text(sbyte* text) => Encoding.UTF8.GetString(MemoryMarshal.CreateReadOnlySpanFromNullTerminated((byte*)text));
 
     // --- [MATERIALS]
@@ -165,15 +168,12 @@ public unsafe class MaterialLibrary : IDisposable {
               from texture in Allocated(picture.Extent, 1, TextureScalar.Uint32, mapped: true)
               let copied = fun(() => numbers.Span.CopyTo(texture.Texels<uint>()))()
               select texture
-            : Colored(picture, straight);
-
-    private Fin<SurfaceTexture> Colored(PixelFrame picture, Option<ColorEncoding> straight)
-        => from texture in Allocated(picture.Extent, 4, TextureScalar.Float32, mapped: true)
-           from filled in picture.Read(straight.IsSome ? AlphaConvention.Straight : AlphaConvention.Associated, (top, rows) => {
-               int height = rows.Length / picture.Extent.Width;
-               rows.AsSpan2D(height, picture.Extent.Width).CopyTo(texture.Texels<Vector4>()[top..(top + height), ..]);
-           }, straight)
-           select texture;
+            : from texture in Allocated(picture.Extent, 4, TextureScalar.Float32, mapped: true)
+              from filled in picture.Read(straight.IsSome ? AlphaConvention.Straight : AlphaConvention.Associated, (top, rows) => {
+                  int height = rows.Length / picture.Extent.Width;
+                  rows.AsSpan2D(height, picture.Extent.Width).CopyTo(texture.Texels<Vector4>()[top..(top + height), ..]);
+              }, straight)
+              select texture;
 
     [Description("Texture a native call of this library made, to be kept after what made it is gone")]
     internal virtual Fin<SurfaceTexture> Taken(void* texture)

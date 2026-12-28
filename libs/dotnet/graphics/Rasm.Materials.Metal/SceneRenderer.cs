@@ -287,7 +287,7 @@ internal sealed class SceneStream(MetalMaterials library, Func<MaterialImage, IO
         Fin<Seq<(Camera Camera, DepthRange Depth)>> Views(PixelExtent extent)
             => cameras.Traverse(camera => camera switch {
                 SceneFraming framing => native.Framed(framing, extent),
-                Camera placed => Fault.Unless(placed.Focus.IsNone, MetalReason.Unsupported, nameof(Camera.Focus)).Map(_ => (Camera: placed, Depth: DepthRange.Around(placed, bounds))),
+                Camera placed => placed.Focus.Traverse(static focus => focus.Focusing).As().Map(_ => (Camera: placed, Depth: DepthRange.Around(placed, bounds))),
             }).As().Map(static views => views.Strict());
     }
 
@@ -303,7 +303,9 @@ internal sealed class SceneStream(MetalMaterials library, Func<MaterialImage, IO
         SceneSampling sampling = request.Sampling;
         (uint goal, bool moves) = (sampling.Samples, sampling.Method is SceneMethod.Denoised);
         (MaterialScene Scene, SceneSampling Sampling, NativeHandle Texture) drawing = (request.Scene, sampling.Gathering, aim.Picture.Radiance.Handle);
-        Seq<material_shot> shots = aim.Views.Map(view => sampling.Shot(view.Camera.Metric() with { depth = view.Depth.Parameters(view.Camera.Lens) }, request.Scene.Light.White)).Strict();
+        Seq<material_shot> shots = aim.Views.Map(view => sampling.Shot(view.Camera.Metric() with { depth = view.Depth.Parameters(view.Camera.Lens) }, request.Scene.Light.White) with {
+            focus = view.Camera.Focus.Map(static focus => focus.Parameters()).IfNone(default(Lens_focus)),
+        }).Strict();
         return from start in IO.lift(() => {
             bool follows = !aim.Picture.Restarts && _drawn == Some(drawing);
             _drawn = None;
@@ -390,7 +392,7 @@ internal sealed unsafe class NativeScene : IDisposable {
 
     [Description("Samples the picture holds afterwards, whole ones also where the call was stopped")]
     internal Fin<uint> Render(ScenePicture picture, material_shot[] shots, NativeLighting lighting, WorkPace pace, CancellationToken stop)
-        => picture.Parameters.Bind(stated => NativeCall.Watched(stop, progress: null, (cancelled, _) => lighting.Native.Retained(light => _native.Retained(address => _library.Called((_, error) => {
+        => picture.Parameters.Bind(stated => NativeCall.Watched(progress: null, (cancelled, _) => lighting.Native.Retained(light => _native.Retained(address => _library.Called((_, error) => {
             material_picture planes = stated;
             fixed (material_shot* first = shots) {
                 material_status status = MetalMaterials.Interface->scene_render(
@@ -400,5 +402,5 @@ internal sealed unsafe class NativeScene : IDisposable {
                 GC.KeepAlive(picture);
                 return (holds ? material_status.done : status, samples);
             }
-        }, nameof(ScenePicture))))));
+        }, nameof(ScenePicture)))), stop));
 }

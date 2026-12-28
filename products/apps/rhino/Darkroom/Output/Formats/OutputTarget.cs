@@ -230,7 +230,7 @@ internal closed record OutputTarget {
         });
 
     public long EstimatedBytes(PixelExtent extent, EffectChain stack, Option<Seq<RenderChannel>> channels = default) {
-        int color = (Transparent ? 4 : 3) * BitDepth.Bits;
+        int color = (this is Layered or Flat { Alpha: true } or Exr { Alpha: true } ? 4 : 3) * BitDepth.Bits;
         Seq<LayerKey> layers = IncludedLayers(stack, channels);
         int bits = this switch {
             Exr { HasLayers: true } => layers.Sum(layer => layer switch {
@@ -270,8 +270,6 @@ internal closed record OutputTarget {
         => IO.lift(Encoder(print, stack, resolution)).Bind(file => file.Encode(stream));
 
     internal static IO<PrintResolution> Resolution(RhinoDoc doc) => RenderSettingsSource.Read(doc, static settings => IO.lift(() => PrintResolution.Of(settings)));
-
-    private bool Transparent => this is Layered or Flat { Alpha: true } or Exr { Alpha: true };
 
     private IO<Unit> Write(RenderedView print, EffectChain stack, Option<UnitsNet.Length> width, FileMetadata metadata, Stream stream) {
         return this switch {

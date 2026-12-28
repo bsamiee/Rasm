@@ -288,7 +288,7 @@ internal static class ThrustDrawing {
         Widget Placed(PlotPlane.Cartesian plane) {
             double scale = size / forces.Reach;
             Option<int> address = Conversions.Present(row, bay);
-            Readout heading = address.Map(static at => Readout.Of($"Force polygon · Arch {ThrustSolutions.Numbered(at + 1)}")).IfNone("Force polygon");
+            Readout heading = address.Map(static at => Readout.Of($"Forces at the joints · Arch {ThrustSolutions.Numbered(at + 1)}")).IfNone("Forces at the joints");
             Readout support = standing.Stands
                 ? Readout.Of($"Push · Left foot {ThrustSolutions.Percent(double.Abs(forces.Forces[0].Real))} · Right foot {ThrustSolutions.Percent(double.Abs(forces.Forces[^1].Real))}")
                 : "Forces that hold nothing up";

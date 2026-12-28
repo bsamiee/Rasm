@@ -262,10 +262,7 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
     public string Unused(string wanted) => Unused(wanted, name => Step(name).IsSome);
 
     [Description("A name like the one wanted that is free, with a number after it where the name itself is taken, and one an edit can state as a place")]
-    public static string Unused(string wanted, Func<string, bool> taken) {
-        string name = wanted.Replace('.', ' ').Replace('[', ' ').Replace(']', ' ').Trim();
-        return Enumerable.InfiniteSequence(2, 1).Select(number => string.Create(CultureInfo.InvariantCulture, $"{name} {number}")).Prepend(name).First(free => !taken(free));
-    }
+    public static string Unused(string wanted, Func<string, bool> taken) => wanted.Replace('.', ' ').Replace('[', ' ').Replace(']', ' ').Trim().Unused(taken);
 
     [Description("What each stage and field takes from another: the surface it lies on, joins or reads, and the field behind each control")]
     public Seq<MaterialLink> Links => MaterialLinks.Of(this);
@@ -278,7 +275,7 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
         => toSeq((Steps + Fields).DistinctBy(static step => step.Place)).Bind(step => step.Entries.Choose(static entry => entry.Name) + step.Words.Choose(path => Word($"{step.Place}.{path}"))).Distinct().Strict();
 
     [Description("Texts of the entries of a list")]
-    internal Seq<string> Entries(string list) => Stated(list).ToSeq().Bind(static node => node is JsonArray rows ? toSeq(rows) : []).Map(static row => row?.ToJsonString() ?? "").Strict();
+    internal Seq<string> Entries(string list) => Stated(list).ToSeq().Bind(static node => node is JsonArray rows ? toSeq(rows) : []).Map(static row => MaterialLibrary.Text(Optional(row?.ToJsonString()))).Strict();
 
     internal MaterialListing Listing => Library.Map(static library => library.Listing).IfFail(MaterialListing.Current);
 
@@ -328,7 +325,7 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
     [Description("The stages and fields of these names or places as a design of their own, with the fields and chains they use. A stage between two of them is left out")]
     public Fin<MaterialDesign> Lifted(Seq<string> steps) => MaterialLinks.Lifted(this with { Shown = None }, steps);
 
-    [Description("Lays the stages and fields of another design in front of a stage, or at the end. One whose name is taken gets a name like it")]
+    [Description("Lays the stages and fields of another design under a stage, on what it lay on until then, or on top of all. One whose name is taken gets a name like it")]
     public Fin<MaterialDesign> With(MaterialDesign part, Option<string> before = default) => MaterialLinks.With(this, part, before);
 
     [Description("""

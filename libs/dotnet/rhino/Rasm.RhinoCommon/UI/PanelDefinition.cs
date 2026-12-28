@@ -60,18 +60,49 @@ public sealed record PanelDefinition<TState>(Interface<TState> Interface, Func<R
     public CommandDefinition Open
         => new(Presentation.Name, run => Show(run.Document, expand: true).Map(unit)) { Presentation = Panel.Presentation };
 
-    [Description("Opens the panel, and in a script edits what it shows by options of the same names, choices and rules")]
-    public CommandDefinition Editing {
-        get {
-            Seq<Row<TState>> rows = HostedGroups.Leaves(
-                Interface.Tools.Map(static Row<TState> (tool) => new Group<TState>([.. tool.Groups, .. tool.Actions]) { Shown = tool.Shown }) + Interface.Commands);
-            HostView.Panel panel = Panel;
-            return new CommandDefinition(Presentation.Name, run => run.Mode switch {
-                RunMode.Scripted => panel.Floated(run.Document, None)
-                    >> IO.lift(() => State(run.Document)).Bind(source => run.Edit(panel.Presentation.Text, source, static _ => [], rows)),
-                RunMode.Interactive => Show(run.Document, expand: true).Map(unit),
-            }) { Presentation = panel.Presentation }.Offering(rows);
-        }
+    [Description("""
+        Opens the panel, and in a script goes down through what it shows: a tool, a group of it, then the rows of that group as options.
+        Each has the name, the choices and the rules it has in the panel, and Enter goes back up
+        """)]
+    public CommandDefinition Editing(
+        [Description("What a person gets who runs the command. Omit to dock the panel")] Func<RhinoDoc, IO<Unit>>? opened = null,
+        [Description("How the panel shows the tool a script goes into. Omit to show it where the panel is")] Func<RhinoDoc, Key, IO<Unit>>? shown = null)
+        => new(Presentation.Name, run => run.Mode switch {
+            RunMode.Interactive => opened is null ? Show(run.Document, expand: true).Map(unit) : opened(run.Document),
+            RunMode.Scripted => IO.lift(() => State(run.Document)).Bind(source => Stepped(run, source, Panel.Presentation.Text,
+                _ => Interface.Tools.Map(static Row<TState> (tool) => new Group<TState>([.. tool.Groups, .. tool.Actions]) { Key = tool.Key, Name = tool.Name, Shown = tool.Shown }) + Interface.Commands,
+                group => Interface.Tools.Find(tool => tool.Key == group).Traverse(tool => shown is null
+                    ? Show(run.Document).Bind(present => present.Arrange(layout => Interface.Opened(layout, tool.Key))) : shown(run.Document, tool.Key)).As().Map(unit))),
+        }) { Presentation = Panel.Presentation };
+
+    private static IO<Unit> Stepped(CommandRun run, StateSource<TState> source, string prompt, Func<TState, Seq<Row<TState>>> rows, Func<Key, IO<Unit>> entered) {
+        IO<TState> read = source.Read.Bind(static targets => IO.lift(Conversions.Required(targets.Head, subject: typeof(TState))));
+        IO<Next<TState, Unit>> resumed = read.Map(Next.Loop<TState, Unit>);
+        return read.Bind(first => new Stages<TState, Unit>(first, state => {
+            (Seq<Row<TState>> groups, Seq<Row<TState>> own) = rows(state).Bind(row => Level(row, state)).Partition(static row => row is Group<TState>);
+            return Prompt.Choose(prompt, IO.pure(Next.Done<TState, Unit>(unit)))
+                .Offering([], state, commit => run.Commit(commit.Name, source.Write(commit)) >> Notice.Tell(commit.Name) >> resumed, own.Strict(), Some(() => resumed))
+                .Offering(groups.Choose(row => (row.Name, row.Key).Apply(Down).As()).Strict());
+        }) { Command = Some(run) }.Ask(run.Document));
+
+        (string Name, Func<RhinoDoc, IO<Next<TState, Unit>>> Chosen) Down(string name, Key key)
+            => (name, _ => entered(key) >> Stepped(run, source, name, state => rows(state).Bind(row => Level(row, state)).Find(row => row.Key == Some(key)).ToSeq()
+                .Bind(row => row is Group<TState> group ? Inside(group, state) : []), static _ => unitIO) >> resumed);
+
+        Seq<Row<TState>> Level(Row<TState> row, TState state)
+            => row switch {
+                Group<TState> group when !group.Shown(state) => [],
+                Group<TState> { Name.IsSome: false } group => Inside(group, state).Bind(inner => Level(inner, state)),
+                Field<TState> { Folded.IsSome: true } field => [field with { Folded = None }, .. field.Folded.Map(folded => folded with {
+                    Name = field.Name.Map(static name => $"{name} settings"), Key = field.Key.Map(static key => new Key.Named(nameof(Field<>.Folded)).Under(key)),
+                    Shown = held => field.Shown(held) && folded.Shown(held),
+                }).ToSeq()],
+                _ => [row],
+            };
+
+        Seq<Row<TState>> Inside(Group<TState> group, TState state)
+            => group.Children + group.Content(new Snapshot<TState>(Seq(state), static (_, _) => unitIO) { Format = RhinoQuantities.Of(run.Document) },
+                new Bound<string>(new Key.Named(nameof(Tool<>.Search)), nameof(Tool<>.Search), None, static _ => unitIO));
     }
 
     public IO<Unit> Follow(Func<RhinoDoc, ShownInterface<TState>, IO<Unit>>? observe = null)

@@ -52,10 +52,8 @@ internal static class RepairBrush {
 
     // --- [READING]
 
-    private static HashSet<string> Fields(StudioState state) => toHashSet((from entry in state.Stored from finish in state.Finish select RepairEvent.Of(finish.Design)).IfNone([]).Map(static held => held.Strokes));
-
     private static Seq<(PlacedObject Placed, PaintedStroke Row)> Painted(StudioState state) {
-        HashSet<string> fields = Fields(state);
+        HashSet<string> fields = toHashSet((from entry in state.Stored from finish in state.Finish select RepairEvent.Of(finish.Design)).IfNone([]).Map(static held => held.Strokes));
         return state.Walls.Bind(wall => wall.Overrides.Strokes.Filter(row => fields.Contains(row.Field)).Map(row => (wall.Placed, Row: row))).Strict();
     }
 
@@ -80,22 +78,32 @@ internal static class RepairBrush {
     private static StudioState Added(StudioState state, Seq<PlacedObject> walls, PaintedStroke stroke)
         => state.With((placed, own) => walls.Exists(wall => wall.Path == placed.Path) ? own.Paint(stroke.Field, stroke.Stroke) : own, everywhere: true);
 
-    private static Fin<StudioState> Drawn(StudioState state, BrushStroke drawn) => drawn.Erases || state.Bench.Repair.Erases ? Rubbed(state, drawn.Stroke) : Laid(state, drawn);
-
-    private static StudioState Rubbed(StudioState state, SurfaceStroke eraser) {
-        HashSet<string> fields = Fields(state);
-        return state.With((_, own) => own with {
-            Strokes = own.Strokes.Bind(row => fields.Contains(row.Field) ? row.Stroke.Erased(eraser).Map(part => row with { Stroke = part }) : Seq(row)).Strict(),
-        }, everywhere: true);
+    private static Fin<StudioState> Rubbed(StudioState state, BrushStroke eraser) {
+        HashSet<Guid> under = toHashSet(Painted(state).Filter(row => eraser.On.Exists(wall => wall.Path == row.Placed.Path)).Map(static row => row.Row.Stroke.Id));
+        return Settled(state, state.With((_, own) => own with {
+            Strokes = own.Strokes.Bind(row => under.Contains(row.Stroke.Id) ? row.Stroke.Erased(eraser.Stroke).Map(part => row with { Stroke = part }) : Seq(row)).Strict(),
+        }, everywhere: true));
     }
+
+    private static Fin<StudioState> Settled(StudioState state, StudioState next)
+        => state.Finish.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFinish))).Bind(finish => {
+            HashSet<string> left = toHashSet(Painted(next).Map(static row => row.Row.Field));
+            HashSet<string> gone = toHashSet(Painted(state).Map(static row => row.Row.Field).Filter(field => !left.Contains(field)));
+            return RepairEvent.Of(finish.Design).Filter(held => held.Dated.IsSome && gone.Contains(held.Strokes)).FoldM(finish.Design, static (design, held) => held.Removed(design)).As()
+                .Bind(design => StudioState.Designed.Written(next, design));
+        });
+
+    private static Option<MaterialEntry> Coat(StudioState state) => state.Bench.Repair.Material.Bind(id => state.Materials.Find(entry => entry.Id == id));
+
+    private static Fin<Option<MaterialEntry>> Coated(StudioState state)
+        => state.Bench.Repair.Kind.TakesMaterial ? Coat(state).Map(static entry => Some(entry)).ToFin(Fault.Of(RhinoReason.Missing, nameof(Repairing.Material))) : Option<MaterialEntry>.None;
 
     private static Fin<StudioState> Laid(StudioState state, BrushStroke drawn) {
         Repairing brush = state.Bench.Repair;
         return from finish in state.Finish.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFinish)))
-               let coat = brush.Material.Bind(id => state.Materials.Find(entry => entry.Id == id)).Filter(_ => brush.Kind.TakesMaterial)
-               from made in Fault.Unless(coat.IsSome || !brush.Kind.TakesMaterial, RhinoReason.Missing, brush.Kind.Title)
+               from coat in Coated(state)
                from laying in RepairEvent.In(finish.Design, brush.Kind, new RepairPlan(finish.Design, coat.Map(static entry => entry.Name).IfNone(brush.Kind.Title), Year(state)) {
-                   Material = coat.Bind(static entry => entry.Finish).Map(static held => held.Design),
+                   Material = coat.Bind(static entry => entry.Finish.Map(held => (entry.Name, held.Design))),
                    Thickness = UnitsNet.Length.FromMeters(brush.Thickness), WholeBricks = brush.WholeBricks && brush.Kind.TakesBricks,
                })
                from designed in StudioState.Designed.Written(state, laying.Design)
@@ -103,16 +111,12 @@ internal static class RepairBrush {
     }
 
     private static Fin<StudioState> Deleted(StudioState state)
-        => OnChosen(state, chosen => from design in chosen.Event.Filter(held => held.Dated.IsSome && chosen.IsAlone).Match(Some: held => held.Removed(chosen.Finish.Design), None: () => chosen.Finish.Design)
-                                     from designed in StudioState.Designed.Written(state, design)
-                                     select Changed(designed, chosen.Id, static _ => []));
+        => OnChosen(state, chosen => Settled(state, Changed(state, chosen.Id, static _ => [])));
 
     private static Fin<StudioState> Redated(StudioState state, double year)
         => OnChosen(state, chosen => from laying in chosen.Event.ToFin(Fault.Of(RhinoReason.Missing, chosen.Row.Field))
                                      from next in chosen.IsAlone ? laying.At(chosen.Finish.Design, year).Map(design => (Design: design, laying.Strokes))
-                                         : laying.Again(chosen.Finish.Design, new RepairPlan(chosen.Finish.Design, laying.Name, year) {
-                                             Thickness = UnitsNet.Length.FromMeters(state.Bench.Repair.Thickness), WholeBricks = state.Bench.Repair.WholeBricks,
-                                         })
+                                         : laying.Again(chosen.Finish.Design, year)
                                      from designed in StudioState.Designed.Written(state, next.Design)
                                      select Changed(designed, chosen.Id, held => Seq(held with { Field = next.Strokes })));
 
@@ -146,7 +150,8 @@ internal static class RepairBrush {
     private static IO<Unit> Written(RhinoDoc doc, string label, Func<StudioState, Fin<StudioState>> change) => StudioState.Source(doc).Write(new Commit<StudioState>(label, change));
 
     private static IO<Seq<PlacedObject>> Pieces(StudioState state)
-        => from rows in Building.Wearing(state)
+        => from rows in Building.Wearing(state).Map(static worn => worn.Filter(static row => row.Placed.Owner.IsSelectable(
+               ignoreSelectionState: true, ignoreGripsState: false, ignoreLayerLocking: false, ignoreLayerVisibility: false)).Strict()).OnMainThread
            from worn in IO.lift(Fault.Unless(!rows.IsEmpty, RhinoReason.Missing, state.Title))
            select toSeq(rows.Map(static row => row.Placed).DistinctBy(static placed => placed.Path)).Strict();
 
@@ -166,7 +171,7 @@ internal static class RepairBrush {
             Point = new PointRequest().OnFaces(hit => paths.Contains(hit.Piece.Path)),
             Straight = brush.Straight,
             Resized = width => StudioState.Bring(doc, bench => bench with { Repair = bench.Repair with { Width = width.Meters.ToDouble() } }),
-        }, drawn => Written(doc, drawn.Erases || brush.Erases ? "Erase Repair" : brush.Kind.Title, held => Drawn(held, drawn))
+        }, drawn => Written(doc, drawn.Erases || brush.Erases ? "Erase Repair" : brush.Kind.Title, held => drawn.Erases || held.Bench.Repair.Erases ? Rubbed(held, drawn) : Laid(held, drawn))
             .Map(_ => Next.Loop<Repairing, Unit>(brush with { Width = drawn.Width.Meters.ToDouble() })))
             .OnEnter(IO.pure(Next.Done<Repairing, Unit>(unit)));
 
@@ -222,39 +227,36 @@ internal static class RepairBrush {
             (false, true, true) => "Walls inside a block show their repairs as outlines.",
         };
 
-    private static readonly Field<StudioState, double> s_year = Row.Of<StudioState, double>("Year", static state => Some(Year(state)),
-        static (state, year) => With(state, held => held with { Year = Some(year) }), static _ => new Domain<double>.Measured(Scale.Free.Above(0d))) with {
-        Help = "When the repair was made. The wall is as old as Age says, and a repair starts at that age until you set another year.",
-    };
-
-    private static readonly Command<StudioState>.Choose<MaterialEntry> s_material = Row.Choose<StudioState, MaterialEntry>("Material",
-        static state => state.Materials.Filter(entry => entry.Finish.IsSome && state.Stored.ForAll(held => held.Id != entry.Id)).Strict(),
-        static (state, entry) => With(state, held => held with { Material = Some(entry.Id) })) with {
-        Face = static (_, entry) => new Item<MaterialEntry>(entry.Name),
-        Identity = Some<Func<MaterialEntry, Key>>(static entry => entry.Key),
-        Shown = static state => state.Bench.Repair.Kind.TakesMaterial,
-        Help = "Any design in this model.",
-    };
-
     internal static Seq<Group<StudioState>> Groups { get; } = [
         new Group<StudioState>(
             Row.Of(static (StudioState state) => state.Bench.Repair.Kind) with {
                 Name = "Lay", Face = static (_, kind) => new Item<RepairKind>(kind.Title) { Note = kind.Help },
             },
-            s_material,
+            Row.Of<StudioState, Guid>("Material", static state => Coat(state).Map(static entry => entry.Id),
+                static (state, id) => With(state, held => held with { Material = Some(id) }),
+                static state => new Domain<Guid>.Offered(state.Materials.Filter(entry => entry.Finish.IsSome && state.Stored.ForAll(held => held.Id != entry.Id)).Map(static entry => entry.Id).Strict())) with {
+                Face = static (state, id) => new Item<Guid>(state.Materials.Find(entry => entry.Id == id).Map(static entry => entry.Name).IfNone("No longer in this model")),
+                Shown = static state => state.Bench.Repair.Kind.TakesMaterial,
+                Help = "Any design in this model.",
+            },
             Row.Of(static (StudioState state) => state.Bench.Repair.Width) with { Name = "Width", Help = "[ and ] change it while you paint." },
             Row.Of(static (StudioState state) => state.Bench.Repair.Thickness) with { Name = "Thickness", Shown = static state => state.Bench.Repair.Kind.TakesMaterial },
-            s_year,
+            Row.Of<StudioState, double>("Year", static state => Some(Year(state)),
+                static (state, year) => With(state, held => held with { Year = Some(year) }), static _ => new Domain<double>.Measured(Scale.Free.Above(0d))) with {
+                Help = "When the repair was made. The wall is as old as Age says, and a repair starts at that age until you set another year.",
+            },
             Row.Of(static (StudioState state) => state.Bench.Repair.WholeBricks) with {
                 Name = "Whole bricks", Shown = static state => state.Bench.Repair.Kind.TakesBricks, Help = "Takes every brick the stroke touches, as a mason would.",
             },
             Row.Of(static (StudioState state) => state.Bench.Repair.Straight) with { Name = "Straight", Help = "Shift does the same while you paint." },
             Row.Of(static (StudioState state) => state.Bench.Repair.Erases) with { Name = "Eraser", Help = "The other end of a pen does the same.", Shown = static state => !Painted(state).IsEmpty },
-            Row.Run<StudioState>("Paint", static state => Paint(state)) with { Emphasis = Emphasis.Primary, Help = "Each stroke is one undo. Press Enter when done." },
-            Row.Run<StudioState>("Along an Edge", static state => Along(state)) with { Help = "Follows sills, corners or curves at the width of the brush." },
+            Row.Run<StudioState>("Paint", static state => Coated(state).Map(_ => Paint(state))) with { Emphasis = Emphasis.Primary, Help = "Each stroke is one undo. Press Enter when done." },
+            Row.Run<StudioState>("Along an Edge", static state => Coated(state).Map(_ => Along(state))) with { Help = "Follows sills, corners or curves at the width of the brush." },
             StudioTools.Note("Forming", Unshown)) { Name = "Repair" },
         new Group<StudioState>(
-            Row.Show<StudioState>("Laid", static state => new View.Text(Chosen(state).Bind(static chosen => chosen.Event).Map(static held => held.Name).IfNone("")) { Role = TypeRole.Body }),
+            Row.Show<StudioState>("Laid", static state => Chosen(state).Bind(static chosen => chosen.Event).Map<View>(static held => new View.Text(held.Name) { Role = TypeRole.Body }).IfNone(View.Empty)) with {
+                Shown = static state => Chosen(state).Exists(static chosen => chosen.Event.IsSome),
+            },
             Row.Of<StudioState, double>("Stroke width", static state => Chosen(state).Map(chosen => Quantities.From(chosen.Width, state.Units.Length).Meters.ToDouble()), Widened,
                 static _ => new Domain<double>.Measured(Scale.Length.Above(0.001d))),
             Row.Of<StudioState, double>("Made in year", static state => Chosen(state).Bind(static chosen => chosen.Event).Bind(static held => held.Dated).Map(static dated => dated.Date), Redated,

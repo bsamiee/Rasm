@@ -98,7 +98,7 @@ public sealed class TransformAndCalibrationTests {
 
         (bool turned, Option<(Angle Smallest, Angle Largest)> skewed, _) = placement.Findings(PixelExtent.Reference, Angle.FromDegrees(5d));
         (Angle smallest, Angle largest) = Assert.Single(skewed.ToSeq());
-        Assert.Equal((false, 45d, 135d), (turned, double.Round(smallest.Degrees, 4), double.Round(largest.Degrees, 4)));
+        Assert.Equal((false, 45d, 135d), (turned, double.Round(smallest.Degrees, 4, MidpointRounding.ToEven), double.Round(largest.Degrees, 4, MidpointRounding.ToEven)));
     }
 
     [Fact]

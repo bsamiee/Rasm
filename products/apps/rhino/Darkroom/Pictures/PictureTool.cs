@@ -124,8 +124,8 @@ internal closed record PictureTool {
                         .Chosen(Ratio == sheet && chosen.Pixels == Some(sheet.Pixels)))),
                 Overlays.Folded(nameof(RenderSize), chosen.Pixels.Map(Width).IfNone(() => Wording.Write(culture, "Frame.Size")), [
                     Row.Run<Workspace>(Wording.Write(culture, "Frame.ViewportSize"), static held => Sized(held, new RenderSize())).Chosen(chosen.Pixels.IsNone),
-                    .. FrameRatio.Presets(aspect).Map(preset => Row.Run<Workspace>(preset.Pixels.Map(Width).IfNone(""), held => Sized(held, preset with { Print = print }))
-                        .Chosen(chosen.Pixels == preset.Pixels)),
+                    .. FrameRatio.Presets(aspect).Choose(preset => preset.Pixels.Map(pixels => Row.Run<Workspace>(Width(pixels), held => Sized(held, preset with { Print = print }))
+                        .Chosen(chosen.Pixels == Some(pixels)))),
                 ]),
                 .. chosen.Pixels.IsSome ? Printed(chosen) : [],
                 Row.Change<Workspace>(Wording.Write(culture, "Frame.Safe"), held => held.Tooled(Some<PictureTool>(this with { SafeFrames = !SafeFrames }))).Chosen(SafeFrames),

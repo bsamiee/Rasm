@@ -75,7 +75,7 @@ public sealed record HatchedDrawing(
     public EffectNeeds Needs => Form.Map(static guides => guides.Needs).IfNone(EffectNeeds.None) + new EffectNeeds { Images = Map.ToSeq() };
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
-        ColorEncoding light = new(context.Working, new Transfer.Linear());
+        ColorEncoding light = ColorEncoding.Linear(context.Working);
         Picture seen = input.Converted(context.Encoding, light);
         float scale = (float)Spacing.Pixels(context.Canvas) / Layers.Head.Map(static layer => layer.Spacing).IfNone(1f);
         Seq<HatchLayer> laid = Layers.Map(layer => layer with { Spacing = float.Max(1f, scale * layer.Spacing) }).Strict();

@@ -6,17 +6,15 @@ using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
 using Rasm.Materials.Designs;
 using Rasm.Materials.Maps;
+using Rasm.Storage.Files;
 using Rasm.Traversals;
 
 namespace Rasm.Materials.Forming;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal readonly record struct PictureKey(string Path, bool Color, DateTime Written, long Length) {
-    internal static PictureKey Of(MaterialImage image) => (image.Picture.IsSome, new FileInfo(image.Path)) switch {
-        (false, { Exists: true } file) => new(image.Path, image.Color, file.LastWriteTimeUtc, file.Length),
-        _ => new(image.Path, image.Color, default, 0L),
-    };
+internal readonly record struct PictureKey(string Path, bool Color, Option<FileStamp> Stamp) {
+    internal static PictureKey Of(MaterialImage image) => new(image.Path, image.Color, image.Picture.IsSome ? None : FileStamp.At(image.Path));
 }
 
 internal sealed class DesignTextures(Seq<PictureKey> order, HashMap<PictureKey, SurfaceTexture> textures) : IDisposable {

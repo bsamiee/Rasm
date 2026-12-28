@@ -175,7 +175,7 @@ internal static class RenderPicture {
                select picture;
 
         IO<TextureLease> Printed(KeptGeneration kept, PixelExtent extent)
-            => from chain in grade.Match(Some: IO.pure, None: () => IO.lift(entry.Stack(workspace.Looks, workspace.Stack)))
+            => from chain in grade.Match(Some: IO.pure, None: () => IO.lift(entry.Stack(workspace.Looks, workspace.Grade.Stack)))
                let revision = chain.Needs.Shot ? KeptFrames.Revision(entry.Id).IfNone(kept.Generation) : kept.Generation
                from texture in cache.GetOrRender(new PictureKey(entry.Id, revision, new PictureKind.Graded(chain), UnitRect.Unit, extent) { Kept = Some(kept) },
                    () => cache.Kept(workspace.Document, kept, KeptSize.Picture, proxy => Proxy(proxy, chain, extent)))

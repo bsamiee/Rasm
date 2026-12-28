@@ -1,5 +1,8 @@
+using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using Darkroom.Looks;
+using Darkroom.Queue;
 using Rasm.Editing;
 using Rasm.Imaging;
 using Rasm.Imaging.Color.Grading;
@@ -44,6 +47,33 @@ internal sealed record DocumentGrade(EffectChain Stack, Option<Guid> ActiveLook)
             from stack in EffectList.State<GradeEffect, EffectChain>((RenderSettingsSource)settings)
             from active in IO.lift(() => Active.Read(settings))
             select new DocumentGrade(stack, active.Flatten())).OnMainThread;
+
+    [Description("The grade a person works on: that of the chosen view where it has one of its own, and else this one")]
+    internal DocumentGrade For(Option<QueuedRender> view, LookLibrary looks)
+        => view.Filter(static entry => entry.Graded)
+            .Bind(entry => entry.Stack(looks, Stack).ToOption().Map(stack => new DocumentGrade(stack, entry.Look))).IfNone(this);
+
+    [Description("The grade a person works on, to read, follow and change as one undo step: that of the chosen view where it has one of its own, and else the document's")]
+    internal static StateSource<DocumentGrade> Worked(RhinoDoc doc) {
+        StateSource<DocumentGrade> document = Of(doc);
+        StateSource<ViewList> queue = ViewList.Of(doc);
+        StateReading<LookLibrary> looks = LookLibrary.Of(doc);
+        StateSource<WorkspaceView> shown = Workspace.ViewOf(doc);
+        IO<(DocumentGrade Grade, LookLibrary Looks, Option<QueuedRender> View)> read =
+            from grade in Read(doc)
+            from library in looks.Read
+            from views in ViewList.Read(doc)
+            from view in shown.Read
+            select (grade, library, view.Head.Bind(static held => held.Entry).Bind(id => views.Entries.Find(entry => entry.Id == id)).Filter(static entry => entry.Graded));
+        return StateSource.Of(read.Map(static held => held.Grade.For(held.View, held.Looks)), Source.merge(document.Changed, queue.Changed, looks.Changed, shown.Changed),
+            commit => read.Bind(held => held.View.Match(
+                Some: view => IO.lift(commit.Change(held.Grade.For(held.View, held.Looks))).Bind(next => queue.Write(new Commit<ViewList>(commit.Name, list => list with {
+                    Entries = list.Entries.Map(entry => entry.Id == view.Id ? entry.Regraded(next, held.Looks, held.Grade.Stack) : entry).Strict(),
+                }))),
+                None: () => document.Write(commit))));
+    }
+
+    internal static IO<EffectChain> WorkedStack(RhinoDoc doc) => Worked(doc).Read.Map(static held => held.Head.Map(static grade => grade.Stack).IfNone(EffectChain.Empty));
 
     internal IO<Unit> Write(RhinoDoc doc) => EffectList.Write<GradeEffect, EffectChain>(doc, Stack, Active.Save<RenderSettings>(ActiveLook));
 
@@ -110,6 +140,8 @@ internal sealed class GradeEffect : DefinedEffect<GradeEffect, EffectChain>, IDe
            select new StackRun(document, stack) {
                Renderer = renderer,
                SourceDenoise = Conversions.Present(settings.DenoiseCompleted, new Denoise()),
+               Supplied = SolvedMatter.Supplied,
+               Noted = static _ => unitIO,
            };
 
     internal static IO<Unit> Snapshots

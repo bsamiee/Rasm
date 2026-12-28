@@ -23,10 +23,10 @@ public class MaterialPiecesBenchmarks {
     public int Bricks { get; init; }
 
     private LayoutRequest Wall(float shift) {
-        float courses = float.Round(float.Sqrt(Bricks));
+        float courses = float.Round(float.Sqrt(Bricks), MidpointRounding.ToEven);
         return new() {
             Instance = MaterialInstance.Of(new LayoutWall {
-                Origin = new Vector3(shift, 0f, 0f), High = new Vector3(float.Round(Bricks / courses) * Length, courses * Height, 0.1f), Along = MaterialLanding.Joint,
+                Origin = new Vector3(shift, 0f, 0f), High = new Vector3(float.Round(Bricks / courses, MidpointRounding.ToEven) * Length, courses * Height, 0.1f), Along = MaterialLanding.Joint,
             }),
         };
     }

@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
@@ -77,6 +78,8 @@ public sealed record DriverField<T>(Bound<Driven<T>> Value) : View.Component whe
 
 public sealed record ResponseTrack<T>(Bound<Response<T>> Value, Scale Along) : View.Component where T : notnull {
     public Func<Bound<T>, View> Editor { get; init; } = static bound => Form.Control(bound);
+    [Description("Places along the track at which a smooth response of colors is worked out")]
+    public int Samples { get; init; } = 33;
     public Seq<View> Tools { get; init; }
     public Option<Bound<Selection>> Chosen { get; init; }
 
@@ -95,12 +98,12 @@ public sealed record ResponseTrack<T>(Bound<Response<T>> Value, Scale Along) : V
         return Value.Tracked(track, (Value.Settable && blends.Count > 1 ? Seq<View>(Value.Blending(blends, format.Culture) with { Kind = ControlKind.Menu }) : []) + Tools);
     }
 
-    private static View Painted(Response<T> response, Scale along)
+    private View Painted(Response<T> response, Scale along)
         => (response, response.Knots) switch {
             (_, []) => Bound.Blank,
             (Response<Unicolour> colors, _) => ColorPicker.Patched(new Paint.Gradient(colors.Blend == ResponseBlend.Step
                 ? new ColorRamp.Stepped(colors.Knots.Map(knot => new RampStop(knot.Value, along.Share(knot.At))))
-                : new ColorRamp.Smooth(Fraction.Partition(33).Choose(at => colors.At(along.AtShare((float)at)).Map(color => new RampStop(color, at)))) { Space = ColourSpace.RgbLinear },
+                : new ColorRamp.Smooth(Fraction.Partition(Samples).Choose(at => colors.At(along.AtShare((float)at)).Map(color => new RampStop(color, at)))) { Space = ColourSpace.RgbLinear },
                 new GradientShape.Linear(0f))),
             (_, var knots) => new SegmentTrack(knots.Map(static (knot, index) => new TrackSegment(Grips.Keyed(index), Item.Of(knot.Value).Name, 1f))) {
                 Boundaries = Some(0f.Cons(knots.Tail.Map(knot => (float)along.Share(knot.At))).Add(1f)),

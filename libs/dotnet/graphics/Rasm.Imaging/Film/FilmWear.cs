@@ -109,7 +109,7 @@ public sealed record FilmRun(
         => from files in drawings.Traverse(path => context.Image(path)).As()
            select new FilmRun(context.Canvas, time) {
                Reel = unchecked((uint)seed.Seed) ^ seed.Stream,
-               Origin = context.Window.Map(static held => held.Origin).IfNone(default(Point)),
+               Origin = context.Origin,
                Drawings = files.Map(file => Fitted(Picture.Of(file, ColorEncoding.Linear(context.Working)).Straight, file.Extent, files[0].Extent)).Strict(),
                Guide = guide,
            };

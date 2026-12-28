@@ -176,7 +176,7 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
         File3dmInstanceDefinitionTable blocks = file.AllInstanceDefinitions;
         return from shapes in pieces.MapM(piece => Channeled(file, piece))
                from made in Inserted(staging, blocks, () => blocks.Add(
-                   Enumerable.InfiniteSequence(2, 1).Select(number => $"{metadata.Name} ({number})").Prepend(metadata.Name).First(name => blocks.FindName(name) is null),
+                   metadata.Name.Unused(name => blocks.FindName(name) is not null),
                    Conversions.Unset(metadata.Description), Conversions.Unset(metadata.Url), Conversions.Unset(metadata.UrlDescription), Point3d.Origin,
                    shapes, pieces.Map(static piece => piece.Attributes)), blocks.FindIndex)
                from members in staging.Apply(IO.lift(made.GetObjectIds), ids => IO.lift(() => ignore(file.Objects.Delete(ids))))

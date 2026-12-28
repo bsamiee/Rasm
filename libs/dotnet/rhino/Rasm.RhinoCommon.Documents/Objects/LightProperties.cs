@@ -1,6 +1,7 @@
 using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rhino;
 using UnitsNet;
@@ -20,7 +21,7 @@ public static class LightProperties {
     // --- [EMISSION]
 
     public static Property<LightState, string> Name { get; } = Specified("Name", new Domain<string>.Text(new TextRules()),
-        static spec => Some(spec.Name.IfNone("")), static (spec, name) => spec with { Name = Some(name.Trim()).Filter(static text => text.Length > 0) });
+        static spec => Some(Conversions.Unset(spec.Name)), static (spec, name) => spec with { Name = Some(name.Trim()).Filter(static text => text.Length > 0) });
 
     public static Property<LightState, bool> Enabled { get; } = Specified("On", new Domain<bool>.Any(),
         static spec => spec.Enabled, static (spec, enabled) => spec with { Enabled = enabled });

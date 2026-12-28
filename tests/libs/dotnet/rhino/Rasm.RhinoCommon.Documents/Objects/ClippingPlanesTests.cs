@@ -70,7 +70,7 @@ public sealed class ClippingPlanesTests(Fixtures fixtures) {
             from compared in IO.lift(() => {
                 Assert.Equal([("wall", slab, 2.4), ("wall", side, 0.9), ("pane", slab, 0.6)], whole.Map(static row => Cut(row.Piece, row.Plane, row.Fills)));
                 Assert.Equal([("wall", slab, 1.2), ("wall", side, 0.45)], shown.Map(static row => Cut(row.Piece, row.Plane, row.Fills)));
-                Assert.Equal([1d, 2.5], shown[0].Fills.Map(static fill => double.Round(fill.GetBoundingBox(accurate: true).Center.Z, 6)));
+                Assert.Equal([1d, 2.5], shown[0].Fills.Map(static fill => double.Round(fill.GetBoundingBox(accurate: true).Center.Z, 6, MidpointRounding.ToEven)));
                 Assert.Equal([2d, 2d, 3d], whole.Map(static row => row.Style.Section.HatchScale));
                 Assert.All(whole, row => Assert.Equal(house, row.Piece.Owner.Id));
             })
@@ -84,5 +84,5 @@ public sealed class ClippingPlanesTests(Fixtures fixtures) {
     }
 
     private static (string Name, Guid Plane, double Area) Cut(PlacedObject piece, ClippingPlaneObject plane, Seq<Brep> fills)
-        => (piece.Object.Attributes.Name, plane.Id, double.Round(fills.Sum(static fill => fill.GetArea()), 6));
+        => (piece.Object.Attributes.Name, plane.Id, double.Round(fills.Sum(static fill => fill.GetArea()), 6, MidpointRounding.ToEven));
 }

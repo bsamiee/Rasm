@@ -41,7 +41,21 @@ internal sealed record SurfaceModel(
 
     internal static FrozenDictionary<string, SurfaceModel> Listed { get; } = new Dictionary<string, SurfaceModel>(StringComparer.Ordinal) {
         ["open_pbr_surface"] = s_openPbr,
-        ["standard_surface"] = s_openPbr with { Raise = static (start, port, _) => OpenPbr(start, name => Standard(port, name)) },
+        ["standard_surface"] = s_openPbr with {
+            Raise = static (start, port, _) => OpenPbr(start, name => name switch {
+                "specular_roughness" => Widened(port("specular_roughness").X, port("specular_anisotropy").X),
+                "transmission_dispersion_scale" => new Vector4(port("transmission_dispersion").X > 0f ? 1f : 0f),
+                "fuzz_roughness" => new Vector4(surface_sheen_fuzz(Share(port("sheen_roughness")))),
+                "coat_roughness" => Widened(port("coat_roughness").X, port("coat_anisotropy").X),
+                "coat_darkening" => Vector4.Zero,
+                "thin_film_weight" => new Vector4(port(FilmThickness).X > 0f ? 1f : 0f),
+                FilmThickness => port(FilmThickness) / 1000f,
+                "geometry_opacity" => new Vector4(Vector3.Dot(port("opacity").AsVector3(), new Vector3(1f / 3f))),
+                "geometry_tangent" => Turned(port("tangent"), port("normal"), port("specular_rotation").X),
+                "geometry_coat_tangent" => Turned(port("tangent"), port("coat_normal"), port("coat_rotation").X),
+                _ => port(s_standard.GetValueOrDefault(name, name)),
+            }),
+        },
         [GltfName] = s_gltf,
         [SpecularGlossinessName] = s_gltf with { Raise = SpecularGlossiness },
         [PreviewName] = new(Preview, s_seen.Add(MaterialProperty.Transmission), ("clearcoat", s_coat), ("displacement", [MaterialProperty.Height]), ("emissiveColor", [MaterialProperty.Emission])),
@@ -87,20 +101,6 @@ internal sealed record SurfaceModel(
     }
 
     // --- [STANDARD_SURFACE]
-
-    private static Vector4 Standard(Func<string, Vector4> port, string name) => name switch {
-        "specular_roughness" => Widened(port("specular_roughness").X, port("specular_anisotropy").X),
-        "transmission_dispersion_scale" => new Vector4(port("transmission_dispersion").X > 0f ? 1f : 0f),
-        "fuzz_roughness" => new Vector4(surface_sheen_fuzz(Share(port("sheen_roughness")))),
-        "coat_roughness" => Widened(port("coat_roughness").X, port("coat_anisotropy").X),
-        "coat_darkening" => Vector4.Zero,
-        "thin_film_weight" => new Vector4(port(FilmThickness).X > 0f ? 1f : 0f),
-        FilmThickness => port(FilmThickness) / 1000f,
-        "geometry_opacity" => new Vector4(Vector3.Dot(port("opacity").AsVector3(), new Vector3(1f / 3f))),
-        "geometry_tangent" => Turned(port("tangent"), port("normal"), port("specular_rotation").X),
-        "geometry_coat_tangent" => Turned(port("tangent"), port("coat_normal"), port("coat_rotation").X),
-        _ => port(s_standard.GetValueOrDefault(name, name)),
-    };
 
     private static Vector4 Widened(float roughness, float anisotropy) {
         float narrowing = 1f - float.Clamp(anisotropy, 0f, 0.98f);

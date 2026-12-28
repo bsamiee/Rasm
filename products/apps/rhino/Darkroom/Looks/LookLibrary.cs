@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json.Serialization.Metadata;
 using Darkroom.Grading;
+using Darkroom.Queue;
 using Rasm.Editing;
 using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Documents;
@@ -55,13 +56,15 @@ internal sealed record LookLibrary {
 
     public Option<Look.Stack> Matching(EffectChain stack) => Stacks.Find(look => look.Matches(stack));
 
-    public Fin<EffectChain> Resolve(Option<Guid> viewLook, EffectChain docStack)
-        => viewLook.Match(
-            Some: id => FindStack(id).ToFin(Fault.Of(FinishingReason.MissingLook, id)).Bind(look => look.On(docStack)),
-            None: () => docStack);
+    internal Option<Look.Stack> LookOf(DocumentGrade grade) => grade.ActiveLook.Match(Some: FindStack, None: () => Matching(grade.Stack));
 
-    public IO<EffectChain> Resolve(RhinoDoc doc, Option<Guid> viewLook, EffectChain docStack)
-        => IO.lift(Resolve(viewLook, docStack)).Bind(grade => Ready(doc, grade).Map(_ => grade));
+    public Fin<EffectChain> Resolve(Option<Guid> viewLook, EffectChain docStack, Option<EffectChain> own = default)
+        => own.Match(Some: Fin.Succ, None: () => viewLook.Match(
+            Some: id => FindStack(id).ToFin(Fault.Of(FinishingReason.MissingLook, id)).Bind(look => look.On(docStack)),
+            None: () => docStack));
+
+    public IO<EffectChain> Resolve(RhinoDoc doc, QueuedRender entry, EffectChain docStack)
+        => IO.lift(entry.Stack(this, docStack)).Bind(grade => Ready(doc, grade).Map(_ => grade));
 
     public static Fin<EffectChain> ForFrame(Look.Stack look, EffectChain current, GradedFrame frame)
         => from graded in look.On(current)
@@ -125,7 +128,8 @@ internal sealed record LookLibrary {
            from after in IO.lift(change(before))
            from places in PlugInSettings.Locations.Read
            from placed in IO.lift(Fault.Unless(after.Bind(static look => look.Location).ForAll(location => places.Exists(place => place == location)), FinishingReason.NoStudioFolder, id))
-           let said = Wording.Undo(before, after, LocalText.Culture)
+           from subject in IO.lift((after || before).ToFin(Fault.Of(FinishingReason.MissingLook, id)))
+           let said = Wording.Undo(subject, before, after.IsNone, LocalText.Culture)
            from written in after.Match(
                Some: look => IO.lift(look.Preset).Bind(drafted => Kept(doc, said,
                    Saved.Save(Some(doc), held.IfNone(drafted) with { Name = drafted.Name, Value = drafted.Value, Location = drafted.Location }, Some(said)),
@@ -152,17 +156,23 @@ internal sealed record LookLibrary {
             from current in ReadWithGrade(doc)
             from followed in when(regraded && current.Grade.ActiveLook != Some(saved.Id) && current.Looks.FindStack(saved.Id).Exists(look => look.Matches(current.Grade.Stack)),
                 DocumentGrade.Of(doc).Write(new Commit<DocumentGrade>(said, held => held with { ActiveLook = Some(saved.Id) }))).As()
+            from views in ViewList.Read(doc)
+            let worn = toHashSet(current.Looks.FindStack(saved.Id).ToSeq().Bind(look => views.Entries.Filter(entry => entry.Grade.Exists(look.Matches)).Map(static entry => entry.Id)))
+            from dressed in when(regraded && !worn.IsEmpty, ViewList.Of(doc).Write(new Commit<ViewList>(said, list => list with {
+                Entries = list.Entries.Map(entry => worn.Contains(entry.Id) ? entry.Wearing(Some(saved.Id)) : entry).Strict(),
+            }))).As()
             select unit, redraw: Some<Redraw>(new Redraw.Silent())) >> Notice.Tell(said);
 
     // --- [APPLYING]
 
-    public static IO<Unit> Apply(RhinoDoc doc, Look look, Option<Guid> target = default)
+    [Description("Gives a look to the grade a person works on, or to the document for every view that follows it")]
+    public static IO<Unit> Apply(RhinoDoc doc, Look look, Option<Guid> target = default, bool everyView = false)
         => from live in Live(doc)
            from prepared in look switch {
                Look.Stack stack => Available(doc, stack),
                Look.Single single => Ready(doc, single.Effect.Needs).Map(_ => (Look: look, Missing: Seq<string>())),
            }
-           from written in (Live(doc) >> DocumentGrade.Of(doc).Write(new Commit<DocumentGrade>(
+           from written in (Live(doc) >> (everyView ? DocumentGrade.Of(doc) : DocumentGrade.Worked(doc)).Write(new Commit<DocumentGrade>(
                Wording.Write(LocalText.Culture, "Undo.Look.Applied", ("name", look.DisplayName(LocalText.Culture))),
                before => prepared.Look.On(before.Stack, target).Map(stack => new DocumentGrade(stack, look is Look.Stack ? Some(look.Id) : before.ActiveLook))))).OnMainThread
            from warned in prepared.Missing.IterM(static resource => Notice.Tell(Wording.Write(LocalText.Culture, "Notice.Look.Resource", ("resource", resource))))

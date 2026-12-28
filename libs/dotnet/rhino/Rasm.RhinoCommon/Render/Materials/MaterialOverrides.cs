@@ -8,6 +8,7 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Editing;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Input;
 using Rasm.Storage.Digests;
@@ -82,7 +83,7 @@ public sealed record MaterialOverrides([property: Description("Number the ids of
     [Description("One number for all of it, to tell whether an object needs forming again")]
     public UInt128 Digest => ContentKeys.Of(nameof(MaterialOverrides), hash => hash.Integer(Seed.To())
         .Rows(Units, static (rows, unit) => Placed(rows, unit.Place).Optional(unit.Drawn, static (draws, drawn) => Placed(draws, drawn.Place).Integer(drawn.Object))
-            .Optional(unit.Lot, static (lots, lot) => lots.Integer(lot.Number).Text(lot.Name.IfNone(""))))
+            .Optional(unit.Lot, static (lots, lot) => lots.Integer(lot.Number).Text(Conversions.Unset(lot.Name))))
         .Rows(Drawings, static (rows, drawing) => Seq(drawing.Origin.X, drawing.Origin.Y, drawing.Origin.Z, drawing.X.X, drawing.X.Y, drawing.X.Z, drawing.Y.X, drawing.Y.Y, drawing.Y.Z)
             .Fold(rows, static (sum, number) => sum.Number(number))
             .Rows(drawing.Value.Pieces, static (pieces, piece) => pieces.Text(piece.Outline.To()).Rows(piece.Words, static (words, word) => words.Text(word))))

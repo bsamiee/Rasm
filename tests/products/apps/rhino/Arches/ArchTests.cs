@@ -23,19 +23,19 @@ public sealed class ArchTests {
     public void ASpanNeedsDistinctFeetAndANormalAcrossTheBaseline()
         => ModelGrid.Point.Select(Gen.Int[1, 30]).Sample(static (start, size) => {
             Vector3d axis = new(2d * size, -size, 2d * size);
-            Expect.FailedReason(ArchSpan.Validated(start, start, axis), ArchReason.Degenerate);
-            Expect.FailedReason(ArchSpan.Validated(Point3d.Origin, Point3d.Origin + axis, -axis), ArchReason.Degenerate);
-            Expect.FailedReason(ArchSpan.Validated(start, start + axis, Vector3d.Zero), ArchReason.Degenerate);
+            Expect.FailedReason(ArchSpan.Validated(start, start, axis), ArchReason.FeetMeet);
+            Expect.FailedReason(ArchSpan.Validated(Point3d.Origin, Point3d.Origin + axis, -axis), ArchReason.FeetMeet);
+            Expect.FailedReason(ArchSpan.Validated(start, start + axis, Vector3d.Zero), ArchReason.FeetMeet);
         }, iter: 24);
 
     [Fact]
     public void TinyNearlyParallelOrUnsetSpansAndNonPositiveReachesAreRefused() {
-        Expect.FailedReason(ArchSpan.Validated(Point3d.Origin, new(1e-13, 0d, 0d), Vector3d.ZAxis), ArchReason.Degenerate);
-        Expect.FailedReason(ArchSpan.Validated(Point3d.Origin, new(10d, 0d, 0d), new(1d, 0d, 1e-13)), ArchReason.Degenerate);
-        Expect.FailedReason(ArchSpan.Validated(Point3d.Unset, new(10d, 0d, 0d), Vector3d.ZAxis), ArchReason.Degenerate);
-        Expect.FailedReason(ArchSpan.Validated(Point3d.Origin, new(10d, 0d, 0d), Vector3d.Unset), ArchReason.Degenerate);
-        Expect.FailedReason(Springings.Span.Reaching(0d), ArchReason.Degenerate);
-        Expect.FailedReason(Springings.Span.Reaching(-5d), ArchReason.Degenerate);
+        Expect.FailedReason(ArchSpan.Validated(Point3d.Origin, new(1e-13, 0d, 0d), Vector3d.ZAxis), ArchReason.FeetMeet);
+        Expect.FailedReason(ArchSpan.Validated(Point3d.Origin, new(10d, 0d, 0d), new(1d, 0d, 1e-13)), ArchReason.FeetMeet);
+        Expect.FailedReason(ArchSpan.Validated(Point3d.Unset, new(10d, 0d, 0d), Vector3d.ZAxis), ArchReason.FeetMeet);
+        Expect.FailedReason(ArchSpan.Validated(Point3d.Origin, new(10d, 0d, 0d), Vector3d.Unset), ArchReason.FeetMeet);
+        Expect.FailedReason(Springings.Span.Reaching(0d), ArchReason.FeetMeet);
+        Expect.FailedReason(Springings.Span.Reaching(-5d), ArchReason.FeetMeet);
         Expect.FailedReason(Springings.Semicircle.Deepened(0d), ArchReason.DepthClosed);
     }
 
@@ -60,7 +60,7 @@ public sealed class ArchTests {
     [InlineData(1d, 1d, 0d)]
     public void ATransformThatFlattensAStoneInAnyDirectionIsRefused(double along, double up, double through) {
         Arch arch = new(ArchShape.First(ArchType.Segmental), Springings.Span) { Ring = new ArchRing(1d, 2d) };
-        Expect.FailedReason(ArchObjects.Definition.Transformed(arch, Transform.Scale(Plane.WorldXY, along, up, through)), ArchReason.Degenerate);
+        Expect.FailedReason(ArchObjects.Definition.Transformed(arch, Transform.Scale(Plane.WorldXY, along, up, through)), ArchReason.FeetMeet);
     }
 
     [Fact]
@@ -216,7 +216,7 @@ public sealed class ArchTests {
         ArchState state = new(Springings.Semicircle, [], 1d);
         (int stopped, Option<Error> refusal) = ArchParameters.Bays.Domain(state).Nearest(int.MaxValue);
         Assert.Equal(state.Arch.RowCapacity, stopped);
-        Assert.Equal(ArchReason.TooManyBays, Assert.Single(refusal.ToSeq()).Single<Fault<ArchReason>>().Reason.ToFin().ThrowIfFail());
-        Expect.FailedReason(state.Arch.Rowed(state.Arch.Row with { Bays = stopped + 1 }), ArchReason.TooManyBays);
+        Assert.Equal(ArchReason.TooManyArches, Assert.Single(refusal.ToSeq()).Single<Fault<ArchReason>>().Reason.ToFin().ThrowIfFail());
+        Expect.FailedReason(state.Arch.Rowed(state.Arch.Row with { Bays = stopped + 1 }), ArchReason.TooManyArches);
     }
 }
