@@ -146,8 +146,8 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
             => Room.Map(workspace => {
                 Key setting = field.Property.Key;
                 bool hue = (effect is Effect<SelectiveColor> or Effect<HueIsolation> && setting == s_range) || (effect is Effect<HueCurveGrade> && setting == s_curves);
-                bool vary = EffectVariation.Offers(effect, setting);
-                Property<Effect, (double First, double Second)> pair = EffectVariation.Endpoints(field.Property);
+                bool vary = EffectVariation.Of(effect, setting).Exists(static varied => varied.Applies);
+                Property<Effect, (double First, double Second)> pair = EffectVariation.EndsOf(field.Property);
                 bool Active(Effect held) => pair.Read(held).IsSome;
                 bool paired = vary && Active(effect);
                 Option<(int Count, Func<Effect, Option<ItemPicture>> Picture)> samples = paired ? None : EffectRows.Samples(workspace, effect, setting);

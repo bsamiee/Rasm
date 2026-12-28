@@ -75,7 +75,7 @@ internal static class EffectRows {
 
     internal static Option<(int Count, Func<Effect, Option<ItemPicture>> Picture)> Samples(Workspace workspace, Effect effect, Key setting)
         => Some<(int, Func<Effect, Option<ItemPicture>>)>((ProofSteps, stepped =>
-            (EffectVariation.Offers(effect, setting) ? EffectVariation.Flattened(stepped, setting) : stepped)
+            EffectVariation.Of(stepped, setting).Filter(static varied => varied.Applies).Map(static varied => varied.Flattened()).IfNone(stepped)
                 .Bind(flat => workspace.Stack.Applied(new EffectEdit.Replace(flat with { On = true })))
                 .ToOption().Bind(stack => Patch(workspace, stack, effect.Kind.Scale, Spot(workspace, effect)))))
             .Filter(_ => workspace.Picture.Frame.IsSome && MissingGuides(workspace, effect).IsEmpty);
@@ -111,7 +111,7 @@ internal static class EffectRows {
     }
 
     internal static (Property<Effect> Value, bool Varied) DisplayedStrength(Effect effect, Property<Effect> main) {
-        Property<Effect, (double First, double Second)> endpoints = EffectVariation.Endpoints(main);
+        Property<Effect, (double First, double Second)> endpoints = EffectVariation.EndsOf(main);
         return endpoints.Read(effect).IsSome ? (endpoints, true) : (main, false);
     }
 
@@ -148,7 +148,7 @@ internal static class EffectRows {
                 Option<Property<Effect>> strength = effect.Kind.Strength;
                 Option<Rasm.Skia.Interfaces.Operation<Effect>> test = strength.Filter(_ => missing.IsEmpty && workspace.Picture.Frame.IsSome).Map(main => Row.Run<Effect>(Wording.Write(culture, "Picture.Test"),
                     held => Test(workspace, held, main.Key)) with { Icon = Overlays.IconFor("Steps") });
-                Option<Rasm.Skia.Interfaces.Operation<Effect>> vary = effect.Kind.Main.Filter(main => EffectVariation.Offers(effect, main.Key)).Map(main => Variation(workspace, main.Key));
+                Option<Rasm.Skia.Interfaces.Operation<Effect>> vary = effect.Kind.Main.Filter(main => EffectVariation.Of(effect, main.Key).Exists(static varied => varied.Applies)).Map(main => Variation(workspace, main.Key));
                 Fraction ink = effect.On ? Fraction.MaxValue : Fraction.Create(0.55f);
                 View name = new View.Flex(PhysicalAxis.Horizontal,
                     new View.Layers { Style = new(StyleRole.Chevron) { States = open ? [StyleState.Chosen] : [] } },
