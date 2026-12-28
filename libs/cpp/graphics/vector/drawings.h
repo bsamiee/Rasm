@@ -3,6 +3,7 @@
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "paths.h"
 
 #ifndef __METAL_VERSION__
 #include <stddef.h>
@@ -16,16 +17,9 @@
 #include "graphics/scheduling/status.h"
 #include "graphics/shading/color/spaces.h"
 #include "paints.h"
-#include "paths.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-typedef enum __attribute__((enum_extensibility(closed))) vector_fill_rule : uint16_t {
-    vector_fill_rule_nonzero,
-    vector_fill_rule_evenodd,
-    vector_fill_rule_nonoverlapping MEANING("The outlines never overlap, so coverage is the winding itself and no sample is taken")
-} vector_fill_rule;
 
 // --- [NODES]
 

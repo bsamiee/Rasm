@@ -10,7 +10,6 @@ add_library(
     drawings.cpp
     fitting.cpp
     glyphs.cpp
-    hatching.cpp
     nearest.cpp
     paths.cpp
     windows.cpp

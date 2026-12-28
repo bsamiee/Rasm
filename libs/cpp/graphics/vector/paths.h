@@ -7,6 +7,9 @@
 #ifndef __METAL_VERSION__
 #include <stddef.h>
 #include <stdint.h>
+
+#include "graphics/scheduling/plan.h"
+#include "graphics/shading/fields/hatch.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -16,6 +19,12 @@ enum : uint32_t { vector_none = ~0U, vector_pixel_steps = 1U << 11U, vector_curv
 // --- [TYPES] ---------------------------------------------------------------------------
 
 // --- [OUTLINES]
+
+typedef enum __attribute__((enum_extensibility(closed))) vector_fill_rule : uint16_t {
+    vector_fill_rule_nonzero,
+    vector_fill_rule_evenodd,
+    vector_fill_rule_nonoverlapping MEANING("The outlines never overlap, so coverage is the winding itself and no sample is taken")
+} vector_fill_rule;
 
 typedef enum __attribute__((enum_extensibility(closed))) vector_verb : uint8_t {
     vector_verb_move MEANING("A point, where a contour starts"),
@@ -195,6 +204,103 @@ extern "C" {
     uint32_t first_contour,
     simd_float3x3 transform,
     vector_span* _Nullable spans);
+
+#pragma clang assume_nonnull begin
+
+// --- [HANDS]
+
+typedef struct vector_smoothing {
+    float window PARAMETER(parameter_unit_second, 0.0F, 10.0F, "Time over which a place is averaged. 0 keeps every place the hand was seen at. It needs the times of the samples") USUAL(0.0F, 0.4F);
+    float trimmed PARAMETER(parameter_unit_one, 0.0F, 0.9F, "Share of the places in the window that lie farthest out and are left out of the average") USUAL(0.0F, 0.4F);
+    float returned PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the wobble taken out that is given back") USUAL(0.0F, 0.5F);
+    float corner PARAMETER(parameter_unit_radian, 0.0F, 3.1415927F, "Least turn that stays a corner. A half turn keeps none") USUAL(0.6F, 1.2F);
+    float tolerance PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Farthest a curve lies from the smoothed hand");
+    uint32_t closed MEANING("1 where the end joins the start");
+} vector_smoothing;
+
+typedef struct vector_hand {
+    float unit PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Meters of paper for one unit of the paths");
+    float duration PARAMETER(parameter_unit_second, 0.0F, 600.0F, "Time a straight line of 0.1 m takes") USUAL(0.2F, 0.5F);
+    float lengthening PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Power by which that time grows with the length. 1 draws at one speed, 0 in one time") USUAL(0.24F, 0.56F);
+    float bending PARAMETER(
+        parameter_unit_meter_per_second, 0.0F, 10.0F, "Speed in a steady bend of 1 mm radius, which grows with the radius to the power 2/3. 0 for a hand that keeps its speed in bends")
+        USUAL(0.02F, 0.04F);
+    float pace PARAMETER(parameter_unit_one, 0.01F, 1.0F, "Speed along a straight line at the start and after each fifth of its time, against its peak") USUAL(0.1F, 1.0F)[6];
+    float pressure PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Pressure of the line once the pen has settled");
+    float pressure_spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Deviation of that pressure from path to path, as a share of it") USUAL(0.09F, 0.3F);
+    float landing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Pressure as the pen touches, as a share of the line's") USUAL(0.19F, 0.44F);
+    float settling PARAMETER(parameter_unit_second, 0.0F, 10.0F, "Time until the pen presses in full") USUAL(0.0F, 0.2F);
+    float lifting PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Pressure as the pen leaves, as a share of the line's") USUAL(0.45F, 1.0F);
+    float release PARAMETER(parameter_unit_second, 0.0F, 10.0F, "Time over which the pressure drops to it") USUAL(0.0F, 0.02F);
+    float wavering PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Deviation of the pressure within a line") USUAL(0.05F, 0.1F);
+    float memory PARAMETER(parameter_unit_second, 0.0F, 10.0F, "Time after which that waver has forgotten itself") USUAL(0.05F, 0.07F);
+    float bow PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Height of the arc a straight line bends into, as a share of its length") USUAL(0.0F, 0.011F);
+    float wobble PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Deviation of the hand from its way, slow and fast together. A faster hand draws the same wobble longer") USUAL(0.0F, 0.00014F);
+    float altitude PARAMETER(parameter_unit_radian, 0.0F, 1.5707964F, "Angle between the pen and the page") USUAL(0.89F, 1.08F);
+    float azimuth PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction the pen leans in at the origin of the page");
+    float azimuth_drift PARAMETER(parameter_unit_one, -100.0F, 100.0F, "Radians by which that direction turns for each meter to the right") USUAL(0.0F, 1.48F);
+    float sway PARAMETER(parameter_unit_radian, 0.0F, 1.0F, "Deviation of both angles within a line") USUAL(0.03F, 0.07F);
+    float roll PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Turn of the pen about its own length");
+    float twist PARAMETER(parameter_unit_radian, 0.0F, 3.1415927F, "Deviation of the roll within a line") USUAL(0.044F, 0.11F);
+    uint32_t seed SEED("Another hand drawing the same paths. The seed of a path keeps its own line");
+} vector_hand;
+
+static_assert(sizeof(vector_smoothing) == 24U && alignof(vector_smoothing) == 4U);
+static_assert(sizeof(vector_hand) == 108U && alignof(vector_hand) == 4U);
+
+[[gnu::nothrow]] MEANING("Turns the places a hand was seen at into one path of curves and returns the bytes that takes. Storage of that size, aligned to 8 bytes, starts with the vector_paths made. "
+                         "Corners stay corners whatever the window. Samples are null, or one for each point, and come back with their pressure, angles and time at their distance along the "
+                         "path") size_t vector_paths_fit(const packed_float2* points,
+    const vector_pen_sample* _Nullable samples,
+    size_t count,
+    const vector_smoothing* smoothing,
+    void* _Nullable storage,
+    size_t size,
+    scheduling_refusal* _Nullable refusal);
+
+[[gnu::nothrow]] MEANING("Draws paths as a hand would and returns the bytes that takes, in storage laid out as above. Every contour gets a time from its length and its bends, and samples of "
+                         "pressure and angles from that time. With bow or wobble the paths stray as the hand does, and without either they keep their own curves") size_t
+    vector_paths_draw_by_hand(const vector_paths* paths, const vector_hand* hand, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+// --- [HATCHES]
+
+typedef struct vector_hatch {
+    hatch_family family MEANING("Direction, spacing and dashes of the lines. Unevenness moves a whole line and leaning turns it, dashed and solid ones too. The stroke that draws them states their "
+                                "width, pressure and tone");
+    float drift PARAMETER(parameter_unit_radian, 0.0F, 0.5F, "Deviation of a slow turn that builds over ten lines") USUAL(0.0F, 0.044F);
+    packed_float2 clearance PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Distance by which a line stops short of the edge at its start and at its end");
+    packed_float2 scatter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Deviation of its start and of its end from there, as a share of its length. Without any the tips draw a second outline")
+        USUAL(0.0F, 0.11F);
+    float bow PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Height of the arc a line bends into, as a share of its length") USUAL(0.0F, 0.012F);
+    float same_side PARAMETER(parameter_unit_one, 0.5F, 1.0F, "Share of the lines that bend to one side") USUAL(0.7F, 1.0F);
+    uint32_t seed SEED("Which lines stray, and how");
+} vector_hatch;
+
+static_assert(sizeof(vector_hatch) == sizeof(hatch_family) + 32U && alignof(vector_hatch) == 4U);
+
+[[gnu::nothrow]] MEANING("Covers an area with ruled families and returns the bytes that takes. Storage of that size, aligned to 8 bytes, starts with the vector_paths made. Every line is a path that "
+                         "ends on the outline, one contour for each of its dashes, and a dot is a contour without length. Dashes count from the origin of the family, so they line up from row to "
+                         "row and from area to area. All lines run one way") size_t
+    vector_paths_hatch(
+        const vector_hatch* _Nullable hatches, size_t count, const vector_paths* area, vector_fill_rule rule, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+// --- [AREAS]
+
+typedef struct vector_area {
+    packed_float2 middle MEANING("Center of the area");
+    packed_float2 along MEANING("Unit direction in which it spreads farthest, 1, 0 where it spreads alike in all");
+    packed_float2 size MEANING("Length and width of the rectangle with the same spread");
+    float covered MEANING("Square units of the paths, holes left out. 0 for a path that encloses nothing");
+} vector_area;
+
+static_assert(sizeof(vector_area) == 28U && alignof(vector_area) == 4U);
+
+[[gnu::nothrow]] MEANING("Writes the edges of the area each path encloses as a field_tree and returns the bytes that takes, in the units of the paths. Edges buried in the area of their own path "
+                         "are left out, holes count as outside, and source is the path. Paths may touch, but an edge in the area of another path stays. An edge leaves its curve by flatness at "
+                         "most, 0 for the finest a tree holds. areas receives a row for each path") size_t
+    vector_paths_areas(const vector_paths* paths, vector_fill_rule rule, float flatness, vector_area* _Nullable areas, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+#pragma clang assume_nonnull end
 
 #ifdef __cplusplus
 }

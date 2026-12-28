@@ -14,8 +14,6 @@
 #include "graphics/materials/layouts/unit_list.h"
 #include "graphics/materials/materials.h"
 #include "graphics/shading/fields/paths.h"
-#include "graphics/vector/areas.h"
-#include "graphics/vector/drawings.h"
 #include "graphics/vector/paths.h"
 #include "materials/library.hpp"
 #include "metal/compute_harness.hpp"
