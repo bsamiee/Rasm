@@ -15,7 +15,7 @@ from rasm.compositing.effects.declaration import CompositorEffect, CompositorRec
 from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.coordinates import PixelGrid, uv_mapped
 from rasm.compositing.operations.filters import antialiased, blurred, filtered
-from rasm.compositing.operations.masks import centered_stroke, grayscale, stroke_field
+from rasm.compositing.operations.masks import boundaries, centered_stroke, dilated, grayscale, stroke_field
 from rasm.compositing.operations.optics import camera_info
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.nodes.expressions.conditions import menu_switch, switch
@@ -185,7 +185,7 @@ class Outline(CompositorRecord, frozen=True, kw_only=True):
             return switch(line.use, below, laid_over(below, line.color, antialiased(stroke)))
 
         def drawn(identities: tuple[Expr, ...]) -> Expr:
-            objects, materials = map(identity_changes, identities) if identities else (0.0, 0.0)
+            objects, materials = map(boundaries, identities) if identities else (0.0, 0.0)
             outer_core = math("MAXIMUM", switch(outer.depth_gap.use, 0.0, occluding), switch(outer.objects, 0.0, objects))
             creased = switch(inner.crease_angle.use, 0.0, creases(normals, inner.crease_angle.angle, grid, frame.greater))
             toned = switch(inner.contrast.use, 0.0, tone_contours(source, inner.contrast.step, grid, frame.greater))
@@ -254,22 +254,12 @@ def world_scale(nearest: Expr, orthographic: Expr, share: Input[float]) -> Expr:
 # --- [PICTURE]
 
 
-def identity_changes(identities: Expr) -> Expr:
-    """Masks pixels beside one of another object or material."""
-    return dilated(identities, 1) > dilated(identities, -1)
-
-
 def tone_contours(image: Expr, step: Input[float], grid: PixelGrid, greater: Expr) -> Expr:
     """Masks pixels where the display color changes by a step, 1 being the change from black to white. Its values are as far apart as the tones look."""
     return differences(image, grid, greater)[0] / sqrt(3.0) > step
 
 
 # --- [NEIGHBORHOODS]
-
-
-def dilated(mask: Input, steps: int) -> Expr:
-    """Grows a mask by whole pixels, or shrinks it by a negative count."""
-    return Expr(kind=bpy.types.CompositorNodeDilateErode, inputs=(("Mask", mask), ("Size", steps)), socket="Mask")
 
 
 def differences(image: Expr, grid: PixelGrid, greater: Expr) -> tuple[Expr, tuple[Expr, Expr, Expr, Expr]]:

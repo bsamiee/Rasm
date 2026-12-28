@@ -185,6 +185,16 @@ def luminance_group(config: PyOpenColorIO.Config) -> Outcome[NodeGroup]:
 # --- [EDGES]
 
 
+def dilated(mask: Input, steps: int) -> Expr:
+    """Grows a mask by whole pixels, or shrinks it by a negative count."""
+    return Expr(kind=bpy.types.CompositorNodeDilateErode, inputs=(("Mask", mask), ("Size", steps)), socket="Mask")
+
+
+def boundaries(regions: Expr, /) -> Expr:
+    """Marks the pixels on both sides of each change in region value."""
+    return dilated(regions, 1) > dilated(regions, -1)
+
+
 def stroke_field(core: Expr, width: Input[float], /) -> tuple[Expr, Expr]:
     """Returns a mask's signed pixel distance and stroke width sampled at the nearest feature pixel."""
     signed = Expr(kind=bpy.types.CompositorNodeMaskToSDF, inputs=(("Mask", core),), socket="SDF")
@@ -196,9 +206,9 @@ def stroke_field(core: Expr, width: Input[float], /) -> tuple[Expr, Expr]:
 
 
 def centered_stroke(core: Expr, width: Input[float], /) -> Expr:
-    """Expands a contour to an antialiased stroke of the declared pixel width."""
+    """Expands the two sides of a contour into an antialiased stroke of the declared pixel width."""
     signed, sampled = stroke_field(core, width)
-    return math("MINIMUM", sampled, (sampled + 1.0) * 0.5 - abs(signed), clamp=True)
+    return math("MULTIPLY_ADD", signed, -1.0, sampled * 0.5, clamp=True)
 
 
 @node_group(bpy.types.CompositorNodeTree, key="masks_edge")
@@ -263,4 +273,4 @@ def qualifier_mask(measured: Annotated[Expr, bpy.types.NodeSocketVector], qualif
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Mask", "MaskOutline", "MaskShape", "MaskSource", "MatteChannel", "TrackMatte", "centered_stroke", "edge", "grayscale", "luminance", "stroke_field"]
+__all__ = ["Mask", "MaskOutline", "MaskShape", "MaskSource", "MatteChannel", "TrackMatte", "boundaries", "centered_stroke", "edge", "grayscale", "luminance", "stroke_field"]

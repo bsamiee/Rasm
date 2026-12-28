@@ -11,9 +11,9 @@ import msgspec
 from rasm.compositing.color.transforms import extreme
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Mix
 from rasm.compositing.effects.graphs import GraphInputs
-from rasm.compositing.operations.coordinates import FrameSpace, PixelGrid, uv_mapped
-from rasm.compositing.operations.filters import antialiased, percentile, statistic
-from rasm.compositing.operations.masks import centered_stroke, luminance, Mask
+from rasm.compositing.operations.coordinates import FrameSpace, uv_mapped
+from rasm.compositing.operations.filters import antialiased, percentile
+from rasm.compositing.operations.masks import boundaries, centered_stroke, luminance, Mask
 from rasm.compositing.panels.fields import FilePath
 from rasm.nodes.expressions.conditions import switch
 from rasm.nodes.expressions.values import clamp, combine_xyz, Expr, Input, math, mix, set_alpha, vector_math
@@ -67,9 +67,7 @@ class ExposureContours(CompositorRecord, frozen=True, kw_only=True):
 
         def contoured(level: Expr) -> Expr:
             zone = math("FLOOR", (math("LOGARITHM", math("MAXIMUM", level, Samples.floor), 2.0) - log2(GRAY)) / self.step)
-            grid = PixelGrid.of(zone)
-            crossing = math("MAXIMUM", *(abs(zone - grid.neighbor(zone, step)) > 0.5 for step in ((1, 0), (0, 1))))
-            line = antialiased(centered_stroke(crossing, math("MAXIMUM", frame.pixels(self.width), 1.0)))
+            line = antialiased(centered_stroke(boundaries(zone), math("MAXIMUM", frame.pixels(self.width), 1.0)))
             return mix(line, self.zebra.over(source, level > self.zebra.threshold, frame), self.color)
 
         return luminance(inputs.context.config, source).map(contoured)
@@ -95,8 +93,7 @@ class MatteView(CompositorRecord, frozen=True, kw_only=True):
 
         def shown(coverage: Expr) -> Expr:
             selected = 1.0 - (coverage < self.threshold)
-            bounded = (statistic(selected, "Maximum") > 0.5) * (statistic(selected, "Minimum") < 0.5)
-            line = antialiased(bounded * centered_stroke(selected, math("MAXIMUM", frame.pixels(self.outline_width), 1.0)))
+            line = antialiased(centered_stroke(boundaries(selected), math("MAXIMUM", frame.pixels(self.outline_width), 1.0)))
             outside = 1.0 - selected
             covered = self.hatch.over(vector_math("SCALE", source, math("SUBTRACT", 1.0, self.dim)), outside, frame)
             return set_alpha(mix(line, mix(outside, source, covered), self.outline_color), 1.0)
