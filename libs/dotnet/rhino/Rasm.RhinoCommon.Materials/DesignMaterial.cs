@@ -23,6 +23,7 @@ using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.Units;
+using Rasm.Storage.Files;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
@@ -265,6 +266,7 @@ public sealed class DesignMaterial : BakedMaterial<DesignMaterial, MaterialFinis
     [Description("Every type of material a design needs, for the definition of a plug-in. Designs form on the processor unless something faster is handed over")]
     public static Seq<Registration> Registered(TimeProvider clock, Option<DesignForming> forming = default) => [
         Registration.Content<DesignMaterial>(s_host.SwapIO(_ => Some((clock, forming))).Map(unit)
+            >> DocumentEvents.Each(doc => Linked(doc, clock))
             >> Contents.BeforeRender<DesignMaterial>(static material => material.Prepare())
             >> Contents.Changes.Choose(static change => Conversions.Present(change.Kind is RenderContentKind.Material, change))
                 .PerTurn().Within(static changes => toSeq(changes.Distinct().GroupBy(static change => change.Document)).IterM(static alike => RhinoDoc.Live(alike.Key).Map(doc =>
@@ -274,6 +276,34 @@ public sealed class DesignMaterial : BakedMaterial<DesignMaterial, MaterialFinis
                 .PerTurn().Within(static rows => rows.Distinct().Choose(RhinoDoc.Live).IterM(Recoded), Delivery.Started).Scoped()),
         Registration.Content<FormedMaterial>(Contents.BeforeRender<FormedMaterial>(static material => material.Prepare())),
     ];
+
+    internal static Atom<long> PicturesChanged(RhinoDoc doc) => doc.RuntimeData.GetValue(typeof(DesignMaterial), static _ => Atom(0L));
+
+    private static IO<Unit> Linked(RhinoDoc doc, TimeProvider clock)
+        => from links in IO.lift(static () => Atom(Seq<(Guid Design, string Path)>()))
+           from stamps in IO.lift(static () => Ref(HashMap<string, Option<FileStamp>>()))
+           from listed in (Contents.Changes.In(doc).Choose(static change => Conversions.Present(change.Kind is RenderContentKind.Material, unit))
+               + new HostEvent<Unit>(nameof(Linked), static deliver => IO.lift(() => deliver(unit)))).PerTurn().Within(_ =>
+                   IO.lift(() => Contents.Listed<DesignMaterial>(doc).Bind(material => material.Finish.ToOption().ToSeq().Bind(finish =>
+                       (finish.Design.Images + finish.Design.Whole().Images).Filter(static image => image.Picture.IsNone && image.Path.Length > 0)
+                           .Map(image => (Design: material.Id, image.Path)))).Distinct().Strict()).OnMainThread.Bind(rows => links.SwapIO(_ => rows)).Map(unit))
+           let poll = (from files in links.ValueIO
+                       from times in files.Map(static row => row.Path).Distinct().MapM(path =>
+                           from original in IO.lift(() => FileStamp.At(path)).OffMainThread
+                           from stamp in original.IsSome ? IO.pure(original) : IO.lift(() => FindAsset(doc, path)).OnMainThread
+                               .Bind(resolved => IO.lift(() => FileStamp.At(resolved)).OffMainThread)
+                           select (path, stamp))
+                       let next = toHashMap(times)
+                       from previous in stamps.Exchange(_ => next)
+                       let moved = files.Filter(row => previous.Find(row.Path).Exists(earlier => earlier != next[row.Path])).Map(static row => row.Design).Distinct().Strict()
+                       from changed in unless(moved.IsEmpty, (from designs in Contents.Rows<DesignMaterial>(doc)
+                                                              from renewed in designs.Filter(material => moved.Contains(material.Id)).Strict().IterM(static material => material.Renew)
+                                                              from signaled in PicturesChanged(doc).SwapIO(static tick => tick + 1)
+                                                              select unit).OnMainThread).As()
+                       select unit) | @catch(static error => !error.IsCancellation, static error => IO.lift(() => Session.Failed(error, nameof(Linked))))
+           let delay = IO.liftAsync(env => Task.Delay(TimeSpan.FromSeconds(1), clock, env.Token).ToUnit())
+           from watching in Scopes.Forked((poll >> delay).Repeat())
+           select unit;
 
     [Description("Forms again those that something in the model wears. Rhino counts the uses of a material some time after an assignment, so they are looked up")]
     private static IO<Unit> Followed(RhinoDoc doc, Seq<DesignMaterial> changed)
@@ -370,6 +400,7 @@ public sealed class DesignMaterial : BakedMaterial<DesignMaterial, MaterialFinis
     [Description("Forms the maps again by the version of the library in hand, and those of every object formed from this design as soon as an ObjectForming follows the model. They are seen as they were until then")]
     public IO<Unit> Renew
         => from forming in IO.lift(static () => Forming)
+           from superseded in _requested.SwapIO(static _ => None)
            from left in IO.lift(() => Walls).OnMainThread.Bind(static walls => walls.IterM(static wall => wall.Outdated))
            from own in Outdated
            from asked in _settled.SwapIO(static _ => None)

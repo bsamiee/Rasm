@@ -5,5 +5,7 @@
     "{count, number} block instances now have separate definitions and no longer follow edits to the original blocks.": "أصبح لدى {count, number} من نسخ الكتل تعريفات مستقلة ولم تعد تتبع تعديلات الكتل الأصلية.",
     "Repairs on linked blocks and block members with painted faces show as outlines.": "تظهر إصلاحات الكتل المرتبطة وعناصر الكتل ذات الأوجه المطلية كمخططات خارجية.",
     "Forming a shared block gives it a separate definition. Later edits to the original block will no longer reach it.": "يمنح تشكيل الكتلة المشتركة تعريفاً مستقلاً لا يتأثر بالتعديلات اللاحقة على الكتلة الأصلية.",
-    "Block definitions": "تعريفات الكتل"
+    "Block definitions": "تعريفات الكتل",
+    "Material design file": "ملف تصميم الخامة",
+    "Apply Material Design": "تطبيق تصميم الخامة"
 }

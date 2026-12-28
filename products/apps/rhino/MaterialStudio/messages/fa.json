@@ -5,5 +5,7 @@
     "{count, number} block instances now have separate definitions and no longer follow edits to the original blocks.": "اکنون {count, number} نمونهٔ بلوک تعریف مستقل دارند و دیگر تغییرات بلوک‌های اصلی را دنبال نمی‌کنند.",
     "Repairs on linked blocks and block members with painted faces show as outlines.": "ترمیم‌های بلوک‌های پیوندی و اعضای بلوک با وجه‌های رنگ‌شده به صورت خط دور دیده می‌شوند.",
     "Forming a shared block gives it a separate definition. Later edits to the original block will no longer reach it.": "شکل‌دهی به بلوک مشترک برای آن تعریف مستقلی می‌سازد. تغییرات بعدی بلوک اصلی بر آن اثری ندارد.",
-    "Block definitions": "تعریف‌های بلوک"
+    "Block definitions": "تعریف‌های بلوک",
+    "Material design file": "پروندهٔ طرح متریال",
+    "Apply Material Design": "اعمال طرح متریال"
 }

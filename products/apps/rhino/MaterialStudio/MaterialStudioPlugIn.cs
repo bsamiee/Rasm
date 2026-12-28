@@ -21,7 +21,7 @@ internal abstract class MaterialStudioPlugIn : IDefined<PlugInDefinition> {
         Registered = OperatingSystem.IsMacOS()
             ? DesignMaterial.Registered(TimeProvider.System, Some(FormedView.Renderer.Forming)).Add(RenderRegistrations.Viewport<FormedView.Renderer>())
             : DesignMaterial.Registered(TimeProvider.System),
-        Commands = [StudioPanel.Command],
+        Commands = [StudioPanel.Command, Building.ApplyDesign],
         Startup = OperatingSystem.IsMacOS() ? [DisplayModes.Declared(IO.pure(Seq(FormedView.Renderer.Mode)))] : [],
         Stored = [Building.Stored],
         Load = [SavedDesigns.Load, Building.Load, DocumentEvents.Each(static doc => UnfoldedPlacement.Follow(doc, "Lay the New Faces"))],

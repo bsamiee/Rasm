@@ -266,6 +266,7 @@ public sealed record ObjectForming(SurfaceMeasurement Measurement) {
         => from measured in Scopes.Acquired(IO.lift(static () => Ref(Seq<MeasuredObject>())), static held => held.Exchange(static _ => []).Bind(static left => SurfaceMeasurement.Dropped(left, [])))
            from offered in IO.lift(static () => Atom(HashSet<(Guid Owner, UInt128 Sheet)>()))
            from followed in (changed.Fold(DocumentEvents.ModelChanged(doc), static (held, next) => held + next)
+                   + HostEvent.Of(DesignMaterial.PicturesChanged(doc)).Signal()
                    + Contents.Changes.In(doc).Choose(change => Conversions.Present(change.Kind is RenderContentKind.Material
                        && change.Content.ForAll(id => doc.RenderMaterials.Find(id) is not FormedMaterial), unit))
                    + new HostEvent<Unit>(nameof(Follow), static deliver => IO.lift(() => deliver(unit))))

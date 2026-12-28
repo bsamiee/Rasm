@@ -31,6 +31,30 @@ public sealed record MaterialTexture(TextureType Role, ContentSource Source) {
         TextureType.Opacity, TextureType.PBR_OpacityIor, TextureType.PBR_OpacityRoughness, TextureType.Bump, TextureType.PBR_Displacement,
     ];
 
+    [Description("Keeps the newest pictures within a share of the free space. An open model or the caller can hold a picture beyond that limit. Only files named by a 128-bit digest, optionally after a texture role, take part")]
+    public static IO<Unit> Trim(FolderPath folder, Seq<string> extensions, Seq<FilePath> pending, double share = 1d / 8d)
+        => (from room in folder.FreeBytes
+            from files in IO.lift(() => toSeq(new DirectoryInfo(folder.To()).EnumerateFiles()
+                .Where(file => extensions.Contains(file.Extension) && Numbered(Path.GetFileNameWithoutExtension(file.Name)))
+                .OrderBy(static file => file.LastWriteTimeUtc)).Strict()).OffMainThread
+            let over = files.Sum(static file => file.Length) - (room * share)
+            from swept in when(over > 0d,
+                from shown in IO.lift(() => (Conversions.Rows(RhinoDoc.OpenDocuments(includeHeadless: true)).Bind(RenderCheck.Pictures)
+                    + pending.Map(static file => file.To())).Map(static path => Path.GetFileName(path)).ToFrozenSet(StringComparer.OrdinalIgnoreCase)).OnMainThread
+                let free = files.Filter(file => !shown.Contains(file.Name)).Strict()
+                from removed in IO.lift(() => free.Zip(free.Scan(0L, static (sum, file) => sum + file.Length), static (file, before) => (file, before))
+                    .TakeWhile(row => row.before < over).Iter(static row => row.file.Delete())).OffMainThread
+                select unit).As()
+            select unit) | @catch(static error => error.HasException<IOException>(), static error => IO.lift(() => Session.Failed(error, nameof(Trim))));
+
+    private static bool Numbered(string stem) => stem.Split('-') switch {
+        [var digest] => Number(digest),
+        [var role, var digest] => Enum.TryParse(role, out TextureType type) && Enum.IsDefined(type) && Number(digest),
+        _ => false,
+    };
+
+    private static bool Number(string digest) => digest.Length is 32 && digest.All(char.IsAsciiHexDigit);
+
     public static bool Colored(TextureType role) => role is TextureType.PBR_BaseColor or TextureType.PBR_SubsurfaceScattering or TextureType.PBR_Emission;
 
     public Option<Either<double, UnitsNet.Length>> Amount { get; init; }

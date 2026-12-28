@@ -20,6 +20,8 @@ using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Events;
 using Rasm.RhinoCommon.Materials;
+using Rasm.RhinoCommon.PlugIns.Commands;
+using Rasm.RhinoCommon.PlugIns.Input;
 using Rasm.RhinoCommon.PlugIns.Notices;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.Units;
@@ -140,6 +142,24 @@ internal sealed class Building {
 
     internal static IO<Unit> Ask(RhinoDoc doc, Seq<SurfaceTarget> walls)
         => Of(doc)._asked.SwapMaybeIO(held => Conversions.Present(held != walls, walls)).Map(unit);
+
+    internal static CommandDefinition ApplyDesign { get; } = new("ApplyMaterialDesign", static run =>
+        from selection in SurfaceTarget.Selected(run.Document)
+        from ready in IO.lift(Fault.Unless(!selection.IsEmpty, RhinoReason.Missing, nameof(SurfaceTarget)))
+        from file in run.Ask("Material design file", new FileRequest(new FileRules(FileChoice.Open)))
+        from finish in MaterialFinish.Open(file).OffMainThread
+        from forming in Forming(run.Document)
+        let target = new MaterialTarget.Surfaces(selection)
+        from applied in run.Commit("Apply Material Design",
+            from reached in ObjectForming.Walls(run.Document, target)
+            from pieces in Instances.Separate(run.Document, reached.Map(static row => row.Placed).Filter(static piece => piece.Part.IsSome && ObjectForming.CanForm(piece)).Strict())
+            let surfaces = selection.Filter(row => run.Document.Objects.FindId(row.Object) is not InstanceObject) + pieces.Map(static piece => SurfaceTarget.Whole(piece.Object.Id))
+            from design in new MaterialTarget.Surfaces(surfaces.Strict()).Assign(run.Document, finish, name: Some(Path.GetFileNameWithoutExtension(file.To())))
+            from made in forming.Assign(run.Document, target)
+            from worn in IO.lift(Fault.Unless(!made.IsEmpty, RhinoReason.Missing, design.Id))
+            from refined in forming.Refine(run.Document, target)
+            select refined)
+        select applied);
 
     internal static IO<Unit> Load { get; } = when(IO.lift(static () => DesignMaterial.Forming.IsSucc), DocumentEvents.Each(static doc => ObjectForming.Follow(doc, Forming(doc), SiteChanged(doc)))).As();
 

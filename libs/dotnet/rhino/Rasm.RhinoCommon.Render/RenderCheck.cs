@@ -325,6 +325,9 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
     private static Seq<(string Path, Option<Guid> Texture, Seq<Guid> Objects, Option<string> Owner)> Assets(Seq<RenderContent> contents)
         => contents.Distinct().Bind(static content => Files(content).Map(asset => (asset.Path, asset.Texture, Objects: Seq<Guid>(), Owner: Conversions.Present(content.Name)))).Strict();
 
+    internal static Seq<string> Pictures(RhinoDoc doc)
+        => (Contents.Listed<RenderContent>(doc).Bind(Files).Map(static file => file.Path) + Surfaces(doc).Map(static file => file.Path)).Distinct().Strict();
+
     private static Seq<(string Path, Option<Guid> Texture)> Files(RenderContent content)
         => Contents.Tree(content).Bind(item =>
             Conversions.Rows(item.FilesToEmbed).Choose(static path => Conversions.Present(path)).Map(static path => (Path: path, Texture: Option<Guid>.None))

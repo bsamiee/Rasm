@@ -19,6 +19,7 @@ using Rasm.RhinoCommon.Events;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Render.Lighting;
+using Rasm.RhinoCommon.Render.Materials;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
 using Rhino;
@@ -169,6 +170,7 @@ public static class SkyLighting {
                          from path in IO.lift(FilePath.From(Path.Join(folder, $"{around.Digest.ToString("x32", CultureInfo.InvariantCulture)}{ImageFormat.Radiance.Extension}")))
                          from saved in unless(IO.lift(() => File.Exists(path.To())), new PictureFile.Raster(around, ImageFormat.Radiance, OutputDepth.Float16).Save(path.To(), FileMetadata.Empty)).As()
                          select path).OffMainThread
+           from swept in when(white.IsNone, MaterialTexture.Trim(file.Folder, [ImageFormat.Radiance.Extension], [file])).As()
            select (file, Strength(gain * shine.Lamps.Head.Map(static lamp => Luminous(Falling(lamp))).IfNone(0f), moment.Sun, gamma), shown);
 
     [Description("Intensity at which Rhino's sun lights a card that faces it as much. Its color goes by its height, and at 1 it gives 3.2 times that color")]

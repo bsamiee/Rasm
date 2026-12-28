@@ -135,6 +135,7 @@ internal sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double R
                from source in maps
                from formed in (asked with { Folder = folder }).Formed(source)
                from written in FilePublication.Write(manifest, stream => IO.lift(() => JsonSerializer.Serialize(stream, formed)), durability: Durability.Atomic)
+               from swept in MaterialTexture.Trim(manifest.Folder, [ImageFormat.Exr.Extension, ImageFormat.Png.Extension, Path.GetExtension(manifest.To())], formed.Pictures)
                select formed)
            select bake;
 
