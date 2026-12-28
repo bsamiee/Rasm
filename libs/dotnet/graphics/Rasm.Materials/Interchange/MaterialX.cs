@@ -253,18 +253,6 @@ public sealed record MaterialX : MaterialFormat {
 
         private static Seq<(string Port, MaterialExpression Value)> Given(string port, Option<MaterialExpression> value) => value.Map(held => (port, held)).ToSeq();
 
-        private Seq<(string Port, MaterialExpression Value)> Common => [
-            .. toSeq(MaterialListing.Current.Channels).Filter(static channel => channel.Property is not (MaterialProperty.GeometryThinWalled or MaterialProperty.SubsurfaceRadius))
-                .Bind(channel => channel.Inputs.Map((name, index) => Given(name, index is 0 && channel.Lanes >= 3 ? Triple(channel.Property)
-                    : Scalar(channel.Property, index * 3).Map(value => channel.Unit is parameter_unit.meter ? value.Distance() : value))).Flatten()),
-            .. Given("transmission_scatter", Triple(MaterialProperty.Scattering)), .. Dispersion, .. Radius, .. Direction(MaterialProperty.CoatAnisotropy, "coat"),
-        ];
-
-        private Seq<(string Port, MaterialExpression Value)> Dispersion
-            => (Found(MaterialProperty.Dispersion).Map(static signal => (Scale: Component(signal), Most: signal.Range.High))
-                || Constant(MaterialProperty.Dispersion).Filter(static amount => amount > 0f).Map(static amount => (Scale: Value(1f), Most: amount)))
-                .Map(static spread => Seq(("transmission_dispersion_scale", spread.Scale), ("transmission_dispersion_abbe_number", Value(1f / spread.Most)))).ToSeq().Flatten();
-
         private Seq<(string Port, MaterialExpression Value)> Radius {
             get {
                 Vector3 reach = Range(MaterialProperty.SubsurfaceRadius).Most.AsVector3();
@@ -306,7 +294,16 @@ public sealed record MaterialX : MaterialFormat {
 
         internal XDocument Document {
             get {
-                Seq<(string Port, MaterialExpression Value)> common = Common;
+                Seq<(string Port, MaterialExpression Value)> common = [
+                    .. toSeq(MaterialListing.Current.Channels).Filter(static channel => channel.Property is not (MaterialProperty.GeometryThinWalled or MaterialProperty.SubsurfaceRadius))
+                        .Bind(channel => channel.Inputs.Map((name, index) => Given(name, index is 0 && channel.Lanes >= 3 ? Triple(channel.Property)
+                            : Scalar(channel.Property, index * 3).Map(value => channel.Unit is parameter_unit.meter ? value.Distance() : value))).Flatten()),
+                    .. Given("transmission_scatter", Triple(MaterialProperty.Scattering)),
+                    .. (Found(MaterialProperty.Dispersion).Map(static signal => (Scale: Component(signal), Most: signal.Range.High))
+                        || Constant(MaterialProperty.Dispersion).Filter(static amount => amount > 0f).Map(static amount => (Scale: Value(1f), Most: amount)))
+                        .Map(static spread => Seq(("transmission_dispersion_scale", spread.Scale), ("transmission_dispersion_abbe_number", Value(1f / spread.Most)))).ToSeq().Flatten(),
+                    .. Radius, .. Direction(MaterialProperty.CoatAnisotropy, "coat"),
+                ];
                 Option<MaterialExpression> tint = Triple(MaterialProperty.Haze).Filter(static color => color.Constant.Map(static value => value.AsVector3()) != Some(Vector3.One));
                 MaterialExpression surface = Mix("highlight", Scalar(MaterialProperty.Haze, 3), broad => {
                     string lobe = broad ? "haze" : "core";

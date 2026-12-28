@@ -165,15 +165,12 @@ public unsafe class MaterialLibrary : IDisposable {
               from texture in Allocated(picture.Extent, 1, TextureScalar.Uint32, mapped: true)
               let copied = fun(() => numbers.Span.CopyTo(texture.Texels<uint>()))()
               select texture
-            : Colored(picture, straight);
-
-    private Fin<SurfaceTexture> Colored(PixelFrame picture, Option<ColorEncoding> straight)
-        => from texture in Allocated(picture.Extent, 4, TextureScalar.Float32, mapped: true)
-           from filled in picture.Read(straight.IsSome ? AlphaConvention.Straight : AlphaConvention.Associated, (top, rows) => {
-               int height = rows.Length / picture.Extent.Width;
-               rows.AsSpan2D(height, picture.Extent.Width).CopyTo(texture.Texels<Vector4>()[top..(top + height), ..]);
-           }, straight)
-           select texture;
+            : from texture in Allocated(picture.Extent, 4, TextureScalar.Float32, mapped: true)
+              from filled in picture.Read(straight.IsSome ? AlphaConvention.Straight : AlphaConvention.Associated, (top, rows) => {
+                  int height = rows.Length / picture.Extent.Width;
+                  rows.AsSpan2D(height, picture.Extent.Width).CopyTo(texture.Texels<Vector4>()[top..(top + height), ..]);
+              }, straight)
+              select texture;
 
     [Description("Texture a native call of this library made, to be kept after what made it is gone")]
     internal virtual Fin<SurfaceTexture> Taken(void* texture)

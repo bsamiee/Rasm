@@ -17,13 +17,6 @@ internal enum FidelityCondition { Varies, ColorVaries, Even, Mixed, AboveOne, Ti
 
 [Description("What one reader makes of a property this material uses")]
 public sealed record PropertyFidelity(Fidelity Fidelity) {
-    private static readonly FrozenSet<MaterialProperty> s_relief = FrozenSet.ToFrozenSet([
-        MaterialProperty.Height, MaterialProperty.Slope, MaterialProperty.SlopeVariance, MaterialProperty.SlopeCovariance, MaterialProperty.SpreadSlope,
-        MaterialProperty.CoatHeight, MaterialProperty.CoatSlope, MaterialProperty.CoatSlopeVariance, MaterialProperty.CoatSlopeCovariance,
-        MaterialProperty.Displacement, MaterialProperty.Visibility, MaterialProperty.GlintDensity, MaterialProperty.GlintRoughness,
-        MaterialProperty.CoarseGlintDensity, MaterialProperty.CoarseGlintRoughness, MaterialProperty.CoarseGlintShare,
-    ]);
-
     public string Reader { get; init; } = "";
     public MaterialProperty Property { get; init; }
 
@@ -42,7 +35,11 @@ public sealed record PropertyFidelity(Fidelity Fidelity) {
     internal Option<FidelityCondition> When { get; init; }
 
     [Description("Whether a person sees it, apart from what only tells pieces and places from each other")]
-    public bool IsSeen => (int)Property * sizeof(float) < Unsafe.SizeOf<metal_surface_properties>() || Property is >= MaterialProperty.Wall and <= MaterialProperty.WallShare || s_relief.Contains(Property);
+    public bool IsSeen => (int)Property * sizeof(float) < Unsafe.SizeOf<metal_surface_properties>() || Property is (>= MaterialProperty.Wall and <= MaterialProperty.WallShare)
+        or MaterialProperty.Height or MaterialProperty.Slope or MaterialProperty.SlopeVariance or MaterialProperty.SlopeCovariance or MaterialProperty.SpreadSlope
+        or MaterialProperty.CoatHeight or MaterialProperty.CoatSlope or MaterialProperty.CoatSlopeVariance or MaterialProperty.CoatSlopeCovariance or MaterialProperty.Displacement
+        or MaterialProperty.Visibility or MaterialProperty.GlintDensity or MaterialProperty.GlintRoughness or MaterialProperty.CoarseGlintDensity or MaterialProperty.CoarseGlintRoughness
+        or MaterialProperty.CoarseGlintShare;
 
     [Description("""
         The rows of a reader of your own, from the lanes of each property it keeps and those it keeps in part, one bit each.

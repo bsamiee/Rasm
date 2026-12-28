@@ -34,7 +34,7 @@ public sealed partial class MaterialGrouping {
     """)]
 public sealed record MeasuredProperty(MaterialProperty Property, string Name) {
     public int Lane { get; init; }
-    public Scale Scale { get; init; } = Property.Scale;
+    public Scale Scale { get => field ?? Property.Scale; init; }
     public Option<string> Help { get; init; }
     public Option<EmpiricalDistribution> Spread { get; init; }
 }

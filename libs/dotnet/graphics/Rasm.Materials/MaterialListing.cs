@@ -399,7 +399,7 @@ public sealed record MaterialListing {
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower) },
     };
 
-    private FrozenDictionary<string, MaterialRecord> _records = FrozenDictionary<string, MaterialRecord>.Empty;
+    private readonly FrozenDictionary<string, MaterialRecord> _records = FrozenDictionary<string, MaterialRecord>.Empty;
 
     [JsonInclude] internal ImmutableArray<MaterialChannel> Channels { get; init; } = [];
     [JsonInclude] internal ImmutableDictionary<string, MaterialPreset> Chains { get; init; } = [];

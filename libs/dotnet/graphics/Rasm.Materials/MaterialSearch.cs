@@ -228,18 +228,15 @@ public sealed unsafe class MaterialCatalog : IDisposable {
             int words = checked((int)list.word_count);
             return new MaterialAnswers(
                 toSeq(new ReadOnlySpan<material_word>(list.words, words).ToArray()).Map(static word => word.weight).Strict(),
-                toSeq(new ReadOnlySpan<material_search_match>(list.matches, checked((int)list.count)).ToArray()).Choose(match => Place(match).Map(place => (Place: place, Read: Read(match, words))))
+                toSeq(new ReadOnlySpan<material_search_match>(list.matches, checked((int)list.count)).ToArray()).Choose(match => (match.entry switch {
+                    > 0 and var entry => Some((int)entry - 1),
+                    _ => _listed.TryGetValue(MaterialLibrary.Text(match.record) + (match.preset is null ? "" : $"/{MaterialLibrary.Text(match.preset)}"), out int listed) ? Some(listed) : None,
+                }).Map(place => (Place: place, Read: Read(match, words))))
                     .Fold(HashMap<int, MaterialReading>(), static (rows, row) => rows.TryAdd(row.Place, row.Read)));
         } finally {
             _library.Table->matches_destroy((material_matches*)found);
         }
     }
-
-    private Option<int> Place(material_search_match match)
-        => match.entry switch {
-            > 0 and var entry => Some((int)entry - 1),
-            _ => _listed.TryGetValue(MaterialLibrary.Text(match.record) + (match.preset is null ? "" : $"/{MaterialLibrary.Text(match.preset)}"), out int place) ? Some(place) : None,
-        };
 
     private static MaterialReading Read(material_search_match match, int words) {
         Seq<material_answer> answers = toSeq(new ReadOnlySpan<material_answer>(match.answers, words).ToArray());

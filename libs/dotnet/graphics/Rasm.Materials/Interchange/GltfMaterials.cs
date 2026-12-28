@@ -154,7 +154,11 @@ internal sealed class GltfAsset {
             image.AlternateWriteFileName = Path.ChangeExtension(Uri.EscapeDataString(PackedPicture.FileName(_name, row.Suffix)), ".*");
             return root.UseTexture(image, root.UseTextureSampler(Wrap(_maps.Placement.Edges.Across), Wrap(_maps.Placement.Edges.Down), TextureMipMapFilter.DEFAULT, TextureInterpolationFilter.DEFAULT));
         }, StringComparer.Ordinal);
-        material.InitializePBRMetallicRoughness([.. Extensions]);
+        material.InitializePBRMetallicRoughness([.. Seq<(string Name, string Picture, bool Used)>(
+            ("ClearCoat", s_coat.Suffix, true), ("Transmission", s_clear.Suffix, true), ("Volume", s_clear.Suffix, IsSolid), ("Sheen", s_sheen.Suffix, true), ("Iridescence", s_film.Suffix, true),
+            ("Anisotropy", s_grain.Suffix, true), ("DiffuseTransmission", s_through.Suffix, true),
+            ("Specular", SpecularSuffix, _pictures[SpecularSuffix].ColorVaries || _pictures[SpecularSuffix].Color != Vector3.One))
+            .Filter(row => row.Used && _pictures.ContainsKey(row.Picture)).Map(static row => row.Name)]);
         material.Extras = JsonNode.Parse(FidelityTable.Gltf.Statement(_maps, finish: true));
         material.Alpha = _maps.Range(MaterialProperty.GeometryOpacity).Least.X is 1f ? AlphaMode.OPAQUE
             : _maps.Any(MaterialProperty.GeometryOpacity, [], static (_, opacity) => opacity.X is > 0f and < 1f) ? AlphaMode.BLEND : AlphaMode.MASK;
@@ -181,13 +185,6 @@ internal sealed class GltfAsset {
     private bool IsSolid => _maps.Range(MaterialProperty.GeometryThinWalled).Least.X < 1f;
 
     private bool IsDeep => IsSolid && Found(s_clear.Suffix).IsSome;
-
-    private Seq<string> Extensions
-        => Seq<(string Name, string Picture, bool Used)>(
-            ("ClearCoat", s_coat.Suffix, true), ("Transmission", s_clear.Suffix, true), ("Volume", s_clear.Suffix, IsSolid), ("Sheen", s_sheen.Suffix, true), ("Iridescence", s_film.Suffix, true),
-            ("Anisotropy", s_grain.Suffix, true), ("DiffuseTransmission", s_through.Suffix, true),
-            ("Specular", SpecularSuffix, _pictures[SpecularSuffix].ColorVaries || _pictures[SpecularSuffix].Color != Vector3.One))
-            .Filter(row => row.Used && _pictures.ContainsKey(row.Picture)).Map(static row => row.Name);
 
     private static TextureWrapMode Wrap(WrapMode mode)
         => mode switch {

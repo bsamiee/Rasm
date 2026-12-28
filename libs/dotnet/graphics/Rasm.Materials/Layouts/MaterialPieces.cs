@@ -471,7 +471,11 @@ internal static unsafe class LayoutReading {
                 laid.Map(tally => new LaidUnits(Entry(kinds, tally.kind), Entry(lots, tally.lot), (int)tally.whole, (int)tally.cut, UnitsNet.Area.FromSquareMeters(tally.area))).Strict(),
                 toSeq(orders).Take(found.Orders).Map(order => new BoughtUnits(Entry(lots, order.lot), Entry(kinds, order.kind),
                     (UnitsNet.Length.FromMeters(order.size.X), UnitsNet.Length.FromMeters(order.size.Y), UnitsNet.Length.FromMeters(order.size.Z)), (int)order.count)).Strict(),
-                unplaced)) { Joints = met.Map(joint => Joint(joint, pieces, named)).Strict(), Room = found, Repeat = (Side(repeat.X), Side(repeat.Y)) };
+                unplaced)) {
+                Joints = met.Map(joint => new LayoutJoint(
+                    pieces[(int)joint.units[0]], pieces[(int)joint.units[1]], CircularArc.Between(Planar(joint.from), Planar(joint.to), joint.bulge), joint.width) { Kind = Entry(named, joint.joint) }).Strict(),
+                Room = found, Repeat = (Side(repeat.X), Side(repeat.Y)),
+            };
         }
 
         static Option<UnitsNet.Length> Side(float meters) => Some(UnitsNet.Length.FromMeters(meters)).Filter(static side => side > UnitsNet.Length.Zero);
@@ -521,11 +525,6 @@ internal static unsafe class LayoutReading {
             return new ArcPolygon(rings[0], rings.Tail);
         }
     }
-
-    private static LayoutJoint Joint(material_set_joint joint, Seq<MaterialPiece> pieces, FrozenDictionary<uint, LayoutEntry> names)
-        => new(pieces[(int)joint.units[0]], pieces[(int)joint.units[1]], CircularArc.Between(Planar(joint.from), Planar(joint.to), joint.bulge), joint.width) {
-            Kind = Entry(names, joint.joint),
-        };
 
     private static Complex Planar(Vector2 place) => new(place.X, place.Y);
 }
