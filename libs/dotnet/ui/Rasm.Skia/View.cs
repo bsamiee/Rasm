@@ -252,20 +252,19 @@ public sealed record Positioned(Vector2 At, View View) {
 public sealed record BuildContext(SolvedTheme Theme, ViewPhase Phase, Tier Tier, QuantityFormat Format, float Width) {
     [Description("What the components at one place made, by the function that made it: all of the newest build, and of the build before it until the newest asks again")]
     internal sealed class BuildMemory {
-        private sealed record Kept<TInputs, TValue>(TInputs Inputs, TValue Value);
+        private sealed record Kept<TInputs, TValue>(TInputs Inputs, Lazy<TValue> Built);
 
         private readonly Atom<HashMap<MethodInfo, (object Build, Seq<object> Held, Seq<object> Prior)>> _slots
             = Atom(HashMap<MethodInfo, (object Build, Seq<object> Held, Seq<object> Prior)>());
 
         internal TValue Recalled<TInputs, TValue>(object current, TInputs inputs, Func<TInputs, TValue> build) where TInputs : notnull where TValue : notnull {
-            (Seq<object> held, Seq<object> prior) = _slots.Value.Find(build.Method).Match(
-                Some: slot => ReferenceEquals(slot.Build, current) ? (slot.Held, slot.Prior) : (Seq<object>(), slot.Held),
-                None: static () => (Seq<object>(), Seq<object>()));
-            return Found(held).IfNone(() => {
-                Kept<TInputs, TValue> kept = Found(prior).IfNone(() => new Kept<TInputs, TValue>(inputs, build(inputs)));
-                _ = _slots.Swap(slots => slots.AddOrUpdate(build.Method, (current, held.Add(kept), prior)));
-                return kept;
-            }).Value;
+            Kept<TInputs, TValue> fresh = new(inputs, new(() => build(inputs)));
+            return _slots.Swap(slots => {
+                (Seq<object> held, Seq<object> prior) = slots.Find(build.Method).Match(
+                    Some: slot => ReferenceEquals(slot.Build, current) ? (slot.Held, slot.Prior) : (Seq<object>(), slot.Held),
+                    None: static () => (Seq<object>(), Seq<object>()));
+                return Found(held).IsSome ? slots : slots.AddOrUpdate(build.Method, (current, held.Add(Found(prior).IfNone(fresh)), prior));
+            }).Find(build.Method).Bind(slot => Found(slot.Held)).IfNone(fresh).Built.Value;
 
             Option<Kept<TInputs, TValue>> Found(Seq<object> values)
                 => values.Choose(static value => value is Kept<TInputs, TValue> kept ? Some(kept) : None).Find(kept => EqDefault<TInputs>.Equals(kept.Inputs, inputs));
