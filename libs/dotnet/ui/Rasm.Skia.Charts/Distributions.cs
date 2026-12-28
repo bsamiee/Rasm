@@ -1,16 +1,17 @@
 using System.Numerics;
 using MathNet.Numerics.Random;
 using Rasm.Editing.Values;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Layout;
 using SkiaSharp;
 using SuperLinq;
 
-namespace Rasm.Skia.Figures;
+namespace Rasm.Skia.Charts;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class Distributions {
-    public static Figure.Points Dodged(PlotFrame frame, PhysicalAxis along, Seq<float> values, Factor radius) {
+internal static class Distributions {
+    internal static Figure Dodged(PlotFrame frame, PhysicalAxis along, Seq<float> values, Factor radius) {
         double reach = 2d * (float)radius;
         float[] placed = Positions(frame, along, values);
         return Spread(frame, along, placed, [.. SuperEnumerable.Scan(
@@ -30,7 +31,7 @@ public static class Distributions {
             .Select(static held => held.Offset)]);
     }
 
-    public static Figure.Points Jittered(PlotFrame frame, PhysicalAxis along, Seq<float> values, Factor width, int seed)
+    internal static Figure Jittered(PlotFrame frame, PhysicalAxis along, Seq<float> values, Factor width, int seed)
         => Spread(frame, along, Positions(frame, along, values),
             System.Array.ConvertAll(Xoshiro256StarStar.Doubles(values.Count, seed), uniform => ((float)uniform - 0.5f) * (float)width));
 

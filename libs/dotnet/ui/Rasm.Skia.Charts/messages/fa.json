@@ -1,0 +1,8 @@
+{
+    "Chart.Missing": "بدون مقدار",
+    "Chart.InRange": "{count, plural, =0 {هیچ مقداری در محدوده نیست} other {\u2068{count, number, integer}\u2069 مقدار در محدوده}}",
+    "Chart.Underflow": "{count, plural, =0 {بدون مقدار پایین‌تر از محدوده} other {\u2068{count, number, integer}\u2069 مقدار پایین‌تر از محدوده}}",
+    "Chart.Overflow": "{count, plural, =0 {بدون مقدار بالاتر از محدوده} other {\u2068{count, number, integer}\u2069 مقدار بالاتر از محدوده}}",
+    "Chart.Invalid": "{count, plural, =0 {بدون مقدار نامعتبر} other {\u2068{count, number, integer}\u2069 مقدار نامعتبر}}",
+    "Chart.Cursor": "مکان‌نما در \u2068{position}\u2069"
+}

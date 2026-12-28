@@ -1,17 +1,12 @@
 using System.Numerics;
 using CsCheck;
 using NodaTime;
-using Rasm.Editing;
-using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
-using Rasm.Skia.Accessibility;
 using Rasm.Skia.Figures;
 using Rasm.Skia.Input;
-using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
-using Rasm.Skia.Mounting;
 using Rasm.Skia.Rendering;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Tests.Rendering;
@@ -173,68 +168,7 @@ public sealed class PlottingTests(RasterFixture ui) {
         Expect.Close(new Vector2(1f, 1.5f), Assert.Single(frame.At(new SKPoint(245f, 35f)).ToSeq()), 1e-4f);
     }
 
-    // --- [DISTRIBUTIONS]
-
-    [Fact]
-    public void EachBoundarySampleBelongsOnlyToTheBinItCloses()
-        => Gen.Int[-2, 6].Array[0, 64].Sample(static halves => {
-            float[] values = [0f, 1f, 1f, 2f, float.NaN, float.PositiveInfinity, .. halves.Select(static half => half / 2f)];
-            Series series = Series.Histogram(new Key.Ordinal(0), "Reading", new Samples(values), Some<Seq<float>>([0f, 1f, 2f])).ThrowIfFail();
-
-            Assert.Equal([values.Count(static value => value is >= 0f and <= 1f), values.Count(static value => value is > 1f and <= 2f)],
-                Assert.IsType<Figure.Bars>(series.Figure).Values.Values.ToArray());
-        });
-
-    public static TheoryData<float[]> InvalidHistogramCuts => [new([0f]), new([0f, 0f, 1f]), new([1f, 0f]), new([0f, float.PositiveInfinity])];
-
-    [Theory]
-    [MemberData(nameof(InvalidHistogramCuts))]
-    public void HistogramRefusesCutsThatCannotDefineOrderedFiniteBins(float[] cuts)
-        => Expect.FailedReason(Series.Histogram(new Key.Ordinal(0), "Reading", new Samples(cuts), Some(toSeq(cuts))), SkiaReason.Order);
-
-    [Fact]
-    public void AHistogramReachesExactlyAcrossItsBinsFromOneBinUp()
-        => Gen.Int[-8, 8].Select(Gen.Int[1, 8], Gen.Int[1, 4]).Sample(static (low, width, bins) => {
-            Seq<float> cuts = toSeq(Enumerable.Range(0, bins + 1).Select(index => (float)(low + index * width)));
-            Series series = Series.Histogram(new Key.Ordinal(0), "Reading", new Samples(new float[] { low + width / 2f }), Some(cuts)).ThrowIfFail();
-
-            AxisRange reach = Assert.Single(series.Figure.Reached(PhysicalAxis.Horizontal).Range.ToSeq());
-
-            Assert.Equal(low, reach.From);
-            Assert.Equal(low + bins * width, reach.To);
-        });
-
-    [Fact]
-    public void GaussianDensityNormalizesByBandwidthAndFiniteSampleCount() {
-        float[] values = [-1f, 1f, float.NaN];
-        const float Bandwidth = 0.5f;
-        Series series = Series.Density(new Key.Ordinal(0), "Reading", new Samples(values), Factor.Validated(Bandwidth).ThrowIfFail(),
-            AxisRange.Validated(-1f, 1f).ThrowIfFail(), count: 3).ThrowIfFail();
-        ReadOnlySpan<float> actual = Assert.IsType<Figure.Curve>(series.Figure).Samples.Values.Span;
-
-        float atSample = (1f + float.Exp(-8f)) / MathF.Sqrt(2f * MathF.PI);
-        float between = 2f * float.Exp(-2f) / MathF.Sqrt(2f * MathF.PI);
-        Expect.Close([atSample, between, atSample], actual, 1e-6f);
-    }
-
-    // --- [REGRESSION]
-
-    [Fact]
-    public void QuadraticRegressionKeepsLocalShapeAtALargeAbscissa() {
-        const float Origin = 1_048_576f;
-        Seq<Vector2> points = [new(Origin, 1f), new(Origin + 1f, 4f), new(Origin + 2f, 9f), new(Origin + 3f, 16f), new(Origin + 4f, float.NaN)];
-
-        Series fit = Series.Regression(new Key.Ordinal(0), "Reading", points, order: 2).ThrowIfFail();
-
-        Assert.Equal(25f, Assert.IsType<Figure.Graph>(fit.Figure).Function(Origin + 4f), tolerance: 1e-4f);
-    }
-
-    [Fact]
-    public void RegressionRefusesAnOrderUnsupportedByDistinctAbscissas() {
-        Seq<Vector2> points = [new(1f, 2f), new(1f, 3f), new(2f, 5f), new(2f, 7f)];
-
-        Expect.FailedReason(Series.Regression(new Key.Ordinal(0), "Reading", points, order: 2), SkiaReason.Range);
-    }
+    // --- [FIGURES]
 
     [Theory]
     [InlineData(2f, 1f, 3f, 4f, 5f)]
@@ -245,8 +179,6 @@ public sealed class PlottingTests(RasterFixture ui) {
     [InlineData(float.NegativeInfinity, 2f, 3f, 4f, 5f)]
     public void ABoxSummaryRefusesAQuartileOutOfOrderOrAnInfiniteBound(float minimum, float lower, float median, float upper, float maximum)
         => Expect.FailedReason(Summary.Validated(minimum, lower, median, upper, maximum), SkiaReason.Order);
-
-    // --- [CHARTS]
 
     [Theory]
     [InlineData(5f)]
@@ -271,75 +203,6 @@ public sealed class PlottingTests(RasterFixture ui) {
             new Bearing(PhysicalAxis.Horizontal, sign, Granularity.Page), Some(new DataPoint(start, Vector2.Zero))).ToSeq());
 
         Assert.Equal(new DataPoint(index, new Vector2(x, 5f)), settled);
-    }
-
-    [Fact]
-    public void OppositeStacksStartAtZeroAndShareOneUnitOfMagnitude()
-        => Gen.Int[1, 40].Select(Gen.Int[1, 40]).Sample((above, below) => {
-            Chart chart = new(new Series("First", new Figure.Bars(new Samples(new float[] { above, -below }))),
-                new Series("Second", new Figure.Bars(new Samples(new float[] { -below, above })))) { Stacking = Stacking.Normalized };
-
-            Mount mounted = ui.Open(chart.Grown(), new SKSize(480f, 280f));
-            ChartDescription description = Assert.Single(mounted.Spoken[RasterFixture.Pane].Flattened.Choose(static node => node.Spoken.Chart));
-
-            float total = above + below;
-            Figure.Bars first = Assert.IsType<Figure.Bars>(description.Series[0].Figure);
-            Figure.Bars second = Assert.IsType<Figure.Bars>(description.Series[1].Figure);
-            Expect.Close([above / total, -below / total], first.Values.Values.Span, 1e-6f);
-            Expect.Close([-below / total, above / total], second.Values.Values.Span, 1e-6f);
-            Expect.Close([0f, 0f], Assert.IsType<Floor.Lower>(second.Floor).Samples.Values.Span, 1e-6f);
-        }, iter: 16, threads: 1);
-
-    [Fact]
-    public void AccessibleAxesSkipUntitledGuidesAndKeepTheFirstTitleOnEachAxis() {
-        Chart chart = new(new Series("Reading", new Figure.Path([Vector2.Zero, Vector2.One]))) {
-            Plane = PlotPlane.Cartesian.Unit,
-            Guides = Some<Seq<Guide>>([
-                new(PhysicalAxis.Vertical),
-                new(PhysicalAxis.Horizontal) { Title = "Time" },
-                new(PhysicalAxis.Vertical) { Edge = Fraction.MinValue, Title = "Temperature" },
-                new(PhysicalAxis.Vertical) { Edge = Fraction.MaxValue, Title = "Pressure" },
-            ]),
-        };
-
-        View drawn = chart.Drawn(ui.Context);
-        ChartDescription description = Assert.Single(drawn.Spoken.Chart.ToSeq());
-
-        Assert.Equal([Some("Time"), Some("Temperature")], description.Axes.Map(static axis => axis.Title));
-    }
-
-    [Fact]
-    public void DraggingAChartHandleCommitsTheEditWithoutPanningTheChart() {
-        PlotPlane.Cartesian plane = PlotPlane.Cartesian.Unit;
-        PlotPlane.Cartesian fitted = plane with { X = new Axis.Linear(AxisRange.Validated(-1f, 1f).ThrowIfFail()) };
-        Atom<Seq<Edit<UnitPoint>>> positions = Atom(Seq<Edit<UnitPoint>>());
-        Atom<Seq<Edit<PlotPlane>>> navigation = Atom(Seq<Edit<PlotPlane>>());
-        Chart chart = new(new Series("Reading", new Figure.Path([Vector2.Zero, Vector2.One]))) {
-            Plane = fitted,
-            Guides = Some(Seq<Guide>()),
-            Navigation = new Bound<PlotPlane>(new Key.Ordinal(1), "Viewport", Some<PlotPlane>(plane), DrawnViews.Observe(navigation)) { Settable = true },
-            Interaction = new Interaction.Drag<UnitPoint>(
-                new Bound<UnitPoint>(new Key.Ordinal(2), "Point", Some(UnitPoint.Center), DrawnViews.Observe(positions)) { Settable = true },
-                Grips.Point),
-        };
-
-        Assert.Equal(fitted, chart.Fitted.ThrowIfFail());
-        Assert.Equal(plane, Assert.IsType<View.Plotted>(chart.Drawn(ui.Context)).Plane);
-
-        Mount mounted = ui.Open(chart.Grown(), new SKSize(400f, 280f));
-        SKRect handle = Assert.Single(mounted.Spoken[RasterFixture.Pane].Flattened, static node => node.Role == AccessRole.Handle).Frame;
-        SKPoint from = new(handle.MidX, handle.MidY);
-        SKPoint to = new(from.X + 48f, from.Y);
-
-        _ = RasterFixture.Dispatch(mounted,
-            (RasterFixture.Pointer(EditPhase.Begin, from), 0, None),
-            (RasterFixture.Pointer(EditPhase.Preview, to), 30, None),
-            (RasterFixture.Pointer(EditPhase.Commit, to), 60, None));
-
-        UnitPoint committed = Assert.Single(positions.Value, static edit => edit.Phase == EditPhase.Commit).Change(UnitPoint.Center).ThrowIfFail();
-        Assert.InRange((float)committed.X, 0.6f, 0.7f);
-        Assert.Equal(0.5f, (float)committed.Y, tolerance: 1e-5f);
-        Assert.Empty(navigation.Value);
     }
 
     // --- [RASTERIZATION]

@@ -13,7 +13,6 @@
     <ItemGroup Label="Packages">
         <PackageReference Include="BitFaster.Caching" />
         <PackageReference Include="CommunityToolkit.HighPerformance" />
-        <PackageReference Include="GraphShape" />
         <PackageReference Include="IconPacks.Lucide" />
         <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="LanguageExt.Streaming" />
@@ -23,7 +22,6 @@
         <PackageReference Include="NodaTime" />
         <PackageReference Include="PolyType" />
         <PackageReference Include="ProjNET" />
-        <PackageReference Include="QuikGraph" />
         <PackageReference Include="SkiaSharp" />
         <PackageReference Include="SkiaSharp.NativeAssets.Linux" />
         <PackageReference Include="SkiaSharp.Resources" />

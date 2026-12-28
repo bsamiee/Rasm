@@ -14,6 +14,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.UI;
 using Rasm.Skia;
 using Rasm.Skia.Accessibility;
+using Rasm.Skia.Charts;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Figures;
@@ -188,13 +189,13 @@ internal static class ToneScope {
         Figure density = compact
             ? new Figure.Bars(centers, picture) { MinimumPixels = Factor.Clamped(1.4f) }
             : new Figure.Curve(centers, picture) { Fill = new Floor.Baseline(0f), Interpolation = Interpolation.Monotone };
-        Seq<Series> series = rgb ? channels.Map(channel => new Series(new Key.Ordinal((uint)channel.Index), channel.Name, new Figure.Curve(centers, channel.Counts) {
+        Seq<Series> series = rgb ? channels.Map(channel => new Series(channel.Name, new Figure.Curve(centers, channel.Counts) {
             Interpolation = Interpolation.Monotone,
-        }) { Role = s_channel, Color = channel.Color, Keys = s_bins }) : [
-            new Series(s_picture, Wording.Write(culture, "Levels.Current"), density) { Role = s_density, Keys = s_bins },
-            new Series(s_source, Wording.Write(culture, "Levels.Formation"), new Figure.Curve(centers, reference) {
+        }) { Key = new Key.Ordinal((uint)channel.Index), Role = s_channel, Color = channel.Color, Keys = s_bins }) : [
+            new Series(Wording.Write(culture, "Levels.Current"), density) { Key = s_picture, Role = s_density, Keys = s_bins },
+            new Series(Wording.Write(culture, "Levels.Formation"), new Figure.Curve(centers, reference) {
                 Interpolation = Interpolation.Monotone,
-            }) { Role = s_sourceLine, Keys = s_bins },
+            }) { Key = s_source, Role = s_sourceLine, Keys = s_bins },
         ];
         return new Chart(series) {
             Plane = plane,
@@ -208,13 +209,13 @@ internal static class ToneScope {
                 ],
             })),
             PlotStyle = new(s_plot) { Rules = s_styles },
-            ShowLegend = false,
-            Probe = Some<Func<PlotPlane, Nearest, View>>((frame, nearest) =>
+            Legend = None,
+            Readout = Some<Func<PlotPlane, Nearest, View>>((frame, nearest) =>
                 (nearest.Position || series.Choose(line => nearest.Data.Find(line.Key).Map(static sample => sample.Value)).Head)
                 .Map(at => int.Clamp(int.CreateSaturating((at.X - stops.Low) * ScopeKind.BinsPerStop), 0, bins - 1))
                 .Map(bin => Readout(frame, new Vector2(centers.Low + (float)bin / ScopeKind.BinsPerStop, 0f), Reading(bin), horizontal: false))
                 .IfNone(static () => new View.Layers())),
-            Interaction = (exposure with { Domain = new Domain<float>.Measured(light) }).Measured().Map<Interaction>(held => {
+            Tools = (exposure with { Domain = new Domain<float>.Measured(light) }).Measured().Map<ChartTool>(held => {
                 double start = held.Values.Bind(static numbers => numbers.Head).IfNone(light.Origin);
                 Interaction.Drag<float> drag = held.Drag(stop => new Vector2((float)(stop - start), heights.Mid), (at, _) => start + at.X);
                 return drag with {
@@ -222,7 +223,7 @@ internal static class ToneScope {
                     Activated = activated.Map<Func<SKRect, IO<Unit>>>(run => _ => run),
                     Ground = CursorShape.Resizing(PhysicalAxis.Horizontal),
                 };
-            }),
+            }).ToSeq(),
         };
 
         View Reading(int bin) => new View.Flex(PhysicalAxis.Vertical, [
@@ -303,21 +304,19 @@ internal static class ToneScope {
         ColorValue ink = signal.Color.Filter(_ => scope is VideoScope.Waveform).IfNone(() => PanelInterface.Inked(Fraction.Create(0.74f)));
         PlotChannel channel = new(new Key.Named(signal.Caption).Under(s_field), PhysicalAxis.Horizontal);
         Option<ScopeCells> membership = levels.ScopeCells.Filter(cells => cells.Plot.Width == plot.Columns && cells.Plot.Height == plot.Rows);
-        Option<PlotProbe> linked = from selected in workspace.View.ScopeColumn.Filter(static cell => cell.FromPicture)
-                                   where !workspace.Picture.LevelsPending && selected.Signal == signal
-                                   from cell in WaveformAt(levels, signal, workspace.View.Spot, includeFootprints: false)
-                                   let place = new Vector2((cell.Index % plot.Columns + 0.5f) / plot.Columns, (cell.Index / plot.Columns + 0.5f) / plot.Rows)
-                                   select new PlotProbe(place, channel, new SampleIdentity(s_field, cell.Index, place) { Key = cell.Key });
-        return new Chart(new Series(s_field, Words(read.X) + " / " + Words(read.Y), plot) { Role = s_signal, Color = ink }) {
+        Option<LinkedCursor> linked = from selected in workspace.View.ScopeColumn.Filter(static cell => cell.FromPicture)
+                                      where !workspace.Picture.LevelsPending && selected.Signal == signal
+                                      from cell in WaveformAt(levels, signal, workspace.View.Spot, includeFootprints: false)
+                                      let place = new Vector2((cell.Index % plot.Columns + 0.5f) / plot.Columns, (cell.Index / plot.Columns + 0.5f) / plot.Rows)
+                                      select new LinkedCursor(place) { Channel = channel, Point = new SeriesPoint(s_field, new DataPoint(cell.Index, place)) { Key = cell.Key } };
+        return new Chart(new Series(Words(read.X) + " / " + Words(read.Y), plot) { Key = s_field, Role = s_signal, Color = ink }) {
             Plane = axes,
             Channel = scope is VideoScope.Waveform ? channel : None,
-            LinkedProbe = linked.Map(probe => Bound.ReadOnly(channel.Id, Words("Levels.Waveform"), Some(probe))),
-            Readout = Some<Func<PlotPlane, PlotProbe, View>>((plane, probe) =>
-                probe.Sample.Map(sample => Reading(plane, sample.SampleIndex, probe.Data)).IfNone(View.Empty)),
+            Cursor = linked.Map(cursor => Bound.ReadOnly(channel.Id, Words("Levels.Waveform"), Some(cursor))),
             Guides = Some(Seq(Guided(PhysicalAxis.Horizontal, read.X), Guided(PhysicalAxis.Vertical, read.Y))),
-            Annotations = reference,
+            Backgrounds = reference,
             PlotStyle = new(s_plot) { Rules = s_styles },
-            ShowLegend = false,
+            Legend = None,
             Pointed = Conversions.Present<Func<Option<Nearest>, IO<Unit>>>(scope is VideoScope.Waveform, nearest =>
                 Workspace.Write(workspace.Document, view => view.Scope == ScopeKind.Waveform && view.Waveform == signal && view.Held<PictureTool.Stops>().IsSome
                     ? view with {
@@ -326,7 +325,7 @@ internal static class ToneScope {
                             .Filter(static cell => cell.Count > 0f) || view.ScopeColumn.Filter(static cell => cell.FromPicture)
                     }
                     : view)),
-            Probe = Some<Func<PlotPlane, Nearest, View>>((plane, nearest) =>
+            Readout = Some<Func<PlotPlane, Nearest, View>>((plane, nearest) =>
                 nearest.Data.Find(s_field).Map(sample => Reading(plane, sample.Index, sample.Value)).IfNone(View.Empty)),
         };
 

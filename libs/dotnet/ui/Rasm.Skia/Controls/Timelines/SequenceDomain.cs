@@ -1,6 +1,3 @@
-using System.Numerics;
-using System.Runtime.CompilerServices;
-using BitFaster.Caching.Lru;
 using NodaTime;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
@@ -8,11 +5,8 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Skia.Figures;
-using Rasm.Skia.Input;
-using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
-using SkiaSharp;
 
 namespace Rasm.Skia.Controls.Timelines;
 
@@ -270,87 +264,4 @@ public sealed record SequenceCoordinates<T> where T : notnull {
 
     public SequenceCoordinates<TOther> Over<TOther>(Func<T, TOther> to, Func<TOther, T> from) where TOther : notnull
         => new(value => to(_bounded(from(value))), value => _coordinate(from(value)), at => to(_value(at)));
-}
-
-internal readonly record struct SequenceEntry<T>(Key Key, T Item, int Order) where T : notnull;
-
-internal sealed class SequenceIndex<T> where T : notnull {
-    private static class Cache<TOwner, TPolicy> where TOwner : class where TPolicy : notnull {
-        internal static readonly ConditionalWeakTable<TOwner, FastConcurrentLru<TPolicy, SequenceIndex<T>>> s_indexes = [];
-    }
-
-    private readonly SpatialIndex<SequenceEntry<T>> _spatial;
-    private readonly Seq<SequenceEntry<T>> _unbounded;
-    private readonly FrozenDictionary<Key, Seq<int>> _ordinals;
-
-    internal Seq<SequenceEntry<T>> Entries { get; }
-
-    internal SequenceIndex(Seq<T> items, Func<T, Key> identity, Func<T, Option<SKRect>> bounds) {
-        Seq<(SequenceEntry<T> Entry, Option<SKRect> Bounds)> built = items.Map((item, order) =>
-            (new SequenceEntry<T>(identity(item), item, order), bounds(item).Filter(SpatialIndex.Finite))).Strict();
-        Entries = built.Map(static held => held.Entry).Strict();
-        _spatial = SpatialIndex.Of(built.Choose(static held => held.Bounds.Map(box => (box, held.Entry))));
-        _unbounded = built.Filter(static held => held.Bounds.IsNone).Map(static held => held.Entry).Strict();
-        _ordinals = Entries.GroupBy(static entry => entry.Key)
-            .ToFrozenDictionary(static group => group.Key, static group => toSeq(group.Select(static entry => entry.Order)).Strict());
-    }
-
-    internal static SequenceIndex<T> Cached<TOwner, TPolicy>(TOwner owner, TPolicy policy, Func<SequenceIndex<T>> build) where TOwner : class where TPolicy : notnull
-        => Cache<TOwner, TPolicy>.s_indexes.GetValue(owner, static _ => new FastConcurrentLru<TPolicy, SequenceIndex<T>>(capacity: 4)).GetOrAdd(policy, _ => build());
-
-    internal Seq<int> OrdersOf(Key key) => _ordinals.TryGetValue(key, out Seq<int> orders) ? orders : [];
-
-    internal Seq<SequenceEntry<T>> Query(Option<SKRect> region, HashSet<Key> kept)
-        => region.Filter(SpatialIndex.Finite).Map(rect => {
-            Seq<SequenceEntry<T>> windowed = _spatial.Query(rect);
-            return _unbounded.IsEmpty && kept.IsEmpty
-                ? windowed
-                : toSeq((windowed + _unbounded + toSeq(kept).Bind(key => OrdersOf(key).Map(order => Entries[order])))
-                    .DistinctBy(static entry => entry.Order).OrderBy(static entry => entry.Order)).Strict();
-        }).IfNone(Entries);
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-internal static class SequenceProjection {
-    internal static Seq<View> Needle(Option<Bound<float>> playhead, PhysicalAxis along)
-        => playhead.Bind(static head => head.Value).Filter(float.IsFinite).Map<View>(at => Line(along, at, StyleRole.Needle)).ToSeq();
-
-    internal static View.Mark Line(PhysicalAxis along, float at, StyleRole role)
-        => new(Figure.Grid.At(along, at)) { Inspect = false, Style = role };
-
-    internal static View.Plotted Strip(PlotPlane.Track track, StyleRole role, params Seq<View> content)
-        => new(track, content.Map(view => new Pinned(track.Center, view))) { Style = role };
-
-    internal static AxisRange Total(Option<AxisRange> authored, Option<SequenceDomain> domain, AxisRange rest)
-        => (authored || domain.Bind(static held => held.DisplayRange)).IfNone(rest);
-
-    internal static View Seek(PlotPlane.Track track, Bound<float> head, SequenceDomain domain, AxisRange bounds, Option<Factor> fine, Seq<Vector2> detents = default) {
-        Seq<View> needle = Needle(head, track.Along);
-        AxisRange display = track.Axis.Domain;
-        Key key = Grips.Keyed(0);
-        float Place(double at, bool snap = true) => domain.Quantize(at, display, bounds, snap);
-        Grips<float> grips = new(at => [new Grip(key, track.Along.With(track.Center, at))],
-            (current, targets, modifiers) => (targets.Head.Map(grip => Place(track.Along.Of(grip.At), !modifiers.HasFlag(KeyModifiers.Option))).IfNone(current), [])) {
-            Placed = Some<Func<float, Vector2, Option<Key>, KeyModifiers, Option<(float Value, Key Key)>>>((_, at, _, modifiers) =>
-                Some((Place(track.Along.Of(at), !modifiers.HasFlag(KeyModifiers.Option)), key))),
-            Incremented = Some<Func<float, Key, int, StepSize, KeyModifiers, Option<float>>>((current, _, steps, size, modifiers) =>
-                Some(domain.StepBy(current, steps, size, display, bounds, snap: !modifiers.HasFlag(KeyModifiers.Option)))),
-            Endpoint = Some<Func<float, Key, int, Option<float>>>((current, _, sign) => Some(domain.EndOf(current, sign, display, bounds))),
-            Assigned = Some<Func<float, Key, double, Option<float>>>((_, _, value) => double.IsFinite(value) ? Some(Place(value)) : None),
-        };
-        return head.Settable
-            ? new Interaction.Drag<float>(head with { Value = head.Value || head.Default || Some(Place(display.From)) }, grips) {
-                Fine = fine, Detents = detents,
-            }.Drawn(track, needle).Grown()
-            : new View.Layers(needle).Grown();
-    }
-
-    internal static (float Low, float High) Expanded(AxisRange domain, float overscan) {
-        double margin = float.IsFinite(overscan) ? double.Abs((double)domain.Span) * float.Max(overscan, 0f) : 0d;
-        return ((float)double.Max(-float.MaxValue, domain.Low - margin), (float)double.Min(float.MaxValue, domain.High + margin));
-    }
-
-    internal static Figure.Region Region(PhysicalAxis along, AxisRange span)
-        => along.Switch(span, horizontal: static range => new Figure.Region { First = range }, vertical: static range => new Figure.Region { Second = range });
 }

@@ -12,7 +12,6 @@ using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Controls.Navigation;
-using Rasm.Skia.Controls.Sequences;
 using Rasm.Skia.Figures;
 using Rasm.Skia.Input;
 using Rasm.Skia.Interactions;
@@ -244,20 +243,6 @@ public sealed class ControlsTests(RasterFixture ui) {
     }
 
     // --- [QUANTITIES]
-
-    [Theory]
-    [InlineData(1, 0)]
-    [InlineData(2, 1)]
-    [InlineData(3, 3)]
-    public void AClosedMeasurementLabelsEachDistinctEdgeOnce(int vertices, int edges) {
-        Seq<Vector2> points = Seq(Vector2.Zero, Vector2.UnitX, Vector2.UnitY).Take(vertices);
-        Interaction.Navigate navigation = new(new Bound<PlotPlane>(RasterFixture.Pane, "View", Some<PlotPlane>(PlotPlane.Cartesian.Unit), static _ => unitIO));
-        SeriesViewer<Key> viewer = new(navigation, [], identity) {
-            Tool = new ViewerTool.Measure(new Bound<Seq<Vector2>>(RasterFixture.Pane, "Measure", Some(points), static _ => unitIO)) { Closed = true },
-        };
-
-        Assert.Equal(edges, Flattened(viewer, ui.Context).OfType<View.Mark>().Count(static mark => mark.Figure is Figure.Label));
-    }
 
     // --- [COLLECTIONS]
 

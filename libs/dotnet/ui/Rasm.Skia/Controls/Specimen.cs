@@ -1,7 +1,6 @@
 using System.Diagnostics.Tracing;
 using System.Globalization;
 using System.Linq.Expressions;
-using System.Numerics;
 using NodaTime;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
@@ -14,7 +13,6 @@ using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Controls.Navigation;
-using Rasm.Skia.Controls.Sequences;
 using Rasm.Skia.Controls.Timelines;
 using Rasm.Skia.Figures;
 using Rasm.Skia.Hosting;
@@ -82,7 +80,6 @@ public sealed record Specimen(
         Content<Seq<string>>.Ready ready = new(items);
         Bound<Selection> chosen = Held(nameof(Selection), (Selection)new Selection.One(keys.Head));
         Bound<Key> opened = Bound.Reading(Scoped(nameof(Tabs)), nameof(Tabs), keys.Head);
-        Interaction.Navigate navigation = new(Held<PlotPlane>(nameof(Interaction.Navigate), PlotPlane.Cartesian.Unit));
         Seq<Unicolour> swatches = Fraction.Partition(5).Map(static at => Colourmaps.Viridis.Map(at)).Strict();
         HashMap<string, (float Position, Item<string> Face)> samples = toHashMap(items.Zip(TrackPartition.Equal(items.Count).Spans,
             static (name, span) => {
@@ -175,10 +172,7 @@ public sealed record Specimen(
             .. Section(nameof(Images), [new ImageView(new Content<ImageSource>.Pending()) { Caption = nameof(ImageView) }], modes.Map(mode => Show(
                 new ImageComparison(items.Take(3).Map(item => new ComparedPicture(new ItemPicture.Drawn(ColorPicker.Patch(Colourmaps.Viridis.Map(samples[item].Position)))) { Name = item })) { Shown = mode },
                 mode.GetType().Name))),
-            .. Section(nameof(Sequences), [
-                new SeriesViewer<string>(navigation, [new Series<string>(Scoped(nameof(SeriesViewer<>)), nameof(SeriesViewer<>), ready, Caption) {
-                    At = Some<Func<string, Vector2>>(item => new Vector2(samples[item].Position, Fraction.Half)),
-                }], Named) { Chosen = chosen },
+            .. Section(nameof(Timelines), [
                 Timeline.ReadOnly(Scoped(nameof(Timeline<>)), nameof(Timeline<>), PlotPlane.Track.Unit(PhysicalAxis.Horizontal),
                     items, Named, item => new Cue.Point(samples[item].Position)) with { Chosen = chosen },
             ]),

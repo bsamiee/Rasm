@@ -52,6 +52,7 @@
     <Folder Name="/libs/dotnet/ui/">
         <Project Path="libs/dotnet/ui/Rasm.Skia.AppKit/Rasm.Skia.AppKit.csproj" />
         <Project Path="libs/dotnet/ui/Rasm.Skia.Eto/Rasm.Skia.Eto.csproj" />
+        <Project Path="libs/dotnet/ui/Rasm.Skia.Charts/Rasm.Skia.Charts.csproj" />
         <Project Path="libs/dotnet/ui/Rasm.Skia.Documents/Rasm.Skia.Documents.csproj" />
         <Project Path="libs/dotnet/ui/Rasm.Skia.NodeGraphs/Rasm.Skia.NodeGraphs.csproj" />
         <Project Path="libs/dotnet/ui/Rasm.Skia/Rasm.Skia.csproj" />
@@ -141,6 +142,7 @@
     <Folder Name="/tests/libs/dotnet/ui/">
         <Project Path="tests/libs/dotnet/ui/Rasm.Skia.AppKit/Rasm.Skia.AppKit.Tests.csproj" />
         <Project Path="tests/libs/dotnet/ui/Rasm.Skia.Eto/Rasm.Skia.Eto.Tests.csproj" />
+        <Project Path="tests/libs/dotnet/ui/Rasm.Skia.Charts/Rasm.Skia.Charts.Tests.csproj" />
         <Project Path="tests/libs/dotnet/ui/Rasm.Skia.Documents/Rasm.Skia.Documents.Tests.csproj" />
         <Project Path="tests/libs/dotnet/ui/Rasm.Skia.NodeGraphs/Rasm.Skia.NodeGraphs.Tests.csproj" />
         <Project Path="tests/libs/dotnet/ui/Rasm.Skia/Rasm.Skia.Tests.csproj" />

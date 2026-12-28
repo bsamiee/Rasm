@@ -1,16 +1,20 @@
 using System.Numerics;
 using CommunityToolkit.HighPerformance;
+using MathNet.Numerics;
+using MathNet.Numerics.Statistics;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.Operation.Polygonize;
 using Rasm.Editing;
 using Rasm.Editing.Values;
+using Rasm.Skia.Figures;
+using Rasm.Traversals;
 using SkiaSharp;
 
-namespace Rasm.Skia.Figures;
+namespace Rasm.Skia.Charts;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-file sealed class Contours(PlotPlane plane, Figure.Field field) {
+file sealed class Isolines(PlotPlane plane, Figure.Field field) {
     private const int Corners = 4;
 
     private static readonly (int From, int To)[][] s_parted = [.. Enumerable.Range(0, 1 << Corners).Select(static shape => Cuts(shape, Corners - 1))];
@@ -42,7 +46,7 @@ file sealed class Contours(PlotPlane plane, Figure.Field field) {
             row < field.Rows ? strip[row] : float.NegativeInfinity))];
     }
 
-    internal Seq<(Figure.Path Path, float Threshold)> Islands(float threshold)
+    internal Seq<(Figure.Path Path, float Threshold)> At(float threshold)
         => Some(threshold).Filter(float.IsFinite).Map(level => {
             Polygonizer polygons = new(extractOnlyPolygonal: true);
             GeometryFactory geometry = GeometryFactory.Default;
@@ -90,21 +94,65 @@ file sealed class Contours(PlotPlane plane, Figure.Field field) {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class Densities {
+internal static class Densities {
+    private const double Tail = 3d;
+    private static readonly double s_gaussianSupport = double.Sqrt(-2d * double.Log(double.BitIncrement(1d) - 1d));
     private static readonly Vector2 s_half = new(0.5f);
 
-    public static Seq<Arranged> Contours(PlotPlane plane, Figure.Field field, Seq<float> thresholds)
-        => thresholds.Bind(new Contours(plane, field).Islands).Map(static (held, index) =>
-            new Arranged(new Key.Ordinal((uint)index), held.Path.Vertices[0], held.Threshold, held.Path)).Strict();
+    // --- [KERNELS]
 
-    public static Seq<Arranged> Hexbins(PlotFrame frame, Seq<Vector2> points, Factor radius) {
+    internal static Fin<Figure> Estimated(double[] ordered, Option<Factor> bandwidth, Option<AxisRange> domain, int count, Option<Func<double, double>> kernel)
+        => from _ in (Fault.Unless(count > 1, ChartReason.Range, count), Fault.Unless(ordered.Length > 0, ChartReason.Empty, ordered.Length)).Apply(static (_, _) => unit).As()
+           from smoothing in bandwidth.Match(Some: static held => held, None: () => Silverman(ordered))
+           let width = (double)(float)smoothing
+           from across in domain.Match(Some: static held => held, None: () => AxisRange.Validated((float)(ordered[0] - Tail * width), (float)(ordered[^1] + Tail * width)))
+           let estimate = kernel.Match<Func<double, float>>(
+               Some: weigh => at => (float)KernelDensity.Estimate(at, width, ordered, weigh),
+               None: () => at => (float)Gaussian(ordered, at, width))
+           select (Figure)new Figure.Curve(across, new Samples(Generate.LinearSpacedMap(count, across.From, across.To, estimate))) {
+               Fill = new Floor.Baseline(0f),
+               Interpolation = Interpolation.Monotone,
+           };
+
+    private static Fin<Factor> Silverman(double[] ordered) {
+        double deviation = ArrayStatistics.StandardDeviation(ordered);
+        double robust = double.MinNumber(deviation, SortedArrayStatistics.InterquartileRange(ordered) / 1.34d);
+        double spread = (robust, deviation, Math.Abs(ordered[0])) switch {
+            ( > 0d, _, _) => robust,
+            (_, > 0d, _) => deviation,
+            (_, _, > 0d and var value) => value,
+            _ => 1d,
+        };
+        return Factor.Validated((float)(0.9d * spread * Math.Pow(ordered.Length, -0.2d)));
+    }
+
+    private static double Gaussian(double[] ordered, double at, double bandwidth) {
+        ReadOnlySpan<double> held = ordered;
+        double reach = s_gaussianSupport * bandwidth;
+        int start = held.UpperBound(double.BitDecrement(at - reach));
+        int length = held.UpperBound(at + reach) - start;
+        return length switch {
+            0 => 0d,
+            _ => KernelDensity.EstimateGaussian(at, bandwidth, new ArraySegment<double>(ordered, start, length)) * length / ordered.Length,
+        };
+    }
+
+    // --- [CONTOURS]
+
+    internal static Seq<Observation> Contours(PlotPlane plane, Figure.Field field, Seq<float> thresholds)
+        => thresholds.Bind(new Isolines(plane, field).At).Map(static (held, index) =>
+            new Observation(new Key.Ordinal((uint)index), held.Path) { At = held.Path.Vertices[0], Value = (double)held.Threshold }).Strict();
+
+    // --- [BINS]
+
+    internal static Seq<Observation> Hexbins(PlotFrame frame, Seq<Vector2> points, Factor radius) {
         Vector2 origin = frame.Box.Location;
         Vector2 pitch = new Vector2(MathF.Sqrt(3f), 3f) * (float)radius;
-        Seq<Vector2> corners = toSeq(Enumerable.Range(0, 6).Select(corner => Arranged.Circled((corner + 0.5f) / 6f, (float)radius))).Strict();
+        Seq<Vector2> corners = toSeq(Enumerable.Range(0, 6).Select(corner => Vector2.Transform(new Vector2((float)radius, 0f), Matrix3x2.CreateRotation((corner + 0.5f) * MathF.Tau / 6f)))).Strict();
         return toSeq(frame.Placed(points).Select(static (at, index) => (At: (Vector2)at, Index: index)).Where(static held => Figure.Placeable(held.At))
             .GroupBy(held => Binned(held.At - origin, pitch), static held => held.Index))
             .Map(bin => (Bin: bin.Key, Sources: toSeq(bin).Strict(), Middle: origin + bin.Key * pitch))
-            .Choose(held => Arranged.Outlined(
+            .Choose(held => Observation.Outlined(
                 frame,
                 new Key.Path([
                     new Key.Ordinal(unchecked((uint)int.CreateSaturating(MathF.Floor(held.Bin.X)))),
