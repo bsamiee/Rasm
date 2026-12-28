@@ -319,8 +319,8 @@
                 },
                 "roughness": 0.64,
                 "tooth": {
-                    "amplitude": 0.000019,
-                    "wavelength": 0.00125
+                    "amplitude": 0.000041,
+                    "wavelength": 0.0024
                 }
             },
             {

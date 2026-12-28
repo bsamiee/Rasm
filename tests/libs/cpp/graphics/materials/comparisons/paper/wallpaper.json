@@ -102,8 +102,29 @@
         "width": 1.06,
         "source": "Width estimated from two drops of wallpaper, each 530 mm across",
         "formed": [
-            { "stage": "material_units", "base": "wallpaper" },
-            { "stage": "material_paper", "base": "watercolor", "pulp": { "color": [0.742, 0.748, 0.717], "grade": { "formation": 0.017 }, "mottle": 0.082 }, "tooth": { "amplitude": 0.000157, "wavelength": 0.00723 } }
+            {
+                "stage": "material_units",
+                "base": "wallpaper"
+            },
+            {
+                "stage": "material_paper",
+                "base": "watercolor",
+                "pulp": {
+                    "color": [
+                        0.742,
+                        0.748,
+                        0.717
+                    ],
+                    "grade": {
+                        "formation": 0.017
+                    },
+                    "mottle": 0.04
+                },
+                "tooth": {
+                    "wavelength": 0.0102,
+                    "amplitude": 0.000146
+                }
+            }
         ]
     }
 ]

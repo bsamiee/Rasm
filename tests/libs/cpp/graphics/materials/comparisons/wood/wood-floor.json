@@ -67,12 +67,60 @@
         "reference": "Chevron Pattern Oak Wood Flooring_14064_Poliigon",
         "width": 2.3,
         "formed": [
-            { "stage": "material_units", "base": "chevron" },
-            { "stage": "material_sawing", "base": "plain_shorts", "distance": 0.145, "face_scatter": 0.054 },
-            { "stage": "material_log", "base": "oak", "wood": { "ring": 0.0036 }, "stem": { "years": { "vigor": 0.28 } }, "grain": { "fibers": { "variety": 0.18, "clouding": 0.068, "bundle": 0.00073, "contrast": 0.29 } } },
-            { "stage": "material_tooling", "base": "brushed", "proud": 0.00025 },
-            { "stage": "material_oiling", "base": "brown", "tint": [0.116, 0.09, 0.082], "roughness": 0.56 },
-            { "stage": "material_pointing", "base": "floor_dirt" }
+            {
+                "stage": "material_units",
+                "base": "chevron",
+                "edge": {
+                    "width": 0.00023,
+                    "depth": 0.000081
+                }
+            },
+            {
+                "stage": "material_sawing",
+                "base": "mixed_sawn",
+                "distance": 0.054,
+                "face_scatter": 0.04,
+                "rift_share": 0.87
+            },
+            {
+                "stage": "material_log",
+                "base": "oak",
+                "wood": {
+                    "ring": 0.0036
+                },
+                "stem": {
+                    "years": {
+                        "vigor": 0.28
+                    }
+                },
+                "grain": {
+                    "fibers": {
+                        "variety": 0.18,
+                        "clouding": 0.068,
+                        "bundle": 0.00073,
+                        "contrast": 0.17
+                    }
+                }
+            },
+            {
+                "stage": "material_tooling",
+                "base": "brushed",
+                "proud": 0.000066
+            },
+            {
+                "stage": "material_oiling",
+                "base": "brown",
+                "tint": [
+                    0.088,
+                    0.074,
+                    0.061
+                ],
+                "roughness": 0.56
+            },
+            {
+                "stage": "material_pointing",
+                "base": "floor_dirt"
+            }
         ]
     },
     {
@@ -138,12 +186,60 @@
         "reference": "Satin Herringbone Wood Board_14026_Poliigon",
         "width": 2.1,
         "formed": [
-            { "stage": "material_units", "base": "herringbone" },
-            { "stage": "material_sawing", "base": "plain_shorts", "distance": 0.145, "face_scatter": 0.054 },
-            { "stage": "material_log", "base": "oak", "wood": { "ring": 0.0036 }, "stem": { "years": { "vigor": 0.28 } }, "grain": { "fibers": { "variety": 0.24, "clouding": 0.068, "bundle": 0.00073, "contrast": 0.29 } } },
-            { "stage": "material_tooling", "base": "brushed", "proud": 0.00025 },
-            { "stage": "material_oiling", "base": "brown", "tint": [0.135, 0.146, 0.102], "roughness": 0.56 },
-            { "stage": "material_pointing", "base": "floor_dirt" }
+            {
+                "stage": "material_units",
+                "base": "herringbone",
+                "edge": {
+                    "width": 0.00017,
+                    "depth": 0.000048
+                }
+            },
+            {
+                "stage": "material_sawing",
+                "base": "mixed_sawn",
+                "distance": 0.057,
+                "face_scatter": 0.042,
+                "rift_share": 0.94
+            },
+            {
+                "stage": "material_log",
+                "base": "oak",
+                "wood": {
+                    "ring": 0.0036
+                },
+                "stem": {
+                    "years": {
+                        "vigor": 0.28
+                    }
+                },
+                "grain": {
+                    "fibers": {
+                        "variety": 0.33,
+                        "clouding": 0.068,
+                        "bundle": 0.00073,
+                        "contrast": 0.29
+                    }
+                }
+            },
+            {
+                "stage": "material_tooling",
+                "base": "brushed",
+                "proud": 0.00005
+            },
+            {
+                "stage": "material_oiling",
+                "base": "brown",
+                "tint": [
+                    0.115,
+                    0.132,
+                    0.081
+                ],
+                "roughness": 0.56
+            },
+            {
+                "stage": "material_pointing",
+                "base": "floor_dirt"
+            }
         ]
     },
     {
@@ -213,12 +309,64 @@
         "reference": "Wood Floor 051_ambientCG#procedural",
         "width": 1.43,
         "formed": [
-            { "stage": "material_units", "base": "strips", "size": [0.56, 0.061], "edge": { "width": 0.0005, "depth": 0.00021 } },
-            { "stage": "material_sawing", "base": "plain_shorts", "distance": 0.145, "face_scatter": 0.054 },
-            { "stage": "material_log", "base": "oak", "wood": { "ring": 0.0036 }, "stem": { "years": { "vigor": 0.28 } }, "grain": { "fibers": { "variety": 0.29, "clouding": 0.068, "bundle": 0.00073, "contrast": 0.29 } } },
-            { "stage": "material_tooling", "base": "brushed", "proud": 0.00025 },
-            { "stage": "material_oiling", "base": "brown", "tint": [0.653, 0.59, 0.501], "roughness": 0.56 },
-            { "stage": "material_pointing", "base": "floor_dirt" }
+            {
+                "stage": "material_units",
+                "base": "strips",
+                "size": [
+                    0.56,
+                    0.061
+                ],
+                "edge": {
+                    "width": 0.0005,
+                    "depth": 0.00021
+                }
+            },
+            {
+                "stage": "material_sawing",
+                "base": "mixed_sawn",
+                "distance": 0.06,
+                "face_scatter": 0.035,
+                "rift_share": 0.92
+            },
+            {
+                "stage": "material_log",
+                "base": "oak",
+                "wood": {
+                    "ring": 0.0022
+                },
+                "stem": {
+                    "years": {
+                        "vigor": 0.28
+                    }
+                },
+                "grain": {
+                    "fibers": {
+                        "variety": 0.29,
+                        "clouding": 0.068,
+                        "bundle": 0.00073,
+                        "contrast": 0.29
+                    }
+                }
+            },
+            {
+                "stage": "material_tooling",
+                "base": "brushed",
+                "proud": 0.000158
+            },
+            {
+                "stage": "material_oiling",
+                "base": "brown",
+                "tint": [
+                    0.653,
+                    0.59,
+                    0.501
+                ],
+                "roughness": 0.56
+            },
+            {
+                "stage": "material_pointing",
+                "base": "floor_dirt"
+            }
         ]
     },
     {
@@ -400,11 +548,63 @@
         "width": 2,
         "source": "Width estimated in the reference study",
         "formed": [
-            { "stage": "material_units", "base": "plank_floor", "size": [2.4, 0.086], "joint": [0.001, 0.001], "angle": 1.5708, "bond": "stack" },
-            { "stage": "material_sawing", "base": "plain" },
-            { "stage": "material_log", "base": "spruce", "drying": 0.09, "grain": { "fibers": { "clouding": 0.061, "contrast": 0.18, "bundle": 0.00092 } }, "wood": { "heartwood": [0.83, 0.72, 0.47], "sapwood": [0.847, 0.748, 0.505] } },
-            { "stage": "material_tooling", "base": "planed" },
-            { "stage": "material_oiling", "base": "clear", "roughness": 0.54 }
+            {
+                "stage": "material_units",
+                "base": "strips",
+                "size": [
+                    0.61,
+                    0.086
+                ],
+                "joint": [
+                    0,
+                    0
+                ],
+                "angle": 1.5708,
+                "bond": "third",
+                "edge": {
+                    "width": 0.00027,
+                    "depth": 0.000078
+                }
+            },
+            {
+                "stage": "material_sawing",
+                "base": "mixed_sawn",
+                "rift_share": 0.74
+            },
+            {
+                "stage": "material_log",
+                "base": "spruce",
+                "drying": 0.09,
+                "grain": {
+                    "fibers": {
+                        "clouding": 0.061,
+                        "contrast": 0.18,
+                        "bundle": 0.00092,
+                        "variety": 0.12
+                    }
+                },
+                "wood": {
+                    "heartwood": [
+                        0.769,
+                        0.665,
+                        0.455
+                    ],
+                    "sapwood": [
+                        0.814,
+                        0.735,
+                        0.528
+                    ]
+                }
+            },
+            {
+                "stage": "material_tooling",
+                "base": "planed"
+            },
+            {
+                "stage": "material_oiling",
+                "base": "clear",
+                "roughness": 0.54
+            }
         ]
     }
 ]
