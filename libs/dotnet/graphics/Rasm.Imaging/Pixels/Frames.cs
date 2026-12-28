@@ -139,7 +139,7 @@ public sealed class PixelFrame {
         => (Origin, Size, Extent, Content, _pixels, UInt32Samples) = (origin, size, extent, content, pixels, uint32Samples);
 
     public ReadOnlySpan<float> Block => MemoryMarshal.Cast<Vector4, float>(_pixels.AsSpan());
-    internal Vector4 this[int index] => _pixels[index];
+    public Vector4 this[int index] => _pixels[index];
     public ReadOnlyMemory2D<Vector4> View => new(_pixels, Size.Height, Size.Width);
     public Rectangle Window => new(Origin, new Size(Size.Width, Size.Height));
     public (Vector4 Low, Vector4 High) Bounds
@@ -156,7 +156,7 @@ public sealed class PixelFrame {
 
     // --- [CREATION]
 
-    internal PixelFrame Sampled(PixelContent content, Func<int, Vector4> sample) {
+    public PixelFrame Sampled(PixelContent content, Func<int, Vector4> sample) {
         PixelFrame frame = new(Origin, Size, Extent, content);
         ParallelHelper.For(0, _pixels.Length, new Sampling(frame._pixels, sample), 1 << 12);
         return frame;
@@ -208,7 +208,7 @@ public sealed class PixelFrame {
 
     public PixelFrame Rebased() => Origin.IsEmpty && Size == Extent ? this : new(default, Size, Size, Content, _pixels, UInt32Samples);
 
-    internal PixelFrame Straight
+    public PixelFrame Straight
         => Content is PixelContent.Colors colors && colors.Alpha != AlphaConvention.Straight
             ? new PixelFrame(Origin, Size, Extent, colors with { Alpha = AlphaConvention.Straight },
                 block => Content.To(AlphaConvention.Straight)(_pixels, MemoryMarshal.Cast<float, Vector4>(block)))
