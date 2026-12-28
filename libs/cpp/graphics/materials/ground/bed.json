@@ -185,7 +185,17 @@
                 "aggregate": {
                     "packing": {
                         "grading": {
-                            "sieves": [{ "opening": 0.056, "passing": 1.0 }, { "opening": 0.04, "passing": 0.945 }, { "opening": 0.0315, "passing": 0.821 }, { "opening": 0.02, "passing": 0.476 }, { "opening": 0.014, "passing": 0.331 }, { "opening": 0.01, "passing": 0.249 }, { "opening": 0.005, "passing": 0.119 }, { "opening": 0.0025, "passing": 0.023 }, { "opening": 0.002 }]
+                            "sieves": [
+                                { "opening": 0.056, "passing": 1.0 },
+                                { "opening": 0.04, "passing": 0.945 },
+                                { "opening": 0.0315, "passing": 0.821 },
+                                { "opening": 0.02, "passing": 0.476 },
+                                { "opening": 0.014, "passing": 0.331 },
+                                { "opening": 0.01, "passing": 0.249 },
+                                { "opening": 0.005, "passing": 0.119 },
+                                { "opening": 0.0025, "passing": 0.023 },
+                                { "opening": 0.002 }
+                            ]
                         },
                         "shape": "crushed",
                         "volume": 0.5,
