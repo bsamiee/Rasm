@@ -90,6 +90,8 @@ static inline auto along(const Dual<3> field, const Surface_location at) -> Dual
 
 static inline auto plane_axis(const Surface_location at, const float2 heading) -> Dual<2> { return at.along(float3(heading, 0.0F)); }
 
+static inline auto in_plane(const Surface_location at) -> Dual_vector<2, 2> { return {{{plane_axis(at, float2(1.0F, 0.0F)), plane_axis(at, float2(0.0F, 1.0F))}}}; }
+
 static inline auto operator*(const metal::float3x3 frame, const Surface_location at) -> Surface_location { return {frame * at.point, frame * at.dx, frame * at.dy, frame * at.curvature}; }
 
 static inline auto surface_axes(const Surface_location at) -> metal::float3x3 {

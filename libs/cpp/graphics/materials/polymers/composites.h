@@ -154,8 +154,6 @@ inline auto material_chips::operator()(const Surface_state held) const -> Surfac
 
 // --- [HONEYCOMB]
 
-static inline auto in_plane(const Surface_location at) -> Dual_vector<2, 2> { return {{{plane_axis(at, float2(1.0F, 0.0F)), plane_axis(at, float2(0.0F, 1.0F))}}}; }
-
 inline auto material_honeycomb::cells(const Pattern_period period) const -> Repeating_pattern {
     return repeating(shading_symmetry{}, metal::float2x2(float2(cell, 0.0F), cell * bearing(M_PI_F / 3.0F)), period);
 }

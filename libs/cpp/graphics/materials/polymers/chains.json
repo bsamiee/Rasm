@@ -86,7 +86,7 @@
             "width": 0.1,
             "stages": [
                 { "stage": "material_compound", "base": "abs_silver" },
-                { "stage": "material_molding", "base": "opposed_gates", "weld_loss": 0.85, "shrinkage": 0.0055 }
+                { "stage": "material_molding", "base": "housing" }
             ]
         },
         "stress_whitened_abs": {
@@ -132,7 +132,7 @@
             "stages": [
                 { "stage": "material_compound", "base": "polypropylene_green" },
                 { "stage": "material_etching", "base": "sand" },
-                { "stage": "material_molding", "base": "crate", "ejectors": { "radius": 0.0 } },
+                { "stage": "material_molding", "base": "crate", "components": [{ "base": "torn" }] },
                 { "stage": "material_photoaging", "base": "garden" },
                 { "stage": "material_scratches", "base": "nicks", "name": "nicks" }
             ]

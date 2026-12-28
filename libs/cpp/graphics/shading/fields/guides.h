@@ -86,6 +86,14 @@ static inline auto straight_guide(const Surface_location at, const float angle, 
     return {Strand_guide{plane_axis(at, taken[0]), plane_axis(at, taken[1]), false}.closing(period, taken), step / change, beside ? tile.columns() : tile.rows()};
 }
 
+MEANING("Place measured from the nearest of its copies one step apart, or from the one past it on each axis asked for. A step of 0 leaves it alone")
+
+static inline auto from_nearest(const Dual_vector<2, 2> offset, const float2 step, const float2 beyond = 0.0F) -> Dual_vector<2, 2> {
+    const float2 steps = safe_div(offset.value(), step);
+    const float2 nearest = metal::rint(steps);
+    return offset - (nearest + metal::copysign(beyond, steps - nearest)) * step;
+}
+
 static inline auto round_guide(const Surface_location at, const float2 center) -> Strand_guide {
     const Dual<2> x = plane_axis(at, float2(1.0F, 0.0F)) - center.x;
     const Dual<2> y = plane_axis(at, float2(0.0F, 1.0F)) - center.y;
