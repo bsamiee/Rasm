@@ -63,6 +63,12 @@ uint32_t test_living_read(void) { return living; }
 # --- [FIXTURES] -------------------------------------------------------------------------
 
 
+@pytest.fixture
+def library(built: Path) -> NativeLibrary:
+    """The library opened with the listing it was built from."""
+    return settled(NativeLibrary.load(built, records("ffffffffffffff01"), failure))
+
+
 @pytest.fixture(scope="module")
 def built(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """Library of the source above, built by the compiler of this machine."""
@@ -100,11 +106,9 @@ def failure(operation: str, status: str, error: object) -> NativeFailure:
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
-def test_values_reach_the_layout_of_the_compiler_and_handles_end_with_their_last_holder(built: Path) -> None:
+def test_values_reach_the_layout_of_the_compiler_and_handles_end_with_their_last_holder(library: NativeLibrary) -> None:
     """Records with a union arrive as C lays them out, and each object is released the moment nothing holds it."""
-    held = records("ffffffffffffff01")
-    library = settled(NativeLibrary.load(built, held, failure))
-    settings = settled(held.record("settings", {"layers": [{"code": 1, "tint": 0.25}, {"code": 0, "smoke": [9, 9, 0.5]}]}))
+    settings = settled(library.records.record("settings", {"layers": [{"code": 1, "tint": 0.25}, {"code": 0, "smoke": [9, 9, 0.5]}]}))
     gc.disable()
     try:
         world = settled(library.create("test_world_create", "world", settings))
@@ -118,12 +122,9 @@ def test_values_reach_the_layout_of_the_compiler_and_handles_end_with_their_last
         gc.enable()
 
 
-def test_a_refusal_holds_what_the_library_said(built: Path) -> None:
+def test_a_refusal_holds_what_the_library_said(library: NativeLibrary) -> None:
     """A status becomes the reason of its name, with the message as its cause."""
-    held = records("ffffffffffffff01")
-    library = settled(NativeLibrary.load(built, held, failure))
-    settings = settled(held.record("settings", {"layers": [{"code": 1, "tint": 3}]}))
-
+    settings = settled(library.records.record("settings", {"layers": [{"code": 1, "tint": 3}]}))
     (fault, *_) = refused(library.create("test_world_create", "world", settings), NativeReason.UNSUPPORTED, subject="world", cause=NativeFailure)
     assert str(fault.cause) == "too thick"
 

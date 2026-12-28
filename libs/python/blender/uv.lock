@@ -525,7 +525,6 @@ dependencies = [
     { name = "hatchling" },
     { name = "materialx" },
     { name = "mitsuba-oidn" },
-    { name = "numpy" },
     { name = "opencolorio" },
     { name = "openexr" },
     { name = "packaging" },

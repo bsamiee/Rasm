@@ -7,8 +7,7 @@ version = "0.1.0"
 dependencies = [
     "hatchling",
     "materialx==1.39.6",
-    "mitsuba-oidn",
-    "numpy",
+    "mitsuba-oidn",      # Typed by the hook wherever it is installed, as OpenEXR is
     "opencolorio",
     "openexr",
     "packaging",

@@ -13,7 +13,7 @@ from rasm.bindings.library import NativeLibrary
 from rasm.bindings.listing import Listing
 from rasm.bindings.metal import Queue, Texture
 from rasm.bindings.values import Records
-from rasm.records.faults import Outcome, Reason
+from rasm.records.faults import Reason
 from rasm.testing.listings import listed
 from rasm.testing.outcomes import refused, settled
 from rasm.visual_effects.library import EffectLibrary
@@ -73,9 +73,6 @@ def library(seen: list[Seen]) -> EffectLibrary:
                     operation.resources[role].object = resource.object or 0x1000 + role
         return 0
 
-    def texture(address: int, /, *, keeper: object | None = None) -> Outcome[Texture]:
-        return Ok(Texture(native=address, backing=keeper, shape=(1, 1, 4), copied=lambda: numpy.zeros((1, 1, 4), numpy.float16)))
-
     def failure(operation: str, status: str, _: object) -> NativeFailure:
         return NativeFailure(operation=operation, status=status, message=status)
 
@@ -83,9 +80,14 @@ def library(seen: list[Seen]) -> EffectLibrary:
     session = ctypes.CFUNCTYPE(ctypes.c_uint32, *map(records.types.native, signatures["graphics_session_run"].parameters))(run)
     functions = {"graphics_session_run": session, "effect_volume_plan": planner, "imaging_film_plan": planner}
     queue = create_autospec(Queue, instance=True)
-    queue.texture.side_effect = texture
+    queue.texture.side_effect = lambda address: Ok(picture(address))
     native = NativeLibrary(files=(), records=records, signatures=signatures, functions=functions, failure=failure)
     return EffectLibrary(queue=queue, catalog=Catalog(records), native=native, handle=ctypes.pointer(records.types.structure("graphics_session")()))
+
+
+def picture(address: int, /) -> Texture:
+    """Texture at an address, as a caller or the library holds one."""
+    return Texture(native=address, backing=None, shape=(32, 64, 4), copied=lambda: numpy.zeros((32, 64, 4), numpy.float16))
 
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -105,9 +107,9 @@ def test_a_picture_both_read_on_and_handed_back_needs_a_target(library: EffectLi
     """The library passes a picture on or hands it over, so a texture of the caller serves both."""
     smoke = Operation(name="effect_volume", record={}, size=(64, 32))
     refused(library.draw(smoke, Operation(name="imaging_film", record={}, size=(64, 32), inputs={"scene": smoke.result()})), Reason.INVALID, subject="picture of effect_volume")
-    assert seen == []
+    assert not seen
 
-    target = Texture(native=0x77, backing=None, shape=(32, 64, 4), copied=lambda: numpy.zeros((32, 64, 4), numpy.float16))
+    target = picture(0x77)
     kept = msgspec.structs.replace(smoke, targets={"picture": target})
     first, _ = settled(library.draw(kept, Operation(name="imaging_film", record={}, size=(64, 32), inputs={"scene": kept.result()})))
 
@@ -115,7 +117,7 @@ def test_a_picture_both_read_on_and_handed_back_needs_a_target(library: EffectLi
     assert [each.passed for each in seen] == [(0,), (0, 0)]
 
 
-def test_an_unknown_role_is_refused_before_anything_runs(library: EffectLibrary, seen: list[Seen]) -> None:
-    """The names of an operation come from its own enumeration."""
-    refused(library.draw(Operation(name="effect_volume", record={}, size=(64, 32), outputs=("ligt",))), Reason.ABSENT, subject="effect_volume")
-    assert seen == []
+def test_a_picture_an_operation_is_given_is_never_handed_back_as_its_own(library: EffectLibrary, seen: list[Seen]) -> None:
+    """The texture stays the caller's, and one taken for a picture of the library would be released once too often."""
+    refused(library.draw(Operation(name="effect_volume", record={}, size=(64, 32), inputs={"scene": picture(0x77)}, outputs=("scene",))), Reason.OUTSIDE, subject="effect_volume")
+    assert not seen

@@ -7940,9 +7940,9 @@ name = "rasm-solvers-tests"
 version = "0.1.0"
 source = { virtual = "tests/libs/python/graphics/solvers" }
 dependencies = [
-    { name = "msgspec" },
+    { name = "expression" },
     { name = "pytest" },
-    { name = "rasm-bindings" },
+    { name = "rasm-records" },
     { name = "rasm-solvers" },
     { name = "rasm-testing" },
 ]
