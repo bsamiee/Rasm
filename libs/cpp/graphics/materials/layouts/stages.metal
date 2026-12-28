@@ -97,7 +97,7 @@ struct Unit_rows {
     }
 
     MEANING("Writes a unit by its corners, those past its own the line that trims it") template <typename Corner>
-    auto outlined(const constant material_unit_search& search,
+    [[gnu::always_inline]] auto outlined(const constant material_unit_search& search,
         const material_units laid,
         const Unit_draw drawn,
         const Unit_place place,
@@ -276,9 +276,9 @@ MEANING("Corners of an outline with half of each joint taken off its sides") tem
         const auto ringed = [&] {
             const float2 foot = unit.place(unit.outline.place(float4(unit.outline.row.foot)));
             const float farthest = metal::distance(foot, framed.middle) + metal::length(unit.half_box);
-            each(Steps<64U>(farthest / (unit.outline.row.ring * grid.pitch.x) + 1.0F), [&](const uint level) {
+            each(Steps<256U>(farthest / (unit.outline.row.ring * grid.pitch.x) + 1.0F), [&](const uint level) {
                 const auto ring = layout.ring(unit, level);
-                each(Steps<256U>(uint(ring.count)), [&](const uint index) {
+                each(Steps<2048U>(uint(ring.count)), [&](const uint index) {
                     const Unit_wedge wedge = ring.sett(int(index));
                     const auto finished = inset_corners([&](const uint next) { return wedge.corners[next % wedge.count]; }, wedge.count, laid.joint);
                     const float2 half_extent = metal::max(wedge.half_extent - 0.5F * layout.parted(wedge.axis, laid.joint), finest_relief);
@@ -321,9 +321,9 @@ MEANING("Corners of an outline with half of each joint taken off its sides") tem
             const material_ring row = zone.rings.first[ring];
             const uint voussoirs = own.rings.voussoirs(ring, own.at.turned);
             const float2 joint(laid.bond.between(row.joint, laid.joint).width);
-            each(Steps<4096U>(voussoirs), [&](const uint voussoir) {
-                const Unit_wedge wedge = own.rings.voussoir(ring, voussoir, voussoirs, metal::float2x2(1.0F));
-                const Unit_place place{.address = Zone_rings::address(index, ring, voussoir, voussoirs)};
+            const auto listed = [&](const uint voussoir, const uint brick) {
+                const Unit_wedge wedge = own.rings.brick(ring, voussoir, voussoirs, brick, metal::float2x2(1.0F));
+                const Unit_place place{.address = own.rings.address(index, ring, voussoir, voussoirs, brick)};
                 const auto corner = inset_corners([&](const uint next) { return wedge.corners[next % wedge.count]; }, wedge.count, joint);
                 const float2 half_extent = metal::max(wedge.half_extent - 0.5F * joint, finest_relief);
                 frame.holds(wedge.middle) ? rows.outlined(search,
@@ -335,7 +335,8 @@ MEANING("Corners of an outline with half of each joint taken off its sides") tem
                                                 wedge.count,
                                                 corner)
                                           : void();
-            });
+            };
+            each(Steps<4096U>(voussoirs), [&](const uint voussoir) { each(Steps<64U>(own.rings.bricks(ring, voussoir)), [&](const uint brick) { listed(voussoir, brick); }); });
         });
         const auto lined = [&](const uint copy) {
             const float2 step = float2(int2(int(copy % 3U), int(copy / 3U)) - 1) * grid.tile.period;

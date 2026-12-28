@@ -34,8 +34,13 @@ typedef struct SUBJECT(pattern) material_ring {
     float springing PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Thickness at the springing, 0 for that at the crown") USUAL(0.1F, 0.5F);
     float unit PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Width of a voussoir with its joint halfway through the ring, where no count is given, 0 for one height of a unit") USUAL(0.05F, 0.3F);
     uint32_t voussoirs PARAMETER(parameter_unit_one, 0, 4095, "Voussoirs in the ring, 0 for the odd count nearest to that width, so that a key stands at the crown");
+    uint32_t headers PARAMETER(parameter_unit_one,
+        0,
+        64,
+        "Headers deep a bonded ring is, 0 or 1 for one brick through. From the left foot, a voussoir with a brick two headers long at its soffit takes turns with one that has a header there")
+        USUAL(0, 6);
     uint32_t kind WORD("Name of the kind its voussoirs are");
-    uint32_t key WORD("Name of the kind its key is, where an odd count leaves one, that of the others where none is stated");
+    uint32_t key WORD("Name of the kind its key is, however many bricks it takes, where an odd count leaves one, that of the others where none is stated");
     uint32_t springers WORD("Name of the kind its first and last voussoir are, that of the others where none is stated");
     uint32_t joint ENTRY("bond.joints", "Joint between its voussoirs, that of the wall where none is stated");
 } material_ring;
@@ -174,17 +179,38 @@ struct Zone_rings {
         return apart != 0U ? apart : own.kind;
     }
 
-    static auto address(const uint index, const uint ring, const uint voussoir, const uint count) -> int3 {
-        return int3(2 * int(voussoir) + 1 - int(count), int(index * 64U + ring), material_leaf_voussoir);
+    auto headers(const uint ring) const -> uint { return metal::max(zone.rings.first[ring].headers, 1U); }
+
+    MEANING("Bricks a voussoir takes through the ring") auto bricks(const uint ring, const uint voussoir) const -> uint { return (headers(ring) + 1U + voussoir % 2U) / 2U; }
+
+    MEANING("Headers one of them lies between") auto spanned(const uint ring, const uint voussoir, const uint brick) const -> uint2 {
+        const uint odd = voussoir % 2U;
+        return uint2(2U * brick - metal::min(2U * brick, odd), metal::min(2U * brick + 2U - odd, headers(ring)));
     }
 
-    [[gnu::always_inline]] auto voussoir(const uint ring, const uint index, const uint count, const metal::float2x2 stated) const -> Unit_wedge {
+    MEANING("The two bricks of a voussoir nearest a share of the thickness of its ring") auto nearest(const uint ring, const uint voussoir, const float share) const -> uint2 {
+        const float level = metal::clamp(share, 0.0F, 1.0F) * float(headers(ring));
+        const uint last = bricks(ring, voussoir) - 1U;
+        const uint own = metal::min((uint(level) + voussoir % 2U) / 2U, last);
+        const float2 ends(spanned(ring, voussoir, own));
+        const bool below = own == last || (own > 0U && 2.0F * level < ends.x + ends.y);
+        return uint2(own, below ? own - metal::min(own, 1U) : own + 1U);
+    }
+
+    auto address(const uint index, const uint ring, const uint voussoir, const uint count, const uint brick) const -> int3 {
+        return int3(2 * int(voussoir) + 1 - int(count), int(index * 64U + ring + 4096U * spanned(ring, voussoir, brick).x), material_leaf_voussoir);
+    }
+
+    [[gnu::always_inline]] auto brick(const uint ring, const uint index, const uint count, const uint number, const metal::float2x2 stated) const -> Unit_wedge {
         const float2 along = length * float2(float(index), float(index + 1U)) / float(count);
-        const auto heights = [&](const uint rings) { return float2(built(rings, along.x), built(rings, along.y)); };
+        const float2 through = float2(spanned(ring, index, number)) / float(headers(ring));
+        const auto heights = [&](const float share) {
+            return float2(metal::mix(built(ring, along.x), built(ring + 1U, along.x), share), metal::mix(built(ring, along.y), built(ring + 1U, along.y), share));
+        };
         const Curve_station from = zone.station(along.x);
         const Curve_station to = zone.station(along.y);
         const float turned = metal::precise::atan2(wedge(from.outward, to.outward), metal::dot(from.outward, to.outward));
-        return Unit_wedge::between(zone.bedded(from), zone.bedded(to), heights(ring), heights(ring + 1U), turned, stated);
+        return Unit_wedge::between(zone.bedded(from), zone.bedded(to), heights(through.x), heights(through.y), turned, stated);
     }
 };
 
@@ -304,7 +330,7 @@ MEANING("The zone in the copy nearest to a place, where the tile holds it whole"
     return metal::any(period > 0.0F) && sides() > 0U ? moved() : *this;
 }
 
-inline auto material_zone::cut(const Surface_location wall, const float2 pitch) const -> Zone_cut {
+[[gnu::always_inline]] inline auto material_zone::cut(const Surface_location wall, const float2 pitch) const -> Zone_cut {
     const Surface_location local = framed(wall);
     const Dual<2> above = plane_axis(local, float2(0.0F, 1.0F));
     const Dual<2> across = plane_axis(local, float2(1.0F, 0.0F));
