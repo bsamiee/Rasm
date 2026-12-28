@@ -37,8 +37,8 @@ public static class StateJson {
     private sealed record Limits<TState>(Property<TState> Setting, TState Start, TState State) : IShapeReader<Fin<Unit>> where TState : notnull {
         public Fin<Unit> Read<T>() where T : notnull
             => Setting is Property<TState, T> setting && setting.Read(State).ToSeq() is [var held] && setting.Read(Start) != Some(held)
-                ? setting.Domain(State).Nearest(held).Refusal.Match(Some: static refusal => Fin.Fail<Unit>(refusal), None: static () => Fin.Succ(unit))
-                : Fin.Succ(unit);
+                ? setting.Domain(State).Nearest(held).Refusal.Match<Fin<Unit>>(Some: static refusal => refusal, None: static () => unit)
+                : unit;
     }
 
     private sealed record Laid<TState>(TState Start, JsonNode? Json, TState State, Seq<(Row Row, Error Reason)> Left = default) where TState : notnull {
@@ -50,12 +50,10 @@ public static class StateJson {
         private Laid<TState> Tried(JsonSerializerOptions options, Seq<Row> rows)
             => rows.IsEmpty
                 ? this with { Left = [] }
-                : Read(options, rows).Match(
-                    Succ: static held => held,
-                    Fail: error => rows is [var only]
-                        ? only.Parts.Choose(part => Read(options, [part.Remaining]).ToOption().Map(held => held with { Left = [Refused(part.Bad, error)] })).Head
-                            .IfNone(() => this with { Left = [Refused(only, error)] })
-                        : Halved(options, rows.Take(rows.Count / 2).Strict(), rows.Skip(rows.Count / 2).Strict()));
+                : Read(options, rows).IfFail(error => rows is [var only]
+                    ? only.Parts.Choose(part => Read(options, [part.Remaining]).ToOption().Map(held => held with { Left = [Refused(part.Bad, error)] })).Head
+                        .IfNone(() => this with { Left = [Refused(only, error)] })
+                    : Halved(options, rows.Take(rows.Count / 2).Strict(), rows.Skip(rows.Count / 2).Strict()));
 
         private Laid<TState> Halved(JsonSerializerOptions options, Seq<Row> first, Seq<Row> second) {
             Laid<TState> begun = Tried(options, first);
