@@ -245,6 +245,10 @@ static inline auto fuzz_layer(const float weight, const float3 color, const floa
 
 // --- [SUBSTRATES]
 
+MEANING("Axis from its parts to the right and down, whose length is the sine of its lean") static inline auto leaned_axis(const float2 lean) -> float3 {
+    return safe_normalize(float3(lean, metal::sqrt(metal::saturate(1.0F - metal::length_squared(lean)))));
+}
+
 struct Flashing {
     float share;
     float3 color;
@@ -672,11 +676,7 @@ struct Base {
         return {
             .tint = surface.specular.rgb,
             .buried = kept * body.reflected * float(passage.walked),
-            .flash =
-                {.color = flashed * surface.haze.rgb * (opaque + leaf.reflected + body.reflected),
-                    .edge = float3(surface.edge),
-                    .axis = safe_normalize(float3(surface.haze_lean, metal::sqrt(metal::saturate(1.0F - metal::length_squared(surface.haze_lean))))),
-                    .index = surface.ior},
+            .flash = {.color = flashed * surface.haze.rgb * (opaque + leaf.reflected + body.reflected), .edge = float3(surface.edge), .axis = leaned_axis(surface.haze_lean), .index = surface.ior},
             .depth = surface.transmission_depth > 0.0F ? medium.extinction() * thickness : tint_depth() * metal::mix(0.5F, 1.0F, walled),
             .indices = metal::select(indices, 1.0F / indices, bool4(within)),
             .conductor = {surface.conductor.rgb, float3(surface.edge)},
@@ -1043,7 +1043,8 @@ Response(Lobes, metal::float3x3, float) -> Response<Lobes>;
         const auto upright = basis(metal::mix(frame[2], coat_frame[2], surface.coat.a), frame[0]);
         const auto directions = [&](const metal::float3x3 axes, const Microfacets slopes) {
             const auto local = metal::transpose(upright) * axes;
-            return (slopes.tensor(local) + Dual<3>::outer(local[2], 2.0F * local[2])) * (0.5F / (1.0F + slopes.mean_variance()));
+            const float3 grown = local * leaned_axis(surface.fuzz_lean);
+            return (slopes.tensor(local) + Dual<3>::outer(grown, 2.0F * grown)) * (0.5F / (1.0F + slopes.mean_variance()));
         };
         const auto bare = [&] { return directions(frame, Microfacets::rough(surface.roughness, surface.anisotropy, base_detail)); };
         const auto fibers = mixed(surface.coat.a, bare, [&] { return directions(coat.frame, coat.lobe.facets); });
