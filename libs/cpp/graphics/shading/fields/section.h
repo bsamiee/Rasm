@@ -438,7 +438,7 @@ struct Drawn_section {
             .met;
     }
 
-    template <uint Count>
+    template <size_t Count>
     auto over(const metal::array<Section_window, Count> windows) const -> metal::array<Section_span, Count> {
         return Rising ? swept(windows, metal::make_integer_sequence<uint, Count>{}) : each_window(windows, [&](const Section_window window) { return stacked(window); });
     }
@@ -504,7 +504,7 @@ struct Drawn_section {
     }
 
 private:
-    template <uint Count, uint... Index>
+    template <size_t Count, uint... Index>
     MEANING("Several windows over an outline of one height at each place, in one walk") auto swept(
         const metal::array<Section_window, Count> windows, const metal::integer_sequence<uint, Index...>) const -> metal::array<Section_span, Count> {
         const float end = fold(Steps<Count>(), -INFINITY, [&](const uint index, const float held) { return metal::max(held, windows[index].x + windows[index].to); });
