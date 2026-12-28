@@ -62,4 +62,4 @@ halation: Final = CompositorEffect(Halation, category="Camera & Lens", synonyms=
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["FilmGauge", "Gauge", "Halation", "halation"]
+__all__ = ["FilmGauge", "Halation", "halation"]

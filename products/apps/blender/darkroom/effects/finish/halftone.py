@@ -141,4 +141,4 @@ halftone: Final = CompositorEffect(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Halftone", "HalftoneInks", "HalftonePlate", "Inks", "Plate", "halftone"]
+__all__ = ["Halftone", "HalftoneInks", "HalftonePlate", "halftone"]

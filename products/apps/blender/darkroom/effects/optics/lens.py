@@ -112,7 +112,8 @@ class Defocus(CompositorRecord, frozen=True, kw_only=True):
         leaving = math("DIVIDE", math("MULTIPLY_ADD", band.width, -0.5, across), band.feather, clamp=True)
 
         radius = menu_switch(
-            self.focus, {FocusMode.DEPTH_OF_FIELD: math("MINIMUM", spread, projected), FocusMode.RADIAL: rising * rising * cap, FocusMode.TILT_SHIFT: leaving * cap, FocusMode.UNIFORM: math("MULTIPLY", cap, 1.0)}
+            self.focus,
+            {FocusMode.DEPTH_OF_FIELD: math("MINIMUM", spread, projected), FocusMode.RADIAL: rising * rising * cap, FocusMode.TILT_SHIFT: leaving * cap, FocusMode.UNIFORM: math("MULTIPLY", cap, 1.0)},
         )
         bokeh = self.iris.image(self.fringe)
         varying, even = bokeh_blurred(inputs.color, bokeh, frame.pixels(radius)), iris_convolved(inputs.color, bokeh, frame.pixels(cap))
@@ -324,4 +325,4 @@ vignette: Final = CompositorEffect(Vignette, category="Camera & Lens", synonyms=
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["ChromaticAberration", "Defocus", "DistortionDirection", "Focus", "FocusMode", "LensDistortion", "Vignette", "VignetteFalloff", "chromatic_aberration", "defocus", "lens_distortion", "vignette"]
+__all__ = ["ChromaticAberration", "Defocus", "DistortionDirection", "FocusMode", "LensDistortion", "Vignette", "VignetteFalloff", "chromatic_aberration", "defocus", "lens_distortion", "vignette"]

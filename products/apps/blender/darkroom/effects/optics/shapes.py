@@ -646,4 +646,19 @@ letterbox: Final = CompositorEffect(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["BarGrowth", "CellColoring", "Combination", "FigureCombination", "FigurePrimitive", "FillPaint", "Geometry", "Gradient", "GradientGeometry", "GridColoring", "Growth", "Letterbox", "Lightning", "Paint", "Primitive", "Shape", "gradient", "letterbox", "lightning", "shape"]
+__all__ = [
+    "BarGrowth",
+    "FigureCombination",
+    "FigurePrimitive",
+    "FillPaint",
+    "Gradient",
+    "GradientGeometry",
+    "GridColoring",
+    "Letterbox",
+    "Lightning",
+    "Shape",
+    "gradient",
+    "letterbox",
+    "lightning",
+    "shape",
+]

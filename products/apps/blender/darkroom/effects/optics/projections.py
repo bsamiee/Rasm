@@ -122,4 +122,4 @@ panorama: Final = CompositorEffect(Panorama, category="Transform", mix=Mix.RESUL
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Conversion", "Kaleidoscope", "Panorama", "PolarConversion", "PolarCoordinates", "Tile", "kaleidoscope", "panorama", "polar_coordinates", "tile"]
+__all__ = ["Kaleidoscope", "Panorama", "PolarConversion", "PolarCoordinates", "Tile", "kaleidoscope", "panorama", "polar_coordinates", "tile"]

@@ -214,4 +214,4 @@ sharpen: Final = CompositorEffect(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Denoise", "DenoisingGuides", "DenoisingTarget", "Guides", "Sharpen", "Target", "denoise", "filtering", "sharpen"]
+__all__ = ["Denoise", "DenoisingGuides", "DenoisingTarget", "Sharpen", "denoise", "filtering", "sharpen"]

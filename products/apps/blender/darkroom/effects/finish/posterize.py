@@ -97,4 +97,4 @@ gradient_map: Final = CompositorEffect(GradientMap, category="Creative", mix=Mix
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Channels", "GradientMap", "Posterize", "PosterizedChannels", "gradient_map", "posterize"]
+__all__ = ["GradientMap", "Posterize", "PosterizedChannels", "gradient_map", "posterize"]

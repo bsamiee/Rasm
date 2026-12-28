@@ -58,7 +58,9 @@ class PixelSort(CompositorRecord, frozen=True, kw_only=True):
             The streaked picture, the same at every size, as the random draws belong to chunks measured over the frame.
         """
         source, frame, tone = inputs.color, inputs.space, grayscale(inputs.color)
-        heading = menu_switch(self.direction, {StreakDirection.LEFT: (-1.0, 0.0, 0.0), StreakDirection.RIGHT: (1.0, 0.0, 0.0), StreakDirection.UP: (0.0, 1.0, 0.0), StreakDirection.DOWN: (0.0, -1.0, 0.0)})
+        heading = menu_switch(
+            self.direction, {StreakDirection.LEFT: (-1.0, 0.0, 0.0), StreakDirection.RIGHT: (1.0, 0.0, 0.0), StreakDirection.UP: (0.0, 1.0, 0.0), StreakDirection.DOWN: (0.0, -1.0, 0.0)}
+        )
         axis, pattern = abs(heading), math("FLOOR", self.redraw.time())
 
         def along(image: Expr, reach: Input[float]) -> Expr:
@@ -95,4 +97,4 @@ pixel_sort: Final = CompositorEffect(PixelSort, category="Creative", mix=Mix.STR
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Heading", "PixelSort", "StreakDirection", "pixel_sort"]
+__all__ = ["PixelSort", "StreakDirection", "pixel_sort"]

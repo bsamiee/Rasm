@@ -73,4 +73,4 @@ pixelate: Final = CompositorEffect(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["PixelStructure", "Pixelate", "Structure", "pixelate"]
+__all__ = ["PixelStructure", "Pixelate", "pixelate"]
