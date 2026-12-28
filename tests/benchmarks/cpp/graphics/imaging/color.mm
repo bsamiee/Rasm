@@ -25,7 +25,7 @@ extern "C" {
 #include "graphics/imaging/color/layers.h"
 #include "graphics/imaging/color/luts.h"
 #include "graphics/imaging/color/tone.h"
-#include "graphics/imaging/color/transfers.h"
+#include "graphics/shading/color/transfers.h"
 #include "graphics/shading/primitives.h"
 }
 
