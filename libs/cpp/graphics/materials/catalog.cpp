@@ -35,7 +35,8 @@ auto flags_of(const glz::generic& row) -> std::uint32_t {
         std::pair{"share", material_parameter_flags_share},
         std::pair{"seed", material_parameter_flags_seed},
         std::pair{"per_piece", material_parameter_flags_piece},
-        std::pair{"supplied", material_parameter_flags_supplied}
+        std::pair{"supplied", material_parameter_flags_supplied},
+        std::pair{"flags", material_parameter_flags_combined}
     };
     return std::ranges::fold_left(flags, 0U, [&](std::uint32_t held, const auto& flag) { return held | (member(row, flag.first) ? std::to_underlying(flag.second) : 0U); });
 }
@@ -259,9 +260,12 @@ auto Catalog::read(std::string_view listing) -> std::expected<Listed, Failure> {
             });
         };
         const auto repeat = [&] -> std::expected<void, Failure> {
-            laid(*known);
-            return known->stated != nullptr && written(*known->stated) == written(row) ? std::expected<void, Failure>{}
-                                                                                       : failure(Cause::invalid, std::format("two listings describe {} differently", known->name));
+            const auto shape = [](const glz::generic& held) static { return std::pair{number_in(held, "size"), member(held, "parameters").transform(written)}; };
+            auto& held = *std::ranges::find(records, known->name, &Definition::name);
+            laid(held);
+            const bool alike = held.stated != nullptr && shape(*held.stated) == shape(row);
+            held.stated = alike && rows_in(*held.stated, "presets").empty() ? &row : held.stated;
+            return alike ? std::expected<void, Failure>{} : failure(Cause::invalid, std::format("two listings describe {} differently", held.name));
         };
         return known ? repeat() : keep();
     };
