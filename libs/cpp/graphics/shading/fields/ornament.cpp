@@ -1227,7 +1227,7 @@ auto written(const Made& made, const shading_ornament_design& design, const shad
         mapped(net.pieces, [](const Piece& piece) static { return shading_ornament_piece{.middle = packed(piece.middle), .area = static_cast<float>(piece.area), .kind = piece.kind.value_or(0U)}; });
     const auto kinds = std::ranges::fold_left(pieces, Vector3{}, [](Vector3 sum, const shading_ornament_piece& piece) static {
         const double kind = piece.kind;
-        return sum + std::abs(double{piece.area}) * Vector3(kind, kind * kind, 1.0);
+        return sum + std::abs(double{piece.area}) * Vector3{.x = kind, .y = kind * kind, .z = 1.0};
     });
     std::vector<std::byte> bytes(sizeof(shading_ornament_rows));
     bytes.append_range(std::as_bytes(std::span{held.buckets}));

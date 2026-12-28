@@ -27,7 +27,7 @@ struct Orbit {
     double latitude;
     double distance;
 
-    auto ecliptic() const -> Vector3 { return distance * Vector3(std::cos(latitude) * std::cos(longitude), std::cos(latitude) * std::sin(longitude), std::sin(latitude)); }
+    auto ecliptic() const -> Vector3 { return distance * Vector3{.x = std::cos(latitude) * std::cos(longitude), .y = std::cos(latitude) * std::sin(longitude), .z = std::sin(latitude)}; }
 };
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -188,13 +188,13 @@ struct Site {
         const auto latitude = double{place.latitude};
         const auto height = 1.0e-3 * double{place.elevation};
         const auto widened = equator / std::hypot(std::cos(latitude), flattened * std::sin(latitude));
-        return rotated<&Vector3::x, &Vector3::y>(Vector3((widened + height) * std::cos(latitude), 0.0, (flattened * flattened * widened + height) * std::sin(latitude)), sidereal);
+        return rotated<&Vector3::x, &Vector3::y>(Vector3{.x = (widened + height) * std::cos(latitude), .y = 0.0, .z = (flattened * flattened * widened + height) * std::sin(latitude)}, sidereal);
     }
 
     auto placed(Vector3 equatorial) const -> Vector3 {
         const auto risen = rotated<&Vector3::x, &Vector3::z>(rotated<&Vector3::x, &Vector3::y>(equatorial, -sidereal), -double{place.latitude});
         const auto level = rotated<&Vector3::y, &Vector3::z>(risen, -double{place.north});
-        return Vector3(level.y, level.x, -level.z);
+        return Vector3{.x = level.y, .y = level.x, .z = -level.z};
     }
 
     auto seen(const Orbit& orbit) const -> Vector3 { return placed(equatorial(orbit.ecliptic()) - eye()); }
@@ -210,7 +210,7 @@ struct Site {
         const auto bent = share * 1.02 / 60.0 / std::tan(degree * (held + 10.3 / (held + 5.11))) * (double{place.pressure} / pressure) * (temperature / double{place.temperature});
         const auto raised = degree * (altitude + bent);
         const auto drawn = std::cos(raised) / std::max(level, std::numeric_limits<double>::min());
-        return place.pressure > 0.0F ? Vector3(drawn * direction.x, std::sin(raised), drawn * direction.z) : direction;
+        return place.pressure > 0.0F ? Vector3{.x = drawn * direction.x, .y = std::sin(raised), .z = drawn * direction.z} : direction;
     }
 };
 
@@ -241,7 +241,7 @@ auto moonlit(const Site& site, Vector3 sun, Vector3 moon, double phase) -> effec
         .angular_radius = radius_seen(radius, moon.length()),
         .light = {.x = light * hue.x, .y = light * hue.y, .z = light * hue.z},
         .lit = unit(sun - moon).packed(),
-        .north = site.placed(site.equatorial(Vector3(0.0, 0.0, 1.0))).packed()
+        .north = site.placed(site.equatorial(Vector3{.x = 0.0, .y = 0.0, .z = 1.0})).packed()
     };
 }
 
@@ -250,7 +250,7 @@ auto bodies_of(const effect_sky_place& place) -> effect_sky_bodies {
     const auto sun = site.seen(sun_of(site.centuries));
     const auto moon = site.seen(moon_of(site.centuries));
     const auto phase = std::acos(std::clamp(unit(moon - sun).dot(unit(moon)), -1.0, 1.0));
-    const auto fixed = [&](double x, double y, double z) { return site.placed(precessed(Vector3(x, y, z), site.centuries)).packed(); };
+    const auto fixed = [&](double x, double y, double z) { return site.placed(precessed(Vector3{.x = x, .y = y, .z = z}, site.centuries)).packed(); };
     return {
         .sun = sunlit(site, sun),
         .moon = moonlit(site, sun, moon, phase),
