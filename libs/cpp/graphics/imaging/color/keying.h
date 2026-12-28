@@ -6,9 +6,16 @@
 #ifdef __METAL_VERSION__
 #include "grading.h"
 #include "graphics/shading/color/spaces.h"
+#include "selection.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+typedef struct Peak_key {
+    packed_float3 luminance;
+    float stops MEANING("Stops a peak stands above its surroundings");
+    float within MEANING("Stops below the brightest light a peak can still be");
+} Peak_key;
 
 typedef struct Chroma_key {
     packed_float3 screen MEANING("Light of the screen behind the subject");
@@ -31,6 +38,7 @@ typedef struct Threshold_matte {
     packed_float3 luminance;
 } Threshold_matte;
 
+static_assert(sizeof(Peak_key) == 20U && alignof(Peak_key) == 4U);
 static_assert(sizeof(Chroma_key) == 56U && alignof(Chroma_key) == 4U);
 static_assert(sizeof(Threshold_matte) == 52U && alignof(Threshold_matte) == 4U);
 

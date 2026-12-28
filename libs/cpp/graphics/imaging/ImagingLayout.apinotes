@@ -9,17 +9,18 @@ Tags:
     - { Name: Separation_table, EnumKind: CFClosedEnum }
     - { Name: Ink_table, EnumKind: CFClosedEnum }
     - { Name: Paper_limit, EnumKind: CFClosedEnum }
-    - { Name: Level_channel_code, EnumKind: CFClosedEnum }
-    - { Name: Geometry_key_code, EnumKind: CFClosedEnum }
+    - { Name: Selection_measure, EnumKind: CFClosedEnum }
+    - { Name: Selection_answer, EnumKind: CFClosedEnum }
+    - { Name: Selection_join, EnumKind: CFClosedEnum }
+    - { Name: Selection_place, EnumKind: CFClosedEnum }
+    - { Name: Selection_limit, EnumKind: CFClosedEnum }
     - { Name: Sort_metric, EnumKind: CFClosedEnum }
     - { Name: Span_place, EnumKind: CFClosedEnum }
     - { Name: Reduction, EnumKind: CFClosedEnum }
     - { Name: Pyramid_reduction, EnumKind: CFClosedEnum }
     - { Name: Pyramid_reading, EnumKind: CFClosedEnum }
     - { Name: Channel_source_code, EnumKind: CFClosedEnum }
-    - { Name: Composited_limit, EnumKind: CFClosedEnum }
-    - { Name: Mask_operation_code, EnumKind: CFClosedEnum }
-    - { Name: Mask_key_code, EnumKind: CFClosedEnum }
+    - { Name: Layer_limit, EnumKind: CFClosedEnum }
     - { Name: Color_program_limit, EnumKind: CFClosedEnum }
     - { Name: Grading_limit, EnumKind: CFClosedEnum }
     - { Name: Grading_style_code, EnumKind: CFClosedEnum }

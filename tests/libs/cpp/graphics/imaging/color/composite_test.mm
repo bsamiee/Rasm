@@ -23,6 +23,7 @@
 
 extern "C" {
 #include "graphics/imaging/color/composite.h"
+#include "graphics/imaging/color/selection.h"
 }
 
 namespace imaging {
@@ -41,7 +42,7 @@ constexpr Blending_parameters signal{.mode = blending_mode_code_normal, .space =
 struct Layering {
     float opacity{1};
     Pixel_alpha_composition_mode_code alpha{pixel_alpha_composition_mode_code_src_over};
-    std::span<const Instruction<Mask_parameters>> masks{};
+    std::span<const Instruction<Selection_term>> masks{};
     std::vector<id<MTLAllocation>> reads{};
     Blending_parameters space{signal};
     metal_table_texture transmission{};
@@ -57,18 +58,18 @@ constexpr auto blending(Blending_parameters space, Blending_mode_code mode) -> B
 constexpr auto luminance = [](const auto& rgb) static { return 0.3F * rgb[0] + 0.59F * rgb[1] + 0.11F * rgb[2]; };
 
 auto layer_draw(const Image& image,
-    Composited_parameters layer,
+    Layer_parameters layer,
     id<MTLTexture> _Nonnull source,
     id<MTLTexture> _Nullable ground,
-    std::span<const Instruction<Mask_parameters>> masks = {},
+    std::span<const Instruction<Selection_term>> masks = {},
     std::vector<id<MTLAllocation>> reads = {}) -> test::metal::Render_draw {
     layer.ground = ground == nil ? metal_table_texture{} : std::bit_cast<metal_table_texture>(ground.gpuResourceID);
-    layer.masks = static_cast<std::uint32_t>(masks.size());
+    layer.terms = static_cast<std::uint32_t>(masks.size());
     const auto record = std::views::concat(std::as_bytes(std::span{&layer, 1UZ}), std::as_bytes(masks)) | std::ranges::to<std::vector>();
     const auto grounds = ground == nil ? std::vector<id<MTLAllocation>>{} : std::vector<id<MTLAllocation>>{ground};
     return {
         .vertex_entry = "present_vertex",
-        .fragment_entry = "composited",
+        .fragment_entry = "imaging_layer",
         .fragment_buffers =
             {{.buffer = checked(image.gpu.upload(record))},
                 {.index = 1, .buffer = image.uniform(std::array{static_cast<std::uint32_t>(image.extent.width), static_cast<std::uint32_t>(image.extent.height)})}},
@@ -83,7 +84,20 @@ auto drawn(const Image& image, std::vector<test::metal::Render_draw> draws) -> s
 }
 
 auto composite(const Image& image, id<MTLTexture> _Nonnull backdrop, id<MTLTexture> _Nonnull source, Blending_mode_code mode, Layering by = {}) -> std::vector<std::array<float, 4>> {
-    const Composited_parameters layer{.ground = {}, .transmission = by.transmission, .blending = blending(by.space, mode), .opacity = by.opacity, .alpha = by.alpha, .masks = 0, .seed = 7};
+    const Layer_parameters layer{
+        .ground = {},
+        .transmission = by.transmission,
+        .blending = blending(by.space, mode),
+        .opacity = by.opacity,
+        .alpha = by.alpha,
+        .terms = 0,
+        .seed = 7,
+        .placed = 0,
+        .corner = 0,
+        .frame = {},
+        .crop_middle = {},
+        .crop_size = {}
+    };
     return drawn(image, {layer_draw(image, layer, source, backdrop, by.masks, std::move(by.reads))});
 }
 
@@ -230,8 +244,19 @@ TEST_CASE("Layers drawn in one pass match the same layers written to a texture b
         const auto stain = image.solid({0.125F, 0.25F, 0.375F, 0.5F}, 2);
         const auto glow = image.solid({4.0F, 0.5F, 0.25F, 0.0F}, 2);
         const auto layer = [](Blending_mode_code mode) static {
-            return Composited_parameters{
-                .ground = {}, .transmission = {}, .blending = blending(scene_light, mode), .opacity = 0.75F, .alpha = pixel_alpha_composition_mode_code_src_over, .masks = 0, .seed = 0
+            return Layer_parameters{
+                .ground = {},
+                .transmission = {},
+                .blending = blending(scene_light, mode),
+                .opacity = 0.75F,
+                .alpha = pixel_alpha_composition_mode_code_src_over,
+                .terms = 0,
+                .seed = 0,
+                .placed = 0,
+                .corner = 0,
+                .frame = {},
+                .crop_middle = {},
+                .crop_size = {}
             };
         };
         const auto multiplied = layer(blending_mode_code_multiply);
@@ -267,14 +292,24 @@ TEST_CASE("Light without coverage adds over any backdrop and passes through ever
 TEST_CASE("The order of subtraction and intersection determines how much an inverted matte removes", "[gpu][color]") {
     const auto subtract_first = GENERATE(false, true);
     constexpr std::array removed{0.0F, 0.125F, 0.375F, 0.5F};
-    const auto mask = [](Mask_operation_code operation, metal_table_texture matte = {}, std::uint32_t inverted = 0) static {
-        return Instruction<Mask_parameters>{.parameters = {.matte = matte, .operation = operation, .inverted = inverted, .key = mask_key_code_alpha, .levels = {}, .luminance = {}}};
+    const auto mask = [](Selection_join join, metal_table_texture matte = {}, std::uint32_t inverted = 0) static {
+        return Instruction<Selection_term>{
+            .parameters = {
+                .key = {.picture = matte, .measure = selection_measure_coverage, .answer = selection_answer_value, .low = 0, .high = 0, .softness = 0, .axis = {}},
+                .join = join,
+                .from = 0,
+                .earlier = 0,
+                .share = 1,
+                .inverted = inverted,
+                .place = selection_place_canvas
+            }
+        };
     };
     with_image(removed.size(), 1, [&](const Image& image) {
         const auto matte = matte_row(image, std::to_array<std::array<float, 4>>({{0, 0, 0, 1}, {0, 0, 0, 0.5F}}));
-        const auto add = mask(mask_operation_code_add);
-        const auto intersect = mask(mask_operation_code_multiply);
-        const auto subtract = mask(mask_operation_code_subtract, std::bit_cast<metal_table_texture>(matte.gpuResourceID), 1);
+        const auto add = mask(selection_join_add);
+        const auto intersect = mask(selection_join_intersect);
+        const auto subtract = mask(selection_join_subtract, std::bit_cast<metal_table_texture>(matte.gpuResourceID), 1);
         const auto masks = subtract_first ? std::array{add, subtract, intersect} : std::array{add, intersect, subtract};
         const auto backdrop = image.solid({0, 0, 0.5F, 0.5F}, removed.size());
         const auto source = image.solid({1, 0, 0, 1}, removed.size());
@@ -287,39 +322,79 @@ TEST_CASE("The order of subtraction and intersection determines how much an inve
     });
 }
 
-TEST_CASE("Each mask key weighs its matte's light, or the backdrop's without a matte, and an inverted mask keeps the rest", "[gpu][color]") {
-    const auto [key, levels, stored, weight] = GENERATE(table<Mask_key_code, std::array<float, 2>, std::array<float, 4>, float>(
-        {{mask_key_code_lightness, {}, {0.5F, 0.25F, 0.125F, 0.5F}, 0.25F},
-            {mask_key_code_lightness, {}, {0.5F, 0.5F, 1, 1}, 0.75F},
-            {mask_key_code_lightness, {}, {1, 1, 1, 0}, 0},
-            {mask_key_code_luminance, {0.5F, 1}, {0.5F, 0.5F, 0.5F, 1}, 1},
-            {mask_key_code_luminance, {0.25F, 0.5F}, {0.5F, 0.5F, 0.5F, 1}, 1},
-            {mask_key_code_luminance, {0.5625F, 1}, {0.5F, 0.5F, 0.5F, 1}, 0},
-            {mask_key_code_luminance, {0.375F, 0.625F}, {0.25F, 0.25F, 0.25F, 0.5F}, 1},
-            {mask_key_code_luminance, {0, 1}, {0.5F, 0.5F, 0.5F, 0}, 0},
-            {mask_key_code_clipping, {0.125F, 0.875F}, {0.125F, 0.5F, 0.75F, 1}, 0},
-            {mask_key_code_clipping, {0.125F, 0.875F}, {0.5F, 0.5F, 0.875F, 1}, 1},
-            {mask_key_code_clipping, {0.125F, 0.875F}, {0.5F, 0.0625F, 0.5F, 1}, 1},
-            {mask_key_code_clipping, {0.125F, 0.875F}, {0.25F, 0.25F, 0.46875F, 0.5F}, 1},
-            {mask_key_code_clipping, {0.125F, 0.875F}, {1, 1, 1, 0}, 0}}));
+TEST_CASE("Each measure weighs its matte's light, or the backdrop's without a matte, and an inverted term keeps the rest", "[gpu][color]") {
+    constexpr auto value = selection_answer_value;
+    constexpr auto window = selection_answer_window;
+    constexpr auto outside = selection_answer_outside;
+    const auto [measure, answer, levels, stored, weight] = GENERATE_COPY(table<Selection_measure, Selection_answer, std::array<float, 2>, std::array<float, 4>, float>(
+        {{selection_measure_covering_level, value, {}, {0.5F, 0.25F, 0.125F, 0.5F}, 0.25F},
+            {selection_measure_covering_level, value, {}, {0.5F, 0.5F, 1, 1}, 0.75F},
+            {selection_measure_covering_level, value, {}, {1, 1, 1, 0}, 0},
+            {selection_measure_level, window, {0.5F, 1}, {0.5F, 0.5F, 0.5F, 1}, 1},
+            {selection_measure_level, window, {0.25F, 0.5F}, {0.5F, 0.5F, 0.5F, 1}, 1},
+            {selection_measure_level, window, {0.5625F, 1}, {0.5F, 0.5F, 0.5F, 1}, 0},
+            {selection_measure_level, window, {0.375F, 0.625F}, {0.25F, 0.25F, 0.25F, 0.5F}, 1},
+            {selection_measure_level, window, {0, 1}, {0.5F, 0.5F, 0.5F, 0}, 0},
+            {selection_measure_channels, outside, {0.125F, 0.875F}, {0.125F, 0.5F, 0.75F, 1}, 0},
+            {selection_measure_channels, outside, {0.125F, 0.8125F}, {0.5F, 0.5F, 0.875F, 1}, 1},
+            {selection_measure_channels, outside, {0.125F, 0.875F}, {0.5F, 0.0625F, 0.5F, 1}, 1},
+            {selection_measure_channels, outside, {0.125F, 0.875F}, {0.25F, 0.25F, 0.46875F, 0.5F}, 1},
+            {selection_measure_channels, outside, {0.125F, 0.875F}, {1, 1, 1, 0}, 0}}));
     const auto inverted = GENERATE(0U, 1U);
     const auto attached = GENERATE(false, true);
-    CAPTURE(key, levels, stored, inverted, attached);
+    CAPTURE(measure, answer, levels, stored, inverted, attached);
     with_image(1, 1, [&](const Image& image) {
         const auto matte = matte_row(image, std::views::single(stored));
-        const Mask_parameters mask{
-            .matte = attached ? std::bit_cast<metal_table_texture>(matte.gpuResourceID) : metal_table_texture{},
-            .operation = mask_operation_code_add,
+        const Selection_term mask{
+            .key =
+                {.picture = attached ? std::bit_cast<metal_table_texture>(matte.gpuResourceID) : metal_table_texture{},
+                    .measure = measure,
+                    .answer = answer,
+                    .low = levels[0],
+                    .high = levels[1],
+                    .softness = 0,
+                    .axis = {.x = 0.25F, .y = 0.25F, .z = 0.5F}},
+            .join = selection_join_add,
+            .from = 0,
+            .earlier = 0,
+            .share = 1,
             .inverted = inverted,
-            .key = key,
-            .levels = {levels[0], levels[1]},
-            .luminance = {.x = 0.25F, .y = 0.25F, .z = 0.5F}
+            .place = selection_place_canvas
         };
-        const std::array masks{Instruction<Mask_parameters>{.parameters = mask}};
+        const std::array masks{Instruction<Selection_term>{.parameters = mask}};
         const auto backdrop = attached ? image.solid({}) : matte;
         const auto actual = composite(image, backdrop, image.solid({1, 0, 0, 1}), blending_mode_code_normal, {.alpha = pixel_alpha_composition_mode_code_src, .masks = masks, .reads = {matte}});
         const float kept = inverted != 0U ? 1 - weight : weight;
         CHECK(actual.front() == std::array{kept, 0.0F, 0.0F, kept});
+    });
+}
+
+TEST_CASE("A pane of blue glass laid by its frame tints the letters under it and leaves the canvas beside it alone", "[gpu][color]") {
+    constexpr std::array page{0.5F, 0.25F, 0.125F, 1.0F};
+    constexpr std::array dye{0.25F, 0.5F, 1.0F, 1.0F};
+    with_image(4, 1, [&](const Image& image) {
+        const auto glass = image.solid({0, 0, 0, 1}, 2, 2);
+        const auto gel = image.solid(dye, 2, 2);
+        const Layer_parameters pane{
+            .ground = {},
+            .transmission = std::bit_cast<metal_table_texture>(gel.gpuResourceID),
+            .blending = scene_light,
+            .opacity = 1,
+            .alpha = pixel_alpha_composition_mode_code_src_over,
+            .terms = 0,
+            .seed = 0,
+            .placed = 1,
+            .corner = 0,
+            .frame = {.rows = {{1, 0}, {0, 1}, {-3, -0.5F}}},
+            .crop_middle = {0.5F, 0.5F},
+            .crop_size = {1, 1}
+        };
+        const auto actual = drawn(image, {layer_draw(image, pane, glass, image.solid(page, 4), {}, {gel})});
+        image.each_pixel(actual, [&](NSUInteger x, NSUInteger, const auto& pixel) {
+            CAPTURE(x);
+            const auto tint = [&](std::size_t channel) { return x < 2U ? page[channel] : page[channel] * dye[channel]; };
+            CHECK_THAT(pixel, Catch::Matchers::RangeEquals(std::array{tint(0), tint(1), tint(2), 1.0F}, test::Tolerance{1e-6}));
+        });
     });
 }
 

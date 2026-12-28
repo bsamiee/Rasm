@@ -214,31 +214,13 @@ extension Sky_sweep: ImageKernel {
 }
 
 extension Peak_key: ImageKernel {
-    public static let function = "peak_key"
+    public static let function = "imaging_peak_key"
 
     public func validate(into _: any MTLTexture) throws(RenderingError) { try RenderingError.require(stops.isFinite && within.isFinite && within >= 0, .parameters) }
 
     public func passes(
         from source: any MTLTexture, finest: any MTLTexture, fine: any MTLTexture, coarse: any MTLTexture, coarsest: any MTLTexture, brightest: any MTLTexture, into target: any MTLTexture
     ) throws(RenderingError) -> [Pass] { [try ImageGPU.pass(self, into: target, matching: [source, finest, fine, coarse, coarsest], sampling: [brightest])] }
-}
-
-extension Level_key: ImageKernel {
-    public static let function = "level_key"
-
-    public func validate(into _: any MTLTexture) throws(RenderingError) { try RenderingError.require(softness.isFinite && softness >= 0, .parameters) }
-
-    public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] { [try ImageGPU.pass(self, into: target, matching: [source])] }
-}
-
-extension Geometry_key: ImageKernel {
-    public static let function = "geometry_key"
-
-    public func validate(into _: any MTLTexture) throws(RenderingError) { try RenderingError.require(low.isFinite && high.isFinite, .parameters) }
-
-    public func passes(from source: any MTLTexture, depth: (any MTLTexture)? = nil, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        [try ImageGPU.pass(self, into: target, matching: [source, depth ?? source])]
-    }
 }
 
 // --- [SCOPES] --------------------------------------------------------------------------
