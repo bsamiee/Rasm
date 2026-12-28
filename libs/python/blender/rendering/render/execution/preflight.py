@@ -26,6 +26,7 @@ from rasm.datablocks.ids.references import node_trees
 from rasm.datablocks.rna import conditions
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import context_member, rna_definition
+from rasm.image_data.images import awaited_files
 from rasm.nodes.trees.traversal import nested
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.render.errors import RenderReason
@@ -244,7 +245,7 @@ def file_audit() -> Outcome[None]:
 
     nodes = tuple(node for tree in node_trees(bpy.data) for node in tree.nodes)
     return accumulated((
-        *(Error((fault,)) for fault in missing_data()),
+        *(Error((fault,)) for fault in missing_data(optional=awaited_files().__contains__)),
         *(absent(item, str(index)) for item in bpy.data.objects for index, slot in enumerate(item.material_slots) if slot.material is None),
         *(
             absent(node, "node_tree")

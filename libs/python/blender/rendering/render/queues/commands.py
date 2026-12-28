@@ -32,6 +32,7 @@ from rasm.blend_files.session import save_blend
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.structs import BpyStruct, context_member
 from rasm.datablocks.rna.writes import write
+from rasm.image_data.images import awaited_files
 from rasm.records.faults import accumulated, combined, Fault, Faults, Outcome, Reason, typed
 from rasm.records.fields import Identifier
 from rasm.records.files import RecordFile, Update
@@ -443,7 +444,7 @@ def pack_blend(dispatcher: Dispatcher, call: Call) -> Generator[float, None, Out
     moment = datetime.datetime.now(datetime.UTC).astimezone()
     outputs = context_member(call.context, bpy.types.Scene).bind(lambda scene: ScenePaths.path(dispatcher.addon, scene, day=moment.date()))
     target = outputs.map(lambda path: path.base / "packs" / f"{Path(bpy.data.filepath).stem}_{moment:%Y%m%d-%H%M%S}")
-    packed = yield from continued(target, pack)
+    packed = yield from continued(target, lambda path: pack(path, optional=awaited_files().__contains__))
     return packed.map(lambda held: msgspec.structs.replace(Finished.wrote((held.blend,)), skipped=held.skipped))
 
 
