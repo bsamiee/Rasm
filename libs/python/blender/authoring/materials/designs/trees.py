@@ -16,10 +16,24 @@ import numpy
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.blocks import build_id
 from rasm.datablocks.ids.ownership import OwnershipTag
-from rasm.datablocks.rna.structs import bpy_type
+from rasm.datablocks.rna.structs import bpy_type, PropertyCollection
 from rasm.materials.designs.controls import document_sizes, outline, stated
 from rasm.materials.designs.documents import distinct_names, Element, Laying, name_key, Run, Text
-from rasm.materials.designs.nodes import CONSTANT, ControlSocket, FieldSocket, GroupNode, GroupSettings, input_identifier, MeasuredTree, OutputNode, StageNode, StageSettings, SurfaceSocket, TREE
+from rasm.materials.designs.nodes import (
+    CONSTANT,
+    ControlSocket,
+    FieldSocket,
+    GroupNode,
+    GroupSettings,
+    input_identifier,
+    MaterialDesignSource,
+    MeasuredTree,
+    OutputNode,
+    StageNode,
+    StageSettings,
+    SurfaceSocket,
+    TREE,
+)
 from rasm.materials.designs.sources import draw_strokes, open_picture, picture_of, read_strokes, Receiver, WAYPOINT
 from rasm.nodes.groups.graphs import End, Graph, Link, Node
 from rasm.nodes.trees.reconciliation import reconcile_tree
@@ -36,7 +50,6 @@ from rasm.textures.materials.listing import Listing, Role, Value
 
 NAMESPACE: Final = "material_design"
 _OUTPUT: Final = "output"
-_READS: Final = "reads"
 _GAP: Final = 80.0
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -162,15 +175,15 @@ class DesignTree(MeasuredTree):
     bl_use_group_interface = False
     source: Annotated[str, bpy.props.StringProperty(name="Source", description="Where the design comes from")]
     variants: Annotated[str, bpy.props.StringProperty(options={"HIDDEN"})]
-
+    reads: Annotated[PropertyCollection[MaterialDesignSource], bpy.props.CollectionProperty(type=MaterialDesignSource, options={"HIDDEN"})]
     inputs_made: Annotated[int, bpy.props.IntProperty(description="Inputs ever offered, so that a number is never given to another field", min=0, options={"HIDDEN"})]
 
     @override
     def update(self) -> None:
         """Offers every named field as an input on the nodes that lay this design, and tells Blender what the design reads.
 
-        Blender follows the custom properties of a tree and not the pointers its nodes hold, so what those
-        point to stands on the tree too. An edit of a shared design or a painted image then counts as one of
+        Blender follows what registered properties of a tree point to and not what those of its nodes do, so
+        that stands on the tree too. An edit of a shared design or a painted image then counts as one of
         everything that shows it.
         """
         if self.library is not None:
@@ -185,10 +198,11 @@ class DesignTree(MeasuredTree):
             if node.input_number != number:
                 node.input_number = number
             taken.add(number)
-        reads = dict.fromkeys((*self.laid, *_pointed(self)))
-        held = self.get(_READS)
-        if tuple(reads) != (() if held is None else tuple(held.values())):
-            self[_READS] = {str(index): block for index, block in enumerate(reads)}
+        reads = tuple(dict.fromkeys((*self.laid, *_pointed(self))))
+        if tuple(row.item for row in self.reads) != reads:
+            self.reads.clear()
+            for block in reads:
+                self.reads.add().item = block
         self.update_tag()
         seq.iter(GroupNode.arrange)(
             node for tree in bpy.data.node_groups if isinstance(tree, DesignTree) and tree.library is None for node in tree.nodes if isinstance(node, GroupNode) and node.node_tree == self
@@ -228,7 +242,7 @@ class DesignTree(MeasuredTree):
     @property
     def sources(self) -> frozenset[bpy.types.ID]:
         """Trees, images and drawn curves the design is made of, those of the designs it lays included."""
-        return frozenset(reachable((self,), lambda block: () if not isinstance(block, DesignTree) or (held := block.get(_READS)) is None else tuple(held.values())))
+        return frozenset(reachable((self,), lambda block: tuple(row.item for row in block.reads if row.item is not None) if isinstance(block, DesignTree) else ()))
 
     def design(self, library: MaterialLibrary, receiver: Receiver | None = None, /) -> Outcome[Design]:
         """Reads the shown surface as a design, shared designs as the chains it lays.

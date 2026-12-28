@@ -11,6 +11,7 @@ from rasm.addons.addon import Addon
 from rasm.addons.registration.declarations import Declarations
 from rasm.blender_host.plugin import BlendFile
 from rasm.materials.designs.definitions import shared_definitions
+from rasm.materials.designs.materials import MaterialDesign
 from rasm.materials.designs.nodes import ControlSocket, GroupNode, StageNode
 from rasm.materials.designs.trees import DesignTree
 from rasm.testing.listings import material_library, material_listing
@@ -131,6 +132,34 @@ def test_a_shared_design_takes_back_what_a_wall_held(tree: DesignTree) -> None:
     assert dict(laid.varied) == {"Heat": 1310.0}
     settled(laid.vary({"Heat": None}))
     assert dict(laid.varied) == {}
+
+
+def test_blender_reports_what_a_worn_design_reads(tree: DesignTree, linked: Callable[[bpy.types.Mesh | bpy.types.Curve], bpy.types.Object], listing: Listing) -> None:
+    """Hear a stroke on an image inside a shared design, and an edit of that design, on the object whose wall lays it."""
+    wall, image = settled(DesignTree.new("North Wall", 1.0)), bpy.data.images.new("Damage", 8, 8)
+    mask = tree.add("field_picture")
+    next(iter(mask.pictures)).image = image
+    stage, path = measured(listing)
+    settled(tree.follow(tree.add(stage.name), path, mask))
+    wall.lay(tree)
+    mesh = bpy.data.meshes.new("Wall")
+    mesh.from_pydata(((0, 0, 0), (1, 0, 0), (1, 1, 0)), (), ((0, 1, 2),))
+    settled(MaterialDesign.place(bpy.context, linked(mesh), wall))
+    assert wall.sources == {wall, tree, image}
+    heard = set[str]()
+
+    def listen(_scene: bpy.types.Scene, graph: bpy.types.Depsgraph) -> None:
+        heard.update(update.id.original.name for update in graph.updates if update.id is not None)
+
+    bpy.context.view_layer.update()
+    bpy.app.handlers.depsgraph_update_post.append(listen)
+    try:
+        image.update_tag()
+        tree.update_tag()
+        bpy.context.view_layer.update()
+    finally:
+        bpy.app.handlers.depsgraph_update_post.remove(listen)
+    assert {image.name, tree.name} <= heard
 
 
 def test_no_design_lays_one_that_lays_it(tree: DesignTree) -> None:

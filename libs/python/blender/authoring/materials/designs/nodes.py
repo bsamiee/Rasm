@@ -109,6 +109,12 @@ class MaterialDesignList(bpy.types.PropertyGroup):
     ]
 
 
+class MaterialDesignSource(bpy.types.PropertyGroup):
+    """Shared design, image or drawn curve that a tree reads."""
+
+    item: Annotated[bpy.types.ID | None, bpy.props.PointerProperty(type=bpy.types.ID)]
+
+
 class MaterialDesignPicture(bpy.types.PropertyGroup):
     """Picture of a stage: a Blender image, or an attribute painted on the mesh."""
 
