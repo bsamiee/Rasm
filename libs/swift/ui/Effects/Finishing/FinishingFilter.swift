@@ -87,7 +87,8 @@ extension FinishingEffect {
                     shutter: metal_shutter(exposure: shutter, interval: 1, opening: max(0, opening), closing: max(0, closing), phase: phase, readout: readout),
                     reach: min(maximumRadius, Float(max(width, height))), taps: UInt32(taps), tile: UInt32(side), frame: frame))
             let group = MTLSize(width: Int(reprojection_tile_lanes), height: 1, depth: 1)
-            return try velocity.passes(from: depth.texture, into: motion.velocity) + [
+            return try [
+                .plan(Frame_history.live.plan(seeing: velocity, reading: [.depth: depth.texture], writing: [.motion: motion.velocity])),
                 depth.pass("camera_motion_maximum", textures: [motion.maxima, motion.velocity, depth.texture], buffers: [.value(blur)], grid: .threadgroups(tiles, threadsPerThreadgroup: group)),
                 depth.pass("camera_motion_blur", textures: [destination, source, motion.velocity, motion.maxima, depth.texture], buffers: [.value(blur)])
             ]
