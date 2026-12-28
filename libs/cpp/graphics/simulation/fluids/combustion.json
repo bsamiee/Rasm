@@ -1,0 +1,59 @@
+{
+    "simulation_fuel": {
+        "gas": {
+            "synonyms": ["methane", "natural gas", "blue flame"],
+            "source": "Ignition at 580 C from https://www.engineeringtoolbox.com/fuels-ignition-temperatures-d_171.html. Heat, oxygen and weight follow from the formula CH4. The rates and the soot are estimates",
+            "heat": 5.0e7,
+            "heat_capacity": 1200.0,
+            "oxygen": 4.0,
+            "ignition": 853.0,
+            "activation": 9000.0,
+            "rate": 200.0,
+            "soot_yield": 0.0,
+            "soot_growth": 0.0,
+            "soot_burning": 60.0,
+            "gas_absorption": 0.5,
+            "mixing": 1.0,
+            "weight": 0.55
+        },
+        "wax": {
+            "base": "gas",
+            "synonyms": ["candle", "paraffin"],
+            "source": "43.1 MJ/kg from https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=101159. Oxygen follows from C25H52. Ignition is that of kerosene, 210 C. The weight is that of wax vapor broken down on the wick, an estimate, as are the rates and the soot",
+            "heat": 4.31e7,
+            "oxygen": 3.45,
+            "ignition": 483.0,
+            "soot_yield": 0.06,
+            "soot_growth": 60.0,
+            "weight": 2.0
+        },
+        "wood": {
+            "base": "gas",
+            "synonyms": ["logs", "timber", "campfire", "hearth"],
+            "source": "12.4 MJ/kg for red oak after Tewarson, by https://github.com/Assistance-Systems/fluidcraft/blob/main/docs/models/fire.md. Ignition at 300 C from https://www.engineeringtoolbox.com/fuels-ignition-temperatures-d_171.html. The rest are estimates for the gas that leaves hot wood",
+            "heat": 1.24e7,
+            "oxygen": 1.3,
+            "ignition": 573.0,
+            "soot_yield": 0.05,
+            "soot_growth": 40.0,
+            "weight": 1.0
+        },
+        "alcohol": {
+            "base": "gas",
+            "synonyms": ["ethanol", "spirit lamp"],
+            "source": "25.6 MJ/kg from the SFPE Handbook, by https://groups.google.com/g/fds-smv/c/5yEgiiCEYiQ. Ignition at 363 C from https://www.engineeringtoolbox.com/fuels-ignition-temperatures-d_171.html. Oxygen and weight follow from C2H5OH",
+            "heat": 2.56e7,
+            "oxygen": 2.08,
+            "ignition": 636.0,
+            "soot_yield": 0.008,
+            "soot_growth": 20.0,
+            "weight": 1.59
+        },
+        "hydrogen": { "base": "gas", "source": "Ignition at 500 C from https://www.engineeringtoolbox.com/fuels-ignition-temperatures-d_171.html. Heat, oxygen and weight follow from H2", "heat": 1.2e8, "heat_capacity": 1500.0, "oxygen": 7.94, "ignition": 773.0, "weight": 0.07 },
+        "sodium": { "base": "alcohol", "source": "Alcohol with a salt in it, whose color is the light's" },
+        "calcium": { "base": "alcohol", "source": "Alcohol with a salt in it, whose color is the light's" },
+        "strontium": { "base": "alcohol", "source": "Alcohol with a salt in it, whose color is the light's" },
+        "barium": { "base": "alcohol", "source": "Alcohol with a salt in it, whose color is the light's" },
+        "copper": { "base": "alcohol", "source": "Alcohol with a salt in it, whose color is the light's" }
+    }
+}

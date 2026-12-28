@@ -75,7 +75,7 @@ struct Wave_field {
     }
 
     auto absorbed(const float width) const -> metal::float2x3 {
-        const float3 point = grid.center(cell);
+        const float3 point = (float3(cell) + 0.5F) * grid.spacing;
         const auto taken = [&](const float3 distance, const bool3 open) {
             const float3 within = metal::select(float3(0.0F), metal::saturate(1.0F - distance / width), open);
             return 3.0F / width * within * within;

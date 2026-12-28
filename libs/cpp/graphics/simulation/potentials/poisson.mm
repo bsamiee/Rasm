@@ -52,7 +52,7 @@ auto Multigrid::cycled(std::size_t level, bool guessed) const -> std::vector<Pas
             .arguments = {{.slot = 0U, .value = bytes(solve)}},
             .group = lanes,
             .weight = static_cast<double>(solve.sweeps * count_of(cells)) / static_cast<double>(lanes.width),
-            .partition = scheduling::Collective{}
+            .cut = scheduling_axis_flags_none
         }};
     };
     const auto descend = [&] {

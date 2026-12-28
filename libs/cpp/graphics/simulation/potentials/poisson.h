@@ -33,5 +33,5 @@ typedef struct pressure_bottom_solve {
 } pressure_bottom_solve;
 
 static_assert(pressure_bottom_cells % pressure_bottom_lanes == 0);
-static_assert(sizeof(pressure_sweep) == 40U && alignof(pressure_sweep) == 4U);
-static_assert(sizeof(pressure_bottom_solve) == 44U && alignof(pressure_bottom_solve) == 4U);
+static_assert(sizeof(pressure_sweep) == 52U && alignof(pressure_sweep) == 4U);
+static_assert(sizeof(pressure_bottom_solve) == 56U && alignof(pressure_bottom_solve) == 4U);
