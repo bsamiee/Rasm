@@ -1,7 +1,7 @@
 """One view for each camera: its own grade and renders over the scene all of them share."""
 
 from functools import partial
-from typing import Annotated, Final, override
+from typing import Annotated, Final
 
 import bpy
 from expression import Ok, Option, option, Some
@@ -23,7 +23,8 @@ from rasm.addons.registration.declarations import Declarations
 from rasm.addons.screens.areas import EditorArea
 from rasm.addons.screens.image_editor import image_editors
 from rasm.compositing.shared_effects import EffectCopy, SharedEffects
-from rasm.datablocks.rna.conditions import Condition
+from rasm.datablocks.rna.conditions import Count
+from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import BpyStruct, context_member
 from rasm.datablocks.rna.writes import write
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
@@ -41,6 +42,7 @@ from .render import queue
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
+HAS_VIEWS: Final = Count(collection=Descriptor(root=bpy.types.BlendData, prop=bpy.types.BlendData.bl_rna.properties["scenes"]), least=2)
 effects: Final = SharedEffects(editor=effect_chain.stack_editor)
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -56,19 +58,6 @@ class ViewStep(bpy.types.PropertyGroup):
     """Views to move by."""
 
     offset: Annotated[int, bpy.props.IntProperty(name="Offset", description="Views forward, or backward below zero", default=1)]
-
-
-class HasViews(Condition, frozen=True, kw_only=True):
-    """Holds once there is more than one view to choose from."""
-
-    @override
-    def holds(self, context: bpy.types.Context, item: BpyStruct | None = None) -> bool:
-        return len(bpy.data.scenes) > 1
-
-    @property
-    @override
-    def message(self) -> str:
-        return "a second view"
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -238,7 +227,7 @@ views: Final = Panel(
                 where=lambda addon, context, _ui, scenes: listed(addon, context).map(lambda shown: map(frozenset(shown).__contains__, scenes)),
                 rows=4,
             ),
-            visible=HasViews(),
+            visible=HAS_VIEWS,
         ),
         *queue.items,
     ),

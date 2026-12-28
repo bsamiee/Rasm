@@ -6,14 +6,13 @@ from typing import Annotated, ClassVar
 
 from bl_ui.space_view3d import VIEW3D_MT_light_add
 import bpy
-from expression import NOTHING, Option
+from expression import NOTHING, Ok, Option
 from mathutils import Color
 import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button
 from rasm.addons.layout.forms import Form
-from rasm.addons.layout.properties import DataPath
 from rasm.addons.menus import Append
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished
@@ -31,6 +30,7 @@ from rasm.datablocks.rna.structs import bpy_type, context_member
 from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.lights.emitters import TEMPERATURE, tinted, write_panel
+from rasm.lights.panels.lists import active_item
 from rasm.nodes.expressions.values import Expr
 from rasm.records.faults import combined, Outcome
 from rasm.records.history import Retention
@@ -72,8 +72,13 @@ class MeshLights(msgspec.Struct, frozen=True, kw_only=True):
 
     @property
     def panel(self) -> Panel:
-        """Settings of the active mesh light."""
-        return Panel(key="mesh_light", items=(Form(MeshLights.attachment, host=DataPath(bpy.types.LayerObjects, "active"), retention=self.retention),), default_closed=True)
+        """Settings of the active mesh light, hidden while another object is active."""
+        return Panel(
+            key="mesh_light",
+            data=lambda addon: Ok(lambda context, _data: tuple(active_item(addon, context).filter(lambda item: self.light.tag(addon.manifest.id, item).is_some()).to_list())),
+            items=(Form(MeshLights.attachment, retention=self.retention),),
+            default_closed=True,
+        )
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
