@@ -302,13 +302,13 @@ internal sealed class ChartDrawing {
         Vector2 at = _plane.Constrained(raw);
         return new View.Layers(
             new View.Plotted(_plane, Covering(_plane.Dimensions.Filter(held => _plane is PlotPlane.Track or PlotPlane.Polar || held.Along == PhysicalAxis.Horizontal)
-                .Map(held => Line(held.Along, held.Along.Of(at))))).Grown(),
+                .Map<View>(held => Line(held.Along, held.Along.Of(at))))).Grown(),
             new View.Flex(PhysicalAxis.Vertical, new View.Flex(PhysicalAxis.Vertical, rows.Map(static row => (View)new View.Flex(PhysicalAxis.Horizontal,
                 new View.Text(row.Name) { Role = TypeRole.Label },
                 new View.Text(row.Value) { Role = TypeRole.Value }) { Baseline = Baseline.Cap })) { Style = StyleRole.Readout }) { Align = _plane.ReadoutAlign(at) }.Grown()).Grown();
     }
 
-    private static View Line(PhysicalAxis along, float at) => new View.Mark(Figure.Grid.At(along, at)) { Inspect = false, Style = StyleRole.Crosshair };
+    private static View.Mark Line(PhysicalAxis along, float at) => new View.Mark(Figure.Grid.At(along, at)) { Inspect = false, Style = StyleRole.Crosshair };
 
     // --- [MEASURING]
 
@@ -346,10 +346,14 @@ internal sealed class ChartDrawing {
     // --- [PANELS]
 
     private Seq<View> Panels(BuildContext context, Option<Nearest> cursor) {
+        Seq<View> choices = _navigation.Filter(_ => !_chart.Saved.IsEmpty).Map<View>(navigation => new ChoiceField<PlotPlane>(navigation.Plane) {
+            Offered = _chart.Saved.Map(static saved => saved.Plane),
+            Face = plane => new Item<PlotPlane>(_chart.Saved.Find(saved => saved.Plane == plane).Map(static saved => saved.Name).IfNone(() => plane.Spoken(plane.Center, _format))),
+        }).ToSeq();
         Seq<(UnitPoint At, View View)> legend = (from at in _chart.Legend from view in Listing select (At: at, View: view)).ToSeq();
         Seq<(UnitPoint At, View View)> held = (from at in _chart.Zooms from navigation in _navigation select (At: at, View: navigation.Zooms)).ToSeq()
             + _chart.Controls
-            + (Saved.ToSeq() + (_shown.Choose(static layer => layer.Placed.Match(
+            + (choices + (_shown.Choose(static layer => layer.Placed.Match(
                         Succ: _ => layer.Series.Marks is Content<Marks>.Pending pending ? Some<View>(new ProgressIndicator(pending.Work.IfNone(new Progress.Waiting()))) : None,
                         Fail: static error => Some(Chart.Refused(error))))
                     + (_shown.ForAll(static layer => layer.Series.Marks is Content<Marks>.Empty)
@@ -384,12 +388,6 @@ internal sealed class ChartDrawing {
         }
     }
 
-    private Option<View> Saved
-        => _navigation.Filter(_ => !_chart.Saved.IsEmpty).Map<View>(navigation => new ChoiceField<PlotPlane>(navigation.Plane) {
-            Offered = _chart.Saved.Map(static saved => saved.Plane),
-            Face = plane => new Item<PlotPlane>(_chart.Saved.Find(saved => saved.Plane == plane).Map(static saved => saved.Name).IfNone(() => plane.Spoken(plane.Center, _format))),
-        });
-
     // --- [OVERVIEW]
 
     private View Overview(BuildContext context, Interaction.Navigate navigation, Option<Nearest> cursor)
@@ -397,7 +395,7 @@ internal sealed class ChartDrawing {
             Style = mark.Style with { Rules = mark.Figure is Figure.Points ? s_points : StyleSheet.Empty },
         })))) { Key = layer.Series.Key, Style = ElementStyle.None with { Opacity = layer.Series.Opacity, States = layer.Series.Marks.States } }.Grown())
             + Ranged(_rest).Map(Spanned).ToSeq()
-            + cursor.Bind(static held => held.Position).ToSeq().Bind(at => _rest.Dimensions.Map(dimension => Line(dimension.Along, dimension.Along.Of(at))))
+            + cursor.Bind(static held => held.Position).ToSeq().Bind(at => _rest.Dimensions.Map<View>(dimension => Line(dimension.Along, dimension.Along.Of(at))))
             + Scrubber.Needle(_chart.Playhead, Primary(_rest).Along)) with {
             Style = new(StyleRole.Well) { Rules = Rules },
             Accessibility = new() {
