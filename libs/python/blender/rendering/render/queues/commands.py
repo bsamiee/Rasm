@@ -31,7 +31,6 @@ from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.structs import BpyStruct, context_member
 from rasm.image_data.images import awaited_files
 from rasm.records.faults import accumulated, combined, Fault, Faults, Outcome, present, Reason, typed
-from rasm.records.fields import Identifier
 from rasm.records.files import Update
 from rasm.records.progress import continued
 from rasm.render.capture.results import RENDERS
@@ -41,7 +40,7 @@ from rasm.render.files.controls import FileOutputs
 from rasm.render.paths.templates import ScenePaths
 from rasm.render.queues.jobs import captured_queue
 from rasm.render.queues.plans import changed_scopes, JobScope, Plan, plan_scenes, QueueScope, ranged, scene_of, usual_frames
-from rasm.render.queues.preferences import post_test_notice, QUEUE_PREFERENCES, QueuePreferences
+from rasm.render.queues.preferences import QUEUE_PREFERENCES, QueuePreferences
 from rasm.render.queues.sent import PrepareArguments, QUEUES, RunCommand, SentQueue
 from rasm.render.queues.temporal import FollowUp
 from rasm.render.queues.worker import FrameDelivery, open_batch, RenderFrames
@@ -233,14 +232,7 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
     temporal: FollowUp | None = None
     planning: Callable[[Addon, Plan], Outcome[Plan]] | None = None
     preparing: Callable[[Addon, Plan], Outcome[Plan]] | None = None
-    key: ClassVar[Identifier] = QUEUE_PREFERENCES.key
     preference: ClassVar[Attachment[QueuePreferences]] = QUEUE_PREFERENCES
-    resume: ClassVar[Operator[QueueChoice]] = resume_queue
-    stop: ClassVar[Operator[QueueChoice]] = stop_queue
-    open_log: ClassVar[Operator[QueueChoice]] = open_queue_log
-    keep_on: ClassVar[Operator[QueueChoice]] = cancel_shutdown
-    pack: ClassVar[Operator] = pack_blend
-    test_notice: ClassVar[Operator] = post_test_notice
 
     # --- [SENDING]
 
@@ -369,7 +361,7 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
         timeout, queues = QUEUES[addon].timeout, self.runs(addon)
         finished = tuple(held for held in queues if held.status(timeout) is Status.SUCCEEDED)
         for held in (held for held in queues if held not in finished):
-            fitting = (*((self.stop,) if held.pending(timeout) else ()), *((self.resume,) if held.resumable(timeout) else ()), *((self.open_log,) if held.file is not None else ()))
+            fitting = (*((stop_queue,) if held.pending(timeout) else ()), *((resume_queue,) if held.resumable(timeout) else ()), *((open_queue_log,) if held.file is not None else ()))
             text, done = held.described(timeout)
             row = layout.row(align=True)
             row.progress(text=text, translate=False, factor=done)
@@ -380,14 +372,14 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
         for held in finished:
             row = layout.row(align=True)
             row.label(text=f"{held.title} · {held.plan.moment.astimezone():%d %b %H:%M}", translate=False, icon=ICONS[Status.SUCCEEDED])
-            Button(OperatorCall(self.open_log, {"queue": held.folder.key}), text="").draw(row, context, addon)
+            Button(OperatorCall(open_queue_log, {"queue": held.folder.key}), text="").draw(row, context, addon)
 
     @property
     def panel(self) -> Panel:
         """Panel that sends a queue and lists every one sent, each with the commands that fit it."""
         return Panel(
-            key=self.key,
-            items=(Button(self.send), Layout(self.draw_progress, prerequisites=(self,)), Layout.row(*(Button(command, text="") for command in (self.keep_on, self.pack)), align=True)),
+            key=QUEUE_PREFERENCES.key,
+            items=(Button(self.send), Layout(self.draw_progress, prerequisites=(self,)), Layout.row(*(Button(command, text="") for command in (cancel_shutdown, pack_blend)), align=True)),
             default_closed=True,
         )
 
@@ -400,9 +392,9 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
 
     def declarations(self, addon: Addon) -> Declarations:
         """Registers the commands, and reads the queues of each file as it opens."""
-        return (*self.cli(addon), self.send, self.resume, self.stop, self.open_log, self.keep_on, self.pack, Startup(QUEUES[addon].follow))
+        return (*self.cli(addon), self.send, resume_queue, stop_queue, open_queue_log, cancel_shutdown, pack_blend, Startup(QUEUES[addon].follow))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["QueueRun"]
+__all__ = ["QueueRun", "cancel_shutdown", "open_queue_log", "pack_blend", "resume_queue", "stop_queue"]

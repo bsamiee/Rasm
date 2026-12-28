@@ -142,4 +142,4 @@ QUEUE_PREFERENCES: Final = Attachment(key="render_queue", form=QueuePreferences,
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ()
+__all__ = ["post_test_notice"]
