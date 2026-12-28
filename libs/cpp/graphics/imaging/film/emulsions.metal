@@ -12,6 +12,7 @@
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr metal::sampler linear_clamp(metal::coord::pixel, metal::filter::linear, metal::address::clamp_to_edge);
+constexpr metal::sampler level_clamp(metal::coord::normalized, metal::filter::linear, metal::mip_filter::nearest, metal::address::clamp_to_edge);
 constexpr constant float gray_card = 0.18F;
 constexpr constant float points_per_stop = 12.0F;
 
@@ -245,7 +246,7 @@ struct Film_pipeline {
         const metal::float2x3 bare = Film_quadrature::integrate(metal::float2x3(0.0F), [&](const uint sample) {
             const float at = Film_quadrature::wavelength(sample);
             const float3 light = Film_quadrature::observer(at) * given(at);
-            return metal::float2x3(light, light * film.passed(float4(spectral_value(film.stock->base, at))).x);
+            return metal::float2x3(light, light * film.passed(float4(spectral_value(film.stock->support.density, at))).x);
         });
         const metal::float3x3 entering = cones * transform(settings->working.to_xyz);
         const metal::float3x3 leaving = transform(settings->working.from_xyz) * returned;
@@ -279,7 +280,7 @@ struct Film_pipeline {
         const auto chosen = [&](const film_stock_code code) { return code == film_stock_code_none ? film.stock : film_stock(code, film.stock); };
         const Film_curve backed{chosen(stage.halation), film.process};
         const Film_crystals crystals = Film_crystals::of({chosen(stage.crystals), with<&Film_process::image>(film.process, film.image())});
-        const Film_support support = backed.stock->support;
+        const constant Film_support& support = backed.stock->support;
         const float area = stage.crystal_size * stage.crystal_size;
         const float4 ceiling = film.ceiling();
         const metal::float4x4 lost = film.released();
@@ -503,10 +504,12 @@ template <uint Count, typename Value, typename Make>
         const float radius = 2.0F * support.x * metal::sqrt(squared / (1.0F - squared)) / frame.pixel;
         return packed_float3(float3(point.around(radius), dielectric_fresnel(metal::sqrt(1.0F - squared), 1.0F, support.y)));
     });
+    const uint coarsest = light.get_num_mip_levels() - 1U;
+    const float2 extent = float2(texture_extent(light, coarsest));
     const float2 place = shading::sample_position(at);
     const metal::float2x4 sum = fold(Steps<rays>(), metal::float2x4(0.0F), [&](const uint ray, const metal::float2x4 held) {
         const float3 path = paths[ray];
-        return held + metal::float2x4(path.z * light.sample(linear_clamp, place + path.xy), float4(path.z));
+        return held + metal::float2x4(path.z * light.sample(level_clamp, (place + path.xy) / extent, metal::level(float(coarsest))), float4(path.z));
     });
     output.write(sum[0] / sum[1], at);
 }
