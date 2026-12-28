@@ -37,9 +37,8 @@ public sealed record QueuedJob(WorkId Id, Guid Submission, string Program, int V
     public Option<Instant> Starts { get; init; }
     public Option<Instant> Finishes { get; init; }
     public Option<NodaTime.Duration> Left { get; init; }
-
-    internal required EncodedBytes Work { get; init; }
-    internal Option<EncodedBytes> Kept { get; init; }
+    public required EncodedBytes Work { get; init; }
+    public Option<EncodedBytes> Kept { get; init; }
 
     public bool Ended => State is JobState.Finished or JobState.Failed or JobState.Cancelled;
 

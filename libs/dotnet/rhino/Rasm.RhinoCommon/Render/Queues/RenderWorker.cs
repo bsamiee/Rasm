@@ -34,7 +34,7 @@ public sealed record RenderWorker(RenderQueue Queue, Seq<RenderWork> Works) {
     public NodaTime.Duration Interval { get; init; } = NodaTime.Duration.FromSeconds(3);
     public NodaTime.Duration Silence { get; init; } = NodaTime.Duration.FromSeconds(30);
     [Range(0, int.MaxValue)] public int Lead { get; init; }
-    public bool Stays { get; init; }
+    public IO<bool> Stays { get; init; } = IO.pure(value: false);
     public Func<FilePath, DocumentSource> Open { get; init; } = static path => new DocumentSource.Window(path) { Close = OperatingSystem.IsMacOS() };
     public Func<QueueEvent, IO<Unit>> Report { get; init; } = static _ => unitIO;
 
@@ -74,11 +74,12 @@ public sealed record RenderWorker(RenderQueue Queue, Seq<RenderWork> Works) {
     private IO<(Step Step, HashSet<WorkId> Passed)> Taken(Store store, WorkerId worker, OpenModel models, HashSet<WorkId> passed)
         => from now in Queue.Now
            from open in store.Run(Work.Inspect(Queue.Name, new WorkFilter(Statuses: [WorkStatus.Ready, WorkStatus.Leased])))
+           from stays in Stays
            let due = toSeq(open.Filter(row => row.VisibleAt <= now).OrderByDescending(static row => row.Priority).ThenBy(static row => row.VisibleAt).ThenBy(static row => row.Id))
            let first = due.Head.Filter(row => !Partitions.Contains(row.Partition) && !passed.Contains(row.Id))
            from step in (first.IsSome, due.Find(row => Partitions.Contains(row.Partition))) switch {
                (false, { IsSome: true } own) => own.Traverse(row => Claimed(store, worker, models, passed, row.Partition)).As().Map(static step => step.IfNone(Step.Waiting)),
-               _ => IO.pure(Stays || open.Exists(row => Partitions.Contains(row.Partition)) ? Step.Waiting : Step.Over),
+               _ => IO.pure(stays || open.Exists(row => Partitions.Contains(row.Partition)) ? Step.Waiting : Step.Over),
            }
            select (step, first.Fold(passed, static (held, row) => held.TryAdd(row.Id)));
 

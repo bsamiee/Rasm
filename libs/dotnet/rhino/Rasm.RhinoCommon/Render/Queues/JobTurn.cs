@@ -15,7 +15,7 @@ namespace Rasm.RhinoCommon.Render.Queues;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record RunningJob(WorkId Id, bool Paused, Option<RhinoDoc> Document, Option<RenderSession> Session);
+public sealed record RunningJob(QueuedJob Job, bool Paused, Option<RhinoDoc> Document, Option<RenderSession> Session);
 
 internal sealed class JobTurn(RenderWorker worker, Store store, Lease<JsonElement, JsonElement> lease, JobRecord record, Option<JobCheckpoint> opening, RenderWork work,
     WorkerId owner, HashSet<WorkId> passed) : IDisposable {
@@ -47,7 +47,7 @@ internal sealed class JobTurn(RenderWorker worker, Store store, Lease<JsonElemen
     internal static IO<Seq<RunningJob>> All
         => s_running.ValueIO.Bind(static running => toSeq(running.Values).MapM(static turn =>
             from session in turn.Rendering
-            select new RunningJob(turn.Job.Id, turn.Paused, turn._document.Value, session)));
+            select new RunningJob(turn.Job, turn.Paused, turn._document.Value, session)));
 
     internal static IO<bool> Control(WorkId id, SessionControl control)
         => s_running.ValueIO.Bind(running => running.Find(id).Traverse(turn => control switch {

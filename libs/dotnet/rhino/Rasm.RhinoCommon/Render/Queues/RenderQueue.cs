@@ -63,7 +63,8 @@ public sealed record RenderQueue(StoreAddress Address, FolderPath Folder, IO<Ins
            let ordered = requests.Map(static (request, index) => request with { Delay = Some(request.Delay.IfNone(NodaTime.Duration.Zero) + NodaTime.Duration.FromTicks(10L * index)) })
            from records in IO.lift(ordered.Traverse(request => work.Work.Encode(request.Work).Map(encoded => (Request: request, Record: Encoded(
                new JobRecord(submission, work.Name, work.Version, request.Title, request.Frames, request.Weight, doc.RuntimeSerialNumber, author, encoded) { Source = source })))).As())
-           from written in FilePublication.WritePath(model, path => doc.Write(new DocumentFile(path, ModelFormat.Default)).Map(unit), FileWriteMode.CreateNew, suffix: Some(s_model))
+           from folder in IO.lift(() => Directory.CreateDirectory(model.Folder.To()))
+           from written in doc.Write([new DocumentFile(model, ModelFormat.Default)], FileWriteMode.CreateNew)
            from outcomes in Use(store => Enqueued(store, RenderWork.Partition(work.Name, work.Version), records))
                .Ensuring(result => unless(result.Exists(static rows => rows.Exists(static row => row is WriteOutcome<WorkId>.Created)), IO.lift(() => File.Delete(model.To()))).As())
            select outcomes.Map(static row => row.Value).Strict();
@@ -85,8 +86,8 @@ public sealed record RenderQueue(StoreAddress Address, FolderPath Folder, IO<Ins
 
     public HostEvent<Unit> Changed(NodaTime.Duration interval)
         => new(Name, deliver => Scopes.Attached(
-            from watch in Scopes.Acquired(IO.lift(() => new FileSystemWatcher(Directory.CreateDirectory(Folder.To()).FullName) {
-                IncludeSubdirectories = true,
+            from jobs in IO.lift(() => NamePart.From(Name).Bind(name => Folder.Subfolder([name])).Map(static folder => Directory.CreateDirectory(folder.To())))
+            from watch in Scopes.Acquired(IO.lift(() => new FileSystemWatcher(jobs.FullName) {
                 NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size,
             }), static watcher => IO.lift(watcher.Dispose))
             let files = HostEvent.Of<FileSystemEventArgs>(handler => watch.Changed += handler.Invoke, handler => watch.Changed -= handler.Invoke)
@@ -95,8 +96,19 @@ public sealed record RenderQueue(StoreAddress Address, FolderPath Folder, IO<Ins
             let moved = HostEvent.Of<RenamedEventArgs>(handler => watch.Renamed += handler.Invoke, handler => watch.Renamed -= handler.Invoke)
             from subscribed in (files.Signal() + moved.Signal()).PerTurn().Subscribe(_ => deliver(unit))
             from enabled in IO.lift(() => ignore(watch.EnableRaisingEvents = true))
-            from polled in Scopes.Forked((IO.yieldFor(interval.ToTimeSpan()) >> IO.lift(() => deliver(unit))).Repeat())
+            from seen in IO.lift(static () => Atom((Files: Seq<(string Name, DateTime Written, long Length)>(), Open: true)))
+            from polled in Scopes.Forked((IO.yieldFor(interval.ToTimeSpan()) >> Moved(jobs, seen).Bind(moving => when(moving, IO.lift(() => deliver(unit))).As())).Repeat())
             select unit));
+
+    private IO<bool> Moved(DirectoryInfo jobs, Atom<(Seq<(string Name, DateTime Written, long Length)> Files, bool Open)> seen)
+        => (from prior in seen.ValueIO
+            from files in IO.liftAsync(env => Task.Run(() => toSeq(jobs.EnumerateFiles().OrderBy(static file => file.Name, StringComparer.Ordinal)
+                .Select(static file => (file.Name, file.LastWriteTimeUtc, file.Length))).Strict(), env.Token))
+            from open in files == prior.Files ? IO.pure(prior.Open)
+                : Use(store => store.Run(Work.Inspect(Name, new WorkFilter(Statuses: [WorkStatus.Ready, WorkStatus.Leased])))).Map(static rows => !rows.IsEmpty)
+            from kept in seen.SwapIO(_ => (files, open))
+            select open || files != prior.Files)
+            | @catch(static error => error.HasException<IOException>(), static _ => IO.pure(value: false));
 
     // --- [CONTROL]
 
