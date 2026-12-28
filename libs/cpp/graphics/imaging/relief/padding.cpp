@@ -6,7 +6,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <limits>
 #include <optional>
 #include <ranges>
 #include <utility>
@@ -23,6 +22,9 @@
 using graphics::imaging::Nearest_sites;
 using graphics::scheduling::buffer;
 using graphics::scheduling::each_row;
+using graphics::scheduling::every;
+using graphics::scheduling::greatest_finite;
+using graphics::scheduling::least_normal;
 using graphics::scheduling::Plan;
 using graphics::scheduling::plane;
 using graphics::scheduling::Record;
@@ -86,14 +88,13 @@ auto accepted(const imaging_padding& asked, const scheduling_request& request) -
     const auto whole = laid_out(asked, request);
     const auto scaled = [](const imaging_carried_lane& lane, std::uint32_t row) static {
         const double scale = reads_scale(lane.turn) ? std::abs(double{lane.scale}) : 1.0;
-        return within("lanes.scale", scale, double{std::numeric_limits<float>::min()}, double{std::numeric_limits<float>::max()}, row);
+        return within("lanes.scale", scale, least_normal, greatest_finite, row);
     };
     return within("width", whole.extent[0], std::max(request.width, 1U), longest)
         .and_then([&] { return within("height", whole.extent[1], std::max(request.height, 1U), longest); })
         .and_then([&] { return within("first.x", asked.first.x, 0.0, whole.extent[0] - request.width); })
         .and_then([&] { return within("first.y", asked.first.y, 0.0, whole.extent[1] - request.height); })
-        .and_then([&] { return within("channel", asked.channel, 0.0, 3.0); })
-        .and_then([&] { return within("reach", asked.reach, 0.0, relief_side); })
+        .and_then([&] { return every(within("channel", asked.channel, 0.0, 3.0), within("reach", asked.reach, 0.0, relief_side)); })
         .and_then([&] { return each_row(asked.lanes, scaled); });
 }
 
@@ -135,8 +136,7 @@ auto padded(const imaging_padding& asked, const scheduling_request& request) -> 
                          })};
     };
     const auto here = side(imaging_padding_role_mask, imaging_padding_role_planes);
-    const auto outputs =
-        each_plane([&](std::uint32_t index) { return wanted(index) ? plan.result(imaging_padding_role_padded + index, plane(scheduling_format_any, request.width, request.height)) : Resource::none; });
+    const auto outputs = each_plane([&](std::uint32_t index) { return wanted(index) ? plan.result(imaging_padding_role_padded + index, plan.picture(scheduling_format_any)) : Resource::none; });
 
     // --- [NEAREST]
 

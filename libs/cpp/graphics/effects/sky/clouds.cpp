@@ -27,6 +27,9 @@ namespace {
 
 using scheduling::as_role;
 using scheduling::each_row;
+using scheduling::every;
+using scheduling::greatest_finite;
+using scheduling::least_normal;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
@@ -35,7 +38,6 @@ using scheduling::within;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr auto unbounded = std::numeric_limits<double>::max();
 constexpr auto phase_angles = 2048U;
 constexpr auto halo_cells = 1024U;
 constexpr auto rays_across = 4096U;
@@ -50,21 +52,22 @@ auto drawable(const effect_cloud_deck& deck, std::uint32_t row) -> std::expected
     const auto spaced = [&]() -> std::expected<void, scheduling_refusal> {
         switch (deck.body) {
         case effect_cloud_body_updrafts:
-            return within("decks.updrafts.spacing", deck.updrafts.spacing, 1.0, unbounded, row);
+            return within("decks.updrafts.spacing", deck.updrafts.spacing, 1.0, greatest_finite, row);
         case effect_cloud_body_sheet:
-            return within("decks.sheet.cell", deck.sheet.cell, 1.0, unbounded, row);
+            return within("decks.sheet.cell", deck.sheet.cell, 1.0, greatest_finite, row);
         case effect_cloud_body_streaks:
-            return within("decks.streaks.spacing", deck.streaks.spacing, 1.0, unbounded, row);
+            return within("decks.streaks.spacing", deck.streaks.spacing, 1.0, greatest_finite, row);
         case effect_cloud_body_volume:
-            return within("decks.volume.upper", deck.volume.upper.y - deck.volume.lower.y, std::numeric_limits<float>::min(), unbounded, row);
+            return within("decks.volume.upper", deck.volume.upper.y - deck.volume.lower.y, least_normal, greatest_finite, row);
         case effect_cloud_body_noise:
-            return within("decks.noise.scale", deck.noise.scale, 1.0, unbounded, row);
+            return within("decks.noise.scale", deck.noise.scale, 1.0, greatest_finite, row);
         }
     };
-    return spaced()
-        .and_then([&] { return within("decks.matter.diameter", deck.matter.diameter, 0.5e-6, 5.0e-3, row); })
-        .and_then([&] { return within("decks.matter.crystal", deck.matter.crystal, 1.0e-6, 1.0, row); })
-        .and_then([&] { return within("decks.edge.interface", deck.edge.interface, std::numeric_limits<float>::min(), unbounded, row); });
+    return spaced().and_then([&] {
+        return every(within("decks.matter.diameter", deck.matter.diameter, 0.5e-6, 5.0e-3, row),
+            within("decks.matter.crystal", deck.matter.crystal, 1.0e-6, 1.0, row),
+            within("decks.edge.interface", deck.edge.interface, least_normal, greatest_finite, row));
+    });
 }
 
 // --- [PHASES]
@@ -160,13 +163,13 @@ auto padded(std::vector<Resource> held, std::size_t count) -> std::vector<Resour
 
 auto drawable(const Cloud_sky& sky) -> std::expected<void, scheduling_refusal> {
     const auto each_deck = [&] { return each_row(sky.decks(), [](const effect_cloud_deck& deck, std::uint32_t row) static { return drawable(deck, row); }); };
-    return within("clouds.march.decks", sky.clouds.march.decks, 0.0, effect_cloud_most_decks)
-        .and_then([&] { return within("clouds.march.samples", sky.clouds.march.march.samples, 1.0, effect_cloud_most_steps); })
-        .and_then([&] { return within("clouds.shadow_steps", sky.clouds.march.shadow_steps, 1.0, effect_cloud_most_shadow_steps); })
-        .and_then([&] { return within("clouds.near_steps", sky.clouds.march.near_steps, 1.0, effect_cloud_most_near_steps); })
-        .and_then([&] { return within("clouds.reach", sky.clouds.march.reach, 1.0, 1.0e6); })
-        .and_then([&] { return within("clouds.cells", sky.clouds.cells, 8.0, 512.0); })
-        .and_then([&] { return within("clouds.share", sky.clouds.share, 0.01, 1.0); })
+    return every(within("clouds.march.decks", sky.clouds.march.decks, 0.0, effect_cloud_most_decks),
+        within("clouds.march.samples", sky.clouds.march.march.samples, 1.0, effect_cloud_most_steps),
+        within("clouds.shadow_steps", sky.clouds.march.shadow_steps, 1.0, effect_cloud_most_shadow_steps),
+        within("clouds.near_steps", sky.clouds.march.near_steps, 1.0, effect_cloud_most_near_steps),
+        within("clouds.reach", sky.clouds.march.reach, 1.0, 1.0e6),
+        within("clouds.cells", sky.clouds.cells, 8.0, 512.0),
+        within("clouds.share", sky.clouds.share, 0.01, 1.0))
         .and_then(each_deck);
 }
 

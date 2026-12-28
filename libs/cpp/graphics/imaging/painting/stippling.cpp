@@ -6,7 +6,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <limits>
 #include <ranges>
 #include <utility>
 #include <vector>
@@ -22,6 +21,8 @@ namespace graphics::imaging {
 namespace {
 
 using scheduling::as_role;
+using scheduling::every;
+using scheduling::greatest_finite;
 using scheduling::halved;
 using scheduling::Plan;
 using scheduling::plane;
@@ -72,10 +73,10 @@ auto divided(Plan& plan, const imaging_stipple_cells& cells, Resource darkness, 
 auto carried(const imaging_stipple& stipple) -> std::expected<void, scheduling_refusal> {
     constexpr auto most_dots = 16'777'216.0;
     constexpr auto most_rounds = 64.0;
-    return within("dots", stipple.dots, 1.0, most_dots)
-        .and_then([&] { return within("rounds", stipple.rounds, 0.0, most_rounds); })
-        .and_then([&] { return within("greatest_radius", stipple.greatest_radius, stipple.least_radius, 1.0); })
-        .and_then([&] { return within("stretch", stipple.stretch, 1.0, std::numeric_limits<float>::max()); });
+    return every(within("dots", stipple.dots, 1.0, most_dots),
+        within("rounds", stipple.rounds, 0.0, most_rounds),
+        within("greatest_radius", stipple.greatest_radius, stipple.least_radius, 1.0),
+        within("stretch", stipple.stretch, 1.0, greatest_finite));
 }
 
 auto planned(const imaging_stipple& stipple, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {

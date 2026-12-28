@@ -30,6 +30,12 @@
 
 namespace graphics::scheduling {
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+inline constexpr auto least_normal = double{std::numeric_limits<float>::min()};
+inline constexpr auto greatest_finite = double{std::numeric_limits<float>::max()};
+inline constexpr auto unlimited = std::numeric_limits<double>::infinity();
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 enum class Resource : std::uint32_t { none, last = std::numeric_limits<std::uint32_t>::max() };
@@ -115,13 +121,17 @@ private:
 class Plan {
 public:
     Plan(const scheduling_request& request, std::uint32_t finished)
-        : held_{request.held}, wanted_{request.wanted != 0U ? request.wanted : bit(finished)}, finishes_{wants(finished)}, kept_{request.kept} {}
+        : request_{request}, finishes_{request.wanted == 0U || (request.wanted & bit(finished)) != 0U} {
+        request_.wanted = request.wanted != 0U ? request.wanted : bit(finished);
+    }
 
     // --- [RESOURCES]
 
-    auto holds(std::uint32_t role) const -> bool { return (held_ & bit(role)) != 0U; }
+    auto holds(std::uint32_t role) const -> bool { return (request_.held & bit(role)) != 0U; }
 
-    auto wants(std::uint32_t role) const -> bool { return (wanted_ & bit(role)) != 0U; }
+    auto wants(std::uint32_t role) const -> bool { return (request_.wanted & bit(role)) != 0U; }
+
+    auto picture(scheduling_format format) const -> scheduling_resource { return {.format = format, .extent = {request_.width, request_.height, 1U}}; }
 
     auto required(std::uint32_t role, scheduling_resource content) -> Resource {
         content.source = scheduling_source_caller;
@@ -130,6 +140,8 @@ public:
     }
 
     auto supplied(std::uint32_t role, const scheduling_resource& content) -> Resource { return holds(role) ? required(role, content) : Resource::none; }
+
+    auto supplied(std::uint32_t role) -> Resource { return supplied(role, picture(scheduling_format_any)); }
 
     auto scratch(scheduling_resource content) -> Resource {
         content.source = scheduling_source_scratch;
@@ -164,7 +176,7 @@ public:
         next.source = scheduling_source_next;
         next.identity = previous.identity;
         const auto written = added(next);
-        return {.previous = (kept_ & bit(pair)) != 0U ? added(previous) : Resource::none, .next = written};
+        return {.previous = (request_.kept & bit(pair)) != 0U ? added(previous) : Resource::none, .next = written};
     }
 
     template <std::invocable<Plan&> Make>
@@ -400,7 +412,7 @@ private:
 
     template <std::invocable<Plan&> Make>
     auto made_apart(std::uint32_t role, scheduling_resource content, Make make) -> Resource {
-        Plan apart{scheduling_request{.held = held_, .wanted = bit(role)}, role};
+        Plan apart{scheduling_request{.width = request_.width, .height = request_.height, .held = request_.held, .wanted = bit(role)}, role};
         std::invoke(make, apart);
         content.source = scheduling_source_prepared;
         content.role = role;
@@ -608,10 +620,8 @@ private:
         return held.value();
     }
 
-    std::uint64_t held_;
-    std::uint64_t wanted_;
+    scheduling_request request_;
     bool finishes_;
-    std::uint64_t kept_;
     std::vector<scheduling_resource> resources_{};
     std::vector<std::vector<Plan>> made_{};
     std::vector<Step> steps_{};
@@ -648,6 +658,12 @@ constexpr auto halved(scheduling_resource content) -> scheduling_resource {
 auto within(std::string_view control, auto value, auto least, auto most, std::uint32_t row = 0U) -> std::expected<void, scheduling_refusal> {
     const scheduling_refusal stated{.control = control.data(), .value = static_cast<double>(value), .least = static_cast<double>(least), .most = static_cast<double>(most), .row = row, .reserved = 0U};
     return stated.value >= stated.least && stated.value <= stated.most ? std::expected<void, scheduling_refusal>{} : std::unexpected{stated};
+}
+
+auto every(const std::same_as<std::expected<void, scheduling_refusal>> auto&... checks) -> std::expected<void, scheduling_refusal> {
+    const std::array outcomes{checks...};
+    const auto refused = std::ranges::find_if_not(outcomes, [](const auto& outcome) static { return outcome.has_value(); });
+    return refused != outcomes.end() ? *refused : std::expected<void, scheduling_refusal>{};
 }
 
 template <std::ranges::input_range Rows, typename Check>

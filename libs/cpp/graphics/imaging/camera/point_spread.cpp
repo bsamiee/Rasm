@@ -5,7 +5,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <limits>
 #include <numbers>
 
 #include "graphics/scheduling/plan.h"
@@ -18,6 +17,9 @@ namespace graphics::imaging {
 namespace {
 
 using scheduling::as_role;
+using scheduling::every;
+using scheduling::greatest_finite;
+using scheduling::least_normal;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
@@ -80,14 +82,12 @@ auto transformed(Plan& plan, const imaging_diffraction& diffraction, Resource wa
 // --- [PLANS]
 
 auto planned(const imaging_diffraction& diffraction, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    constexpr auto least = std::numeric_limits<float>::min();
-    constexpr auto most = std::numeric_limits<float>::max();
-    return within("width", request.width, 1.0, widest_texture)
-        .and_then([&] { return within("height", request.height, 1.0, widest_texture); })
-        .and_then([&] { return within("radius", diffraction.radius, least, most); })
-        .and_then([&] { return within("dispersion", diffraction.dispersion, 0.0, 1.0); })
-        .and_then([&] { return within("iris.squeeze", diffraction.iris.squeeze, least, most); })
-        .and_then([&] { return within("iris.circumradius", diffraction.iris.circumradius, least, most); })
+    return every(within("width", request.width, 1.0, widest_texture),
+        within("height", request.height, 1.0, widest_texture),
+        within("radius", diffraction.radius, least_normal, greatest_finite),
+        within("dispersion", diffraction.dispersion, 0.0, 1.0),
+        within("iris.squeeze", diffraction.iris.squeeze, least_normal, greatest_finite),
+        within("iris.circumradius", diffraction.iris.circumradius, least_normal, greatest_finite))
         .transform([&] {
             Plan plan{request, imaging_diffraction_role_picture};
             const auto picture = plan.supplied(imaging_diffraction_role_aperture, plane(scheduling_format_any, 0U, 0U));
@@ -102,7 +102,7 @@ auto planned(const imaging_diffraction& diffraction, const scheduling_request& r
                 return transformed(plan, diffraction, across, sampling.pupil, axis(sampling, request.height, 1.0F), plane(scheduling_format_rgba16_float, columns, rows));
             };
             plan.output({.function = "imaging_diffraction_star"},
-                as_role(imaging_diffraction_role_picture, plane(scheduling_format_any, request.width, request.height)),
+                as_role(imaging_diffraction_role_picture, plan.picture(scheduling_format_any)),
                 {.resources = {drawn ? waves() : Resource::none}, .records = {Record{diffraction}}});
             return plan;
         });

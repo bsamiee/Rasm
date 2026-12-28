@@ -29,10 +29,10 @@ using scheduling::as_role;
 using scheduling::buffer;
 using scheduling::counting;
 using scheduling::counts;
+using scheduling::every;
 using scheduling::grouped;
 using scheduling::pairs;
 using scheduling::Plan;
-using scheduling::plane;
 using scheduling::Reads;
 using scheduling::Record;
 using scheduling::Resource;
@@ -101,17 +101,17 @@ auto listed(Plan& plan, const effect_sprites& drawing, const Tiles& tiles, const
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto drawable(const effect_sprites& drawing, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
-    return within("tiles", drawing.tiles, 4.0, effect_sprite_tile_limit)
-        .and_then([&] { return within("rounds", drawing.rounds, 1.0, effect_sprite_round_limit); })
-        .and_then([&] { return within("capacity", static_cast<double>(drawing.capacity) * drawing.tiles, 0.0, std::numeric_limits<std::uint32_t>::max()); })
-        .and_then([&] { return within("width", request.width, 1.0, grid_longest_side); })
-        .and_then([&] { return within("height", request.height, 1.0, grid_longest_side); });
+    return every(within("tiles", drawing.tiles, 4.0, effect_sprite_tile_limit),
+        within("rounds", drawing.rounds, 1.0, effect_sprite_round_limit),
+        within("capacity", static_cast<double>(drawing.capacity) * drawing.tiles, 0.0, std::numeric_limits<std::uint32_t>::max()),
+        within("width", request.width, 1.0, grid_longest_side),
+        within("height", request.height, 1.0, grid_longest_side));
 }
 
 auto drawn(Plan& plan, const effect_sprites& drawing, const scheduling_request& request, const Sprite_reads& reads, Sprite_pictures into) -> Sprite_pictures {
     const auto tiles = Tiles::of(drawing, request);
     const auto listing = listed(plan, drawing, tiles, reads);
-    into.picture = into.picture == Resource::none ? plan.scratch(plane(scheduling_format_rgba16_float, request.width, request.height)) : into.picture;
+    into.picture = into.picture == Resource::none ? plan.scratch(plan.picture(scheduling_format_rgba16_float)) : into.picture;
     const auto go_on = [&](this const auto& self, std::uint32_t round, const scheduling::Groups& groups, Resource resumed, Resource waits) -> void {
         auto grid = tiles.grid;
         grid.last = round + 1U == drawing.rounds ? 1U : 0U;
@@ -147,16 +147,15 @@ namespace {
 auto planned(const effect_sprites& drawing, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     return drawable(drawing, request).transform([&] {
         Plan plan{request, effect_sprites_role_picture};
-        const auto picture = [&](scheduling_format format) { return plane(format, request.width, request.height); };
-        const auto wanted = [&](effect_sprites_role role, scheduling_format format) { return plan.wants(role) ? plan.result(role, picture(format)) : Resource::none; };
+        const auto wanted = [&](effect_sprites_role role, scheduling_format format) { return plan.wants(role) ? plan.result(role, plan.picture(format)) : Resource::none; };
         const Sprite_reads reads{
             .sprites = plan.supplied(effect_sprites_role_sprites, buffer(std::uint64_t{drawing.capacity} * sizeof(effect_sprite))),
             .count = plan.supplied(effect_sprites_role_count, buffer(sizeof(std::uint32_t))),
-            .scene = plan.supplied(effect_sprites_role_scene, picture(scheduling_format_any)),
-            .depth = plan.supplied(effect_sprites_role_depth, picture(scheduling_format_any)),
+            .scene = plan.supplied(effect_sprites_role_scene),
+            .depth = plan.supplied(effect_sprites_role_depth),
             .pictures = plan.supplied(effect_sprites_role_pictures, {.kind = scheduling_resource_kind_planes}),
-            .light = plan.supplied(effect_sprites_role_light, picture(scheduling_format_any)),
-            .transmission = plan.supplied(effect_sprites_role_transmission, picture(scheduling_format_any)),
+            .light = plan.supplied(effect_sprites_role_light),
+            .transmission = plan.supplied(effect_sprites_role_transmission),
             .froxel_light = plan.supplied(effect_sprites_role_froxel_light, {.kind = scheduling_resource_kind_volume}),
             .froxel_transmission = plan.supplied(effect_sprites_role_froxel_transmission, {.kind = scheduling_resource_kind_volume})
         };
@@ -164,7 +163,7 @@ auto planned(const effect_sprites& drawing, const scheduling_request& request) -
             drawing,
             request,
             reads,
-            {.picture = plan.result(effect_sprites_role_picture, picture(scheduling_format_rgba16_float)),
+            {.picture = plan.result(effect_sprites_role_picture, plan.picture(scheduling_format_rgba16_float)),
                 .nearest = wanted(effect_sprites_role_nearest, scheduling_format_r32_float),
                 .surface = wanted(effect_sprites_role_surface, scheduling_format_rgba16_float),
                 .motion = wanted(effect_sprites_role_motion, scheduling_format_rg16_float),

@@ -25,17 +25,20 @@ namespace graphics::effects {
 namespace {
 
 using scheduling::as_role;
+using scheduling::every;
+using scheduling::greatest_finite;
 using scheduling::Handle;
+using scheduling::least_normal;
 using scheduling::listed;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
 using scheduling::Resource;
+using scheduling::unlimited;
 using scheduling::within;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr auto unbounded = std::numeric_limits<double>::max();
 constexpr auto gravity = 9.81F;
 constexpr std::array<float, effect_precipitation_classes + 1U> class_edges{0.4F, 2.04F, 3.43F, 8.41F};
 constexpr std::array<float, effect_precipitation_classes> class_middles{1.40F, 2.674F, 4.57F};
@@ -198,18 +201,19 @@ auto frame_of(const effect_precipitation_scene& scene, const scheduling_request&
 
 auto drawable(const effect_precipitation_scene& scene) -> std::expected<void, scheduling_refusal> {
     const auto& weather = scene.weather;
-    constexpr auto least = std::numeric_limits<float>::min();
-    return within("weather.nearest", weather.nearest, least, unbounded)
+    return within("weather.nearest", weather.nearest, least_normal, greatest_finite)
         .and_then([&] { return within("weather.farthest", weather.farthest, weather.nearest, std::ldexp(double{weather.nearest}, effect_precipitation_most_doublings)); })
-        .and_then([&] { return within("weather.sheets", weather.sheets, 1.0, effect_precipitation_most_sheets); })
-        .and_then([&] { return within("weather.wind.roughness", weather.wind.roughness, least, unbounded); })
-        .and_then([&] { return within("weather.wind.gust_length", weather.wind.gust_length, least, unbounded); })
-        .and_then([&] { return within("weather.fall.frozen", weather.fall.frozen, 0.0, 1.0); })
-        .and_then([&] { return within("weather.shutter", weather.shutter, 0.0, unbounded); })
-        .and_then([&] { return within("weather.focus", weather.focus, least, std::numeric_limits<double>::infinity()); })
-        .and_then([&] { return within("weather.streak.falloff", weather.streak.falloff, least, unbounded); })
-        .and_then([&] { return within("time", scene.time, -unbounded, unbounded); })
-        .and_then([&] { return within("lamp_count", scene.lamp_count, 0.0, effect_precipitation_most_lamps); });
+        .and_then([&] {
+            return every(within("weather.sheets", weather.sheets, 1.0, effect_precipitation_most_sheets),
+                within("weather.wind.roughness", weather.wind.roughness, least_normal, greatest_finite),
+                within("weather.wind.gust_length", weather.wind.gust_length, least_normal, greatest_finite),
+                within("weather.fall.frozen", weather.fall.frozen, 0.0, 1.0),
+                within("weather.shutter", weather.shutter, 0.0, greatest_finite),
+                within("weather.focus", weather.focus, least_normal, unlimited),
+                within("weather.streak.falloff", weather.streak.falloff, least_normal, greatest_finite),
+                within("time", scene.time, -greatest_finite, greatest_finite),
+                within("lamp_count", scene.lamp_count, 0.0, effect_precipitation_most_lamps));
+        });
 }
 
 // --- [PASSES]
@@ -239,10 +243,9 @@ auto planned(const effect_precipitation_scene& scene, const scheduling_request& 
         Plan plan{request, effect_precipitation_role_picture};
         const auto populations = populations_of(scene);
         const auto frame = frame_of(scene, request, populations.size());
-        const auto light = plane(scheduling_format_rgba16_float, request.width, request.height);
-        const auto supplied = [&](effect_precipitation_role role) { return plan.supplied(role, plane(scheduling_format_any, request.width, request.height)); };
-        const auto picture = supplied(effect_precipitation_role_scene);
-        const auto around = supplied(effect_precipitation_role_surroundings);
+        const auto light = plan.picture(scheduling_format_rgba16_float);
+        const auto picture = plan.supplied(effect_precipitation_role_scene);
+        const auto around = plan.supplied(effect_precipitation_role_surroundings);
         const std::vector<Handle> handles{{.record = 0U, .offset = offsetof(effect_precipitation_frame, surroundings) + offsetof(metal_environment, radiance), .texture = around}};
 
         const auto levels = static_cast<std::uint32_t>(std::bit_width(std::max(request.width, request.height)));
@@ -256,8 +259,16 @@ auto planned(const effect_precipitation_scene& scene, const scheduling_request& 
                                 : std::vector{Resource::none, Resource::none};
         const auto gusts = gusts_over(plan, scene, frame, request);
         plan.output({.function = "effect_precipitation_drawn", .weight = static_cast<float>(populations.size() * scene.weather.sheets + 1UZ)},
-            as_role(effect_precipitation_role_picture, plane(scheduling_format_any, request.width, request.height)),
-            {.resources = {picture, supplied(effect_precipitation_role_depth), supplied(effect_precipitation_role_cover), supplied(effect_precipitation_role_shelter), seen, sent[0], sent[1], gusts},
+            as_role(effect_precipitation_role_picture, plan.picture(scheduling_format_any)),
+            {.resources =
+                    {picture,
+                        plan.supplied(effect_precipitation_role_depth),
+                        plan.supplied(effect_precipitation_role_cover),
+                        plan.supplied(effect_precipitation_role_shelter),
+                        seen,
+                        sent[0],
+                        sent[1],
+                        gusts},
                 .records = {Record{frame}, Record{populations}, Record{listed(scene.lamps, scene.lamp_count)}},
                 .handles = handles});
         return plan;

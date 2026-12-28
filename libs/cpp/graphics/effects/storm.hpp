@@ -4,7 +4,6 @@
 #include <cstddef>
 #include <expected>
 #include <functional>
-#include <limits>
 #include <numeric>
 #include <ranges>
 #include <span>
@@ -24,8 +23,6 @@ namespace graphics::effects {
 inline constexpr auto gravity = 9.80665F;
 inline constexpr auto water_density = 998.0F;
 inline constexpr auto hour_of_millimeters = 3.6e6F;
-inline constexpr auto least_positive = double{std::numeric_limits<float>::min()};
-inline constexpr auto unbounded = std::numeric_limits<double>::max();
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -55,16 +52,19 @@ inline auto wind_of(std::span<const shading_weather_spell> lived) -> effect_stor
 }
 
 inline auto accepted(const shading_weather_storm& storm) -> std::expected<void, scheduling_refusal> {
+    using scheduling::every;
+    using scheduling::greatest_finite;
+    using scheduling::least_normal;
     using scheduling::within;
     return within("storm.count", storm.count, 1.0, shading_weather_most_spells).and_then([&] {
         return data::outcomes::each(std::views::zip(std::views::iota(1U), std::span{storm.spells}.first(storm.count)), [](const auto& numbered) static {
             const auto row = std::get<0>(numbered);
             const shading_weather_spell& spell = std::get<1>(numbered);
-            return within("storm.spells.seconds", spell.seconds, 0.0, unbounded, row)
-                .and_then([&] { return within("storm.spells.wind.roughness", spell.wind.roughness, least_positive, unbounded, row); })
-                .and_then([&] { return within("storm.spells.wind.gust_length", spell.wind.gust_length, least_positive, unbounded, row); })
-                .and_then([&] { return within("storm.spells.fall.rate", spell.fall.rate, 0.0, unbounded, row); })
-                .and_then([&] { return within("storm.spells.fall.frozen", spell.fall.frozen, 0.0, 1.0, row); });
+            return every(within("storm.spells.seconds", spell.seconds, 0.0, greatest_finite, row),
+                within("storm.spells.wind.roughness", spell.wind.roughness, least_normal, greatest_finite, row),
+                within("storm.spells.wind.gust_length", spell.wind.gust_length, least_normal, greatest_finite, row),
+                within("storm.spells.fall.rate", spell.fall.rate, 0.0, greatest_finite, row),
+                within("storm.spells.fall.frozen", spell.fall.frozen, 0.0, 1.0, row));
         });
     });
 }

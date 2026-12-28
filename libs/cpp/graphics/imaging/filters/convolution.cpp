@@ -17,6 +17,7 @@ namespace graphics::imaging {
 namespace {
 
 using scheduling::as_role;
+using scheduling::every;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
@@ -191,9 +192,9 @@ namespace {
 
 auto planned(const imaging_convolution& convolution, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     constexpr auto widest = 16384.0;
-    return within("width", convolution.width, 1.0, widest).and_then([&] { return within("height", convolution.height, 1.0, widest); }).transform([&] {
+    return every(within("width", convolution.width, 1.0, widest), within("height", convolution.height, 1.0, widest)).transform([&] {
         Plan plan{request, imaging_convolution_role_picture};
-        const auto any = plane(scheduling_format_any, request.width, request.height);
+        const auto any = plan.picture(scheduling_format_any);
         const auto scene = plan.supplied(imaging_convolution_role_scene, any);
         const auto taps = std::uint64_t{convolution.width} * convolution.height;
         const auto directly = [&] {

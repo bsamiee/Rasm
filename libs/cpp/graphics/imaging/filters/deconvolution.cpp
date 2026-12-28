@@ -5,7 +5,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <limits>
 #include <ranges>
 
 #include "convolution.h"
@@ -19,10 +18,14 @@ namespace graphics::imaging {
 namespace {
 
 using scheduling::as_role;
+using scheduling::every;
+using scheduling::greatest_finite;
+using scheduling::least_normal;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
 using scheduling::Resource;
+using scheduling::unlimited;
 using scheduling::within;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -31,17 +34,16 @@ using scheduling::within;
 
 auto carried(const imaging_deconvolution& settings, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     constexpr auto longest_side = 16384.0;
-    constexpr auto unbounded = std::numeric_limits<double>::infinity();
     const auto& filter = settings.filter;
-    return within("width", request.width, 1.0, longest_side)
-        .and_then([&] { return within("height", request.height, 1.0, longest_side); })
-        .and_then([&] { return within("filter.width", filter.width, 1.0, imaging_deconvolution_most_taps); })
-        .and_then([&] { return within("filter.height", filter.height, 1.0, imaging_deconvolution_most_taps); })
-        .and_then([&] { return within("filter.noise", filter.noise, 1e-6, 1.0); })
-        .and_then([&] { return within("filter.smoothness", filter.smoothness, 0.0, unbounded); })
-        .and_then([&] { return within("overshoot", settings.overshoot, 0.0, double{std::numeric_limits<float>::max()}); })
-        .and_then([&] { return within("clipping", settings.clipping, double{std::numeric_limits<float>::min()}, unbounded); })
-        .and_then([&] { return within("rounds", settings.rounds, 1.0, imaging_deconvolution_most_rounds); });
+    return every(within("width", request.width, 1.0, longest_side),
+        within("height", request.height, 1.0, longest_side),
+        within("filter.width", filter.width, 1.0, imaging_deconvolution_most_taps),
+        within("filter.height", filter.height, 1.0, imaging_deconvolution_most_taps),
+        within("filter.noise", filter.noise, 1e-6, 1.0),
+        within("filter.smoothness", filter.smoothness, 0.0, unlimited),
+        within("overshoot", settings.overshoot, 0.0, greatest_finite),
+        within("clipping", settings.clipping, least_normal, unlimited),
+        within("rounds", settings.rounds, 1.0, imaging_deconvolution_most_rounds));
 }
 
 // --- [FILTER]
@@ -88,8 +90,8 @@ auto planned(const imaging_deconvolution& settings, const scheduling_request& re
         const auto spreading = laid(settings, filter.width, filter.height);
         const Record record{settings};
         Plan plan{request, imaging_deconvolution_role_restored};
-        const auto any = plane(scheduling_format_any, request.width, request.height);
-        const auto light = plane(scheduling_format_rgba32_float, request.width, request.height);
+        const auto any = plan.picture(scheduling_format_any);
+        const auto light = plan.picture(scheduling_format_rgba32_float);
         const auto picture = plan.required(imaging_deconvolution_role_picture, any);
         const auto spectrum = restoring_filter(plan, settings, restoring, request);
         const Window reach{.across = static_cast<float>(filter.width / 2U), .down = static_cast<float>(filter.height / 2U)};

@@ -19,6 +19,9 @@ namespace graphics::simulation {
 namespace {
 
 using scheduling::buffer;
+using scheduling::every;
+using scheduling::greatest_finite;
+using scheduling::least_normal;
 using scheduling::Plan;
 using scheduling::Record;
 using scheduling::within;
@@ -39,9 +42,7 @@ auto planned(const simulation_neighbors& neighbors, const scheduling_request& re
     constexpr auto axes = 3U;
     constexpr auto unbounded = double{std::numeric_limits<std::uint32_t>::max()};
     const auto& [grid, capacity] = neighbors;
-    return within("capacity", capacity, 1.0, unbounded)
-        .and_then([&] { return within("grid.stride", grid.stride, 2.0, unbounded); })
-        .and_then([&] { return within("grid.reach", double{grid.reach}, double{std::numeric_limits<float>::min()}, double{std::numeric_limits<float>::max()}); })
+    return every(within("capacity", capacity, 1.0, unbounded), within("grid.stride", grid.stride, 2.0, unbounded), within("grid.reach", double{grid.reach}, least_normal, greatest_finite))
         .and_then([&] { return counted(grid); })
         .transform([&](double cells) {
             Plan plan{request, simulation_neighbors_role_order};

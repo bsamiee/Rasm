@@ -27,6 +27,7 @@ namespace {
 
 using data::outcomes::each;
 using scheduling::as_role;
+using scheduling::every;
 using scheduling::listed;
 using scheduling::Plan;
 using scheduling::plane;
@@ -133,36 +134,34 @@ auto tile_pixels(const Imaging_measured& pixels, const imaging_tiles& tiles) -> 
 auto carried(const imaging_measurement& measurement, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     constexpr auto most_rows = 16384.0;
     constexpr auto longest = 32768.0;
-    return within("width", request.width, 1.0, longest)
-        .and_then([&] { return within("height", request.height, 1.0, longest); })
-        .and_then([&] { return within("row_count", measurement.row_count, 1.0, most_rows); })
+    return every(within("width", request.width, 1.0, longest), within("height", request.height, 1.0, longest), within("row_count", measurement.row_count, 1.0, most_rows))
         .and_then([&] { return each(listed(measurement.ranks, 1UZ), [](const imaging_ranks& ranks) static { return within("ranks.count", ranks.count, 1.0, imaging_ranks_limit); }); })
         .and_then([&] {
             return each(listed(measurement.palette, 1UZ), [](const imaging_palette& palette) static {
-                return within("palette.count", palette.count, 1.0, imaging_palette_limit).and_then([&] { return within("palette.turns", palette.turns, 1.0, imaging_palette_turn_limit); });
+                return every(within("palette.count", palette.count, 1.0, imaging_palette_limit), within("palette.turns", palette.turns, 1.0, imaging_palette_turn_limit));
             });
         })
         .and_then([&] {
             return each(listed(measurement.scope, 1UZ), [](const imaging_scope_view& view) static {
                 const auto& scope = view.drawing.scope;
-                return within("scope.mark_count", view.mark_count, 0.0, imaging_scope_most_marks)
-                    .and_then([&] { return within("scope.planes", scope.planes, 1.0, imaging_scope_planes); })
-                    .and_then([&] { return within("scope.columns", scope.columns, 1.0, imaging_scope_most_bins); })
-                    .and_then([&] { return within("scope.rows", scope.rows, 1.0, imaging_scope_most_bins); });
+                return every(within("scope.mark_count", view.mark_count, 0.0, imaging_scope_most_marks),
+                    within("scope.planes", scope.planes, 1.0, imaging_scope_planes),
+                    within("scope.columns", scope.columns, 1.0, imaging_scope_most_bins),
+                    within("scope.rows", scope.rows, 1.0, imaging_scope_most_bins));
             });
         })
         .and_then([&] {
             return each(listed(measurement.tiles, 1UZ), [&](const imaging_tiles& tiles) {
-                return within("tiles.columns", tiles.columns, 1.0, longest)
-                    .and_then([&] { return within("tiles.rows", tiles.rows, 1.0, longest); })
-                    .and_then([&] { return within("tiles.high", tiles.high, tiles.low, 1.0); })
-                    .and_then([&] { return within("tiles.low", tiles.low, 0.0, 1.0); })
+                return every(within("tiles.columns", tiles.columns, 1.0, longest),
+                    within("tiles.rows", tiles.rows, 1.0, longest),
+                    within("tiles.high", tiles.high, tiles.low, 1.0),
+                    within("tiles.low", tiles.low, 0.0, 1.0))
                     .and_then([&] { return within("tiles.pixels", tile_pixels(*measurement.rows, tiles), 1.0, imaging_tile_most_pixels); });
             });
         })
         .and_then([&] {
             return each(listed(measurement.patches, 1UZ),
-                [&](const imaging_patches& patches) { return within("patches.columns", patches.columns, 1.0, longest).and_then([&] { return within("patches.rows", patches.rows, 1.0, longest); }); });
+                [&](const imaging_patches& patches) { return every(within("patches.columns", patches.columns, 1.0, longest), within("patches.rows", patches.rows, 1.0, longest)); });
         });
 }
 

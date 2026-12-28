@@ -5,7 +5,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <limits>
 #include <ranges>
 #include <utility>
 #include <vector>
@@ -21,6 +20,9 @@ namespace graphics::imaging {
 namespace {
 
 using scheduling::as_role;
+using scheduling::every;
+using scheduling::greatest_finite;
+using scheduling::least_normal;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
@@ -45,21 +47,20 @@ struct Spread {
 
 auto carried(const Picture_repair& settings, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     constexpr double longest_side = 16384.0;
-    constexpr auto smallest = double{std::numeric_limits<float>::min()};
-    constexpr auto greatest = double{std::numeric_limits<float>::max()};
     const auto asks = [&](imaging_repair_role role) { return (request.held >> std::uint32_t{role} & 1U) != 0U; };
     const auto& search = settings.search;
     const auto stated = static_cast<double>(repair_most_donors - settings.searches);
-    return within("width", request.width, 1.0, longest_side)
-        .and_then([&] { return within("height", request.height, 1.0, longest_side); })
+    return every(within("width", request.width, 1.0, longest_side), within("height", request.height, 1.0, longest_side))
         .and_then([&] { return within("picture", asks(imaging_repair_role_picture) ? 1.0 : 0.0, 1.0, 1.0); })
         .and_then([&] { return within("holes", asks(imaging_repair_role_holes) ? 1.0 : 0.0, 1.0, 1.0); })
-        .and_then([&] { return within("repair.black", settings.repair.black, smallest, greatest); })
-        .and_then([&] { return within("repair.donors", settings.repair.donors, 0.0, stated); })
-        .and_then([&] { return within("widest", settings.widest, 0.0, longest_side); })
-        .and_then([&] { return within("rounds", settings.rounds, 1.0, 8.0); })
-        .and_then([&] { return within("search.radius", search.radius, 1.0, repair_most_radius); })
-        .and_then([&] { return within("search.along", std::hypot(search.along.x, search.along.y), settings.searches != 0U ? 0.999 : 0.0, 1.001); });
+        .and_then([&] {
+            return every(within("repair.black", settings.repair.black, least_normal, greatest_finite),
+                within("repair.donors", settings.repair.donors, 0.0, stated),
+                within("widest", settings.widest, 0.0, longest_side),
+                within("rounds", settings.rounds, 1.0, 8.0),
+                within("search.radius", search.radius, 1.0, repair_most_radius),
+                within("search.along", std::hypot(search.along.x, search.along.y), settings.searches != 0U ? 0.999 : 0.0, 1.001));
+        });
 }
 
 // --- [SPREAD]
@@ -118,11 +119,9 @@ auto found_places(Plan& plan, const Picture_repair& settings, const Spread& spre
 auto planned(const Picture_repair& settings, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     return carried(settings, request).transform([&] {
         Plan plan{request, imaging_repair_role_repaired};
-        const auto image = [&](scheduling_format format) { return plane(format, request.width, request.height); };
-        const auto supplied = [&](imaging_repair_role role) { return plan.supplied(role, image(scheduling_format_any)); };
-        const auto differences = image(scheduling_format_rgba32_float);
-        const auto picture = supplied(imaging_repair_role_picture);
-        const auto holes = supplied(imaging_repair_role_holes);
+        const auto differences = plan.picture(scheduling_format_rgba32_float);
+        const auto picture = plan.supplied(imaging_repair_role_picture);
+        const auto holes = plan.supplied(imaging_repair_role_holes);
         auto smooth = settings.repair;
         smooth.donors = 0U;
         const Donors around{.repair = smooth, .images = {}};
@@ -132,12 +131,14 @@ auto planned(const Picture_repair& settings, const scheduling_request& request) 
             reads.append_range(donors.images);
             reads.resize(2U + 2U * std::size_t{repair_most_donors});
             reads.append_range(std::vector{spread.joined.front(), before});
-            const auto evidence = as_role(imaging_repair_role_evidence, image(scheduling_format_rgba16_float));
-            const std::vector finished{as_role(imaging_repair_role_repaired, image(scheduling_format_any)), plan.wants(imaging_repair_role_evidence) ? evidence : scheduling_resource{}};
-            const std::vector outputs = last ? finished : std::vector{image(scheduling_format_rgba32_float), image(scheduling_format_rgba16_float)};
+            const auto evidence = as_role(imaging_repair_role_evidence, plan.picture(scheduling_format_rgba16_float));
+            const std::vector finished{as_role(imaging_repair_role_repaired, plan.picture(scheduling_format_any)), plan.wants(imaging_repair_role_evidence) ? evidence : scheduling_resource{}};
+            const std::vector outputs = last ? finished : std::vector{plan.picture(scheduling_format_rgba32_float), plan.picture(scheduling_format_rgba16_float)};
             return plan.run({.function = "imaging_repaired"}, outputs, {.resources = std::move(reads), .records = {Record{donors.repair}}});
         };
-        const std::vector images{supplied(imaging_repair_role_first), supplied(imaging_repair_role_second), supplied(imaging_repair_role_first_motion), supplied(imaging_repair_role_second_motion)};
+        const std::vector images{
+            plan.supplied(imaging_repair_role_first), plan.supplied(imaging_repair_role_second), plan.supplied(imaging_repair_role_first_motion), plan.supplied(imaging_repair_role_second_motion)
+        };
         const auto searched = [&] {
             constexpr Repair_donor beside{
                 .motion = {.across = {1.0F, 0.0F}, .down = {0.0F, 1.0F}, .span = 1.0F, .moment = 0.0F, .confident = 1U, .fit = picture_fit_stretched},
@@ -146,7 +147,7 @@ auto planned(const Picture_repair& settings, const scheduling_request& request) 
                 .evidence = repair_evidence_copied
             };
             const auto places =
-                plan.holds(imaging_repair_role_places) ? supplied(imaging_repair_role_places) : found_places(plan, settings, spread_out(plan, around, picture, holes, differences), differences);
+                plan.holds(imaging_repair_role_places) ? plan.supplied(imaging_repair_role_places) : found_places(plan, settings, spread_out(plan, around, picture, holes, differences), differences);
             auto repair = settings.repair;
             repair.donor[1] = repair.donor[0];
             repair.donor[0] = beside;

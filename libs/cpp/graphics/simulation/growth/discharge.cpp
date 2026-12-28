@@ -33,6 +33,10 @@ namespace graphics::simulation {
 namespace {
 
 using data::outcomes::iterate;
+using scheduling::every;
+using scheduling::greatest_finite;
+using scheduling::least_normal;
+using scheduling::unlimited;
 using scheduling::within;
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -265,16 +269,16 @@ private:
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto grown(const simulation_discharge_scene& scene) -> std::expected<std::vector<field_branch_station>, scheduling_refusal> {
-    constexpr auto least = double{std::numeric_limits<float>::min()};
-    constexpr auto unbounded = double{std::numeric_limits<float>::max()};
     const auto& asked = scene.parameters;
-    return within("parameters.step", double{asked.step}, least, unbounded)
+    return within("parameters.step", double{asked.step}, least_normal, greatest_finite)
         .and_then([&] { return bounded(scene.ground, asked.step); })
-        .and_then([&] { return within("parameters.speed", double{asked.speed}, least, unbounded); })
-        .and_then([&] { return within("parameters.duration", double{asked.duration}, 0.0, std::numeric_limits<double>::infinity()); })
-        .and_then([&] { return within("parameters.exponent", double{asked.exponent}, 0.0, 16.0); })
-        .and_then([&] { return within("parameters.pull", double{asked.pull}, 0.0, 64.0); })
-        .and_then([&] { return within("parameters.least", double{asked.least}, 0.0, unbounded); })
+        .and_then([&] {
+            return every(within("parameters.speed", double{asked.speed}, least_normal, greatest_finite),
+                within("parameters.duration", double{asked.duration}, 0.0, unlimited),
+                within("parameters.exponent", double{asked.exponent}, 0.0, 16.0),
+                within("parameters.pull", double{asked.pull}, 0.0, 64.0),
+                within("parameters.least", double{asked.least}, 0.0, greatest_finite));
+        })
         .and_then([&] { return within("parameters.strikes", asked.strikes, 1.0, double{1U << 16U}); })
         .and_then([&] { return within("parameters.most", asked.most, 1.0, double{1U << 18U}); })
         .and_then([&] { return within("tip_count", static_cast<double>(scene.tip_count), 1.0, double{asked.most}); })

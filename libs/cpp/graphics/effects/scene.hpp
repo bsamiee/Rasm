@@ -39,15 +39,14 @@ struct Seen_scene {
 
 inline auto seen_scene(scheduling::Plan& plan, const shading_camera_view& stated, const shading_camera_view& whole, const scheduling_request& request, const Scene_roles& roles, bool mirrors)
     -> Seen_scene {
-    const auto supplied = [&](std::uint32_t role) { return plan.supplied(role, scheduling::plane(scheduling_format_any, request.width, request.height)); };
     const auto view = shading_camera_part(stated, {}, request.width, request.height);
     const auto entire = whole.camera.lens.width != 0U ? whole : stated;
     const bool wide = plan.holds(roles.whole) && (!roles.whole_depth || plan.holds(*roles.whole_depth) || !plan.holds(roles.depth));
-    const auto picture = supplied(roles.scene);
-    const auto depth = supplied(roles.depth);
+    const auto picture = plan.supplied(roles.scene);
+    const auto depth = plan.supplied(roles.depth);
     const auto levels = static_cast<std::uint32_t>(std::bit_width(std::max(request.width, request.height)));
     const auto softened = [&] {
-        const auto light = scheduling::plane(scheduling_format_rgba16_float, request.width, request.height);
+        const auto light = plan.picture(scheduling_format_rgba16_float);
         return imaging::leveled(plan, picture, light, levels, {.reduction = pyramid_reduction_mean, .reading = pyramid_reading_picture, .restraint = 0.0F});
     };
     return {
@@ -57,11 +56,11 @@ inline auto seen_scene(scheduling::Plan& plan, const shading_camera_view& stated
         .picture = picture,
         .depth = depth,
         .light = !mirrors                  ? scheduling::Resource::none
-                 : wide                    ? supplied(roles.whole)
+                 : wide                    ? plan.supplied(roles.whole)
                  : plan.holds(roles.scene) ? softened()
                                            : scheduling::Resource::none,
         .beyond = !wide               ? depth
-                  : roles.whole_depth ? supplied(*roles.whole_depth)
+                  : roles.whole_depth ? plan.supplied(*roles.whole_depth)
                                       : scheduling::Resource::none
     };
 }

@@ -31,6 +31,7 @@ namespace {
 using scheduling::buffer;
 using scheduling::counting;
 using scheduling::counts;
+using scheduling::every;
 using scheduling::grouped;
 using scheduling::Handle;
 using scheduling::Plan;
@@ -251,9 +252,9 @@ auto weighed(Plan& plan, const Lowered& design) -> Resource {
 
 auto planned(const simulation_particle_step& step, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto& design = *step.design;
-    return within("capacity", design.capacity, 1.0, 0x1p26)
-        .and_then([&] { return within("sources", static_cast<double>(design.source_count), 0.0, simulation_particle_source_limit); })
-        .and_then([&] { return within("forces", static_cast<double>(design.force_count), 0.0, simulation_particle_row_limit); })
+    return every(within("capacity", design.capacity, 1.0, 0x1p26),
+        within("sources", static_cast<double>(design.source_count), 0.0, simulation_particle_source_limit),
+        within("forces", static_cast<double>(design.force_count), 0.0, simulation_particle_row_limit))
         .and_then([&] { return lowered(step); })
         .and_then([&](Lowered made) {
             return within("sources", static_cast<double>(made.batches.size()), 0.0, simulation_particle_batch_limit)
