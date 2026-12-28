@@ -150,7 +150,7 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_lava {
         const float opened = cracked ? found.presence.value * metal::exp(-safe_div(metal::max(found.edge.value, 0.0F), halo * depth)) : 0.0F;
         const float warm = metal::mix(face, floor, opened);
         const Surface_state glowing = cooled >> material_glow{.heat = {.temperature = warm, .ambient = warm}};
-        const Dual<2> relief = glowing.height + roped;
+        const Dual<2> relief = glowing.height + roped + (spread ? swell(at, branch(seed, 2U)) : Dual<2>());
         const Surface_state top = glowing.with<&Surface_state::stock, &Surface_state::height, &Surface_state::coat, &Surface_state::age, &Surface_state::constituent>(at, relief, relief, age, 0U);
         const auto rested = [&]() __attribute__((always_inline)) {
             const Dual<2> edge = shape.edge + toe.broken(piece, flow);
@@ -163,7 +163,7 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_lava {
     const Surface_state skin = fold(Steps<material_heap_layers + 1>(count + sheets), substrate, flowing);
     const float steepness = safe_div(4.0F * toe.thickness, reach.width);
     const Dual<2> support = mix(heap.highest, heap.piled, toes.draping) * reach.seen(bed);
-    return skin.raised(substrate.height + swell(at, branch(seed, 2U)) + support + hidden_toes * 0.5F * toes.depth + at.unresolved_slopes(hidden_toes * steepness * steepness));
+    return skin.raised(substrate.height + support + hidden_toes * 0.5F * toes.depth + at.unresolved_slopes(hidden_toes * steepness * steepness));
 }
 
 #endif
