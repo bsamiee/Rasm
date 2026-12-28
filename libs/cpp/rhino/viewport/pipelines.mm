@@ -35,6 +35,7 @@
 #include "rhino/registrations.hpp"
 #include "rhino/text.hpp"
 #include "rhino/threads.hpp"
+#include "rhino/views.h"
 
 using data::outcomes::borrowed;
 

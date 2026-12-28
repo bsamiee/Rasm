@@ -19,6 +19,7 @@
 #include "rhino/errors.hpp"
 #include "rhino/identities.h"
 #include "rhino/pixels.h"
+#include "rhino/views.h"
 #include "windows.h"
 
 namespace rhino::render {

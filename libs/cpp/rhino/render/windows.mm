@@ -31,6 +31,7 @@
 #include "rhino/pixels.h"
 #include "rhino/text.hpp"
 #include "rhino/threads.hpp"
+#include "rhino/views.h"
 #include "windows.hpp"
 
 using data::outcomes::borrowed;

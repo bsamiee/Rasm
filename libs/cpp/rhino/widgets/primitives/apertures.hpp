@@ -9,7 +9,7 @@
 
 #include "rhino/errors.hpp"
 #include "rhino/identities.h"
-#include "rhino/viewport/pipelines.h"
+#include "rhino/views.h"
 #include "rhino/widgets/lists.h"
 #include "rhino/widgets/styles/transitions.hpp"
 

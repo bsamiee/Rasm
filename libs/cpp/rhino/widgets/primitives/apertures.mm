@@ -27,7 +27,7 @@
 #include "rhino/identities.h"
 #include "rhino/viewport/captures.hpp"
 #include "rhino/viewport/displays.hpp"
-#include "rhino/viewport/pipelines.h"
+#include "rhino/views.h"
 #include "rhino/widgets/drawing/views.hpp"
 #include "rhino/widgets/hosts/overlay.hpp"
 #include "rhino/widgets/lists.h"

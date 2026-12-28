@@ -37,7 +37,6 @@
 #include "rhino/identities.hpp"
 #include "rhino/pixels.h"
 #include "rhino/render/overlays.h"
-#include "rhino/render/windows.h"
 #include "rhino/render/windows.hpp"
 #include "rhino/threads.hpp"
 #include "views.hpp"

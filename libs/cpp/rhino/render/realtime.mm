@@ -33,7 +33,7 @@
 #include "rhino/identities.h"
 #include "rhino/registrations.hpp"
 #include "rhino/text.hpp"
-#include "windows.h"
+#include "rhino/views.h"
 #include "windows.hpp"
 
 using data::outcomes::borrowed;

@@ -8,7 +8,7 @@
 #include "rhino/geometry.h"
 #include "rhino/identities.h"
 #include "rhino/pixels.h"
-#include "rhino/viewport/pipelines.h"
+#include "rhino/views.h"
 
 #ifdef __cplusplus
 extern "C" {
