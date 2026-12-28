@@ -210,7 +210,7 @@ public sealed record NoiseSource(
         double turns = Basis switch {
             WaveNoise => Evolution * seconds % 1d,
             Magic => Evolution * seconds % double.Tau,
-            _ => Evolution * seconds,
+            Perlin or Voronoi or Gabor or Shard or White => Evolution * seconds,
         };
         float depth = noise.period <= 0f && noise.wavelength is { Z: 0f } && Evolution > 0f ? noise.wavelength.X : noise.wavelength.Z;
         return noise with {
