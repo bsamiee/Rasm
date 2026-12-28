@@ -16,6 +16,7 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
+from scipy.ndimage import map_coordinates
 
 from rasm.materials.interchange.meshes import BoundMeshes, CANDELA, Placement
 from rasm.materials.interchange.values import interchange_space
@@ -54,6 +55,8 @@ _LOBES: Final[Mapping[str, str]] = MappingProxyType({
     "base_diffuse_roughness": "the roughness of its body",
 })
 """Inputs of OpenPBR that Preview Surface has no counterpart for."""
+_WRAPS: Final[Mapping[str, str]] = MappingProxyType({"periodic": "grid-wrap", "mirror": "grid-mirror", "clamp": "nearest", "constant": "grid-constant"})
+"""What SciPy calls the address modes of MaterialX."""
 _CORNERS: Final = numpy.array(((0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (0.37, 0.71)))
 _TRIALS: Final = 48
 
@@ -170,7 +173,7 @@ def _mixed(node: Node, /) -> Appearance:
         whole = _between(under["opacity"], opacity, share)
         part = opacity * share / numpy.maximum(whole, 1e-9)
         names = dict.fromkeys(name for name in (*over, *under) if name not in {"opacity", "useSpecularWorkflow"})
-        blended = {name: _between(under.get(name, _usual(name)), over.get(name, _usual(name)), part) for name in names}
+        blended = {name: _between(under.get(name, _slot(name)[1]), over.get(name, _slot(name)[1]), part) for name in names}
         return blended | {"opacity": whole, "useSpecularWorkflow": numpy.ones(1)}
 
     return Appearance(values, (*back.omitted, *front.omitted), (*back.approximated, *front.approximated, "the mix of two surfaces"))
@@ -195,16 +198,15 @@ def _raised(node: Node, size: float | None, /) -> Appearance:
 
 
 @cache
-def _definition() -> object:
-    return sdr.Registry().GetShaderNodeByIdentifier(_PREVIEW)
+def _slot(name: str, /) -> tuple[object, Samples]:
+    """Finds the USD type of an input of Preview Surface and the value it has where none is stated."""
+    port = sdr.Registry().GetShaderNodeByIdentifier(_PREVIEW).GetShaderInput(name)
+    return port.GetTypeAsSdfType().GetSdfType(), numpy.atleast_1d(numpy.asarray(port.GetDefaultValue(), dtype=numpy.float64))
 
 
-def _kind(name: str, /) -> object:
-    return _definition().GetShaderInput(name).GetTypeAsSdfType().GetSdfType()
-
-
-def _usual(name: str, /) -> Samples:
-    return numpy.atleast_1d(numpy.asarray(_definition().GetShaderInput(name).GetDefaultValue(), dtype=numpy.float64))
+def _encoding(name: str, /) -> str:
+    """Names the color space an input is read in, numbers as data."""
+    return REC709_SCENE if _slot(name)[0] == sdf.ValueTypeNames.Color3f else PyOpenColorIO.ROLE_DATA
 
 
 # --- [FILES]
@@ -265,27 +267,9 @@ def _native(sample: Sample, image: SampledImage, pictures: Pictures, /) -> Sampl
 def _resampled(values: NDArray[numpy.float32], uv: Samples, image: SampledImage, /) -> Samples:
     """Samples a pixel plane at UV coordinates under the image's wrap, border and filter."""
     height, width = values.shape[:2]
-    xy = uv * (width, -height) + (-0.5, height - 0.5)
-
-    def address(axis: NDArray[numpy.intp], size: int, mode: str, /) -> NDArray[numpy.intp]:
-        match mode:
-            case "periodic":
-                return axis % size
-            case "mirror":
-                return numpy.minimum(axis % (2 * size), (-axis - 1) % (2 * size))
-            case _:
-                return numpy.clip(axis, 0, size - 1)
-
-    def lookup(indices: NDArray[numpy.intp], /) -> NDArray[numpy.float32]:
-        (x, y), (u, v) = (indices[..., 0], indices[..., 1]), image.wrap
-        outside = ((u == "constant") & ((x < 0) | (x >= width))) | ((v == "constant") & ((y < 0) | (y >= height)))
-        return numpy.where(outside[..., None], numpy.asarray(image.border, dtype=numpy.float32), values[address(y, height, v), address(x, width, u)])
-
-    if image.filter == "closest":
-        return lookup(numpy.floor(xy + 0.5).astype(numpy.intp))
-    origin = numpy.floor(xy).astype(numpy.intp)
-    fraction = numpy.asarray(xy - origin, dtype=numpy.float32)
-    return sum(lookup(origin + corner) * numpy.prod(numpy.where(corner, fraction, 1.0 - fraction), axis=-1, keepdims=True) for corner in ((0, 0), (0, 1), (1, 0), (1, 1)))
+    places, order = ((1.0 - uv[..., 1]) * height - 0.5, uv[..., 0] * width - 0.5), int(image.filter != "closest")
+    lanes = (map_coordinates(values[..., lane], places, order=order, mode=_WRAPS[image.wrap[0]], cval=border, prefilter=False) for lane, border in enumerate(image.border))
+    return numpy.stack(tuple(lanes), axis=-1)
 
 
 # --- [REDUCTION]
@@ -372,7 +356,7 @@ class Reduction(Struct, frozen=True, eq=False):
                     return None
 
         trials = self.shown({chart: random.random((len(shares), 2)) for chart in self.charts}, tried)
-        rows = {name: numpy.broadcast_to(value, (len(shares), 3 if name == "normal" or _is_color(name) else 1)) for name, value in trials.items()}
+        rows = {name: numpy.broadcast_to(value, (len(shares), _slot(name)[1].size)) for name, value in trials.items()}
         shown = {name: fitted(held) for name, held in rows.items()}
         left = tuple(name for name, held in shown.items() if held is None)
         moving = {index for name in left for index in numpy.nonzero(rows[name][1 : 1 + low.size] != rows[name][0])[0] // 4}
@@ -418,20 +402,12 @@ class Reduction(Struct, frozen=True, eq=False):
                 whole[name] = bool(whole[name] and numpy.isfinite(pixels).all())
                 if whole[name]:
                     path = folder / assets[name].replace("<UDIM>", tile)
-                    unwrap(path, ImageFile(pixels=pixels, colorspace=_role(name)).written(path, Storage(compression=Deflate()), {}, config, straight=True))
+                    unwrap(path, ImageFile(pixels=pixels, colorspace=_encoding(name)).written(path, Storage(compression=Deflate()), {}, config, straight=True))
         return {
-            name: Sample(Texture(f"./{assets[name]}", frame, _role(name), wrap, (0.0, 0.0, 0.0, 1.0)), tuple(range(width)), (1.0,) * width, tuple(bias[name].tolist()))
+            name: Sample(Texture(f"./{assets[name]}", frame, _encoding(name), wrap, (0.0, 0.0, 0.0, 1.0)), tuple(range(width)), (1.0,) * width, tuple(bias[name].tolist()))
             for name, width in widths.items()
             if whole[name]
         }
-
-
-def _is_color(name: str, /) -> bool:
-    return _kind(name) == sdf.ValueTypeNames.Color3f
-
-
-def _role(name: str, /) -> str:
-    return REC709_SCENE if _is_color(name) else PyOpenColorIO.ROLE_DATA
 
 
 def _wrapped(modes: tuple[str, str], /) -> tuple[str, str]:
@@ -492,9 +468,12 @@ def _connected(prim: object, values: Mapping[str, tuple[float, ...] | Sample], m
             port.ConnectToSource(value) if isinstance(value, shade.Output) else port.Set(value)
         return built
 
+    def read(built: object, name: str, kind: object, /) -> object:
+        return shade.ConnectableAPI(built).CreateOutput(name, kind)
+
     @cache
     def chart_reader(chart: str, /) -> object:
-        return shader("UsdPrimvarReader_float2", "chart", varname=(types.String, chart)).CreateOutput("result", types.Float2)
+        return read(shader("UsdPrimvarReader_float2", "chart", varname=(types.String, chart)), "result", types.Float2)
 
     @cache
     def placed(placement: Placement, /) -> object:
@@ -503,44 +482,42 @@ def _connected(prim: object, values: Mapping[str, tuple[float, ...] | Sample], m
                 return chart_reader(placement.chart)
             case (x, y, angle):
                 turn = {"scale": (types.Float2, gf.Vec2f(x, y)), "rotation": (types.Float, angle), "translation": (types.Float2, gf.Vec2f(*placement.offset))}
-                return shader("UsdTransform2d", "placement", **{"in": (types.Float2, chart_reader(placement.chart))}, **turn).CreateOutput("result", types.Float2)
+                return read(shader("UsdTransform2d", "placement", **{"in": (types.Float2, chart_reader(placement.chart))}, **turn), "result", types.Float2)
             case _:
                 return chart_reader(meshes.author_chart(placement))
 
     def texture(image: Texture, adjustments: Mapping[int, tuple[float, float]], /) -> object:
         scale, bias = zip(*(adjustments.get(channel, (1.0, 0.0)) for channel in range(4)), strict=True)
+        texel = {"fallback": image.border, "scale": scale, "bias": bias}
+        modes = {"sourceColorSpace": _ENCODINGS[image.space], "wrapS": image.wrap[0], "wrapT": image.wrap[1]}
         built = shader(
             "UsdUVTexture",
             "image",
             file=(types.Asset, sdf.AssetPath(image.asset)),
-            sourceColorSpace=(types.Token, _ENCODINGS[image.space]),
-            wrapS=(types.Token, image.wrap[0]),
-            wrapT=(types.Token, image.wrap[1]),
             st=(types.Float2, placed(image.placement)),
-            fallback=(types.Float4, gf.Vec4f(*image.border)),
-            scale=(types.Float4, gf.Vec4f(*scale)),
-            bias=(types.Float4, gf.Vec4f(*bias)),
+            **{name: (types.Token, mode) for name, mode in modes.items()},
+            **{name: (types.Float4, gf.Vec4f(*lanes)) for name, lanes in texel.items()},
         )
         if image.space:
-            built.GetInput("file").GetAttr().SetColorSpace(image.space)
+            shade.Shader.GetInput(built, "file").GetAttr().SetColorSpace(image.space)
         return built
 
     samples = {name: value for name, value in values.items() if isinstance(value, Sample)}
-    outputs = {
-        name: held.GetOutput(output) or held.CreateOutput(output, types.Float3 if output == "rgb" else types.Float)
+    linked = {
+        name: (_slot(name)[0], read(held, output, types.Float3 if output == "rgb" else types.Float))
         for image in dict.fromkeys(sample.texture for sample in samples.values())
         for adjustments, links in _shared({name: sample for name, sample in samples.items() if sample.texture == image})
         for held in (texture(image, adjustments),)
         for name, output in links.items()
     }
 
-    def native(name: str, value: tuple[float, ...], /) -> object:
-        return gf.Vec3f(*value) if len(value) == 3 else int(value[0]) if _kind(name) == types.Int else value[0]
+    def native(value: tuple[float, ...], kind: object, /) -> object:
+        return gf.Vec3f(*value) if len(value) == 3 else int(value[0]) if kind == types.Int else value[0]
 
-    constants = {name: (_kind(name), native(name, value)) for name, value in values.items() if not isinstance(value, Sample) and value != tuple(_usual(name))}
-    linked = {name: (_kind(name), output) for name, output in outputs.items()}
-    presence = {"opacityMode": (types.Token, "presence")} if "opacity" in constants.keys() | linked.keys() and _definition().GetShaderInput("opacityMode") else {}
-    surface = shader(_PREVIEW, "surface", **constants, **linked, **presence)
+    usual = {name: _slot(name) for name in values}
+    constants = {name: (kind, native(value, kind)) for name, (kind, default) in usual.items() if not isinstance(value := values[name], Sample) and value != tuple(default)}
+    presence = {"opacityMode": (types.Token, "presence")} if "opacity" in constants.keys() | linked.keys() else {}
+    surface = shade.Shader(shader(_PREVIEW, "surface", **constants, **linked, **presence))
     for name, (kind, _) in constants.items():
         if kind == types.Color3f:
             surface.GetInput(name).GetAttr().SetColorSpace(REC709_SCENE)
