@@ -15,10 +15,10 @@ import numpy
 from rasm.datablocks.rna.structs import rna_definition
 from rasm.materials.interchange.models import index_of_refraction, MODELS
 from rasm.materials.interchange.trees import float_values, Link, LiveTree, recorded, remember, Term
-from rasm.materials.interchange.values import converted, Frame, frame_axis, InexpressibleError, packed, PortValue, ReadNode
+from rasm.materials.interchange.values import converted, Frame, InexpressibleError, packed, PortValue, ReadNode
 from rasm.materials.surfaces.closures import bsdf, closure_openpbr, openpbr_term, principled_openpbr, usual_value
-from rasm.materials.surfaces.inputs import arithmetic, product
-from rasm.materials.surfaces.normals import displacement, geometry_normal
+from rasm.materials.surfaces.inputs import arithmetic, product, value_or
+from rasm.materials.surfaces.normals import displacement, geometry_normal, uv_frame
 from rasm.nodes.expressions.simplification import simplified
 from rasm.nodes.expressions.values import broadcast, Expr, Input, SCALAR_SOCKETS, socket_type_of, vector_math, vector_rotate
 from rasm.records.faults import Fault, Faults
@@ -57,6 +57,7 @@ _LOBES: Final[Mapping[str, str]] = MappingProxyType({
 })
 """Input that turns off those of a lobe, by the start of their names."""
 _NONE: Final = (0.0, 0.0, 0.0)
+_CLEAR: Final = Expr.of(bpy.types.ShaderNodeBsdfTransparent, inputs={"Color": _WHITE}, socket_type=bpy.types.NodeSocketShader)
 _MIRROR: Final = 0.25
 """Reflectance of the highest index OpenPBR takes, 3, above which a layer hides what is below it."""
 
@@ -379,12 +380,12 @@ def read_closure(node: ReadNode, /) -> Input:
             node.told("the medium below its surface", "Blender fills a volume from its own output", reason=TextureReason.OMITTED)
             return terms["top"]
         case "surface":
-            return _shares(terms["opacity"], _transparent(_WHITE), _sum(terms["bsdf"], terms["edf"]))
+            return _shares(terms["opacity"], _CLEAR, _sum(terms["bsdf"], terms["edf"]))
         case "surface_unlit":
             passing, share = terms["transmission"], arithmetic("SUBTRACT", 1.0, terms["transmission"])
             emitted = None if share == 0.0 else _emission(terms["emission_color"], product(share, terms["emission"]))
-            passed = None if passing == 0.0 else _transparent(broadcast(_scaled(terms["transmission_color"], passing), bpy.types.NodeSocketColor))
-            return _shares(terms["opacity"], _transparent(_WHITE), _sum(emitted, passed))
+            tint = broadcast(_scaled(terms["transmission_color"], passing), bpy.types.NodeSocketColor)
+            return _shares(terms["opacity"], _CLEAR, _sum(emitted, None if passing == 0.0 else _placed(bpy.types.ShaderNodeBsdfTransparent, {"Color": tint})))
         case "convert":
             return _emission(terms["in"])
         case "uniform_edf":
@@ -398,8 +399,7 @@ def read_closure(node: ReadNode, /) -> Input:
             return _dimmed(terms["base"], terms["color0"])
         case "absorption_vdf" | "anisotropic_vdf":
             rates = {f"{name} Coefficients": _scaled(terms.get(port, _NONE), scene.meters_per_unit) for name, port in (("Absorption", "absorption"), ("Scatter", "scattering"))}
-            given = rates | {"Anisotropy": terms.get("anisotropy", 0.0)}
-            return Expr(kind=bpy.types.ShaderNodeVolumeCoefficients, inputs=tuple(given.items()), members={"phase": "HENYEY_GREENSTEIN"}, socket="Volume", socket_type=bpy.types.NodeSocketShader)
+            return _placed(bpy.types.ShaderNodeVolumeCoefficients, {**rates, "Anisotropy": terms.get("anisotropy", 0.0)}, phase="HENYEY_GREENSTEIN")
         case "volume":
             return _sum(terms["vdf"], _dimmed(terms["edf"], scene.meters_per_unit))
         case "displacement":
@@ -473,7 +473,7 @@ def _is_alike(first: Input, second: Input, /) -> bool:
 def _surface(terms: Mapping[str, Input], /) -> Expr:
     """Places Blender's OpenPBR node, a stretched highlight along the tangent where nothing states another direction."""
     lobes = {"specular": "geometry_tangent", "coat": "geometry_coat_tangent"}
-    along = {tangent: frame_axis("tangent") for lobe, tangent in lobes.items() if terms.get(f"{lobe}_roughness_anisotropy") not in {None, 0.0} and terms.get(tangent) is None}
+    along = {tangent: uv_frame("")[1] for lobe, tangent in lobes.items() if terms.get(f"{lobe}_roughness_anisotropy") not in {None, 0.0} and terms.get(tangent) is None}
     return bsdf({**terms, **along}, kind=bpy.types.ShaderNodeBsdfOpenPBR)
 
 
@@ -484,17 +484,16 @@ def _displaced(node: ReadNode, /) -> Expr:
     if node.width("displacement") == 1:
         return displacement(height.term, scale=scale)
     along, across, out = map(height.channel, range(3))
-    given = (("Vector", packed((along, out, across)).term), ("Midlevel", 0.0), ("Scale", scale))
-    return Expr(kind=bpy.types.ShaderNodeVectorDisplacement, inputs=given, members={"space": "TANGENT"}, socket="Displacement", socket_type=bpy.types.NodeSocketVector)
+    return Expr.of(bpy.types.ShaderNodeVectorDisplacement, packed((along, out, across)).term, 0.0, scale, socket_type=bpy.types.NodeSocketVector, space="TANGENT")
 
 
-def _transparent(color: Input, /) -> Expr:
-    return Expr(kind=bpy.types.ShaderNodeBsdfTransparent, inputs=(("Color", color),), socket="BSDF", socket_type=bpy.types.NodeSocketShader)
+def _placed(kind: type[bpy.types.Node], inputs: Mapping[str | int, Input], /, **members: str) -> Expr:
+    """Places a shader over its inputs by name or position."""
+    return Expr.of(kind, inputs=inputs, socket_type=bpy.types.NodeSocketShader, members=members)
 
 
 def _emission(color: Input, strength: Input = 1.0, /) -> Expr:
-    given = (("Color", broadcast(color, bpy.types.NodeSocketColor)), ("Strength", strength))
-    return Expr(kind=bpy.types.ShaderNodeEmission, inputs=given, socket="Emission", socket_type=bpy.types.NodeSocketShader)
+    return _placed(bpy.types.ShaderNodeEmission, {"Color": broadcast(color, bpy.types.NodeSocketColor), "Strength": strength})
 
 
 def _shares(factor: Input, below: Input, above: Input, /) -> Input:
@@ -505,11 +504,11 @@ def _shares(factor: Input, below: Input, above: Input, /) -> Input:
         case int() | float() if not 0.0 < factor < 1.0:
             return above if factor >= 1.0 else below
         case _:
-            return None if below is above is None else Expr.of(bpy.types.ShaderNodeMixShader, factor, below, above, socket_type=bpy.types.NodeSocketShader)
+            return None if below is above is None else _placed(bpy.types.ShaderNodeMixShader, {0: factor, 1: below, 2: above})
 
 
 def _sum(first: Input, second: Input, /) -> Input:
-    return Expr.of(bpy.types.ShaderNodeAddShader, first, second, socket_type=bpy.types.NodeSocketShader) if isinstance(first, Expr) and isinstance(second, Expr) else second if first is None else first
+    return _placed(bpy.types.ShaderNodeAddShader, {0: first, 1: second}) if first is not None and second is not None else value_or(first, second)
 
 
 def _changed(shader: Input, change: Callable[[dict[str, Input]], Mapping[str, Input]], /) -> Input:

@@ -4,7 +4,7 @@ from collections.abc import Callable, Iterable, Mapping
 from functools import cache, cached_property, partial, reduce
 from math import cos, pi, radians, sin
 from types import MappingProxyType
-from typing import Final, Literal
+from typing import Final
 
 import bpy
 from MaterialX import PyMaterialXCore
@@ -37,7 +37,7 @@ from rasm.image_data.settings import ImageSettings
 from rasm.materials.interchange.nodes import COMPOSITES, fractal, Operation, OPERATIONS
 from rasm.materials.interchange.trees import changes, float_values, Link, LiveTree, OUTPUT_VALUE, Record, recorded, remember, remembered, restored, SOCKET_KINDS, SOCKET_TYPES, Term, typed_value
 from rasm.materials.surfaces.fields import REFERENCE_WHITE
-from rasm.materials.surfaces.inputs import arithmetic, product
+from rasm.materials.surfaces.inputs import arithmetic, product, value_or
 from rasm.materials.surfaces.normals import bump, geometry_normal, shading_vector, tangent_normal, uv_frame
 from rasm.materials.texture_maps.sampling import ADDRESS_MODES, IMAGE_INTERPOLATION, image_texture, MATERIALX_ADDRESS
 from rasm.nodes.expressions.simplification import simplified
@@ -786,7 +786,7 @@ def normal_vector(node: ReadNode, /) -> PortValue:
         encoded = sample.term if plain else vector_math("MULTIPLY_ADD", vector_math("SUBTRACT", sample.term, (0.5, 0.5, 1.0)), combine_xyz(along, across, 1.0), (0.5, 0.5, 1.0))
         return PortValue(tangent_normal(encoded, uv_map=chart))
     signed = PortValue(vector_math("MULTIPLY_ADD", sample.term, 2.0, -1.0))
-    axes = (frame_axis("tangent", chart) if tangent is None else tangent, frame_axis("bitangent", chart) if bitangent is None else bitangent, geometry_normal() if normal is None else normal)
+    axes = value_or(tangent, uv_frame(chart)[1]), value_or(bitangent, bitangent_of(chart)), value_or(normal, geometry_normal())
     turned = (vector_math("SCALE", axis, product(signed.channel(index), gain)) for index, (axis, gain) in enumerate(zip(axes, (along, across, 1.0), strict=True)))
     return PortValue(vector_math("NORMALIZE", reduce(partial(vector_math, "ADD"), turned)))
 
@@ -801,9 +801,9 @@ def _uv_maps(terms: Iterable[Input], /) -> frozenset[str]:
     return frozenset(str(held.members["uv_map"]) for held in _behind(terms) if held.kind is bpy.types.ShaderNodeUVMap)
 
 
-def frame_axis(axis: Literal["tangent", "bitangent"], chart: str = "", /) -> Expr:
-    """Reads the tangent or bitangent of a UV map."""
-    return uv_frame(chart)[1] if axis == "tangent" else tangent_normal((0.5, 1.0, 0.5, 1.0), uv_map=chart)
+def bitangent_of(chart: str, /) -> Expr:
+    """Reads the direction across the tangent of a UV map."""
+    return tangent_normal((0.5, 1.0, 0.5, 1.0), uv_map=chart)
 
 
 # --- [ARITHMETIC]
@@ -849,7 +849,7 @@ def calculated(node: ReadNode, /) -> PortValue:
         case "texcoord", {"index": 0}:
             return PortValue(uv_frame("")[0])
         case ("tangent" | "bitangent") as axis, {"space": str(space), "index": 0}:
-            held = frame_axis(axis)
+            held = uv_frame("")[1] if axis == "tangent" else bitangent_of("")
             return PortValue(held if space == "world" else shading_vector(held, vector_type="VECTOR", to="OBJECT"))
         case "viewdirection", {"space": "world"}:
             return PortValue(vector_math("SCALE", Expr.of(bpy.types.ShaderNodeNewGeometry, socket="Incoming", socket_type=bpy.types.NodeSocketVector), -1.0))
