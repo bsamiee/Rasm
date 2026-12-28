@@ -116,12 +116,12 @@ struct material_matches {
             return material_answer{.text = answer.text.c_str(), .place = answer.place.c_str(), .closeness = answer.closeness, .worth = answer.worth, .kind = answer.kind, .reserved = 0U};
         }) | std::ranges::to<std::vector>();
     }) | std::ranges::to<std::vector>()};
-    std::vector<material_match> matches{
+    std::vector<material_search_match> matches{
         std::views::zip_transform(
             [](const graphics::materials::Search_result& result, const std::vector<material_answer>& held) static {
                 const auto& look = *result.look;
                 const auto& design = result.design.empty() ? look.design : result.design;
-                return material_match{
+                return material_search_match{
                     .title = look.title.c_str(),
                     .text = design.empty() ? nullptr : design.c_str(),
                     .record = look.record,
@@ -777,7 +777,7 @@ auto material_search_find(
     }));
 }
 
-auto material_matches_read(const material_matches* matches) noexcept -> material_match_list {
+auto material_matches_read(const material_matches* matches) noexcept -> material_search_match_list {
     return {.matches = matches->matches.data(), .count = matches->matches.size(), .words = matches->words.data(), .word_count = matches->words.size()};
 }
 

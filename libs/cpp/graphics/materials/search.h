@@ -48,7 +48,7 @@ typedef struct material_answer {
     uint32_t reserved;
 } material_answer;
 
-typedef struct material_match {
+typedef struct material_search_match {
     const char* title MEANING("What a person reads");
     const char* _Nullable text MEANING("Design as design_read takes it, with every layer that answers a word. Null for an entry without one");
     const char* _Nullable record MEANING("Stage or chain it stands on, null for an entry");
@@ -58,19 +58,19 @@ typedef struct material_match {
     size_t entry MEANING("Entry of the caller, counted from 1, 0 for a look of the library");
     float width MEANING("Meters a picture spans to show it, 0 where nothing states it");
     float score MEANING("Mean worth of its answers, each by the weight of its word. 1 where every word names it");
-} material_match;
+} material_search_match;
 
 typedef struct material_word {
     const char* text MEANING("The word as it is compared, without case, marks, hyphens and apostrophes");
     double weight MEANING("How far it narrows the looks: the logarithm of 1 and all of them over those that answer it. 0 for a word that only joins others, as of or with");
 } material_word;
 
-typedef struct material_match_list {
-    const material_match* _Nullable matches MEANING("Best first. Of one score, bodies stand before what is laid over them, then entries of the caller before the listing");
+typedef struct material_search_match_list {
+    const material_search_match* _Nullable matches MEANING("Best first. Of one score, bodies stand before what is laid over them, then entries of the caller before the listing");
     size_t count;
     const material_word* _Nullable words MEANING("One for each run of the text between white space. A word nothing answers stays out of every score");
     size_t word_count;
-} material_match_list;
+} material_search_match_list;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -92,7 +92,7 @@ typedef struct material_match_list {
             material_matches* _Nullable* _Nonnull matches, \
             const material_error* _Nullable* _Nullable error), \
         MEANING("Ranks what answers the words of a text. A text without words gives every look and entry in order. The matches outlive the search")) \
-    OPERATION(matches_read, material_match_list, (const material_matches* matches), MEANING("Reads the list without copying it. It lives as long as the matches")) \
+    OPERATION(matches_read, material_search_match_list, (const material_matches* matches), MEANING("Reads the list without copying it. It lives as long as the matches")) \
     OPERATION(matches_destroy, void, (material_matches* _Nullable matches)) \
     OPERATION(search_destroy, void, (material_search* _Nullable search))
 
