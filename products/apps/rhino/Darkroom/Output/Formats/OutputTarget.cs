@@ -57,13 +57,13 @@ internal closed record OutputTarget {
         public static Seq<DomainRule<Flat>> Domains { get; } = [
             DomainRule.Of(static (Flat target) => target.Depth, static target => target.OfferedDepths),
             DomainRule.Of(static (Flat target) => target.Quality, static _ => ImageFormat.Qualities),
-            DomainRule.Of(static (Flat target) => target.Color, static _ => Seq(JpegColor.Ratio444, JpegColor.Ratio422, JpegColor.Ratio420, JpegColor.Luminance)),
+            DomainRule.Of(static (Flat target) => target.Color, static _ => Seq(JpegColor.Ycbcr444, JpegColor.Ycbcr422, JpegColor.Ycbcr420, JpegColor.Luminance)),
         ];
 
         public OutputDepth Depth { get; init; } = Kind == ImageFormat.Avif ? OutputDepth.UInt10 : OutputDepth.UInt8;
         public bool Alpha { get; init; }
         public int Quality { get; init; } = Kind == ImageFormat.Avif ? 90 : 95;
-        public JpegColor Color { get; init; } = JpegColor.Ratio420;
+        public JpegColor Color { get; init; } = JpegColor.Ycbcr420;
         public bool RunLength { get; init; }
 
         internal Seq<string> Fixed

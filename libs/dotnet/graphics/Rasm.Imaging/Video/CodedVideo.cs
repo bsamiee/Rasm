@@ -80,7 +80,7 @@ public sealed record CodedFrame(CodedVideo Settings, Picture Picture) : StreamFr
 
 public sealed partial record CodedVideo : IEffect<CodedVideo> {
     [Description("A still saved as a JPEG file once, with every line it has")]
-    internal static CodedVideo SavedAgain => new() { Saves = 1, Coded = None, Correction = new() { Quality = 75, Color = JpegColor.Ratio420 } };
+    internal static CodedVideo SavedAgain => new() { Saves = 1, Coded = None, Correction = new() { Quality = 75, Color = JpegColor.Ycbcr420 } };
 
     [Description("Clip whose motion carries what was shown, in place of the picture's own")]
     public Option<Clip> Clip { get; init; }

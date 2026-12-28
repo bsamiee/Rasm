@@ -179,11 +179,11 @@ public sealed class PictureFileTests(ImageProbeFixture probe, Fixtures fixtures)
 
     public static TheoryData<JpegColor, int[], int?> JpegComponents { get; } = new() {
         { JpegColor.Luminance, [1, 1], null },
-        { JpegColor.Ratio444, [1, 1, 1, 1, 1, 1], null },
-        { JpegColor.Ratio422, [2, 1, 1, 1, 1, 1], null },
-        { JpegColor.Ratio420, [2, 2, 1, 1, 1, 1], null },
-        { JpegColor.Ratio411, [4, 1, 1, 1, 1, 1], null },
-        { JpegColor.Ratio410, [4, 2, 1, 1, 1, 1], null },
+        { JpegColor.Ycbcr444, [1, 1, 1, 1, 1, 1], null },
+        { JpegColor.Ycbcr422, [2, 1, 1, 1, 1, 1], null },
+        { JpegColor.Ycbcr420, [2, 2, 1, 1, 1, 1], null },
+        { JpegColor.Ycbcr411, [4, 1, 1, 1, 1, 1], null },
+        { JpegColor.Ycbcr410, [4, 2, 1, 1, 1, 1], null },
         { JpegColor.Cmyk, [1, 1, 1, 1, 1, 1, 1, 1], 0 },
         { JpegColor.Ycck, [1, 1, 1, 1, 1, 1, 1, 1], 2 },
     };

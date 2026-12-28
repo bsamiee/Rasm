@@ -124,7 +124,7 @@ public closed record PictureFile {
         public int Quality { get; init; } = ImageFormat.Quality;
 
         [Description("How a JPEG stores color")]
-        public JpegColor Color { get; init; } = JpegColor.Ratio420;
+        public JpegColor Color { get; init; } = JpegColor.Ycbcr420;
 
         [Description("Stores a run of equal pixels once in a Targa")]
         public bool RunLength { get; init; } = true;

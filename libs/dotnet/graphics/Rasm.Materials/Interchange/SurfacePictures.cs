@@ -29,7 +29,7 @@ internal sealed record PackedPicture(string Suffix, MaterialMaps Maps, Seq<Mater
         return from size in IO.lift(PixelExtent.Validated(int.Max(1, whole.Extent.Width / divisor), int.Max(1, whole.Extent.Height / divisor)))
                from pixels in IO.lift(whole.Reduced(size))
                let lossless = new PictureFile.Raster(pixels, ImageFormat.Png, Depth) { Alpha = Alpha }
-               from written in quality.Filter(_ => !Alpha).Fold(lossless, static (file, stated) => file with { Format = ImageFormat.Jpeg, Depth = OutputDepth.UInt8, Quality = stated, Color = JpegColor.Ratio444 })
+               from written in quality.Filter(_ => !Alpha).Fold(lossless, static (file, stated) => file with { Format = ImageFormat.Jpeg, Depth = OutputDepth.UInt8, Quality = stated, Color = JpegColor.Ycbcr444 })
                    .Write(Metadata with { Density = Maps.Pitch.Map(pitch => 1d / (divisor * (double)pitch.Inches)) }, stream)
                select written;
     }

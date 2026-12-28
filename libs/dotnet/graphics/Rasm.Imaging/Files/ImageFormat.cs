@@ -73,11 +73,11 @@ internal static class JpegColors {
     extension(JpegColor color) {
         internal JpegColorType Type => color switch {
             JpegColor.Luminance => JpegColorType.Luminance,
-            JpegColor.Ratio444 => JpegColorType.YCbCrRatio444,
-            JpegColor.Ratio422 => JpegColorType.YCbCrRatio422,
-            JpegColor.Ratio420 => JpegColorType.YCbCrRatio420,
-            JpegColor.Ratio411 => JpegColorType.YCbCrRatio411,
-            JpegColor.Ratio410 => JpegColorType.YCbCrRatio410,
+            JpegColor.Ycbcr444 => JpegColorType.YCbCrRatio444,
+            JpegColor.Ycbcr422 => JpegColorType.YCbCrRatio422,
+            JpegColor.Ycbcr420 => JpegColorType.YCbCrRatio420,
+            JpegColor.Ycbcr411 => JpegColorType.YCbCrRatio411,
+            JpegColor.Ycbcr410 => JpegColorType.YCbCrRatio410,
             JpegColor.Rgb => JpegColorType.Rgb,
             JpegColor.Cmyk => JpegColorType.Cmyk,
             JpegColor.Ycck => JpegColorType.Ycck,
@@ -86,7 +86,7 @@ internal static class JpegColors {
         internal Fin<Option<IccProfile>> Tag(ColorEncoding encoding, Option<DateTimeOffset> created) => color switch {
             JpegColor.Luminance => encoding.Gray(created).ToFin(RasterFiles.Untagged(encoding)).Map(Some),
             JpegColor.Cmyk or JpegColor.Ycck => RasterFiles.Implied(encoding, created),
-            JpegColor.Ratio444 or JpegColor.Ratio422 or JpegColor.Ratio420 or JpegColor.Ratio411 or JpegColor.Ratio410 or JpegColor.Rgb => RasterFiles.Profiled(encoding, created),
+            JpegColor.Ycbcr444 or JpegColor.Ycbcr422 or JpegColor.Ycbcr420 or JpegColor.Ycbcr411 or JpegColor.Ycbcr410 or JpegColor.Rgb => RasterFiles.Profiled(encoding, created),
         };
     }
 }
