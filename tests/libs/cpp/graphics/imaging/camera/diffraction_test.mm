@@ -28,7 +28,6 @@ TEST_CASE("Diffraction spreads white light into a star that keeps its energy and
         const test::metal::Operation_stage stage{129U, 129U};
         const imaging_diffraction diffraction{
             .iris = {.blades = blades, .rotation = 0.2F, .roundness = 1.0F, .obstruction = obstruction, .squeeze = 1.0F, .circumradius = 1.0F},
-            .glass = {.closing = 1.0F},
             .radius = 3.0F,
             .dispersion = 1.0F,
             .gamut = rec709_gamut
@@ -52,7 +51,7 @@ TEST_CASE("A clear picture hung in the opening leaves the star its blades alone 
     CAPTURE(iris.blades, iris.roundness, iris.seed, dispersion);
     @autoreleasepool {
         const test::metal::Operation_stage stage{129U, 97U};
-        const imaging_diffraction diffraction{.iris = iris, .glass = {.closing = 1.0F}, .radius = 4.0F, .dispersion = dispersion, .gamut = rec709_gamut};
+        const imaging_diffraction diffraction{.iris = iris, .radius = 4.0F, .dispersion = dispersion, .gamut = rec709_gamut};
         const auto clear = stage.plane([](std::uint32_t, std::uint32_t) static { return std::array{1.0F, 1.0F, 1.0F, 1.0F}; });
         const auto drawn = stage.picture(imaging_diffraction_plan, diffraction, imaging_diffraction_role_picture, {{.role = imaging_diffraction_role_aperture, .object = clear}});
         const auto alone = stage.picture(imaging_diffraction_plan, diffraction, imaging_diffraction_role_picture);
@@ -76,11 +75,7 @@ TEST_CASE("Two holes hung in the opening draw fringes one wave of path apart", "
             return std::array{open, open, open, 1.0F};
         });
         const imaging_diffraction diffraction{
-            .iris = {.blades = 6, .rotation = 0.0F, .roundness = 1.0F, .obstruction = 0.0F, .squeeze = 1.0F, .circumradius = 1.0F},
-            .glass = {.closing = 1.0F},
-            .radius = radius,
-            .dispersion = 0.0F,
-            .gamut = rec709_gamut
+            .iris = {.blades = 6, .rotation = 0.0F, .roundness = 1.0F, .obstruction = 0.0F, .squeeze = 1.0F, .circumradius = 1.0F}, .radius = radius, .dispersion = 0.0F, .gamut = rec709_gamut
         };
         const auto star = stage.picture(imaging_diffraction_plan, diffraction, imaging_diffraction_role_picture, {{.role = imaging_diffraction_role_aperture, .object = holes}});
         const auto light = [&](double fringes) {

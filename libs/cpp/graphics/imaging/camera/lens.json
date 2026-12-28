@@ -16,10 +16,10 @@
         "anamorphic": { "title": "Anamorphic", "source": "Estimated", "iris": { "base": "glow", "squeeze": 2 }, "barrel": 0.45 }
     },
     "Lens_glass": {
-        "clear": { "title": "Clear", "source": "Nothing in the way of the light", "closing": 1, "speck": 0.05 },
-        "dusty": { "title": "Dusty", "source": "Estimated", "closing": 1, "dust": 0.04, "speck": 0.03, "seed": { "seed": 1 } },
-        "molded": { "title": "Onion rings", "source": "The rings a molded aspherical face leaves in a highlight, estimated", "rings": 9, "ring_depth": 0.2, "closing": 1, "speck": 0.05 },
-        "apodized": { "title": "Smooth", "source": "A filter that darkens toward the rim, as in lenses sold as STF or APD. Two stops less light, computed", "density": 1.7, "closing": 1, "speck": 0.05 }
+        "clear": { "title": "Clear", "source": "Nothing in the way of the light", "speck": 0.05 },
+        "dusty": { "title": "Dusty", "source": "Estimated", "dust": 0.04, "speck": 0.03, "seed": { "seed": 1 } },
+        "molded": { "title": "Onion rings", "source": "The rings a molded aspherical face leaves in a highlight, estimated", "rings": 9, "ring_depth": 0.2, "speck": 0.05 },
+        "apodized": { "title": "Smooth", "source": "A filter that darkens toward the rim, as in lenses sold as STF or APD. Two stops less light, computed", "density": 1.7, "speck": 0.05 }
     },
     "Lens_prescription": {
         "double_gauss": {

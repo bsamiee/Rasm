@@ -16,6 +16,7 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "lens.h"
+#include "lens.hpp"
 
 namespace graphics::imaging {
 
@@ -114,10 +115,13 @@ auto planned(const imaging_flare_scene& scene, const scheduling_request& request
         const auto measured =
             seen == Resource::none && depth == Resource::none ? Resource::none : plan.run({.function = "imaging_lamp_measure"}, strip, {.resources = {seen, depth}, .records = {lamps}});
         const auto reflections = scene.glass != nullptr ? reflections_of(plan, *scene.glass) : Resource::none;
+        const auto& lens = scene.flare.lens;
+        const auto opening =
+            scene.glass != nullptr || scene.flare.elements > 0U ? prepared_opening(plan, lens.pupil.iris, lens.glass, imaging_flare_role_aperture, imaging_flare_role_opening) : Resource::none;
         const auto lit = [&](Resource before, std::uint32_t lamp, const scheduling_resource& output) {
             return plan.run({.function = "imaging_flare_draw", .weight = work_of(scene)},
                 output,
-                {.resources = {before, measured, reflections}, .records = {Record{scene.flare}, lamps, Record{lamp}, elements, colors}});
+                {.resources = {before, measured, reflections, opening}, .records = {Record{scene.flare}, lamps, Record{lamp}, elements, colors}});
         };
         const auto parts = count + (scene.shafts != nullptr ? 1U : 0U) + (scene.ghosts != nullptr ? 1U : 0U);
         const auto imaged = [&](Resource before, const scheduling_resource& output) {

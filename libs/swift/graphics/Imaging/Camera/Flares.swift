@@ -22,10 +22,12 @@ public struct ImageFlare: Sendable {
     public init(_ flare: imaging_flare = .init()) { self.flare = flare }
 
     public func plan(
-        in scene: (any MTLTexture)? = nil, casting source: (any MTLTexture)? = nil, behind depth: (any MTLTexture)? = nil, over before: (any MTLTexture)? = nil, into light: any MTLTexture
+        in scene: (any MTLTexture)? = nil, casting source: (any MTLTexture)? = nil, behind depth: (any MTLTexture)? = nil, through opening: (any MTLTexture)? = nil,
+        over before: (any MTLTexture)? = nil, into light: any MTLTexture
     ) -> Pass.Plan {
         let reading: [imaging_flare_role: Pass.Plan.Resource?] = [
-            .scene: scene.map { .texture($0) }, .source: source.map { .texture($0) }, .depth: depth.map { .texture($0) }, .before: before.map { .texture($0) }
+            .scene: scene.map { .texture($0) }, .source: source.map { .texture($0) }, .depth: depth.map { .texture($0) }, .aperture: opening.map { .texture($0) },
+            .before: before.map { .texture($0) }
         ]
         let parts = Parts(glass: glass ?? .init(), ghosts: ghosts ?? .init(), shafts: shafts ?? .init())
         var flare = flare

@@ -158,9 +158,9 @@ typedef struct SUBJECT(light) imaging_shafts {
 
 static_assert(sizeof(Anchor_parameters) == 164U && alignof(Anchor_parameters) == 4U && sizeof(imaging_lamp) == 184U && alignof(imaging_lamp) == 4U);
 static_assert(sizeof(imaging_flare_answer) == 40U && sizeof(imaging_flare_ramp) == 12U && sizeof(imaging_flare_element) == 172U && alignof(imaging_flare_element) == 4U);
-static_assert(sizeof(imaging_flare) == 328U && alignof(imaging_flare) == 4U && sizeof(imaging_ghost_copies) == 28U && sizeof(imaging_shafts) == 220U && alignof(imaging_shafts) == 4U);
+static_assert(sizeof(imaging_flare) == 364U && alignof(imaging_flare) == 4U && sizeof(imaging_ghost_copies) == 28U && sizeof(imaging_shafts) == 220U && alignof(imaging_shafts) == 4U);
 static_assert(__builtin_offsetof(Anchor_parameters, target) == 136U && __builtin_offsetof(Anchor_parameters, projected) == 160U);
-static_assert(__builtin_offsetof(imaging_flare, dust) == 192U && __builtin_offsetof(imaging_flare, reflected) == 320U);
+static_assert(__builtin_offsetof(imaging_flare, dust) == 228U && __builtin_offsetof(imaging_flare, reflected) == 356U);
 static_assert(__builtin_offsetof(imaging_flare_element, first) == 32U && __builtin_offsetof(imaging_flare_element, answer) == 132U);
 static_assert(__builtin_offsetof(imaging_shafts, reach) == 184U && __builtin_offsetof(imaging_shafts, seed) == 208U);
 
@@ -179,6 +179,8 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_flare_role : ui
     imaging_flare_role_depth MEANING("Distance along the view to each surface, in red, which hides a lamp behind it"),
     imaging_flare_role_before MEANING("Light to add to, such as that of another flare or the spread of glare, linear"),
     imaging_flare_role_reflections MEANING("What each pair of faces reflects, kept while the glass stays"),
+    imaging_flare_role_aperture MEANING("Picture hung in the opening, by whose mean light passes, which ghosts then show"),
+    imaging_flare_role_opening MEANING("Light each point of the opening passes, 1 on average, prepared from the glass or that picture"),
     imaging_flare_role_lamps MEANING("Light of each lamp that shows, with the share of it that shows in alpha, a texel to a lamp"),
     imaging_flare_role_light MEANING("Light of all parts, linear, which glare takes as its spread. Alpha holds the share of the picture the shafts hold back")
 } imaging_flare_role;
@@ -302,7 +304,7 @@ static inline auto flare_star(const thread Flare_view& view, const thread imagin
         const float bent = stated ? 0.0F : repeats * metal::asin(metal::saturate(metal::abs(iris.roundness)) * metal::sinpi(1.0F / blades));
         const float slit = repeats * (metal::min(safe_div(view.radius, distance, M_PI_F), M_PI_F) + 0.5F * seen);
         const float width = slit + metal::tan(metal::min(bent, M_PI_2_F * (1.0F - 0x1p-12F)));
-        const float across = repeats * (metal::precise::atan2(heading.y, heading.x) - turn - (stated ? 0.0F : iris.rotation + M_PI_F / blades));
+        const float across = repeats * (metal::precise::atan2(heading.y, heading.x) - turn - (stated ? 0.0F : M_PI_F / blades - iris.rotation));
         const float ratio = metal::sin(across) / metal::sinh(metal::min(width, 0.5F * float(FLT_MAX_EXP)));
         return slit / (width * (1.0F + ratio * ratio));
     };
@@ -332,7 +334,8 @@ static inline auto flare_ring(const thread Flare_view& view, const Flare_copy co
     return {float3(lit(apart.r), lit(apart.g), lit(apart.b)), apart.g / copy.width + 0.5F};
 }
 
-static inline auto flare_opening(const thread Flare_view& view, const thread imaging_flare_element& element, const Flare_copy copy) -> Flare_shade {
+template <typename Glass>
+static inline auto flare_opening(const thread Flare_view& view, const thread imaging_flare_element& element, const Flare_copy copy, const Glass glass) -> Flare_shade {
     const metal_iris_parameters iris = view.pupil.iris;
     const float radius = copy.size * view.side;
     const float whole = radius / copy.scale;
@@ -341,16 +344,16 @@ static inline auto flare_opening(const thread Flare_view& view, const thread ima
     const float softness = view.side * (copy.softness + view.footprint(metal::any(normal != 0.0F) ? normal : float2(1.0F, 0.0F))) - 1.0F;
     const float2 inside = delta / metal::max(radius * iris.circumradius, FLT_MIN);
     const auto lit = [&] {
-        const auto opening = lens_opening(view.pupil, field_offset(copy.middle, 2.0F * view.half_size) * image_to_view_axis);
+        const auto opening = lens_opening(view.pupil, field_offset(copy.middle, 2.0F * view.half_size), glass);
         const float gathered = metal::max(1.0F + element.lean * metal::dot(inside, safe_normalize(view.lamp)), 0.0F) * metal::mix(1.0F, 2.0F * metal::length_squared(inside), element.rim);
-        return iris_area(iris) * whole * whole * gathered * opening(copy.sign * delta * image_to_view_axis, float4(radius), 1.0F, softness).rgb;
+        return iris_area(iris) * whole * whole * gathered * opening(copy.sign * delta, float4(radius), 1.0F, softness).rgb;
     };
     const bool near = radius > 0.0F && metal::length(delta) <= lens_reach(view.pupil) * radius + 0.5F * (softness + 1.0F);
     return {near ? lit() : float3(0.0F), metal::saturate(metal::length(inside))};
 }
 
-template <typename Colors>
-[[gnu::always_inline]] static inline auto flare_drawn(const thread Flare_view& view, const thread imaging_flare_element& element, const Colors colors) -> float3 {
+template <typename Glass, typename Colors>
+[[gnu::always_inline]] static inline auto flare_drawn(const thread Flare_view& view, const thread imaging_flare_element& element, const Glass glass, const Colors colors) -> float3 {
     const float share = view.answered(element.answer);
     const float3 gain = float3(element.light) * metal::mix(float3(1.0F), float3(element.answer.light), share);
     const float turn = element.turn + share * element.answer.turn;
@@ -370,7 +373,7 @@ template <typename Colors>
         case imaging_flare_shape_ring:
             return flare_ring(view, copy);
         case imaging_flare_shape_opening:
-            return flare_opening(view, element, copy);
+            return flare_opening(view, element, copy, glass);
         }
     };
     const auto drawn = [&] {
@@ -394,11 +397,11 @@ template <typename Colors>
     return metal::any(gain > 0.0F) && grown * element.size > 0.0F ? gain * drawn() : float3(0.0F);
 }
 
-template <typename Elements, typename Colors>
-[[gnu::always_inline]] static inline auto flare_elements(const thread Flare_view& view, const uint count, const Elements elements, const Colors colors) -> float3 {
+template <typename Glass, typename Elements, typename Colors>
+[[gnu::always_inline]] static inline auto flare_elements(const thread Flare_view& view, const uint count, const Glass glass, const Elements elements, const Colors colors) -> float3 {
     return fold(Steps<uint(imaging_flare_element_limit)>(count), float3(0.0F), [&](const uint index, const float3 held) {
         const imaging_flare_element element = elements(index);
-        return held + flare_drawn(view, element, colors);
+        return held + flare_drawn(view, element, glass, colors);
     });
 }
 

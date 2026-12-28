@@ -54,7 +54,7 @@ typedef struct effect_flare {
 static_assert(sizeof(effect_defocus) == 292U && alignof(effect_defocus) == 4U && __builtin_offsetof(effect_defocus, depth) == 288U);
 static_assert(sizeof(effect_glare) == 192U && alignof(effect_glare) == 4U && __builtin_offsetof(effect_glare, from) == 188U);
 static_assert(sizeof(effect_shafts) == 232U && alignof(effect_shafts) == 4U && __builtin_offsetof(effect_shafts, from) == 228U);
-static_assert(sizeof(effect_flare_lamp) == 516U && alignof(effect_flare_lamp) == 4U && __builtin_offsetof(effect_flare_lamp, lamp) == 328U && sizeof(effect_flare) == 8U);
+static_assert(sizeof(effect_flare_lamp) == 552U && alignof(effect_flare_lamp) == 4U && __builtin_offsetof(effect_flare_lamp, lamp) == 364U && sizeof(effect_flare) == 8U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -142,7 +142,7 @@ template <typename Layer>
     const float3 light = fold(Steps<uint(imaging_lamp_limit)>(record.lamps), float3(0.0F), [&](const uint index, const float3 held) {
         const effect_flare_lamp seen = lamps[index];
         const Flare_view view = Flare_view::of(seen.flare, seen.lamp.radius, anchor_point(seen.lamp.anchor).xy / site.pixel, 1.0F, site.texel(), site.extent() / site.pixel);
-        const float3 arriving = flare_elements(view, seen.flare.elements, [&](const uint row) { return imaging_flare_element(elements[seen.first + row]); }, color);
+        const float3 arriving = flare_elements(view, seen.flare.elements, Clear_glass{}, [&](const uint row) { return imaging_flare_element(elements[seen.first + row]); }, color);
         return held + (metal::any(arriving > 0.0F) ? arriving * lamp_measured(seen.lamp, at) : float3(0.0F));
     });
     return metal::any(light > 0.0F) ? site.shown(site.linear(site.color) + float4(light, 0.0F)) : site.color;

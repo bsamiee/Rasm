@@ -78,7 +78,7 @@ template <typename Power>
         const auto light = [&](const Wavelengths at) {
             const uint4 index = uint4(metal::max((at.length - range.shortest) / at.spacing, 0.0F));
             const auto subpixel_position = [&](const int lane) { return offset + places(index[lane]).square - 0.5F; };
-            const float4 frequency = scale / metal::mix(float4(1.0F), at.length / photopic_wavelength, star.dispersion);
+            const float4 frequency = scale / metal::mix(float4(1.0F), at.length / airy_wavelength, star.dispersion);
             return power(frequency, metal::transpose(metal::float4x2(subpixel_position(0), subpixel_position(1), subpixel_position(2), subpixel_position(3))));
         };
         return observed(range, illuminant_d65, light).reflectance(star.gamut);
@@ -167,17 +167,12 @@ template <typename Power>
 [[kernel]] void imaging_diffraction_pupil(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> picture [[texture(1)]], constant imaging_diffraction& record [[buffer(0)]]) {
     const uint2 position = grid_position();
-    const Lens_glass glass = record.glass;
     const metal_iris_parameters iris = with<&metal_iris_parameters::squeeze>(metal_iris_parameters(record.iris), 1.0F);
     const float side = float(output.get_width());
     const float width = 2.0F * iris.circumradius / side;
     const float2 offset = shading::sample_position(position) - 0.5F * side;
     const float2 outline = iris_outline(iris)(offset);
-    const auto drawn = [&] {
-        const float2 extent = float2(texture_extent(picture));
-        return iris_channels(area_average(picture, shading::sample_position(position) / side * extent, extent / side).rgb).a;
-    };
-    const float light = (metal::is_null_texture(picture) ? 1.0F : drawn()) * glass_passed(glass, offset * width, outline.x * width, width);
+    const float light = opening_light(picture, record.glass, iris.circumradius, offset * width, outline.x * width, width).a;
     const float open = iris_weights(iris, 0.0F)(outline, 1.0F / width, 1.0F).a;
     const float wave = open * metal::sqrt(metal::max(light, 0.0F));
     output.write(float4(wave, 0.0F, wave * wave, 0.0F), position);

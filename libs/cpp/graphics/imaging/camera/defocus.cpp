@@ -10,10 +10,10 @@
 #include <ranges>
 #include <vector>
 
-#include "graphics/imaging/filters/downsampling.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "lens.h"
+#include "lens.hpp"
 
 namespace graphics::imaging {
 
@@ -61,10 +61,7 @@ struct Side {
 
 // --- [LEVELS]
 
-auto farthest(const imaging_defocus& defocus) -> float {
-    const auto& scale = defocus.channel_scale;
-    return lens_reach(defocus.lens.pupil) * std::max({scale.x, scale.y, scale.z, scale.w});
-}
+auto farthest(const imaging_defocus& defocus) -> float { return imaging_defocus_spread(defocus.lens.pupil, defocus.channel_scale); }
 
 auto finest_level(const imaging_defocus& defocus, float widest, bool hides, const Plan& plan, const scheduling_request& request) -> imaging_defocus_level {
     const auto height = static_cast<float>(request.height);
@@ -141,28 +138,6 @@ auto gathered(Plan& plan, const Scene& scene, float side) -> Side {
     });
 }
 
-// --- [OPENING]
-
-auto prepared_opening(Plan& plan, const Lens_pupil& pupil, const Lens_glass& glass) -> Resource {
-    auto content = plane(scheduling_format_rgba16_float, lens_opening_side, lens_opening_side);
-    content.levels = most_levels(content);
-    const auto picture = plan.supplied(imaging_defocus_role_aperture, plane(scheduling_format_any, 0U, 0U));
-    const auto pass = scheduling_pass{
-        .function = "imaging_lens_opening",
-        .grid = {1U, 1U, 1U},
-        .unit = scheduling_unit_groups,
-        .group = {lens_opening_group, lens_opening_group, 1U},
-    };
-    const auto drawn = [&](Plan& made, Resource shape) {
-        const auto finest = made.scratch(level_of(content, 0U));
-        made.update(pass, finest, {.resources = {shape}, .records = {Record{pupil}, Record{glass}}}, scheduling_access_written);
-        return made.delivered(imaging_defocus_role_opening, downsampled(made, finest, content, content.levels));
-    };
-    return picture != Resource::none ? drawn(plan, picture)
-           : lens_glass_clear(glass) ? plan.supplied(imaging_defocus_role_opening, content)
-                                     : plan.prepared(imaging_defocus_role_opening, content, [&](Plan& made) { return drawn(made, Resource::none); });
-}
-
 // --- [RADIUS]
 
 auto measured_radius(Plan& plan, const imaging_defocus_shot& shot) -> Resource {
@@ -217,7 +192,7 @@ auto defocused(const imaging_defocus_shot& shot, const scheduling_request& reque
         .defocus = defocus,
         .level = finest_level(defocus, stated ? defocus.limit : std::min(std::abs(defocus.radius), defocus.limit), !even && in_front && !plan.holds(imaging_defocus_role_behind), plan, request),
         .finest = {.image = plan.picture(scheduling_format_rgba16_float), .light = light, .radius = radius},
-        .glass = prepared_opening(plan, defocus.lens.pupil, defocus.glass)
+        .glass = prepared_opening(plan, defocus.lens.pupil.iris, defocus.lens.glass, imaging_defocus_role_aperture, imaging_defocus_role_opening)
     };
     const auto front = in_front ? gathered(plan, scene, -1.0F) : Side{};
     const auto back = even && in_front ? Side{} : gathered(plan, scene, 1.0F);
@@ -232,14 +207,19 @@ auto defocused(const imaging_defocus_shot& shot, const scheduling_request& reque
 
 // --- [SHAPES]
 
-auto shaped(const imaging_defocus_shapes& shapes, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return every(within("columns", shapes.columns, 1.0, request.width), within("rows", shapes.rows, 1.0, request.height)).transform([&] {
-        Plan plan{request, imaging_defocus_role_picture};
+auto shaped(const imaging_defocus_shot& shot, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+    return every(within("shapes.columns", shot.shapes.columns, 1.0, request.width), within("shapes.rows", shot.shapes.rows, 1.0, request.height)).transform([&] {
+        const auto& lens = shot.defocus.lens;
+        Plan plan{request, imaging_defocus_role_shapes};
         plan.output({.function = "imaging_defocus_shapes"},
-            as_role(imaging_defocus_role_picture, plan.picture(scheduling_format_any)),
-            {.resources = {prepared_opening(plan, shapes.pupil, shapes.glass)}, .records = {Record{shapes}}});
+            as_role(imaging_defocus_role_shapes, plan.picture(scheduling_format_any)),
+            {.resources = {prepared_opening(plan, lens.pupil.iris, lens.glass, imaging_defocus_role_aperture, imaging_defocus_role_opening)}, .records = {Record{shot.defocus}, Record{shot.shapes}}});
         return plan;
     });
+}
+
+auto planned(const imaging_defocus_shot& shot, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+    return Plan{request, imaging_defocus_role_picture}.wants(imaging_defocus_role_shapes) ? shaped(shot, request) : accepted(shot, request).transform([&] { return defocused(shot, request); });
 }
 
 }
@@ -249,10 +229,5 @@ auto shaped(const imaging_defocus_shapes& shapes, const scheduling_request& requ
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 extern "C" auto imaging_defocus_plan(const imaging_defocus_shot* shot, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::accepted(*shot, *request).transform([&] { return graphics::imaging::defocused(*shot, *request); }); }, storage, size, refusal);
-}
-
-extern "C" auto imaging_defocus_shapes_plan(const imaging_defocus_shapes* shapes, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
-    -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::shaped(*shapes, *request); }, storage, size, refusal);
+    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*shot, *request); }, storage, size, refusal);
 }

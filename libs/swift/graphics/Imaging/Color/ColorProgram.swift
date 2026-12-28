@@ -184,11 +184,6 @@ extension imaging_density_picture: ColorRecord {
     public static let alpha = metal_pixel_alpha.premultiplied
 }
 
-extension Bright_pass_parameters: ColorRecord {
-    public static let function = "bright_pass"
-    public static let alpha = metal_pixel_alpha.premultiplied
-}
-
 extension Picture_grain: ColorRecord {
     public static let function = "picture_grain"
     public static let alpha = metal_pixel_alpha.premultiplied

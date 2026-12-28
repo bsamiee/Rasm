@@ -3,8 +3,7 @@
         "portrait": {
             "title": "Portrait lens",
             "source": "85 mm at f/1.4 from 2 m, a common portrait. Pupil estimated",
-            "lens": { "focus": { "base": "normal", "focal_length": 0.085, "f_number": 1.4, "distance": 2 }, "pupil": "seven_blades", "exposure": "daylight" },
-            "glass": "clear",
+            "lens": { "focus": { "base": "normal", "focal_length": 0.085, "f_number": 1.4, "distance": 2 }, "pupil": "seven_blades", "glass": "clear", "exposure": "daylight" },
             "strength": [1, 1],
             "channel_scale": [1, 1, 1, 1],
             "limit": 0.05,
@@ -16,8 +15,7 @@
             "base": "portrait",
             "title": "Macro at half life size",
             "source": "85 mm at f/1.2 and 1:2, so the focus lies three focal lengths away. Blades, rings and dust estimated",
-            "lens": { "focus": { "f_number": 1.2, "distance": 0.255 }, "pupil": { "iris": { "blades": 9, "roundness": 0.3 }, "barrel": 0.2 } },
-            "glass": { "base": "molded", "dust": 0.04, "speck": 0.03 },
+            "lens": { "focus": { "f_number": 1.2, "distance": 0.255 }, "pupil": { "iris": { "blades": 9, "roundness": 0.3 }, "barrel": 0.2 }, "glass": { "base": "molded", "dust": 0.04, "speck": 0.03 } },
             "limit": 0.1,
             "highlight_detail": 48
         },
@@ -37,8 +35,7 @@
             "base": "portrait",
             "title": "Smooth",
             "source": "100 mm at f/2.8 behind an apodizing filter, estimated",
-            "lens": { "focus": { "focal_length": 0.1, "f_number": 2.8 }, "pupil": "round" },
-            "glass": "apodized"
+            "lens": { "focus": { "focal_length": 0.1, "f_number": 2.8 }, "pupil": "round", "glass": "apodized" }
         },
         "mirror": {
             "base": "portrait",

@@ -53,7 +53,7 @@ typedef struct Lens_glass {
     float rings PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Rings a molded face leaves across the radius of a highlight") USUAL(0.0F, 12.0F);
     float ring_depth PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share by which light swings from ring to ring") USUAL(0.0F, 0.3F);
     float density PARAMETER(parameter_unit_one, 0.0F, 6.0F, "Density at the rim of a filter that is clear in the middle, which softens the edge of a blur") USUAL(0.0F, 2.0F);
-    float closing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Size of the opening at the end of the exposure over that at its start, 1 for blades that stay");
+    float closed PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its size the opening loses during the exposure, 0 for blades that stay");
     float dust PARAMETER(parameter_unit_one, 0.0F, 0.75F, "Share of the opening that dust covers") USUAL(0.0F, 0.2F);
     float speck PARAMETER(parameter_unit_one, 0.02F, 1.0F, "Radius of a grain of dust over that of the opening") USUAL(0.03F, 0.2F);
     metal_seed_parameters seed;
@@ -63,6 +63,7 @@ typedef struct Lens {
     shading_camera_lens projection MEANING("Sensor window, field of view and distortion. A center away from 0 is a shift of the lens");
     Lens_focus focus;
     Lens_pupil pupil;
+    Lens_glass glass MEANING("What the glass takes from the light on its way through the opening, which highlights, ghosts and stars all show");
     imaging_exposure exposure;
 
 #ifdef __METAL_VERSION__
@@ -90,9 +91,10 @@ typedef struct Lens_prescription {
 static_assert(sizeof(Lens_focus) == 28U && alignof(Lens_focus) == 4U);
 static_assert(sizeof(Lens_pupil) == 60U && alignof(Lens_pupil) == 4U);
 static_assert(sizeof(Lens_glass) == 36U && alignof(Lens_glass) == 4U);
-static_assert(sizeof(Lens) == 192U && alignof(Lens) == 4U);
+static_assert(sizeof(Lens) == 228U && alignof(Lens) == 4U);
 static_assert(sizeof(Lens_face) == 40U && alignof(Lens_face) == 4U && sizeof(Lens_prescription) == 964U);
-static_assert(__builtin_offsetof(Lens, focus) == 72U && __builtin_offsetof(Lens, pupil) == 100U && __builtin_offsetof(Lens, exposure) == 160U && __builtin_offsetof(Lens_face, blades) == 36U);
+static_assert(__builtin_offsetof(Lens, focus) == 72U && __builtin_offsetof(Lens, pupil) == 100U && __builtin_offsetof(Lens, glass) == 160U && __builtin_offsetof(Lens, exposure) == 196U
+              && __builtin_offsetof(Lens_face, blades) == 36U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -139,10 +141,11 @@ static inline shading_camera_lens lens_squeezed(shading_camera_lens projection, 
 
 static inline float lens_exposed(const Lens lens) {
     const packed_float2 shown = lens_breathing(lens.focus, lens.pupil.iris.squeeze);
-    return 0.0141371669F * shown.x * shown.y / (lens.focus.f_number * lens.focus.f_number) * lens.exposure.transmission * lens.exposure.sensitivity * imaging_shutter_light(lens.exposure.shutter);
+    const float received = 0.785398163F * shown.x * shown.y / (lens.focus.f_number * lens.focus.f_number) * lens.exposure.transmission * imaging_shutter_light(lens.exposure.shutter);
+    return received / imaging_white_exposure(lens.exposure.sensitivity);
 }
 
-static inline bool lens_glass_clear(const Lens_glass glass) { return glass.ring_depth == 0.0F && glass.density == 0.0F && glass.closing >= 1.0F && glass.dust == 0.0F; }
+static inline bool lens_glass_clear(const Lens_glass glass) { return glass.ring_depth == 0.0F && glass.density == 0.0F && glass.closed == 0.0F && glass.dust == 0.0F; }
 
 static inline float lens_reach(const Lens_pupil pupil) {
     const float bent = 1.0F + 3.0F * __builtin_fabsf(pupil.coma) + __builtin_fabsf(pupil.astigmatism);
@@ -150,8 +153,10 @@ static inline float lens_reach(const Lens_pupil pupil) {
 }
 
 #ifdef __METAL_VERSION__
+#include "graphics/imaging/filters/downsampling.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/textures.h"
 
 // --- [FIELD]
 
@@ -246,8 +251,26 @@ static inline auto dust_cover(const Lens_glass glass, const float2 point, const 
 static inline auto glass_passed(const Lens_glass glass, const float2 point, const float rim, const float width) -> float {
     const float height = metal::length(point);
     const float ringed = 1.0F + glass.ring_depth * sinc(glass.rings * width) * metal::cospi(2.0F * glass.rings * height);
-    const float held = glass.closing < 1.0F ? metal::saturate((1.0F - rim) / (1.0F - glass.closing)) : 1.0F;
+    const float held = glass.closed > 0.0F ? metal::saturate((1.0F - rim) / glass.closed) : 1.0F;
     return ringed * metal::exp10(-glass.density * height * height) * held * (glass.dust > 0.0F ? 1.0F - dust_cover(glass, point, width) : 1.0F);
+}
+
+static inline auto opening_light(const metal::texture2d<float, metal::access::read> hung, const Lens_glass glass, const float circumradius, const float2 point, const float rim, const float width)
+    -> float4 {
+    const auto drawn = [&] {
+        const float2 extent = float2(texture_extent(hung));
+        return iris_channels(area_average(hung, (0.5F + 0.5F * point / circumradius) * extent, (0.5F * width / circumradius) * extent).rgb);
+    };
+    return (metal::is_null_texture(hung) ? float4(1.0F) : drawn()) * glass_passed(glass, point, rim, width);
+}
+
+[[gnu::always_inline]] static inline auto opening_glass(const metal::texture2d<float, metal::access::sample> opening, const float circumradius) {
+    return [=](const float2 point, const float spacing) __attribute__((always_inline)) {
+        constexpr metal::sampler trilinear(metal::coord::normalized, metal::filter::linear, metal::mip_filter::linear, metal::address::clamp_to_edge);
+        const float across = 0.5F / circumradius;
+        const float deviation = metal::rsqrt(12.0F) * across * spacing * float(uint(lens_opening_side));
+        return metal::is_null_texture(opening) ? float4(1.0F) : opening.sample(trilinear, across * point + 0.5F, metal::level(imaging_downsample_level(deviation)));
+    };
 }
 
 struct Clear_glass {

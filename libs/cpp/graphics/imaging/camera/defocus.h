@@ -27,12 +27,14 @@ typedef enum __attribute__((enum_extensibility(open))) imaging_defocus_role : ui
     imaging_defocus_role_behind MEANING("Picture this operation made of what the scene hides. The alpha of the scene is then the share of a pixel it holds"),
     imaging_defocus_role_grain MEANING("Light added after the blur, so that grain taken off the scene before it stays whole"),
     imaging_defocus_role_picture MEANING("The finished picture"),
+    imaging_defocus_role_shapes
+    MEANING("Shapes a point takes, by depth down the sheet and by place in the picture across it. The light of a shape adds up to the share the barrel lets through, and one "
+            "alone is the spread of a convolution"),
     imaging_defocus_role_followed MEANING("First picture the fields read. The others take the roles after it, by their number in the chain")
 } imaging_defocus_role;
 
 typedef struct imaging_defocus {
     Lens lens;
-    Lens_glass glass MEANING("What the glass takes from the light on its way through the opening");
     packed_float2 zone PARAMETER(parameter_unit_meter, 0.0F, 1.0e+9F, "Distances before and behind the focus that stay sharp, past which the blur grows as it does from the focus") USUAL(0.0F, 1.0F);
     packed_float2 strength PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Factors on the blur in front of the focus and behind it") USUAL(0.0F, 2.0F);
     packed_float4 channel_scale PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Factors on the blur of red, green, blue and alpha");
@@ -62,9 +64,6 @@ typedef struct imaging_defocus_level {
 } imaging_defocus_level;
 
 typedef struct imaging_defocus_shapes {
-    Lens_pupil pupil;
-    Lens_glass glass;
-    packed_float4 channel_scale PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Factors on the blur of red, green, blue and alpha");
     packed_float2 radii MEANING("Blur in pixels in the first row and in the last, below 0 in front of the focus");
     packed_float2 first MEANING("Place in the picture of the first column, 0 where the axis of the glass meets it and 1 half a diagonal away");
     packed_float2 last MEANING("Place in the picture of the last column");
@@ -72,13 +71,17 @@ typedef struct imaging_defocus_shapes {
     uint32_t rows;
 } imaging_defocus_shapes;
 
-static_assert(sizeof(imaging_defocus) == 288U && alignof(imaging_defocus) == 4U && __builtin_offsetof(imaging_defocus, glass) == 192U && __builtin_offsetof(imaging_defocus, zone) == 228U
-              && __builtin_offsetof(imaging_defocus, radius) == 260U);
+static_assert(sizeof(imaging_defocus) == 288U && alignof(imaging_defocus) == 4U && __builtin_offsetof(imaging_defocus, zone) == 228U && __builtin_offsetof(imaging_defocus, radius) == 260U);
 static_assert(sizeof(imaging_defocus_level) == 36U && alignof(imaging_defocus_level) == 4U);
-static_assert(sizeof(imaging_defocus_shapes) == 144U && alignof(imaging_defocus_shapes) == 4U && __builtin_offsetof(imaging_defocus_shapes, channel_scale) == 96U
-              && __builtin_offsetof(imaging_defocus_shapes, columns) == 136U);
+static_assert(sizeof(imaging_defocus_shapes) == 32U && alignof(imaging_defocus_shapes) == 4U && __builtin_offsetof(imaging_defocus_shapes, columns) == 24U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+MEANING("Farthest the opening reaches in any color, over the radius of the blur") static inline float imaging_defocus_spread(const Lens_pupil pupil, const packed_float4 channel_scale) {
+    const float warm = channel_scale.x > channel_scale.y ? channel_scale.x : channel_scale.y;
+    const float cold = channel_scale.z > channel_scale.w ? channel_scale.z : channel_scale.w;
+    return lens_reach(pupil) * (warm > cold ? warm : cold);
+}
 
 #ifdef __METAL_VERSION__
 
@@ -136,7 +139,7 @@ template <typename Tap, typename Radius>
     const float4 scale(defocus.channel_scale);
     const float4 center = tap(position);
     const float own = radius_at(position);
-    const float widest = bounds.w * defocus.limit * lens_reach(pupil) * metal::max(metal::max3(scale.r, scale.g, scale.b), scale.a);
+    const float widest = bounds.w * defocus.limit * imaging_defocus_spread(pupil, defocus.channel_scale);
     const float texels = M_PI_F * widest * widest / (pixel * pixel);
     const Steps<most_reads> steps(metal::min(metal::ceil(texels), float(reads)));
     const auto gathered = [&]() __attribute__((always_inline)) {
@@ -181,15 +184,12 @@ typedef struct imaging_defocus_shot {
     const void* _Nullable fields
         MEANING("Chain of the fields that its lens, zone, strength and radius follow at each pixel, as field_graph_lower writes it for the record below. Their points lie in pixels");
     imaging_defocus defocus;
+    imaging_defocus_shapes shapes MEANING("What the sheet of shapes holds, read where that is wanted");
 } imaging_defocus_shot;
 
-[[gnu::nothrow]] MEANING("Passes that blur a scene as its lens would. They start from a depth, from radii, from fields, or from one radius for the whole picture") size_t imaging_defocus_plan(
-    const imaging_defocus_shot* shot, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
-
-[[gnu::nothrow]] MEANING("Passes that draw the shape a point takes for each depth down the picture and each place across it. The light of a shape adds up to the share the barrel lets through, and "
-                         "one alone is the spread of a convolution. "
-                         "Reads the aperture and gives the picture among the roles of a defocus") size_t
-imaging_defocus_shapes_plan(const imaging_defocus_shapes* shapes, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]]
+MEANING("Passes that blur a scene as its lens would, from a depth, from radii, from fields, or from one radius for the whole picture, or that draw a sheet of the shapes its points take") size_t
+imaging_defocus_plan(const imaging_defocus_shot* shot, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #pragma clang assume_nonnull end
 

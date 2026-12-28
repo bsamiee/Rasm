@@ -230,15 +230,11 @@ auto register_workload(const std::expected<std::shared_ptr<Bench_context>, std::
     sized(*benchmark::RegisterBenchmark(std::string{name}, workload_case<Build>, context, std::move(build)), resolutions, axes...);
 }
 
-auto register_optics(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void;
-
 auto register_film(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void;
 
 auto register_filters(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void;
 
 auto register_camera(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void;
-
-auto register_focus(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void;
 
 auto register_video(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void;
 

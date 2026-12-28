@@ -229,8 +229,6 @@ extension Picture_grain {
 
 // --- [LIGHT] ---------------------------------------------------------------------------
 
-extension Bright_pass_parameters { public static let standard = Self(threshold: 0.65, knee: 0.15) }
-
 extension imaging_edge_source { public init(_ measure: imaging_measure) { self.init(measure: measure, light: .init(Gamut.sRGB.luminanceWeights)) } }
 
 extension Lens_focus {

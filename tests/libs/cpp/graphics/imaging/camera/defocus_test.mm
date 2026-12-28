@@ -47,7 +47,6 @@ auto round_lens() -> imaging_defocus {
     return {
         .lens =
             {.projection = {}, .focus = portrait, .pupil = {.iris = {.blades = 6, .rotation = 0.0F, .roundness = 1.0F, .obstruction = 0.0F, .squeeze = 1.0F, .circumradius = 1.0F}}, .exposure = {}},
-        .glass = {.closing = 1.0F},
         .zone = {},
         .strength = {1.0F, 1.0F},
         .channel_scale = {1.0F, 1.0F, 1.0F, 1.0F},
@@ -291,12 +290,12 @@ TEST_CASE("A lamp far over white shows the blades and the rings of its lens on e
             return stage.picture(
                 imaging_defocus_plan, imaging_defocus_shot{.fields = nullptr, .defocus = defocus}, imaging_defocus_role_picture, {{.role = imaging_defocus_role_scene, .object = scene}});
         };
-        defocus.glass = {.rings = 6.0F, .ring_depth = 0.3F, .closing = 1.0F};
+        defocus.lens.glass = {.rings = 6.0F, .ring_depth = 0.3F};
         const auto ringed = drawn();
         const auto mean = [&](double share) { return std::ranges::fold_left(circle(ringed, share), 0.0, std::plus{}) / 360.0; };
         CHECK_THAT(spot(ringed, middle, middle, 1U).light, WithinRel(double{lamp}, 0.02));
         CHECK(mean(3.0 / 6.0) > 1.5 * mean(3.5 / 6.0));
-        defocus.glass = {.closing = 1.0F};
+        defocus.lens.glass = {};
         defocus.lens.pupil.iris = {.blades = 5, .squeeze = 1.0F, .circumradius = imaging_iris_circumradius(5, 0.0F)};
         const auto bladed = drawn();
         const auto lit = circle(bladed, 1.04) | std::views::transform([&](double light) { return light > 0.5 * even; }) | std::ranges::to<std::vector>();
@@ -313,7 +312,7 @@ TEST_CASE("A solid thing out of focus before a dusty lens lets no lamp through",
         auto defocus = round_lens();
         defocus.detail = 8.0F;
         defocus.highlight_detail = 64.0F;
-        defocus.glass = {.closing = 1.0F, .dust = 0.1F, .speck = 0.1F};
+        defocus.lens.glass = {.dust = 0.1F, .speck = 0.1F};
         const auto actual = stage.picture(imaging_defocus_plan,
             imaging_defocus_shot{.fields = nullptr, .defocus = defocus},
             imaging_defocus_role_picture,

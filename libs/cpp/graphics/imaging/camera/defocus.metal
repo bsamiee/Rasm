@@ -1,7 +1,6 @@
 #include <metal_stdlib>
 
 #include "defocus.h"
-#include "graphics/imaging/filters/downsampling.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/fields/evaluation.h"
 #include "graphics/shading/fields/field.h"
@@ -154,18 +153,9 @@ struct Blurred_levels {
 
 // --- [OPENING]
 
-[[gnu::always_inline]] inline auto glass_of(const metal::texture2d<float, metal::access::sample> opening, const float circumradius) {
-    return [=](const float2 point, const float spacing) __attribute__((always_inline)) {
-        constexpr metal::sampler trilinear(metal::coord::normalized, metal::filter::linear, metal::mip_filter::linear, metal::address::clamp_to_edge);
-        const float across = 0.5F / circumradius;
-        const float deviation = metal::rsqrt(12.0F) * across * spacing * float(uint(lens_opening_side));
-        return metal::is_null_texture(opening) ? float4(1.0F) : opening.sample(trilinear, across * point + 0.5F, metal::level(imaging_downsample_level(deviation)));
-    };
-}
-
 [[gnu::always_inline]] inline auto opening_at(constant imaging_defocus& record, const metal::texture2d<float, metal::access::sample> glass, const float2 place, const float2 extent) {
     const Lens lens = record.lens;
-    return lens_opening(lens.pupil, lens.field(place * extent, extent), glass_of(glass, lens.pupil.iris.circumradius));
+    return lens_opening(lens.pupil, lens.field(place * extent, extent), opening_glass(glass, lens.pupil.iris.circumradius));
 }
 
 // --- [GATHERING]
@@ -385,17 +375,19 @@ template <typename Opening>
 
 // --- [SHAPES]
 
-[[host_name("imaging_defocus_shapes")]] [[kernel]] void defocus_shapes(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::sample> glass [[texture(1)]], constant imaging_defocus_shapes& record [[buffer(0)]]) {
+[[host_name("imaging_defocus_shapes")]] [[kernel]] void defocus_shapes(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::sample> glass [[texture(1)]],
+    constant imaging_defocus& record [[buffer(0)]],
+    constant imaging_defocus_shapes& sheet [[buffer(1)]]) {
     const uint2 position = grid_position();
-    const Lens_pupil pupil = record.pupil;
-    const uint2 cells(record.columns, record.rows);
+    const Lens_pupil pupil = record.lens.pupil;
+    const uint2 cells(sheet.columns, sheet.rows);
     const uint2 side = texture_extent(output) / cells;
     const uint2 cell = position / side;
     const float2 share = float2(cell) / float2(metal::max(cells, 2U) - 1U);
-    const float radius = metal::mix(record.radii.x, record.radii.y, share.y);
-    const float2 field = metal::mix(float2(record.first), float2(record.last), share.x);
-    const auto opening = lens_opening(pupil, field, glass_of(glass, pupil.iris.circumradius));
+    const float radius = metal::mix(sheet.radii.x, sheet.radii.y, share.y);
+    const float2 field = metal::mix(float2(sheet.first), float2(sheet.last), share.x);
+    const auto opening = lens_opening(pupil, field, opening_glass(glass, pupil.iris.circumradius));
     const float2 landed = float2(int2(position - cell * side) - int2(side / 2U));
     output.write(metal::all(cell < cells) ? opening(landed, metal::abs(radius) * float4(record.channel_scale), radius < 0.0F ? -1.0F : 1.0F) : float4(0.0F), position);
 }
