@@ -96,7 +96,7 @@ internal static class ArchPreview {
         double rise = arch.Shape.Profile.Rise * arch.Length;
         Seq<Primitive> witnesses = [
             .. draft.SpanPicked ? Seq<Primitive>(new Primitive.Path(face.Origin, arch.Top), new Primitive.Path(face.PointAt(-1.4d * half, rise), face.PointAt(1.4d * half, rise))) : [],
-            .. draft.Centered || arch.Ramp is not 0d ? Seq<Primitive>(new Primitive.Path(arch.Foot(true), face.Origin, arch.Foot(false))) : [],
+            .. draft.Centered || arch.Ramp is not 0d ? Seq<Primitive>(new Primitive.Path(arch.Foot(left: true), face.Origin, arch.Foot(left: false))) : [],
         ];
         return Preview(arch)
             + Linework(new WidgetStyle { Width = Some<Scalar>(1d), Dash = DashPattern.Of(4d, 4d), Opacity = Some<Scalar>(0.75), Reveal = WidgetReveal.Always },

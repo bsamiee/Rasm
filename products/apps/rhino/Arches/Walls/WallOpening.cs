@@ -58,7 +58,7 @@ internal static class WallOpening {
                 Option<ArchWall> fit = ArchWall.Around(wall, arch.State, tolerances);
                 uint work = MemoryMarshal.Read<uint>(arch.Id.ToByteArray());
                 return from bays in ArchGeometry.Bays(arch.State)
-                       from laid in arch.State.Ring.IsSome ? ArchGeometry.Laid(tolerances, arch.State) : Fin.Succ(Seq<(int Row, ArchStone Stone)>())
+                       from laid in arch.State.Ring.IsSome ? ArchGeometry.Laid(tolerances, arch.State) : Seq<(int Row, ArchStone Stone)>()
                        let stones = laid.ToLookup(static row => row.Row, static row => row.Stone)
                        from lined in bays.Map((bay, row) => (Bay: bay, Row: row)).Filter(held => fit.Exists(around => around.AtBay(held.Row).IsSome))
                            .Traverse(held => ArchGeometry.Lining(tolerances, held.Bay, toSeq(stones[held.Row]), new UnitAddress(held.Row, 0).Element(work), metres)).As()
@@ -106,29 +106,31 @@ internal static class WallOpening {
     public static IO<Unit> Open(RhinoDoc doc, Guid wall, Seq<Guid> arches)
         => Cuts.Open(doc, wall, arches).Bind(opened => IO.lift(() => Fault.Unless(opened > 0, ArchReason.WallMissed, wall)));
 
-    private static IO<Unit> Removed(RhinoDoc doc, Guid arch)
-        => from owner in Owner(doc, arch)
-           from state in IO.lift(() => ArchObjects.Definition.State(owner))
-           from removed in ObjectEdits.Remove(doc, new ObjectTarget.Ids(ArchObjects.Definition.ObjectIds(owner)), Prune.Delete, ObjectModes.Ignored)
-           from whole in Cuts.Update(doc, state.Walls)
-           select unit;
 
     // --- [COMMAND]
 
     private const string RestoreWall = "Restore";
     private const string CommandName = "ArchOpening";
 
-    public static CommandDefinition Definition { get; } = new(CommandName, static run =>
-        Pick("Wall to open", Walls, IsWall, wall => Opened(run, wall, ArchObjects.Definition.States(run.Document).Read.Map(static rows => rows.Map(static row => row.Owner.Id).Strict())))
+    public static CommandDefinition Definition { get; } = new(CommandName, static run => {
+        IO<Unit> Change(Guid id, Func<RhinoObject, Arch, IO<Unit>> apply)
+            => Owner(run.Document, id).Bind(owner => IO.lift(() => ArchObjects.Definition.State(owner)).Bind(state => apply(owner, state)));
+
+        return Pick("Wall to open", Walls, IsWall, wall => Opened(run, wall, ArchObjects.Definition.States(run.Document).Read.Map(static rows => rows.Map(static row => row.Owner.Id).Strict())))
             .Offering(
-                (nameof(Arch), doc => Pick("Arch to cut the wall with", ObjectType.Curve | Walls, IsArch, arch => CutWith(run, arch)).Ask(doc)),
+                (nameof(Arch), doc => Pick("Arch to cut the wall with", ObjectType.Curve | Walls, IsArch, arch => Change(arch, (owner, state) =>
+                    Around(doc, state).Bind(walls => walls is [var only] ? Opened(run, only, IO.pure(Seq(owner.Id)))
+                        : Pick("Wall to open", Walls, IsWall, wall => Opened(run, wall, IO.pure(Seq(owner.Id)))).Ask(doc).Flatten()))).Ask(doc)),
                 (RestoreWall, doc => Pick("Arch or cut wall to restore", ObjectType.Curve | Walls,
                     static found => IsArch(found) || Cuts.Whole(found).IsSome, id => run.Commit("Restore wall", Cuts.Close(doc, id))).Ask(doc)),
                 ("RemoveArch", doc => Pick("Arch to remove", ObjectType.Curve | Walls, IsArch,
-                    id => run.Commit("Remove arch", Removed(doc, id))).Ask(doc)),
+                    id => run.Commit("Remove arch", Change(id, (owner, state) =>
+                        ObjectEdits.Remove(doc, new ObjectTarget.Ids(ArchObjects.Definition.ObjectIds(owner)), Prune.Delete, ObjectModes.Ignored)
+                            .Bind(_ => Cuts.Update(doc, state.Walls)).Map(unit)))).Ask(doc)),
                 ("Update", doc => Pick("Cut wall to update", Walls, static found => Cuts.Whole(found).IsSome,
                     id => run.Commit("Update wall", Cuts.Update(doc, [id], again: true))).Ask(doc)))
-            .Ask(run.Document).Flatten()) {
+            .Ask(run.Document).Flatten();
+    }) {
         Presentation = new(CommandName) { Caption = "Opening", Help = "Cut or restore a wall around its arches", Icon = ArchesPlugIn.Icon("Opening") },
     };
 
@@ -152,13 +154,6 @@ internal static class WallOpening {
     private static IO<Unit> Opened(CommandRun run, Guid wall, IO<Seq<Guid>> arches)
         => arches.Bind(ids => run.Commit("Opening", Open(run.Document, wall, ids))).OnMainThread;
 
-    private static IO<Unit> CutWith(CommandRun run, Guid arch)
-        => from owner in Owner(run.Document, arch)
-           from state in IO.lift(() => ArchObjects.Definition.State(owner))
-           from walls in Around(run.Document, state)
-           from cut in walls is [var only] ? Opened(run, only, IO.pure(Seq(owner.Id)))
-               : Pick("Wall to open", Walls, IsWall, wall => Opened(run, wall, IO.pure(Seq(owner.Id)))).Ask(run.Document).Flatten()
-           select cut;
 
     private static IO<Seq<Guid>> Around(RhinoDoc doc, Arch arch) {
         BoundingBox region = new(arch.Stood.Bind(static bay => bay.Contour));

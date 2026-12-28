@@ -253,15 +253,15 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Callo
             (Point3d from, Point3d to) = (first.Span.Start, row && arch.Row.Rail.IsNone ? bays[^1].Span.End : first.Span.End);
             Point3d springing = first.Facing.Origin;
             Point3d lower = first.Foot(first.Ramp >= 0d);
-            Point3d right = first.Foot(false);
+            Point3d right = first.Foot(left: false);
             bool ramping = widget.Active(ArchParameters.Ramp);
             Point3d across = row && arch.Row.Rail.IsNone ? to - first.Up * ((to - from) * first.Up) : to;
             double rise = springing.DistanceTo(first.Top);
             Seq<CalloutMark> measures = row
-                ? [Measured(At(first.Foot(false)), At(bays[1].Foot(true)), 12d, Readout.Of($"Pier  {Readout.Length(first.Foot(false).DistanceTo(bays[1].Foot(true)))}"),
+                ? [Measured(At(right), At(bays[1].Foot(left: true)), 12d, Readout.Of($"Pier  {Readout.Length(right.DistanceTo(bays[1].Foot(left: true)))}"),
                     widget.Active(ArchParameters.Pier))]
                 : [
-                    .. first.Springing > 0d ? Seq<CalloutMark>(Dashed([At(first.Foot(true)), At(right)], stilting || ramping ? GuideDrawing.Active : GuideDrawing.Ink, 0.85d)) : [],
+                    .. first.Springing > 0d ? Seq<CalloutMark>(Dashed([At(first.Foot(left: true)), At(right)], stilting || ramping ? GuideDrawing.Active : GuideDrawing.Ink, 0.85d)) : [],
                     .. selected.Map(index => Lettered(At(first.Facing.PointAt(-0.19d * first.Length, rise / 2d)),
                         Readout.Of($"Stone {ThrustSolutions.Numbered(index + 1)}"))).ToSeq(),
                     Measured(At(springing), At(first.Top), 0d, Readout.Length(rise), rising),

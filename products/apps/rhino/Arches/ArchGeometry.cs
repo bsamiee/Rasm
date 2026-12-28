@@ -53,7 +53,7 @@ internal sealed record ArchStone(Arch Bay, MasonryUnit Unit) {
         });
         return (InstanceSeries.Measured("Stone", Seq((double)layer, Through.Length * double.Sign(Bay.Inward * face.ZAxis)) + ends), frame);
 
-        double Snapped(double value) => double.Round(2d * value / tolerance) * tolerance / 2d;
+        double Snapped(double value) => double.Round(2d * value / tolerance, MidpointRounding.ToEven) * tolerance / 2d;
     }
 
     public Key Identity(int row)

@@ -219,9 +219,8 @@ internal static class ArchPlacement {
     private static IO<ArchGround> Ground(RhinoDoc doc, PlacementSession stage, PointPick pick)
         => from faced in stage.Into.Traverse(wall => WallAt(doc, wall).Map(found => ArchWall.Facing(found, pick.Resolved))).As()
            let placed = pick with { Face = faced.Flatten() || pick.Face }
-           from ground in placed.View.Match(
-               Some: _ => IO.lift(() => ArchGround.Of(placed)),
-               None: () => Frame(doc, ViewportTarget.Active).Bind(frame => IO.lift(() => ArchGround.Of(placed, frame))))
+           from coordinates in placed.View.IsSome ? IO.pure(Option<ViewFrame>.None) : Frame(doc, ViewportTarget.Active).Map(static frame => Some(frame))
+           from ground in IO.lift(() => ArchGround.Of(placed, coordinates))
            select ground;
 
     private static IO<ViewFrame> Frame(RhinoDoc doc, ViewportTarget target)

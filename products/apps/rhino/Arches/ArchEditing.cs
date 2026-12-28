@@ -41,14 +41,13 @@ namespace Arches;
 
 [Guid("19621927-ab9e-4357-9166-f36fd8b9a14e")]
 internal static class ArchPanel {
-    private static readonly Group<ArchState> s_depths = new() {
-        Name = "Order depths",
-        Content = static (snapshot, _) => snapshot.Targets.Head.Bind(static state => state.Arch.Ring).ToSeq()
-            .Bind(static ring => ring.Orders.Map(static Row<ArchState> (_, index) => Row.Of(ArchParameters.OrderDepth(index)))),
-    };
 
     internal static PanelDefinition<ArchState> Definition { get; } = new(
-        new Interface<ArchState>(new Tool<ArchState>(nameof(Arches), new Group<ArchState>(ArchEditing.Fields), s_depths)),
+        new Interface<ArchState>(new Tool<ArchState>(nameof(Arches), new Group<ArchState>(ArchEditing.Fields), new Group<ArchState> {
+            Name = "Order depths",
+            Content = static (snapshot, _) => snapshot.Targets.Head.Bind(static state => state.Arch.Ring).ToSeq()
+                .Bind(static ring => ring.Orders.Map(static Row<ArchState> (_, index) => Row.Of(ArchParameters.OrderDepth(index)))),
+        })),
         static doc => ArchState.Selected(doc)) {
         Identity = typeof(ArchPanel),
         Presentation = new(nameof(ArchPanel)) { Caption = nameof(Arches), Icon = ArchesPlugIn.Icon(nameof(ArchEditing.Edit)) },

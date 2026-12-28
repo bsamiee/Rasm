@@ -31,16 +31,18 @@ internal sealed record Arcade(int Bays = 1) {
     public Option<Arch> OwnAt(int bay) => Own.At(bay).Flatten();
 
     [Description("Where each arch of the row stands. Along a curve, those without a width of their own can take what the others leave of it")]
-    public Fin<Seq<ArchSpan>> Spans(Arch arch, bool filling = false)
-        => from valid in Fault.Unless(Bays > 0, ArchReason.NoArch, Bays)
-           from bounded in Fault.Unless(Bays <= arch.RowCapacity, ArchReason.TooManyArches, Bays)
-           let piers = arch.Piers
-           from finite in Fault.Unless(piers.ForAll(static pier => pier is >= 0d and < double.PositiveInfinity), ArchReason.PierUnmeasured, piers)
-           from spans in Rail.Match(
-               Some: rail => rail.Bays(filling ? Widths : Widths.Map(width => width || Some(arch.Length)).Strict(), piers)
-                   .Bind(chords => arch.Span.Along(chords[Lead]).Bind(lead => chords.Traverse(lead.Along).As())),
-               None: () => Straight(arch, Widths.Map(width => width.IfNone(arch.Length)).Strict(), piers))
-           select spans;
+    public Fin<Seq<ArchSpan>> Spans(Arch arch, bool filling = false) {
+        return from valid in Fault.Unless(Bays > 0, ArchReason.NoArch, Bays)
+               from bounded in Fault.Unless(Bays <= arch.RowCapacity, ArchReason.TooManyArches, Bays)
+               let piers = arch.Piers
+               from finite in Fault.Unless(piers.ForAll(static pier => pier is >= 0d and < double.PositiveInfinity), ArchReason.PierUnmeasured, piers)
+               from spans in Rail.Match(
+                   Some: rail => rail.Bays(filling ? Widths : Widths.Map(width => width || Some(arch.Length)).Strict(), piers).Bind(Along),
+                   None: () => Straight(arch, Widths.Map(width => width.IfNone(arch.Length)).Strict(), piers))
+               select spans;
+
+        Fin<Seq<ArchSpan>> Along(Seq<Line> chords) => arch.Span.Along(chords[Lead]).Bind(lead => chords.Traverse(lead.Along).As());
+    }
 
     private Fin<Seq<ArchSpan>> Straight(Arch arch, Seq<double> widths, Seq<double> piers) {
         Seq<double> starts = widths.Init.Zip(piers, static (width, pier) => width + pier).Scan(0d, static (at, pitch) => at + pitch).Strict();

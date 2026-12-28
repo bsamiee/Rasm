@@ -118,7 +118,7 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
     public (Line Front, Line Back) Footprint(bool outsideRing = false) {
         Point3d End(bool left) => Section.Filter(_ => outsideRing).Map(section => Facing.PointAt(section.JambAt(Floor, left).Real * Length, -Springing))
             .IfNone(() => left ? Span.Start : Span.End);
-        Line front = new(End(true), End(false));
+        Line front = new(End(left: true), End(left: false));
         return (front, Ring.Map(_ => Back).Map(back => new Line(back(front.From), back(front.To))).IfNone(front));
     }
 
@@ -149,9 +149,9 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
 
     private double PierAfter(int bay) => Row.Piers.IsEmpty ? FeetAfter(bay) : Row.Piers[bay % Row.Piers.Count];
 
-    private double FeetAfter(int bay) => ReachAt(bay, false).Ring + ReachAt(bay + 1, true).Ring;
+    private double FeetAfter(int bay) => ReachAt(bay, left: false).Ring + ReachAt(bay + 1, left: true).Ring;
 
-    private double LeastAfter(int bay) => Row.Rail.IsSome ? FeetAfter(bay) : ReachAt(bay, false).Clear + ReachAt(bay + 1, true).Clear;
+    private double LeastAfter(int bay) => Row.Rail.IsSome ? FeetAfter(bay) : ReachAt(bay, left: false).Clear + ReachAt(bay + 1, left: true).Clear;
 
     [Description("How far the opening and then the whole ring reach beyond a foot, including a horseshoe's haunches and a hood's returns")]
     private (double Clear, double Ring) ReachAt(int bay, bool left) {
@@ -225,7 +225,7 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
     private Fin<Arch> Owning(Seq<Arch> bays, Seq<(int Bay, Option<Arch> Own)> changes) {
         Arcade row = Row with { Own = toSeq(Range(0, Row.Bays)).Map(index => changes.Find(change => change.Bay == index).Map(static change => change.Own).IfNone(() => Row.OwnAt(index))).Strict() };
         return from lead in bays.At(row.Lead).ToFin(Fault.Of(ArchReason.NoArch, row.Lead))
-               from span in row.Lead == Row.Lead ? Fin.Succ(Span) : lead.Span.Reaching(Length, 0d)
+               from span in row.Lead == Row.Lead ? Span : lead.Span.Reaching(Length, 0d)
                from fitted in (this with { Span = span }).Rowed(row)
                select fitted;
     }
@@ -297,7 +297,7 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
         from shape in Stretched(scale.Y / scale.X)
         from span in ArchSpan.Validated(motion * Span.Start, motion * Span.End, frame.Frame.ZAxis)
         from rail in Row.Rail.Traverse(held => held.Moved(motion)).As()
-        from bays in Row.Own.IsEmpty ? Fin.Succ(Seq<Arch>()) : Bays
+        from bays in Row.Own.IsEmpty ? Seq<Arch>() : Bays
         from own in Row.Own.Zip(bays).Traverse(bay => bay.First.Traverse(held => (held with { Span = bay.Second.Span }).Moved(motion)).As()).As()
         from accepted in (this with {
             Span = span,

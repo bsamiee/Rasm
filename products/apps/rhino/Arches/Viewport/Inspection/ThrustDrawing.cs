@@ -379,10 +379,10 @@ internal static class ThrustDrawing {
                     + focus.Draw((point, index, near) => {
                         BedThrust bed = standing.Beds[index];
                         Scalar lit = inspected == Some(index) ? 1d : near;
-                        Option<WidgetPaint> ink = GuideDrawing.Between(lit, Ink(bed.Pressure), s_witness);
+                        Option<WidgetPaint> pressureInk = GuideDrawing.Between(lit, Ink(bed.Pressure), s_witness);
                         return [
-                            GuideDrawing.Trace(new Primitive.Path(pole, point), ray.Faded(0.65d + 0.35d * lit) with { Stroke = ink, Width = Some(1d + lit) }).While(bed.IsBearing ? 1d : lit > 0d),
-                            marks[index] with { Style = MarkerStyle(bed.Pressure, bed.IsBearing, lit, s_chart) with { Stroke = ink, PickboxRadius = 11d } },
+                            GuideDrawing.Trace(new Primitive.Path(pole, point), ray.Faded(0.65d + 0.35d * lit) with { Stroke = pressureInk, Width = Some(1d + lit) }).While(bed.IsBearing ? 1d : lit > 0d),
+                            marks[index] with { Style = MarkerStyle(bed.Pressure, bed.IsBearing, lit, s_chart) with { Stroke = pressureInk, PickboxRadius = 11d } },
                         ];
                     });
             }

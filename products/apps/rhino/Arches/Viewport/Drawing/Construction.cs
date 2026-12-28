@@ -55,8 +55,8 @@ internal static class Construction {
         Rhino.Geometry.Plane face = arch.Facing;
         Rhino.Geometry.Plane beside = arch.Span.Frame with { Origin = face.Origin };
         WidgetPart center = WidgetPart.Anchored(face.PointAt(0d, height / 2d));
-        WidgetPart left = WidgetPart.Anchored(arch.Foot(true));
-        WidgetPart right = WidgetPart.Anchored(arch.Foot(false));
+        WidgetPart left = WidgetPart.Anchored(arch.Foot(left: true));
+        WidgetPart right = WidgetPart.Anchored(arch.Foot(left: false));
         WidgetPart foot = WidgetPart.Anchored(face.Origin);
         WidgetPart head = WidgetPart.Anchored(face.PointAt(0d, span));
         ArchSnap increments = held.Snap;
