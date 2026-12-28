@@ -8,6 +8,7 @@ using Rasm.Imaging;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Shading;
 using Rasm.Materials;
 using Rasm.Materials.Designs;
 using Rasm.Materials.Forming;
@@ -96,14 +97,11 @@ internal sealed class MaterialPainter : ISurfacePainter {
 
     private static readonly Seq<int> s_spacings = [1, 2, 4];
 
-    private static readonly FrozenSet<MaterialProperty> s_relief = [
-        MaterialProperty.Height, MaterialProperty.CoatHeight, MaterialProperty.Slope, MaterialProperty.SlopeVariance, MaterialProperty.SlopeCovariance,
-        MaterialProperty.CoatSlope, MaterialProperty.CoatSlopeVariance, MaterialProperty.CoatSlopeCovariance, MaterialProperty.SpreadSlope,
-        MaterialProperty.Sky, MaterialProperty.Visibility, MaterialProperty.GlintDensity, MaterialProperty.GlintRoughness,
-    ];
-
     private static readonly Seq<TextureLane> s_lit = (Seq(MaterialProperty.CoatHeight, MaterialProperty.Sky, MaterialProperty.Visibility)
-        + material_texel.Properties.Filter(static property => (int)property * sizeof(float) < Unsafe.SizeOf<shading_surface_properties>() || s_relief.Contains(property)))
+        + material_texel.Properties.Filter(static property => (int)property * sizeof(float) < Unsafe.SizeOf<shading_surface_properties>()
+            || property is MaterialProperty.Height or MaterialProperty.Slope or MaterialProperty.SlopeVariance or MaterialProperty.SlopeCovariance
+                or MaterialProperty.CoatSlope or MaterialProperty.CoatSlopeVariance or MaterialProperty.CoatSlopeCovariance or MaterialProperty.SpreadSlope
+                or MaterialProperty.GlintDensity or MaterialProperty.GlintRoughness))
         .Distinct().Bind(MaterialPlane.Every).Strict();
 
     private readonly RhinoDoc _document;
@@ -225,7 +223,7 @@ internal sealed class MaterialPainter : ISurfacePainter {
         => (from gamma in Lights.PreProcessGamma(_document)
             from environment in RenderSettingsSource.Read(_document, settings => IO.lift(() => Optional(_document.RenderEnvironments.Find(
                 settings.RenderEnvironmentId(RenderSettings.EnvironmentUsage.Reflection, RenderSettings.EnvironmentPurpose.Standard))))).OnMainThread
-            let shown = (environment.Map(static held => held.RenderHash), gamma)
+            let shown = (Hash: environment.Map(static held => held.RenderHash), Gamma: gamma)
             from stated in unless(_lit.Value == Some(shown),
                 from around in environment.Traverse(held => Around(held, gamma).Bind(light => library.Scenes.Surroundings(new SceneLighting(light())))).As()
                 from placed in _shading.Light(around)
@@ -273,10 +271,10 @@ internal sealed class MaterialPainter : ISurfacePainter {
     private Option<int> Spacing(TexturePool textures, Rectangle pixels, Option<int> asked) {
         double points = (double)pixels.Width * pixels.Height;
         double bytes = points * (3 + (_varying.Value.Count + Lanes - 1) / Lanes) * Lanes * Unsafe.SizeOf<Half>();
-        int least = s_spacings.Find(spacing => bytes / (spacing * spacing) <= textures.Available / 4d).IfNone(s_spacings[^1]);
+        int least = s_spacings.Find(spacing => bytes / ((double)spacing * spacing) <= textures.Available / 4d).IfNone(s_spacings[^1]);
         return asked.Match(
             Some: spacing => Conversions.Present(spacing >= least, spacing),
-            None: () => Some(int.Max(least, _secondsPerPoint.Value.Bind(rate => s_spacings.Find(spacing => rate * points / (spacing * spacing) <= _response.TotalSeconds)).IfNone(s_spacings[^1]))));
+            None: () => Some(int.Max(least, _secondsPerPoint.Value.Bind(rate => s_spacings.Find(spacing => rate * points / ((double)spacing * spacing) <= _response.TotalSeconds)).IfNone(s_spacings[^1]))));
     }
 
     private static IO<Sample> Sampled(TexturePool textures, ShadingSnapshot snapshot, Rectangle pixels, int spacing)
