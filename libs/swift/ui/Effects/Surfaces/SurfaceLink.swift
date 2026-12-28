@@ -16,10 +16,10 @@ final class SurfaceLink: Sendable {
     private let isWanted: @Sendable () -> Bool
 
     @MainActor init(to layer: CAMetalLayer, on loop: RenderLoop, for delegate: any CAMetalDisplayLinkDelegate & Sendable, while isWanted: @escaping @Sendable () -> Bool) {
-        let made = CAMetalDisplayLink(metalLayer: layer)
-        (made.delegate, made.isPaused) = (delegate, true)
+        nonisolated(unsafe) let made = CAMetalDisplayLink(metalLayer: layer)
+        unsafe (made.delegate, made.isPaused) = (delegate, true)
         (self.loop, self.isWanted) = (loop, isWanted)
-        link = Mutex(made)
+        link = unsafe Mutex(made)
         loop.perform { [self] in link.withLock { link in link.add(to: .current, forMode: .common) } }
     }
 
@@ -53,7 +53,7 @@ final class RenderLoop: Sendable {
     private let kind: Kind
     private let state: Mutex<(loop: CFRunLoop?, waiting: [@Sendable () -> Void])>
 
-    private init(_ kind: Kind, _ loop: CFRunLoop? = nil) {
+    private init(_ kind: Kind, _ loop: sending CFRunLoop? = nil) {
         (self.kind, turns) = (kind, kind == .shared ? FrameTurns() : nil)
         state = Mutex((loop: loop, waiting: []))
     }
