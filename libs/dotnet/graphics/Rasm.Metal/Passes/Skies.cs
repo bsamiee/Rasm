@@ -50,9 +50,16 @@ internal static class Atmospheres {
         => PlannedOperation.Of(nameof(NativeMethods.effect_sky_plan), pins => Scene(sunlight.Above, interval: 0d, pins) with { level = (float)sunlight.Level.Meters }, effect_sky_role.sunlight,
             [(effect_sky_role.depth, sunlight.Above.Depth), .. Shaped(sunlight.Above)]);
 
-    [Description("Volumes the clouds of a sky take their shape from")]
+    internal static KernelRows Lamps(SkyView sky)
+        => PlannedOperation.Of(nameof(NativeMethods.effect_sky_plan), pins => Scene(sky, interval: 0d, pins), effect_sky_role.lights, Shaped(sky))
+            .Run(sky.Camera.Lens.Extent, version: None, KernelOutput.Rows.Of<shading_light>(sky.Settings.Lights.Count)).Rows();
+
+    [Description("Depth drawn from a body and volumes the clouds take their shape from")]
     private static Seq<(effect_sky_role Role, PlannedSource Source)> Shaped(SkyView sky)
-        => sky.CloudGrids.Map(static (volume, number) => (effect_sky_role.cloud_textures + (uint)number, new PlannedSource(volume.Cells)));
+        => [
+            (effect_sky_role.shade, sky.Shade.Map(static shade => shade.Depth)),
+            .. sky.Settings.Clouds.Choose(static deck => deck.Grid).Distinct().Map(number => (effect_sky_role.cloud_textures + (number - 1u), new PlannedSource(sky.CloudGrids[(int)number - 1].Cells))),
+        ];
 
     internal static Fin<Work> Encode(FogLayer fog, PixelExtent extent) => Painted(fog).Map(painted => Work.Operation(painted, extent, static (held, _, _) => Veiled(held)));
 
@@ -67,20 +74,18 @@ internal static class Atmospheres {
     private static unsafe effect_sky_scene Scene(SkyView sky, double interval, PinnedMemory pins)
         => Lit(sky.Settings, sky.Camera) with {
             time = (float)sky.Time,
-            clouds = (effect_cloud_drawing*)Some(sky.Settings.Clouds).Filter(static decks => !decks.IsEmpty).Map(decks => (nint)pins.Of<effect_cloud_drawing>(new[] {
-                sky.Drawing.Parameters(
+            shade = pins.Of(sky.Shade.Map(shade => new effect_volume_shade { view = Upright(shade.Camera), lamp = (uint)shade.Lamp, bias = (float)sky.Settings.ShadowBias.Meters })),
+            clouds = pins.Of(Some(sky.Settings.Clouds).Filter(static decks => !decks.IsEmpty).Map(decks => sky.Drawing.Parameters(
                     count: (uint)decks.Count, lamp_count: (uint)sky.Settings.Lamps.Count, frame: unchecked((uint)long.CreateTruncating(double.Round(240d * sky.Time, MidpointRounding.ToEven))), interval: (float)interval) with {
-                    lamps = pins.Of<shading_light>(sky.Settings.Lamps.Map(Upright).ToArray()),
-                    decks = pins.Of<effect_cloud_deck>(decks.Map(deck => {
-                        Option<VolumeGrid> grid = deck.Grid.Map(number => sky.CloudGrids[(int)number - 1]);
-                        field_picture reading = grid.Map(static held => held.Reading).IfNone(default(field_picture));
-                        return deck.Parameters(working: Gamut.StandardRgb, pins: pins, volume_lane: reading.first, volume_scale: reading.scale, volume_z_up: grid.Exists(static held => held.Up.Z > 0.5f) ? 1u : 0u, paint_look_colors: default, paint_look_glow: default);
-                    }).ToArray()),
-                },
-            })).IfNone(0),
-            night = (effect_sky_night*)sky.Settings.Night.Map(night => (nint)pins.Of<effect_sky_night>(new[] {
-                night.Parameters(turn: (Matrix4x4.CreateFromQuaternion(night.Turn) * s_upright).Packed(), count: (uint)night.Catalog.Count, time: (float)sky.Time, seed: Seeded(sky, night.Seed)),
-            })).IfNone(0),
+                lamps = pins.Of<shading_light>(sky.Settings.Lamps.Map(Upright).ToArray()),
+                decks = pins.Of<effect_cloud_deck>(decks.Map(deck => {
+                    Option<VolumeGrid> grid = deck.Grid.Map(number => sky.CloudGrids[(int)number - 1]);
+                    field_picture reading = grid.Map(static held => held.Reading).IfNone(default(field_picture));
+                    return deck.Parameters(working: Gamut.StandardRgb, pins: pins, volume_lane: reading.first, volume_scale: reading.scale, volume_z_up: grid.Exists(static held => held.Up.Z > 0.5f) ? 1u : 0u, paint_look_colors: default, paint_look_glow: default);
+                }).ToArray()),
+            })),
+            night = pins.Of(sky.Settings.Night.Map(night => night.Parameters(
+                turn: (Matrix4x4.CreateFromQuaternion(night.Turn) * s_upright).Packed(), count: (uint)night.Catalog.Count, time: (float)sky.Time, seed: Seeded(sky, night.Seed)))),
         };
 
     private static unsafe effect_aurora Curtained(Aurora aurora, SkyView sky, PinnedMemory pins) {

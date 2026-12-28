@@ -121,8 +121,14 @@ public sealed record Sky : IEffect<Sky> {
     [Description("Decks of cloud, in any order"), MaxLength(8)]
     public Seq<CloudDeck> Clouds { get; init; }
 
-    [Description("Lets the clouds shade the water and the wet ground of the effects that follow. The strongest of these lights is their sun or moon")]
+    [Description("Lets clouds and the scene shade the water and wet ground of the effects that follow. The strongest light is their sun or moon")]
     public bool Shades { get; init; } = true;
+
+    [Description("Number of the sun or moon from which to draw the scene, counted from 1. Hills and buildings cut shafts through its light. Omit for clouds alone")]
+    public Option<int> ShadowCaster { get; init; }
+
+    [Description("Distance behind a surface at which its shadow begins")]
+    public UnitsNet.Length ShadowBias { get; init; }
 
     [Description("Lamps within the clouds or beside them, which light the clouds alone. Those of a bolt let a strike glow from within"), MaxLength(16)]
     public Seq<EffectLamp> Lamps { get; init; }
@@ -145,16 +151,23 @@ public sealed record Sky : IEffect<Sky> {
         => new EffectNeeds { Guides = [PlaneRole.Depth], Images = Lights.Choose(static light => light.Face) + Night.Bind(static night => night.Galaxy).ToSeq() + Aurora.Bind(static aurora => aurora.Current).ToSeq().Bind(static current => current.Picture.Cons(current.Energy.ToSeq())) }
             + (Clouds.Exists(static deck => deck.Moves) || Night.Exists(static night => night.Twinkle > 0f) || Aurora.Exists(static aurora => aurora.Moves) ? Clock.Needs : EffectNeeds.None);
 
+    private Option<(int Lamp, SceneSight Sight)> Shadow
+        => ShadowCaster.Map(static number => number - 1).Bind(index => Lights.At(index).Map(light => (index, new SceneSight(new Vector4(light.Direction, 0f)) { Clear = true })));
+
+    public Seq<SceneSight> Sights(EffectContext context) => Shadow.Map(static shadow => shadow.Sight).ToSeq();
+
     [Description("Light from every direction, clouds included, for lighting a scene. Equirectangular, with the world's first axis in the middle and the second to its left")]
     public Fin<Picture> Panorama(EffectContext context)
         => from shape in Fault.Unless(context.Extent.Width == 2 * context.Extent.Height, ImagingReason.Range, context.Extent)
            from seen in Seen(context with { Camera = Some(new Camera(s_middle, new LensProjection.Equirectangular(context.Extent), None)) })
            select context.Generated(seen).Converted(s_light, context.Encoding);
 
-    [Description("Share of the light of the strongest sun or moon that the clouds let through to each surface of the scene, and to open water or ground at a height. It dims a lamp of this sky, which has passed the air")]
-    public Fin<Picture> Sunlight(EffectContext context, UnitsNet.Length level = default) => Seen(context).Map(seen => context.Sunlight(seen, level));
+    [Description("Share of the strongest sun or moon that reaches each surface, open water or ground. Alpha holds rainfall in millimeters an hour")]
+    public Fin<Picture> Sunlight(EffectContext context, UnitsNet.Length level = default) => Lighting(context).Map(seen => context.Sunlight(seen, level));
 
-    public EffectContext After(float mix, EffectContext context) => Shades && mix > 0f && !Clouds.IsEmpty ? context with { Above = Seen(context).ToOption() } : context;
+    public EffectContext After(float mix, EffectContext context)
+        => Shades && mix > 0f && (!Clouds.IsEmpty || Shadow.Exists(shadow => context.Sights.ContainsKey(shadow.Sight)))
+            ? context with { Above = Lighting(context).ToOption() } : context;
 
     [Description("Air and clouds lie along the ray of each pixel, so a window reads its own pixels and those a smaller drawing of the clouds is laid back from")]
     public Option<EffectReach> Reach(EffectContext context)
@@ -171,16 +184,22 @@ public sealed record Sky : IEffect<Sky> {
            let behind = context.Generated(Distance ? seen with { Scene = Some(input.Converted(context.Encoding, s_light)), Depth = Some(depth) } : seen).Converted(s_light, context.Encoding)
            select Some<EffectResult>(Distance ? behind : BlendingMode.Normal.Mixed(input, behind.Opaque, 1f, open).IfNone(input));
 
-    private Fin<SkyView> Seen(EffectContext context) {
+    [Description("Air, clouds and shadows at the camera and time of the picture, without the pictures of the discs or night sky")]
+    public Fin<SkyView> Lighting(EffectContext context) {
         CloudDrawing drawing = Drawing.IfNone(context.Live ? CloudDrawing.Live : CloudDrawing.Still);
-        Option<AuroraCurrent> current = Aurora.Bind(static aurora => aurora.Current);
         Fin<Seq<Unit>> given = Clouds.Choose(static deck => deck.Grid).Traverse(number => Fault.Unless(number >= 1u && number <= context.Supply.Volumes.Count, ImagingReason.Missing, (nameof(CloudVolume), number))
             .Bind(_ => Fault.Unless(context.Supply.Volumes[(int)number - 1] is { Reading.weight: 0u, Up: { Y: > 0.999f } or { Z: > 0.999f } }, ImagingReason.Unsupported, (nameof(CloudVolume), number)))).As();
-        return given.Bind(_ => (context.View, Lights.Traverse(light => Pictured(light.Face)).As(), Pictured(Night.Bind(static night => night.Galaxy)), Pictured(current.Map(static held => held.Picture)), Pictured(current.Bind(static held => held.Energy)))
-            .Apply((camera, faces, galaxy, electrons, energy) => new SkyView(
-                this, context.Live && context.Time.IsSome ? drawing : drawing with { HalfLife = NodaTime.Duration.Zero }, camera, Clock.At(context).Time.TotalSeconds, context.Stream) {
-                Faces = faces, Galaxy = galaxy, Electrons = electrons, Energy = energy, CloudGrids = context.Supply.Volumes,
-            }).As());
+        return given.Bind(_ => context.View.Map(camera => new SkyView(this with { Night = None, Aurora = None },
+            context.Live && context.Time.IsSome ? drawing : drawing with { HalfLife = NodaTime.Duration.Zero }, camera, Clock.At(context).Time.TotalSeconds, context.Stream) {
+            Shade = Shadow.Bind(shadow => context.Sights.Find(shadow.Sight).Map(view => (shadow.Lamp, view.Camera, view.Depth))),
+            CloudGrids = context.Supply.Volumes,
+        }));
+    }
+
+    private Fin<SkyView> Seen(EffectContext context) {
+        Option<AuroraCurrent> current = Aurora.Bind(static aurora => aurora.Current);
+        return (Lighting(context), Lights.Traverse(light => Pictured(light.Face)).As(), Pictured(Night.Bind(static night => night.Galaxy)), Pictured(current.Map(static held => held.Picture)), Pictured(current.Bind(static held => held.Energy)))
+            .Apply((view, faces, galaxy, electrons, energy) => view with { Settings = this, Faces = faces, Galaxy = galaxy, Electrons = electrons, Energy = energy }).As();
 
         Fin<Option<Picture>> Pictured(Option<string> path) => path.Traverse(file => context.Image(file).Map(static frame => Picture.Of(frame, s_light))).As();
     }
@@ -190,6 +209,8 @@ public sealed record Sky : IEffect<Sky> {
 public sealed record SkyView(Sky Settings, CloudDrawing Drawing, Camera Camera, double Time, uint Stream) : PictureGenerator {
     public Option<Picture> Scene { get; init; }
     public Option<Picture> Depth { get; init; }
+    [Description("Depth drawn from a sun or moon, its camera and the index of the body counted from 0")]
+    public Option<(int Lamp, Camera Camera, Picture Depth)> Shade { get; init; }
     public Seq<Option<Picture>> Faces { get; init; }
     public Option<Picture> Galaxy { get; init; }
     [Description("Share of the electrons of an aurora over its current, in red")] public Option<Picture> Electrons { get; init; }
@@ -197,5 +218,5 @@ public sealed record SkyView(Sky Settings, CloudDrawing Drawing, Camera Camera, 
     public Seq<VolumeGrid> CloudGrids { get; init; }
 }
 
-[Description("Share of the light of the strongest sun or moon of a sky that its clouds let through to each surface, and to open water or ground at a height")]
+[Description("Share of the strongest sun or moon that reaches each surface, open water or ground. Alpha holds rainfall in millimeters an hour")]
 public sealed record Sunlight(SkyView Above, UnitsNet.Length Level) : PictureGenerator;

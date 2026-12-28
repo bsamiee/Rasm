@@ -20,10 +20,22 @@ public static class SkyLamps {
             effect_sky_scene seen = Atmospheres.Lit(sky, new Camera(Matrix4x4.CreateTranslation(place), new LensProjection.Equirectangular(PixelExtent.Reference), None));
             shading_light[] lights = new shading_light[sky.Lights.Count];
             fixed (shading_light* first = lights)
-                return toSeq(lights).Take((int)NativeMethods.effect_sky_lights_read(&seen, first))
-                    .Map(static light => new EffectLamp.Distant(Atmospheres.Level(light.center), light.radiance) { Radius = Angle.FromRadians(light.angular_radius) }).Strict();
+                return lights.Length is 0 ? [] : Distant(lights.AsMemory(0, (int)NativeMethods.effect_sky_lights_read(&seen, first)));
         }
+
+        [Description("Each sun and moon in sky order after air and clouds, at the camera or the origin when no camera is given")]
+        public IO<Seq<EffectLamp.Distant>> Lamps(MetalRenderer renderer, EffectContext context)
+            => sky.Lights.IsEmpty ? IO.pure(Seq<EffectLamp.Distant>())
+                : from view in IO.lift(sky.Lighting(context with { Camera = context.Camera || Some(new Camera(Matrix4x4.Identity, new LensProjection.Equirectangular(context.Extent), None)) }))
+                  from lights in renderer.Measured(Atmospheres.Lamps(view with { Shade = None }).Read<shading_light>())
+                  select Distant(lights);
     }
+
+    private static Seq<EffectLamp.Distant> Distant(ReadOnlyMemory<shading_light> lights)
+        => toSeq(Range(0, lights.Length)).Map(index => {
+            shading_light light = lights.Span[index];
+            return new EffectLamp.Distant(Atmospheres.Level(light.center), light.radiance) { Radius = Angle.FromRadians(light.angular_radius) };
+        }).Strict();
 
     extension(Lightning lightning) {
         [Description("Tubes that light a scene, or the clouds of a sky, as the bolt does at the time of the picture, in as few or many as fit: the channel in even lengths, then its largest forks")]
