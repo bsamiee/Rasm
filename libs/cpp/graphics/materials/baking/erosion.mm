@@ -27,7 +27,7 @@ auto erode(Recorder& recorder, const material_given& given, id<MTLTexture> relie
     const auto mesh = borrowed(given.mesh);
     const auto openness = [&] {
         constexpr MTLTextureSwizzleChannels channels{.alpha = MTLTextureSwizzleBlue};
-        return required(levels_of(mesh, 0U, 1U, channels), nil, "the mesh has no view of sky openness");
+        return required(levels_of(mesh, 0U, 1U, channels), "the mesh has no view of sky openness");
     };
     const auto bit = [](imaging_erosion_role role) static { return std::uint64_t{1U} << role; };
     const std::array<std::pair<imaging_erosion_role, id<MTLTexture> _Nullable>, 10U> supplied{

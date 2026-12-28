@@ -38,7 +38,7 @@ using graphics::scheduling::viewed;
 
 auto graphics::materials::library_of(const material_program& program) -> const Library& { return *program.state->library; }
 
-auto graphics::materials::compile_program(const Library& library, Built made, id _Nullable backing)
+auto graphics::materials::compile_program(const Library& library, Built made, id<NSObject> _Nullable backing)
     -> std::expected<std::unique_ptr<material_program, std::constant_wrapper<material_program_destroy>>, Failure> {
     const auto supported = [&](const Node& node) -> std::expected<void, Failure> {
         const auto readable = [&](const Picture_slot& slot) { return library.accepts(borrowed(got<field_picture_slot>(node.made.at(slot.at)).texture), MTLTextureUsageShaderRead); };
@@ -102,7 +102,7 @@ auto material_design_compile(const material_design* design,
     return answered(data::outcomes::borrowed(error), contain([&] -> std::expected<void, Refusal> {
         const auto* const library = static_cast<const Library*>(design->host.get());
         const auto compile = [&](Built made) {
-            return graphics::materials::compile_program(*library, std::move(made), (__bridge id)backing)
+            return graphics::materials::compile_program(*library, std::move(made), (__bridge id<NSObject>)backing)
                 .transform([&](auto compiled) { *program = compiled.release(); })
                 .transform_error([](Failure held) static { return Refusal{std::move(held)}; });
         };
