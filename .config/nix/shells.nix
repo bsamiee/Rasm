@@ -62,16 +62,12 @@
             DOPPLER_CONFIG = "dev";
             DOPPLER_PROJECT = "rasm";
             DPRINT_NODE_MODULES_CACHE = "0";
-            FOUNDRY_CACHE_DIR = "$PRJ_ROOT/.cache/.build/foundry";
-            FOUNDRY_OUTPUT_DIR = "$PRJ_ROOT/.artifacts/foundry";
             HK_CACHE_DIR = "$PRJ_ROOT/.cache/.build/hk";
-            HYPOTHESIS_STORAGE_DIRECTORY = "$PRJ_ROOT/.cache/.build/hypothesis";
             LANG = "en_US.UTF-8";
             NODE_OPTIONS = "--disable-warning=ExperimentalWarning";
             NX_ISOLATE_PLUGINS = "false";
             NX_PARALLEL = if isLinux then "100%" else "50%";
             SHELLCHECK_OPTS = "--enable=all --exclude=SC2249 --external-sources --shell=bash";
-            SWIFT_BACKTRACE = "enable=yes,interactive=no,warnings=suppressed";
             TOMBI_CACHE_HOME = "$XDG_CACHE_HOME/tombi";
             TZ = "America/Chicago";
           };
@@ -242,18 +238,20 @@
         swift = {
           requires = [ "base" ];
           swift = { };
-          variables =
-            lib.optionalAttrs isDarwin {
-              NODE_SEA_EXECUTABLE = lib.getExe pkgs.local.nodejs-standalone;
-            }
-            // lib.optionalAttrs isLinux {
-              MACOS_RESOURCE_DIR = "${pkgs.linkFarm "macos-resource-dir" (
-                lib.genAttrs [ "apinotes" "clang" "module.modulemap" "shims" ] (
-                  name: "${pkgs.local.swift-toolchain}/lib/swift/${name}"
-                )
-              )}";
-              MACOS_SDKROOT = "${inputs.nixpkgs.legacyPackages.aarch64-darwin.apple-sdk_27.src}";
-            };
+          variables = {
+            SWIFT_BACKTRACE = "enable=yes,interactive=no,warnings=suppressed";
+          }
+          // lib.optionalAttrs isDarwin {
+            NODE_SEA_EXECUTABLE = lib.getExe pkgs.local.nodejs-standalone;
+          }
+          // lib.optionalAttrs isLinux {
+            MACOS_RESOURCE_DIR = "${pkgs.linkFarm "macos-resource-dir" (
+              lib.genAttrs [ "apinotes" "clang" "module.modulemap" "shims" ] (
+                name: "${pkgs.local.swift-toolchain}/lib/swift/${name}"
+              )
+            )}";
+            MACOS_SDKROOT = "${inputs.nixpkgs.legacyPackages.aarch64-darwin.apple-sdk_27.src}";
+          };
         };
 
         apple = {
@@ -285,17 +283,24 @@
 
         # --- [PYTHON]
 
-        blender-host = lib.optionalAttrs (isLinux && isx86_64) {
-          packages = [ pkgs.local.blender-daily-linux ];
-          variables.BLENDER_BIN = lib.getExe pkgs.local.blender-daily-linux;
-        };
-
-        python = {
+        python-tools = {
           requires = [
             "native-build"
             "fonts"
-            "blender-host"
           ];
+          packages = [
+            pkgs.local.blender-ext
+            pkgs.local.ruff
+            pkgs.local.ty
+          ]
+          ++ lib.optional (isLinux && isx86_64) pkgs.local.blender-daily-linux;
+          variables = lib.optionalAttrs (isLinux && isx86_64) {
+            BLENDER_BIN = lib.getExe pkgs.local.blender-daily-linux;
+          };
+        };
+
+        python = {
+          requires = [ "python-tools" ];
           python = pythonBuild // {
             nativeLibs =
               pythonBuild.nativeLibs
@@ -313,28 +318,21 @@
                 pkgs.openssl
               ];
           };
-          packages = [
-            pkgs.local.blender-ext
-            pkgs.local.ruff
-            pkgs.local.ty
-          ]
-          ++ lib.optional (isDarwin || isx86_64) pkgs.local.fontspector;
+          packages = lib.optional (isDarwin || isx86_64) pkgs.local.fontspector;
+          variables = {
+            FOUNDRY_CACHE_DIR = "$PRJ_ROOT/.cache/.build/foundry";
+            FOUNDRY_OUTPUT_DIR = "$PRJ_ROOT/.artifacts/foundry";
+          };
         };
 
         blender = {
           requires = [
-            "native-build"
+            "python-tools"
             "dotnet"
-            "blender-host"
           ];
           python = pythonBuild // {
             project = "libs/python/blender";
           };
-          packages = [
-            pkgs.local.blender-ext
-            pkgs.local.ruff
-            pkgs.local.ty
-          ];
           variables.BLENDER_BUILD_HASH = pkgs.local.blender-daily-linux.buildHash or null;
         };
 
