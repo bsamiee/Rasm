@@ -90,7 +90,7 @@ public:
 
     auto write(const material_window& window, Progress progress = {}) -> std::expected<void, scheduling::Failure>;
 
-    auto record(const material_window& window, void* commands) -> std::expected<void, scheduling::Failure>;
+    auto record(const material_window& window, id<NSObject> commands) -> std::expected<void, scheduling::Failure>;
 
     auto compare(const material_program& program, std::optional<const material_instance&> instance, const material_threshold& least, id<MTLTexture> _Nullable difference, Progress progress = {})
         -> std::expected<material_difference, scheduling::Failure>;

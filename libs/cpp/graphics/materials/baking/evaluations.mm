@@ -236,7 +236,8 @@ auto Evaluations::counted(std::size_t share) -> id<MTLBuffer> {
     const id<MTLBuffer> found = storing.copy(std::array{field_distribution{}});
     const auto plane = plane_over(std::nullopt);
     storing.outcome = storing.outcome.and_then([&] { return plane.transform([](const Plane&) static {}); });
-    std::ranges::for_each(data::outcomes::borrowed(plane ? &*plane : nullptr, 1UZ), [&](const Plane& drawn) {
+    std::ranges::for_each(std::views::indices(plane ? 1 : 0), [&](int) {
+        const auto& drawn = *plane;
         draw(drawn, plan_.shares[share].field, field_lane_x);
         std::ranges::for_each(std::array{"shading_area_reached", "shading_area_counted"}, [&](const char* kernel) {
             recorder_.enqueue(

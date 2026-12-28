@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <cmath>
 #include <format>
 #include <functional>
@@ -15,6 +14,7 @@
 #include <utility>
 
 #include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/lookup.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "design.hpp"
 #include "graphics/scheduling/queue.hpp"
@@ -100,10 +100,9 @@ auto priced(Formation& formation, const Memory_plan& plan) -> material_cost {
     const auto& [surveys, domain] = std::tie(formation.surveys, formation.domain);
     const auto parts = static_cast<double>(parts_of(domain.all(), plan.part).size());
     const auto seconds_over = [&](std::size_t surface, const Window& window) {
-        constexpr auto unknown = std::numeric_limits<double>::quiet_NaN();
         return formation.recorder->queue->demand(formation.stages.passes_over(window, surface))
-            .transform([](const scheduling::Demand& needed) static { return needed.unmeasured > 0U ? unknown : needed.seconds; })
-            .value_or(unknown);
+            .transform([](const scheduling::Demand& needed) static { return needed.unmeasured > 0U ? std::numeric_limits<double>::quiet_NaN() : needed.seconds; })
+            .value_or(std::numeric_limits<double>::quiet_NaN());
     };
     const auto whole = std::pair{seconds_over(formation.count(), domain.all()), domain.all().texels()};
     const auto [seconds, texels] = std::ranges::fold_left(surveys.held, whole, [&](std::pair<double, double> held, const Relief_survey& survey) {
@@ -275,7 +274,7 @@ auto Formation::change(std::shared_ptr<const Program> stated, Host_object owner,
         environment.hold(recorder->storing);
     });
     const bool restarts = around && (before != risen() || environment.outline);
-    stages.placement = restarts ? std::nullopt : std::move(stages.placement);
+    std::ranges::for_each(std::views::indices(restarts ? 1 : 0), [this](int) { stages.placement.reset(); });
     Unchanged kept{.earlier = std::exchange(surveys.held, {})};
     recorder->follow(stated->library->queue);
     open(std::move(stated));
@@ -347,8 +346,8 @@ auto Bake::plan_overview(const std::optional<Environment>& around) -> void {
     const auto pitch = weathers ? storm : seams.pitch();
     const auto over = coarsens && std::isfinite(pitch) ? domain.at_pitch(pitch) : domain;
     const bool coarser = over.all().texels() < domain.all().texels() && std::min(over.extent.x, over.extent.y) >= Seams::least_side;
-    auto taken = overview_ != nullptr && overview_->domain.extent == over.extent && overview_->crosses_ == weathers ? std::move(overview_) : nullptr;
-    std::ranges::for_each(data::outcomes::borrowed(coarser ? taken.get() : nullptr), [&](Bake& held) { held.adopt(stages.program, domain.owner, around); });
+    auto taken = coarser && overview_ != nullptr && overview_->domain.extent == over.extent && overview_->crosses_ == weathers ? std::move(overview_) : nullptr;
+    std::ranges::for_each(data::outcomes::borrowed(taken.get()), [&](Bake& held) { held.adopt(stages.program, domain.owner, around); });
     overview_ = !coarser ? nullptr : taken != nullptr ? std::move(taken) : std::make_unique<Bake>(recorder, stages.program, over, environment, budget_, weathers);
     surveys.storms = overview_ != nullptr && weathers ? &overview_->surveys : nullptr;
 }
@@ -403,10 +402,12 @@ auto Bake::survey_tasks(std::size_t index, const Window& need) -> std::vector<Ta
     const auto over = surveys.window_over(surveys.held[index], need);
     const auto into = [this, index, over] {
         Output output{.base = over.first};
-        std::ranges::for_each(surveys.forming.at(index).planes, [&](const auto& entry) {
-            const auto& [map, formed] = entry;
-            auto& plane = output.planes.emplace_back(*stages.program->library, formed.texture, formed.lanes);
-            plane.lanes.missing = map == Formed_map::relief && !domain.covers_all() ? 1U : 0U;
+        std::ranges::for_each(data::outcomes::find(surveys.forming, index), [&](const Relief_forming& forming) {
+            std::ranges::for_each(forming.planes, [&](const auto& entry) {
+                const auto& [map, formed] = entry;
+                auto& plane = output.planes.emplace_back(*stages.program->library, formed.texture, formed.lanes);
+                plane.lanes.missing = map == Formed_map::relief && !domain.covers_all() ? 1U : 0U;
+            });
         });
         return output;
     };
@@ -467,11 +468,10 @@ auto Bake::fit(std::uint32_t reduction, double beside) -> void {
     const auto overview = overview_ != nullptr ? overview_->cost() : material_cost{};
     const auto rests = beside + (overview_ != nullptr && overview_->crosses_ ? overview_->plan_.kept : 0.0);
     const auto across = stages.fitting_side(surface_share * budget_, reduction);
-    const auto resize = [this](std::uint32_t changed) {
-        stages.resize(changed);
+    std::ranges::for_each(std::views::indices(across != stages.side ? 1 : 0), [this, across](int) {
+        stages.resize(across);
         delivery.forget();
-    };
-    std::ranges::for_each(across != stages.side ? std::optional{across} : std::nullopt, resize);
+    });
     plan_ = planned(*this, budget_ - rests);
     const auto price = priced(*this, plan_);
     const std::unique_lock held{guard_};
@@ -534,14 +534,14 @@ auto Bake::measure(std::uint64_t rows, Progress progress) -> std::expected<std::
     });
 }
 
-auto Bake::record(const material_window& window, void* commands) -> std::expected<void, Failure> {
+auto Bake::record(const material_window& window, id<NSObject> commands) -> std::expected<void, Failure> {
     const auto wanted = Output::over(*stages.program->library, window);
     const auto encoded = [&](const Gathered& gathered) {
         const auto refused = [](Failure refusal) static {
             refusal.message += refusal.cause == Cause::unsupported ? ". Write the window without a command buffer, which runs it in parts and measures every stage" : "";
             return refusal;
         };
-        scheduling_commands lent{.current = std::bit_cast<decltype(scheduling_commands::current)>(commands), .longest = static_cast<double>(scheduling_pace_resolve(recorder->pace).command)};
+        scheduling_commands lent{.current = static_cast<decltype(scheduling_commands::current)>(commands), .longest = static_cast<double>(scheduling_pace_resolve(recorder->pace).command)};
         return recorder->queue->encode(gathered.steps, lent, stages.program).outcome.transform([&] { return gathered.prepares; }).transform_error(refused);
     };
     const auto outcome = validate_window(*this, window, wanted).and_then([&] { return begin(wanted); }).and_then([&] { return contain([&] { return recorder->gather(); }); }).and_then(encoded);
@@ -634,9 +634,9 @@ auto Bake::adopt(std::shared_ptr<const Program> stated, Host_object owner, const
     request_.reset();
     std::ranges::for_each(std::views::indices(same ? 0 : 1), [this](int) { forget(); });
     auto kept = change(std::move(stated), owner, around);
-    std::ranges::for_each(std::views::zip(surveys.held, kept.surveys), [&](const auto& pair) {
-        const auto& [survey, known] = pair;
-        std::ranges::for_each(around && surveys.crosses(survey) ? std::nullopt : known, [&](std::size_t place) { survey = std::move(kept.earlier[place]); });
+    std::ranges::for_each(std::views::zip(surveys.held, kept.surveys), [&](auto pair) {
+        auto& [survey, known] = pair;
+        std::ranges::for_each(std::views::indices(known && !(around && surveys.crosses(survey)) ? 1 : 0), [&](int) { survey = std::move(kept.earlier[*known]); });
     });
     surveys.forming.clear();
     seams.found = seams.found && kept.closes;
@@ -728,7 +728,7 @@ extern "C" auto material_bake_write(material_bake* bake,
     const material_error* _Nullable* _Nullable error) noexcept -> material_status {
     return answered(data::outcomes::borrowed(error), contain([&] {
         const auto whole = [&] { std::ranges::for_each(data::outcomes::borrowed(share), [](double& into) static { into = 1.0; }); };
-        return commands != nullptr ? bake->record(*window, commands).transform(whole) : bake->write(*window, {.parts = parts, .cancelled = cancelled, .share = share});
+        return commands != nullptr ? bake->record(*window, (__bridge id<NSObject>)commands).transform(whole) : bake->write(*window, {.parts = parts, .cancelled = cancelled, .share = share});
     }));
 }
 

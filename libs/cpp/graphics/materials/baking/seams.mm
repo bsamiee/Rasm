@@ -45,7 +45,7 @@ auto Seams::extents() const -> std::array<metal_grid_origin, 2U> {
 
 auto Seams::stays(const Program& earlier, std::size_t unchanged) const -> bool {
     const auto formed = stages.program->surfaces.formed;
-    return pitch() == std::numeric_limits<float>::infinity() || (earlier.surfaces.formed == formed && unchanged >= formed);
+    return !std::isfinite(pitch()) || (earlier.surfaces.formed == formed && unchanged >= formed);
 }
 
 // --- [CLOSING]
