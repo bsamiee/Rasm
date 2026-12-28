@@ -1,4 +1,5 @@
 #include "application.h"
+#include "detachment.h"
 #include "flow.h"
 #include "fractures.h"
 #include "graphics/materials/program.h"
@@ -11,6 +12,7 @@
 MATERIAL_STAGE(material_application);
 MATERIAL_STAGE(material_flow);
 MATERIAL_STAGE(material_fractures);
+MATERIAL_STAGE(material_rind);
 MATERIAL_STAGE(material_nap);
 MATERIAL_STAGE(material_shrinkage);
 MATERIAL_STAGE(material_face);
