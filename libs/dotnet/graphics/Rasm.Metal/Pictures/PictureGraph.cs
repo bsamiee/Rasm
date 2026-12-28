@@ -417,7 +417,7 @@ internal sealed class PictureGraph {
             },
             Picture.Sorted sorted => Lower(sorted, Filtering.Plan(sorted)),
             Picture.Denoised denoised => Lower(denoised, Work.Transform(denoised.Input, denoised, DenoisedPicture.Encode,
-                retain: denoised.Filter is DenoiseFilter<Picture>.Beauty or DenoiseFilter<Picture>.Lightmap)),
+                retain: denoised.Filter.Kind is not (DenoiseKind.Albedo or DenoiseKind.Normal))),
             Picture.Reconstructed view => Lower(view, Work.Transform(view.Input, view, ReconstructedPicture.Encode, static (pass, _) => pass.Extent, stable: false)),
             Picture.Kernel kernel => Fault.Of(ImagingReason.Unsupported, kernel.Run.Kernel.Entry),
         };

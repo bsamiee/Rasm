@@ -100,10 +100,8 @@ public closed class Picture : KernelResource {
         public SortOrder Order { get; } = order;
     }
 
-    public sealed class Denoised(Picture input, DenoiseFilter<Picture> filter, DenoiseQuality quality) : InputPass(input) {
+    public sealed class Denoised(Picture input, DenoiseFilter<Picture> filter) : InputPass(input) {
         public DenoiseFilter<Picture> Filter { get; } = filter;
-        public DenoiseQuality Quality { get; } = quality;
-        public Option<uint> MemoryBudgetMiB { get; init; }
     }
 
     public sealed class Reconstructed(Picture input, PixelExtent extent, ViewReconstruction method) : InputPass(input) {
