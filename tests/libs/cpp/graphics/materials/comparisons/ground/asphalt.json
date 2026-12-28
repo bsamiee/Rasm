@@ -2,60 +2,148 @@
     {
         "name": "polyhaven-asphalt-02",
         "reference": "Asphalt 02_Poly Haven",
-        "width": 3.0,
+        "width": 3,
         "formed": [
-            { "stage": "material_bed", "base": "old_asphalt", "fines": { "body": { "color": [0.116, 0.11, 0.098] } } },
+            {
+                "stage": "material_bed",
+                "base": "stone_mastic_asphalt",
+                "fines": { "body": { "color": [0.074, 0.073, 0.07] }, "skin": { "thickness": 0 }, "mottle": 0.023, "speckle": 0.19, "pitch": 0.009, "relief": 0.0003, "hurst": 0.52 },
+                "stones": {
+                    "aggregate": { "packing": { "grading": "fine_stone_mastic", "volume": 0.74, "clustering": { "contrast": 0.018 } }, "parts": { "limestone": { "share": 0.01 }, "granite": { "kind": { "body": { "color": [0.155, 0.158, 0.157] } } } } },
+                    "exposure": { "cut": 0.0015, "recess": 0.0021, "proud": 0.32 },
+                    "film": 0.000017,
+                    "adhesion": 0.3,
+                    "stripping": 0.008,
+                    "roughness": 0.8
+                }
+            },
             { "stage": "material_abrasion", "base": "weathered_binder" },
-            { "stage": "material_fractures", "base": "load_cracks", "network": { "spacing": 1.3, "length": 3.0, "share": 0.5, "aperture": 0.012 }, "filling": { "body": { "color": [0.02, 0.02, 0.018] } } }
+            {
+                "stage": "material_fractures",
+                "base": "load_cracks",
+                "network": { "spacing": 1.3, "length": 3, "share": 0.5, "aperture": 0.012, "walls": { "amplitude": 0.043, "wavelength": 0.73, "hurst": 0.61 }, "turn": 0.25, "bend": 0.36, "branches": 2, "branch_angle": 0.32, "branch_length": 0.19, "step": 0.085 },
+                "filling": { "body": { "color": [0.02, 0.02, 0.018] } }
+            }
         ]
     },
     {
         "name": "polyhaven-asphalt-pit-lane",
         "reference": "Asphalt Pit Lane_Poly Haven",
-        "width": 2.0,
+        "width": 2,
         "formed": [
-            { "stage": "material_bed", "base": "old_asphalt", "fines": { "body": { "color": [0.108, 0.1, 0.088] } }, "stones": { "exposure": { "recess": 0.0007 }, "aggregate": { "parts": { "granite": { "kind": { "body": { "color": [0.12, 0.085, 0.055] }, "figure": { "color": [0.19, 0.14, 0.095] } } } } } } },
+            {
+                "stage": "material_bed",
+                "base": "stone_mastic_asphalt",
+                "fines": { "body": { "color": [0.028, 0.023, 0.019] }, "skin": { "thickness": 0 }, "mottle": 0.052, "speckle": 0.43, "pitch": 0.012, "relief": 0.000378, "hurst": 0.52 },
+                "stones": {
+                    "aggregate": {
+                        "packing": { "grading": "fine_stone_mastic", "volume": 0.74, "clustering": { "contrast": 0.018 } },
+                        "parts": { "granite": { "kind": { "body": { "color": [0.132, 0.098, 0.073] }, "figure": { "color": [0.19, 0.14, 0.095] } } }, "basalt": { "share": 0.68 }, "limestone": { "share": 0.01 } }
+                    },
+                    "exposure": { "cut": 0.0015, "recess": 0.0018, "proud": 0.28 },
+                    "film": 0.000022,
+                    "adhesion": 0.3,
+                    "stripping": 0.008,
+                    "roughness": 0.8
+                }
+            },
             { "stage": "material_abrasion", "base": "weathered_binder" },
             { "stage": "material_abrasion", "base": "driven" }
         ]
     },
-    { "name": "fine-aggregate-charcoal", "reference": "Fine Aggregate Unmarked Asphalt, Charcoal Grey_11990_Poliigon", "width": 2.5, "formed": [{ "stage": "material_bed", "base": "new_asphalt", "fines": { "skin": { "tint": [0.457, 0.539, 0.692] } } }] },
+    {
+        "name": "fine-aggregate-charcoal",
+        "reference": "Fine Aggregate Unmarked Asphalt, Charcoal Grey_11990_Poliigon",
+        "width": 2.5,
+        "formed": [
+            {
+                "stage": "material_bed",
+                "base": "stone_mastic_asphalt",
+                "fines": { "body": { "color": [0.041, 0.04, 0.039] }, "skin": { "thickness": 0 }, "mottle": 0.023, "speckle": 0.31, "pitch": 0.012, "relief": 0.000389, "hurst": 0.52 },
+                "stones": { "aggregate": { "packing": { "grading": "fine_stone_mastic", "volume": 0.74, "clustering": { "contrast": 0.018 } } }, "exposure": { "cut": 0.0015, "recess": 0.00185, "proud": 0.32 }, "film": 0.00001, "adhesion": 0.3, "stripping": 0.008, "roughness": 0.8 }
+            }
+        ]
+    },
     {
         "name": "cracked-damaged",
         "reference": "Damaged Cracked Asphalt Road_12079_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_bed", "base": "old_asphalt", "fines": { "body": { "color": [0.105, 0.098, 0.088] } } },
+            {
+                "stage": "material_bed",
+                "base": "stone_mastic_asphalt",
+                "fines": { "body": { "color": [0.039, 0.034, 0.03] }, "skin": { "thickness": 0 }, "mottle": 0.023, "speckle": 0.26, "pitch": 0.013, "relief": 0.000336, "hurst": 0.52 },
+                "stones": { "aggregate": { "packing": { "grading": "fine_stone_mastic", "volume": 0.74, "clustering": { "contrast": 0.018 } } }, "exposure": { "cut": 0.0015, "recess": 0.0016, "proud": 0.32 }, "film": 0.000022, "adhesion": 0.3, "stripping": 0.008, "roughness": 0.8 }
+            },
             { "stage": "material_abrasion", "base": "weathered_binder" },
-            { "stage": "material_fractures", "base": "load_cracks", "network": { "attitude": { "strike": 0.0 }, "spacing": 0.13, "length": 1.8, "share": 0.95, "aperture": 0.02, "aperture_spread": 1.0, "finest": 0.34 }, "filling": { "body": { "color": [0.36, 0.32, 0.28] }, "margin": { "color": [0.3, 0.27, 0.24] } } },
-            { "stage": "material_abrasion", "base": "driven" }
+            {
+                "stage": "material_fractures",
+                "base": "load_cracks",
+                "network": { "attitude": { "strike": 1.57 }, "spacing": 0.215, "length": 0.495, "share": 0.95, "aperture": 0.012, "aperture_spread": 1, "finest": 0.115, "sheets": 0, "maturity": 0.11, "division": 0.53, "rounding": 0.055, "step": 0, "walls": { "amplitude": 0.009, "wavelength": 0.24, "hurst": 0.61 } },
+                "filling": { "body": { "color": [0.36, 0.32, 0.28] }, "margin": { "color": [0.3, 0.27, 0.24] }, "open": 0.1 },
+                "chips": { "share": 0.17 },
+                "motion": { "rise": 0.00012, "tilt": 0.003 }
+            }
         ]
     },
     {
         "name": "mossy-coarse",
         "reference": "Mossy Coarse Aggregate Asphalt_11674_Poliigon",
         "width": 2.5,
-        "formed": [{ "chain": "worn_asphalt" }, { "stage": "material_growth", "base": "moss", "cover": { "matter": { "fresh": { "color": [0.085, 0.09, 0.012] }, "aged": { "color": [0.04, 0.045, 0.012] } } } }, { "stage": "material_litter", "base": "needles", "debris": { "needle": { "heap": { "share": 0.12 } } } }]
+        "formed": [
+            {
+                "stage": "material_bed",
+                "base": "stone_mastic_asphalt",
+                "fines": { "body": { "color": [0.058, 0.055, 0.047] }, "skin": { "thickness": 0 }, "mottle": 0.023, "speckle": 0.31, "pitch": 0.012, "relief": 0.000756, "hurst": 0.52 },
+                "stones": { "aggregate": { "packing": { "grading": "fine_stone_mastic", "volume": 0.74, "clustering": { "contrast": 0.018 } } }, "exposure": { "cut": 0.0015, "recess": 0.0036, "proud": 0.48 }, "film": 0.000007, "adhesion": 0.3, "stripping": 0.008, "roughness": 0.83 }
+            },
+            { "stage": "material_growth", "base": "moss", "cover": { "matter": { "fresh": { "color": [0.085, 0.09, 0.012] }, "aged": { "color": [0.04, 0.045, 0.012] } }, "thickness": 0.0015 } },
+            { "stage": "material_litter", "base": "needles", "debris": { "needle": { "heap": { "share": 0.002 } } } }
+        ]
     },
     {
         "name": "worn-cracked",
         "reference": "Worn Cracked Asphalt_12140_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_bed", "base": "old_asphalt", "fines": { "body": { "color": [0.165, 0.146, 0.123] } }, "stones": { "aggregate": { "packing": { "volume": 0.55 } } } },
-            { "stage": "material_abrasion", "base": "weathered_binder" },
-            { "stage": "material_rind", "base": "bitumen", "tint": [0.28, 0.29, 0.31] },
-            { "stage": "material_fractures", "base": "hairlines" }
+            {
+                "stage": "material_bed",
+                "base": "stone_mastic_asphalt",
+                "fines": { "body": { "color": [0.285, 0.223, 0.164] }, "skin": { "thickness": 0 }, "mottle": 0.023, "speckle": 0.21, "pitch": 0.01, "relief": 0.000273, "hurst": 0.52 },
+                "stones": { "aggregate": { "packing": { "grading": "fine_stone_mastic", "volume": 0.74, "clustering": { "contrast": 0.018 } } }, "exposure": { "cut": 0.0015, "recess": 0.0013, "proud": 0.32 }, "film": 0.000016, "adhesion": 0.3, "stripping": 0.008, "roughness": 0.8 }
+            },
+            {
+                "stage": "material_fractures",
+                "base": "block_cracks",
+                "network": { "attitude": { "strike": 0 }, "length": 0.66, "spacing": 0.28, "finest": 0.138, "turn": 0.091, "division": 0.39, "rounding": 0.14, "aperture": 0.087, "aperture_spread": 0.89, "walls": { "amplitude": 0.032, "wavelength": 0.24, "hurst": 0.61 } },
+                "filling": { "body": { "color": [0.089, 0.072, 0.059] }, "margin": { "color": [0.132, 0.11, 0.085] } }
+            }
         ]
     },
-    { "name": "aggregate-matte-8686", "reference": "Asphalt Aggregate Matte_8686_Poliigon/8K", "width": 2.5, "formed": [{ "stage": "material_bed", "base": "stone_mastic_asphalt", "fines": { "body": { "color": [0.067, 0.062, 0.058] } }, "stones": { "roughness": 0.71, "exposure": { "recess": 0.0027 } } }] },
+    {
+        "name": "aggregate-matte-8686",
+        "reference": "Asphalt Aggregate Matte_8686_Poliigon/8K",
+        "width": 2.5,
+        "formed": [
+            {
+                "stage": "material_bed",
+                "base": "stone_mastic_asphalt",
+                "fines": { "body": { "color": [0.048, 0.046, 0.044] }, "skin": { "thickness": 0 }, "mottle": 0.023, "speckle": 0.27, "pitch": 0.011, "relief": 0.000777, "hurst": 0.52 },
+                "stones": { "aggregate": { "packing": { "grading": "fine_stone_mastic", "volume": 0.74, "clustering": { "contrast": 0.018 } } }, "exposure": { "cut": 0.0015, "recess": 0.0037, "proud": 0.64 }, "film": 0.000006, "adhesion": 0.3, "stripping": 0.008, "roughness": 0.75 }
+            }
+        ]
+    },
     {
         "name": "aggregate-matte-8806",
         "reference": "Asphalt Aggregate Matte_8806_Poliigon/8K",
         "width": 2.5,
         "formed": [
-            { "stage": "material_bed", "base": "stone_mastic_asphalt" },
-            { "stage": "material_paint", "base": "road", "coats": { "line": { "pigments": "yellow_clay", "film": { "roughness": 0.83 }, "loss": { "age": 2 } } } }
+            {
+                "stage": "material_bed",
+                "base": "stone_mastic_asphalt",
+                "fines": { "body": { "color": [0.288, 0.15, 0.053] }, "skin": { "thickness": 0 }, "mottle": 0.03, "speckle": 0.216, "pitch": 0.0075, "relief": 0.000559, "hurst": 0.52 },
+                "stones": { "aggregate": { "packing": { "grading": "fine_stone_mastic", "volume": 0.74, "clustering": { "contrast": 0.018 } } }, "exposure": { "cut": 0.0015, "recess": 0.0038, "proud": 0.36 }, "film": 0.00001, "adhesion": 0.3, "stripping": 0, "roughness": 0.8 }
+            }
         ]
     },
     {
@@ -63,7 +151,12 @@
         "reference": "Asphalt Aggregate_8805_Poliigon/8K",
         "width": 2.5,
         "formed": [
-            { "stage": "material_bed", "base": "surface_dressing", "stones": { "roughness": 0.86 } },
+            {
+                "stage": "material_bed",
+                "base": "surface_dressing",
+                "stones": { "aggregate": { "packing": { "volume": 0.69, "clustering": { "contrast": 0.16 } }, "parts": { "porphyry": { "share": 0.94 }, "granite": { "share": 0.002 } } }, "roughness": 0.86, "exposure": { "recess": 0.0038, "proud": 0.58, "cut": 0.0011 } },
+                "fines": { "body": { "color": [0.047, 0.038, 0.034] }, "skin": { "thickness": 0 }, "mottle": 0.026, "speckle": 0.17, "pitch": 0.009 }
+            },
             { "stage": "material_abrasion", "base": "weathered_binder", "years": 8 }
         ]
     },
@@ -72,7 +165,24 @@
         "reference": "Asphalt Paved 002_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_bed", "base": "old_asphalt", "fines": { "body": { "color": [0.11, 0.107, 0.1] } }, "stones": { "roughness": 0.66, "exposure": { "recess": 0.0018 } } },
+            {
+                "stage": "material_bed",
+                "base": "porous_asphalt",
+                "fines": { "body": { "color": [0.071, 0.066, 0.064] }, "skin": { "thickness": 0 }, "pitch": 0.014, "relief": 0.00054, "speckle": 0.32, "mottle": 0.095, "patch": 0.03 },
+                "stones": {
+                    "exposure": { "cut": 0.002, "recess": 0.0029, "proud": 0.37, "fillet": 0.0007 },
+                    "aggregate": {
+                        "packing": { "volume": 0.86, "grading": { "sieves": [{ "opening": 0.016, "passing": 1 }, { "opening": 0.011, "passing": 0.73 }, { "opening": 0.007, "passing": 0.21 }, { "opening": 0.0035 }] }, "clustering": { "contrast": 0.038 } },
+                        "parts": [
+                            { "name": "basalt", "kind": { "base": "basalt", "body": { "color": [0.073, 0.074, 0.078] }, "figure": { "color": [0.086, 0.085, 0.082] } }, "share": 0.82 },
+                            { "name": "granite", "kind": { "base": "granite", "body": { "color": [0.211, 0.163, 0.125] }, "figure": { "color": [0.161, 0.146, 0.13] } }, "share": 0.32 }
+                        ]
+                    },
+                    "film": 0.000009,
+                    "adhesion": 0.42,
+                    "roughness": 0.83
+                }
+            },
             { "stage": "material_abrasion", "base": "weathered_binder", "years": 9 }
         ]
     },
@@ -81,7 +191,24 @@
         "reference": "Asphalt Paved 004_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_bed", "base": "porous_asphalt", "fines": { "body": { "color": [0.079, 0.075, 0.064] } }, "stones": { "roughness": 0.61, "exposure": { "recess": 0.0025 } } },
+            {
+                "stage": "material_bed",
+                "base": "porous_asphalt",
+                "fines": { "body": { "color": [0.069, 0.06, 0.049] }, "skin": { "thickness": 0 }, "pitch": 0.009, "relief": 0.00022, "speckle": 0.21, "mottle": 0.027 },
+                "stones": {
+                    "exposure": { "cut": 0.002, "recess": 0.0047, "proud": 0.55, "fillet": 0.00034 },
+                    "aggregate": {
+                        "packing": { "volume": 0.87, "clustering": { "contrast": 0.041 } },
+                        "parts": [
+                            { "name": "basalt", "kind": { "base": "basalt", "body": { "color": [0.024, 0.023, 0.022] }, "figure": { "color": [0.041, 0.046, 0.049] } }, "share": 0.82 },
+                            { "name": "granite", "kind": { "base": "granite", "body": { "color": [0.115, 0.101, 0.091] }, "figure": { "color": [0.161, 0.146, 0.13] } }, "share": 0.18 }
+                        ]
+                    },
+                    "film": 0.000009,
+                    "adhesion": 0.42,
+                    "roughness": 0.83
+                }
+            },
             { "stage": "material_abrasion", "base": "weathered_binder", "years": 12 }
         ]
     },
@@ -90,9 +217,21 @@
         "reference": "Asphalt Paved 006_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_bed", "base": "old_asphalt", "fines": { "body": { "color": [0.132, 0.104, 0.072] } }, "stones": { "roughness": 0.46, "exposure": { "recess": 0.001 } } },
-            { "stage": "material_abrasion", "base": "weathered_binder", "years": 11 },
-            { "stage": "material_abrasion", "base": "driven", "years": 17 }
+            {
+                "stage": "material_bed",
+                "base": "new_asphalt",
+                "swell": { "amplitude": 0.00041, "wavelength": 0.78 },
+                "fines": { "body": { "color": [0.103, 0.076, 0.054] }, "skin": { "thickness": 0 }, "mottle": 0.036, "speckle": 0.32, "relief": 0.00023, "pitch": 0.009 },
+                "stones": {
+                    "film": 0.000025,
+                    "roughness": 0.83,
+                    "adhesion": 0.18,
+                    "stripping": 0.092,
+                    "aggregate": { "packing": { "grading": "fine_stone_mastic", "volume": 0.79 }, "parts": { "ironstone": { "share": 0.24 }, "limestone": { "share": 0.08 }, "granite": { "share": 0.15 } } },
+                    "exposure": { "cut": 0.0014, "recess": 0.0023, "proud": 0.37 }
+                }
+            },
+            { "stage": "material_abrasion", "base": "weathered_binder", "years": 5 }
         ]
     },
     {
@@ -100,7 +239,12 @@
         "reference": "Asphalt Road Matte_8694_Poliigon/8K",
         "width": 2.5,
         "formed": [
-            { "stage": "material_bed", "base": "stone_mastic_asphalt", "fines": { "body": { "color": [0.29, 0.247, 0.21] } }, "stones": { "roughness": 0.78, "exposure": { "recess": 0.002 }, "film": 3e-6 } },
+            {
+                "stage": "material_bed",
+                "base": "stone_mastic_asphalt",
+                "fines": { "body": { "color": [0.291, 0.232, 0.183] }, "skin": { "thickness": 0 }, "mottle": 0.023, "speckle": 0.21, "pitch": 0.012, "relief": 0.000273, "hurst": 0.52 },
+                "stones": { "aggregate": { "packing": { "grading": "fine_stone_mastic", "volume": 0.74, "clustering": { "contrast": 0.018 } } }, "exposure": { "cut": 0.0015, "recess": 0.0013, "proud": 0.19 }, "film": 0.000028, "adhesion": 0.3, "stripping": 0.008, "roughness": 0.78 }
+            },
             { "stage": "material_abrasion", "base": "weathered_binder", "years": 14 },
             { "stage": "material_dust", "base": "open_ledge", "years": 5 }
         ]
@@ -110,7 +254,12 @@
         "reference": "Asphalt Road Matte_8848_Poliigon/8K",
         "width": 2.5,
         "formed": [
-            { "stage": "material_bed", "base": "old_asphalt", "fines": { "body": { "color": [0.225, 0.196, 0.183] } }, "stones": { "roughness": 0.83, "exposure": { "recess": 0.00085 } } },
+            {
+                "stage": "material_bed",
+                "base": "stone_mastic_asphalt",
+                "fines": { "body": { "color": [0.197, 0.166, 0.149] }, "skin": { "thickness": 0 }, "mottle": 0.023, "speckle": 0.115, "pitch": 0.009, "relief": 0.000309, "hurst": 0.52 },
+                "stones": { "aggregate": { "packing": { "grading": "fine_stone_mastic", "volume": 0.74, "clustering": { "contrast": 0.018 } } }, "exposure": { "cut": 0.0015, "recess": 0.00147, "proud": 0.28 }, "film": 0.000036, "adhesion": 0.3, "stripping": 0.008, "roughness": 0.83 }
+            },
             { "stage": "material_abrasion", "base": "weathered_binder", "years": 10 },
             { "stage": "material_dust", "base": "open_ledge", "years": 2 }
         ]
@@ -120,18 +269,33 @@
         "reference": "Asphalt Road Matte_8850_Poliigon/8K",
         "width": 2.5,
         "formed": [
-            { "stage": "material_bed", "base": "old_asphalt", "fines": { "body": { "color": [0.27, 0.248, 0.22] } }, "stones": { "roughness": 0.72, "exposure": { "recess": 0.00045 } } },
+            {
+                "stage": "material_bed",
+                "base": "stone_mastic_asphalt",
+                "fines": { "body": { "color": [0.278, 0.244, 0.202] }, "skin": { "thickness": 0 }, "mottle": 0.023, "speckle": 0.228, "pitch": 0.011, "relief": 0.00026, "hurst": 0.52 },
+                "stones": { "aggregate": { "packing": { "grading": "fine_stone_mastic", "volume": 0.74, "clustering": { "contrast": 0.018 } } }, "exposure": { "cut": 0.0015, "recess": 0.00124, "proud": 0.22 }, "film": 0.000029, "adhesion": 0.3, "stripping": 0.008, "roughness": 0.72 }
+            },
             { "stage": "material_abrasion", "base": "weathered_binder", "years": 13 },
             { "stage": "material_abrasion", "base": "driven", "years": 6 }
         ]
     },
-    { "name": "road-new-8701", "reference": "Asphalt Road New_8701_Poliigon/8K", "width": 2.5, "formed": [{ "stage": "material_bed", "base": "new_asphalt", "stones": { "film": 1.1e-5, "exposure": { "recess": 0.00032 } } }] },
+    {
+        "name": "road-new-8701",
+        "reference": "Asphalt Road New_8701_Poliigon/8K",
+        "width": 2.5,
+        "formed": [{ "stage": "material_bed", "base": "new_asphalt", "stones": { "film": 0.000011, "exposure": { "recess": 0.00032 }, "stripping": 0.001, "adhesion": 0.22 }, "fines": { "pitch": 0.009, "speckle": 0.12, "mottle": 0.021, "skin": { "tint": [0.29, 0.332, 0.386] } } }]
+    },
     {
         "name": "road-new-8706",
         "reference": "Asphalt Road New_8706_Poliigon/8K",
         "width": 2.5,
         "formed": [
-            { "stage": "material_bed", "base": "new_asphalt" },
+            {
+                "stage": "material_bed",
+                "base": "stone_mastic_asphalt",
+                "fines": { "body": { "color": [0.057, 0.051, 0.047] }, "skin": { "thickness": 0 }, "mottle": 0.036, "speckle": 0.165, "pitch": 0.012, "relief": 0.000176, "hurst": 0.52 },
+                "stones": { "aggregate": { "packing": { "grading": "fine_stone_mastic", "volume": 0.74, "clustering": { "contrast": 0.018 } } }, "exposure": { "cut": 0.0015, "recess": 0.00084, "proud": 0.18 }, "film": 0.000016, "adhesion": 0.3, "stripping": 0.008, "roughness": 0.75 }
+            },
             { "stage": "material_abrasion", "base": "weathered_binder", "years": 3 }
         ]
     },
@@ -140,8 +304,12 @@
         "reference": "Asphalt Road New_8729_Poliigon/8K",
         "width": 2.5,
         "formed": [
-            { "stage": "material_bed", "base": "new_asphalt", "fines": { "body": { "color": [0.08, 0.058, 0.042] } }, "stones": { "roughness": 0.56, "exposure": { "recess": 0.0009 }, "aggregate": { "packing": { "grading": "fine_stone_mastic" } } } },
-            { "stage": "material_abrasion", "base": "driven", "years": 2 }
+            {
+                "stage": "material_bed",
+                "base": "stone_mastic_asphalt",
+                "fines": { "body": { "color": [0.067, 0.053, 0.043] }, "skin": { "thickness": 0 }, "mottle": 0.032, "speckle": 0.29, "pitch": 0.0058, "relief": 0.000462, "hurst": 0.52 },
+                "stones": { "aggregate": { "packing": { "grading": "fine_stone_mastic", "volume": 0.74, "clustering": { "contrast": 0.018 } } }, "exposure": { "cut": 0.0015, "recess": 0.0029, "proud": 0.45 }, "film": 0.000013, "adhesion": 0.58, "stripping": 0.041, "roughness": 0.65 }
+            }
         ]
     },
     {
@@ -149,9 +317,13 @@
         "reference": "Asphalt Road Worn_8711_Poliigon/8K",
         "width": 2.5,
         "formed": [
-            { "stage": "material_bed", "base": "stone_mastic_asphalt", "fines": { "body": { "color": [0.104, 0.077, 0.054] } }, "stones": { "roughness": 0.65, "exposure": { "recess": 0.0019 } } },
-            { "stage": "material_abrasion", "base": "weathered_binder", "years": 12 },
-            { "stage": "material_abrasion", "base": "driven", "years": 8 }
+            {
+                "stage": "material_bed",
+                "base": "stone_mastic_asphalt",
+                "fines": { "body": { "color": [0.061, 0.041, 0.029] }, "skin": { "thickness": 0 }, "mottle": 0.023, "speckle": 0.36, "pitch": 0.012, "relief": 0.000567, "hurst": 0.52 },
+                "stones": { "aggregate": { "packing": { "grading": "fine_stone_mastic", "volume": 0.74, "clustering": { "contrast": 0.018 } } }, "exposure": { "cut": 0.0015, "recess": 0.0027, "proud": 0.52 }, "film": 0.000024, "adhesion": 0.3, "stripping": 0.008, "roughness": 0.78 }
+            },
+            { "stage": "material_abrasion", "base": "weathered_binder", "years": 12 }
         ]
     },
     {
@@ -159,9 +331,13 @@
         "reference": "Asphalt Road Worn_8825_Poliigon/8K",
         "width": 2.5,
         "formed": [
-            { "stage": "material_bed", "base": "old_asphalt", "fines": { "body": { "color": [0.38, 0.329, 0.27] } }, "stones": { "roughness": 0.82, "exposure": { "recess": 0.001 } } },
+            {
+                "stage": "material_bed",
+                "base": "stone_mastic_asphalt",
+                "fines": { "body": { "color": [0.548, 0.442, 0.341] }, "skin": { "thickness": 0 }, "mottle": 0.041, "speckle": 0.112, "pitch": 0.012, "relief": 0.000113, "hurst": 0.52 },
+                "stones": { "aggregate": { "packing": { "grading": "fine_stone_mastic", "volume": 0.74, "clustering": { "contrast": 0.018 } } }, "exposure": { "cut": 0.0015, "recess": 0.00054, "proud": 0.12 }, "film": 0.000042, "adhesion": 0.3, "stripping": 0.008, "roughness": 0.82 }
+            },
             { "stage": "material_abrasion", "base": "weathered_binder", "years": 14 },
-            { "stage": "material_litter", "base": "stray_gravel" },
             { "stage": "material_dust", "base": "open_ledge", "years": 9 }
         ]
     },
@@ -170,7 +346,12 @@
         "reference": "Asphalt Road Worn_8826_Poliigon/8K",
         "width": 2.5,
         "formed": [
-            { "stage": "material_bed", "base": "old_asphalt", "fines": { "body": { "color": [0.14, 0.119, 0.097] } }, "stones": { "roughness": 0.86, "exposure": { "recess": 0.0014 } } },
+            {
+                "stage": "material_bed",
+                "base": "stone_mastic_asphalt",
+                "fines": { "body": { "color": [0.092, 0.079, 0.066] }, "skin": { "thickness": 0 }, "mottle": 0.023, "speckle": 0.083, "pitch": 0.009, "relief": 0.000315, "hurst": 0.52 },
+                "stones": { "aggregate": { "packing": { "grading": "fine_stone_mastic", "volume": 0.74, "clustering": { "contrast": 0.018 } } }, "exposure": { "cut": 0.0015, "recess": 0.0015, "proud": 0.23 }, "film": 0.000032, "adhesion": 0.3, "stripping": 0.008, "roughness": 0.86 }
+            },
             { "stage": "material_abrasion", "base": "weathered_binder", "years": 16 }
         ]
     },
@@ -179,7 +360,12 @@
         "reference": "Asphalt Road Worn_8827_Poliigon/8K",
         "width": 2.5,
         "formed": [
-            { "stage": "material_bed", "base": "old_asphalt", "fines": { "body": { "color": [0.26, 0.224, 0.183] } }, "stones": { "roughness": 0.91, "exposure": { "recess": 0.0008 } } },
+            {
+                "stage": "material_bed",
+                "base": "stone_mastic_asphalt",
+                "fines": { "body": { "color": [0.259, 0.216, 0.174] }, "skin": { "thickness": 0 }, "mottle": 0.023, "speckle": 0.235, "pitch": 0.012, "relief": 0.000252, "hurst": 0.52 },
+                "stones": { "aggregate": { "packing": { "grading": "fine_stone_mastic", "volume": 0.74, "clustering": { "contrast": 0.018 } } }, "exposure": { "cut": 0.0015, "recess": 0.0012, "proud": 0.29 }, "film": 0.000033, "adhesion": 0.3, "stripping": 0.008, "roughness": 0.91 }
+            },
             { "stage": "material_abrasion", "base": "weathered_binder", "years": 19 },
             { "stage": "material_dust", "base": "open_ledge", "years": 3 }
         ]
@@ -189,9 +375,15 @@
         "reference": "Asphalt Sidewalk Dirty_8681_Poliigon/8K",
         "width": 2.5,
         "formed": [
-            { "stage": "material_bed", "base": "porous_asphalt", "fines": { "body": { "color": [0.083, 0.048, 0.032] } }, "stones": { "roughness": 0.79, "exposure": { "recess": 0.0042 } } },
+            {
+                "stage": "material_bed",
+                "base": "stone_mastic_asphalt",
+                "fines": { "body": { "color": [0.071, 0.046, 0.034] }, "skin": { "thickness": 0 }, "mottle": 0.065, "speckle": 0.255, "pitch": 0.013, "relief": 0.000252, "hurst": 0.52 },
+                "stones": { "aggregate": { "packing": { "grading": "fine_stone_mastic", "volume": 0.74, "clustering": { "contrast": 0.018 } } }, "exposure": { "cut": 0.0015, "recess": 0.0012, "proud": 0.2 }, "film": 0.000029, "adhesion": 0.3, "stripping": 0.008, "roughness": 0.81 }
+            },
             { "stage": "material_abrasion", "base": "weathered_binder", "years": 6 },
-            { "stage": "material_stain", "base": "old_oil" }
+            { "stage": "material_stain", "base": "old_oil" },
+            { "stage": "material_litter", "base": "stray_gravel", "debris": { "stone": { "matrix": { "body": { "color": [0.125, 0.047, 0.024] } }, "heap": { "share": 0.017 } } } }
         ]
     },
     {
@@ -199,8 +391,12 @@
         "reference": "Asphalt Sidewalk Painted_8679_Poliigon/8K",
         "width": 2.5,
         "formed": [
-            { "stage": "material_bed", "base": "stone_mastic_asphalt" },
-            { "stage": "material_paint", "base": "road", "coats": { "line": { "pigments": "green", "film": { "roughness": 0.77 }, "loss": { "age": 0.5 } } } },
+            {
+                "stage": "material_bed",
+                "base": "stone_mastic_asphalt",
+                "fines": { "body": { "color": [0.103, 0.163, 0.105] }, "skin": { "thickness": 0 }, "mottle": 0.03, "speckle": 0.216, "pitch": 0.0075, "relief": 0.000456, "hurst": 0.52 },
+                "stones": { "aggregate": { "packing": { "grading": "fine_stone_mastic", "volume": 0.74, "clustering": { "contrast": 0.018 } } }, "exposure": { "cut": 0.0015, "recess": 0.0031, "proud": 0.36 }, "film": 0.00001, "adhesion": 0.3, "stripping": 0, "roughness": 0.8 }
+            },
             {
                 "stage": "material_layer",
                 "name": "stripe",
@@ -212,10 +408,10 @@
                     ]
                 },
                 "thickness": 0.0012,
-                "leveling": 0.5,
+                "leveling": 0.24,
                 "blend": 0,
                 "with": [
-                    { "stage": "material_matrix", "body": "thermoplastic", "pitch": 0.004, "relief": 5e-5, "hurst": 0.8, "seed": 5 },
+                    { "stage": "material_matrix", "body": { "base": "thermoplastic", "color": [0.76, 0.737, 0.677] }, "pitch": 0.004, "relief": 0.00005, "hurst": 0.8, "seed": 5 },
                     { "stage": "material_beads", "base": "road" }
                 ]
             }
@@ -226,8 +422,12 @@
         "reference": "Asphalt Sidewalk Painted_8680_Poliigon/8K",
         "width": 2.5,
         "formed": [
-            { "stage": "material_bed", "base": "porous_asphalt" },
-            { "stage": "material_paint", "base": "road", "coats": { "line": { "pigments": "yellow_clay", "film": { "roughness": 0.77 }, "loss": { "age": 3.5 } } } }
+            {
+                "stage": "material_bed",
+                "base": "stone_mastic_asphalt",
+                "fines": { "body": { "color": [0.365, 0.263, 0.143] }, "skin": { "thickness": 0 }, "mottle": 0.03, "speckle": 0.216, "pitch": 0.0075, "relief": 0.0005, "hurst": 0.52 },
+                "stones": { "aggregate": { "packing": { "grading": "fine_stone_mastic", "volume": 0.74, "clustering": { "contrast": 0.018 } } }, "exposure": { "cut": 0.0015, "recess": 0.0034, "proud": 0.36 }, "film": 0.00001, "adhesion": 0.3, "stripping": 0, "roughness": 0.8 }
+            }
         ]
     },
     {
@@ -235,8 +435,12 @@
         "reference": "Asphalt Sidewalk Painted_8853_Poliigon/8K",
         "width": 2.5,
         "formed": [
-            { "stage": "material_bed", "base": "red_cycleway" },
-            { "stage": "material_paint", "base": "road", "coats": { "line": { "pigments": "iron_red", "film": { "roughness": 0.77 }, "loss": { "age": 0.7 } } } },
+            {
+                "stage": "material_bed",
+                "base": "stone_mastic_asphalt",
+                "fines": { "body": { "color": [0.117, 0.044, 0.041] }, "skin": { "thickness": 0 }, "mottle": 0.03, "speckle": 0.216, "pitch": 0.0075, "relief": 0.000412, "hurst": 0.52 },
+                "stones": { "aggregate": { "packing": { "grading": "fine_stone_mastic", "volume": 0.74, "clustering": { "contrast": 0.018 } } }, "exposure": { "cut": 0.0015, "recess": 0.0028, "proud": 0.36 }, "film": 0.00001, "adhesion": 0.3, "stripping": 0, "roughness": 0.8 }
+            },
             {
                 "stage": "material_layer",
                 "name": "stripe",
@@ -248,10 +452,10 @@
                     ]
                 },
                 "thickness": 0.0012,
-                "leveling": 0.5,
+                "leveling": 0.24,
                 "blend": 0,
                 "with": [
-                    { "stage": "material_matrix", "body": "thermoplastic", "pitch": 0.004, "relief": 5e-5, "hurst": 0.8, "seed": 5 },
+                    { "stage": "material_matrix", "body": { "base": "thermoplastic", "color": [0.76, 0.737, 0.677] }, "pitch": 0.004, "relief": 0.00005, "hurst": 0.8, "seed": 5 },
                     { "stage": "material_beads", "base": "road" }
                 ]
             }
@@ -262,9 +466,14 @@
         "reference": "Asphalt Wet Debris_8712_Poliigon/8K",
         "width": 2.5,
         "formed": [
-            { "stage": "material_bed", "base": "new_asphalt", "fines": { "body": { "color": [0.094, 0.065, 0.047] } }, "stones": { "roughness": 0.66, "exposure": { "recess": 0.0012 } } },
-            { "stage": "material_litter", "base": "stray_gravel" },
-            { "stage": "material_liquid", "base": "puddle" }
+            {
+                "stage": "material_bed",
+                "base": "stone_mastic_asphalt",
+                "fines": { "body": { "color": [0.123, 0.085, 0.064] }, "skin": { "thickness": 0 }, "mottle": 0.023, "speckle": 0.266, "pitch": 0.013, "relief": 0.00042, "hurst": 0.52 },
+                "stones": { "aggregate": { "packing": { "grading": "fine_stone_mastic", "volume": 0.74, "clustering": { "contrast": 0.018 } } }, "exposure": { "cut": 0.0015, "recess": 0.002, "proud": 0.34 }, "film": 0.000017, "adhesion": 0.3, "stripping": 0.008, "roughness": 0.74 }
+            },
+            { "stage": "material_litter", "base": "stray_gravel", "debris": { "stone": { "matrix": { "body": { "color": [0.312, 0.097, 0.044] } }, "heap": { "share": 0.039 } } } },
+            { "stage": "material_liquid", "base": "puddle", "level": 0.0002 }
         ]
     },
     {
@@ -272,9 +481,13 @@
         "reference": "Asphalt Worn_8661_Poliigon/8K",
         "width": 2.5,
         "formed": [
-            { "stage": "material_bed", "base": "old_asphalt", "fines": { "body": { "color": [0.102, 0.078, 0.064] } }, "stones": { "roughness": 0.73, "exposure": { "recess": 0.00072 } } },
-            { "stage": "material_abrasion", "base": "weathered_binder", "years": 8 },
-            { "stage": "material_abrasion", "base": "driven", "years": 5 }
+            {
+                "stage": "material_bed",
+                "base": "stone_mastic_asphalt",
+                "fines": { "body": { "color": [0.071, 0.053, 0.043] }, "skin": { "thickness": 0 }, "mottle": 0.036, "speckle": 0.15, "pitch": 0.011, "relief": 0.000237, "hurst": 0.52 },
+                "stones": { "aggregate": { "packing": { "grading": "fine_stone_mastic", "volume": 0.74, "clustering": { "contrast": 0.018 } } }, "exposure": { "cut": 0.0015, "recess": 0.00113, "proud": 0.19 }, "film": 0.00004, "adhesion": 0.3, "stripping": 0.008, "roughness": 0.76 }
+            },
+            { "stage": "material_abrasion", "base": "weathered_binder", "years": 8 }
         ]
     },
     {
@@ -282,8 +495,12 @@
         "reference": "Concrete Sidewalk_8660_Poliigon/8K",
         "width": 2.5,
         "formed": [
-            { "stage": "material_bed", "base": "old_asphalt" },
-            { "stage": "material_paint", "base": "road", "coats": { "line": { "pigments": "cream", "film": { "roughness": 0.77 }, "loss": { "age": 4.5 } } } },
+            {
+                "stage": "material_bed",
+                "base": "stone_mastic_asphalt",
+                "fines": { "body": { "color": [0.465, 0.344, 0.228] }, "skin": { "thickness": 0 }, "mottle": 0.03, "speckle": 0.216, "pitch": 0.0075, "relief": 0.000323, "hurst": 0.52 },
+                "stones": { "aggregate": { "packing": { "grading": "fine_stone_mastic", "volume": 0.74, "clustering": { "contrast": 0.018 } } }, "exposure": { "cut": 0.0015, "recess": 0.0022, "proud": 0.36 }, "film": 0.00001, "adhesion": 0.3, "stripping": 0, "roughness": 0.8 }
+            },
             { "stage": "material_abrasion", "base": "driven", "years": 5 }
         ]
     },
@@ -293,7 +510,19 @@
         "width": 2.5,
         "source": "Width estimated at the scale of the unmarked asphalt sets",
         "formed": [
-            { "stage": "material_bed", "base": "surface_dressing", "stones": { "aggregate": { "parts": { "porphyry": { "share": 0.38 }, "granite": { "share": 0.52 } } }, "stripping": 0.85 } },
+            {
+                "stage": "material_bed",
+                "base": "stone_mastic_asphalt",
+                "fines": { "body": { "color": [0.113, 0.071, 0.05] }, "skin": { "thickness": 0 }, "mottle": 0.023, "speckle": 0.43, "pitch": 0.012, "relief": 0.000462, "hurst": 0.52 },
+                "stones": {
+                    "aggregate": { "packing": { "grading": "fine_stone_mastic", "volume": 0.74, "clustering": { "contrast": 0.018 } }, "parts": { "ironstone": { "share": 0.25 }, "limestone": { "share": 0.13 }, "basalt": { "share": 0.23 } } },
+                    "exposure": { "cut": 0.0015, "recess": 0.0022, "proud": 0.37 },
+                    "film": 0.000003,
+                    "adhesion": 0.3,
+                    "stripping": 0.008,
+                    "roughness": 0.83
+                }
+            },
             { "stage": "material_abrasion", "base": "driven", "years": 12 }
         ]
     },
@@ -302,9 +531,22 @@
         "reference": "Asphalt Damaged_8493_Poliigon/8K",
         "width": 2.5,
         "formed": [
-            { "stage": "material_bed", "base": "old_asphalt", "fines": { "body": { "color": [0.256, 0.175, 0.133] } }, "stones": { "roughness": 0.81, "exposure": { "recess": 0.0022 } } },
-            { "stage": "material_abrasion", "base": "weathered_binder", "years": 22 },
-            { "stage": "material_fractures", "base": "block_cracks", "network": { "spacing": 0.64, "aperture": 0.015 } },
+            {
+                "stage": "material_bed",
+                "base": "stone_mastic_asphalt",
+                "fines": { "body": { "color": [0.217, 0.139, 0.096] }, "skin": { "thickness": 0 }, "pitch": 0.009, "relief": 0.00025, "mottle": 0.081, "speckle": 0.21, "patch": 0.21 },
+                "stones": { "film": 0.000025, "adhesion": 0.28, "roughness": 0.8, "stripping": 0.014, "aggregate": { "packing": { "grading": "fine_stone_mastic", "volume": 0.76, "clustering": { "contrast": 0.06 } } }, "exposure": { "cut": 0.002, "proud": 0.32, "recess": 0.0027 } }
+            },
+            { "stage": "material_abrasion", "base": "weathered_binder", "years": 6 },
+            {
+                "stage": "material_layer",
+                "name": "dust",
+                "share": { "field": { "stage": "material_patches", "share": 0.49, "size": 0.275, "finest": 0.008, "hurst": 0.43, "seed": 89, "border": 0.063, "stretch": 2.1 } },
+                "thickness": 0.0013,
+                "leveling": 0.73,
+                "blend": 0,
+                "with": [{ "stage": "material_matrix", "body": { "color": [0.313, 0.194, 0.131] }, "pitch": 0.009, "speckle": 0.21, "relief": 0.00012, "hurst": 0.72 }]
+            },
             { "stage": "material_dust", "base": "open_ledge", "years": 4 }
         ]
     },
@@ -313,8 +555,18 @@
         "reference": "Asphalt Paved003_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_bed", "base": "new_asphalt", "swell": { "amplitude": 0.003, "wavelength": 0.64 } },
-            { "stage": "material_fractures", "base": "load_cracks", "network": { "spacing": 1.2, "aperture": 0.004 } }
+            {
+                "stage": "material_bed",
+                "base": "new_asphalt",
+                "swell": { "amplitude": 0.00041, "wavelength": 0.78 },
+                "fines": { "body": { "color": [0.072, 0.071, 0.068] }, "skin": { "thickness": 0 }, "mottle": 0.036, "speckle": 0.144, "relief": 0.00023, "pitch": 0.009 },
+                "stones": { "film": 0.000023, "roughness": 0.83, "adhesion": 0.18, "stripping": 0.001, "aggregate": { "packing": { "grading": "fine_stone_mastic", "volume": 0.79 } }, "exposure": { "cut": 0.0014, "recess": 0.0023, "proud": 0.37 } }
+            },
+            {
+                "stage": "material_fractures",
+                "base": "load_cracks",
+                "network": { "spacing": 2.2, "length": 1.23, "share": 0.36, "aperture": 0.003, "turn": 0.88, "attitude": { "strike": 1.16 }, "branches": 3, "branch_angle": 1, "branch_length": 0.42, "bend": 0.38, "walls": { "amplitude": 0.034, "wavelength": 0.71, "hurst": 0.57 } }
+            }
         ]
     },
     {
@@ -322,9 +574,14 @@
         "reference": "Asphalt Road Cracked_8682_Poliigon/8K",
         "width": 2.5,
         "formed": [
-            { "stage": "material_bed", "base": "old_asphalt", "fines": { "body": { "color": [0.121, 0.085, 0.062] } }, "stones": { "roughness": 0.66, "exposure": { "recess": 0.0016 } } },
+            {
+                "stage": "material_bed",
+                "base": "stone_mastic_asphalt",
+                "fines": { "body": { "color": [0.096, 0.067, 0.052] }, "skin": { "thickness": 0 }, "mottle": 0.042, "speckle": 0.24, "pitch": 0.012, "relief": 0.000367, "hurst": 0.52 },
+                "stones": { "aggregate": { "packing": { "grading": "fine_stone_mastic", "volume": 0.74, "clustering": { "contrast": 0.018 } } }, "exposure": { "cut": 0.0015, "recess": 0.00175, "proud": 0.25 }, "film": 0.000052, "adhesion": 0.3, "stripping": 0.008, "roughness": 0.79 }
+            },
             { "stage": "material_abrasion", "base": "weathered_binder", "years": 14 },
-            { "stage": "material_fractures", "base": "load_cracks", "network": { "spacing": 0.77, "length": 2.5, "aperture": 0.008, "branch_angle": 0.56 } },
+            { "stage": "material_fractures", "base": "load_cracks", "network": { "spacing": 0.37, "length": 2.9, "aperture": 0.0045, "branch_angle": 0.56, "turn": 0.06, "step": 0.028, "walls": { "amplitude": 0.012, "wavelength": 0.26, "hurst": 0.61 } }, "filling": { "body": { "color": [0.183, 0.126, 0.087] } } },
             { "stage": "material_abrasion", "base": "driven", "years": 15 }
         ]
     },
@@ -333,7 +590,12 @@
         "reference": "Asphalt Road Worn_8823_Poliigon/8K",
         "width": 2.5,
         "formed": [
-            { "stage": "material_bed", "base": "stone_mastic_asphalt", "fines": { "body": { "color": [0.202, 0.143, 0.121] } }, "stones": { "roughness": 0.68, "exposure": { "recess": 0.0028 }, "film": 3e-6 } },
+            {
+                "stage": "material_bed",
+                "base": "stone_mastic_asphalt",
+                "fines": { "body": { "color": [0.28, 0.175, 0.132] }, "skin": { "thickness": 0 }, "mottle": 0.061, "speckle": 0.18, "pitch": 0.012 },
+                "stones": { "roughness": 0.68, "exposure": { "cut": 0.0023, "recess": 0.0013 }, "film": 0.000003, "aggregate": { "packing": { "volume": 0.57, "clustering": { "contrast": 0.18 } }, "parts": [{ "name": "basalt", "kind": { "base": "basalt", "body": { "color": [0.046, 0.037, 0.036] } }, "share": 1 }] } }
+            },
             { "stage": "material_abrasion", "base": "weathered_binder", "years": 16 },
             { "stage": "material_abrasion", "base": "driven", "years": 12 }
         ]
@@ -342,47 +604,294 @@
         "name": "generic-damaged-002",
         "reference": "City Street Asphalt Generic Damaged002_Poliigon",
         "width": 4,
-        "formed": [{ "chain": "block_cracked_asphalt" }, { "stage": "material_fractures", "base": "load_cracks", "network": { "spacing": 1.25, "aperture": 0.012 } }, { "stage": "material_abrasion", "base": "driven", "years": 21 }]
+        "formed": [
+            {
+                "stage": "material_bed",
+                "base": "stone_mastic_asphalt",
+                "fines": { "body": { "color": [0.223, 0.192, 0.191] }, "skin": { "thickness": 0 }, "pitch": 0.006, "relief": 0.00029, "mottle": 0.071, "speckle": 0.35, "patch": 0.21 },
+                "stones": { "film": 0.000009, "adhesion": 0.61, "roughness": 0.8, "stripping": 0.29, "aggregate": { "packing": { "grading": "fine_stone_mastic", "volume": 0.76, "clustering": { "contrast": 0.06 } } }, "exposure": { "cut": 0.002, "proud": 0.31, "recess": 0.0016 } }
+            },
+            {
+                "stage": "material_fractures",
+                "base": "alligator_cracks",
+                "network": {
+                    "spacing": 0.071,
+                    "length": 0.079,
+                    "finest": 0.037,
+                    "maturity": 0.53,
+                    "share": 0.99,
+                    "spread": 0.86,
+                    "division": 0.38,
+                    "zone": 0.63,
+                    "zoning": 0.09,
+                    "shortest": 0.51,
+                    "coarsening": 0.86,
+                    "aperture": 0.0037,
+                    "aperture_spread": 0.62,
+                    "walls": { "amplitude": 0.0034, "wavelength": 0.076, "hurst": 0.66 },
+                    "seed": 85
+                },
+                "motion": { "rise": 0.00049, "tilt": 0.009 },
+                "filling": { "body": { "color": [0.089, 0.081, 0.075] }, "margin": { "color": [0.111, 0.097, 0.09] }, "margin_width": 0.00054, "open": 0.25 },
+                "chips": { "share": 0.53, "size": 0.0045 }
+            }
+        ]
     },
-    { "name": "generic-damaged-003", "reference": "City Street Asphalt Generic Damaged003_Poliigon", "width": 2, "formed": [{ "chain": "alligator_cracked_asphalt" }, { "stage": "material_dust", "base": "open_ledge", "years": 6 }] },
-    { "name": "single-lane-damaged-003", "reference": "City Street Road Asphalt Single Lane Damaged_003_Poliigon", "width": 12, "formed": [{ "chain": "patched_road" }, { "stage": "material_fractures", "base": "alligator_cracks" }, { "stage": "material_abrasion", "base": "driven", "years": 14 }] },
-    { "name": "single-lane-worn-003", "reference": "City Street Road Asphalt Single Lane Worn_003_Poliigon", "width": 12, "formed": [{ "chain": "patched_road" }, { "stage": "material_abrasion", "base": "driven", "years": 18 }] },
+    {
+        "name": "generic-damaged-003",
+        "reference": "City Street Asphalt Generic Damaged003_Poliigon",
+        "width": 2,
+        "formed": [
+            {
+                "stage": "material_bed",
+                "base": "stone_mastic_asphalt",
+                "fines": { "body": { "color": [0.194, 0.192, 0.19] }, "skin": { "thickness": 0 }, "pitch": 0.006, "relief": 0.00048, "mottle": 0.071, "speckle": 0.146, "patch": 0.21 },
+                "stones": { "film": 0.000013, "adhesion": 0.44, "roughness": 0.8, "stripping": 0.16, "aggregate": { "packing": { "grading": "fine_stone_mastic", "volume": 0.76, "clustering": { "contrast": 0.06 } } }, "exposure": { "cut": 0.002, "proud": 0.31, "recess": 0.0027 } }
+            },
+            {
+                "stage": "material_fractures",
+                "base": "alligator_cracks",
+                "network": {
+                    "spacing": 0.17,
+                    "length": 0.19,
+                    "finest": 0.095,
+                    "maturity": 0.86,
+                    "share": 0.94,
+                    "spread": 0.86,
+                    "division": 0.54,
+                    "zone": 0.63,
+                    "zoning": 0.39,
+                    "shortest": 0.51,
+                    "coarsening": 1.17,
+                    "aperture": 0.0036,
+                    "aperture_spread": 0.62,
+                    "walls": { "amplitude": 0.011, "wavelength": 0.091, "hurst": 0.61 },
+                    "seed": 32
+                },
+                "motion": { "rise": 0.00049, "tilt": 0.009 },
+                "filling": { "body": { "color": [0.089, 0.081, 0.075] }, "margin": { "color": [0.111, 0.097, 0.09] }, "margin_width": 0.00054, "open": 0.25 },
+                "chips": { "share": 0.53, "size": 0.0045 }
+            }
+        ]
+    },
+    {
+        "name": "single-lane-damaged-003",
+        "reference": "City Street Road Asphalt Single Lane Damaged_003_Poliigon",
+        "width": 12,
+        "formed": [
+            { "stage": "material_bed", "base": "new_asphalt", "fines": { "body": { "color": [0.037, 0.037, 0.04] }, "skin": { "thickness": 0 }, "pitch": 0.018, "mottle": 0.115, "patch": 0.78, "relief": 0.00031, "speckle": 0.23 }, "stones": { "film": 0.000049, "stripping": 0.019, "adhesion": 0.24, "roughness": 0.91 } },
+            {
+                "stage": "material_mixture",
+                "name": "tire_rubber",
+                "share": {
+                    "field": { "stage": "field_stroke", "waypoints": "M0 3.8H12M0 7.7H12", "width": 1, "reach": 1.41, "period": [12, 12] },
+                    "knots": [
+                        [0, 0.39],
+                        [0.54, 0.21],
+                        [1.38, 0]
+                    ],
+                    "blend": "smooth"
+                },
+                "contrast": 0,
+                "with": [{ "stage": "material_matrix", "body": { "color": [0.014, 0.013, 0.013], "roughness": 0.71, "ior": 1.52 }, "speckle": 0.17, "pitch": 0.011, "relief": 0.00022 }]
+            },
+            { "stage": "material_abrasion", "base": "weathered_binder", "years": 5 },
+            {
+                "stage": "material_mixture",
+                "name": "repairs",
+                "share": {
+                    "field": { "stage": "field_stroke", "waypoints": "M1.4 3H2.9V6H1.4ZM6 8H9V9.3H6ZM9 1H10V2H9Z", "width": 1, "reach": 0.06, "period": [12, 12], "enclosed": 1 },
+                    "knots": [
+                        [-0.028, 1],
+                        [0.014, 0]
+                    ]
+                },
+                "contrast": 1,
+                "with": [
+                    { "stage": "material_bed", "base": "new_asphalt", "fines": { "body": { "color": [0.029, 0.028, 0.029] }, "skin": { "thickness": 0 }, "speckle": 0.18, "pitch": 0.047 }, "stones": { "film": 0.000058, "stripping": 0.002 } },
+                    { "stage": "material_displacement", "height": 0.0036 }
+                ]
+            },
+            {
+                "stage": "material_fractures",
+                "base": "alligator_cracks",
+                "network": {
+                    "walls": { "amplitude": 0.024, "wavelength": 0.47, "hurst": 0.58 },
+                    "share": {
+                        "field": { "stage": "field_stroke", "waypoints": "M0 3.8H12M0 7.7H12", "width": 1, "reach": 1.41, "period": [12, 12] },
+                        "knots": [
+                            [0, 0.89],
+                            [0.53, 0.69],
+                            [1.26, 0.03]
+                        ],
+                        "blend": "smooth"
+                    },
+                    "attitude": { "strike": 0.09 },
+                    "spacing": 0.38,
+                    "length": 0.51,
+                    "finest": 0.143,
+                    "aperture": 0.006,
+                    "aperture_spread": 0.91,
+                    "taper": 1.26,
+                    "turn": 0.78,
+                    "bend": 0.34,
+                    "division": 0.69,
+                    "branches": 2,
+                    "branch_angle": 0.47,
+                    "branch_length": 0.34,
+                    "maturity": 0.47,
+                    "shortest": 0.54,
+                    "coarsening": 1.31,
+                    "zone": 1.3,
+                    "zoning": 0.53
+                },
+                "filling": { "body": { "color": [0.032, 0.028, 0.023] }, "margin": { "color": [0.052, 0.048, 0.042] }, "margin_width": 0.002, "open": 0.38 },
+                "motion": { "rise": 0.00072, "tilt": 0.009 },
+                "chips": { "size": 0.018, "share": 0.42 }
+            }
+        ]
+    },
+    {
+        "name": "single-lane-worn-003",
+        "reference": "City Street Road Asphalt Single Lane Worn_003_Poliigon",
+        "width": 12,
+        "formed": [
+            { "stage": "material_bed", "base": "new_asphalt", "fines": { "body": { "color": [0.047, 0.048, 0.049] }, "skin": { "thickness": 0 }, "pitch": 0.018, "mottle": 0.04, "patch": 0.84, "relief": 0.00031, "speckle": 0.23 }, "stones": { "film": 0.000049, "stripping": 0.003, "adhesion": 0.24, "roughness": 0.91 } },
+            {
+                "stage": "material_mixture",
+                "name": "tire_rubber",
+                "share": {
+                    "field": { "stage": "field_stroke", "waypoints": "M0 3.8H12M0 7.7H12", "width": 1, "reach": 1.41, "period": [12, 12] },
+                    "knots": [
+                        [0, 0.39],
+                        [0.54, 0.21],
+                        [1.38, 0]
+                    ],
+                    "blend": "smooth"
+                },
+                "contrast": 0,
+                "with": [{ "stage": "material_matrix", "body": { "color": [0.014, 0.013, 0.013], "roughness": 0.71, "ior": 1.52 }, "speckle": 0.17, "pitch": 0.011, "relief": 0.00022 }]
+            },
+            { "stage": "material_abrasion", "base": "weathered_binder", "years": 5 },
+            {
+                "stage": "material_mixture",
+                "name": "repairs",
+                "share": {
+                    "field": { "stage": "field_stroke", "waypoints": "M1.4 3H2.9V6H1.4ZM6 8H9V9.3H6ZM9 1H10V2H9Z", "width": 1, "reach": 0.06, "period": [12, 12], "enclosed": 1 },
+                    "knots": [
+                        [-0.028, 1],
+                        [0.014, 0]
+                    ]
+                },
+                "contrast": 1,
+                "with": [
+                    { "stage": "material_bed", "base": "new_asphalt", "fines": { "body": { "color": [0.029, 0.028, 0.029] }, "skin": { "thickness": 0 }, "speckle": 0.18, "pitch": 0.047 }, "stones": { "film": 0.000058, "stripping": 0.002 } },
+                    { "stage": "material_displacement", "height": 0.0036 }
+                ]
+            }
+        ]
+    },
     {
         "name": "sidewalk-cracked-8705",
         "reference": "Concrete Sidewalk Cracked_8705_Poliigon/8K",
         "width": 2.5,
         "formed": [
-            { "stage": "material_bed", "base": "red_cycleway", "fines": { "body": { "color": [0.135, 0.072, 0.055] } }, "stones": { "roughness": 0.72, "exposure": { "recess": 0.0017 } } },
-            { "stage": "material_abrasion", "base": "weathered_binder", "years": 18 },
-            { "stage": "material_fractures", "base": "alligator_cracks", "network": { "spacing": 0.26, "aperture": 0.006 } }
+            {
+                "stage": "material_bed",
+                "base": "stone_mastic_asphalt",
+                "fines": { "body": { "color": [0.11, 0.062, 0.051] }, "skin": { "thickness": 0 }, "pitch": 0.009, "relief": 0.000213, "mottle": 0.081, "speckle": 0.21, "patch": 0.21 },
+                "stones": { "film": 0.000029, "adhesion": 0.28, "roughness": 0.8, "stripping": 0.014, "aggregate": { "packing": { "grading": "fine_stone_mastic", "volume": 0.76, "clustering": { "contrast": 0.06 } } }, "exposure": { "cut": 0.002, "proud": 0.24, "recess": 0.0027 } }
+            },
+            { "stage": "material_abrasion", "base": "weathered_binder", "years": 5 },
+            {
+                "stage": "material_fractures",
+                "base": "load_cracks",
+                "network": {
+                    "attitude": { "strike": 0.81 },
+                    "spacing": 0.57,
+                    "length": 1.28,
+                    "aperture": 0.005,
+                    "aperture_spread": 1.3,
+                    "taper": 1.09,
+                    "turn": 1.03,
+                    "bend": 0.59,
+                    "share": 0.62,
+                    "branches": 3,
+                    "branch_angle": 0.58,
+                    "branch_length": 0.37,
+                    "walls": { "amplitude": 0.04, "wavelength": 0.53, "hurst": 0.65 }
+                },
+                "filling": { "body": { "color": [0.14, 0.073, 0.059] }, "open": 0.32 },
+                "chips": { "share": 0.21 }
+            }
         ]
     },
-    { "name": "ground-damaged-8877", "reference": "Ground Asphalt Damaged_8877_Poliigon/8K", "width": 2.5, "formed": [{ "chain": "potholed_road" }, { "stage": "material_litter", "base": "stray_gravel" }, { "stage": "material_dust", "base": "open_ledge", "years": 7 }] },
+    {
+        "name": "ground-damaged-8877",
+        "reference": "Ground Asphalt Damaged_8877_Poliigon/8K",
+        "width": 2.5,
+        "formed": [
+            {
+                "stage": "material_bed",
+                "base": "stone_mastic_asphalt",
+                "fines": { "body": { "color": [0.129, 0.084, 0.062] }, "skin": { "thickness": 0 }, "pitch": 0.009, "relief": 0.00037, "mottle": 0.081, "speckle": 0.21, "patch": 0.21 },
+                "stones": { "film": 0.000027, "adhesion": 0.28, "roughness": 0.8, "stripping": 0.014, "aggregate": { "packing": { "grading": "fine_stone_mastic", "volume": 0.76, "clustering": { "contrast": 0.06 } } }, "exposure": { "cut": 0.002, "proud": 0.29, "recess": 0.0027 } }
+            },
+            {
+                "stage": "material_layer",
+                "name": "dust",
+                "share": { "field": { "stage": "material_patches", "share": 0.46, "size": 0.38, "finest": 0.008, "hurst": 0.47, "seed": 89, "border": 0.063, "stretch": 2.1 } },
+                "thickness": 0.0013,
+                "leveling": 0.47,
+                "blend": 0,
+                "with": [{ "stage": "material_matrix", "body": { "color": [0.279, 0.183, 0.129] }, "pitch": 0.009, "speckle": 0.21, "relief": 0.00012, "hurst": 0.72 }]
+            },
+            { "stage": "material_litter", "base": "stray_gravel" },
+            { "stage": "material_dust", "base": "open_ledge", "years": 7 }
+        ]
+    },
     {
         "name": "road-worn-marking-8828",
         "reference": "Asphalt Road Worn_8828_Poliigon/8K",
         "width": 2.5,
         "formed": [
-            { "chain": "polished_road" },
+            {
+                "stage": "material_bed",
+                "base": "stone_mastic_asphalt",
+                "fines": { "body": { "color": [0.126, 0.124, 0.123] }, "skin": { "thickness": 0 }, "pitch": 0.009, "relief": 0.00017, "mottle": 0.081, "speckle": 0.21, "patch": 0.21 },
+                "stones": { "film": 0.000051, "adhesion": 0.28, "roughness": 0.8, "stripping": 0.014, "aggregate": { "packing": { "grading": "fine_stone_mastic", "volume": 0.76, "clustering": { "contrast": 0.06 } } }, "exposure": { "cut": 0.002, "proud": 0.24, "recess": 0.0027 } }
+            },
             {
                 "stage": "material_layer",
                 "name": "stripe",
                 "share": {
                     "field": { "stage": "field_stroke", "waypoints": "M1.25 0V2.5", "width": 1, "reach": 0.069, "period": [2.5, 2.5] },
                     "knots": [
-                        [0.058, 1],
-                        [0.06, 0]
+                        [0, 0.45],
+                        [0.013, 0.71],
+                        [0.022, 0.27],
+                        [0.044, 0.36],
+                        [0.051, 0.92],
+                        [0.055, 0]
                     ]
                 },
-                "thickness": 0.0005,
-                "leveling": 0.5,
+                "thickness": 0.00041,
+                "leveling": 0.1,
                 "blend": 0,
                 "with": [
-                    { "stage": "material_matrix", "body": "thermoplastic", "pitch": 0.004, "relief": 5e-5, "hurst": 0.8, "seed": 5 },
-                    { "stage": "material_beads", "base": "road" }
+                    {
+                        "stage": "material_mixture",
+                        "name": "flaking",
+                        "contrast": 1,
+                        "share": { "field": { "stage": "material_patches", "share": 0.73, "size": 0.014, "finest": 0.002, "hurst": 0.58, "seed": 82 } },
+                        "with": [
+                            { "stage": "material_matrix", "body": { "base": "thermoplastic", "color": [0.554, 0.527, 0.498] }, "pitch": 0.004, "relief": 0.00005, "hurst": 0.8, "seed": 5, "speckle": 0.25 },
+                            { "stage": "material_beads", "base": "road" }
+                        ]
+                    }
                 ]
             },
-            { "stage": "material_abrasion", "base": "driven", "years": 7 }
+            { "stage": "material_abrasion", "base": "driven", "years": 3 }
         ]
     },
     {
@@ -390,26 +899,39 @@
         "reference": "Asphalt Road Worn_8829_Poliigon/8K",
         "width": 2.5,
         "formed": [
-            { "chain": "worn_asphalt" },
+            {
+                "stage": "material_bed",
+                "base": "stone_mastic_asphalt",
+                "fines": { "body": { "color": [0.083, 0.061, 0.048] }, "skin": { "thickness": 0 }, "pitch": 0.009, "relief": 0.00017, "mottle": 0.081, "speckle": 0.21, "patch": 0.21 },
+                "stones": { "film": 0.000051, "adhesion": 0.28, "roughness": 0.8, "stripping": 0.014, "aggregate": { "packing": { "grading": "fine_stone_mastic", "volume": 0.76, "clustering": { "contrast": 0.06 } } }, "exposure": { "cut": 0.002, "proud": 0.24, "recess": 0.0027 } }
+            },
             {
                 "stage": "material_layer",
                 "name": "stripe",
                 "share": {
-                    "field": { "stage": "field_stroke", "waypoints": "M0 1.25H2.5", "width": 1, "reach": 0.074, "period": [2.5, 2.5] },
+                    "field": { "stage": "field_stroke", "waypoints": "M0 1.18H2.5", "width": 1, "reach": 0.074, "period": [2.5, 2.5] },
                     "knots": [
-                        [0.063, 1],
-                        [0.065, 0]
+                        [0.064, 1],
+                        [0.073, 0]
                     ]
                 },
-                "thickness": 0.00038,
-                "leveling": 0.5,
+                "thickness": 0.00041,
+                "leveling": 0.1,
                 "blend": 0,
                 "with": [
-                    { "stage": "material_matrix", "body": "thermoplastic", "pitch": 0.004, "relief": 5e-5, "hurst": 0.8, "seed": 5 },
-                    { "stage": "material_beads", "base": "road" }
+                    {
+                        "stage": "material_mixture",
+                        "name": "flaking",
+                        "contrast": 1,
+                        "share": { "field": { "stage": "material_patches", "share": 0.63, "size": 0.023, "finest": 0.002, "hurst": 0.58, "seed": 82 } },
+                        "with": [
+                            { "stage": "material_matrix", "body": { "base": "thermoplastic", "color": [0.703, 0.594, 0.462] }, "pitch": 0.004, "relief": 0.00005, "hurst": 0.8, "seed": 5, "speckle": 0.25 },
+                            { "stage": "material_beads", "base": "road" }
+                        ]
+                    }
                 ]
             },
-            { "stage": "material_abrasion", "base": "driven", "years": 19 }
+            { "stage": "material_abrasion", "base": "driven", "years": 3 }
         ]
     },
     {
@@ -417,23 +939,27 @@
         "reference": "City Street Road Asphalt Four Lane Clean_001_Poliigon",
         "width": 25,
         "formed": [
-            { "stage": "material_bed", "base": "new_asphalt" },
-            { "stage": "material_abrasion", "base": "driven", "years": 4 },
+            {
+                "stage": "material_bed",
+                "base": "new_asphalt",
+                "fines": { "body": { "color": [0.068, 0.066, 0.065] }, "skin": { "thickness": 0 }, "pitch": 0.038, "mottle": 0.04, "patch": 0.84, "relief": 0.00031, "speckle": 0.086 },
+                "stones": { "film": 0.000067, "stripping": 0.001, "adhesion": 0.19, "roughness": 0.78 }
+            },
             {
                 "stage": "material_layer",
                 "name": "shoulders",
                 "share": {
-                    "field": { "stage": "field_stroke", "waypoints": "M0 .13H25M0 11.87H25", "width": 1, "reach": 0.06, "period": [25, 12] },
+                    "field": { "stage": "field_stroke", "waypoints": "M0 .32H25M0 24.68H25", "width": 1, "reach": 0.06, "period": [25, 25] },
                     "knots": [
                         [0.049, 1],
                         [0.051, 0]
                     ]
                 },
-                "thickness": 0.0014,
+                "thickness": 0.00026,
                 "leveling": 0.5,
                 "blend": 0,
                 "with": [
-                    { "stage": "material_matrix", "body": "thermoplastic", "pitch": 0.004, "relief": 5e-5, "hurst": 0.8, "seed": 5 },
+                    { "stage": "material_matrix", "body": "thermoplastic", "pitch": 0.004, "relief": 0.00005, "hurst": 0.8, "seed": 5 },
                     { "stage": "material_beads", "base": "road" }
                 ]
             },
@@ -441,17 +967,17 @@
                 "stage": "material_layer",
                 "name": "stripe",
                 "share": {
-                    "field": { "stage": "field_stroke", "waypoints": "M.35 3H1.1M.35 9H1.1", "width": 1, "reach": 0.055, "period": [1.5625, 12] },
+                    "field": { "stage": "field_stroke", "waypoints": "M.35 6.25H1.1M.35 18.75H1.1", "width": 1, "reach": 0.055, "period": [1.5625, 25] },
                     "knots": [
                         [0.044, 1],
                         [0.046, 0]
                     ]
                 },
-                "thickness": 0.0015,
+                "thickness": 0.00026,
                 "leveling": 0.5,
                 "blend": 0,
                 "with": [
-                    { "stage": "material_matrix", "body": "thermoplastic", "pitch": 0.004, "relief": 5e-5, "hurst": 0.8, "seed": 5 },
+                    { "stage": "material_matrix", "body": "thermoplastic", "pitch": 0.004, "relief": 0.00005, "hurst": 0.8, "seed": 5 },
                     { "stage": "material_beads", "base": "road" }
                 ]
             },
@@ -459,17 +985,17 @@
                 "stage": "material_layer",
                 "name": "center",
                 "share": {
-                    "field": { "stage": "field_stroke", "waypoints": "M0 5.92H25M0 6.08H25", "width": 1, "reach": 0.055, "period": [25, 12] },
+                    "field": { "stage": "field_stroke", "waypoints": "M0 12.39H25M0 12.61H25", "width": 1, "reach": 0.055, "period": [25, 25] },
                     "knots": [
                         [0.044, 1],
                         [0.046, 0]
                     ]
                 },
-                "thickness": 0.0015,
+                "thickness": 0.00026,
                 "leveling": 0.5,
                 "blend": 0,
                 "with": [
-                    { "stage": "material_matrix", "body": { "base": "thermoplastic", "color": [0.67, 0.41, 0.06] }, "pitch": 0.004, "relief": 5e-5, "hurst": 0.8, "seed": 5 },
+                    { "stage": "material_matrix", "body": { "base": "thermoplastic", "color": [0.67, 0.41, 0.06] }, "pitch": 0.004, "relief": 0.00005, "hurst": 0.8, "seed": 5 },
                     { "stage": "material_beads", "base": "road" }
                 ]
             }
@@ -480,8 +1006,7 @@
         "reference": "City Street Road Asphalt Single Lane Clean_001_Poliigon",
         "width": 12,
         "formed": [
-            { "stage": "material_bed", "base": "new_asphalt" },
-            { "stage": "material_abrasion", "base": "driven", "years": 3 }
+            { "stage": "material_bed", "base": "new_asphalt", "fines": { "body": { "color": [0.068, 0.066, 0.065] }, "skin": { "thickness": 0 }, "pitch": 0.038, "mottle": 0.04, "patch": 0.84, "relief": 0.00031, "speckle": 0.086 }, "stones": { "film": 0.000067, "stripping": 0.001, "adhesion": 0.19, "roughness": 0.78 } }
         ]
     },
     {
@@ -489,23 +1014,27 @@
         "reference": "City Street Road Asphalt Two Lane Clean_001_Poliigon",
         "width": 12,
         "formed": [
-            { "stage": "material_bed", "base": "new_asphalt" },
-            { "stage": "material_abrasion", "base": "driven", "years": 4 },
+            {
+                "stage": "material_bed",
+                "base": "new_asphalt",
+                "fines": { "body": { "color": [0.068, 0.066, 0.065] }, "skin": { "thickness": 0 }, "pitch": 0.038, "mottle": 0.04, "patch": 0.84, "relief": 0.00031, "speckle": 0.086 },
+                "stones": { "film": 0.000067, "stripping": 0.001, "adhesion": 0.19, "roughness": 0.78 }
+            },
             {
                 "stage": "material_layer",
                 "name": "shoulders",
                 "share": {
-                    "field": { "stage": "field_stroke", "waypoints": "M0 .13H12M0 6.07H12", "width": 1, "reach": 0.06, "period": [12, 6.2] },
+                    "field": { "stage": "field_stroke", "waypoints": "M0 .26H12M0 11.74H12", "width": 1, "reach": 0.06, "period": [12, 12] },
                     "knots": [
                         [0.049, 1],
                         [0.051, 0]
                     ]
                 },
-                "thickness": 0.0014,
+                "thickness": 0.00026,
                 "leveling": 0.5,
                 "blend": 0,
                 "with": [
-                    { "stage": "material_matrix", "body": "thermoplastic", "pitch": 0.004, "relief": 5e-5, "hurst": 0.8, "seed": 5 },
+                    { "stage": "material_matrix", "body": "thermoplastic", "pitch": 0.004, "relief": 0.00005, "hurst": 0.8, "seed": 5 },
                     { "stage": "material_beads", "base": "road" }
                 ]
             },
@@ -513,17 +1042,17 @@
                 "stage": "material_layer",
                 "name": "stripe",
                 "share": {
-                    "field": { "stage": "field_stroke", "waypoints": "M.25 3.1H1", "width": 1, "reach": 0.055, "period": [1.5, 6.2] },
+                    "field": { "stage": "field_stroke", "waypoints": "M.25 6H1", "width": 1, "reach": 0.055, "period": [1.5, 12] },
                     "knots": [
                         [0.044, 1],
                         [0.046, 0]
                     ]
                 },
-                "thickness": 0.0015,
+                "thickness": 0.00026,
                 "leveling": 0.5,
                 "blend": 0,
                 "with": [
-                    { "stage": "material_matrix", "body": "thermoplastic", "pitch": 0.004, "relief": 5e-5, "hurst": 0.8, "seed": 5 },
+                    { "stage": "material_matrix", "body": "thermoplastic", "pitch": 0.004, "relief": 0.00005, "hurst": 0.8, "seed": 5 },
                     { "stage": "material_beads", "base": "road" }
                 ]
             }
@@ -534,22 +1063,54 @@
         "reference": "City Street Road Asphalt Two Lane Worn_002_Poliigon",
         "width": 12,
         "formed": [
-            { "chain": "patched_road" },
+            { "stage": "material_bed", "base": "new_asphalt", "fines": { "body": { "color": [0.047, 0.048, 0.049] }, "skin": { "thickness": 0 }, "pitch": 0.018, "mottle": 0.04, "patch": 0.84, "relief": 0.00031, "speckle": 0.23 }, "stones": { "film": 0.000049, "stripping": 0.003, "adhesion": 0.24, "roughness": 0.91 } },
+            {
+                "stage": "material_mixture",
+                "name": "tire_rubber",
+                "share": {
+                    "field": { "stage": "field_stroke", "waypoints": "M0 1.7H12M0 4.3H12", "width": 1, "reach": 1.41, "period": [12, 6] },
+                    "knots": [
+                        [0, 0.39],
+                        [0.54, 0.21],
+                        [1.38, 0]
+                    ],
+                    "blend": "smooth"
+                },
+                "contrast": 0,
+                "with": [{ "stage": "material_matrix", "body": { "color": [0.014, 0.013, 0.013], "roughness": 0.71, "ior": 1.52 }, "speckle": 0.17, "pitch": 0.011, "relief": 0.00022 }]
+            },
+            { "stage": "material_abrasion", "base": "weathered_binder", "years": 5 },
+            {
+                "stage": "material_mixture",
+                "name": "repairs",
+                "share": {
+                    "field": { "stage": "field_stroke", "waypoints": "M1 1H4V3.2H1ZM7 5H8.4V8H7ZM4 9H6.5V11H4Z", "width": 1, "reach": 0.06, "period": [12, 12], "enclosed": 1 },
+                    "knots": [
+                        [-0.028, 1],
+                        [0.014, 0]
+                    ]
+                },
+                "contrast": 1,
+                "with": [
+                    { "stage": "material_bed", "base": "new_asphalt", "fines": { "body": { "color": [0.029, 0.028, 0.029] }, "skin": { "thickness": 0 }, "speckle": 0.18, "pitch": 0.047 }, "stones": { "film": 0.000058, "stripping": 0.002 } },
+                    { "stage": "material_displacement", "height": 0.0036 }
+                ]
+            },
             {
                 "stage": "material_layer",
                 "name": "shoulders",
                 "share": {
-                    "field": { "stage": "field_stroke", "waypoints": "M0 .13H12M0 6.07H12", "width": 1, "reach": 0.06, "period": [12, 6.2] },
+                    "field": { "stage": "field_stroke", "waypoints": "M0 .26H12M0 11.74H12", "width": 1, "reach": 0.06, "period": [12, 12] },
                     "knots": [
                         [0.049, 1],
                         [0.051, 0]
                     ]
                 },
-                "thickness": 0.0014,
+                "thickness": 0.00026,
                 "leveling": 0.5,
                 "blend": 0,
                 "with": [
-                    { "stage": "material_matrix", "body": "thermoplastic", "pitch": 0.004, "relief": 5e-5, "hurst": 0.8, "seed": 5 },
+                    { "stage": "material_matrix", "body": { "base": "thermoplastic", "color": [0.157, 0.154, 0.148] }, "pitch": 0.004, "relief": 0.00005, "hurst": 0.8, "seed": 5, "speckle": 0.5 },
                     { "stage": "material_beads", "base": "road" }
                 ]
             },
@@ -557,21 +1118,20 @@
                 "stage": "material_layer",
                 "name": "stripe",
                 "share": {
-                    "field": { "stage": "field_stroke", "waypoints": "M.25 3.1H1", "width": 1, "reach": 0.055, "period": [1.5, 6.2] },
+                    "field": { "stage": "field_stroke", "waypoints": "M.25 6H1", "width": 1, "reach": 0.055, "period": [1.5, 12] },
                     "knots": [
                         [0.044, 1],
                         [0.046, 0]
                     ]
                 },
-                "thickness": 0.0015,
+                "thickness": 0.00026,
                 "leveling": 0.5,
                 "blend": 0,
                 "with": [
-                    { "stage": "material_matrix", "body": "thermoplastic", "pitch": 0.004, "relief": 5e-5, "hurst": 0.8, "seed": 5 },
+                    { "stage": "material_matrix", "body": { "base": "thermoplastic", "color": [0.157, 0.154, 0.148] }, "pitch": 0.004, "relief": 0.00005, "hurst": 0.8, "seed": 5, "speckle": 0.5 },
                     { "stage": "material_beads", "base": "road" }
                 ]
-            },
-            { "stage": "material_abrasion", "base": "driven", "years": 9 }
+            }
         ]
     },
     {
@@ -579,23 +1139,79 @@
         "reference": "City Street Road Asphalt Two Lane Worn_003_Poliigon",
         "width": 12,
         "formed": [
-            { "chain": "patched_road" },
-            { "stage": "material_fractures", "base": "load_cracks", "network": { "spacing": 2.8 } },
+            { "stage": "material_bed", "base": "new_asphalt", "fines": { "body": { "color": [0.047, 0.048, 0.049] }, "skin": { "thickness": 0 }, "pitch": 0.018, "mottle": 0.04, "patch": 0.84, "relief": 0.00031, "speckle": 0.23 }, "stones": { "film": 0.000049, "stripping": 0.003, "adhesion": 0.24, "roughness": 0.91 } },
+            {
+                "stage": "material_mixture",
+                "name": "tire_rubber",
+                "share": {
+                    "field": { "stage": "field_stroke", "waypoints": "M0 1.7H12M0 4.3H12", "width": 1, "reach": 1.41, "period": [12, 6] },
+                    "knots": [
+                        [0, 0.39],
+                        [0.54, 0.21],
+                        [1.38, 0]
+                    ],
+                    "blend": "smooth"
+                },
+                "contrast": 0,
+                "with": [{ "stage": "material_matrix", "body": { "color": [0.014, 0.013, 0.013], "roughness": 0.71, "ior": 1.52 }, "speckle": 0.17, "pitch": 0.011, "relief": 0.00022 }]
+            },
+            { "stage": "material_abrasion", "base": "weathered_binder", "years": 5 },
+            {
+                "stage": "material_mixture",
+                "name": "repairs",
+                "share": {
+                    "field": { "stage": "field_stroke", "waypoints": "M1 1H4V3.2H1ZM7 5H8.4V8H7ZM4 9H6.5V11H4Z", "width": 1, "reach": 0.06, "period": [12, 12], "enclosed": 1 },
+                    "knots": [
+                        [-0.028, 1],
+                        [0.014, 0]
+                    ]
+                },
+                "contrast": 1,
+                "with": [
+                    { "stage": "material_bed", "base": "new_asphalt", "fines": { "body": { "color": [0.029, 0.028, 0.029] }, "skin": { "thickness": 0 }, "speckle": 0.18, "pitch": 0.047 }, "stones": { "film": 0.000058, "stripping": 0.002 } },
+                    { "stage": "material_displacement", "height": 0.0036 }
+                ]
+            },
+            {
+                "stage": "material_fractures",
+                "base": "load_cracks",
+                "network": {
+                    "walls": { "amplitude": 0.11, "wavelength": 1.63, "hurst": 0.61 },
+                    "share": 0.56,
+                    "attitude": { "strike": 0.21 },
+                    "spacing": 1.46,
+                    "length": 3.41,
+                    "finest": 0,
+                    "aperture": 0.013,
+                    "aperture_spread": 0.91,
+                    "taper": 1.26,
+                    "turn": 0.37,
+                    "bend": 0.17,
+                    "division": 0.33,
+                    "branches": 2,
+                    "branch_angle": 0.47,
+                    "branch_length": 0.34,
+                    "step": 0.17,
+                    "segment": 1.4,
+                    "shortest": 0.61,
+                    "coarsening": 1.72
+                }
+            },
             {
                 "stage": "material_layer",
                 "name": "shoulders",
                 "share": {
-                    "field": { "stage": "field_stroke", "waypoints": "M0 .13H12M0 6.07H12", "width": 1, "reach": 0.06, "period": [12, 6.2] },
+                    "field": { "stage": "field_stroke", "waypoints": "M0 .26H12M0 11.74H12", "width": 1, "reach": 0.06, "period": [12, 12] },
                     "knots": [
                         [0.049, 1],
                         [0.051, 0]
                     ]
                 },
-                "thickness": 0.0014,
+                "thickness": 0.00026,
                 "leveling": 0.5,
                 "blend": 0,
                 "with": [
-                    { "stage": "material_matrix", "body": "thermoplastic", "pitch": 0.004, "relief": 5e-5, "hurst": 0.8, "seed": 5 },
+                    { "stage": "material_matrix", "body": { "base": "thermoplastic", "color": [0.157, 0.154, 0.148] }, "pitch": 0.004, "relief": 0.00005, "hurst": 0.8, "seed": 5, "speckle": 0.5 },
                     { "stage": "material_beads", "base": "road" }
                 ]
             },
@@ -603,21 +1219,20 @@
                 "stage": "material_layer",
                 "name": "stripe",
                 "share": {
-                    "field": { "stage": "field_stroke", "waypoints": "M.25 3.1H1", "width": 1, "reach": 0.055, "period": [1.5, 6.2] },
+                    "field": { "stage": "field_stroke", "waypoints": "M.25 6H1", "width": 1, "reach": 0.055, "period": [1.5, 12] },
                     "knots": [
                         [0.044, 1],
                         [0.046, 0]
                     ]
                 },
-                "thickness": 0.0015,
+                "thickness": 0.00026,
                 "leveling": 0.5,
                 "blend": 0,
                 "with": [
-                    { "stage": "material_matrix", "body": "thermoplastic", "pitch": 0.004, "relief": 5e-5, "hurst": 0.8, "seed": 5 },
+                    { "stage": "material_matrix", "body": { "base": "thermoplastic", "color": [0.157, 0.154, 0.148] }, "pitch": 0.004, "relief": 0.00005, "hurst": 0.8, "seed": 5, "speckle": 0.5 },
                     { "stage": "material_beads", "base": "road" }
                 ]
-            },
-            { "stage": "material_abrasion", "base": "driven", "years": 21 }
+            }
         ]
     }
 ]
