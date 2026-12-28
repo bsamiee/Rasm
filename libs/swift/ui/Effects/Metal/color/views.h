@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../effect.h"
+#include "effect.h"
 #include "graphics/effects/color.h"
 #include "graphics/imaging/color/luts.h"
 #include "graphics/imaging/color/steps.h"

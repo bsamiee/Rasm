@@ -5,7 +5,7 @@
 #include "graphics/effects/simulation/neighbor_grid.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/primitives.h"
-#include "simulation/particle_flow.h"
+#include "particle_flow.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
