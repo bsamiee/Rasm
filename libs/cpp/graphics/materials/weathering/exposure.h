@@ -9,7 +9,9 @@
 typedef struct ROLE(wear, 0.3F) material_weathering {
     Relief_sky_view sky MEANING("Horizon of the surface at this point in its history");
     Relief_erosion weather MEANING("Storms of this exposure and how the ground answers them. No storms leave the surface intact");
-    float finest PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Finest relief that influences subsequent processes. Three further scales progress by factors of four. Zero keeps the previous scales");
+    float finest PARAMETER(
+        parameter_unit_meter, 0.0F, 1.0F, "Smallest edge or crevice that wears or gathers dirt by itself, followed by three sizes of 4 times the last each. 0 keeps the sizes measured before")
+        USUAL(0.0002F, 0.01F);
     float burnish PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Erosion depth that polishes a surface by half. Zero leaves its finish intact");
     float run PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance previous deposits can travel before a later stage lays them down. Zero for none") USUAL(0.01F, 0.5F);
     float reach PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance over which transported material falls to 1/e") USUAL(0.01F, 0.5F);
@@ -26,7 +28,6 @@ typedef struct ROLE(wear, 0.3F) material_weathering {
 inline auto material_weathering::lost(const Surface_state held) const -> Dual<2> { return max(held.surroundings.worn, 0.0F); }
 
 inline auto material_weathering::operator()(const Surface_state held, const Dual<2> taken) const -> Surface_state {
-    constexpr float resistance = 2.5F;
     constexpr float opaque = 1.0e-4F;
     constexpr float loose_roughness = 0.95F;
     constexpr float loose_pores = 0.4F;
@@ -35,7 +36,7 @@ inline auto material_weathering::operator()(const Surface_state held, const Dual
         with<&metal_surface_properties::roughness, &metal_surface_properties::coat_roughness>(held.surface, held.surface.roughness * (1.0F - polish), held.surface.coat_roughness * (1.0F - polish));
     const auto standing = [&] {
         const float reach = 0.5F * held.constituent_breadth;
-        const float kept = 1.0F - metal::powr(held.body_hardness / metal::max(held.hardness.value, FLT_MIN), resistance);
+        const float kept = 1.0F - weather.ground.yielding(held.hardness.value) / weather.ground.yielding(held.body_hardness);
         const Dual<2> proud = min(max(taken * kept, -reach), reach);
         const Dual<2> rim = max(-held.constituent_edge, 0.0F);
         const float rise = 2.0F * safe_div(proud.value, held.constituent_breadth);
