@@ -35,7 +35,7 @@ from rasm.addons.theme import CLEAR, display_color
 from rasm.datablocks.errors import BlenderReason
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
-from rasm.review.viewport import camera_frame
+from rasm.review.viewport import camera_frame, viewport_camera
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -198,7 +198,8 @@ class SliceComparison[K: Hashable]:
             case bpy.types.SpaceImageEditor(), _:
                 return image_rect(canvas.region)
             case bpy.types.SpaceView3D() as space, bpy.types.RegionView3D(view_perspective="CAMERA") as view:
-                return camera_frame(self.scene, canvas.region, view, canvas.extent, space=space).default_value(canvas.extent)
+                shown = viewport_camera(self.scene, space).bind(lambda camera: camera_frame(self.scene, canvas.region, view, camera, canvas.extent))
+                return shown.default_value(canvas.extent)
             case _:
                 return canvas.extent
 
@@ -491,7 +492,7 @@ def selected_image(space: bpy.types.Space | None, /) -> tuple[Hashable, ...]:
     match space:
         case bpy.types.SpaceImageEditor(image_user=user) as editor:
             render_view = (editor.render_scene, editor.render_stage, editor.render_slot, editor.render_display_compositor) if editor.is_render_viewer else ()
-            return (editor.image, *render_view, user.multilayer_layer, user.multilayer_pass, user.multilayer_view, user.tile, user.frame_current)
+            return (editor.image, *render_view, user.layer_name, user.pass_name, user.multilayer_view, user.tile, user.frame_current)
         case _:
             return ()
 
