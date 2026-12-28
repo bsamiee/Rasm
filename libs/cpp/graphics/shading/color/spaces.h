@@ -7,210 +7,156 @@
 #include "graphics/shading/numerics/iteration.h"
 #endif
 
-// --- [TYPES]
-// ---------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct metal_working_gamut {
-  metal_packed_float3x3
-      to_xyz MEANING("Columns are the primaries as XYZ under D65");
-  metal_packed_float3x3 from_xyz MEANING("Inverse of to_xyz");
+    metal_packed_float3x3 to_xyz MEANING("Columns are the primaries as XYZ under D65");
+    metal_packed_float3x3 from_xyz MEANING("Inverse of to_xyz");
 } metal_working_gamut;
 
-typedef enum __attribute__((
-    enum_extensibility(closed))) shading_color_primaries : uint16_t {
-  shading_color_primaries_rec709 MEANING("Primaries of Rec.709 and sRGB"),
-  shading_color_primaries_display_p3,
-  shading_color_primaries_rec2020,
-  shading_color_primaries_acescg
+typedef enum __attribute__((enum_extensibility(closed))) shading_color_primaries : uint16_t {
+    shading_color_primaries_rec709 MEANING("Primaries of Rec.709 and sRGB"),
+    shading_color_primaries_display_p3,
+    shading_color_primaries_rec2020,
+    shading_color_primaries_acescg
 } shading_color_primaries;
 
-typedef enum __attribute__((
-    enum_extensibility(closed))) shading_color_transfer : uint16_t {
-  shading_color_transfer_linear,
-  shading_color_transfer_srgb
-} shading_color_transfer;
+typedef enum __attribute__((enum_extensibility(closed))) shading_color_transfer : uint16_t { shading_color_transfer_linear, shading_color_transfer_srgb } shading_color_transfer;
 
 typedef struct shading_color_encoding {
-  shading_color_primaries primaries;
-  shading_color_transfer transfer;
+    shading_color_primaries primaries;
+    shading_color_transfer transfer;
 } shading_color_encoding;
 
-typedef enum
-    __attribute__((enum_extensibility(closed))) metal_pixel_alpha : uint32_t {
-      metal_pixel_alpha_premultiplied,
-      metal_pixel_alpha_straight,
-      metal_pixel_alpha_opaque
-    } metal_pixel_alpha;
+typedef enum __attribute__((enum_extensibility(closed))) metal_pixel_alpha : uint32_t { metal_pixel_alpha_premultiplied, metal_pixel_alpha_straight, metal_pixel_alpha_opaque } metal_pixel_alpha;
 
 typedef struct metal_pixel_encoding {
-  shading_color_encoding encoding;
-  metal_pixel_alpha alpha;
+    shading_color_encoding encoding;
+    metal_pixel_alpha alpha;
 } metal_pixel_encoding;
 
-static_assert(sizeof(metal_working_gamut) == 72U &&
-              alignof(metal_working_gamut) == 4U);
-static_assert(sizeof(shading_color_encoding) == 4U &&
-              alignof(shading_color_encoding) == 2U);
-static_assert(sizeof(metal_pixel_encoding) == 8U &&
-              alignof(metal_pixel_encoding) == 4U);
+static_assert(sizeof(metal_working_gamut) == 72U && alignof(metal_working_gamut) == 4U);
+static_assert(sizeof(shading_color_encoding) == 4U && alignof(shading_color_encoding) == 2U);
+static_assert(sizeof(metal_pixel_encoding) == 8U && alignof(metal_pixel_encoding) == 4U);
 
-// --- [VALUES]
-// --------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 PRESET metal_working_gamut rec709_gamut = {
-    .to_xyz = {.c0 = {0.412390799F, 0.212639006F, 0.0193308187F},
-               .c1 = {0.357584339F, 0.715168679F, 0.11919478F},
-               .c2 = {0.180480788F, 0.0721923154F, 0.950532152F}},
-    .from_xyz = {.c0 = {3.24096994F, -0.969243636F, 0.0556300797F},
-                 .c1 = {-1.53738318F, 1.8759675F, -0.203976959F},
-                 .c2 = {-0.49861076F, 0.0415550574F, 1.05697151F}}};
+    .to_xyz = {.c0 = {0.412390799F, 0.212639006F, 0.0193308187F}, .c1 = {0.357584339F, 0.715168679F, 0.11919478F}, .c2 = {0.180480788F, 0.0721923154F, 0.950532152F}},
+    .from_xyz = {.c0 = {3.24096994F, -0.969243636F, 0.0556300797F}, .c1 = {-1.53738318F, 1.8759675F, -0.203976959F}, .c2 = {-0.49861076F, 0.0415550574F, 1.05697151F}}
+};
 PRESET metal_working_gamut display_p3_gamut = {
-    .to_xyz = {.c0 = {0.486570949F, 0.228974564F, -3.97207552e-17F},
-               .c1 = {0.265667693F, 0.691738522F, 0.0451133819F},
-               .c2 = {0.198217285F, 0.0792869141F, 1.04394437F}},
-    .from_xyz = {.c0 = {2.49349691F, -0.82948897F, 0.0358458302F},
-                 .c1 = {-0.931383618F, 1.76266406F, -0.0761723893F},
-                 .c2 = {-0.402710784F, 0.0236246858F, 0.956884524F}}};
+    .to_xyz = {.c0 = {0.486570949F, 0.228974564F, -3.97207552e-17F}, .c1 = {0.265667693F, 0.691738522F, 0.0451133819F}, .c2 = {0.198217285F, 0.0792869141F, 1.04394437F}},
+    .from_xyz = {.c0 = {2.49349691F, -0.82948897F, 0.0358458302F}, .c1 = {-0.931383618F, 1.76266406F, -0.0761723893F}, .c2 = {-0.402710784F, 0.0236246858F, 0.956884524F}}
+};
 PRESET metal_working_gamut rec2020_gamut = {
-    .to_xyz = {.c0 = {0.636958048F, 0.262700212F, 4.99410657e-17F},
-               .c1 = {0.144616904F, 0.677998072F, 0.028072693F},
-               .c2 = {0.168880975F, 0.0593017165F, 1.06098506F}},
-    .from_xyz = {.c0 = {1.71665119F, -0.666684352F, 0.0176398574F},
-                 .c1 = {-0.355670784F, 1.61648124F, -0.0427706133F},
-                 .c2 = {-0.253366281F, 0.0157685458F, 0.942103121F}}};
+    .to_xyz = {.c0 = {0.636958048F, 0.262700212F, 4.99410657e-17F}, .c1 = {0.144616904F, 0.677998072F, 0.028072693F}, .c2 = {0.168880975F, 0.0593017165F, 1.06098506F}},
+    .from_xyz = {.c0 = {1.71665119F, -0.666684352F, 0.0176398574F}, .c1 = {-0.355670784F, 1.61648124F, -0.0427706133F}, .c2 = {-0.253366281F, 0.0157685458F, 0.942103121F}}
+};
 PRESET metal_working_gamut acescg_gamut = {
-    .to_xyz = {.c0 = {0.652237542F, 0.26767218F, -0.00538181577F},
-               .c1 = {0.128236136F, 0.674339989F, 0.00136906021F},
-               .c2 = {0.169982249F, 0.0579878311F, 1.09307051F}},
-    .from_xyz = {.c0 = {1.66058533F, -0.659926063F, 0.00900256914F},
-                 .c1 = {-0.315295561F, 1.60839147F, -0.00356687639F},
-                 .c2 = {-0.241509328F, 0.0172985947F, 0.913643313F}}};
+    .to_xyz = {.c0 = {0.652237542F, 0.26767218F, -0.00538181577F}, .c1 = {0.128236136F, 0.674339989F, 0.00136906021F}, .c2 = {0.169982249F, 0.0579878311F, 1.09307051F}},
+    .from_xyz = {.c0 = {1.66058533F, -0.659926063F, 0.00900256914F}, .c1 = {-0.315295561F, 1.60839147F, -0.00356687639F}, .c2 = {-0.241509328F, 0.0172985947F, 0.913643313F}}
+};
 
-// --- [OPERATIONS]
-// ----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [WHITES]
 
-static inline packed_float3
-shading_transformed(const metal_packed_float3x3 matrix,
-                    const packed_float3 color) {
-  const packed_float3 moved = {
-      matrix.c0.x * color.x + matrix.c1.x * color.y + matrix.c2.x * color.z,
-      matrix.c0.y * color.x + matrix.c1.y * color.y + matrix.c2.y * color.z,
-      matrix.c0.z * color.x + matrix.c1.z * color.y + matrix.c2.z * color.z};
-  return moved;
+static inline packed_float3 shading_transformed(const metal_packed_float3x3 matrix, const packed_float3 color) {
+    const packed_float3 moved = {
+        matrix.c0.x * color.x + matrix.c1.x * color.y + matrix.c2.x * color.z,
+        matrix.c0.y * color.x + matrix.c1.y * color.y + matrix.c2.y * color.z,
+        matrix.c0.z * color.x + matrix.c1.z * color.y + matrix.c2.z * color.z
+    };
+    return moved;
 }
 
-MEANING("Light three kinds of cone take from XYZ, by CAT16")
-static inline packed_float3 shading_adapting_cones(const packed_float3 xyz) {
-  const packed_float3 cones = {
-      0.401288F * xyz.x + 0.650173F * xyz.y - 0.051461F * xyz.z,
-      -0.250268F * xyz.x + 1.204414F * xyz.y + 0.045854F * xyz.z,
-      -0.002079F * xyz.x + 0.048952F * xyz.y + 0.953127F * xyz.z};
-  return cones;
+MEANING("Light three kinds of cone take from XYZ, by CAT16") static inline packed_float3 shading_adapting_cones(const packed_float3 xyz) {
+    const packed_float3 cones = {
+        0.401288F * xyz.x + 0.650173F * xyz.y - 0.051461F * xyz.z, -0.250268F * xyz.x + 1.204414F * xyz.y + 0.045854F * xyz.z, -0.002079F * xyz.x + 0.048952F * xyz.y + 0.953127F * xyz.z
+    };
+    return cones;
 }
 
-MEANING("What a color in XYZ seen beside one white looks like beside another, "
-        "by CAT16. adaptation is the share of the first white the eye takes "
-        "for white, 0 to 1. A white one kind of cone does "
-        "not see, as that of a sodium line, leaves those cones as they are")
-static inline packed_float3
-    shading_white_converted(const packed_float3 xyz, const packed_float3 from,
-                            const packed_float3 to, const float adaptation) {
-  const packed_float3 color = shading_adapting_cones(xyz);
-  const packed_float3 before = shading_adapting_cones(from);
-  const packed_float3 after = shading_adapting_cones(to);
-  const float level = from.y / to.y;
-  const packed_float3 cones = {
-      color.x * (before.x > 0.0F
-                     ? 1.0F + adaptation * (level * after.x / before.x - 1.0F)
-                     : 1.0F),
-      color.y * (before.y > 0.0F
-                     ? 1.0F + adaptation * (level * after.y / before.y - 1.0F)
-                     : 1.0F),
-      color.z * (before.z > 0.0F
-                     ? 1.0F + adaptation * (level * after.z / before.z - 1.0F)
-                     : 1.0F)};
-  const packed_float3 seen = {
-      1.86206786F * cones.x - 1.01125463F * cones.y + 0.14918678F * cones.z,
-      0.38752654F * cones.x + 0.62144744F * cones.y - 0.00897399F * cones.z,
-      -0.01584150F * cones.x - 0.03412294F * cones.y + 1.04996444F * cones.z};
-  return seen;
+MEANING("What a color in XYZ seen beside one white looks like beside another, by CAT16. adaptation is the share of the first white the eye takes for white, 0 to 1. A white one kind of cone does "
+        "not see, as that of a sodium line, leaves those cones as they are") static inline packed_float3
+shading_white_converted(const packed_float3 xyz, const packed_float3 from, const packed_float3 to, const float adaptation) {
+    const packed_float3 color = shading_adapting_cones(xyz);
+    const packed_float3 before = shading_adapting_cones(from);
+    const packed_float3 after = shading_adapting_cones(to);
+    const float level = from.y / to.y;
+    const packed_float3 cones = {
+        color.x * (before.x > 0.0F ? 1.0F + adaptation * (level * after.x / before.x - 1.0F) : 1.0F),
+        color.y * (before.y > 0.0F ? 1.0F + adaptation * (level * after.y / before.y - 1.0F) : 1.0F),
+        color.z * (before.z > 0.0F ? 1.0F + adaptation * (level * after.z / before.z - 1.0F) : 1.0F)
+    };
+    const packed_float3 seen = {
+        1.86206786F * cones.x - 1.01125463F * cones.y + 0.14918678F * cones.z,
+        0.38752654F * cones.x + 0.62144744F * cones.y - 0.00897399F * cones.z,
+        -0.01584150F * cones.x - 0.03412294F * cones.y + 1.04996444F * cones.z
+    };
+    return seen;
 }
 
 // --- [OKLAB]
 
 static inline float shading_oklab_root(const float light) {
-  const float root = PRECISE(pow)(light < 0.0F ? -light : light, 1.0F / 3.0F);
-  return light < 0.0F ? -root : root;
+    const float root = PRECISE(pow)(light < 0.0F ? -light : light, 1.0F / 3.0F);
+    return light < 0.0F ? -root : root;
 }
 
-MEANING("Light three kinds of cone take from linear Rec.709")
-static inline packed_float3 shading_rgb_to_cones(const packed_float3 rgb) {
-  const packed_float3 cones = {
-      0.4122214708F * rgb.x + 0.5363325363F * rgb.y + 0.0514459929F * rgb.z,
-      0.2119034982F * rgb.x + 0.6806995451F * rgb.y + 0.1073969566F * rgb.z,
-      0.0883024619F * rgb.x + 0.2817188376F * rgb.y + 0.6299787005F * rgb.z};
-  return cones;
+MEANING("Light three kinds of cone take from linear Rec.709") static inline packed_float3 shading_rgb_to_cones(const packed_float3 rgb) {
+    const packed_float3 cones = {
+        0.4122214708F * rgb.x + 0.5363325363F * rgb.y + 0.0514459929F * rgb.z,
+        0.2119034982F * rgb.x + 0.6806995451F * rgb.y + 0.1073969566F * rgb.z,
+        0.0883024619F * rgb.x + 0.2817188376F * rgb.y + 0.6299787005F * rgb.z
+    };
+    return cones;
 }
 
-MEANING("Cube roots of the light three kinds of cone take from linear Rec.709")
-static inline packed_float3 shading_oklab_cones(const packed_float3 rgb) {
-  const packed_float3 light = shading_rgb_to_cones(rgb);
-  const packed_float3 roots = {shading_oklab_root(light.x),
-                               shading_oklab_root(light.y),
-                               shading_oklab_root(light.z)};
-  return roots;
+MEANING("Cube roots of the light three kinds of cone take from linear Rec.709") static inline packed_float3 shading_oklab_cones(const packed_float3 rgb) {
+    const packed_float3 light = shading_rgb_to_cones(rgb);
+    const packed_float3 roots = {shading_oklab_root(light.x), shading_oklab_root(light.y), shading_oklab_root(light.z)};
+    return roots;
 }
 
 static inline packed_float3 shading_oklab_of_cones(const packed_float3 cones) {
-  const packed_float3 lab = {0.2104542553F * cones.x + 0.7936177850F * cones.y -
-                                 0.0040720468F * cones.z,
-                             1.9779984951F * cones.x - 2.4285922050F * cones.y +
-                                 0.4505937099F * cones.z,
-                             0.0259040371F * cones.x + 0.7827717662F * cones.y -
-                                 0.8086757660F * cones.z};
-  return lab;
+    const packed_float3 lab = {
+        0.2104542553F * cones.x + 0.7936177850F * cones.y - 0.0040720468F * cones.z,
+        1.9779984951F * cones.x - 2.4285922050F * cones.y + 0.4505937099F * cones.z,
+        0.0259040371F * cones.x + 0.7827717662F * cones.y - 0.8086757660F * cones.z
+    };
+    return lab;
 }
 
 static inline packed_float3 shading_rgb_to_oklab(const packed_float3 rgb) {
-  const packed_float3 gray = {shading_oklab_root(rgb.x), 0.0F, 0.0F};
-  const bool colored =
-      rgb.x < rgb.y || rgb.x > rgb.y || rgb.y < rgb.z || rgb.y > rgb.z;
-  return colored ? shading_oklab_of_cones(shading_oklab_cones(rgb)) : gray;
+    const packed_float3 gray = {shading_oklab_root(rgb.x), 0.0F, 0.0F};
+    const bool colored = rgb.x < rgb.y || rgb.x > rgb.y || rgb.y < rgb.z || rgb.y > rgb.z;
+    return colored ? shading_oklab_of_cones(shading_oklab_cones(rgb)) : gray;
 }
 
 static inline packed_float3 shading_cones_of_oklab(const packed_float3 lab) {
-  const packed_float3 cones = {
-      lab.x + 0.3963377774F * lab.y + 0.2158037573F * lab.z,
-      lab.x - 0.1055613458F * lab.y - 0.0638541728F * lab.z,
-      lab.x - 0.0894841775F * lab.y - 1.2914855480F * lab.z};
-  return cones;
+    const packed_float3 cones = {
+        lab.x + 0.3963377774F * lab.y + 0.2158037573F * lab.z, lab.x - 0.1055613458F * lab.y - 0.0638541728F * lab.z, lab.x - 0.0894841775F * lab.y - 1.2914855480F * lab.z
+    };
+    return cones;
 }
 
 static inline packed_float3 shading_oklab_to_rgb(const packed_float3 lab) {
-  const packed_float3 cones = shading_cones_of_oklab(lab);
-  const packed_float3 light = {cones.x * cones.x * cones.x,
-                               cones.y * cones.y * cones.y,
-                               cones.z * cones.z * cones.z};
-  const packed_float3 rgb = {
-      4.0767416621F * light.x - 3.3077115913F * light.y +
-          0.2309699292F * light.z,
-      -1.2684380046F * light.x + 2.6097574011F * light.y -
-          0.3413193965F * light.z,
-      -0.0041960863F * light.x - 0.7034186147F * light.y +
-          1.7076147010F * light.z};
-  const packed_float3 gray = {light.x, light.x, light.x};
-  return lab.y * lab.y + lab.z * lab.z > 0.0F ? rgb : gray;
+    const packed_float3 cones = shading_cones_of_oklab(lab);
+    const packed_float3 light = {cones.x * cones.x * cones.x, cones.y * cones.y * cones.y, cones.z * cones.z * cones.z};
+    const packed_float3 rgb = {
+        4.0767416621F * light.x - 3.3077115913F * light.y + 0.2309699292F * light.z,
+        -1.2684380046F * light.x + 2.6097574011F * light.y - 0.3413193965F * light.z,
+        -0.0041960863F * light.x - 0.7034186147F * light.y + 1.7076147010F * light.z
+    };
+    const packed_float3 gray = {light.x, light.x, light.x};
+    return lab.y * lab.y + lab.z * lab.z > 0.0F ? rgb : gray;
 }
 
-MEANING(
-    "Length of the step from one Oklab color to another, with a and b doubled")
-static inline float shading_oklab_difference(const packed_float3 from,
-                                             const packed_float3 to) {
-  const packed_float3 step = {to.x - from.x, 2.0F * (to.y - from.y),
-                              2.0F * (to.z - from.z)};
-  return PRECISE(sqrt)(step.x * step.x + step.y * step.y + step.z * step.z);
+MEANING("Length of the step from one Oklab color to another, with a and b doubled") static inline float shading_oklab_difference(const packed_float3 from, const packed_float3 to) {
+    const packed_float3 step = {to.x - from.x, 2.0F * (to.y - from.y), 2.0F * (to.z - from.z)};
+    return PRECISE(sqrt)(step.x * step.x + step.y * step.y + step.z * step.z);
 }
 
 #ifdef __METAL_VERSION__
@@ -218,391 +164,243 @@ static inline float shading_oklab_difference(const packed_float3 from,
 // --- [ALPHA]
 
 template <typename T>
-static inline auto premultiply(const metal::vec<T, 4> straight,
-                               const T coverage = T(1)) -> metal::vec<T, 4> {
-  const T alpha = straight.a * coverage;
-  return metal::vec<T, 4>(straight.rgb * alpha, alpha);
-}
-
-template <typename T> static inline auto association(const T alpha) -> T {
-  return alpha > T(0) && alpha < T(1) ? alpha : T(1);
+static inline auto premultiply(const metal::vec<T, 4> straight, const T coverage = T(1)) -> metal::vec<T, 4> {
+    const T alpha = straight.a * coverage;
+    return metal::vec<T, 4>(straight.rgb * alpha, alpha);
 }
 
 template <typename T>
-static inline auto associated(const metal::vec<T, 4> color)
-    -> metal::vec<T, 4> {
-  return metal::vec<T, 4>(color.rgb * association(color.a), color.a);
+static inline auto association(const T alpha) -> T {
+    return alpha > T(0) && alpha < T(1) ? alpha : T(1);
 }
 
 template <typename T>
-static inline auto unpremultiply(const metal::vec<T, 4> color)
-    -> metal::vec<T, 4> {
-  return metal::vec<T, 4>(
-      metal::vec<T, 3>(float3(color.rgb) / float(association(color.a))),
-      color.a);
+static inline auto associated(const metal::vec<T, 4> color) -> metal::vec<T, 4> {
+    return metal::vec<T, 4>(color.rgb * association(color.a), color.a);
+}
+
+template <typename T>
+static inline auto unpremultiply(const metal::vec<T, 4> color) -> metal::vec<T, 4> {
+    return metal::vec<T, 4>(metal::vec<T, 3>(float3(color.rgb) / float(association(color.a))), color.a);
 }
 
 template <typename T, typename Map>
-static inline auto map_unpremultiplied(const metal::vec<T, 4> color,
-                                       const Map map) -> metal::vec<T, 4> {
-  const T scale = association(color.a);
-  return metal::vec<T, 4>(map(color.rgb / scale) * scale, color.a);
+static inline auto map_unpremultiplied(const metal::vec<T, 4> color, const Map map) -> metal::vec<T, 4> {
+    const T scale = association(color.a);
+    return metal::vec<T, 4>(map(color.rgb / scale) * scale, color.a);
 }
 
 // --- [LEVELS]
 
 constexpr constant float3 rec601_luma_weights(0.299F, 0.587F, 0.114F);
 
-static inline auto
-luminance_weights(const metal_working_gamut gamut = rec709_gamut) -> float3 {
-  return float3(gamut.to_xyz.c0.y, gamut.to_xyz.c1.y, gamut.to_xyz.c2.y);
+static inline auto luminance_weights(const metal_working_gamut gamut = rec709_gamut) -> float3 { return float3(gamut.to_xyz.c0.y, gamut.to_xyz.c1.y, gamut.to_xyz.c2.y); }
+
+template <typename T>
+static inline auto luminance(const metal::vec<T, 3> light, const float3 weights = luminance_weights()) -> T {
+    return metal::dot(light, metal::vec<T, 3>(weights));
 }
 
 template <typename T>
-static inline auto luminance(const metal::vec<T, 3> light,
-                             const float3 weights = luminance_weights()) -> T {
-  return metal::dot(light, metal::vec<T, 3>(weights));
+static inline auto luminance(const metal::vec<T, 4> color, const float3 weights = luminance_weights()) -> T {
+    return luminance(unpremultiply(color).rgb, weights);
 }
 
-template <typename T>
-static inline auto luminance(const metal::vec<T, 4> color,
-                             const float3 weights = luminance_weights()) -> T {
-  return luminance(unpremultiply(color).rgb, weights);
+static inline auto component_signal(const float3 code, const float2 shares = rec601_luma_weights.xz) -> float3 {
+    const float luma = code.g + metal::dot(code.rb - code.g, shares);
+    return float3(luma, code.br - luma);
 }
 
-static inline auto
-component_signal(const float3 code,
-                 const float2 shares = rec601_luma_weights.xz) -> float3 {
-  const float luma = code.g + metal::dot(code.rb - code.g, shares);
-  return float3(luma, code.br - luma);
+static inline auto component_code(const float3 signal, const float2 shares = rec601_luma_weights.xz) -> float3 {
+    return signal.x + float3(signal.z, -metal::dot(shares, signal.zy) / (1.0F - shares.x - shares.y), signal.y);
 }
 
-static inline auto component_code(const float3 signal,
-                                  const float2 shares = rec601_luma_weights.xz)
-    -> float3 {
-  return signal.x +
-         float3(signal.z,
-                -metal::dot(shares, signal.zy) / (1.0F - shares.x - shares.y),
-                signal.y);
-}
-
-static inline auto bright_light(const float3 color, const float threshold,
-                                const float knee) -> float3 {
-  const float peak = metal::max3(color.r, color.g, color.b);
-  const float bend = metal::min(knee, threshold);
-  const float rise = metal::max(bend - metal::abs(peak - threshold), 0.0F);
-  const float passed = metal::max(peak - threshold, 0.0F) +
-                       (bend > 0.0F ? 0.25F * rise * (rise / bend) : 0.0F);
-  return peak > 0.0F && passed > 0.0F
-             ? color * (metal::isinf(peak) ? 1.0F : passed / peak)
-             : float3(0.0F);
+static inline auto bright_light(const float3 color, const float threshold, const float knee) -> float3 {
+    const float peak = metal::max3(color.r, color.g, color.b);
+    const float bend = metal::min(knee, threshold);
+    const float rise = metal::max(bend - metal::abs(peak - threshold), 0.0F);
+    const float passed = metal::max(peak - threshold, 0.0F) + (bend > 0.0F ? 0.25F * rise * (rise / bend) : 0.0F);
+    return peak > 0.0F && passed > 0.0F ? color * (metal::isinf(peak) ? 1.0F : passed / peak) : float3(0.0F);
 }
 
 // --- [HIGHLIGHTS]
 
-static inline auto highlights_raised(const float4 color, const float stops)
-    -> float4 {
-  const float peak = safe_div(metal::max3(color.r, color.g, color.b), color.a);
-  return float4(
-      color.rgb / (1.0F - (1.0F - metal::exp2(-stops)) * metal::saturate(peak)),
-      color.a);
+static inline auto highlights_raised(const float4 color, const float stops) -> float4 {
+    const float peak = safe_div(metal::max3(color.r, color.g, color.b), color.a);
+    return float4(color.rgb / (1.0F - (1.0F - metal::exp2(-stops)) * metal::saturate(peak)), color.a);
 }
 
-static inline auto highlights_lowered(const float4 color, const float stops)
-    -> float4 {
-  const float peak = safe_div(metal::max3(color.r, color.g, color.b), color.a);
-  return float4(color.rgb /
-                    (1.0F + (1.0F - metal::exp2(-stops)) *
-                                metal::clamp(peak, 0.0F, metal::exp2(stops))),
-                color.a);
+static inline auto highlights_lowered(const float4 color, const float stops) -> float4 {
+    const float peak = safe_div(metal::max3(color.r, color.g, color.b), color.a);
+    return float4(color.rgb / (1.0F + (1.0F - metal::exp2(-stops)) * metal::clamp(peak, 0.0F, metal::exp2(stops))), color.a);
 }
 
 // --- [GAMUT]
 
-static inline auto tristimulus(const float2 chromaticity) -> float3 {
-  return float3(chromaticity, 1.0F - chromaticity.x - chromaticity.y) /
-         chromaticity.y;
+static inline auto tristimulus(const float2 chromaticity) -> float3 { return float3(chromaticity, 1.0F - chromaticity.x - chromaticity.y) / chromaticity.y; }
+
+static inline auto primary_matrix(const float2 red, const float2 green, const float2 blue, const float2 white) -> metal::float3x3 {
+    const metal::float3x3 pure(tristimulus(red), tristimulus(green), tristimulus(blue));
+    const metal::float3x3 facing(metal::cross(pure[1], pure[2]), metal::cross(pure[2], pure[0]), metal::cross(pure[0], pure[1]));
+    const float3 share = tristimulus(white) * facing / metal::dot(pure[0], facing[0]);
+    return metal::float3x3(pure[0] * share.x, pure[1] * share.y, pure[2] * share.z);
 }
 
-static inline auto primary_matrix(const float2 red, const float2 green,
-                                  const float2 blue, const float2 white)
-    -> metal::float3x3 {
-  const metal::float3x3 pure(tristimulus(red), tristimulus(green),
-                             tristimulus(blue));
-  const metal::float3x3 facing(metal::cross(pure[1], pure[2]),
-                               metal::cross(pure[2], pure[0]),
-                               metal::cross(pure[0], pure[1]));
-  const float3 share =
-      tristimulus(white) * facing / metal::dot(pure[0], facing[0]);
-  return metal::float3x3(pure[0] * share.x, pure[1] * share.y,
-                         pure[2] * share.z);
+static inline auto gamut_conversion(const metal_working_gamut from, const metal_working_gamut to) -> metal::float3x3 { return transform(to.from_xyz) * transform(from.to_xyz); }
+
+static inline auto gamut_of(const shading_color_encoding encoding) -> metal_working_gamut {
+    switch (encoding.primaries) {
+    case shading_color_primaries_rec709:
+        return rec709_gamut;
+    case shading_color_primaries_display_p3:
+        return display_p3_gamut;
+    case shading_color_primaries_rec2020:
+        return rec2020_gamut;
+    case shading_color_primaries_acescg:
+        return acescg_gamut;
+    }
 }
 
-static inline auto gamut_conversion(const metal_working_gamut from,
-                                    const metal_working_gamut to)
-    -> metal::float3x3 {
-  return transform(to.from_xyz) * transform(from.to_xyz);
+static inline auto gamut_converted(const float3 rgb, const shading_color_encoding from, const shading_color_encoding to) -> float3 {
+    return from.primaries == to.primaries ? rgb : transform(gamut_of(to).from_xyz) * (transform(gamut_of(from).to_xyz) * rgb);
 }
 
-static inline auto gamut_of(const shading_color_encoding encoding)
-    -> metal_working_gamut {
-  switch (encoding.primaries) {
-  case shading_color_primaries_rec709:
-    return rec709_gamut;
-  case shading_color_primaries_display_p3:
-    return display_p3_gamut;
-  case shading_color_primaries_rec2020:
-    return rec2020_gamut;
-  case shading_color_primaries_acescg:
-    return acescg_gamut;
-  }
-}
-
-static inline auto gamut_converted(const float3 rgb,
-                                   const shading_color_encoding from,
-                                   const shading_color_encoding to) -> float3 {
-  return from.primaries == to.primaries
-             ? rgb
-             : transform(gamut_of(to).from_xyz) *
-                   (transform(gamut_of(from).to_xyz) * rgb);
-}
-
-static inline auto
-white_conversion(const float3 from, const float3 to = float3(1.0F),
-                 const float adaptation = 1.0F,
-                 const metal_working_gamut gamut = rec709_gamut)
-    -> metal::float3x3 {
-  const packed_float3 before(transform(gamut.to_xyz) * from);
-  const packed_float3 after(transform(gamut.to_xyz) * to);
-  const auto converted = [&](const packed_float3 primary) {
-    return transform(gamut.from_xyz) *
-           float3(shading_white_converted(primary, before, after, adaptation));
-  };
-  return {converted(gamut.to_xyz.c0), converted(gamut.to_xyz.c1),
-          converted(gamut.to_xyz.c2)};
+static inline auto white_conversion(const float3 from, const float3 to = float3(1.0F), const float adaptation = 1.0F, const metal_working_gamut gamut = rec709_gamut) -> metal::float3x3 {
+    const packed_float3 before(transform(gamut.to_xyz) * from);
+    const packed_float3 after(transform(gamut.to_xyz) * to);
+    const auto converted = [&](const packed_float3 primary) { return transform(gamut.from_xyz) * float3(shading_white_converted(primary, before, after, adaptation)); };
+    return {converted(gamut.to_xyz.c0), converted(gamut.to_xyz.c1), converted(gamut.to_xyz.c2)};
 }
 
 // --- [TRANSFER]
 
 static inline auto srgb_encoded(const float3 linear) -> float3 {
-  const float3 magnitude = metal::abs(linear);
-  const float3 upper = metal::fma(
-      float3(1.055F), metal::precise::powr(magnitude, float3(1.0F / 2.4F)),
-      float3(-0.055F));
-  return metal::copysign(
-      metal::select(12.92F * magnitude, upper, magnitude > 0.0031308F), linear);
+    const float3 magnitude = metal::abs(linear);
+    const float3 upper = metal::fma(float3(1.055F), metal::precise::powr(magnitude, float3(1.0F / 2.4F)), float3(-0.055F));
+    return metal::copysign(metal::select(12.92F * magnitude, upper, magnitude > 0.0031308F), linear);
 }
 
 static inline auto srgb_decoded(const float3 encoded) -> float3 {
-  const float3 magnitude = metal::abs(encoded);
-  const float3 upper = metal::precise::powr(
-      (magnitude + 0.055F) * (1.0F / 1.055F), float3(2.4F));
-  return metal::copysign(
-      metal::select(magnitude * (1.0F / 12.92F), upper, magnitude > 0.04045F),
-      encoded);
+    const float3 magnitude = metal::abs(encoded);
+    const float3 upper = metal::precise::powr((magnitude + 0.055F) * (1.0F / 1.055F), float3(2.4F));
+    return metal::copysign(metal::select(magnitude * (1.0F / 12.92F), upper, magnitude > 0.04045F), encoded);
 }
 
-static inline auto transfer_encoded(const float3 linear,
-                                    const shading_color_encoding encoding)
-    -> float3 {
-  return encoding.transfer == shading_color_transfer_srgb ? srgb_encoded(linear)
-                                                          : linear;
+static inline auto transfer_encoded(const float3 linear, const shading_color_encoding encoding) -> float3 { return encoding.transfer == shading_color_transfer_srgb ? srgb_encoded(linear) : linear; }
+
+static inline auto transfer_decoded(const float3 encoded, const shading_color_encoding encoding) -> float3 {
+    return encoding.transfer == shading_color_transfer_srgb ? srgb_decoded(encoded) : encoded;
 }
 
-static inline auto transfer_decoded(const float3 encoded,
-                                    const shading_color_encoding encoding)
-    -> float3 {
-  return encoding.transfer == shading_color_transfer_srgb
-             ? srgb_decoded(encoded)
-             : encoded;
+static inline auto transfer_encoded(const float4 color, const shading_color_encoding encoding) -> float4 {
+    return encoding.transfer == shading_color_transfer_srgb ? map_unpremultiplied(color, [](const float3 linear) { return srgb_encoded(linear); }) : color;
 }
 
-static inline auto transfer_encoded(const float4 color,
-                                    const shading_color_encoding encoding)
-    -> float4 {
-  return encoding.transfer == shading_color_transfer_srgb
-             ? map_unpremultiplied(
-                   color,
-                   [](const float3 linear) { return srgb_encoded(linear); })
-             : color;
-}
-
-static inline auto transfer_decoded(const float4 color,
-                                    const shading_color_encoding encoding)
-    -> float4 {
-  return encoding.transfer == shading_color_transfer_srgb
-             ? map_unpremultiplied(
-                   color,
-                   [](const float3 encoded) { return srgb_decoded(encoded); })
-             : color;
+static inline auto transfer_decoded(const float4 color, const shading_color_encoding encoding) -> float4 {
+    return encoding.transfer == shading_color_transfer_srgb ? map_unpremultiplied(color, [](const float3 encoded) { return srgb_decoded(encoded); }) : color;
 }
 
 // --- [ENCODING]
 
-static inline auto operator==(const shading_color_encoding a,
-                              const shading_color_encoding b) -> bool {
-  return a.primaries == b.primaries && a.transfer == b.transfer;
+static inline auto operator==(const shading_color_encoding a, const shading_color_encoding b) -> bool { return a.primaries == b.primaries && a.transfer == b.transfer; }
+
+static inline auto display_encoded(const float3 rgb, const shading_color_encoding encoding) -> float3 { return transfer_encoded(gamut_converted(rgb, {}, encoding), encoding); }
+
+static inline auto display_decoded(const float3 rgb, const shading_color_encoding encoding) -> float3 { return gamut_converted(transfer_decoded(rgb, encoding), encoding, {}); }
+
+static inline auto display_encoded(const float4 color, const shading_color_encoding encoding) -> float4 {
+    return transfer_encoded(float4(gamut_converted(color.rgb, {}, encoding), color.a), encoding);
 }
 
-static inline auto display_encoded(const float3 rgb,
-                                   const shading_color_encoding encoding)
-    -> float3 {
-  return transfer_encoded(gamut_converted(rgb, {}, encoding), encoding);
+static inline auto display_decoded(const float4 color, const shading_color_encoding encoding) -> float4 {
+    return float4(gamut_converted(transfer_decoded(color, encoding).rgb, encoding, {}), color.a);
 }
 
-static inline auto display_decoded(const float3 rgb,
-                                   const shading_color_encoding encoding)
-    -> float3 {
-  return gamut_converted(transfer_decoded(rgb, encoding), encoding, {});
+static inline auto display_encoded(const float4 pixel, const metal_pixel_encoding stored) -> float4 {
+    switch (stored.alpha) {
+    case metal_pixel_alpha_premultiplied:
+        return display_encoded(pixel, stored.encoding);
+    case metal_pixel_alpha_straight:
+        return float4(display_encoded(unpremultiply(pixel).rgb, stored.encoding), pixel.a);
+    case metal_pixel_alpha_opaque:
+        return float4(display_encoded(pixel.rgb, stored.encoding), 1.0F);
+    }
 }
 
-static inline auto display_encoded(const float4 color,
-                                   const shading_color_encoding encoding)
-    -> float4 {
-  return transfer_encoded(
-      float4(gamut_converted(color.rgb, {}, encoding), color.a), encoding);
-}
-
-static inline auto display_decoded(const float4 color,
-                                   const shading_color_encoding encoding)
-    -> float4 {
-  return float4(
-      gamut_converted(transfer_decoded(color, encoding).rgb, encoding, {}),
-      color.a);
-}
-
-static inline auto display_encoded(const float4 pixel,
-                                   const metal_pixel_encoding stored)
-    -> float4 {
-  switch (stored.alpha) {
-  case metal_pixel_alpha_premultiplied:
-    return display_encoded(pixel, stored.encoding);
-  case metal_pixel_alpha_straight:
-    return float4(display_encoded(unpremultiply(pixel).rgb, stored.encoding),
-                  pixel.a);
-  case metal_pixel_alpha_opaque:
-    return float4(display_encoded(pixel.rgb, stored.encoding), 1.0F);
-  }
-}
-
-static inline auto display_decoded(const float4 pixel,
-                                   const metal_pixel_encoding stored)
-    -> float4 {
-  switch (stored.alpha) {
-  case metal_pixel_alpha_premultiplied:
-    return display_decoded(pixel, stored.encoding);
-  case metal_pixel_alpha_straight:
-    return premultiply(
-        float4(display_decoded(pixel.rgb, stored.encoding), pixel.a));
-  case metal_pixel_alpha_opaque:
-    return float4(display_decoded(pixel.rgb, stored.encoding), 1.0F);
-  }
+static inline auto display_decoded(const float4 pixel, const metal_pixel_encoding stored) -> float4 {
+    switch (stored.alpha) {
+    case metal_pixel_alpha_premultiplied:
+        return display_decoded(pixel, stored.encoding);
+    case metal_pixel_alpha_straight:
+        return premultiply(float4(display_decoded(pixel.rgb, stored.encoding), pixel.a));
+    case metal_pixel_alpha_opaque:
+        return float4(display_decoded(pixel.rgb, stored.encoding), 1.0F);
+    }
 }
 
 // --- [PERCEPTION]
 
-static inline auto rgb_to_cones(const float3 rgb) -> float3 {
-  return float3(shading_rgb_to_cones(packed_float3(rgb)));
-}
+static inline auto rgb_to_cones(const float3 rgb) -> float3 { return float3(shading_rgb_to_cones(packed_float3(rgb))); }
 
-static inline auto rgb_to_oklab(const float3 rgb) -> float3 {
-  return float3(shading_rgb_to_oklab(packed_float3(rgb)));
-}
+static inline auto rgb_to_oklab(const float3 rgb) -> float3 { return float3(shading_rgb_to_oklab(packed_float3(rgb))); }
 
-static inline auto oklab_to_rgb(const float3 lab) -> float3 {
-  return float3(shading_oklab_to_rgb(packed_float3(lab)));
-}
+static inline auto oklab_to_rgb(const float3 lab) -> float3 { return float3(shading_oklab_to_rgb(packed_float3(lab))); }
 
-static inline auto rgb_to_oklab(const float3 rgb,
-                                const metal_working_gamut gamut) -> float3 {
-  return rgb_to_oklab(gamut_conversion(gamut, rec709_gamut) * rgb);
-}
+static inline auto rgb_to_oklab(const float3 rgb, const metal_working_gamut gamut) -> float3 { return rgb_to_oklab(gamut_conversion(gamut, rec709_gamut) * rgb); }
 
-static inline auto oklab_to_rgb(const float3 lab,
-                                const metal_working_gamut gamut) -> float3 {
-  return gamut_conversion(rec709_gamut, gamut) * oklab_to_rgb(lab);
-}
+static inline auto oklab_to_rgb(const float3 lab, const metal_working_gamut gamut) -> float3 { return gamut_conversion(rec709_gamut, gamut) * oklab_to_rgb(lab); }
 
-static inline auto gamut_mapped(const float3 rgb,
-                                const metal_working_gamut source = rec709_gamut,
-                                const metal_working_gamut target = rec709_gamut,
-                                const float peak = INFINITY) -> float3 {
-  const float3 held = gamut_conversion(source, target) * rgb;
-  const float3 magnitude = metal::abs(held);
-  const float rounding = float(CHAR_BIT) * FLT_EPSILON *
-                         metal::max3(magnitude.r, magnitude.g, magnitude.b);
-  const auto desaturated = [&] {
-    const metal::float3x3 shown = gamut_conversion(rec709_gamut, target);
-    const float3 lab = rgb_to_oklab(rgb, source);
-    const float lightness =
-        metal::clamp(lab.x, 0.0F, metal::precise::powr(peak, 1.0F / 3.0F));
-    const auto color = [&](const float share) {
-      return shown * oklab_to_rgb(float3(lightness, share * lab.yz));
-    };
-    const float kept =
-        fold(Steps<12U>(), 0.0F, [&](const uint step, const float share) {
-          const float further = share + metal::ldexp(1.0F, -int(step) - 1);
-          const float3 shifted = color(further);
-          return metal::all(shifted >= 0.0F && shifted <= peak) ? further
-                                                                : share;
+static inline auto gamut_mapped(const float3 rgb, const metal_working_gamut source = rec709_gamut, const metal_working_gamut target = rec709_gamut, const float peak = INFINITY) -> float3 {
+    const float3 held = gamut_conversion(source, target) * rgb;
+    const float3 magnitude = metal::abs(held);
+    const float rounding = float(CHAR_BIT) * FLT_EPSILON * metal::max3(magnitude.r, magnitude.g, magnitude.b);
+    const auto desaturated = [&] {
+        const metal::float3x3 shown = gamut_conversion(rec709_gamut, target);
+        const float3 lab = rgb_to_oklab(rgb, source);
+        const float lightness = metal::clamp(lab.x, 0.0F, metal::precise::powr(peak, 1.0F / 3.0F));
+        const auto color = [&](const float share) { return shown * oklab_to_rgb(float3(lightness, share * lab.yz)); };
+        const float kept = fold(Steps<12U>(), 0.0F, [&](const uint step, const float share) {
+            const float further = share + metal::ldexp(1.0F, -int(step) - 1);
+            const float3 shifted = color(further);
+            return metal::all(shifted >= 0.0F && shifted <= peak) ? further : share;
         });
-    return color(kept);
-  };
-  return metal::clamp(metal::all(held >= -rounding && held <= peak + rounding)
-                          ? held
-                          : desaturated(),
-                      0.0F, peak);
+        return color(kept);
+    };
+    return metal::clamp(metal::all(held >= -rounding && held <= peak + rounding) ? held : desaturated(), 0.0F, peak);
 }
 
-static inline auto oklch_mix(const float4 from, const float4 to,
-                             const float amount) -> float4 {
-  const auto mixed = [&] {
-    const float3 start = rgb_to_oklab(from.rgb);
-    const float3 end = rgb_to_oklab(to.rgb);
-    const float2 chroma(metal::length(start.yz), metal::length(end.yz));
-    const float reach = metal::mix(chroma.x, chroma.y, amount);
-    const float2 first = safe_div(start.yz, float2(chroma.x));
-    const float2 last = safe_div(end.yz, float2(chroma.y));
-    const auto hue = [&] {
-      const float sweep =
-          metal::precise::atan2(metal::fma(first.x, last.y, -first.y * last.x),
-                                metal::dot(first, last));
-      return rotation(sweep * safe_div(amount * chroma.y, reach)) * first;
+static inline auto oklch_mix(const float4 from, const float4 to, const float amount) -> float4 {
+    const auto mixed = [&] {
+        const float3 start = rgb_to_oklab(from.rgb);
+        const float3 end = rgb_to_oklab(to.rgb);
+        const float2 chroma(metal::length(start.yz), metal::length(end.yz));
+        const float reach = metal::mix(chroma.x, chroma.y, amount);
+        const float2 first = safe_div(start.yz, float2(chroma.x));
+        const float2 last = safe_div(end.yz, float2(chroma.y));
+        const auto hue = [&] {
+            const float sweep = metal::precise::atan2(metal::fma(first.x, last.y, -first.y * last.x), metal::dot(first, last));
+            return rotation(sweep * safe_div(amount * chroma.y, reach)) * first;
+        };
+        const float2 axis = chroma.x == 0.0F ? last : chroma.y == 0.0F ? first : hue();
+        return float4(oklab_to_rgb(float3(metal::mix(start.x, end.x, amount), reach * axis)), metal::mix(from.a, to.a, amount));
     };
-    const float2 axis = chroma.x == 0.0F   ? last
-                        : chroma.y == 0.0F ? first
-                                           : hue();
-    return float4(
-        oklab_to_rgb(float3(metal::mix(start.x, end.x, amount), reach * axis)),
-        metal::mix(from.a, to.a, amount));
-  };
-  return amount == 0.0F ? from : amount == 1.0F ? to : mixed();
+    return amount == 0.0F ? from : amount == 1.0F ? to : mixed();
 }
 
 // --- [QUANTIZATION]
 
 template <typename Decode>
-static inline auto quantized(const float3 code, const float levels,
-                             const float3 lift, const Decode decode) -> float3 {
-  const float3 scaled = metal::saturate(code) * levels;
-  const float3 below =
-      metal::min(metal::floor(scaled), metal::max(levels - 1.0F, 0.0F));
-  const float3 darker = decode(below / levels);
-  const float3 share = safe_div(decode(scaled / levels) - darker,
-                                decode((below + 1.0F) / levels) - darker);
-  return metal::clamp(metal::floor(below + share + 0.5F + lift), 0.0F, levels) /
-         levels;
+static inline auto quantized(const float3 code, const float levels, const float3 lift, const Decode decode) -> float3 {
+    const float3 scaled = metal::saturate(code) * levels;
+    const float3 below = metal::min(metal::floor(scaled), metal::max(levels - 1.0F, 0.0F));
+    const float3 darker = decode(below / levels);
+    const float3 share = safe_div(decode(scaled / levels) - darker, decode((below + 1.0F) / levels) - darker);
+    return metal::clamp(metal::floor(below + share + 0.5F + lift), 0.0F, levels) / levels;
 }
 
 template <typename Decode>
-static inline auto quantized(const float4 color, const float levels,
-                             const float3 lift, const Decode decode) -> float4 {
-  return float4(
-      metal::select(
-          color.rgb,
-          metal::min(quantized(color.rgb, levels, lift, decode), color.a),
-          color.rgb >= 0.0F && color.rgb <= color.a),
-      color.a);
+static inline auto quantized(const float4 color, const float levels, const float3 lift, const Decode decode) -> float4 {
+    return float4(metal::select(color.rgb, metal::min(quantized(color.rgb, levels, lift, decode), color.a), color.rgb >= 0.0F && color.rgb <= color.a), color.a);
 }
 
 #endif
