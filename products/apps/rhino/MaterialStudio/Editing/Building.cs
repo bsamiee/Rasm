@@ -203,7 +203,7 @@ internal sealed class Building {
         new Group<StudioState>(WallMeasure.All.Map(static measure => Row.Of<StudioState, bool>(measure.Name,
                 state => Some(state.Bench.Colored == Some(measure)), (state, held) => state with { Bench = state.Bench with { Colored = held ? Some(measure) : None } })
             .Drawn(static held => new Toggle(held) { Kind = ControlKind.Momentary, Content = [new View.Text("Show")] }) with {
-            Help = LaidObject.Reads.Exists(property => property == measure.Property) ? measure.Help : $"{measure.Help} A control that follows it still reads its usual value on a wall formed for itself.",
+            Help = measure.Help,
             Shown = state => state.Bench.Guided && state.Measured.Spreads.ContainsKey(measure),
         }).Map(static Row<StudioState> (row) => row)) { Name = "On these walls", Help = "Hold Show to see a measure on the walls in color." }) {
         Name = "This building",
