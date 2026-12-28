@@ -176,7 +176,7 @@ extension EffectDraw {
     }
 
     private func shader(_ placed: Placed, in frame: EffectFrame, within bounds: Shader.Argument) throws(InlinePass.Requirement) -> Shader {
-        let packed = try PackedPictures(placed.pictures, in: frame.bounds.size)
+        let packed = try PackedPictures(placed.pictures, in: frame)
         let palette = Self.destinationColorProbes + colors.map(EffectContext.color(inLinearDisplayP3:))
         var shader = Shader(
             function: ShaderFunction(library: .bundle(function.bundle.resources), name: placed.function(function.view)),

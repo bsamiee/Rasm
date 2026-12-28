@@ -131,6 +131,7 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
     @State private var events: [EffectEvent] = []
     @State private var clock = SurfaceEffectClock()
     @State private var frameCursor = SurfaceEffectFrameCursor()
+    @State private var grids = FieldGrids()
     @GestureState private var drag: SurfaceInteraction?
 
     let effect: EffectChain
@@ -182,7 +183,7 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
             let sampled = ticks ? frameCursor.sample(clock: clock, at: CACurrentMediaTime(), nominalInterval: nominalInterval) : nil
             content.padding(margin).motionAnimation(.custom(follow)) { view in
                 view.modifier(
-                    InlineEffects(interaction: interaction, isEnabled: rendersEffect, slots: slots, failures: failures) { eased in
+                    InlineEffects(interaction: interaction, isEnabled: rendersEffect, slots: slots, failures: failures, grids: grids) { eased in
                         let now = colors.with { shown in (shown.time, shown.interaction, shown.frameTiming) = (sampled?.time ?? elapsed, eased, sampled?.timing) }
                         return effect.resolvedPasses(context: now, budget: budget)
                     })
@@ -267,6 +268,7 @@ private nonisolated struct AnimatedSurfaceEffect<Value: VectorArithmetic & Senda
     let isEnabled: Bool
     let slots: Int
     let failures: EffectFailures?
+    let grids: FieldGrids
     let resolve: (SurfaceInteraction) -> [ResolvedEffectPass]
 
     func body(content: Content) -> some View {
@@ -277,7 +279,7 @@ private nonisolated struct AnimatedSurfaceEffect<Value: VectorArithmetic & Senda
             }
         }
         let empty = InlineSteps.Step(draw: nil, frame: EffectFrame(size: .zero))
-        content.modifier(InlinePassModifier(steps: InlineSteps(steps + repeatElement(empty, count: max(0, slots - steps.count)), reporting: failures), index: 0))
+        content.modifier(InlinePassModifier(steps: InlineSteps(steps + repeatElement(empty, count: max(0, slots - steps.count)), reporting: failures, reading: grids.observed), index: 0))
     }
 }
 
@@ -395,9 +397,10 @@ private final class InlineSteps: Sendable {
 
     let steps: [Step]
     private let failures: EffectFailures?
+    private let grids: FieldGrids
     private let drawn = Mutex<(bounds: CGRect, passes: [InlinePass])?>(nil)
 
-    init(_ steps: [Step], reporting failures: EffectFailures?) { (self.steps, self.failures) = (steps, failures) }
+    init(_ steps: [Step], reporting failures: EffectFailures?, reading grids: FieldGrids) { (self.steps, self.failures, self.grids) = (steps, failures, grids) }
 
     func pass(_ index: Int, over bounds: CGRect) -> InlinePass {
         switch drawn.withLock(\.self) {
@@ -414,7 +417,7 @@ private final class InlineSteps: Sendable {
         let first: (pass: InlinePass, canvas: CGRect) = (.disabled, bounds)
         return steps.reductions(first) { last, step in
             var frame = step.frame
-            (frame.bounds, frame.canvas) = (bounds, last.canvas)
+            (frame.bounds, frame.canvas, frame.grids) = (bounds, last.canvas, grids)
             let pass = step.draw?(frame) ?? .disabled
             return (pass, last.canvas.union(bounds.insetBy(dx: -pass.spread.width, dy: -pass.spread.height)))
         }.dropFirst().map(\.pass)

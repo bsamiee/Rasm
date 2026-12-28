@@ -19,17 +19,26 @@ internal struct FieldReading: PictureSource {
         let reading: Source.Reading
     }
 
+    struct Kind: Hashable, Sendable {
+        let source: ObjectIdentifier
+        let reading: ConcurrencyExtras.AnyHashableSendable
+    }
+
     let isMoving: Bool
+    let cells: Int
+    let kind: Kind
     private let subject: ConcurrencyExtras.AnyHashableSendable
     private let solve: @Sendable (EffectTextures, EffectFrame, inout PassGraph) throws(RenderingError) -> Field
 
-    init<Source: FieldSource>(_ source: Source, _ reading: Source.Reading) {
+    init<Source: FieldSource>(_ source: Source, _ reading: Source.Reading, cells: Int) {
         isMoving = source.drivers.contains(.clock)
+        kind = Kind(source: ObjectIdentifier(Source.self), reading: ConcurrencyExtras.AnyHashableSendable(reading))
+        self.cells = cells
         subject = ConcurrencyExtras.AnyHashableSendable(Subject(source: source, reading: reading))
         solve = { textures, frame, graph throws(RenderingError) in try source.field(reading, of: textures, in: frame, into: &graph) }
     }
 
-    static func == (left: Self, right: Self) -> Bool { left.subject == right.subject }
+    static func == (left: Self, right: Self) -> Bool { left.subject == right.subject && left.cells == right.cells }
 
     func hash(into hasher: inout Hasher) { hasher.combine(subject) }
 
@@ -39,7 +48,9 @@ internal struct FieldReading: PictureSource {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension FieldSource {
-    public func reading(_ reading: Reading, unit: parameter_unit = parameter_unit_one) -> Field { .picture(.made(FieldReading(self, reading), holds: .data), unit: unit) }
+    public func reading(_ reading: Reading, unit: parameter_unit = parameter_unit_one, cells: Int = 128) -> Field {
+        .picture(.made(FieldReading(self, reading, cells: cells), holds: .data), unit: unit)
+    }
 }
 
 extension PassGraph {

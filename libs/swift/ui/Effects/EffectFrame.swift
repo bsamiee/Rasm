@@ -12,6 +12,7 @@ internal import ShadingLayout
     public var context: EffectContext = .idle
     public var budget: EffectBudget = .full
     public var canvas: CGRect? = nil
+    @Init(.ignore) internal var grids: FieldGrids? = nil
 }
 
 @MemberwiseInit(.public) public struct EffectTextures: Sendable {
