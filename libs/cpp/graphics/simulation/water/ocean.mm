@@ -1,18 +1,22 @@
 #include "ocean.h"
 
 #include <cstdint>
+#include <expected>
 #include <memory>
 #include <optional>
 #include <utility>
 #include <vector>
 
 #include "graphics/scheduling/outcome.hpp"
+#include "graphics/scheduling/queue.h"
 #include "graphics/scheduling/queue.hpp"
 #include "graphics/simulation/world.hpp"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 namespace graphics::simulation {
+
+namespace {
 
 struct Ocean {
     struct Scene {
@@ -64,6 +68,8 @@ struct Foam {
 
 }
 
+}
+
 struct simulation_ocean {
     graphics::simulation::Handle<graphics::simulation::Ocean> held;
 };
@@ -106,7 +112,7 @@ using graphics::simulation::Foam;
 using graphics::simulation::Ocean;
 
 auto simulation_ocean_create(simulation_world* world, const simulation_ocean_sea* sea, uint32_t side, simulation_ocean** ocean, void** error) noexcept -> scheduling_status {
-    return reported(error, [&] { return created(*world, *sea, ocean, side); });
+    return created(*world, *sea, ocean, error, side);
 }
 
 auto simulation_ocean_edit(simulation_ocean* ocean, const simulation_ocean_sea* sea, void** error) noexcept -> scheduling_status {
@@ -124,7 +130,7 @@ auto simulation_ocean_planes_read(const simulation_ocean* ocean, const simulatio
 auto simulation_ocean_destroy(simulation_ocean* _Nullable ocean) noexcept -> void { std::default_delete<simulation_ocean>{}(ocean); }
 
 auto simulation_foams_create(simulation_world* world, const simulation_foam_scene* scene, uint32_t side, simulation_foams** foams, void** error) noexcept -> scheduling_status {
-    return reported(error, [&] { return created(*world, *scene, foams, side); });
+    return created(*world, *scene, foams, error, side);
 }
 
 auto simulation_foams_edit(simulation_foams* foams, const simulation_foam_scene* scene, void** error) noexcept -> scheduling_status {

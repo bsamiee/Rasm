@@ -450,8 +450,9 @@ private:
                 const auto way = ground_.nearest(grown_[other].place - grown_[number].place);
                 const auto length = simd_length(way);
                 const bool nearer = length > 0.0F && length < nearest.length && apart(number, other) && ground_.clear(grown_[number].place, way);
-                nearest = nearer ? Found{.way = way, .from = number, .other = other, .length = length, .arrival = std::max(grown_[number].arrival + (length / asked_.speed), grown_[other].arrival)}
-                                 : nearest;
+                std::ranges::for_each(std::views::repeat(way, nearer ? 1 : 0), [&](simd_float3 toward) {
+                    nearest = {.way = toward, .from = number, .other = other, .length = length, .arrival = std::max(grown_[number].arrival + (length / asked_.speed), grown_[other].arrival)};
+                });
             });
             return nearest;
         }) | std::ranges::to<std::vector>();

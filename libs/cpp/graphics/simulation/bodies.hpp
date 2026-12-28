@@ -9,6 +9,7 @@
 #include <expected>
 
 #include "data/outcomes/borrowed.hpp"
+#include "fields.h"
 #include "fields.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
@@ -16,6 +17,7 @@
 #endif
 #ifdef __OBJC__
 #include <Metal/Metal.h>
+#include <objc/objc.h>
 
 #include <algorithm>
 #include <iterator>
@@ -78,7 +80,7 @@ auto bodies_at(const Scene& scene, Field_moment moment) -> std::expected<Rows, f
 
 auto stand(scheduling::Plan& plan, const Body_cells& standing, const Bound_pictures& pictures, const Walls& walls) -> void;
 
-auto faces_plan(const Body_cells* standing, const scheduling_request* request, void* _Nullable storage, std::size_t size, scheduling_refusal* _Nullable refusal) noexcept -> std::size_t;
+extern "C" auto faces_plan(const Body_cells* standing, const scheduling_request* request, void* _Nullable storage, std::size_t size, scheduling_refusal* _Nullable refusal) noexcept -> std::size_t;
 
 #ifdef __OBJC__
 
@@ -108,9 +110,9 @@ inline auto pictured(id<MTLTexture> _Nullable held, field_picture volume) -> std
 // --- [SOLVERS]
 
 struct Given {
-    std::uint32_t role;
     id<MTLTexture> _Nullable texture;
     std::string_view member;
+    std::uint32_t role;
     bool starts{};
 };
 
@@ -122,6 +124,12 @@ public:
         std::shared_ptr<const Held_lists> lists;
         bool moving{};
         Needs needs{};
+
+        auto joined(const Scene& next) const -> Scene
+            requires requires(const Scene& scene) { Problem::joined(scene, scene); }
+        {
+            return Problem::joined(*this, next);
+        }
     };
 
     struct State {
@@ -163,12 +171,6 @@ public:
     auto blank(Step& step, const Scene& scene) const -> std::expected<State, scheduling::Failure> { return solved(step, scene, {}, 0.0); }
 
     auto stepped(Step& step, const Scene& scene, const State& before) const -> std::expected<State, scheduling::Failure> { return solved(step, scene, before, step.moment.interval); }
-
-    auto joined(const Scene& held, const Scene& next) const -> Scene
-        requires requires { Problem::joined(held, next); }
-    {
-        return Problem::joined(held, next);
-    }
 
     auto field(const State& state, std::uint32_t quantity, double time) const -> std::expected<field_picture, scheduling::Failure> {
         const auto rows = Problem::quantities(state.kept, time);

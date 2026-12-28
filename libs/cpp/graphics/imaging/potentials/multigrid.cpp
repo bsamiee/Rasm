@@ -11,7 +11,6 @@
 #include <numbers>
 #include <optional>
 #include <ranges>
-#include <utility>
 #include <vector>
 
 #include "data/outcomes/traversal.hpp"

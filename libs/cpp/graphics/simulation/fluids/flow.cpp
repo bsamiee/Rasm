@@ -7,7 +7,6 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
-#include <exception>
 #include <expected>
 #include <iterator>
 #include <limits>
@@ -20,9 +19,12 @@
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "graphics/imaging/potentials/multigrid.hpp"
+#include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
+#include "graphics/shading/fields/control.h"
 #include "graphics/shading/fields/lowering.h"
+#include "graphics/shading/fields/pictures.h"
 #include "graphics/simulation/bodies.hpp"
 #include "graphics/simulation/domain.hpp"
 #include "graphics/simulation/fields.h"
@@ -344,13 +346,13 @@ auto course_of(const simulation_fluid_step& step) -> std::expected<Course, sched
 
 auto ended(const simulation_fluid_step& step) noexcept -> Whole {
     const auto& scene = *step.scene;
-    const auto stated = [&] { return Whole{.numbers = {.fluid = scene.fluid, .fuel = scene.fuel}, .air = scene.air}; };
     const auto length = step.interval / std::max(step.steps, 1U);
-    try {
-        return whole_at(scene, {.time = step.time + step.interval - length, .interval = length}).value_or(stated());
-    } catch (const std::exception&) {
-        return stated();
-    }
+    const auto lowered = [&] {
+        return whole_at(scene, {.time = step.time + step.interval - length, .interval = length}).transform_error([](const scheduling_refusal&) static {
+            return scheduling::Failure{.cause = scheduling::Cause::invalid};
+        });
+    };
+    return scheduling::contain(lowered).value_or(Whole{.numbers = {.fluid = scene.fluid, .fuel = scene.fuel}, .air = scene.air});
 }
 
 // --- [REGIONS]

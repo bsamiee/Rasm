@@ -15,8 +15,10 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "graphics/scheduling/plan.hpp"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/pictures.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/textures.h"
 
 namespace graphics::simulation {
 
