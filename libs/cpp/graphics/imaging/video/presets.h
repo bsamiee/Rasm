@@ -45,7 +45,7 @@ PRESET Video_camera video_camera_camcorder = {.clip = 0.95F, .detail = 1.1F, .de
 PRESET Video_patch video_patch_inverted = {.gain = -2.0F, .bias = 0.4F};
 PRESET Video_patch video_patch_folded = {.gain = 1.2F, .fold = 0.55F, .kept_sync = 1U};
 PRESET Video_patch video_patch_smeared = {.smear = 1.6F, .smear_time = 4e-6F};
-PRESET Video_patch video_patch_ringing = {.smear = 0.7F, .smear_time = 1.2e-6F, .ringing = 1.8e6F};
+PRESET Video_patch video_patch_ringing_tail = {.smear = 0.7F, .smear_time = 1.2e-6F, .ringing = 1.8e6F};
 PRESET Video_patch video_patch_oscillating = {.oscillator = 0.35F, .frequency = 94.4e3F, .kept_sync = 1U};
 PRESET Video_patch video_patch_pulled = {.pull = 6e-6F, .kept_sync = 1U};
 PRESET Video_patch video_patch_feedback = {.mix = 0.85F, .kept_sync = 1U};
@@ -63,7 +63,7 @@ PRESET Video_channel video_channel_empty = {.carrier_noise = 100.0F, .bandwidth 
 // --- [DECODERS]
 
 PRESET Video_decoder video_decoder_trap = {.band = {.luma = 3e6F, .chroma = {5e5F, 5e5F}, .lobes = 2.0F, .delay = 1.2e-7F}};
-PRESET Video_decoder video_decoder_comb = {.band = {.luma = 4.2e6F, .chroma = {6e5F, 6e5F}, .lobes = 2.0F}, .comb = 1.0F, .comb_luma = 1.0F, .comb_caution = 8.0F};
+PRESET Video_decoder video_decoder_comb_filter = {.band = {.luma = 4.2e6F, .chroma = {6e5F, 6e5F}, .lobes = 2.0F}, .comb = 1.0F, .comb_luma = 1.0F, .comb_caution = 8.0F};
 PRESET Video_decoder video_decoder_delay_line = {.band = {.luma = 3.8e6F, .chroma = {8e5F, 8e5F}, .lobes = 2.0F}, .comb = 1.0F};
 PRESET Video_decoder video_decoder_studio = {.band = {.luma = 6e6F, .chroma = {1.3e6F, 1.3e6F}, .lobes = 2.0F}, .comb = 1.0F, .comb_luma = 1.0F, .comb_caution = 12.5F};
 
@@ -105,7 +105,7 @@ PRESET Video_tape video_tape_vhs_long_play = {
     .compensation = 0.7F
 };
 PRESET Video_tape video_tape_super_vhs = {
-    .input = video_decoder_comb,
+    .input = video_decoder_comb_filter,
     .band = {.luma = 5e6F, .chroma = {4e5F, 4e5F}, .lobes = 2.0F, .delay = 1.5e-7F},
     .transport = video_transport_vhs,
     .deviation = 1.14e6F,

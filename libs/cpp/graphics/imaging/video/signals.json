@@ -46,7 +46,7 @@
         "inverted": { "source": "Estimated", "gain": -2.0, "bias": 0.4 },
         "folded": { "source": "Estimated", "gain": 1.2, "fold": 0.55, "kept_sync": 1 },
         "smeared": { "source": "Estimated", "smear": 1.6, "smear_time": 4e-6 },
-        "ringing": { "source": "Estimated", "smear": 0.7, "smear_time": 1.2e-6, "ringing": 1800000.0 },
+        "ringing_tail": { "title": "Ringing", "source": "Estimated", "smear": 0.7, "smear_time": 1.2e-6, "ringing": 1800000.0 },
         "oscillating": { "source": "Estimated", "oscillator": 0.35, "frequency": 94400.0, "kept_sync": 1 },
         "pulled": { "source": "Estimated", "pull": 6e-6, "kept_sync": 1 },
         "feedback": { "source": "Estimated", "mix": 0.85, "kept_sync": 1 }
@@ -60,7 +60,7 @@
     },
     "Video_decoder": {
         "trap": { "source": "Estimated, a trap that cuts luma at the carrier", "band": { "luma": 3000000.0, "chroma": [500000.0, 500000.0], "lobes": 2.0, "delay": 1.2e-7 } },
-        "comb": { "source": "Estimated, a comb over the lines beside that gives way at edges", "band": { "luma": 4200000.0, "chroma": [600000.0, 600000.0], "lobes": 2.0 }, "comb": 1.0, "comb_luma": 1.0, "comb_caution": 8.0 },
+        "comb_filter": { "source": "Estimated, a comb over the lines beside that gives way at edges", "band": { "luma": 4200000.0, "chroma": [600000.0, 600000.0], "lobes": 2.0 }, "comb": 1.0, "comb_luma": 1.0, "comb_caution": 8.0 },
         "delay_line": { "source": "Estimated, color averaged over two lines as in a PAL set", "band": { "luma": 3800000.0, "chroma": [800000.0, 800000.0], "lobes": 2.0 }, "comb": 1.0 },
         "studio": { "source": "Estimated, a monitor of a control room", "band": { "luma": 6000000.0, "chroma": [1300000.0, 1300000.0], "lobes": 2.0 }, "comb": 1.0, "comb_luma": 1.0, "comb_caution": 12.5 }
     },
@@ -108,7 +108,7 @@
         "super_vhs": {
             "title": "Super VHS",
             "source": "1.6 MHz from sync tip to white, https://github.com/oyvindln/vhs-decode/blob/vhs_decode/vhsdecode/format_defs/vhs.py. Luma of 5 MHz, https://en.wikipedia.org/wiki/VHS. The rest estimated",
-            "input": "comb",
+            "input": "comb_filter",
             "band": { "luma": 5000000.0, "chroma": [400000.0, 400000.0], "lobes": 2.0, "delay": 1.5e-7 },
             "transport": "vhs",
             "deviation": 1140000.0,
@@ -142,10 +142,10 @@
     },
     "Video_receiver": {
         "portable": { "title": "Portable television", "source": "Estimated", "decoder": { "base": "trap", "peaking": 0.5 }, "leveling": 0.8, "color_gain": 4.0, "killer": 0.12, "saturation": 0.14, "gamma": 2.4, "flywheel": 6.0, "vertical_slip": 9.0 },
-        "comb": { "title": "Television with a comb filter", "source": "Estimated", "decoder": { "base": "comb", "peaking": 0.3 }, "leveling": 0.9, "color_gain": 4.0, "killer": 0.12, "gamma": 2.4, "flywheel": 6.0, "vertical_slip": 9.0 },
+        "comb": { "title": "Television with a comb filter", "source": "Estimated", "decoder": { "base": "comb_filter", "peaking": 0.3 }, "leveling": 0.9, "color_gain": 4.0, "killer": 0.12, "gamma": 2.4, "flywheel": 6.0, "vertical_slip": 9.0 },
         "pal": { "title": "PAL television", "source": "Estimated", "decoder": { "base": "delay_line", "peaking": 0.3 }, "leveling": 0.9, "color_gain": 4.0, "killer": 0.12, "gamma": 2.4, "flywheel": 6.0, "vertical_slip": 9.0 },
         "monitor": { "title": "Studio monitor", "source": "Estimated", "decoder": "studio", "color_gain": 1.0, "killer": 0.05, "gamma": 2.4, "flywheel": 6.0, "vertical_slip": 9.0 },
-        "capture": { "title": "Capture", "source": "Estimated. Signal values without the gamma of a set, each line put straight by its own sync, as a time base corrector does", "base": "comb", "decoder": "comb", "leveling": 1.0, "gamma": 1.0, "flywheel": 0.0 },
+        "capture": { "title": "Capture", "source": "Estimated. Signal values without the gamma of a set, each line put straight by its own sync, as a time base corrector does", "base": "comb", "decoder": "comb_filter", "leveling": 1.0, "gamma": 1.0, "flywheel": 0.0 },
         "capture_pal": { "title": "Capture, PAL", "base": "capture", "decoder": "delay_line" }
     },
     "Video_path": {
