@@ -183,7 +183,7 @@ auto Kernel::operator<(const Kernel& other) const -> bool {
 struct Queue::State {
     scheduling_memory memory;
     std::chrono::steady_clock::time_point (*now)() noexcept {std::chrono::steady_clock::now};
-    id<MTLDevice> device{shared_device()};
+    id<MTLDevice> device{MTLCreateSystemDefaultDevice()};
     id<MTLLibrary> library{std::make_shared<MTLLibrary>()};
     id<MTLComputePipelineState> pipeline{std::make_shared<MTLComputePipelineState>()};
     mutable std::mutex lock{};
