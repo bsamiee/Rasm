@@ -31,6 +31,7 @@ typedef struct ROLE(wear, 0.3F) material_stain {
 
 #ifdef __METAL_VERSION__
 
+#include "graphics/materials/coatings/dye.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/color/spectra.h"
@@ -41,7 +42,6 @@ typedef struct ROLE(wear, 0.3F) material_stain {
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
-#include "graphics/shading/surfaces/sheets.h"
 
 struct Dried_matter {
     float kept MEANING("Color of the body here over what it held before") = 1.0F;
@@ -87,8 +87,8 @@ inline auto material_stain::operator()(const Surface_state held) const -> Surfac
         });
     const Dried_matter found = front > 0.0F ? dried(spilled, front - size * metal::abs(stray), size, pixel) : spilled;
     const Band_spectrum matter = Pigment::from(float3(color)).absorption * found.left;
-    const auto stained = [&] { return shading::repigmented(held.surface, [&](const Pigment own) { return Pigment{own.absorption * found.kept + own.scattering * matter, own.scattering}; }); };
-    return found.reached > 0.0F ? held.with<&Surface_state::surface, &Surface_state::moisture>(stained(), Differential(max(held.moisture.field(), wet * found.reached))) : held;
+    const auto stained = [&] { return redyed(held, [&](const Band_spectrum own) { return own * found.kept + matter; }); };
+    return found.reached > 0.0F ? stained().with<&Surface_state::moisture>(Differential(max(held.moisture.field(), wet * found.reached))) : held;
 }
 
 #endif

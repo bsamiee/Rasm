@@ -20,6 +20,5 @@ MATERIAL_STAGE(material_tearing);
 MATERIAL_STAGE(material_corrugation);
 MATERIAL_STAGE(material_board_edge);
 MATERIAL_STAGE(material_cockling);
-MATERIAL_STAGE(material_paper_aging);
 MATERIAL_STAGE(material_foxing);
 MATERIAL_STAGE(material_mounting);

@@ -307,7 +307,7 @@
                         { "stage": "material_marbling", "base": "nonpareil" }
                     ]
                 },
-                { "stage": "material_paper_aging", "base": "rag" }
+                { "stage": "material_dye", "base": "rag_browned" }
             ]
         }
     }

@@ -12,6 +12,8 @@ typedef struct ROLE(finish, 0.05F) material_paper_coating {
     float density PARAMETER(parameter_unit_kilogram_per_cubic_meter, 300.0F, 5000.0F, "Mass over volume of the dried coating") USUAL(1100.0F, 1700.0F);
     float scattering PARAMETER(parameter_unit_square_meter_per_kilogram, 0.0F, 1000.0F, "Light a kilogram over a square meter turns back") USUAL(80.0F, 250.0F);
     float leveling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Curtain that follows the sheet at 0, blade that scrapes it level at 1, filling hollows with what it takes off the crests");
+    float reach PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Width of the widest hollow it fills, broader waves of the sheet keeping their height, 0 for a sheet brought to one level")
+        USUAL(0.0005F, 0.005F);
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the coating") USUAL(0.15F, 0.6F);
     float brightener PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the ultraviolet the coating takes in that a brightener gives back as blue light") USUAL(0.0F, 0.6F);
     uint32_t sides PARAMETER(parameter_unit_one, 1, 2, "Sides coated");
@@ -37,6 +39,7 @@ typedef struct ROLE(finish, 0.05F) material_calendering {
 
 #ifdef __METAL_VERSION__
 
+#include "graphics/materials/coatings/films.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/gaussian_field.h"
 #include "graphics/shading/fields/noise.h"
@@ -53,10 +56,15 @@ inline auto material_paper_coating::operator()(const Surface_state held) const -
     constexpr float farthest = 32.0F;
     const auto coated = [&] {
         const float depth = weight / density;
-        const float share = 1.0F / (1.0F + metal::exp(metal::clamp(2.0F * leveling * held.height.value / depth, -farthest, farthest)));
+        const auto bridged = [&] {
+            const Dual<2> fill = laid_over(held, material_film{.thickness = depth, .filling = reach}).level.without_unresolved_variance() - held.coat.without_unresolved_variance();
+            return with<&Dual<2>::variance, &Dual<2>::slope_covariance>(-fill, held.height.variance, held.height.slope_covariance);
+        };
+        const Dual<2> standing = reach * held.surroundings.finest > 0.0F ? bridged() : held.height;
+        const float share = 1.0F / (1.0F + metal::exp(metal::clamp(2.0F * leveling * standing.value / depth, -farthest, farthest)));
         const float taken = 4.0F * leveling * share * (1.0F - share);
         const float laid = 2.0F * depth * share;
-        const Dual<2> face = held.height.mapped(held.height.value + laid, 1.0F - taken, 2.0F * leveling * taken * (1.0F - 2.0F * share) / depth);
+        const Dual<2> face = added(held.height, standing.mapped(laid, -taken, 2.0F * leveling * taken * (1.0F - 2.0F * share) / depth), -1.0F);
         const float covered = metal::saturate(2.0F * laid / depth);
         const shading::Sheet layer = shading::layer_light(Pigment::from(float3(color), scattering) * (density * laid));
         const shading::Sheet front = laid_over(layer, shading::sheet_light(held.surface));

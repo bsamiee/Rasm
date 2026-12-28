@@ -12,6 +12,8 @@ typedef struct ROLE(finish, 0.3F) material_dye {
     float absorption PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far uptake follows open pores, level at 0 and in proportion to them at 1") USUAL(0.0F, 0.8F);
     float mottling PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Standard deviation of the logarithm of uptake over the surface") USUAL(0.0F, 0.3F);
     float reach PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Distance between places of strong and weak uptake") USUAL(0.02F, 0.5F);
+    float rim PARAMETER(parameter_unit_one, 0.0F, 20.0F, "Further uptake at an edge, where a bath creeps in or sour air and soot brown a page first") USUAL(0.0F, 3.0F);
+    float rim_reach PARAMETER(parameter_unit_meter, 0.0001F, 0.5F, "Distance from the edge over which that falls to 37%") USUAL(0.003F, 0.04F);
     uint32_t seed MEANING("Draw of the bath");
     STAGE
 } material_dye;
@@ -33,10 +35,15 @@ static inline auto redyed(const Surface_state held, const Absorption absorption)
 }
 
 inline auto material_dye::operator()(const Surface_state held) const -> Surface_state {
-    const float taken = depth * metal::mix(1.0F, 2.0F * held.pores.value, absorption) * uneven(held.stock, reach, mottling, seed).value;
+    constexpr float ragged = 0.35F;
+    const auto crept = [&] {
+        const float frayed = metal::exp(ragged * rough(held.stock, 8.0F * rim_reach, brownian, branch(seed, 1U)).value);
+        return rim * metal::exp(metal::min(held.edge.value, 0.0F) / rim_reach * frayed);
+    };
+    const float taken = (depth + (rim > 0.0F ? crept() : 0.0F)) * metal::mix(1.0F, 2.0F * held.pores.value, absorption) * uneven(held.stock, reach, mottling, seed).value;
     const Band_spectrum own = metal::any(float3(ground) > 0.0F) ? Pigment::from(float3(ground)).absorption : Band_spectrum();
     const Band_spectrum bath = Pigment::from(float3(color)).absorption.mapped(own, [&](const float4 wanted, const float4 had) { return metal::fdim(wanted, had) * taken; });
-    return depth > 0.0F ? redyed(held, [&](const Band_spectrum before) { return before + bath; }) : held;
+    return taken > 0.0F ? redyed(held, [&](const Band_spectrum before) { return before + bath; }) : held;
 }
 
 #endif
