@@ -21,9 +21,9 @@ extension imaging_relief {
         of pictures: [imaging_relief_role: any MTLTexture], carrying planes: [any MTLTexture] = [], into measures: [imaging_relief_role: any MTLTexture] = [:], carried: [any MTLTexture] = [],
         making: Set<imaging_relief_role> = []
     ) throws(RenderingError) -> Pass.Plan {
-        let reading = try pictures.merging(imaging_relief_role.planes.numbering(planes, limit: Int(relief_planes))) { given, _ in given }
-        let writing = try measures.merging(imaging_relief_role.carried.numbering(carried, limit: Int(relief_planes))) { given, _ in given }
-        return Pass.Plan(imaging_relief_plan, self, reading: reading.mapValues { .texture($0) }, writing: writing.mapValues { .texture($0) }, making: making, library: .imaging)
+        let reading = try imaging_relief_role.planes.resources(following: planes, beside: pictures, limit: Int(relief_planes))
+        let writing = try imaging_relief_role.carried.resources(following: carried, beside: measures, limit: Int(relief_planes))
+        return Pass.Plan(imaging_relief_plan, self, reading: reading, writing: writing, making: making, library: .imaging)
     }
 }
 
@@ -70,11 +70,9 @@ extension imaging_padding {
         into padded: [any MTLTexture]
     ) throws(RenderingError) -> Pass.Plan {
         let limit = Int(relief_planes)
-        let masks: [imaging_padding_role: (any MTLTexture)?] = [.mask: mask, .far_mask: far?.mask]
-        let near = try imaging_padding_role.planes.numbering(planes, limit: limit).mapValues(Optional.some)
-        let beyond = try imaging_padding_role.far_planes.numbering(far?.planes ?? [], limit: limit).mapValues(Optional.some)
-        let pictures = masks.merging(near) { mask, _ in mask }.merging(beyond) { held, _ in held }.mapValues { texture in texture.map { Pass.Plan.Resource.texture($0) } }
-        let writing = try imaging_padding_role.padded.numbering(padded, limit: limit).mapValues { Pass.Plan.Resource.texture($0) }
+        let near = try imaging_padding_role.planes.resources(following: planes, beside: [.mask: mask, .far_mask: far?.mask], limit: limit)
+        let pictures: [imaging_padding_role: Pass.Plan.Resource?] = try near.merging(imaging_padding_role.far_planes.resources(following: far?.planes ?? [], limit: limit)) { held, _ in held }
+        let writing = try imaging_padding_role.padded.resources(following: padded, limit: limit)
         var record = self
         record.continuations = UInt32(rows.count)
         return Pass.Plan(

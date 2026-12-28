@@ -9,6 +9,37 @@ internal import ViewportLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+final class SharedRays: Sendable {
+    final class Mesh: Sendable {
+        let structure: any MTLAccelerationStructure
+        let heap: any MTLHeap
+        private let storage: any MTLBuffer
+        private let built = Atomic<Bool>(false)
+
+        init(_ structure: any MTLAccelerationStructure, in heap: any MTLHeap, of storage: any MTLBuffer) { (self.structure, self.heap, self.storage) = (structure, heap, storage) }
+
+        var isBuilt: Bool { built.load(ordering: .acquiring) }
+
+        func finish() { built.store(true, ordering: .releasing) }
+    }
+
+    private struct Entry: Sendable { weak let mesh: Mesh? }
+
+    private let held = Mutex<[ObjectIdentifier: Entry]>([:])
+
+    func meshes(for wanted: [ObjectIdentifier: SurfaceMesh], graph: inout PassGraph) throws(RenderingError) -> [ObjectIdentifier: Mesh] {
+        let standing = held.withLock { held in held.compactMapValues(\.mesh) }
+        let known = standing.filter { _, mesh in mesh.isBuilt || graph.isPrepared(mesh) }
+        let fresh = wanted.filter { storage, _ in known[storage] == nil }.map { storage, mesh in (storage: storage, mesh: mesh) }
+        let built = try fresh.isEmpty ? nil : graph.build(fresh.map(\.mesh.rayDescriptor), label: "Viewport.MeshRays")
+        let added = built.map { built in zip(fresh, built.structures).map { row, structure in (row.storage, Mesh(structure, in: built.heap, of: row.mesh.storage)) } } ?? []
+        added.forEach { _, mesh in graph.onSubmission(of: mesh) { mesh.finish() } }
+        let meshes = known.merging(added) { _, added in added }
+        held.withLock { held in held = meshes.mapValues { mesh in Entry(mesh: mesh) } }
+        return meshes.filter { storage, _ in wanted[storage] != nil }
+    }
+}
+
 final class ModelRays: Sendable {
     private struct Placed: Equatable, Sendable {
         let numbering: ModelNumbering
@@ -17,36 +48,28 @@ final class ModelRays: Sendable {
         let origin: SIMD3<Double>
     }
 
-    private struct Mesh: Sendable {
-        let structure: any MTLAccelerationStructure
-        let heap: any MTLHeap
-    }
-
     private struct Held: Sendable {
-        var meshes: [ObjectIdentifier: Mesh] = [:]
+        var meshes: [ObjectIdentifier: SharedRays.Mesh] = [:]
         var placed: Placed?
         var rays: SurfaceRays?
     }
 
+    private let shared: SharedRays
     private let held = Mutex(Held())
+
+    init(_ shared: SharedRays) { self.shared = shared }
 
     func rays(of bodies: ModelBodies, among layers: [SurfaceLayers.Subject], on device: any MTLDevice, graph: inout PassGraph) throws(RenderingError) -> SurfaceRays? {
         let placed = Placed(numbering: bodies.numbering, objects: bodies.scene.objects, layers: layers, origin: bodies.origin)
         let known = held.withLock(\.self)
-        return try known.placed == placed ? known.rays : built(for: bodies, as: placed, reusing: known.meshes, on: device, graph: &graph)
+        return try known.placed == placed ? known.rays : built(for: bodies, as: placed, on: device, graph: &graph)
     }
 
-    private func built(
-        for bodies: ModelBodies, as placed: Placed, reusing known: [ObjectIdentifier: Mesh], on device: any MTLDevice, graph: inout PassGraph
-    ) throws(RenderingError) -> SurfaceRays? {
+    private func built(for bodies: ModelBodies, as placed: Placed, on device: any MTLDevice, graph: inout PassGraph) throws(RenderingError) -> SurfaceRays? {
         let shown = zip(bodies.scene.objects, bodies.numbering.members).filter { object, member in
             !object.isHidden && !member.rows.isEmpty && placed.layers.allSatisfy { layer in layer.keepsSurfaces || layer.castsShade || !layer.holds(object.id) }
         }
-        let stored = shown.map { object, _ in object.mesh }.keyed { mesh in ObjectIdentifier(mesh.storage) }
-        let fresh = stored.filter { storage, _ in known[storage] == nil }.map { storage, mesh in (storage: storage, descriptor: mesh.rayDescriptor) }
-        let built = try fresh.isEmpty ? nil : graph.build(fresh.map(\.descriptor), label: "Viewport.MeshRays")
-        let added = built.map { built in zip(fresh, built.structures).map { row, structure in (row.storage, Mesh(structure: structure, heap: built.heap)) } } ?? []
-        let meshes = known.filter { storage, _ in stored[storage] != nil }.merging(added) { _, added in added }
+        let meshes = try shared.meshes(for: shown.map { object, _ in object.mesh }.keyed { mesh in ObjectIdentifier(mesh.storage) }, graph: &graph)
         let rows = shown.compactMap { object, member in
             meshes[ObjectIdentifier(object.mesh.storage)].map { mesh in bodies.rows[member.rows.lowerBound].instance(of: mesh.structure, named: member.firstPart) }
         }

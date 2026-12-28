@@ -24,11 +24,13 @@ pub(super) fn incremental<T>(document: &Document, edit: impl FnOnce(&lopdf::Docu
     let trailer = delta.trailer.clone();
     let current = version(prior)?;
     current.clone_into(&mut delta.version);
+
     let result = edit(prior, &mut delta)?;
     let catalog = prior.trailer.get(ROOT)?.as_reference()?;
     let replacement = delta.objects.get(&catalog).map(Object::as_dict).transpose()?;
     let declared = replacement.and_then(|root| root.as_hashmap().get(VERSION)).filter(|value| !value.is_null()).map(Object::as_name).transpose()?;
     (current < PDF_2_0 && declared.is_some_and(|name| name >= PDF_2_0.as_bytes())).then(|| measurement::upgrade(prior, &mut delta)).transpose()?;
+
     delta.objects.retain(|id, object| prior.objects.get(id) != Some(object));
     let updated = (!delta.objects.is_empty() || delta.trailer != trailer).then(|| append(document, prior, delta)).transpose()?;
     Ok((updated.unwrap_or_else(|| document.clone()), result))
@@ -44,6 +46,7 @@ fn append(document: &Document, prior: &lopdf::Document, mut delta: lopdf::Docume
             Ok::<_, PdfError>(())
         })
         .transpose()?;
+
     let mut baseline = lopdf::Document::new();
     baseline.reference_table.cross_reference_type = prior.reference_table.cross_reference_type;
     baseline.encryption_state.clone_from(&prior.encryption_state);

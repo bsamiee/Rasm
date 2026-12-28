@@ -3,7 +3,7 @@ import { assert, it } from '@effect/vitest';
 import { SshConnection } from '@rasm/ssh/connection';
 import { SshError } from '@rasm/ssh/errors';
 import { fakeControlMaster } from '@rasm/testing/fake-control-master';
-import { Array, Bytes, Deferred, Effect, Exit, FileSystem, Option, Queue, Redacted, Schema, Stream } from 'effect';
+import { Array, Bytes, Deferred, Effect, Exit, FileSystem, Queue, Redacted, Schema, Stream } from 'effect';
 import { ChildProcess } from 'effect/process';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -102,24 +102,25 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('SshConnection 
     );
 
     master.effect.each([
-        { at: 'env', lost: 'Unreachable', late: 'StartTimedOut' },
-        { at: 'pty-req', lost: 'Unreachable', late: 'StartTimedOut' },
-        { at: 'exec', lost: 'Disconnected', late: 'TimedOut' },
+        { at: 'env', replies: ['close'], reason: 'Unreachable' },
+        { at: 'pty-req', replies: ['close'], reason: 'Unreachable' },
+        { at: 'exec', replies: ['close'], reason: 'Disconnected' },
+        { at: 'env', replies: [], reason: 'StartTimedOut' },
+        { at: 'exec', replies: [], reason: 'TimedOut' },
     ] as const)(
-        'reports a connection lost or silent at $at as $lost and $late, so a caller knows which command never went out',
-        Effect.fnUntraced(function* ({ at, lost, late }) {
-            const stopping = (answer: 'close' | 'none') =>
-                serveMaster({
-                    request: (message, send) => {
-                        const isReached = message.readString() === at;
-                        const kinds = { close: ['close'], none: [] } as const;
-                        (isReached ? kinds[answer] : (['success'] as const)).forEach((kind) => send(kind));
-                    },
-                });
+        'reports $reason at $at and sends the command at most once',
+        Effect.fnUntraced(function* ({ at, replies, reason }) {
+            const requests = yield* Queue.unbounded<string>();
+            const connection = yield* serveMaster({
+                request: (message, send) => {
+                    const kind = message.readString();
+                    Queue.offerUnsafe(requests, kind);
+                    (kind === at ? replies : (['success'] as const)).forEach((answer) => send(answer));
+                },
+            });
             const withVariable = ChildProcess.make('any', [], { env: { GRANTED: 'yes' } });
-            const dropped = yield* Effect.flatMap(stopping('close'), ({ session }) => Effect.flip(session(withVariable, { pty: {} })));
-            const silent = yield* Effect.flatMap(stopping('none'), ({ run }) => Effect.flip(run(withVariable, { timeout: '2 seconds' }))).pipe(Effect.when(Effect.succeed(at !== 'pty-req')));
-            assert.deepStrictEqual([dropped._tag === 'SshError' && dropped.reason._tag, Option.map(silent, (ended) => ended._tag === 'ProcessError' && ended.reason._tag)], [lost, at === 'pty-req' ? Option.none() : Option.some(late)]);
+            const failure = yield* replies.length === 0 ? Effect.flip(connection.run(withVariable, { timeout: '2 seconds' })) : Effect.flip(connection.session(withVariable, { pty: {} }));
+            assert.deepStrictEqual([failure.reason._tag, (yield* Queue.takeAll(requests)).filter((kind) => kind === 'exec').length], [reason, at === 'exec' ? 1 : 0]);
         }),
     );
 

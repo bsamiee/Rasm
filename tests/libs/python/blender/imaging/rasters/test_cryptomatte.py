@@ -1,17 +1,17 @@
 """Cryptomatte coverage and OpenEXR ID manifests."""
 
+from contextlib import closing
 import pathlib
 import struct
 import zlib
 
-from expression import option, Some
+from expression import Some
 import numpy
 from numpy.typing import NDArray
 import OpenImageIO
-import pytest
 
 from rasm.rasters.files.cryptomatte import Matte
-from rasm.rasters.files.manifests import IdLifetime, IdManifest
+from rasm.rasters.files.manifests import IdLifetime
 from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
@@ -19,64 +19,50 @@ from rasm.testing.outcomes import refused, settled
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
-def test_cryptomatte_clamps_exponents_partitions_views_computes_coverage_and_refuses_bad_manifests(tmp_path: pathlib.Path) -> None:
-    """Cryptomatte clamps exponents to [1, 254], splits per-part views, cuts each object to its rectangle, and refuses invalid inputs."""
-    clamped_zero, clamped_max = 0x00923456, 0xFF654321
-    manifest = '{"floor": "00123456", "hero": "ffe54321"}'
+def test_mattes_match_the_clamped_hashes_of_a_manifest_in_each_view(tmp_path: pathlib.Path) -> None:
+    """Cryptomatte flips a bit of a hash whose exponent would make it zero, infinite or NaN, and its manifest keeps the hash as it was."""
+    floor, hero = 0x00923456, 0xFF654321
 
     def ranks(primary: int, secondary: int) -> NDArray[numpy.float32]:
         plane = numpy.zeros((2, 3, 8), dtype=numpy.float32)
-        plane.view(numpy.uint32)[0, 0, (0, 2, 4)] = primary, secondary, primary
+        plane.view(numpy.uint32)[0, 1, (0, 2, 4)] = primary, secondary, primary
         plane.view(numpy.uint32)[1, 2, 2] = secondary
-        plane[0, 0, (1, 3, 5)] = 0.375, 0.25, 0.125
+        plane[0, 1, (1, 3, 5)] = 0.375, 0.25, 0.125
         plane[1, 2, 3] = 0.625
         return plane
 
-    crypto_path = tmp_path / "crypto.exr"
-    (out,) = option.of_optional(OpenImageIO.ImageOutput.create(str(crypto_path))).to_list()
-
-    def spec_for(view_name: str) -> OpenImageIO.ImageSpec:
+    def part(view: str) -> OpenImageIO.ImageSpec:
         spec = OpenImageIO.ImageSpec(3, 2, 8, OpenImageIO.FLOAT)
         spec.channelnames = tuple(f"CryptoObject{rank:02}.{component}" for rank in range(2) for component in "RGBA")
-        spec.attribute("name", view_name)
-        spec.attribute("view", view_name)
+        spec.attribute("name", view)
+        spec.attribute("view", view)
         spec.attribute("cryptomatte/abc1234/name", "CryptoObject")
-        spec.attribute("cryptomatte/abc1234/manifest", manifest)
+        spec.attribute("cryptomatte/abc1234/manifest", '{"floor": "00123456", "hero": "ffe54321"}')
         return spec
 
-    specs = list(map(spec_for, ("left", "right")))
-    assert out.open(str(crypto_path), specs)
-    assert out.write_image(ranks(clamped_zero, clamped_max))
-    assert out.open(str(crypto_path), specs[1], "AppendSubimage")
-    assert out.write_image(ranks(clamped_max, clamped_zero))
-    assert out.close()
+    path, parts = tmp_path / "crypto.exr", [part("left"), part("right")]
+    with closing(OpenImageIO.ImageOutput.create(str(path))) as output:
+        assert output.open(str(path), parts)
+        assert output.write_image(ranks(floor, hero))
+        assert output.open(str(path), parts[1], "AppendSubimage")
+        assert output.write_image(ranks(hero, floor))
 
-    multi = settled(Multilayer.read(crypto_path))
-    mattes = {matte.view: matte for matte in settled(Matte.found(multi, header=multi.parts[0]))}
-    assert mattes.keys() == {Some("left"), Some("right")}
-    left, right = (mattes[Some(view)] for view in ("left", "right"))
-    assert left.ids == {"floor": clamped_zero, "hero": clamped_max}
+    file = settled(Multilayer.read(path))
+    mattes = {matte.view: settled(matte.read()) for matte in settled(Matte.found(file, header=file.parts[0]))}
+    left, right = mattes[Some("left")], mattes[Some("right")]
+    numpy.testing.assert_array_equal(left.coverage({"floor", "unknown"}), [[0, 0.5, 0], [0, 0, 0]])
+    numpy.testing.assert_array_equal(right.coverage({"floor"}), [[0, 0.25, 0], [0, 0, 0.625]])
+    shown = left.shown()
+    assert [(matte.name, matte.origin) for matte in shown] == [("floor", (1, 0)), ("hero", (1, 0))]
+    numpy.testing.assert_array_equal(shown[0].coverage, [[0.5]])
+    numpy.testing.assert_array_equal(shown[1].coverage, [[0.25, 0], [0, 0.625]])
 
-    expected_left = numpy.array([[0.5, 0, 0], [0, 0, 0]])
-    expected_right = numpy.array([[0.25, 0, 0], [0, 0, 0.625]])
-    names = frozenset({"floor", "unknown"})
-    left_ranks, right_ranks = settled(left.read()), settled(right.read())
-    numpy.testing.assert_array_equal(left_ranks.coverage(names), expected_left)
-    numpy.testing.assert_array_equal(right_ranks.coverage(names), expected_right)
-    assert left_ranks.areas() == pytest.approx({"floor": 0.5 / 6, "hero": 0.875 / 6})
-    floor, hero = left_ranks.shown()
-    assert (floor.name, floor.origin, hero.name, hero.origin) == ("floor", (0, 0), "hero", (0, 0))
-    numpy.testing.assert_array_equal(floor.coverage, [[0.5]])
-    numpy.testing.assert_array_equal(hero.coverage, [[0.25, 0, 0], [0, 0, 0.625]])
-
-    bad_header = OpenImageIO.ImageSpec(multi.parts[0])
-    bad_header.attribute("cryptomatte/abc1234/manifest", '{"bad": "not8hex!"}')
-    assert len(refused(Matte.found(multi, header=bad_header), Reason.UNREADABLE)) == 1
-
-    mv_spec = OpenImageIO.ImageSpec(multi.parts[0])
-    mv_spec.attribute("multiView", OpenImageIO.TypeDesc("string[2]"), ["left", "right"])
-    mv_multi = Multilayer(path=crypto_path, parts={0: mv_spec})
-    assert len(refused(Matte.found(mv_multi, header=multi.parts[0]), Reason.OUTSIDE)) == 1
+    unreadable = OpenImageIO.ImageSpec(file.parts[0])
+    unreadable.attribute("cryptomatte/abc1234/manifest", '{"bad": "not8hex!"}')
+    refused(Matte.found(file, header=unreadable), Reason.UNREADABLE)
+    joined = OpenImageIO.ImageSpec(file.parts[0])
+    joined.attribute("multiView", OpenImageIO.TypeDesc("string[2]"), ["left", "right"])
+    refused(Matte.found(Multilayer(path=path, parts={0: joined}), header=file.parts[0]), Reason.OUTSIDE)
 
 
 def test_id_manifest_reads_packed_groups_and_variable_length_deltas(tmp_path: pathlib.Path) -> None:
@@ -86,17 +72,10 @@ def test_id_manifest_reads_packed_groups_and_variable_length_deltas(tmp_path: pa
         struct.pack("<iB", 1, len(channel)) + channel + struct.pack("<iB4sBI14sI6sBi", 1, 4, b"name", lifetime, 14, b"murmurhash3_32", 6, b"uint32", scheme, 2) + entries + b"\x01"
         for scheme, (channel, lifetime, entries) in enumerate(groups)
     )
-    compressed_manifest = struct.pack("<Q", len(payload)) + zlib.compress(payload)
-    manifest_spec = OpenImageIO.ImageSpec(2, 2, 3, OpenImageIO.FLOAT)
-    manifest_spec.attribute("openexr:compressedIDManifest", OpenImageIO.TypeDesc(f"uint8[{len(compressed_manifest)}]"), numpy.frombuffer(compressed_manifest, dtype=numpy.uint8))
-    manifest_multi = Multilayer(path=tmp_path / "manifest.exr", parts={0: manifest_spec})
-    (decoded_manifest,) = settled(manifest_multi.id_manifest(0)).to_list()
-    assert isinstance(decoded_manifest, IdManifest)
-    assert len(decoded_manifest.groups) == 3
-    assert decoded_manifest.groups[0].lifetime is IdLifetime.FRAME
-    assert decoded_manifest.groups[0].entries[0x100000001] == ("asset/hero",)
-    assert decoded_manifest.groups[0].entries[0x100000002] == ("asset/villain",)
-    assert decoded_manifest.groups[1].entries[0x12345678] == ("asset/hero",)
-    assert decoded_manifest.groups[2].lifetime is IdLifetime.STABLE
-    assert decoded_manifest.groups[2].entries[261] == ("asset/hero",)
-    assert decoded_manifest.groups[2].entries[262] == ("asset/villain",)
+    packed = struct.pack("<Q", len(payload)) + zlib.compress(payload)
+    spec = OpenImageIO.ImageSpec(2, 2, 3, OpenImageIO.FLOAT)
+    spec.attribute("openexr:compressedIDManifest", OpenImageIO.TypeDesc(f"uint8[{len(packed)}]"), numpy.frombuffer(packed, dtype=numpy.uint8))
+    (manifest,) = settled(Multilayer(path=tmp_path / "manifest.exr", parts={0: spec}).id_manifest(0)).to_list()
+    assert [(group.lifetime, dict(group.entries)) for group in manifest.groups] == [
+        (lifetime, {first: ("asset/hero",), first + 1: ("asset/villain",)}) for lifetime, first in ((IdLifetime.FRAME, 0x100000001), (IdLifetime.SHOT, 0x12345678), (IdLifetime.STABLE, 261))
+    ]

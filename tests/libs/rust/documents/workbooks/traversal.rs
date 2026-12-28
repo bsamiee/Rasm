@@ -139,24 +139,24 @@ fn cross_workbook_relations_recalculate_on_order_changes_and_removed_hops() -> R
     assert_eq!(workspace.related(FIRST, &requests_by_offer)?, [ROOT, BLANK]);
     assert_eq!(workspace.value(ROOT, MATCHED)?, &labels([3, 1, 2]));
 
-    let changes = workspace.edit(|draft| draft.set_links(ROOT, LINKS, [RED, BLUE]))?;
+    let reordered = workspace.edit(|draft| draft.set_links(ROOT, LINKS, [RED, BLUE]))?;
     assert_eq!(workspace.value(ROOT, MATCHED)?, &labels([3, 2, 1]));
     assert_eq!(workspace.related(FIRST, &requests_by_offer)?, [ROOT, BLANK]);
-    assert!(!changes.cells.contains_key(&AVAILABLE));
-    assert!(!changes.cells.contains_key(&REQUESTED));
+    assert!(!reordered.cells.contains_key(&AVAILABLE));
+    assert!(!reordered.cells.contains_key(&REQUESTED));
 
-    let changes = workspace.edit(|draft| draft.set(THIRD, WEIGHT, LiteralValue::Int(0)))?;
+    let reweighted = workspace.edit(|draft| draft.set(THIRD, WEIGHT, LiteralValue::Int(0)))?;
     assert_eq!(workspace.value(ROOT, MATCHED)?, &labels([2, 1, 3]));
-    assert_eq!(changes.cells[&MATCHED].as_slice(), &[ROOT]);
-    assert!(!changes.cells.contains_key(&AVAILABLE));
+    assert_eq!(reweighted.cells[&MATCHED].as_slice(), &[ROOT]);
+    assert!(!reweighted.cells.contains_key(&AVAILABLE));
 
     let before = workspace.clone();
-    let changes = workspace.edit(|draft| {
+    let deleted = workspace.edit(|draft| {
         draft.remove(BLUE)?;
         draft.remove(THIRD)?;
         draft.set_links(RED, INVENTORY, [FIRST, SECOND])
     })?;
-    assert_eq!(changes.removed.as_slice(), &[BLUE, THIRD]);
+    assert_eq!(deleted.removed.as_slice(), &[BLUE, THIRD]);
     assert_eq!(workspace.content(ROOT, LINKS)?, Content::Links(&[RED]));
     assert_eq!(workspace.content(BLANK, LINKS)?, Content::Links(&[]));
     assert_eq!(workspace.related(ROOT, &prioritized)?, [FIRST, SECOND]);
@@ -172,7 +172,7 @@ fn cross_workbook_relations_recalculate_on_order_changes_and_removed_hops() -> R
     assert_eq!(workspace.related(FIRST, &requests_by_offer)?, []);
     assert_eq!(workspace.value(FIRST, REQUESTED)?, &LiteralValue::Int(0));
     assert_eq!(workspace.value(SECOND, REQUESTED)?, &LiteralValue::Int(0));
-    assert!(workspace.record(RED).is_ok());
+    workspace.record(RED)?;
     Ok(())
 }
 
@@ -189,7 +189,7 @@ fn deleting_the_required_target_restricts_or_accepts_the_entire_batch() -> Resul
         draft.insert(CATALOG, FIRST, [])?;
         draft.link(ROOT, LINKS, FIRST)
     })?;
-    assert!(matches!(workspace.edit(|draft| draft.remove(FIRST)), Err(ModelError::Required { record: ROOT, field: LINKS })));
+    core::assert_matches!(workspace.edit(|draft| draft.remove(FIRST)), Err(ModelError::Cell { record: ROOT, field: LINKS, reason: rasm_workbooks::CellViolation::Required }));
     assert_eq!(workspace.related(FIRST, &inverse)?, [ROOT]);
 
     workspace.edit(|draft| {

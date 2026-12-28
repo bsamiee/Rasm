@@ -27,6 +27,7 @@ namespace {
 using data::outcomes::borrowed;
 using scheduling::as_role;
 using scheduling::chain_of;
+using scheduling::constant;
 using scheduling::each_row;
 using scheduling::every;
 using scheduling::greatest_finite;
@@ -65,13 +66,13 @@ auto planned(const imaging_edge_trace& trace, const scheduling_request& request)
         .transform([&] {
             Plan plan{request, imaging_edge_trace_role_edges};
             const auto softened = static_cast<std::uint16_t>(std::ceil(3.0F * trace.deviation));
-            const auto profiled = [&](const char* function, Resource read, Reach reach) {
-                return plan.run({.function = function, .cut = scheduling_axis_flags_all, .weight = static_cast<float>(2U * softened + 1U)},
+            const auto profiled = [&](Resource read, bool down, Reach reach) {
+                return plan.run({.function = "imaging_edge_steps", .cut = scheduling_axis_flags_all, .weight = static_cast<float>(2U * softened + 1U)},
                     plan.picture(scheduling_format_rg32_float),
-                    {.resources = {read}, .records = {Record{trace}}, .reach = {reach}});
+                    {.resources = {read}, .records = {Record{trace}}, .constants = {constant(edge_constant_down, down)}, .reach = {reach}});
             };
-            const auto rows = profiled("imaging_edge_rows", plan.supplied(imaging_edge_trace_role_scene), {.across = softened, .down = 0U});
-            const auto steps = profiled("imaging_edge_columns", rows, {.across = 0U, .down = softened});
+            const auto rows = profiled(plan.supplied(imaging_edge_trace_role_scene), false, {.across = softened, .down = 0U});
+            const auto steps = profiled(rows, true, {.across = 0U, .down = softened});
             const auto crests = plan.run({.function = "imaging_edge_crests", .cut = scheduling_axis_flags_all},
                 plan.picture(scheduling_format_r8_unorm),
                 {.resources = {steps}, .records = {Record{trace}}, .reach = {Reach{.across = 1U, .down = 1U}}});
@@ -209,20 +210,19 @@ auto drawn(const imaging_contours& contours, const scheduling_request& request) 
 
 }
 
-}
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [INTERFACE]
 
 extern "C" auto imaging_edge_trace_plan(const imaging_edge_trace* trace, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*trace, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*trace, *request); }, storage, size, refusal);
 }
 
 extern "C" auto imaging_coherent_lines_plan(const imaging_coherent_lines* lines, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
     -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*lines, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*lines, *request); }, storage, size, refusal);
 }
 
 extern "C" auto imaging_contours_plan(const imaging_contours* contours, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated(
-        [&] { return graphics::imaging::carried(*contours, *request).transform([&] { return graphics::imaging::drawn(*contours, *request); }); }, storage, size, refusal);
+    return scheduling::stated([&] { return carried(*contours, *request).transform([&] { return drawn(*contours, *request); }); }, storage, size, refusal);
+}
+
 }

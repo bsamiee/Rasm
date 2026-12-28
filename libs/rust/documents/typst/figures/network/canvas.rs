@@ -7,10 +7,10 @@ use typst::visualize::{FillRule, Geometry, Shape};
 
 use super::{Drawing, Marker, Panel, Target};
 use crate::layout::curve::contains;
-use crate::layout::frame::geometry::{Coverage, coordinates};
-use crate::layout::frame::{shape_bounds, union};
+use crate::layout::frame::shape_bounds;
+use crate::layout::geometry::{Coverage, coordinates, union};
 
-// --- [LAYERS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 pub(super) struct Canvas {
     frame: Frame,
@@ -69,7 +69,7 @@ impl Canvas {
     }
 }
 
-// --- [PICKING] -------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 impl<N, E> Drawing<N, E> {
     #[must_use]

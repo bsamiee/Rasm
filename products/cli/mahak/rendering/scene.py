@@ -20,7 +20,7 @@ import OpenImageIO
 
 from rasm.datablocks.rna.writes import write
 from rasm.lighting_design.rigs import placement
-from rasm.lighting_design.rigs.emitters import AmbientLight, Angle, Card, Light, Sun
+from rasm.lighting_design.rigs.emitters import AmbientLight, Angle, Area, Card, Light, Sun
 from rasm.lights.placement import place_rig, remove_rig
 from rasm.mahak.rendering.drawings import Job, Report
 from rasm.mahak.views import shots, windows
@@ -622,17 +622,25 @@ def bearing(azimuth: float, /) -> float:
 def lit(scene: bpy.types.Scene, rig: Rig, span: float, gain: tuple[float, float, float], /) -> None:
     """Lights a scene by a rig in place of the last one, so that a card in the plane reads the same whichever its lamps are, times a gain for each primary.
 
-    Lamps are suns of the angle each spans, which light the whole window alike. A flag shows in what the thing
-    reflects and never to the camera.
+    Lamps are suns of the angle each spans, which light the whole window alike. One that darkens toward its rim is a
+    panel of that angle, a thousand spans off to light it as alike. A flag shows in what the thing reflects and never
+    to the camera.
     """
     lamps = tuple(
-        Light(emitter=Sun(), azimuth=bearing(lamp.azimuth), elevation=math.radians(lamp.elevation), size=math.radians(lamp.width), stops=math.log2(lamp.share), temperature=lamp.kelvin)
+        Light(
+            emitter=Sun() if lamp.edge == 1.0 else Area(edge=lamp.edge),
+            azimuth=bearing(lamp.azimuth),
+            elevation=math.radians(lamp.elevation),
+            size=math.radians(lamp.width),
+            stops=math.log2(lamp.share),
+            temperature=lamp.kelvin,
+        )
         for lamp in rig.lamps
         if lamp.share > 0.0
     )
-    sky = AmbientLight(temperature=rig.kelvin, stops=math.log2(rig.sky)) if rig.sky > 0.0 else None
+    sky = AmbientLight(temperature=rig.kelvin, stops=math.log2(rig.sky), horizon=rig.horizon) if rig.sky > 0.0 else None
     flags = tuple(Card(azimuth=bearing(flag.azimuth), elevation=math.radians(flag.elevation), size=math.radians(flag.width)) for flag in (rig.flag,) if flag is not None)
-    metered = placement.Rig(illuminance=rig.illuminance, meter=Angle(elevation=math.pi / 2.0), color_strength=1.0, lights=lamps, ambient=sky, cards=flags)
+    metered = placement.Rig(illuminance=rig.illuminance, distance=1000.0, meter=Angle(elevation=math.pi / 2.0), color_strength=1.0, lights=lamps, ambient=sky, cards=flags)
     red, green, blue = (2.0**metered.exposure * share for share in gain)
     required(place_rig(scene, metered, namespace=NAMESPACE, radius=span, gel=(red, green, blue)))
 

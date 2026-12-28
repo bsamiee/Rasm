@@ -24,7 +24,6 @@ public enum DrawablePresentation: Sendable {
     public let id: Tagged<Self, UInt64>
     public let gpuStartTime: CFTimeInterval
     public let gpuEndTime: CFTimeInterval
-    public var error: NSError? = nil
     public var passTimings: [PassTiming] = []
     public var idleTime: CFTimeInterval = 0
 
@@ -34,14 +33,12 @@ public enum DrawablePresentation: Sendable {
 public struct GPUSubmission: Sendable {
     public let id: GPUCommitMetrics.ID
     public let retentions: SubmissionRetentions?
-    fileprivate let owner: FrameRing
     fileprivate let result: Deferred<GPUCommitMetrics, RenderingError>
     private var earlier: [GPUCommitMetrics] = []
 
-    fileprivate init(id: GPUCommitMetrics.ID, retentions: SubmissionRetentions?, owner: FrameRing, result: Deferred<GPUCommitMetrics, RenderingError>) {
+    fileprivate init(id: GPUCommitMetrics.ID, retentions: SubmissionRetentions?, result: Deferred<GPUCommitMetrics, RenderingError>) {
         self.id = id
         self.retentions = retentions
-        self.owner = owner
         self.result = result
     }
 
@@ -49,7 +46,7 @@ public struct GPUSubmission: Sendable {
         let last = try await result.value()
         let commands = earlier + [last]
         let idleTime = zip(commands, commands.dropFirst()).reduce(0) { idle, pair in idle + max(0, pair.1.gpuStartTime - pair.0.gpuEndTime) }
-        return GPUCommitMetrics(id: last.id, gpuStartTime: commands[0].gpuStartTime, gpuEndTime: last.gpuEndTime, error: last.error, passTimings: commands.flatMap(\.passTimings), idleTime: idleTime)
+        return GPUCommitMetrics(id: last.id, gpuStartTime: commands[0].gpuStartTime, gpuEndTime: last.gpuEndTime, passTimings: commands.flatMap(\.passTimings), idleTime: idleTime)
     }
 
     func following(_ commands: [GPUCommitMetrics]) -> Self {
@@ -159,7 +156,7 @@ public final class FrameRing: Sendable {
         let request = SubmissionRequest(pace: pace, drawable: drawable, presentation: presentation, label: label, signaling: signaling, retainsResources: retainsResources)
         try await GPUSubmission.awaitSuccess(of: producers)
         try await waitForEvents(waitingFor)
-        return try await PipelineWaits.retrying { compiling async throws(RenderingError) in
+        return try await SubmissionWaits.retrying { compiling async throws(RenderingError) in
             let turn = try await clock.enter(pace)
             return try await inTurn { () async throws(RenderingError) in
                 try await submit(request, in: turn) { graph throws(RenderingError) in try compiling.collecting { () throws(RenderingError) in try encode(&graph) } }
@@ -265,12 +262,12 @@ public final class FrameRing: Sendable {
                 }
                 result.resolve(with: metrics)
             }, signal: { [signaling = request.signaling] in signaling.forEach { signal in signal.event.signaledValue = max(signal.event.signaledValue, signal.value) } },
-            retire: { [residency] in withExtendedLifetime((retentions, measurements)) { residency.release(resident) } })
+            retire: { [self] in withExtendedLifetime((self, retentions, measurements)) { residency.release(resident) } })
         held.tracker = recordedTracker
         plans.commit(in: history)
         commit(commands, as: ticket, in: turn, presenting: request.drawable, request.presentation)
         submitted.values.forEach { $0() }
-        return GPUSubmission(id: ticket, retentions: request.retainsResources ? retentions : nil, owner: self, result: result)
+        return GPUSubmission(id: ticket, retentions: request.retainsResources ? retentions : nil, result: result)
     }
 
     private func commit(_ commands: any MTL4CommandBuffer, as ticket: GPUCommitMetrics.ID, in turn: QueueClock.Turn, presenting drawable: (any CAMetalDrawable)?, _ presentation: DrawablePresentation)
@@ -328,11 +325,6 @@ public final class FrameRing: Sendable {
     }
 
     // --- [COMPLETION]
-
-    public func awaitCompletion(_ submission: GPUSubmission) async throws(RenderingError) -> GPUCommitMetrics {
-        try RenderingError.require(submission.owner === self, .sameRing)
-        return try await submission.completion()
-    }
 
     func drained() async throws(RenderingError) { try await schedule.drained() }
 

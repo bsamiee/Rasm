@@ -6,7 +6,7 @@
         "formed": [
             { "stage": "material_units", "base": "chevron_veneer" },
             { "stage": "material_sawing", "base": "plain" },
-            { "stage": "material_log", "base": "oak", "drying": 0.04, "wood": "teak", "stem": "tropical", "grain": { "fibers": { "variety": 0.4, "clouding": 0.15 } } },
+            { "stage": "material_log", "base": "teak", "drying": 0.04, "grain": { "fibers": { "variety": 0.4, "clouding": 0.15 } } },
             { "stage": "material_tooling", "base": "sanded" },
             { "stage": "material_oiling", "base": "honey" },
             { "stage": "material_pointing", "base": "floor_dirt" }
@@ -26,7 +26,7 @@
         ]
     },
     { "name": "ambientcg-chipboard-004", "reference": "Chipboard 004_ambientCG", "width": 0.5, "formed": [{ "stage": "material_panel", "base": "chipboard" }] },
-    { "name": "substance-natural-cross-laminated-wood-timber", "reference": "Natural Cross Laminated Wood Timber_Substance", "width": 0.8, "formed": [{ "chain": "laminated_spruce" }] },
+    { "name": "substance-natural-cross-laminated-wood-timber", "reference": "Natural Cross Laminated Wood Timber_Substance", "width": 0.8, "formed": [{ "chain": "strip_glued_spruce" }] },
     { "name": "polyhaven-oriented-strand-board", "reference": "Oriented Strand Board_Poly Haven", "width": 2.51, "formed": [{ "stage": "material_panel", "base": "oriented" }] },
     { "name": "polyhaven-plywood", "reference": "Plywood_Poly Haven", "width": 0.5, "formed": [{ "chain": "rotary_meranti_veneer" }] },
     { "name": "ambientcg-tree-end-005", "reference": "Tree End 005_ambientCG", "width": 0.45, "formed": [{ "chain": "pine_log_end" }] },
@@ -75,7 +75,7 @@
         "formed": [
             { "stage": "material_units", "base": "cladding", "size": [2.397, 0.195], "angle": 1.5708 },
             { "stage": "material_sawing", "base": "plain" },
-            { "stage": "material_log", "wood": "larch", "stem": "conifer", "grain": "straight", "trees": 12 },
+            { "stage": "material_log", "base": "larch" },
             { "stage": "material_tooling", "base": "planed" },
             { "stage": "material_greying", "base": "seasoned" },
             { "stage": "material_oiling", "base": "ebonized" },

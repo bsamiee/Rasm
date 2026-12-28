@@ -18,14 +18,14 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
-#include "lists.h"
-#include "lists.hpp"
+#include "display_lists.h"
+#include "display_lists.hpp"
 #include "motions.hpp"
 #include "rhino/identities.h"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/widgets/drawing/styles.hpp"
 #include "rhino/widgets/drawing/views.hpp"
-#include "rhino/widgets/primitives/primitives.hpp"
+#include "rhino/widgets/primitives/shapes.hpp"
 #include "rhino/widgets/text/formats.hpp"
 #include "rhino/widgets/text/labels.hpp"
 #include "rows.hpp"
@@ -59,7 +59,7 @@ auto crowd(const List& list, Evaluation& evaluation, const View& view, Clock::ti
         const Part_frame& frame = reader.placement().frame;
         const auto presents = [&](std::uint32_t member) {
             const auto& authored = rows.parts[member];
-            return !list.marked[member].hidden && belongs_to(authored, view.id) && (!evaluation.complete || outputs(rows, authored));
+            return !list.marked[member].hidden && belongs_to(authored, view.id) && (!evaluation.complete || outputs(authored));
         };
         const bool drawn = part == row.group && frame.ahead && belongs_to(row, view.id) && evaluate(reader, row.shown) > 0.0 && std::ranges::any_of(facts.members, presents);
         const auto placed = [&] {
@@ -76,14 +76,18 @@ auto crowd(const List& list, Evaluation& evaluation, const View& view, Clock::ti
     };
     standings.assign_range(rows.ranked | std::views::transform(standing) | std::views::join);
     std::ranges::sort(standings, {}, [&](const auto& held) { return std::tuple{held.waits, held.rank, held.depth, rows.parts[held.part].id, held.part}; });
+    ON_RTree stronger;
     std::ranges::for_each(std::views::indices(standings.size()), [&](std::size_t index) {
         const auto& held = standings[index];
-        const auto crosses = [&](const auto& stronger) {
-            const double distance = stronger.radius + held.radius;
-            return !evaluation.placements[stronger.part].crowded && stronger.at.DistanceToSquared(held.at) < distance * distance;
+        const ON_2dVector reach{held.radius, held.radius};
+        const ON_BoundingBox box{held.at - reach, held.at + reach};
+        const auto crosses = [&](std::size_t other) {
+            const double distance = standings[other].radius + held.radius;
+            return standings[other].at.DistanceToSquared(held.at) < distance * distance;
         };
-        evaluation.placements[held.part].crowded =
-            held.waits && (std::ranges::any_of(std::span{standings}.first(index), crosses) || (held.rank > 1U && faces_eye(Reader{list, evaluation, held.part})));
+        const bool crowded = held.waits && (any_overlap(stronger, box, crosses) || (held.rank > 1U && faces_eye(Reader{list, evaluation, held.part})));
+        evaluation.placements[held.part].crowded = crowded;
+        std::ranges::for_each(crowded ? std::nullopt : std::optional{box}, [&](const ON_BoundingBox& shown) { stronger.Insert2d(shown.m_min, shown.m_max, static_cast<int>(index)); });
     });
 }
 
@@ -116,7 +120,7 @@ auto evaluate_parts(const List& list, Evaluation& evaluation, const View& view, 
     evaluation.refreshes += 1U;
     evaluation.bounds.reset();
     crowd(list, evaluation, view, now);
-    const auto admits = [&](std::uint32_t part) { return !evaluation.complete || outputs(rows, rows.parts[part]); };
+    const auto admits = [&](std::uint32_t part) { return !evaluation.complete || outputs(rows.parts[part]); };
     std::ranges::for_each(due.presences, [&](std::uint32_t part) { show(reader_at(part), view, now); });
     std::ranges::for_each(due.primitives | std::views::filter([&](std::uint32_t primitive) { return admits(rows.owners[primitive]); }),
         [&](std::uint32_t primitive) { build(reader_at(rows.owners[primitive]), primitive); });
@@ -321,7 +325,7 @@ auto take(const List_snapshot& list, Evaluation& evaluation, const View& view) -
     const auto inside = [&](const ON_2dPoint& at) { return across.Includes(at.x) && down.Includes(at.y); };
     std::ranges::for_each(rows.anchors, [&](std::uint32_t part) {
         Placement& placed = evaluation.placements[part];
-        placed.fits = (!evaluation.complete || outputs(rows, rows.parts[part])) && placed.frame.ahead && belongs_to(rows.parts[part], view.id)
+        placed.fits = (!evaluation.complete || outputs(rows.parts[part])) && placed.frame.ahead && belongs_to(rows.parts[part], view.id)
                       && screen_point(view.device, placed.frame.origin).transform(inside).value_or(false);
     });
     const auto fits = [&](std::uint32_t part) { return evaluation.placements[part].fits; };

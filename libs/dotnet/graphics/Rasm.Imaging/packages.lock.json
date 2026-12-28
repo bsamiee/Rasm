@@ -34,9 +34,9 @@
       },
       "LanguageExt.Core": {
         "type": "Direct",
-        "requested": "[5.0.0-beta-78.p74beb149, )",
-        "resolved": "5.0.0-beta-78.p74beb149",
-        "contentHash": "MkJXmjP/jLMAjZK1pmD9d5O49zWxzwnLt5yskeFseiXNJFo5c3RNVOE/02JZJHnhgRIhFXK4h6spJlYDTmtJew=="
+        "requested": "[5.0.0-beta-78.p1adbc611, )",
+        "resolved": "5.0.0-beta-78.p1adbc611",
+        "contentHash": "hFJpQ4Y4GZfJXjLvvhXLnm5ZeAoqP3bSrO/41/CnIoMlG1P6J/0r6KBUnv9rrrE+imGIalgSdXyrPqm9wLg1Cw=="
       },
       "LanguageExt.Json": {
         "type": "Direct",
@@ -265,7 +265,7 @@
       "rasm.diagnostics": {
         "type": "Project",
         "dependencies": {
-          "LanguageExt.Core": "[5.0.0-beta-78.p74beb149, )",
+          "LanguageExt.Core": "[5.0.0-beta-78.p1adbc611, )",
           "Microsoft.Extensions.Logging.Abstractions": "[10.0.16, )",
           "Microsoft.Extensions.Telemetry.Abstractions": "[11.1.0, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )"
@@ -275,7 +275,7 @@
         "type": "Project",
         "dependencies": {
           "BitFaster.Caching": "[2.6.1, )",
-          "LanguageExt.Core": "[5.0.0-beta-78.p74beb149, )",
+          "LanguageExt.Core": "[5.0.0-beta-78.p1adbc611, )",
           "LanguageExt.Streaming": "[5.0.0-beta-78, )",
           "MathNet.Numerics": "[6.0.0-beta2, )",
           "MessageFormat": "[8.0.1, )",
@@ -298,7 +298,7 @@
         "dependencies": {
           "CommunityToolkit.HighPerformance": "[8.4.2, )",
           "HyperJet": "[0.4.0, )",
-          "LanguageExt.Core": "[5.0.0-beta-78.p74beb149, )",
+          "LanguageExt.Core": "[5.0.0-beta-78.p1adbc611, )",
           "MathNet.Numerics": "[6.0.0-beta2, )",
           "NetTopologySuite": "[2.6.0, )",
           "PolyType": "[2.0.0-rc.4, )",
@@ -311,7 +311,7 @@
         "dependencies": {
           "BitFaster.Caching": "[2.6.1, )",
           "CommunityToolkit.HighPerformance": "[8.4.2, )",
-          "LanguageExt.Core": "[5.0.0-beta-78.p74beb149, )",
+          "LanguageExt.Core": "[5.0.0-beta-78.p1adbc611, )",
           "LanguageExt.Parsec": "[5.0.0-beta-78, )",
           "LanguageExt.Streaming": "[5.0.0-beta-78, )",
           "Nerdbank.MessagePack": "[1.5.70-alpha, )",
@@ -332,7 +332,7 @@
       "rasm.traversals": {
         "type": "Project",
         "dependencies": {
-          "LanguageExt.Core": "[5.0.0-beta-78.p74beb149, )",
+          "LanguageExt.Core": "[5.0.0-beta-78.p1adbc611, )",
           "QuikGraph": "[2.5.0, )"
         }
       },

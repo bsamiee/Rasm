@@ -2,8 +2,8 @@
 #include "graphics/materials/forming.h"
 #include "ice.h"
 #include "impact.h"
+#include "pane.h"
 #include "photovoltaic.h"
-#include "sheet.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -26,7 +26,6 @@ MATERIAL_STAGE(material_glass_coating);
 // --- [GLAZING]
 
 MATERIAL_STAGE(material_came);
-MATERIAL_STAGE(material_framing);
 MATERIAL_STAGE(material_spacer);
 
 // --- [BREAKAGE]

@@ -200,8 +200,9 @@ typedef struct SUBJECT(pattern) material_fibers {
     float slope PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Root mean square slope across the walls of cut fibers, which stretches a highlight") USUAL(0.05F, 0.6F);
     float light_depth PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Depth light reaches into cut wood and returns from, over which a ray fades as it dives under the face") USUAL(0.0F, 0.0003F);
     float luster PARAMETER(
-        parameter_unit_one, 0.0F, 1.0F, "Share of the light cut wood returns that the mean wood flashes back in a band across its fibers, which turns with them and stays under a clear film")
+        parameter_unit_one, 0.0F, 1.0F, "Share of the light wood returns that the mean wood flashes back in a band across its fibers, which turns with them and stays under a clear film")
         USUAL(0.2F, 0.5F);
+    float unlikeness PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Halvings and doublings that flash reaches from one log to another of its kind") USUAL(0.0F, 0.6F);
     float variety PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Spread of absorption between boards") USUAL(0.0F, 0.3F);
     float soaking PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Spread of extractives between boards") USUAL(0.0F, 0.6F);
     float clouding PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Spread of absorption between clouds inside a board") USUAL(0.0F, 0.2F);
@@ -408,8 +409,6 @@ struct Wood_sample {
         constexpr float hollowest = 0.8F;
         return min(squared((1.0F - solid) * (1.0F / hollowest)), 1.0F);
     }
-
-    auto resurfaced(const Surface_state next) const -> Wood_sample { return with<&Wood_sample::state>(*this, next); }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -1010,7 +1009,7 @@ inline auto material_log_stain::reached(const Grain_point at, const float radius
 
     // --- [COLOR]
 
-    const float2 board = float2(fibers.variety, fibers.soaking) * triangular_quantile(unit_draws(int4(as_type<int>(cut.log), 1, 0, 0), tree).xy);
+    const float3 board = float3(fibers.variety, fibers.soaking, fibers.unlikeness) * triangular_quantile(unit_draws(int4(as_type<int>(cut.log), 1, 0, 0), tree).xyz);
     const float usual = metal::mix(wood.earlywood_density, wood.latewood_density, wood.latewood);
     const Dual<2> gravity = mix(wood.earlywood_density, wood.closing_density(year.grade.z), year.late);
     const Dual<2> fibrous = saturate(mix(mix(gravity * (1.0F + strand.bundle * fibers.contrast), usual, radiating), wood.latewood_density, max(point.knot, radiating)) * (1.0F / wall_density));
@@ -1060,7 +1059,7 @@ inline auto material_log_stain::reached(const Grain_point at, const float radius
             solid,
             pore)
             .raised((year.late - year.share) * fibers.swelling - hollow + mix(fibers.spread(at, axis, 1.0F - solid.value), Dual<2>(), pore.share));
-    const float strength = wood.chatoyance * (1.0F - fibrous.value) / (1.0F - usual / wall_density) * (1.0F - core.value) * (1.0F - pore.share.value);
+    const float strength = wood.chatoyance * metal::exp2(board.z) * (1.0F - fibrous.value) / (1.0F - usual / wall_density) * (1.0F - core.value) * (1.0F - pore.share.value);
     const Surface_state turned = fibers.flashed(planed, at, axis, strength);
     return {dried(bark_thickness > 0.0F ? barked(turned) : turned, cut), straight, pore, solid};
 }

@@ -58,8 +58,8 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_guided_role : u
 
 typedef struct SUBJECT(quality) imaging_guided_filter {
     Guide_measure guide;
-    float tolerance PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Step of the guide that counts as an edge") USUAL(0.02F, 0.3F);
-    uint32_t radius PARAMETER(parameter_unit_pixel, 1U, 4096U, "Half width of the window") USUAL(4U, 64U);
+    float tolerance PARAMETER(parameter_unit_one, 0x1p-63F, 0x1p63F, "Step of the guide that counts as an edge") USUAL(0.02F, 0.3F);
+    uint32_t radius PARAMETER(parameter_unit_pixel, 1U, 16384U, "Half width of the window") USUAL(4U, 64U);
     uint32_t reduction MEANING("Pixels along a side of one texel of the averages, 0 to follow the radius");
     uint32_t scalar MEANING("1 to average the red channel alone");
 } imaging_guided_filter;
@@ -71,8 +71,6 @@ static_assert(sizeof(imaging_guided_filter) == 36U && alignof(imaging_guided_fil
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifndef __METAL_VERSION__
-static inline uint32_t imaging_guided_reduction(const uint32_t radius) { return radius >= 16U ? 4U : radius >= 8U ? 2U : 1U; }
-
 [[gnu::nothrow]] size_t imaging_guided_filter_plan(
     const imaging_guided_filter* _Nonnull filter, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 

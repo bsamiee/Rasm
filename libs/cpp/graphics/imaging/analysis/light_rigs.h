@@ -27,7 +27,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_studio_emitter 
 typedef struct MEANING("A lamp by the angles at which it stands around a subject") SUBJECT(light) imaging_studio_lamp {
     imaging_studio_role role;
     imaging_studio_emitter emitter;
-    float azimuth PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "From the camera toward its right");
+    float azimuth PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "From the camera toward its right") USUAL(-3.1415927F, 3.1415927F);
     float elevation PARAMETER(parameter_unit_radian, -1.5707964F, 1.5707964F, "Above the level of the subject");
     float size PARAMETER(parameter_unit_radian, 0.0F, 3.1415927F, "Angle it covers, seen from the subject") USUAL(0.0F, 1.2217305F);
     float aspect PARAMETER(parameter_unit_one, 0.01F, 100.0F, "Width of a softbox over its height") USUAL(0.25F, 4.0F);
@@ -43,7 +43,7 @@ typedef struct MEANING("A lamp by the angles at which it stands around a subject
 ROWS(imaging_studio_lamp);
 
 typedef struct MEANING("A card that faces the subject, black to hold light back and lighter to return it") SUBJECT(light) imaging_studio_card {
-    float azimuth PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "From the camera toward its right");
+    float azimuth PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "From the camera toward its right") USUAL(-3.1415927F, 3.1415927F);
     float elevation PARAMETER(parameter_unit_radian, -1.5707964F, 1.5707964F, "Above the level of the subject");
     float size PARAMETER(parameter_unit_radian, 0.0F, 3.1415927F, "Angle its width covers, seen from the subject") USUAL(0.0F, 1.2217305F);
     float aspect PARAMETER(parameter_unit_one, 0.01F, 100.0F, "Its width over its height") USUAL(0.25F, 4.0F);
@@ -71,7 +71,7 @@ typedef struct MEANING("Lamps and cards around a subject of any size") SUBJECT(l
 } imaging_studio_rig;
 
 typedef struct MEANING("Sun with the sky that comes with it, for a subject outdoors") SUBJECT(light) imaging_studio_day {
-    float azimuth PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "The sun from the camera toward its right");
+    float azimuth PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "The sun from the camera toward its right") USUAL(-3.1415927F, 3.1415927F);
     float elevation PARAMETER(parameter_unit_radian, 0.0017453F, 1.5707964F, "The sun above the horizon. A low one is dimmer and redder") USUAL(0.0349066F, 1.5707964F);
     float haze PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Optical depth of the dust and mist straight up, 0.084 on a clear day. It takes light from the sun and gives most of it to the sky")
         USUAL(0.02F, 0.5F);

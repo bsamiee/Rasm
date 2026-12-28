@@ -8,25 +8,25 @@ internal import simd
 
 @MemberwiseInit(.public) public struct Caustics: DrawnEffect {
     public var scale: CGFloat = 6
-    public var amplitude: CGFloat = 6
+    public var amplitude: EffectLength = 6
     public var causticGain: CGFloat = 0.35
     public var speed: CGFloat = 0.8
-    public var tint: Color? = nil
+    public var tint: EffectColor = .white
     public var direction: Angle = .degrees(23)
     public var frequencyRatios: SIMD4<Float> = SIMD4(1, 1.4, 1.96, 2.744)
     public var seed: UInt32 = 1
     public var turbulence: Float = 0.42
-    public var dispersion: Float = 0.055
+    public var dispersion: Float = 0.01
     public var directions: SIMD4<Double> = SIMD4(0, 0.43 * .pi, 0.83 * .pi, 1.48 * .pi)
     public var weights: SIMD4<Float> = SIMD4(repeating: 1)
     public var rates: SIMD4<Double> = SIMD4(1, 1.27, 0.74, 1.52)
 
-    public var drivers: EffectDriver { amplitude != 0 && speed != 0 && weights != .zero && rates != .zero ? .clock : [] }
-    public var authoredColors: Set<Color> { .stated(tint) }
+    public var drivers: EffectDriver { amplitude != .zero && speed != 0 && weights != .zero && rates != .zero ? .clock : [] }
+    public var authoredColors: [EffectColor] { [tint] }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let side = max(Float(frame.context.pixelLength), Float(min(frame.bounds.size.width, frame.bounds.size.height)))
-        let distance = Float(max(amplitude, 0))
+        let distance = Float(max(frame.points(amplitude), 0))
         let fundamental = Float(max(scale, 0)) * 2 / side
         let wave = simd_clamp(fundamental * frequencyRatios, .zero, SIMD4(repeating: Float(1 / frame.context.pixelLength)))
         let angles = directions + direction.radians
@@ -47,6 +47,6 @@ internal import simd
         let record = effect_caustics(
             across: across, down: down, phase: turns + Float(offset) * SIMD4(1, 1.37, 2.83, 5.51), distance: reach, focusing: focus, turbulence: max(0, turbulence),
             dispersion: dispersion.isFinite ? dispersion : 0, seed: seed)
-        return EffectDraw(record, colors: [frame.context.resolveRGBA(tint ?? .white)], reach: .square(distance))
+        return EffectDraw(record, colors: [tint.displayP3(in: frame.context)], reach: .square(distance))
     }
 }

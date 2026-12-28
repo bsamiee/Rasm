@@ -114,6 +114,10 @@ fn selection(source: &Source<'_>, pages: Option<&NEVec<usize>>) -> Result<Vec<(u
     )
 }
 
+fn annotations(structure: &lopdf::Document, page: ObjectId) -> Result<impl Iterator<Item = ObjectId>, lopdf::Error> {
+    Ok(entry(structure, structure.get_dictionary(page)?, ANNOTS)?.map(Object::as_array).transpose()?.into_iter().flat_map(|items| references(items)))
+}
+
 // --- [MERGING]
 
 fn composed<'source>(parts: impl NonEmptyIterator<Item = (&'source Source<'source>, &'source [(usize, ObjectId)])> + Clone, application: &str) -> Result<Document, PdfError> {
@@ -136,6 +140,7 @@ fn composed<'source>(parts: impl NonEmptyIterator<Item = (&'source Source<'sourc
             Ok::<_, PdfError>(placement)
         })
         .collect::<Result<NEVec<_>, _>>()?;
+
     let roots = placed.nonempty_iter().map(|placement| placement.trailer.get(ROOT).and_then(Object::as_reference)).collect::<Result<NEVec<_>, _>>()?;
     let mut catalogs = roots.nonempty_iter().map(|&root| merged.get_dictionary_mut(root).map(mem::take)).collect::<Result<NEVec<_>, _>>()?;
     let mut assembly = Assembly { structure: merged, held: placed.iter().flat_map(|placement| placement.originals.iter().copied()).collect() };
@@ -146,7 +151,6 @@ fn composed<'source>(parts: impl NonEmptyIterator<Item = (&'source Source<'sourc
     assembly.structure.set_object(page_tree, dictionary! { TYPE => Object::Name(PAGES.to_vec()), KIDS => kids, COUNT => count });
 
     let bookmarks = catalog::merge(&mut assembly, &mut catalogs, placed.as_ref())?;
-
     let interactive = forms::merge(&mut assembly, catalogs.as_ref())?;
     let structure_root = assembly.structure.try_new_object_id()?;
     let tree = tagging::merge(&mut assembly, catalogs.as_ref(), placed.as_ref(), structure_root)?;
@@ -219,10 +223,6 @@ fn combined(jobs: Vec<Parts>) -> Option<Parts> {
             Some(Parts { root: parts::Part { content: Content::Children(children), .. }, record_level, level_names })
         }
     }
-}
-
-fn annotations(structure: &lopdf::Document, page: ObjectId) -> Result<impl Iterator<Item = ObjectId>, lopdf::Error> {
-    Ok(entry(structure, structure.get_dictionary(page)?, ANNOTS)?.map(Object::as_array).transpose()?.into_iter().flat_map(|items| references(items)))
 }
 
 fn mark_info(structure: &lopdf::Document, catalogs: &[Dictionary], complete: bool) -> Result<Option<Object>, lopdf::Error> {

@@ -14,7 +14,7 @@ public nonisolated protocol PairedTransition: Transition, RenderedTransition, Eq
     associatedtype Geometry: LayerGeometry
 
     var drivers: EffectDriver { get }
-    var authoredColors: Set<Color> { get }
+    var authoredColors: [EffectColor] { get }
     var duration: TimeInterval? { get }
 
     func picture(in stage: TransitionStage) -> PictureTransition<Geometry>
@@ -56,7 +56,7 @@ public struct TransitionStage: Sendable {
     public var destination: Image? = nil
 
     public var drivers: EffectDriver { transition.drivers }
-    public var authoredColors: Set<Color> { transition.authoredColors }
+    public var authoredColors: [EffectColor] { transition.authoredColors }
 
     public func inlinePass(in frame: EffectFrame) -> InlinePass { transition.layer(in: TransitionStage(progress: progress, rate: rate, frame: frame), to: destination) }
 }
@@ -77,7 +77,7 @@ extension PictureTransition: PairedTransition, Transition where Geometry: LayerG
 
 extension PairedTransition {
     public var drivers: EffectDriver { [] }
-    public var authoredColors: Set<Color> { [] }
+    public var authoredColors: [EffectColor] { [] }
     public var duration: TimeInterval? { nil }
 
     public func frame(at progress: Double, rate: Double? = nil, to destination: Image? = nil) -> TransitionFrame<Self> {
@@ -99,16 +99,23 @@ extension ClosedRange<Float> { internal var ends: SIMD2<Float> { SIMD2(lowerBoun
 
 // --- [DRAWING]
 
+extension PictureTransition {
+    internal func posed(in stage: TransitionStage) -> (record: effect_transition, field: Image?) {
+        let guided: Result<Image?, RenderingError> = Result { () throws(RenderingError) in try stage.changes ? guide?.field?.image(in: stage.frame) : nil }
+        var record = stated(in: stage)
+        switch guided {
+        case .success(let image): return (record, image)
+        case .failure:
+            record.scene.wipe.influence = 0
+            return (record, nil)
+        }
+    }
+}
+
 extension PictureTransition where Geometry: LayerGeometry {
     fileprivate func drawn(in stage: TransitionStage, to destination: Image?, separation: CGFloat, share: TransitionStage.Share) -> InlinePass {
         let (frame, extent) = (stage.frame, SIMD2<Float>(stage.extent))
-        let guided: Result<Image?, RenderingError> = Result { () throws(RenderingError) in try stage.changes ? guide?.field?.image(in: frame) : nil }
-        var record = stated(in: stage)
-        let field: Image?
-        switch guided {
-        case .success(let image): field = image
-        case .failure: (field, record.scene.wipe.influence) = (nil, 0)
-        }
+        let (record, field) = posed(in: stage)
         let sheet = Geometry(of: record).bytes
         let records: [Shader.Argument] = [record.scene.data] + (sheet.isEmpty ? [] : [.data(sheet)])
         let whole = CGSize(width: CGFloat(extent.x.rounded(.up)), height: CGFloat(extent.y.rounded(.up)))
@@ -140,12 +147,12 @@ extension PictureTransition where Geometry: LayerGeometry {
 }
 
 extension TransitionFieldGrid {
-    fileprivate static func arguments(_ grid: Self?) -> [Shader.Argument] {
+    internal static func arguments(_ grid: Self?) -> [Shader.Argument] {
         [.floatArray((grid?.vectors ?? []).flatMap { vector in [vector.x, vector.y] }), .float2(Float(grid?.columns ?? 0), Float(grid?.rows ?? 0))]
     }
 }
 
-extension effect_transition_scene { fileprivate var data: Shader.Argument { .data(Data(elements: [self])) } }
+extension effect_transition_scene { internal var data: Shader.Argument { .data(Data(elements: [self])) } }
 
 extension effect_transition {
     fileprivate func waiting(over extent: SIMD2<Float>) -> CGSize? {

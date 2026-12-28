@@ -14,8 +14,8 @@
         "reference": "Bitumen_Poly Haven",
         "width": 19.999996185302734,
         "formed": [
-            { "stage": "material_units", "base": "hexagon_pavers", "turns": 1, "size": [20, 6.6], "joint": [0, 0.02], "depth": 0.004, "cell": "stack", "tolerance": "floor", "edge": "eased" },
-            { "stage": "material_bed", "base": "new_asphalt", "stones": { "film": 0.00003 } },
+            { "stage": "material_units", "base": "hexagon_pavers", "turns": 1, "size": [20, 6.6], "joint": [0, 0.02], "depth": 0.004, "bond": "stack", "tolerance": "floor", "edge": "eased" },
+            { "stage": "material_bed", "base": "new_asphalt", "stones": { "film": 3e-5 } },
             { "stage": "material_application", "base": "masonry_roller" }
         ]
     },
@@ -25,7 +25,7 @@
         "reference": "Weathered Asphalt Shingle Roofing, Warm Grey_11967_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_units", "base": "hexagon_pavers", "turns": 1, "size": [0.5, 0.312], "joint": [0.004, 0], "depth": 0.005, "cell": "running", "lap": [0, 0.02], "tolerance": "machined", "edge": { "base": "chamfered", "corner": 0.05 } },
+            { "stage": "material_units", "base": "hexagon_pavers", "turns": 1, "size": [0.5, 0.312], "joint": [0.004, 0], "depth": 0.005, "bond": "running", "lap": [0, 0.02], "tolerance": "machined", "edge": { "base": "chamfered", "corner": 0.05 } },
             {
                 "stage": "material_mix",
                 "base": "clay_buff",
@@ -68,9 +68,8 @@
                 "size": [0.006, 0.22],
                 "joint": [0.0004, 0],
                 "depth": 0.006,
-                "cell": "third",
-                "scatter": [0.25, 0.45],
-                "tolerance": { "shift": [0.002, 0.03], "size": [0.001, 0], "tilt": [0.15, 0.03], "turn": 0.08, "thickness": 0.004, "wander": 0.0003, "reach": 0.03, "raggedness": 0.5, "drift": 0.02, "span": 0.6 },
+                "bond": { "base": "third", "divisions": { "stretchers": { "scatter": [0.25, 0, 0] } } },
+                "tolerance": { "shift": [0.002, 0.03], "size": [0.001, 0.057], "tilt": [0.15, 0.03], "turn": 0.08, "thickness": 0.004, "wander": 0.0003, "reach": 0.03, "raggedness": 0.5, "drift": 0.02, "span": 0.6 },
                 "edge": { "width": 0.0015, "depth": 0.001, "fullness": 2, "corner": 0.001 },
                 "crown": { "rise": [0.0026, 0], "fullness": 2, "share": 1, "rolls": 1 },
                 "lap": [0, 0.045]
@@ -84,9 +83,9 @@
         "reference": "Mossy Shakes Wood Roofing_10415_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_units", "base": "plank_floor", "size": [0.1, 0.622], "joint": [0.003, 0], "depth": 0.012, "cell": "stack", "lap": [0, 0.03], "scatter": [0.3, 0.01] },
+            { "stage": "material_units", "base": "plank_floor", "size": [0.1, 0.622], "joint": [0.003, 0], "depth": 0.012, "bond": { "base": "stack", "divisions": { "courses": { "scatter": [0, 0.01, 0] }, "stretchers": { "scatter": [0.3, 0, 0] } } }, "lap": [0, 0.03] },
             { "stage": "material_sawing", "base": "rift" },
-            { "stage": "material_log", "base": "oak", "drying": 0.04, "wood": "cedar", "stem": "conifer" },
+            { "stage": "material_log", "base": "cedar", "drying": 0.04 },
             { "stage": "material_tooling", "base": "planed" },
             { "stage": "material_greying", "base": "silver" },
             { "stage": "material_oiling", "base": "hardwax" },
@@ -100,9 +99,9 @@
         "reference": "Weathered Riven Wood Shingle Roofing, Silver Grey_9236_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_units", "base": "cladding", "size": [0.05, 0.227], "joint": [0.002, 0], "depth": 0.008, "cell": "stack", "lap": [0, 0.03], "scatter": [0.35, 0.03] },
+            { "stage": "material_units", "base": "cladding", "size": [0.05, 0.227], "joint": [0.002, 0], "depth": 0.008, "bond": { "base": "stack", "divisions": { "courses": { "scatter": [0, 0.03, 0] }, "stretchers": { "scatter": [0.35, 0, 0] } } }, "lap": [0, 0.03] },
             { "stage": "material_sawing", "base": "plain" },
-            { "stage": "material_log", "wood": "larch", "stem": "conifer", "grain": "straight", "trees": 12 },
+            { "stage": "material_log", "base": "larch" },
             { "stage": "material_tooling", "base": "bandsawn" },
             { "stage": "material_greying", "base": "silver" },
             { "stage": "material_pointing", "base": "cladding_dirt" }

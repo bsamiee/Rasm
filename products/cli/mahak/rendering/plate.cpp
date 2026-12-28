@@ -1,6 +1,7 @@
 #include <algorithm>
 
 #include "graphics/materials/forming.h"
+#include "graphics/materials/loss.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -17,6 +18,17 @@ struct Sample {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+template <typename Event>
+[[gnu::always_inline]] static inline auto worn_by(const Surface_state held, const Event event) -> Surface_state {
+    const auto loss = event.lost(held);
+    const Surface_state left = lowered(held, depth_in(loss));
+    if constexpr (displaces<Event>()) {
+        return event(left, held);
+    } else {
+        return event(left, loss);
+    }
+}
 
 #include "chain.h"
 

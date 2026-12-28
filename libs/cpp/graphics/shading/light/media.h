@@ -218,6 +218,9 @@ struct Two_flux_layer {
     T turned MEANING("Light it turns back on that way");
 };
 
+template <int N>
+struct Free_path;
+
 template <int N = 3>
 struct Medium {
     metal::vec<float, N> absorption;
@@ -230,6 +233,9 @@ struct Medium {
     auto extinction() const -> metal::vec<float, N> { return absorption + scattering; }
 
     auto transmission(const float distance) const -> metal::vec<float, N> { return metal::exp(-extinction() * metal::min(distance, FLT_MAX)); }
+
+    MEANING("Draws how far light goes before it meets matter, by one band picked for the light it carries") auto free_path(const metal::vec<float, N> carried, const float2 random) const
+        -> Free_path<N>;
 
     auto reduced(const float asymmetry) const -> Medium { return {absorption, (1.0F - asymmetry) * scattering, emission}; }
 
@@ -265,6 +271,40 @@ struct Medium {
 
 template <int N, typename... Rest>
 Medium(metal::vec<float, N>, Rest...) -> Medium<N>;
+
+template <int N>
+struct Free_path {
+    Medium<N> medium;
+    metal::vec<float, N> share MEANING("Chance of each band to be the one that gave the distance");
+    float distance MEANING("Way to the next collision, infinite where nothing scatters");
+
+    MEANING("Weight of light that gets this far without a collision, up to the distance drawn") auto passed(const float reach) const -> metal::vec<float, N> {
+        const metal::vec<float, N> kept = medium.transmission(reach);
+        return metal::any(medium.scattering > 0.0F) ? safe_div(kept, metal::vec<float, N>(metal::dot(share, kept))) : kept;
+    }
+
+    MEANING("Weight of light that collides at the distance drawn and scatters on") auto scattered() const -> metal::vec<float, N> {
+        const metal::vec<float, N> kept = medium.transmission(distance);
+        return safe_div(medium.scattering * kept, metal::vec<float, N>(metal::dot(share, medium.extinction() * kept)));
+    }
+};
+
+template <int N>
+inline auto Medium<N>::free_path(const metal::vec<float, N> carried, const float2 random) const -> Free_path<N> {
+    struct Pick {
+        float below;
+        int band;
+    };
+
+    const metal::vec<float, N> weight = metal::abs(carried);
+    const metal::vec<float, N> share = safe_div(weight, metal::vec<float, N>(metal::dot(weight, metal::vec<float, N>(1.0F))), metal::vec<float, N>(1.0F / float(N)));
+    const Pick picked = unrolled<0, N - 1>(Pick{0.0F, 0}, [&](const int band, const Pick held) {
+        const float below = held.below + share[band];
+        return Pick{below, held.band + int(random.x >= below)};
+    });
+    const float rate = extinction()[picked.band];
+    return {*this, share, metal::any(scattering > 0.0F) && rate > 0.0F ? -metal::log(random.y) / rate : INFINITY};
+}
 
 static inline auto extinguishing(const float3 extinction, const float3 albedo) -> Medium<> { return {extinction * (1.0F - albedo), extinction * albedo}; }
 

@@ -20,6 +20,8 @@ use crate::{Document, PdfError, Refusal};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [GROUPS]
+
 pub fn add(document: &Document, groups: impl IntoIterator<Item = Group>) -> Result<(Document, Vec<ObjectId>), PdfError> {
     document.revise(|prior, delta| {
         let root = prior.trailer.get(ROOT)?.as_reference()?;
@@ -77,6 +79,43 @@ where I: IntoIterator<Item: Borrow<(ObjectId, Group)>> {
     }
 }
 
+fn edits(structure: &lopdf::Document, ocgs: &[(ObjectId, Group)], application: Option<&str>) -> Result<impl Iterator<Item = (ObjectId, Object)> + use<>, PdfError> {
+    let updated = ocgs
+        .iter()
+        .map(|(id, group)| {
+            let reference = Object::Reference(*id);
+            let (resolved, object) = structure.dereference(&reference)?;
+            let ocg = definition(structure, object.as_dict()?.clone(), group)?;
+            Ok::<_, lopdf::Error>((resolved.unwrap_or(*id), Object::Dictionary(ocg)))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let root = structure.trailer.get(ROOT)?.as_reference()?;
+    let mut catalog = structure.get_dictionary(root)?.clone();
+    configure(structure, &mut catalog, ocgs, application)?;
+    Ok(updated.into_iter().chain(iter::once((root, Object::Dictionary(catalog)))))
+}
+
+fn definition(structure: &lopdf::Document, mut ocg: Dictionary, group: &Group) -> Result<Dictionary, lopdf::Error> {
+    let subdictionary = |parent: &Dictionary, key: &[u8]| nested(structure, parent, &[key]).map(|found| found.cloned().unwrap_or_default());
+    let mut usage = subdictionary(&ocg, USAGE)?;
+    [(PRINT, PRINT_STATE, group.print), (VIEW, VIEW_STATE, group.view)].into_iter().try_for_each(|(category, key, visibility)| {
+        let state = match visibility {
+            Visibility::Visible => ON,
+            Visibility::Hidden => OFF,
+        };
+        let mut stated = subdictionary(&usage, category)?;
+        stated.set(key, Object::Name(state.to_vec()));
+        usage.set(category, stated);
+        Ok::<_, lopdf::Error>(())
+    })?;
+    ocg.set(NAME, text_string(&group.name));
+    ocg.set(USAGE, usage);
+    Ok(ocg)
+}
+
+// --- [CONFIGURATION]
+
 pub(super) fn save(document: &Document, selected: usize, name: &str, hidden: impl Fn(ObjectId) -> bool) -> Result<Document, PdfError> {
     (!name.trim().is_empty()).ok_or_else(|| pdf_oxide::Error::InvalidOperation("an optional content configuration needs a name".to_owned()))?;
     let prior = document.structure()?;
@@ -124,61 +163,6 @@ pub(super) fn states(config: &mut Dictionary, groups: impl Iterator<Item = Objec
     config.set(OFF, off);
 }
 
-pub(crate) fn bind(structure: &mut lopdf::Document, sheets: &[ObjectId], pages: &[Vec<(Group, usize)>], application: Option<&str>) -> Result<(), PdfError> {
-    let registered = pages.iter().flat_map(|groups| occurrences(groups)).map(|(key, _)| key).collect::<IndexSet<_>>();
-    let ocgs = registered.iter().map(|&(group, _)| structure.try_add_object(dictionary! { TYPE => Object::Name(OCG.to_vec()) }).map(|id| (id, group.clone()))).collect::<Result<Vec<_>, _>>()?;
-    let updates = edits(structure, &ocgs, application)?;
-    structure.objects.extend(updates);
-
-    iter::zip(sheets, pages).filter(|(_, layers)| layers.iter().any(|(_, forms)| *forms > 0)).try_for_each(|(&page, layers)| {
-        let bound = occurrences(layers)
-            .filter(|(_, forms)| *forms > 0)
-            .map(|(key, forms)| {
-                let id = ocgs[registered.get_index_of(&key).ok_or(lopdf::Error::ObjectIdMismatch)?].0;
-                Ok::<_, lopdf::Error>((format!("oc{}", id.0).into_bytes(), id, forms))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let mut pending = bound.iter().flat_map(|(name, _, count)| iter::repeat_n(name, *count));
-        let content = streams::joined(structure, page)?.unwrap_or_default();
-        let figures = resources(structure, page)?.map(|resources| nested(structure, resources, &[XOBJECT])).transpose()?.flatten();
-        let mismatch = || pdf_oxide::Error::InvalidOperation(format!("form placements on page {} {} R disagree with its drawing layers", page.0, page.1));
-        let operations = Content::decode_iter(&content)
-            .map(|operation| {
-                let operation = operation?;
-                let label = form_invocation(structure, figures, &operation)?.then(|| pending.next().ok_or_else(mismatch)).transpose()?;
-                Ok::<_, PdfError>(match label {
-                    Some(name) => Either::Left([Operation::new("BDC", vec![Object::Name(OC.to_vec()), Object::Name(name.clone())]), operation, Operation::new("EMC", Vec::new())].into_iter()),
-                    None => Either::Right(iter::once(operation)),
-                })
-            })
-            .process_results(|operations| operations.flatten().collect::<Vec<_>>())?;
-        pending.next().is_none().ok_or_else(mismatch)?;
-        structure.change_page_content(page, Content { operations }.encode()?)?;
-        let properties = structure.get_or_create_resources(page)?.as_dict_mut()?.as_hashmap_mut().entry(PROPERTIES.to_vec()).or_insert_with(|| Object::Dictionary(Dictionary::new())).as_dict_mut()?;
-        properties.as_hashmap_mut().extend(bound.into_iter().map(|(name, id, _)| (name, Object::Reference(id))));
-        Ok(())
-    })
-}
-
-fn form_invocation(structure: &lopdf::Document, figures: Option<&Dictionary>, operation: &Operation) -> Result<bool, lopdf::Error> {
-    match &operation.operands {
-        deref!([Object::Name(resource)]) if operation.operator == "Do" => {
-            let form = figures.ok_or(lopdf::Error::ObjectIdMismatch)?.get_deref(resource, structure)?.as_stream()?;
-            Ok(form.dict.get_deref(SUBTYPE, structure)?.as_name()? == FORM)
-        }
-        _ => Ok(false),
-    }
-}
-
-fn occurrences(groups: &[(Group, usize)]) -> impl Iterator<Item = ((&Group, usize), usize)> {
-    let mut counts = HashMap::new();
-    groups.iter().map(move |(group, forms)| {
-        let seen = counts.entry(group).or_insert(0_usize);
-        *seen += 1;
-        ((group, *seen), *forms)
-    })
-}
-
 pub(super) fn configuration_policy(structure: &lopdf::Document, split: Option<&Group>) -> Result<(bool, bool), PdfError> {
     let (permitted, named) = conformance::declared(structure)?.try_fold((true, false), |(permitted, named), standard| {
         Ok::<_, PdfError>(match standard? {
@@ -188,41 +172,6 @@ pub(super) fn configuration_policy(structure: &lopdf::Document, split: Option<&G
         })
     })?;
     split.filter(|_| !permitted).map_or(Ok((permitted, named)), |group| Err(PdfError::Named { name: group.name.clone(), refusal: Refusal::Usage }))
-}
-
-fn definition(structure: &lopdf::Document, mut ocg: Dictionary, group: &Group) -> Result<Dictionary, lopdf::Error> {
-    let subdictionary = |parent: &Dictionary, key: &[u8]| nested(structure, parent, &[key]).map(|found| found.cloned().unwrap_or_default());
-    let mut usage = subdictionary(&ocg, USAGE)?;
-    [(PRINT, PRINT_STATE, group.print), (VIEW, VIEW_STATE, group.view)].into_iter().try_for_each(|(category, key, visibility)| {
-        let state = match visibility {
-            Visibility::Visible => ON,
-            Visibility::Hidden => OFF,
-        };
-        let mut stated = subdictionary(&usage, category)?;
-        stated.set(key, Object::Name(state.to_vec()));
-        usage.set(category, stated);
-        Ok::<_, lopdf::Error>(())
-    })?;
-    ocg.set(NAME, text_string(&group.name));
-    ocg.set(USAGE, usage);
-    Ok(ocg)
-}
-
-fn edits(structure: &lopdf::Document, ocgs: &[(ObjectId, Group)], application: Option<&str>) -> Result<impl Iterator<Item = (ObjectId, Object)> + use<>, PdfError> {
-    let updated = ocgs
-        .iter()
-        .map(|(id, group)| {
-            let reference = Object::Reference(*id);
-            let (resolved, object) = structure.dereference(&reference)?;
-            let ocg = definition(structure, object.as_dict()?.clone(), group)?;
-            Ok::<_, lopdf::Error>((resolved.unwrap_or(*id), Object::Dictionary(ocg)))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-
-    let root = structure.trailer.get(ROOT)?.as_reference()?;
-    let mut catalog = structure.get_dictionary(root)?.clone();
-    configure(structure, &mut catalog, ocgs, application)?;
-    Ok(updated.into_iter().chain(iter::once((root, Object::Dictionary(catalog)))))
 }
 
 fn configure(structure: &lopdf::Document, catalog: &mut Dictionary, ocgs: &[(ObjectId, Group)], application: Option<&str>) -> Result<(), PdfError> {
@@ -297,4 +246,61 @@ fn unaffected(structure: &lopdf::Document, usage: &Dictionary, registered: &Inde
         }
         _ => Ok(vec![Object::Dictionary(usage)]),
     }
+}
+
+// --- [PAGE_CONTENT]
+
+pub(crate) fn bind(structure: &mut lopdf::Document, sheets: &[ObjectId], pages: &[Vec<(Group, usize)>], application: Option<&str>) -> Result<(), PdfError> {
+    let registered = pages.iter().flat_map(|groups| occurrences(groups)).map(|(key, _)| key).collect::<IndexSet<_>>();
+    let ocgs = registered.iter().map(|&(group, _)| structure.try_add_object(dictionary! { TYPE => Object::Name(OCG.to_vec()) }).map(|id| (id, group.clone()))).collect::<Result<Vec<_>, _>>()?;
+    let updates = edits(structure, &ocgs, application)?;
+    structure.objects.extend(updates);
+
+    iter::zip(sheets, pages).filter(|(_, layers)| layers.iter().any(|(_, forms)| *forms > 0)).try_for_each(|(&page, layers)| {
+        let bound = occurrences(layers)
+            .filter(|(_, forms)| *forms > 0)
+            .map(|(key, forms)| {
+                let id = ocgs[registered.get_index_of(&key).ok_or(lopdf::Error::ObjectIdMismatch)?].0;
+                Ok::<_, lopdf::Error>((format!("oc{}", id.0).into_bytes(), id, forms))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut pending = bound.iter().flat_map(|(name, _, count)| iter::repeat_n(name, *count));
+        let content = streams::joined(structure, page)?.unwrap_or_default();
+        let figures = resources(structure, page)?.map(|resources| nested(structure, resources, &[XOBJECT])).transpose()?.flatten();
+        let mismatch = || pdf_oxide::Error::InvalidOperation(format!("form placements on page {} {} R disagree with its drawing layers", page.0, page.1));
+        let operations = Content::decode_iter(&content)
+            .map(|operation| {
+                let operation = operation?;
+                let label = form_invocation(structure, figures, &operation)?.then(|| pending.next().ok_or_else(mismatch)).transpose()?;
+                Ok::<_, PdfError>(match label {
+                    Some(name) => Either::Left([Operation::new("BDC", vec![Object::Name(OC.to_vec()), Object::Name(name.clone())]), operation, Operation::new("EMC", Vec::new())].into_iter()),
+                    None => Either::Right(iter::once(operation)),
+                })
+            })
+            .process_results(|operations| operations.flatten().collect::<Vec<_>>())?;
+        pending.next().is_none().ok_or_else(mismatch)?;
+        structure.change_page_content(page, Content { operations }.encode()?)?;
+        let properties = structure.get_or_create_resources(page)?.as_dict_mut()?.as_hashmap_mut().entry(PROPERTIES.to_vec()).or_insert_with(|| Object::Dictionary(Dictionary::new())).as_dict_mut()?;
+        properties.as_hashmap_mut().extend(bound.into_iter().map(|(name, id, _)| (name, Object::Reference(id))));
+        Ok(())
+    })
+}
+
+fn form_invocation(structure: &lopdf::Document, figures: Option<&Dictionary>, operation: &Operation) -> Result<bool, lopdf::Error> {
+    match &operation.operands {
+        deref!([Object::Name(resource)]) if operation.operator == "Do" => {
+            let form = figures.ok_or(lopdf::Error::ObjectIdMismatch)?.get_deref(resource, structure)?.as_stream()?;
+            Ok(form.dict.get_deref(SUBTYPE, structure)?.as_name()? == FORM)
+        }
+        _ => Ok(false),
+    }
+}
+
+fn occurrences(groups: &[(Group, usize)]) -> impl Iterator<Item = ((&Group, usize), usize)> {
+    let mut counts = HashMap::new();
+    groups.iter().map(move |(group, forms)| {
+        let seen = counts.entry(group).or_insert(0_usize);
+        *seen += 1;
+        ((group, *seen), *forms)
+    })
 }

@@ -1,7 +1,7 @@
 import { constants } from 'node:fs';
 import { posix } from 'node:path';
 import type { SshReader } from '@peculiar/ssh';
-import { Array, ByteSize, Bytes, Cause, Context, DateTime, Deferred, type Duration, Effect, Fiber, FileSystem, Function, Iterable, Option, Order, PlatformError, Predicate, Queue, Record, Ref, type Scope, Semaphore, Sink, Stream, Struct, SynchronizedRef } from 'effect';
+import { Array, ByteSize, Bytes, Cause, Chunk, Context, DateTime, Deferred, type Duration, Effect, FileSystem, Function, Iterable, Option, Order, PlatformError, Predicate, Record, Ref, type Scope, Semaphore, Sink, Stream, Struct, SynchronizedRef } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { SshError } from '#/errors';
 import type { openChannel } from '#/open-channel';
@@ -14,7 +14,7 @@ const PROTOCOL_VERSION = 3;
 const MAX_PACKET_LENGTH = 4 * 1024 * 1024;
 const PACKET = { init: 1, open: 3, close: 4, read: 5, write: 6, lstat: 7, fstat: 8, setstat: 9, fsetstat: 10, opendir: 11, readdir: 12, remove: 13, mkdir: 14, rmdir: 15, realpath: 16, stat: 17, rename: 18, readlink: 19, symlink: 20, extended: 200 } as const;
 const ANSWER = { version: 2, status: 101, handle: 102, data: 103, name: 104, attrs: 105, extended: 201 } as const;
-const STATUS = { ok: 0, eof: 1, failure: 4, unsupported: 8 } as const;
+const STATUS = { ok: 0, eof: 1, unsupported: 8 } as const;
 const ATTRIBUTE = { size: 0x01, owner: 0x02, permissions: 0x04, times: 0x08, extended: 0x80_00_00_00 } as const;
 const PFLAG = { read: 0x01, write: 0x02, append: 0x04, create: 0x08, truncate: 0x10, exclusive: 0x20 } as const;
 const openFlags = {
@@ -52,18 +52,15 @@ class Sftp extends Context.Service<Sftp>()('@rasm/ssh/sftp', {
 
         // --- [REQUESTS]
 
+        const sends = yield* Effect.scope;
         const pending = new Map<number, Deferred.Deferred<Uint8Array, SshError>>();
         const closeFailure = Deferred.makeUnsafe<never, SshError>();
-        const ids = yield* Ref.make(0);
+        const ids = Ref.makeUnsafe(0);
         const requests = channel.window.size / channel.window.packet;
         const requestPermits = Semaphore.makeUnsafe(requests);
-        const end = (error: SshError) =>
-            Effect.andThen(
-                Deferred.fail(closeFailure, error),
-                Effect.suspend(() => Effect.forEach([...pending.values()], Deferred.fail(error), { discard: true })),
-            );
+        const end = (error: SshError) => Effect.andThen(Deferred.fail(closeFailure, error), () => Effect.forEach(pending.values(), Deferred.fail(error), { discard: true }));
         const request = Effect.fnUntraced(
-            function* (type: number, fields: Fields, data?: Uint8Array) {
+            function* <A>(kind: number, fields: Fields, [expected, read]: Answer<A>, data?: Uint8Array): Effect.fn.Return<A, SshError, Scope.Scope> {
                 const id = yield* Ref.getAndUpdate(ids, (lastId) => (lastId + 1) >>> 0);
                 const reply = Deferred.makeUnsafe<Uint8Array, SshError>();
                 yield* Effect.acquireRelease(
@@ -71,29 +68,22 @@ class Sftp extends Context.Service<Sftp>()('@rasm/ssh/sftp', {
                     () => Effect.sync(() => pending.delete(id)),
                 );
                 yield* Deferred.isDoneUnsafe(closeFailure) ? Deferred.await(closeFailure) : Effect.void;
-                const body = Wire.pack([{ raw: Uint8Array.of(type) }, id, ...fields, ...(data === undefined ? [] : [data.length])]);
-                yield* channel.send(data === undefined ? [Wire.pack([body])] : [Wire.pack([body.length + data.length, { raw: body }]), data]).pipe(Effect.catch(end), Effect.forkDetach);
-                return yield* Deferred.await(reply);
+                const body = Wire.pack([{ raw: Uint8Array.of(kind) }, id, ...fields, ...(data === undefined ? [] : [data.length])]);
+                yield* channel.send(data === undefined ? [Wire.pack([body])] : [Wire.pack([body.length + data.length, { raw: body }]), data]).pipe(Effect.catch(end), Effect.forkIn(sends, { startImmediately: true }));
+                const frame = yield* Deferred.await(reply);
+                return yield* wire
+                    .read(frame, (reader) => {
+                        const received = reader.readUint8();
+                        reader.readUint32();
+                        const code = received === ANSWER.status ? reader.readUint32() : STATUS.ok;
+                        const failure = () => (received === ANSWER.status ? SshError.of({ _tag: 'Sftp', code, detail: reader.remaining() > 0 ? reader.readString() : '' }, name) : SshError.of({ _tag: 'Protocol', detail: `expected sftp message ${expected}, got ${received}` }, name));
+                        return received === expected && code === STATUS.ok ? Effect.succeed(read(reader)) : failure();
+                    })
+                    .pipe(Effect.flatten);
             },
             Effect.scoped,
             requestPermits.withPermit,
         );
-        const readAnswer = <A>(frame: Uint8Array, [expected, read]: Answer<A>) =>
-            wire
-                .read(frame, (reader) => {
-                    const type = reader.readUint8();
-                    reader.readUint32();
-                    const replies: Readonly<Record<number, () => Effect.Effect<A, SshError>>> = {
-                        [expected]: () => Effect.succeed(read(reader)),
-                        [ANSWER.status]: () => {
-                            const code = reader.readUint32();
-                            const detail = reader.remaining() > 0 ? reader.readString() : '';
-                            return code === STATUS.ok && expected === ANSWER.status ? Effect.succeed(read(reader)) : SshError.of({ _tag: 'Sftp', code, detail }, name);
-                        },
-                    };
-                    return replies[type]?.() ?? SshError.of({ _tag: 'Protocol', detail: `expected sftp message ${expected}, got ${type}` }, name);
-                })
-                .pipe(Effect.flatten);
 
         yield* channel.send([Wire.pack([[{ raw: Uint8Array.of(PACKET.init) }, PROTOCOL_VERSION]])]);
         const [greeting, rest] = yield* wire.next(new Uint8Array()).pipe(Effect.timeout(timeout), Effect.catchTag('TimeoutError', SshError.from({ _tag: 'Disconnected', detail: 'timed out during sftp handshake' }, name)));
@@ -110,7 +100,10 @@ class Sftp extends Context.Service<Sftp>()('@rasm/ssh/sftp', {
                         reader.readUint8();
                         return reader.readUint32();
                     }),
-                    (id) => Effect.sync(() => pending.get(id)).pipe(Effect.flatMap((reply) => (reply === undefined ? Effect.void : Deferred.succeed(reply, frame)))),
+                    (id) => {
+                        const reply = pending.get(id);
+                        return reply === undefined ? Effect.void : Deferred.succeed(reply, frame);
+                    },
                 ),
             ),
             Effect.catch(end),
@@ -121,18 +114,13 @@ class Sftp extends Context.Service<Sftp>()('@rasm/ssh/sftp', {
         const bindOperation = (method: string, pathOrDescriptor?: string) => {
             const toSystemError = (tag: PlatformError.SystemErrorTag, description?: string) => PlatformError.systemError({ _tag: tag, module: 'FileSystem', method, pathOrDescriptor, description });
             const mapPlatformError = Effect.mapError((error: SshError) => error.toPlatformError({ module: 'FileSystem', method, pathOrDescriptor }));
-            const ask = <A>(kind: number, fields: Fields, answer: Answer<A>, data?: Uint8Array) =>
-                request(kind, fields, data).pipe(
-                    Effect.flatMap((frame) => readAnswer(frame, answer)),
-                    mapPlatformError,
-                );
+            const ask = <A>(kind: number, fields: Fields, answer: Answer<A>, data?: Uint8Array) => mapPlatformError(request(kind, fields, answer, data));
             return {
                 failed: toSystemError,
                 refuse: (description: string) => PlatformError.badArgument({ module: 'FileSystem', method, description }),
                 ask,
                 askUntilEof: <A>(kind: number, fields: Fields, answer: Answer<A>) =>
-                    request(kind, fields).pipe(
-                        Effect.flatMap((frame) => readAnswer(frame, answer)),
+                    request(kind, fields, answer).pipe(
                         Effect.asSome,
                         Effect.catchReason('SshError', 'Sftp', ({ code }, error) => (code === STATUS.eof ? Effect.succeed(Option.none<A>()) : error)),
                         mapPlatformError,
@@ -145,74 +133,91 @@ class Sftp extends Context.Service<Sftp>()('@rasm/ssh/sftp', {
             };
         };
 
-        const serverLimits = extensions['limits@openssh.com'] === '1' ? yield* readAnswer(yield* request(PACKET.extended, ['limits@openssh.com']), answers.limits) : { maxPacketLength: 0, maxReadLength: 0, maxWriteLength: 0, maxOpenHandles: 0 };
-        const limit = (value: number, unstated: number) => (value > 0 ? value : unstated);
-        const payloadLimit = (value: number) => Math.min(limit(value, channel.window.packet), MAX_PACKET_LENGTH - 1024);
-        const limits = { maxPacketLength: limit(serverLimits.maxPacketLength, 256 * 1024), maxReadLength: payloadLimit(serverLimits.maxReadLength), maxWriteLength: payloadLimit(serverLimits.maxWriteLength), maxOpenHandles: limit(serverLimits.maxOpenHandles, requests) };
+        const defaults = { maxPacketLength: 256 * 1024, maxReadLength: channel.window.packet, maxWriteLength: channel.window.packet, maxOpenHandles: requests };
+        const serverLimits = extensions['limits@openssh.com'] === '1' ? yield* request(PACKET.extended, ['limits@openssh.com'], [ANSWER.extended, (reader) => Record.map(defaults, () => Number(reader.readUint64()))]) : defaults;
+        const payloadLimit = (value: number) => Math.min(value, MAX_PACKET_LENGTH - 1024);
+        const limits = Struct.evolve(
+            Record.map(serverLimits, (value, key) => value || defaults[key]),
+            { maxReadLength: payloadLimit, maxWriteLength: payloadLimit },
+        );
         const handlePermits = Semaphore.makeUnsafe(limits.maxOpenHandles);
 
         // --- [HANDLES]
 
-        const acquire = (method: string, path: string, flags: number, mode?: number) => {
+        const acquire = (method: string, path: string, flags?: number, mode?: number) => {
             const { ask, explainFailure } = bindOperation(method, path);
-            const openHandle = ask(PACKET.open, [path, flags, ...attributes({ mode })], answers.handle);
-            return Effect.acquireRelease((flags & PFLAG.exclusive) === 0 ? openHandle : openHandle.pipe(explainFailure('AlreadyExists', isPresent(path))), (handle) => Effect.ignore(ask(PACKET.close, [handle], answers.status)));
+            const openHandle = flags === undefined ? ask(PACKET.opendir, [path], answers.handle) : ask(PACKET.open, [path, flags, ...attributes({ mode })], answers.handle);
+            const opened = flags !== undefined && (flags & PFLAG.exclusive) !== 0 ? openHandle.pipe(explainFailure('AlreadyExists', isPresent(path))) : openHandle;
+            return Effect.acquireRelease(
+                Effect.flatMap(opened, (handle) => Effect.map(Effect.cached(ask(PACKET.close, [handle], answers.status)), (close) => ({ handle, close }))),
+                ({ close }) => Effect.ignore(close),
+            );
         };
         const open = (method: string, path: string, flag: FileSystem.OpenFlag, mode?: number) => Effect.andThen(Semaphore.takeScoped(handlePermits, 1), acquire(method, path, openFlags[flag], mode));
-        const readAt = (path: string, handle: Uint8Array, position: bigint, length: number) => bindOperation('read', path).askUntilEof(PACKET.read, [handle, position, Math.min(length, limits.maxReadLength)], answers.data);
-        const readFully = (path: string, handle: Uint8Array, position: bigint, length: number): Effect.Effect<Uint8Array, PlatformError.PlatformError> =>
-            Effect.flatMap(
-                readAt(path, handle, position, length),
-                Option.match({ onNone: () => Effect.succeed(new Uint8Array()), onSome: (bytes) => (bytes.length >= length ? Effect.succeed(bytes) : Effect.map(readFully(path, handle, position + BigInt(bytes.length), length - bytes.length), (more) => (more.length === 0 ? bytes : Bytes.concat([bytes, more])))) }),
+        const readAt = (path: string, handle: Uint8Array, position: bigint, length: number) => {
+            const { askUntilEof, failed } = bindOperation('read', path);
+            const size = Math.min(length, limits.maxReadLength);
+            return askUntilEof(PACKET.read, [handle, position, size], answers.data).pipe(
+                Effect.filterOrFail(
+                    (chunk) => !Option.exists(chunk, (bytes) => bytes.length === 0 || bytes.length > size),
+                    () => failed('InvalidData'),
+                ),
             );
-        const writeAt = (path: string, handle: Uint8Array, position: bigint, bytes: Uint8Array) => bindOperation('write', path).ask(PACKET.write, [handle, position], answers.status, bytes);
-        const inFlight = (size: number) => Math.max(1, Math.ceil(channel.window.size / size));
+        };
+        const readFully = (path: string, handle: Uint8Array, position: bigint, length: number, parts = Chunk.empty<Uint8Array>()): Effect.Effect<Uint8Array, PlatformError.PlatformError> =>
+            Effect.flatMap(readAt(path, handle, position, length), (part) => {
+                const bytes = Option.getOrElse(part, () => new Uint8Array());
+                return bytes.length > 0 && bytes.length < length ? readFully(path, handle, position + BigInt(bytes.length), length - bytes.length, Chunk.append(parts, bytes)) : Effect.succeed(Chunk.isEmpty(parts) ? bytes : Bytes.concat([...parts, bytes]));
+            });
+        const inFlight = (size: number) => Math.min(requests, Math.ceil(channel.window.size / size));
         const isAppend = (flag: FileSystem.OpenFlag) => (openFlags[flag] & PFLAG.append) !== 0;
-        const lengthOf = (path: string, handle: Uint8Array) => Effect.map(bindOperation('stat', path).ask(PACKET.fstat, [handle], answers.attributes), ({ size }) => ByteSize.toBigInt(size));
-        const write = (path: string, handle: Uint8Array, position: bigint, bytes: Uint8Array, concurrency = inFlight(limits.maxWriteLength)) => Effect.forEach(splitWrite(position, bytes), ([from, piece]) => writeAt(path, handle, from, piece), { concurrency, discard: true });
-        const splitWrite = (position: bigint, bytes: Uint8Array) => Iterable.map(spans(position, bytes.length, limits.maxWriteLength), ([from, size]) => [from, bytes.subarray(Number(from - position), Number(from - position) + size)] as const);
+        const truncate = (path: string, handle: Uint8Array, size: bigint) => bindOperation('truncate', path).ask(PACKET.fsetstat, [handle, ...attributes({ size })], answers.status);
+        const write = (path: string, handle: Uint8Array, start = 0n, append = false) => {
+            const { ask } = bindOperation('write', path);
+            return Sink.make<Uint8Array>()(
+                Stream.mapAccum(
+                    () => start,
+                    (position, bytes: Uint8Array) => {
+                        const size = BigInt(bytes.length);
+                        const parts = Iterable.map(spans(0n, limits.maxWriteLength, size), ([offset, length]) => [position + offset, bytes.subarray(Number(offset), Number(offset) + length)] as const);
+                        return [position + size, [parts]];
+                    },
+                ),
+                Stream.flattenIterable,
+                Stream.mapEffect(([position, bytes]) => Effect.as(ask(PACKET.write, [handle, position], answers.status, bytes), BigInt(bytes.length)), { concurrency: append ? 1 : inFlight(limits.maxWriteLength), unordered: true }),
+                Stream.runFold(
+                    () => start,
+                    (position, length) => position + length,
+                ),
+            );
+        };
 
+        const readChunks = (path: string, handle: Uint8Array, start: bigint, size: number, total?: bigint) =>
+            Stream.fromIterable(spans(start, size, total)).pipe(
+                Stream.mapEffect(([position, length]) => readFully(path, handle, position, length), { concurrency: inFlight(size) }),
+                Stream.takeUntil((bytes) => bytes.length < size),
+                Stream.filter((bytes) => bytes.length > 0),
+            );
         const stream: FileSystem.FileSystem['stream'] = (path, options) =>
-            Effect.gen(function* () {
-                const size = Math.min(options?.chunkSize ?? limits.maxReadLength, limits.maxReadLength);
-                const start = options?.offset === undefined ? 0n : ByteSize.toBigInt(ByteSize.fromInputUnsafe(options.offset));
-                const total = options?.bytesToRead === undefined ? Infinity : Number(ByteSize.fromInputUnsafe(options.bytesToRead));
-                yield* Number.isInteger(size) && size > 0 ? Effect.void : bindOperation('stream', path).refuse(`invalid chunk size: ${size}`);
-                const handle = yield* open('stream', path, 'r');
-                return Stream.fromIterable(spans(start, total, size)).pipe(
-                    Stream.mapEffect(([position, length]) => readFully(path, handle, position, length), { concurrency: inFlight(size) }),
-                    Stream.takeUntil(({ length }) => length < size),
-                    Stream.filter(({ length }) => length > 0),
-                );
-            }).pipe(Stream.unwrap);
+            Stream.unwrap(
+                Effect.gen(function* () {
+                    const size = Math.min(options?.chunkSize ?? limits.maxReadLength, limits.maxReadLength);
+                    const start = options?.offset === undefined ? 0n : ByteSize.fromInputUnsafe(options.offset);
+                    const total = options?.bytesToRead === undefined ? undefined : ByteSize.fromInputUnsafe(options.bytesToRead);
+                    yield* Number.isInteger(size) && size > 0 ? Effect.void : bindOperation('stream', path).refuse(`invalid chunk size: ${size}`);
+                    const { handle } = yield* open('stream', path, 'r');
+                    return readChunks(path, handle, start, size, total);
+                }),
+            );
 
         const sink: FileSystem.FileSystem['sink'] = Effect.fnUntraced(function* (path, { flag = 'w', mode } = {}) {
-            const handle = yield* open('sink', path, flag, mode);
-            const start = isAppend(flag) ? yield* lengthOf(path, handle) : 0n;
-            const queue = yield* Queue.bounded<readonly [position: bigint, bytes: Uint8Array], Cause.Done>(1);
-            const writeFiber = yield* Stream.fromQueue(queue).pipe(
-                Stream.mapEffect(([position, bytes]) => writeAt(path, handle, position, bytes), { concurrency: isAppend(flag) ? 1 : inFlight(limits.maxWriteLength), unordered: true }),
-                Stream.runDrain,
-                Effect.ensuring(Queue.shutdown(queue)),
-                Effect.forkScoped,
-            );
-            return Sink.fold(
-                () => start,
-                Function.constTrue,
-                (position, bytes: Uint8Array) =>
-                    Effect.as(
-                        Effect.forEach(splitWrite(position, bytes), (piece) => Effect.flatMap(Queue.offer(queue, piece), (isTaken) => (isTaken ? Effect.void : Fiber.join(writeFiber))), { discard: true }),
-                        position + BigInt(bytes.length),
-                    ),
-            ).pipe(
-                Sink.ignoreLeftover,
-                Sink.mapEffect(() => Effect.andThen(Queue.end(queue), Fiber.join(writeFiber))),
-            );
+            const { handle, close } = yield* open('sink', path, flag, mode);
+            return Sink.mapEffect(write(path, handle, 0n, isAppend(flag)), () => close);
         }, Sink.unwrap);
 
         const openFile = Effect.fnUntraced(function* (path: string, { flag = 'r', mode, noFollow = false }: NonNullable<Parameters<FileSystem.FileSystem['open']>[1]> = {}): Effect.fn.Return<FileSystem.File, PlatformError.PlatformError, Scope.Scope> {
             yield* noFollow ? bindOperation('open', path).refuse('SFTP does not support noFollow') : Effect.void;
-            const handle = yield* open('open', path, flag, mode);
+            const { handle } = yield* open('open', path, flag, mode);
             const append = isAppend(flag);
             const cursor = SynchronizedRef.makeUnsafe(0n);
             const readAlloc: FileSystem.File['readAlloc'] = (size, { position } = {}) => {
@@ -221,15 +226,13 @@ class Sftp extends Context.Service<Sftp>()('@rasm/ssh/sftp', {
                 const read = position === undefined ? SynchronizedRef.modifyEffect(cursor, (start) => Effect.map(from(start), (bytes) => [bytes, start + BigInt(Option.match(bytes, { onNone: () => 0, onSome: Struct.get('length') }))] as const)) : from(position);
                 return isValid ? read : bindOperation('readAlloc', path).refuse(`invalid read of ${size} bytes at ${position ?? 'the cursor'}`);
             };
-            const writeAll: FileSystem.File['writeAll'] = (bytes) =>
-                SynchronizedRef.updateEffect(cursor, (start) => Effect.flatMap(append ? lengthOf(path, handle) : Effect.succeed(start), (position) => Effect.as(write(path, handle, position, bytes, append ? 1 : undefined), append ? start : position + BigInt(bytes.length))));
+            const writeAll: FileSystem.File['writeAll'] = (bytes) => SynchronizedRef.updateEffect(cursor, (start) => Effect.map(Stream.run(Stream.succeed(bytes), write(path, handle, start, append)), (position) => (append ? start : position)));
             return {
                 [FileSystem.FileTypeId]: FileSystem.FileTypeId,
                 stat: bindOperation('stat', path).ask(PACKET.fstat, [handle], answers.attributes),
                 sync: bindOperation('sync', path).extended('fsync@openssh.com', [handle], answers.status),
                 seek: (offset, from) => SynchronizedRef.updateAndGetEffect(cursor, (current) => Effect.filterOrFail(Effect.succeed({ start: 0n, current }[from] + offset), Order.isGreaterThanOrEqualTo(Order.BigInt)(0n), () => bindOperation('seek', path).refuse('cannot seek before the start of the file'))),
-                truncate: (length = 0) =>
-                    Effect.flatMap(toLength('truncate', path, length), (size) => SynchronizedRef.updateEffect(cursor, (current) => Effect.as(bindOperation('truncate', path).ask(PACKET.fsetstat, [handle, ...attributes({ size })], answers.status), append ? current : Order.min(Order.BigInt)(current, size)))),
+                truncate: (length = 0) => Effect.flatMap(toLength('truncate', path, length), (size) => SynchronizedRef.updateEffect(cursor, (current) => Effect.as(truncate(path, handle, size), append ? current : Order.min(Order.BigInt)(current, size)))),
                 readAlloc,
                 read: (buffer, options) =>
                     Effect.map(
@@ -263,11 +266,14 @@ class Sftp extends Context.Service<Sftp>()('@rasm/ssh/sftp', {
             );
 
         const readEntries = Effect.fnUntraced(function* (method: string, path: string) {
-            const { ask, askUntilEof } = bindOperation(method, path);
+            const { askUntilEof } = bindOperation(method, path);
             yield* Semaphore.takeScoped(handlePermits, 1);
-            const handle = yield* Effect.acquireRelease(ask(PACKET.opendir, [path], answers.handle), (directoryHandle) => Effect.ignore(ask(PACKET.close, [directoryHandle], answers.status)));
-            const entryBatches = yield* Stream.runCollect(Stream.unfold(undefined, () => Effect.map(askUntilEof(PACKET.readdir, [handle], answers.entries), Option.match({ onNone: () => undefined, onSome: (batch) => [batch, undefined] as const }))));
-            return entryBatches.flat().filter(({ name: entry }) => entry !== '.' && entry !== '..');
+            const { handle } = yield* acquire(method, path);
+            const next = askUntilEof(PACKET.readdir, [handle], answers.entries);
+            return yield* Stream.paginate(handle, () => Effect.map(next, (batch) => [Option.getOrElse(batch, () => []), Option.as(batch, handle)] as const)).pipe(
+                Stream.filter(({ name: entry }) => entry !== '.' && entry !== '..'),
+                Stream.runCollect,
+            );
         }, Effect.scoped);
         const listNames = (path: string, recursive: boolean): Effect.Effect<string[], PlatformError.PlatformError> =>
             readEntries('readDirectory', path).pipe(
@@ -310,16 +316,24 @@ class Sftp extends Context.Service<Sftp>()('@rasm/ssh/sftp', {
             yield* readable || writable ? (isDirectory(info) ? folder : file).pipe(Effect.asVoid, Effect.scoped) : Effect.void;
         });
         const copyFile = Effect.fnUntraced(function* (from: string, to: string) {
-            const [{ type: kind, mode, size }, source, target] = yield* Effect.all([stat(from), realPath(from), Effect.option(realPath(to))]);
-            yield* kind === 'File' ? Effect.void : bindOperation('copyFile', from).refuse(`cannot copy ${kind}: ${from}`);
+            const { ask, extended, failed, refuse } = bindOperation('copyFile', from);
+            const target = Effect.catchReason(Effect.all({ path: realPath(to), info: stat(to) }, { concurrency: 'unbounded' }), 'PlatformError', 'NotFound', () => Effect.undefined);
+            const [{ info, size }, source, destination] = yield* Effect.all([ask(PACKET.stat, [from], answers.details), realPath(from), target], { concurrency: 'unbounded' });
+            yield* info.type === 'File' ? Effect.void : refuse(`cannot copy ${info.type}: ${from}`);
             const copyContents = Effect.gen(function* () {
-                yield* Semaphore.takeScoped(handlePermits, 2);
-                const [sourceHandle, targetHandle] = yield* Effect.all([acquire('copyFile', from, openFlags.r), acquire('copyFile', to, openFlags.w, mode === 0 ? undefined : mode & 0o777)]);
-                const copyByStream = Effect.forEach(spans(0n, Number(size), limits.maxReadLength), ([position, length]) => Effect.flatMap(readFully(from, sourceHandle, position, length), (bytes) => write(to, targetHandle, position, bytes)), { concurrency: inFlight(limits.maxReadLength), discard: true });
-                yield* extensions['copy-data'] === '1' ? bindOperation('copyFile', from).ask(PACKET.extended, ['copy-data', sourceHandle, 0n, 0n, targetHandle, 0n], answers.status) : copyByStream;
-            }).pipe(Effect.scoped);
-            yield* Option.contains(target, source) ? Effect.void : copyContents;
-        });
+                yield* limits.maxOpenHandles < 2 ? failed('Busy') : Semaphore.takeScoped(handlePermits, 2);
+                const input = yield* acquire('copyFile', from, PFLAG.read);
+                const output = yield* acquire('copyFile', to, PFLAG.write | PFLAG.create, info.mode & 0o777);
+                const copyChunks = () => Stream.run(readChunks(from, input.handle, 0n, limits.maxReadLength, size), write(to, output.handle));
+                const copied = yield* size === undefined || size === 0n || extensions['copy-data'] !== '1' ? copyChunks() : extended('copy-data', [input.handle, 0n, size, output.handle, 0n], answers.status).pipe(Effect.as(size), Effect.catchReasons('PlatformError', { Unknown: copyChunks, BadArgument: copyChunks }));
+                const written = yield* bindOperation('stat', to).ask(PACKET.fstat, [output.handle], answers.details);
+                yield* (size !== undefined && copied < size) || (written.size !== undefined && written.size < copied) ? failed('UnexpectedEof') : Effect.void;
+                yield* written.size === copied ? Effect.void : truncate(to, output.handle, copied);
+                yield* output.close;
+            });
+            yield* destination !== undefined && destination.info.type !== 'File' ? refuse(`cannot write a file to ${destination.info.type}: ${to}`) : Effect.void;
+            yield* destination?.path === source ? Effect.void : copyContents;
+        }, Effect.scoped);
 
         const temporaryPath = ({ directory = '/tmp', prefix = '', suffix = '' }: { readonly directory?: string | undefined; readonly prefix?: string | undefined; readonly suffix?: string | undefined } = {}) =>
             Effect.serviceOption(SecureRandom.SecureRandom).pipe(
@@ -401,11 +415,11 @@ const attributes = ({ size, uid, gid, mode, times }: { readonly size?: bigint | 
 
 const readCounted = <A>(reader: SshReader, read: () => A) => globalThis.Array.from({ length: reader.readUint32() }, read);
 
-const readAttributes = (reader: SshReader): FileSystem.File.Info => {
+const readAttributes = (reader: SshReader) => {
     const mask = reader.readUint32();
     const group = <A>(flag: number, read: () => A) => ((mask & flag) === 0 ? Option.none<A>() : Option.some(read()));
     const pair = <A>(read: () => A) => [read(), read()] as const;
-    const size = group(ATTRIBUTE.size, () => reader.readUint64());
+    const size = Option.getOrUndefined(group(ATTRIBUTE.size, () => reader.readUint64()));
     const owner = group(ATTRIBUTE.owner, () => pair(() => reader.readUint32()));
     const mode = Option.getOrElse(
         group(ATTRIBUTE.permissions, () => reader.readUint32()),
@@ -413,13 +427,10 @@ const readAttributes = (reader: SshReader): FileSystem.File.Info => {
     );
     const stamps = group(ATTRIBUTE.times, () => pair(() => DateTime.toDateUtc(DateTime.fromEpochSeconds(reader.readUint32()))));
     group(ATTRIBUTE.extended, () => readCounted(reader, () => pair(() => reader.readMpInt())));
-    return {
+    const info: FileSystem.File.Info = {
         type: fileTypes.get(mode & constants.S_IFMT) ?? 'Unknown',
         mode,
-        size: size.pipe(
-            Option.getOrElse(() => 0n),
-            ByteSize.bytes,
-        ),
+        size: ByteSize.bytes(size ?? 0n),
         uid: Option.map(owner, Struct.get(0)),
         gid: Option.map(owner, Struct.get(1)),
         atime: Option.map(stamps, Struct.get(0)),
@@ -432,13 +443,15 @@ const readAttributes = (reader: SshReader): FileSystem.File.Info => {
         blocks: Option.none(),
         birthtime: Option.none(),
     };
+    return { info, size };
 };
 
 const answers = {
     status: [ANSWER.status, Function.constVoid],
     handle: [ANSWER.handle, (reader) => reader.readMpInt()],
     data: [ANSWER.data, (reader) => reader.readMpInt()],
-    attributes: [ANSWER.attrs, readAttributes],
+    attributes: [ANSWER.attrs, (reader) => readAttributes(reader).info],
+    details: [ANSWER.attrs, readAttributes],
     name: [
         ANSWER.name,
         (reader) => {
@@ -446,12 +459,15 @@ const answers = {
             return reader.readString();
         },
     ],
-    entries: [ANSWER.name, (reader) => readCounted(reader, () => ({ name: reader.readString(), longname: reader.readString(), info: readAttributes(reader) }))],
-    limits: [ANSWER.extended, (reader) => Record.map({ maxPacketLength: 0, maxReadLength: 0, maxWriteLength: 0, maxOpenHandles: 0 }, () => Number(reader.readUint64()))],
+    entries: [ANSWER.name, (reader) => readCounted(reader, () => ({ name: reader.readString(), longname: reader.readString(), info: readAttributes(reader).info }))],
     volume: [ANSWER.extended, (reader) => Record.map(Struct.Record(['bsize', 'frsize', 'blocks', 'bfree', 'bavail', 'files', 'ffree', 'favail', 'fsid', 'flag', 'namemax'], 0), () => reader.readUint64())],
 } as const satisfies Record.ReadonlyRecord<string, Answer<unknown>>;
 
-const spans = (start: bigint, total: number, size: number) => Iterable.unfold(0, (offset: number) => (offset < total ? Option.some([[start + BigInt(offset), Math.min(size, total - offset)] as const, offset + size] as const) : Option.none()));
+const spans = (start: bigint, size: number, total?: bigint) =>
+    Iterable.unfold(start, (position) => {
+        const length = total === undefined ? size : Math.min(size, Number(total - (position - start)));
+        return length > 0 ? Option.some([[position, length] as const, position + BigInt(length)] as const) : Option.none();
+    });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

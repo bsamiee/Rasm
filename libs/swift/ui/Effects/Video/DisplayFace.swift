@@ -3,6 +3,7 @@ internal import Foundation
 public import Imaging
 public import ImagingLayout
 internal import MemberwiseInit
+public import Rendering
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -16,8 +17,6 @@ public import SwiftUI
     public var drivers: EffectDriver { display.screen.rate > 0 && (display.cells.dither > 0 || seen.shutter > 0) ? .clock : [] }
     public var withoutFlashes: Self { with { effect in effect.view?.shutter = 0 } }
 
-    public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs.display, rhs.display) && identical(lhs.seen, rhs.seen) }
-
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let size = frame.bounds.size
         let shown = display.screen.rate > 0 ? display_view_shown(seen, Float(frame.context.paced(Double(display.screen.rate))), frame.context.looped(frame.context.time)) : seen
@@ -25,3 +24,5 @@ public import SwiftUI
         return EffectDraw(effect_display(view: shown), payload: Data(elements: [fitted]), reach: size, spread: .zero)
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------

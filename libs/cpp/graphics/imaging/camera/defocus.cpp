@@ -229,10 +229,10 @@ auto planned(imaging_defocus_shot shot, const scheduling_request& request) -> st
 
 }
 
-}
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [INTERFACE]
 
 extern "C" auto imaging_defocus_plan(const imaging_defocus_shot* shot, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*shot, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*shot, *request); }, storage, size, refusal);
+}
+
 }

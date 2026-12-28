@@ -16,11 +16,21 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+typedef struct simulation_instant {
+    uint32_t seconds MEANING("Whole seconds");
+    float rest PARAMETER(parameter_unit_second, 0.0F, 1.0F, "Time past them");
+#ifdef __METAL_VERSION__
+    auto since(const float moment) const -> float { return moment - float(seconds); }
+
+    auto follows(const float moment) const -> bool { return since(moment) < rest; }
+#endif
+} simulation_instant;
+
 typedef struct simulation_particle_frame {
     simulation_domain domain;
     simulation_medium medium;
-    uint32_t seconds MEANING("Whole seconds at which the step starts");
-    float time PARAMETER(parameter_unit_second, 0.0F, 1.0F, "Time past them");
+    simulation_instant start;
+    simulation_instant until MEANING("Start of the next step, so that a moment lies in one of the two");
     float interval PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Length of the step");
     uint32_t capacity;
     simulation_particle_overflow overflow;
@@ -29,16 +39,13 @@ typedef struct simulation_particle_frame {
     uint32_t seed;
     uint32_t flat;
     uint32_t offspring MEANING("A bit for each source whose births are children of other particles");
+    uint32_t grids MEANING("A bit for each source that gives one birth a cell");
+    uint32_t cells MEANING("Cells of all of those");
     neighbor_grid company MEANING("Cells the living are sorted into where they flock");
-    uint32_t sources MEANING("Bytes from the first row to that of each source")[simulation_particle_source_limit];
+    simulation_source_lattice sources[simulation_particle_source_limit];
 } simulation_particle_frame;
 
-typedef struct simulation_particle_call {
-    uint32_t births MEANING("Births asked for in this step");
-    uint32_t ending MEANING("Particles born before this number end");
-} simulation_particle_call;
-
-static_assert(sizeof(simulation_particle_frame) == 192U && alignof(simulation_particle_frame) == 4U && sizeof(simulation_particle_call) == 8U);
+static_assert(sizeof(simulation_particle_frame) == 464U && alignof(simulation_particle_frame) == 4U);
 
 #ifndef __METAL_VERSION__
 
@@ -74,13 +81,16 @@ typedef enum __attribute__((enum_extensibility(closed))) simulation_particles_ro
     simulation_particles_role_before MEANING("Particles before the step"),
     simulation_particles_role_order_before MEANING("Places of the living before the step"),
     simulation_particles_role_store_before MEANING("Their count and what is owed. Without it the system starts empty"),
+    simulation_particles_role_homes_before MEANING("Where they were born, and in which color"),
     simulation_particles_role_velocity MEANING("Velocity of a fluid the particles follow"),
     simulation_particles_role_faces MEANING("Open shares of the faces and middles of its cells"),
     simulation_particles_role_walls MEANING("Velocity of what stands in it"),
     simulation_particles_role_particles MEANING("Particles after the step, in places the order lists"),
+    simulation_particles_role_homes MEANING("A simulation_particle_home for each of them, in the same places"),
     simulation_particles_role_order MEANING("Places of the living, those born first before those born later"),
     simulation_particles_role_store MEANING("Their count, first in the buffer, the births so far and what is owed"),
-    simulation_particles_role_weights MEANING("Sums over the cells of every source, kept while the sources stay as they are"),
+    simulation_particles_role_weights MEANING("Sums over the cells of every shape that gives birth, kept while the shapes stay as they are"),
+    simulation_particles_role_moments MEANING("Times at which the cells of every grid give birth, kept while the grids stay as they are"),
     simulation_particles_role_pictures MEANING("The first of the pictures and volumes that fields read, one role each")
 } simulation_particles_role;
 

@@ -16,10 +16,6 @@
 
 namespace {
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr constant uint simd_lanes = vector_strip_tiles;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto counter(device uint& value) -> device metal::atomic_uint& { return reinterpret_cast<device metal::atomic_uint&>(value); }
@@ -94,8 +90,9 @@ struct Arrangement {
 
     auto seed(const Placed_instance own) const -> uint {
         constant vector_batch& batch = batches[own.batch];
+        const device vector_item& item = drawing.items()[own.item];
         const uint2 cell = uint2(repeat_of(batch, own.copy));
-        return branch(branch(branch(own.item, cell.x), cell.y), own.copy % metal::max(batch.placement_count, 1U));
+        return branch(branch(branch(branch(item.seed, item.id), cell.x), cell.y), own.copy % metal::max(batch.placement_count, 1U));
     }
 
     auto copy_space(const uint at, const uint copy) const -> Placed_space {
@@ -310,15 +307,6 @@ struct Tile_walk {
     }
 };
 
-struct Placed_strips {
-    const device vector_placed* placed;
-    const device vector_strip* strips;
-
-    auto held(const uint shape, const uint2 tile) const -> Strip_place { return strip_at(placed[shape], tile); }
-
-    auto tile_row(const Strip_place at) const -> uint { return at.strip != vector_none && strips[at.strip].first_tile != vector_none ? at.row_in(strips[at.strip]) : uint(vector_none); }
-};
-
 struct Clip_cover {
     uint level;
     uint passed;
@@ -333,7 +321,7 @@ struct Clip_cover {
 
 // --- [PLACING]
 
-[[kernel]] void vector_window_open(device vector_totals& totals [[buffer(0)]], constant vector_window& window [[buffer(1)]]) { totals = {window.room, {}, 0U, 0U, 0U, 0U, 0U, 0U, 0U, {}}; }
+[[kernel]] void vector_window_open(device vector_totals& totals [[buffer(0)]], constant vector_window& window [[buffer(1)]]) { totals = {window.room, {}, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U}; }
 
 [[kernel]] void vector_place_levels(const device uchar* const drawing [[buffer(0)]],
     device vector_level* const levels [[buffer(1)]],
@@ -345,9 +333,11 @@ struct Clip_cover {
     constant vector_batch& batch = batches[owner];
     const uint copy = (index - batch.first_placed_level) / batch.level_count;
     const uint level = batch.first_level + (index - batch.first_placed_level) % batch.level_count;
-    const vector_level stated = arrangement.drawing.levels()[level];
+    const device vector_level* const own = arrangement.drawing.levels() + level;
+    const vector_level stated = own[0U];
     const uint around = window.root != vector_none ? arrangement.drawing.levels()[window.root].depth : 0U;
     const bool inside = stated.last <= batch.first_level + batch.level_count;
+    const auto bare = [&] { return mask_value(own[1U], arrangement.drawing.values(), window.encoding, float4(0.0F)); };
     levels[index] = {
         arrangement.placed_level(stated.parent, owner, copy),
         inside ? index + stated.last - level : arrangement.placed_level(stated.last, vector_none, 0U),
@@ -356,8 +346,10 @@ struct Clip_cover {
         stated.first_value,
         stated.value_count,
         stated.opacity,
-        stated.outside,
+        (stated.flags & vector_level_flags_masked) != 0 ? bare() : 1.0F,
         stated.backdrop,
+        stated.weights,
+        stated.id,
         stated.blend_mode,
         stated.flags
     };
@@ -509,6 +501,44 @@ struct Clip_cover {
     position < metal::min(totals.found.pieces, window.room.pieces) ? drawn() : void();
 }
 
+[[kernel]] void vector_middles(const device uchar* const drawing [[buffer(0)]],
+    const device vector_level* const levels [[buffer(1)]],
+    const device vector_placed* const placed [[buffer(2)]],
+    const device vector_piece* const pieces [[buffer(3)]],
+    device vector_edge* const middles [[buffer(4)]],
+    device vector_totals& totals [[buffer(5)]],
+    constant vector_window& window [[buffer(6)]],
+    constant vector_distance_part& part [[buffer(7)]],
+    const device vector_span* const view_spans [[buffer(8)]]) {
+    const uint position = grid_index().x;
+    const Outline_rows rows{{drawing}, view_spans};
+    const auto traced = [&] {
+        const vector_piece piece = pieces[position];
+        const device vector_placed& shape = placed[piece.placed];
+        const device vector_item& item = rows.drawing.items()[shape.item];
+        const bool seen = shape.level == vector_none || (levels[shape.level].flags & vector_level_flags_unseen) == 0;
+        const float2 extent(window.extent[0], window.extent[1]);
+        const auto sink = [&](const Quadratic_arc arc, const vector_run run) {
+            const float2 half_width = metal::abs(float2(run.half_width));
+            const float reach = metal::max(half_width.x, half_width.y) + part.reach;
+            const bool near = metal::all(metal::min3(arc.start, arc.control, arc.end) - reach <= extent) && metal::all(metal::max3(arc.start, arc.control, arc.end) + reach >= 0.0F);
+            const auto stored = [&] {
+                const uint slot = increment_count(totals.found.middles, totals.most);
+                const float side = run.half_width.x + run.half_width.y < 0.0F ? -1.0F : 1.0F;
+                slot < window.room.middles ? void(middles[slot] = {packed_float2(arc.start), packed_float2(arc.control), packed_float2(arc.end), run.along, packed_float2(half_width), side}) : void();
+            };
+            near ? stored() : void();
+        };
+        const auto stroked = [&] {
+            const device vector_width* const widths = rows.drawing.rows<vector_width>(rows.drawing.header().widths);
+            const float flatness = metal::max(window.flatness, 1.0F / float(vector_pixel_steps));
+            stroke_middle(rows.source(shape, item.first_curve), rows.drawing.strokes()[item.stroke], widths, piece, {transform(shape.matrix)}, flatness, sink);
+        };
+        seen&& item.stroke != vector_none ? stroked() : void();
+    };
+    position < metal::min(totals.found.pieces, window.room.pieces) ? traced() : void();
+}
+
 // --- [STRIPS]
 
 [[kernel]] void vector_crossings(const device vector_placed* const placed [[buffer(0)]],
@@ -557,14 +587,13 @@ struct Clip_cover {
     const uint index = grid_index().x;
     const auto traced = [&] {
         const vector_arc arc = arcs[index];
-        const Placed_strips outline{placed, strips};
         const vector_tile_range range = placed[arc.placed].tiles;
         const auto cross = [&](const uint2 tile, const Quadratic_arc, const auto) {
-            const uint row = outline.tile_row(outline.held(arc.placed, tile));
+            const uint row = shape_tile(placed, strips, arc.placed, tile).row;
             row != vector_none ? void(metal::atomic_fetch_add_explicit(&counter(tiles[row].count), 1U, metal::memory_order_relaxed)) : void();
         };
         const auto turn = [&](const int entry, const uint across, const int heading) {
-            const uint row = entry >= int(range.first.x) ? outline.tile_row(outline.held(arc.placed, uint2(uint(entry), across))) : uint(vector_none);
+            const uint row = entry >= int(range.first.x) ? shape_tile(placed, strips, arc.placed, uint2(uint(entry), across)).row : uint(vector_none);
             row != vector_none ? void(metal::atomic_fetch_add_explicit(&reinterpret_cast<device metal::atomic_int&>(tiles[row].backdrop), heading, metal::memory_order_relaxed)) : void();
         };
         Tile_walk{range}(arc, cross, turn);
@@ -659,9 +688,8 @@ struct Clip_cover {
     const uint index = grid_index().x;
     const auto traced = [&] {
         const vector_arc held = arcs[index];
-        const Placed_strips outline{placed, strips};
         const auto cross = [&](const uint2 tile, const Quadratic_arc arc, const auto crossing) {
-            const uint row = outline.tile_row(outline.held(held.placed, tile));
+            const uint row = shape_tile(placed, strips, held.placed, tile).row;
             const auto stored = [&] {
                 const uint slot = metal::atomic_fetch_sub_explicit(&counter(tiles[row].first), 1U, metal::memory_order_relaxed) - 1U;
                 slot < window.room.segments ? void(segments[slot] = {packed_float2(arc.start), packed_float2(arc.control), packed_float2(arc.end), crossing(), index}) : void();
@@ -775,7 +803,6 @@ struct Clip_cover {
     const vector_row_shapes row = rows[group.y];
     const Steps<vector_item_limit / simd_lanes> steps(vector_steps(row.count, simd_lanes));
     const Drawing_block block{drawing};
-    const Placed_strips outline{placed, strips};
     const auto strip_of = [&](const uint index) {
         const device vector_placed& shape = placed[shapes[row.first + index]];
         const vector_tile_range tiles = shape.tiles;
@@ -801,11 +828,9 @@ struct Clip_cover {
 
         const auto passed = [&](const uint, const Walk at) {
             const device vector_level& own = levels[at.level];
-            const Strip_place clip = own.clip != vector_none ? outline.held(own.clip, tile) : Strip_place{vector_none, 0U};
-            const bool crossed = clip.strip != vector_none && (strips[clip.strip].crossed & clip.bit()) != 0U;
-            const bool covered = clip.strip != vector_none && (strips[clip.strip].covered & clip.bit()) != 0U;
-            const bool free = (own.flags & vector_level_flags_clipped) == 0;
-            return Walk{own.parent, {level, at.held.passed + 1U, at.held.depth, at.held.shown && (free || crossed || covered), at.held.whole && (free || covered)}};
+            const bool clipped = (own.flags & vector_level_flags_clipped) != 0;
+            const Shape_tile clip = clipped ? shape_tile(placed, strips, own.clip, tile) : Shape_tile{vector_none, true};
+            return Walk{own.parent, {level, at.held.passed + 1U, at.held.depth, at.held.shown && clip.met(), at.held.whole && clip.covered}};
         };
         return fold(Steps<vector_nesting_limit>(), Walk{level, {level, 0U, level != vector_none ? levels[level].depth : 0U, true, true}}, passed, [](const Walk at) {
             return at.level != vector_none && at.held.shown;
@@ -816,18 +841,17 @@ struct Clip_cover {
         const device vector_item& item = block.items()[placed[shape].item];
         const uint level = placed[shape].level;
         const Clip_cover clip = level == before.clip.level ? before.clip : clip_cover(level);
-        const Strip_place at = outline.held(shape, tile);
-        const bool whole = (strips[at.strip].covered & at.bit()) != 0U;
+        const Shape_tile here = shape_tile(placed, strips, shape, tile);
         const vector_level_flags flags = level != vector_none ? levels[level].flags : static_cast<vector_level_flags>(vector_level_flags_opaque | vector_level_flags_linear);
         const auto solid = [&] {
             const device vector_paint& paint = block.paints()[item.paint];
             return paint.kind == vector_paint_kind_solid && paint.tint[3] == 1.0F && placed[shape].tint[3] == 1.0F && item.blend_mode == blending_mode_code_normal;
         };
-        const bool hides = whole && clip.whole && (flags & vector_level_flags_opaque) != 0 && solid();
+        const bool hides = here.covered && clip.whole && (flags & vector_level_flags_opaque) != 0 && solid();
         const uint slot = hides ? 0U : before.count;
         const bool plain = vector_mode_linear_below(item.blend_mode);
         const uint linear = (flags & vector_level_flags_linear) == 0 ? slot + 2U : !plain ? slot + 1U : hides ? 0U : before.linear;
-        (fits && clip.shown) ? void(references[first + slot] = {shape, whole ? uint(vector_none) : outline.tile_row(at)}) : void();
+        (fits && clip.shown) ? void(references[first + slot] = {shape, here.row}) : void();
         return clip.shown ? Listing{before.members, slot + 1U, linear, (hides ? 0U : before.steps) + 1U + 2U * clip.passed, metal::max(before.depth, clip.depth), clip}
                           : Listing{before.members, before.count, before.linear, before.steps, before.depth, clip};
     };
@@ -844,7 +868,7 @@ struct Clip_cover {
     const bool is_deep = own && (held_steps > vector_composite_steps || ended.depth > vector_held_levels);
     const uint place = reserved(counter(totals.deep), uint(is_deep));
     const auto stored = [&] {
-        const uint at = tile.y * grid.x + tile.x;
+        const uint at = tile_index(window, tile);
         lists[at] = {first, fits ? ended.count : 0U, ended.linear, is_deep ? place : uint(vector_none)};
         is_deep ? void(deep[place] = at) : void();
         metal::atomic_fetch_max_explicit(&counter(totals.steps), held_steps, metal::memory_order_relaxed);
@@ -863,17 +887,17 @@ struct Clip_cover {
     const device vector_segment* const segments [[buffer(6)]],
     const device vector_tile_list* const lists [[buffer(7)]],
     const device vector_reference* const references [[buffer(8)]],
-    device vector_arc* const edges [[buffer(9)]],
+    device vector_edge* const edges [[buffer(9)]],
     device vector_totals& totals [[buffer(10)]],
     constant vector_window& window [[buffer(11)]]) {
     const uint index = grid_index().x;
     const auto traced = [&] {
         const vector_arc held = arcs[index];
         const auto cross = [&](const uint2 tile, const Quadratic_arc arc, const auto) {
-            const Tile_region region{levels, placed, strips, references, {drawing}, {window, tiles, segments, nullptr}, lists[tile.y * window_grid(window).x + tile.x], tile};
+            const Tile_region region{levels, placed, strips, references, {drawing}, {window, tiles, segments, nullptr}, lists[tile_index(window, tile)], tile};
             const auto kept = [&](const Quadratic_arc run) {
                 const uint slot = increment_count(totals.found.edges, totals.most);
-                slot < window.room.edges ? void(edges[slot] = {packed_float2(run.start), packed_float2(run.control), packed_float2(run.end), held.placed}) : void();
+                slot < window.room.edges ? void(edges[slot] = {packed_float2(run.start), packed_float2(run.control), packed_float2(run.end), packed_float2(0.0F), packed_float2(0.0F), 1.0F}) : void();
             };
             (region.list.count > 0U && metal::any(arc.start != arc.end) && !region.whole()) ? Edge_search{region, arc, index}(kept) : void();
         };

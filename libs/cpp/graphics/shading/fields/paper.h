@@ -56,34 +56,31 @@ struct Paper_relief {
     return {noise(placed(at, step)) * deviation, noise(placed(float2(0.0F), metal::float2x2(everything))) * deviation};
 }
 
-template <typename Section>
-[[gnu::always_inline]] static inline auto ruled_relief(const Section valley, const float2 rate, const float2 at, const metal::float2x2 step, const float depth) -> Paper_relief {
-    const Response<float> cycle = valley.whole();
-    const Dual<2> seen = placed(at, step).averaged(valley, Dual<2>(metal::dot(rate, at), rate));
-    return {(cycle.level - seen) * depth, Dual<2>(0.0F, float2(0.0F), metal::float2x2(0.0F), cycle.variance, Dual<2>::outer(rate, rate * cycle.slope_variance)) * depth};
-}
-
-[[gnu::always_inline]] static inline auto pictured_relief(const metal::texture2d<float> heights, const float2 size, const float2 at, const metal::float2x2 step, const float deviation)
-    -> Paper_relief {
-    constexpr metal::sampler tiled(metal::coord::normalized, metal::address::repeat, metal::filter::linear, metal::mip_filter::linear, metal::max_anisotropy(8));
-    const metal::gradient2d footprint(step[0] / size, step[1] / size);
-    const auto read = [&](const float2 place) { return heights.sample(tiled, place / size, footprint); };
-    const float4 seen = read(at);
-    const float4 whole = heights.sample(tiled, float2(0.5F), metal::level(float(heights.get_num_mip_levels() - 1U)));
-    const float2 texels = float2(texture_extent(heights)) / size;
-    const float reach = metal::max(0.5F * metal::max(metal::length(step[0]), metal::length(step[1])), 1.0F / metal::min(texels.x, texels.y));
-    const float2 slope = 0.5F / reach * central_difference([&](const float2 place) { return read(place).x; }, at, reach);
-    const float variance = metal::max(whole.y - whole.x * whole.x, FLT_MIN);
-    const float gain = deviation * metal::rsqrt(variance);
-    const auto hidden = Dual<2>::diagonal(metal::max(seen.zw * texels * texels - slope * slope, 0.0F));
-    return {
-        Dual<2>(seen.x - whole.x, slope, metal::float2x2(0.0F), metal::max(seen.y - seen.x * seen.x, 0.0F), hidden) * gain,
-        Dual<2>(0.0F, float2(0.0F), metal::float2x2(0.0F), variance, Dual<2>::diagonal(whole.zw * texels * texels)) * gain
-    };
-}
-
 [[gnu::always_inline]] inline auto paper_tooth::operator()(const float2 at, const metal::float2x2 step, const metal::texture2d<float> heights, const uint field) const -> Paper_relief {
     const uint own = branch(seed, field);
+    const auto ruled = [&](const auto valley, const float2 rate) -> Paper_relief {
+        const Response<float> cycle = valley.whole();
+        const Dual<2> seen = placed(at, step).averaged(valley, Dual<2>(metal::dot(rate, at), rate));
+        return {(cycle.level - seen) * mark, Dual<2>(0.0F, float2(0.0F), metal::float2x2(0.0F), cycle.variance, Dual<2>::outer(rate, rate * cycle.slope_variance)) * mark};
+    };
+    const auto shown = [&]() -> Paper_relief {
+        constexpr metal::sampler tiled(metal::coord::normalized, metal::address::repeat, metal::filter::linear, metal::mip_filter::linear, metal::max_anisotropy(8));
+        const float2 whole_size(picture);
+        const metal::gradient2d footprint(step[0] / whole_size, step[1] / whole_size);
+        const auto read = [&](const float2 place) { return heights.sample(tiled, place / whole_size, footprint); };
+        const float4 seen = read(at);
+        const float4 whole = heights.sample(tiled, float2(0.5F), metal::level(float(heights.get_num_mip_levels() - 1U)));
+        const float2 texels = float2(texture_extent(heights)) / whole_size;
+        const float reach = metal::max(0.5F * metal::max(metal::length(step[0]), metal::length(step[1])), 1.0F / metal::min(texels.x, texels.y));
+        const float2 slope = 0.5F / reach * central_difference([&](const float2 place) { return read(place).x; }, at, reach);
+        const float variance = metal::max(whole.y - whole.x * whole.x, FLT_MIN);
+        const float gain = height * metal::rsqrt(variance);
+        const auto hidden = Dual<2>::diagonal(metal::max(seen.zw * texels * texels - slope * slope, 0.0F));
+        return {
+            Dual<2>(seen.x - whole.x, slope, metal::float2x2(0.0F), metal::max(seen.y - seen.x * seen.x, 0.0F), hidden) * gain,
+            Dual<2>(0.0F, float2(0.0F), metal::float2x2(0.0F), variance, Dual<2>::diagonal(whole.zw * texels * texels)) * gain
+        };
+    };
     const auto crossed = [&] {
         constexpr float lacunarity = 2.03F;
         constexpr float octave_turn = 0.6F;
@@ -95,11 +92,11 @@ template <typename Section>
             return held + grained_relief(branch(own, way), axes, {detail, roughness, lacunarity, 0.0F, 0.0F, octave_turn}, at, step, height * metal::rsqrt(float(ways)));
         });
     };
-    const auto felted = [&] { return pictured() && !metal::is_null_texture(heights) ? pictured_relief(heights, float2(picture), at, step, height) : crossed(); };
-    const auto ribbed = [&] { return ruled_relief(Repeated<Profile<Sine_shape>>{}, float2(0.0F, 1.0F / laid), at, step, mark); };
+    const auto felted = [&] { return pictured() && !metal::is_null_texture(heights) ? shown() : crossed(); };
+    const auto ribbed = [&] { return ruled(Repeated<Profile<Sine_shape>>{}, float2(0.0F, 1.0F / laid)); };
     const auto chained = [&] {
         const float slope = metal::clamp(laid / chain, 0x1p-5F, 0.5F);
-        return ruled_relief(wave_form(slope, 0.0F, slope), float2(1.0F / chain, 0.0F), at, step, mark);
+        return ruled(wave_form(slope, 0.0F, slope), float2(1.0F / chain, 0.0F));
     };
     const bool molded = mark > 0.0F;
     return (height > 0.0F ? felted() : Paper_relief{}) + (molded && laid > 0.0F ? ribbed() : Paper_relief{}) + (molded && chain > 0.0F ? chained() : Paper_relief{});

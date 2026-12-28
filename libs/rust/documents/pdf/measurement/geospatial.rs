@@ -1,7 +1,6 @@
 use core::iter;
 use core::num::ParseIntError;
 use core::str::Utf8Error;
-use std::borrow::Cow;
 
 use geo_types::Coord;
 use hayro_syntax::object::dict::keys::{ADBE, BASE_VERSION, BBOX, BOUNDS, EXTENSION_LEVEL, EXTENSIONS, FORM, IMAGE, MEASURE, NAME, SUBTYPE, TYPE, VERSION, VP};
@@ -14,16 +13,12 @@ use rasm_site::SiteError;
 use rasm_site::crs::{Crs, Encoding};
 use typed_floats::tf64::PositiveFinite;
 
-use self::coordinates::{GEOGRAPHIC, Grid, PROJECTED};
+use super::coordinates::{GEOGRAPHIC, Grid, PROJECTED, crs, includes, pairs, unit_point};
 use crate::document::frame;
 use crate::extraction::resources::ImagePlacement;
 use crate::measurement::append_viewports;
 use crate::objects::{PDF_2_0, entry, nested, page_id, place, resolved, version};
 use crate::{Document, PdfError};
-
-// --- [MODULES] -------------------------------------------------------------------------
-
-mod coordinates;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -265,12 +260,6 @@ fn system(source: &lopdf::Document, fields: &Dictionary, key: &[u8]) -> Result<O
         .transpose()
 }
 
-fn crs(system: &CoordinateSystem) -> Result<Crs, RegistrationError> {
-    let declared =
-        system.wkt.as_deref().map(str::trim).filter(|wkt| !wkt.is_empty()).map(str::to_owned).or_else(|| system.epsg.map(|code| format!("EPSG:{code}"))).ok_or(RegistrationError::MissingCrs)?;
-    Ok(Crs::try_from(Cow::Owned(declared))?)
-}
-
 // --- [WRITING]
 
 pub fn register<'source>(document: &Document, calibrations: impl IntoIterator<Item = (usize, Calibration<'source>)>) -> Result<Document, RegistrationError> {
@@ -327,6 +316,8 @@ fn viewport(Calibration { area, crs, controls, neatline, name }: Calibration<'_>
     Ok(viewport)
 }
 
+fn points(points: impl Iterator<Item = Point>) -> Vec<Object> { points.flat_map(|point| [point.x, point.y].map(Object::from)).collect() }
+
 fn adobe_extension(structure: &lopdf::Document) -> Result<Dictionary, PdfError> {
     let mut catalog = structure.catalog()?.clone();
     let mut extensions = nested(structure, &catalog, &[EXTENSIONS])?.cloned().unwrap_or_default();
@@ -361,10 +352,6 @@ pub(super) fn promote(measure: &Dictionary, source: &lopdf::Document) -> Result<
 
 fn invertible(affine: Affine) -> Option<Affine> { (affine.is_finite() && affine.determinant().is_normal() && affine.inverse().is_finite()).then_some(affine) }
 
-fn includes(bounds: Rect, point: Point) -> bool { bounds.contains_rect(Rect::from_points(point, point)) }
-
-fn unit_point(point: Point) -> bool { includes(Rect::new(0.0, 0.0, 1.0, 1.0), point) }
-
 fn polygon(boundary: impl Iterator<Item = Point>) -> Result<BezPath, RegistrationError> {
     let mut boundary = boundary.map(|point| unit_point(point).then_some(point).ok_or(RegistrationError::Bounds));
     let start = boundary.next().transpose()?.ok_or(RegistrationError::Bounds)?;
@@ -373,13 +360,6 @@ fn polygon(boundary: impl Iterator<Item = Point>) -> Result<BezPath, Registratio
     boundary.try_for_each(|point| point.map(|point| path.line_to(point)))?;
     path.close_path();
     Shape::area(&path).is_normal().then_some(path).ok_or(RegistrationError::Bounds)
-}
-
-fn points(points: impl Iterator<Item = Point>) -> Vec<Object> { points.flat_map(|point| [point.x, point.y].map(Object::from)).collect() }
-
-fn pairs(values: &[f64]) -> Option<impl ExactSizeIterator<Item = Point>> {
-    let (pairs, trailing) = values.as_chunks::<2>();
-    trailing.is_empty().then(|| pairs.iter().map(|&[x, y]| Point::new(x, y)))
 }
 
 fn fit(points: &(impl ExactSizeIterator<Item = (Point, Point)> + Clone)) -> Result<Affine, RegistrationError> {

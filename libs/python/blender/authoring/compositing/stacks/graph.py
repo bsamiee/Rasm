@@ -7,13 +7,13 @@ import itertools
 from typing import Final
 
 import bpy
-from expression import Ok, option, Some
+from expression import Ok, option
 import msgspec
 
 from rasm.compositing.effects.catalog import EffectCatalog
-from rasm.compositing.effects.declaration import CompositorEffect, Entry
+from rasm.compositing.effects.declaration import CompositorEffect, Entry, LightTermEffect
 from rasm.compositing.effects.graphs import effect_group, FRAME_INPUTS, FRAME_SOCKETS, GroupContext
-from rasm.compositing.operations.blending import mixed_back
+from rasm.compositing.operations.blending import Blend, mixed_back
 from rasm.compositing.operations.coordinates import FrameSpace
 from rasm.compositing.operations.masks import luminance_group
 from rasm.compositing.stacks.layers import Adjustment, COMPOSITE_PART, effects_key, LayerStack, NodeSource, OWNERSHIP, RenderPass, settings, StackLayer, TITLE
@@ -89,11 +89,11 @@ def layer_panel(layer: StackLayer, groups: tuple[Grouped, ...], /) -> InterfaceP
 
     def effect_panel(entry: Entry, effect: CompositorEffect, group: NodeGroup) -> InterfacePanel:
         interface = Interface(inputs=tuple(socket for socket in group.interface.inputs if socket.key not in SHARED), panels=group.interface.panels)
-        return InterfacePanel.of(entry.key, interface, name=effect.title, toggle=Some(True))
+        return InterfacePanel.of(entry.key, interface, name=effect.title, toggle=True)
 
-    effects = InterfacePanel(key=effects_key(layer), name="Effects", toggle=Some(True), panels=tuple(itertools.starmap(effect_panel, groups)))
+    effects = InterfacePanel(key=effects_key(layer), name="Effects", toggle=True, panels=tuple(itertools.starmap(effect_panel, groups)))
     shown = (InterfacePanel.of(key, record, name=bpy.path.display_name(key.removeprefix(f"{layer.key}_"))) for key, record in settings(layer).items())
-    return InterfacePanel(key=layer.key, name=layer.name, toggle=Some(True), panels=(*((effects,) if groups else ()), *shown))
+    return InterfacePanel(key=layer.key, name=layer.name, toggle=True, panels=(*((effects,) if groups else ()), *shown))
 
 
 def _composed(
@@ -110,12 +110,12 @@ def _composed(
         ports = offered.get(layer.node, {})
 
         def filtered(source: Recombined) -> Outcome[TermFilter | None]:
-            found = next(((entry, effect.terms) for entry, effect, _ in held if effect.terms is not None), None)
+            found = next(((entry, entry.record) for entry, _, _ in held if isinstance(entry.record, LightTermEffect)), None)
             if found is None:
                 return Ok(None)
-            entry, terms = found
-            blend = None if entry.blend is None else replace_controls(entry.blend, reads, entry.key, Entry.blend)
-            return terms(source, Entry(replace_controls(entry.record, reads, entry.key), blend=blend, key=entry.key), luminance)
+            entry, record = found
+            blend = replace_controls(Blend() if entry.blend is None else entry.blend, reads, entry.key, Entry.blend)
+            return replace_controls(record, reads, entry.key).term_filter(source, blend.opacity, luminance)
 
         match layer.source:
             case Adjustment():
@@ -189,7 +189,7 @@ def _composed(
                 kind=bpy.types.CompositorNodeOutputFile,
                 inputs=tuple((key, term) for key, (_, term) in items.items()),
                 members=output.file_output(bpy.app.tempdir, name),
-                content=Some(FileItems(items={key: FileItem(name=label, socket_type=DATA_TYPES[term.socket_type]) for key, (label, term) in items.items()})),
+                content=FileItems(items={key: FileItem(name=label, socket_type=DATA_TYPES[term.socket_type]) for key, (label, term) in items.items()}),
             )
 
         def claims(shared: Graph) -> Outcome[tuple[frozenset[Identifier], ...]]:
@@ -211,7 +211,7 @@ def source_node(layer: StackLayer, scene: bpy.types.Scene, /) -> Outcome[Expr]:
         case RenderPass(layer=name) | Recombined(layer=name):
             return Ok(render_layer(scene, name).keyed(layer.node))
         case NodeSource(node=identifier):
-            return bpy_type(bpy.types.Node, identifier).map(lambda kind: Expr(kind=kind, key=Some(layer.node)))
+            return bpy_type(bpy.types.Node, identifier).map(lambda kind: Expr(kind=kind, key=layer.node))
         case Adjustment():
             return Ok(group_input(COLOR_INPUT))
 

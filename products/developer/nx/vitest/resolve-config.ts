@@ -33,7 +33,8 @@ const resolveVitestConfig = Effect.fnUntraced(function* ({ entry }: { readonly e
     const resolveVitest = Effect.tryPromise({ try: () => retryOnRequireEsmRace(() => require('vitest/node').resolveConfig({ config: entry, configLoader: 'native', watch: false }, { logLevel: 'silent' })), catch: resolutionError }).pipe(
         Effect.map((vitestConfig) => {
             const { root, attachmentsDir, outputFile, reporters, forceRerunTriggers, fsModuleCachePath, projects, resolvedProjects } = vitestConfig.test;
-            const ownProjects = resolvedProjects.filter(({ inline, viteConfig: { configFile } }) => inline === true || configFile === undefined || normalizePath(configFile) === normalizePath(entry));
+            const inlineConfigs = new Set(resolvedProjects.filter(({ inline }) => inline === true).map(Struct.get('viteConfig')));
+            const ownProjects = resolvedProjects.filter(({ viteConfig }) => inlineConfigs.has(viteConfig) || viteConfig.configFile === undefined || normalizePath(viteConfig.configFile) === normalizePath(entry));
             const parents = new Map(ownProjects.flatMap(({ hidden, viteConfig, projectConfig }) => (hidden === true ? [[viteConfig, projectConfig.name] as const] : [])));
             const outputFiles: Record.ReadonlyRecord<string, unknown> = Predicate.isObject(outputFile) ? outputFile : {};
             return {
@@ -54,24 +55,23 @@ const resolveVitestConfig = Effect.fnUntraced(function* ({ entry }: { readonly e
                         .flat()
                         .filter(Predicate.isString)
                         .flatMap((glob) => (glob.startsWith('!') ? [] : [resolve(root, glob.replace('<rootDir>', root))])),
-                    projects: ownProjects.flatMap(({ hidden, viteConfig, projectConfig }) => {
-                        const { name, setupFiles, globalSetup, browser, benchmark } = projectConfig;
-                        return hidden === true || benchmark.enabled
-                            ? []
-                            : [
-                                  {
-                                      name: parents.get(viteConfig) ?? name,
-                                      maxWorkers: projectConfig.maxWorkers,
-                                      dir: resolve(projectConfig.root, ...Array.fromNullishOr(projectConfig.dir)),
-                                      loaded: viteConfig.configFileDependencies,
-                                      setup: [...setupFiles, ...Array.ensure(globalSetup)],
-                                      outputs: browser.enabled ? [browser.screenshotDirectory, browser.trace.mode === 'off' || browser.trace.mode === 'retain-on-failure' ? undefined : browser.trace.tracesDir].filter(Predicate.isNotNullish) : [],
-                                      providers: browser.enabled ? Array.fromNullishOr(browser.provider?.name) : [],
-                                      benchmark: { include: [...benchmark.include, ...benchmark.includeSource], exclude: benchmark.exclude, ...(benchmark.provider !== undefined && { provider: benchmark.provider }) },
-                                      test: { include: [...projectConfig.include, ...Array.fromNullishOr(projectConfig.includeSource).flat()], exclude: projectConfig.exclude },
-                                  },
-                              ];
-                    }),
+                    projects: ownProjects
+                        .filter(({ hidden, projectConfig }) => hidden !== true && !projectConfig.benchmark.enabled)
+                        .map(({ viteConfig, projectConfig }) => {
+                            const { name, setupFiles, globalSetup, browser, benchmark } = projectConfig;
+                            return {
+                                name: parents.get(viteConfig) ?? name,
+                                maxWorkers: projectConfig.maxWorkers,
+                                dir: resolve(projectConfig.root, ...Array.fromNullishOr(projectConfig.dir)),
+                                loaded: [...vitestConfig.configFileDependencies, ...Array.fromNullishOr(viteConfig.configFile), ...viteConfig.configFileDependencies],
+                                tsconfigs: [vitestConfig.tsconfig, viteConfig.tsconfig].filter(Predicate.isString),
+                                setup: [...Array.ensure(vitestConfig.test.globalSetup), ...setupFiles, ...Array.ensure(globalSetup)],
+                                outputs: browser.enabled ? [browser.screenshotDirectory, browser.trace.mode === 'off' || browser.trace.mode === 'retain-on-failure' ? undefined : browser.trace.tracesDir].filter(Predicate.isNotNullish) : [],
+                                providers: browser.enabled ? Array.fromNullishOr(browser.provider?.name) : [],
+                                benchmark: { include: [...benchmark.include, ...benchmark.includeSource], exclude: benchmark.exclude, ...(benchmark.provider !== undefined && { provider: benchmark.provider }) },
+                                test: { include: [...projectConfig.include, ...Array.fromNullishOr(projectConfig.includeSource).flat()], exclude: projectConfig.exclude },
+                            };
+                        }),
                 },
             };
         }),

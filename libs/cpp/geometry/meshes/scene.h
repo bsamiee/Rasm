@@ -21,7 +21,8 @@ typedef enum __attribute__((enum_extensibility(closed))) mesh_status : uint32_t 
     mesh_status_missing,
     mesh_status_out_of_memory,
     mesh_status_cancelled,
-    mesh_status_failed
+    mesh_status_failed,
+    mesh_status_unsupported
 } mesh_status;
 
 typedef enum __attribute__((enum_extensibility(closed))) mesh_space : uint32_t {
@@ -51,13 +52,35 @@ typedef struct mesh_site {
     float coverage PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Share of the texel the surface covers, less than 0 for a texel past a chart that shows where the surface goes on");
 } mesh_site;
 
-static_assert(sizeof(mesh_edge) == 16U && sizeof(mesh_placement) == 64U && sizeof(mesh_site) == 20U);
+typedef struct mesh_window {
+    uint32_t x;
+    uint32_t y MEANING("First row from the top, where v is greatest");
+    uint32_t width;
+    uint32_t height;
+} mesh_window;
 
 typedef struct mesh_scene mesh_scene;
+typedef struct mesh_atlas mesh_atlas;
+
+typedef struct mesh_places {
+    const mesh_scene* _Nullable scene MEANING("Bodies around the places. Null with an atlas for its shape by itself, as it was prepared, where a measure asks nothing of what stands around it");
+    const mesh_site* _Nullable sites MEANING("Places measured one by one, where no atlas is given");
+    size_t count;
+    const mesh_atlas* _Nullable atlas MEANING("Measures the texels of a window in place of the sites, from its top row. A texel has the same value in every window");
+    mesh_window window;
+    uint32_t body MEANING("Placement of the shape the atlas lays flat");
+    float detail PARAMETER(parameter_unit_meter,
+        0.0F,
+        __FLT_MAX__,
+        "Width of the smallest thing whose effect counts. Texels are measured no farther apart, closer where the values change by more "
+        "than the error, and joined between. 0 goes by the values alone") USUAL(0.0F, 0.1F);
+} mesh_places;
+
+static_assert(sizeof(mesh_edge) == 16U && sizeof(mesh_placement) == 64U && sizeof(mesh_site) == 20U && sizeof(mesh_window) == 16U && sizeof(mesh_places) == 56U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [FAILURES]
+[[gnu::nothrow]] MEANING("Done where the digest is that of the headers this library was built from") mesh_status mesh_interface_verify(uint64_t digest);
 
 [[gnu::nothrow]] const char* mesh_status_describe(mesh_status status);
 
@@ -65,11 +88,12 @@ typedef struct mesh_scene mesh_scene;
 
 [[gnu::nothrow]]
 MEANING("Prepares each mesh to be measured in any number of scenes, from a copy of its rows. Rows a shape still in use holds give that shape again, so equal meshes and unchanged ones cost "
-        "nothing. Refused gives the index of the mesh whose rows are invalid. Another thread sets cancelled to abandon the work, and share rises from 0 to 1 as it goes") mesh_status
+        "nothing. Refused gives the index of the mesh whose rows are invalid. In every call that takes them, another thread sets cancelled above 0 to end the work, and reads in share how much of "
+        "it is done, from 0 to 1, both as atomic values") mesh_status
 mesh_shapes_create(const mesh_body* _Nullable bodies, size_t count, const uint32_t* _Nullable cancelled, double* _Nullable share, size_t* _Nullable refused, mesh_shape* _Nullable* _Nullable shapes);
 
 [[gnu::nothrow]] MEANING("Edges between places, and the three edges of each triangle, from each corner to the next. Both live as long as the shape") mesh_status mesh_shape_edges_read(
-    const mesh_shape* shape, const mesh_edge* _Nullable* _Nonnull edges, size_t* count, const uint32_t* _Nullable* _Nonnull sides);
+    const mesh_shape* shape, const uint32_t* _Nullable cancelled, double* _Nullable share, const mesh_edge* _Nullable* _Nonnull edges, size_t* count, const uint32_t* _Nullable* _Nonnull sides);
 
 [[gnu::nothrow]] MEANING("Once for each shape given. Scenes and atlases keep what they use of it") void mesh_shape_destroy(mesh_shape* _Nullable shape);
 
@@ -84,21 +108,32 @@ mesh_shapes_create(const mesh_body* _Nullable bodies, size_t count, const uint32
 
 [[gnu::nothrow]]
 MEANING("Nearest place to each point of the scene with its distance in meters, the largest number where none is within reach. The greatest index stands for any body and for no exception") mesh_status
-mesh_sites_find(const mesh_scene* scene, const packed_float3* _Nullable points, size_t count, uint32_t body, uint32_t except, float reach, mesh_site* _Nullable sites, float* _Nullable distances);
-
-[[gnu::nothrow]] MEANING("Points in meters and unit normals, each with coverage in the fourth lane, unit tangents along rising u with the sign of the bitangent in the fourth, and the identity of the "
-                         "part under each site, which stays the same while other parts change. Null for what is not wanted") mesh_status
-mesh_sites_read(const mesh_scene* scene,
-    const mesh_site* _Nullable sites,
+mesh_sites_find(const mesh_scene* scene,
+    const packed_float3* _Nullable points,
     size_t count,
+    uint32_t body,
+    uint32_t except,
+    float reach,
+    const uint32_t* _Nullable cancelled,
+    double* _Nullable share,
+    mesh_site* _Nullable sites,
+    float* _Nullable distances);
+
+[[gnu::nothrow]]
+MEANING("Points in meters and unit normals, unit tangents along rising u with the sign of the bitangent in the fourth lane, unit gravity to the right and down the texture with the normal against up, "
+        "and "
+        "the identity of the part under each place, which stays the same while other parts change. Points, normals and gravity hold the coverage in the fourth lane. Null for what is not wanted")
+mesh_status
+mesh_sites_read(const mesh_places* places,
     mesh_space space,
+    packed_float3 up,
+    const uint32_t* _Nullable cancelled,
+    double* _Nullable share,
     packed_float4* _Nullable positions,
     packed_float4* _Nullable normals,
     packed_float4* _Nullable tangents,
+    packed_float4* _Nullable facings,
     uint32_t* _Nullable parts);
-
-[[gnu::nothrow]] MEANING("Unit gravity to the right and down the texture at each site, its outward normal against up, and coverage") mesh_status mesh_sites_face(
-    const mesh_scene* scene, const mesh_site* _Nullable sites, size_t count, packed_float3 up, packed_float4* _Nullable facings);
 
 #pragma clang assume_nonnull end
 

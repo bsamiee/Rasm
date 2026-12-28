@@ -9,6 +9,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/materials/structure/strands.h"
+#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/random/hash.h"
@@ -69,7 +70,7 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(form) material_parting_line {
 inline auto material_metal_finish::lost(const Surface_state held) const -> Dual<2> {
     const auto cut = [&] {
         const Worked_relief met = Worked_relief::found(held);
-        const Dual<2> left = tool.over(Tool_contact(met).grained(held), held.stock, seed, 0.0F, held.period).relief.height;
+        const Dual<2> left = tool.over(Tool_contact(met).grained(held), tool.path(held, held.stock, held.period, seed), held.stock).relief.height;
         const Dual<2> gone = max(met.height - left, 0.0F);
         return Dual<2>(gone.value, gone.slope, gone.curvature, metal::fdim(left.variance, met.height.variance));
     };
@@ -81,7 +82,8 @@ inline auto material_metal_finish::lost(const Surface_state held) const -> Dual<
         float depth = 0.0F;
         float size = 0.0F;
         float raised = 0.0F;
-        float facets = 0.0F;
+        float light MEANING("Share of the face its marks light") = 0.0F;
+        float flicker MEANING("Square meters over which that light changes from mark to mark, 0 where the pixel shows each one") = 0.0F;
     };
 
     constexpr float finest = 1.0e-7F;
@@ -93,17 +95,19 @@ inline auto material_metal_finish::lost(const Surface_state held) const -> Dual<
         const float metallic = surface.conductor.a;
         const float film = micrometer * surface.film_thickness;
         const Worked_relief met = Worked_relief::found(held);
-        const Worked_face contact = tool.over(Tool_contact(met).grained(held), at, seed, film, held.period);
+        const Worked_face contact = tool.over(Tool_contact(met).grained(held), tool.path(held, at, held.period, seed), at, film);
 
         const Striking blows = fold(Steps<field_rows_limit>(dents.count), Striking{}, [&](const uint index, const Striking before) -> Striking {
             const device material_marks& cause = dents.first[index];
             const float narrowing = metal::exp2(cause.stretch);
             const float deep = metal::abs(cause.depth) * cause.size / narrowing;
+            const float unseen = 1.0F - frequency_clamp(at.footprint() / cause.size);
             return {
                 metal::max(before.depth, deep),
                 deep > before.depth ? cause.size : before.size,
                 metal::max(before.raised, cause.depth < 0.0F ? deep : 0.0F),
-                before.facets + cause.share * narrowing / (M_PI_4_F * cause.size * cause.size)
+                before.light + cause.share,
+                before.flicker + cause.share * unseen * unseen * M_PI_4_F * cause.size * cause.size / narrowing
             };
         });
         const bool striking = blows.depth > 0.0F;
@@ -158,7 +162,7 @@ inline auto material_metal_finish::lost(const Surface_state held) const -> Dual<
                 held.oxide - removed,
                 held.taken.field() + min(met.height - contact.relief.height, 0.0F),
                 held.leveled.field() - contact.relief.crest,
-                held.flakes.mixed(shading::Flakes::of(blows.facets, smooth), area))
+                held.flakes.mixed(shading::Flakes::of(safe_div(blows.light * blows.light, blows.flicker), smooth), area))
             .raised(with<&Dual<2>::variance, &Dual<2>::slope_covariance>(moved, hidden, form.slope_covariance));
     };
     return tool.share > 0.0F ? worked() : held;

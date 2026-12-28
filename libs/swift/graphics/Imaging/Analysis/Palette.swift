@@ -24,8 +24,7 @@ public struct ImagePalette: Equatable, Sendable {
         public var prefersLightForeground: Bool { color.prefersLightForeground }
 
         public var cgColor: CGColor? {
-            ImagingContextCache.linearSRGBSpace.flatMap { space in CGColor(headroom: 0, colorSpace: space, red: CGFloat(linearRGB.x), green: CGFloat(linearRGB.y), blue: CGFloat(linearRGB.z), alpha: 1)
-            }
+            ImagePaletteExtractor.space.flatMap { space in CGColor(headroom: 0, colorSpace: space, red: CGFloat(linearRGB.x), green: CGFloat(linearRGB.y), blue: CGFloat(linearRGB.z), alpha: 1) }
         }
 
         fileprivate var dominance: (Float, Float, Float, Float) { (weight, linearRGB.x, linearRGB.y, linearRGB.z) }
@@ -38,31 +37,25 @@ public struct ImagePalette: Equatable, Sendable {
 
     public static func extract(from image: CIImage, count: Int = 5, context: CIContext? = nil) async throws(RenderingError) -> Self? {
         switch image.extent {
-        case let bounds where bounds.hasFinitePixels: try await ImagePaletteExtractor(context: context)?.palette(in: image, extent: bounds, count: min(max(1, count), 16))
+        case let bounds where bounds.hasFinitePixels:
+            try await ImagePaletteExtractor(context: context ?? ImagingContextCache.linearSRGBUnpremultiplied).palette(in: image, extent: bounds, count: min(max(1, count), 16))
         case let bounds where bounds.isEmpty: nil
         default: throw .unmet(.region)
         }
     }
 
-    @concurrent public static func extract(from source: ImageSource, count: Int = 5, queue: ImagingQueue? = nil) async throws(RenderingError) -> Self? {
-        let thumbnail = try await source.decode(maximumPixelDimension: ImagePaletteExtractor.maximumDimension, allowsEmbedded: true)
-        try RenderingError.checkCancellation()
-        return try await extract(from: CIImage(cgImage: thumbnail), count: count, context: queue?.ciContext)
+    @concurrent public static func extract(from source: ImageSource, count: Int = 5, context: CIContext? = nil) async throws(RenderingError) -> Self? {
+        let thumbnail = try await source.decode(longestSide: ImagePaletteExtractor.maximumDimension, allowsEmbedded: true)
+        return try await extract(from: CIImage(cgImage: thumbnail), count: count, context: context)
     }
 }
 
 private struct ImagePaletteExtractor: Sendable {
     static let maximumDimension = 64
+    static let space = PixelColorSpace.extendedLinearSRGB.cgColorSpace
     private static let noticeableDifference: Double = 2
-    private let space: CGColorSpace
-    private let context: CIContext
 
-    init?(context: CIContext?) {
-        switch (ImagingContextCache.linearSRGBSpace, context ?? ImagingContextCache.linearSRGBUnpremultiplied) {
-        case (let space?, let context?): (self.space, self.context) = (space, context)
-        default: return nil
-        }
-    }
+    let context: CIContext
 
     // --- [SWATCHES]
 
@@ -169,7 +162,7 @@ private struct ImagePaletteExtractor: Sendable {
 
     private func row(from pixels: [SIMD4<Float>]) -> CIImage {
         let bytes = pixels.withUnsafeBufferPointer { buffer in unsafe Data(buffer: buffer) }
-        return CIImage(bitmapData: bytes, bytesPerRow: bytes.count, size: CGSize(width: pixels.count, height: 1), format: .RGBAf, colorSpace: space)
+        return CIImage(bitmapData: bytes, bytesPerRow: bytes.count, size: CGSize(width: pixels.count, height: 1), format: .RGBAf, colorSpace: Self.space)
     }
 
     private func pixels(in image: CIImage) async throws(RenderingError) -> [SIMD4<Float>] {
@@ -177,6 +170,6 @@ private struct ImagePaletteExtractor: Sendable {
         let limit = Self.maximumDimension * Self.maximumDimension
         let (_, width, height) = try image.extent.finitePixelExtent()
         try RenderingError.require(width <= limit / height, .capacity(width, limit: limit / height))
-        return try await context.floatPixels(of: image, in: image.extent, colorSpace: space, alphaMode: .unpremultiplied)
+        return try await context.floatPixels(of: image, in: image.extent, colorSpace: Self.space, alphaMode: .unpremultiplied)
     }
 }

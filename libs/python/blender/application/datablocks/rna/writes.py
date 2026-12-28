@@ -1,14 +1,15 @@
 """Property writes by data path, what each member held before, and what Blender reset beside them."""
 
+from base64 import b64encode
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import ExitStack, nullcontext
 import copy
 from functools import cache, partial
 from types import MappingProxyType
-from typing import Final, Protocol, Self
+from typing import Final, final, Protocol, Self
 
 import bpy
-from expression import Error, Ok, Option, option, Some
+from expression import Error, Ok, Option, Some
 from expression.extra.result import catch
 from idprop.types import IDPropertyArray, IDPropertyGroup
 import msgspec
@@ -17,9 +18,9 @@ from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.descriptors import contents, Descriptor
 from rasm.datablocks.rna.paths import beneath, custom_key, item, item_paths, joined, steps
-from rasm.datablocks.rna.structs import BpyStruct, is_collection, path_from_id, RnaOwner, struct_at, target_type
-from rasm.datablocks.rna.values import custom_read, Value
-from rasm.records.faults import accumulated, Fault, Faults, Outcome, Reason
+from rasm.datablocks.rna.structs import BpyStruct, is_collection, path_from_id, rna_definition, RnaOwner, struct_at, target_type
+from rasm.datablocks.rna.values import custom_read, scalar_value, Value
+from rasm.records.faults import accumulated, converted_value, Fault, Faults, Outcome, Reason
 from rasm.records.iterables import grouped
 from rasm.records.transactions import unwrap
 
@@ -43,8 +44,16 @@ RESETS: Final[Mapping[bpy.types.Property, tuple[tuple[str, ...], tuple[str, ...]
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Held = Value | bytes | BpyStruct | Mapping[str, Held]
+type Assignable = Value | bytes | BpyStruct
+type Held = Assignable | Items
 type Address = tuple[RnaOwner, str]
+
+
+@final
+class Items(msgspec.Struct, frozen=True):
+    """What a collection holds, by path from the collection, its own length under the empty path."""
+
+    values: Mapping[str, Assignable]
 
 
 class Elements(Protocol):
@@ -100,6 +109,7 @@ class WriteReport(msgspec.Struct, frozen=True, kw_only=True):
         return accumulated((self.outcome, *(Error(Fault.of(Reason.ABSENT, subject, member=path)) for path in self.skipped))).map(lambda _: None)
 
 
+@final
 class CustomProperty(msgspec.Struct, frozen=True):
     """Property a person or a script added to a struct, `["ik"]` in a data path."""
 
@@ -110,29 +120,55 @@ class CustomProperty(msgspec.Struct, frozen=True):
         """Path of the property from the struct holding it."""
         return item(self.key)
 
-    def live(self, holder: BpyStruct, /) -> Value | BpyStruct:
-        """Returns the value, an array as a tuple."""
-        match holder[self.key]:
-            case IDPropertyArray() | list() as array:
-                return tuple(array)
-            case value:
-                return value
+    def live(self, holder: RnaOwner, /) -> Value | BpyStruct:
+        """Returns the value, an array as a tuple and bytes in base64, as a descriptor reads a byte string."""
+        held: object = holder.get(self.key)
+        match held:
+            case IDPropertyArray() as array:
+                return tuple(array.to_list())
+            case bytes() as raw:
+                return b64encode(raw).decode("ascii")
+            case bpy.types.ID() as block:
+                return block
+            case _:
+                return scalar_value(held)
 
     @staticmethod
     def equal(held: Value | BpyStruct, desired: object, /) -> bool:
-        """Compares exactly, a data-block with the name a record keeps of it."""
-        return (IdName.of(held) if isinstance(held, bpy.types.ID) and isinstance(desired, IdName) else held) == desired
+        """Compares exactly, a data-block with the name a record keeps of it, and bytes with their base64."""
+        match held, desired:
+            case bpy.types.ID() as block, IdName():
+                return IdName.of(block) == desired
+            case str(), bytes() as raw:
+                return held == b64encode(raw).decode("ascii")
+            case _:
+                return held == desired
 
-    def write(self, holder: BpyStruct, value: Held, /) -> Outcome[Option[Value | BpyStruct]]:
+    def write(self, holder: RnaOwner, value: Assignable, /) -> Outcome[Option[Value | BpyStruct]]:
         """Writes a number in the type the property has, and has what a driver reads from it evaluated again."""
         prior = self.live(holder)
-        try:
-            holder[self.key] = type(prior)(value) if isinstance(prior, int | float) and isinstance(value, int | float) else value
-            if (block := holder.id_data) is not None:
-                block.update_tag()
-        except (KeyError, OverflowError, RuntimeError, TypeError, ValueError) as error:
-            return Error(Fault.of(BlenderReason.REFUSED, holder, error, member=self.key))
-        return Ok(option.of_optional(prior))
+
+        def prepared() -> Outcome[object]:
+            match holder.get(self.key), value:
+                case bytes(), str() as encoded:
+                    return converted_value(bytes, self.name, encoded)
+                case bpy.types.ID() as block, IdName() as identity:
+                    return identity.resolve(type(block)).to_result_with(lambda: Fault.of(Reason.ABSENT, type(block), member=identity.name))
+                case _:
+                    return Ok(value)
+
+        def placed(native: object) -> Outcome[None]:
+            if is_collection(holder):
+                return Error(Fault.of(Reason.ABSENT, holder, member=self.key))
+            try:
+                holder[self.key] = type(prior)(native) if isinstance(prior, int | float) and isinstance(native, int | float) else native
+                if (block := holder.id_data) is not None:
+                    block.update_tag()
+            except (KeyError, OverflowError, RuntimeError, TypeError, ValueError) as error:
+                return Error(Fault.of(BlenderReason.REFUSED, holder, error, member=self.key))
+            return Ok(None)
+
+        return prepared().bind(placed).map(lambda _: Some(prior))
 
 
 class Reading(msgspec.Struct, frozen=True):
@@ -148,7 +184,7 @@ class Reading(msgspec.Struct, frozen=True):
 # --- [MEMBERS]
 
 
-def write(owner: RnaOwner, values: Mapping[str, Held], /, *, scope: ExitStack | None = None) -> Outcome[Mapping[str, Value | BpyStruct]]:
+def write(owner: RnaOwner, values: Mapping[str, Assignable], /, *, scope: ExitStack | None = None) -> Outcome[Mapping[str, Value | BpyStruct]]:
     """Writes members by data path, a collection by its length, and returns what each one it changed held before.
 
     The order of the mapping is free, as a member another one resets, or keeps from being written, is written again once that one stands. A missing path is a fault beside those of refused
@@ -161,12 +197,12 @@ def write(owner: RnaOwner, values: Mapping[str, Held], /, *, scope: ExitStack | 
     return report.required(owner).map(lambda _: report.prior)
 
 
-def differing[V: Value](owner: RnaOwner, values: Mapping[str, V]) -> dict[str, V]:
+def differing[V: Assignable](owner: RnaOwner, values: Mapping[str, V]) -> dict[str, V]:
     """Returns the members whose live value is another, a missing path among them."""
     return {path: value for path, value in values.items() if reading(owner, path, value).filter(lambda found: found.same).is_none()}
 
 
-def scoped(owner: RnaOwner, values: Mapping[str, Held], scope: ExitStack | None, /) -> WriteReport:
+def scoped(owner: RnaOwner, values: Mapping[str, Assignable], scope: ExitStack | None, /) -> WriteReport:
     """Writes members and has the scope put back all that moved."""
     if scope is None:
         return written(owner, values)
@@ -235,7 +271,7 @@ def lost(owner: RnaOwner, error: ReferenceError, /) -> WriteReport:
     return WriteReport(outcome=Error(Fault.of(BlenderReason.REFUSED, owner, error)))
 
 
-def attempted(owner: RnaOwner, rows: Mapping[str, Held], order: Iterable[str], /) -> dict[str, Faults]:
+def attempted(owner: RnaOwner, rows: Mapping[str, Assignable], order: Iterable[str], /) -> dict[str, Faults]:
     """Writes members once each in order, leaving alone what lies in a collection Blender would not resize.
 
     An update function takes the scene of the context, so the scene written stands in for another one there.
@@ -252,7 +288,7 @@ def attempted(owner: RnaOwner, rows: Mapping[str, Held], order: Iterable[str], /
             for holder, member in member_at(recast(owner), path).to_list() if not within(path, refused) else ():
                 match member:
                     case Descriptor(prop=bpy.types.CollectionProperty() as prop):
-                        answer = resized(getattr(holder, prop.identifier), prop, rows[path], item_paths(path, rows))
+                        answer = converted_value(int, prop, rows[path]).bind(partial(resized, getattr(holder, prop.identifier), prop, item_paths(path, rows)))
                     case _:
                         answer = member.write(holder, rows[path]).map(lambda _: None)
                 for first, *rest in answer.swap().to_option().to_list():
@@ -269,7 +305,7 @@ def named(owner: RnaOwner, path: str, faults: Faults, /) -> Faults:
     return (first, *rest)
 
 
-def resized(items: Elements, prop: bpy.types.CollectionProperty, wanted: int, places: tuple[str, ...], /) -> Outcome[None]:
+def resized(items: Elements, prop: bpy.types.CollectionProperty, places: tuple[str, ...], wanted: int, /) -> Outcome[None]:
     """Gives a collection its length. Later writes fill the new items, each named as its path is."""
     size = length(items)
 
@@ -285,7 +321,7 @@ def resized(items: Elements, prop: bpy.types.CollectionProperty, wanted: int, pl
             case ((str(key),),):
                 return key
             case _:
-                return bpy.types.FreestyleLineSet.bl_rna.name
+                return rna_definition(bpy.types.FreestyleLineSet).name
 
     match target_type(prop):
         case bpy.types.CurveMapPoint:
@@ -322,11 +358,11 @@ def traced(owner: RnaOwner, values: Mapping[str, Held], /) -> tuple[WriteReport,
     return report, own | {(root, path): held for path, held in beside.items() if path not in paths and not within(path, paths) and (path not in after or after[path] != held)}
 
 
-def replaced(owner: RnaOwner, values: Mapping[str, Held], /) -> dict[Address, Held]:
-    """Reads what a write replaces, by data-block and path, a collection with all that its items hold."""
+def replaced(owner: RnaOwner, paths: Iterable[str], /) -> dict[Address, Held]:
+    """Reads what a write to the paths replaces, by data-block and path, a collection with all that its items hold."""
     root, prefix = anchor(owner)
-    found = {path: held for path, _ in flattened(values) for held in held_at(owner, path).to_list()}
-    whole = tuple(path for path, held in found.items() if isinstance(held, Mapping))
+    found = {path: held for path in paths for held in held_at(owner, path).to_list()}
+    whole = tuple(path for path, held in found.items() if isinstance(held, Items))
     return {(root, joined(prefix, path)): held for path, held in found.items() if not within(path, whole)}
 
 
@@ -379,10 +415,10 @@ def movable(kind: type[BpyStruct], prop: type[bpy.types.Property], /) -> tuple[D
 # --- [READING]
 
 
-def flattened(values: Mapping[str, Held], /) -> Iterator[tuple[str, Held]]:
-    """Yields each value by its whole path, those of a mapping beneath the path it is given for."""
+def flattened(values: Mapping[str, Held], /) -> Iterator[tuple[str, Assignable]]:
+    """Yields each value by its whole path, what a collection holds beneath the path of the collection."""
     for path, value in values.items():
-        yield from (flattened({joined(path, rest): held for rest, held in value.items()}) if isinstance(value, Mapping) else ((path, value),))
+        yield from (((joined(path, rest), held) for rest, held in value.values.items()) if isinstance(value, Items) else ((path, value),))
 
 
 def member_at(owner: RnaOwner, path: str, /) -> Option[tuple[RnaOwner, Descriptor | CustomProperty]]:
@@ -391,7 +427,7 @@ def member_at(owner: RnaOwner, path: str, /) -> Option[tuple[RnaOwner, Descripto
     def custom(place: str, key: str) -> Option[tuple[BpyStruct, CustomProperty]]:
         return (
             struct_at(owner, place, bpy.types.bpy_struct)
-            .filter(lambda holder: not isinstance(custom_read(holder, key).default_value(None), IDPropertyGroup | None))
+            .filter(lambda holder: not isinstance(custom_read(holder, key).default_value(None), IDPropertyGroup | list | None))
             .map(lambda holder: (holder, CustomProperty(key)))
         )
 
@@ -422,7 +458,7 @@ def held_at(owner: RnaOwner, path: str, /) -> Option[Held]:
     def held(holder: RnaOwner, member: Descriptor | CustomProperty) -> Option[Held]:
         match member:
             case Descriptor(prop=bpy.types.CollectionProperty()):
-                return Some({at.removeprefix(path): value for at, value in contents(owner, (member,), inactive=True, indexed=True).items()})
+                return Some(Items({at.removeprefix(path): value for at, value in contents(owner, (member,), inactive=True, indexed=True).items()}))
             case Descriptor():
                 return member.restorable(holder)
             case _:
@@ -451,9 +487,11 @@ def recast(owner: RnaOwner, /) -> RnaOwner:
 
 def anchor(owner: RnaOwner, /) -> Address:
     """Returns the data-block holding a struct and the path between them, as an edit can move a struct in memory, or the struct itself where none holds it."""
-    block = owner.id_data
-    path = catch(owner.path_from_id, exception=ValueError)().to_option() if is_collection(owner) else path_from_id(owner)
-    return path.filter(lambda _: isinstance(block, bpy.types.ID)).map(lambda at: (block, at)).default_value((owner, ""))
+    match owner.id_data, catch(owner.path_from_id, exception=ValueError)().to_option() if is_collection(owner) else path_from_id(owner):
+        case bpy.types.ID() as block, Some(path):
+            return block, path
+        case _:
+            return owner, ""
 
 
 def holding_curves(struct: RnaOwner, /) -> Iterator[bpy.types.CurveMapping | bpy.types.CurveProfile]:

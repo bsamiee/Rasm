@@ -11,6 +11,8 @@ use crate::cells::{DAY, Value, excel_date, excel_error, excel_integer};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [TABLE_ROWS]
+
 pub fn append<D>(sheet: &mut WorksheetMut<'_>, table: &str, source: &Range<D>) -> Result<Option<RangeInclusive<u32>>, WorkbooksError>
 where D: CellType + DataType {
     let (top, left) = source.start().unwrap_or_default();
@@ -19,7 +21,9 @@ where D: CellType + DataType {
         let columns = (left..=u32::MAX)
             .zip(header)
             .map(|(column, data)| {
-                data.get_string().filter(|name| !name.trim().is_empty()).ok_or_else(|| WorkbooksError::Header { row: header_row, source: DeError::Custom(format!("column {column} needs a nonempty text header")) })
+                data.get_string()
+                    .filter(|name| !name.trim().is_empty())
+                    .ok_or_else(|| WorkbooksError::Header { row: header_row, source: DeError::Custom(format!("column {column} needs a nonempty text header")) })
             })
             .collect::<Result<Vec<_>, _>>()?;
         let values = rows.flat_map(|(row, values)| (left..=u32::MAX).zip(values).map(move |(column, data)| encode((row, column), data))).collect::<Result<Vec<_>, _>>()?;
@@ -27,7 +31,7 @@ where D: CellType + DataType {
         match source.height() {
             0 | 1 => Ok(None),
             2 => {
-                let fields = columns.into_iter().zip(values).collect::<Vec<_>>();
+                let fields = core::iter::zip(columns, values).collect::<Vec<_>>();
                 let row = sheet.append_table_row(table, &fields)?.row;
                 Ok(Some(row..=row))
             }
@@ -46,24 +50,16 @@ fn encode(at @ (row, column): (u32, u32), data: &impl DataType) -> Result<CellVa
         Value::Number(value) => CellValue::Number(value),
         Value::Text(value) => CellValue::Text(value.to_owned()),
         Value::Boolean(value) => CellValue::Bool(value),
-        Value::Date(value) => CellValue::DateTime(excel_date(value).map_err(write)?.to_excel()),
-        Value::Time(value) => CellValue::Number(excel_date(value).map_err(write)?.to_excel()),
-        Value::DateTime(value) => CellValue::DateTime(excel_date(value).map_err(write)?.to_excel()),
+        Value::Date(value) => CellValue::DateTime(excel_date(&value).map_err(write)?.to_excel()),
+        Value::Time(value) => CellValue::Number(excel_date(&value).map_err(write)?.to_excel()),
+        Value::DateTime(value) => CellValue::DateTime(excel_date(&value).map_err(write)?.to_excel()),
         Value::Duration(value) => CellValue::Number(value.div_duration_f64(DAY)),
         Value::Error(value) => CellValue::Error(excel_error(value).parse().map_err(|source: xlsx_intact::Error| source.context(format!("source row {row}, column {column}")))?),
         Value::Empty => CellValue::Empty,
     })
 }
 
-// --- [CALCULATION]
-
-pub fn replace_ranges<'source, D>(book: &mut Workbook, ranges: impl IntoIterator<Item = (&'source str, (u32, u32), &'source Range<D>)>) -> Result<(), WorkbooksError>
-where D: 'source + CellType + DataType {
-    let system = book.engine().config.date_system;
-    let epoch = date_to_serial_for(DateSystem::Excel1900, &try_serial_to_date_for(system, 0.0).map_err(IoError::from)?);
-    let edits = ranges.into_iter().flat_map(|(sheet, origin, source)| replacements((system, epoch), sheet, origin, source)).collect::<Result<Vec<_>, _>>()?;
-    book.apply_preserving_edits(&edits).map_err(WorkbooksError::from)
-}
+// --- [RANGES]
 
 pub fn revise<'source, D>(
     source: Arc<[u8]>,
@@ -85,6 +81,14 @@ where
     }
 }
 
+pub fn replace_ranges<'source, D>(book: &mut Workbook, ranges: impl IntoIterator<Item = (&'source str, (u32, u32), &'source Range<D>)>) -> Result<(), WorkbooksError>
+where D: 'source + CellType + DataType {
+    let system = book.engine().config.date_system;
+    let epoch = date_to_serial_for(DateSystem::Excel1900, &try_serial_to_date_for(system, 0.0).map_err(IoError::from)?);
+    let edits = ranges.into_iter().flat_map(|(sheet, origin, source)| replacements((system, epoch), sheet, origin, source)).collect::<Result<Vec<_>, _>>()?;
+    book.apply_preserving_edits(&edits).map_err(WorkbooksError::from)
+}
+
 fn replacements<'range, D>((system, epoch): (DateSystem, f64), sheet: &'range str, (top, left): (u32, u32), data: &'range Range<D>) -> impl Iterator<Item = Result<XlsxCellEdit, WorkbooksError>>
 where D: CellType + DataType {
     let (source_row, source_column) = data.start().unwrap_or_default();
@@ -103,9 +107,9 @@ where D: CellType + DataType {
             Value::Number(value) => Ok(XlsxCellContent::Number(value)),
             Value::Text(value) => Ok(XlsxCellContent::Text(value.to_owned())),
             Value::Boolean(value) => Ok(XlsxCellContent::Boolean(value)),
-            Value::DateTime(value) => serial_date(excel_date(value).map_err(write)?.to_excel()),
-            Value::Date(value) => serial_date(excel_date(value).map_err(write)?.to_excel()),
-            Value::Time(value) => Ok(XlsxCellContent::Number(excel_date(value).map_err(write)?.to_excel())),
+            Value::DateTime(value) => serial_date(excel_date(&value).map_err(write)?.to_excel()),
+            Value::Date(value) => serial_date(excel_date(&value).map_err(write)?.to_excel()),
+            Value::Time(value) => Ok(XlsxCellContent::Number(excel_date(&value).map_err(write)?.to_excel())),
             Value::Duration(value) => Ok(XlsxCellContent::Number(value.div_duration_f64(DAY))),
             Value::Error(error) => Err(IoError::Unsupported { feature: "literal error edit".to_owned(), context: format!("{sheet} row {row}, column {col}, {error}") }),
             Value::Empty => Ok(XlsxCellContent::Clear),

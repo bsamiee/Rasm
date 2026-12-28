@@ -145,10 +145,10 @@ fn replace_preserves_the_merged_cell_and_refuses_a_covered_destination() -> Resu
     let crossing = Target::Area { sheet: 0, bounds: Dimensions::new((2, 0), (2, 1)) };
     let data = grid((5, 7), [["uncommitted".into(), "hidden".into()]])?;
     assert_matches!(replace(&mut book, crossing, &data), Err(WorkbooksError::Edit { .. }));
-    let sheet = book.sheet(0)?;
-    assert_eq!(sheet.value("A3"), "adjacent");
-    assert_eq!(sheet.value("B2"), "heading");
-    assert_matches!(sheet.cell("B3"), None);
+    let updated = book.sheet(0)?;
+    assert_eq!(updated.value("A3"), "adjacent");
+    assert_eq!(updated.value("B2"), "heading");
+    assert_matches!(updated.cell("B3"), None);
 
     let anchor = Target::Area { sheet: 0, bounds: Dimensions::new((1, 1), (1, 1)) };
     replace(&mut book, anchor, &grid((0, 0), [["title".into()]])?)?;
@@ -336,13 +336,13 @@ fn replace_resolves_local_shadowing_and_reopened_workbook_names() -> Result<(), 
     add_named(&mut book, "INPUT", ["$C$3"], Some(2))?;
     let mut bytes = Vec::new();
     writer::xlsx::write_writer(&book, &mut bytes)?;
-    let mut book = reader::xlsx::read_reader(Cursor::new(bytes), true)?;
+    let mut reopened = reader::xlsx::read_reader(Cursor::new(bytes), true)?;
     let data = grid((3, 4), [[Data::Int(8)]])?;
     [(Some(1), (1, Dimensions::new((1, 1), (1, 1)))), (Some(2), (2, Dimensions::new((2, 2), (2, 2)))), (None, (0, Dimensions::new((0, 0), (0, 0))))].into_iter().try_for_each(
         |(sheet, expected)| {
-            assert_eq!(replace(&mut book, Target::Name { name: "INPUT", sheet }, &data)?, expected);
+            assert_eq!(replace(&mut reopened, Target::Name { name: "INPUT", sheet }, &data)?, expected);
             let (index, bounds) = expected;
-            assert_eq!(book.sheet(index)?.value_number((bounds.start.1 + 1, bounds.start.0 + 1)), Some(8.0));
+            assert_eq!(reopened.sheet(index)?.value_number((bounds.start.1 + 1, bounds.start.0 + 1)), Some(8.0));
             Ok::<_, Failure>(())
         },
     )?;
@@ -384,11 +384,11 @@ fn growth_leaves_neighbors_on_the_last_row_and_updates_names_in_other_scopes() -
     assert_eq!(book.defined_names()[0].address(), join_address(title, "$A$1:$A$3"));
     assert_eq!(book.defined_names()[1].address(), join_address(title, "$A$4"));
     assert_eq!(book.sheet(1)?.defined_names()[0].address(), join_address(title, "$A$4"));
-    let sheet = book.sheet(0)?;
-    assert_eq!(sheet.value((2, 2)), "same row");
-    assert_eq!(sheet.value_number((1, 4)), Some(77.0));
-    assert_eq!(sheet.row_dimension(3).map(umya_spreadsheet::Row::height), Some(24.0));
-    assert_eq!(sheet.cell((1, 3)).and_then(|cell| cell.style().font()).map(Font::bold), Some(true));
+    let updated = book.sheet(0)?;
+    assert_eq!(updated.value((2, 2)), "same row");
+    assert_eq!(updated.value_number((1, 4)), Some(77.0));
+    assert_eq!(updated.row_dimension(3).map(umya_spreadsheet::Row::height), Some(24.0));
+    assert_eq!(updated.cell((1, 3)).and_then(|cell| cell.style().font()).map(Font::bold), Some(true));
     Ok(())
 }
 
@@ -406,13 +406,13 @@ fn bounded_replace_clears_unused_cells_without_moving_rows_and_refuses_overflow(
     assert_eq!(book.sheet(0)?.value((2, 2)), "old");
 
     assert_eq!(replace(&mut book, target, &grid((7, 0), [["fresh".into()]])?)?, (0, bounds));
-    let sheet = book.sheet(0)?;
-    assert_eq!(sheet.value((2, 2)), "fresh");
-    let cleared = sheet.cell((2, 3)).ok_or(Location::caller())?;
+    let updated = book.sheet(0)?;
+    assert_eq!(updated.value((2, 2)), "fresh");
+    let cleared = updated.cell((2, 3)).ok_or(Location::caller())?;
     assert_matches!(cleared.raw_value(), CellRawValue::Empty);
     assert!(!cleared.is_formula());
     assert!(cleared.style().font().is_some_and(Font::bold));
-    assert_eq!(sheet.value((2, 4)), "neighbor");
+    assert_eq!(updated.value((2, 4)), "neighbor");
     assert!(book.calculation_properties().full_calc_on_load());
     Ok(())
 }
@@ -436,17 +436,17 @@ fn growth_updates_table_filters_and_page_breaks_at_and_below_inserted_rows() -> 
 
     let data = grid((0, 0), [1, 2, 3, 4].map(|value| [Data::Int(value)]))?;
     replace(&mut book, Target::Name { name: "Input", sheet: None }, &data)?;
-    let sheet = book.sheet(0)?;
-    let layouts = sheet
+    let updated = book.sheet(0)?;
+    let layouts = updated
         .tables()
         .iter()
         .map(|table| {
-            let (first, last) = table.area();
-            (first.row_num(), last.row_num(), table.auto_filter().range().range())
+            let (start, last) = table.area();
+            (start.row_num(), last.row_num(), table.auto_filter().range().range())
         })
         .collect::<Vec<_>>();
     assert_eq!(layouts, [(2, 6, String::from("D2:D5")), (8, 10, String::from("D8:D10"))]);
-    assert_eq!(sheet.row_breaks().break_list().first().map(umya_spreadsheet::Break::id), Some(7));
+    assert_eq!(updated.row_breaks().break_list().first().map(umya_spreadsheet::Break::id), Some(7));
     Ok(())
 }
 
@@ -471,9 +471,9 @@ fn replacement_keeps_original_cells_and_names_when_a_later_input_cannot_be_writt
     let name = book.defined_names()[0].address();
     let data = grid((4, 7), [["new".into()], [Data::Float(f64::INFINITY)]])?;
     assert_matches!(replace(&mut book, Target::Name { name: "Input", sheet: None }, &data), Err(WorkbooksError::Write { cell: (1, 0), .. }));
-    let sheet = book.sheet(0)?;
-    assert_eq!(sheet.value((1, 1)), "original");
-    assert_eq!(sheet.cell((1, 2)).map(Cell::formula), Some("1+2"));
+    let updated = book.sheet(0)?;
+    assert_eq!(updated.value((1, 1)), "original");
+    assert_eq!(updated.cell((1, 2)).map(Cell::formula), Some("1+2"));
     assert_eq!(book.defined_names()[0].address(), name);
     Ok(())
 }
@@ -487,9 +487,9 @@ fn sheet_local_name_can_qualify_its_own_rectangular_reference() -> Result<(), Fa
     sheet.add_defined_names(local);
     let data = grid((0, 0), [[Data::Int(2)], [Data::Int(9)]])?;
     assert_eq!(replace(&mut book, Target::Name { name: "Input", sheet: Some(1) }, &data)?, (1, Dimensions::new((1, 1), (2, 1))));
-    let sheet = book.sheet(1)?;
-    assert_eq!(sheet.value_number((2, 3)), Some(9.0));
-    assert_eq!(sheet.defined_names()[0].address(), "Field!$B$2:$B$3");
+    let updated = book.sheet(1)?;
+    assert_eq!(updated.value_number((2, 3)), Some(9.0));
+    assert_eq!(updated.defined_names()[0].address(), "Field!$B$2:$B$3");
     Ok(())
 }
 

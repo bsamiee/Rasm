@@ -3,7 +3,7 @@
 #include <metal_stdlib>
 
 #include "graphics/effects/sky/lightning.h"
-#include "graphics/effects/sky/star_field.h"
+#include "graphics/effects/sky/stars.h"
 #include "view.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

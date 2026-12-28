@@ -28,12 +28,13 @@ from rasm.materials.surfaces.outputs import install_surface, subdivided
 from rasm.materials.texture_maps.sampling import ImagePlane
 from rasm.nodes.trees.editing import emptied
 from rasm.records.faults import accumulated, combined, completed, Fault, keyed, Outcome, Reason
+from rasm.records.hashes import content_hash
 from rasm.records.progress import portion
 from rasm.records.transactions import commit, unwrap
 from rasm.textures.materials.designs import Design
 from rasm.textures.materials.listing import Channel, Plane
 from rasm.textures.materials.maps import COVERAGE, MaterialFile, MaterialMaps, Window
-from rasm.textures.materials.programs import Raster, RasterOptions, Tile
+from rasm.textures.materials.programs import Atlas, Program, Raster, RasterOptions, Tile
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -106,27 +107,40 @@ class BakeSettings(msgspec.Struct, frozen=True, kw_only=True):
         """
         pitch, groups = domain.pitch if self.pitch is None else self.pitch, tuple(slots for slots, _ in formed)
 
-        def placed(design: Design, options: RasterOptions, slots: frozenset[int], /) -> Outcome[Raster]:
-            atlas = domain.atlas(groups, self.pitch)
+        def placed(slots: frozenset[int], options: RasterOptions, program: Program, atlas: Atlas, /) -> Outcome[Raster]:
+            """Lays a design over the texels, going on from the raster of the design before an edit where it lies the same way."""
             chosen: RasterOptions = options if atlas.slots is None else {**options, "slot": groups.index(slots) + 1}
-            return design.program().bind(lambda program: program.raster(atlas, **chosen))
+            lying = plain(chosen)
+            match domain.formed.get(slots):
+                case held, earlier, Raster(edited=edited) if held is atlas and earlier == lying and edited is not None:
+                    raster = edited(program)
+                case _:
+                    raster = program.raster(atlas, **chosen)
+            for made in raster.to_list():
+                domain.formed[slots] = atlas, lying, made
+            return raster
 
-        def laid(slots: frozenset[int], surface: Formed, /) -> Outcome[tuple[frozenset[int], Raster]]:
-            match surface:
-                case PlacedDesign(design, options):
-                    raster = placed(design, options, slots)
-                case MaterialMaps():
-                    raster = _held(surface, domain, pitch)
-                case Raster():
-                    raster = Ok(surface)
-            return raster.map(lambda held: (slots, held))
+        def laid(programs: Mapping[frozenset[int], Program], /) -> Outcome[tuple[tuple[frozenset[int], Raster], ...]]:
+            radii = tuple(sorted({radius for program in programs.values() for radius in program.radii}))
+
+            def over(slots: frozenset[int], surface: Formed, /) -> Outcome[tuple[frozenset[int], Raster]]:
+                match surface:
+                    case PlacedDesign(options=options):
+                        raster = domain.atlas(groups, self.pitch, radii).bind(partial(placed, slots, options, programs[slots]))
+                    case MaterialMaps():
+                        raster = _held(surface, domain, pitch)
+                    case Raster():
+                        raster = Ok(surface)
+                return raster.map(lambda held: (slots, held))
+
+            return completed(starmap(over, formed))
 
         def joined(parts: tuple[tuple[frozenset[int], Raster], ...], /) -> Outcome[Raster]:
             if not parts:
                 return Error(Fault.of(Reason.ABSENT, domain.receiver, member=f"a surface for the material slots of tile {domain.corner}"))
             return Ok(Raster(listing=parts[0][1].listing, shape=domain.shape, texel=pitch, uv_map=domain.uv_map, read=partial(_joined, domain, parts, self.padding)))
 
-        return completed(starmap(laid, formed)).bind(joined)
+        return keyed((slots, surface.design.program()) for slots, surface in formed if isinstance(surface, PlacedDesign)).bind(laid).bind(joined)
 
     def reading(self, raster: Raster, channels: Iterable[str] | None, window: Window | None = None, /) -> Generator[float, None, Outcome[MaterialMaps]]:
         """Reads a surface with the mesh edge its relief asks for, whole or in one window.
@@ -316,6 +330,17 @@ def _others(material: bpy.types.Material, receiver: bpy.types.Object, /) -> froz
 
 
 # --- [TEXELS]
+
+
+def plain(value: object, /) -> object:
+    """States options by what they hold, a plane by the hash of its content."""
+    match value:
+        case numpy.ndarray():
+            return content_hash(PlacedDesign, arrays=(value.astype(numpy.float64),))
+        case Mapping():
+            return {name: plain(held) for name, held in value.items()}
+        case _:
+            return value
 
 
 def form_slots(domain: SurfaceDomain, surfaces: Mapping[int, Surface], /) -> Outcome[FormedSlots]:

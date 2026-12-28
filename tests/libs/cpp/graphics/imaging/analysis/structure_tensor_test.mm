@@ -57,38 +57,20 @@ auto stroke(const Operation_stage& stage, float angle, float strength) -> id<MTL
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("One drawn stroke gives its direction to an empty picture, less surely with distance", "[gpu][analysis]") {
+TEST_CASE("One drawn stroke leads an empty picture everywhere, less surely with distance, and a picture of its own directions where it lies", "[gpu][analysis]") {
     constexpr auto angle = 0.5F;
+    constexpr auto upright = std::numbers::pi_v<float> / 2.0F;
     @autoreleasepool {
         const Operation_stage stage{side, side};
-        const auto form = measured(stage, {{.role = imaging_structure_role_strokes, .object = stroke(stage, angle, 0.1F)}});
-        CHECK(std::ranges::count_if(form, [](const std::array<float, 4>& tensor) static { return !(off(tensor, angle) < 0.02F); }) == 0);
-        CHECK(coherence(at(form, 64U, 64U)) > 0.9F);
-        CHECK(coherence(at(form, 64U, 90U)) > coherence(at(form, 2U, 2U)));
-    }
-}
-
-TEST_CASE("A faint stroke leads where it lies and leaves the rest to the picture", "[gpu][analysis]") {
-    @autoreleasepool {
-        const Operation_stage stage{side, side};
-        const auto ramp = stage.plane([](std::uint32_t, std::uint32_t y) static { return std::array<float, 4>{0.05F * static_cast<float>(y), 0.0F, 0.0F, 1.0F}; });
-        const auto form =
-            measured(stage, {{.role = imaging_structure_role_strokes, .object = stroke(stage, std::numbers::pi_v<float> / 2.0F, 0.05F)}, {.role = imaging_structure_role_picture, .object = ramp}});
-        CHECK(off(at(form, 64U, 64U), std::numbers::pi_v<float> / 2.0F) < 0.05F);
-        CHECK(off(at(form, 4U, 64U), 0.0F) < 0.05F);
-        CHECK(off(at(form, 120U, 10U), 0.0F) < 0.05F);
-    }
-}
-
-TEST_CASE("A broken pixel leaves every direction around it whole", "[gpu][analysis]") {
-    @autoreleasepool {
-        const Operation_stage stage{side, side};
-        const auto broken = stage.plane([](std::uint32_t x, std::uint32_t y) static {
-            const auto light = x == 40U && y == 40U ? std::numeric_limits<float>::infinity() : x == 90U && y == 30U ? std::numeric_limits<float>::quiet_NaN() : 0.05F * static_cast<float>(x);
-            return std::array<float, 4>{light, light, light, 1.0F};
-        });
-        const auto form = measured(stage, {{.role = imaging_structure_role_picture, .object = broken}});
-        CHECK(std::ranges::count_if(form, [](const std::array<float, 4>& tensor) static { return !(off(tensor, std::numbers::pi_v<float> / 2.0F) < 0.05F); }) == 0);
+        const auto alone = measured(stage, {{.role = imaging_structure_role_strokes, .object = stroke(stage, angle, 0.1F)}});
+        CHECK(std::ranges::all_of(alone, [](const std::array<float, 4>& tensor) static { return off(tensor, angle) < 0.02F; }));
+        CHECK(coherence(at(alone, 64U, 64U)) > 0.9F);
+        CHECK(coherence(at(alone, 64U, 90U)) > coherence(at(alone, 2U, 2U)));
+        const auto ramp = stage.plane([](std::uint32_t, std::uint32_t y) static { return std::array{0.05F * static_cast<float>(y), 0.0F, 0.0F, 1.0F}; });
+        const auto drawn = measured(stage, {{.role = imaging_structure_role_strokes, .object = stroke(stage, upright, 0.05F)}, {.role = imaging_structure_role_picture, .object = ramp}});
+        CHECK(off(at(drawn, 64U, 64U), upright) < 0.05F);
+        CHECK(off(at(drawn, 4U, 64U), 0.0F) < 0.05F);
+        CHECK(off(at(drawn, 120U, 10U), 0.0F) < 0.05F);
     }
 }
 
@@ -103,11 +85,11 @@ TEST_CASE("Directions run along a cylinder seen as positions, beside a hole in i
             return shown(x, y) ? std::array<float, 4>{0.001F * place(x), 0.001F * place(y), 0.001F * std::sqrt(radius * radius - aside * aside), 1.0F} : std::array<float, 4>{};
         });
         const auto form = measured(stage, {{.role = imaging_structure_role_positions, .object = positions}});
-        CHECK(std::ranges::count_if(std::views::indices(side * side), [&](std::uint32_t pixel) { return shown(pixel % side, pixel / side) && !(off(form[pixel], angle) < 0.05F); }) == 0);
+        CHECK(std::ranges::all_of(std::views::indices(side * side), [&](std::uint32_t pixel) { return !shown(pixel % side, pixel / side) || off(form[pixel], angle) < 0.05F; }));
     }
 }
 
-TEST_CASE("An outline keeps the directions of two surfaces apart and adds none of its own", "[gpu][analysis]") {
+TEST_CASE("An outline keeps the directions of two surfaces apart and adds none of its own, and a broken pixel takes none away", "[gpu][analysis]") {
     constexpr auto edge = side / 2U;
     constexpr std::array angles{0.35F, 1.9F};
     @autoreleasepool {
@@ -116,11 +98,12 @@ TEST_CASE("An outline keeps the directions of two surfaces apart and adds none o
             const auto angle = angles[x < edge ? 0U : 1U];
             const auto aside = place(y) * std::cos(angle) - place(x) * std::sin(angle);
             const auto light = (x < edge ? 0.2F : 0.8F) + 0.1F * std::sin(0.8F * aside);
-            return std::array<float, 4>{light, light, light, 1.0F};
+            const auto broken = y != 40U ? light : x == 30U ? std::numeric_limits<float>::infinity() : x == 100U ? std::numeric_limits<float>::quiet_NaN() : light;
+            return std::array{broken, broken, broken, 1.0F};
         });
-        const auto outlines = stage.plane([](std::uint32_t x, std::uint32_t) static { return std::array<float, 4>{x + 1U == edge ? 1.0F : 0.0F, x == edge ? 1.0F : 0.0F, 0.0F, 0.0F}; });
+        const auto outlines = stage.plane([](std::uint32_t x, std::uint32_t) static { return std::array{x + 1U == edge ? 1.0F : 0.0F, x == edge ? 1.0F : 0.0F, 0.0F, 0.0F}; });
         const auto form = measured(stage, {{.role = imaging_structure_role_picture, .object = cloth}, {.role = imaging_structure_role_outlines, .object = outlines}});
-        CHECK(std::ranges::count_if(std::views::indices(side * side), [&](std::uint32_t pixel) { return !(off(form[pixel], angles[pixel % side < edge ? 0U : 1U]) < 0.1F); }) == 0);
+        CHECK(std::ranges::all_of(std::views::indices(side * side), [&](std::uint32_t pixel) { return off(form[pixel], angles[pixel % side < edge ? 0U : 1U]) < 0.1F; }));
     }
 }
 

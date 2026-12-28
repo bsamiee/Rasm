@@ -24,12 +24,12 @@ from rasm.records.fields import Count
 from rasm.records.files import RecordFile
 from rasm.records.hashes import content_hash
 from rasm.records.iterables import grouped
-from rasm.render.cameras.views import camera_cuts
+from rasm.render.cameras import camera_cuts
 from rasm.render.paths.templates import OutputPath, ScenePaths
 from rasm.render.sets.members import Members
 from rasm.render.view_layers.selection import rendered_layers
 from rasm.render_jobs.outputs import NumberKey, OutputName, TextKey
-from rasm.render_jobs.queues.inventory import FixedCamera, Frames, JobCamera, MarkedCamera, Marker
+from rasm.render_jobs.queues.jobs import Frames, JobCamera, Marker
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -95,7 +95,7 @@ class JobScope(msgspec.Struct, frozen=True, kw_only=True):
     @classmethod
     def of(cls, scene: bpy.types.Scene, /, *, layer: str | None = None, camera: str | None = None, frames: Frames | None = None, tile: int | None = None) -> Self:
         """Returns the job of a scene through its own camera and markers, or through one camera."""
-        return cls(scene=scene.name, camera=scene_camera(scene) if camera is None else FixedCamera(camera=camera), layer=layer, frames=frames, tile=tile)
+        return cls(scene=scene.name, camera=scene_camera(scene) if camera is None else JobCamera(camera=camera), layer=layer, frames=frames, tile=tile)
 
 
 class Plan(msgspec.Struct, frozen=True, kw_only=True):
@@ -156,10 +156,10 @@ def ranged(scene: bpy.types.Scene) -> Frames:
     return Frames(start=scene.frame_start, end=scene.frame_end, step=scene.frame_step)
 
 
-def scene_camera(scene: bpy.types.Scene, /) -> MarkedCamera:
+def scene_camera(scene: bpy.types.Scene, /) -> JobCamera:
     """Returns the cameras a scene renders through as its markers switch them."""
     cuts = tuple(Marker(frame=frame, camera=camera.name) for frame, camera in camera_cuts(scene))
-    return MarkedCamera(camera=None if cuts or scene.camera is None else scene.camera.name, markers=cuts)
+    return JobCamera(camera=None if cuts or scene.camera is None else scene.camera.name, markers=cuts)
 
 
 def usual_frames(scene: bpy.types.Scene, /) -> FrameChoice:

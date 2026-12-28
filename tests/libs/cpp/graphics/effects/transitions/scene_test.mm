@@ -132,7 +132,8 @@ TEST_CASE("Every place shows the second picture from the moment its arrival stat
 
 TEST_CASE("A pane hides what lies behind it until its cracks part", "[gpu][effects][transitions]") {
     const auto seed = GENERATE(0U, 1U, 2U);
-    CAPTURE(seed);
+    const auto sites = GENERATE(0U, 48U);
+    CAPTURE(seed, sites);
     @autoreleasepool {
         auto pane = at_moment(effect_transition_breaking_pane, 0.0005F, 0.0F);
         pane.scene.frame.seed = seed;
@@ -141,6 +142,8 @@ TEST_CASE("A pane hides what lies behind it until its cracks part", "[gpu][effec
         pane.shatter.cracks.radials = 9U;
         pane.shatter.cracks.forks = 2U;
         pane.shatter.cracks.straying = 1.0F;
+        pane.shatter.sites = sites;
+        pane.shatter.concentration = 0.58F;
         pane.shatter.settle = 0.0F;
         pane.shatter.speed = 0.0F;
         pane.shatter.tumble = 0.0F;

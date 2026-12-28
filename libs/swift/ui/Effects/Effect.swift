@@ -67,6 +67,12 @@ public enum EffectPass: Sendable {
         within: EffectLimit? = nil, encode: @MainActor @Sendable (EffectTextures, EffectFrame, inout PassGraph) throws(RenderingError) -> Void)
 }
 
+extension EffectPass {
+    internal static func drawn(by effect: some ComputeEffect) -> Self {
+        .surface(.overlay, configuration: .init(drawableAccess: .shaderReadWrite)) { textures, frame, graph throws(RenderingError) in try graph.encode(effect, textures, in: frame) }
+    }
+}
+
 internal struct ResolvedEffectPass: Identifiable, Sendable {
     struct EffectKey: Hashable, Sendable {
         let type: ObjectIdentifier
@@ -97,10 +103,12 @@ internal struct ResolvedEffectPass: Identifiable, Sendable {
 
 public protocol Effect: Editable, Sendable {
     var drivers: EffectDriver { get }
-    var authoredColors: Set<Color> { get }
+    var authoredColors: [EffectColor] { get }
     var degradesOnReduceTransparency: Bool { get }
     var withoutFlashes: Self { get }
     var withoutTransparency: Self { get }
+
+    func refusals(in frame: EffectFrame) -> [RenderingError.Refusal]
 }
 
 public protocol SurfaceEffect: Effect, Equatable {
@@ -121,10 +129,12 @@ internal protocol FiniteSurfaceEffect: SurfaceEffect { func animationWindows(in 
 
 extension Effect {
     public var drivers: EffectDriver { [] }
-    public var authoredColors: Set<Color> { [] }
+    public var authoredColors: [EffectColor] { [] }
     public var degradesOnReduceTransparency: Bool { false }
     public var withoutFlashes: Self { self }
     public var withoutTransparency: Self { self }
+
+    public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { [] }
 
     internal func settled(in context: EffectContext) -> Self { context.reduceTransparency ? withoutTransparency : self }
 
@@ -163,11 +173,13 @@ extension InlineSurfaceEffect { public func passes(context _: EffectContext, bud
     public var withoutTransparency: Self { map { effect in effect.withoutTransparency } }
 
     public var drivers: EffectDriver { EffectDriver(entries.lazy.map(\.effect.drivers)) }
-    public var authoredColors: Set<Color> { Set(entries.lazy.flatMap(\.effect.authoredColors)) }
+    public var authoredColors: [EffectColor] { entries.flatMap(\.effect.authoredColors) }
     public var degradesOnReduceTransparency: Bool { entries.contains(where: \.effect.degradesOnReduceTransparency) }
     public var resolvesOverTime: Bool { entries.contains(where: \.effect.resolvesOverTime) }
 
     public var steps: [Self] { entries.indices.map { last in Self(entries.prefix(through: last).map { entry in (entry.effect, entry.key) }) } }
+
+    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { entries.flatMap { entry in entry.effect.refusals(in: frame) } }
 
     private func active(in context: EffectContext, budget: EffectBudget) -> some Sequence<any SurfaceEffect> { entries.lazy.map(\.effect).filter { $0.isEnabled(context: context, budget: budget) } }
 
@@ -228,10 +240,12 @@ public struct ImageEffectChain: ComputeEffect {
     public init(_ effects: [any ComputeEffect]) { self.effects = effects.flatMap { effect in (effect as? Self)?.effects ?? [effect] } }
 
     public var drivers: EffectDriver { EffectDriver(effects.lazy.map(\.drivers)) }
-    public var authoredColors: Set<Color> { Set(effects.lazy.flatMap(\.authoredColors)) }
+    public var authoredColors: [EffectColor] { effects.flatMap(\.authoredColors) }
     public var degradesOnReduceTransparency: Bool { effects.contains(where: \.degradesOnReduceTransparency) }
     public var withoutFlashes: Self { Self(effects.map { effect in effect.withoutFlashes }) }
     public var withoutTransparency: Self { Self(effects.map { effect in effect.withoutTransparency }) }
+
+    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { effects.flatMap { effect in effect.refusals(in: frame) } }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         try encode(textures, encodedAs: metal_pixel_encoding(space: frame.context.destination), in: frame, into: &graph)
@@ -316,7 +330,7 @@ extension PassGraph {
     public mutating func encode(_ stated: some ComputeEffect, _ textures: EffectTextures, in frame: EffectFrame) throws(RenderingError) {
         let effect = stated.settled(in: frame.context)
         switch (effect.isEnabled(context: frame.context, budget: frame.budget), textures.source) {
-        case (true, _): try effect.encode(textures, in: frame, into: &self)
+        case (true, _): try looped(effect, textures, in: frame)
         case (false, let source?): try transferEffect(source, into: textures.destination, context: frame.context)
         case (false, nil): try renderPass(descriptor: .color(textures.destination, load: .clear), label: "Effects.Clear") { _ in }
         }
@@ -394,7 +408,7 @@ public struct SurfaceKeyframeEffect<Input: Equatable & Sendable>: FiniteSurfaceE
     public let start: Double
     public let plays: Double
     public let drivers: EffectDriver
-    public let authoredColors: Set<Color>
+    public let authoredColors: [EffectColor]
     public let degradesOnReduceTransparency: Bool
     private let duration: Double
     private let initialHasClockDriver: Bool
@@ -446,6 +460,8 @@ public struct SurfaceKeyframeEffect<Input: Equatable & Sendable>: FiniteSurfaceE
     }
 
     public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] { shown(at: context.time).passes(context: context, budget: budget) }
+
+    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { shown(at: frame.context.time).refusals(in: frame) }
 }
 
 extension SurfaceKeyframeEffect: ComputeEffect {

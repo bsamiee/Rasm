@@ -1,4 +1,5 @@
 project(rasm-vector VERSION 0.1.0 DESCRIPTION "Fill, stroke, paint, contour and tile vector outlines on the GPU through Metal functions or a C23 interface")
+include("${CMAKE_CURRENT_LIST_DIR}/../shading/listing/listing.cmake")
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -14,6 +15,7 @@ add_library(
     windows.cpp
 )
 target_interface(${PROJECT_NAME})
+target_limits(${PROJECT_NAME} graphics/vector)
 target_link_libraries(${PROJECT_NAME} PUBLIC rasm-scheduling-abi rasm-shading PRIVATE rasm-outcomes)
 if(TARGET rasm-scheduling)
     add_library(rasm-vector-pictures STATIC picture.mm)

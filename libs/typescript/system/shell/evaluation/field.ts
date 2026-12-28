@@ -1,6 +1,5 @@
-import { Array, Data, Effect, Equal, Formatter, Glob, Hash, HashSet, Match, Option, Path, Predicate, Redacted, String, Struct } from 'effect';
+import { Array, Data, Effect, Equal, Formatter, Glob, Hash, HashSet, Option, Path, Predicate, type Redacted, String, Struct } from 'effect';
 import { Origin } from '#/evaluation/origin';
-import type { FieldSplitting } from '#/evaluation/split-fields';
 import type { Dialect } from '#/syntax/dialect';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -16,56 +15,59 @@ type Piece = Data.TaggedEnum<{ Text: { readonly text: string }; Glob: { readonly
 const Piece = Data.taggedEnum<Piece>();
 type Written = Data.TaggedEnum.Value<Piece, 'Text' | 'Glob'>;
 
-type Matching = Data.TaggedEnum<{ Paths: { readonly glob: Option.Option<Glob.Glob>; readonly unmatched: 'Kept' | 'Dropped' | 'Failed' }; Strings: { readonly glob: Option.Option<Glob.Glob> } }>;
-const Matching = Data.taggedEnum<Matching>();
+type Matching = { readonly glob: Option.Option<Glob.Glob>; readonly unmatched?: 'Kept' | 'Dropped' | 'Failed' };
 
-class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly matching: Option.Option<Matching> }> {
+class Field extends Data.Class<{ readonly pieces: readonly Piece[] }> {
+    readonly #matching: Matching | undefined;
+
+    private constructor(pieces: readonly Piece[], matching?: Matching) {
+        super({ pieces });
+        this.#matching = matching;
+    }
+
     static known(text: string): Field {
-        return new Field({ pieces: [Piece.Text({ text })], matching: Option.none() });
+        return new Field([Piece.Text({ text })]);
     }
 
     static unknown(...origins: readonly Origin[]): Field {
-        return new Field({ pieces: [Piece.Unknown({ origins: HashSet.fromIterable(origins) })], matching: Option.none() });
+        return new Field([Piece.Unknown({ origins: HashSet.fromIterable(origins) })]);
     }
 
-    static of(tokens: ReturnType<FieldSplitting['expand']>['fields'][number], { options, isZsh }: Dialect, target: Option.Option<Matching['_tag']>): Field {
+    static of(pieces: readonly Piece[], { options, isZsh }: Dialect, target: Option.Option<'Paths' | 'Strings'>): Field {
         const paths = Option.contains(target, 'Paths');
         const inspecting = Option.isSome(target) && (!paths || options.glob);
-        const active = inspecting ? tokens.flatMap((token) => (token._tag === 'Text' && token.glob ? [token.text] : [])).join('') : '';
+        const active = inspecting ? pieces.filter(Piece.$is('Glob')).map(Struct.get('text')).join('') : '';
         const extended = isZsh && (options.extendedglob ? /[#\(\)^\|~]|<\d*-\d*>|\*{3}/v : /[\(\)\|]|<\d*-\d*>|\*{3}/v).test(active);
         const bracket = active.indexOf('[');
         const globbed = extended || /[*?]/v.test(active) || (bracket !== -1 && active.lastIndexOf(']') > bracket + 1);
-        const pieces = tokens.map((token) =>
-            Match.valueTags(token, {
-                Unknown: ({ origins }): Piece => Piece.Unknown({ origins }),
-                Text: ({ text, glob, secret }): Piece => {
-                    const plainPiece = globbed && glob ? Piece.Glob({ text }) : Piece.Text({ text });
-                    return secret ? Piece.Secret({ text: Redacted.make(text) }) : plainPiece;
-                },
-            }),
-        );
-        const compileMatching = () => {
+        const compile = () => {
             const unsupported = (paths ? options.nocaseglob : options.nocasematch) || extended || /\[[^\[\]]*\[[.=]/v.test(active) || (paths && !options.globskipdots && /(?:^|\/)\./v.test(active));
-            const glob = Option.map(unsupported ? Option.none() : Option.liftPredicate(pieces, Array.every(isWritten)), (textPieces) => {
-                const text = textPieces.map(compilePiece).join('');
+            const glob = Option.map(unsupported ? Option.none() : Option.liftPredicate(pieces, Array.every(isWritten)), (written) => {
+                const text = written.map(compilePiece).join('');
                 const starred = paths && (isZsh || !options.globstar) ? text.replaceAll(/(?<escaped>\\.)|\*{2,}(?<slash>\/)?/gsv, (_found, escaped: string | undefined, slash = '') => escaped ?? `${isZsh && slash !== '' ? '**' : '*'}${slash}`) : text;
                 return Glob.make(paths ? starred : stringSegment(starred), { dot: !paths || options.dotglob });
             });
-            const policies = [[options.nomatch, 'Failed'] as const, [options.nullglob, 'Dropped'] as const];
-            const [, unmatched] = (isZsh ? policies.toReversed() : policies).find(([set]) => set) ?? ([true, 'Kept'] as const);
-            return paths ? Matching.Paths({ glob, unmatched }) : Matching.Strings({ glob });
+            const failed = options.nomatch && !(isZsh && options.nullglob);
+            const kept = options.nullglob ? 'Dropped' : 'Kept';
+            const unmatched = failed ? 'Failed' : kept;
+            return new Field(pieces, paths ? { glob, unmatched } : { glob });
         };
-        return new Field({ pieces, matching: globbed || (options.nocasematch && Option.contains(target, 'Strings')) ? Option.some(compileMatching()) : Option.none() });
+        const literal = () =>
+            new Field(
+                pieces.map((piece) => (piece._tag === 'Glob' ? Piece.Text({ text: piece.text }) : piece)),
+                options.nocasematch && Option.contains(target, 'Strings') ? { glob: Option.none() } : undefined,
+            );
+        return (globbed ? compile : literal)();
     }
 
     // --- [IDENTITY]
 
     [Hash.symbol](): number {
-        return Hash.structureKeys(this, ['pieces', 'matching']);
+        return Hash.hash([this.pieces, this.#matching]);
     }
 
     [Equal.symbol](that: Equal.Equal): boolean {
-        return that instanceof Field && Equal.equals(this.pieces, that.pieces) && Equal.equals(this.matching, that.matching);
+        return that instanceof Field && Equal.equals(this.pieces, that.pieces) && Equal.equals(this.#matching, that.#matching);
     }
 
     // --- [READING]
@@ -86,44 +88,38 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly mat
         return edge(this.pieces.toReversed(), Array.lastNonEmpty).toReversed().join('');
     }
 
-    get isPathGlob(): boolean {
-        return Option.exists(this.matching, Matching.$is('Paths'));
+    get isPattern(): boolean {
+        return this.#matching !== undefined;
+    }
+
+    get unmatched() {
+        return Option.fromUndefinedOr(this.#matching?.unmatched);
     }
 
     get globError(): Option.Option<Origin> {
-        return Option.exists(this.matching, (matching) => matching._tag === 'Paths' && matching.unmatched === 'Failed') ? Option.some(Origin.Glob({ text: this.pieces.filter(isWritten).map(Struct.get('text')).join('') })) : Option.none();
+        return Option.contains(this.unmatched, 'Failed') ? Option.some(Origin.Glob({ text: this.pieces.filter(isWritten).map(Struct.get('text')).join('') })) : Option.none();
     }
 
     matches(candidate: string): Option.Option<boolean> {
         const { text } = this;
-        return Option.contains(text, candidate)
-            ? Option.some(true)
-            : Option.match(this.matching, { onNone: () => Option.as(text, false), onSome: Matching.$match({ Paths: ({ glob }) => Option.map(glob, Glob.match(candidate)), Strings: ({ glob }) => (candidate.includes(SEPARATOR) ? Option.none() : Option.map(glob, Glob.match(stringSegment(candidate)))) }) });
+        const matching = this.#matching;
+        const compare = () => {
+            const path = matching?.unmatched !== undefined;
+            return !path && candidate.includes(SEPARATOR) ? Option.none<boolean>() : Option.map(matching?.glob ?? Option.none(), Glob.match(path ? candidate : stringSegment(candidate)));
+        };
+        return matching === undefined || Option.contains(text, candidate) ? Option.map(text, (value) => value === candidate) : compare();
     }
 
     override toString(): string {
-        return this.pieces
-            .map(
-                Piece.$match({
-                    Text: ({ text }) => text,
-                    Glob: ({ text }) => text,
-                    Secret: ({ text }) => Formatter.format(text),
-                    Unknown: ({ origins }) =>
-                        `<${Array.fromIterable(origins)
-                            .map(({ _tag }) => _tag)
-                            .join('|')}>`,
-                }),
-            )
-            .join('');
+        const display = Piece.$match({ Text: ({ text }) => text, Glob: ({ text }) => text, Secret: ({ text }) => Formatter.format(text), Unknown: ({ origins }) => `<${Array.fromIterable(origins).map(Struct.get('_tag')).join('|')}>` });
+        return this.pieces.map(display).join('');
     }
 
     // --- [TREES]
 
     get treeRoot(): Option.Option<string> {
         const { prefix } = this;
-        return this.matching.pipe(
-            Option.filter(Matching.$is('Paths')),
-            Option.flatMap(Struct.get('glob')),
+        return (this.#matching?.unmatched === undefined ? Option.none<Glob.Glob>() : this.#matching.glob).pipe(
             Option.filter((glob) => glob.dot && prefix.endsWith('/') && glob.pattern === `${Glob.escape(prefix)}**`),
             Option.map(() => prefix.replace(trailing, '') || '/'),
         );
@@ -134,7 +130,7 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly mat
             Option.filter(String.isNonEmpty),
             Option.map((text) => {
                 const root = `${text.replace(trailing, '')}/`;
-                return new Field({ pieces: [Piece.Text({ text: root }), Piece.Glob({ text: '**' })], matching: Option.some(Matching.Paths({ glob: Option.some(Glob.make(`${Glob.escape(root)}**`, { dot: true })), unmatched: 'Kept' })) });
+                return new Field([Piece.Text({ text: root }), Piece.Glob({ text: '**' })], { glob: Option.some(Glob.make(`${Glob.escape(root)}**`, { dot: true })), unmatched: 'Kept' });
             }),
         );
     }
@@ -147,30 +143,29 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly mat
     }
 
     fill(pattern: RegExp, origin: Origin): { readonly field: Field; readonly isFed: boolean } {
-        const matchesByPiece = this.pieces.map((piece) => (piece._tag === 'Text' ? Array.fromIterable(piece.text.matchAll(pattern)) : []));
-        const pieces = Array.zipWith(this.pieces, matchesByPiece, (piece, matches): readonly Piece[] => {
+        const input = Piece.Unknown({ origins: HashSet.make(origin) });
+        const pieces = this.pieces.flatMap((piece): readonly Piece[] => {
             const text = piece._tag === 'Text' ? piece.text : '';
-            const [end, cut] = Array.mapAccum(matches, 0, (offset, { index, 0: whole, groups }) => {
+            const [end, cut] = Array.mapAccum(piece._tag === 'Text' ? text.matchAll(pattern) : [], 0, (offset, { index, 0: whole, groups }) => {
                 const literal = groups?.['literal'];
-                return [index + whole.length, [Piece.Text({ text: text.slice(offset, index) }), literal === undefined ? Piece.Unknown({ origins: HashSet.make(origin) }) : Piece.Text({ text: literal })]] as const;
+                return [index + whole.length, [Piece.Text({ text: text.slice(offset, index) }), literal === undefined ? input : Piece.Text({ text: literal })]] as const;
             });
-            return matches.length === 0 ? [piece] : [...cut.flat(), Piece.Text({ text: text.slice(end) })].filter((part) => part._tag !== 'Text' || part.text !== '');
+            return cut.length === 0 ? [piece] : [...cut.flat(), Piece.Text({ text: text.slice(end) })].filter((part) => part._tag !== 'Text' || part.text !== '');
         });
-        return { field: matchesByPiece.every(Array.isReadonlyArrayEmpty) ? this : new Field({ pieces: pieces.flat(), matching: Option.none() }), isFed: matchesByPiece.flat().some(({ groups }) => groups?.['literal'] === undefined) };
+        const unchanged = pieces.length === this.pieces.length && pieces.every((piece, index) => piece === this.pieces[index]);
+        return { field: unchanged ? this : new Field(pieces), isFed: pieces.includes(input) };
     }
 
     drop(count: number): Field {
         const [, pieces] = Array.mapAccum(this.pieces, count, (left, piece): readonly [number, readonly Piece[]] => (isWritten(piece) ? [Math.max(0, left - piece.text.length), piece.text.length > left ? [Piece[piece._tag]({ text: piece.text.slice(left) })] : []] : [0, [piece]]));
         const { prefix } = this;
-        return count <= prefix.length ? this.#update(pieces.flat(), (pattern) => pattern.slice(Glob.escape(prefix.slice(0, count)).length)) : new Field({ pieces: pieces.flat(), matching: Option.none() });
+        return count <= prefix.length ? this.#update(pieces.flat(), (pattern) => pattern.slice(Glob.escape(prefix.slice(0, count)).length)) : new Field(pieces.flat());
     }
 
     #update(pieces: readonly Piece[], change: (pattern: string) => string): Field {
-        const matching = Option.map(this.matching, (matcher) => {
-            const glob = Option.map(matcher.glob, ({ pattern, dot }) => Glob.make(matcher._tag === 'Paths' ? change(pattern) : stringSegment(change(pattern.slice(1))), { dot }));
-            return { ...matcher, glob };
-        });
-        return new Field({ pieces, matching });
+        const matching = this.#matching;
+        const updated = (matcher: Matching) => Option.map(matcher.glob, ({ pattern, dot }) => Glob.make(matcher.unmatched === undefined ? stringSegment(change(pattern.slice(1))) : change(pattern), { dot }));
+        return new Field(pieces, matching === undefined ? undefined : { ...matching, glob: updated(matching) });
     }
 
     resolve(directory: Field): Field {
@@ -181,14 +176,10 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly mat
         const cut = path.lastIndexOf('/') + 1;
         const absolute = () => (Array.isReadonlyArrayEmpty(rest) ? posix.resolve(path) : `${posix.normalize(path.slice(0, cut))}${path.slice(cut)}`);
         const text = path.startsWith('/') ? absolute() : path;
-        const matching = Option.map(
-            this.matching,
-            Matching.$match({
-                Paths: ({ glob, unmatched }) => Matching.Paths({ glob: rooted || directory.pieces.every(Piece.$is('Text')) ? Option.map(glob, (pathGlob) => Glob.make(`${Glob.escape(text)}${pathGlob.pattern.slice(own.map(compilePiece).join('').length)}`, { dot: pathGlob.dot })) : Option.none(), unmatched }),
-                Strings: (strings) => strings,
-            }),
-        );
-        return Option.exists(Array.head(this.pieces), Predicate.not(isWritten)) || Option.contains(this.text, '') ? this : new Field({ pieces: text === '' ? rest : [Piece.Text({ text }), ...rest], matching });
+        const matching = this.#matching;
+        const resolved =
+            matching?.unmatched === undefined ? matching : { ...matching, glob: rooted || directory.pieces.every(Piece.$is('Text')) ? Option.map(matching.glob, (glob) => Glob.make(`${Glob.escape(text)}${glob.pattern.slice(own.map(compilePiece).join('').length)}`, { dot: glob.dot })) : Option.none<Glob.Glob>() };
+        return Option.exists(Array.head(this.pieces), Predicate.not(isWritten)) || Option.contains(this.text, '') ? this : new Field(text === '' ? rest : [Piece.Text({ text }), ...rest], resolved);
     }
 }
 

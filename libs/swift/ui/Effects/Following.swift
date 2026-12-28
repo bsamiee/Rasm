@@ -31,8 +31,9 @@ public struct FieldPreview: DrawnEffect {
     public init(_ shown: Varying) { self.shown = shown }
 
     public init(_ mask: Following) { self.init(Varying(1, follows: mask)) }
+    public init(_ field: Field) { self.init(Following(field, lane: .each)) }
 
-    public var drivers: EffectDriver { shown.isMoving ? .clock : [] }
+    public var drivers: EffectDriver { shown.drivers }
 
     public func draw(in _: EffectFrame) -> EffectDraw {
         EffectDraw(field_value(value: SIMD4(repeating: Float(shown.value)), least: 0, most: 1, unit: parameter_unit_one), members: shown.members(at: \.value))
@@ -105,7 +106,7 @@ extension Following {
     public static func drawing(id: some Hashable & Sendable, _ content: @escaping @Sendable (inout GraphicsContext, CGSize) -> Void) -> Self { .picture(.made(DrawnPicture(id: id, content))) }
 }
 
-extension Varying { internal var drivers: EffectDriver { isMoving ? .clock : [] } }
+extension Varying { internal var drivers: EffectDriver { value == 0 ? [] : follows?.field.drivers ?? [] } }
 
 extension FieldPicture {
     fileprivate var covering: field_lane {

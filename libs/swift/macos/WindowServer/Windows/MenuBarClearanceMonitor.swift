@@ -5,7 +5,6 @@ internal import Concurrency
 public import CoreGraphics
 public import Desktop
 internal import Encoding
-internal import Foundation
 public import IdentifiedCollections
 public import Processes
 

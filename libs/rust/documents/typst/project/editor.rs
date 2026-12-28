@@ -16,15 +16,7 @@ use crate::{Project, TypstError};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#[derive(Clone)]
-pub struct Editor<F> {
-    pub mut(self) base: F,
-    overlay: Arc<FxHashMap<FileId, Override>>,
-}
-
-impl<F> fmt::Debug for Editor<F> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { f.debug_struct("Editor").field("overlay", &self.overlay.keys()).finish_non_exhaustive() }
-}
+// --- [CHANGES]
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Change<'text> {
@@ -33,6 +25,56 @@ pub enum Change<'text> {
     Revert(FileId),
     Move { from: FileId, to: FileId },
 }
+
+#[derive(Clone)]
+pub struct Editor<F> {
+    pub mut(self) base: F,
+    overlay: Arc<FxHashMap<FileId, Override>>,
+}
+
+impl<F> From<F> for Editor<F> {
+    fn from(value: F) -> Self { Self { base: value, overlay: Arc::default() } }
+}
+
+impl<F> Editor<F> {
+    pub fn ids(&self) -> impl ExactSizeIterator<Item = FileId> + '_ { self.overlay.keys().copied() }
+
+    #[cfg(feature = "stream")]
+    pub(super) fn with_base<G>(self, base: G) -> Editor<G> { Editor { base, ..self } }
+
+    fn lookup(&self, id: FileId) -> FileResult<Option<&File>> { Override::resolve(self.overlay.get(&id), id) }
+}
+
+impl<F: Storage> Storage for Editor<F> {
+    fn source(&self, id: FileId) -> FileResult<Source> { self.lookup(id)?.map_or_else(|| self.base.source(id), |file| file.source(id)) }
+
+    fn file(&self, id: FileId) -> FileResult<Bytes> { self.lookup(id)?.map_or_else(|| self.base.file(id), |file| Ok(file.bytes())) }
+
+    fn source_file(&self, id: FileId) -> (FileResult<Source>, FileResult<Bytes>) {
+        match self.lookup(id) {
+            Ok(None) => self.base.source_file(id),
+            Ok(Some(file)) => (file.source(id), Ok(file.bytes())),
+            Err(error) => (Err(error.clone()), Err(error)),
+        }
+    }
+}
+
+#[cfg(feature = "ide")]
+impl<F: crate::ide::Catalog> crate::ide::Catalog for Editor<F> {
+    fn collect_files(&self, current: FileId, files: &mut Vec<FileId>) {
+        self.base.collect_files(current, files);
+        files.retain(|id| !self.overlay.contains_key(id));
+        files.extend(self.overlay.iter().filter_map(|(&id, file)| matches!(file, Override::File(_)).then_some(id)));
+    }
+
+    fn packages(&self) -> &[(typst_syntax::package::PackageSpec, Option<ecow::EcoString>)] { self.base.packages() }
+}
+
+impl<F> fmt::Debug for Editor<F> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { f.debug_struct("Editor").field("overlay", &self.overlay.keys()).finish_non_exhaustive() }
+}
+
+// --- [FILE_OVERRIDES]
 
 #[derive(Clone)]
 enum Override {
@@ -114,53 +156,9 @@ impl File {
     }
 }
 
-fn locate(id: FileId, source: &mut Source) { _ = (source.id() != id).then(|| *source = Source::new(id, source.text().to_owned())); }
-
-pub(crate) fn byte_range(source: &Source, range: Range<usize>) -> Result<Range<usize>, TypstError> {
-    let lines = source.lines();
-    let byte = |offset| lines.utf16_to_byte(offset).filter(|&index| lines.byte_to_utf16(index) == Some(offset));
-    byte(range.start).zip(byte(range.end)).filter(|(start, end)| start <= end).map(|(start, end)| start..end).ok_or(TypstError::Utf16Range { file: source.id(), range })
-}
-
-impl<F> From<F> for Editor<F> {
-    fn from(value: F) -> Self { Self { base: value, overlay: Arc::default() } }
-}
-
-impl<F> Editor<F> {
-    pub fn ids(&self) -> impl ExactSizeIterator<Item = FileId> + '_ { self.overlay.keys().copied() }
-
-    #[cfg(feature = "stream")]
-    pub(super) fn with_base<G>(self, base: G) -> Editor<G> { Editor { base, ..self } }
-
-    fn lookup(&self, id: FileId) -> FileResult<Option<&File>> { Override::resolve(self.overlay.get(&id), id) }
-}
-
-impl<F: Storage> Storage for Editor<F> {
-    fn source(&self, id: FileId) -> FileResult<Source> { self.lookup(id)?.map_or_else(|| self.base.source(id), |file| file.source(id)) }
-
-    fn file(&self, id: FileId) -> FileResult<Bytes> { self.lookup(id)?.map_or_else(|| self.base.file(id), |file| Ok(file.bytes())) }
-
-    fn source_file(&self, id: FileId) -> (FileResult<Source>, FileResult<Bytes>) {
-        match self.lookup(id) {
-            Ok(None) => self.base.source_file(id),
-            Ok(Some(file)) => (file.source(id), Ok(file.bytes())),
-            Err(error) => (Err(error.clone()), Err(error)),
-        }
-    }
-}
-
-#[cfg(feature = "ide")]
-impl<F: crate::ide::Catalog> crate::ide::Catalog for Editor<F> {
-    fn collect_files(&self, current: FileId, files: &mut Vec<FileId>) {
-        self.base.collect_files(current, files);
-        files.retain(|id| !self.overlay.contains_key(id));
-        files.extend(self.overlay.iter().filter_map(|(&id, file)| matches!(file, Override::File(_)).then_some(id)));
-    }
-
-    fn packages(&self) -> &[(typst_syntax::package::PackageSpec, Option<ecow::EcoString>)] { self.base.packages() }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [PROJECT_EDITS]
 
 impl<L: FileLoader> Project<Editor<Cache<L>>> {
     pub fn revise_files<R>(&mut self, edit: impl FnOnce(&mut L) -> R) -> R { self.files.base.revise(edit) }
@@ -256,3 +254,13 @@ fn apply<'text>(base: &impl Storage, overlay: &mut Arc<FxHashMap<FileId, Overrid
     *root = main;
     Ok(())
 }
+
+// --- [SOURCE_COORDINATES]
+
+pub(crate) fn byte_range(source: &Source, range: Range<usize>) -> Result<Range<usize>, TypstError> {
+    let lines = source.lines();
+    let byte = |offset| lines.utf16_to_byte(offset).filter(|&index| lines.byte_to_utf16(index) == Some(offset));
+    byte(range.start).zip(byte(range.end)).filter(|(start, end)| start <= end).map(|(start, end)| start..end).ok_or(TypstError::Utf16Range { file: source.id(), range })
+}
+
+fn locate(id: FileId, source: &mut Source) { _ = (source.id() != id).then(|| *source = Source::new(id, source.text().to_owned())); }

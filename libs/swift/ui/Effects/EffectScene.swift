@@ -1,4 +1,5 @@
 public import CoreGraphics
+internal import Imaging
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
@@ -69,6 +70,15 @@ extension EffectScene.Eye {
             pose.view_to_world.rows.3 = SIMD4(0, eyeHeight, 0, 1)
             (pose.lens.kind, pose.lens.size) = (.equirectangular, SIMD2(2 * .pi, .pi))
             return shading_camera_view(camera: pose, depth: shading_camera_depth(scale: 1, offset: 0, empty: 0, reciprocal: 0), jitter: .zero)
+        }
+    }
+}
+
+extension EffectTextures {
+    internal func leveled(_ picture: (any MTLTexture)?, into graph: inout PassGraph) throws(RenderingError) -> (any MTLTexture)? {
+        switch picture {
+        case let flat? where flat.mipmapLevelCount < MipPyramid.levelCount(width: flat.width, height: flat.height): try session.pyramid(of: flat, into: &graph)
+        default: picture
         }
     }
 }

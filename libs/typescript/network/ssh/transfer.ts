@@ -1,17 +1,11 @@
 import { posix } from 'node:path';
-import { Effect, type FileSystem, HashSet, Match, Option, PathFilter, PlatformError, Semaphore, Stream } from 'effect';
+import { ByteSize, Effect, Equivalence, type FileSystem, Option, type Path, PathFilter, PlatformError, Semaphore, Stream, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type FileLocation = { readonly fs: FileSystem.FileSystem; readonly path: string };
+type FileLocation = { readonly fs: FileSystem.FileSystem; readonly path: string; readonly paths?: Pick<Path.Path, 'basename' | 'dirname' | 'isAbsolute' | 'join' | 'parse' | 'relative' | 'sep'> };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const refuse = (description: string) => PlatformError.badArgument({ module: 'FileSystem', method: 'copy', description });
-const resolveCanonicalPath = ({ fs, path }: FileLocation): Effect.Effect<string, PlatformError.PlatformError> => {
-    const parent = posix.dirname(path);
-    return fs.realPath(path).pipe(Effect.catchReason('PlatformError', 'NotFound', (_reason, error) => (parent === path ? error : Effect.map(resolveCanonicalPath({ fs, path: parent }), (existing) => posix.join(existing, posix.basename(path))))));
-};
 
 const transfer = Effect.fn('transfer')(function* (
     from: FileLocation,
@@ -22,7 +16,7 @@ const transfer = Effect.fn('transfer')(function* (
         preserveTimestamps = false,
         concurrency = 4,
         filter = PathFilter.empty,
-        onFile = () => Effect.void,
+        onFile,
     }: {
         readonly followSymlinks?: boolean | undefined;
         readonly existing?: 'replace' | 'keep' | 'refuse' | undefined;
@@ -32,64 +26,117 @@ const transfer = Effect.fn('transfer')(function* (
         readonly onFile?: ((path: string, info: FileSystem.File.Info) => Effect.Effect<void>) | undefined;
     } = {},
 ) {
-    const permits = Semaphore.makeUnsafe(concurrency);
-    const rules = PathFilter.fromInput(filter);
+    const append = (root: string, separator: string, name: string) => (root.endsWith(separator) ? `${root}${name}` : `${root}${separator}${name}`);
+    const input = from.paths ?? posix;
+    const output = to.paths ?? posix;
     const isSameFileSystem = from.fs === to.fs;
+    const parallelism = concurrency >= 1 ? Math.floor(concurrency) : 1;
+    const permits = Semaphore.makeUnsafe(parallelism);
+    const rules = PathFilter.fromInput(filter);
     const read = followSymlinks ? from.fs.stat : from.fs.lstat;
-    const prepareTarget = Effect.fnUntraced(function* (target: string, type: FileSystem.File.Type, parent: Effect.Effect<unknown, PlatformError.PlatformError>) {
-        yield* parent;
-        const existingInfo = yield* to.fs.lstat(target).pipe(
-            Effect.asSome,
-            Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
+    const refuse = (description: string) => PlatformError.badArgument({ module: 'FileSystem', method: 'copy', description });
+    const contains = (root: string, path: string) => {
+        const relative = output.relative(root, path);
+        return !output.isAbsolute(relative) && relative.split(output.sep, 1)[0] !== '..';
+    };
+    const resolve = (path: string): Effect.Effect<string, PlatformError.PlatformError> => to.fs.realPath(path).pipe(Effect.catchReason('PlatformError', 'NotFound', (_reason, error) => (output.dirname(path) === path ? error : entry(path))));
+    const entry = (path: string) => Effect.map(resolve(output.dirname(path)), (directory) => output.join(directory, output.basename(path)));
+    const inspect = (path: string) =>
+        to.fs.lstat(path).pipe(
+            Effect.map(Struct.get('type')),
+            Effect.catchReason('PlatformError', 'NotFound', () => Effect.undefined),
         );
-        yield* existing === 'refuse' && Option.isSome(existingInfo) ? PlatformError.systemError({ _tag: 'AlreadyExists', module: 'FileSystem', method: 'copy', pathOrDescriptor: target }) : Effect.void;
-        const isWritable = existing !== 'keep' || Option.isNone(existingInfo);
-        yield* isWritable && Option.exists(existingInfo, (targetInfo) => type === 'SymbolicLink' || (type === 'File' && targetInfo.type === 'SymbolicLink')) ? to.fs.remove(target) : Effect.void;
-        return isWritable;
+    const stage = Effect.fnUntraced(function* (source: string, target: string, link: string | undefined) {
+        const destination = yield* entry(target);
+        const follow = Effect.fnUntraced(function* (path: string, cwd?: string, seen: readonly string[] = []): Effect.fn.Return<string | undefined, PlatformError.PlatformError> {
+            const { root, dir, base } = output.parse(path);
+            const origin = root === '' ? cwd : root;
+            const parent = dir === root ? (origin ?? (yield* to.fs.realPath('.'))) : yield* follow(dir, cwd, seen);
+            const name = parent === undefined ? undefined : output.join(parent, base);
+            yield* name === destination ? refuse(`cannot replace the target of ${source}`) : Effect.void;
+            const type = name === undefined || seen.includes(name) ? undefined : yield* inspect(name);
+            const folder = type === 'Directory' ? name : undefined;
+            return type === 'SymbolicLink' && name !== undefined ? yield* follow(yield* to.fs.readLink(name), output.dirname(name), [...seen, name]) : folder;
+        });
+        const directory = isSameFileSystem ? yield* follow(input.dirname(source)) : undefined;
+        yield* directory !== undefined && link !== undefined ? follow(link, directory) : Effect.void;
+        return output.join(yield* to.fs.makeTempDirectoryScoped({ directory: output.dirname(destination) }), output.basename(destination));
     });
-    const walk: (inner: string, isSelected: boolean, ancestors: HashSet.HashSet<string>, parent: Effect.Effect<unknown, PlatformError.PlatformError>) => Effect.Effect<boolean, PlatformError.PlatformError> = Effect.fnUntraced(function* (inner, isSelected, ancestors, parent) {
-        const source = posix.join(from.path, inner);
-        const target = posix.join(to.path, inner);
-        const info = yield* read(source);
-        const preparedTarget = prepareTarget(target, info.type, parent);
-        const copyEntry = Match.value(info.type).pipe(
-            Match.when('File', () => Effect.andThen(permits.withPermit(isSameFileSystem ? from.fs.copyFile(source, target) : from.fs.stream(source).pipe(Stream.run(to.fs.sink(target, { mode: info.mode === 0 ? 0o644 : info.mode & 0o777 })))), onFile(inner, info))),
-            Match.when('SymbolicLink', () => Effect.flatMap(from.fs.readLink(source), (link) => to.fs.symlink(link, target))),
-            Match.orElse((type) => refuse(`cannot copy ${type}: ${source}`)),
+
+    const walk = Effect.fnUntraced(function* (source: string, target: string, path: string, ancestors: readonly (readonly [string, string])[], parent: Effect.Effect<unknown, PlatformError.PlatformError>): Effect.fn.Return<boolean, PlatformError.PlatformError> {
+        const info = yield* permits.withPermit(read(source));
+        const selected = path === '' || !PathFilter.excludes(rules, path, { directory: info.type === 'Directory' });
+        const prepare = Effect.andThen(parent, () => inspect(target)).pipe(
+            Effect.filterOrFail(
+                (found) => existing !== 'refuse' || found === undefined,
+                () => PlatformError.systemError({ _tag: 'AlreadyExists', module: 'FileSystem', method: 'copy', pathOrDescriptor: target }),
+            ),
         );
-        const entry = isSelected ? Effect.flatMap(preparedTarget, (isWritable) => (isWritable ? Effect.as(copyEntry, true) : Effect.succeed(false))) : Effect.succeed(false);
-        const hasWritten = yield* info.type === 'Directory' ? descend(inner, info.mode === 0 ? 0o755 : info.mode & 0o777, isSelected, ancestors, preparedTarget) : entry;
-        const times = Option.all([info.atime, info.mtime]);
-        yield* hasWritten && preserveTimestamps && info.type !== 'SymbolicLink' && Option.isSome(times) ? to.fs.utimes(target, ...times.value) : Effect.void;
-        return hasWritten;
+        const preserve = Effect.suspend(() => (preserveTimestamps && Option.isSome(info.atime) && Option.isSome(info.mtime) ? to.fs.utimes(target, info.atime.value, info.mtime.value) : Effect.void));
+
+        const write = Effect.fnUntraced(function* (found: FileSystem.File.Type | undefined) {
+            yield* info.type === 'File' || info.type === 'SymbolicLink' ? Effect.void : refuse(`cannot copy ${info.type}: ${source}`);
+            yield* found === undefined || found === 'File' || found === 'SymbolicLink' ? Effect.void : refuse(`cannot replace ${found}: ${target}`);
+            const link = info.type === 'SymbolicLink' ? yield* from.fs.readLink(source) : undefined;
+            const replace = found !== undefined && (link !== undefined || found === 'SymbolicLink');
+            const file = replace ? yield* stage(source, target, link) : target;
+            const stream = Effect.gen(function* () {
+                const content = from.fs.stream(source);
+                const sink = to.fs.sink(file, { mode: info.mode === 0 ? undefined : info.mode & 0o777 });
+                return onFile === undefined
+                    ? yield* Effect.as(Stream.run(content, sink), info)
+                    : {
+                          ...info,
+                          size: yield* Stream.runFold(
+                              Stream.tapSink(content, sink),
+                              () => ByteSize.zero,
+                              (total, { length }) => ByteSize.sum(total, ByteSize.bytes(length)),
+                          ),
+                      };
+            });
+            const copy = isSameFileSystem ? Effect.as(from.fs.copyFile(source, file), info) : stream;
+            const written = yield* link === undefined ? copy : Effect.as(to.fs.symlink(link, file), info);
+            yield* replace ? to.fs.rename(file, target) : Effect.void;
+            yield* info.type === 'File' ? Effect.andThen(preserve, () => onFile?.(path, written) ?? Effect.void) : Effect.void;
+            return true;
+        }, Effect.scoped);
+
+        const descend = Effect.gen(function* () {
+            const [key, directory] = yield* Effect.all([from.fs.realPath(source), isSameFileSystem ? resolve(target) : Effect.succeed(target)], { concurrency: 'unbounded' });
+            yield* ancestors.some(([ancestor]) => ancestor === key) ? refuse(`symbolic link cycle at ${source}`) : Effect.void;
+            const next = [...ancestors, [key, directory] as const];
+            const mode = info.mode === 0 ? 0o755 : info.mode & 0o777;
+            const create = yield* Effect.cached(
+                Effect.gen(function* () {
+                    yield* isSameFileSystem && next.some(([ancestor, folder]) => contains(ancestor, directory) || contains(folder, key)) ? refuse(`overlapping directories: ${source} and ${target}`) : Effect.void;
+                    const found = yield* prepare;
+                    yield* found === 'Directory' ? Effect.void : to.fs.makeDirectory(target, { recursive: true, mode: mode | 0o700 });
+                    return found === undefined;
+                }),
+            );
+            yield* selected ? create : Effect.void;
+            const children = yield* permits.withPermit(from.fs.readDirectoryEntries(source));
+            const written = yield* Effect.forEach(
+                children,
+                ({ name, type }) => {
+                    const inner = posix.join(path, name);
+                    const leaf = type === 'File' || (type === 'SymbolicLink' && !followSymlinks);
+                    const rule = PathFilter.match(rules, inner, { directory: !leaf });
+                    const skip = leaf ? PathFilter.excludes(rules, inner) : rule._tag === 'Exclude' && rule.rule.subtree === 'barrier';
+                    return skip ? Effect.succeed(false) : walk(append(source, input.sep, name), append(target, output.sep, name), inner, next, create);
+                },
+                { concurrency: parallelism },
+            );
+            const copied = selected || written.includes(true);
+            yield* copied && (yield* create) && mode !== 0o755 ? to.fs.chmod(target, mode) : Effect.void;
+            yield* copied ? preserve : Effect.void;
+            return copied;
+        });
+        const leaf = selected ? permits.withPermit(Effect.flatMap(prepare, (found) => (existing === 'keep' && found !== undefined ? Effect.succeed(false) : write(found)))) : Effect.succeed(false);
+        return yield* info.type === 'Directory' ? descend : leaf;
     });
-    const descend = Effect.fnUntraced(function* (inner: string, mode: number, isSelected: boolean, ancestors: HashSet.HashSet<string>, preparedTarget: Effect.Effect<boolean, PlatformError.PlatformError>) {
-        const source = posix.join(from.path, inner);
-        const target = posix.join(to.path, inner);
-        const key = yield* from.fs.realPath(source);
-        yield* HashSet.has(ancestors, key) ? refuse(`symbolic link cycle at ${source}`) : Effect.void;
-        const makeFolder = yield* Effect.cached(Effect.andThen(preparedTarget, to.fs.makeDirectory(target, { recursive: true, mode: mode | 0o700 })));
-        yield* isSelected ? makeFolder : Effect.void;
-        const entries = yield* permits.withPermit(from.fs.readDirectoryEntries(source));
-        const writtenChildren = yield* Effect.forEach(
-            entries,
-            ({ name, type }) => {
-                const path = posix.join(inner, name);
-                const isDirectory = type === 'Directory';
-                const decision = PathFilter.match(rules, path, { directory: isDirectory });
-                const isChosen = !PathFilter.excludes(rules, path, { directory: isDirectory });
-                const isTraversed = type !== 'File' && (decision._tag !== 'Exclude' || (isDirectory && decision.rule.subtree !== 'barrier'));
-                return isChosen || isTraversed ? walk(path, isChosen, HashSet.add(ancestors, key), makeFolder) : Effect.succeed(false);
-            },
-            { concurrency: 'unbounded' },
-        );
-        const hasWritten = isSelected || writtenChildren.includes(true);
-        yield* hasWritten && (mode & 0o700) !== 0o700 ? to.fs.chmod(target, mode) : Effect.void;
-        return hasWritten;
-    });
-    const isNested = isSameFileSystem && (yield* read(from.path)).type === 'Directory' ? yield* Effect.zipWith(resolveCanonicalPath(from), resolveCanonicalPath(to), (source, target) => target === source || target.startsWith(`${source}/`)) : false;
-    yield* isNested ? refuse(`cannot copy ${from.path} into itself`) : Effect.void;
-    yield* walk('', true, HashSet.empty(), Effect.void);
+    const isSelfCopy = isSameFileSystem && existing !== 'refuse' && (yield* Effect.zipWith(entry(from.path), entry(to.path), Equivalence.String, { concurrent: true }));
+    yield* isSelfCopy ? Effect.asVoid(from.fs.lstat(from.path)) : walk(from.path, to.path, '', [], Effect.void);
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

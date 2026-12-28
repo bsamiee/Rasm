@@ -5,6 +5,8 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/weather.h"
 #ifndef __METAL_VERSION__
+#include <stddef.h>
+
 #include "graphics/scheduling/plan.h"
 #include "graphics/simulation/world.h"
 #endif
@@ -13,8 +15,6 @@
 
 enum { simulation_ocean_radix = 16, simulation_ocean_longest_side = 1024, simulation_ocean_most_swells = 4, simulation_ocean_most_gains = 8 };
 
-typedef enum simulation_ocean_constant : uint32_t { simulation_ocean_constant_side, simulation_ocean_constant_moving } simulation_ocean_constant;
-
 typedef enum __attribute__((enum_extensibility(closed))) simulation_ocean_role : uint32_t {
     simulation_ocean_role_waves MEANING("Two planes for each band. Displacement in meters and the stretch x and z share, then slope along x and z and stretch along x and z"),
     simulation_ocean_role_motion MEANING("A plane for each band. Velocity of the surface in m/s, then its upward acceleration in m/s2"),
@@ -22,7 +22,7 @@ typedef enum __attribute__((enum_extensibility(closed))) simulation_ocean_role :
 } simulation_ocean_role;
 
 typedef enum __attribute__((enum_extensibility(closed))) simulation_foam_role : uint32_t {
-    simulation_foam_role_cover MEANING("A plane for each ring of the window. Share of the water under foam, from 0 to 1, where each place of the water rests"),
+    simulation_foam_role_age MEANING("A plane for each ring of the window. Age of the foam where each place of the water rests, which effect_water_foam_share turns into the share it covers"),
     simulation_foam_role_waves MEANING("Planes of simulation_ocean_role_waves at the end of the frame")
 } simulation_foam_role;
 
@@ -33,7 +33,7 @@ typedef enum __attribute__((enum_extensibility(closed))) simulation_foam_role : 
 typedef struct SUBJECT(motion) simulation_ocean_swell {
     float height PARAMETER(parameter_unit_meter, 0.0F, 30.0F, "Mean height of the highest third of its waves") USUAL(0.2F, 5.0F);
     float period PARAMETER(parameter_unit_second, 0.5F, 60.0F, "Time between its crests") USUAL(6.0F, 18.0F);
-    float heading PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Way it runs, from x toward z");
+    float heading PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Way it runs, from x toward z") USUAL(-3.1415927F, 3.1415927F);
     float spread PARAMETER(parameter_unit_radian, 0.01F, 3.1416F, "Deviation of its directions") USUAL(0.05F, 0.4F);
     float irregularity PARAMETER(parameter_unit_one, 0.01F, 1.0F, "Deviation of its periods over their mean. Little of it gives long even sets") USUAL(0.03F, 0.15F);
 } simulation_ocean_swell;
@@ -54,9 +54,10 @@ typedef struct SUBJECT(motion) simulation_ocean_sea {
     float choppiness PARAMETER(parameter_unit_one, 0.0F, 2.0F, "How far water moves toward the crests, 1 as in real waves") USUAL(0.0F, 1.2F);
     float shortest PARAMETER(parameter_unit_meter, 0.001F, 1000.0F, "Finest wave formed as relief. Finer ones widen the glitter") USUAL(0.02F, 1.0F);
     float repeat PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time after which the sea starts again, 0 for never");
+    float tile PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Side of a square the whole sea repeats over, as a texture on a model does, 0 for never. Waves longer than it are left out");
     uint32_t seed SEED("Draw of the waves. The same draw grows and turns with the wind");
-    uint32_t swell_count PARAMETER(parameter_unit_one, 0, simulation_ocean_most_swells, "Swells of other winds that arrive");
-    uint32_t gain_count PARAMETER(parameter_unit_one, 0, simulation_ocean_most_gains, "Points of the gains, 0 for 1 at every wavelength");
+    uint32_t swell_count COUNTS("swells");
+    uint32_t gain_count COUNTS("gains");
     simulation_ocean_swell swells[simulation_ocean_most_swells];
     simulation_ocean_gain gains MEANING("Points by growing wavelength, straight between them over its logarithm and level past the ends")[simulation_ocean_most_gains];
 } simulation_ocean_sea;
@@ -65,7 +66,7 @@ typedef struct SUBJECT(motion) simulation_ocean_sea {
 
 typedef struct SUBJECT(motion) simulation_ocean_frame {
     simulation_ocean_sea sea;
-    effect_water_bands bands MEANING("What simulation_ocean_bands answers for this sea, or sizes of your own. A count of 0 has the plan ask, at the cost of a sea's integral each time");
+    effect_water_bands bands MEANING("What simulation_ocean_bands answers for this sea. A count of 0 has the plan ask, at the cost of a sea's integral each time");
     uint32_t side PARAMETER(parameter_unit_one, 16, 1024, "Waves along a side of each band, a power of 2") USUAL(128, 512);
     double time PARAMETER(parameter_unit_second, -1.0e9, 1.0e9, "Moment of the waves. Any one is as exact as any other");
 } simulation_ocean_frame;
@@ -75,51 +76,28 @@ typedef struct SUBJECT(motion) simulation_ocean_frame {
 // --- [FOAM]
 
 typedef struct SUBJECT(light) simulation_foam {
-    effect_water_window window MEANING("Region it is kept on. Waves shorter than a cell of a ring whiten nothing there");
+    effect_water_window window MEANING("Region it is kept on, which can follow an eye. Waves shorter than a cell of a ring whiten nothing there. A sea that repeats keeps it on its tile");
     packed_float2 breaking PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Squeeze of the surface at which foam starts and is full. 1 is a fold") USUAL(0.2F, 1.0F);
     packed_float2 drift PARAMETER(parameter_unit_meter_per_second, -100.0F, 100.0F, "Way it travels over the water, across x and z") USUAL(-1.0F, 1.0F);
     float half_life PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time in which half of it is gone. 0 keeps it on breaking crests alone") USUAL(1.0F, 20.0F);
 } simulation_foam;
 
+#ifndef __METAL_VERSION__
+
 typedef struct SUBJECT(motion) simulation_foam_frame {
     simulation_foam foam;
-    effect_water_window before MEANING("Region the foam before it was kept on, so a window can follow an eye");
+    effect_water_window before MEANING("Region the foam before it lay on, as simulation_foam_window answered it then");
     effect_water_bands bands MEANING("Bands of the waves given");
-    float interval PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time since the foam before it");
     uint32_t side PARAMETER(parameter_unit_one, 1, 4096, "Cells along a side of each ring") USUAL(256, 1024);
+    double time PARAMETER(parameter_unit_second, -1.0e9, 1.0e9, "Moment the frame ends at");
+    float interval PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time since the foam before it");
 } simulation_foam_frame;
 
-static_assert(sizeof(simulation_foam) == 36U && sizeof(simulation_foam_frame) == 196U && alignof(simulation_foam_frame) == 4U);
+#endif
+
+static_assert(sizeof(simulation_foam) == 36U);
 
 // --- [SPECTRUM]
-
-typedef struct simulation_ocean_system {
-    packed_float2 heading MEANING("Unit way its waves run");
-    float peak MEANING("Angular frequency of its highest waves, in rad/s");
-    float level MEANING("Steepness a wind sea saturates at, or the variance of a swell in m2");
-    float gathering MEANING("Height of a wind sea's peak over that of a full-grown one, 0 for a swell");
-    float deviation MEANING("Deviation of a swell's frequencies, in rad/s");
-    float narrowing MEANING("Narrowness of a wind sea, or how fast a swell falls off with angle, in 1/rad");
-    float opposing;
-} simulation_ocean_system;
-
-typedef struct simulation_ocean_spectra {
-    simulation_ocean_system systems MEANING("The wind sea, then the swells")[1 + simulation_ocean_most_swells];
-    simulation_ocean_gain gains[simulation_ocean_most_gains];
-    float sizes[effect_water_most_bands];
-    float depth;
-    float tension MEANING("Surface tension over density, in m3/s2");
-    float repeat MEANING("Frequency every wave takes a whole multiple of, in rad/s. 0 for none");
-    uint32_t count;
-    uint32_t gain_count;
-    uint32_t seed;
-} simulation_ocean_spectra;
-
-typedef struct simulation_ocean_moment {
-    float sizes[effect_water_most_bands];
-    packed_float2 time MEANING("Time, and the part of it the first value rounds away");
-    float choppiness;
-} simulation_ocean_moment;
 
 typedef struct simulation_ocean_pulse {
     float omega MEANING("Angular frequency of a wave, in rad/s");
@@ -127,8 +105,7 @@ typedef struct simulation_ocean_pulse {
     float shallow MEANING("Hyperbolic tangent of depth over wavelength, 1 in deep water");
 } simulation_ocean_pulse;
 
-static_assert(sizeof(simulation_ocean_sea) == 224U && alignof(simulation_ocean_sea) == 4U && __builtin_offsetof(simulation_ocean_sea, swells) == 80U);
-static_assert(sizeof(simulation_ocean_system) == 32U && sizeof(simulation_ocean_spectra) == 272U && sizeof(simulation_ocean_moment) == 36U);
+static_assert(sizeof(simulation_ocean_sea) == 228U && alignof(simulation_ocean_sea) == 4U && __builtin_offsetof(simulation_ocean_sea, swells) == 84U);
 
 #ifndef __METAL_VERSION__
 
@@ -151,34 +128,15 @@ typedef struct simulation_foam_scene {
 } simulation_foam_scene;
 
 typedef struct simulation_foam_planes {
-    METAL_OBJECT(MTLTexture) cover MEANING("Planes of simulation_foam_role_cover, one for each ring");
-    effect_water_window window;
+    METAL_OBJECT(MTLTexture) age MEANING("Planes of simulation_foam_role_age, one for each ring");
+    effect_water_window window MEANING("Region they lie on");
 } simulation_foam_planes;
 
 #pragma clang assume_nonnull end
 
 #endif
 
-// --- [PRESETS] -------------------------------------------------------------------------
-
-PRESET simulation_ocean_sea simulation_ocean_sea_breeze = {
-    .wind = {.velocity = {7.0F, 0.0F, 2.5F}, .roughness = 0.0002F},
-    .fetch = 200000.0F,
-    .depth = 80.0F,
-    .peak_enhancement = 3.3F,
-    .narrowness = 1.0F,
-    .opposing = 1.0F,
-    .tension = 0.073F,
-    .choppiness = 0.9F,
-    .shortest = 0.05F,
-    .seed = 1U
-};
-
-PRESET simulation_foam simulation_foam_whitecaps = {.window = {.size = 120.0F, .rings = 4U}, .breaking = {0.35F, 0.9F}, .drift = {0.15F, 0.05F}, .half_life = 4.0F};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [LAWS]
 
 static inline simulation_ocean_pulse simulation_ocean_pulse_of(const float wave, const float depth, const float tension) {
     const float gravity = 9.80665F;
@@ -191,51 +149,7 @@ static inline simulation_ocean_pulse simulation_ocean_pulse_of(const float wave,
     return pulse;
 }
 
-static inline float simulation_ocean_density(const simulation_ocean_system system, const float wave, const simulation_ocean_pulse pulse) {
-    const float ratio = system.peak / pulse.omega;
-    const float squared = ratio * ratio;
-    const float offset = (pulse.omega - system.peak) / (system.gathering > 0.0F ? system.peak * (pulse.omega < system.peak ? 0.07F : 0.09F) : system.deviation);
-    const float bell = __builtin_expf(-0.5F * offset * offset);
-    const float grown = system.gathering > 0.0F ? __builtin_expf(-1.25F * squared * squared + bell * __builtin_logf(system.gathering)) : 0.0F;
-    const float raised = 0.5F * system.level / (wave * wave * wave * wave) * grown;
-    const float arrived = system.level * bell / (system.deviation * 2.5066283F) * pulse.group / wave;
-    return system.gathering > 0.0F ? raised : arrived;
-}
-
-static inline float simulation_ocean_narrowing(const simulation_ocean_system system, const float omega) {
-    const float level = __builtin_logf(omega / system.peak);
-    const float rising = 2.61F * __builtin_expf(1.3F * level);
-    const float falling = 2.28F * __builtin_expf(-1.3F * level);
-    const float fanned = __builtin_expf(2.3025851F * (0.8393F * __builtin_expf(-1.134F * level) - 0.4F));
-    const float measured = level < -0.051293F ? rising : level < 0.4700036F ? falling : fanned;
-    const float kept = system.gathering > 0.0F ? system.narrowing * measured : system.narrowing;
-    return kept > 0.001F ? kept : 0.001F;
-}
-
-static inline float simulation_ocean_directed(const float narrowing, const float opposing, const float angle) {
-    const float half_turn = __builtin_expf(-3.1415927F * narrowing);
-    const float whole_turn = half_turn * half_turn;
-    const float ahead = (1.0F - half_turn) * (1.0F + whole_turn) / ((1.0F + half_turn) * (1.0F - whole_turn));
-    const float aside = __builtin_fabsf(angle);
-    const float faded = __builtin_expf(-2.0F * narrowing * aside);
-    const float bell = 4.0F * faded / ((1.0F + faded) * (1.0F + faded));
-    const float even = 0.5F * narrowing * (1.0F + whole_turn) / (1.0F - whole_turn);
-    return even * bell * (aside > 1.5707964F ? opposing : 1.0F) / (ahead + opposing * (1.0F - ahead));
-}
-
-static inline float simulation_ocean_gain_between(const simulation_ocean_gain below, const simulation_ocean_gain above, const float wavelength) {
-    const float climbed = above.wavelength > below.wavelength ? __builtin_logf(wavelength / below.wavelength) / __builtin_logf(above.wavelength / below.wavelength) : 0.0F;
-    const float share = climbed > 0.0F ? (climbed < 1.0F ? climbed : 1.0F) : 0.0F;
-    return below.factor + share * (above.factor - below.factor);
-}
-
-static inline float simulation_ocean_resolved(const float size, const float side, const float wave) {
-    const float reach = wave * size / (3.1415927F * side);
-    const float climbed = reach > 0.64F ? (reach < 1.0F ? (reach - 0.64F) / 0.36F : 1.0F) : 0.0F;
-    return 1.0F - climbed * climbed * (3.0F - 2.0F * climbed);
-}
-
-// --- [ENTRY_POINTS]
+// --- [INTERFACE]
 
 #ifndef __METAL_VERSION__
 
@@ -265,10 +179,15 @@ extern "C" {
 
 [[gnu::nothrow]] void simulation_ocean_destroy(simulation_ocean* _Nullable ocean);
 
-[[gnu::nothrow]] MEANING("One frame of foam. It keeps its cover as pair 0 from one frame to the next, and starts from none without it") size_t simulation_foam_plan(
+[[gnu::nothrow]]
+MEANING("Region the foam of a moment lies on: the one asked for, moved by up to half a cell of its widest ring so that drifting foam stays whole in its cells, or the tile of a sea that "
+        "repeats") effect_water_window
+simulation_foam_window(const simulation_foam* foam, const effect_water_bands* bands, uint32_t side, double time);
+
+[[gnu::nothrow]] MEANING("One frame of foam. It keeps its age as pair 0 from one frame to the next, and starts from none without it") size_t simulation_foam_plan(
     const simulation_foam_frame* frame, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
-[[gnu::nothrow]] MEANING("Side counts the cells along each ring. Twelve half lives before a moment decide what it shows") scheduling_status simulation_foams_create(
+[[gnu::nothrow]] MEANING("Side counts the cells along each ring. Eight half lives before a moment decide what it shows") scheduling_status simulation_foams_create(
     simulation_world* world, const simulation_foam_scene* scene, uint32_t side, simulation_foams* _Nullable* _Nonnull foams, void* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] scheduling_status simulation_foams_edit(simulation_foams* foams, const simulation_foam_scene* scene, void* _Nullable* _Nullable error);

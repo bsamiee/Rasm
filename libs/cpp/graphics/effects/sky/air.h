@@ -133,16 +133,16 @@ static_assert(
 
 // --- [PRESETS]
 
-PRESET effect_sky_air effect_sky_air_earth SOURCE("Haze scatters as the grains over Greenbelt, Dubovik et al. 2002, table 1") = {
+PRESET effect_sky_air effect_sky_air_earth SOURCE("Haze as AERONET measured it over Beijing and Kanpur, 411 skies, level 2 at 555 nm") = {
     .matter =
         {{.extinction = 1.3558e-5F, .power = 4.0F, .color = {1.0F, 1.0F, 1.0F}, .thickness = 8000.0F, .phase = {.first = {.alpha = 1.0F}}},
             {.extinction = 1.881e-6F, .spectrum = {0.0662F, 0.4577F, 1.3349F, 0.9186F}, .height = 25000.0F, .thickness = 15000.0F, .profile = effect_sky_profile_layer},
             {.extinction = 7.0e-5F,
                 .power = 1.3F,
-                .color = {0.92F, 0.913F, 0.905F},
+                .color = {0.94F, 0.935F, 0.93F},
                 .thickness = 1200.0F,
                 .datum = effect_sky_datum_ground,
-                .phase = {.first = {.asymmetry = 0.557F}, .second = {.asymmetry = 0.962F}, .share = 0.055F}}},
+                .phase = {.first = {.asymmetry = 0.62F, .alpha = 0.5F}, .second = {.asymmetry = 0.963F}, .share = 0.05F}}},
     .count = 3U,
     .ground = {0.18F, 0.17F, 0.15F},
     .radius = 6.36e6F,
@@ -153,18 +153,24 @@ PRESET effect_sky_matter effect_sky_matter_fog = {
     .extinction = 0.0196F, .color = {1.0F, 1.0F, 1.0F}, .height = 40.0F, .thickness = 20.0F, .datum = effect_sky_datum_ground, .phase = {.first = {.asymmetry = 0.85F}}
 };
 
-PRESET effect_sky_matter effect_sky_matter_dust SOURCE("Scatters as the grains over Solar Village, Dubovik et al. 2002, table 1") = {
+PRESET effect_sky_matter effect_sky_matter_dust SOURCE("Desert dust as AERONET measured it, 140 skies, level 2 at 555 nm") = {
     .extinction = 2.0e-4F,
-    .power = 0.2F,
-    .color = {0.97F, 0.95F, 0.92F},
+    .power = 0.25F,
+    .color = {0.97F, 0.935F, 0.905F},
     .height = 3000.0F,
     .thickness = 2500.0F,
     .profile = effect_sky_profile_layer,
-    .phase = {.first = {.asymmetry = 0.476F}, .second = {.asymmetry = 0.946F}, .share = 0.389F}
+    .phase = {.first = {.asymmetry = 0.47F, .alpha = 0.7F}, .second = {.asymmetry = 0.94F}, .share = 0.48F}
 };
 
-PRESET effect_sky_matter effect_sky_matter_smoke = {
-    .extinction = 4.0e-4F, .power = 1.9F, .color = {0.89F, 0.91F, 0.93F}, .height = 4000.0F, .thickness = 1500.0F, .profile = effect_sky_profile_layer, .phase = {.first = {.asymmetry = 0.6F}}
+PRESET effect_sky_matter effect_sky_matter_smoke SOURCE("Savanna smoke as AERONET measured it, 21 skies, level 2 at 555 nm") = {
+    .extinction = 4.0e-4F,
+    .power = 1.8F,
+    .color = {0.83F, 0.845F, 0.86F},
+    .height = 4000.0F,
+    .thickness = 1500.0F,
+    .profile = effect_sky_profile_layer,
+    .phase = {.first = {.asymmetry = 0.57F, .alpha = 0.2F}, .second = {.asymmetry = 0.971F}, .share = 0.03F}
 };
 
 PRESET effect_sky_matter effect_sky_matter_ash = {

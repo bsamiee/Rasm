@@ -9,7 +9,7 @@ import { Engine } from '@rasm/claude-mods/session/engine';
 import { Format } from '@rasm/intl/format';
 import { ProcessTable } from '@rasm/process/table';
 import type { AgentStatus, On, PluginOptions } from 'claude-code';
-import { Array, DateTime, Duration, Effect, FileSystem, flow, Layer, Match, Option, Path, Predicate, Result, Schema, Stream } from 'effect';
+import { Array, Cause, DateTime, Duration, Effect, FileSystem, flow, Layer, Option, Path, Predicate, Result, Schema, Stream } from 'effect';
 import { Tool, Toolkit } from 'effect/ai';
 import { ExternalCommand } from '#/hooks/external-command';
 
@@ -49,26 +49,28 @@ const follow = Effect.fnUntraced(function* (input: typeof Run.Type, agentId: str
     const command = yield* ExternalCommand.read(input.command, agentId);
     const child = yield* Effect.flatMap(detached.find(agentId), Option.match({ onSome: Effect.succeed, onNone: () => detached.start({ key: agentId, name: command.label, command: command.process }) }));
     const report = (state: string, end: DateTime.Utc, lines: readonly string[]) => [`${[command.label, ...Option.toArray(command.model)].join(' on ')} ${state} after ${Duration.format(DateTime.distance(child.start, end))}`, ...lines].join('\n');
+    const stop = detached.stop(child);
     const stopAndReport = (state: string, lines: readonly string[] = []) =>
         Effect.andThen(
-            detached.stop(child),
+            stop,
             Effect.map(DateTime.now, (end) => report(state, end, lines)),
         );
-    const reportExit = Match.typeTags<Effect.Success<ReturnType<typeof detached.wait>>>()({
-        Lost: () => Effect.map(DateTime.now, (end) => report('failed', end, ['failure: the run ended with no exit status'])),
-        Exited: Effect.fnUntraced(function* ({ code, end }) {
-            const writes = yield* command.describeWrites(child.start);
-            const lastLine = fs.stream(child.stderr).pipe(
-                Stream.decodeText,
-                Stream.splitLines,
-                Stream.map((line) => line.trim()),
-                Stream.filter((line) => line !== ''),
-                Stream.runLast,
-            );
-            const last = yield* code === 0 ? Effect.succeedNone : lastLine;
-            return report(`exited ${code}`, end, [...writes, ...Option.toArray(last).map((line) => `last stderr line: ${line}`)]);
-        }),
-    });
+    const reportExit = (exit: Effect.Success<ReturnType<typeof detached.wait>>) =>
+        Option.match(exit, {
+            onNone: () => Effect.map(DateTime.now, (end) => report('failed', end, ['failure: the run ended with no exit status'])),
+            onSome: Effect.fnUntraced(function* ({ code, end }) {
+                const writes = yield* command.describeWrites(child.start);
+                const lastLine = fs.stream(child.stderr).pipe(
+                    Stream.decodeText,
+                    Stream.splitLines,
+                    Stream.map((line) => line.trim()),
+                    Stream.filter((line) => line !== ''),
+                    Stream.runLast,
+                );
+                const last = yield* code === 0 ? Effect.succeedNone : lastLine;
+                return report(`exited ${code}`, end, [...writes, ...Option.toArray(last).map((line) => `last stderr line: ${line}`)]);
+            }),
+        }).pipe(Effect.ensuring(Effect.ignore(stop, { log: 'Warn', message: 'cleanup after run failed' })));
     const elapsed = Effect.map(DateTime.now, (now) => DateTime.distance(child.start, now));
     const outcome = yield* Effect.raceAll([
         detached.wait(child).pipe(Effect.retry({ while: (error) => error._tag === 'ProcessError' && error.reason._tag === 'Signaled' }), Effect.match({ onSuccess: reportExit, onFailure: ({ message }) => Effect.fail(`${command.label} as pid ${child.pid} is no longer watched: ${message}`) })),
@@ -154,12 +156,8 @@ const register = (on: On, options: PluginOptions) => {
                 proceed(e),
                 Effect.gen(function* () {
                     const [engine, detached] = yield* Effect.all([Engine, DetachedProcesses]);
-                    const [children, agents] = yield* Effect.all([detached.list, engine.agent.list()]);
-                    yield* Effect.forEach(
-                        children.filter(({ key }) => !agents.some(({ id, status }) => id === key && ACTIVE_STATUSES.has(status))),
-                        (child) => detached.stop(child),
-                        { concurrency: 'unbounded', discard: true },
-                    );
+                    const active = new Set((yield* engine.agent.list()).filter(({ status }) => ACTIVE_STATUSES.has(status)).map(({ id }) => id));
+                    yield* detached.stopSession((key) => !active.has(key));
                 }).pipe(Effect.ignore({ log: 'Warn', message: 'ending orphaned runs failed' })),
             ),
         ),
@@ -169,10 +167,9 @@ const register = (on: On, options: PluginOptions) => {
         runHook($, mod, next, (proceed) =>
             Effect.gen(function* () {
                 const [engine, detached] = yield* Effect.all([Engine, DetachedProcesses]);
-                const [child, now] = yield* Effect.all([e.subagentType === engine.plugin.agents['run'] ? detached.find(e.agentId) : Effect.succeedNone, DateTime.now]);
-                yield* Option.match(child, { onNone: () => Effect.void, onSome: detached.stop });
+                const child = yield* e.subagentType === engine.plugin.agents['run'] ? detached.stop(e.agentId).pipe(Effect.catch((error) => Effect.andThen(Effect.logWarning('ending reported run failed', Cause.fail(error)), Effect.succeedNone))) : Effect.succeedNone;
                 const stopped = Option.filter(child, () => e.status === 'stopped' && e.text === '');
-                return yield* Option.match(stopped, { onNone: () => proceed(e), onSome: ({ name, pid, start }) => Effect.succeed({ text: `${name} stopped after ${Duration.format(DateTime.distance(start, now))}, pid ${pid}` }) });
+                return yield* Option.match(stopped, { onNone: () => proceed(e), onSome: ({ name, pid, start }) => Effect.map(DateTime.now, (now) => ({ text: `${name} stopped after ${Duration.format(DateTime.distance(start, now))}, pid ${pid}` })) });
             }),
         ),
     );

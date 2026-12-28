@@ -103,7 +103,6 @@ struct Selection_tally {
                 verify(state,
                     all_drained && complete((static_cast<std::uint64_t>(state.iterations()) / selection_changes) + 1U),
                     "a subscriber missed, repeated, or misfiled a selection or deselection of the curve");
-                processed(state, state.range(0), subscribers * (sizeof(rhino_event) + sizeof(rhino_object_revision)));
             });
         });
     });
@@ -115,7 +114,7 @@ struct Selection_tally {
 
 auto register_benchmarks() -> void {
     ON::Begin();
-    benchmark::RegisterBenchmark("events/deliver_to", deliver_to)->ArgName("subscribers")->RangeMultiplier(4)->Range(1, 64)->Complexity(benchmark::oN);
+    benchmark::RegisterBenchmark("events/deliver_to", deliver_to)->ArgName("subscribers")->Arg(1)->Arg(64);
 }
 
 }

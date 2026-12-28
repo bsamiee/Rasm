@@ -13,7 +13,7 @@ from rasm.addons.addon import Addon
 from rasm.addons.registration.declarations import Declarations
 from rasm.compositing.effects.catalog import EffectCatalog, Phase
 from rasm.compositing.effects.declaration import CompositorEffect
-from rasm.compositing.effects.entries import Pinned, StackEnd
+from rasm.compositing.effects.entries import Pinned
 from rasm.compositing.effects.locks import ENTRY_LOCK_PANEL, ENTRY_LOCKS
 from rasm.compositing.panels.effect_commands import EffectCommands
 from rasm.compositing.panels.effects import EntryEditor
@@ -53,7 +53,7 @@ class EffectChain(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def catalog(self) -> EffectCatalog:
         """Effects with their order, which a script reads and places effects by."""
-        return EffectCatalog(phases=self.phases, closing=self.closing, pinned=(PINNED, Pinned(ownership=FileOutputs.ownership, edge=StackEnd.TAIL, enables=frozenset({Enabled.RENDER}))))
+        return EffectCatalog(phases=self.phases, closing=self.closing, pinned=(PINNED, Pinned(ownership=FileOutputs.ownership, last=True, enables=frozenset({Enabled.RENDER}))))
 
     @cached_property
     def commands(self) -> EffectCommands:

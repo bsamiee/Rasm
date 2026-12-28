@@ -12,7 +12,6 @@ use crate::errors::Failure;
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const PORTFOLIO: WorkbookId = WorkbookId(Uuid::from_u128(1));
-const REPORTS: WorkbookId = WorkbookId(Uuid::from_u128(2));
 const PROJECTS: SheetId = SheetId(Uuid::from_u128(3));
 const INCIDENTS: SheetId = SheetId(Uuid::from_u128(4));
 const NAME: FieldId = FieldId(Uuid::from_u128(5));
@@ -23,12 +22,14 @@ const NORTH: RecordId = RecordId(Uuid::from_u128(9));
 const EAST: RecordId = RecordId(Uuid::from_u128(10));
 const WEST: RecordId = RecordId(Uuid::from_u128(11));
 const SOUTH: RecordId = RecordId(Uuid::from_u128(12));
-const FIRST: RecordId = RecordId(Uuid::from_u128(13));
 const SECOND: RecordId = RecordId(Uuid::from_u128(14));
 const THIRD: RecordId = RecordId(Uuid::from_u128(15));
 const SEVERITY: FieldId = FieldId(Uuid::from_u128(17));
 
 fn workspace() -> Result<Workspace, ModelError> {
+    const REPORTS: WorkbookId = WorkbookId(Uuid::from_u128(2));
+    const FIRST: RecordId = RecordId(Uuid::from_u128(13));
+
     let count = FieldKind::Rollup { relation: Link::Reverse(PROJECT).into(), formula: Formula { expression: "=SUM(Severity)".into(), bindings: [("Severity".to_owned(), SEVERITY)].into() } };
     let projects = Sheet::new("Projects", [(NAME, Field::new("Project", FieldKind::Text)), (NOTES, Field::new("Notes", FieldKind::Text)), (COUNT, Field::new("Total severity", count))]);
     let incidents = Sheet::new("Incidents", [(PROJECT, Field::new("Project", FieldKind::Link { sheet: PROJECTS, many: false })), (SEVERITY, Field::new("Severity", FieldKind::Integer))]);
@@ -83,17 +84,17 @@ fn live_filter_and_sort_follow_computed_changes_in_another_workbook() -> Result<
     place(&mut displayed, &delta)?;
     assert_eq!(displayed, [NORTH, EAST, WEST]);
 
-    let changes = data.edit(|edit| edit.set_links(THIRD, PROJECT, [WEST]))?;
-    let delta = live.update(&data, &changes)?;
-    assert_eq!(delta.removed.iter().copied().collect::<Vec<_>>(), [EAST]);
-    assert_eq!(delta.edited.iter().copied().collect::<Vec<_>>(), [WEST]);
-    assert_eq!(delta.placements, [Placement { record: WEST, before: Some(NORTH), inserted: false }]);
-    place(&mut displayed, &delta)?;
+    let reassignment = data.edit(|edit| edit.set_links(THIRD, PROJECT, [WEST]))?;
+    let moved = live.update(&data, &reassignment)?;
+    assert_eq!(moved.removed.iter().copied().collect::<Vec<_>>(), [EAST]);
+    assert_eq!(moved.edited.iter().copied().collect::<Vec<_>>(), [WEST]);
+    assert_eq!(moved.placements, [Placement { record: WEST, before: Some(NORTH), inserted: false }]);
+    place(&mut displayed, &moved)?;
     assert_eq!(displayed, [WEST, NORTH]);
     let selected = live.selection()?;
     assert_eq!(selected.rows, displayed);
     assert_eq!(selected.groups.values().map(Vec::as_slice).collect::<Vec<_>>(), [&[WEST][..], &[NORTH][..]]);
-    assert_eq!(live.update(&data, &changes)?, Delta::default());
+    assert_eq!(live.update(&data, &reassignment)?, Delta::default());
     Ok(())
 }
 
@@ -120,7 +121,7 @@ fn manual_order_and_schema_changes_rebind_with_stable_anchors() -> Result<(), Fa
     let rebound = live.update(&data, &changes)?;
     assert!(rebound.fields_changed);
     assert!(rebound.removed.is_empty());
-    assert!(rebound.placements.is_empty());
+    assert_eq!(rebound.placements, []);
     assert_eq!(live.fields(), [NAME]);
     assert_eq!(live.rows().collect::<Vec<_>>(), displayed);
     Ok(())
@@ -140,9 +141,9 @@ fn missed_and_unrelated_change_receipts_use_the_current_workspace() -> Result<()
 
     data.edit(|edit| edit.set(SOUTH, NAME, Text("Central".into())))?;
     let latest = data.edit(|edit| edit.set(NORTH, NAME, Text("Southwest revised".into())))?;
-    let delta = live.update(&data, &latest)?;
-    assert_eq!(delta.removed.iter().copied().collect::<Vec<_>>(), [SOUTH]);
-    assert_eq!(delta.edited.iter().copied().collect::<Vec<_>>(), [NORTH]);
+    let renamed = live.update(&data, &latest)?;
+    assert_eq!(renamed.removed.iter().copied().collect::<Vec<_>>(), [SOUTH]);
+    assert_eq!(renamed.edited.iter().copied().collect::<Vec<_>>(), [NORTH]);
     assert_eq!(live.rows().collect::<Vec<_>>(), [NORTH]);
     Ok(())
 }

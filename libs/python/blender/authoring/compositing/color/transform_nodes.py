@@ -5,15 +5,14 @@ from functools import partial, reduce
 from itertools import groupby
 
 import bpy
-from expression import Ok, Some
+from expression import Ok
 import numpy
 import PyOpenColorIO
 
 from rasm.compositing.color.luts import curved, latticed
-from rasm.compositing.color.transforms import AXES, cdl, gamut_compression, logged
+from rasm.compositing.color.transforms import AXES, gamut_compressed, logged, slope_offset_power
 from rasm.nodes.expressions.conditions import where
-from rasm.nodes.expressions.matrices import combine_matrix
-from rasm.nodes.expressions.values import clamp, combine_xyz, Expr, math, positive, vector_math
+from rasm.nodes.expressions.values import clamp, combine_matrix, combine_xyz, Expr, math, positive, vector_math
 from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.settings.curves import CurvePoints, Points
 from rasm.rasters.color.lattices import Lattice, Rational
@@ -72,10 +71,10 @@ def operation_nodes(config: PyOpenColorIO.Config, operation: PyOpenColorIO.Trans
         case PyOpenColorIO.ExponentWithLinearTransform() if operation.getNegativeStyle() == PyOpenColorIO.NEGATIVE_LINEAR:
             return lambda color: Ok(raised_from_line(operation, color, forward=forward))
         case PyOpenColorIO.CDLTransform() if forward and operation.getStyle() == PyOpenColorIO.CDL_NO_CLAMP:
-            return lambda color: Ok(cdl(color, combine_xyz(*operation.getSlope()), combine_xyz(*operation.getOffset()), combine_xyz(*operation.getPower()), operation.getSat()))
+            return lambda color: Ok(slope_offset_power(color, combine_xyz(*operation.getSlope()), combine_xyz(*operation.getOffset()), combine_xyz(*operation.getPower()), operation.getSat()))
         case PyOpenColorIO.FixedFunctionTransform() if forward and operation.getStyle() == PyOpenColorIO.FIXED_FUNCTION_ACES_GAMUT_COMP_13:
             cyan, magenta, yellow, cyan_threshold, magenta_threshold, yellow_threshold, power = operation.getParams()
-            return lambda color: Ok(gamut_compression(color, limits=(cyan, magenta, yellow), thresholds=(cyan_threshold, magenta_threshold, yellow_threshold), power=power))
+            return lambda color: Ok(gamut_compressed(color, limits=(cyan, magenta, yellow), thresholds=(cyan_threshold, magenta_threshold, yellow_threshold), power=power))
         case PyOpenColorIO.Lut1DTransform() if forward and not operation.getInputHalfDomain() and operation.getHueAdjust() == PyOpenColorIO.HUE_NONE:
             return lambda color: curved(config, operation, (0.0, 1.0)).map(partial(table_curves, color))
         case _:
@@ -93,7 +92,7 @@ def table_curves(color: Expr, maps: tuple[Points, Points, Points]) -> Expr:
     heights = tuple(height for points in maps for _, height in points)
     identity = ((min(0.0, *heights), min(0.0, *heights)), (max(1.0, *heights), max(1.0, *heights)))
     content = CurvePoints(maps=(*maps, identity), clip=(low, identity[0][1], high, identity[1][1]), extend="HORIZONTAL", tone="STANDARD")
-    return Expr(kind=bpy.types.CompositorNodeCurveRGB, inputs=(("Image", color),), content=Some(content), socket="Image", socket_type=bpy.types.NodeSocketColor)
+    return Expr(kind=bpy.types.CompositorNodeCurveRGB, inputs=(("Image", color),), content=content, socket="Image", socket_type=bpy.types.NodeSocketColor)
 
 
 def ranged(operation: PyOpenColorIO.RangeTransform, color: Expr) -> Expr:

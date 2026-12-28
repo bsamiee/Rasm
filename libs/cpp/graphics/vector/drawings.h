@@ -32,7 +32,7 @@ typedef struct vector_node {
     Blending_mode_code blend_mode;
     uint32_t item MEANING("Row of the record of that kind");
     uint32_t count MEANING("Nodes inside it at any depth, which follow it. 0 for a shape");
-    uint32_t id MEANING("Name the caller gives, returned by the identity result and by a query");
+    uint32_t id MEANING("Name the caller gives, returned by a query and by the identity result, where 0 is empty ground. Random draws stay with it");
 } vector_node;
 
 typedef enum __attribute__((enum_extensibility(closed))) vector_paint_space : uint16_t {
@@ -56,7 +56,11 @@ typedef enum __attribute__((enum_extensibility(closed))) vector_knockout : uint1
     vector_knockout_inherited MEANING("As in the group around it")
 } vector_knockout;
 
-typedef enum __attribute__((enum_extensibility(closed))) vector_mask_source : uint16_t { vector_mask_source_opacity, vector_mask_source_luminosity } vector_mask_source;
+typedef enum __attribute__((enum_extensibility(closed))) vector_mask_source : uint16_t {
+    vector_mask_source_opacity,
+    vector_mask_source_luminosity MEANING("Colors as the drawing stores them, as PDF reads a mask"),
+    vector_mask_source_luminance MEANING("Colors as linear light, as SVG and CSS read one")
+} vector_mask_source;
 
 typedef struct vector_group {
     uint32_t clip MEANING("Path the group shows through, in the space of the group, vector_none for none");
@@ -69,7 +73,9 @@ typedef struct vector_group {
     uint32_t mask_count MEANING("Nodes at its start, of any depth, that mask it and are not drawn themselves. 0 for no mask");
     uint32_t first_level;
     uint32_t level_count MEANING("Levels at even steps from 0 to 1 that the value of the mask goes through. 0 keeps the value");
-    packed_float4 mask_backdrop MEANING("Straight color in the encoding of the drawing that luminosity is read over. Black hides the group where the mask has no artwork, white shows it");
+    packed_float4 mask_backdrop MEANING("Straight color in the encoding of the drawing that a mask of colors is read over. Black hides the group where the mask has no artwork, white shows it");
+    packed_float3 mask_weights MEANING("Share of red, green and blue in the value read from colors. 0 for those of the source: 0.3, 0.59 and 0.11 for luminosity, the luminance of each primary of the "
+                                       "drawing for luminance");
 } vector_group;
 
 typedef struct vector_placement {
@@ -99,6 +105,7 @@ typedef struct vector_query {
 
 typedef struct vector_hit {
     uint32_t id MEANING("Name of the node");
+    uint32_t node MEANING("Row of the node in the drawing");
     uint32_t copy MEANING("Copy of it within one repeat, vector_none past the last hit");
     int32_t cell MEANING("Repeat along a row, and row, it lies in")[2];
     float distance MEANING("Pixels to the edge of what shows of the node, negative inside, and no farther than the reach");
@@ -106,8 +113,8 @@ typedef struct vector_hit {
 } vector_hit;
 
 static_assert(sizeof(vector_node) == 48U && alignof(vector_node) == 4U);
-static_assert(sizeof(vector_shape) == 20U && sizeof(vector_group) == 44U && sizeof(vector_placement) == 40U && sizeof(vector_instances) == 56U);
-static_assert(sizeof(vector_query) == 16U && sizeof(vector_hit) == 28U && alignof(vector_hit) == 4U);
+static_assert(sizeof(vector_shape) == 20U && sizeof(vector_group) == 56U && sizeof(vector_placement) == 40U && sizeof(vector_instances) == 56U);
+static_assert(sizeof(vector_query) == 16U && sizeof(vector_hit) == 32U && alignof(vector_hit) == 4U);
 
 #ifndef __METAL_VERSION__
 
@@ -150,6 +157,12 @@ typedef struct vector_drawing {
     shading_color_encoding encoding MEANING("Color space of every color and of the page");
 } vector_drawing;
 
+typedef struct vector_change {
+    packed_float4 bounds MEANING("Least and greatest corner, in the drawing, of all that looks different. The least lies past the greatest where nothing does, so changes that follow each other join "
+                                 "by the least and the greatest of both");
+    float margin MEANING("Pixels beyond the bounds that lines sized in pixels reach");
+} vector_change;
+
 // --- [VIEWS]
 
 typedef struct vector_view {
@@ -162,16 +175,21 @@ typedef struct vector_view {
     uint32_t node_count MEANING("Nodes to draw, with what is inside them. 0 for all from the first");
     uint32_t regions PARAMETER(parameter_unit_one, 2U, 512U, "Regions a pixel is divided into at most, where several edges cross it") USUAL(2U, 16U);
     float flatness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Pixels an outline may leave its curve by. 0 takes the finest step") USUAL(0x1p-11F, 0x1p-4F);
-    float spread PARAMETER(parameter_unit_pixel, 0.0F, 32768.0F, "Pixels from an edge at which distance ends, which finds edges as far beside the view. A distance needs more than 0")
-        USUAL(0.0F, 256.0F);
+    float spread PARAMETER(parameter_unit_pixel,
+        0.0F,
+        32768.0F,
+        "Pixels from an edge at which distance ends, which finds edges as far beside the view. A distance needs more than 0, and a stroke answers inside its line alone at 0") USUAL(0.0F, 256.0F);
     float dither PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Amplitude of the noise in a gradient. One step of the format of the result hides its steps");
+    uint32_t strokes MEANING("1 to trace the middles of strokes, which the stroke result is read from");
 } vector_view;
 
 typedef struct vector_viewing {
     const void* drawing MEANING("Block of vector_drawing_write");
     const vector_view* views;
     size_t view_count;
-    const void* _Nullable counts MEANING("Bytes of vector_picture_role_counts from the plan before, null at first");
+    const void* _Nullable counts MEANING("Bytes of vector_picture_role_counts from the plan before, null at first. Without the resources that plan made they state the room to count with, so a page "
+                                         "that moves is counted once");
+    size_t counts_size;
     uint64_t scratch MEANING("Bytes the tiles with the most nodes may take while they composite, in batches where they need more. 0 for 64 megabytes");
     uint32_t blended MEANING("1 to state draws that blend the views over what the color result holds, for a render pass of the caller");
     uint32_t reserved;
@@ -185,10 +203,11 @@ typedef enum __attribute__((enum_extensibility(closed))) vector_picture_role : u
     vector_picture_role_coverage MEANING("Share of each pixel the nodes cover, whatever their opacity"),
     vector_picture_role_distance MEANING("Pixels to the nearest edge, negative inside, then the unit direction out of the shape, then coverage"),
     vector_picture_role_multichannel_distance MEANING("Distance in three channels, for a map read larger than it was drawn"),
-    vector_picture_role_stroke MEANING("Distance along the path, half width, pressure, side"),
-    vector_picture_role_identity MEANING("Name of the topmost node"),
+    vector_picture_role_stroke MEANING("Place in the stroke whose line reaches farthest over the pixel, whatever clips or covers it: distance along its path in units of the stroke, pixels from its "
+                                       "middle, negative on the left as the path was drawn, half its width there in pixels, and its heading on the page in radians. All 0 past the spread"),
+    vector_picture_role_identity MEANING("Name of the node on top over most of the pixel, 0 for empty ground"),
     vector_picture_role_drawing MEANING("Bytes vector_drawing_write made, in a buffer"),
-    vector_picture_role_points MEANING("Points of the query as packed_float2, in the drawing"),
+    vector_picture_role_points MEANING("Points of the query as packed_float2, in pixels of the page"),
     vector_picture_role_hits MEANING("Rows of vector_hit, those of one point together"),
     vector_picture_role_counts MEANING("What the counting passes found. Read it back and ask again with its bytes, until a plan no longer writes it"),
     vector_picture_role_levels MEANING("This role and those after it hold what the views keep between plans. A plan makes each one the request does not hold"),
@@ -200,19 +219,23 @@ typedef enum __attribute__((enum_extensibility(closed))) vector_picture_role : u
     vector_picture_role_lists,
     vector_picture_role_references,
     vector_picture_role_segments,
+    vector_picture_role_middles,
     vector_picture_role_edges,
     vector_picture_role_areas,
     vector_picture_role_trees,
     vector_picture_role_ramps
 } vector_picture_role;
 
-static_assert(sizeof(vector_view) == 100U && alignof(vector_view) == 4U);
+static_assert(sizeof(vector_view) == 104U && alignof(vector_view) == 4U && sizeof(vector_change) == 20U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] MEANING("Prepares a drawing as one block of bytes and returns its size. previous is the block of the drawing before, and changed then receives the bounds in the drawing of all "
-                         "that differs, empty where nothing does") size_t
-vector_drawing_write(const vector_drawing* drawing, const void* _Nullable previous, packed_float4* _Nullable changed, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Prepares a drawing as one block of bytes and returns its size. previous is the block of the drawing before, null for an empty one. changed receives what looks different "
+                         "from it, once storage holds the block") size_t
+vector_drawing_write(const vector_drawing* drawing, const void* _Nullable previous, vector_change* _Nullable changed, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+[[gnu::nothrow]] MEANING("Cuts a view to the pixels that show a change, with its place in the results the whole view was drawn into. The extent is 0 where it shows none of it") vector_view
+vector_view_changed(vector_view view, vector_change change);
 
 [[gnu::nothrow]] MEANING("States the passes that draw the views") size_t vector_picture_plan(
     const vector_viewing* viewing, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);

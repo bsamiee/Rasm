@@ -4,7 +4,7 @@ from collections.abc import Callable, Generator
 from contextlib import contextmanager, ExitStack
 from functools import partial
 import inspect
-from typing import Never, Protocol, runtime_checkable, TypeGuard
+from typing import Never, TYPE_CHECKING, TypeGuard
 
 import bpy
 from expression import identity, Ok
@@ -19,6 +19,9 @@ from rasm.datablocks.evaluation.updates import subscribe_rna
 from rasm.datablocks.rna.structs import BpyStruct, rna_definition
 from rasm.records.faults import Fault, Outcome
 from rasm.records.iterables import reachable
+
+if TYPE_CHECKING:
+    from rasm.addons.settings.attachments import Attachment
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -57,20 +60,6 @@ class Handler(msgspec.Struct, frozen=True, eq=False):
             yield Ok(None)
 
 
-class _Form(Protocol):
-    @property
-    def form(self) -> type[bpy.types.PropertyGroup]: ...
-
-
-@runtime_checkable
-class Settings(Protocol):
-    """Settings an add-on registers, whose form is known once they are. An `Attachment` is one."""
-
-    def bound(self, addon: Addon, /) -> Outcome[_Form]:
-        """Return the registered form."""
-        ...
-
-
 class Subscription(msgspec.Struct, frozen=True):
     """Function called after interface and operator edits of named properties, through Blender's message bus.
 
@@ -78,15 +67,15 @@ class Subscription(msgspec.Struct, frozen=True):
     A file load clears the bus, and the subscription renews itself.
     """
 
-    owner: type[BpyStruct] | Settings
+    owner: "type[BpyStruct] | Attachment[bpy.types.PropertyGroup]"
     names: tuple[str, ...] | None
     body: Callable[[], Outcome[None]]
     persistent: bool = False
 
     @property
-    def prerequisites(self) -> tuple[Settings, ...]:
+    def prerequisites(self) -> "tuple[Attachment[bpy.types.PropertyGroup], ...]":
         """The settings, which register first."""
-        return (self.owner,) if isinstance(self.owner, Settings) else ()
+        return () if isinstance(self.owner, type) else (self.owner,)
 
     def members(self, owner: type[BpyStruct], /) -> tuple[tuple[type[BpyStruct], str], ...]:
         """Return each watched property with the class declaring it."""
@@ -117,7 +106,7 @@ class Subscription(msgspec.Struct, frozen=True):
 
         with ExitStack() as stack:
             stack.callback(bpy.msgbus.clear_by_owner, token)
-            yield self.owner.bound(addon).bind(lambda held: watched(held.form)) if isinstance(self.owner, Settings) else watched(self.owner)
+            yield watched(self.owner) if isinstance(self.owner, type) else self.owner.bound(addon).bind(lambda held: watched(held.form))
 
 
 class Timer(msgspec.Struct, frozen=True):

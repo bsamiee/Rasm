@@ -67,22 +67,23 @@
             "width": 0.1,
             "stages": [
                 { "stage": "material_dye", "base": "cognac" },
-                { "stage": "material_currying", "base": "fatliquor" }
+                { "stage": "material_oiling", "base": "fatliquor" }
             ]
         },
         "glazed_finish": {
             "synonyms": ["glace kid", "glazed goatskin"],
             "width": 0.1,
             "stages": [
-                { "stage": "material_dye", "base": "garnet" },
-                { "stage": "material_currying", "base": "fatliquor", "burnish": 0.85 }
+                { "stage": "material_dye", "base": "garnet", "flexing": 0.6 },
+                { "stage": "material_oiling", "base": "fatliquor", "burnish": 0.85 }
             ]
         },
         "russet_finish": {
             "synonyms": ["veg tan", "vegetable-tanned leather", "saddle leather"],
             "width": 0.1,
             "stages": [
-                { "stage": "material_currying", "base": "fatliquor" },
+                { "stage": "material_oiling", "base": "fatliquor" },
+                { "stage": "material_fading", "base": "sun_tanned" },
                 { "stage": "material_stain", "base": "rained" }
             ]
         },
@@ -90,9 +91,9 @@
             "synonyms": ["waxed leather", "wax pull-up"],
             "width": 0.1,
             "stages": [
-                { "stage": "material_dye", "base": "walnut" },
-                { "stage": "material_currying", "base": "wax" },
-                { "stage": "material_leather_wear", "base": "handled", "abrasion": 0.0 }
+                { "stage": "material_dye", "base": "walnut", "penetration": 4e-5, "flexing": 0.35 },
+                { "stage": "material_oiling", "base": "currying_wax" },
+                { "stage": "material_abrasion", "base": "worn_grain" }
             ]
         },
         "cordovan_finish": {
@@ -100,17 +101,10 @@
             "width": 0.1,
             "stages": [
                 { "stage": "material_dye", "base": "oxblood" },
-                { "stage": "material_currying", "base": "wax", "load": 0.55, "pull": 0.35, "burnish": 0.85 }
+                { "stage": "material_oiling", "base": "currying_wax", "uptake": 0.65, "pull": 0.35, "burnish": 0.85 }
             ]
         },
-        "milled_finish": {
-            "synonyms": ["tumbled leather", "pebbled leather"],
-            "width": 0.1,
-            "stages": [
-                { "stage": "material_dye", "base": "mahogany" },
-                { "stage": "material_leather_wear", "base": "milled" }
-            ]
-        },
+        "milled_finish": { "synonyms": ["tumbled leather", "pebbled leather"], "width": 0.1, "stages": [{ "stage": "material_dye", "base": "mahogany", "flexing": 0.7 }] },
         "pigmented_finish": {
             "synonyms": ["corrected grain leather", "semi-aniline"],
             "width": 0.1,
@@ -149,7 +143,7 @@
             "synonyms": ["tooled leather", "carved leather"],
             "width": 0.1,
             "stages": [
-                { "stage": "material_currying", "base": "fatliquor" },
+                { "stage": "material_oiling", "base": "fatliquor" },
                 { "stage": "material_pressing", "base": "blind_tooled", "with": [] }
             ]
         },
@@ -158,7 +152,7 @@
             "width": 0.1,
             "stages": [
                 { "stage": "material_dye", "base": "logwood" },
-                { "stage": "material_currying", "base": "fatliquor" },
+                { "stage": "material_oiling", "base": "fatliquor" },
                 { "stage": "material_stitching", "base": "diamond" }
             ]
         },
@@ -203,8 +197,8 @@
             "synonyms": ["distressed leather", "worn leather", "vintage leather"],
             "width": 0.3,
             "stages": [
-                { "stage": "material_dye", "base": "cognac" },
-                { "stage": "material_currying", "base": "oil" },
+                { "stage": "material_dye", "base": "cognac", "penetration": 4e-5, "flexing": 0.7 },
+                { "stage": "material_oiling", "base": "currying_oil" },
                 {
                     "stage": "material_folding",
                     "opening": 0.6,
@@ -215,10 +209,11 @@
                     "stiffness": { "thickness": 0.0012, "relaxation": 0.03, "softness": 0.5, "crossing": 0.01 },
                     "face": { "core": [0.42, 0.27, 0.16], "baring": 0.6, "whitening": 0.1, "roughness": 0.7, "tuft": 0.0005, "nap": 2e-5 }
                 },
-                { "stage": "material_leather_wear", "base": "strap" },
-                { "stage": "material_scuffing", "base": "strap" }
+                { "stage": "material_abrasion", "base": "worn_folds", "name": "folds" },
+                { "stage": "material_abrasion", "base": "scuffed", "name": "scuffs" }
             ]
         },
+        "rewaxed_finish": { "synonyms": ["restored leather", "conditioned leather"], "width": 0.3, "stages": [{ "chain": "distressed_finish" }, { "stage": "material_oiling", "base": "currying_wax", "pull": 0.0 }] },
         "cracked_finish": {
             "synonyms": ["cracked leather", "dried-out leather"],
             "width": 0.1,

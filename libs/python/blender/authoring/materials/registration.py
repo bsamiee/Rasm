@@ -1,4 +1,4 @@
-"""Everything an add-on registers to offer materials: their panel, the menus they start from and are exported by, live processes and setups."""
+"""Everything an add-on registers to offer materials: their panel, the menus they start from and are exported by, and live processes."""
 
 from collections.abc import Callable
 
@@ -16,16 +16,14 @@ from rasm.addons.panels import EditorRegion, Panel
 from rasm.addons.registration.declarations import Declarations
 from rasm.datablocks.rna.conditions import ACTIVE_OBJECT
 from rasm.materials.designs.baking import export_material_atlas, export_material_textures, import_material_atlas
+from rasm.materials.designs.commands import open_material_design, save_material_design
 from rasm.materials.designs.definitions import Offered
-from rasm.materials.designs.rows import DesignRows, open_material_design, save_material_design
+from rasm.materials.designs.rows import DesignRows
 from rasm.materials.forming.menus import ProcessMenu
 from rasm.materials.interchange.commands import DOCUMENT, export_materialx, import_materialx
-from rasm.materials.overrides import Clay, Emissive, ShaderAovs
-from rasm.materials.surfaces.inputs import color_matrix
-from rasm.materials.texture_maps.imports import import_texture_set
+from rasm.materials.texture_maps.imports import import_texture_set, make_repeating_material
 from rasm.materials.texture_maps.sampling import FIELDS
 from rasm.materials.texture_maps.sets import Textured
-from rasm.materials.texture_maps.synthesis import make_repeating_material
 from rasm.records.faults import Outcome
 from rasm.textures.materials.listing import Listing, packaged_listing
 
@@ -33,7 +31,7 @@ from rasm.textures.materials.listing import Listing, packaged_listing
 
 
 class MaterialRegistration(msgspec.Struct, frozen=True, kw_only=True):
-    """Design trees over the stages of a listing, processes placed in shader nodes, setups, and materials started from files and photographs.
+    """Design trees over the stages of a listing, processes placed in shader nodes, and materials started from files and photographs.
 
     All of it stands in Properties > Material, and in the menus where Blender keeps the like: material slots, objects, shader nodes, and files to import and export.
     """
@@ -66,15 +64,13 @@ class MaterialRegistration(msgspec.Struct, frozen=True, kw_only=True):
         return Menu(key="export_material", title="Export", description="Write the material of the active object to files", items=items, condition=ACTIVE_OBJECT)
 
     def declarations(self, _addon: Addon, /) -> Declarations:
-        """Returns the ownership of each setup and shared group, then the panel, the menus and every tree and command they reach."""
-        setups = (setup.ownership for setup in (Clay, Emissive, ShaderAovs, Textured))
+        """Returns the ownership of textured materials and their images, then the panel, the menus and every tree and command they reach."""
         menus = Button(self.starts), Button(self.exports)
         place = EditorRegion(space="PROPERTIES", region="WINDOW", context="material")
         design = Panel(key="material_design", title="Design", items=(Layout.row(*menus, align=True), Layout(DesignRows(self.listing), visible=Offered())), at=(place,))
         return (
-            *setups,
+            Textured.ownership,
             FIELDS,
-            *color_matrix.group.imported_ownership(),
             self.processes,
             design,
             Append(target=MATERIAL_MT_context_menu, items=menus),

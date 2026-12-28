@@ -1,5 +1,9 @@
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 #let tracks = {
   import "css.typ": dimension, direction
+
+  // --- [SIZING]
 
   let sizes(value) = {
     if type(value) == array { value + (auto,) * calc.max(0, 1 - value.len()) }
@@ -12,6 +16,8 @@
     else if type(value) == fraction { "minmax(0," + str(value / 1fr) + "fr)" }
     else { dimension(value) }
   }
+
+  // --- [CELL_PLACEMENT]
 
   let origin(value) = if value == auto { 0 } else { value }
   let span(cell, count) = calc.min(cell.colspan, count - origin(cell.x))
@@ -57,6 +63,8 @@
       }
     }
   }
+
+  // --- [RENDERING]
 
   let html-cell(cell) = {
     let start(value) = if value == auto { "auto" } else { str(value + 1) }

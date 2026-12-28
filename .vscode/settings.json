@@ -112,7 +112,7 @@
     // --- [METAL_ANALYZER] --------------------------------------------------------------
 
     "metal-analyzer.compiler.extraFlags": ["--config", ".config/metal.cfg"],
-    "metal-analyzer.compiler.includePaths": ["libs/cpp", "libs/swift/macos/OverlayLayout", "libs/swift/ui/Effects/Metal"],
+    "metal-analyzer.compiler.includePaths": ["libs/cpp", "libs/swift/ui/Effects/Metal"],
     "metal-analyzer.indexing.excludePaths": [".artifacts", ".cache", ".nx", "assets", "docs", "node_modules"],
     "metal-analyzer.serverPath": ".cache/editor-tools/bin/metal-analyzer",
 
@@ -156,9 +156,9 @@
     // --- [YAML] ------------------------------------------------------------------------
 
     "yaml.schemas": {
-        "./.config/clangd.schema.json": ".clangd",
         "https://json.schemastore.org/clang-format-23.x.json": ".clang-format",
         "https://json.schemastore.org/clang-tidy.json": ".clang-tidy",
+        "https://json.schemastore.org/clangd.json": ".clangd",
         "https://json.schemastore.org/pnpm-workspace.json": "pnpm-workspace.yaml",
         "https://raw.githubusercontent.com/ast-grep/ast-grep/main/schemas/project.json": "sgconfig.yml",
         "https://raw.githubusercontent.com/ast-grep/ast-grep/main/schemas/rule.json": "tools/ast-grep/{rules,utils}/**",

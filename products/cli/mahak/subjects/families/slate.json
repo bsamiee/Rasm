@@ -38,7 +38,7 @@
         "reference": "Cleft Slate Square Tile, Grey And Ochre_11335_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_units", "base": "wall_tile", "size": [0.605, 0.6], "joint": [0.02, 0.02], "depth": 0.008, "cell": "stack", "cut": [3, 3, 3] },
+            { "stage": "material_units", "base": "wall_tile", "size": [0.605, 0.6], "joint": [0.02, 0.02], "depth": 0.008, "bond": "stack", "cut": [3, 3, 3] },
             {
                 "stage": "material_rock",
                 "base": "slate",
@@ -62,7 +62,7 @@
         "reference": "Square Slate Cleft Stone Tile, Blue Grey_11918_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_units", "base": "wall_tile", "size": [0.413, 0.413], "joint": [0.006, 0.006], "depth": 0.004, "cell": "stack", "cut": [1.6, 1.6, 1.6] },
+            { "stage": "material_units", "base": "wall_tile", "size": [0.413, 0.413], "joint": [0.006, 0.006], "depth": 0.004, "bond": "stack", "cut": [1.6, 1.6, 1.6] },
             {
                 "stage": "material_rock",
                 "base": "slate",

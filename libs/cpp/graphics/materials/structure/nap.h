@@ -43,12 +43,20 @@ typedef struct SUBJECT(pattern) material_swaths {
 #endif
 } material_swaths;
 
+typedef struct SUBJECT(pattern) material_nap_parting {
+    material_guide line PARAMETER(parameter_unit_meter, -1.0F, 1.0F, "Distance from the lines a fold, a comb or a seam parts the fibers along. None where it follows no field");
+    float reach PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance from a line over which they turn back into the lie around it, about their own length where a fold pressed them")
+        USUAL(0.0005F, 0.05F);
+    float lean PARAMETER(parameter_unit_radian, 0.0F, 1.5F, "Angle from upright they lean away from it at, to both sides") USUAL(0.5F, 1.4F);
+#ifdef __METAL_VERSION__
+    auto active() const -> bool { return line.stated() && reach > 0.0F; }
+#endif
+} material_nap_parting;
+
 typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_nap {
     float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction the fibers lean toward, on an animal from the way to its tail");
-    material_guide turn PARAMETER(parameter_unit_radian,
-        -6.2832F,
-        6.2832F,
-        "Turn out of that direction a hand, a comb or a parting gave the fibers, half a turn where they were stroked against their lie. None where it follows no field");
+    material_guide turn PARAMETER(
+        parameter_unit_radian, -6.2832F, 6.2832F, "Turn out of that direction a hand or a comb gave the fibers, half a turn where they were stroked against their lie. None where it follows no field");
     float lean PARAMETER(parameter_unit_radian, 0.0F, 1.5F, "Angle of the fibers from upright") USUAL(0.1F, 1.4F);
     float flow PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Size of a place the fibers run alike in") USUAL(0.03F, 0.5F);
     float sway PARAMETER(parameter_unit_radian, 0.0F, 1.5708F, "Standard deviation of their direction between such places") USUAL(0.0F, 0.6F);
@@ -58,6 +66,7 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_nap {
     float stroke_length PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Length of one stroke") USUAL(0.02F, 0.4F);
     float stroke_width PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Width of one stroke") USUAL(0.01F, 0.1F);
     material_swaths swaths;
+    material_nap_parting parting;
     material_whorl_rows whorls MEANING("Places the fibers turn about, as at the crown, the shoulder and the flank of an animal");
     float length PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Length of the raised fibers") USUAL(0.0002F, 0.1F);
     float clump PARAMETER(parameter_unit_meter, 0.00001F, 0.1F, "Width of a tuft of fibers that lean together") USUAL(0.0001F, 0.003F);
@@ -200,6 +209,12 @@ struct Nap_lie {
         return distance < whorl.reach ? swirled() : *this;
     }
 
+    auto parted(const Dual<2> away, const material_nap_parting parting) const -> Nap_lie {
+        const float2 aside = away.slope * metal::copysign(metal::tan(parting.lean), away.value);
+        const Dual<2> kept = -expm1(squared(away * (1.0F / parting.reach)) * -0.5F);
+        return {metal::mix(aside, lean, kept.value), change * kept.value + Dual<2>::outer(lean - aside, kept.slope)};
+    }
+
     [[gnu::always_inline]] auto combed(const metal_surface_properties surface, const Surface_location at) const -> metal_surface_properties {
         const metal::float3x3 axes = surface_axes(at);
         const float3 tip(leaning(), 0.0F);
@@ -239,6 +254,7 @@ struct Tuft_growth {
     float length MEANING("Meters from foot to tip, or half the yarn of a loop");
     float looped MEANING("Chance that the tuft closes into a loop");
     float standing MEANING("Share of the strands that stand, the rest lying trodden");
+    float cut MEANING("Meters along its strands at which shears or feet took their tips, each keeping its course") = INFINITY;
 };
 
 struct Tuft {
@@ -439,7 +455,7 @@ struct Tuft_search {
             const uint yarn = looped ? grid.key(float2(place.x, 0.0F), seed, 6U).x : key.x;
             const float length = growth.length * metal::max(1.0F + material_tufts::strayed(tufts.unevenness, unit_draws(key).z), 0.0F);
             const Tuft_growth own = with<&Tuft_growth::length>(growth, length);
-            return {length > 0.0F ? uint(metal::ceil(drawn)) : 0U, index, key, yarn, place, center, bearing(M_PI_2_F + tufts.turn * (2.0F * turned - 1.0F)), own, looped};
+            return {metal::min(length, growth.cut) > 0.0F ? uint(metal::ceil(drawn)) : 0U, index, key, yarn, place, center, bearing(M_PI_2_F + tufts.turn * (2.0F * turned - 1.0F)), own, looped};
         };
         return metal::all(center >= low && center <= high) ? rooted() : Tuft{};
     }
@@ -663,8 +679,8 @@ inline auto material_nap::lying(const Nap_ground ground) const -> Nap_lie {
     const float width = at.footprint();
     const float steep = metal::tan(metal::min(lean, flattest));
     const auto swayed = [&]() -> Dual<2> { return sway * gradient_noise(branch(seed, 3U)).repeating(ground.sides, float2(flow))(ground.place, width); };
-    const auto drawn = [&]() -> Dual<2> { return turn(at).pulled_back(inverted(metal::float2x2(at.dx.xy, at.dy.xy)) * ground.axes); };
-    const Dual<2> angle = (flow * sway > 0.0F ? swayed() : Dual<2>()) + (turn.stated() ? drawn() : Dual<2>());
+    const auto drawn = [&](const material_guide guide) -> Dual<2> { return guide(at).pulled_back(inverted(metal::float2x2(at.dx.xy, at.dy.xy)) * ground.axes); };
+    const Dual<2> angle = (flow * sway > 0.0F ? swayed() : Dual<2>()) + (turn.stated() ? drawn(turn) : Dual<2>());
     const Nap_lie whorled = fold(Steps<field_rows_limit>(whorls.count), Nap_lie{bearing(direction + ground.turn) * steep}.turned(angle), [&](const uint index, const Nap_lie held) {
         return held.about(whorls.first[index], ground.place, width);
     });
@@ -676,7 +692,8 @@ inline auto material_nap::lying(const Nap_ground ground) const -> Nap_lie {
         return {along * (part.x - 0.5F), Dual<2>::outer(along * part.y, axes * mark.slope)};
     };
     const Nap_lie marked = strokes * stroke_length * stroke_width > 0.0F ? whorled + stroked(0U) + stroked(1U) : whorled;
-    const Nap_lie laid = swaths.active() ? marked + swaths.laid(ground.place, width) : marked;
+    const Nap_lie brushed = swaths.active() ? marked + swaths.laid(ground.place, width) : marked;
+    const Nap_lie laid = parting.active() ? brushed.parted(drawn(parting.line), parting) : brushed;
     const float magnitude = metal::length(laid.lean);
     const float most = metal::max(steepest, steep);
     const auto pressed = [&]() -> Nap_lie {
@@ -719,7 +736,9 @@ inline auto material_nap::farthest(const Nap_lie lie, const Nap_ground ground, c
         const material_whorl own = whorls.first[index];
         return held || metal::distance(ground.place, float2(own.center)) < own.reach + near;
     });
-    const float astray = metal::min((swirled ? 2.0F * steep : beside) + turning * steep, 2.0F * (steep + strokes + swaths.lean));
+    const bool parts = parting.active() && metal::abs(parting.line(ground.at).value) < 3.0F * parting.reach + grown;
+    const float astray =
+        metal::min((swirled ? 2.0F * steep : beside) + turning * steep, 2.0F * (steep + strokes + swaths.lean)) + (parts ? steep + metal::tan(metal::min(parting.lean, flattest)) : 0.0F);
     return {lie.lean, disorder + astray / 3.0F, grown, looped, cover};
 }
 

@@ -22,7 +22,8 @@ struct Nearest_sites {
     scheduling::Resource storage;
 
     static auto of(scheduling::Plan& plan, const imaging_distance_transform& transform, scheduling::Resource mask, std::uint32_t width, std::uint32_t height) -> Nearest_sites {
-        const auto storage = plan.scratch(scheduling::buffer(imaging_distance_bytes(transform, width, height)));
+        const auto sets = std::uint64_t{imaging_distance_sets(transform)};
+        const auto storage = plan.scratch(scheduling::buffer(sets * width * height * (4U * imaging_distance_laps(transform.down) + 2U)));
         const auto lines = [&](scheduling_pass pass, std::uint32_t count, std::uint32_t steps) {
             std::ranges::copy(std::array{count, imaging_distance_sets(transform), 1U}, std::begin(pass.grid));
             pass.cut = scheduling_axis_flags_x;

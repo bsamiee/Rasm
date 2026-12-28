@@ -2,16 +2,16 @@ use core::assert_matches;
 use core::num::NonZero;
 use core::panic::Location;
 
-use arrow_array::cast::AsArray;
+use arrow_array::cast::AsArray as _;
 use arrow_array::types::Int64Type;
 use formualizer_common::LiteralValue::{self, Array, Int, Text};
 use formualizer_eval::engine::EvalConfig;
-use formualizer_eval::traits::SourceResolver;
+use formualizer_eval::traits::SourceResolver as _;
 use formualizer_parse::parser::parse;
 use rasm_workbooks::arrow::{REVISION, batches};
 use rasm_workbooks::formulas::{Compiled, Formula};
 use rasm_workbooks::grid::Grid;
-use rasm_workbooks::views::pivot::{Pivot, PivotError};
+use rasm_workbooks::views::pivot::{AggregationError, Pivot};
 use rasm_workbooks::views::{Comparison, Filter, GroupBy, Selection, Sort, View};
 use rasm_workbooks::{Content, Field, FieldId, FieldKind, Link, ModelError, RecordId, Sheet, SheetId, Workbook, WorkbookId, Workspace};
 use uuid::Uuid;
@@ -54,14 +54,17 @@ fn factory() -> Result<Workspace, ModelError> {
     workspace.edit(|edit| {
         edit.insert(PLANTS, EAST, [(NAME, text("Assembly")), (FEE, Int(90))])?;
         edit.insert(PLANTS, WEST, [(NAME, text("Assembly")), (FEE, Int(10))])?;
-        RUN_IDS
-            .into_iter()
-            .zip([(EAST, "A", "Day", &["Routine", "Urgent"][..], 8), (WEST, "A", "Night", &["Urgent"][..], 20), (EAST, "B", "Day", &["Routine"][..], 4), (EAST, "A", "Day", &["Routine"][..], 10)])
-            .try_for_each(|(id, (plant, line, shift, flags, hours))| {
-                let flags = Array(flags.iter().map(|flag| vec![text(flag)]).collect());
-                edit.insert(RUNS, id, [(LINE, text(line)), (SHIFT, text(shift)), (FLAGS, flags), (HOURS, Int(hours))])?;
-                edit.link(id, PLANT, plant)
-            })
+        core::iter::zip(RUN_IDS, [
+            (EAST, "A", "Day", &["Routine", "Urgent"][..], 8),
+            (WEST, "A", "Night", &["Urgent"][..], 20),
+            (EAST, "B", "Day", &["Routine"][..], 4),
+            (EAST, "A", "Day", &["Routine"][..], 10),
+        ])
+        .try_for_each(|(id, (plant, line, shift, flags, hours))| {
+            let flags = Array(flags.iter().map(|flag| vec![text(flag)]).collect());
+            edit.insert(RUNS, id, [(LINE, text(line)), (SHIFT, text(shift)), (FLAGS, flags), (HOURS, Int(hours))])?;
+            edit.link(id, PLANT, plant)
+        })
     })?;
     Ok(workspace)
 }
@@ -86,9 +89,16 @@ fn orders<'workspace>(grid: &mut Grid, revision: u64, selection: &Selection<'wor
     assert_eq!(table.columns(), headings);
     assert_eq!(schema.fields().iter().skip(1).map(|field| field.name().as_str()).collect::<Vec<_>>(), headings);
     let charges = batch.column_by_name("Charge").ok_or(Location::caller())?.as_primitive::<Int64Type>();
-    let hours = batch.column_by_name("Duration").ok_or(Location::caller())?.as_primitive::<Int64Type>();
-    let rows = batch.column(0).as_fixed_size_binary().iter().zip(charges.iter()).zip(hours.iter()).map(|((id, charge), duration)| (id, charge, duration)).collect::<Vec<_>>();
-    assert_eq!(rows, expected.iter().map(|(id, charge, hours)| (Some(id.0.as_bytes().as_slice()), Some(*charge), Some(*hours))).collect::<Vec<_>>());
+    let durations = batch.column_by_name("Duration").ok_or(Location::caller())?.as_primitive::<Int64Type>();
+    let rows = batch
+        .column(0)
+        .as_fixed_size_binary()
+        .iter()
+        .zip(charges.iter())
+        .zip(durations.iter())
+        .map(|((id, charge), duration)| (id.and_then(<[u8]>::as_array::<16>).copied(), charge, duration))
+        .collect::<Vec<_>>();
+    assert_eq!(rows, expected.iter().map(|&(id, charge, hours)| (Some(id.0.into_bytes()), Some(charge), Some(hours))).collect::<Vec<_>>());
     assert_eq!(total.records, expected.iter().map(|&(id, ..)| id).collect::<Vec<_>>());
     let records = (0..table.data_height()).map(|row| Ok((table.get_cell(row, "Charge")?, table.get_cell(row, "Duration")?))).collect::<Result<Vec<_>, Failure>>()?;
     assert_eq!(records, expected.iter().map(|&(_, charge, hours)| (Int(charge), Int(hours))).collect::<Vec<_>>());
@@ -203,7 +213,7 @@ fn one_axis_outline_keeps_blank_and_empty_text_keys_distinct() -> Result<(), Fai
     let empty = pivot.row_keys.get_index_of(&[Content::Value(&text(""))][..]).ok_or(Location::caller())?;
     assert_eq!(pivot.cells[&(blank, 0)].records, [RUN_IDS[0]]);
     assert_eq!(pivot.cells[&(empty, 0)].records, [RUN_IDS[1]]);
-    assert!(pivot.cells[&(0, 0)].values.is_empty());
+    assert_matches!(&pivot.cells[&(0, 0)].values, deref!([]));
     Ok(())
 }
 
@@ -245,8 +255,8 @@ fn empty_pivots_keep_axes_and_bind_measures_without_manufacturing_cells() -> Res
     assert_eq!(pivot.column_keys.len(), 1);
     assert!(pivot.cells.is_empty());
     assert_matches!(pivot.entries().next(), None);
-    assert_matches!(empty.pivot(2, [("Hours", &sum)]), Err(PivotError::Axis { row_levels: 2, dimensions: 1 }));
-    assert_matches!(empty.pivot(1, [("Broken", &wrong)]), Err(PivotError::Model(ModelError::WrongField { sheet: RUNS, field })) if field == wrong_field);
+    assert_matches!(empty.pivot(2, [("Hours", &sum)]), Err(AggregationError::Axis { row_levels: 2, dimensions: 1 }));
+    assert_matches!(empty.pivot(1, [("Broken", &wrong)]), Err(AggregationError::Model(ModelError::WrongField { sheet: RUNS, field })) if field == wrong_field);
 
     let ungrouped = View::default().select(&workspace, RUNS)?.pivot(0, [("Hours", &sum)])?;
     assert_eq!(ungrouped.cells.len(), 1);

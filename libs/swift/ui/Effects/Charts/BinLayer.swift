@@ -10,7 +10,7 @@ internal import ShadingLayout
     public enum Measure: Equatable, Sendable {
         case count
         case value(ChartColumn, chart_statistic)
-        case categories(ChartColumn, colors: [SIMD4<Float>])
+        case categories(ChartColumn, colors: [EffectColor])
     }
 
     public var size: Double = 12
@@ -27,10 +27,6 @@ internal import ShadingLayout
     public var cells: ChartCells = ChartCells()
 }
 
-extension chart_crowding: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) } }
-
-extension chart_edge: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) } }
-
 struct BinnedRows {
     let lattice: chart_lattice
     let bins: any MTLBuffer
@@ -45,7 +41,7 @@ extension BinLayer {
         switch page.isNumbered {
         case true: return []
         case false:
-            let binned = try cells.binned(across: across, up: up, over: cells.lattice(on: page.geometry), measuredIn: page.frame, graph: &graph)
+            let binned = try cells.binned(across: across, up: up, over: cells.lattice(on: page.geometry), measuredIn: page.frame, in: page.context, graph: &graph)
             return try binned.map { binned throws(RenderingError) in try page.colored(binned, as: cells, on: colors, graph: &graph) } ?? []
         }
     }
@@ -63,7 +59,8 @@ extension ChartCells {
     func lattice(on geometry: chart_frame) -> chart_lattice { chart_lattice(over: geometry, size: Float(max(size, 1)), cell: shape) }
 
     func binned(
-        across: ChartColumn, up: ChartColumn, over lattice: chart_lattice, giving crowding: chart_crowding = chart_crowding(), measuredIn frame: ChartFrame, graph: inout PassGraph
+        across: ChartColumn, up: ChartColumn, over lattice: chart_lattice, giving crowding: chart_crowding = chart_crowding(), measuredIn frame: ChartFrame, in context: EffectContext,
+        graph: inout PassGraph
     ) throws(RenderingError) -> BinnedRows? {
         let (value, statistic): (ChartColumn, chart_statistic) =
             switch measure {
@@ -73,7 +70,7 @@ extension ChartCells {
         let (category, inks): (ChartColumn, [SIMD4<Float>]) =
             switch measure {
             case .count, .value: (.number(0), [])
-            case .categories(let column, let colors): (column, colors)
+            case .categories(let column, let colors): (column, colors.map { color in color.sRGB(in: context) })
             }
         let columns = [across.counted(along: up, value, category), up.counted(along: across, value, category), value, category]
         let rows = columns.compactMap(\.count).min() ?? 0
@@ -113,7 +110,7 @@ extension ChartCells {
         switch lattice.cell(at: pointer.values, in: frame) {
         case let cell?:
             let told = try await pointer.texel(at: cell) { _, graph throws(RenderingError) in
-                try binned(across: across, up: up, over: lattice, measuredIn: frame, graph: &graph)?.picture
+                try binned(across: across, up: up, over: lattice, measuredIn: frame, in: .idle, graph: &graph)?.picture
             }
             return told.flatMap { told in told.y > 0 ? lattice.hit(in: cell, rows: Int(told.z), value: told.x.isNaN ? nil : Double(told.x), on: frame) : nil }
         case nil: return nil

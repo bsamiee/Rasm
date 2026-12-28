@@ -269,7 +269,7 @@
             "air": { "volume": 0.012, "seed": 10 }
         },
         "boat_hull": {
-            "source": "Gelcoat of 0.5 mm over three mats of 450 g/m2. The gelcoat is 0.4 to 0.6 mm in general practice, recalled",
+            "source": "Gelcoat of 0.5 mm over three mats of 450 g/m2. Data sheets ask for 0.4 to 0.6 mm of gelcoat sprayed wet and call 0.5 ideal, Tricel 1334501",
             "base": "glass_mat",
             "substances": [{ "name": "gelcoat", "base": "white_gelcoat" }],
             "layup": {

@@ -4,7 +4,6 @@ internal import Concurrency
 public import CoreGraphics
 @unsafe @preconcurrency public import CoreImage
 internal import CoreImage.CIFilterBuiltins
-internal import Dispatch
 internal import Foundation
 public import Rendering
 
@@ -42,32 +41,6 @@ private struct RGBByteLayout {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension CGSize {
-    package func fittedPixels(longestSide: Int) throws(RenderingError) -> (width: Int, height: Int) {
-        try RenderingError.require(longestSide > 0 && width > 0 && height > 0 && width.isFinite && height.isFinite, .parameters)
-        return try scaledPixels(by: min(1, CGFloat(longestSide) / max(width, height)))
-    }
-
-    func scaledPixels(by scale: CGFloat) throws(RenderingError) -> (width: Int, height: Int) {
-        switch (Int(exactly: (width * scale).rounded()), Int(exactly: (height * scale).rounded())) {
-        case (let w?, let h?): (max(1, w), max(1, h))
-        default: throw .unmet(.region)
-        }
-    }
-}
-
-extension CIImage {
-    package func fitted(longestSide: Int) throws(RenderingError) -> (image: CIImage, width: Int, height: Int) {
-        let (bounds, _, _) = try extent.finitePixelExtent()
-        let (width, height) = try bounds.size.fittedPixels(longestSide: longestSide)
-        let target = CGRect(x: 0, y: 0, width: width, height: height)
-        let transform = CGAffineTransform(translationX: -bounds.minX, y: -bounds.minY)
-        let scale = CGAffineTransform(scaleX: target.width / bounds.width, y: target.height / bounds.height)
-        let image = clampedToExtent().transformed(by: transform.concatenating(scale), highQualityDownsample: target.size != bounds.size)
-        return (image.cropped(to: target), width, height)
-    }
-}
-
 extension CGImage {
     private func withPixelBytes<Value>(_ body: (RawSpan) -> Value?) -> Value? {
         let rowBytes = Int128(width) * Int128(MemoryLayout<UInt32>.stride)
@@ -80,21 +53,9 @@ extension CGImage {
     // --- [SCALING]
 
     public func scaled(longestSide: Int, using context: CIContext? = nil) async throws(RenderingError) -> CGImage {
-        let longest = max(width, height)
-        switch (min(width, height), longestSide) {
-        case (...0, _), (_, ...0): throw .unmet(.parameters)
-        case (_, let side) where side < longest:
-            let (scaled, _, _) = try CIImage(cgImage: self).fitted(longestSide: longestSide)
-            let layout = StreamingPixelLayout(bitsPerComponent: bitsPerComponent, isFloating: bitmapInfo.component == .float)
-            let (format, outputSpace): (CIFormat, CGColorSpace?) =
-                switch colorSpace?.model {
-                case .monochrome?: (layout.grayFormat, colorSpace)
-                case .rgb?: (layout.ciFormat, colorSpace)
-                default: (layout.ciFormat, nil)
-                }
-            return try await (context ?? ImagingContextCache.displayP3(for: layout)).cgImage(of: scaled, in: scaled.extent, format: format, colorSpace: outputSpace).stating(contentHeadroom)
-        default: return self
-        }
+        try RenderingError.require(min(width, height, longestSide) > 0, .parameters)
+        let space = colorSpace.flatMap { space in space.model == .rgb || space.model == .monochrome ? space : nil }
+        return try await longestSide < max(width, height) ? RasterRevision(self).preview(longestSide: longestSide, colorSpace: space, context: context).stating(contentHeadroom) : self
     }
 
     private func stating(_ headroom: Float) -> CGImage {
@@ -237,61 +198,6 @@ extension CGImage {
             case (true, let output?): return try await context.floatPixels(of: output, in: output.extent).first.map { pixel in pixel.y - pixel.x } ?? 0
             case (true, nil): throw .renderFailed(nil)
             case (false, _): return 0
-            }
-        }
-    }
-}
-
-extension CIFormat {
-    fileprivate var bytesPerPixel: Int {
-        switch self {
-        case .RGBAf: 16
-        case .RGBAh, .RGBA16, .LAf: 8
-        default: 4
-        }
-    }
-}
-
-extension CIContext {
-    func samples<Sample: BitwiseCopyable & Sendable>(
-        _: Sample.Type, perPixel count: Int = 1, of image: CIImage, in bounds: CGRect, format: CIFormat, within memory: PixelBudget = .memory,
-        configure: @escaping @Sendable (CIRenderDestination) throws(RenderingError) -> Void
-    ) async throws(RenderingError) -> [Sample] {
-        let (region, width, height) = try bounds.finitePixelExtent()
-        let stride = count * MemoryLayout<Sample>.stride
-        try memory.admit(width: width, height: height, bytesPerPixel: stride)
-        return try await ImagingContextCache.renders.run(on: .global(qos: .userInitiated)) { [self] () throws(RenderingError) in
-            try RenderingError.bridging(as: RenderingError.renderFailed) {
-                try unsafe [Sample](unsafeUninitializedCapacity: width * height * count) { samples, initialized in
-                    let destination = unsafe CIRenderDestination(
-                        bitmapData: UnsafeMutableRawPointer(samples.baseAddress.unsafelyUnwrapped), width: width, height: height, bytesPerRow: width * stride, format: format)
-                    try configure(destination)
-                    _ = try startTask(toRender: image, from: region, to: destination, at: .zero).waitUntilCompleted()
-                    initialized = width * height * count
-                }
-            }
-        }
-    }
-
-    package func floatPixels(
-        of image: CIImage, in bounds: CGRect, colorSpace: CGColorSpace? = nil, alphaMode: CIRenderDestinationAlphaMode = .premultiplied
-    ) async throws(RenderingError) -> [SIMD4<Float>] {
-        try await samples(SIMD4<Float>.self, of: image, in: bounds, format: .RGBAf) { destination in
-            destination.alphaMode = alphaMode
-            destination.colorSpace = colorSpace
-            destination.isFlipped = true
-        }
-    }
-
-    package func cgImage(
-        of image: CIImage, in bounds: CGRect, format: CIFormat, colorSpace: CGColorSpace?, calculatesHDRStats: Bool = false, within memory: PixelBudget = .memory
-    ) async throws(RenderingError) -> CGImage {
-        let (_, width, height) = try bounds.finitePixelExtent()
-        try memory.admit(width: width, height: height, bytesPerPixel: format.bytesPerPixel)
-        return try await ImagingContextCache.renders.run(on: .global(qos: .userInitiated)) { [self] () throws(RenderingError) in
-            switch createCGImage(image, from: bounds, format: format, colorSpace: colorSpace, deferred: false, calculateHDRStats: calculatesHDRStats) {
-            case let rendered?: rendered
-            case nil: throw .renderFailed(nil)
             }
         }
     }

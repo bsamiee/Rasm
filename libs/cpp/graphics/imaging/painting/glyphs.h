@@ -1,5 +1,6 @@
 #pragma once
 
+#include "graphics/imaging/analysis/stripes.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -44,18 +45,24 @@ typedef struct imaging_glyph_page {
     uint32_t areas PARAMETER(parameter_unit_one, 1.0F, 4.0F, "Parts along a side of a cell in which the ink of character and picture are compared");
     metal_seed_parameters seed;
     metal_grid_origin origin SUPPLIED("Pixel of the whole page at the first pixel of this one");
-    metal_grid_origin whole SUPPLIED("Pixels of the whole page where this one is a part of it, 0 where it is all of it. A part takes the characters and inks that the whole was set in at any size");
+    metal_grid_origin whole SUPPLIED(
+        "Pixels of the whole page where this one is a part of it, 0 where it is all of it. A part takes the characters and inks, and any cells and contours, that the whole was set in at any size");
+    imaging_course course MEANING("What rows of characters follow. Without following they stand in a grid");
 } imaging_glyph_page;
 
-typedef enum __attribute__((enum_extensibility(closed))) imaging_glyph_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(open))) imaging_glyph_role : uint32_t {
     imaging_glyph_role_picture MEANING("Picture to redraw, premultiplied linear light"),
     imaging_glyph_role_sheet MEANING("Coverage of the characters in alpha, each in a square tile, row by row"),
-    imaging_glyph_role_choices MEANING("Number of the character of each cell from 0, then the direction it is turned to"),
+    imaging_glyph_role_choices MEANING("Number of the character of each cell from 0, then the direction it is turned to from its row"),
     imaging_glyph_role_inks MEANING("Linear color each cell is printed in, and in alpha its share over the paper"),
-    imaging_glyph_role_shown MEANING("The finished page, premultiplied with the coverage of the picture")
+    imaging_glyph_role_shown MEANING("The finished page, premultiplied with the coverage of the picture"),
+    imaging_glyph_role_cells MEANING("Cells laid along rows, one or none in each texel, as imaging_mosaic_role_tesserae holds tesserae"),
+    imaging_glyph_role_contours MEANING("The nearest point of a contour that rows stop at, as imaging_mosaic_role_contours holds it"),
+    imaging_glyph_role_rows MEANING("Rows and their waves, kept from frame to frame"),
+    imaging_glyph_role_guides MEANING("What the rows follow, a role for each imaging_guide in its order")
 } imaging_glyph_role;
 
-static_assert(sizeof(imaging_glyph_page) == 116U && alignof(imaging_glyph_page) == 4U);
+static_assert(sizeof(imaging_glyph_page) == 180U && alignof(imaging_glyph_page) == 4U);
 static_assert(__builtin_offsetof(imaging_glyph_page, size) == 68U && __builtin_offsetof(imaging_glyph_page, origin) == 100U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

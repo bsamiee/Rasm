@@ -5,6 +5,7 @@ use rust_xlsxwriter::{ColNum, RowNum, Table, TableColumn, Worksheet, XlsxError};
 
 use crate::cells::Value;
 use crate::{RowError, WorkbooksError};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub fn rows<D, E>(worksheet: &mut Worksheet, (top, left): (RowNum, ColNum), source: impl IntoIterator<Item = Result<impl AsRef<[D]>, E>>) -> Result<Option<Dimensions>, RowError<E>>

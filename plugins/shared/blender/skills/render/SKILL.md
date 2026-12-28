@@ -237,6 +237,9 @@ Render handlers fire `render_init`, then per frame `render_pre`, `frame_change_p
 - `render.filepath` writes in `render_init` set every file path of the call, writes in `render_pre` each animation frame's path alone
 - Render Result images read `size` `(0, 0)` and no pixels in background runs
 - `save_render(filepath, scene=scene)` writes the active render slot, using scene's live result when that slot is the last rendered one
+- Renders fill the active snapshot slot (`render_slots.new()`) while it is empty, else a new `Last Render` slot
+- `scene.render_keep_previous` sets how many earlier renders stay, and lowering it removes the rest at once
+- `render_slots.find(name)` returns -1 for every name, and code matches slots by `as_pointer()`
 - `bpy.app.is_job_running("RENDER")` reads `False` in background runs
 
 Render calls name files from `render.filepath`, PNG output at frame 1, video under the default `MKV` container and scene range 1 to 250:

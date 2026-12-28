@@ -1,19 +1,19 @@
 """Curves and color ramps artists draw on an effect, read by compositor nodes and marked at measured values."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from functools import partial
 from itertools import starmap
 from typing import Final
 
 import bpy
-from expression import Some
 import msgspec
 
 from rasm.datablocks.rna.structs import find_struct
-from rasm.nodes.expressions.values import clamp, elementwise, Expr, Input, math
+from rasm.nodes.expressions.values import clamp, combine_color, elementwise, Expr, Input, math
 from rasm.nodes.expressions.zones import Closure
 from rasm.nodes.settings.curves import ColorRamp, CurvePoints, Handle
 from rasm.nodes.trees.keys import GroupUser, KeyedTree
+from rasm.rasters.arithmetic import smoothstep
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.fields import Identifier
 
@@ -34,18 +34,19 @@ def curve(shape: Input[CurvePoints], value: Input, /) -> Expr:
             held = {"Value": value if isinstance(value, Expr) else elementwise("ADD", value, 0.0)}
             return Closure(value=shape, arguments=held, results=held)(held)["Value"]
         case CurvePoints(closure_type="FLOAT_CURVE"):
-            return Expr(kind=bpy.types.ShaderNodeFloatCurve, inputs=(("Factor", 1.0), ("Value", value)), content=Some(shape))
+            return Expr(kind=bpy.types.ShaderNodeFloatCurve, inputs=(("Factor", 1.0), ("Value", value)), content=shape)
         case CurvePoints(closure_type="RGB_CURVES"):
-            return Expr(kind=bpy.types.CompositorNodeCurveRGB, inputs=(("Image", value),), content=Some(shape), socket="Image", socket_type=bpy.types.NodeSocketColor)
+            return Expr(kind=bpy.types.CompositorNodeCurveRGB, inputs=(("Image", value),), content=shape, socket="Image", socket_type=bpy.types.NodeSocketColor)
         case _:
             raise TypeError(shape)
 
 
-def ramp(shape: Input[ColorRamp], position: Input, /) -> Expr:
+def ramp(shape: Input[ColorRamp], position: Input[float], /) -> Expr:
     """Returns the color a ramp has at a position, whether the closure of its socket or the stops themselves."""
     match shape:
         case Expr():
-            return Closure(value=shape, arguments={"Value": 0.0}, results={"Value": (0.0, 0.0, 0.0, 1.0)})({"Value": position})["Value"]
+            taken: Mapping[str, Input[float]] = {"Value": 0.0}
+            return Closure(value=shape, arguments=taken, results={"Value": combine_color(0.0, 0.0, 0.0)})({"Value": position})["Value"]
         case ColorRamp():
             return shape.node(position)
 
@@ -56,8 +57,7 @@ def periodic(shape: Input[CurvePoints], turn: Expr, /) -> Expr:
     mean = (start + end) * 0.5
 
     def near(distance: Expr) -> Expr:
-        share = clamp(1.0 - distance / SEAM)
-        return share * share * (3.0 - share * 2.0)
+        return smoothstep(clamp(1.0 - distance / SEAM))
 
     return curve(shape, turn) + (mean - start) * near(turn) + (mean - end) * near(math("SUBTRACT", 1.0, turn))
 
@@ -65,7 +65,7 @@ def periodic(shape: Input[CurvePoints], turn: Expr, /) -> Expr:
 # --- [EDITING]
 
 
-def mark_curves(owner: GroupUser, namespace: str, places: dict[Identifier, Sequence[Sequence[float]]], /) -> Outcome[bool]:
+def mark_curves(owner: GroupUser, namespace: str, places: Mapping[Identifier, Sequence[Sequence[float]]], /) -> Outcome[bool]:
     """Adds a point at each place of each curve an owner shows, on the curve as it stands, so the picture stays until a point moves.
 
     `places` holds one row of positions per curve of a control. A place beside a point gets none.

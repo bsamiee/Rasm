@@ -4,7 +4,7 @@ from enum import IntEnum
 from typing import Annotated, Final, Literal, Self
 
 import bpy
-from expression import Option, Some
+from expression import Option
 import msgspec
 import numpy
 import OpenImageIO
@@ -12,8 +12,21 @@ import OpenImageIO
 from rasm.compositing.color.transforms import AXES
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.expressions.conditions import menu_switch, switch, where
-from rasm.nodes.expressions.matrices import combine_matrix, combine_transform, invert_matrix, project_point, separate_matrix, transform_direction
-from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, set_alpha, vector_math
+from rasm.nodes.expressions.values import (
+    combine_matrix,
+    combine_transform,
+    combine_xyz,
+    Expr,
+    Input,
+    invert_matrix,
+    math,
+    project_point,
+    separate_matrix,
+    set_alpha,
+    transform_direction,
+    vector_math,
+    vector_rotate,
+)
 from rasm.nodes.interfaces.menus import MenuItem
 from rasm.nodes.interfaces.sockets import NodeInput, Socket
 from rasm.rasters.frames import Homography
@@ -105,6 +118,16 @@ class FrameSpace(msgspec.Struct, frozen=True, kw_only=True):
             margin=vector_math("MULTIPLY_ADD", vector_math("SUBTRACT", offset, grid_space.offset), grid_space.inverse, (0.0, 0.0, 1.0)),
         )
 
+    def about(self, center: Input = (0.5, 0.5), rotation: Input[float] | None = None) -> Expr:
+        """Place of each pixel about a point in frame fractions, over greater frame sides, turned back by a rotation."""
+        offset = self.point - vector_math("MULTIPLY", center, self.extent)
+        return offset if rotation is None else vector_rotate(offset, rotation, inverted=True)
+
+    def shifted(self, offset: Expr, coverage: Input[float] = 1.0) -> Expr:
+        """Frame fractions each pixel is read from once the picture moves by an offset over greater frame sides, with a coverage in Z."""
+        place = (self.point - offset) / self.extent
+        return combine_xyz(place["X"], place["Y"], coverage)
+
     def sampled(self, fraction: Input[float]) -> Expr:
         """Maps camera frame fractions from the bottom-left corner to the Map UV coordinate of the source, coverage 1 in Z."""
         return vector_math("MULTIPLY_ADD", fraction, self.uv_scale, self.margin)
@@ -175,11 +198,11 @@ class FrameSpace(msgspec.Struct, frozen=True, kw_only=True):
 class Placement(msgspec.Struct, frozen=True, kw_only=True):
     """Where a picture lies in the frame: scaled, sheared and turned about a pivot, then moved."""
 
-    position: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Offset in frame fractions")] = (0.0, 0.0)
-    rotation: Annotated[Input[float], msgspec.Meta(description="Turn about the pivot", extra={"unit": "rad"})] = 0.0
-    scale: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Size along each frame axis, mirrored below 0")] = (1.0, 1.0)
-    skew: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Horizontal and vertical shear", extra={"unit": "rad"})] = (0.0, 0.0)
-    pivot: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Point that scale, shear and turn keep in place, in frame fractions")] = (0.5, 0.5)
+    position: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Shift in frame fractions")] = (0.0, 0.0)
+    rotation: Annotated[Input[float], msgspec.Meta(description="Counterclockwise turn about the pivot", extra={"unit": "rad", "usual": (-0.175, 0.175)})] = 0.0
+    scale: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Size sideways and upward, below zero mirroring the picture")] = (1.0, 1.0)
+    skew: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Slant sideways and upward", extra={"unit": "rad"})] = (0.0, 0.0)
+    pivot: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Point that stays in place, in frame fractions")] = (0.5, 0.5)
 
     def matrix(self, space: FrameSpace, /) -> Expr:
         """Transform of positions over the greater frame side, inside a graph."""
@@ -197,10 +220,9 @@ class WarpSampling(msgspec.Struct, frozen=True, kw_only=True):
     extension_y: Annotated[Input[Border], msgspec.Meta(description="What lies past the top and bottom edges")] = Border.CLAMP
     interpolation: Annotated[Input[str], NodeInput(node=bpy.types.CompositorNodeMapUV, input="Interpolation")] = "Anisotropic"
 
-    def warped(self, image: Expr, offset: Expr, frame: FrameSpace, /, *, coverage: Input[float] = 1.0) -> Expr:
-        """Moves the content of an image by an offset over greater frame sides, clear where its coverage is 0."""
-        uv = frame.sampled((frame.point - offset) / frame.extent)
-        return extended(image, combine_xyz(uv["X"], uv["Y"], coverage), (self.extension_x, self.extension_y), clipped=True, interpolation=self.interpolation)
+    def read(self, image: Expr, place: Expr, frame: FrameSpace, /) -> Expr:
+        """Reads an image at frame fractions, clear where their coverage in Z is 0."""
+        return extended(image, frame.covered(place), (self.extension_x, self.extension_y), clipped=True, interpolation=self.interpolation)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -274,7 +296,7 @@ def extended(source: Input[float], uv: Expr, borders: Border | Input[float] | tu
             case Border():
                 return border
             case selector:
-                return menu_switch(selector, {MenuItem.of(member): native[member] for member in Border}, socket_type=Some(bpy.types.NodeSocketMenu))
+                return menu_switch(selector, {MenuItem.of(member): native[member] for member in Border}, socket_type=bpy.types.NodeSocketMenu)
 
     def axis(name: Literal["X", "Y"], choice: Border | Expr) -> tuple[Expr, Expr | float, Input]:
         coordinate = uv[name]

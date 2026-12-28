@@ -304,7 +304,7 @@ struct Bends {
     std::uint32_t field;
 
     explicit Bends(const field_branch_bends& bends)
-        : held{bends}, field{mixed_word(mixed_word(mixed_word(std::bit_cast<std::uint32_t>(bends.seed.seed)) ^ bends.seed.draw) ^ bends.seed.stream)} {}
+        : held{bends}, field{metal_seed_hashed(bends.seed)} {}
 
     auto halvings() const -> std::uint32_t { return std::min(held.depth, 12U); }
 
@@ -340,6 +340,42 @@ struct Bends {
         return std::cos(turn) * unit(heading) + std::sin(turn) * side;
     }
 };
+
+auto standing_at(std::span<const field_branch_station> given, float time) -> std::vector<field_branch_station> {
+    std::vector<field_branch_station> rows;
+    std::vector<std::uint32_t> numbers(given.size());
+    std::ranges::for_each(std::views::indices(given.size()), [&](std::size_t row) {
+        const auto& to = given[row];
+        const bool starts = to.parent == 0U;
+        const auto& from = starts ? to : given[to.parent - 1U];
+        const auto before = starts ? 0U : numbers[to.parent - 1U];
+        const bool came = to.arrival <= time;
+        const auto share = came ? 1.0F : (time - from.arrival) / (to.arrival - from.arrival);
+        const field_branch_station station{
+            .position = came ? to.position : packed(mixed(placed(from.position), placed(to.position), double{share})),
+            .radius = std::lerp(from.radius, to.radius, share),
+            .distance = std::lerp(from.distance, to.distance, share),
+            .arrival = std::min(to.arrival, time),
+            .parent = before,
+            .order = to.order
+        };
+        const bool stands = starts ? came : before > 0U && (came || from.arrival < time);
+        rows.append_range(std::views::repeat(station, stands ? 1 : 0));
+        numbers[row] = stands ? static_cast<std::uint32_t>(rows.size()) : 0U;
+    });
+    return rows;
+}
+
+auto thicken(std::span<field_branch_station> rows, const field_branch_girth& girth) -> void {
+    const auto power = double{girth.power};
+    std::vector<double> joined(rows.size());
+    std::ranges::for_each(std::views::indices(rows.size()) | std::views::reverse, [&](std::size_t row) {
+        auto& station = rows[row];
+        const auto from = station.parent > 0U ? station.parent - 1UZ : row;
+        station.radius = joined[row] > 0.0 ? std::min(static_cast<float>(std::pow(joined[row], 1.0 / power)), girth.widest) : girth.tip;
+        joined[from] += std::pow(double{station.radius} + (double{girth.thickening} * (double{station.distance} - double{rows[from].distance})), power);
+    });
+}
 
 auto joined_count(std::span<const field_waypoint> rows) -> std::size_t {
     return static_cast<std::size_t>(std::ranges::count_if(std::views::indices(static_cast<std::uint32_t>(rows.size())), [rows](std::uint32_t row) { return joined(rows, row); }));
@@ -391,6 +427,19 @@ size_t field_branches_bend(const field_branch_station* _Nullable const stations,
         });
     });
     return total;
+}
+
+size_t field_branches_trim(const field_branch_station* _Nullable const stations,
+    const size_t count,
+    const float time,
+    const field_branch_girth* _Nullable const girth,
+    field_branch_station* _Nullable const trimmed,
+    const size_t capacity) noexcept {
+    auto rows = standing_at(borrowed(stations, count), time);
+    std::ranges::for_each(borrowed(girth, 1UZ), [&](const field_branch_girth& asked) { thicken(rows, asked); });
+    const auto room = borrowed(trimmed, rows.size() <= capacity ? rows.size() : 0UZ);
+    std::ranges::copy(std::span{rows}.first(room.size()), room.begin());
+    return rows.size();
 }
 
 size_t field_tree_size(const field_waypoint* _Nullable const waypoints, const uint32_t count) noexcept { return tree_bytes(2UZ * joined_count(borrowed(waypoints, count)), count); }

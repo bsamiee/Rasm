@@ -1,107 +1,128 @@
 {
     "shading_ornament_design": {
         "khatam": {
-            "title": "Khatam stars",
+            "title": "Khatam rod",
             "synonyms": ["star marquetry of rods"],
             "form": "sides",
             "corners": [
                 { "place": [0.0, 0.0] },
-                { "place": [1.0, 0.0] },
-                { "place": [0.5, 0.8660254] },
-                { "place": [1.0, 0.0] },
-                { "place": [1.5, 0.8660254] },
-                { "place": [0.5, 0.8660254] },
-                { "place": [1.0, 0.0] },
-                { "place": [2.0, 0.0] },
-                { "place": [1.5, 0.8660254] },
-                { "place": [2.0, 0.0] },
-                { "place": [2.5, 0.8660254] },
-                { "place": [1.5, 0.8660254] },
-                { "place": [1.5, 0.8660254] },
-                { "place": [2.5, 0.8660254] },
-                { "place": [2.0, 1.7320508] },
-                { "place": [2.5, 0.8660254] },
-                { "place": [3.0, 1.7320508] },
-                { "place": [2.0, 1.7320508] },
-                { "place": [2.0, 0.0] },
-                { "place": [3.0, 0.0] },
-                { "place": [2.5, 0.8660254] },
-                { "place": [3.0, 0.0] },
-                { "place": [3.5, 0.8660254] },
-                { "place": [2.5, 0.8660254] },
-                { "place": [2.5, 0.8660254] },
-                { "place": [3.5, 0.8660254] },
-                { "place": [3.0, 1.7320508] }
+                { "place": [0.8660254, -0.5] },
+                { "place": [0.8660254, 0.5] },
+                { "place": [0.0, 0.0] },
+                { "place": [0.8660254, 0.5] },
+                { "place": [0.0, 1.0] },
+                { "place": [0.8660254, -0.5] },
+                { "place": [1.7320508, 0.0] },
+                { "place": [0.8660254, 0.5] },
+                { "place": [0.8660254, 0.5] },
+                { "place": [0.8660254, 1.5] },
+                { "place": [0.0, 1.0] },
+                { "place": [0.8660254, 0.5] },
+                { "place": [1.7320508, 0.0] },
+                { "place": [1.7320508, 1] },
+                { "place": [0.8660254, 1.5] },
+                { "place": [1.7320508, 0.0] },
+                { "place": [2.5980762, 0.5] },
+                { "place": [1.7320508, 1] },
+                { "place": [1.7320508, 0.0] },
+                { "place": [2.5980762, -0.5] },
+                { "place": [2.5980762, 0.5] },
+                { "place": [2.5980762, -0.5] },
+                { "place": [3.4641016, 0.0] },
+                { "place": [2.5980762, 0.5] },
+                { "place": [1.7320508, 1.0] },
+                { "place": [1.7320508, 2.0] },
+                { "place": [0.8660254, 1.5] },
+                { "place": [0.8660254, 1.5] },
+                { "place": [1.7320508, 2.0] },
+                { "place": [0.8660254, 2.5] },
+                { "place": [1.7320508, 2.0] },
+                { "place": [1.7320508, 3.0] },
+                { "place": [0.8660254, 2.5] },
+                { "place": [3.4641016, 0.0] },
+                { "place": [1.7320508, 3] },
+                { "place": [1.7320508, 1] }
             ],
-            "tiles": [{ "corners": 3, "kind": 2 }, { "corners": 3 }, { "corners": 3 }, { "corners": 3, "kind": 1 }, { "corners": 3 }, { "corners": 3, "kind": 1 }, { "corners": 3 }, { "corners": 3, "kind": 3 }, { "corners": 3 }],
-            "symmetry": { "turns": 6, "mirrored": 1 },
-            "along": [6.0, 0.0],
-            "up": [3.0, 5.1961524]
+            "tiles": [
+                { "corners": 3 },
+                { "corners": 3, "kind": 1 },
+                { "corners": 3, "kind": 3 },
+                { "corners": 3, "kind": 3 },
+                { "corners": 4, "kind": 2 },
+                { "corners": 3, "kind": 1 },
+                { "corners": 3 },
+                { "corners": 3, "kind": 1 },
+                { "corners": 3, "kind": 1 },
+                { "corners": 3 },
+                { "corners": 3, "kind": 1 },
+                { "corners": 3 }
+            ],
+            "symmetry": { "turns": 3, "mirrored": 1 }
+        },
+        "khatam_filling": {
+            "title": "Khatam filling",
+            "synonyms": ["beads of dark and light triangles"],
+            "form": "sides",
+            "corners": [{ "place": [0.0, 0.0] }, { "place": [1.0, 0.0] }, { "place": [0.5, 0.8660254] }, { "place": [1.0, 0.0] }, { "place": [1.5, 0.8660254] }, { "place": [0.5, 0.8660254] }],
+            "tiles": [{ "corners": 3 }, { "corners": 3, "kind": 1 }],
+            "along": [1.0, 0.0],
+            "up": [0.5, 0.8660254]
         }
     },
     "field_figure": { "turned": { "shape": { "operation": "repeated", "frame": { "rows": { "[0]": [0.0, 0.0], "[1]": [0.0, 0.0] } }, "second": [1.0, 0.0, 1.0, 0.0] } } },
-    "material_cell": {
+    "material_bond": {
         "tumbling_blocks": {
-            "corners": [
-                {},
-                { "reach": [0.5, 0.0, 0.0, 0.3333333] },
-                { "reach": [0.0, 0.0, 0.0, 0.6666667] },
-                { "reach": [-0.5, 0.0, 0.0, 0.3333333] },
-                { "reach": [-0.5, 0.0, 0.0, -0.3333333] },
-                { "reach": [0.0, 0.0, 0.0, -0.6666667] },
-                {},
-                { "reach": [-0.5, 0.0, 0.0, 0.3333333] },
-                { "reach": [0.0, 0.0, 0.0, -0.6666667] },
-                { "reach": [0.5, 0.0, 0.0, -0.3333333] },
-                { "reach": [0.5, 0.0, 0.0, 0.3333333] },
-                {}
-            ],
-            "parts": [
-                { "sides": 4, "kind": "top" },
-                { "sides": 4, "kind": "left" },
-                { "sides": 4, "kind": "right" }
-            ],
-            "along": [1.0, 0.0, 0.0, 0.0],
-            "up": [0.5, 0.0, 0.0, 1.0],
-            "ratio": 1.1547005
+            "kinds": [{ "name": "top" }, { "name": "left" }, { "name": "right" }],
+            "tiling": {
+                "outlines": [
+                    { "corners": [{}, { "place": [0.5, 0, 0, 0.3333333] }, { "place": [0, 0, 0, 0.6666667] }, { "place": [-0.5, 0, 0, 0.3333333] }], "kind": "top" },
+                    { "corners": [{ "place": [-0.5, 0, 0, -0.3333333] }, { "place": [0, 0, 0, -0.6666667] }, {}, { "place": [-0.5, 0, 0, 0.3333333] }], "kind": "left" },
+                    { "corners": [{ "place": [0, 0, 0, -0.6666667] }, { "place": [0.5, 0, 0, -0.3333333] }, { "place": [0.5, 0, 0, 0.3333333] }, {}], "kind": "right" }
+                ],
+                "along": [1, 0, 0, 0],
+                "up": [0.5, 0, 0, 1]
+            }
         },
         "paired_hexagons": {
-            "corners": [
-                {},
-                { "reach": [0.5, 0.0, 0.0, -0.3333333] },
-                { "reach": [1.0, 0.0, 0.0, 0.0] },
-                { "reach": [1.0, 0.0, 0.0, 0.6666667] },
-                { "reach": [0.5, 0.0, 0.0, 1.0] },
-                { "reach": [0.0, 0.0, 0.0, 0.6666667] },
-                { "reach": [1.0, 0.0, 0.0, 0.0] },
-                { "reach": [1.5, 0.0, 0.0, -0.3333333] },
-                { "reach": [2.0, 0.0, 0.0, 0.0] },
-                { "reach": [2.0, 0.0, 0.0, 0.6666667] },
-                { "reach": [1.5, 0.0, 0.0, 1.0] },
-                { "reach": [1.0, 0.0, 0.0, 0.6666667] }
-            ],
-            "parts": [{ "sides": 6 }, { "sides": 6, "kind": "shaded" }],
-            "along": [2.0, 0.0, 0.0, 0.0],
-            "up": [0.5, 0.0, 0.0, 1.0],
-            "ratio": 1.1547005
+            "kinds": ["plain", { "name": "shaded" }],
+            "tiling": {
+                "outlines": [
+                    { "corners": [{}, { "place": [0.5, 0, 0, -0.3333333] }, { "place": [1, 0, 0, 0] }, { "place": [1, 0, 0, 0.6666667] }, { "place": [0.5, 0, 0, 1] }, { "place": [0, 0, 0, 0.6666667] }], "kind": "plain" },
+                    { "corners": [{ "place": [1, 0, 0, 0] }, { "place": [1.5, 0, 0, -0.3333333] }, { "place": [2, 0, 0, 0] }, { "place": [2, 0, 0, 0.6666667] }, { "place": [1.5, 0, 0, 1] }, { "place": [1, 0, 0, 0.6666667] }], "kind": "shaded" }
+                ],
+                "along": [2, 0, 0, 0],
+                "up": [0.5, 0, 0, 1]
+            }
+        },
+        "khatam": {
+            "kinds": ["plain", { "name": "filling" }],
+            "tiling": {
+                "outlines": [
+                    { "corners": [{ "place": [1, 0, 0, 0.5] }, { "place": [0.75, 0, 0, 1] }, { "place": [0.25, 0, 0, 1] }, { "place": [0, 0, 0, 0.5] }, { "place": [0.25, 0, 0, 0] }, { "place": [0.75, 0, 0, 0] }], "kind": "plain" },
+                    { "corners": [{ "place": [1, 0, 0, 0.5] }, { "place": [1.25, 0, 0, 1] }, { "place": [0.75, 0, 0, 1] }], "kind": "filling" },
+                    { "corners": [{ "place": [1, 0, 0, 0.5] }, { "place": [0.75, 0, 0, 0] }, { "place": [1.25, 0, 0, 0] }], "kind": "filling" }
+                ],
+                "along": [1, 0, 0, 0],
+                "up": [0.5, 0, 0, 1],
+                "stray": 0.0721688
+            }
         }
     },
     "material_units": {
-        "tumbling_blocks": { "source": "Lozenges of 60 and 120 degrees with sides of 50 mm, three to a block. The size is a choice", "cell": "tumbling_blocks", "edge": "square", "size": [0.0866025, 0.075], "depth": 2e-5, "turns": 2, "seed": 81 },
+        "tumbling_blocks": { "source": "Lozenges of 60 and 120 degrees with sides of 50 mm, three to a block. The size is a choice", "bond": "tumbling_blocks", "edge": "square", "size": [0.0866025, 0.075], "depth": 2e-5, "turns": 2, "seed": 81 },
         "fan_inlay": {
             "source": "A half fan of 13 rays let into one sheet of veneer. The sizes are a choice",
-            "cell": "stack",
+            "bond": "stack",
             "edge": "square",
-            "arch": { "spring": [0.125, -0.18], "span": 0.016, "rise": 0.008, "ring": 0.1, "voussoirs": 13, "kind": "ray" },
+            "zones": [{ "curve": [{ "place": [-0.5, 0], "bulge": -1 }, { "place": [0.5, 0] }], "rings": [{ "crown": 0.1, "voussoirs": 13, "kind": "ray" }], "place": [0.125, -0.18], "span": 0.016 }],
             "size": [0.25, 0.25],
             "depth": 2e-5,
             "turns": 1,
             "seed": 82
         },
-        "khatam_strips": { "source": "V&A O114687, strips about 13 mm high by its photograph. Twelve stars to a strip are a choice", "cell": "stack", "edge": "square", "size": [0.0900667, 0.013], "depth": 2e-5, "turns": 1, "seed": 83 },
         "veneer_samples": {
             "source": "Each wood drawn from its lot, every second piece shaded in sand",
-            "cell": "paired_hexagons",
+            "bond": "paired_hexagons",
             "edge": "square",
             "size": [0.06, 0.0519615],
             "depth": 2e-5,
@@ -116,11 +137,20 @@
                 { "name": "green", "share": 1.0 }
             ],
             "seed": 84
+        },
+        "khatam_strips": {
+            "source": "Rods of 60 to 80 beads with sides near 1.6 mm, point to point in strips one rod high that lie half a rod apart: Wulff, The Traditional Crafts of Persia, pages 92 to 97. A strip slips by half a bead at most, an estimate",
+            "bond": "khatam",
+            "edge": "square",
+            "size": [0.0110851, 0.0096],
+            "depth": 2e-5,
+            "turns": 1,
+            "seed": 83
         }
     },
     "material_adjustment": {
         "hide_glue": {
-            "source": "Hide glue with the dirt of use in it, 0.1 mm between two veneers, half of it on each side. Color and width are estimates",
+            "source": "Hide glue with the dirt of use in it, 0.1 mm between two veneers, half of it on each side. Color and width are estimates. A saw leaves 0.2 mm, and a knife or a slanted saw nothing: Getty, French furniture of the 18th century, entries 17 to 19 on Oeben",
             "property": "base",
             "operation": "over",
             "value": [0.035, 0.02, 0.011, 1.0],
@@ -135,83 +165,41 @@
             }
         }
     },
-    "material_dye": { "copper_green": { "source": "Pale veneer boiled in copper salts, as green has aged on V&A O120855. An estimate by eye", "color": [0.12, 0.19, 0.075], "ground": [0.691, 0.521, 0.374], "depth": 1.0, "absorption": 0.3, "mottling": 0.15, "reach": 0.04, "seed": 6 } },
+    "material_dye": { "copper_green": { "source": "Pale veneer boiled in copper salts. The color is an estimate", "color": [0.1, 0.22, 0.09], "ground": [0.691, 0.521, 0.374], "depth": 1.0, "absorption": 0.3, "mottling": 0.15, "reach": 0.04, "seed": 6 } },
     "material_filling": {
-        "mastic": { "source": "Shellac or pitch with lampblack, rubbed into engraved lines and scraped level. Every figure is an estimate", "filler": { "color": [0.012, 0.01, 0.009], "roughness": 0.35, "ior": 1.52, "hardness": 0.2 }, "place": { "share": 1.0 }, "sinking": 0.03, "least": 0.0001, "grooves": 1.0 }
+        "mastic": { "source": "Shellac or pitch with lampblack, rubbed into engraved lines and scraped level. Every figure is an estimate", "filler": { "color": [0.012, 0.01, 0.009], "roughness": 0.35, "ior": 1.52, "hardness": 0.2 }, "place": { "share": 1.0 }, "sinking": 0.03, "least": 0.0001, "grooves": 1.0 },
+        "mastic_red": { "base": "mastic", "source": "The same with vermilion, which French engravers used beside the black: Getty, entries 17 to 19 on Oeben", "filler": { "color": [0.42, 0.045, 0.02] } }
     },
     "material_engraving": {
         "flower_veins": {
-            "source": "Lines 0.1 to 0.5 mm wide on V&A O120855, by eye. The flower is drawn here, and a design hands the lay lines of its own",
+            "source": "Veins as wide as one pass of the burin where they start and as its nose where they end, finer in petals. The flower is drawn here, and a design hands the figure lines of its own",
             "tools": [{ "name": "burin", "cut": { "feed": 0.00015, "nose": 2e-5, "flank": 1.2 }, "share": 1.0, "removal": 0.0006 }],
-            "lay": {
-                "path": {
-                    "waypoints": [
-                        { "position": [0.1475, 0.07885, 0.0], "width": 0.00018, "facing": [0.0, 0.0, 1.0], "pressure": 0.8, "from": 4294967295, "smoothness": 1.0 },
-                        { "position": [0.15895, 0.0812, 0.0], "width": 4e-5, "facing": [0.0, 0.0, 1.0], "pressure": 0.2, "from": 0, "smoothness": 1.0 },
-                        { "position": [0.1475, 0.07885, 0.0], "width": 0.00018, "facing": [0.0, 0.0, 1.0], "pressure": 0.8, "from": 4294967295, "smoothness": 1.0 },
-                        { "position": [0.15342, 0.06877, 0.0], "width": 4e-5, "facing": [0.0, 0.0, 1.0], "pressure": 0.2, "from": 2, "smoothness": 1.0 },
-                        { "position": [0.15847, 0.07397, 0.0], "width": 0.00018, "facing": [0.0, 0.0, 1.0], "pressure": 0.8, "from": 4294967295, "smoothness": 1.0 },
-                        { "position": [0.17007, 0.07668, 0.0], "width": 4e-5, "facing": [0.0, 0.0, 1.0], "pressure": 0.2, "from": 4, "smoothness": 1.0 },
-                        { "position": [0.15847, 0.07397, 0.0], "width": 0.00018, "facing": [0.0, 0.0, 1.0], "pressure": 0.8, "from": 4294967295, "smoothness": 1.0 },
-                        { "position": [0.16422, 0.06353, 0.0], "width": 4e-5, "facing": [0.0, 0.0, 1.0], "pressure": 0.2, "from": 6, "smoothness": 1.0 },
-                        { "position": [0.16943, 0.06909, 0.0], "width": 0.00018, "facing": [0.0, 0.0, 1.0], "pressure": 0.8, "from": 4294967295, "smoothness": 1.0 },
-                        { "position": [0.18022, 0.06997, 0.0], "width": 4e-5, "facing": [0.0, 0.0, 1.0], "pressure": 0.2, "from": 8, "smoothness": 1.0 },
-                        { "position": [0.16943, 0.06909, 0.0], "width": 0.00018, "facing": [0.0, 0.0, 1.0], "pressure": 0.8, "from": 4294967295, "smoothness": 1.0 },
-                        { "position": [0.17599, 0.06047, 0.0], "width": 4e-5, "facing": [0.0, 0.0, 1.0], "pressure": 0.2, "from": 10, "smoothness": 1.0 },
-                        { "position": [0.0525, 0.12115, 0.0], "width": 0.00018, "facing": [0.0, 0.0, 1.0], "pressure": 0.8, "from": 4294967295, "smoothness": 1.0 },
-                        { "position": [0.04105, 0.1188, 0.0], "width": 4e-5, "facing": [0.0, 0.0, 1.0], "pressure": 0.2, "from": 12, "smoothness": 1.0 },
-                        { "position": [0.0525, 0.12115, 0.0], "width": 0.00018, "facing": [0.0, 0.0, 1.0], "pressure": 0.8, "from": 4294967295, "smoothness": 1.0 },
-                        { "position": [0.04658, 0.13123, 0.0], "width": 4e-5, "facing": [0.0, 0.0, 1.0], "pressure": 0.2, "from": 14, "smoothness": 1.0 },
-                        { "position": [0.04153, 0.12603, 0.0], "width": 0.00018, "facing": [0.0, 0.0, 1.0], "pressure": 0.8, "from": 4294967295, "smoothness": 1.0 },
-                        { "position": [0.02993, 0.12332, 0.0], "width": 4e-5, "facing": [0.0, 0.0, 1.0], "pressure": 0.2, "from": 16, "smoothness": 1.0 },
-                        { "position": [0.04153, 0.12603, 0.0], "width": 0.00018, "facing": [0.0, 0.0, 1.0], "pressure": 0.8, "from": 4294967295, "smoothness": 1.0 },
-                        { "position": [0.03578, 0.13647, 0.0], "width": 4e-5, "facing": [0.0, 0.0, 1.0], "pressure": 0.2, "from": 18, "smoothness": 1.0 },
-                        { "position": [0.03057, 0.13091, 0.0], "width": 0.00018, "facing": [0.0, 0.0, 1.0], "pressure": 0.8, "from": 4294967295, "smoothness": 1.0 },
-                        { "position": [0.01978, 0.13003, 0.0], "width": 4e-5, "facing": [0.0, 0.0, 1.0], "pressure": 0.2, "from": 20, "smoothness": 1.0 },
-                        { "position": [0.03057, 0.13091, 0.0], "width": 0.00018, "facing": [0.0, 0.0, 1.0], "pressure": 0.8, "from": 4294967295, "smoothness": 1.0 },
-                        { "position": [0.02401, 0.13953, 0.0], "width": 4e-5, "facing": [0.0, 0.0, 1.0], "pressure": 0.2, "from": 22, "smoothness": 1.0 },
-                        { "position": [0.10846, 0.09919, 0.0], "width": 0.00014, "facing": [0.0, 0.0, 1.0], "pressure": 0.8, "from": 4294967295, "smoothness": 1.0 },
-                        { "position": [0.1232, 0.09626, 0.0], "width": 3e-5, "facing": [0.0, 0.0, 1.0], "pressure": 0.2, "from": 24, "smoothness": 1.0 },
-                        { "position": [0.1085, 0.1, 0.0], "width": 0.00014, "facing": [0.0, 0.0, 1.0], "pressure": 0.8, "from": 4294967295, "smoothness": 1.0 },
-                        { "position": [0.127, 0.1, 0.0], "width": 3e-5, "facing": [0.0, 0.0, 1.0], "pressure": 0.2, "from": 26, "smoothness": 1.0 },
-                        { "position": [0.10846, 0.10081, 0.0], "width": 0.00014, "facing": [0.0, 0.0, 1.0], "pressure": 0.8, "from": 4294967295, "smoothness": 1.0 },
-                        { "position": [0.1232, 0.10374, 0.0], "width": 3e-5, "facing": [0.0, 0.0, 1.0], "pressure": 0.2, "from": 28, "smoothness": 1.0 },
-                        { "position": [0.10494, 0.10692, 0.0], "width": 0.00014, "facing": [0.0, 0.0, 1.0], "pressure": 0.8, "from": 4294967295, "smoothness": 1.0 },
-                        { "position": [0.11484, 0.11822, 0.0], "width": 3e-5, "facing": [0.0, 0.0, 1.0], "pressure": 0.2, "from": 30, "smoothness": 1.0 },
-                        { "position": [0.10425, 0.10736, 0.0], "width": 0.00014, "facing": [0.0, 0.0, 1.0], "pressure": 0.8, "from": 4294967295, "smoothness": 1.0 },
-                        { "position": [0.1135, 0.12338, 0.0], "width": 3e-5, "facing": [0.0, 0.0, 1.0], "pressure": 0.2, "from": 32, "smoothness": 1.0 },
-                        { "position": [0.10352, 0.10773, 0.0], "width": 0.00014, "facing": [0.0, 0.0, 1.0], "pressure": 0.8, "from": 4294967295, "smoothness": 1.0 },
-                        { "position": [0.10836, 0.12196, 0.0], "width": 3e-5, "facing": [0.0, 0.0, 1.0], "pressure": 0.2, "from": 34, "smoothness": 1.0 },
-                        { "position": [0.09648, 0.10773, 0.0], "width": 0.00014, "facing": [0.0, 0.0, 1.0], "pressure": 0.8, "from": 4294967295, "smoothness": 1.0 },
-                        { "position": [0.09164, 0.12196, 0.0], "width": 3e-5, "facing": [0.0, 0.0, 1.0], "pressure": 0.2, "from": 36, "smoothness": 1.0 },
-                        { "position": [0.09575, 0.10736, 0.0], "width": 0.00014, "facing": [0.0, 0.0, 1.0], "pressure": 0.8, "from": 4294967295, "smoothness": 1.0 },
-                        { "position": [0.0865, 0.12338, 0.0], "width": 3e-5, "facing": [0.0, 0.0, 1.0], "pressure": 0.2, "from": 38, "smoothness": 1.0 },
-                        { "position": [0.09506, 0.10692, 0.0], "width": 0.00014, "facing": [0.0, 0.0, 1.0], "pressure": 0.8, "from": 4294967295, "smoothness": 1.0 },
-                        { "position": [0.08516, 0.11822, 0.0], "width": 3e-5, "facing": [0.0, 0.0, 1.0], "pressure": 0.2, "from": 40, "smoothness": 1.0 },
-                        { "position": [0.09154, 0.10081, 0.0], "width": 0.00014, "facing": [0.0, 0.0, 1.0], "pressure": 0.8, "from": 4294967295, "smoothness": 1.0 },
-                        { "position": [0.0768, 0.10374, 0.0], "width": 3e-5, "facing": [0.0, 0.0, 1.0], "pressure": 0.2, "from": 42, "smoothness": 1.0 },
-                        { "position": [0.0915, 0.1, 0.0], "width": 0.00014, "facing": [0.0, 0.0, 1.0], "pressure": 0.8, "from": 4294967295, "smoothness": 1.0 },
-                        { "position": [0.073, 0.1, 0.0], "width": 3e-5, "facing": [0.0, 0.0, 1.0], "pressure": 0.2, "from": 44, "smoothness": 1.0 },
-                        { "position": [0.09154, 0.09919, 0.0], "width": 0.00014, "facing": [0.0, 0.0, 1.0], "pressure": 0.8, "from": 4294967295, "smoothness": 1.0 },
-                        { "position": [0.0768, 0.09626, 0.0], "width": 3e-5, "facing": [0.0, 0.0, 1.0], "pressure": 0.2, "from": 46, "smoothness": 1.0 },
-                        { "position": [0.09506, 0.09308, 0.0], "width": 0.00014, "facing": [0.0, 0.0, 1.0], "pressure": 0.8, "from": 4294967295, "smoothness": 1.0 },
-                        { "position": [0.08516, 0.08178, 0.0], "width": 3e-5, "facing": [0.0, 0.0, 1.0], "pressure": 0.2, "from": 48, "smoothness": 1.0 },
-                        { "position": [0.09575, 0.09264, 0.0], "width": 0.00014, "facing": [0.0, 0.0, 1.0], "pressure": 0.8, "from": 4294967295, "smoothness": 1.0 },
-                        { "position": [0.0865, 0.07662, 0.0], "width": 3e-5, "facing": [0.0, 0.0, 1.0], "pressure": 0.2, "from": 50, "smoothness": 1.0 },
-                        { "position": [0.09648, 0.09227, 0.0], "width": 0.00014, "facing": [0.0, 0.0, 1.0], "pressure": 0.8, "from": 4294967295, "smoothness": 1.0 },
-                        { "position": [0.09164, 0.07804, 0.0], "width": 3e-5, "facing": [0.0, 0.0, 1.0], "pressure": 0.2, "from": 52, "smoothness": 1.0 },
-                        { "position": [0.10352, 0.09227, 0.0], "width": 0.00014, "facing": [0.0, 0.0, 1.0], "pressure": 0.8, "from": 4294967295, "smoothness": 1.0 },
-                        { "position": [0.10836, 0.07804, 0.0], "width": 3e-5, "facing": [0.0, 0.0, 1.0], "pressure": 0.2, "from": 54, "smoothness": 1.0 },
-                        { "position": [0.10425, 0.09264, 0.0], "width": 0.00014, "facing": [0.0, 0.0, 1.0], "pressure": 0.8, "from": 4294967295, "smoothness": 1.0 },
-                        { "position": [0.1135, 0.07662, 0.0], "width": 3e-5, "facing": [0.0, 0.0, 1.0], "pressure": 0.2, "from": 56, "smoothness": 1.0 },
-                        { "position": [0.10494, 0.09308, 0.0], "width": 0.00014, "facing": [0.0, 0.0, 1.0], "pressure": 0.8, "from": 4294967295, "smoothness": 1.0 },
-                        { "position": [0.11484, 0.08178, 0.0], "width": 3e-5, "facing": [0.0, 0.0, 1.0], "pressure": 0.2, "from": 58, "smoothness": 1.0 }
-                    ],
-                    "width": 1.0,
-                    "corner": 0.6,
-                    "period": [0.2, 0.2]
-                },
-                "easing": 0.3
+            "figure": {
+                "outline": {
+                    "field": {
+                        "stage": "field_shape",
+                        "figures": [
+                            { "base": "turned", "shape": { "second": [2.0, 0.0, 1.0, 0.0], "frame": { "rows": { "[2]": [0.060294, -0.0268446] } } } },
+                            { "base": "petal", "shape": { "first": [0.0475, -0.02115, 0.05895, -0.0188], "second": [7.5e-5, 2e-5, 0.0, 0.0] } },
+                            { "base": "petal", "shape": { "first": [0.0475, -0.02115, 0.05342, -0.03123], "second": [7.5e-5, 2e-5, 0.0, 0.0] } },
+                            { "base": "petal", "shape": { "first": [0.05847, -0.02603, 0.07007, -0.02332], "second": [7.5e-5, 2e-5, 0.0, 0.0] } },
+                            { "base": "petal", "shape": { "first": [0.05847, -0.02603, 0.06422, -0.03647], "second": [7.5e-5, 2e-5, 0.0, 0.0] } },
+                            { "base": "petal", "shape": { "first": [0.06943, -0.03091, 0.08022, -0.03003], "second": [7.5e-5, 2e-5, 0.0, 0.0] } },
+                            { "base": "petal", "shape": { "first": [0.06943, -0.03091, 0.07599, -0.03953], "second": [7.5e-5, 2e-5, 0.0, 0.0] } },
+                            { "base": "petal", "shape": { "first": [0.00846, -0.00081, 0.0232, -0.00374], "second": [6e-5, 1e-5, 0.0, 0.0] } },
+                            { "base": "petal", "shape": { "first": [0.0085, 0.0, 0.027, 0.0], "second": [6e-5, 1e-5, 0.0, 0.0] } },
+                            { "base": "petal", "shape": { "first": [0.00846, 0.00081, 0.0232, 0.00374], "second": [6e-5, 1e-5, 0.0, 0.0] } },
+                            { "base": "petal", "shape": { "first": [0.00494, 0.00692, 0.01484, 0.01822], "second": [6e-5, 1e-5, 0.0, 0.0] } },
+                            { "base": "petal", "shape": { "first": [0.00425, 0.00736, 0.0135, 0.02338], "second": [6e-5, 1e-5, 0.0, 0.0] } },
+                            { "base": "petal", "shape": { "first": [0.00352, 0.00773, 0.00836, 0.02196], "second": [6e-5, 1e-5, 0.0, 0.0] } },
+                            { "base": "petal", "shape": { "first": [0.00352, -0.00773, 0.00836, -0.02196], "second": [6e-5, 1e-5, 0.0, 0.0] } },
+                            { "base": "petal", "shape": { "first": [0.00425, -0.00736, 0.0135, -0.02338], "second": [6e-5, 1e-5, 0.0, 0.0] } },
+                            { "base": "petal", "shape": { "first": [0.00494, -0.00692, 0.01484, -0.01822], "second": [6e-5, 1e-5, 0.0, 0.0] } }
+                        ],
+                        "depth": 1,
+                        "place": { "origin": [0.1, 0.1, 0.0] }
+                    }
+                }
             },
             "roughness": 0.5,
             "seed": 85
@@ -223,25 +211,11 @@
             "source": "One wood to each face of a block, the grain along a side of its lozenge",
             "width": 0.35,
             "stages": [
-                { "stage": "material_units", "base": "tumbling_blocks", "name": "laid" },
-                { "stage": "material_sawing", "base": "quarter" },
-                { "stage": "material_log", "wood": "maple", "stem": "broadleaf", "grain": "straight", "trees": 12 },
-                {
-                    "stage": "material_mixture",
-                    "share": { "field": { "stage": "material_identity", "source": "kind", "named": "left" } },
-                    "with": [
-                        { "stage": "material_sawing", "base": "quarter", "on": "laid" },
-                        { "stage": "material_log", "wood": "mahogany", "stem": "tropical", "grain": "straight", "trees": 12 }
-                    ]
-                },
-                {
-                    "stage": "material_mixture",
-                    "share": { "field": { "stage": "material_identity", "source": "kind", "named": "right" } },
-                    "with": [
-                        { "stage": "material_sawing", "base": "quarter", "on": "laid" },
-                        { "stage": "material_log", "wood": "wenge", "stem": "tropical", "grain": "straight", "trees": 12 }
-                    ]
-                },
+                { "stage": "material_units", "base": "tumbling_blocks" },
+                { "stage": "material_sawing", "base": "quarter", "name": "cut" },
+                { "stage": "material_log", "base": "maple" },
+                { "stage": "material_mixture", "share": { "field": { "stage": "material_identity", "source": "kind", "named": "left" } }, "with": [{ "stage": "material_log", "base": "mahogany", "on": "cut" }] },
+                { "stage": "material_mixture", "share": { "field": { "stage": "material_identity", "source": "kind", "named": "right" } }, "with": [{ "stage": "material_log", "base": "wenge", "on": "cut" }] },
                 { "stage": "material_adjustment", "base": "hide_glue" },
                 { "stage": "material_tooling", "base": "sanded" },
                 { "stage": "material_oiling", "base": "wax" }
@@ -253,15 +227,14 @@
             "width": 0.25,
             "fields": { "side": { "stage": "material_piece_side", "direction": -1.6916 }, "hand": { "stage": "material_identity", "source": "element", "seed": 7 }, "dipped": { "stage": "field_combination", "operation": "sum", "first": "side", "second": "hand", "second_lane": "y", "share": 0.0012 } },
             "stages": [
-                { "stage": "material_units", "base": "fan_inlay", "name": "laid" },
-                { "stage": "material_sawing", "base": "quarter" },
-                { "stage": "material_log", "wood": "mahogany", "stem": "tropical", "grain": "straight", "trees": 12 },
+                { "stage": "material_units", "base": "fan_inlay" },
+                { "stage": "material_sawing", "base": "quarter", "name": "cut" },
+                { "stage": "material_log", "base": "mahogany" },
                 {
                     "stage": "material_mixture",
                     "share": { "field": { "stage": "material_identity", "source": "kind", "named": "ray" } },
                     "with": [
-                        { "stage": "material_sawing", "base": "quarter", "on": "laid" },
-                        { "stage": "material_log", "wood": "satinwood", "stem": "tropical", "grain": "straight", "trees": 12 },
+                        { "stage": "material_log", "base": "satinwood", "on": "cut" },
                         { "stage": "material_charring", "base": "hot_sand", "degree": { "field": "dipped" } }
                     ]
                 },
@@ -272,7 +245,7 @@
         },
         "marquetry_flower": {
             "synonyms": ["floral marquetry", "engraved marquetry", "sand-shaded flower"],
-            "source": "Petals scorched where they meet, leaves in two halves with one scorched along the midrib, veins engraved and filled",
+            "source": "Petals scorched where they meet, leaves in two halves with one scorched along the midrib, veins engraved and filled. Set in on a slant, the flower has no gap around it, and the saw left 0.2 mm inside it",
             "width": 0.2,
             "fields": {
                 "petals": {
@@ -306,18 +279,12 @@
                 },
                 "eye": { "stage": "field_ramp", "shape": "radial", "start": [0.1, 0.1, 0.0], "end": [0.2, 0.1, 0.0] },
                 "split": { "stage": "field_combination", "operation": "greatest", "first": { "stage": "field_combination", "operation": "apart", "first": "midrib", "share": 1.0 }, "second": "leaves", "share": 1.0 },
-                "joints": {
-                    "stage": "field_combination",
-                    "operation": "least",
-                    "first": { "stage": "field_combination", "operation": "least", "first": { "stage": "field_combination", "operation": "apart", "first": "leaves", "share": 1.0 }, "second": { "stage": "field_combination", "operation": "apart", "first": "petals", "share": 1.0 }, "share": 1.0 },
-                    "second": { "stage": "field_combination", "operation": "least", "first": { "stage": "field_combination", "operation": "apart", "first": "eye", "other": [0.006, 0.006, 0.006, 0.006], "share": 1.0 }, "second": "split", "share": 1.0 },
-                    "share": 1.0
-                },
+                "joints": { "stage": "field_combination", "operation": "least", "first": { "stage": "field_combination", "operation": "apart", "first": "eye", "other": [0.006, 0.006, 0.006, 0.006], "share": 1.0 }, "second": "split", "share": 1.0 },
                 "around": { "stage": "field_ramp", "shape": "conic", "start": [0.1, 0.1, 0.0], "end": [0.2, 0.1, 0.0] }
             },
             "stages": [
                 { "stage": "material_sawing", "base": "quarter" },
-                { "stage": "material_log", "wood": "rosewood", "stem": "tropical", "grain": "straight", "trees": 12 },
+                { "stage": "material_log", "base": "rosewood" },
                 {
                     "stage": "material_mixture",
                     "share": {
@@ -339,7 +306,7 @@
                                 ]
                             }
                         },
-                        { "stage": "material_log", "wood": "maple", "stem": "broadleaf", "grain": "straight", "trees": 12 },
+                        { "stage": "material_log", "base": "maple" },
                         { "stage": "material_dye", "base": "copper_green" },
                         {
                             "stage": "material_charring",
@@ -390,7 +357,7 @@
                                 ]
                             }
                         },
-                        { "stage": "material_log", "wood": "satinwood", "stem": "tropical", "grain": "straight", "trees": 12 },
+                        { "stage": "material_log", "base": "satinwood" },
                         {
                             "stage": "material_charring",
                             "base": "hot_sand",
@@ -418,10 +385,20 @@
                     },
                     "with": [
                         { "stage": "material_sawing", "base": "end" },
-                        { "stage": "material_log", "wood": "purpleheart", "stem": "tropical", "grain": "straight", "trees": 12 }
+                        { "stage": "material_log", "base": "purpleheart" }
                     ]
                 },
-                { "stage": "material_adjustment", "base": "hide_glue", "share": { "field": "joints" } },
+                {
+                    "stage": "material_adjustment",
+                    "base": "hide_glue",
+                    "share": {
+                        "field": "joints",
+                        "knots": [
+                            [0.0001, 1.0],
+                            [0.0001, 0.0]
+                        ]
+                    }
+                },
                 { "stage": "material_tooling", "base": "sanded" },
                 { "stage": "material_engraving", "base": "flower_veins" },
                 { "stage": "material_filling", "base": "mastic" },
@@ -430,49 +407,23 @@
         },
         "string_inlaid_mahogany": {
             "synonyms": ["stringing", "line inlay", "inlaid drawer front"],
-            "source": "A string 3 mm wide, black between two pale lines, let in 30 mm from the edge. The sizes are a choice",
+            "source": "A string 3 mm wide, black between two pale lines, let in 30 mm from the edge with a knife. The sizes are a choice",
             "width": 0.4,
             "fields": {
-                "string": {
-                    "stage": "field_shape",
-                    "figures": [
-                        { "base": "band", "shape": { "frame": { "rows": { "[2]": [0.0, -0.17] } }, "first": [0.1715, 0.0015, 0.0, 0.0] } },
-                        { "base": "band", "shape": { "frame": { "rows": { "[2]": [0.0, 0.17] } }, "first": [0.1715, 0.0015, 0.0, 0.0] } },
-                        { "base": "band", "shape": { "frame": { "rows": { "[2]": [-0.17, 0.0] } }, "first": [0.0015, 0.1715, 0.0, 0.0] } },
-                        { "base": "band", "shape": { "frame": { "rows": { "[2]": [0.17, 0.0] } }, "first": [0.0015, 0.1715, 0.0, 0.0] } }
-                    ],
-                    "place": { "origin": [0.2, 0.2, 0.0] }
-                },
-                "core": {
-                    "stage": "field_shape",
-                    "figures": [
-                        { "base": "band", "shape": { "frame": { "rows": { "[2]": [0.0, -0.17] } }, "first": [0.1705, 0.0005, 0.0, 0.0] } },
-                        { "base": "band", "shape": { "frame": { "rows": { "[2]": [0.0, 0.17] } }, "first": [0.1705, 0.0005, 0.0, 0.0] } },
-                        { "base": "band", "shape": { "frame": { "rows": { "[2]": [-0.17, 0.0] } }, "first": [0.0005, 0.1705, 0.0, 0.0] } },
-                        { "base": "band", "shape": { "frame": { "rows": { "[2]": [0.17, 0.0] } }, "first": [0.0005, 0.1705, 0.0, 0.0] } }
-                    ],
-                    "place": { "origin": [0.2, 0.2, 0.0] }
-                },
-                "joints": { "stage": "field_combination", "operation": "least", "first": { "stage": "field_combination", "operation": "apart", "first": "string", "share": 1.0 }, "second": { "stage": "field_combination", "operation": "apart", "first": "core", "share": 1.0 }, "share": 1.0 },
-                "stiles": {
-                    "stage": "field_shape",
-                    "figures": [
-                        { "base": "band", "shape": { "frame": { "rows": { "[2]": [-0.17, 0.0] } }, "first": [0.0015, 0.1715, 0.0, 0.0] } },
-                        { "base": "band", "shape": { "frame": { "rows": { "[2]": [0.17, 0.0] } }, "first": [0.0015, 0.1715, 0.0, 0.0] } }
-                    ],
-                    "place": { "origin": [0.2, 0.2, 0.0] }
-                }
+                "inset": { "stage": "field_shape", "figures": [{ "base": "band", "shape": { "first": [0.17, 0.17, 0.0, 0.0] } }], "place": { "origin": [0.2, 0.2, 0.0] } },
+                "string": { "stage": "field_combination", "operation": "apart", "first": "inset", "share": 1.0 },
+                "rails": { "stage": "field_shape", "figures": [{ "base": "band", "shape": { "first": [0.1685, 1.0, 0.0, 0.0] } }], "place": { "origin": [0.2, 0.2, 0.0] } }
             },
             "stages": [
                 { "stage": "material_sawing", "base": "quarter" },
-                { "stage": "material_log", "wood": "mahogany", "stem": "tropical", "grain": "straight", "trees": 12 },
+                { "stage": "material_log", "base": "mahogany" },
                 {
                     "stage": "material_mixture",
                     "share": {
                         "field": "string",
                         "knots": [
-                            [0.0, 1.0],
-                            [0.0, 0.0]
+                            [0.0015, 1.0],
+                            [0.0015, 0.0]
                         ]
                     },
                     "with": [
@@ -480,105 +431,90 @@
                             "stage": "material_sawing",
                             "base": "quarter",
                             "direction": {
-                                "field": "stiles",
+                                "field": "rails",
                                 "knots": [
-                                    [0.0, 1.5708],
-                                    [0.0, 0.0]
+                                    [0.0, 0.0],
+                                    [0.0, 1.5708]
                                 ]
-                            }
+                            },
+                            "name": "strung"
                         },
-                        { "stage": "material_log", "wood": "maple", "stem": "broadleaf", "grain": "straight", "trees": 12 }
+                        { "stage": "material_log", "base": "maple" },
+                        {
+                            "stage": "material_mixture",
+                            "share": {
+                                "field": "string",
+                                "knots": [
+                                    [0.0005, 1.0],
+                                    [0.0005, 0.0]
+                                ]
+                            },
+                            "with": [{ "stage": "material_log", "base": "ebony", "on": "strung" }]
+                        }
                     ]
                 },
                 {
-                    "stage": "material_mixture",
+                    "stage": "material_adjustment",
+                    "base": "hide_glue",
                     "share": {
-                        "field": "core",
+                        "field": "string",
                         "knots": [
-                            [0.0, 1.0],
-                            [0.0, 0.0]
+                            [0.00145, 0.0],
+                            [0.00145, 1.0],
+                            [0.0015, 1.0],
+                            [0.0015, 0.0]
                         ]
-                    },
-                    "with": [
-                        {
-                            "stage": "material_sawing",
-                            "base": "quarter",
-                            "direction": {
-                                "field": "stiles",
-                                "knots": [
-                                    [0.0, 1.5708],
-                                    [0.0, 0.0]
-                                ]
-                            }
-                        },
-                        { "stage": "material_log", "wood": "ebony", "stem": "tropical", "grain": "straight", "trees": 12 }
-                    ]
+                    }
                 },
-                { "stage": "material_adjustment", "base": "hide_glue", "share": { "field": "joints" } },
-                { "stage": "material_tooling", "base": "sanded" },
-                { "stage": "material_paint", "base": "shellac" }
+                { "chain": "french_polish" }
             ]
         },
         "khatam": {
             "synonyms": ["khatamkari", "Persian star marquetry", "Shiraz inlay"],
-            "source": "V&A O114687 by eye: stars 9 mm wide of rods near 1.25 mm, in strips 13 mm high that drift a millimeter against each other. Rods of 1 to 2.5 mm in slices of 1 to 1.5 mm, https://cutthewood.com/featured/khatam-iranian-woodworking-method/. Two staggered rows of stars to a strip, each outlined in bone on dark wood around a brown heart, with brass between them",
+            "source": "Rods as Wulff, The Traditional Crafts of Persia, pages 92 to 97, has a master of Shiraz build them: a core of light and dark, brass on its sides, red wood in its notches, six points of dark beads around a light one, bone between them, and brass foil around the rod. Beads of dark and light fill between two rods. The choice of each wood and the foil of 0.03 mm are estimates",
             "width": 0.09,
             "fields": {
-                "slipped": { "stage": "material_identity", "source": "element", "seed": 9 },
-                "rods": {
-                    "stage": "field_ornament",
-                    "design": "khatam",
-                    "strap": { "base": "joint", "width": 0.04 },
-                    "size": 0.00125093,
-                    "reading": "piece",
-                    "place": {
-                        "basis": "piece",
-                        "origin": {
-                            "field": "slipped",
-                            "lane": "x",
-                            "knots": [
-                                [0.0, [-0.0012, 0.00325, 0.0]],
-                                [1.0, [0.0012, 0.00325, 0.0]]
-                            ]
-                        }
-                    }
+                "beads": {
+                    "stage": "field_combination",
+                    "operation": "over",
+                    "first": { "stage": "field_ornament", "design": "khatam", "strap": { "base": "joint", "width": 0.03 }, "size": 0.0016, "reading": "piece", "place": { "basis": "piece" } },
+                    "second": { "stage": "field_ornament", "design": "khatam_filling", "strap": { "base": "joint", "width": 0.03 }, "size": 0.0013856, "reading": "piece", "place": { "basis": "piece", "origin": [0.0, -0.0024, 0.0] } },
+                    "mask": { "stage": "material_identity", "source": "kind", "named": "filling" },
+                    "share": 1.0
                 }
             },
             "stages": [
-                { "stage": "material_units", "base": "khatam_strips", "name": "laid" },
-                { "stage": "material_sawing", "base": "end" },
-                { "stage": "material_log", "wood": "ebony", "stem": "tropical", "grain": "straight", "trees": 12 },
+                { "stage": "material_units", "base": "khatam_strips" },
+                { "stage": "material_sawing", "base": "end", "name": "cut" },
+                { "stage": "material_matrix", "body": { "color": [0.7, 0.61, 0.45], "free_path": [0.00044, 0.0004, 0.00036], "roughness": 0.4, "ior": 1.55, "hardness": 0.3 }, "porosity": 0.03 },
                 {
                     "stage": "material_mixture",
                     "share": {
-                        "field": "rods",
+                        "field": "beads",
                         "lane": "y",
                         "knots": [
                             [0.5, 0.0],
                             [0.5, 1.0]
                         ]
                     },
-                    "with": [{ "stage": "material_matrix", "on": "laid", "body": { "color": [0.7, 0.61, 0.45], "free_path": [0.00044, 0.0004, 0.00036], "roughness": 0.4, "ior": 1.55, "hardness": 0.3 }, "porosity": 0.03 }]
+                    "with": [{ "stage": "material_log", "base": "ebony", "on": "cut" }]
                 },
                 {
                     "stage": "material_mixture",
                     "share": {
-                        "field": "rods",
+                        "field": "beads",
                         "lane": "y",
                         "knots": [
                             [1.5, 0.0],
                             [1.5, 1.0]
                         ]
                     },
-                    "with": [
-                        { "stage": "material_sawing", "base": "end", "on": "laid" },
-                        { "stage": "material_log", "wood": "mahogany", "stem": "tropical", "grain": "straight", "trees": 12 }
-                    ]
+                    "with": [{ "stage": "material_log", "base": "mahogany", "on": "cut" }]
                 },
                 {
                     "stage": "material_mixture",
                     "share": {
-                        "field": "rods",
+                        "field": "beads",
                         "lane": "y",
                         "knots": [
                             [2.5, 0.0],
@@ -586,18 +522,18 @@
                         ]
                     },
                     "with": [
-                        { "stage": "material_alloy", "base": "brass", "on": "laid" },
+                        { "stage": "material_alloy", "base": "brass" },
                         { "stage": "material_metal_finish", "base": "polish" }
                     ]
                 },
                 {
                     "stage": "material_adjustment",
-                    "name": "rod_by_rod",
+                    "name": "bead_by_bead",
                     "property": "base",
                     "operation": "product",
                     "value": [0.72, 0.68, 0.62, 1.0],
                     "share": {
-                        "field": "rods",
+                        "field": "beads",
                         "lane": "z",
                         "knots": [
                             [0.0, 0.0],
@@ -608,18 +544,25 @@
                 {
                     "stage": "material_adjustment",
                     "base": "hide_glue",
-                    "name": "between_rods",
                     "share": {
-                        "field": "rods",
+                        "field": "beads",
                         "knots": [
-                            [-5e-5, 0.0],
-                            [-5e-5, 1.0],
                             [0.0, 1.0],
                             [0.0, 0.0]
                         ]
                     }
                 },
-                { "stage": "material_adjustment", "base": "hide_glue", "name": "between_strips" },
+                {
+                    "stage": "material_mixture",
+                    "share": {
+                        "field": { "stage": "material_edge" },
+                        "knots": [
+                            [-3e-5, 0.0],
+                            [-3e-5, 1.0]
+                        ]
+                    },
+                    "with": [{ "stage": "material_alloy", "base": "brass" }]
+                },
                 { "stage": "material_paint", "base": "varnished" }
             ]
         },
@@ -636,62 +579,26 @@
             },
             "stages": [
                 { "stage": "material_units", "name": "laid", "size": [0.0, 0.0] },
-                { "stage": "material_sawing", "base": "plain" },
-                { "stage": "material_log", "wood": "rosewood", "stem": "tropical", "grain": "straight", "trees": 12 },
-                {
-                    "stage": "material_mixture",
-                    "share": { "field": { "stage": "material_identity", "source": "lot", "named": "satinwood" } },
-                    "with": [
-                        { "stage": "material_sawing", "base": "quarter", "on": "laid" },
-                        { "stage": "material_log", "wood": "satinwood", "stem": "tropical", "grain": "straight", "trees": 12 }
-                    ]
-                },
-                {
-                    "stage": "material_mixture",
-                    "share": { "field": { "stage": "material_identity", "source": "lot", "named": "sycamore" } },
-                    "with": [
-                        { "stage": "material_sawing", "base": "quarter", "on": "laid" },
-                        { "stage": "material_log", "wood": "maple", "stem": "broadleaf", "grain": "fiddleback", "trees": 12 }
-                    ]
-                },
-                {
-                    "stage": "material_mixture",
-                    "share": { "field": { "stage": "material_identity", "source": "lot", "named": "purpleheart" } },
-                    "with": [
-                        { "stage": "material_sawing", "base": "quarter", "on": "laid" },
-                        { "stage": "material_log", "wood": "purpleheart", "stem": "tropical", "grain": "straight", "trees": 12 }
-                    ]
-                },
-                {
-                    "stage": "material_mixture",
-                    "share": { "field": { "stage": "material_identity", "source": "lot", "named": "mahogany" } },
-                    "with": [
-                        { "stage": "material_sawing", "base": "quarter", "on": "laid" },
-                        { "stage": "material_log", "wood": "mahogany", "stem": "tropical", "grain": "straight", "trees": 12 }
-                    ]
-                },
-                {
-                    "stage": "material_mixture",
-                    "share": { "field": { "stage": "material_identity", "source": "lot", "named": "ebony" } },
-                    "with": [
-                        { "stage": "material_sawing", "base": "plain", "on": "laid" },
-                        { "stage": "material_log", "wood": "ebony", "stem": "tropical", "grain": "straight", "trees": 12 }
-                    ]
-                },
+                { "stage": "material_sawing", "base": "quarter", "name": "cut" },
+                { "stage": "material_log", "base": "rosewood" },
+                { "stage": "material_mixture", "share": { "field": { "stage": "material_identity", "source": "lot", "named": "satinwood" } }, "with": [{ "stage": "material_log", "base": "satinwood", "on": "cut" }] },
+                { "stage": "material_mixture", "share": { "field": { "stage": "material_identity", "source": "lot", "named": "sycamore" } }, "with": [{ "stage": "material_log", "base": "maple", "grain": "fiddleback", "on": "cut" }] },
+                { "stage": "material_mixture", "share": { "field": { "stage": "material_identity", "source": "lot", "named": "purpleheart" } }, "with": [{ "stage": "material_log", "base": "purpleheart", "on": "cut" }] },
+                { "stage": "material_mixture", "share": { "field": { "stage": "material_identity", "source": "lot", "named": "mahogany" } }, "with": [{ "stage": "material_log", "base": "mahogany", "on": "cut" }] },
+                { "stage": "material_mixture", "share": { "field": { "stage": "material_identity", "source": "lot", "named": "ebony" } }, "with": [{ "stage": "material_log", "base": "ebony", "on": "cut" }] },
                 {
                     "stage": "material_mixture",
                     "share": { "field": { "stage": "material_identity", "source": "lot", "named": "burl" } },
                     "with": [
                         { "stage": "material_sawing", "base": "burl", "on": "laid" },
-                        { "stage": "material_log", "wood": "walnut", "stem": "burl", "grain": "burl", "trees": 12 }
+                        { "stage": "material_log", "base": "walnut", "stem": "burl", "grain": "burl" }
                     ]
                 },
                 {
                     "stage": "material_mixture",
                     "share": { "field": { "stage": "material_identity", "source": "lot", "named": "green" } },
                     "with": [
-                        { "stage": "material_sawing", "base": "quarter", "on": "laid" },
-                        { "stage": "material_log", "wood": "maple", "stem": "broadleaf", "grain": "straight", "trees": 12 },
+                        { "stage": "material_log", "base": "maple", "on": "cut" },
                         { "stage": "material_dye", "base": "copper_green" }
                     ]
                 },
@@ -700,6 +607,12 @@
                 { "stage": "material_tooling", "base": "sanded" },
                 { "stage": "material_oiling", "base": "wax" }
             ]
+        },
+        "oyster_veneer": {
+            "synonyms": ["oyster walnut", "oyster marquetry"],
+            "source": "Slices cut slantwise through a branch a few centimeters thick, each with its closed rings, as in van Risenburgh leaves and petals",
+            "width": 0.3,
+            "stages": [{ "stage": "material_sawing", "base": "oyster" }, { "stage": "material_log", "base": "walnut", "stem": { "base": "broadleaf", "radius": 0.04 } }, { "chain": "french_polish" }]
         }
     }
 }

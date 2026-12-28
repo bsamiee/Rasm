@@ -456,14 +456,14 @@ auto planned(const imaging_video& video, const scheduling_request& request) -> P
 
 }
 
-}
-
-// --- [EXPORTED]
+// --- [INTERFACE]
 
 extern "C" auto imaging_video_plan(const imaging_video* video, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
     const auto planned = [&] {
-        const auto played = graphics::imaging::resolved(*video);
-        return graphics::imaging::accepted(played).transform([&] { return graphics::imaging::planned(played, *request); });
+        const auto played = resolved(*video);
+        return accepted(played).transform([&] { return imaging::planned(played, *request); });
     };
-    return graphics::scheduling::stated(planned, storage, size, refusal);
+    return scheduling::stated(planned, storage, size, refusal);
+}
+
 }

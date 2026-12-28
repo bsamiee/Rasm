@@ -5,7 +5,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <expected>
 #include <iterator>
 #include <limits>
@@ -89,7 +88,7 @@ auto following_of(const Cloud_sky& sky, std::size_t deck) -> std::optional<effec
 template <typename Item>
 auto read_at(std::span<const std::byte> bytes, std::size_t offset) -> Item {
     Item item{};
-    std::memcpy(&item, bytes.subspan(offset, sizeof(Item)).data(), sizeof(Item));
+    std::ranges::copy(bytes.subspan(offset, sizeof(Item)), std::as_writable_bytes(std::span{&item, 1UZ}).begin());
     return item;
 }
 

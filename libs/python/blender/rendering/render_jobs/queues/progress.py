@@ -2,44 +2,32 @@
 
 from collections.abc import Collection, Iterable, Iterator, Mapping
 import datetime
-from enum import auto, Enum, IntEnum
+from enum import auto, StrEnum
 from functools import cached_property, reduce
 from itertools import chain, islice, takewhile
 import math
-from operator import add
 from statistics import fmean
 from types import MappingProxyType
-from typing import Final, Self
+from typing import Self
 
 from expression import NOTHING, Option
 from expression.extra.result import catch
 import msgspec
+from opentelemetry import context, propagate
+from opentelemetry.trace import get_current_span, Span
 
-from rasm.render_jobs.queues.inventory import RenderQueue, Task
+from rasm.render_jobs.queues.jobs import RenderQueue, Task
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class Liveness(Enum):
-    """State of a run that has not ended."""
-
-    ACTIVE = auto()
-    STOPPING = auto()
-    STOPPED = auto()
-
-
-class JobPhase(Enum):
-    """State of one job of a run."""
+class Status(StrEnum):
+    """Where a run or one of its jobs stands. A job is `WAITING` or `RENDERING` until it has `SUCCEEDED` or `FAILED`, and a run ends as those two or `CANCELLED`."""
 
     WAITING = auto()
     RENDERING = auto()
-    FINISHED = auto()
-    REFUSED = auto()
-
-
-class Ending(IntEnum):
-    """How a run ended."""
-
+    STOPPING = auto()
+    STOPPED = auto()
     SUCCEEDED = auto()
     FAILED = auto()
     CANCELLED = auto()
@@ -56,10 +44,10 @@ class Rendered(msgspec.Struct, frozen=True, kw_only=True, array_like=True):
     elapsed: datetime.timedelta
     machine: str
     files: tuple[str, ...] = ()
-    span: str | None = None
+    span: int | None = None
 
 
-class Refusal(msgspec.Struct, frozen=True, kw_only=True):
+class Failure(msgspec.Struct, frozen=True, kw_only=True):
     """What a machine gave up and why: one task, or every task of a job, its tiles left to the machine when only joining them failed."""
 
     job: str
@@ -76,40 +64,44 @@ class Refusal(msgspec.Struct, frozen=True, kw_only=True):
 class JobState(msgspec.Struct, frozen=True, kw_only=True):
     """Where a job of a run stands, with the finished frames of its range and why machines gave up any of it."""
 
-    phase: JobPhase
+    status: Status
     frames: int
     reasons: tuple[str, ...] = ()
-
-
-class Forecast(msgspec.Struct, frozen=True, kw_only=True):
-    """Render duration left with finish time."""
-
-    left: datetime.timedelta
-    finish: Option[datetime.datetime]
 
 
 class Progress(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, dict=True):
     """State of a run, one record for every machine in it.
 
     Finished tasks are held by job key, so they outlast an edited queue. `machines` holds the tasks each machine has taken and not finished.
-    `trace` names the span that first submitted the run, as a W3C `traceparent`.
+    `trace` holds what a propagator wrote of the span that first submitted the run.
     """
 
     finished: Mapping[str, tuple[Rendered, ...]] = MappingProxyType({})
     machines: Mapping[str, tuple[Task, ...]] = MappingProxyType({})
-    refusals: tuple[Refusal, ...] = ()
+    failures: tuple[Failure, ...] = ()
     leaving: frozenset[str] = frozenset()
     stopping: bool = False
     stays_on: bool = False
-    ending: Ending | None = None
-    trace: str | None = None
+    ending: Status | None = None
+    trace: Mapping[str, str] = MappingProxyType({})
+
+    @classmethod
+    def begun(cls) -> Self:
+        """Returns the record of a run submitted in the current span."""
+        carrier: dict[str, str] = {}
+        propagate.inject(carrier)
+        return cls(trace=carrier)
 
     # --- [READING]
 
-    def remaining(self, queue: RenderQueue, lead_frames: int = 0) -> tuple[Task, ...]:
+    @cached_property
+    def rendered(self) -> Mapping[Task, Rendered]:
+        """Finished tasks, those of each job in the order they were finished."""
+        return {Task(job=key, frame=mark.frame, tile=mark.tile): mark for key, marks in self.finished.items() for mark in marks}
+
+    def remaining(self, queue: RenderQueue, scout_frames: int = 0) -> tuple[Task, ...]:
         """Returns the tasks left in render order, the tiles of a finished frame finished with it."""
-        done = self._tasks
-        return tuple(task for task in queue.tasks(lead_frames) if task not in done and (task.tile is None or queue.whole(task) not in done))
+        return tuple(task for task in queue.tasks(scout_frames) if task not in self.rendered and queue.whole(task) not in self.rendered)
 
     def done(self, queue: RenderQueue) -> float:
         """Returns the share of the queue's work that is finished."""
@@ -117,77 +109,68 @@ class Progress(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, di
 
     def frames(self, queue: RenderQueue) -> int:
         """Counts the frames whose files are finished."""
-        done = self._tasks
-        return sum(queue.frames(task) for task in queue.tasks() if task in done)
+        return sum(queue.frames(task) for task in queue.tasks() if task in self.rendered)
 
     def job(self, queue: RenderQueue, key: str, /) -> JobState:
         """Returns where one job stands, read from its own entries alone, so a list can ask for each of its rows on every draw.
 
-        A job is refused once the run has ended without it, or once every machine in the run has given it up whole.
+        A job has failed once the run has ended without it, or once every machine in the run has given it up whole.
         """
         job = queue.keyed[key]
         numbers = job.frames.numbers
-        finished = sum(rendered.tile is None and rendered.frame in numbers for rendered in self.finished.get(key, ()))
+        finished = sum(mark.tile is None and mark.frame in numbers for mark in self.finished.get(key, ()))
         frames = len(numbers) * finished if job.whole_output else finished
-        refusals = tuple(refusal for refusal in self.refusals if refusal.job == key)
-        closed = {refusal.machine for refusal in refusals if refusal.task is None and refusal.tiles}
+        failures = tuple(failure for failure in self.failures if failure.job == key)
+        closed = {failure.machine for failure in failures if failure.task is None and failure.tiles}
         match frames >= len(numbers), any(task.job == key for tasks in self.machines.values() for task in tasks):
             case True, _:
-                phase = JobPhase.FINISHED
+                status = Status.SUCCEEDED
             case _, True:
-                phase = JobPhase.RENDERING
-            case _ if refusals and (self.ending is Ending.FAILED or self.machines.keys() <= closed):
-                phase = JobPhase.REFUSED
+                status = Status.RENDERING
+            case _ if failures and (self.ending is Status.FAILED or self.machines.keys() <= closed):
+                status = Status.FAILED
             case _:
-                phase = JobPhase.WAITING
-        return JobState(phase=phase, frames=frames, reasons=tuple(dict.fromkeys(f"{refusal.machine}: {refusal.reason}" for refusal in refusals)))
+                status = Status.WAITING
+        return JobState(status=status, frames=frames, reasons=tuple(dict.fromkeys(f"{failure.machine}: {failure.reason}" for failure in failures)))
 
     @property
     def elapsed(self) -> datetime.timedelta:
         """Render time of every finished task, added up over the machines."""
-        return sum((rendered.elapsed for rendered in chain.from_iterable(self.finished.values())), datetime.timedelta())
+        return sum((mark.elapsed for mark in chain.from_iterable(self.finished.values())), datetime.timedelta())
 
-    def phase(self, *, alive: bool) -> Liveness | Ending:
-        """Returns how the run ended, or what an unfinished one does while some machine in it is alive."""
-        match self.ending:
-            case None:
-                return Liveness.STOPPED if not alive else Liveness.STOPPING if self.stopping else Liveness.ACTIVE
-            case ending:
-                return ending
-
-    def forecast(self, queue: RenderQueue, now: datetime.datetime) -> Option[Forecast]:
-        """Forecasts the time left when every machine in the run goes on at the mean pace so far.
+    def forecast(self, queue: RenderQueue, now: datetime.datetime) -> Option[datetime.datetime]:
+        """Forecasts when the run is finished if every machine in it goes on at the mean pace so far.
 
         Jobs are measured apart, each without the first task of a machine, which loads the scene. A job nothing measured takes the mean of the others.
 
         Returns:
-            `NOTHING` before any task has finished, or past the longest duration.
+            `NOTHING` before any task has finished, or past the last moment a date can state.
         """
 
         def pace(key: str) -> float | None:
             marks = self.finished.get(key, ())
-            first = {rendered.machine: rendered for rendered in reversed(marks)}
-            measured = tuple(rendered for rendered in marks if first[rendered.machine] is not rendered) or marks
-            tasks = (Task(job=key, frame=rendered.frame, tile=rendered.tile) for rendered in measured)
+            first = {mark.machine: mark for mark in reversed(marks)}
+            measured = tuple(mark for mark in marks if first[mark.machine] is not mark) or marks
+            tasks = (Task(job=key, frame=mark.frame, tile=mark.tile) for mark in measured)
             weight = math.fsum(queue.keyed[key].weight * queue.frames(task) if task.tile is None else queue.weight(task) for task in tasks)
-            return math.fsum(rendered.elapsed.total_seconds() for rendered in measured) / weight if measured else None
+            return math.fsum(mark.elapsed.total_seconds() for mark in measured) / weight if measured else None
 
         paces = {key: held for key in queue.keyed if (held := pace(key)) is not None}
         if not paces:
             return NOTHING
         mean = fmean(paces.values())
         seconds = math.fsum(queue.weight(task) * paces.get(task.job, mean) for task in self.remaining(queue)) / max(len(self.machines), 1)
-        return catch(datetime.timedelta, exception=OverflowError)(seconds=seconds).to_option().map(lambda left: Forecast(left=left, finish=catch(add, exception=OverflowError)(now, left).to_option()))
-
-    @cached_property
-    def _tasks(self) -> frozenset[Task]:
-        return frozenset(Task(job=key, frame=rendered.frame, tile=rendered.tile) for key, marks in self.finished.items() for rendered in marks)
+        return catch(lambda: now + datetime.timedelta(seconds=seconds), exception=OverflowError)().to_option()
 
     def awaited(self, queue: RenderQueue, task: Task, /) -> tuple[Rendered, ...]:
         """Returns what a task waited for: the last of its tiles to finish, or the last finished task of each job it reads."""
-        tiles = {(tile.frame, tile.tile) for tile in queue.tiles(task)}
-        joined = tuple(mark for mark in self.finished.get(task.job, ()) if (mark.frame, mark.tile) in tiles)[-1:]
-        return joined or tuple(marks[-1] for part in queue.keyed[task.job].prerequisites if (marks := self.finished.get(queue.keys[part], ())))
+        tiles = tuple(mark for tile, mark in self.rendered.items() if tile != task and queue.whole(tile) == task)[-1:]
+        return tiles or tuple(marks[-1] for part in queue.keyed[task.job].prerequisites if (marks := self.finished.get(queue.keys[part], ())))
+
+    @property
+    def submitted(self) -> Span:
+        """Span that first submitted the run, the current one for a run nobody traced."""
+        return get_current_span(propagate.extract(self.trace, context.get_current()))
 
     # --- [DIRECTING]
 
@@ -197,18 +180,18 @@ class Progress(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, di
             case None if machines:
                 return msgspec.structs.replace(self, leaving=self.leaving.union(machines).intersection(self.machines))
             case None:
-                return msgspec.structs.replace(self, stopping=True, ending=None if self.machines else Ending.CANCELLED)
+                return msgspec.structs.replace(self, stopping=True, ending=None if self.machines else Status.CANCELLED)
             case _:
                 return self
 
     def resumed(self) -> Self:
         """Opens a run that ended or was asked to stop again, for the jobs machines gave up too."""
-        return msgspec.structs.replace(self, refusals=(), leaving=frozenset(), stopping=False, stays_on=False, ending=None)
+        return msgspec.structs.replace(self, failures=(), leaving=frozenset(), stopping=False, stays_on=False, ending=None)
 
     def requeued(self, tasks: Iterable[Task], /) -> Self:
         """Has finished tasks rendered again."""
         again = frozenset(tasks)
-        kept = {key: tuple(rendered for rendered in marks if Task(job=key, frame=rendered.frame, tile=rendered.tile) not in again) for key, marks in self.finished.items()}
+        kept = {key: tuple(mark for mark in marks if Task(job=key, frame=mark.frame, tile=mark.tile) not in again) for key, marks in self.finished.items()}
         return msgspec.structs.replace(self, finished={key: marks for key, marks in kept.items() if marks})
 
     def kept_on(self) -> Self:
@@ -224,11 +207,11 @@ class Progress(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, di
         /,
         *,
         rendered: Mapping[Task, Rendered] = MappingProxyType({}),
-        refusals: tuple[Refusal, ...] = (),
+        failures: tuple[Failure, ...] = (),
         running: tuple[Task, ...] = (),
         room: int = 0,
         silent: Collection[str] = (),
-        lead_frames: int = 0,
+        scout_frames: int = 0,
     ) -> Self:
         """Records what one machine did since it last wrote, and gives it what to render next.
 
@@ -238,33 +221,30 @@ class Progress(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, di
             queue: Queue as it now stands. Tasks no longer in it are dropped from every machine.
             machine: Machine writing, which joins the run with its first record.
             rendered: Tasks it finished, in order.
-            refusals: What it gave up since it last wrote.
+            failures: What it gave up since it last wrote.
             running: Tasks its worker has yet to finish. One that another machine has taken or finished meanwhile leaves its share.
             room: Tasks it can hold at once, all of one job.
             silent: Machines to take out of the run, whose tasks go to others.
-            lead_frames: Frames of each job rendered before the rest of any.
+            scout_frames: Frames of each job rendered before the rest of any.
 
         Returns:
             The next record, ended once nothing is left, once every machine was asked to stop, or once no machine has a task it can render.
         """
-        noted = msgspec.structs.replace(self, finished=self._with(queue, rendered), refusals=(*self.refusals, *refusals))
-        left = noted.remaining(queue, lead_frames)
+        noted = msgspec.structs.replace(self, finished=self._with(queue, rendered), failures=(*self.failures, *failures))
+        left = noted.remaining(queue, scout_frames)
         if self.ending is not None or not left:
-            return msgspec.structs.replace(noted, machines={}, leaving=frozenset(), ending=self.ending or Ending.SUCCEEDED)
+            return msgspec.structs.replace(noted, machines={}, leaving=frozenset(), ending=self.ending or Status.SUCCEEDED)
 
         waiting, unfinished = frozenset(left), {task.job for task in left}
         others = {name: tuple(task for task in tasks if task in waiting) for name, tasks in self.machines.items() if name != machine and name not in silent}
         taken = frozenset(chain.from_iterable(others.values()))
         held = tuple(task for task in running if task in waiting and task not in taken)
         blocked = {key for key, job in queue.keyed.items() if any(queue.keys[part] in unfinished for part in job.prerequisites)}
+        closed = {queue.whole(task) for task in left if task.tile is not None}.union(taken, held)
 
         def ready(name: str) -> Iterator[Task]:
-            refused = tuple(refusal for refusal in noted.refusals if refusal.machine == name)
-            return (
-                task
-                for task in left
-                if task.job not in blocked and task not in taken and task not in held and not any(refusal.covers(task) for refusal in refused) and waiting.isdisjoint(queue.tiles(task))
-            )
+            failed = tuple(failure for failure in noted.failures if failure.machine == name)
+            return (task for task in left if task.job not in blocked and task not in closed and not any(failure.covers(task) for failure in failed))
 
         def taking() -> Iterator[Task]:
             opened = next(((task.job, task.frame) for task in (*held[::-1], *tuple(rendered)[::-1])), None)
@@ -276,30 +256,27 @@ class Progress(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, di
         machines = {**others, machine: (*held, *(islice(taking(), room - len(held)) if renders and room > len(held) else ()))}
         workers = () if self.stopping else machines.keys() - self.leaving
         if not any(machines.values()) and not any(task for name in workers for task in ready(name)):
-            return msgspec.structs.replace(noted, machines={}, leaving=frozenset(), ending=Ending.FAILED if workers else Ending.CANCELLED)
+            return msgspec.structs.replace(noted, machines={}, leaving=frozenset(), ending=Status.FAILED if workers else Status.CANCELLED)
         noted = msgspec.structs.replace(noted, machines=machines)
         return noted if renders or held or not workers else noted.left(machine)
 
     def left(self, machine: str, /) -> Self:
         """Takes a machine out of the run with the tasks it holds."""
         machines = {name: tasks for name, tasks in self.machines.items() if name != machine}
-        return msgspec.structs.replace(self, machines=machines, leaving=self.leaving - {machine}, ending=Ending.CANCELLED if self.stopping and not machines else self.ending)
+        return msgspec.structs.replace(self, machines=machines, leaving=self.leaving - {machine}, ending=Status.CANCELLED if self.stopping and not machines else self.ending)
 
     def _with(self, queue: RenderQueue, rendered: Mapping[Task, Rendered], /) -> Mapping[str, tuple[Rendered, ...]]:
         """Adds finished tasks to those of their job, each once, a frame taking in the time of its tiles."""
 
         def added(held: Mapping[str, tuple[Rendered, ...]], task: Task) -> Mapping[str, tuple[Rendered, ...]]:
-            marks, known = held.get(task.job, ()), task.job in queue.keyed
-            whole, tiles = (queue.whole(task), {(tile.frame, tile.tile) for tile in queue.tiles(task)}) if known else (task, set[tuple[int, int | None]]())
-            if any((mark.frame, mark.tile) in {(task.frame, task.tile), (whole.frame, whole.tile)} for mark in marks):
+            marks = {Task(job=task.job, frame=mark.frame, tile=mark.tile): mark for mark in held.get(task.job, ())}
+            if task in marks or queue.whole(task) in marks:
                 return held
-            elapsed = sum((mark.elapsed for mark in marks if (mark.frame, mark.tile) in tiles), rendered[task].elapsed)
-            return {**held, task.job: (*(mark for mark in marks if (mark.frame, mark.tile) not in tiles), msgspec.structs.replace(rendered[task], elapsed=elapsed))}
+            joined = {tile: mark.elapsed for tile, mark in marks.items() if queue.whole(tile) == task}
+            whole = msgspec.structs.replace(rendered[task], elapsed=sum(joined.values(), rendered[task].elapsed))
+            return {**held, task.job: (*(mark for tile, mark in marks.items() if tile not in joined), whole)}
 
         return reduce(added, rendered, self.finished)
-
-
-PROGRESS_DECODER: Final = msgspec.json.Decoder(Progress)
 
 
 class Heartbeats(msgspec.Struct, frozen=True, kw_only=True):
@@ -318,4 +295,4 @@ class Heartbeats(msgspec.Struct, frozen=True, kw_only=True):
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Ending", "Forecast", "Heartbeats", "JobPhase", "JobState", "Liveness", "Progress", "Refusal", "Rendered"]
+__all__ = ["Failure", "JobState", "Progress", "Rendered", "Status"]

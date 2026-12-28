@@ -3,7 +3,6 @@
 from abc import abstractmethod
 from collections.abc import Callable, Mapping
 from enum import auto, Enum, StrEnum
-from functools import cached_property
 import inspect
 from types import MappingProxyType
 from typing import Final, final, override, TYPE_CHECKING, TypeGuard
@@ -22,7 +21,7 @@ from rasm.datablocks.animation.curves import Keyframes
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.rna.values import Value
-from rasm.nodes.expressions.values import Expr
+from rasm.nodes.expressions.values import Expr, Input
 from rasm.nodes.groups.definitions import NodeGroup
 from rasm.nodes.interfaces.controls import controls, decode_controls, item_key, Part, replace_controls
 from rasm.nodes.interfaces.panels import Interface, InterfacePanel
@@ -31,7 +30,7 @@ from rasm.nodes.settings.contents import EditorSettings
 from rasm.rasters.frames import Raster
 from rasm.rasters.sampling.integration import Estimate, Precision
 from rasm.records.faults import Fault, Outcome, Reason
-from rasm.records.fields import Identifier, Name
+from rasm.records.fields import Identifier, Name, Unit
 from rasm.records.names import label
 from rasm.records.structs import Case
 from rasm.render.compositor_effects import Enabled
@@ -55,7 +54,7 @@ class Mix(Enum):
     RESULT = auto()
     """Associated color with an alpha of its own."""
     STRAIGHT = auto()
-    """Straight color, associated again under the alpha of the picture."""
+    """Straight color, associated again under the alpha of the picture. Light at zero alpha loses what the effect adds to black."""
     REPLACE = auto()
     """No mix: the result takes the place of the picture."""
 
@@ -81,6 +80,7 @@ class Stage(msgspec.Struct, frozen=True, kw_only=True):
     """Captured scene-linear picture, camera geometry and evaluated inputs of an effect in one view.
 
     `name` is the name of its scene effect, with the key of the effect after it in a layer stack, and `namespace` the owner of its groups.
+    `kept` holds what effects carry from one frame of the render to the next, each under keys of its own.
     """
 
     namespace: str
@@ -91,6 +91,7 @@ class Stage(msgspec.Struct, frozen=True, kw_only=True):
     rasters: tuple[Raster, Raster]
     scene: bpy.types.Scene
     precision: Precision
+    kept: dict[object, object]
 
 
 class CompositorRecord(Case, frozen=True, kw_only=True):
@@ -135,6 +136,23 @@ class StagedEffect(PassThrough, frozen=True, kw_only=True):
         """Prepares one view, each control of this record holding the value the effect has at that frame."""
 
 
+class LightTermEffect(CompositorRecord, frozen=True, kw_only=True):
+    """Effect that can also work on each light term of a layer that adds a render up again."""
+
+    @abstractmethod
+    def term_filter(self, source: "Recombined", opacity: Input[Unit], luminance: NodeGroup, /) -> Outcome["TermFilter"]:
+        """Builds the filter of one term, each control of this record reading its socket.
+
+        Args:
+            source: Terms the layer adds up.
+            opacity: Share of the filtered terms mixed over the rendered ones.
+            luminance: Group that reads the luminance of a color.
+
+        Returns:
+            The filter, which leaves the terms alone while the controls ask for something else.
+        """
+
+
 @final
 class Entry[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=True, omit_defaults=True, rename={"_record": "record"}):
     """Effect with all of its values: the controls, the blend of its result, and the evaluations that run it.
@@ -157,10 +175,14 @@ class Entry[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=True,
 
 
 class DerivedInputs(msgspec.Struct, frozen=True, kw_only=True):
-    """Hidden inputs written from the scene, again each time one of `reads` changes. Without `of`, `animates` alone writes them."""
+    """Hidden inputs written from the scene, again each time one of `reads` changes.
+
+    `of` returns their values by key, at every frame change, and `keyframes` their keyframes, after an edit alone.
+    """
 
     sockets: tuple[Socket, ...] = ()
     of: Callable[["PlacedEffect"], Outcome[Mapping[Identifier, Value]]] | None = None
+    keyframes: Callable[["PlacedEffect"], Outcome[Mapping[Identifier, Keyframes]]] | None = None
     reads: tuple[tuple[type[BpyStruct], bpy.types.Property], ...] = ()
 
 
@@ -180,18 +202,24 @@ class FromFile(msgspec.Struct, frozen=True, kw_only=True):
         return (self.extensions if self.drops is None else self.drops)()
 
 
+class Start(msgspec.Struct, frozen=True, kw_only=True):
+    """Settings a new effect can begin at, listed and searched under a name of their own beside the effect."""
+
+    name: str
+    record: CompositorRecord
+    synonyms: tuple[str, ...] = ()
+
+
 FROM_RECORD: Final = Interface()
 
 
 @final
-class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=True, dict=True):
+class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=True):
     """Offers a record class as an effect an artist can place and edit.
 
     The record states the group: its sockets, panels, ranges and defaults. The rest says how the
     result mixes, where a menu lists the effect and what a search finds it by, which evaluations
-    run a new one, and what it asks of the scene. `animates` returns the keyframes of hidden inputs
-    by key. `terms` filters each light term of a layer that adds a render up again, from an entry whose
-    controls read their sockets.
+    run a new one, and what it asks of the scene.
     """
 
     _record: type[R]
@@ -205,10 +233,9 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
     main: Identifier | tuple[object, ...] | None = None
     usual: tuple[float, float] | None = None
     derives: tuple[DerivedInputs, ...] = ()
-    animates: Callable[["PlacedEffect"], Outcome[Mapping[Identifier, Keyframes]]] | None = None
     check: Callable[["PlacedEffect"], Outcome[None]] | None = None
-    terms: Callable[["Recombined", Entry[R], NodeGroup], Outcome["TermFilter"]] | None = None
     source: Callable[[bpy.types.Scene], CompositorRecord] | FromFile | None = None
+    starts: tuple[Start, ...] = ()
     holds: Holds = Holds()
     rows: tuple[Content, ...] = ()
     registers: tuple[Declaration, ...] = ()
@@ -216,7 +243,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
     def __post_init__(self) -> None:
         """Reads the interface from the record unless one is stated, the key of the main control from its field path, and the range it usually covers from its field."""
         if self.interface is FROM_RECORD and self.default is not None:
-            msgspec.structs.force_setattr(self, "interface", Interface.from_record(self.default))
+            msgspec.structs.force_setattr(self, "interface", controlled(self.default))
         if isinstance(self.main, tuple):
             msgspec.structs.force_setattr(self, "main", item_key(*self.main))
         if self.usual is None and self.default is not None:
@@ -257,7 +284,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
 
     # --- [CONTROLS]
 
-    @cached_property
+    @property
     def default(self) -> R | None:
         """Record at its class defaults, `None` for a class only a scene or a file can fill."""
         return None if any(field.required for field in msgspec.structs.fields(self.record)) else self.record()
@@ -274,8 +301,8 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
 
     def interface_of(self, entry: Entry[CompositorRecord], /) -> Interface:
         """Inputs of the group an entry needs: its controls, the hidden inputs, and the blend where the result mixes."""
-        shared = FROM_RECORD if self.default is None else Interface.from_record(self.default)
-        shown = Interface.from_record(entry.record) if self.interface == shared else self.interface
+        shared = FROM_RECORD if self.default is None else controlled(self.default)
+        shown = controlled(entry.record) if self.interface == shared else self.interface
         mixing = () if self.mix is Mix.REPLACE else (InterfacePanel.of(item_key(Entry.blend), Blend() if entry.blend is None else entry.blend),)
         return msgspec.structs.replace(shown, inputs=(*shown.inputs, *self.hidden), panels=(*shown.panels, *mixing))
 
@@ -285,7 +312,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
         blend = () if entry.blend is None or self.mix is Mix.REPLACE else controls(entry.blend, Entry.blend)
         return MappingProxyType({key: part for key, part in (*controls(entry.record), *blend) if key in shown})
 
-    def key(self, entry: Entry[R], control: Callable[[Entry[R]], object], /) -> Identifier:
+    def key[T: CompositorRecord](self, entry: Entry[T], control: Callable[[Entry[T]], object], /) -> Identifier:
         """Returns the input key of the control a function picks from an entry, as `lambda entry: entry.record.veil.size`.
 
         Raises:
@@ -303,8 +330,8 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
         return {
             key: part.value if isinstance(part.value, EditorSettings) else socket.default_value
             for key, part in self.controls(entry).items()
-            for socket in part.socket.to_list()
-            if isinstance(part.value, EditorSettings) or socket.default_value is not None
+            for socket in (part.socket,)
+            if socket is not None and (isinstance(part.value, EditorSettings) or socket.default_value is not None)
         }
 
     def structure[T: CompositorRecord](self, entry: Entry[T], /) -> Entry[T]:
@@ -328,6 +355,27 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def controlled(record: CompositorRecord, /) -> Interface:
+    """Returns the sockets and panels of a record's controls, those it takes over from a base effect after its own."""
+    held = Interface.from_record(record)
+    taken = frozenset(name for base in type(record).__mro__[1:] if issubclass(base, CompositorRecord) for name in base.__struct_fields__)
+    inputs, panels = sorted(held.inputs, key=lambda socket: socket.key in taken), sorted(held.panels, key=lambda panel: panel.key in taken)
+    return msgspec.structs.replace(held, inputs=tuple(inputs), panels=tuple(panels))
+
+
+def stated[T](control: T | Expr, /) -> T:
+    """Returns the value a control holds, from a record of values.
+
+    Raises:
+        TypeError: The control reads a socket, as in a record a graph is built from.
+    """
+    match control:
+        case Expr(kind=kind):
+            raise TypeError(f"A control reads {kind.__name__}, not a value")
+        case value:
+            return value
+
+
 def needs_preparation(record: CompositorRecord, /) -> TypeGuard[StagedEffect]:
     """Whether an effect works outside the compositor with these controls."""
     return isinstance(record, StagedEffect) and record.has_preparation
@@ -335,4 +383,20 @@ def needs_preparation(record: CompositorRecord, /) -> TypeGuard[StagedEffect]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["CompositorEffect", "CompositorRecord", "DerivedInputs", "EffectScale", "Entry", "FromFile", "Mix", "PassThrough", "Prepared", "ResultOverBase", "Stage", "StagedEffect"]
+__all__ = [
+    "CompositorEffect",
+    "CompositorRecord",
+    "DerivedInputs",
+    "EffectScale",
+    "Entry",
+    "FromFile",
+    "LightTermEffect",
+    "Mix",
+    "PassThrough",
+    "Prepared",
+    "ResultOverBase",
+    "Stage",
+    "StagedEffect",
+    "Start",
+    "stated",
+]

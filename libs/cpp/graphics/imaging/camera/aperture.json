@@ -2,45 +2,37 @@
     "metal_iris_parameters": {
         "seven_blades": { "title": "Seven even blades", "source": "Estimated", "blades": 7, "roundness": 0.35, "squeeze": 1 },
         "round": { "title": "Round", "source": "No blades", "blades": 6, "roundness": 1, "squeeze": 1 },
-        "needles": {
-            "title": "Ten straight blades",
-            "source": "Long thin spikes, as in the photographs of 10 straight blades at https://phillipreeve.net/blog/best-lenses-for-sunstars/. Skew and play set from the gaps and the light of those spikes",
-            "blades": 10,
-            "skew": 0.03,
-            "play": 0.06,
-            "seed": 3,
-            "squeeze": 1
-        },
-        "fans": { "title": "Six slightly curved blades", "source": "Six broad fans, estimated by eye from https://phillipreeve.net/blog/best-lenses-for-sunstars/", "blades": 6, "roundness": 0.3, "skew": 0.02, "play": 0.04, "seed": 5, "squeeze": 1 },
-        "rays": { "title": "Nine rounded blades", "source": "Eighteen soft rays, estimated by eye from https://phillipreeve.net/blog/best-lenses-for-sunstars/", "blades": 9, "roundness": 0.7, "skew": 0.02, "play": 0.04, "seed": 7, "squeeze": 1 },
-        "glow": { "title": "Fifteen rounded blades", "source": "A glow with a hint of rays, estimated by eye from https://phillipreeve.net/blog/best-lenses-for-sunstars/", "blades": 15, "roundness": 0.85, "skew": 0.02, "play": 0.04, "seed": 9, "squeeze": 1 },
-        "hollow": { "title": "Eleven blades that curve inward", "source": "Twenty-two short soft spikes, estimated by eye from https://phillipreeve.net/blog/best-lenses-for-sunstars/", "blades": 11, "roundness": -0.5, "skew": 0.02, "play": 0.04, "seed": 11, "squeeze": 1 }
+        "needles": { "title": "Ten straight blades", "source": "Estimated blade tolerances of one degree and two percent of the opening for a narrow star", "blades": 10, "skew": 0.0174533, "play": 0.02, "seed": 3, "squeeze": 1 },
+        "fans": { "title": "Six slightly curved blades", "source": "Estimated for shallow arcs that spread each ray into a fan", "blades": 6, "roundness": 0.25, "skew": 0.01, "play": 0.025, "seed": 5, "squeeze": 1 },
+        "rays": { "title": "Nine rounded blades", "source": "Estimated for nine curved edges, each giving a pair of rays", "blades": 9, "roundness": 0.625, "skew": 0.01, "play": 0.025, "seed": 7, "squeeze": 1 },
+        "glow": { "title": "Fifteen rounded blades", "source": "Estimated for an almost circular opening", "blades": 15, "roundness": 0.9, "skew": 0.01, "play": 0.025, "seed": 9, "squeeze": 1 },
+        "hollow": { "title": "Eleven blades that curve inward", "source": "Estimated for inward arcs that split the rays", "blades": 11, "roundness": -0.4, "skew": 0.01, "play": 0.025, "seed": 11, "squeeze": 1 }
     },
     "imaging_iris_closing": {
         "fixed_blades": {
             "title": "Blades of one curve, round at f/1.4",
-            "source": "Computed: an edge keeps its curve, so it looks straighter the smaller the opening. A turn of 7 degrees a stop, from the first two steps of the lens below",
+            "source": "Fixed curvature gives roundness 1.4 divided by the f-number. Estimated rotation of five degrees per stop",
             "stops": [
                 { "f_number": 1.4, "roundness": 1.0, "turn": 0.0 },
-                { "f_number": 2, "roundness": 0.7, "turn": 0.1222 },
-                { "f_number": 2.8, "roundness": 0.5, "turn": 0.2443 },
-                { "f_number": 4, "roundness": 0.35, "turn": 0.3665 },
-                { "f_number": 5.6, "roundness": 0.25, "turn": 0.4887 },
-                { "f_number": 8, "roundness": 0.175, "turn": 0.6109 },
-                { "f_number": 11, "roundness": 0.127, "turn": 0.733 },
-                { "f_number": 16, "roundness": 0.087, "turn": 0.8552 }
+                { "f_number": 2, "roundness": 0.7, "turn": 0.0872665 },
+                { "f_number": 2.8, "roundness": 0.5, "turn": 0.1745329 },
+                { "f_number": 4, "roundness": 0.35, "turn": 0.2617994 },
+                { "f_number": 5.6, "roundness": 0.25, "turn": 0.3490659 },
+                { "f_number": 8, "roundness": 0.175, "turn": 0.4363323 },
+                { "f_number": 11, "roundness": 0.127, "turn": 0.5235988 },
+                { "f_number": 16, "roundness": 0.087, "turn": 0.6108652 }
             ]
         },
         "reshaped_blades": {
             "title": "Ten blades, straight, hollow at f/5.6 and round from f/11",
-            "source": "Measured on the star of one lamp at each stop, https://phillipreeve.net/blog/review-light-lens-lab-35mm-1-4-aspherical-11873/. The bend at f/5.6 and f/11 follows from pairs of spikes 12 and 13 degrees apart. Turns from f/5.6 on repeat every 36 degrees and are read as the least one forward",
+            "source": "Estimated for ten shaped blades. The iris turns one blade pitch over five stops in steps increasing from one to five equal parts. The inward and outward bends are chosen",
             "stops": [
                 { "f_number": 2, "roundness": 0, "turn": 0.0 },
-                { "f_number": 2.8, "roundness": 0, "turn": 0.1396 },
-                { "f_number": 4, "roundness": 0, "turn": 0.2443 },
-                { "f_number": 5.6, "roundness": -0.34, "turn": 0.4189 },
-                { "f_number": 8, "roundness": 0, "turn": 0.6632 },
-                { "f_number": 11, "roundness": 0.37, "turn": 1.0036 }
+                { "f_number": 2.8, "roundness": 0, "turn": 0.0418879 },
+                { "f_number": 4, "roundness": 0, "turn": 0.1256637 },
+                { "f_number": 5.6, "roundness": -0.25, "turn": 0.2513274 },
+                { "f_number": 8, "roundness": 0, "turn": 0.418879 },
+                { "f_number": 11, "roundness": 0.5, "turn": 0.6283185 }
             ]
         }
     }

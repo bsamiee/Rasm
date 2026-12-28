@@ -64,6 +64,30 @@ inline auto known_texel(const metal::texture2d<float, metal::access::read> level
 
 inline auto straight(const float4 weighed) -> float3 { return weighed.rgb / metal::max(weighed.a, FLT_MIN); }
 
+inline auto staged(const float3 light, const Imaging_repair repair) -> float3 {
+    const float3 amount = metal::abs(light);
+    switch (repair.stage) {
+    case repair_stage_light:
+        return light;
+    case repair_stage_photons:
+        return metal::copysign(metal::sqrt(amount + repair.black) - metal::sqrt(repair.black), light);
+    case repair_stage_density:
+        return metal::copysign(metal::log2(1.0F + amount / repair.black), light);
+    }
+}
+
+inline auto unstaged(const float3 level, const Imaging_repair repair) -> float3 {
+    const float3 amount = metal::abs(level);
+    switch (repair.stage) {
+    case repair_stage_light:
+        return level;
+    case repair_stage_photons:
+        return metal::copysign(amount * (amount + 2.0F * metal::sqrt(repair.black)), level);
+    case repair_stage_density:
+        return metal::copysign(repair.black * (metal::exp2(amount) - 1.0F), level);
+    }
+}
+
 template <int Reach, typename Share>
 inline auto gathered(const Share share) -> float4 {
     constexpr uint side = 2U * uint(Reach) + 1U;
@@ -106,11 +130,11 @@ struct Patch {
     const Imaging_repair repair = parameters;
     const float4 color = source.read(position);
     const float kept = present(color) ? metal::max(color.a, 0.0F) * (1.0F - metal::saturate(holes.read(position).a)) : 0.0F;
-    const float3 level = repairing::staged(unpremultiply(color).rgb, repair);
+    const float3 level = staged(unpremultiply(color).rgb, repair);
     const auto compared = [&] {
         const Donated donor = Donors{repair, holes, pictures, motions}(position);
         const float weight = kept * donor.trust;
-        return weight > 0.0F ? float4(weight * (level - repairing::staged(unpremultiply(donor.color).rgb, repair)), weight) : float4(0.0F);
+        return weight > 0.0F ? float4(weight * (level - staged(unpremultiply(donor.color).rgb, repair)), weight) : float4(0.0F);
     };
     output.write(kept > 0.0F ? (repair.donors > 0U ? compared() : float4(kept * level, kept)) : float4(0.0F), position);
 }
@@ -271,9 +295,9 @@ struct Patch {
         const float3 carried = around.a > 0.0F ? straight(around) : float3(0.0F);
         const bool given = donor.trust > 0.0F;
         const auto filled = [&] {
-            const float3 level = given ? repairing::staged(unpremultiply(donor.color).rgb, repair) + carried : carried;
+            const float3 level = given ? staged(unpremultiply(donor.color).rgb, repair) + carried : carried;
             const float4 seen = present(color) ? color : float4(0.0F, 0.0F, 0.0F, 1.0F);
-            return metal::mix(seen, float4(repairing::unstaged(level, repair) * seen.a, seen.a), share);
+            return metal::mix(seen, float4(unstaged(level, repair) * seen.a, seen.a), share);
         };
         const float2 kinds(float(donor.evidence == repair_evidence_recorded), float(donor.evidence == repair_evidence_copied));
         return Filling{given || (repair.donors == 0U && around.a > 0.0F) ? filled() : color, own + share * (given ? float4(0.0F, kinds, 0.0F) : float4(0.0F, 0.0F, 0.0F, 1.0F))};

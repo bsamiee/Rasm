@@ -14,7 +14,7 @@ import PyOpenColorIO
 from rasm.addons.addon import Addon
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
-from rasm.compositing.color.displays import DISPLAY_NODE, display_nodes, DisplayFollowing, scene_view
+from rasm.compositing.color.displays import DISPLAY_NODE, display_nodes, DisplayFollowing
 from rasm.compositing.color.transforms import convert_to_display, eetf
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Mix
 from rasm.compositing.effects.entries import placed_effects, PlacedEffect
@@ -50,7 +50,7 @@ class ViewTransform(CompositorRecord, frozen=True, kw_only=True):
 
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
-        return Ok(convert_to_display(inputs.color, self.display_view, key=Some(DISPLAY_NODE)))
+        return Ok(convert_to_display(inputs.color, self.display_view, key=DISPLAY_NODE))
 
 
 class HDRPeakMapping(CompositorRecord, frozen=True, kw_only=True):
@@ -105,7 +105,7 @@ def formed_view(addon: Addon, scene: bpy.types.Scene) -> Outcome[Option[DisplayV
 
 def current_view(addon: Addon, scene: bpy.types.Scene) -> Outcome[DisplayView]:
     """Returns the earliest formation entry's view, else the scene's."""
-    return scene_view(addon, scene, reader=formed_view)
+    return formed_view(addon, scene).map(lambda held: held.default_with(lambda: display_view(scene)))
 
 
 def displayed_frame(addon: Addon, scene: bpy.types.Scene, plane: NDArray[numpy.float32], source: str, config: PyOpenColorIO.Config) -> Outcome[ImageFile]:

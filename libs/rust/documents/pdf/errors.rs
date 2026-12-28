@@ -86,6 +86,7 @@ impl Refusal {
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum PdfError {
+    // --- [SOURCES]
     #[error(transparent)]
     Allocation(#[from] std::collections::TryReserveError),
     #[error(transparent)]
@@ -100,6 +101,7 @@ pub enum PdfError {
     Pagination(#[from] crate::authoring::layout::PaginationError),
     #[error(transparent)]
     Length(#[from] rasm_drawing::PositiveLengthError),
+
     #[cfg(feature = "office")]
     #[error("the source document has no visible pages")]
     NoVisiblePages,
@@ -121,6 +123,7 @@ pub enum PdfError {
         }
     }))]
     Configuration(ConfigurationError),
+
     #[error(transparent)]
     Load(#[from] LoadPdfError),
     #[error(transparent)]
@@ -131,6 +134,7 @@ pub enum PdfError {
     Number(#[from] InvalidNumber),
     #[error(transparent)]
     Dashes(#[from] rasm_drawing::strokes::DashesError),
+
     #[error(transparent)]
     Svg(#[from] usvg::Error),
     #[error(transparent)]
@@ -145,6 +149,7 @@ pub enum PdfError {
     Profile(#[from] CmsError),
     #[error(transparent)]
     Pixel(#[from] pixel_diff::PixelError),
+
     #[error(transparent)]
     Xml(#[from] xot::Error),
     #[error(transparent)]
@@ -159,6 +164,7 @@ pub enum PdfError {
     #[error(transparent)]
     Recognition(#[from] OcrError),
 
+    // --- [DOCUMENT]
     #[error("{refusal}: {name}")]
     Named { name: Arc<str>, refusal: Refusal },
     #[error("page {index} lies past the {count} pages of the document")]
@@ -173,6 +179,8 @@ pub enum PdfError {
     Year(i16),
     #[error("page fields require an application name and creation timestamp")]
     PageFields,
+
+    // --- [PRINTING_AND_PROOFS]
     #[error("profile describes no CMYK output device")]
     Intent,
     #[error("sheet {sheet} combines incompatible output intents")]
@@ -185,6 +193,8 @@ pub enum PdfError {
     Parts(#[from] crate::prepress::parts::PartError),
     #[error("invalid processing-step colorant name {0:?}")]
     ProcessingColorant(Vec<u8>),
+
+    // --- [MEASUREMENT]
     #[error("PDF viewports require PDF 1.6, while authoring selected {}", .0.as_str())]
     ViewportVersion(krilla::configure::PdfVersion),
     #[error("rectilinear measurement cannot represent transform {0:?}")]
@@ -201,12 +211,16 @@ pub enum PdfError {
     #[cfg(not(feature = "geospatial"))]
     #[error("converting projected map controls to PDF 2.0 requires the geospatial feature")]
     Projection,
+
+    // --- [STANDARDS]
     #[error("{0} needs output the writer cannot produce")]
     Press(PdfXLevel),
     #[error("unsupported {family} identification {claim}")]
     Claim { family: Family, claim: Arc<str> },
     #[error("page label range at page {0} numbers from zero, where ISO 32000 starts at one")]
     Numbering(usize),
+
+    // --- [OUTPUT]
     #[error("timestamp authority answered {}", fmt::from_fn(|formatter| match .0 {
         Some(status) => write!(formatter, "status {}", status.discriminant()),
         None => formatter.write_str("no RFC 3161 token"),
@@ -214,17 +228,20 @@ pub enum PdfError {
     Timestamp(Option<PkiStatus>),
     #[error("timestamp token stamps other bytes")]
     Imprint,
+
     #[error("raster of {width} by {height} pixels exceeds addressable memory")]
     Raster { width: u64, height: u64 },
     #[cfg(feature = "separations")]
     #[error("the native plate grid for page {page} differs from the render plan at {dpi} dpi")]
     PlateScale { page: usize, dpi: NonZero<u32> },
+
     #[error("document is encrypted, and the signer appends its signature dictionary unencrypted")]
     Encrypted,
     #[error("changing encryption requires a full rewrite")]
     IncrementalEncryption,
     #[error("the requested form changes would invalidate {0} signatures")]
     Signed(NonZero<usize>),
+
     #[error("{level} validator refused the claim{}", fmt::from_fn(|formatter| errors.iter().try_for_each(|error| write!(formatter, "\n{error}"))))]
     Nonconforming { level: PdfXLevel, errors: Vec<XComplianceError> },
     #[error("refused{}", fmt::from_fn(|formatter| .0.iter().try_for_each(|(subject, error)| write!(formatter, "\n{subject}: {}", Report::new(error)))))]
@@ -241,6 +258,8 @@ pub struct PageError {
     pub index: usize,
     pub source: PdfError,
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 impl From<PageError> for (Subject, PdfError) {
     fn from(value: PageError) -> Self { (Subject::Page(value.index), value.source) }

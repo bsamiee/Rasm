@@ -6,7 +6,7 @@ internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 public import Rendering
 internal import ShadingLayout
-public import SwiftUI
+internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -14,7 +14,7 @@ public import SwiftUI
     public var groups: [RegionGroup]
 
     public var drivers: EffectDriver { groups.reduce([]) { held, group in held.union(group.drivers) } }
-    public var authoredColors: Set<Color> { groups.reduce([]) { held, group in held.union(group.authoredColors) } }
+    public var authoredColors: [EffectColor] { groups.flatMap(\.authoredColors) }
     public var withoutTransparency: Self { Self(groups: groups.enumerated().map { index, group in group.solid(over: groups.prefix(index).contains { below in below.covers(group) }) }) }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
@@ -129,9 +129,10 @@ internal struct SheetRows: Sendable {
 
     @unsafe private func placed(at index: Int, drawing layer: UnsafePointer<effect_layer>) -> effect_layer_placed {
         let (group, frame) = (groups[index], groups[index].frame.offsetBy(dx: corner.width, dy: corner.height))
+        let backing = group.style.surface?.backing ?? LayerBacking()
         return unsafe effect_layer_placed(
             rectangle: SIMD4(Float(frame.minX), Float(frame.minY), Float(frame.width), Float(frame.height)), layer: layer, opening: openings[index], opacity: Float(min(max(group.opacity, 0), 1)),
-            picture: number(of: group.picture?.texture), beside: number(of: group.distances))
+            picture: number(of: group.picture?.texture), beside: number(of: group.distances), across: backing.across, down: backing.down)
     }
 
     @unsafe private func body(at index: Int, corners: UnsafePointer<field_section_corner>?) -> effect_layer_body {

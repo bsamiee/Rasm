@@ -271,6 +271,22 @@ TEST_CASE_METHOD(shading::Probes, "A cut thinner than a pixel takes away its own
     CHECK_THAT(double(actual[2][2]), WithinAbs(1.0, 1e-4));
 }
 
+TEST_CASE_METHOD(shading::Probes, "A limb traced into a picture covers its share of a pixel, near and far, and leaves the rest of the plate it is cut from", "[gpu][shading][fields]") {
+    constexpr float limb = 3.0F;
+    const std::array steps{
+        primitive(metal_distance_field_code_box, {0.4F, 0.4F, 0, 0}), primitive(metal_distance_field_code_picture, {0.5F, 0.5F, 0, 0}), primitive(metal_distance_field_code_difference)
+    };
+    constexpr std::array<std::array<float, 2>, 8> rows{{{0.25F, 1}, {0.25F, 6}, {0.25F, 12}, {0.25F, 24}, {4, 1}, {4, 6}, {4, 12}, {4, 24}}};
+    const auto actual = probe<std::array<float, 2>>("traced_probe", rows.size(), steps, rows, std::array{limb});
+    std::ranges::for_each(std::views::zip(rows, actual), [](const auto& entry) static {
+        const auto& [row, got] = entry;
+        const auto [place, pixel] = row;
+        const float share = std::max(std::min(place + pixel / 2, limb / 2) - std::max(place - pixel / 2, -limb / 2), 0.0F) / pixel;
+        CAPTURE(place, pixel);
+        CHECK_THAT(got, Catch::Matchers::RangeEquals(std::array{share, 1.0F - share}, test::Tolerance{0.05}));
+    });
+}
+
 TEST_CASE_METHOD(shading::Probes, "A figure smaller than a pixel lays down its own area of ink", "[gpu][shading][fields]") {
     constexpr int side = 48;
     constexpr float step = 0.0625F;

@@ -7,8 +7,8 @@ public struct TensorSlice: Sendable {
     public let plane: MTLTensorPlaneType
     public let origin: MTLTensorExtents
     public let extent: MTLTensorExtents
-    fileprivate let type: MTLTensorDataType
-    fileprivate let count: Int
+    let type: MTLTensorDataType
+    let count: Int
 
     public init(_ tensor: any MTLTensor, origin: MTLTensorExtents, extent: MTLTensorExtents, plane: MTLTensorPlaneType = .data) throws(RenderingError) {
         let shape = tensor.dimensions.extents
@@ -46,22 +46,6 @@ public struct TensorSlice: Sendable {
             self.type = type
             self.count = count
         default: throw .unmet(.region)
-        }
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension PassGraph {
-    public mutating func copy(from source: TensorSlice, to target: TensorSlice) throws(RenderingError) {
-        let device = commandQueue.device
-        try RenderingError.require(source.tensor.device === device && target.tensor.device === device, .sameDevice)
-        try RenderingError.require(source.type == target.type && source.count == target.count, .parameters)
-        let usages = [PassResourceUsage(resource: source.tensor, access: .read(stages: .blit)), PassResourceUsage(resource: target.tensor, access: .write(stages: .blit))]
-        try computePass(label: "Tensor copy", usages: usages) { scope in
-            scope.encoder.copy(
-                sourceTensor: source.tensor, sourceOrigin: source.origin, sourceDimensions: source.extent, sourcePlane: source.plane, destinationTensor: target.tensor,
-                destinationOrigin: target.origin, destinationDimensions: target.extent, destinationPlane: target.plane)
         }
     }
 }

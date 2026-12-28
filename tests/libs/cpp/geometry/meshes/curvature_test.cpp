@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <numbers>
 #include <ranges>
+#include <span>
 #include <vector>
 
 #include "geometry/meshes/curvature.h"
@@ -28,7 +29,8 @@ auto curvature_at(const Solid& solid, packed_float3 point, float radius, packed_
     const auto stage = required(staged(std::array{solid}));
     const auto site = site_near(*stage.scene, point);
     packed_float2 found{};
-    REQUIRE(mesh_curvature_measure(stage.scene.get(), &site, 1UZ, &radius, 1UZ, mesh_space_scene, &found, direction) == mesh_status_done);
+    const auto places = listed(*stage.scene, std::span{&site, 1UZ});
+    REQUIRE(mesh_curvature_measure(&places, &radius, 1UZ, 0.01F, mesh_space_scene, nullptr, nullptr, &found, direction) == mesh_status_done);
     return found;
 }
 

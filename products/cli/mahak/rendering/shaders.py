@@ -20,7 +20,7 @@ import msgspec
 
 from rasm.mahak.rendering.drawings import Drawing
 from rasm.mahak.rendering.workers import refusal
-from rasm.mahak.subjects.captures import Provenance, Route
+from rasm.mahak.subjects.sources import Provenance, Route
 from rasm.mahak.subjects.surfaces import Design
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.hashes import content_hash
@@ -50,7 +50,7 @@ class Finished(msgspec.Struct, frozen=True):
 
 
 class _Shipped(msgspec.Struct, frozen=True):
-    chains: Mapping[str, object]
+    chains: Mapping[str, object] = {}
 
 
 class Shaders(msgspec.Struct, frozen=True, kw_only=True, dict=True):
@@ -88,7 +88,7 @@ class Shaders(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def finished(self) -> Mapping[str, Finished]:
         """Finished materials the library ships by name."""
-        documents = (msgspec.json.decode(file.read_bytes(), type=_Shipped) for file in sorted(self.materials.rglob("chains.json")))
+        documents = (msgspec.json.decode(file.read_bytes(), type=_Shipped) for file in sorted(self.materials.rglob("*.json")))
         return {name: held for document in documents for name, held in Finished.named(document.chains).items()}
 
     @cached_property
@@ -179,11 +179,16 @@ def designed(design: Design, source: Shaders, subject: str, /) -> Outcome[Drawin
             if unstated:
                 return Error(Fault.of(Reason.OUTSIDE, "a design drawn on a processor", f"a control that follows a field, or a picture, in {', '.join(unstated)}", member="stages and chains alone"))
             presets.write_text(re.sub(r"^#(?:ifndef __METAL_VERSION__|endif)\n", "", constants, flags=re.MULTILINE))
-            return source.run("bash", source.folder / EMULATION / "lower.sh", own / "plate.ii", own / "plate.cpp", "-I.", f"-I{own}", "-P")
+            return source.run("bash", source.folder / EMULATION / "lower.sh", own / "plate.ii", own / "plate.cpp", "-I.", f"-I{own}")
 
         def drawing(_: bytes, channels: bytes, /) -> Drawing:
             emulation = {str(EMULATION / file.name): file.read_bytes() for file in sorted((source.folder / EMULATION).iterdir()) if file.suffix in {".sh", ".sed", ".rsp", ".cpp", ".h", ".hpp"}}
-            files = {**emulation, "plate.ii": own.joinpath("plate.ii").read_bytes(), "channels.json": channels, "build.sh": (HERE / "draw.sh").read_bytes()}
+            files = {
+                **emulation,
+                "plate.ii": re.sub(rf"{re.escape(str(source.folder))}/|{re.escape(own.name)}/".encode(), b"", own.joinpath("plate.ii").read_bytes()),
+                "channels.json": channels,
+                "build.sh": (HERE / "draw.sh").read_bytes(),
+            }
             name = content_hash(Drawing, files).hex()
             provenance = Provenance(route=Route.CPU, producer="plate.cpp", revision=source.revision or name, specimen=subject, input=msgspec.json.encode(design.document).decode())
             return Drawing(name=name, provenance=provenance, files=files)

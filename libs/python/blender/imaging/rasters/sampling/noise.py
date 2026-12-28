@@ -9,15 +9,13 @@ from typing import Annotated, Final
 import msgspec
 import numpy
 from numpy.typing import NDArray
-import OpenImageIO
 from scipy import fft, ndimage
 from scipy.special import ndtri
 from scipy.stats import rankdata
 
 from rasm.rasters.arithmetic import ARRAYS, gaussian
-from rasm.rasters.files.buffers import by_rows, Depth, native_blue_noise, pixels
+from rasm.rasters.files.buffers import by_rows, native_blue_noise
 from rasm.rasters.frames import Raster
-from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative, Positive
 from rasm.records.hashes import content_hash, ContentHash
 
@@ -176,11 +174,6 @@ def gaussian_tile(generator: numpy.random.Generator, side: int, channels: int, d
     return standardized(numpy.moveaxis(numpy.fft.irfft2(ndimage.fourier_gaussian(numpy.fft.rfft2(draw), sigma=(0.0, deviation, deviation), n=side), s=(side, side)), 0, -1))
 
 
-def ranks(image: OpenImageIO.ImageBuf) -> Outcome[NDArray[numpy.float32]]:
-    """Returns the first channel of a provider rank image (`ImageBufAlgo.bluenoise_image`) as centered unit ranks with rows bottom first."""
-    return pixels(image, Depth.UINT16).map(lambda codes: (codes[::-1, :, :1].astype(numpy.float32) + 0.5) / float(codes[..., :1].size))
-
-
 # --- [STATISTICS]
 
 
@@ -209,4 +202,4 @@ def correlated(plane: NDArray[numpy.float32]) -> NDArray[numpy.float64]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["SEED_BOUND", "Seed", "Specks", "Stripes", "blue_noise_tile", "correlated", "gaussian_tile", "normal_scores", "ranks", "rng", "stream", "uniforms"]
+__all__ = ["SEED_BOUND", "Seed", "Specks", "Stripes", "blue_noise_tile", "correlated", "gaussian_tile", "normal_scores", "rng", "stream", "uniforms"]

@@ -1,115 +1,79 @@
-"""OCIO configuration authoring: CLF table extraction, inactive families, view retention, archives, and atomic installs."""
+"""OpenColorIO configurations merged, archived and installed with their tables as files of their own."""
 
 import pathlib
+from typing import Final
 
 import numpy
+from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.rasters.color.authoring import ConfigBuild
+from rasm.rasters.color.processors import WorkingSpace
 from rasm.testing.outcomes import settled
 
-# --- [FIXTURES] -------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
+
+PROBES: Final = numpy.array([[0.25, 0.5, 0.75]], dtype=numpy.float32)
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _lut_view(name: str, gamma: float) -> PyOpenColorIO.ViewTransform:
+def _gamma_view(name: str, gamma: float, /) -> PyOpenColorIO.ViewTransform:
     table = PyOpenColorIO.Lut3DTransform(gridSize=5)
     table.setData(numpy.power(table.getData(), gamma))
     return PyOpenColorIO.ViewTransform(PyOpenColorIO.REFERENCE_SPACE_SCENE, name=name, fromReference=PyOpenColorIO.GroupTransform([table]))
 
 
-def _view_stage(config: PyOpenColorIO.Config, name: str, /) -> PyOpenColorIO.Transform:
-    """The transform a view the config holds runs from its reference space."""
+def _formed(config: PyOpenColorIO.Config, name: str, /) -> NDArray[numpy.float32]:
+    """Sends the probes through a view the config holds."""
     view = config.getViewTransform(name)
     assert view is not None
     stage = view.getTransform(PyOpenColorIO.VIEWTRANSFORM_DIR_FROM_REFERENCE)
     assert stage is not None
-    return stage
+    formed = PROBES.copy()
+    config.getProcessor(stage).getDefaultCPUProcessor().applyRGB(formed)
+    return formed
 
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
-def test_staged_extracts_inline_luts_to_clf_filters_inactive_families_and_evaluates_identically(ocio_config: PyOpenColorIO.Config, tmp_path: pathlib.Path) -> None:
-    """Staged configs move inline LUTs into CLF FileTransforms, deactivate requested families, and preserve math."""
-    view = _lut_view("CustomGamma", 0.85)
-    look = PyOpenColorIO.Look(name="WarmLook", processSpace="ACEScg", transform=PyOpenColorIO.MatrixTransform.Scale([1.1, 1.0, 0.9, 1.0]))
-    build = ConfigBuild(view_transforms=(view,), looks=(look,), inactive=frozenset({"Utility"}))
+def test_installing_again_keeps_the_views_added_before(ocio_config: PyOpenColorIO.Config, tmp_path: pathlib.Path) -> None:
+    """An installation replaces the folder, so an earlier view comes along with its table, and gives way to a new one of its name."""
+    folder = tmp_path / "color"
+    folder.mkdir()
+    earlier = ConfigBuild(view_transforms=(_gamma_view("Legacy", 0.7), _gamma_view("Shared", 0.6)))
+    prior = PyOpenColorIO.Config.CreateFromFile(str(settled(earlier.installed(ocio_config, folder))))
 
-    stage = tmp_path / "stage"
-    stage.mkdir()
-    merged = settled(build.staged(ocio_config, stage))
-    assert (merged.getMajorVersion(), merged.getMinorVersion()) == (2, 5)
-
-    assert "WarmLook" in merged.getLookNames()
-    utility_spaces = tuple(s.getName() for s in merged.getColorSpaces(PyOpenColorIO.SEARCH_REFERENCE_SPACE_ALL, PyOpenColorIO.COLORSPACE_ALL) if s.getFamily() == "Utility")
-    assert utility_spaces
-    assert all(map(merged.isInactiveColorSpace, utility_spaces))
-
-    probes = numpy.array([[0.25, 0.5, 0.75], [0.75, 0.25, 0.0]], dtype=numpy.float32)
-    direct = numpy.power(probes, 0.85)
-    assert len(tuple(stage.glob("*.clf"))) == 1
-    staged_out = probes.copy()
-    merged.getProcessor(_view_stage(merged, "CustomGamma")).getDefaultCPUProcessor().applyRGB(staged_out)
-    numpy.testing.assert_allclose(staged_out, direct, atol=1e-4)
+    build = settled(ConfigBuild(view_transforms=(_gamma_view("Shared", 0.9), _gamma_view("Fresh", 0.8))).keeping(ocio_config, prior))
+    config = PyOpenColorIO.Config.CreateFromFile(str(settled(build.installed(ocio_config, folder))))
+    assert len(tuple(folder.glob("*.clf"))) == 3
+    for name, gamma in (("Legacy", 0.7), ("Shared", 0.9), ("Fresh", 0.8)):
+        numpy.testing.assert_allclose(_formed(config, name), PROBES**gamma, atol=1e-4, err_msg=name)
 
 
-def test_keeping_retains_prior_custom_views_without_overwriting_new_ones(ocio_config: PyOpenColorIO.Config, tmp_path: pathlib.Path) -> None:
-    """Retaining prior custom views resolves them inline in order while letting self override matching names."""
-    prior_stage = tmp_path / "prior"
-    prior_stage.mkdir()
-    prior_build = ConfigBuild(view_transforms=(_lut_view("LegacyView", 0.7), _lut_view("SharedView", 0.6)))
-    prior = settled(prior_build.staged(ocio_config, prior_stage))
+def test_an_archive_and_a_folder_open_as_the_config_they_were_built_from(ocio_config: PyOpenColorIO.Config, tmp_path: pathlib.Path) -> None:
+    """Both hold the views, hidden families and interop IDs of the base, and the spaces of another config."""
+    other = PyOpenColorIO.Config()
+    other.setVersion(2, 0)
+    other.addColorSpace(PyOpenColorIO.ColorSpace(PyOpenColorIO.REFERENCE_SPACE_SCENE, name="lin_rec709_scene"))
+    other.addColorSpace(PyOpenColorIO.ColorSpace(PyOpenColorIO.REFERENCE_SPACE_SCENE, name="Scaled", toReference=PyOpenColorIO.MatrixTransform.Scale([2.0, 0.5, 1.25, 1.0])))
+    other.setRole(PyOpenColorIO.ROLE_REFERENCE, "lin_rec709_scene")
+    source = tmp_path / "other" / "extra.ocio"
+    source.parent.mkdir()
+    source.write_text(other.serialize(), encoding="utf-8")
 
-    replacement = _lut_view("SharedView", 0.9)
-    added = _lut_view("FreshView", 0.8)
-    kept_build = settled(ConfigBuild(view_transforms=(replacement, added)).keeping(ocio_config, prior))
-    assert tuple(vt.getName() for vt in kept_build.view_transforms) == ("LegacyView", "SharedView", "FreshView")
-
-    next_stage = tmp_path / "next"
-    next_stage.mkdir()
-    merged = settled(kept_build.staged(ocio_config, next_stage))
-    assert len(tuple(next_stage.glob("*.clf"))) == 3
-    probes = numpy.array([[0.25, 0.5, 0.75]], dtype=numpy.float32)
-    cases = (("LegacyView", 0.7), ("SharedView", 0.9), ("FreshView", 0.8))
-    for name, gamma in cases:
-        transformed = probes.copy()
-        merged.getProcessor(_view_stage(merged, name)).getDefaultCPUProcessor().applyRGB(transformed)
-        numpy.testing.assert_allclose(transformed, numpy.power(probes, gamma), atol=1e-4, err_msg=name)
-
-
-def test_absorbed_archived_and_installed_produce_reopenable_configs(ocio_config: PyOpenColorIO.Config, tmp_path: pathlib.Path) -> None:
-    """Source configs absorb cleanly; .ocioz archives and atomic folder installs reopen and evaluate identically."""
-    src_cfg = PyOpenColorIO.Config()
-    src_cfg.setVersion(2, 0)
-    ref = PyOpenColorIO.ColorSpace(PyOpenColorIO.REFERENCE_SPACE_SCENE, name="lin_rec709_scene")
-    extra = PyOpenColorIO.ColorSpace(PyOpenColorIO.REFERENCE_SPACE_SCENE, name="ScaledRec709", toReference=PyOpenColorIO.MatrixTransform.Scale([2.0, 0.5, 1.25, 1.0]))
-    src_cfg.addColorSpace(ref)
-    src_cfg.addColorSpace(extra)
-    src_cfg.setRole(PyOpenColorIO.ROLE_REFERENCE, "lin_rec709_scene")
-    source_dir = tmp_path / "source"
-    source_dir.mkdir()
-    src_file = source_dir / "extra.ocio"
-    src_file.write_text(src_cfg.serialize(), encoding="utf-8")
-
-    build = ConfigBuild(view_transforms=(_lut_view("PackView", 0.8),), sources=(src_file,))
-    archive_path = tmp_path / "pack.ocioz"
-    assert settled(build.archived(ocio_config, archive_path)) == archive_path
-    from_archive = PyOpenColorIO.Config.CreateFromFile(str(archive_path))
-
-    install_dir = tmp_path / "installed"
-    install_dir.mkdir()
-    stale = install_dir / "stale.txt"
-    stale.write_text("remove me", encoding="utf-8")
-    installed_ocio = settled(build.installed(ocio_config, install_dir))
-    assert installed_ocio == install_dir / "config.ocio"
-    assert not stale.exists()
-    from_disk = PyOpenColorIO.Config.CreateFromFile(str(installed_ocio))
-
-    probes = numpy.array([[0.25, 0.5, 0.75]], dtype=numpy.float32)
-    for config in (from_archive, from_disk):
-        transferred = probes.copy()
-        config.getProcessor("ScaledRec709", "lin_rec709_scene").getDefaultCPUProcessor().applyRGB(transferred)
-        numpy.testing.assert_allclose(transferred, probes * [2.0, 0.5, 1.25], atol=1e-5)
-        transformed = probes.copy()
-        config.getProcessor(_view_stage(config, "PackView")).getDefaultCPUProcessor().applyRGB(transformed)
-        numpy.testing.assert_allclose(transformed, numpy.power(probes, 0.8), atol=1e-5)
+    build = ConfigBuild(view_transforms=(_gamma_view("Pack", 0.8),), inactive=frozenset({"Utility"}), sources=(source,))
+    folder = tmp_path / "installed"
+    folder.mkdir()
+    for path in (settled(build.archived(ocio_config, tmp_path / "pack.ocioz")), settled(build.installed(ocio_config, folder))):
+        config = PyOpenColorIO.Config.CreateFromFile(str(path))
+        numpy.testing.assert_allclose(_formed(config, "Pack"), PROBES**0.8, atol=1e-5)
+        scaled = PROBES.copy()
+        config.getProcessor("Scaled", "lin_rec709_scene").getDefaultCPUProcessor().applyRGB(scaled)
+        numpy.testing.assert_allclose(scaled, PROBES * [2.0, 0.5, 1.25], atol=1e-5)
+        spaces = config.getColorSpaces(PyOpenColorIO.SEARCH_REFERENCE_SPACE_ALL, PyOpenColorIO.COLORSPACE_ALL)
+        hidden = [space.getName() for space in spaces if space.getFamily() == "Utility"]
+        assert hidden
+        assert all(map(config.isInactiveColorSpace, hidden))
+        assert settled(WorkingSpace(name="none", interop_id="lin_ap1_scene").space_name(config)) == "ACEScg"

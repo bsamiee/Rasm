@@ -10,13 +10,20 @@ use crate::{Document, PdfError};
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const METADATA: &[u8] = b"GTS_Metadata";
-const GROUP: &[u8] = b"GTS_ProcStepsGroup";
-const KIND: &[u8] = b"GTS_ProcStepsType";
 const COLORANT: &[u8] = b"GTS_ProcStepsColorant";
 const DEFAULT: &[u8] = b"Default";
+const GROUP: &[u8] = b"GTS_ProcStepsGroup";
+const KIND: &[u8] = b"GTS_ProcStepsType";
+const METADATA: &[u8] = b"GTS_Metadata";
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Layer {
+    pub id: ObjectId,
+    pub group: Group,
+    pub step: Step,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, strum::AsRefStr)]
 pub enum Step {
@@ -121,19 +128,31 @@ impl TryFrom<&[u8]> for Colorant {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Layer {
-    pub id: ObjectId,
-    pub group: Group,
-    pub step: Step,
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [LAYER_SELECTION]
 
 pub fn layers(document: &Document) -> Result<Vec<Layer>, PdfError> {
     let structure = document.structure()?;
     layers::entries(structure)?.into_iter().filter_map(|(id, group)| Step::read(structure, id).map(|step| step.map(|step| Layer { id, group, step })).transpose()).collect()
 }
+
+pub fn for_colorant(layers: &[Layer], colorant: impl AsRef<[u8]>) -> impl Iterator<Item = &Layer> {
+    let named = layers
+        .iter()
+        .filter_map(|layer| {
+            let (group, kind, ink) = layer.step.names();
+            ink.filter(|&ink| ink != DEFAULT && ink == colorant.as_ref()).map(|_| (group, kind))
+        })
+        .collect::<HashSet<_>>();
+    layers.iter().filter(move |layer| match layer.step.names() {
+        (_, _, None) => true,
+        (group, kind, Some(DEFAULT)) => !named.contains(&(group, kind)),
+        (_, _, Some(ink)) => colorant.as_ref() == ink,
+    })
+}
+
+// --- [STEP_ASSIGNMENT]
 
 pub fn set(document: &Document, changes: impl IntoIterator<Item = (ObjectId, Option<Step>)>) -> Result<Document, PdfError> {
     let changes = changes.into_iter().collect::<BTreeMap<_, _>>();
@@ -169,19 +188,4 @@ fn edit(structure: &lopdf::Document, delta: &mut lopdf::Document, id: ObjectId, 
         delta.set_object(actual.unwrap_or(id), layer);
     });
     Ok(())
-}
-
-pub fn for_colorant(layers: &[Layer], colorant: impl AsRef<[u8]>) -> impl Iterator<Item = &Layer> {
-    let named = layers
-        .iter()
-        .filter_map(|layer| {
-            let (group, kind, ink) = layer.step.names();
-            ink.filter(|&ink| ink != DEFAULT && ink == colorant.as_ref()).map(|_| (group, kind))
-        })
-        .collect::<HashSet<_>>();
-    layers.iter().filter(move |layer| match layer.step.names() {
-        (_, _, None) => true,
-        (group, kind, Some(DEFAULT)) => !named.contains(&(group, kind)),
-        (_, _, Some(ink)) => colorant.as_ref() == ink,
-    })
 }

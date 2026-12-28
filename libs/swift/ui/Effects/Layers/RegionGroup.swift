@@ -2,6 +2,7 @@ public import CoreGraphics
 internal import EffectsLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
+internal import Rendering
 internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -40,13 +41,24 @@ extension RegionGroup {
             && left.distances === right.distances
     }
 
+    public func holding(_ groups: [RegionGroup]) -> Self {
+        var holder = self
+        holder.picture = .sheet(
+            groups.map { group in
+                var held = group
+                held.frame = group.frame.offsetBy(dx: -frame.minX, dy: -frame.minY)
+                return held
+            })
+        return holder
+    }
+
     public func spread(in context: EffectContext = .idle) -> CGFloat { isDrawable ? unsafe CGFloat(body.lowered(in: EffectFrame(bounds: frame, context: context)).spread) : 0 }
 
     internal func covers(_ other: Self) -> Bool { frame == other.frame && outline == other.outline && style.styles.contains(where: \.fillsRegion) }
 
     internal func solid(over covered: Bool) -> Self {
         var group = self
-        group.style.surface = covered && body.degradesOnReduceTransparency ? nil : body.withoutTransparency.surface
+        group.style.surface = (covered || picture != nil) && body.degradesOnReduceTransparency ? nil : body.withoutTransparency.surface
         group.style.styles = (style.styles.contains(where: \.fillsRegion) ? [.fill()] : []) + style.styles.map(\.solid)
         group.picture = picture?.withoutTransparency
         return group
@@ -56,7 +68,7 @@ extension RegionGroup {
 
     internal var drivers: EffectDriver { body.drivers.union(picture?.drivers ?? []) }
 
-    internal var authoredColors: Set<Color> { body.authoredColors.union(picture?.authoredColors ?? []) }
+    internal var authoredColors: [EffectColor] { body.authoredColors + (picture?.authoredColors ?? []) }
 
     internal func hole(in context: EffectContext) -> CGRect {
         let inset = unsafe CGFloat(opening(around: body.lowered(in: EffectFrame(bounds: frame, context: context)).edge.regions))

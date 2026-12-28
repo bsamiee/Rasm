@@ -132,7 +132,7 @@ private let visibilityPasses: [NamedPass] = {
         NamedPass(name: "shadowed", tags: ["steps": "\(shadow.contact.steps)"], answer: holding(red: 0.05...0.9999)) { [shadow] view, target, graph throws(RenderingError) in
             var record = shadow
             record.seed = view.sequence
-            try graph.encode(view.surface.shadowed(record, toward: SIMD3(0.4, 0.7, 0.5), into: target))
+            try graph.encode(view.surface.shadowed(by: SurfaceShadow(toward: SIMD3(0.4, 0.7, 0.5), record: record), into: target))
         },
         NamedPass(
             name: "relieved",
@@ -160,14 +160,14 @@ private let visibilityPasses: [NamedPass] = {
             NamedPass(name: "mirrored", tags: ["steps": "\(steps)"], answer: drawing(on: 0.21...0.23)) { view, target, graph throws(RenderingError) in
                 var reflection = viewport_reflection.ground
                 (reflection.steps, reflection.reflectance, reflection.tolerance) = (Float(steps), 0.75, 0.35)
-                try graph.encode(view.floored.mirrored(reflection, on: ground, over: view.shade, into: target))
+                try graph.encode(view.floored.mirrored(SurfaceReflection(plane: ground, record: reflection), over: view.shade, into: target))
             }
         }
 }()
 
 private func measured(_ name: String, _ measure: SurfaceMeasure, _ range: ClosedRange<Float>, period: Float = 0) -> NamedPass {
     NamedPass(name: "measured", tags: ["measure": name], answer: drawing(on: 0.5...1)) { view, target, graph throws(RenderingError) in
-        var scale = ColorScale(range, colors: try defaultVisualizationRamp().stops)
+        var scale = ColorScale(range, colors: visualizationColors)
         (scale.scale, scale.opacity) = (scale.scale.banded(into: 12), 0.9)
         scale.scale.period = period
         try view.surface.encode(.measured(measure, scale), into: target, graph: &graph)
@@ -179,11 +179,11 @@ private let stylePasses: [NamedPass] =
         NamedPass(
             name: "inked", tags: ["style": "hatch"], answer: inked(sharp: 0.3) { darkness in 1 - (1 - 0.86 * simd_smoothstep(0, 1, darkness)) * (1 - 0.86 * simd_smoothstep(0.45, 0.65, darkness)) }
         ) { view, target, graph throws(RenderingError) in
-            let rows = SurfaceMarks.Row.hatch(angle: 0.5, wander: 0.2, width: 0.86, crossingFrom: 0.45, over: 0.2, ink: SIMD4(0.1, 0.1, 0.12, 1))
+            let rows = SurfaceMarks.Row.hatch(angle: .radians(0.5), wander: 0.2, width: 0.86, crossingFrom: 0.45, over: 0.2, ink: SIMD4(0.1, 0.1, 0.12, 1))
             try graph.encode(view.surface.inked(SurfaceMarks(rows), toned: view.shade, into: target, graph: &graph))
         },
         NamedPass(name: "inked", tags: ["style": "dots"], answer: inked(sharp: 0.15) { darkness in .pi / 4 * simd_smoothstep(0, 1, darkness) }) { view, target, graph throws(RenderingError) in
-            let rows = SurfaceMarks.Row.dots(angle: 0.5, diameter: 1, ink: SIMD4(0.1, 0.1, 0.12, 1))
+            let rows = SurfaceMarks.Row.dots(angle: .radians(0.5), diameter: 1, ink: SIMD4(0.1, 0.1, 0.12, 1))
             try graph.encode(view.surface.inked(SurfaceMarks(rows), toned: view.shade, into: target, graph: &graph))
         },
         NamedPass(
@@ -240,7 +240,7 @@ private let stylePasses: [NamedPass] =
     ]
     + [false, true].map { isLabeled in
         NamedPass(name: "contoured", tags: ["labels": isLabeled ? "on" : "off"], answer: drawing(on: 0.01...1)) { view, target, graph throws(RenderingError) in
-            let contours = ColorScale(0...1, colors: try defaultVisualizationRamp().stops).contoured(every: 0.08)
+            let contours = ColorScale(0...1, colors: visualizationColors).contoured(every: 0.08)
             try graph.encode(contours.pass(view.scalar, around: isLabeled ? view.labels : nil, into: target))
         }
     }
@@ -316,7 +316,7 @@ private func registerDaylight() {
             let (surface, rays) = try await exposedScene(resolution)
             let (light, output) = (try resolution.output(measure), try resolution.output())
             let totals = try [resolution.output(measure), resolution.output(measure)]
-            let colors = ColorScale(0...sunHours, colors: try defaultVisualizationRamp().stops)
+            let colors = ColorScale(0...sunHours, colors: visualizationColors)
             let days = [SIMD3(0.5, 0.4, 0.7), SIMD3(-0.5, 0.4, 0.7)].map { start in exposure(.suns(sunPath(from: start, samples: samples)), .received, falloff: 1) }
             return Workload { step, _, graph throws(RenderingError) in
                 let day = days[cycling: step]
@@ -408,7 +408,7 @@ private func registerGeometry() {
             let cloud = try makeSplats(count: row.count, degree: row.degree, device: output.device)
             let (cameras, _, depth) = try await resolution.geometry(on: output.device)
             return Workload(into: output) { step, graph throws(RenderingError) in
-                let passes = try SurfacePicture(points: .depths(depth), camera: cameras[cycling: step]).splatted(cloud, into: output, graph: &graph)
+                let passes = try SurfacePicture(points: .depths(depth), camera: cameras[cycling: step]).splatted(ModelCloud(cloud), into: output, graph: &graph)
                 try graph.encode(passes, label: "Viewport.Splats")
             } answer: { _, picture in
                 [picture.drawn(on: 0.02...1)]
@@ -420,7 +420,7 @@ private func registerGeometry() {
 private func registerRelief() {
     registerMetalWorkload("SurfaceTerrain.surface", tags: ["shade": "hill", "lights": "\(terrainLights.count)"]) { resolution async throws(RenderingError) in
         let output = try resolution.output()
-        let colors = ColorScale(0...(.pi / 2), colors: try defaultVisualizationRamp().stops)
+        let colors = ColorScale(0...(.pi / 2), colors: visualizationColors)
         let terrains = try resolution.textures(on: output.device, scalarR16Texture)
         let level = try levelPlane()
         return Workload(into: output) { step, graph throws(RenderingError) in
@@ -437,7 +437,7 @@ private func registerRelief() {
             let positions = try resolution.textures(on: output.device, worldPositionTexture)
             let normals = try resolution.textures(on: output.device, worldNormalTexture)
             let tile = try naturalTexture(device: output.device, width: 256, height: 256, frame: 0)
-            let texture = SurfaceTexture(tile, version: UInt64(workloadSeed), map: map, tile: 0.5, turn: .pi / 12, shifting: 0.8)
+            let texture = SurfaceTexture(tile, version: UInt64(workloadSeed), map: map, tile: 0.5, turn: .radians(.pi / 12), shifting: 0.8)
             let camera = try defaultViewportCamera(width: resolution.width, height: resolution.height)
             return Workload(into: output) { step, graph throws(RenderingError) in
                 let surface = SurfacePicture(points: .positions(positions[cycling: step]), normals: normals[cycling: step], camera: camera)
@@ -447,29 +447,6 @@ private func registerRelief() {
                 case .color, .opaque: [Claim("light against the picture's", picture.light / (try Picture(tile).light), in: 0.75...1.25)]
                 case .normal, .signed_normal: [Claim("light of the relief", picture.light, in: 0.35...1), Claim("detail of the relief", picture.detail, in: 1e-3...1)]
                 }
-            }
-        }
-    }
-
-    [64, 512].forEach { curveCount in
-        registerMetalWorkload("CurveTubeScene.encode", tags: ["curves": "\(curveCount)"]) { resolution async throws(RenderingError) in
-            let renderer = try Renderer.shared
-            let output = try resolution.output()
-            var lcg = DeterministicLCG(seed: workloadSeed ^ 0x7700 ^ UInt32(curveCount))
-            let curves = (0..<curveCount).map { _ -> CubicTube in
-                let start = SIMD4<Float>(lcg.nextSigned() * 2, lcg.nextSigned() * 1.2, -3.5 - lcg.nextUnit() * 2, 0.04)
-                let end = start + SIMD4(lcg.nextSigned() * 0.8, lcg.nextSigned() * 0.8, lcg.nextSigned() * 0.4, 0)
-                let firstHandle = simd_mix(start, end, SIMD4(repeating: 0.33)) + SIMD4(0, 0.25, 0, 0.01)
-                let secondHandle = simd_mix(start, end, SIMD4(repeating: 0.66)) + SIMD4(0, -0.25, 0, -0.01)
-                return CubicTube(start: start, startHandle: firstHandle, endHandle: secondHandle, end: end, color: SIMD4(0.3 + 0.6 * lcg.nextUnit(), 0.5, 0.8, 1))
-            }
-            let scene = try await CurveTubeScene.build(curves, using: renderer)
-            let origins = try resolution.textures(on: output.device, rayOrigins)
-            let directions = try rayDirections(device: output.device, width: resolution.width, height: resolution.height)
-            return Workload(into: output) { step, graph throws(RenderingError) in
-                try scene.encode(origins: origins[cycling: step], directions: directions, destination: output, distances: 0.05...25, light: simd_normalize(SIMD3(0.5, 0.7, 0.5)), into: &graph)
-            } answer: { _, picture in
-                [picture.drawn(on: 2e-3...0.9)]
             }
         }
     }

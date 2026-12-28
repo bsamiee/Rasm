@@ -74,6 +74,7 @@ extension Warp {
         public var tremble: Float = 0.25
         public var coupling: Float = 0.5
         public var roughness: Float = 0.5
+        public var lacunarity: Float = 2
         public var octaves: UInt32 = 3
         public var seed: UInt32 = 0
         public var share: Varying = 1
@@ -83,7 +84,7 @@ extension Warp {
         public func maps(in frame: EffectFrame) -> [WarpMap] {
             let record = Warp_shake(
                 amplitude: travel, rotation: Float(turn.radians), zoom: zoom, sway: sway, tremor: tremor, tremble: min(max(0, tremble), 1), coupling: min(max(0, coupling), 1),
-                roughness: min(max(0, roughness), 1), octaves: max(1, octaves), seed: seed)
+                roughness: min(max(0, roughness), 1), lacunarity: min(max(1, lacunarity), 8), octaves: max(1, octaves), seed: seed)
             return [WarpMap(Warp_homography(map: .init(), matrix: warp_shake_at(record, frame.context.time, frame.bounds.size.extent)))]
         }
     }

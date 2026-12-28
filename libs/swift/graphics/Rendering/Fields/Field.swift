@@ -3,7 +3,7 @@ internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public protocol FieldRecord: BitwiseCopyable {}
+public protocol FieldRecord: BitwiseCopyable, Editable {}
 
 public protocol FieldDesign: Hashable, Sendable { func field(over extent: SIMD2<Float>) -> Field }
 
@@ -39,6 +39,8 @@ public struct Field: Hashable, Sendable {
     package var record: AuthoredRecord { node.record }
 
     package func record(over extent: SIMD2<Float>) -> AuthoredRecord { node.design?.field(over: extent).record(over: extent) ?? node.record }
+
+    public var refusals: [RenderingError.Refusal] { record.refusals }
 
     public var isMoving: Bool {
         node.moves.withLock { known in
@@ -93,9 +95,25 @@ extension Field {
             .picture(picture, at: \.picture))
     }
 
-    public static func shape(_ figures: [field_figure], at place: field_placement = .init(basis: .site, origin: .init(), turn: .init()), joined: Float = 0, depth: Int = 0) -> Self {
-        unsafe Self(field_shape(figures: .init(), place: place, joined: joined, depth: UInt32(max(0, depth))), .rows(figures, at: \.figures))
+    public static func shape(
+        _ figures: [field_figure], picture: FieldPicture? = nil, at place: field_placement = .init(basis: .site, origin: .init(), turn: .init()), joined: Float = 0, depth: Int = 0
+    ) -> Self {
+        let record = unsafe field_shape(figures: .init(), picture: .init(), place: place, joined: joined, depth: UInt32(max(0, depth)))
+        let pictures: [FieldMember<field_shape>] = picture.map { picture in unsafe [.picture(picture, at: \.picture)] } ?? []
+        return unsafe Self(AuthoredRecord(record, [.rows(figures, at: \.figures)] + pictures))
     }
+
+    public static func stroke(
+        _ waypoints: [field_waypoint], reading: field_stroke_reading = .place, width: Float = 1, reach: Float = .infinity, corner: Float = 0.5, period: SIMD2<Float> = .zero
+    ) -> Self {
+        var stroke = unsafe field_stroke()
+        unsafe (stroke.width, stroke.reach, stroke.corner, stroke.period, stroke.reading) = (width, reach, corner, period, reading)
+        return unsafe Self(stroke, .rows(waypoints, at: \.waypoints))
+    }
+
+    public static func stroke(
+        along stations: [field_branch_station], reading: field_stroke_reading = .place, width: Float = 1, reach: Float = .infinity
+    ) -> Self { stroke(stations.map(field_branch_waypoint), reading: reading, width: width, reach: reach) }
 }
 
 // --- [COMBINATIONS]

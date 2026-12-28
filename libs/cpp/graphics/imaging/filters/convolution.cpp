@@ -420,21 +420,21 @@ auto planned(const imaging_deconvolution& settings, const scheduling_request& re
 
 }
 
-}
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [INTERFACE]
 
 extern "C" auto imaging_convolution_plan(const imaging_convolution* convolution, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
     -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*convolution, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*convolution, *request); }, storage, size, refusal);
 }
 
 extern "C" auto imaging_deconvolution_plan(const imaging_deconvolution* deconvolution, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
     -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*deconvolution, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*deconvolution, *request); }, storage, size, refusal);
 }
 
 extern "C" auto imaging_correlation_plan(const imaging_correlation* correlation, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
     -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*correlation, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*correlation, *request); }, storage, size, refusal);
+}
+
 }

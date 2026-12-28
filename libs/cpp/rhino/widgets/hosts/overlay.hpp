@@ -16,8 +16,6 @@
 #include <vector>
 
 #include "data/outcomes/overloaded.hpp"
-#include "hosts.h"
-#include "hosts.hpp"
 #include "rhino/callbacks.hpp"
 #include "rhino/errors.hpp"
 #include "rhino/identities.h"
@@ -28,10 +26,12 @@
 #include "rhino/widgets/interaction/guides.hpp"
 #include "rhino/widgets/interaction/holds.hpp"
 #include "rhino/widgets/interaction/pointers.hpp"
-#include "rhino/widgets/lists/lists.h"
-#include "rhino/widgets/lists/lists.hpp"
+#include "rhino/widgets/lists/display_lists.h"
+#include "rhino/widgets/lists/display_lists.hpp"
 #include "rhino/widgets/lists/rows.hpp"
 #include "rhino/widgets/text/lettering.hpp"
+#include "scenes.h"
+#include "scenes.hpp"
 
 @class NSCursor;
 @class NSEvent;

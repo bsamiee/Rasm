@@ -13,7 +13,7 @@ import numpy
 from numpy.typing import NDArray
 
 from rasm.datablocks.errors import BlenderReason, bpy_call
-from rasm.datablocks.evaluation.arrays import member_values
+from rasm.datablocks.evaluation.geometry import member_values
 from rasm.datablocks.ids.blocks import build_id, copy_id
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.structs import BpyStruct
@@ -87,7 +87,7 @@ class ObjectInstances(ArrayRecord, frozen=True, kw_only=True, eq=False):
         objects = {source: index for index, source in enumerate(dict.fromkeys(source for source, _ in chosen if source is not None))}
         instancers = {maker: index for index, maker in enumerate(dict.fromkeys(maker for _, maker in chosen if maker is not None))}
 
-        def column[T: numpy.generic[object]](name: str, dtype: type[T], /) -> NDArray[T]:
+        def column[T: numpy.generic](name: str, dtype: type[T], /) -> NDArray[T]:
             return member_values(depsgraph, "object_instances", name, dtype)[kept]
 
         return cls(

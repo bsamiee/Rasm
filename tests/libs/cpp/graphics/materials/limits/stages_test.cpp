@@ -21,8 +21,8 @@
 
 #include "graphics/materials/answers.hpp"
 #include "graphics/materials/interface.h"
+#include "graphics/materials/limits/stages.hpp"
 #include "graphics/scheduling/pace.h"
-#include "stages.hpp"
 
 namespace {
 
@@ -253,7 +253,7 @@ auto expect_bounded(const Changed& changed, const Site& site) -> void {
 
 }
 
-// --- [LAWS] ----------------------------------------------------------------------------
+// --- [LAWS]
 
 auto limits::expect_bounded_at_limits(std::string_view stage) -> void {
     std::ranges::for_each(std::views::enumerate(looks(stage_named(stage))), [](const auto& row) static {

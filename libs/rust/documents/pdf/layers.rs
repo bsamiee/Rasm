@@ -22,11 +22,11 @@ mod session;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+const ALL_INTENTS: &[u8] = b"All";
 const CATEGORY: &[u8] = b"Category";
 const CONFIGS: &[u8] = b"Configs";
 const EVENT: &[u8] = b"Event";
 const RADIO_GROUPS: &[u8] = b"RBGroups";
-const ALL_INTENTS: &[u8] = b"All";
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -56,41 +56,7 @@ impl Event {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [CONFIGURATION]
-
-fn initial<T>(id: &T, base: &[u8], on: &HashSet<T>, off: &HashSet<T>) -> Option<Visibility>
-where T: Eq + Hash {
-    match base {
-        _ if off.contains(id) => Some(Visibility::Hidden),
-        _ if on.contains(id) => Some(Visibility::Visible),
-        OFF => Some(Visibility::Hidden),
-        UNCHANGED => None,
-        _ => Some(Visibility::Visible),
-    }
-}
-
-fn shares_intent(selected: &[impl AsRef<[u8]>], group: &[impl AsRef<[u8]>]) -> bool {
-    selected.iter().any(|intent| intent.as_ref() == ALL_INTENTS || group.iter().any(|candidate| candidate.as_ref() == ALL_INTENTS || candidate.as_ref() == intent.as_ref()))
-}
-
-fn intents<'structure>(structure: &'structure lopdf::Document, owner: &'structure Dictionary) -> Result<Vec<&'structure [u8]>, lopdf::Error> {
-    match entry(structure, owner, INTENT)? {
-        None => Ok(vec![VIEW]),
-        Some(Object::Name(name)) => Ok(vec![name]),
-        Some(held) => held.as_array()?.iter().map(|item| resolved(structure, item)?.as_name()).collect(),
-    }
-}
-
-fn properties(structure: &lopdf::Document) -> Result<Option<&Dictionary>, lopdf::Error> { nested(structure, structure.catalog()?, &[OCPROPERTIES]) }
-
-fn configuration<'structure>(structure: &'structure lopdf::Document, properties: &'structure Dictionary, index: usize) -> Result<Option<&'structure Dictionary>, lopdf::Error> {
-    match index {
-        0 => nested(structure, properties, &[D]),
-        index => listed(structure, properties, CONFIGS)?.and_then(|entries| entries.get(index - 1)).map(|object| resolved(structure, object)?.as_dict()).transpose(),
-    }
-}
-
-// --- [READING]
+// --- [GROUPS]
 
 pub fn groups(document: &Document) -> Result<Vec<(ObjectId, Group)>, PdfError> { document.structure().and_then(entries) }
 
@@ -136,9 +102,45 @@ pub(crate) fn entries(structure: &lopdf::Document) -> Result<Vec<(ObjectId, Grou
         .map_err(|errors| PdfError::Refused(errors.into_nonempty_iter().flat_map(convert::identity).collect()))
 }
 
+// --- [CONFIGURATION]
+
+fn properties(structure: &lopdf::Document) -> Result<Option<&Dictionary>, lopdf::Error> { nested(structure, structure.catalog()?, &[OCPROPERTIES]) }
+
+fn configuration<'structure>(structure: &'structure lopdf::Document, properties: &'structure Dictionary, index: usize) -> Result<Option<&'structure Dictionary>, lopdf::Error> {
+    match index {
+        0 => nested(structure, properties, &[D]),
+        index => listed(structure, properties, CONFIGS)?.and_then(|entries| entries.get(index - 1)).map(|object| resolved(structure, object)?.as_dict()).transpose(),
+    }
+}
+
 fn listed<'structure>(structure: &'structure lopdf::Document, parent: &'structure Dictionary, key: &[u8]) -> Result<Option<&'structure [Object]>, lopdf::Error> {
     entry(structure, parent, key)?.map(|object| object.as_array().map(Vec::as_slice)).transpose()
 }
+
+fn initial<T>(id: &T, base: &[u8], on: &HashSet<T>, off: &HashSet<T>) -> Option<Visibility>
+where T: Eq + Hash {
+    match base {
+        _ if off.contains(id) => Some(Visibility::Hidden),
+        _ if on.contains(id) => Some(Visibility::Visible),
+        OFF => Some(Visibility::Hidden),
+        UNCHANGED => None,
+        _ => Some(Visibility::Visible),
+    }
+}
+
+fn shares_intent(selected: &[impl AsRef<[u8]>], group: &[impl AsRef<[u8]>]) -> bool {
+    selected.iter().any(|intent| intent.as_ref() == ALL_INTENTS || group.iter().any(|candidate| candidate.as_ref() == ALL_INTENTS || candidate.as_ref() == intent.as_ref()))
+}
+
+fn intents<'structure>(structure: &'structure lopdf::Document, owner: &'structure Dictionary) -> Result<Vec<&'structure [u8]>, lopdf::Error> {
+    match entry(structure, owner, INTENT)? {
+        None => Ok(vec![VIEW]),
+        Some(Object::Name(name)) => Ok(vec![name]),
+        Some(held) => held.as_array()?.iter().map(|item| resolved(structure, item)?.as_name()).collect(),
+    }
+}
+
+// --- [USAGE]
 
 fn usage_groups(structure: &lopdf::Document, configuration: &Dictionary) -> Result<HashMap<Event, Option<HashSet<ObjectId>>>, PdfError> {
     let scope = |application: &Dictionary| {

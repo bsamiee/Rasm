@@ -11,6 +11,8 @@
 #include <limits>
 #include <memory>
 #include <ranges>
+#include <span>
+#include <tuple>
 #include <vector>
 
 #include "geometry/meshes/atlas.h"
@@ -24,6 +26,17 @@ namespace test::meshes {
 
 namespace {
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Reading {
+    float distance;
+    float height;
+    float along;
+    float side;
+    float pressure;
+    std::uint32_t line;
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto lines_on(const mesh_scene& scene, mesh_edge_kind kind, float gap = 0.0F) -> std::unique_ptr<mesh_lines, Release> {
@@ -33,11 +46,15 @@ auto lines_on(const mesh_scene& scene, mesh_edge_kind kind, float gap = 0.0F) ->
     return std::unique_ptr<mesh_lines, Release>{found};
 }
 
-auto reading_at(const mesh_lines& lines, const mesh_scene& scene, packed_float3 point, float reach = 10.0F) -> mesh_line_reading {
+auto reading_at(const mesh_lines& lines, const mesh_scene& scene, packed_float3 point, float reach = 10.0F) -> Reading {
     const auto site = site_near(scene, point);
-    mesh_line_reading reading{};
-    REQUIRE(mesh_lines_measure(&lines, &scene, &site, 1UZ, reach, {.z = 1.0F}, &reading) == mesh_status_done);
-    return reading;
+    const auto places = listed(scene, std::span{&site, 1UZ});
+    float distance{};
+    float height{};
+    packed_float4 stroke{};
+    std::uint32_t line{};
+    REQUIRE(mesh_lines_measure(&lines, &places, reach, {.z = 1.0F}, nullptr, nullptr, &distance, &height, &stroke, &line) == mesh_status_done);
+    return {.distance = distance, .height = height, .along = stroke.x, .side = stroke.y, .pressure = stroke.w, .line = line};
 }
 
 }
@@ -98,14 +115,15 @@ TEST_CASE("an atlas reads under each texel what its site reads") {
     const std::unique_ptr<mesh_lines, Release> drawn{made};
     const mesh_window whole{.x = 0U, .y = 0U, .width = side, .height = side};
     std::vector<mesh_site> sites(std::size_t{side} * side);
-    REQUIRE(mesh_atlas_sites_read(atlas.get(), &whole, 0U, sites.data(), nullptr) == mesh_status_done);
-    std::vector<mesh_line_reading> readings(sites.size());
-    REQUIRE(mesh_lines_measure(drawn.get(), stage.scene.get(), sites.data(), sites.size(), 0.4F, {.z = 1.0F}, readings.data()) == mesh_status_done);
-    std::vector<float> distances(sites.size());
-    const mesh_line_planes planes{.distances = distances.data(), .heights = nullptr, .strokes = nullptr, .lines = nullptr};
-    REQUIRE(mesh_atlas_lines_measure(atlas.get(), stage.scene.get(), 0U, &whole, drawn.get(), 0.4F, {.z = 1.0F}, nullptr, nullptr, &planes) == mesh_status_done);
-    CHECK(std::ranges::all_of(
-        std::views::indices(sites.size()), [&](std::size_t index) { return std::abs(distances[index] - readings[index].distance) <= 1.0e-6F * std::abs(readings[index].distance); }));
+    REQUIRE(mesh_atlas_sites_read(atlas.get(), &whole, 0U, nullptr, nullptr, sites.data(), nullptr) == mesh_status_done);
+    const auto distances = [&](const mesh_places& places) {
+        std::vector<float> found(sites.size());
+        REQUIRE(mesh_lines_measure(drawn.get(), &places, 0.4F, {.z = 1.0F}, nullptr, nullptr, found.data(), nullptr, nullptr, nullptr) == mesh_status_done);
+        return found;
+    };
+    const auto apart = distances(listed(*stage.scene, sites));
+    const auto joined = distances(charted(*atlas, whole, stage.scene.get()));
+    CHECK(std::ranges::all_of(std::views::zip(apart, joined), [](const auto& pair) static { return std::abs(std::get<0>(pair) - std::get<1>(pair)) <= 1.0e-6F * std::abs(std::get<0>(pair)); }));
 }
 
 TEST_CASE("the wider of two strokes covers a place nearer the middle of the thin one") {

@@ -7,6 +7,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/textures.h"
 #else
 #include <stddef.h>
 
@@ -15,7 +16,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { relighting_most_lamps = 256, relighting_most_taps = 256 };
+enum { relighting_most_lamps = 256, relighting_most_rays = 64, relighting_most_taps = 256 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -33,25 +34,23 @@ typedef struct SUBJECT(light) Relighting {
     packed_float3 level
         MEANING("What a white matte surface turned to the full light shows in the scene as it was taken, a pi-th of the light that falls on it. Albedo is found by it where none is bound");
     float retained PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the old light that stays with its shadows. 1 adds the lamps to the scene, 0 evens the old light out first");
-    float ambient PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the full light left everywhere once it is evened out");
+    packed_float3 ambient MEANING("Light from every side once the old light is evened out, as a share of level in each channel, so a dim blue one turns noon into dusk");
     float discontinuity PARAMETER(parameter_unit_meter, 0.0F, 1.0e+6F, "Distance between surfaces that hide one another");
     float shadow_bias PARAMETER(parameter_unit_meter, 0.0F, 1.0e+6F, "Distance behind a surface where its shadow starts");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the surfaces under the new lamps");
     uint32_t lamps PARAMETER(parameter_unit_one, 0, relighting_most_lamps, "Lamps bound");
+    uint32_t rays PARAMETER(parameter_unit_one, 0, relighting_most_rays, "Rays spread over a lamp that has a size, which soften the edge of its shadow. 0 counts as 1, toward its middle") USUAL(1, 16);
 } Relighting;
 
 typedef struct SUBJECT(light) Present_light {
-    shading_camera_depth depth;
-    float discontinuity PARAMETER(parameter_unit_meter, 0.0F, 1.0e+6F, "Distance between surfaces that hide one another");
     float reach PARAMETER(parameter_unit_short_side, 0.0F, 2.0F, "Distance over which places of one hue are compared. The brightest of them count as fully lit") USUAL(0.1F, 0.6F);
     float likeness PARAMETER(parameter_unit_one, 0.001F, 1.0F, "Difference of hue and chroma over lightness at which two places stop counting as one substance") USUAL(0.03F, 0.12F);
     uint32_t taps PARAMETER(parameter_unit_one, 0, relighting_most_taps, "Places compared for each pixel, 0 to leave the light unestimated") USUAL(32, 128);
-    uint32_t spacing MEANING("Texels between the neighbors a smoothing pass joins, 0 for the pass that compares");
 } Present_light;
 
 static_assert(sizeof(Relighting_lamp) == 40U && alignof(Relighting_lamp) == 4U);
-static_assert(sizeof(Relighting) == 196U && alignof(Relighting) == 4U && __builtin_offsetof(Relighting, level) == 160U);
-static_assert(sizeof(Present_light) == 36U && alignof(Present_light) == 4U);
+static_assert(sizeof(Relighting) == 208U && alignof(Relighting) == 4U && __builtin_offsetof(Relighting, level) == 160U);
+static_assert(sizeof(Present_light) == 12U && alignof(Present_light) == 4U);
 
 #ifndef __METAL_VERSION__
 
@@ -67,8 +66,7 @@ typedef enum __attribute__((enum_extensibility(closed))) relighting_role : uint3
 
 typedef struct Relit_scene {
     Relighting relighting;
-    Present_light present MEANING("How the light already there is estimated where the caller supplies none. Two paints of one hue read as light and shade. The plan fills its depth, distance between "
-                                  "surfaces and spacing");
+    Present_light present MEANING("How the light already there is estimated where the caller supplies none. Two paints of one hue read as light and shade");
     const Relighting_lamp* _Nullable lamps;
 } Relit_scene;
 
@@ -97,9 +95,7 @@ static inline auto substance(const float3 color) -> float3 {
     return float3(lab.x, lab.yz / metal::max(lab.x, 1e-3F));
 }
 
-static inline auto same_substance(const float3 first, const float3 second, const float likeness) -> float {
-    return metal::exp(-0.5F * metal::length_squared(first.yz - second.yz) / (likeness * likeness));
-}
+static inline auto same_substance(const float3 first, const float3 second, const float likeness) -> float { return gaussian_weight(metal::length_squared(first.yz - second.yz), likeness); }
 
 // --- [SURFACES]
 

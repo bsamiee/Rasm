@@ -5,7 +5,6 @@
 #include "graphics/materials/structure/layering.h"
 #include "graphics/shading/parameter.h"
 #include "log.h"
-#include "nailing.h"
 #include "panels.h"
 #include "sawing.h"
 
@@ -21,5 +20,5 @@ MATERIAL_STAGE(material_log);
 MATERIAL_LOSS(material_tooling);
 MATERIAL_LOSS(material_charring);
 MATERIAL_LOSS(material_greying);
-MATERIAL_STAGE(material_nailing);
+MATERIAL_STAGE(material_iron_stain);
 MATERIAL_STAGE(material_panel);

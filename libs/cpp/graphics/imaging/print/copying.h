@@ -9,11 +9,7 @@
 #include "graphics/shading/random/hash.h"
 #include "sheet_light.h"
 #include "variation.h"
-#ifdef __METAL_VERSION__
-#include "graphics/imaging/filters/downsampling.h"
-#include "graphics/shading/numerics/special_functions.h"
-#include "graphics/shading/textures.h"
-#else
+#ifndef __METAL_VERSION__
 #include <stddef.h>
 #endif
 
@@ -36,7 +32,7 @@ typedef struct SUBJECT(tone) Scan_key {
     float travel PARAMETER(parameter_unit_meter, -2.0F, 2.0F, "Place of the lamp, from the middle of the scan, at which the sheet lies so");
     packed_float2 slip PARAMETER(parameter_unit_meter, -2.0F, 2.0F, "Way the sheet was moved by then. Moved with the lamp the picture stretches, against it a part is read twice")
         LANES("across", "along");
-    float turn PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Turn of the sheet by then");
+    float turn PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of the sheet by then") USUAL(-3.1415927F, 3.1415927F);
 } Scan_key;
 
 ROWS(Scan_key);
@@ -45,7 +41,7 @@ typedef struct SUBJECT(tone) Imaging_scan {
     packed_float3 lid COLOR("Color seen past the edge of the sheet");
     float texel_size SUPPLIED("Width of the scan one pixel covers, meters");
     packed_float2 size SUPPLIED("Width and height of the sheet on the glass, meters, 0 for one as large as the scan");
-    float enlargement PARAMETER(parameter_unit_one, 0.1F, 10.0F, "Size of the scan over that of what lies on the glass") USUAL(0.5F, 2.0F);
+    float enlargement PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Size of the scan over that of what lies on the glass") USUAL(0.5F, 2.0F);
     packed_float2 shift PARAMETER(parameter_unit_meter, -1.0F, 1.0F, "Shift of the sheet from the middle of the glass") LANES("across", "down");
     float shift_spread PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Standard deviation of that shift from page to page, as each is laid on the glass by hand") USUAL(0.0F, 2.0e-3F);
     float skew PARAMETER(parameter_unit_radian, -0.5F, 0.5F, "Turn of the sheet on the glass");
@@ -54,7 +50,7 @@ typedef struct SUBJECT(tone) Imaging_scan {
     float spine PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Place of a book's spine, in widths of the sheet from its middle");
     float gutter PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Height of the page above the glass at the spine, 0 for a loose sheet");
     float gutter_reach PARAMETER(parameter_unit_meter, 1.0e-3F, 0.2F, "Distance from the spine over which the page comes down");
-    float lamp PARAMETER(parameter_unit_meter, 1.0e-3F, 0.1F, "Height above the glass at which the lamp's light has halved");
+    float lamp PARAMETER(parameter_unit_meter, 0x1p-126F, __FLT_MAX__, "Height above the glass at which the lamp's light has halved") USUAL(1.0e-3F, 0.1F);
     float lamp_lean PARAMETER(parameter_unit_radian, 0.0F, 1.4F, "Angle between the lamp's light and the line of sight, which shades relief along the travel") USUAL(0.5F, 0.9F);
     float lamp_return PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light a mirror sends back from the far side, 1 leaving creases without shade");
     float lift PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Height of the lid over the sheet's edge, which sets how far beside it the lid is shaded or lit") USUAL(0.0F, 0.02F);
@@ -83,7 +79,7 @@ typedef struct SUBJECT(tone) Imaging_scan {
 typedef struct SUBJECT(tone) Page_shadow {
     packed_float2 center PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Middle of the phone, hand or head over the page") LANES("across", "down");
     packed_float2 size PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Its width and height, 0 for none") LANES("width", "height");
-    float turn PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Its turn over the page");
+    float turn PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Its turn over the page") USUAL(-3.1415927F, 3.1415927F);
     float corner PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Radius of its corners");
     float height PARAMETER(parameter_unit_meter, 0.0F, 3.0F, "Distance from the page to it, which with the size of the lamp softens the edge");
     float darkness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the lamp's light it takes away");
@@ -92,11 +88,11 @@ typedef struct SUBJECT(tone) Page_shadow {
 typedef struct SUBJECT(tone) Imaging_page_photograph {
     packed_float2 size SUPPLIED("Width and height of the page or the open spread, meters");
     packed_float2 aim PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Place on the page the lens looks at") LANES("across", "down");
-    float distance PARAMETER(parameter_unit_meter, 0.02F, 100.0F, "Distance from the lens to that place") USUAL(0.15F, 3.0F);
+    float distance PARAMETER(parameter_unit_meter, 0x1p-126F, __FLT_MAX__, "Distance from the lens to that place") USUAL(0.15F, 3.0F);
     float tilt PARAMETER(parameter_unit_radian, 0.0F, 1.4F, "Lean of the phone from looking straight down");
-    float turn PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Side of the page the phone leans toward");
-    float roll PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Turn of the photograph around the line of sight");
-    shading_camera_lens projection MEANING("Lens as it draws the page. The plan takes the pixels from the photograph asked for, and the image plane from the focus where its size is 0");
+    float turn PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Side of the page the phone leans toward") USUAL(-3.1415927F, 3.1415927F);
+    float roll PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of the photograph around the line of sight") USUAL(-3.1415927F, 3.1415927F);
+    shading_camera_lens projection SUPPLIED("Lens as it draws the page. The plan takes the pixels from the photograph asked for, and the image plane from the focus where its size is 0");
     Lens_focus focus MEANING("Sharp at the place the lens looks at where its distance is 0");
     float spine PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Place of the spine, in widths of the spread from its middle");
     float rise PARAMETER(parameter_unit_meter, 0.0F, 0.08F, "Height of the hump each page makes beside the spine, 0 for a loose sheet") USUAL(0.0F, 0.02F);
@@ -177,38 +173,5 @@ typedef struct Photographed_page {
 #ifdef __cplusplus
 }
 #endif
-
-#endif
-
-#ifdef __METAL_VERSION__
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-static inline auto softened(const metal::texture2d<float, metal::access::sample> picture, const float2 uv, const float deviation) -> float4 {
-    constexpr metal::sampler linear(metal::coord::normalized, metal::filter::linear, metal::mip_filter::nearest, metal::address::clamp_to_edge);
-    constexpr float spline = 1.0F / 3.0F;
-    const float variance = deviation * deviation;
-    const float level = metal::min(cubic_bspline_level(variance, imaging_downsample_variance), float(picture.get_num_mip_levels() - 1U));
-    const auto smoothed = [&](const float held) {
-        const float2 size = float2(texture_extent(picture, uint(held)));
-        return cubic_bspline_taps([&](const float2 at, const float weight) { return picture.sample(linear, at / size, metal::level(held)) * weight; }, uv * size - 0.5F, bool2(true));
-    };
-    const float finer = metal::floor(level);
-    const float share = variance < spline ? variance / spline : level - finer;
-    const float4 near = variance < spline ? picture.sample(linear, uv, metal::level(0.0F)) : smoothed(finer);
-    return share > 0.0F ? metal::mix(near, smoothed(variance < spline ? 0.0F : finer + 1.0F), share) : near;
-}
-
-static inline auto settled_debris(const Scan_debris debris, const float2 point, const float texel, const uint field) -> float {
-    const auto settled = [&](const Scattered_marks marks, const uint stream) { return scattered(marks, point, texel, branch(field, stream)).covered; };
-    return metal::max3(settled(debris.dust, 9U), settled(debris.hairs, 10U), settled(debris.flakes, 17U));
-}
-
-static inline auto page_picture(const metal::texture2d<float, metal::access::sample> picture, const float2 uv, const float deviation) -> float4 {
-    constexpr float box = 0.29F;
-    const float2 past = (metal::abs(uv - 0.5F) - 0.5F) * float2(texture_extent(picture));
-    const float width = metal::max(deviation, box);
-    return metal::all(past < 4.0F * width) ? softened(picture, uv, deviation) * (normal_survival(past.x / width) * normal_survival(past.y / width)) : float4(0.0F);
-}
 
 #endif

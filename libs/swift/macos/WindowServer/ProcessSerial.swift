@@ -2,7 +2,6 @@ internal import AppKit
 @unsafe @preconcurrency internal import CoreFoundation
 package import CoreGraphics
 internal import Encoding
-internal import Foundation
 internal import MacOSSPI
 internal import MemberwiseInit
 

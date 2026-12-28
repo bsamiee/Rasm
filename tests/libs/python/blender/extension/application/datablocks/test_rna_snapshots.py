@@ -15,6 +15,7 @@ from rasm.blender_host.addons import Registered
 from rasm.blender_host.plugin import BlendFile
 from rasm.datablocks.animation.curves import animate, Animation, Driver, Keyframes
 from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import BpyStruct, path_from_id, PropertyCollection
 from rasm.datablocks.rna.values import Value
@@ -82,13 +83,14 @@ def test_a_value_blender_would_cut_or_clamp_is_refused(scene: bpy.types.Scene) -
 
 
 def test_write_takes_a_custom_property_in_the_type_it_has() -> None:
-    """A rig's control keeps its type when a whole number arrives, as a driver on it would read another one, and the scope gives back the value."""
-    rig = bpy.data.objects.new("Rig", None)
-    rig["ik.blend"], rig["reach"] = 0.25, [1.0, 2.0]
+    """A rig's control keeps its type when a whole number arrives, as a driver on it would read another one, and the scope gives back values, bytes and pointers."""
+    rig, goal = bpy.data.objects.new("Rig", None), bpy.data.objects.new("Goal", None)
+    rig["ik.blend"], rig["reach"], rig["seal"], rig["target"] = 0.25, [1.0, 2.0], b"\x00\xff", goal
     with ExitStack() as scope:
-        assert settled(write(rig, {'["ik.blend"]': 1, '["reach"]': (3.0, 4.0)}, scope=scope)) == {'["ik.blend"]': 0.25, '["reach"]': (1.0, 2.0)}
-        assert (type(rig["ik.blend"]), rig["ik.blend"], rig["reach"].to_list()) == (float, 1.0, [3.0, 4.0])
-    assert (rig["ik.blend"], rig["reach"].to_list()) == (0.25, [1.0, 2.0])
+        changed = settled(write(rig, {'["ik.blend"]': 1, '["reach"]': (3.0, 4.0), '["seal"]': b"\x01", '["target"]': IdName(name="Rig")}, scope=scope))
+        assert changed == {'["ik.blend"]': 0.25, '["reach"]': (1.0, 2.0), '["seal"]': "AP8=", '["target"]': goal}
+        assert (type(rig["ik.blend"]), rig["ik.blend"], rig["reach"].to_list(), rig["seal"], rig["target"]) == (float, 1.0, [3.0, 4.0], b"\x01", rig)
+    assert (rig["ik.blend"], rig["reach"].to_list(), rig["seal"], rig["target"]) == (0.25, [1.0, 2.0], b"\x00\xff", goal)
     refused(write(rig, {'["missing"]': 1.0}), Reason.ABSENT)
 
 
@@ -138,6 +140,15 @@ def test_a_snapshot_goes_to_another_data_block_of_its_type_but_for_what_is_locke
     assert (after.values["energy"], after.values["spot_size"]) == (5.0, 0.75)
     refused(saved.apply(point).outcome, Reason.OUTSIDE)
     refused(Snapshot.parsed("clipboard", "{not-json"), Reason.UNREADABLE)
+
+
+def test_a_snapshot_leaves_alone_how_many_renders_the_session_keeps(scene: bpy.types.Scene) -> None:
+    """A lower number deletes the renders above it, so the settings of an older render come back without it."""
+    settled(write(scene, {"render_keep_previous": 1, "render.resolution_x": 640}))
+    held = settled(Snapshot.capture(scene))
+    settled(write(scene, {"render_keep_previous": 3, "render.resolution_x": 320}))
+    settled(held.apply(scene).outcome)
+    assert (scene.path_resolve("render_keep_previous"), scene.render.resolution_x) == (3, 640)
 
 
 def test_a_snapshot_brings_back_the_rows_of_an_extension_and_starts_none(registered: Registered, scene: bpy.types.Scene) -> None:
@@ -202,7 +213,7 @@ def test_an_edit_of_animated_members_leaves_them_to_their_curves(scene: bpy.type
     bpy.context.evaluated_depsgraph_get()
     assert report is not None
     assert report.kept == (f"{item!r}.location",)
-    assert (tuple(item.location), item.hide_render) == ((7.0, 0.0, 10.0), True)
+    assert (item.location.to_tuple(), item.hide_render) == ((7.0, 0.0, 10.0), True)
 
 
 def test_an_override_holds_its_edit_through_a_library_reload_and_returns_to_the_library(scene: bpy.types.Scene, detached_library: Callable[[], Path]) -> None:
@@ -230,7 +241,7 @@ def test_an_override_holds_its_edit_through_a_library_reload_and_returns_to_the_
     assert isinstance(reference, bpy.types.Object)
     reference.location = (4.0, 0.0, 0.0)
     settled(edit.revert(override))
-    assert (tuple(override.location), tuple(override.scale)) == ((4.0, 0.0, 0.0), (2.0, 2.0, 2.0))
+    assert (override.location.to_tuple(), override.scale.to_tuple()) == ((4.0, 0.0, 0.0), (2.0, 2.0, 2.0))
 
 
 def test_a_refused_edit_changes_nothing_and_a_value_that_no_longer_fits_is_named(scene: bpy.types.Scene) -> None:

@@ -1,6 +1,7 @@
 internal import Concurrency
 internal import CoreGraphics
 internal import Foundation
+internal import Interface
 @unsafe @preconcurrency internal import Metal
 internal import Observation
 internal import Rendering
@@ -20,8 +21,12 @@ internal import Synchronization
     private struct Moment: Equatable, Sendable {
         let time: Double
         let size: CGSize
+        let interaction: SurfaceInteraction
 
-        init(_ frame: EffectFrame) { (time, size) = (frame.context.time, frame.bounds.size) }
+        init(_ frame: EffectFrame, of reading: FieldReading) {
+            (time, size) = (frame.context.time, frame.bounds.size)
+            interaction = reading.drivers.isDisjoint(with: [.hover, .drag]) ? .idle : frame.context.interaction
+        }
     }
 
     private struct Solved: Sendable {
@@ -49,7 +54,7 @@ internal import Synchronization
 
         mutating func asking(for reading: FieldReading, in frame: EffectFrame) -> (grid: Grid, failure: RenderingError?, starts: Bool) {
             let shown = solved[reading] ?? solved.filter { other, _ in other.kind == reading.kind }.values.max { left, right in left.turn < right.turn }
-            let isAnswered = [solved[reading]?.moment, refused?.moments[reading]].contains(Moment(frame))
+            let isAnswered = [solved[reading]?.moment, refused?.moments[reading]].contains(Moment(frame, of: reading))
             wanted[reading] = isAnswered ? nil : frame
             solved[reading]?.turn = turn
             let starts = !isRunning && !wanted.isEmpty
@@ -74,7 +79,7 @@ internal import Synchronization
             case .success(let fresh):
                 refused = nil
                 solved = solved.filter { _, held in turn - held.turn < Self.idleTurns }.merging(fresh.mapValues { held in held.used(at: turn) }) { _, fresh in fresh }
-            case .failure(let error): refused = (error, batch.mapValues(Moment.init))
+            case .failure(let error): refused = (error, batch.mapKeyedValues { reading, frame in Moment(frame, of: reading) })
             }
         }
     }
@@ -136,7 +141,7 @@ internal import Synchronization
             }
         }
         _ = try await ticket.completion()
-        return Dictionary(uniqueKeysWithValues: targets.map { reading, frame, target in (reading, Solved(grid: Grid(target), moment: Moment(frame), target: target)) })
+        return Dictionary(uniqueKeysWithValues: targets.map { reading, frame, target in (reading, Solved(grid: Grid(target), moment: Moment(frame, of: reading), target: target)) })
     }
 }
 

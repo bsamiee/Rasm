@@ -20,10 +20,12 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/requirements.hpp"
 #include "frames.h"
 #include "graphics/scheduling/outcome.hpp"
-#include "rhino/arguments.hpp"
 #include "rhino/errors.hpp"
+
+using data::outcomes::require;
 
 namespace rhino::viewport {
 
@@ -127,11 +129,11 @@ auto Pass_pipelines::prepare(const Pass::Format& format, std::span<const Stage> 
 
 auto Pass_pipelines::bind(const Pass& pass, const Stage& stage, Depth_test depth) -> std::expected<void, values::Rhino_error> {
     const bool reads_depth = depth.shown != Depth_test::Shown::always || depth.written;
-    return values::require(pass.encoder.device == device_ && (!reads_depth || pass.format.depth != MTLPixelFormatInvalid), values::Rhino_error::unsupported)
+    return require(pass.encoder.device == device_ && (!reads_depth || pass.format.depth != MTLPixelFormatInvalid), values::Rhino_error::unsupported)
         .and_then([&] {
             prepare(pass.format, std::span{&stage, 1UZ});
             const auto state = find(pass.format, stage).value_or(nil);
-            return values::require(state != nil, values::Rhino_error::failed).transform([&] { [pass.encoder setRenderPipelineState:state]; });
+            return require(state != nil, values::Rhino_error::failed).transform([&] { [pass.encoder setRenderPipelineState:state]; });
         })
         .transform([&] {
             [pass.encoder setDepthStencilState:depths_[std::to_underlying(depth.shown)][depth.written ? 1UZ : 0UZ]];
@@ -195,7 +197,7 @@ auto bind_bytes(id<MTLRenderCommandEncoder> encoder, std::span<const std::byte> 
     const auto given = [stages](MTLRenderStages stage) { return (stages & stage) != 0U ? std::optional{stage} : std::nullopt; };
     const auto vertex = [&](MTLRenderStages) { inlined ? [encoder setVertexBytes:bytes.data() length:bytes.size() atIndex:index] : [encoder setVertexBuffer:buffer offset:0U atIndex:index]; };
     const auto fragment = [&](MTLRenderStages) { inlined ? [encoder setFragmentBytes:bytes.data() length:bytes.size() atIndex:index] : [encoder setFragmentBuffer:buffer offset:0U atIndex:index]; };
-    return values::require(!bytes.empty() && (inlined || buffer != nil), bytes.empty() ? values::Rhino_error::invalid : values::Rhino_error::out_of_memory).transform([&] {
+    return require(!bytes.empty() && (inlined || buffer != nil), bytes.empty() ? values::Rhino_error::invalid : values::Rhino_error::out_of_memory).transform([&] {
         std::ranges::for_each(given(MTLRenderStageVertex), vertex);
         std::ranges::for_each(given(MTLRenderStageFragment), fragment);
     });

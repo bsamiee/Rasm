@@ -35,8 +35,8 @@ internal import Testing
     @Test(arguments: [LayoutDirection.leftToRight, .rightToLeft]) func theSecondOfFourRadialItemsStandsOnTheTrailingSide(direction: LayoutDirection) throws {
         let item = RadialMenuItem(id: 1, title: "", systemImage: "circle.fill")
         let stage = Offscreen(layoutDirection: direction)
-        let empty = try stage.raster(of: RadialMenu<Int>(items: [nil, nil, nil, nil]) { _, _ in })
-        let drawn = try stage.raster(of: RadialMenu(items: [nil, item, nil, nil]) { _, _ in }).snapped(to: empty, within: 64)
+        let empty = try stage.raster(of: stage.host(RadialMenu<Int>(items: [nil, nil, nil, nil]) { _, _ in }))
+        let drawn = try stage.raster(of: stage.host(RadialMenu(items: [nil, item, nil, nil]) { _, _ in })).snapped(to: empty, within: 64)
         let columns = drawn.values.indices.filter { drawn.values[$0] != empty.values[$0] }.map { $0 % drawn.width }
         let ends = try #require(columns.minAndMax())
         #expect([ends.min, ends.max].allSatisfy { ($0 < drawn.width / 2) == (direction == .rightToLeft) }, "\(ends) of \(drawn.width)")

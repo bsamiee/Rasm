@@ -1,8 +1,10 @@
 public import CoreGraphics
 public import EffectsLayout
+internal import Interface
 internal import MemberwiseInit
+public import Rendering
 public import ShadingLayout
-public import SwiftUI
+internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -29,6 +31,8 @@ public import SwiftUI
     public var opacity: Float = 1
     public var legibility: Float = 0
     public var contrast: ClosedRange<Float> = 0.06...0.44
+    public var across: metal_wrap_mode_code = .clamp
+    public var down: metal_wrap_mode_code = .clamp
 }
 
 @MemberwiseInit(.public) public struct LayerSurface: Equatable, Sendable {
@@ -55,7 +59,7 @@ extension LayerSurface {
             backing: LayerBacking(thickness: 0), content: content, lighting: .falling(.one, from: .distant(toward: SIMD3(0, 0, 1), radius: .degrees(1))))
     }
 
-    internal var colors: Set<Color> { (material.color?.authored ?? []).union(lighting?.colors ?? []) }
+    internal var colors: [EffectColor] { [material.color].compactMap(\.self) + (lighting?.colors ?? []) }
 }
 
 extension LayerProfile {
@@ -93,5 +97,3 @@ extension LayerBacking {
         return (record, frosted)
     }
 }
-
-extension effect_layer_section { public static func == (left: Self, right: Self) -> Bool { identical(left, right) } }

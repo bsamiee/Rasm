@@ -61,10 +61,10 @@ typedef struct SUBJECT(pattern) effect_cloud_sheet {
     float gap PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Share of a cell's width left clear, 0 where neighbors join") USUAL(0.0F, 0.5F);
     float swelling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far a cell thins toward its edge, 0 for an even layer");
     float roll PARAMETER(parameter_unit_one, 1.0F, 100.0F, "Length of a cell along its heading over its width") USUAL(1.0F, 20.0F);
-    float heading PARAMETER(parameter_unit_radian, -6.2832F, 6.2832F, "Heading of long cells from x toward z");
+    float heading PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Heading of long cells from x toward z") USUAL(-3.1415927F, 3.1415927F);
     float wave PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the thickness held by the crests of waves, 1 to clear the troughs");
     float wavelength PARAMETER(parameter_unit_meter, 10.0F, 100000.0F, "Distance from one crest to the next") USUAL(300.0F, 20000.0F);
-    float wave_heading PARAMETER(parameter_unit_radian, -6.2832F, 6.2832F, "Heading across the crests from x toward z");
+    float wave_heading PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Heading across the crests from x toward z") USUAL(-3.1415927F, 3.1415927F);
     float breaking PARAMETER(parameter_unit_one, -2.0F, 2.0F, "Wavelengths a crest leans over from base to top, so it curls like surf") USUAL(0.0F, 0.6F);
     float underside PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a wave that the base takes, so a low sun finds its slopes. 0 keeps the base level") USUAL(0.0F, 1.0F);
     float hanging PARAMETER(parameter_unit_meter, 0.0F, 2000.0F, "Depth of the pouches under the base, 0 for none") USUAL(0.0F, 400.0F);
@@ -83,7 +83,7 @@ typedef struct SUBJECT(pattern) effect_cloud_streaks {
     float spacing PARAMETER(parameter_unit_meter, 10.0F, 100000.0F, "Mean distance between heads") USUAL(500.0F, 10000.0F);
     float radius PARAMETER(parameter_unit_meter, 1.0F, 20000.0F, "Radius of the widest head") USUAL(50.0F, 1500.0F);
     float roll PARAMETER(parameter_unit_one, 1.0F, 100.0F, "Length of a head along its heading over its width") USUAL(1.0F, 12.0F);
-    float heading PARAMETER(parameter_unit_radian, -6.2832F, 6.2832F, "Heading of long heads from x toward z");
+    float heading PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Heading of long heads from x toward z") USUAL(-3.1415927F, 3.1415927F);
     packed_float2 slant PARAMETER(parameter_unit_one, -100.0F, 100.0F, "Meters crossed along x and z for each meter fallen, as the streak leaves its head") USUAL(-5.0F, 5.0F) LANES("x", "z");
     packed_float2 bend PARAMETER(parameter_unit_one, -200.0F, 200.0F, "Change of that slope by the end of the fall, wind change over fall speed") USUAL(-20.0F, 20.0F) LANES("x", "z");
     float thinning PARAMETER(parameter_unit_one, 0.0F, 20.0F, "Width at the end of the fall over that of the head") USUAL(0.2F, 2.0F);
@@ -100,7 +100,7 @@ typedef struct SUBJECT(form) effect_cloud_volume {
     uint32_t grid MEANING("Number of the texture that holds the cells of the box, x, then height, then z, among those the caller hands over for the clouds, counted from 1");
     packed_float2 size PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Width of the box along x and z before its turn. It stands about the middle of the deck, from its base through its depth")
         USUAL(100.0F, 20000.0F) LANES("x", "z");
-    float turn PARAMETER(parameter_unit_radian, -6.2832F, 6.2832F, "Turn of the box about its middle, from x toward z");
+    float turn PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of the box about its middle, from x toward z") USUAL(-3.1415927F, 3.1415927F);
     float threshold PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Density at the surface, for a grid of densities");
     float softness PARAMETER(parameter_unit_meter, 0.0F, 10000.0F, "Distance over which density rises from nothing to the threshold") USUAL(10.0F, 500.0F);
     effect_cloud_grid kind;
@@ -211,10 +211,12 @@ typedef struct SUBJECT(form) effect_cloud_deck {
 
 static_assert(
     sizeof(effect_cloud_station) == 16U && sizeof(effect_cloud_ink) == 16U && sizeof(effect_cloud_updrafts) == 56U && sizeof(effect_cloud_sheet) == 52U && sizeof(effect_cloud_streaks) == 64U);
-static_assert(sizeof(effect_cloud_volume) == 28U && sizeof(effect_cloud_noise) == 428U && sizeof(effect_cloud_edge) == 52U && sizeof(effect_cloud_matter) == 80U && sizeof(effect_cloud_life) == 20U);
+static_assert(sizeof(effect_cloud_volume) == 28U && sizeof(effect_cloud_noise) == sizeof(imaging_noise_density) + 12U && sizeof(effect_cloud_edge) == 52U && sizeof(effect_cloud_matter) == 80U
+              && sizeof(effect_cloud_life) == 20U);
 static_assert(
     sizeof(effect_cloud_paint) == 120U && alignof(effect_cloud_paint) == 8U && __builtin_offsetof(effect_cloud_paint, inks) == 72U && __builtin_offsetof(effect_cloud_paint, blended) == 104U);
-static_assert(sizeof(effect_cloud_deck) == 760U && alignof(effect_cloud_deck) == 8U && __builtin_offsetof(effect_cloud_deck, edge) == 456U && __builtin_offsetof(effect_cloud_deck, paint) == 608U);
+static_assert(sizeof(effect_cloud_deck) == sizeof(effect_cloud_noise) + 332U && alignof(effect_cloud_deck) == 8U && __builtin_offsetof(effect_cloud_deck, edge) == sizeof(effect_cloud_noise) + 28U
+              && __builtin_offsetof(effect_cloud_deck, paint) == sizeof(effect_cloud_noise) + 180U);
 
 #ifndef __METAL_VERSION__
 

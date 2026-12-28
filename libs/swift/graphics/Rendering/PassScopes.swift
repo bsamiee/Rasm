@@ -154,66 +154,29 @@ public struct ComputePassScope: ~Copyable, ~Sendable, RecordingScope {
 
     // --- [COMMANDS]
 
-    package mutating func encode(accessing usages: [PassResourceUsage], _ command: (inout Self) -> Void) {
-        do throws(RenderingError) { try record(accessing: usages, command) } catch { recording.fail(error) }
-    }
-
-    private mutating func record(accessing usages: [PassResourceUsage], _ command: (inout Self) -> Void) throws(RenderingError) {
+    mutating func record(accessing usages: [PassResourceUsage], _ command: (inout Self) -> Void) throws(RenderingError) {
         try recording.prepare(usages, in: encoder, for: Self.self)
         command(&self)
-        hasDispatched = hasDispatched || usages.contains { usage in usage.stages.contains(.dispatch) }
+        hasDispatched = hasDispatched || usages.contains { usage in usage.access.stages.contains(.dispatch) }
     }
 
-    public mutating func copy(from sourceBuffer: any MTLBuffer, sourceOffset: Int, to destinationBuffer: any MTLBuffer, destinationOffset: Int, size: Int) {
-        do throws(RenderingError) {
-            let source = try PassResourceUsage(buffer: sourceBuffer, offset: sourceOffset, length: size, access: .read(stages: .blit))
-            let target = try PassResourceUsage(buffer: destinationBuffer, offset: destinationOffset, length: size, access: .write(stages: .blit))
-            try RenderingError.require(!StorageIdentity.overlaps(source.storageRegions, target.storageRegions), .disjointStorage)
-            switch size {
-            case 0: ()
-            default:
-                try record(accessing: [source, target]) { scope in
-                    scope.encoder.copy(sourceBuffer: sourceBuffer, sourceOffset: sourceOffset, destinationBuffer: destinationBuffer, destinationOffset: destinationOffset, size: size)
-                }
-            }
-        } catch { recording.fail(error) }
+    public mutating func copy(from source: any MTLBuffer, sourceOffset: Int, to target: any MTLBuffer, destinationOffset: Int, size: Int) {
+        perform(.buffer(source, from: sourceOffset, to: target, at: destinationOffset, size: size))
     }
 
-    public mutating func copy(from sourceTexture: any MTLTexture, to destinationTexture: any MTLTexture) {
-        copy(from: sourceTexture, to: destinationTexture, where: sourceTexture.canCopy(to: destinationTexture), otherwise: .parameters) { encoder in
-            encoder.copy(sourceTexture: sourceTexture, destinationTexture: destinationTexture)
+    public mutating func copy(from source: any MTLTexture, to target: any MTLTexture, at origin: MTLOrigin? = nil) { perform(.texture(source, to: target, at: origin)) }
+
+    public mutating func copy(from source: TensorSlice, to target: TensorSlice) { perform(.tensor(source, to: target)) }
+
+    public mutating func fill(buffer: any MTLBuffer, range: Range<Int>, value: UInt8) { perform(.fill(buffer, range: range, value: value)) }
+
+    private mutating func perform(_ transfer: Transfer) { do throws(RenderingError) { try perform(transfer, accessing: transfer.usages()) } catch { recording.fail(error) } }
+
+    mutating func perform(_ transfer: Transfer, accessing usages: [PassResourceUsage]) throws(RenderingError) {
+        switch usages.isEmpty {
+        case true: ()
+        case false: try record(accessing: usages) { scope in transfer.encode(in: scope.encoder) }
         }
-    }
-
-    public mutating func copy(from sourceTexture: any MTLTexture, to destinationTexture: any MTLTexture, at origin: MTLOrigin) {
-        let size = MTLSize(width: sourceTexture.width, height: sourceTexture.height, depth: sourceTexture.depth)
-        let isContained =
-            origin.x >= 0 && origin.y >= 0 && origin.z >= 0 && origin.x + size.width <= destinationTexture.width && origin.y + size.height <= destinationTexture.height
-            && origin.z + size.depth <= destinationTexture.depth
-        copy(from: sourceTexture, to: destinationTexture, where: isContained && sourceTexture.pixelFormat == destinationTexture.pixelFormat, otherwise: .region) { encoder in
-            encoder.copy(
-                sourceTexture: sourceTexture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0), sourceSize: size, destinationTexture: destinationTexture, destinationSlice: 0,
-                destinationLevel: 0, destinationOrigin: origin)
-        }
-    }
-
-    private mutating func copy(
-        from source: any MTLTexture, to target: any MTLTexture, where isValid: Bool, otherwise requirement: RenderingError.Requirement, _ command: (any MTL4ComputeCommandEncoder) -> Void
-    ) {
-        do throws(RenderingError) {
-            try RenderingError.require(isValid, requirement)
-            try record(accessing: [PassResourceUsage(resource: source, access: .read(stages: .blit)), PassResourceUsage(resource: target, access: .write(stages: .blit))]) { command($0.encoder) }
-        } catch { recording.fail(error) }
-    }
-
-    public mutating func fill(buffer: any MTLBuffer, range: Range<Int>, value: UInt8) {
-        do throws(RenderingError) {
-            let target = try PassResourceUsage(buffer: buffer, offset: range.lowerBound, length: range.count, access: .write(stages: .blit))
-            switch range.isEmpty {
-            case true: ()
-            case false: try record(accessing: [target]) { scope in scope.encoder.fill(buffer: buffer, range: range, value: value) }
-            }
-        } catch { recording.fail(error) }
     }
 
     public mutating func executeCommands(buffer: any MTLIndirectCommandBuffer, range: Range<Int>, usages: [PassResourceUsage]) throws(RenderingError) {

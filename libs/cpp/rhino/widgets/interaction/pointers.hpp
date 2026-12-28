@@ -2,13 +2,15 @@
 
 #import <AppKit/NSEvent.h>
 
+#include <bit>
 #include <cstdint>
 #include <expected>
 #include <optional>
 
 #include "rhino/errors.hpp"
 #include "rhino/widgets/drawing/styles.hpp"
-#include "rhino/widgets/lists/lists.h"
+#include "rhino/widgets/drawing/views.hpp"
+#include "rhino/widgets/lists/display_lists.h"
 
 namespace rhino::widgets {
 
@@ -79,6 +81,10 @@ auto context_at(const CRhinoViewport& viewport, ON_2dPoint screen, std::optional
 auto past_grip_threshold(const ON_2dPoint& origin, const CRhinoViewport& viewport, const Pointer& pointer) -> bool;
 
 // --- [CONTACTS]
+
+inline auto known(const rhino_vector2d& place) -> std::optional<ON_2dPoint> { return valid(std::bit_cast<ON_2dPoint>(place)); }
+
+inline auto known(const rhino_point& place) -> std::optional<ON_3dPoint> { return valid(std::bit_cast<ON_3dPoint>(place)); }
 
 auto pointer_contact(std::optional<const CRhinoViewport&> viewport,
     std::optional<const Pointer&> pointer = {},

@@ -210,7 +210,8 @@ TEST_CASE("A sun drawn into a panorama leaves it as a lamp, with the light it ha
         const auto pixels = sky(most);
         const auto panorama = checked(bench.gpu.texture(MTLSizeMake(2 * height, height, 1U), MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead, std::as_bytes(std::span{pixels})));
         const auto room = bench.lighting({.panorama = (__bridge void*)panorama, .sun = sun});
-        const auto lamp = material_lighting_sun_read(room.get());
+        metal_light lamp{};
+        material_lighting_environment_read(room.get(), nullptr, nullptr, &lamp);
         const auto matte = surface_of(changed([](auto& surface) { surface.specular.w = 0; }));
         const auto seen = bench.lit(shape_of(material_form_plane, matte, 1), *room, shot_from(simd_float3{0, 0, 1}, 0.01F, 256));
         const float spread = std::numbers::pi_v<float> * std::sin(lamp.angular_radius) * std::sin(lamp.angular_radius);

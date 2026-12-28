@@ -13,6 +13,9 @@
 ) = context {
   let native = (body, kind) => type(body) == content and body.func() == kind
   let items = body => if type(body) == array { body } else if body == none { () } else { (body,) }
+
+  // --- [COLUMNS_AND_CELLS]
+
   let columns = columns.map(column => (align: auto, width: auto, format: none, summarize: none) + column)
   let format = (column, value) => {
     if column.format == none or value == none or native(value, table.cell) { value }
@@ -22,6 +25,9 @@
     if native(body, table.cell) { body }
     else { table.cell(align: column.align, fill: fill, body) }
   }
+
+  // --- [HEADERS]
+
   let labels = if header == auto {
     (table.header(..columns.map(column => cell(column, column.title, fill: heading-fill))),)
   } else {
@@ -38,6 +44,8 @@
       }
     }
   }
+
+  // --- [ROWS_AND_SUBTOTALS]
 
   let summary = (caption, rows) => columns.enumerate().map(((index, column)) => {
     let label = if index == 0 { caption }
@@ -75,6 +83,8 @@
     else if ending != none { summary(ending, group.rows) } else { () }
     band + details + summaries
   }
+
+  // --- [TABLE_AND_FOOTER]
 
   let footer = if type(total) == function { total(groups) }
   else if native(total, table.footer) { total }

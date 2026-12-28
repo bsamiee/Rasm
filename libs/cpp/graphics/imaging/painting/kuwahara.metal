@@ -7,7 +7,6 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 #include "kuwahara.h"
-#include "region_mask.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -26,11 +25,11 @@ inline auto edge_strength(const metal::texture2d<float, metal::access::read> pic
     return 0.5F * metal::fast::length(float2(metal::fast::length(across), metal::fast::length(down)));
 }
 
-inline auto flattened(const metal::texture2d<float, metal::access::read> source, const Region_mask regions, const uint2 position, const Orientation flow, const float2 stated, const float sharpness)
-    -> float4 {
+template <typename Same_region>
+inline auto flattened(
+    const metal::texture2d<float, metal::access::read> source, const Same_region same_region, const uint2 position, const Orientation flow, const float2 stated, const float sharpness) -> float4 {
     const float4 pixel = source.read(position);
     const float3 straight = unpremultiply(pixel).rgb;
-    const uint owner = regions(int2(position));
     const float stride = metal::max(metal::ceil(metal::max(stated.x, stated.y) / float(kuwahara_reach)), 1.0F);
     const auto filtered = [&] {
         const float2 radii = stated / stride;
@@ -44,7 +43,7 @@ inline auto flattened(const metal::texture2d<float, metal::access::read> source,
         const Brush_reader read{
             [&](const float2 offset) __attribute__((always_inline)) {
                 const int2 at = int2(position) + int(stride) * int2(offset);
-                return regions(at) == owner ? clamped(source, at) : float4(0.0F);
+                return same_region(at) ? clamped(source, at) : float4(0.0F);
             },
             pixel,
             straight
@@ -96,18 +95,24 @@ inline auto widened(const metal::texture2d<float, metal::access::read> paint, co
     metal::texture2d<float, metal::access::read> picture [[texture(1)]],
     metal::texture2d<float> form [[texture(2)]],
     metal::texture2d<float, metal::access::read> radii [[texture(3)]],
-    metal::texture2d<float, metal::access::read> numbers [[texture(4), function_constant(region_numbers)]],
-    metal::texture2d<uint, metal::access::read> labels [[texture(4), function_constant(region_labels)]],
-    const constant imaging_kuwahara& record [[buffer(0)]]) {
+    metal::texture2d<uint, metal::access::read> labels [[texture(4)]],
+    metal::texture2d<float, metal::access::read> numbers [[texture(5)]],
+    const constant imaging_kuwahara& stated [[buffer(0)]]) {
     constexpr metal::sampler smooth(metal::coord::normalized, metal::filter::linear, metal::address::clamp_to_edge);
     const uint2 at = grid_position();
     const float2 extent = float2(texture_extent(output));
     const float2 place = shading::sample_position(at) / extent;
     const float side = metal::min(extent.x, extent.y);
-    const float share = metal::is_null_texture(radii) ? 1.0F : metal::mix(record.least, 1.0F, coverage_read(radii, place));
-    const Kuwahara_brush brush{record.radius * share * side, record.sharpness, record.eccentricity, record.uniformity * side};
+    const imaging_kuwahara record = stated;
+    const imaging_kuwahara brush = record.scaled(side, metal::is_null_texture(radii) ? 1.0F : metal::mix(record.least, 1.0F, coverage_read(radii, place)));
+    const auto labeled = same_chart(labels, at);
+    const auto numbered = same_chart(numbers, at);
+    const auto same_region = [&](const int2 beside) __attribute__((always_inline)) {
+        const uint2 held = uint2(metal::clamp(beside, int2(0), int2(extent) - 1));
+        return labeled(held) && numbered(held);
+    };
     const Orientation flow = metal::is_null_texture(form) ? Orientation{float2(1.0F, 0.0F), 0.0F} : Orientation::of(form.sample(smooth, place).xyz);
-    output.write(flattened(picture, Region_mask{numbers, labels}, at, flow, brush.reach(flow), record.sharpness), at);
+    output.write(flattened(picture, same_region, at, flow, brush.reach(flow), brush.sharpness), at);
 }
 
 [[kernel]] void imaging_kuwahara_widen(metal::texture2d<float, metal::access::write> output [[texture(0)]],

@@ -12,9 +12,10 @@ dependencies = [
     "opencolorio",
     "openimageio",
     "pytest",
+    "rasm-bindings",
     "rasm-blender-addons[telemetry]",
     "rasm-blender-blend-files[addon]",
-    "rasm-blender-compositing",
+    "rasm-blender-compositing[drawn]",
     "rasm-blender-datablocks",
     "rasm-blender-host[compositing]",  # Host lifecycle, registration, and pixel matchers inside Blender
     "rasm-blender-image-data",
@@ -29,4 +30,5 @@ dependencies = [
     "rasm-render-jobs",
     "rasm-testing[arrays,ocio]",       # Seeded plates, array digests, the session OCIO config, and settled outcomes
     "rasm-textures",
+    "rasm-visual-effects",             # Library whose place a case takes, as none runs outside a Mac
 ]

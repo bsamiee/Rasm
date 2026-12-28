@@ -2,7 +2,7 @@
 
 from enum import StrEnum
 
-from expression import Error, Ok
+from expression import Error
 import pytest
 
 from rasm.records.faults import Faults, Outcome
@@ -24,18 +24,8 @@ def refused(outcome: Outcome[object], reason: StrEnum, /, *, subject: str | None
     match outcome:
         case Error(faults) if any(fault.reason is reason and (subject is None or fault.subject == subject) and (cause is None or isinstance(fault.cause, cause)) for fault in faults):
             return faults
-        case Error(faults):
-            report = "\n".join(f"  - {_refusal_label(fault.reason, fault.subject)}{f' (cause type {type(fault.cause)})' if cause is not None else ''}: {fault.message}" for fault in faults)
-            actual = f"got:\n{report}"
-        case Ok(value):
-            actual = f"got Ok({value!r})"
-    expected = f"{_refusal_label(reason, subject)}{f' caused by {cause}' if cause is not None else ''}"
-    pytest.fail(f"Expected refusal {expected}, {actual}", pytrace=False)
-
-
-def _refusal_label(reason: StrEnum, subject: str | None, /) -> str:
-    kind = type(reason)
-    return f"{kind.__module__}.{kind.__qualname__}.{reason.name}{f' on {subject!r}' if subject is not None else ''}"
+        case _:
+            pytest.fail(f"Expected {reason!r} on {subject if subject is not None else 'any subject'}, caused by {cause or 'anything'}, got {outcome!r}", pytrace=False)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

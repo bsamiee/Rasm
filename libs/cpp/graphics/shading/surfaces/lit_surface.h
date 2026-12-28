@@ -3,6 +3,7 @@
 #ifdef __METAL_VERSION__
 #include "flakes.h"
 #include "graphics/shading/color/spectra.h"
+#include "graphics/shading/light/media.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/parameter.h"
@@ -71,6 +72,11 @@ struct Surface_relief {
 // --- [SURFACES]
 
 static inline auto is_opaque(const float transmission, const float metalness, const float thin_wall) -> bool { return thin_wall < 0.5F && transmission * (1.0F - metalness) <= 0.0F; }
+
+struct Interior {
+    Medium<> medium = {};
+    float asymmetry MEANING("Mean cosine by which it scatters light") = 0.0F;
+};
 
 struct Lit_surface {
     metal_surface_properties surface;
@@ -175,6 +181,14 @@ struct Lit_surface {
     auto walled() const -> float { return surface.thickness > 0.0F && !walks ? 1.0F : surface.thin_wall; }
 
     auto is_pane() const -> bool { return walled() >= 0.5F; }
+
+    MEANING("Whether light that leaves along a direction goes on in another medium") auto crosses(const float3 direction) const -> bool { return metal::dot(direction, outward) < 0.0F && !is_pane(); }
+
+    MEANING("Medium it goes on in: the clear body from the front, the open from within, or the flesh under the face for a sample that enters") auto interior(const bool enters = false) const
+        -> Interior {
+        const Base base{surface, frame};
+        return enters ? Interior{base.flesh(), surface.subsurface_radius.a} : front ? Interior{base.glass(), surface.scattering.a} : Interior{};
+    }
 
     auto passage(const float3 toward, const float exterior_ior) const -> Passage {
         return {.view = toward, .ior = exterior_ior, .within = !front && !is_pane(), .walked = front && walks, .glints = glints, .softened = softened, .inner = inner};

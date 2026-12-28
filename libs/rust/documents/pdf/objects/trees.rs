@@ -25,6 +25,12 @@ impl Kind {
     }
 }
 
+#[derive(PartialEq, Eq, Hash)]
+enum Key<'held> {
+    Name(&'held [u8]),
+    Number(i64),
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Slot {
     pub(crate) leaf: Option<ObjectId>,
@@ -64,13 +70,9 @@ pub(crate) struct Leaf<'held> {
     pub(crate) slot: Slot,
 }
 
-#[derive(PartialEq, Eq, Hash)]
-enum Key<'held> {
-    Name(&'held [u8]),
-    Number(i64),
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [DECODING]
 
 pub(crate) fn leaves<'held>(structure: &'held lopdf::Document, root: Option<&'held Object>, kind: Kind) -> impl Iterator<Item = Result<Leaf<'held>, lopdf::Error>> {
     let mut pending = root.into_iter().map(|value| (true, value)).collect::<Vec<_>>();
@@ -114,6 +116,8 @@ fn pair_list<'document>(structure: &'document lopdf::Document, node: &'document 
     }
 }
 
+// --- [ENCODING]
+
 pub(crate) fn names(root: Dictionary, entries: BTreeMap<Vec<u8>, Object>) -> Option<Object> {
     let values = (!entries.is_empty()).then(|| Object::Array(entries.into_iter().flat_map(|(name, value)| [Object::String(name, StringFormat::Hexadecimal), value]).collect()));
     let root = written(root, Kind::Names, values);
@@ -131,10 +135,7 @@ fn written(mut root: Dictionary, kind: Kind, values: Option<Object>) -> Dictiona
     root
 }
 
-pub(crate) fn unique<T>(name: &T, mut occupied: impl FnMut(&T) -> bool, numbered: impl Fn(&T, usize) -> T) -> Result<T, lopdf::Error>
-where T: Clone {
-    iter::once(name.clone()).chain((2..=usize::MAX).map(|ordinal| numbered(name, ordinal))).find(|key| !occupied(key)).ok_or(lopdf::Error::ObjectIdOverflow)
-}
+// --- [KEY_COLLISIONS]
 
 pub(crate) fn aliases<T, V>(occupied: impl IntoIterator<Item = T>, offered: impl IntoIterator<Item = (T, V)>, numbered: impl Fn(&T, usize) -> T) -> impl Iterator<Item = Result<(T, V), lopdf::Error>>
 where T: Clone + Eq + Hash {
@@ -149,4 +150,9 @@ where T: Clone + Eq + Hash {
             .transpose()?;
         Ok((alias.unwrap_or(name), value))
     })
+}
+
+pub(crate) fn unique<T>(name: &T, mut occupied: impl FnMut(&T) -> bool, numbered: impl Fn(&T, usize) -> T) -> Result<T, lopdf::Error>
+where T: Clone {
+    iter::once(name.clone()).chain((2..=usize::MAX).map(|ordinal| numbered(name, ordinal))).find(|key| !occupied(key)).ok_or(lopdf::Error::ObjectIdOverflow)
 }

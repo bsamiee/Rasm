@@ -34,7 +34,7 @@
         "reference": "Paving Stones 128_ambientCG",
         "width": 3.5,
         "formed": [
-            { "stage": "material_units", "base": "hexagon_pavers", "turns": 2, "size": [0.58, 0.29], "joint": [0.0015, 0.0015], "depth": 0.002, "cell": "running", "scatter": [0.25, 0], "tolerance": "machined", "edge": "square", "cut": [6, 6, 6] },
+            { "stage": "material_units", "base": "hexagon_pavers", "turns": 2, "size": [0.58, 0.29], "joint": [0.0015, 0.0015], "depth": 0.002, "bond": { "base": "running", "divisions": { "stretchers": { "scatter": [0.25, 0, 0] }, "lapped": { "scatter": [0.25, 0, 0] } } }, "tolerance": "machined", "edge": "square", "cut": [6, 6, 6] },
             {
                 "stage": "material_rock",
                 "base": "sandstone",

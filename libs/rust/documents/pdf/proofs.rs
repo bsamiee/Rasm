@@ -36,7 +36,6 @@ const MAX_TILE: NonZero<u16> = NonZero::new(1 << u16::MAX.ilog2()).unwrap();
 pub struct Raster {
     pub resolution: Resolution,
     pub appearance: Appearance = Appearance { .. },
-
     pub tile: NonZero<u16> = NonZero::new(4096).unwrap(),
     #[derive_where(skip(Debug))]
     pub interpreter: Option<InterpreterSettings> = None,
@@ -61,29 +60,6 @@ pub struct Renderer<'document> {
     staging: Vec<u8>,
 }
 
-struct Painter<'document> {
-    cache: RenderCache<'document>,
-    context: RenderContext,
-    resources: Resources,
-    interpreter: InterpreterSettings,
-    settings: RenderSettings,
-    appearance: Pipeline,
-    prepared: Option<Scene<'document>>,
-}
-
-#[derive(Clone, Copy)]
-struct Scene<'document> {
-    page: &'document Page<'document>,
-    placement: Affine,
-    extent: [u16; 2],
-}
-
-#[derive(Clone, Copy)]
-struct Window {
-    origin: Point,
-    extent: [u32; 2],
-}
-
 impl<'document> Renderer<'document> {
     pub fn new(document: &'document Document, raster: &Raster) -> Result<Self, PdfError> {
         Ok(Self {
@@ -102,6 +78,8 @@ impl<'document> Renderer<'document> {
             staging: Vec::new(),
         })
     }
+
+    // --- [PAGE_IMAGES]
 
     pub fn render(&mut self, index: usize, area: Option<Rect>) -> Result<Rasterized, PdfError> {
         let mut image = RgbaImage::default();
@@ -153,6 +131,8 @@ impl<'document> Renderer<'document> {
             Ok(Rasterized { image, pixels_to_page: Window { origin, extent: extent.map(u32::from) }.pixels_to_page(density) })
         }))
     }
+
+    // --- [RASTERIZATION]
 
     fn window(&self, index: usize, area: Option<Rect>) -> Result<(&'document Page<'document>, Affine, Size, Window), PdfError> {
         let page = self.document.page(index)?;
@@ -210,6 +190,16 @@ impl<'document> Renderer<'document> {
     }
 }
 
+struct Painter<'document> {
+    cache: RenderCache<'document>,
+    context: RenderContext,
+    resources: Resources,
+    interpreter: InterpreterSettings,
+    settings: RenderSettings,
+    appearance: Pipeline,
+    prepared: Option<Scene<'document>>,
+}
+
 impl<'document> Painter<'document> {
     fn size(&self, image: &mut RgbaImage, extent: [u32; 2]) -> Result<(), PdfError> {
         size_image(image, extent)?;
@@ -233,6 +223,19 @@ impl<'document> Painter<'document> {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Scene<'document> {
+    page: &'document Page<'document>,
+    placement: Affine,
+    extent: [u16; 2],
+}
+
+#[derive(Clone, Copy)]
+struct Window {
+    origin: Point,
+    extent: [u32; 2],
+}
+
 impl Window {
     fn new(points: Rect, density: f64) -> Result<Self, PdfError> {
         let scaled = points.scale_from_origin(density);
@@ -251,18 +254,15 @@ impl Window {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [TILE_GEOMETRY]
+
 fn visible(page: Rect, area: Option<Rect>) -> Result<Rect, PdfError> { area.map_or(Ok(page), |area| area.is_finite().then(|| area.abs().intersect(page)).ok_or(PdfError::Area(area))) }
 
 fn positions(end: u32, tile: NonZero<u16>) -> impl Iterator<Item = u32> { (0..end).step_by(NonZero::<usize>::from(tile).get()) }
 
 fn shift([x, y]: [u32; 2]) -> Vec2 { Vec2::new(f64::from(x), f64::from(y)) }
 
-fn samples([width, height]: [u32; 2]) -> Result<usize, PdfError> {
-    let bytes = u64::from(width) * u64::from(height);
-    bytes.checked_mul(u64::from(<Rgba<u8> as Pixel>::CHANNEL_COUNT)).and_then(|length| usize::try_from(length).ok()).ok_or_else(|| raster_error([width, height]))
-}
-
-fn raster_error([width, height]: [u32; 2]) -> PdfError { PdfError::Raster { width: width.into(), height: height.into() } }
+// --- [IMAGE_BUFFERS]
 
 fn size_image(image: &mut RgbaImage, extent: [u32; 2]) -> Result<(), PdfError> {
     let length = samples(extent)?;
@@ -278,11 +278,18 @@ fn size_image(image: &mut RgbaImage, extent: [u32; 2]) -> Result<(), PdfError> {
     }
 }
 
+fn samples([width, height]: [u32; 2]) -> Result<usize, PdfError> {
+    let bytes = u64::from(width) * u64::from(height);
+    bytes.checked_mul(u64::from(<Rgba<u8> as Pixel>::CHANNEL_COUNT)).and_then(|length| usize::try_from(length).ok()).ok_or_else(|| raster_error([width, height]))
+}
+
 fn resize(pixels: &mut Vec<u8>, length: usize) -> Result<(), ImageError> {
     pixels.try_reserve(length.saturating_sub(pixels.len())).map_err(|source| ImageError::IoError(std::io::Error::other(source)))?;
     pixels.resize(length, 0);
     Ok(())
 }
+
+fn raster_error([width, height]: [u32; 2]) -> PdfError { PdfError::Raster { width: width.into(), height: height.into() } }
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

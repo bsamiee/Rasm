@@ -64,11 +64,11 @@ fn named_table_append_projects_columns_and_preserves_styles_and_other_parts() ->
         CellErrorType::Spill.into(),
     ]])?;
     assert_eq!(cells.range((4, 1), (5, 5)), filled);
-    let sheet = book.sheet("Data")?;
-    assert_eq!(sheet.excel_table("Entries")?.range(), (CellRef::new(2, 1)?, CellRef::new(5, 6)?));
-    assert_eq!(sheet.cell("B5")?.style, sheet.cell("B4")?.style);
-    assert_eq!(sheet.cell("G4")?.value, CellValue::from("keep"));
-    assert_eq!(sheet.cell("H5")?.formula.as_deref(), Some("SUM(1,2)"));
+    let updated = book.sheet("Data")?;
+    assert_eq!(updated.excel_table("Entries")?.range(), (CellRef::new(2, 1)?, CellRef::new(5, 6)?));
+    assert_eq!(updated.cell("B5")?.style, updated.cell("B4")?.style);
+    assert_eq!(updated.cell("G4")?.value, CellValue::from("keep"));
+    assert_eq!(updated.cell("H5")?.formula.as_deref(), Some("SUM(1,2)"));
     Ok(())
 }
 
@@ -226,7 +226,7 @@ fn already_current_cache_and_noop_range_return_the_original_bytes() -> Result<()
     assert_eq!(direct.bytes, original);
     let mut book = formualizer_workbook::Workbook::open_preserving(original.clone(), options).map_err(WorkbooksError::from)?;
     replace_ranges(&mut book, [("Input", (0, 0), &input)])?;
-    assert!(book.preserving_edits().is_empty());
+    assert_eq!(book.preserving_edits(), []);
     book.evaluate_all().map_err(WorkbooksError::from)?;
     assert_eq!(book.preservation_status().state, PreservationState::Clean);
     assert_eq!(book.to_preserved_xlsx_bytes().map_err(WorkbooksError::from)?.bytes, original);

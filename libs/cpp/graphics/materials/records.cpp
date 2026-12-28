@@ -14,6 +14,7 @@
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/overloaded.hpp"
 #include "data/outcomes/traversal.hpp"
+#include "following.hpp"
 
 using data::outcomes::borrowed;
 using data::outcomes::each;
@@ -187,7 +188,7 @@ auto is_case(const material_parameter& parameter, double value) -> bool {
 
 auto nearest(const material_parameter& parameter, double value) -> double {
     const auto cases = borrowed(parameter.cases, parameter.case_count);
-    return cases.empty() ? std::clamp(value, parameter.least, parameter.most) : is_case(parameter, value) ? value : static_cast<double>(cases.front().value);
+    return cases.empty() ? std::clamp(value, parameter.usual_least, parameter.usual_most) : is_case(parameter, value) ? value : static_cast<double>(cases.front().value);
 }
 
 auto entry_of(auto& rows, const Record& wanted, std::size_t index) -> decltype(rows.data()) {
@@ -550,8 +551,11 @@ auto lanes_of(const material_parameter& parameter, const glz::generic& value, st
 
 template <typename Enum>
 auto choose(Enum& held, const glz::generic& value, const std::string& place) -> std::expected<void, Refusal> {
+    const auto& cases = magic_enum::enum_values<Enum>();
     const auto* const text = value.get_if<std::string>();
-    const auto found = text != nullptr ? case_of<Enum>(*text) : std::nullopt;
+    const auto* const number = value.get_if<double>();
+    const auto counted = std::ranges::find_if(cases, [&](Enum one) { return number != nullptr && std::is_eq(static_cast<double>(std::to_underlying(one)) <=> *number); });
+    const auto found = text != nullptr ? case_of<Enum>(*text) : counted != cases.end() ? std::optional{*counted} : std::nullopt;
     held = found.value_or(held);
     return found ? accepted() : refused(material_refusal_unknown, place, std::format("is {}. {}", shown(value), offered(text != nullptr ? *text : std::string{}, case_names<Enum>())));
 }
@@ -1119,10 +1123,13 @@ struct Writer {
                 return limited && !is_blank(from) ? numbering.get().field(from, stated) : std::expected<std::uint32_t, Refusal>{0U};
             };
             const auto picture = [&](const Picture& slot) {
-                const auto& text = made.texts.emplace_back(slot.path);
-                put(made.at(own), field_picture_slot{.texture = slot.texture, .path = text.c_str(), .content = slot.content, .slot = 0U});
-                made.pictures.push_back({.place = spot, .at = own});
-                return accepted();
+                const auto bind = [&] {
+                    const auto& text = made.texts.emplace_back(slot.path);
+                    put(made.at(own), field_picture_slot{.texture = slot.texture, .path = text.c_str(), .content = slot.content, .slot = 0U});
+                    made.pictures.push_back({.place = spot, .at = own});
+                    return accepted();
+                };
+                return !slot.path.empty() || slot.texture != nullptr || reads_picture(definition.name, made.at(at)) ? bind() : accepted();
             };
             const auto guide = [&](const Guide& slot) {
                 return field(slot.source, joined(spot, "field")).and_then([&](std::uint32_t number) {
@@ -1801,8 +1808,8 @@ auto answered(std::optional<const material_error* _Nullable&> error, std::expect
     return status;
 }
 
-}
+// --- [INTERFACE]
 
-auto material_error_destroy(const material_error* _Nullable error) noexcept -> void {
-    std::default_delete<const graphics::materials::Told_error>{}(static_cast<const graphics::materials::Told_error*>(error));
+extern "C" auto material_error_destroy(const material_error* _Nullable error) noexcept -> void { std::default_delete<const Told_error>{}(static_cast<const Told_error*>(error)); }
+
 }

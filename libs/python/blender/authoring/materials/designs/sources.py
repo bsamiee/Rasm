@@ -16,15 +16,15 @@ import PyOpenColorIO
 
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.evaluation.depsgraph import evaluated_depsgraph
-from rasm.datablocks.evaluation.geometry import CurvesGeometry, Geometry
+from rasm.datablocks.evaluation.geometry import Geometry, GeometryComponent
 from rasm.datablocks.ids.blocks import build_id
 from rasm.datablocks.ids.ownership import Persistence
 from rasm.image_data.images import read_image
 from rasm.image_data.pixels import write_pixels
 from rasm.nodes.expressions.values import Expr
 from rasm.nodes.geometry.evaluation import attach_modifier
-from rasm.nodes.geometry.meshes import transform_geometry
-from rasm.nodes.groups.functions import node_group
+from rasm.nodes.geometry.fields import transform_geometry
+from rasm.nodes.groups.definitions import node_group
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.names import label
 from rasm.textures.materials.listing import Plane
@@ -143,17 +143,22 @@ def read_strokes(source: bpy.types.Object, receiver: Receiver, namespace: str, /
         return (
             attach_modifier(group, holder, namespace, {"source": source}, scope=scratch)
             .bind(lambda _: evaluated_depsgraph(scene.view_layers[0]))
-            .bind(lambda graph: Geometry.of(holder, graph, attributes=("radius", "opacity", "cyclic"), components=(CurvesGeometry,)))
-            .bind(lambda held: option.of_optional(held.curves).to_result_with(lambda: Fault.of(Reason.ABSENT, source, member="drawn curves")))
+            .bind(lambda graph: Geometry.of(holder, graph, attributes=("position", "radius", "opacity", "cyclic"), components=("CURVE",)))
+            .bind(
+                lambda held: (
+                    option.of_optional(held.components.get("CURVE")).filter(lambda drawn: "position" in drawn.attributes).to_result_with(lambda: Fault.of(Reason.ABSENT, source, member="drawn curves"))
+                )
+            )
             .map(partial(_waypoints, source, receiver, relative=relative))
         )
 
 
-def _waypoints(source: bpy.types.Object, receiver: Receiver, curves: CurvesGeometry, /, *, relative: bool) -> tuple[Mapping[str, object], ...]:
+def _waypoints(source: bpy.types.Object, receiver: Receiver, curves: GeometryComponent, /, *, relative: bool) -> tuple[Mapping[str, object], ...]:
     world = numpy.array(source.matrix_world, numpy.float64)
     unit = float(numpy.cbrt(abs(numpy.linalg.det(receiver.frame[:3, :3]))))
     frame = numpy.diag((unit, unit, unit, 1.0)) @ numpy.linalg.inv(world) if relative else receiver.frame
-    points = numpy.c_[curves.positions, numpy.ones(len(curves.positions))]
+    drawn = numpy.asarray(curves.attributes["position"].values, numpy.float64)
+    points, offsets = numpy.c_[drawn, numpy.ones(len(drawn))], numpy.asarray(curves.offsets)
     places = (points @ frame.T)[:, :3]
     stretch = float(numpy.cbrt(abs(numpy.linalg.det((frame @ world)[:3, :3]))))
     depth = source.data.bevel_depth if isinstance(source.data, bpy.types.Curve) else 0.0
@@ -164,12 +169,12 @@ def _waypoints(source: bpy.types.Object, receiver: Receiver, curves: CurvesGeome
 
     width = column("radius", 1.0, len(places)) * (depth or 1.0) * stretch
     pressure = numpy.clip(column("opacity", 1.0, len(places)), 0.0, 1.0)
-    closed = column("cyclic", 0.0, len(curves.curve_offsets) - 1)
+    closed = column("cyclic", 0.0, len(offsets) - 1)
     facing = _facing(receiver, places)
     begins = numpy.iinfo(numpy.uint32).max
     order = [
         (index, position > first)
-        for (first, last), cyclic in zip(pairwise(curves.curve_offsets.tolist()), closed.tolist(), strict=True)
+        for (first, last), cyclic in zip(pairwise(offsets.tolist()), closed.tolist(), strict=True)
         for position, index in enumerate((*range(first, last), *((first,) if cyclic and last - first > 2 else ())), first)
     ]
     return tuple(
@@ -210,15 +215,14 @@ def draw_strokes(rows: Sequence[Mapping[str, object]], name: str, unit: float, s
         for first, last in pairwise((*starts, len(held))):
             root = (held[held[first].before],) if held[first].before < len(held) else ()
             path = (*root, *held[first:last])
-            spline = curve.splines.new("BEZIER" if any(place.smoothness > 0.0 for place in path) else "POLY")
-            points = spline.bezier_points if spline.type == "BEZIER" else spline.points
-            points.add(len(path) - 1)
-            for point, place in zip(points, path, strict=True):
-                x, y, z = (lane / unit for lane in place.position)
-                point.co = (x, y, z, 1.0) if spline.type == "POLY" else (x, y, z)
-                point.radius = place.width / unit
-                if spline.type == "BEZIER":
-                    point.handle_left_type = point.handle_right_type = "AUTO" if place.smoothness > 0.0 else "VECTOR"
+            curved = any(place.smoothness > 0.0 for place in path)
+            spline = curve.splines.new("BEZIER" if curved else "POLY")
+            (spline.bezier_points if curved else spline.points).add(len(path) - 1)
+            for bend, place in zip(spline.bezier_points, path):
+                bend.co, bend.radius = tuple(lane / unit for lane in place.position), place.width / unit
+                bend.handle_left_type = bend.handle_right_type = "AUTO" if place.smoothness > 0.0 else "VECTOR"
+            for corner, place in zip(spline.points, path):
+                corner.co, corner.radius = (*(lane / unit for lane in place.position), 1.0), place.width / unit
         return build_id(bpy_call(name, bpy.data.objects.new, label(name), curve), Ok, scope)
 
     return build_id(bpy_call(name, bpy.data.curves.new, label(name), "CURVE"), filled, scope) if held else Error(Fault.of(Reason.ABSENT, name, member="places along a stroke"))

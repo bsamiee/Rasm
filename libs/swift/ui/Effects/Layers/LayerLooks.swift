@@ -1,5 +1,8 @@
 internal import CoreGraphics
-internal import EffectsLayout
+public import EffectsLayout
+internal import Foundation
+internal import Interface
+public import Rendering
 internal import ShadingLayout
 internal import SwiftUI
 
@@ -132,13 +135,44 @@ extension SurfaceEffect where Self == LayerBody {
 extension SurfaceEffect where Self == LayerBody {
     public static func foil(_ relief: effect_foil_relief = .flat, stars: Scatter? = nil) -> Self {
         let sheet = LayerSurface(
-            profile: LayerProfile(dome: .share(0.125), center: .pointer(resting: UnitPoint(x: 0.8, y: 0.7))), tilt: LayerTilt(rocking: 0.15), material: .opaque(.stated(.white)),
+            profile: LayerProfile(dome: .share(0.125), center: .pointer(resting: UnitPoint(x: 0.8, y: 0.7))), tilt: LayerTilt(rocking: 0.15), material: .opaque(.white),
             backing: LayerBacking(thickness: 0, opacity: 0))
         return Self(outline: .content, surface: sheet, foil: LayerFoil(relief: relief), flakes: stars.map { stars in LayerFlakes(scatter: stars, strength: 0.35, glint: 0, spike: 0) })
     }
 
     public static var glitter: Self {
-        let sheet = LayerSurface(tilt: LayerTilt(toward: .pointer(), reach: 0.35), material: .opaque(.stated(.white)), backing: LayerBacking(thickness: 0, opacity: 0))
+        let sheet = LayerSurface(tilt: LayerTilt(toward: .pointer(), reach: 0.35), material: .opaque(.white), backing: LayerBacking(thickness: 0, opacity: 0))
         return Self(outline: .content, surface: sheet, flakes: LayerFlakes())
+    }
+}
+
+// --- [FILMS]
+
+extension SurfaceEffect where Self == DrivenEffect<LayerBody> {
+    public static func soapFilm(_ micrometers: Following = .drainingFilm()) -> Self {
+        let room = LayerRoom(sky: .white, horizon: .black, strip: .black, ground: 1, intensity: 6)
+        let sheet = LayerSurface(material: .soapFilm, backing: LayerBacking(thickness: 0), lighting: LayerLighting(lamps: [], room: room))
+        return LayerBody(outline: .bounds, surface: sheet).varying(\effect_layer_body.material.film_thickness, following: micrometers)
+    }
+}
+
+extension Following {
+    public static func drainingFilm(
+        _ micrometers: ClosedRange<Double> = 0.013...0.7, swirl: Double = 0.5, holes: Double = 0.3, beads: Double = 0.25, changesPerSecond: Double = 0, seed: UInt32 = 0
+    ) -> Self {
+        let place = field_placement(basis: .side, origin: .init(), turn: .init())
+        let (thinnest, thickest, steps) = (Float(max(micrometers.lowerBound, 0.001)), Float(max(micrometers.upperBound, 0.001)), (1...5).map { count in 0.013 * Float(count) })
+        var eddies = field_noise()
+        (eddies.place, eddies.basis, eddies.seed) = (place, .perlin, metal_seed_parameters(seed: seed, stream: "film eddies").hashed)
+        (eddies.wavelength, eddies.distortion, eddies.stages, eddies.evolution) = (.init(x: 0.5, y: 0.35, z: 0), 0.9, 2, Float(max(changesPerSecond, 0)))
+        eddies.octaves = metal_octaves_parameters(detail: 2, roughness: 0.45, lacunarity: 2, damping: 0, advection: 0, turn: 0)
+        let discs = Scatter(spacing: 0.06, size: 0.008, density: Varying(holes), seed: seed, sizes: .logNormal(deviation: 0.7, within: 0.25...6), gains: .uniform(0.3...0.8))
+        let drops = Scatter(spacing: 0.03, size: 0.004, density: Varying(beads), seed: seed, sizes: .logNormal(deviation: 0.4, within: 0.4...3))
+        let thickness = Self(Self.linear(start: .top, end: .bottom).field, at: .steps(from: 0, to: 1) { share in thinnest * pow(thickest / thinnest, share) }, lane: .y)
+            .combined(with: Self(Field(eddies), at: .steps(from: -2, to: 2) { share in exp2(Float(swirl) * (4 * share - 2)) }))
+            .combined(with: Self(discs.covered(at: place, softness: 0, stream: "film holes")).inverted)
+            .combined(.sum, with: Self(drops.covered(at: place, softness: 1, stream: "film beads")).scaled(from: 0, to: 0.5))
+        let flat = zip(steps, steps.dropFirst()).flatMap { low, high in [FieldResponse.Knot(low, low), FieldResponse.Knot(high, low)] }
+        return Self(thickness.field, at: flat + [.init(0.065, 0.065), .init(4, 4)], blend: .linear)
     }
 }

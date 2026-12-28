@@ -11,13 +11,15 @@ use typst::foundations::Output;
 use crate::files::Storage;
 use crate::{Document, Editor, Project, TypstError};
 
-// --- [STREAMING] -----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Delivery {
     Ordered(NonZero<usize>),
     Ready(NonZero<usize>),
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 impl<F: Storage + 'static> Project<F> {
     pub async fn compile_async<T>(self: Arc<Self>, configure: impl FnOnce(&mut Project<Editor<&F>>) -> Result<(), TypstError> + Send + 'static) -> Result<Document<T>, TypstError>

@@ -36,7 +36,7 @@ struct Plate {
         {{0, 0}, {side, 0}, {side, side}, {0, side}, {high, side / 2}, {high, high}, {side / 2, high}, {low, high}, {low, side / 2}, {low, low}, {side / 2, low}, {high, low}, {high, side / 2}}
     };
     std::array<float, 4> weights{weight, weight, weight, weight};
-    vector_path path{.verb_count = 10U, .sample_count = 0U, .seed = 0U, .revision = 0U};
+    vector_path path{.verb_count = 10U, .sample_count = 0U, .seed = 0U};
 
     auto outline() const -> vector_paths {
         return {

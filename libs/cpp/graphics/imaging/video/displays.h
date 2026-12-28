@@ -23,7 +23,7 @@ typedef struct SUBJECT(light) Display_aperture {
     packed_float2 half_extent PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Half its width and height in pitches") LANES("width", "height") USUAL(0.0F, 0.5F);
     packed_float3 light COLOR("Share of the red, green and blue drive it passes, 0 for white");
     float corner PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Rounding of its corners in pitches, the smaller half extent making a disc");
-    float angle PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Turn of the opening");
+    float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of the opening") USUAL(-3.1415927F, 3.1415927F);
 } Display_aperture;
 
 typedef struct SUBJECT(pattern) Display_layout {
@@ -227,18 +227,15 @@ static_assert(sizeof(imaging_display) == 1044U && alignof(imaging_display) == 4U
 
 #ifndef __METAL_VERSION__
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wold-style-cast"
-
 static inline uint32_t display_pictures_shown(const double pictures) {
     const double counted = pictures + 0x1p-8;
-    return counted < 1.0 ? 0U : counted < 4294967295.0 ? (uint32_t)counted : 0xFFFFFFFFU;
+    return counted < 1.0 ? 0U : counted < 4294967295.0 ? STATIC_CAST(uint32_t, counted) : 0xFFFFFFFFU;
 }
 
 static inline Display_view display_view_shown(Display_view view, const float rate, const double seconds) {
-    const double pictures = (seconds + (double)view.opening) * (double)rate;
+    const double pictures = (seconds + STATIC_CAST(double, view.opening)) * STATIC_CAST(double, rate);
     const uint32_t whole = display_pictures_shown(pictures);
-    view.opening = rate > 0.0F ? (float)((pictures - (double)whole) / (double)rate) : view.opening;
+    view.opening = rate > 0.0F ? STATIC_CAST(float, (pictures - STATIC_CAST(double, whole)) / STATIC_CAST(double, rate)) : view.opening;
     view.refresh += whole;
     return view;
 }
@@ -263,8 +260,6 @@ static inline Display_view imaging_display_view(const imaging_display display) {
     };
     return view;
 }
-
-#pragma clang diagnostic pop
 
 #else
 

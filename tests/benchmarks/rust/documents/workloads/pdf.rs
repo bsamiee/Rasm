@@ -219,7 +219,7 @@ fn probed(document: &Document, probes: &[Probe]) -> Result<u64, Refused> {
     [0, document.page_count() - 1]
         .into_iter()
         .flat_map(|page| match renderer.render(page, None).or_refuse("probe render") {
-            Ok(rendered) => Either::Left(probes.iter().map(move |probe| probe.sampled(PROBE_DPI, &rendered.image))),
+            Ok(rasterized) => Either::Left(probes.iter().map(move |probe| probe.sampled(PROBE_DPI, &rasterized.image))),
             Err(error) => Either::Right(iter::once(Err(error))),
         })
         .process_results(|colors| digest(colors))

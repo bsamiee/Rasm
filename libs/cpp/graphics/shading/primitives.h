@@ -11,11 +11,19 @@
 // --- [VALUES] --------------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
+#define SCALAR(function) metal::function
 #define PRECISE(function) metal::precise::function
 constexpr constant float math_tau = 2.0F * M_PI_F;
 constexpr constant float math_golden_angle = 2.39996323F;
 #else
+#define SCALAR(function) __builtin_##function##f
 #define PRECISE(function) __builtin_##function##f
+#endif
+
+#if defined(__cplusplus) || defined(__METAL_VERSION__)
+#define STATIC_CAST(type, value) static_cast<type>(value)
+#else
+#define STATIC_CAST(type, value) ((type)(value))
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

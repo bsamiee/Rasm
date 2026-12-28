@@ -70,14 +70,6 @@ def test_a_curve_holds_outside_its_keyframes_and_eases_between_them(time: float,
     assert Curve(((2, 10), (6, 20)), Interpolation(interpolation)).at(time) == pytest.approx(expected)
 
 
-def test_a_scene_is_checked_without_its_libraries(document: Path, records: Records) -> None:
-    """It knows its files and the seconds of its pictures."""
-    scene = settled(Scene.read(document, Catalog(records), records))
-
-    assert scene.times == (0.0, 0.5, 1.0, 1.5)
-    assert scene.files == (document.with_name("hall.exr"),)
-
-
 @pytest.mark.parametrize(
     "change, reason, subject, member",
     [

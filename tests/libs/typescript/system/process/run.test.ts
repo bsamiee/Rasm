@@ -2,7 +2,7 @@ import { fileURLToPath } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
 import { runProcess } from '@rasm/process/run';
-import { Bytes, Chunk, Deferred, Duration, Effect, ErrorReporter, Fiber, FileSystem, Function, MutableRef, Record, Redacted, Ref, Result, Sink, Stream, Struct, Tracer } from 'effect';
+import { Bytes, Chunk, Deferred, Duration, Effect, ErrorReporter, Exit, Fiber, FileSystem, Function, MutableRef, Predicate, Record, Redacted, Ref, Schema, Sink, Stream, Struct, Tracer } from 'effect';
 import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
 import { Assert, TestClock } from 'effect/testing';
 
@@ -11,17 +11,27 @@ import { Assert, TestClock } from 'effect/testing';
 const DEADLINE = Duration.seconds(1);
 const TOKEN = Redacted.make('synthetic-token');
 const sh = (script: string, ...words: readonly CommandLine.Word[]) => ['/bin/sh', '-c', script, 'sh', ...words] as const;
-const isAlive = (pid: string) => Result.isSuccess(Result.try(() => process.kill(Number(pid), 0)));
+const processId = Schema.decodeEffect(Schema.FiniteFromString.check(Schema.isInt(), Schema.isGreaterThan(1)));
+const signal = (pid: number, name: 'SIGKILL' | 0) =>
+    Effect.try({ try: () => process.kill(pid, name), catch: (cause) => ({ pid, signal: name, cause }) }).pipe(
+        Effect.catchIf(
+            ({ cause }) => Predicate.hasProperty(cause, 'code') && cause.code === 'ESRCH',
+            () => Effect.succeed(false),
+        ),
+        Effect.orDie,
+    );
+const watch = (line: string) => Effect.acquireRelease(processId(line), (pid, outcome) => (Exit.isFailure(outcome) ? signal(pid, 'SIGKILL') : Effect.void));
 
 const runPastDeadline = Effect.fnUntraced(
     function* (command: ReturnType<typeof sh>, options: ChildProcess.CommandOptions = {}) {
         const ready = yield* Deferred.make<string>();
         const running = yield* runProcess(command, { ...options, timeout: DEADLINE, onLine: (line) => Effect.asVoid(Deferred.succeed(ready, line)) }).pipe(Effect.flip, Effect.forkChild);
-        const line = yield* Deferred.await(ready);
+        const pid = yield* Effect.flatMap(Deferred.await(ready), watch);
         yield* TestClock.adjust(DEADLINE);
         const error = yield* Fiber.join(running);
         Assert.hasTag(error, 'ProcessError');
-        return { error, line };
+        assert.isFalse(yield* signal(pid, 0));
+        return { error, pid };
     },
     Effect.provide(TestClock.layer()),
     Effect.timeout('10 seconds'),
@@ -73,11 +83,8 @@ it.layer(layer, { excludeTestServices: true })('runProcess', (suite) => {
             const error = yield* Effect.flip(
                 runProcess(sh('echo compiled crate; read -r line; echo "link failed after $line" >&2; exit 7'), {
                     capture: ['stderr'],
-                    stdin: Stream.fromEffect(Deferred.await(observed)).pipe(
-                        Stream.map((line) => `${line}\n`),
-                        Stream.encodeText,
-                    ),
-                    onLine: (line, from) => (from === 'stdout' ? Effect.asVoid(Deferred.succeed(observed, line)) : Effect.void),
+                    stdin: observed.pipe(Deferred.await, Stream.fromEffect, Stream.encodeText),
+                    onLine: (line, from) => (from === 'stdout' ? Effect.asVoid(Deferred.succeed(observed, `${line}\n`)) : Effect.void),
                     timeout: '10 seconds',
                 }),
             );
@@ -90,7 +97,7 @@ it.layer(layer, { excludeTestServices: true })('runProcess', (suite) => {
         'hands over each line while the program still runs, joining a character split between two writes',
         Effect.fnUntraced(function* () {
             const ready = yield* Deferred.make<void>();
-            const seen = yield* Ref.make({ stdout: Chunk.empty<string>(), stderr: Chunk.empty<string>() });
+            const seen = yield* Ref.make(Struct.Record(['stdout', 'stderr'], Chunk.empty<string>()));
             const { lines } = yield* runProcess(sh(String.raw`printf 'ready\n\342\202'; echo aside >&2; cat; printf '\254\ndone'`), {
                 stdin: Deferred.await(ready).pipe(Effect.as(Stream.empty), Stream.unwrap),
                 timeout: '10 seconds',
@@ -171,25 +178,23 @@ it.layer(layer, { excludeTestServices: true })('runProcess', (suite) => {
     suite.effect(
         'applies defaults independently to each pipeline stage',
         Effect.fnUntraced(function* () {
-            const folder = yield* Effect.flatMap(FileSystem.FileSystem, (fs) => Effect.flatMap(fs.makeTempDirectoryScoped(), fs.realPath));
-            const stage = (options: ChildProcess.CommandOptions) => ChildProcess.make('/bin/sh', ['-c', 'while read -r line; do echo "$line"; done; echo "$PWD ${GIVEN-none} ${HOME+home}"'], options);
-            const pipeline = stage({ cwd: '/', stdin: undefined }).pipe(ChildProcess.pipeTo(stage({ cwd: undefined })), ChildProcess.pipeTo(stage({ env: { GIVEN: 'own' } })));
+            const fs = yield* FileSystem.FileSystem;
+            const folder = yield* Effect.flatMap(fs.makeTempDirectoryScoped(), fs.realPath);
+            const stage = (options: ChildProcess.CommandOptions) => ChildProcess.make('/bin/sh', ['-c', 'cat && echo "$PWD ${GIVEN-none} ${HOME+home}"'], options);
+            const pipeline = stage({ cwd: '/', stdin: undefined }).pipe(ChildProcess.pipeTo(stage({ cwd: undefined })), ChildProcess.pipeTo(stage({ env: { GIVEN: 'own', PATH: process.env['PATH'] } })));
             const { lines } = yield* runProcess(pipeline, { cwd: folder, env: { GIVEN: 'given', HOME: folder } });
             assert.deepStrictEqual(lines, ['/ given home', `${folder} given home`, `${folder} own `]);
         }, Effect.timeout('5 seconds')),
     );
 
     suite.effect(
-        'routes an inner pipe between extra descriptors while the final stage reads stdin and writes a separate report',
+        'opens the descriptors named by an inner pipe and keeps the receiver’s stdin and report separate',
         Effect.fnUntraced(function* () {
             const source = ChildProcess.make('echo', ['upstream'], { stdin: 'ignore' });
-            const relay = ChildProcess.make('/bin/sh', ['-c', 'read -r line; echo "relayed $line" >&5'], { additionalFds: { fd5: { type: 'output' } } });
+            const relay = ChildProcess.make('/bin/sh', ['-c', 'read -r line && echo "relayed $line" >&5']);
             const report = yield* Ref.make('');
-            const sink = Sink.collect<Uint8Array>().pipe(
-                Sink.map(Bytes.concat),
-                Sink.mapEffect((bytes) => Effect.as(Ref.set(report, new TextDecoder().decode(bytes)), bytes)),
-            );
-            const receiver = ChildProcess.make('/bin/sh', ['-c', 'read -r data <&3; read -r input; echo "$data"; echo "$input" >&4'], { additionalFds: { fd4: { type: 'output', sink } } });
+            const sink = Sink.mapEffect(Sink.map(Sink.collect<Uint8Array>(), Bytes.concat), (bytes) => Effect.as(Ref.set(report, new TextDecoder().decode(bytes)), bytes));
+            const receiver = ChildProcess.make('/bin/sh', ['-c', 'cat <&3 && cat >&4'], { additionalFds: { fd4: { type: 'output', sink } } });
             const pipeline = ChildProcess.pipeTo(source, ChildProcess.pipeTo(relay, receiver, { from: 'fd5', to: 'fd3' }));
             const { stdout, stderr } = yield* runProcess(pipeline, { stdin: Stream.encodeText(Stream.make('independent\n')), timeout: '5 seconds' });
             assert.deepStrictEqual({ stdout, stderr, report: yield* Ref.get(report) }, { stdout: 'relayed upstream\n', stderr: '', report: 'independent\n' });
@@ -207,12 +212,14 @@ it.layer(layer, { excludeTestServices: true })('runProcess', (suite) => {
 
     // --- [DEADLINES]
 
-    suite.effect(
-        'kills a child that ignores TERM and keeps output from before the deadline',
-        Effect.fnUntraced(function* () {
-            const { error, line } = yield* runPastDeadline(sh('trap "" TERM; echo $$; exec sleep 30', TOKEN), { forceKillAfter: '100 millis' });
-            assert.match(line, /^\d+$/v);
-            assert.deepStrictEqual({ reason: error.reason, stdout: error.stdout, alive: isAlive(line) }, { reason: { _tag: 'TimedOut', after: DEADLINE }, stdout: `${line}\n`, alive: false });
+    suite.effect.each([
+        { name: 'a child that ignores TERM', script: 'trap "" TERM; echo $$; exec sleep 30', options: { forceKillAfter: '100 millis' } },
+        { name: 'a descendant when the child inherits nonterminal input', script: `trap 'wait "$child"; exit' TERM; sleep 30 & child=$!; echo "$child"; wait "$child"`, options: { stdin: 'inherit' } },
+    ] as const)(
+        'stops $name and keeps output from before the deadline',
+        Effect.fnUntraced(function* ({ script, options }) {
+            const { error, pid } = yield* runPastDeadline(sh(script), options);
+            assert.deepStrictEqual({ reason: error.reason, stdout: error.stdout }, { reason: { _tag: 'TimedOut', after: DEADLINE }, stdout: `${pid}\n` });
         }),
     );
 
@@ -244,21 +251,12 @@ it.layer(layer, { excludeTestServices: true })('runProcess', (suite) => {
     );
 
     suite.effect(
-        'stops descendants of a child that inherits nonterminal input',
-        Effect.fnUntraced(function* () {
-            const { error, line } = yield* runPastDeadline(sh(`trap 'wait "$child"; exit' TERM; sleep 30 & child=$!; echo "$child"; wait "$child"`), { stdin: 'inherit' });
-            assert.match(line, /^\d+$/v);
-            assert.deepStrictEqual({ reason: error.reason, alive: isAlive(line) }, { reason: { _tag: 'TimedOut', after: DEADLINE }, alive: false });
-        }),
-    );
-
-    suite.effect(
         'allows cleanup after TERM before escalating to KILL',
         Effect.fnUntraced(function* () {
             const fs = yield* FileSystem.FileSystem;
             const lock = `${yield* fs.makeTempDirectoryScoped()}/lock`;
-            const { error } = yield* runPastDeadline(sh(`trap 'sleep 0.4; rm "$1"; exit' TERM; : >"$1" && echo locked; while :; do sleep 0.05; done`, lock));
-            assert.strictEqual(error.stdout, 'locked\n');
+            const { error, pid } = yield* runPastDeadline(sh(`trap 'sleep 0.4; rm "$1"; exit' TERM; sleep 30 & : >"$1" && echo "$!"; wait`, lock));
+            assert.strictEqual(error.stdout, `${pid}\n`);
             assert.isFalse(yield* fs.exists(lock));
         }),
     );
@@ -268,10 +266,10 @@ it.layer(layer, { excludeTestServices: true })('runProcess', (suite) => {
     suite.effect(
         'ends the program once the caller fails on a line',
         Effect.fnUntraced(function* () {
-            const pid = yield* Effect.flip(runProcess(sh('echo $$; while :; do sleep 0.05; done'), { onLine: Effect.fail }));
-            Assert.isString(pid);
-            assert.match(pid, /^\d+$/v);
-            assert.isFalse(isAlive(pid));
+            const line = yield* Effect.flip(runProcess(sh('echo $$; exec sleep 30'), { onLine: Effect.fail }));
+            Assert.isString(line);
+            const pid = yield* watch(line);
+            assert.isFalse(yield* signal(pid, 0));
         }),
     );
 
@@ -279,11 +277,11 @@ it.layer(layer, { excludeTestServices: true })('runProcess', (suite) => {
         'reaps the child when its caller is interrupted while waiting for output',
         Effect.fnUntraced(function* () {
             const ready = yield* Deferred.make<string>();
-            const running = yield* runProcess(sh('echo $$; while :; do sleep 0.05; done'), { onLine: (line) => Deferred.succeed(ready, line).pipe(Effect.asVoid) }).pipe(Effect.forkChild);
-            const pid = yield* Deferred.await(ready).pipe(Effect.timeout('5 seconds'));
+            const running = yield* Effect.forkChild(runProcess(sh('echo $$; exec sleep 30'), { onLine: (line) => Effect.asVoid(Deferred.succeed(ready, line)) }));
+            const pid = yield* Deferred.await(ready).pipe(Effect.timeout('5 seconds'), Effect.flatMap(watch));
             yield* Fiber.interrupt(running);
             Assert.hasInterruptsOnly(yield* Fiber.await(running));
-            assert.isFalse(isAlive(pid));
+            assert.isFalse(yield* signal(pid, 0));
         }),
     );
 
@@ -308,12 +306,10 @@ it.layer(layer, { excludeTestServices: true })('runProcess', (suite) => {
             const command = sh(script, TOKEN);
             const run = deadline === true ? Effect.asVoid(runPastDeadline(command)) : Effect.asVoid(Effect.exit(runProcess(command)));
             yield* Effect.provideService(run, Tracer.Tracer, tracer);
+            const commands = Chunk.filter(MutableRef.get(spans), ({ name }) => name === 'runProcess');
             assert.deepStrictEqual(
-                MutableRef.get(spans)
-                    .pipe(Chunk.toReadonlyArray)
-                    .filter(({ name }) => name === 'runProcess')
-                    .map(({ name, attributes }) => ({ name, attributes: Record.fromEntries(attributes) })),
-                [{ name: 'runProcess', attributes: { 'process.command_line': `/bin/sh -c '${script}' sh <redacted>`, ...expected } }],
+                Array.from(commands, ({ attributes }) => Record.fromEntries(attributes)),
+                [{ 'process.command_line': `/bin/sh -c '${script}' sh <redacted>`, ...expected }],
             );
         }),
     );

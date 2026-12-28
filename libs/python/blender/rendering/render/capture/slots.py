@@ -17,7 +17,6 @@ from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.hashes import ContentHash
 from rasm.records.transactions import remove_on_exit, unwrap
-from rasm.render.capture.files import save_render
 from rasm.render.capture.frames import picture_hash
 from rasm.render.formats import OutputFormat
 
@@ -90,12 +89,26 @@ def private_slot(scope: ExitStack, scene: bpy.types.Scene, /) -> Outcome[None]:
 # --- [PICTURES]
 
 
+def save_render(scene: bpy.types.Scene, path: Path, /) -> Outcome[Path]:
+    """Writes the picture in the slot a scene shows, in the scene's output format."""
+    match scene.render_image:
+        case bpy.types.Image() as image:
+            return catch(image.save_render, exception=RuntimeError)(str(path), scene=scene).map_error(partial(Fault.of, BlenderReason.REFUSED, image)).map(lambda _: path)
+        case None:
+            return Error(Fault.of(Reason.ABSENT, scene, member="render_image"))
+
+
+def save_lossless(scene: bpy.types.Scene, path: Path, /, *, layered: bool = True) -> Outcome[Path]:
+    """Writes the picture in the slot a scene shows with every pixel as it is, and with the passes of its view layers where `layered`."""
+    with ExitStack() as scope:
+        return write(scene.render.image_settings, OutputFormat.lossless(layered=layered).values, scope=scope).bind(lambda _: save_render(scene, path))
+
+
 def slot_picture(scene: bpy.types.Scene, address: int, /) -> Outcome[ContentHash]:
     """Hashes the finished picture in a slot, as `CompletedRender.picture` states it."""
-    settings = scene.render.image_settings
     try:
-        with selected(scene, address) as shown, TemporaryDirectory(dir=bpy.app.tempdir) as folder, OutputFormat.lossless(layered=scene.render.use_multiview).held(settings) as formatted:
-            return shown.bind(lambda _: formatted).bind(lambda _: save_render(scene, Path(folder, "picture.exr"))).bind(Multilayer.read).bind(picture_hash)
+        with selected(scene, address) as shown, TemporaryDirectory(dir=bpy.app.tempdir) as folder:
+            return shown.bind(lambda _: save_lossless(scene, Path(folder, "picture.exr"), layered=scene.render.use_multiview)).bind(Multilayer.read).bind(picture_hash)
     except OSError as error:
         return Error(Fault.of(Reason.UNWRITABLE, bpy.app.tempdir, error))
 

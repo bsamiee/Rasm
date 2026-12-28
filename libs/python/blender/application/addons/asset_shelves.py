@@ -1,22 +1,19 @@
-"""Declare asset shelves and the operators that act on their assets."""
+"""Shelves of assets in an editor or a popover."""
 
 from collections.abc import Callable
-from functools import partial, wraps
 from typing import Literal, override, TYPE_CHECKING
 
 import bpy
-from expression import Ok, option
+from expression import Ok
 
 from rasm.addons.addon import Addon
 from rasm.addons.layout.items import Content, drawing
 from rasm.addons.operators.calls import OperatorCall, PopupClass, PopupKind
-from rasm.addons.operators.operator import Call, Operator, OperatorType, polled
-from rasm.addons.operators.results import OperatorResult
+from rasm.addons.operators.operator import OperatorType, polled
 from rasm.addons.registration.classes import Interface
 from rasm.addons.registration.declarations import Declarations, declared_by
 from rasm.datablocks.operators import OperatorFunction
 from rasm.datablocks.rna.conditions import Condition
-from rasm.records.faults import Fault, Outcome, Reason
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -27,7 +24,7 @@ if TYPE_CHECKING:
 class AssetShelf(PopupClass, frozen=True, kw_only=True):
     """Shelf of assets in an editor, or in a popover while no editor is stated.
 
-    `filters` names the types of data-block shown, and `assets` tests each asset. `activate` runs on a click and `drag` on a drag, `False` refusing one.
+    `filters` names the types of data-block shown, and `assets` tests each asset. `activate` runs on a click and `drag` on a drag, `False` refusing one, and either finds the asset with `context_member(call.context, bpy.types.AssetRepresentation)`.
     `active` names the asset drawn as active and `menu` draws over an asset's right-click menu.
     """
 
@@ -81,21 +78,6 @@ class AssetShelf(PopupClass, frozen=True, kw_only=True):
         return type(name, (bpy.types.AssetShelf,), members)
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def asset_operator(use: Callable[[Call, bpy.types.AssetRepresentation], Outcome[OperatorResult]], /) -> Operator:
-    """Makes an operator over the asset clicked or dragged, named and described by the function."""
-
-    @Operator.of(options=frozenset({"INTERNAL", "UNDO"}))
-    @wraps(use)
-    def used(call: Call) -> Outcome[OperatorResult]:
-        asset: bpy.types.AssetRepresentation | None = getattr(call.context, "asset", None)
-        return option.of_optional(asset).to_result_with(partial(Fault.of, Reason.ABSENT, "bpy.context", member="asset")).bind(partial(use, call))
-
-    return used
-
-
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["AssetShelf", "asset_operator"]
+__all__ = ["AssetShelf"]

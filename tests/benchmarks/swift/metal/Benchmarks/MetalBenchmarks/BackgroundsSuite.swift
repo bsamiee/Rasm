@@ -9,15 +9,15 @@ private func shows(light: ClosedRange<Float> = 0.01...2, detail: ClosedRange<Flo
     { _, output in [Claim("light", output.light, in: light), Claim("detail against light", output.detail / output.light, in: detail)] }
 }
 
-private let drift = SIMD2<Float>(0.05, -0.04)
+private let orbit = SIMD2<Float>(0.05, -0.04)
 
 private let scenes = [
     EffectCase(
         PointGradient(
             points: [
-                .init(position: SIMD2(0.2, 0.25), color: .blue, drift: drift), .init(position: SIMD2(0.8, 0.3), color: .purple, drift: -drift),
-                .init(position: SIMD2(0.5, 0.8), color: .orange, drift: SIMD2(drift.y, drift.x))
-            ], speed: 0.4)
+                .init(position: SIMD2(0.2, 0.25), color: .stated(.blue), orbit: orbit), .init(position: SIMD2(0.8, 0.3), color: .stated(.purple), orbit: -orbit),
+                .init(position: SIMD2(0.5, 0.8), color: .stated(.orange), orbit: SIMD2(orbit.y, orbit.x))
+            ], turnsPerSecond: 0.064)
     ) { _, output in
         let (width, height) = (output.texels.width, output.texels.height)
         let hue = { (x: Int, y: Int) in output[x, y].x / output[x, y].z }
@@ -33,7 +33,7 @@ private let scenes = [
 ]
 
 private let ornaments = [
-    EffectCase([Float(0), 0.2].map { turn in Ornament(strap: .girih.with { strap in strap.contact += turn }) }, ["preset": "girih"], answer: shows(detail: 1e-3...1)),
+    EffectCase([Float(0.52), 0.72].map { contact in unsafe Ornament(pattern: .init(.fineStars).setting(\.strap.contact, to: contact)) }, ["preset": "fineStars"], answer: shows(detail: 1e-3...1)),
     EffectCase(Ornament.truchet, ["preset": "truchet"], answer: shows(detail: 1e-3...1)),
     EffectCase(
         Ornament.hexPulse.with { ornament in ornament.pulses = [.init(origin: SIMD2(0.5, 0.5), time: 0), .init(origin: SIMD2(0.3, 0.7), time: 0.2, strength: 0.8)] }, ["preset": "hexPulse"],
@@ -48,9 +48,16 @@ private let patterns = [
     EffectCase(LayerBody.meltingShapes, ["variant": "meltingShapes"], answer: changes(light: 0.9...1.1, detail: 0.95...1.1, touched: 0.0003...0.1))
 ]
 
-private let gridPatterns: KeyValuePairs<String, PatternGrid.Pattern> = ["grid": .grid, "dots": .dots, "checker": .checker, "brick": .brick, "hexagon": .hexagon, "triangle": .triangle]
+private let gridPatterns: KeyValuePairs<String, Ornament.Pattern> = unsafe [
+    "grid": .init(.grid), "dots": .init(.dots), "checker": .init(.checker), "running_bond": .init(.runningBond), "hexagon": .init(.hexagon), "triangle": .init(.triangle)
+]
 
-private let grids = gridPatterns.map { name, pattern in EffectCase(PatternGrid(pattern: pattern), ["pattern": name], answer: changes(light: 0.7...1.3, detail: 0.7...1.1, touched: 0.0002...1)) }
+private let grids = gridPatterns.map { name, pattern in
+    EffectCase(
+        Ornament(
+            pattern: pattern, size: .share(0.125), ground: .clear, active: .white.opacity(0.2), upper: .white.opacity(0.48), lower: .white.opacity(0.48), behind: 1,
+            kinds: 1), ["pattern": name], answer: changes(light: 0.7...1.3, detail: 0.7...1.1, touched: 0.0002...1))
+}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

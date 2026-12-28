@@ -13,9 +13,9 @@ import msgspec
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.image_data.images import udim_path
 from rasm.image_data.settings import ImageSettings
-from rasm.materials.surfaces.closures import bsdf
 from rasm.materials.surfaces.fields import SurfaceFields
-from rasm.materials.surfaces.normals import bump, displacement, shading_vector, tangent_normal, uv_frame
+from rasm.materials.surfaces.inputs import ports
+from rasm.materials.surfaces.normals import bump, shading_vector, tangent_normal, uv_frame
 from rasm.materials.texture_maps.sampling import DATA_SETTINGS, image_texture, ImagePlane, ImageSource
 from rasm.nodes.expressions.values import combine_xyz, Component, Expr, Input, math, mix, vector_math
 from rasm.records.faults import accumulated, combined, Outcome
@@ -70,28 +70,32 @@ class Textured(msgspec.Struct, frozen=True, kw_only=True):
 
         return texture_files(paths, names=names).bind(bound)
 
-    def outputs(self, *, sources: Mapping[TextureFile, ImageSource] = MappingProxyType({})) -> dict[str, Input]:
-        """Builds the `surface` and what gives the mesh its `displacement`, as `install_surface` takes them, `sources` showing an image in place of a file."""
+    def fields(self, *, meters_per_unit: float = 1.0, sources: Mapping[TextureFile, ImageSource] = MappingProxyType({})) -> SurfaceFields:
+        """States the files as a surface that can lie over another one or below it, `sources` showing an image in place of a file."""
         files: dict[TextureFile, ImageSource] = {**{file: Path(path) for file, path in self.maps.items()}, **sources}
         deforms = self.displacement_scale is not None and any(file.holds("height") and file.suffix != _BUMP for file in files)
         placed = _placed(self, self.normal_base or ("ORIGINAL" if deforms else "DISPLACED"))
         ranked = sorted(files.items(), key=lambda row: not any(lane.inverted for lane in row[0].lanes))
         read = {term: value for file, source in ranked for term, value in _terms(file, partial(placed, file, source)).items()}
-        height, relief, facing = read.get(_BUMP), read.get("height"), read.get("geometry_normal")
+        height, relief, facing = read.pop(_BUMP, None), read.pop("height", None), read.pop("geometry_normal", None)
         clear = next((placed(file, source, "Alpha") for file, source in files.items() if file.holds("base_color")), None) if self.opacity_channel == "Alpha" else None
         strongest = {
             color: reduce(partial(math, "MAXIMUM"), (read[color][band] for band in _BANDS))
             for color, weight in (("fuzz_color", "fuzz_weight"), ("subsurface_color", "subsurface_weight"))
             if color in read and weight not in read
         }
-        weights: dict[str, Input] = {"emission_luminance": 1.0} if "emission_color" in read else {}
-        weights |= {color.replace("_color", "_weight"): value for color, value in strongest.items()}
-        shown = {term: value / strongest[term] if term in strongest else value for term, value in read.items() if term not in {_BUMP, "height"}}
-        terms = {**weights, "geometry_opacity": clear, **shown, "geometry_normal": facing if height is None else bump(height, normal=facing)}
-        return {
-            "surface": bsdf(terms, kind=bpy.types.ShaderNodeBsdfOpenPBR if self.openpbr else bpy.types.ShaderNodeBsdfPrincipled),
-            "displacement": displacement(relief, scale=self.displacement_scale, midlevel=self.midlevel) if deforms and relief is not None else None,
+        stated = {
+            **({"emission_luminance": 1.0} if "emission_color" in read else {}),
+            **{color.replace("_color", "_weight"): value for color, value in strongest.items()},
+            **ports((("geometry_opacity", clear), ("geometry_normal", facing if height is None else bump(height, normal=facing)))),
+            **{term: value / strongest[term] if term in strongest else value for term, value in read.items()},
         }
+        raised = None if relief is None or self.displacement_scale is None else math("SUBTRACT", relief, self.midlevel) * (self.displacement_scale * meters_per_unit)
+        return msgspec.structs.replace(SurfaceFields(uv_map=self.uv_map, height=raised, mesh_height=raised), **stated)
+
+    def outputs(self, *, sources: Mapping[TextureFile, ImageSource] = MappingProxyType({})) -> dict[str, Input]:
+        """Builds the `surface` and what gives the mesh its `displacement`, as `install_surface` takes them, `sources` showing an image in place of a file."""
+        return self.fields(sources=sources).outputs(1.0, kind=bpy.types.ShaderNodeBsdfOpenPBR if self.openpbr else bpy.types.ShaderNodeBsdfPrincipled)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

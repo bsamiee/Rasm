@@ -1,0 +1,95 @@
+"""USD in the menus that import and export files, its materials editable on both sides."""
+
+from enum import Enum
+from functools import partial
+from itertools import chain
+from typing import Annotated, Final
+
+from bl_ui.space_topbar import TOPBAR_MT_file_export, TOPBAR_MT_file_import
+import bpy
+from expression import Error
+
+from rasm.addons.layout.buttons import Button
+from rasm.addons.menus import Append
+from rasm.addons.operators.files import OpenFiles, SaveFile
+from rasm.addons.operators.operator import Call, Operator
+from rasm.addons.operators.results import Finished, OperatorResult
+from rasm.blend_files.interchange.files import export_collection, import_file
+from rasm.datablocks.rna.enums import enum_items
+from rasm.materials.interchange.stages import export_hook, import_hook
+from rasm.records.faults import Fault, Outcome, Reason
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_USD: Final = (".usd", ".usdc", ".usda", ".usdz")
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+
+class UsdShading(Enum):
+    """Material networks of a USD file. MaterialX comes with the Preview Surface most viewers read."""
+
+    NONE = False, False, False
+    VIEWPORT = True, False, False
+    PREVIEW = True, True, False
+    MATERIALX = True, True, True
+
+
+class StageExport(bpy.types.PropertyGroup):
+    """USD layer format, material networks and geometry exported from the active collection."""
+
+    extension: Annotated[str, bpy.props.EnumProperty(name="Format", items=enum_items((suffix, suffix[1:].upper(), "") for suffix in _USD))]
+    shading: Annotated[str, bpy.props.EnumProperty(name="Materials", items=enum_items(UsdShading), default=UsdShading.MATERIALX.name)]
+    export_animation: Annotated[bool, bpy.props.BoolProperty(name="Animation")]
+    use_instancing: Annotated[bool, bpy.props.BoolProperty(name="Preserve Instances", default=True)]
+    export_hair: Annotated[bool, bpy.props.BoolProperty(name="Hair", default=True)]
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+@Operator.of(invoke=OpenFiles(extensions=lambda _: _USD), icon="IMPORT", label="Import USD")
+def import_usd(call: Call) -> Outcome[OperatorResult]:
+    """Imports USD geometry and turns supported MaterialX shading into editable Blender nodes."""
+    layer = call.context.view_layer
+    if layer is None:
+        return Error(Fault.of(Reason.ABSENT, call.context, member="view layer"))
+    hook = partial(import_hook, call.addon)
+    results = tuple(import_file(bpy.ops.wm.usd_import, path, view_layer=layer, hook=hook, import_subdivision=True) for path in call.paths)
+    imported = tuple(stage for result in results for stage in result.to_option().to_list())
+    skipped = tuple(fault for stage in imported for faults in (*stage.translated.values(), *stage.untranslated.values()) for fault in faults)
+    return Finished.of(results, reports=tuple(("INFO", f"{stage.path.name} imported {len(stage.translated)} editable materials") for stage in imported)).map(
+        lambda done: Finished(reports=done.reports, skipped=(*done.skipped, *skipped))
+    )
+
+
+@Operator.of(StageExport, invoke=SaveFile[StageExport](extensions=lambda form: (form.extension,)), icon="EXPORT", options=frozenset(), label="Export USD Collection")
+def export_usd_collection(call: Call[StageExport]) -> Outcome[OperatorResult]:
+    """Exports the current collection with named UVs, selected shading networks, and their texture dependencies."""
+    context, form = call.context, call.properties
+    if context.view_layer is None or context.collection is None:
+        return Error(Fault.of(Reason.ABSENT, context, member="collection in a view layer"))
+    shaded, preview, materialx = UsdShading[form.shading].value
+    exported = export_collection(
+        bpy.ops.wm.usd_export,
+        context.collection,
+        call.paths[0],
+        view_layer=context.view_layer,
+        hook=export_hook,
+        export_materials=shaded,
+        generate_preview_surface=preview,
+        generate_materialx_network=materialx,
+        rename_uvmaps=False,
+        export_animation=form.export_animation,
+        use_instancing=form.use_instancing,
+        export_hair=form.export_hair,
+    )
+    return exported.map(lambda file: Finished(reports=Finished.wrote((file.path,)).reports, skipped=tuple(chain.from_iterable(file.translated.values()))))
+
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
+declarations: Final = (
+    Append(target=TOPBAR_MT_file_import, items=(Button(import_usd, text="USD with Editable Materials (.usd*)"),)),
+    Append(target=TOPBAR_MT_file_export, items=(Button(export_usd_collection, text="Collection as USD (.usd*)"),)),
+)

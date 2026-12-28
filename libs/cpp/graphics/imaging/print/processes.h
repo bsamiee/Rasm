@@ -194,20 +194,45 @@ struct Printed_light {
     Band_spectrum back;
 };
 
+template <typename Value>
+struct Wet_share {
+    Value share{0.0F};
+    Value refused{0.0F};
+
+    auto taken() const -> Value { return 1.0F - share * refused; }
+
+    auto under(const float area, const float refusal, const Value full, const Value thinned) const -> Wet_share {
+        const Value first = area * (1.0F - share) * full;
+        const Value again = area * share * thinned;
+        const Value past = (1.0F - area) * share;
+        const Value wet = first + again + past;
+        return {safe_div(wet, wet + (1.0F - area) * (1.0F - share)), safe_div(first * refusal + again * metal::max(refused, Value(refusal)) + past * refused, wet)};
+    }
+};
+
 struct Wet_ink {
     uint run = 0U;
-    float refused = 0.0F;
+    Wet_share<float> area{};
+    Wet_share<float4> shorter{};
+    Wet_share<float4> longer{};
 
-    auto beneath(const device Print_plate& plate) const -> float { return plate.run == run ? refused : 0.0F; }
+    auto beneath(const device Print_plate& plate) const -> Wet_ink { return plate.run == run ? *this : Wet_ink{plate.run}; }
+};
 
-    auto taken(const device Print_plate& plate) const -> float { return 1.0F - beneath(plate); }
+struct Laid_ink {
+    float share;
+    Ink_layer solid;
+    Wet_ink wet;
 
-    auto under(const device Print_plate& plate, const float inked) const -> Wet_ink { return {plate.run, metal::max(beneath(plate), plate.ink.refusal * metal::saturate(inked))}; }
+    auto passed() const -> Band_spectrum {
+        return solid.passed.mapped([&](const float4 passed) { return metal::mix(float4(1.0F), passed, share); });
+    }
 };
 
 struct Laid_inks {
     Printed_light light{1.0F, 0.0F, 0.0F};
-    Wet_ink wet{};
+    Wet_ink near{};
+    Wet_ink wide{};
 };
 
 struct Plate_films {
@@ -226,8 +251,7 @@ struct Print_place {
     Plate_films wide;
 };
 
-struct Print_face {
-    Printed_light light;
+struct Print_face : Laid_inks {
     float3 facing;
     float3 edge;
     float mirrored;
@@ -239,18 +263,13 @@ struct Print_face {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wold-style-cast"
-
 static inline Plate_extent plate_extent(const Plate_setter setter) {
     const float dots = setter.resolution / 0.0254F;
     const float columns = __builtin_ceilf((setter.trim.x + 2.0F * setter.margin) * dots);
     const float rows = __builtin_ceilf((setter.trim.y + 2.0F * setter.margin) * dots);
-    const Plate_extent extent = {.columns = (uint32_t)columns, .rows = (uint32_t)rows};
+    const Plate_extent extent = {.columns = STATIC_CAST(uint32_t, columns), .rows = STATIC_CAST(uint32_t, rows)};
     return extent;
 }
-
-#pragma clang diagnostic pop
 
 #ifdef __METAL_VERSION__
 
@@ -295,12 +314,12 @@ static inline auto area_tone(const device Print_press& press, const float tone) 
 }
 
 static inline auto edge_film(const device Print_press& press, const float inside) -> float {
-    constexpr float breadth = 0.32F;
+    constexpr float breadth = 1.0F / 3.0F;
     const float inset = safe_div(inside, press.rim);
     const float squeezed = inset > 0.0F ? press.rim_gain * inset * metal::exp(1.0F - inset) : 0.0F;
     const auto starved = [&] {
-        const float away = (inside / press.gap - 1.0F) / breadth;
-        return press.gap_loss * metal::exp(-0.5F * away * away);
+        const float away = inside / press.gap - 1.0F;
+        return press.gap_loss * gaussian_weight(away * away, breadth);
     };
     return squeezed - (press.gap > 0.0F && press.gap_loss > 0.0F ? starved() : 0.0F);
 }
@@ -323,7 +342,7 @@ static inline auto washed(const Ink_wash wash, const float2 point, const float t
 }
 
 static inline auto curved(const Plate_curve curve, const float tone) -> float {
-    return curve.full > curve.onset ? metal::powr(metal::saturate((tone - curve.onset) / (curve.full - curve.onset)), metal::exp2(-curve.lift)) : tone;
+    return curve.full > curve.onset ? metal::powr(linearstep(curve.onset, curve.full, tone), metal::exp2(-curve.lift)) : tone;
 }
 
 static inline auto spread_tone(const Print_screen screen, const float tone, const float spread) -> float {
@@ -332,16 +351,28 @@ static inline auto spread_tone(const Print_screen screen, const float tone, cons
 
 // --- [LAYERS]
 
-static inline auto ink_over(const Printed_light held, const Ink_layer ink, const float2 near, const float2 wide, const float contrast) -> Printed_light {
-    const auto laid = [&](const float2 film) { return filmed(ink, metal::saturate(film.x), safe_div(film.y, film.x)); };
-    const Ink_layer here = laid(near);
-    const Ink_layer around = laid(wide);
-    const float apart = contrast * near.x * (1.0F - near.x);
-    const Band_spectrum returned = here.passed * around.passed + ink.passed.mapped([&](const float4 passed) { return apart * (1.0F - passed) * (1.0F - passed); });
-    const Band_spectrum bounces = (held.front * here.reflected).mapped([](const float4 reflection) { return 1.0F / metal::max(1.0F - reflection, FLT_EPSILON); });
+[[gnu::always_inline]] static inline auto laid_ink(const device Print_plate& plate, const Ink_layer ink, const Wet_ink before, const float share, const float depth) -> Laid_ink {
+    const Wet_ink wet = before.beneath(plate);
+    const float refusal = plate.ink.refusal * metal::saturate(depth);
+    const auto deep = [&](const float4 passed, const float4 refused) { return metal::powr(metal::max(passed, FLT_MIN), depth * (1.0F - refused)); };
+    const auto through = [&](const float4 passed, const Wet_share<float4> met) { return metal::mix(deep(passed, float4(0.0F)), deep(passed, met.refused), met.share); };
+    const auto under = [&](const float4 passed, const Wet_share<float4> met) { return met.under(share, refusal, deep(passed, float4(0.0F)), deep(passed, met.refused)); };
+    const auto turned = [&](const float4 reflected) { return 1.0F - metal::mix(deep(1.0F - reflected, float4(0.0F)), deep(1.0F - reflected, float4(wet.area.refused)), wet.area.share); };
+    return {
+        share,
+        {{through(ink.passed.shorter, wet.shorter), through(ink.passed.longer, wet.longer)}, ink.reflected.mapped(turned)},
+        {plate.run, wet.area.under(share, refusal, 1.0F, 1.0F), under(ink.passed.shorter, wet.shorter), under(ink.passed.longer, wet.longer)}
+    };
+}
+
+[[gnu::always_inline]] static inline auto ink_over(const Printed_light held, const Laid_ink near, const Laid_ink wide, const float contrast) -> Printed_light {
+    const float apart = contrast * near.share * (1.0F - near.share);
+    const Band_spectrum turned = near.solid.reflected * Band_spectrum(near.share);
+    const Band_spectrum returned = near.passed() * wide.passed() + near.solid.passed.mapped([&](const float4 passed) { return apart * (1.0F - passed) * (1.0F - passed); });
+    const Band_spectrum bounces = (held.front * turned).mapped([](const float4 reflection) { return 1.0F / metal::max(1.0F - reflection, FLT_EPSILON); });
     const Band_spectrum upper = returned * bounces;
     const Band_spectrum lower = held.passed * bounces;
-    return {upper * lower, here.reflected + upper * held.front, held.back + lower * here.reflected};
+    return {upper * lower, turned + upper * held.front, held.back + lower * turned};
 }
 
 static inline auto printed_reflectance(const Band_spectrum paper, const Printed_light light) -> Band_spectrum {
@@ -446,12 +477,14 @@ static inline auto halftone_applied(const float4 color, const float2 point, cons
             process.separation.gain_compensation);
         const float share = screened_coverage(screen, edge, edge * texel - spread, spread, texel, texel);
         const float around = metal::mix(spread_tone(screen, area_tone(plate.press, tone), spread), share, dot_contrast(screen, process.stock.spread));
-        const float laid = tone_film(plate.press, tone);
-        const float film = laid * held.wet.taken(plate);
         const auto over = [&] {
-            return ink_over(held.light, solved_ink(halftone.inks, index), float2(share, share * film), float2(around, around * film), unresolved_contrast(screen, process.stock.spread, texel));
+            const Ink_layer ink = solved_ink(halftone.inks, index);
+            const float film = tone_film(plate.press, tone);
+            const Laid_ink near = laid_ink(plate, ink, held.near, share, film);
+            const Laid_ink wide = laid_ink(plate, ink, held.wide, around, film);
+            return Laid_inks{ink_over(held.light, near, wide, unresolved_contrast(screen, process.stock.spread, texel)), near.wet, wide.wet};
         };
-        return Laid_inks{share > 0.0F || around > 0.0F ? over() : held.light, held.wet.under(plate, share * laid)};
+        return share > 0.0F || around > 0.0F ? over() : held;
     };
     const auto toned = [&](const uint group) { return separated(color.rgb, halftone.films, separation_table_side, group); };
     const Printed_light light =
@@ -485,11 +518,15 @@ static inline auto print_face(const device Print_process& process, const Table i
             const float own = near.x * plate.ink.metal.cover;
             const float4 facing = inks.read(uint2(ink_table_facing, index));
             const float4 edge = inks.read(uint2(ink_table_edge, index));
-            const Band_spectrum through = filmed(ink, near.x, safe_div(near.y, near.x)).passed;
-            const float3 tint = (through * through).color();
+            const auto laid = [&](const float2 film, const Wet_ink before) {
+                return laid_ink(plate, ink, before, metal::saturate(film.x), safe_div(film.y, film.x * before.beneath(plate).area.taken()));
+            };
+            const Laid_ink here = laid(near, held.near);
+            const Laid_ink around = laid(wide, held.wide);
+            const float3 tint = (here.passed() * here.passed()).color();
             const float beneath = held.mirrored * (1.0F - own);
             return Print_face{
-                ink_over(held.light, ink, near, wide, contrast),
+                Laid_inks{ink_over(held.light, here, around, contrast), here.wet, around.wet},
                 held.facing * tint + facing.rgb * own,
                 held.edge * tint + edge.rgb * own,
                 beneath + own,
@@ -500,7 +537,7 @@ static inline auto print_face(const device Print_process& process, const Table i
         return near.x > 0.0F || wide.x > 0.0F ? covered() : held;
     };
     const auto laid = [&](const uint index, const uint, const Print_place place, const Print_face under) { return inked(index, place, under); };
-    return fold_plates(process, Print_face{{1.0F, 0.0F, 0.0F}, float3(0.0F), float3(0.0F), 0.0F, 0.0F, process.stock.roughness}, look, laid);
+    return fold_plates(process, Print_face{Laid_inks{}, float3(0.0F), float3(0.0F), 0.0F, 0.0F, process.stock.roughness}, look, laid);
 }
 
 #endif

@@ -16,7 +16,7 @@ internal import Testing
         let renderer = try Renderer.shared(for: device)
         let source = try device.texture(.rgba32, pixels.count, 1) { x, _ in SIMD4(pixels[x], 1) }
         let output = try device.output(.rgba32, pixels.count, 1)
-        _ = try await renderer.run(ImageColorProgram(steps.map { step throws(RenderingError) in try ImageColorStep(step, on: device) }, using: renderer, alpha: .straight).passes(from: source, into: output))
+        _ = try await renderer.run(ImageColorProgram(steps.map { step throws(RenderingError) in try ImageColorStep(step) }, on: device, alpha: .straight).passes(from: source, into: output))
         let picture = Raster(width: expected.count, height: 1, values: expected.map { color in SIMD4(color, 1) })
         expectNoDifference(try output.raster(.rgba32).snapped(to: picture, within: 1e-4), picture, sourceLocation: sourceLocation)
     }
@@ -60,7 +60,7 @@ internal import Testing
         let match = ColorMatch(regions: [.init(references: [.init(picture: still)])])
         _ = try await renderer.run([.plan(match.plan(of: scene, into: planned))])
         let cube = try await match.cube(matching: scene, using: renderer)
-        _ = try await renderer.run(ImageColorProgram([ImageColorStep(.cube(cube), on: device)], using: renderer, alpha: .straight).passes(from: scene, into: looked))
+        _ = try await renderer.run(ImageColorProgram([ImageColorStep(.cube(cube))], on: device, alpha: .straight).passes(from: scene, into: looked))
         let picture = try planned.raster(.rgba32)
         expectNoDifference(try looked.raster(.rgba32).snapped(to: picture, within: 0.01), picture)
     }

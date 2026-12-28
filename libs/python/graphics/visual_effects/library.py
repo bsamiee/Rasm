@@ -4,18 +4,16 @@ from collections.abc import Iterable, Iterator, Mapping
 import ctypes
 from itertools import chain, starmap
 from pathlib import Path
-from typing import Self
+from typing import Self, Unpack
 
 from expression import Error, Ok
 import msgspec
 
-from rasm.bindings.library import Handle, library_file, NativeLibrary, Progress
-from rasm.bindings.listing import Listing, named
+from rasm.bindings.library import NativeLibrary, Opening, Progress
+from rasm.bindings.listing import named
 from rasm.bindings.metal import Queue, Texture
-from rasm.bindings.values import Records
 from rasm.records.faults import accumulated, Fault, keyed, Outcome, Reason
-from rasm.records.hashes import ContentHash
-from rasm.visual_effects.operations import Catalog, LIBRARY, Operation, Planned, Result, Stream
+from rasm.visual_effects.operations import Catalog, Operation, Planned, Result, SHIPPED, Stream
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -35,39 +33,13 @@ class _Call(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 class EffectLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """An opened library of visual effects. Any thread draws with it, one at a time with the same stream."""
 
-    queue: Queue
+    native: NativeLibrary[Queue]
     catalog: Catalog
-    native: NativeLibrary
-    handle: Handle
 
     @classmethod
-    def open(cls, queue: Queue, /, *, folder: Path | None = None, archives: Path | None = None) -> Outcome[Self]:
-        """Opens the library on a queue, so pictures of other libraries on it need no copy.
-
-        Args:
-            queue: Queue of the pictures and libraries it works with.
-            folder: Where the library and its listing lie, those of this package if left out.
-            archives: Folder for compiled pipelines, which makes the next start quick.
-
-        Returns:
-            Library, or a fault for a missing file, a listing of another build or a device it cannot run on.
-        """
-        held = Path(__file__).parent if folder is None else folder
-
-        def opened(records: Records, native: NativeLibrary, /) -> Outcome[Self]:
-            opening = records.record("graphics_opening", {} if archives is None else {"archives": str(archives)})
-            made = opening.bind(lambda opening: native.create("graphics_session_open", "visual effects", queue.native, opening))
-            return made.map(lambda handle: cls(queue=queue, catalog=Catalog(records), native=native, handle=handle))
-
-        def loaded(records: Records, /) -> Outcome[Self]:
-            return NativeLibrary.load(library_file(held, LIBRARY), records, queue.failure, pool=queue.pool).bind(lambda native: opened(records, native))
-
-        return Listing.read(held / f"{LIBRARY}.json").map(lambda listing: Records(listing=listing)).bind(loaded)
-
-    @property
-    def identity(self) -> Outcome[ContentHash]:
-        """Hash of the code the library draws with."""
-        return self.native.identity
+    def open(cls, queue: Queue, /, *, path: Path = SHIPPED, **options: Unpack[Opening]) -> Outcome[Self]:
+        """Opens the library of this package, or that of another path, as `NativeLibrary.open` does."""
+        return NativeLibrary[Queue].open(path, queue, **options).map(lambda native: cls(native=native, catalog=Catalog(native.records)))
 
     def draw(self, *operations: Operation, pace: Mapping[str, float] | None = None, progress: Progress | None = None) -> Outcome[tuple[Mapping[str, Texture], ...]]:
         """Draws operations in order, with every operation whose results they read before them, and returns once the GPU has finished.
@@ -80,11 +52,10 @@ class EffectLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         Returns:
             Textures of each operation by the roles of its outputs, or a fault for each unknown name and refused value, before anything runs.
         """
-        held = progress or Progress()
-        submission = self.native.records.record("graphics_submission", {"pace": pace or {}, "cancelled": ctypes.pointer(held.stopped), "share": ctypes.pointer(held.done)})
+        submission = {"pace": pace or {}, **(progress or Progress()).members}
 
         def drawn(call: _Call, /) -> Outcome[tuple[Mapping[str, Texture], ...]]:
-            ran = submission.bind(lambda submission: self.native.call("graphics_session_run", call.subject, self.handle, call.native, len(call.native), submission))
+            ran = self.native.call("graphics_session_run", call.subject, self.native.handle, call.native, len(call.native), submission=submission)
             return ran.bind(lambda _: accumulated(self._pictures(call, operation) for operation in operations))
 
         return self._stated(operations).bind(drawn)
@@ -141,7 +112,7 @@ class EffectLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
         columns, rows = operation.size
         values = {
-            "planner": self.native.address(f"{operation.name}_plan"),
+            "planner": self.native.functions[f"{operation.name}_plan"],
             "record": ctypes.addressof(planned.record),
             "request": {"width": columns, "height": rows, "held": _bits(planned.inputs), "wanted": _bits(wanted)},
             "resources": tuple(map(resource, range(max(chain(planned.inputs, wanted), default=-1) + 1))),
@@ -158,7 +129,7 @@ class EffectLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             address = resources[number].object
             if target is not None:
                 return Ok(target)
-            return self.queue.texture(address) if address is not None else Error(Fault.of(Reason.ABSENT, operation.name, member=role))
+            return self.native.queue.texture(address) if address is not None else Error(Fault.of(Reason.ABSENT, operation.name, member=role))
 
         return keyed((role, picture(role, number)) for role, number in call.planned[operation].outputs.items())
 

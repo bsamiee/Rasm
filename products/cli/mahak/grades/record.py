@@ -13,7 +13,7 @@ from rasm.mahak.grades.findings import Finding
 from rasm.mahak.judging.sessions import rubric
 from rasm.mahak.rubric.attributes import Attribute
 from rasm.mahak.rubric.media import Medium
-from rasm.mahak.subjects.captures import Anchor, Provenance
+from rasm.mahak.subjects.sources import Anchor, Provenance
 from rasm.mahak.views.frames import Side
 from rasm.mahak.views.matching import listed
 from rasm.records.faults import accumulated, completed, Outcome
@@ -29,7 +29,8 @@ class Grade(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
     `overall` covers the attributes judged, and `margin` is how far it can lie above the true one. `rubric` identifies
     the text every judge scored by. `hidden` counts the independent specimens in which nobody told the candidate from
     the real thing, and `wanted` those in which either side was wanted. `capped` and `provisional` keep a grade from
-    passing. `open` names what could still be added and would change neither the number nor the verdict.
+    passing. `open` names what could still be added and would change neither the number nor the verdict. `measures` are
+    over what two parts of the reference differ by, and `readings` say which way each lies.
     """
 
     at: datetime
@@ -58,6 +59,7 @@ class Grade(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
     hidden: Share = Share(0.0, 0)
     wanted: Mapping[Side, Share] = {}
     measures: Mapping[str, float] = {}
+    readings: Mapping[str, str] = {}
     statistics: Mapping[str, float] = {}
     findings: tuple[Finding, ...] = ()
     keep: tuple[str, ...] = ()
@@ -67,7 +69,8 @@ class Grade(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
     def headline(self) -> str:
         """The number with what it covers and how sure it is, in one line."""
         absent = tuple(attribute.label.casefold() for attribute in Attribute if attribute not in self.attributes)
-        number = "unusable" if self.unusable else "no grade" if self.overall is None else f"{self.overall:.1f} over {len(self.attributes)} of {len(Attribute)}"
+        none = "no grade" if self.judges else "not judged"
+        number = "unusable" if self.unusable else none if self.overall is None else f"{self.overall:.1f} over {len(self.attributes)} of {len(Attribute)}"
         states = {"passed": self.passed, "capped": self.capped, "provisional": self.provisional and not self.unusable}
         return ", ".join(
             filter(
@@ -79,6 +82,18 @@ class Grade(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
                     *(state for state, holds in states.items() if holds),
                 ),
             )
+        )
+
+    @property
+    def numbers(self) -> tuple[str, ...]:
+        """How far the textures of both sides stand apart, the furthest first with which way each lies."""
+        ranked = sorted(self.measures.items(), key=lambda held: held[1], reverse=True)
+        apart = ", ".join(f"{self.readings.get(name, name)} ({value:.1f})" for name, value in ranked if value > 1.0)
+        within = ", ".join(name for name, value in ranked if value <= 1.0)
+        return (
+            *((f"stands apart: {apart}, where two parts of the reference differ by 1",) if apart else ()),
+            *((f"no further than the reference from itself: {within}",) if within else ()),
+            "numbers find faults and pass nothing" if ranked else "nothing measured, as both sides share no flat picture of an even or sunny light",
         )
 
     @override
@@ -93,6 +108,7 @@ class Grade(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
                     self.headline,
                     ", ".join(f"{attribute.label.casefold()} {self.attributes[attribute]:g}" for attribute in Attribute if attribute in self.attributes),
                     self.scope,
+                    *(() if self.attributes or self.unusable else self.numbers),
                     f"not told from the real thing in {self.hidden}" if self.hidden.of else "",
                     f"wanted in {own}, the one beside it in {other.held:.3g} and neither in {own.of - own.held - other.held:.3g}" if own.of else "",
                     *map(str, self.findings[:1]),

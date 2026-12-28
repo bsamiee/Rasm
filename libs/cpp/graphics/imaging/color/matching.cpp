@@ -151,12 +151,12 @@ auto planned(const imaging_match& match, const scheduling_request& request) -> s
 
 }
 
-}
-
 #pragma clang assume_nonnull end
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [INTERFACE]
 
 extern "C" auto imaging_match_plan(const imaging_match* match, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*match, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*match, *request); }, storage, size, refusal);
+}
+
 }

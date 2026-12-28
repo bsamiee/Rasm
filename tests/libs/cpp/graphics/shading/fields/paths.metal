@@ -32,6 +32,6 @@ struct Block {
     constant packed_float2& period [[buffer(3)]],
     constant field_stroke_reading& reading [[buffer(4)]],
     uint index [[thread_position_in_grid]]) {
-    const field_stroke stroke{{}, 1.0F, INFINITY, 0.5F, period, reading};
+    const field_stroke stroke{{}, 1.0F, INFINITY, 0.5F, period, reading, 0U, 0U};
     output[index] = packed_float4(stroke(Field_site({float3(points[index]), float3(1.0F, 0.0F, 0.0F), float3(0.0F, 1.0F, 0.0F)}), Block{tree}).value);
 }

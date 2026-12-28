@@ -3,7 +3,6 @@
 #include <benchmark/benchmark_api.h>
 #include <benchmark/counter.h>
 #include <benchmark/state.h>
-#include <benchmark/sysinfo.h>
 #include <benchmark/utils.h>
 #include <cpptrace/basic.hpp>
 #include <cpptrace/forward.hpp>
@@ -28,7 +27,6 @@
 #include <functional>
 #include <map>
 #include <memory>
-#include <new>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -44,6 +42,8 @@
 #include "host.hpp"
 #include "metric.hpp"
 #include "results.hpp"
+
+#pragma weak bench_heap_recorder
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -63,7 +63,7 @@ struct glz::meta<bench::Budget> {
 template <>
 struct glz::meta<bench::Unit> {
     using enum bench::Unit;
-    static constexpr auto value = enumerate("ns", nanoseconds, "nJ", nanojoules, "bytes", bytes, "MPix/s", megapixels_per_second);
+    static constexpr auto value = enumerate("ns", nanoseconds, "nJ", nanojoules, "bytes", bytes);
 };
 
 namespace bench {
@@ -81,22 +81,12 @@ constexpr std::array published{
     Published{.name = "instructions", .metric = {.budget = Budget::instructions}, .value = &Counters::instructions},
     Published{.name = "cycles", .metric = {}, .value = &Counters::cycles},
     Published{.name = "energy_nj", .metric = {.unit = Unit::nanojoules}, .value = &Counters::energy_nj},
-    Published{.name = "ipc", .metric = {.polarity = Polarity::higher, .sampling = Sampling::context}, .value = &Counters::instructions, .per = &Counters::cycles},
-    Published{.name = "p_ipc", .metric = {.polarity = Polarity::higher, .sampling = Sampling::context}, .value = &Counters::performance_instructions, .per = &Counters::performance_cycles},
-    Published{.name = "p_core_ratio", .metric = {.polarity = Polarity::higher, .sampling = Sampling::context}, .value = &Counters::performance_cycles, .per = &Counters::cycles},
-    Published{.name = "branch_misses", .metric = {.budget = Budget::ceiling}, .value = &Counters::branch_misses},
-    Published{.name = "cache_misses", .metric = {.budget = Budget::ceiling}, .value = &Counters::cache_misses},
+    Published{.name = "p_core_ratio", .metric = {.sampling = Sampling::context}, .value = &Counters::performance_cycles, .per = &Counters::cycles},
     Published{.name = "alloc_count", .metric = {.budget = Budget::zero_tolerance}, .value = &Counters::alloc_count},
     Published{.name = "alloc_bytes", .metric = {.budget = Budget::ceiling, .unit = Unit::bytes}, .value = &Counters::alloc_bytes},
     Published{.name = "live_bytes", .metric = {.budget = Budget::zero_tolerance, .unit = Unit::bytes}, .value = &Counters::live_bytes},
-    Published{.name = "lock_contention", .metric = {.budget = Budget::ceiling}, .value = &Counters::lock_contention},
-    Published{.name = "objc_retain", .metric = {.budget = Budget::ceiling}, .value = &Counters::objc_retain},
-    Published{.name = "objc_release", .metric = {.budget = Budget::ceiling}, .value = &Counters::objc_release},
-    Published{.name = "objc_autorelease", .metric = {.budget = Budget::ceiling}, .value = &Counters::objc_autorelease},
-    Published{.name = "objc_msg_send", .metric = {.budget = Budget::ceiling}, .value = &Counters::objc_msg_send},
     Published{.name = "peak_bytes", .metric = {.budget = Budget::ceiling, .unit = Unit::bytes}, .value = &Counters::peak_bytes, .per = nullptr},
-    Published{.name = "footprint_bytes", .metric = {.budget = Budget::ceiling, .unit = Unit::bytes}, .value = &Counters::footprint_bytes, .per = nullptr},
-    Published{.name = "resident_peak_bytes", .metric = {.sampling = Sampling::context, .unit = Unit::bytes}, .value = &Counters::resident_peak_bytes, .per = nullptr}
+    Published{.name = "footprint_bytes", .metric = {.budget = Budget::ceiling, .unit = Unit::bytes}, .value = &Counters::footprint_bytes, .per = nullptr}
 };
 
 struct Running {
@@ -107,11 +97,11 @@ struct Running {
 
 constexpr auto change = [](double before, double after) static { return after >= before ? after - before : uncounted; };
 
-constexpr auto greatest = [](double held, double read) static { return std::fmax(held, read); };
-
 constexpr auto least = [](double held, double read) static { return std::fmin(held, read); };
 
 // --- [HEAP]
+
+auto heap_recorder() noexcept -> std::optional<const Heap_recorder&> { return &bench_heap_recorder == nullptr ? std::nullopt : std::optional<const Heap_recorder&>{bench_heap_recorder}; }
 
 auto call_site(const Allocation_site& site, double iterations) -> Call_site {
     const cpptrace::raw_trace trace{
@@ -138,18 +128,20 @@ public:
     }
 
     auto resume() -> void {
-        memory_ = memory_.merged({.resident_peak_bytes = process_memory().resident_peak_bytes}, greatest);
-        footprint_ = reset_footprint() ? process_memory().footprint_bytes : uncounted;
+        opened_ = reset_footprint() ? footprint_bytes() : uncounted;
         recorder_.get().start();
     }
 
     auto pause() -> void {
         recording_ = recorder_.get().stop();
-        const auto held = process_memory();
-        memory_ = memory_.merged({.footprint_bytes = held.footprint_bytes - footprint_, .resident_peak_bytes = held.resident_peak_bytes}, greatest);
+        grown_ = std::fmax(grown_, footprint_bytes() - opened_);
     }
 
-    auto total() const -> Counters { return recording_.counters.merged(memory_, greatest); }
+    auto total() const -> Counters {
+        auto counters = recording_.counters;
+        counters.footprint_bytes = grown_;
+        return counters;
+    }
 
     auto note(const benchmark::State& state) const -> std::expected<Note, std::string> {
         const auto sites = [&] {
@@ -164,8 +156,8 @@ public:
 private:
     std::reference_wrapper<const Heap_recorder> recorder_;
     Heap_recording recording_{};
-    Counters memory_{};
-    double footprint_{uncounted};
+    double opened_{uncounted};
+    double grown_{uncounted};
 };
 
 // --- [THREADS]
@@ -178,11 +170,11 @@ public:
 
     auto total() const -> Counters { return total_; }
 
-    auto note(const benchmark::State& state) const -> std::expected<Note, std::string> {
+    auto note(const benchmark::State&) const -> std::expected<Note, std::string> {
         constexpr double settled_cycles = 100'000.0;
         constexpr double least_performance_share = 0.98;
         const std::array defects{
-            std::pair{state.threads() == 1 && total_.cycles > settled_cycles && total_.performance_cycles < least_performance_share * total_.cycles, std::string_view{"efficiency_core"}},
+            std::pair{total_.cycles > settled_cycles && total_.performance_cycles < least_performance_share * total_.cycles, std::string_view{"efficiency_core"}},
             std::pair{
                 std::ranges::any_of(published, [this](const Published& row) { return std::isfinite(overhead_.*row.value) && !std::isfinite(total_.*row.value); }),
                 std::string_view{"host_stopped_counting"}
@@ -195,7 +187,7 @@ public:
 private:
     auto spent(const Counters& began) const -> Counters { return began.merged(sample_(), change); }
 
-    std::function<Counters()> sample_{thread_counters()};
+    std::function<Counters()> sample_{Running::host->thread_counters};
     std::string_view thermal_state_{Running::host->thermal_state()};
     Counters overhead_{std::ranges::fold_left(std::views::indices(64), Counters{}, [this](const Counters& held, int) { return held.merged(spent(sample_()), least); })};
     Counters total_{overhead_.merged(overhead_, std::minus{})};
@@ -213,61 +205,44 @@ auto contain(std::invocable auto operation, const std::function<void(std::string
 
 // --- [MEASUREMENT]
 
-struct Measurement::Meter {
-    std::optional<std::variant<Thread_meter, Heap_meter>> held;
+struct Measurement::Meter : std::variant<Thread_meter, Heap_meter> {
+    using variant::variant;
 
-    static auto of(const benchmark::State& state) -> Meter {
+    static auto of() -> Meter {
         const auto recorder = heap_recorder();
-        return !recorder ? Meter{.held{std::in_place}} : state.thread_index() == 0 ? Meter{.held{std::in_place, std::in_place_type<Heap_meter>, *recorder}} : Meter{};
+        return recorder ? Meter{std::in_place_type<Heap_meter>, *recorder} : Meter{};
     }
 };
 
 Measurement::Measurement(benchmark::State& state)
-    : state_{state}, meter_{std::make_unique<Meter>(Meter::of(state))} {}
+    : state_{state}, meter_{std::make_unique<Meter>(Meter::of())} {}
 
 Measurement::~Measurement() = default;
 
 auto Measurement::resume() -> void {
-    std::ranges::for_each(meter_->held, [](auto& held) static { held.visit([](auto& meter) static { meter.resume(); }); });
+    meter_->visit([](auto& meter) static { meter.resume(); });
 }
 
 auto Measurement::pause() -> void {
-    std::ranges::for_each(meter_->held, [](auto& held) static { held.visit([](auto& meter) static { meter.pause(); }); });
+    meter_->visit([](auto& meter) static { meter.pause(); });
 }
 
 auto Measurement::publish() -> void {
     pause();
-    std::ranges::for_each(meter_->held, [this](const auto& held) {
-        held.visit([this](const auto& meter) {
-            const auto counter_of = [this, total = meter.total()](const Published& row) {
-                const double per = row.per == nullptr ? 1.0 : row.per == &Counters::iterations ? static_cast<double>(state_.iterations()) : total.*row.per;
-                return std::pair{std::string{row.name}, benchmark::Counter{total.*row.value / per, row.per == nullptr ? benchmark::Counter::kDefaults : benchmark::Counter::kAvgThreads}};
-            };
-            const auto publish = [&](const Note& note) {
-                state_.counters.insert_range(published | std::views::transform(counter_of) | std::views::filter([](const auto& counter) static { return std::isfinite(counter.second.value); }));
-                state_.counters["invalid"] = note.defects.empty() ? 0.0 : 1.0;
-                const auto label = note.defects.empty() && note.sites.empty() ? std::nullopt : std::optional{glz::ex::write_json(note)};
-                std::ranges::for_each(label, [this](const std::string& text) { state_.SetLabel(text); });
-            };
-            const auto note = meter.note(state_);
-            note ? publish(*note) : state_.SkipWithError(note.error());
-        });
+    meter_->visit([this](const auto& meter) {
+        const auto counter_of = [this, total = meter.total()](const Published& row) {
+            const double per = row.per == nullptr ? 1.0 : row.per == &Counters::iterations ? static_cast<double>(state_.iterations()) : total.*row.per;
+            return std::pair{std::string{row.name}, benchmark::Counter{total.*row.value / per}};
+        };
+        const auto publish = [&](const Note& note) {
+            state_.counters.insert_range(published | std::views::transform(counter_of) | std::views::filter([](const auto& counter) static { return std::isfinite(counter.second.value); }));
+            state_.counters["invalid"] = note.defects.empty() ? 0.0 : 1.0;
+            const auto label = note.defects.empty() && note.sites.empty() ? std::nullopt : std::optional{glz::ex::write_json(note)};
+            std::ranges::for_each(label, [this](const std::string& text) { state_.SetLabel(text); });
+        };
+        const auto note = meter.note(state_);
+        note ? publish(*note) : state_.SkipWithError(note.error());
     });
-}
-
-// --- [CACHES]
-
-Cache_eviction::Cache_eviction()
-    : Cache_eviction{std::ranges::fold_left(benchmark::CPUInfo::Get().caches, std::size_t{128U} << 20U, [](std::size_t held, const benchmark::CPUInfo::CacheInfo& cache) static {
-          return std::max(held, 2U * static_cast<std::size_t>(std::max(cache.size, 0)));
-      })} {}
-
-Cache_eviction::Cache_eviction(std::size_t bytes)
-    : bytes_(bytes) {}
-
-auto Cache_eviction::operator()() noexcept -> void {
-    std::ranges::for_each(bytes_ | std::views::stride(static_cast<std::ptrdiff_t>(std::hardware_constructive_interference_size)), [](std::byte& line) static noexcept { line = ~line; });
-    benchmark::ClobberMemory();
 }
 
 // --- [RESULTS]

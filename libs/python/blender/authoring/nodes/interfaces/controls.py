@@ -8,7 +8,7 @@ from operator import getitem
 from types import GenericAlias, MemberDescriptorType
 from typing import Annotated, get_args, get_origin, Protocol, runtime_checkable, Self, Union
 
-from expression import Error, Ok, Option, option
+from expression import Error, Ok
 from expression.extra.result import catch
 import msgspec.structs
 import numpy
@@ -41,12 +41,12 @@ class Part(msgspec.Struct, frozen=True):
     name: str
     value: object
     annotation: object
-    socket: Option[Socket]
+    socket: Socket | None
 
     @classmethod
     def of(cls, name: str, value: object, annotation: object, /) -> Self:
         """Builds the part with the socket its type gives."""
-        return cls(name, value, annotation, Socket.of(name, annotation, value))
+        return cls(name, value, annotation, Socket.of(name, annotation, value).to_optional())
 
     @property
     def toggle(self) -> bool:
@@ -59,11 +59,11 @@ class Part(msgspec.Struct, frozen=True):
 
     def controls(self, *path: object) -> Iterator[tuple[Identifier, "Part"]]:
         """The part itself or every control within it, with its item key under a path."""
-        return iter(((self.key(*path), self),)) if self.socket.is_some() else controls(self.value, *path, self.name, annotation=self.annotation)
+        return iter(((self.key(*path), self),)) if self.socket is not None else controls(self.value, *path, self.name, annotation=self.annotation)
 
     def replaced(self, values: Mapping[Identifier, object], *path: object) -> object:
         """Returns the value with every control `values` holds set to it."""
-        return values.get(self.key(*path), self.value) if self.socket.is_some() else replace_controls(self.value, values, *path, self.name, annotation=self.annotation)
+        return values.get(self.key(*path), self.value) if self.socket is not None else replace_controls(self.value, values, *path, self.name, annotation=self.annotation)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -107,7 +107,7 @@ def parts(held: object, annotation: object = None, /) -> tuple[Part, ...]:
             return ()
         case msgspec.Struct() if isinstance(held, Socketed) and not fixed:
             sockets = {socket.key: socket for socket in held.sockets}
-            return tuple(Part(field.name, getattr(held, field.name), field.type, option.of_optional(sockets.get(field.name))) for field in msgspec.structs.fields(held))
+            return tuple(Part(field.name, getattr(held, field.name), field.type, sockets.get(field.name)) for field in msgspec.structs.fields(held))
         case msgspec.Struct():
             return tuple(Part.of(field.name, getattr(held, field.name), annotated(field.type, fixed)) for field in msgspec.structs.fields(held))
         case tuple():
@@ -117,7 +117,7 @@ def parts(held: object, annotation: object = None, /) -> tuple[Part, ...]:
             shared = tuple(msgspec.Meta(description=entry.description, extra=entry.extra) if isinstance(entry, msgspec.Meta) else entry for entry in metadata)
             members = tuple(Part.of(str(index), value, annotated(lane, shared)) for index, (value, lane) in enumerate(zip(held, lanes[:1] * len(held) if listed else lanes, strict=True), 1))
             numbered = (name if (count := names[:index].count(name)) == 1 else f"{name}_{count}" for index, name in enumerate(names, 1))
-            return tuple(msgspec.structs.replace(part, name=name) if listed and part.socket.is_none() else part for part, name in zip(members, numbered, strict=True))
+            return tuple(msgspec.structs.replace(part, name=name) if listed and part.socket is None else part for part, name in zip(members, numbered, strict=True))
         case _:
             return ()
 
@@ -165,7 +165,7 @@ def decode_controls[T: msgspec.Struct](record: T, values: Mapping[Identifier, Va
         except (TypeError, ValueError) as error:
             return Error(Fault.of(Reason.INVALID, type(record), error))
 
-    return accumulated(read(key, part, socket) for key, part in controls(record, *path) if key in values for socket in part.socket.to_list()).bind(rebuilt) if values else Ok(record)
+    return accumulated(read(key, part, part.socket) for key, part in controls(record, *path) if key in values and part.socket is not None).bind(rebuilt) if values else Ok(record)
 
 
 def value_form(annotation: object, /) -> object:

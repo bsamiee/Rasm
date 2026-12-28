@@ -9,11 +9,13 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/random/sequences.h"
+#else
+#include "graphics/shading/fields/pictures.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { simulation_most_side = 2048, simulation_most_bodies = 1024 };
+enum { simulation_most_side = 2048, simulation_most_bodies = 1024, simulation_most_cycles = 32 };
 
 typedef enum __attribute__((enum_extensibility(closed))) simulation_constant : uint32_t { simulation_constant_followed MEANING("1 where a record of the pass follows a field") } simulation_constant;
 
@@ -31,7 +33,7 @@ typedef enum __attribute__((enum_extensibility(closed))) simulation_shape_measur
 } simulation_shape_measure;
 
 typedef struct SUBJECT(form) simulation_shape {
-    uint32_t field ENTRY("fields", "Field that cuts a shape out of its box, as a picture, a stroke, a volume or a noise does. 0 fills the whole box");
+    uint32_t field FIELD("Field that cuts a shape out of its box, as a picture, a stroke, a volume or a noise does. 0 fills the whole box");
     field_lane lane MEANING("Lane of that field, as the fourth of a picture with an alpha");
     simulation_shape_measure measure;
     float radius PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Rounding of the box. Half the extent on every axis gives a ball");
@@ -73,10 +75,6 @@ static_assert(sizeof(simulation_body) == 92U && alignof(simulation_body) == 4U &
 static_assert(sizeof(simulation_standing) == 60U && alignof(simulation_standing) == 4U && __builtin_offsetof(simulation_standing, bodies) == 48U);
 
 #ifdef __METAL_VERSION__
-
-typedef metal::texture3d<float, metal::access::sample> Grid_field;
-typedef metal::texture3d<float, metal::access::read> Grid_cells;
-typedef metal::texture3d<float, metal::access::write> Grid_output;
 
 struct Grid {
     int3 cells;
@@ -182,9 +180,9 @@ static inline auto dithered(const float4 value, const uint4 place, const uint tu
 
 // --- [PICTURES]
 
-static inline auto is_open(const Grid_cells openness, const uint3 cell) -> bool { return metal::is_null_texture(openness) || openness.read(cell).w > 0.5F; }
+static inline auto is_open(const metal::texture3d<float, metal::access::read> openness, const uint3 cell) -> bool { return metal::is_null_texture(openness) || openness.read(cell).w > 0.5F; }
 
-static inline auto pictured(const Grid_field picture, const Grid grid, const float3 place, const float4 otherwise) -> float4 {
+static inline auto pictured(const metal::texture3d<float> picture, const Grid grid, const float3 place, const float4 otherwise) -> float4 {
     const auto read = [&] {
         const float3 margin = 0.5F / float3(metal::min(uint3(grid.cells), Grid::extent(picture)));
         const float3 share = place / float3(grid.cells);
@@ -254,5 +252,27 @@ static inline auto shape_content(const simulation_shape shape, const Grid grid, 
     const float flat = 4.0F * (faces + radius * reach) + round * radius + 2.0F * M_PI_F * bent;
     return axes == 3U ? solid : axes == 2U ? flat : 2.0F * (reach + radius);
 }
+
+#else
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#pragma clang assume_nonnull begin
+
+[[gnu::nothrow]] MEANING("Counts of cells nearest to a stated side that a grid can halve again and again. An axis shorter than one cell takes one") void simulation_domain_cells_read(
+    const simulation_domain* domain, float cell PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Side of a cell"), uint32_t* cells MEANING("Takes the count along each of the three axes"));
+
+[[gnu::nothrow]] MEANING("Volume of so many cells over the box, as one lane of numbers. Its texture, slot, unit and time are left to its reader") field_picture simulation_domain_field(
+    const simulation_domain* domain, const uint32_t* cells MEANING("Cells along each of the three axes"));
+
+#pragma clang assume_nonnull end
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

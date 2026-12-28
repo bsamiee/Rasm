@@ -17,10 +17,11 @@
         "blue_tarpaulin": { "absorption": [30000.0, 9000.0, 1500.0], "scattering": [14000.0, 14500.0, 15000.0], "ior": 1.51 },
         "melamine_resin": { "absorption": [8.0, 10.0, 16.0], "scattering": [300.0, 310.0, 330.0], "ior": 1.6 },
         "clear_vinyl": { "source": "Plasticized polyvinyl chloride, index 1.53. Loss and haze assumed", "absorption": [2.0, 2.5, 6.0], "scattering": [60.0, 60.0, 66.0], "ior": 1.53, "dispersion": 0.02 },
+        "gray_vinyl": { "source": "Pigmented face of a coated upholstery cloth, assumed", "absorption": [276000.0, 268000.0, 258000.0], "scattering": [60000.0, 60000.0, 60000.0], "ior": 1.53 },
         "cream_vinyl": { "source": "Pigmented face of a vinyl wallcovering, assumed", "absorption": [330.0, 520.0, 1150.0], "scattering": [60000.0, 60000.0, 60000.0], "ior": 1.53 }
     },
     "material_strands": {
-        "tape_hairlines": { "source": "Lines near 0.04 mm wide along the whole tape at gaps of 1 to 4 mm, scans at 600 dpi. Depth assumed", "length": 1.0, "width": 4e-5, "depth": 2e-6, "depth_spread": 1.0, "density": 0.9, "pitch": 0.0025, "wander": 0.4, "seed": 35 },
+        "tape_hairlines": { "source": "Estimated: lines as wide as the tape is thick, 40 thicknesses apart", "length": 1.0, "width": 5e-5, "depth": 2e-6, "depth_spread": 1.0, "density": 0.9, "pitch": 0.002, "wander": 0.3, "seed": 35 },
         "pulls": { "length": 0.03, "length_spread": 1.5, "width": 0.0012, "width_spread": 1.2, "depth": 3e-5, "depth_spread": 1.0, "curvature_spread": 4.0, "orientation_spread": 0.12, "density": 0.5, "density_spread": 2.0, "taper": 1.0, "seed": 33 },
         "crepe": {
             "source": "Depth beside the 50 um derived for general-grade masking paper, Adhesives magazine. Pitch assumed",
@@ -58,10 +59,10 @@
     },
     "material_interlacing": {
         "tape_gauze": {
-            "source": "18 by 7 threads an inch in two scans, beside the 19 by 8 most common in 80 duct tapes, Mehltretter 2012. The close threads run along the tape. Width and thickness of the threads assumed",
+            "source": "19 by 8 threads an inch, the most common of 80 duct tapes, Mehltretter 2012, the close ones along the tape. Width and thickness of the threads estimated",
             "ways": [
-                { "name": "warp", "width": 0.00039, "thickness": 8e-5, "pitch": 0.00141, "crimp": 0.5 },
-                { "name": "weft", "width": 0.00096, "thickness": 8e-5, "pitch": 0.0035, "direction": 1.5708, "crimp": 0.5 }
+                { "name": "warp", "width": 0.00039, "thickness": 8e-5, "pitch": 0.00133684, "crimp": 0.5 },
+                { "name": "weft", "width": 0.00096, "thickness": 8e-5, "pitch": 0.003175, "direction": 1.5708, "crimp": 0.5 }
             ],
             "crossings": [{ "first": "warp", "second": "weft", "over": 1, "under": 1, "step": 1 }],
             "seed": 41
@@ -76,6 +77,16 @@
             "seed": 42
         }
     },
+    "material_weave": {
+        "coating_base": {
+            "synonyms": ["back of imitation leather", "backing cloth"],
+            "source": "White filament over gray spun yarn, as the back of one coated fabric shows. Counts and colors estimated",
+            "base": "canvas",
+            "warp": { "yarn": { "base": "textured_polyester", "color": [0.7, 0.7, 0.68] }, "pitch": 0.0003 },
+            "weft": { "yarn": { "color": [0.2, 0.2, 0.2], "diameter": 0.0004 }, "pitch": 0.0005 },
+            "seed": 9
+        }
+    },
     "material_sheeting": {
         "stretch_wrap": {
             "source": "20.3 um drawn to 11.7 um at 200 %, udpackaging.com",
@@ -85,7 +96,7 @@
             "folding": { "base": "film", "crushing": { "size": 0.09, "count": 4, "slope": 0.06, "evenness": 0.2, "wear": 0.0, "seed": 31 } },
             "thickness": 1.17e-5,
             "roughness": 0.04,
-            "air": [{ "size": 0.008, "hurst": 0.8 }],
+            "contact": { "air": [{ "size": 0.008, "hurst": 0.8 }] },
             "dirt": [0.21, 0.18, 0.15],
             "soiling": 0.12,
             "soiled": 0.002,
@@ -96,11 +107,7 @@
             "source": "Hand film of 11.7 um wound with half its width over the last turn. Cling, pockets, reach over an edge and grit assumed",
             "base": "stretch_wrap",
             "laps": { "width": 0.5, "advance": 0.17, "lean": 0.06, "stray": 0.025, "bead": 6e-5, "cling": 0.6 },
-            "following": 0.6,
-            "air": [{ "share": 0.4, "size": 0.03, "hurst": 1.0, "border": 0.004 }],
-            "lift": 0.0002,
-            "drawing": 0.05,
-            "grains": { "share": 0.006, "size": 0.005, "least": 0.3, "depth": -0.06, "spread": 0.6, "easing": 2.0, "seed": 11 },
+            "contact": { "following": 0.6, "air": [{ "share": 0.4, "size": 0.03, "hurst": 1.0, "border": 0.004 }], "lift": 0.0002, "drawing": 0.05, "grains": { "share": 0.006, "size": 0.005, "least": 0.3, "depth": -0.06, "spread": 0.6, "easing": 2.0, "seed": 11 } },
             "soiling": 0.25,
             "loose": 0,
             "seed": 11
@@ -108,11 +115,7 @@
         "shrink_wrap": {
             "source": "The film below drawn down on a carton. Pockets, reach over an edge and dust assumed",
             "base": "shrink_film",
-            "following": 0.4,
-            "air": [{ "share": 0.55, "size": 0.05, "hurst": 1.0, "border": 0.004, "seed": 1 }],
-            "lift": 0.0003,
-            "drawing": 0.06,
-            "grains": { "share": 0.002, "size": 0.004, "least": 0.3, "depth": -0.05, "spread": 0.6, "easing": 2.0, "seed": 12 },
+            "contact": { "following": 0.4, "air": [{ "share": 0.55, "size": 0.05, "hurst": 1.0, "border": 0.004, "seed": 1 }], "lift": 0.0003, "drawing": 0.06, "grains": { "share": 0.002, "size": 0.004, "least": 0.3, "depth": -0.05, "spread": 0.6, "easing": 2.0, "seed": 12 } },
             "loose": 0,
             "seed": 12
         },
@@ -126,32 +129,32 @@
             "metallizing": 1.0,
             "thickness": 1.27e-5,
             "roughness": 0.03,
-            "air": [{ "size": 0.008, "hurst": 0.8 }],
+            "contact": { "air": [{ "size": 0.008, "hurst": 0.8 }] },
             "loose": 1,
             "seed": 8
         },
         "clear_tape": {
-            "source": "Polypropylene of 28 um on 22 um of adhesive, printed-tapes.com. Pockets of 0.8 to 5 mm with a pale rim of 0.1 to 0.3 mm, scans at 600 dpi. Height and stretch of a pocket assumed",
+            "source": "Polypropylene of 28 um on 22 um of adhesive, printed-tapes.com. Pockets estimated: 80 thicknesses of the tape across, bays of 20 and a rim of 3",
             "body": "clear_plastic",
             "strip": { "place": [0.05, 0.05], "width": 0.048 },
             "pulls": "tape_hairlines",
             "thickness": 5e-5,
             "roughness": 0.06,
-            "following": 0.6,
-            "air": [{ "share": 0.12, "size": 0.005, "finest": 0.0008, "hurst": 1.0, "border": 0.0002, "direction": 1.5708, "stretch": 1.6 }],
-            "lift": 3e-5,
+            "contact": { "following": 0.6, "air": [{ "share": 0.12, "size": 0.004, "finest": 0.001, "hurst": 1.0, "border": 0.00015, "direction": 1.5708, "stretch": 1.6 }], "lift": 3e-5 },
             "seed": 2
         },
         "brown_tape": {
             "base": "clear_tape",
-            "source": "Dark contact over 21 to 28 % of the face at a pitch of 0.3 mm between pockets of 0.8 to 5 mm, scans of three strips at 600 dpi",
+            "source": "Color and pockets as the tape above. Adhesive that wets two fifths of the face in specks half a millimeter apart, estimated",
             "body": "brown_tape",
             "pulls": "pulls",
             "roughness": 0.12,
-            "air": [
-                { "share": 0.1, "size": 0.005, "finest": 0.0008, "hurst": 1.0, "border": 0.0002, "direction": 1.5708, "stretch": 1.6 },
-                { "share": 0.75, "size": 0.00045, "finest": 0.0002, "hurst": 1.0, "seed": 1 }
-            ],
+            "contact": {
+                "air": [
+                    { "share": 0.1, "size": 0.004, "finest": 0.001, "hurst": 1.0, "border": 0.00015, "direction": 1.5708, "stretch": 1.6 },
+                    { "share": 0.6, "size": 0.0005, "finest": 0.0001, "hurst": 1.0, "seed": 1 }
+                ]
+            },
             "seed": 3
         },
         "masking_tape": {
@@ -161,30 +164,27 @@
             "pulls": "crepe",
             "thickness": 0.00014,
             "roughness": 0.62,
-            "following": 0.55,
-            "air": [{ "share": 0.15, "size": 0.007, "hurst": 1.0, "border": 0.0015 }],
-            "lift": 6e-5,
+            "contact": { "following": 0.55, "air": [{ "share": 0.15, "size": 0.007, "hurst": 1.0, "border": 0.0015 }], "lift": 6e-5 },
             "dirt": [0.16, 0.13, 0.1],
             "soiling": 0.25,
             "soiled": 0.0006,
             "seed": 9
         },
         "duct_tape": {
-            "source": "3M 3900 of 0.19 mm, 3m.com. Threads stand 0.2 to 0.8 mm out of a tear, scans at 600 dpi. Tear and paleness of its lip assumed",
+            "source": "3M 3900 of 0.19 mm, 3m.com. Estimated: threads that stand half the distance between lengthwise ones out of a tear, a lip as deep as that distance, the tear and how pale it turns",
             "body": "silver_tape",
-            "strip": { "place": [0.05, 0.05], "width": 0.048, "length": 0.08, "tear": 0.002, "hurst": 0.6, "fray": 0.0008, "lip": 0.0012, "paling": 1.5 },
+            "strip": { "place": [0.05, 0.05], "width": 0.048, "length": 0.08, "tear": 0.002, "hurst": 0.6, "fray": 0.000668, "lip": 0.00133684, "paling": 1.5 },
             "scrim": "tape_gauze",
             "print_through": 0.2,
             "thickness": 0.00019,
             "roughness": 0.42,
-            "following": 0.35,
-            "air": [{ "share": 0.06, "size": 0.012, "hurst": 1.0, "border": 0.002 }],
-            "lift": 4e-5,
+            "contact": { "following": 0.35, "air": [{ "share": 0.06, "size": 0.012, "hurst": 1.0, "border": 0.002 }], "lift": 4e-5 },
             "seed": 4
         },
         "tarpaulin": { "source": "Polyethylene of 200 g/m2 and 0.2 to 0.25 mm, mipaindustries.com. material_tension eyelets hangs it", "body": "blue_tarpaulin", "scrim": "tarpaulin_weave", "print_through": 0.75, "folding": "tarpaulin", "thickness": 0.00022, "roughness": 0.33, "loose": 1, "seed": 5 },
-        "melamine_overlay": { "source": "Overlay of 14 to 50 g/m2, US7964270, in a resin of twice its weight. Press relief and gloss assumed", "body": "melamine_resin", "thickness": 0.0001, "roughness": 0.35, "flattening": 0.65, "following": 1.0, "matting": 0.4, "seed": 61 },
-        "vinyl_wear_layer": { "source": "20 mil of the 8 to 22 sold. Press relief and gloss assumed", "body": "clear_vinyl", "thickness": 0.0005, "roughness": 0.28, "flattening": 0.2, "following": 1.0, "matting": 0.5, "seed": 62 },
-        "wallcovering_vinyl": { "source": "Layer of 0.3 mm, assumed", "body": "cream_vinyl", "pulls": "linen_emboss", "thickness": 0.0003, "roughness": 0.52, "following": 0.15, "seed": 63 }
+        "melamine_overlay": { "source": "Overlay of 14 to 50 g/m2, US7964270, in a resin of twice its weight. Press relief and gloss assumed", "body": "melamine_resin", "thickness": 0.0001, "roughness": 0.35, "flattening": 0.65, "contact": { "following": 1.0 }, "matting": 0.4, "seed": 61 },
+        "vinyl_wear_layer": { "source": "20 mil of the 8 to 22 sold. Press relief and gloss assumed", "body": "clear_vinyl", "thickness": 0.0005, "roughness": 0.28, "flattening": 0.2, "contact": { "following": 1.0 }, "matting": 0.5, "seed": 62 },
+        "upholstery_vinyl": { "source": "Film of 0.35 mm on a woven base, assumed", "body": "gray_vinyl", "thickness": 0.00035, "roughness": 0.45, "flattening": 0.3, "contact": { "following": 0.35 }, "seed": 64 },
+        "wallcovering_vinyl": { "source": "Layer of 0.3 mm, assumed", "body": "cream_vinyl", "pulls": "linen_emboss", "thickness": 0.0003, "roughness": 0.52, "contact": { "following": 0.15 }, "seed": 63 }
     }
 }

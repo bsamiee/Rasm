@@ -16,7 +16,7 @@ struct Swept_line {
     float reach;
     int radius;
 
-    Swept_line(const Extremum settings, const uint2 size)
+    Swept_line(const imaging_extremum_line settings, const uint2 size)
         : extent(int2(size)),
           axis(settings.down == 0 ? int2(1, 0) : int2(metal::clamp(settings.across, -1, 1) * metal::clamp(settings.down, -1, 1), 1)),
           sign(metal::sign(settings.radius)),
@@ -24,27 +24,31 @@ struct Swept_line {
           radius(int(reach)) {}
 
     auto along(const int2 at) const -> int { return axis.y == 0 ? at.x : at.y; }
+
+    auto centered(const uint2 size) const -> int2 { return (extent - int2(size)) / 2; }
+
+    auto value(const metal::texture2d<float, metal::access::read> source, const int2 at) const -> float4 { return clamped(source, at - centered(texture_extent(source))); }
 };
 
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void imaging_extremum_runs(
-    metal::texture2d_array<float, metal::access::write> runs [[texture(0)]], metal::texture2d<float, metal::access::read> source [[texture(1)]], constant Extremum& parameters [[buffer(0)]]) {
-    constexpr uint longest = 16384U;
+[[kernel]] void imaging_extremum_runs(metal::texture2d_array<float, metal::access::write> runs [[texture(0)]],
+    metal::texture2d<float, metal::access::read> source [[texture(1)]],
+    constant imaging_extremum_line& parameters [[buffer(0)]]) {
     const uint3 position = grid_index();
-    const Swept_line line(parameters, texture_extent(source));
+    const Swept_line line(parameters, texture_extent(runs));
     const int length = line.along(line.extent);
     const int window = 2 * line.radius + 1;
     const bool backward = position.z != 0U;
-    fold(Steps<longest>(uint(length)), float4(-INFINITY), [&](const uint index, const float4 held) {
+    fold(Steps<uint(extremum_longest_side)>(uint(length)), float4(-INFINITY), [&](const uint index, const float4 held) {
         const int step = backward ? length - 1 - int(index) : int(index);
         const int column = (int(position.x) + line.axis.x * step) % line.extent.x;
         const int2 at = line.axis.y == 0 ? int2(step, int(position.y)) : int2(column + line.extent.x * int(column < 0), step);
         const bool opened = step % window == (backward ? window - 1 : 0);
         const bool wrapped = line.axis.x * line.axis.y != 0 && at.x == ((line.axis.x > 0) == backward ? line.extent.x - 1 : 0);
-        const float4 value = line.sign * source.read(uint2(at));
+        const float4 value = line.sign * line.value(source, at);
         const float4 peak = opened || wrapped ? value : metal::max(held, value);
         runs.write(peak, uint2(at), position.z);
         return peak;
@@ -54,9 +58,10 @@ struct Swept_line {
 [[host_name("imaging_extremum")]] [[kernel]] void extremum(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
     metal::texture2d_array<float, metal::access::read> runs [[texture(2)]],
-    constant Extremum& parameters [[buffer(0)]]) {
-    const int2 position = int2(grid_position());
-    const Swept_line line(parameters, texture_extent(source));
+    constant imaging_extremum_line& parameters [[buffer(0)]]) {
+    const uint2 pixel = grid_position();
+    const Swept_line line(parameters, texture_extent(runs));
+    const int2 position = int2(pixel) + line.centered(texture_extent(output));
     const auto room = [&](const int side, const int most) {
         const int2 heading = side * line.axis;
         const int2 free = metal::select(metal::select(int2(most), position, heading < 0), line.extent - 1 - position, heading > 0);
@@ -71,9 +76,9 @@ struct Swept_line {
         const int place = line.along(position);
         const bool joined = (place + ahead) / window != (place - behind) / window;
         const float4 nearest = joined ? metal::max(through, onward) : behind < line.radius ? through : onward;
-        const auto beyond = [&](const int side) { return line.sign * source.read(uint2(position + side * room(side, line.radius + 1) * line.axis)); };
+        const auto beyond = [&](const int side) { return line.sign * line.value(source, position + side * room(side, line.radius + 1) * line.axis); };
         const float share = line.reach - float(line.radius);
         return line.sign * (share > 0.0F ? metal::mix(nearest, metal::max3(nearest, beyond(1), beyond(-1)), share) : nearest);
     };
-    output.write(line.sign != 0.0F ? swept() : source.read(uint2(position)), uint2(position));
+    output.write(line.sign != 0.0F ? swept() : line.value(source, position), pixel);
 }

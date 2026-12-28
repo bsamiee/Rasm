@@ -3,13 +3,7 @@
         "name": "ambientcg-grate-002",
         "reference": "Grate 002_ambientCG",
         "missing": "A model, not a surface: frame, bars and the hole below. Its iron is the chain",
-        "formed": [
-            { "stage": "material_alloy", "base": "iron" },
-            { "stage": "material_metal_finish", "base": "sand_skin", "waves": [{ "amplitude": 0.0006, "wavelength": 0.12, "stretch": 1.0 }, "uneven", { "amplitude": 5e-5, "wavelength": 0.006, "stretch": 1.0 }], "seed": 190, "name": "skin" },
-            { "stage": "material_metal_finish", "base": "gas_pores", "seed": 191, "name": "pores" },
-            { "stage": "material_grain_structure", "base": "cast", "slope": 0.005 },
-            { "stage": "material_corrosion", "base": "layered_rust", "age": 15 }
-        ]
+        "formed": [{ "stage": "material_alloy", "base": "iron" }, { "chain": "sand_cast_skin" }, { "stage": "material_grain_structure", "base": "cast", "slope": 0.005 }, { "stage": "material_corrosion", "base": "layered_rust", "age": 15 }]
     },
     {
         "name": "corrugated-rust",
@@ -25,9 +19,9 @@
             { "stage": "material_grain_structure", "base": "regular_spangle" }
         ],
         "weathered": [
-            { "stage": "material_weathering", "base": "wall_rain", "weather": { "storm": { "drift": [0.18, 1.0] } }, "run": 0.0 },
+            { "stage": "material_weathering", "base": "wall_rain", "weather": { "storm": { "up": [-0.18, -1.0, 0.0] } }, "run": 0.0 },
             { "stage": "material_corrosion", "base": "pitted_rust", "age": 2, "system": { "attack": { "preference": { "pit": 4.0, "runoff": 3.0, "moisture": 2.0, "reach": 0.025 }, "sites": { "delay": 18 } } } },
-            { "stage": "material_weathering", "base": "wall_rain", "weather": { "storm": { "drift": [0.18, 1.0] } }, "run": 0.23 },
+            { "stage": "material_weathering", "base": "wall_rain", "weather": { "storm": { "up": [-0.18, -1.0, 0.0] } }, "run": 0.23 },
             { "stage": "material_leaks", "base": "rust", "sources": { "sites": { "spacing": 0.0 } }, "age": 2.0 }
         ]
     },
@@ -37,7 +31,7 @@
         "width": 2.5,
         "formed": [
             { "stage": "material_alloy", "base": "carbon_steel" },
-            { "stage": "material_metal_finish", "base": "roll_ground", "seed": 120, "name": "roll" },
+            { "stage": "material_metal_finish", "base": "roll_ground", "name": "roll" },
             { "stage": "material_corrosion", "base": "pitted_rust", "age": 4.0 },
             {
                 "stage": "material_paint",
@@ -206,7 +200,7 @@
         "width": 2.5,
         "formed": [
             { "stage": "material_alloy", "base": "carbon_steel" },
-            { "stage": "material_metal_finish", "base": "roll_ground", "seed": 120, "name": "roll" },
+            { "stage": "material_metal_finish", "base": "roll_ground", "name": "roll" },
             { "stage": "material_corrosion", "base": "weathering_steel_10_years" }
         ]
     },
@@ -216,7 +210,7 @@
         "width": 0.5,
         "formed": [
             { "stage": "material_alloy", "base": "carbon_steel" },
-            { "stage": "material_metal_finish", "base": "roll_ground", "seed": 120, "name": "roll" },
+            { "stage": "material_metal_finish", "base": "roll_ground", "name": "roll" },
             { "stage": "material_corrosion", "base": "layered_rust" }
         ]
     },
@@ -226,8 +220,8 @@
         "width": 0.25,
         "formed": [
             { "stage": "material_alloy", "base": "carbon_steel" },
-            { "stage": "material_metal_finish", "base": "roll_ground", "seed": 120, "name": "roll" },
-            { "stage": "material_corrosion", "base": "layered_rust", "age": 40, "system": { "crust": { "crystal": 0.003, "crumble": 0.12 }, "scaling": { "shedding": { "age": 0 } }, "outer": { "goethite": { "matter": { "sealing": 30 } } } } }
+            { "stage": "material_metal_finish", "base": "roll_ground", "name": "roll" },
+            { "stage": "material_corrosion", "base": "layered_rust", "age": 40, "system": { "crust": { "crystal": 0.003, "crumble": 0.12 }, "shedding": { "age": 0 }, "outer": { "goethite": { "matter": { "sealing": 30 } } } } }
         ]
     },
     {
@@ -236,7 +230,7 @@
         "width": 2.5,
         "formed": [
             { "stage": "material_alloy", "base": "carbon_steel" },
-            { "stage": "material_metal_finish", "base": "roll_ground", "seed": 120, "name": "roll" },
+            { "stage": "material_metal_finish", "base": "roll_ground", "name": "roll" },
             { "stage": "material_corrosion", "base": "pitted_rust" }
         ]
     },
@@ -246,7 +240,7 @@
         "width": 0.3,
         "formed": [
             { "stage": "material_alloy", "base": "carbon_steel" },
-            { "stage": "material_metal_finish", "base": "roll_ground", "seed": 120, "name": "roll" },
+            { "stage": "material_metal_finish", "base": "roll_ground", "name": "roll" },
             { "stage": "material_stamping", "base": "diamond", "worn": 0.0002 },
             { "stage": "material_corrosion", "base": "layered_rust", "age": 30, "system": { "outer": { "goethite": { "matter": { "sealing": 15 } } } } }
         ]

@@ -1,4 +1,5 @@
 internal import Concurrency
+internal import CoreGraphics
 internal import Effects
 internal import IdentifiedCollections
 @unsafe @preconcurrency internal import Metal
@@ -86,6 +87,14 @@ extension ModelPlane { fileprivate static func facing(_ normal: SIMD3<Double>, t
 private let paints: IdentifiedArrayOf<ModelMaterial> = [
     ModelMaterial(id: 50, color: SIMD4(1, 0, 0, 1)), ModelMaterial(id: 60, color: SIMD4(0, 0, 1, 1)), ModelMaterial(id: 70, color: SIMD4(0, 1, 0, 1))
 ]
+
+private struct Flood: ChartLayer {
+    let color: SIMD4<Double>
+
+    func passes(on page: ChartPage, graph _: inout PassGraph) throws(RenderingError) -> [Pass] {
+        [.render(into: page.target, clear: MTLClearColorMake(color.x, color.y, color.z, color.w), label: "Flood")]
+    }
+}
 
 private func hours(of suns: Int) -> SurfaceAppearance {
     var scale = ColorScale(0...1, colors: [SIMD4(1, 0, 0, 1), SIMD4(1, 0, 0, 1), SIMD4(0, 0, 1, 1), SIMD4(0, 0, 1, 1)])
@@ -246,6 +255,21 @@ private func hours(of suns: Int) -> SurfaceAppearance {
         #expect(simd_distance(try stage.color(picture, at: x, y), color) < 0.02)
     }
 
+    @Test func aLevelWithoutAnIntervalStandsAtItsOwnValueAndTooManyAreRefused() async throws {
+        let stage = try Stage()
+        let corners = [SIMD3<Float>(0, 0, 0), SIMD3(3, 0, 0), SIMD3(3, 1, 0), SIMD3(0, 1, 0)]
+        let mesh = try await SurfaceMesh(positions: .single(corners), triangles: [0, 1, 2, 0, 2, 3], values: corners.map(\.x), on: stage.device)
+        let scene = ModelScene([ModelObject(id: 1, mesh: mesh, materials: [60])], materials: paints)
+        func style(every interval: Float) -> ModelStyle {
+            let pen = ModelPen(.level, visible: ModelPen.Stroke(width: 2, ink: .color(SIMD4(1, 0, 0, 1))))
+            return ModelStyle(surface: .plain, lines: ModelLines([pen], levels: [.value(1...2, every: interval)]))
+        }
+        let picture = try #require(try await stage.pictures(of: [scene], as: style(every: .infinity)).first)
+        #expect(simd_distance(try stage.color(picture, at: 1.06), SIMD3(1, 0, 0)) < 0.02)
+        #expect(simd_distance(try stage.color(picture, at: 2.06), SIMD3(0, 0, 1)) < 0.02)
+        await #expect(throws: RenderingError.self) { try await stage.pictures(of: [scene], as: style(every: 0.000_1)) }
+    }
+
     @Test(arguments: [0.06, 2.06]) func aCutOutlinesEveryPartOfAnObject(x: Double) async throws {
         let stage = try Stage()
         let pair = try await stage.boxes([.zero, SIMD3(2, 0, 0)], parts: [0, 1])
@@ -376,6 +400,32 @@ private func hours(of suns: Int) -> SurfaceAppearance {
         let style = ModelStyle(surface: .measured(.height(along: SIMD3(0, 0, 1), from: .zero), scale))
         let picture = try #require(try await stage.pictures(of: [ModelScene([ModelObject(id: 1, mesh: low), ModelObject(id: 2, mesh: high, transform: .moved(2, 0, 0))])], as: style).first)
         #expect(simd_distance(try stage.color(picture, at: x), color) < 0.01)
+    }
+
+    @Test(arguments: [(2, 0.56, SIMD3(0, 1, 0)), (-1, 0.56, SIMD3(1, 0, 0)), (-1, 1.56, SIMD3(0, 1, 0)), (2, 2.56, .zero)] as [(Double, Double, SIMD3<Float>)]) func aChartStandsBeforeOrBehindTheModel(
+        height: Double, x: Double, color: SIMD3<Float>
+    ) async throws {
+        let stage = try Stage()
+        let plane = try #require(ModelPlane(origin: SIMD3(0, 0, height), normal: SIMD3(0, 0, 1), across: SIMD3(1, 0, 0)))
+        let chart = ModelChart(
+            frame: ChartFrame(across: ChartAxis(from: 0, to: 1), up: ChartAxis(from: 0, to: 1)), layers: [Flood(color: SIMD4(0, 1, 0, 1))], plane: plane, size: SIMD2(2, 1),
+            page: CGSize(width: 200, height: 100))
+        let scene = ModelScene([ModelObject(id: 1, mesh: try await stage.boxes([.zero]), materials: [50])], materials: paints, charts: [chart])
+        let picture = try #require(try await stage.pictures(of: [scene], as: ModelStyle(surface: .plain)).first)
+        #expect(simd_distance(try stage.color(picture, at: x), color) < 0.01)
+    }
+
+    @Test(arguments: [0, 0.4] as [Float]) func aSweptTubeIsASolidWithRoundEnds(bend: Float) async throws {
+        let stage = try Stage()
+        let tube = SurfaceTube(start: SIMD4(0, 0, 0, 0.5), startHandle: SIMD4(0.5, bend, 0, 0.5), endHandle: SIMD4(1.5, bend, 0, 0.5), end: SIMD4(2, 0, 0, 0.5))
+        let mesh = try await SurfaceMesh(tubes: [tube, tube], sides: 32, on: stage.device)
+        #expect(mesh.isClosed)
+        #expect(mesh.parts.count == 2)
+        #expect(abs(mesh.bounds.minimum.x + 0.5) < 0.01 + Double(bend) / 4)
+        #expect(abs(mesh.bounds.maximum.x - 2.5) < 0.01 + Double(bend) / 4)
+        let hit = try #require(try await stage.hits([ModelObject(id: 1, mesh: mesh)], at: 1, 0.2 + 0.75 * Double(bend)).first)
+        #expect(hit.normal.z > 0.8)
+        #expect(hit.part == 0)
     }
 
     // --- [LIGHT]

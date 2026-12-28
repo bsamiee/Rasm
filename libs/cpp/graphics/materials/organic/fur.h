@@ -1,6 +1,5 @@
 #pragma once
 
-#include "anatomy.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/nap.h"
 #include "graphics/materials/textiles/fibers.h"
@@ -9,6 +8,7 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "marking.h"
+#include "skin.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/structure/strands.h"

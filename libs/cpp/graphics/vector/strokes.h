@@ -712,7 +712,7 @@ template <typename Emit>
     const auto seen = [&](const uint at) { return at != vector_none && region.meets(paced(at), vector_stroke_reach(stroke), frame.plain); };
     const bool continuous = stroke.dash_count == 0U && !varying && stroke.offset == 0.0F;
     const bool2 joined = continuous ? bool2(seen(place.previous), seen(place.next)) : bool2(false);
-    const uint own = branch(seed, place.contour);
+    const uint own = branch(seed, place.contour - source.spans[0U].contour);
     const float2 back = place.opens() ? -end_beyond(stroke.start, branch(own, 0U)) * path.direction(0.0F) : float2(0.0F);
     const float2 ahead = place.closes() ? end_beyond(stroke.end, branch(own, 1U)) * path.direction(1.0F) : float2(0.0F);
     const auto drawn = [&] {
@@ -727,7 +727,7 @@ template <typename Emit>
             joined.x,
             joined.y
         };
-        run_outline(stroke, curve, body, banding, branch(branch(seed, index), piece.dash), shown, tolerance, emit);
+        run_outline(stroke, curve, body, banding, branch(branch(seed, index - source.first), piece.dash), shown, tolerance, emit);
     };
     const auto pointed = [&] {
         const bool first = piece.start <= 0.0F;
@@ -787,32 +787,5 @@ template <typename Emit>
     };
     piece.dash != vector_none ? traced() : void();
 }
-
-struct Stroke_place {
-    float away MEANING("Pixels to the nearest place of the middle");
-    float along MEANING("Distance along the contour there");
-    float aside MEANING("Pixels from the middle, positive on the left of the way it was drawn");
-    float half_width;
-    float pressure;
-    float2 heading;
-
-    static auto of(const vector_arc held, const vector_run run, const float2 pixel) -> Stroke_place {
-        const Quadratic_arc arc{float2(held.start), float2(held.control), float2(held.end)};
-        const Quadratic_nearest nearest = arc.closest(pixel);
-        const float share = safe_div(arc.length(float2(0.0F, nearest.parameter)), arc.length(float2(0.0F, 1.0F)));
-        const auto between = [&](const float2 ends) { return metal::mix(ends.x, ends.y, share); };
-        const float2 heading = safe_normalize(arc.velocity(nearest.parameter));
-        const float away = metal::length(nearest.offset);
-        const float half_width = between(float2(run.half_width));
-        return {
-            away,
-            between(float2(run.along)),
-            wedge(heading, nearest.offset) * half_width > 0.0F ? -away : away,
-            metal::abs(half_width),
-            between(float2(run.pressure)),
-            metal::any(heading != 0.0F) ? heading : float2(1.0F, 0.0F)
-        };
-    }
-};
 
 #endif

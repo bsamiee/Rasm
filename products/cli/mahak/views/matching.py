@@ -11,8 +11,8 @@ import numpy
 
 from rasm.mahak.rubric.attributes import Attribute
 from rasm.mahak.rubric.media import Medium
-from rasm.mahak.views.frames import CONDITIONS, differences, Frame, Side
-from rasm.mahak.views.shots import CROP
+from rasm.mahak.views.frames import differences, FACTORS, Frame, Side, spanned
+from rasm.mahak.views.shots import CROP, taken_in
 from rasm.records.iterables import grouped
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -53,7 +53,7 @@ class Coverage(msgspec.Struct, frozen=True, kw_only=True):
             return "/".join(frame.names) or ("the clip" if frame.moving else called.get(frame.source, "a picture"))
 
         seen = tuple(
-            (own, tuple((frame, said, condition.holds) for frame, beside in ((own, other), (other, own)) for condition in CONDITIONS for said in condition.doubts(frame, medium, beside)))
+            (own, tuple((frame, said, factor.holds) for frame, beside in ((own, other), (other, own)) for factor in FACTORS for said in factor.doubts(frame, medium, beside)))
             for own, other in matching.pairs
             if not own.crop
         )
@@ -199,7 +199,7 @@ def cut_alike[P: tuple[Frame, ...]](view: P, squares: Iterable[tuple[int, int, i
 
 def asked(medium: Medium, attributes: frozenset[Attribute], /, *, thickness: float | None) -> Iterator[str]:
     """Names the fewest pictures that show some attributes, the one that shows most of them first."""
-    taken = (condition for view in medium.views for condition in view.conditions(opaque=thickness is None) if condition.channel is None)
+    taken = (condition for view in medium.views for condition in taken_in(view, opaque=thickness is None) if condition.channel is None)
     match max(taken, key=lambda condition: (len(attributes.intersection(condition.shot.attributes)), len(condition.shot.attributes)), default=None):
         case condition if condition is not None and (gained := attributes.intersection(condition.shot.attributes)):
             across = f", {condition.shot.across:g} m across" if condition.shot.across is not None else ""
@@ -212,11 +212,10 @@ def asked(medium: Medium, attributes: frozenset[Attribute], /, *, thickness: flo
 def scoped(frames: Iterable[Frame], /) -> str:
     """Says what a claim from some pictures covers: the widths, the finest pixel and the lights."""
     held = tuple(frames)
-    widths = sorted(frame.width for frame in held if frame.width is not None)
     finest = min((frame.pitch for frame in held if frame.pitch is not None), default=None)
     lights = tuple(dict.fromkeys(frame.light for frame in held if frame.light is not None))
     return ", ".join((
-        *(f"{' to '.join(dict.fromkeys(f'{width:.3g}' for width in (widths[0], widths[-1])))} m across" for _ in widths[:1]),
+        *filter(None, (spanned(held),)),
         *(f"down to {1000.0 * pitch:.2g} mm a pixel" for pitch in (finest,) if pitch is not None),
         *(f"in {listed(names)}" for names in (lights,) if names),
     ))

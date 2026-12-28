@@ -11,6 +11,8 @@ use rasm_drawing::{Element, LineworkError, Placement, transform};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [FRAGMENTS]
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Break {
     #[default]
@@ -33,6 +35,8 @@ impl<T> Fragment<T> {
     #[must_use]
     pub fn map<U>(self, convert: impl FnOnce(T) -> U) -> Fragment<U> { Fragment { size: self.size, content: convert(self.content), after: self.after } }
 }
+
+// --- [PAGINATION]
 
 #[derive(Debug, Clone)]
 pub struct Regions {
@@ -122,17 +126,6 @@ pub fn paginate<T>(regions: &Regions, fragments: impl IntoIterator<Item = Fragme
     })
 }
 
-fn place<T>(items: &mut impl Iterator<Item = Fragment<T>>, counts: &mut impl Iterator<Item = usize>, origins: &NEVec<Point>) -> Vec<Positioned<T>> {
-    iter::zip(origins.iter(), counts).enumerate().fold(Vec::new(), |mut page, (column, (origin, count))| {
-        page.extend(items.by_ref().take(count).scan(origin.y, |bottom, Fragment { size, content, .. }| {
-            let next = *bottom + size.height;
-            let top = mem::replace(bottom, next);
-            Some(Positioned { column, area: Rect::new(origin.x, top, origin.x + size.width, *bottom), content })
-        }));
-        page
-    })
-}
-
 fn cuts<T>(fragments: &[Fragment<T>], capacity: f64) -> Option<Vec<usize>> {
     let height = |group: &[Fragment<T>]| group.iter().map(|fragment| fragment.size.height).sum::<f64>();
     match height(fragments) {
@@ -185,6 +178,17 @@ fn balanced_cuts(groups: &[(usize, f64, Break)], capacity: f64) -> Option<Vec<us
 
     best.first().copied().flatten().map(|_| {
         iter::successors(Some(0), |&start| best[start].map(|cut| cut.end).filter(|&end| end < length)).filter_map(|start| best[start].map(|cut| boundary(cut.end) - boundary(start))).collect()
+    })
+}
+
+fn place<T>(items: &mut impl Iterator<Item = Fragment<T>>, counts: &mut impl Iterator<Item = usize>, origins: &NEVec<Point>) -> Vec<Positioned<T>> {
+    iter::zip(origins.iter(), counts).enumerate().fold(Vec::new(), |mut page, (column, (origin, count))| {
+        page.extend(items.by_ref().take(count).scan(origin.y, |bottom, Fragment { size, content, .. }| {
+            let next = *bottom + size.height;
+            let top = mem::replace(bottom, next);
+            Some(Positioned { column, area: Rect::new(origin.x, top, origin.x + size.width, *bottom), content })
+        }));
+        page
     })
 }
 

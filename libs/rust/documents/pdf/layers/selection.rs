@@ -17,30 +17,7 @@ pub(crate) struct Selection<'document> {
 }
 
 impl Selection<'_> {
-    #[stacksafe::stacksafe]
-    fn project(&self, item: &Object, seen: &mut HashSet<ObjectId>) -> Result<Option<Object>, lopdf::Error> {
-        let (id, target) = self.source.dereference(item)?;
-        id.map(|id| seen.insert(id).then_some(()).ok_or(lopdf::Error::ReferenceCycle(id))).transpose()?;
-        let result = match target {
-            Object::Dictionary(group) if group.has_type(OCG) => Ok(id.and_then(|id| self.groups.get(&id).copied().map(Object::Reference))),
-            Object::Dictionary(fields) => {
-                let projected = self.fields(fields, seen)?;
-                Ok(Some(Object::Dictionary(projected)))
-            }
-            Object::Array(values) => {
-                let items = values.iter().map(|child| self.project(child, seen)).filter_map(Result::transpose).collect::<Result<Vec<_>, _>>()?;
-                Ok(Some(Object::Array(items)))
-            }
-            Object::Null | Object::Stream(_) => Ok(None),
-            value => Ok(Some(value.clone())),
-        };
-        id.map(|id| seen.remove(&id));
-        result
-    }
-
-    fn fields(&self, raw: &Dictionary, seen: &mut HashSet<ObjectId>) -> Result<Dictionary, lopdf::Error> {
-        raw.iter().map(|(key, field)| self.project(field, seen).map(|value| value.map(|value| (key.clone(), value)))).filter_map(Result::transpose).collect()
-    }
+    // --- [CONFIGURATION]
 
     fn configuration(&self, raw: &Dictionary, scoped: bool) -> Result<Dictionary, lopdf::Error> {
         let mut result = self.fields(raw, &mut HashSet::new())?;
@@ -105,20 +82,36 @@ impl Selection<'_> {
         result.set(INTENT, selected.into_iter().map(|name| Object::Name(name.to_vec())).collect::<Vec<_>>());
         Ok(participants)
     }
+
+    // --- [OBJECT_REFERENCES]
+
+    #[stacksafe::stacksafe]
+    fn project(&self, item: &Object, seen: &mut HashSet<ObjectId>) -> Result<Option<Object>, lopdf::Error> {
+        let (id, target) = self.source.dereference(item)?;
+        id.map(|id| seen.insert(id).then_some(()).ok_or(lopdf::Error::ReferenceCycle(id))).transpose()?;
+        let result = match target {
+            Object::Dictionary(group) if group.has_type(OCG) => Ok(id.and_then(|id| self.groups.get(&id).copied().map(Object::Reference))),
+            Object::Dictionary(fields) => {
+                let projected = self.fields(fields, seen)?;
+                Ok(Some(Object::Dictionary(projected)))
+            }
+            Object::Array(values) => {
+                let items = values.iter().map(|child| self.project(child, seen)).filter_map(Result::transpose).collect::<Result<Vec<_>, _>>()?;
+                Ok(Some(Object::Array(items)))
+            }
+            Object::Null | Object::Stream(_) => Ok(None),
+            value => Ok(Some(value.clone())),
+        };
+        id.map(|id| seen.remove(&id));
+        result
+    }
+
+    fn fields(&self, raw: &Dictionary, seen: &mut HashSet<ObjectId>) -> Result<Dictionary, lopdf::Error> {
+        raw.iter().map(|(key, field)| self.project(field, seen).map(|value| value.map(|value| (key.clone(), value)))).filter_map(Result::transpose).collect()
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-#[stacksafe::stacksafe]
-fn prune(items: &mut Vec<Object>) {
-    items.retain_mut(|item| match item {
-        Object::Array(children) => {
-            prune(children);
-            !matches!(children, deref!([] | [Object::String(..)]))
-        }
-        _ => true,
-    });
-}
 
 pub(crate) fn combine<'source>(sources: impl Iterator<Item = Selection<'source>>, unlisted: impl IntoIterator<Item = ObjectId>, application: Option<&str>) -> Result<Option<Dictionary>, lopdf::Error> {
     let sources = sources.filter(|selection| !selection.groups.is_empty()).collect::<Vec<_>>();
@@ -141,6 +134,7 @@ pub(crate) fn combine<'source>(sources: impl Iterator<Item = Selection<'source>>
             Ok::<_, lopdf::Error>(())
         })
     })?;
+
     let mut active = match &defaults {
         deref!([]) => dictionary! { ORDER => groups.iter().copied().map(Object::Reference).collect::<Vec<_>>() },
         deref!([first, ..]) if scoped => {
@@ -151,6 +145,7 @@ pub(crate) fn combine<'source>(sources: impl Iterator<Item = Selection<'source>>
         }
         deref!([first, ..]) => first.clone(),
     };
+
     let mut props = dictionary! { OCGS => groups.iter().copied().map(Object::Reference).collect::<Vec<_>>() };
     application.filter(|_| !active.has(NAME)).into_iter().for_each(|name| active.set(NAME, text_string(name)));
     let reserved = active.as_hashmap().get(NAME).map(decode_text_string).transpose()?;
@@ -188,4 +183,15 @@ fn concatenate(target: &mut Dictionary, defaults: &[Dictionary], selected: Optio
         place(target, key, (!values.is_empty() || inherited || key == INTENT).then_some(Object::Array(values)));
         Ok(())
     })
+}
+
+#[stacksafe::stacksafe]
+fn prune(items: &mut Vec<Object>) {
+    items.retain_mut(|item| match item {
+        Object::Array(children) => {
+            prune(children);
+            !matches!(children, deref!([] | [Object::String(..)]))
+        }
+        _ => true,
+    });
 }

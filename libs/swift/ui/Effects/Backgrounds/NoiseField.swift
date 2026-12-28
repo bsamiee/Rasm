@@ -2,6 +2,7 @@ public import CoreGraphics
 internal import Darwin
 internal import Imaging
 internal import ImagingLayout
+internal import Interface
 internal import MemberwiseInit
 internal import Rendering
 internal import ShadingLayout
@@ -46,9 +47,10 @@ internal import simd
 
     public var noise: Noise = .init()
     public var cell: CGSize = CGSize(width: 0.2, height: 0.2)
+    public var span: EffectLength = .share(1)
     public var opacity: CGFloat = 0.5
-    public var colors: [LayerColor] = [.stated(.clear), .stated(Color(.sRGBLinear, white: 0.5, opacity: 0.25)), .stated(.white)]
-    public var glow: [LayerColor] = []
+    public var colors: [EffectColor] = [.clear, .stated(Color(.sRGBLinear, white: 0.5, opacity: 0.25)), .white]
+    public var glow: [EffectColor] = []
     public var contrast: CGFloat = 1
     public var threshold: CGFloat = 0.5
     public var angle: Angle = .zero
@@ -63,12 +65,12 @@ internal import simd
         let moves = [noise, bend?.noise].lazy.compactMap(\.self).contains(where: \.isMoving)
         return moves || (vortex?.turnsPerSecond ?? 0) != 0 ? .clock : []
     }
-    public var authoredColors: Set<Color> { (colors + glow).reduce([]) { held, color in held.union(color.authored) } }
+    public var authoredColors: [EffectColor] { colors + glow }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
-        let palette = colors.isEmpty ? [.zero, frame.context.resolveLinearSRGB(.primary)] : colors.map { color in color.linear(in: frame.context) }
+        let palette = colors.isEmpty ? [.zero, EffectColor.stated(.primary).sRGB(in: frame.context)] : colors.map { color in color.sRGB(in: frame.context) }
         let pixels = SIMD2(Float(frame.bounds.size.width), Float(frame.bounds.size.height)) / Float(frame.context.pixelLength)
-        let side = max(1, min(pixels.x, pixels.y))
+        let side = Float(max(frame.points(span) / Double(frame.context.pixelLength), 0x1p-10))
         let (cosine, sine) = (Float(cos(angle.radians)) / side, Float(sin(angle.radians)) / side)
         let middle = SIMD2(Float(center.x), Float(center.y)) * pixels
         let placed = metal_packed_float3x2(rows: (SIMD2(cosine, -sine), SIMD2(sine, cosine) * -1, SIMD2(-(cosine * middle.x) + sine * middle.y, sine * middle.x + cosine * middle.y)))
@@ -90,7 +92,7 @@ internal import simd
             threshold_offset: Float(threshold.unit - 0.5), bank: max(0, matter.bank))
         let record = imaging_density_picture(
             paint: paint, cover: Float(opacity.unit), matter: density, frame: placed, sun: .init(sun))
-        let (ink, shine) = (ColorTable([palette]), ColorTable([glow.map { color in color.linear(in: frame.context) }]))
+        let (ink, shine) = (ColorTable([palette]), ColorTable([glow.map { color in color.sRGB(in: frame.context) }]))
         return EffectDraw(record, payload: ink.bytes + shine.bytes)
     }
 }

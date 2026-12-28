@@ -36,9 +36,9 @@ typedef struct SUBJECT(pattern) Spans_parameters {
     uint32_t length MEANING("Pixels after which a run ends and the next begins, 0 for no limit");
     float raggedness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that length by which the ends of runs stray");
     float angle PARAMETER(parameter_unit_radian,
-        -6.2831853F,
-        6.2831853F,
-        "Heading of the lines, 0 to the right and a quarter turn down. A line steps aside by whole pixels, so each pixel lies on one line and keeps its color");
+        -__FLT_MAX__,
+        __FLT_MAX__,
+        "Heading of the lines, 0 to the right and a quarter turn down. A line steps aside by whole pixels, so each pixel lies on one line and keeps its color") USUAL(-6.2831853F, 6.2831853F);
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its way each pixel goes");
     metal_seed_parameters seed;
 } Spans_parameters;
@@ -66,7 +66,8 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_sort_role : uin
     imaging_sort_role_share MEANING("Share of its way each pixel goes, in red"),
     imaging_sort_role_motion MEANING("Motion of this clip or another, the direction of form or a drawn stroke, which the runs follow in place of straight lines"),
     imaging_sort_role_levels MEANING("Level of each pixel, then above a half where it lies in a run"),
-    imaging_sort_role_moves MEANING("Pixels right and down from each pixel to the one it takes. Animate it, or give another picture the same shuffle"),
+    imaging_sort_role_moves
+    MEANING("Pixels right and down from each pixel to the one it takes, as the offsets of a warp read them at nearest sampling. Animate it, or give another picture the same shuffle"),
     imaging_sort_role_picture
 } imaging_sort_role;
 
@@ -258,7 +259,7 @@ struct Spans {
     }
 
     template <typename Order, typename Heading>
-    [[gnu::always_inline]] auto walked(const float2 center, const uint taps, const Order ordered, const Heading heading) const -> float2 {
+    [[gnu::always_inline]] auto walked(const float2 center, const Order ordered, const Heading heading) const -> float2 {
         struct Walk {
             float2 at;
             float2 way;
@@ -267,7 +268,7 @@ struct Spans {
         };
 
         constexpr uint middle = uint(sort_walk_taps) / 2U;
-        const float side = 0.5F * float(metal::clamp(taps, 2U, uint(sort_walk_taps)));
+        constexpr float side = float(middle);
         const float reach = record.length > 0U ? 0.5F * float(record.length) : side;
         const float stride = metal::max(reach / side, 1.0F);
         const Steps<middle - 1U> steps(metal::min(reach / stride, side - 1.0F));

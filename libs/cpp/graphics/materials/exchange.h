@@ -163,8 +163,7 @@ MEANING("Surface as a file holds it that knows one body, one metal, one highligh
 }
 
 MEANING("Surface in the terms of OpenPBR, which knows no relief a texel hides, no coat that pools, no light scattered more than once and no flash inside a body. Split keeps metal and body apart for "
-        "a "
-        "texel that holds both, and otherwise one color stands for the two. The haze on the face stays a highlight of its own") static inline material_texel
+        "a texel that holds both, and otherwise one color stands for the two. The haze on the face stays a highlight of its own") static inline material_texel
 material_open_pbr(const material_texel texel, const bool split) {
     const metal_surface_properties surface = texel.surface;
     const packed_float3 returned = material_exchange_returned(surface);

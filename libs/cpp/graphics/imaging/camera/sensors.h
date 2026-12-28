@@ -48,10 +48,10 @@ typedef struct SUBJECT(tone) imaging_sensor {
     packed_float3 assumed_infrared PARAMETER(parameter_unit_one, -4.0F, 4.0F, "Infrared light taken for a unit of red, green and blue where no picture states it");
     imaging_sensor_filter filter;
     imaging_sensor_quantity quantity;
-    float pitch PARAMETER(parameter_unit_micrometer, 0.3F, 100.0F, "Distance between sensels") USUAL(0.8F, 12.0F);
+    float pitch PARAMETER(parameter_unit_micrometer, 0x1p-126F, __FLT_MAX__, "Distance between sensels") USUAL(0.8F, 12.0F);
     float efficiency PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Electrons the most sensitive sensel frees for each visible photon that reaches the sensor, filter included") USUAL(0.05F, 0.4F);
-    float well PARAMETER(parameter_unit_one, 1.0F, 1.0e+10F, "Electrons a sensel holds") USUAL(2000.0F, 1.0e+5F);
-    float speed PARAMETER(parameter_unit_one, 1.0F, 1.0e+6F, "ISO speed at which a full well reaches full scale") USUAL(50.0F, 800.0F);
+    float well PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Electrons a sensel holds") USUAL(2000.0F, 1.0e+5F);
+    float speed PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "ISO speed at which a full well reaches full scale") USUAL(50.0F, 800.0F);
     float read PARAMETER(parameter_unit_one, 0.0F, 1.0e+7F, "Electrons by which a reading departs, from noise before the amplifier") USUAL(0.5F, 10.0F);
     float conversion PARAMETER(parameter_unit_one, 0.0F, 1.0e+7F, "Electrons by which it departs at that speed from noise after the amplifier, which a higher one hides") USUAL(0.0F, 30.0F);
     float bits PARAMETER(parameter_unit_one, 1.0F, 24.0F, "Bits of a reading") USUAL(8.0F, 16.0F);
@@ -88,7 +88,7 @@ typedef struct SUBJECT(tone) imaging_sensor_capture {
     imaging_sensor_flicker flicker;
     imaging_sensor_development development;
     imaging_exposure exposure;
-    float height PARAMETER(parameter_unit_meter, 1.0e-5F, 1.0F, "Height of the whole picture on the sensor") USUAL(0.005F, 0.056F);
+    float height PARAMETER(parameter_unit_meter, 0x1p-126F, __FLT_MAX__, "Height of the whole picture on the sensor") USUAL(0.005F, 0.056F);
     float bias PARAMETER(parameter_unit_stop, -16.0F, 16.0F, "Light given over the metered") USUAL(-3.0F, 3.0F);
     float temperature PARAMETER(parameter_unit_kelvin, 77.0F, 400.0F, "Warmth of the sensor") USUAL(253.0F, 323.0F);
     uint32_t rows PARAMETER(

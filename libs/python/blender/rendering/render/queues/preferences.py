@@ -13,7 +13,7 @@ import numpy
 
 from rasm.datablocks.rna.enums import enum_items
 from rasm.records.faults import Fault, Outcome, Reason
-from rasm.render_jobs.queues.notices import Endpoint, Listener
+from rasm.render_jobs.queues.notices import Listener
 from rasm.render_jobs.workers.supervision import RunSettings
 from rasm.render_jobs.workers.targets import JobFile, Machine, MachinePool, Renderon, Target
 
@@ -58,13 +58,25 @@ class QueuePreferences(bpy.types.PropertyGroup):
         ),
     ]
     machine_blender: Annotated[str, bpy.props.StringProperty(name="Their Blender", description="Blender program on the other machines, the path of this one when empty")]
-    lead_frames: Annotated[int, bpy.props.IntProperty(name="Lead Frames", description="Frames of each job rendered before the rest of any", min=0, default=RunSettings().lead_frames)]
+    roots: Annotated[
+        str,
+        bpy.props.StringProperty(
+            name="Shared Folders", description="Folder the machines share, at each place one of them mounts it, separated by semicolons, as in /Volumes/show; /mnt/show. Empty where all use one path"
+        ),
+    ]
+    scout_frames: Annotated[int, bpy.props.IntProperty(name="Scout Frames", description="Frames of each job rendered before the rest of any", min=0, default=RunSettings().scout_frames)]
     retries: Annotated[int, bpy.props.IntProperty(name="Retries", description="Restarts of a crashed render before a machine gives up its frame", min=0, default=RunSettings().retries)]
+    task_timeout: Annotated[
+        float,
+        bpy.props.FloatProperty(
+            name="Task Timeout", description="Longest time a frame or tile may take before its render counts as hung, no limit at 0", subtype="TIME_ABSOLUTE", min=0.0, max=threading.TIMEOUT_MAX
+        ),
+    ]
     executable: Annotated[str, bpy.props.StringProperty(name="B-Renderon", description="B-Renderon program, queue file alone when empty", subtype="FILE_PATH")]
     blender: Annotated[str, bpy.props.StringProperty(name="B-Renderon Blender", description="B-Renderon name of rendering Blender", default=Renderon().blender)]
     folder: Annotated[str, bpy.props.StringProperty(name="Job Folder", description="Job file folder, extension folder when empty", subtype="DIR_PATH")]
     command: Annotated[str, bpy.props.StringProperty(name="Command", description="Program taking job file path, job file alone when empty", subtype="FILE_PATH")]
-    server: Annotated[str, bpy.props.StringProperty(name="Notice Server", description="ntfy server", default=Listener().server.url)]
+    server: Annotated[str, bpy.props.StringProperty(name="Notice Server", description="ntfy server", default=Listener().url)]
     topic: Annotated[str, bpy.props.StringProperty(name="Notice Topic", description="Topic devices subscribe to, no notices when empty")]
     awake: Annotated[bool, bpy.props.BoolProperty(name="Keep Awake", description="Prevent sleep while queue renders", default=True)]
     shutdown: Annotated[bool, bpy.props.BoolProperty(name="Shut Down", description="Shut down one minute after queue finishes")]
@@ -92,22 +104,20 @@ class QueuePreferences(bpy.types.PropertyGroup):
                 return JobFile(folder=bpy.path.abspath(self.folder) or None, command=bpy.path.abspath(self.command) or None)
             case _:
                 others = tuple(Machine(command=words, blender=self.machine_blender or None) for command in self.machines.split(";") if (words := tuple(shlex.split(command))))
-                return MachinePool(machines=(*((Machine(),) if self.here or not others else ()), *others), settings=self.settings)
+                roots = tuple(root for text in self.roots.split(";") if (root := text.strip())) if others else ()
+                return MachinePool(machines=(*((Machine(),) if self.here or not others else ()), *others), roots=roots, settings=self.settings)
 
     @property
     def settings(self) -> RunSettings:
         """How the machines of a run share its work, one that misses its heartbeats losing its frames to others."""
         interval = datetime.timedelta(seconds=self.interval)
-        return RunSettings(lead_frames=self.lead_frames, retries=self.retries, interval=interval, silence=interval * self.misses)
+        limit = datetime.timedelta(seconds=self.task_timeout) or None
+        return RunSettings(scout_frames=self.scout_frames, retries=self.retries, task_timeout=limit, interval=interval, machine_timeout=interval * self.misses)
 
     @property
     def listener(self) -> Outcome[Listener]:
         """Notice server and topic, an `INVALID` fault for a server address outside an `http` or `https` URL naming a host."""
-        return (
-            catch(Endpoint, exception=ValueError)(url=self.server)
-            .map_error(partial(Fault.of, Reason.INVALID, f"Notice Server {self.server!r}"))
-            .map(lambda server: Listener(server=server, topic=self.topic or None))
-        )
+        return catch(Listener, exception=ValueError)(url=self.server, topic=self.topic or None).map_error(partial(Fault.of, Reason.INVALID, f"Notice Server {self.server!r}"))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

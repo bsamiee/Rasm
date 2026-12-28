@@ -1,6 +1,6 @@
-"""Commands that bake an object, export what it wears and show baked maps on one."""
+"""Commands that bake objects, export what they wear and show baked maps on one."""
 
-from collections.abc import Callable, Collection, Generator
+from collections.abc import Callable, Generator, Iterable
 from functools import partial
 from pathlib import Path
 import re
@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from typing import Annotated, Final
 
 import bpy
-from expression import Error, Ok, option
+from expression import Ok
 from expression.collections import seq
 import msgspec
 
@@ -21,18 +21,17 @@ from rasm.datablocks.rna.enums import enum_items
 from rasm.materials.baking.nodes import node_losses
 from rasm.materials.baking.objects import ObjectBake
 from rasm.materials.baking.surfaces import install_maps, ShownMaps
-from rasm.materials.designs.definitions import Offered
-from rasm.materials.designs.live import copied_material, LIVE
-from rasm.materials.designs.materials import MaterialDesign, scene_unit
+from rasm.materials.designs.definitions import LIBRARY
+from rasm.materials.designs.live import copied_material, LIVE, wearers
+from rasm.materials.designs.materials import active_item, MaterialDesign, scene_unit
 from rasm.materials.designs.trees import NAMESPACE
-from rasm.materials.designs.work import in_steps, LIBRARY, Steps
-from rasm.records.faults import completed, Fault, Outcome, Reason
+from rasm.records.faults import combined, completed, Fault, keyed, Outcome
 from rasm.records.names import label
-from rasm.records.progress import chained, portion
+from rasm.records.progress import chained, continued, portion
 from rasm.textures.materials.library import MaterialLibrary
 from rasm.textures.materials.maps import MaterialFile, MaterialMaps
 from rasm.textures.materials.profiles import Delivery, TextureProfile
-from rasm.textures.materials.programs import Tile
+from rasm.textures.materials.programs import Raster, Tile
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -48,6 +47,9 @@ class BakeChoices(bpy.types.PropertyGroup):
     draft: Annotated[bool, bpy.props.BoolProperty(name="Draft", description="Bake one quarter of the rows and columns", options={"SKIP_SAVE"})]
     use_active_slot: Annotated[
         bool, bpy.props.BoolProperty(name="Active Slot", description="Bake the material of the active slot alone, in place of every one that has a design", options={"SKIP_SAVE"})
+    ]
+    use_wearers: Annotated[
+        bool, bpy.props.BoolProperty(name="Every Object", description="Bake every object of the scene that shows an older state of its designs, in place of the active one", options={"SKIP_SAVE"})
     ]
     advance: Annotated[bool, bpy.props.BoolProperty(name="Next Sample", description="Shift the origin of the active material by its width", options={"SKIP_SAVE"})]
 
@@ -88,148 +90,137 @@ def _designed(material: bpy.types.Material | None, /) -> bool:
     return material is not None and MaterialDesign.of(material).map(lambda design: design.design_tree is not None).default_value(value=False)
 
 
-def _active_bake(call: Call, slots: Callable[[bpy.types.Object], Collection[int] | None] = lambda _item: None, /) -> Outcome[ObjectBake]:
-    """Reads the active object with everything it wears, or with the slots chosen on it, and opens the shader library where a design needs it."""
-
-    def read(item: bpy.types.Object, /) -> Outcome[ObjectBake]:
-        library: Outcome[MaterialLibrary | None] = LIBRARY[call.addon].library() if any(_designed(slot.material) for slot in item.material_slots) else Ok(None)
-        return library.bind(lambda held: ObjectBake.of(bpy.context, item, held, slots=slots(item)))
-
-    return option.of_optional(call.context.active_object).to_result_with(lambda: Fault.of(Reason.ABSENT, call.context, member="active object")).bind(read)
+def _read(addon: Addon, item: bpy.types.Object, chosen: Callable[[bpy.types.MaterialSlot], bool] | None = None, /) -> Outcome[ObjectBake]:
+    """Reads an object with everything it wears, or with the slots chosen on it, and opens the shader library where a design needs it."""
+    library: Outcome[MaterialLibrary | None] = LIBRARY[addon]() if any(_designed(slot.material) for slot in item.material_slots) else Ok(None)
+    slots = None if chosen is None else tuple(index for index, slot in enumerate(item.material_slots) if chosen(slot))
+    return library.bind(lambda held: ObjectBake.of(bpy.context, item, held, slots=slots))
 
 
-def _shown(shown: ShownMaps, losses: tuple[Fault, ...] = (), /) -> Finished:
+def _shown(shown: ShownMaps, losses: tuple[Fault, ...] = (), /) -> OperatorResult:
     """Tells the artist which materials other objects keep as they were, and what the object cannot show."""
     return Finished(reports=tuple(("INFO", copied_material(pair)) for pair in shown.apart.items()), skipped=losses)
 
 
-# --- [COMMANDS]
+# --- [BAKES]
 
 
-@Operator.of(BakeChoices, condition=ACTIVE_OBJECT & Offered(), icon="RENDER_STILL")
-@in_steps
-def bake_material_design(call: Call[BakeChoices]) -> Outcome[Steps]:
-    """Bakes every design the active object wears and shows it on the object, with the controls as they stand."""
-    form = call.properties
-    draft, active = form.draft, form.use_active_slot or form.advance
-
-    def chosen(item: bpy.types.Object, /) -> tuple[int, ...]:
-        return tuple(index for index, slot in enumerate(item.material_slots) if _designed(slot.material) and (not active or index == item.active_material_index))
+@Operator.of(BakeChoices, condition=ACTIVE_OBJECT, icon="RENDER_STILL")
+def bake_materials(call: Call[BakeChoices]) -> Generator[float, None, Outcome[OperatorResult]]:
+    """Bakes every design the active object wears and shows it with the controls as they stand. Where the active material has no design, its shader nodes and those of the others are baked, each shown on a new material that bakes them again."""
+    form, live, unit = call.properties, LIVE[call.addon], scene_unit(call.context)
+    draft, active, stale = form.draft, form.use_active_slot or form.advance, form.use_wearers
 
     def advanced(design: MaterialDesign, /) -> Outcome[None]:
-        unit = scene_unit(call.context)
-        width = LIBRARY[call.addon].library().bind(lambda library: design.repeating(library, unit)).map(lambda held: held.width / unit)
+        width = LIBRARY[call.addon]().bind(lambda library: design.repeating(library, unit)).map(lambda held: held.width / unit)
         return width.map(lambda shift: setattr(design, "origin", (design.origin[0] + shift, *design.origin[1:])))
 
-    def steps(bake: ObjectBake, /) -> Steps:
+    def read(item: bpy.types.Object, /) -> Outcome[ObjectBake]:
+        designed = stale or item.active_material is None or _designed(item.active_material)
+        return _read(call.addon, item, lambda slot: slot.material is not None and _designed(slot.material) is designed and (not active or slot.slot_index == item.active_material_index))
+
+    def shown(items: tuple[bpy.types.Object, ...], /) -> Generator[float, None, Outcome[OperatorResult]]:
+        answers = list[Outcome[OperatorResult]]()
+        for index, item in enumerate(items):
+            answers.append((yield from portion(continued(read(item), baked), start=index / len(items), share=1.0 / len(items))))
+        reports = tuple(entry for answer in answers for done in answer.to_list() if isinstance(done, Finished) for entry in done.reports)
+        return answers[0] if len(answers) == 1 else Finished.of(answers, unchanged="No object shows a design", reports=reports)
+
+    def baked(whole: ObjectBake, /) -> Generator[float, None, Outcome[OperatorResult]]:
+        bake = whole.draft if draft else whole
         identity = bake.identity().default_value("")
+        if stale and live.shows(bake.item) == identity:
+            return Ok(Finished())
         shown = yield from bake.show()
-
-        def noted(held: ShownMaps, /) -> Finished:
-            LIVE[call.addon].note(bake.item, held, identity, in_place=len(bake.tiles) > 1)
-            return _shown(held, bake.losses)
-
-        return shown.map(noted)
+        for held in shown.to_list() if identity else ():
+            live.note(bake.item, held, identity, in_place=len(bake.tiles) > 1)
+        return shown.map(lambda held: _shown(held, bake.losses))
 
     moved = MaterialDesign.active(call.context).bind(advanced) if form.advance else Ok(None)
-    return moved.bind(lambda _: _active_bake(call, chosen)).map(lambda bake: steps(bake.draft if draft else bake))
+    items = Ok(wearers(call.context)) if stale else active_item(call.context).map(lambda item: (item,))
+    return (yield from continued(moved.bind(lambda _: items), shown))
 
 
-@Operator.of(condition=ACTIVE_OBJECT, icon="NODE_MATERIAL")
-@in_steps
-def bake_shader_nodes(call: Call) -> Outcome[Steps]:
-    """Bakes the shader nodes of the active object's materials to images, each shown on a new material that bakes the same nodes again. The nodes stay on the materials they are in."""
-
-    def steps(bake: ObjectBake, /) -> Steps:
-        return (yield from bake.show()).map(lambda shown: _shown(shown, bake.losses))
-
-    return _active_bake(call, lambda item: tuple(index for index, slot in enumerate(item.material_slots) if slot.material is not None and not _designed(slot.material))).map(steps)
+# --- [FILES]
 
 
 def _set_controls(layout: bpy.types.UILayout, _context: bpy.types.Context, form: SetChoices, _addon: Addon, /) -> None:
     seq.iter(partial(layout.prop, form))(("profile", "use_object", *(() if form.use_object else ("texels",))))
 
 
-def _packed(profile: TextureProfile, path: Path, folder: Path, stem: str, /) -> Generator[float, None, Outcome[Delivery]]:
-    match MaterialFile.read(path):
-        case Ok(file):
-            return (yield from profile.write(file, folder, stem))
-        case Error(faults):
-            return Error(faults)
-
-
 @Operator.of(SetChoices, invoke=OpenFolder(), draw=_set_controls, icon="EXPORT")
-@in_steps
-def export_material_textures(call: Call[SetChoices]) -> Outcome[Steps]:
+def export_material_textures(call: Call[SetChoices]) -> Generator[float, None, Outcome[OperatorResult]]:
     """Writes the requested packed files and their MaterialX network."""
-    form, folder = call.properties, call.paths[0]
+    form, folder, unit = call.properties, call.paths[0], scene_unit(call.context)
     profile, texels = TextureProfile.named()[form.profile], form.texels
 
-    def finished(delivery: Outcome[Delivery], unread: tuple[str, ...] = (), /) -> Outcome[OperatorResult]:
+    def finished(paths: Iterable[Path], losses: Iterable[Fault], unread: tuple[str, ...] = (), /) -> OperatorResult:
+        wrote = Finished.wrote(paths)
         kept = tuple(("WARNING", f"A repeating set has no mesh to read {name} from, so what follows it keeps its own value") for name in unread)
-        return delivery.map(lambda held: msgspec.structs.replace(Finished.wrote(held.paths), reports=(*Finished.wrote(held.paths).reports, *kept), skipped=held.losses))
+        return msgspec.structs.replace(wrote, reports=(*wrote.reports, *kept), skipped=tuple(losses))
 
-    def repeating(library: MaterialLibrary, design: MaterialDesign, /) -> Steps:
-        material, unread = design.id_data, design.required.map(lambda tree: tuple(sorted(tree.attributes))).default_value(())
-        match design.tile(library, scene_unit(bpy.context), texels=texels):
-            case Ok(raster):
-                stem = bpy.path.clean_name(material.name)
-                with TemporaryDirectory(dir=folder, prefix=".", ignore_cleanup_errors=True) as held:
-                    formed = MaterialMaps.stream(Path(held) / f"{stem}{_EXR}", raster.shape, lambda window: raster.reading(window=window), repeats=raster.repeats)
-                    delivery = yield from chained(formed, lambda path: _packed(profile, path, folder, stem), share=0.8)
-                return finished(delivery, unread)
-            case Error(faults):
-                return Error(faults)
+    def repeating(held: tuple[MaterialDesign, MaterialLibrary], /) -> Generator[float, None, Outcome[OperatorResult]]:
+        design, library = held
+        stem, unread = bpy.path.clean_name(design.material.name), design.required.map(lambda tree: tuple(sorted(tree.attributes))).default_value(())
 
-    def worn(bake: ObjectBake, /) -> Steps:
-        stem, delivered, lost = bpy.path.clean_name(bake.item.name), list[Outcome[Delivery]](), node_losses(bake.nodes.values())
-        with TemporaryDirectory(dir=folder, prefix=".", ignore_cleanup_errors=True) as held:
-            baked = yield from portion(bake.write(Path(held), name=stem), start=0.0, share=0.8)
-            if isinstance(baked, Error):
-                return Error(baked.error)
-            for index, (tile, file) in enumerate(baked.ok.items()):
-                written = profile.write(file, folder, stem if len(baked.ok) == 1 else f"{stem}.{tile}")
-                delivered.append((yield from portion(written, start=0.8 + 0.2 * index / len(baked.ok), share=0.2 / len(baked.ok))))
-        return finished(completed(delivered).map(lambda held: Delivery(tuple(path for one in held for path in one.paths), (*lost, *(loss for one in held for loss in one.losses)))))
+        def packed(path: Path, /) -> Generator[float, None, Outcome[Delivery]]:
+            return (yield from continued(MaterialFile.read(path), lambda file: profile.write(file, folder, stem)))
+
+        def formed(raster: Raster, /) -> Generator[float, None, Outcome[Delivery]]:
+            with TemporaryDirectory(dir=folder, prefix=".", ignore_cleanup_errors=True) as scratch:
+                whole = MaterialMaps.stream(Path(scratch) / f"{stem}{_EXR}", raster.shape, lambda window: raster.reading(window=window), repeats=raster.repeats)
+                return (yield from chained(whole, packed, share=0.8))
+
+        delivery = yield from continued(design.tile(library, unit, texels=texels), formed)
+        return delivery.map(lambda written: finished(written.paths, written.losses, unread))
+
+    def worn(whole: ObjectBake, /) -> Generator[float, None, Outcome[OperatorResult]]:
+        bake = whole.delivered
+        stem, lost = bpy.path.clean_name(bake.item.name), node_losses(bake.nodes.values())
+
+        def packed(files: dict[int, MaterialFile], /) -> Generator[float, None, Outcome[OperatorResult]]:
+            delivered = list[Outcome[Delivery]]()
+            for index, (tile, file) in enumerate(files.items()):
+                delivered.append((yield from portion(profile.write(file, folder, stem if len(files) == 1 else f"{stem}.{tile}"), start=index / len(files), share=1.0 / len(files))))
+            return completed(delivered).map(lambda held: finished((path for one in held for path in one.paths), (*lost, *(loss for one in held for loss in one.losses))))
+
+        with TemporaryDirectory(dir=folder, prefix=".", ignore_cleanup_errors=True) as scratch:
+            return (yield from chained(bake.write(Path(scratch), name=stem), packed, share=0.8))
 
     if form.use_object:
-        return _active_bake(call).map(worn)
-    return LIBRARY[call.addon].library().bind(lambda library: MaterialDesign.active(call.context).map(partial(repeating, library)))
+        return (yield from continued(active_item(call.context).bind(partial(_read, call.addon)), worn))
+    return (yield from continued(combined(MaterialDesign.active(call.context), LIBRARY[call.addon]()).outcome, repeating))
 
 
 @Operator.of(condition=ACTIVE_OBJECT, invoke=SaveFile(extensions=lambda _: (_EXR,)), icon="EXPORT")
-@in_steps
-def export_material_atlas(call: Call) -> Outcome[Steps]:
+def export_material_atlas(call: Call) -> Generator[float, None, Outcome[OperatorResult]]:
     """Writes everything the active object wears as full-precision material properties, one file for each UDIM tile."""
     path = call.paths[0]
 
-    def steps(bake: ObjectBake, /) -> Steps:
-        written = yield from bake.write(path.parent, name=path.stem)
-        return written.map(lambda held: msgspec.structs.replace(Finished.wrote(file.file.path for file in held.values()), skipped=node_losses(bake.nodes.values())))
+    def written(whole: ObjectBake, /) -> Generator[float, None, Outcome[OperatorResult]]:
+        bake = whole.delivered
+        files = yield from bake.write(path.parent, name=path.stem)
+        return files.map(lambda held: msgspec.structs.replace(Finished.wrote(file.file.path for file in held.values()), skipped=node_losses(bake.nodes.values())))
 
-    return _active_bake(call).map(steps)
+    return (yield from continued(active_item(call.context).bind(partial(_read, call.addon)), written))
 
 
 @Operator.of(
     ReceivingMap, condition=ACTIVE_OBJECT, invoke=OpenFiles[ReceivingMap](extensions=lambda _: (_EXR,)), draw=lambda layout, context, form, _addon: receiving_maps(layout, context, form), icon="IMPORT"
 )
-@in_steps
-def import_material_atlas(call: Call[ReceivingMap]) -> Outcome[Steps]:
+def import_material_atlas(call: Call[ReceivingMap]) -> Generator[float, None, Outcome[OperatorResult]]:
     """Shows EXR material planes on the active object, on their recorded UV map or the selected one. Tiles of one set show together."""
-    tiled = {int(found["tile"]): (path, found["stem"]) for path in call.paths if (found := _TILED.fullmatch(path.stem)) is not None}
     paths, uv_map = call.paths, call.properties.uv_map
-    whole = len(tiled) != len(paths)
-    name = paths[0].stem if whole else next(stem for _, stem in tiled.values())
+    tiled = {int(found["tile"]): (path, found["stem"]) for path in paths if (found := _TILED.fullmatch(path.stem)) is not None}
+    name = next(stem for _, stem in tiled.values()) if len(tiled) == len(paths) else paths[0].stem
+    tiles = keyed((tile, MaterialFile.read(path)) for tile, (path, _) in tiled.items())
+    files: Outcome[MaterialMaps | dict[int, MaterialFile]] = tiles if len(tiled) == len(paths) else MaterialMaps.read(paths[0])
 
-    def steps(item: bpy.types.Object, /) -> Steps:
-        files = MaterialMaps.read(paths[0]) if whole else completed(MaterialFile.read(path).map(lambda file, tile=tile: (tile, file)) for tile, (path, _) in tiled.items()).map(dict)
-        match files:
-            case Ok(held):
-                return (yield from install_maps(bpy.context, held, item, name=name, into=name, uv_map=uv_map, namespace=NAMESPACE)).map(_shown)
-            case Error(faults):
-                return Error(faults)
+    def installed(held: tuple[bpy.types.Object, MaterialMaps | dict[int, MaterialFile]], /) -> Generator[float, None, Outcome[OperatorResult]]:
+        item, maps = held
+        return (yield from install_maps(bpy.context, maps, item, name=name, into=name, uv_map=uv_map, namespace=NAMESPACE)).map(_shown)
 
-    return option.of_optional(call.context.active_object).to_result_with(lambda: Fault.of(Reason.ABSENT, call.context, member="active object")).map(steps)
+    return (yield from continued(combined(active_item(call.context), files).outcome, installed))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

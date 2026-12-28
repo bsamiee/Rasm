@@ -22,7 +22,10 @@ internal import zlib
         let kinds: [UInt8] = [0, 4, 2, 6]
         let header = UInt32(width).stored + UInt32(height).stored + Data([isDeep ? 16 : 8, kinds[channels - 1], 0, 0, 0])
         let scale = pixelsPerMeter == 0 ? Data() : Data.chunk("pHYs", pixelsPerMeter.stored + pixelsPerMeter.stored + Data([1]))
-        let texts = text.map { key, value in Data.chunk("tEXt", Data(key.utf8) + Data([0]) + Data(value.utf8)) }
+        let texts = text.map { key, value in
+            value.utf8.allSatisfy { byte in byte < 0x80 }
+                ? Data.chunk("tEXt", Data(key.utf8) + Data([0]) + Data(value.utf8)) : Data.chunk("iTXt", Data(key.utf8) + Data(count: 5) + Data(value.utf8))
+        }
         let parts: [Data] = [Self.signature, .chunk("IHDR", header), isColor ? .chunk("sRGB", Data([0])) : Data(), scale] + texts + [.chunk("IDAT", Data([0x78, 0x9C]))]
         return parts.reduce(into: Data()) { held, part in held.append(part) }
     }
@@ -94,8 +97,7 @@ public actor PNGWriter {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension PNG {
-    public static func text(contentsOf url: URL) throws(RenderingError) -> [String: String] {
-        let data = try RenderingError.bridging(as: { _ in .unreadable(url) }) { try Data(contentsOf: url, options: .mappedIfSafe) }
+    public static func text(in data: Data) -> [String: String] {
         let chunks = sequence(state: data.starts(with: signature) ? signature.count : data.count) { place -> (type: Data, content: Data)? in
             let length = data.count - place < 12 ? nil : Int(data.number(at: place))
             return length.flatMap { length in
@@ -104,10 +106,17 @@ extension PNG {
                 return (data.subdata(in: place + 4..<place + 8), data.subdata(in: content))
             }
         }
-        let texts = chunks.prefix { chunk in chunk.type != Data("IDAT".utf8) }.filter { chunk in chunk.type == Data("tEXt".utf8) }.map { chunk in
-            chunk.content.split(separator: 0, maxSplits: 1, omittingEmptySubsequences: false).map { part in String(decoding: part, as: UTF8.self) }
+        let texts = chunks.prefix { chunk in chunk.type != Data("IDAT".utf8) }.compactMap { chunk -> (String, String)? in
+            let parts = chunk.content.split(separator: 0, maxSplits: 1, omittingEmptySubsequences: false)
+            let text: Data? =
+                switch (String(decoding: chunk.type, as: UTF8.self), parts.last) {
+                case ("tEXt", let text?): text
+                case ("iTXt", let stated?) where stated.first == 0: stated.dropFirst(2).split(separator: 0, maxSplits: 2, omittingEmptySubsequences: false).dropFirst(2).first
+                default: nil
+                }
+            return parts.count == 2 ? text.map { text in (parts[0].latinText, text.latinText) } : nil
         }
-        return Dictionary(texts.compactMap { parts in parts.count == 2 ? (parts[0], parts[1]) : nil }) { first, _ in first }
+        return Dictionary(texts) { first, _ in first }
     }
 }
 
@@ -117,6 +126,8 @@ extension Data {
         let check = body.withUnsafeBytes { bytes in unsafe crc32(0, bytes.bindMemory(to: Bytef.self).baseAddress, uInt(body.count)) }
         return UInt32(content.count).stored + body + UInt32(truncatingIfNeeded: check).stored
     }
+
+    fileprivate var latinText: String { String(validating: self, as: UTF8.self) ?? String(map { byte in Character(Unicode.Scalar(byte)) }) }
 
     fileprivate func number(at place: Int) -> UInt32 { withUnsafeBytes { bytes in unsafe UInt32(bigEndian: bytes.loadUnaligned(fromByteOffset: place, as: UInt32.self)) } }
 }

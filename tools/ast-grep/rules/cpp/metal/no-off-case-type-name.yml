@@ -1,6 +1,6 @@
 language: cpp
 severity: error
-files: ['**/*.{h,hpp,metal}']
+files: ['**/*.{h,hpp,hxx,metal}']
 utils:
     c-view: { kind: type_definition, has: { field: type, kind: &tag 'struct_specifier, union_specifier, enum_specifier', has: &body { field: body, kind: 'field_declaration_list, enumerator_list' } } }
 rule:

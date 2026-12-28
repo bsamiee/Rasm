@@ -2,6 +2,7 @@
 
 from enum import auto, StrEnum
 from functools import partial
+from math import log2
 from typing import Annotated, Final, override
 
 import bpy
@@ -10,10 +11,10 @@ import msgspec
 import numpy
 import PyOpenColorIO
 
-from rasm.compositing.color.grading import Contrast, LiftGammaGain, Linear, Log, tone, Zone
+from rasm.compositing.color.grading import Contrast, Gain, LiftGammaGain, Linear, Log, Shift, tone, Zone
 from rasm.compositing.color.transforms import AXES, color_balance, converted_color, matrixed
 from rasm.compositing.color.working_space import Unmanaged
-from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Mix
+from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Mix, Start
 from rasm.compositing.effects.entries import PlacedEffect
 from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.masks import luminance
@@ -23,7 +24,7 @@ from rasm.nodes.expressions.conditions import menu_switch, switch
 from rasm.nodes.expressions.values import Expr, Input, math, vector_math
 from rasm.nodes.interfaces.menus import MenuItem
 from rasm.nodes.interfaces.sockets import Fixed, NodeInput
-from rasm.rasters.analysis.metering import Samples
+from rasm.rasters.analysis.metering import Extent, Samples
 from rasm.rasters.color.colorimetry import WhitePoint
 from rasm.rasters.color.processors import converted, GRAY
 from rasm.rasters.files.images import ImageFile
@@ -142,6 +143,22 @@ class ChannelMixer(CompositorRecord, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def auto_levels(placed: PlacedEffect[PrimaryGrade], file: ImageFile, /) -> Outcome[bool]:
+    """Set offset and gain so that the darkest light in the picture turns black and the brightest white."""
+
+    def leveled(held: PrimaryGrade, extent: Extent) -> PrimaryGrade:
+        linear = msgspec.structs.replace(held.linear, offset=Shift(master=-extent.low), gain=Gain(stops=-log2(extent.white - extent.low)))
+        return msgspec.structs.replace(held, style=Style.LINEAR, linear=linear)
+
+    refused = partial(Fault.of, Reason.OUTSIDE, primary_grade.title, member="a picture with both darker and brighter light")
+    return (
+        Samples
+        .of(PyOpenColorIO.GetCurrentConfig(), file.rgba(), working=file.colorspace)
+        .bind(lambda samples: samples.extent().filter(lambda extent: extent.white > extent.low).to_result_with(refused))
+        .bind(lambda extent: placed.change(lambda held: Ok(leveled(held, extent))))
+    )
+
+
 def sample_white(placed: PlacedEffect[WhiteBalance], file: ImageFile, /) -> Outcome[bool]:
     """Take the light in the picture from a spot that should be white or gray."""
     return (
@@ -161,12 +178,17 @@ def sample_white(placed: PlacedEffect[WhiteBalance], file: ImageFile, /) -> Outc
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-primary_grade: Final = CompositorEffect(
-    PrimaryGrade,
-    mix=Mix.STRAIGHT,
-    pointwise=True,
-    synonyms=("primary", "primaries", "grade", "color correct", "lift gamma gain", "color wheels", "gain", "offset", "contrast", "pivot", "brightness", "gamma", "log"),
-    main=(PrimaryGrade.linear, Linear.contrast, Contrast.master),
+primary_grade: Final = READ.measuring(
+    CompositorEffect(
+        PrimaryGrade,
+        mix=Mix.STRAIGHT,
+        pointwise=True,
+        synonyms=("primary", "primaries", "grade", "color correct", "lift gamma gain", "color wheels", "gain", "offset", "contrast", "pivot", "brightness", "gamma", "log"),
+        main=(PrimaryGrade.linear, Linear.contrast, Contrast.master),
+        starts=(Start(name="Levels", record=PrimaryGrade(), synonyms=("auto levels", "black point", "white point", "input levels", "stretch", "range")),),
+    ),
+    auto_levels,
+    icon="SEQ_HISTOGRAM",
 )
 
 white_balance: Final = READ.picking(

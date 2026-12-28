@@ -16,7 +16,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum : uint32_t { viewport_section_most_planes = 8U, viewport_section_curve_vertices MEANING("Vertices drawn for each triangle of a mesh whose cut is filled by its curve") = 12U };
+enum : uint32_t { viewport_section_curve_vertices MEANING("Vertices drawn for each triangle of a mesh whose cut is filled by its curve") = 12U };
 
 typedef enum viewport_section_constant : uint32_t {
     viewport_section_constant_notched MEANING("True takes away only what lies beyond every plane, as a cutaway does. False takes away what lies beyond any of them, as a section box does"),

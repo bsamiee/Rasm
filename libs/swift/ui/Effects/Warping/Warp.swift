@@ -53,8 +53,6 @@ public struct Warp: DrawnEffect {
 
         public var shutter: imaging_shutter = .init()
         public var moments: Int = 5
-
-        public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs.shutter, rhs.shutter) && lhs.moments == rhs.moments }
     }
 
     public enum Content: CaseIterable, Sendable {

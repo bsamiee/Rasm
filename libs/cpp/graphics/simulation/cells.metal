@@ -9,11 +9,11 @@ constant uint walls_followed [[function_constant(simulation_constant_followed)]]
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void simulation_clear(Grid_output output [[texture(0)]]) { output.write(float4(0.0F), grid_index()); }
+[[kernel]] void simulation_clear(metal::texture3d<float, metal::access::write> output [[texture(0)]]) { output.write(float4(0.0F), grid_index()); }
 
-[[kernel]] void simulation_walls(Grid_output faces [[texture(0)]],
-    Grid_output walls [[texture(1)]],
-    Grid_output skins [[texture(2)]],
+[[kernel]] void simulation_walls(metal::texture3d<float, metal::access::write> faces [[texture(0)]],
+    metal::texture3d<float, metal::access::write> walls [[texture(1)]],
+    metal::texture3d<float, metal::access::write> skins [[texture(2)]],
     constant simulation_standing& standing [[buffer(0)]],
     const device uchar* const rows [[buffer(1)]]) {
     constexpr float skin_cells = 3.0F;

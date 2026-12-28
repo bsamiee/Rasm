@@ -29,10 +29,10 @@ def test_unproject_returns_world_point_at_camera_depth(scene: bpy.types.Scene, k
     scene.render.resolution_y = 500
     scene.render.pixel_aspect_x = 1.2
 
-    projection = settled(CameraProjection.for_scene(camera, scene, bpy.context.evaluated_depsgraph_get()))
+    projection = settled(CameraProjection.of(camera, bpy.context.evaluated_depsgraph_get()))
     samples = ((0.19, 0.81, 4.5), (1.08, 0.26, 1.75))
     for u, v, depth in samples:
-        position = settled(projection.unproject((u, v), depth))
+        (position,) = settled(projection.unproject(((u, v),), depth))
         assert world_to_camera_view(scene, camera, position).to_tuple() == pytest.approx((u, v, depth), abs=1e-5)
 
-    refused(projection.unproject((0.19, 0.81), 0.0), Reason.OUTSIDE)
+    refused(projection.unproject(((0.19, 0.81),), 0.0), Reason.OUTSIDE)

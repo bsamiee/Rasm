@@ -17,7 +17,7 @@
 #include "graphics/materials/answers.hpp"
 #include "graphics/materials/interface.h"
 #include "graphics/scheduling/pace.h"
-#include "graphics/shading/texture_memory.h"
+#include "graphics/shading/textures.h"
 
 namespace {
 

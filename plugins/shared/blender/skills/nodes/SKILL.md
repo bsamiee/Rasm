@@ -222,7 +222,11 @@ Input items shape the values a group takes:
 - Non-geometry trees refuse `structure_type` values past `AUTO` and `SINGLE` with `TypeError`
 - Write `structure_type` alone, `force_non_field` writing it as `SINGLE` or `AUTO` and reading stale after a later `structure_type` write
 - `default_input` feeds an implicit input into an unlinked group node socket, the socket reading `hide_value` true
-- `default_input` takes `INDEX` and `ID_OR_INDEX` on Int, `POSITION`, `NORMAL`, and handles on Vector, and `INSTANCE_TRANSFORM` on Matrix
+- Geometry group sockets take `INDEX` and `ID_OR_INDEX` on Int, `POSITION`, `NORMAL`, and handles on Vector, and `INSTANCE_TRANSFORM` on Matrix
+- Shader group Vector sockets take `NORMAL`, `POSITION`, `TANGENT`, `GENERATED`, and `UV`, reaching any node inside the group as that value
+- Shader group Float, Int, Bool, Vector, and Color sockets take `AUTO`, leaving inner inputs with a default input of their own unlinked
+- Shader interface `hide_value` writes set `default_input`, true turning `VALUE` into `AUTO` and false any choice into `VALUE`
+- Links from a Group Input virtual socket give the new interface socket the default input of the input they reach
 - `SCENE_FRAME` takes Float or Int, `SELF_OBJECT` Object, and `UNIFORM_IMAGE_COORDINATES` compositor Vector sockets
 - `default_input` writes outside a socket's set raise a `TypeError` listing the set
 - Modifier inputs ignore `default_input` and evaluate `default_value`

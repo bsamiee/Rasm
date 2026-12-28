@@ -115,7 +115,9 @@ auto shape_case(benchmark::State& state) -> void {
         const mesh_edge* edges{};
         const std::uint32_t* sides{};
         std::size_t count{};
-        return status == mesh_status_done && mesh_shape_edges_read(std::unique_ptr<mesh_shape, test::meshes::Release>{shape}.get(), &edges, &count, &sides) == mesh_status_done ? count : 0UZ;
+        return status == mesh_status_done && mesh_shape_edges_read(std::unique_ptr<mesh_shape, test::meshes::Release>{shape}.get(), nullptr, nullptr, &edges, &count, &sides) == mesh_status_done
+                   ? count
+                   : 0UZ;
     });
     verify(state, std::size_t{cells} * (3UZ * cells + 2UZ), made);
 }
@@ -125,7 +127,7 @@ auto sites_case(benchmark::State& state) -> void {
     std::vector<mesh_site> found(static_cast<std::size_t>(state.range(1)));
     const auto read = [&](const Bake& bake) {
         const auto whole = bake.whole();
-        return mesh_atlas_sites_read(bake.charts.atlas.get(), &whole, 0U, found.data(), nullptr);
+        return mesh_atlas_sites_read(bake.charts.atlas.get(), &whole, 0U, nullptr, nullptr, found.data(), nullptr);
     };
     over_texels(state, baked(solids, state.range(1)), read, 1.0e-3, [&](const Bake&) { return 1.0 - mean(found | std::views::transform(&mesh_site::coverage)); });
 }
@@ -136,8 +138,8 @@ auto curvature_case(benchmark::State& state) -> void {
     const std::array solids{ground.solid(cells_of(state))};
     std::vector<packed_float2> found(radii.size() * static_cast<std::size_t>(state.range(1)));
     const auto bend = [&](const Bake& bake) {
-        const auto whole = bake.whole();
-        return mesh_atlas_curvature_measure(bake.charts.atlas.get(), &whole, radii.data(), radii.size(), 0.01F, 0.0F, nullptr, nullptr, found.data());
+        const auto places = test::meshes::charted(*bake.charts.atlas, bake.whole());
+        return mesh_curvature_measure(&places, radii.data(), radii.size(), 0.01F, mesh_space_raster, nullptr, nullptr, found.data(), nullptr);
     };
     const auto error = [&](const Bake& bake) {
         return mean(std::views::indices(found.size()) | std::views::transform([&](std::size_t index) { return std::abs(found[index].x + found[index].y - ground.curvature(bake.column(index))); }))
@@ -156,7 +158,11 @@ auto clusters_case(benchmark::State& state) -> void {
     const auto status = measure(
         state,
         [&] {
-            return stage.transform([&](const test::meshes::Stage& held) { return mesh_curvature_measure(held.scene.get(), &site, 1UZ, &radius, 1UZ, mesh_space_scene, &found, nullptr); })
+            return stage
+                .transform([&](const test::meshes::Stage& held) {
+                    const auto places = test::meshes::listed(*held.scene, std::span{&site, 1UZ});
+                    return mesh_curvature_measure(&places, &radius, 1UZ, 0.01F, mesh_space_scene, nullptr, nullptr, &found, nullptr);
+                })
                 .value_or(mesh_status_failed);
         },
         [&] { stage = test::meshes::staged(solids); });
@@ -173,8 +179,8 @@ auto openness_case(benchmark::State& state) -> void {
     std::vector<packed_float4> open(static_cast<std::size_t>(state.range(1)));
     std::vector<float> received(open.size());
     const auto look = [&](const Bake& bake) {
-        const auto whole = bake.whole();
-        return mesh_atlas_openness_measure(bake.charts.atlas.get(), bake.stage.scene.get(), 0U, &whole, &sky, 0.1F, nullptr, nullptr, open.data(), received.data());
+        const auto places = test::meshes::charted(*bake.charts.atlas, bake.whole(), bake.stage.scene.get(), 0.1F);
+        return mesh_openness_measure(&places, &sky, nullptr, nullptr, open.data(), received.data());
     };
     const auto error = [&](const Bake& bake) {
         return mean(std::views::indices(std::size_t{bake.side}) | std::views::transform([&](std::size_t column) {
@@ -192,11 +198,11 @@ auto drainage_case(benchmark::State& state) -> void {
     const mesh_rain rain{.up = {.z = 1.0F}, .fall = {}, .gusts = 0.0F, .spacing = 0.0F, .cling = 0.3F, .absorption = 0.0F, .splash = 0.0F, .rebound = 0.0F};
     std::vector<packed_float2> runoff(static_cast<std::size_t>(state.range(1)));
     const auto flow = [&](const Bake& bake) {
-        const auto whole = bake.whole();
+        const auto places = test::meshes::charted(*bake.charts.atlas, bake.whole());
         mesh_drainage* made{};
         const auto status = mesh_drainage_create(bake.stage.scene.get(), &rain, nullptr, nullptr, nullptr, &made);
         const std::unique_ptr<mesh_drainage, test::meshes::Release> drainage{made};
-        return status == mesh_status_done ? mesh_atlas_drainage_measure(bake.charts.atlas.get(), drainage.get(), 0U, &whole, 0.01F, 0.0F, nullptr, nullptr, runoff.data(), nullptr, nullptr) : status;
+        return status == mesh_status_done ? mesh_drainage_measure(drainage.get(), &places, 0.01F, nullptr, nullptr, runoff.data(), nullptr, nullptr, nullptr) : status;
     };
     const auto error = [&](const Bake& bake) {
         return mean(std::views::indices(std::size_t{bake.side}) | std::views::transform([&](std::size_t row) {

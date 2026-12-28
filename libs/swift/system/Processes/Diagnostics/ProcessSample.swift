@@ -1,5 +1,4 @@
 internal import Concurrency
-internal import Darwin
 internal import Encoding
 public import Files
 public import Foundation

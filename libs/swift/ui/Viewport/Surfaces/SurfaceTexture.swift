@@ -2,6 +2,7 @@ internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import ShadingLayout
+public import SwiftUI
 public import ViewportLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -13,7 +14,7 @@ public import ViewportLayout
     public var tile: Double
     public var material: Int? = nil
     public var plane: ModelPlane? = nil
-    public var turn: Double = 0
+    public var turn: Angle = .zero
     public var sharpness: Float = 4
     public var shifting: Float = 1
     public var turning: Float? = nil
@@ -61,7 +62,7 @@ extension SurfacePicture {
     private func plan(laying texture: SurfaceTexture, on material: UInt32, into laid: any MTLTexture) throws(RenderingError) -> Pass.Plan {
         let upright = viewport_sheet(origin: (0, 0, 0), across: (1, 0, 0), up: (0, 0, 1))
         let record = viewport_texture(
-            camera: try camera.view(of: laid), frame: .init(), tile: Float(texture.tile), turn: Float(texture.turn), sharpness: texture.sharpness, shifting: texture.shifting,
+            camera: try camera.view(of: laid), frame: .init(), tile: Float(texture.tile), turn: Float(texture.turn.radians), sharpness: texture.sharpness, shifting: texture.shifting,
             turning: texture.turning ?? texture.shifting, blend: texture.blend, relief: texture.relief, material: material, map: texture.map, seed: texture.seed)
         let own: [SurfaceRole: Pass.Plan.Resource?] = [
             SurfaceRole(viewport_texture_role.picture): .texture(texture.picture, version: texture.version),

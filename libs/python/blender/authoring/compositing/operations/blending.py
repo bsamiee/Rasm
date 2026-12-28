@@ -4,7 +4,7 @@ from collections.abc import Callable, Iterable
 from enum import Enum
 import functools
 from itertools import count
-from typing import Annotated, Final, Protocol, TYPE_CHECKING
+from typing import Annotated, Final, Protocol, Self, TYPE_CHECKING
 
 import bpy
 import msgspec
@@ -16,8 +16,7 @@ from rasm.compositing.operations.masks import Mask, MaskSource
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.nodes.expressions.conditions import menu_switch, switch
 from rasm.nodes.expressions.values import Expr, Input, math, mix, set_alpha
-from rasm.nodes.groups.definitions import group_input, NodeGroup
-from rasm.nodes.groups.functions import node_group
+from rasm.nodes.groups.definitions import group_input, node_group, NodeGroup
 from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.menus import MenuItems
 from rasm.nodes.interfaces.panels import Interface
@@ -48,6 +47,9 @@ class Keyed(Protocol):
     @property
     def key(self) -> Identifier:
         """Name of the record among its neighbors."""
+
+    def __replace__(self, *, key: Identifier) -> Self:
+        """Returns the same record under another key."""
 
 
 class MaskOperation(Enum):
@@ -121,7 +123,7 @@ def keyed[T: Keyed](items: Iterable[T], stem: Callable[[T], Identifier], /, *, t
         used.add(key)
         return key
 
-    return tuple(item if item.key else msgspec.structs.replace(item, key=fresh(stem(item))) for item in held)
+    return tuple(item if item.key else item.__replace__(key=fresh(stem(item))) for item in held)
 
 
 def started(cover: Expr, operation: Input[MaskOperation], /) -> Expr:
@@ -166,7 +168,7 @@ def mixback() -> Outcome[NodeGroup]:
         group_input(MODE),
         {item: mix(1.0, background, foreground, blend=formula.identifier, socket_type=bpy.types.NodeSocketColor) for formula, item in zip(FORMULAS.enum_items, MODE.items, strict=True)},
     )
-    covered = set_alpha(set_alpha(mix(base["Alpha"], foreground, pure), 1.0), result["Alpha"], mask=True)
+    covered = mix(base["Alpha"], result, set_alpha(set_alpha(pure, 1.0), result["Alpha"], mask=True))
     mixed_result = switch(pure.at(MIX), covered, result)
     interface = Interface(inputs=(MIX_BASE, MIX_RESULT, MODE, MIX_WEIGHT), outputs=(COLOR_INPUT,))
     return NodeGroup.of("mixback", interface, {COLOR_INPUT.key: mix(group_input(MIX_WEIGHT), base, mixed_result)}, bpy.types.CompositorNodeTree, name="Mix Back")

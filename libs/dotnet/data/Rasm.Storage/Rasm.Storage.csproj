@@ -7,7 +7,7 @@
         <Description>Composable storage operations for documents, records, blobs, staged files, and caches</Description>
 
         <TargetFramework />
-        <TargetFrameworks>$(RepoTargetFramework);$(ToolTargetFramework)</TargetFrameworks>
+        <TargetFrameworks>$(SharedTargetFrameworks)</TargetFrameworks>
 
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     </PropertyGroup>

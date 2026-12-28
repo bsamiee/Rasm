@@ -4,6 +4,7 @@
 
 #include "graphics/materials/aggregates/marks.h"
 #include "graphics/materials/aggregates/packing.h"
+#include "graphics/materials/stage.h"
 #include "graphics/materials/weathering/damp.h"
 #include "graphics/materials/weathering/fading.h"
 #include "graphics/materials/wood/sawing.h"
@@ -109,6 +110,13 @@ auto folded(const std::span<const Crease> creases, const float relaxation, const
         return creased(held, made, stiffness);
     });
     return {found.height.value, {found.height.slope.x / texel, found.height.slope.y / texel}, {found.drawn.x, found.drawn.y}};
+}
+
+auto worn(const std::span<const Loss> events, const float thickness) -> Worn {
+    const Marked_wear all = fold(Steps<most_rounds>(uint(events.size())), Marked_wear{}, [&](const uint index, const Marked_wear held) {
+        return held.joined(Marked_wear::of(Dual<2>(events[index].mean, float2(0.0F), metal::float2x2(0.0F), events[index].variance)));
+    });
+    return {all.bared(thickness), all.pierced(thickness).value, all.under(thickness).depth.value};
 }
 
 }

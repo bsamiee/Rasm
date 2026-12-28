@@ -96,27 +96,27 @@ auto planned(const imaging_glare_scene& scene, const scheduling_request& request
     return accepted(scene, side, spreads).transform([&] {
         const auto glare = spread_by(scene, side);
         const auto light = plan.picture(scheduling_format_rgba16_float);
-        const auto scene = plan.supplied(imaging_glare_role_scene);
+        const auto picture = plan.supplied(imaging_glare_role_scene);
         const auto distance = plan.supplied(imaging_glare_role_distance);
         const auto moves = plan.wants(imaging_glare_role_source) || glare.spread.count > 0U || scatters_in_air(glare);
         const auto source = moves ? plan.run({.function = "imaging_glare_source"},
                                         as_role(imaging_glare_role_source, light),
-                                        {.resources = {scene, plan.supplied(imaging_glare_role_coverage), distance}, .records = {Record{glare}}})
+                                        {.resources = {picture, plan.supplied(imaging_glare_role_coverage), distance}, .records = {Record{glare}}})
                                   : Resource::none;
         const auto arriving = spreads ? gathered(plan, glare, source, light, 0U, halvings(glare, light)) : plan.supplied(imaging_glare_role_spread);
         plan.output({.function = "imaging_glare_join"},
             as_role(imaging_glare_role_picture, plan.picture(scheduling_format_any)),
-            {.resources = {scene, arriving, source, distance, plan.supplied(imaging_glare_role_dirt)}, .records = {Record{glare}}});
+            {.resources = {picture, arriving, source, distance, plan.supplied(imaging_glare_role_dirt)}, .records = {Record{glare}}});
         return std::move(plan);
     });
 }
 
 }
 
-}
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [INTERFACE]
 
 extern "C" auto imaging_glare_plan(const imaging_glare_scene* scene, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*scene, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*scene, *request); }, storage, size, refusal);
+}
+
 }

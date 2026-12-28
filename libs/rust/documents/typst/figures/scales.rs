@@ -30,6 +30,8 @@ where T: PartialEq {
     }
 }
 
+// --- [CONTINUOUS]
+
 impl Scale for [f64; 2] {
     type Value = f64;
 
@@ -122,6 +124,8 @@ impl Scale for [Decimal; 2] {
     }
 }
 
+// --- [DISCRETE]
+
 macro_rules! discrete {
     ($($value:ty => $read:path, $write:path, $ticks:path);+ $(;)?) => {$(
         impl Scale for [$value; 2] {
@@ -163,20 +167,7 @@ fn integers([start, end]: [i128; 2], intervals: usize) -> impl Iterator<Item = i
     iter::successors(Some(first), move |value| value.checked_add(direction * step).filter(|next| next != value)).take_while(move |value| (start.min(end)..=start.max(end)).contains(value))
 }
 
-fn calendar(domain: [i128; 2], intervals: usize) -> impl Iterator<Item = i128> {
-    match domain.try_map(zink_d3::jiff::Timestamp::from_nanosecond) {
-        Ok([start, end]) => time::utc_ticks(start, end, intervals),
-        Err(zink_d3::jiff::Error { .. }) => Vec::new(),
-    }
-    .into_iter()
-    .map(zink_d3::jiff::Timestamp::as_nanosecond)
-}
-
-fn instant(nanoseconds: i128) -> Option<Timestamp> {
-    Timestamp::from_nanosecond(nanoseconds).inspect_err(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), "calendar tick outside the timestamp range")).ok()
-}
-
-fn timestamp(time: zink_d3::jiff::Timestamp) -> Timestamp { Timestamp::constant(time.as_second(), time.subsec_nanosecond()) }
+// --- [CALENDAR]
 
 impl Scale for time::Time {
     type Value = Timestamp;
@@ -197,6 +188,23 @@ impl Scale for time::Time {
 
     fn ticks(&self, intervals: usize) -> Vec<Timestamp> { self.ticks(intervals).into_iter().map(timestamp).collect() }
 }
+
+fn calendar(domain: [i128; 2], intervals: usize) -> impl Iterator<Item = i128> {
+    match domain.try_map(zink_d3::jiff::Timestamp::from_nanosecond) {
+        Ok([start, end]) => time::utc_ticks(start, end, intervals),
+        Err(zink_d3::jiff::Error { .. }) => Vec::new(),
+    }
+    .into_iter()
+    .map(zink_d3::jiff::Timestamp::as_nanosecond)
+}
+
+fn instant(nanoseconds: i128) -> Option<Timestamp> {
+    Timestamp::from_nanosecond(nanoseconds).inspect_err(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), "calendar tick outside the timestamp range")).ok()
+}
+
+fn timestamp(time: zink_d3::jiff::Timestamp) -> Timestamp { Timestamp::constant(time.as_second(), time.subsec_nanosecond()) }
+
+// --- [CATEGORICAL]
 
 impl<T: Clone + Eq + Hash, S: BuildHasher> Scale for IndexSet<T, S> {
     type Value = T;

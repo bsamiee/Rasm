@@ -1,7 +1,9 @@
 """Tiles that show an effect on the picture: asked for by the editors, drawn where the cache lacks one, and drawn anew as the scene changes."""
 
+from collections import defaultdict
 from collections.abc import Callable, Hashable
-from functools import cache, partial
+from contextlib import ExitStack, nullcontext
+from functools import cache, cached_property, partial
 import itertools
 
 import bpy
@@ -13,41 +15,162 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.addons.addon import Addon
+from rasm.addons.drawing.overlays import RedrawSignal
 from rasm.addons.icons import PreviewKey, PREVIEWS
 from rasm.addons.lifecycle.callbacks import Handler
+from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.operators.operator import Draw
 from rasm.addons.registration.declarations import Declarations
 from rasm.addons.theme import Metrics
-from rasm.compositing.effects.declaration import EffectScale
+from rasm.compositing.effects.catalog import EffectCatalog, SceneEffects
+from rasm.compositing.effects.declaration import CompositorEffect, EffectScale, Entry
+from rasm.compositing.effects.entries import PlacedEffect
 from rasm.compositing.operations.motion import rate
-from rasm.compositing.previews.rendering import Tiled, TilePlan, TileRenderer, TileState
-from rasm.compositing.previews.sources import effect_preview, EffectPreview, prepare_proxy, Proxy
+from rasm.compositing.previews.tiles import effect_preview, EffectPreview, prepare_proxy, Proxy, Tiled, TileEdit, TilePlan, TileState
+from rasm.compositing.stacks.layers import LayerStack, RenderPass
+from rasm.compositing.stacks.looks import Look
+from rasm.compositing.stacks.recombination import Recombined
+from rasm.compositing.stacks.store import SceneStacks
 from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.datablocks.evaluation.updates import when_updated
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.image_data.color import display_view
-from rasm.nodes.groups.graphs import Graph
 from rasm.rasters.color.viewing import captured_scene_source, converted_image, DisplayView
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.frames import Raster, Rectangle
-from rasm.records.faults import accumulated, combined, Faults, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Faults, Outcome, Reason
 from rasm.records.hashes import content_hash, ContentHash
-from rasm.render.capture.frames import CompletedRender, Consume
+from rasm.render.capture.frames import CompletedRender
 from rasm.render.capture.results import RENDERS, ResultRead
+from rasm.render.compositor_effects import Enabled, move_effect
 from rasm.render.execution.render import private_scenes
-from rasm.render.previews.compositor import RoutedEntry
+from rasm.render.previews.compositor import RoutedEntry, Staging
+from rasm.render.previews.feeds import PreviewFeed, PreviewJob, PreviewPriority
 from rasm.render.previews.fingerprints import content_fingerprint, REVISIONS
-from rasm.render.previews.queue import PreviewFeed, PreviewJob, PreviewPriority, PreviewQueue
+from rasm.render.previews.scene import PreviewScene
 from rasm.render.previews.studio import PreviewLighting
-from rasm.render.resolution.overscan import render_rasters
+from rasm.render.resolution.framing import render_rasters
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class EffectTiles(TileRenderer, frozen=True, kw_only=True, eq=False):
-    """Offer compositor tiles on demand and refresh them as scene content changes."""
+class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False):
+    """Tiles of effects over the last finished render, asked for where they are drawn and made again as the scene changes.
+
+    A tile shows the picture fitted into it, or a crop of it at full size for fine detail.
+    """
+
+    catalog: EffectCatalog
+    isolated: bool = False
+    preview: PreviewScene = PreviewScene()
+
+    @cached_property
+    def changed(self) -> RedrawSignal:
+        """Picture previews are ready or the captured source has changed."""
+        return RedrawSignal()
+
+    @cached_property
+    def states(self) -> Resource[defaultdict[IdReference[bpy.types.Scene], TileState]]:
+        """Scene requests, bounded LRU tile caches, and proxies for this effect collection."""
+        return Resource[defaultdict[IdReference[bpy.types.Scene], TileState]](made=lambda _addon: nullcontext(defaultdict(TileState)), renewed=lambda _held: defaultdict(TileState))
+
+    # --- [PLANNING]
+
+    def closes(self, addon: Addon, item: RoutedEntry) -> bool:
+        """Whether the closing effect owns a routed entry."""
+        return self.catalog.closing is not None and self.catalog.running(item.entry, addon.manifest.id) == self.catalog.closing
+
+    def routed(self, addon: Addon, scene: bpy.types.Scene) -> tuple[RoutedEntry, ...]:
+        """Returns preview-enabled entries, the closing effect's alone while isolated."""
+        held = RoutedEntry.of(scene, Enabled.PREVIEW)
+        return tuple(item for item in held if self.closes(addon, item)) if self.isolated else held
+
+    def planned_tile(self, addon: Addon, scene: bpy.types.Scene, record: Tiled, routed: tuple[RoutedEntry, ...]) -> Outcome[TilePlan]:
+        """Builds a tiled record's preview stack."""
+        effects = SceneEffects(scene, self.catalog, addon.manifest.id)
+
+        def opened(closing: CompositorEffect, entries: tuple[Entry, ...], kept: tuple[RoutedEntry, ...]) -> Outcome[tuple[Entry, ...]]:
+            if any(self.closes(addon, item) for item in kept) or any(type(entry.record) is closing.record for entry in entries):
+                return Ok(())
+            match next((item.entry for item in routed if self.closes(addon, item)), None):
+                case bpy.types.SceneCompositorEffect() as live:
+                    return effects.find(live.name).bind(PlacedEffect.read).map(lambda held: (held,))
+                case None:
+                    return closing.seeded(scene).map(lambda seed: (Entry(seed),))
+
+        def offered(entries: tuple[Entry, ...], kept: tuple[RoutedEntry, ...], stack: LayerStack | None = None) -> Outcome[TilePlan]:
+            opening = Ok(()) if self.catalog.closing is None else opened(self.catalog.closing, entries, kept)
+            return opening.map(lambda first: TilePlan(routed=kept, offered=(*first, *entries), stack=stack))
+
+        match record:
+            case TileEdit(name=name, values=values):
+
+                def edited(held: PlacedEffect) -> Outcome[TilePlan]:
+                    match next((item for item in routed if item.entry == held.owner), None):
+                        case RoutedEntry() as target:
+                            return offered((), tuple(msgspec.structs.replace(item, values=values) if item is target else item for item in routed))
+                        case _:
+                            changed = combined(held.structure(), held.values()).bind(lambda structure, current: held.effect.filled(structure, {**current, **values}))
+                            return changed.bind(lambda entry: offered((entry,), routed))
+
+                return effects.find(name).bind(edited)
+            case str(name):
+                match scene.compositor_effects.find(name):
+                    case -1:
+                        return Error(Fault.of(Reason.ABSENT, scene.compositor_effects, member=name))
+                    case position:
+                        through = frozenset(itertools.islice(scene.compositor_effects, position + 1))
+                        return offered((), tuple(item for item in routed if item.entry in through))
+            case Entry() as entry:
+
+                def tried(chosen: CompositorEffect) -> Outcome[TilePlan]:
+                    ranks = ((item, self.catalog.running(item.entry, addon.manifest.id)) for item in routed)
+                    replaced = next(
+                        (item for item, held in ranks if held is not None and (held == chosen or (self.catalog.exclusive(chosen) and self.catalog.rank(held) == self.catalog.rank(chosen)))), None
+                    )
+                    return offered((entry,), tuple(item for item in routed if item is not replaced))
+
+                return self.catalog.find(type(entry.record)).bind(tried)
+            case Look() as look:
+                return look.converted().bind(lambda content: self.planned_tile(addon, scene, content, routed))
+            case LayerStack() as stack:
+                stacked = frozenset(held.owner for held in SceneStacks(effects).entries())
+                return offered((), tuple(item for item in routed if item.entry not in stacked), stack)
+            case entries:
+                return offered(entries, ())
+
+    # --- [RENDERING]
+
+    def render_plan(self, addon: Addon, plan: TilePlan, side: int, scene: bpy.types.Scene, plane: Option[Proxy], view: DisplayView) -> Outcome[NDArray[numpy.float32]]:
+        """Renders a `TilePlan` through `self.preview`, formed by the view where no closing effect forms it."""
+        staging = Staging(
+            source=scene,
+            input=plane.map(lambda held: held.file.pixels).default_value((side, side)),
+            entries=plan.routed,
+            place=partial(self.place_plan, plan, has_input=plane.is_some()),
+            rasters=plane.map(lambda held: (held.data, held.camera)).to_optional(),
+            time=plane.map(lambda held: held.time).to_optional(),
+        )
+        read = self.preview.rendered(addon, staging)
+        return (read if self.catalog.closing is not None else read.bind(lambda held: held.formed(view, PyOpenColorIO.GetCurrentConfig()))).map(lambda held: held.plane)
+
+    def place_plan(self, plan: TilePlan, scope: ExitStack, addon: Addon, _source: bpy.types.Scene, target: bpy.types.Scene, *, has_input: bool) -> Outcome[None]:
+        """Places effects and the optional layer stack in the caller's preview lifetime."""
+        effects = SceneEffects(target, self.catalog, addon.manifest.id)
+
+        def stacked(stack: LayerStack) -> Outcome[None]:
+            missing = tuple(layer.name for layer in stack.layers if isinstance(layer.source, RenderPass | Recombined))
+            if missing:
+                return Error(Fault.of(Reason.ABSENT, target, member=f"preview render passes for {', '.join(missing)}"))
+            added = SceneStacks(effects).add(stack, files=False, scope=scope)
+            return added.bind(lambda held: move_effect(target, held.owner, int(has_input))).map(lambda _: None)
+
+        def placed(_: None) -> Outcome[None]:
+            return accumulated(effects.place(msgspec.structs.replace(entry, enables=frozenset(Enabled)), scope=scope) for entry in plan.offered).map(lambda _: None)
+
+        return (Ok(None) if plan.stack is None else stacked(plan.stack)).bind(placed)
 
     # --- [PROXIES]
 
@@ -69,7 +192,7 @@ class EffectTiles(TileRenderer, frozen=True, kw_only=True, eq=False):
             case True:
                 changed, _, found = self.states[addon][IdReference.of(scene)].requests.wanting((PreviewPriority.ACTIVE, slot), (record, side, scale, crop))
                 if changed:
-                    PreviewQueue.invalidate(addon, feed=self.jobs)
+                    self.feed.refresh(addon)
                 match found:
                     case Some(EffectPreview() as value):
                         return Some(value)
@@ -78,10 +201,6 @@ class EffectTiles(TileRenderer, frozen=True, kw_only=True, eq=False):
             case False:
                 return NOTHING
 
-    def released(self, addon: Addon, scene: bpy.types.Scene, slot: Hashable, /) -> None:
-        """Releases a picture preview and cancels its queued work."""
-        self.release_where(addon, scene, lambda candidate: candidate == slot)
-
     def release_where(self, addon: Addon, scene: bpy.types.Scene, predicate: Callable[[Hashable], bool], /) -> None:
         """Releases matching active picture demands in one queue update."""
         match self.states[addon].get(IdReference.of(scene)):
@@ -89,7 +208,7 @@ class EffectTiles(TileRenderer, frozen=True, kw_only=True, eq=False):
                 dropped = tuple(place for place in state.requests.held if place[0] is PreviewPriority.ACTIVE and predicate(place[1]))
                 seq.iter(state.requests.held.__delitem__)(dropped)
                 if dropped:
-                    PreviewQueue.invalidate(addon, feed=self.jobs)
+                    self.feed.refresh(addon)
             case None:
                 pass
 
@@ -98,7 +217,7 @@ class EffectTiles(TileRenderer, frozen=True, kw_only=True, eq=False):
         source = IdReference.of(scene)
         changed, _, shown = self.states[addon][source].requests.wanting((PreviewPriority.SHOWN, slot), (record, side.default_with(lambda: bpy.app.render_preview_size), scale, NOTHING))
         if changed:
-            PreviewQueue.invalidate(addon, feed=self.jobs)
+            self.feed.refresh(addon)
         match shown:
             case Some(PreviewKey() as key):
                 return PREVIEWS[addon].read((self.states, (source, slot)), key).bind(lambda found: found).map(lambda preview: preview.icon_id)
@@ -119,32 +238,33 @@ class EffectTiles(TileRenderer, frozen=True, kw_only=True, eq=False):
 
         return Ok(shown)
 
-    def jobs(self, addon: Addon, _context: bpy.types.Context) -> Outcome[tuple[PreviewJob, ...]]:
-        """Returns jobs for demanded picture and icon tiles."""
-        return schedule_tiles(self, addon)
+    @cached_property
+    def feed(self) -> PreviewFeed:
+        """Producer of the picture and icon tiles somebody asked for."""
+        return PreviewFeed(feed=lambda addon, _context: schedule_tiles(self, addon))
 
     # --- [REGISTRATION]
 
     def declarations(self, addon: Addon) -> Declarations:
         """Returns tile state, previews, event-driven feed, preview scene, and completed-render proxy capture."""
 
-        def captured_cb(scene: bpy.types.Scene, config: PyOpenColorIO.Config) -> Outcome[Consume]:
+        def captured_cb(scene: bpy.types.Scene, config: PyOpenColorIO.Config) -> Outcome[Callable[[CompletedRender], Outcome[None]]]:
             source = IdReference.of(scene)
             time = SceneFrame.of(scene)
             return render_rasters(scene, addon.manifest.id).map(lambda rasters: partial(consumed, source, rasters, time, config))
 
-        def consumed(source: IdReference[bpy.types.Scene], rasters: tuple[Raster, Raster], time: SceneFrame, config: PyOpenColorIO.Config, completed: CompletedRender) -> Outcome[Option[str]]:
-            def stored(proxy: Proxy) -> Outcome[Option[str]]:
+        def consumed(source: IdReference[bpy.types.Scene], rasters: tuple[Raster, Raster], time: SceneFrame, config: PyOpenColorIO.Config, completed: CompletedRender) -> Outcome[None]:
+            def stored(proxy: Proxy) -> Outcome[None]:
                 state = self.states[addon][source]
                 prior = state.proxy.map(lambda held: held.key)
                 state.proxy = Some(proxy)
                 if changed := prior != Some(proxy.key):
                     state.invalidated(source_changed=True)
-                    PreviewQueue.invalidate(addon, feed=self.jobs)
-                return self.changed.fired(changed=changed).map(lambda _: NOTHING)
+                    self.feed.refresh(addon)
+                return self.changed.fired(changed=changed)
 
-            def unrendered(faults: Faults) -> Outcome[Option[str]]:
-                return Ok(NOTHING) if all(fault.reason is Reason.ABSENT for fault in faults) else Error(faults)
+            def unrendered(faults: Faults) -> Outcome[None]:
+                return Ok(None) if all(fault.reason is Reason.ABSENT for fault in faults) else Error(faults)
 
             def proxy(file: ImageFile) -> Outcome[Proxy]:
                 return captured_scene_source(config, file.colorspace).map(
@@ -169,7 +289,7 @@ class EffectTiles(TileRenderer, frozen=True, kw_only=True, eq=False):
             PREVIEWS,
             RENDERS,
             self.preview,
-            PreviewFeed(feed=self.jobs),
+            self.feed,
             ResultRead(capture=captured_cb),
             Handler(bpy.app.handlers.depsgraph_update_post, when_updated((bpy.types.ID,), invalidated)),
             Handler(bpy.app.handlers.frame_change_post, invalidated),
@@ -183,7 +303,7 @@ type RequestedTile = tuple[TileSlot, int, EffectScale, Option[Rectangle], object
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def schedule_tiles(tiles: TileRenderer, addon: Addon, /) -> Outcome[tuple[PreviewJob, ...]]:
+def schedule_tiles(tiles: EffectTiles, addon: Addon, /) -> Outcome[tuple[PreviewJob, ...]]:
     """Returns jobs for current picture and icon requests that miss the preview cache."""
     sources, previews = tiles.states[addon], PREVIEWS[addon]
     live = IdReference.live(sources)
@@ -231,7 +351,7 @@ def schedule_tiles(tiles: TileRenderer, addon: Addon, /) -> Outcome[tuple[Previe
     def input_at(source: IdReference[bpy.types.Scene], side: int, scale: EffectScale, crop: Option[Rectangle]) -> Outcome[Option[Proxy]]:
         return prepare_proxy(config, sources[source].proxy, side, scale=scale, crop=crop)
 
-    def job(request: RequestedTile, demand: Hashable, world: Graph) -> tuple[PreviewJob, ...]:
+    def job(request: RequestedTile, demand: Hashable) -> tuple[PreviewJob, ...]:
         (source, rank, slot), side, scale, crop, token, plan, (_, view, *_remaining) = request
         state = sources[source]
         scene = live[source]
@@ -255,9 +375,7 @@ def schedule_tiles(tiles: TileRenderer, addon: Addon, /) -> Outcome[tuple[Previe
                     return Ok(None)
 
         def run() -> Outcome[None]:
-            return input_at(source, side, scale, crop).bind(
-                lambda proxy: tiles.render_plan(addon, plan, side, scene, proxy, lighting, world).bind(lambda read: tiles.displayed(config, view, read)).bind(lambda plane: published(plane, proxy))
-            )
+            return input_at(source, side, scale, crop).bind(lambda proxy: tiles.render_plan(addon, plan, side, scene, proxy, view).bind(lambda plane: published(plane, proxy)))
 
         match tile_key.bind(lambda key: option.of_optional(state.cache.get(key))), state.requests.held[location][2]:
             case Some(cached), _:
@@ -271,7 +389,7 @@ def schedule_tiles(tiles: TileRenderer, addon: Addon, /) -> Outcome[tuple[Previe
             case _:
                 return (PreviewJob(place=(source, rank, slot), key=shown, rank=rank, run=run),)
 
-    def keyed(plans: tuple[RequestedTile, ...], entries: tuple[bpy.types.SceneCompositorEffect, ...], world: Graph, read: tuple[Option[ContentHash], ...]) -> tuple[PreviewJob, ...]:
+    def keyed(plans: tuple[RequestedTile, ...], entries: tuple[bpy.types.SceneCompositorEffect, ...], read: tuple[Option[ContentHash], ...]) -> tuple[PreviewJob, ...]:
         hashes = dict(zip(entries, read[: len(entries)], strict=True))
         images = read[len(entries) :]
 
@@ -280,19 +398,17 @@ def schedule_tiles(tiles: TileRenderer, addon: Addon, /) -> Outcome[tuple[Previe
             routes = tuple((key, item.values) for item in plan.routed for key in hashes[item.entry].to_list())
             environment = tuple(key for image in images for key in image.to_list())
             demand = (
-                content_hash(
-                    type(tiles), tuple(entry for _, entry in plan.offered), plan.stack, engine, view.content_key, fields, side, scale, crop, config_key, working_space, lighting, environment, routes
-                )
+                content_hash(type(tiles), plan.offered, plan.stack, engine, view.content_key, fields, side, scale, crop, config_key, working_space, lighting, environment, routes)
                 if len(routes) == len(plan.routed) and len(environment) == len(images)
                 else token
             )
-            return job(plan_request, demand, world)
+            return job(plan_request, demand)
 
         return tuple(itertools.chain.from_iterable(map(requested, plans)))
 
-    def scheduled(plans: tuple[RequestedTile, ...], prepared: tuple[Graph, tuple[bpy.types.Image, ...]]) -> Outcome[tuple[PreviewJob, ...]]:
+    def scheduled(plans: tuple[RequestedTile, ...], light: bpy.types.Image | None) -> Outcome[tuple[PreviewJob, ...]]:
         entries = tuple(dict.fromkeys(item.entry for _slot, _side, _scale, _crop, _token, plan, _context in plans for item in plan.routed))
-        return content_fingerprint((*entries, *prepared[1])).map(partial(keyed, plans, entries, prepared[0]))
+        return content_fingerprint((*entries, *option.of_optional(light).to_list())).map(partial(keyed, plans, entries))
 
     def planned(slot: TileSlot, record: Tiled, side: int, scale: EffectScale, crop: Option[Rectangle], token: object) -> tuple[Outcome[RequestedTile], tuple[PreviewJob, ...]]:
         result = context(slot[0]).bind(lambda captured_ctx: tiles.planned_tile(addon, live[slot[0]], record, routes(slot[0])).map(lambda plan: (slot, side, scale, crop, token, plan, captured_ctx)))
@@ -301,7 +417,7 @@ def schedule_tiles(tiles: TileRenderer, addon: Addon, /) -> Outcome[tuple[Previe
     results = tuple(itertools.starmap(planned, requested))
     plans = tuple(plan for result, _ in results for plan in result.to_option().to_list())
     failed = tuple(job_item for _, jobs in results for job_item in jobs)
-    return (combined(erased, lighting.prepared()).bind(lambda _erased, staged: scheduled(plans, staged)) if plans else erased.map(lambda _: ())).map(lambda jobs: (*jobs, *failed))
+    return (combined(erased, lighting.image()).bind(lambda _erased, light: scheduled(plans, light)) if plans else erased.map(lambda _: ())).map(lambda jobs: (*jobs, *failed))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

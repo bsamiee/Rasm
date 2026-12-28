@@ -1,11 +1,11 @@
 #pragma once
 
-#include "attitude.h"
 #include "chipping.h"
 #include "constituents.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/fields/star_crack.h"
 #include "graphics/shading/primitives.h"
+#include "layering.h"
 #include "roughness.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -1219,7 +1219,7 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
     const Dual<2> margin = near && residue.value > 0.0F && residual.stated() ? seam() : 0.0F;
     const Dual<2> lift = found.lift(set.motion, scale);
     const Dual<2> band = saturate(filling.banding * layered[2]);
-    const material_constituent body = share.value > 0.0F ? mixed<Mixing::intimate>(mixed<Mixing::intimate>(mineral, residual, band.value), interior, core.value) : mineral;
+    const material_constituent body = share.value > 0.0F ? mixed(mixed(mineral, residual, band.value), interior, core.value) : mineral;
     const float edged = filling.margin.stated() ? filling.margin_rise : filling.rise;
     const Dual<2> crest = mix(mix(filling.rise, edged, band), filling.core.stated() ? filling.core_rise : filling.rise, core);
     const Dual<2> face = found.presence.value > 0.0F ? found.presence * shape_coverage(-found.edge) : Dual<2>();

@@ -10,8 +10,8 @@
 
 #include "rhino/geometry.hpp"
 #include "rhino/widgets/interaction/drags.hpp"
-#include "rhino/widgets/lists/lists.h"
-#include "rhino/widgets/lists/lists.hpp"
+#include "rhino/widgets/lists/display_lists.h"
+#include "rhino/widgets/lists/display_lists.hpp"
 #include "rhino/widgets/lists/motions.hpp"
 #include "rhino/widgets/lists/rows.hpp"
 
@@ -23,12 +23,12 @@ TEST_CASE("Components solved from a drag place their part where the drag took it
     ON::Begin();
     const auto rows = std::make_shared<Rows>();
     auto& part = rows->parts.emplace_back();
-    part.frame = values::plane_record(ON_Plane::World_xy);
+    part.xaxis.x = part.yaxis.y = 1.0;
     part.input.kind = rhino_input_kind_hold;
     part.motions.count = 1U;
     rows->drags.emplace_back().motions = part.motions;
     auto& motion = rows->motions.emplace_back();
-    motion.plane = part.frame;
+    motion.plane = values::plane_record(ON_Plane::World_xy);
     Drag drag{};
     drag.base.snapshot.rows = rows;
     drag.geared = drag.start = ON_3dPoint{1.0, 2.0, 3.0};
@@ -86,7 +86,7 @@ TEST_CASE("A magnet follows each change to the marks, limit, rows and view its n
     rows->components.front().detents.count = 1U;
     rows->motions = {{.plane = values::plane_record(ON_Plane::World_xy), .components = {.count = 2U}, .axes = 3U, .kind = rhino_motion_kind_translate}};
     rows->rulers = {0U};
-    rows->primitives = {{.shape = rhino_ruler{.component = {.count = 1U}, .flags = rhino_ruler_flags_snaps}}};
+    rows->primitives = {{.shape = rhino_ruler{.component = {.count = 1U}}}};
     rows->owners = {0U};
     Drag drag{};
     drag.inverse = ON_Xform::IdentityTransformation;

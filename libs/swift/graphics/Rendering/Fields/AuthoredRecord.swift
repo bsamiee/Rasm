@@ -25,35 +25,42 @@ public struct AuthoredRecord: Equatable, Sendable {
     package let bytes: Data
     package let members: [Member]
     package let controls: [FieldControl]
+    package let refusals: [RenderingError.Refusal]
 
     public init<Record: BitwiseCopyable>(_ record: Record, _ members: [FieldMember<Record>] = []) {
+        var held = record
+        refusals = RecordLayout(of: Record.self).hold(&held) + members.flatMap(\.refusals)
         name = String(describing: Record.self)
-        bytes = withUnsafeBytes(of: record) { bytes in unsafe Data(bytes) }
+        bytes = withUnsafeBytes(of: held) { bytes in unsafe Data(bytes) }
         self.members = members.compactMap(\.part.member)
         controls = members.compactMap(\.part.control)
     }
 
-    private init(name: String, bytes: Data, members: [Member], controls: [FieldControl]) { (self.name, self.bytes, self.members, self.controls) = (name, bytes, members, controls) }
+    private init(name: String, bytes: Data, members: [Member], controls: [FieldControl], refusals: [RenderingError.Refusal]) {
+        (self.name, self.bytes, self.members, self.controls, self.refusals) = (name, bytes, members, controls, refusals)
+    }
 
-    package func driven(by control: FieldControl) -> Self { Self(name: name, bytes: bytes, members: members, controls: controls + [control]) }
+    package func driven(by control: FieldControl) -> Self {
+        Self(name: name, bytes: bytes, members: members, controls: controls + [control], refusals: refusals + control.following.field.refusals)
+    }
 
     package func setting<Record: BitwiseCopyable, Value: BitwiseCopyable>(_ member: KeyPath<Record, Value>, to value: Value) -> Self {
         let place = MemoryLayout<Record>.place(of: member)
         let stated = withUnsafeBytes(of: value) { bytes in unsafe Data(bytes) }
-        return Self(name: name, bytes: bytes.prefix(place) + stated + bytes.dropFirst(place + stated.count), members: members, controls: controls)
+        return Self(name: name, bytes: bytes.prefix(place) + stated + bytes.dropFirst(place + stated.count), members: members, controls: controls, refusals: refusals)
     }
 
     package func holding<Record: BitwiseCopyable>(_ field: Field, at member: KeyPath<Record, UInt32>) -> Self {
-        Self(name: name, bytes: bytes, members: members + [Member(offset: MemoryLayout<Record>.place(of: member), content: .field(field))], controls: controls)
+        Self(name: name, bytes: bytes, members: members + [Member(offset: MemoryLayout<Record>.place(of: member), content: .field(field))], controls: controls, refusals: refusals + field.refusals)
     }
 
-    package func followed(by rows: Data) -> Self { rows.isEmpty ? self : followed(by: Self(name: name, bytes: rows, members: [], controls: [])) }
+    package func followed(by rows: Data) -> Self { rows.isEmpty ? self : followed(by: Self(name: name, bytes: rows, members: [], controls: [], refusals: [])) }
 
     package func followed(by next: Self) -> Self {
         let start = RecordArena.aligned(bytes.count)
         return Self(
             name: name, bytes: bytes + Data(count: start - bytes.count) + next.bytes, members: members + next.members.map { member in Member(offset: member.offset + start, content: member.content) },
-            controls: controls + next.controls.map { control in control.moved(by: start) })
+            controls: controls + next.controls.map { control in control.moved(by: start) }, refusals: refusals + next.refusals)
     }
 
     internal func showing(_ content: FieldPicture) -> Self {
@@ -63,7 +70,7 @@ public struct AuthoredRecord: Equatable, Sendable {
             case .field, .picture, .rows: member
             }
         }
-        return Self(name: name, bytes: bytes, members: shown, controls: controls)
+        return Self(name: name, bytes: bytes, members: shown, controls: controls, refusals: refusals)
     }
 
     internal var reads: [Field] { fields + controls.map(\.following.field) }
@@ -113,6 +120,7 @@ public struct FieldMember<Record: BitwiseCopyable>: Sendable {
     }
 
     fileprivate let part: Part
+    fileprivate let refusals: [RenderingError.Refusal]
 
     package var isMoving: Bool {
         switch (part.member?.content, part.control) {
@@ -127,17 +135,21 @@ public struct FieldMember<Record: BitwiseCopyable>: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension FieldMember {
-    public static func field(_ field: Field, at member: KeyPath<Record, UInt32>) -> Self { Self(part: .member(.init(offset: MemoryLayout<Record>.place(of: member), content: .field(field)))) }
+    public static func field(_ field: Field, at member: KeyPath<Record, UInt32>) -> Self {
+        Self(part: .member(.init(offset: MemoryLayout<Record>.place(of: member), content: .field(field))), refusals: field.refusals)
+    }
 
     @safe public static func picture(_ picture: FieldPicture, at member: KeyPath<Record, field_picture_slot>) -> Self {
-        unsafe Self(part: .member(.init(offset: MemoryLayout<Record>.place(of: member), content: .picture(picture))))
+        unsafe Self(part: .member(.init(offset: MemoryLayout<Record>.place(of: member), content: .picture(picture))), refusals: [])
     }
 
     public static func rows<Rows: FieldRows>(_ rows: [Rows.Row], at member: KeyPath<Record, Rows>) -> Self {
-        Self(part: .member(.init(offset: MemoryLayout<Record>.place(of: member), content: .rows(rows.withUnsafeBytes { bytes in unsafe Data(bytes) }, count: rows.count))))
+        var held = rows
+        let refusals = RecordLayout(of: Rows.Row.self).hold(&held)
+        return Self(part: .member(.init(offset: MemoryLayout<Record>.place(of: member), content: .rows(held.withUnsafeBytes { bytes in unsafe Data(bytes) }, count: held.count))), refusals: refusals)
     }
 
-    public static func control(_ control: FieldControl) -> Self { Self(part: .control(control)) }
+    public static func control(_ control: FieldControl) -> Self { Self(part: .control(control), refusals: control.following.field.refusals) }
 
     public static func varying(_ member: KeyPath<Record, some FieldNumber>, following: Following) -> Self { control(FieldControl(member, following: following)) }
 }
@@ -160,3 +172,8 @@ extension field_knot_rows: @unsafe FieldRows {}
 extension field_section_corner_rows: @unsafe FieldRows {}
 extension field_touch_rows: @unsafe FieldRows {}
 extension field_waypoint_rows: @unsafe FieldRows {}
+extension shading_ornament_arc_rows: @unsafe FieldRows {}
+extension shading_ornament_choice_rows: @unsafe FieldRows {}
+extension shading_ornament_corner_rows: @unsafe FieldRows {}
+extension shading_ornament_join_rows: @unsafe FieldRows {}
+extension shading_ornament_tile_rows: @unsafe FieldRows {}

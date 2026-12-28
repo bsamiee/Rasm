@@ -1,6 +1,5 @@
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -411,13 +410,11 @@ auto fitted(std::span<const packed_float2> points, std::span<const vector_pen_sa
         },
         samples,
         contour.distances);
-    const auto start = std::bit_cast<std::array<std::uint32_t, 2>>(points.front());
     return {
         .paths =
             {{.verb_count = static_cast<std::uint32_t>(contour.verbs.size()),
                 .sample_count = static_cast<std::uint32_t>(samples.size()),
-                .seed = mixed_word(mixed_word(start[0]) ^ start[1]),
-                .revision = 0U}},
+                .seed = seed_at(points.front())}},
         .verbs = std::move(contour.verbs),
         .points = std::move(contour.points),
         .weights = {},
@@ -664,11 +661,12 @@ auto drawn_by_hand(const vector_paths& paths, const vector_hand& hand) -> Path_r
     std::ranges::for_each(std::views::enumerate(data::outcomes::borrowed(paths.paths, paths.path_count)), [&](const auto& entry) {
         const auto& [index, path] = entry;
         const auto place = static_cast<std::size_t>(index);
-        const Draws draws{.seed = path.seed ^ mixed_word(hand.seed)};
+        const auto own = std::span{contours}.subspan(before[place], before[place + 1U] - before[place]);
+        const auto seed = seed_of(path, std::span{curves}.subspan(own.empty() ? curves.size() : own.front().first_curve));
+        const Draws draws{.seed = seed ^ mixed_word(hand.seed)};
         const auto level = double{hand.pressure} * std::max(1 + double{hand.pressure_spread} * draws.normal(0U, Lane::pressure), 0.1);
         const auto verbs = made.verbs.size();
         const auto samples = made.samples.size();
-        const auto own = std::span{contours}.subspan(before[place], before[place + 1U] - before[place]);
         auto written = std::ranges::fold_left(std::views::enumerate(own), Written_path{.made = std::move(made), .distance = 0, .time = 0}, [&](Written_path held, const auto& row) {
             const auto& [number, contour] = row;
             const Hold hold{.hand = hand, .draws = {.seed = draws.word(static_cast<std::uint32_t>(number), Lane::contour)}, .level = level, .started = held.time};
@@ -677,7 +675,7 @@ auto drawn_by_hand(const vector_paths& paths, const vector_hand& hand) -> Path_r
         });
         made = std::move(written.made);
         const auto drawn = strays ? static_cast<std::uint32_t>(made.verbs.size() - verbs) : path.verb_count;
-        made.paths.push_back({.verb_count = drawn, .sample_count = static_cast<std::uint32_t>(made.samples.size() - samples), .seed = path.seed, .revision = path.revision});
+        made.paths.push_back({.verb_count = drawn, .sample_count = static_cast<std::uint32_t>(made.samples.size() - samples), .seed = seed});
     });
     const auto kept = [&](Path_record record) {
         record.verbs.assign_range(data::outcomes::borrowed(paths.verbs, paths.verb_count));
@@ -742,9 +740,7 @@ auto drawable(const vector_paths& paths, const vector_hand& hand) -> std::expect
 
 }
 
-}
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [INTERFACE]
 
 extern "C" auto vector_paths_fit(const packed_float2* points,
     const vector_pen_sample* _Nullable samples,
@@ -755,13 +751,14 @@ extern "C" auto vector_paths_fit(const packed_float2* points,
     scheduling_refusal* _Nullable refusal) noexcept -> std::size_t {
     const auto places = std::views::counted(points, static_cast<std::ptrdiff_t>(count));
     const auto held = data::outcomes::borrowed(samples, count);
-    return graphics::scheduling::stated(
-        [&] { return graphics::vector::seen(places, held, *smoothing).transform([&] { return graphics::vector::fitted(places, held, *smoothing); }); }, storage, size, refusal);
+    return scheduling::stated([&] { return seen(places, held, *smoothing).transform([&] { return fitted(places, held, *smoothing); }); }, storage, size, refusal);
 }
 
 extern "C" auto vector_paths_draw_by_hand(const vector_paths* paths, const vector_hand* hand, void* _Nullable storage, std::size_t size, scheduling_refusal* _Nullable refusal) noexcept
     -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::vector::drawable(*paths, *hand).transform([&] { return graphics::vector::drawn_by_hand(*paths, *hand); }); }, storage, size, refusal);
+    return scheduling::stated([&] { return drawable(*paths, *hand).transform([&] { return drawn_by_hand(*paths, *hand); }); }, storage, size, refusal);
+}
+
 }
 
 #pragma clang assume_nonnull end

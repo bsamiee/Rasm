@@ -23,7 +23,7 @@ typedef struct SUBJECT(light) effect_indirect_light {
     float shade PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its brightness by which a source holds back the light of others. 0 glows as gas does, brighter the deeper it is");
     float opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its opacity by which the picture holds light back. 0 for a picture without holes, which would be one wall");
     float reach PARAMETER(parameter_unit_pixel, 1.0F, INFINITY, "Distance light travels. Infinite for the whole picture") USUAL(16.0F, 2048.0F);
-    float falloff PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Light lost along a pixel of its way as an exponent, 0 for clear air") USUAL(0.0F, 0.1F);
+    float falloff PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Light lost along a pixel of its way as an exponent, 0 for clear air") USUAL(0.0F, 0.1F);
     packed_float3 tint TINT("Factor on the light that arrives");
     packed_float3 surroundings PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Light that comes in from beyond the reach where nothing stands in its way") USUAL(0.0F, 1.0F);
     float occlusion PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the picture's own light that what stands in the way holds back from it");
@@ -34,7 +34,8 @@ typedef struct SUBJECT(light) effect_indirect_light {
     shading_color_encoding destination MEANING("How the result is stored");
     uint32_t spacing PARAMETER(parameter_unit_pixel, 1, 64, "Pixels between the places light is gathered at") USUAL(1, 4);
     float interval PARAMETER(
-        parameter_unit_pixel, 0.0F, 1024.0F, "Longest first piece of a ray. A source narrower than twice this can fall between two rays and flicker as it moves. 0 for the spacing") USUAL(0.0F, 8.0F);
+        parameter_unit_pixel, 0.0F, __FLT_MAX__, "Longest first piece of a ray. A source narrower than twice this can fall between two rays and flicker as it moves. 0 for the spacing")
+        USUAL(0.0F, 8.0F);
     uint32_t levels PARAMETER(parameter_unit_one, 0, effect_indirect_light_level_limit, "Most times rays divide on their way out, 0 for as many as the reach takes") USUAL(0, 6);
     uint32_t rays PARAMETER(parameter_unit_one, 1, effect_indirect_light_ray_limit, "Directions around a pixel where a view gathers light with no pass before it") USUAL(8, 32);
     uint32_t steps PARAMETER(parameter_unit_one, 1, effect_indirect_light_step_limit, "Reads along each of them") USUAL(4, 32);

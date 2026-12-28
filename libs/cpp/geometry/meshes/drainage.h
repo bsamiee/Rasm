@@ -3,7 +3,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "atlas.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "scene.h"
@@ -40,27 +39,31 @@ mesh_drainage_create(
     const mesh_scene* scene, const mesh_rain* rain, const mesh_drainage* _Nullable before, const uint32_t* _Nullable cancelled, double* _Nullable share, mesh_drainage* _Nullable* _Nonnull drainage);
 
 [[gnu::nothrow]]
-MEANING("Water at each site. Runoff is the volume that crosses a meter of width to the right and down the texture, which is the length of ground that sheds through it. Arriving is the depth "
-        "that lands from the sky or from an edge above, and splash the depth thrown there by drops landing nearby. Null for what is not wanted") mesh_status
-mesh_drainage_measure(const mesh_drainage* drainage, const mesh_site* _Nullable sites, size_t count, packed_float2* _Nullable runoff, float* _Nullable arriving, float* _Nullable splash);
-
-[[gnu::nothrow]]
-MEANING("The same water under every texel of a window, for any tile of any body. Splash is measured from places no farther apart than detail and to the error, a depth, elsewhere. Open rain "
-        "arrives where no chart lies") mesh_status
-mesh_atlas_drainage_measure(const mesh_atlas* atlas,
-    const mesh_drainage* drainage,
-    uint32_t body,
-    const mesh_window* window,
+MEANING("Water at each place of the scene the drainage was made for, whatever scene the places name. Runoff is the volume that crosses a meter of width to the right and down the texture, which is "
+        "the "
+        "length of ground that sheds through it. Arriving is the depth that lands from the sky or from an edge above, and unsheltered the depth the same face takes with nothing around it, 0 where it "
+        "turns away from the rain, both 1 where no chart lies. Splash is the depth thrown there by drops landing nearby, joined between texels where it changes by less than the error, a depth. Null "
+        "for what is not wanted") mesh_status
+mesh_drainage_measure(const mesh_drainage* drainage,
+    const mesh_places* places,
     float error,
-    float detail,
     const uint32_t* _Nullable cancelled,
     double* _Nullable share,
     packed_float2* _Nullable runoff,
     float* _Nullable arriving,
+    float* _Nullable unsheltered,
     float* _Nullable splash);
 
 [[gnu::nothrow]] MEANING("Windows of an atlas in which the water on a body differs between two drainages by more than a thousandth. Count gives how many there are, also past the capacity") mesh_status
-mesh_drainage_changes_find(const mesh_atlas* atlas, const mesh_drainage* before, const mesh_drainage* after, uint32_t body, mesh_window* _Nullable windows, size_t capacity, size_t* count);
+mesh_drainage_changes_find(const mesh_atlas* atlas,
+    const mesh_drainage* before,
+    const mesh_drainage* after,
+    uint32_t body,
+    const uint32_t* _Nullable cancelled,
+    double* _Nullable share,
+    mesh_window* _Nullable windows,
+    size_t capacity,
+    size_t* count);
 
 [[gnu::nothrow]] void mesh_drainage_destroy(mesh_drainage* _Nullable drainage);
 

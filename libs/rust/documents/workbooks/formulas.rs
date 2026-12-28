@@ -1,6 +1,6 @@
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Once};
+use std::sync::Arc;
 
 use chrono::{DateTime, FixedOffset};
 use formualizer_common::{DateSystem, ExcelError, ExcelErrorKind, LiteralValue};
@@ -19,12 +19,18 @@ use serde::{Deserialize as _, Deserializer, Serializer};
 
 use crate::FieldId;
 
-// --- [FORMULAS] -------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct Formula {
-    pub expression: String,
-    pub bindings: BTreeMap<String, FieldId>,
+// --- [ERRORS]
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, derive_more::Display)]
+pub enum ReferenceError {
+    #[display("is bound more than once")]
+    Duplicate,
+    #[display("has no field binding")]
+    Unbound,
+    #[display("must name a field binding")]
+    Reference,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -32,18 +38,13 @@ pub struct Formula {
 pub enum FormulaError {
     #[error(transparent)]
     Parse(#[from] ParserDiagnostic),
-    #[error("formula input {0:?} is bound more than once")]
-    Duplicate(String),
-    #[error("formula name {0:?} has no field binding")]
-    Unbound(String),
-    #[error("record formula reference {0:?} must name a field binding")]
-    Reference(String),
+    #[error("formula input {name:?} {reason}")]
+    Input { name: String, reason: ReferenceError },
     #[error("a formula local binding must be a name")]
     LocalBinding,
 }
 
-#[derive(Debug, Clone)]
-pub struct Compiled(Arc<Program>);
+// --- [COMPILATION]
 
 #[derive(derive_more::Debug)]
 struct Program {
@@ -54,16 +55,21 @@ struct Program {
     volatile: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Formula {
+    pub expression: String,
+    pub bindings: BTreeMap<String, FieldId>,
+}
+
 impl Formula {
     pub fn compile(&self) -> Result<Compiled, FormulaError> {
-        static BUILTINS: Once = Once::new();
         let ast = parse_diagnostic(&self.expression)?;
-        BUILTINS.call_once(load_builtins);
+        load_builtins();
         let mut bindings = BTreeMap::new();
         self.bindings.iter().try_for_each(|(name, &field)| match bindings.entry(name.to_ascii_uppercase()) {
-            Entry::Occupied(_) => Err(FormulaError::Duplicate(name.clone())),
+            Entry::Occupied(_) => Err(FormulaError::Input { name: name.clone(), reason: ReferenceError::Duplicate }),
             Entry::Vacant(entry) => {
-                let _ = entry.insert(field);
+                entry.insert(field);
                 Ok(())
             }
         })?;
@@ -73,34 +79,6 @@ impl Formula {
         Ok(Compiled(Arc::new(Program { ast, inputs: inputs.into_iter().collect(), functions, volatile })))
     }
 }
-
-impl Compiled {
-    pub fn dependencies(&self) -> impl ExactSizeIterator<Item = FieldId> + '_ { self.0.inputs.iter().map(|&(field, _)| field) }
-
-    #[must_use]
-    pub fn is_volatile(&self) -> bool { self.0.volatile }
-
-    pub fn evaluate(&self, read: impl FnMut(FieldId) -> LiteralValue) -> LiteralValue { self.evaluate_with(&Evaluation::default(), read) }
-
-    pub fn evaluate_with(&self, evaluation: &Evaluation, mut read: impl FnMut(FieldId) -> LiteralValue) -> LiteralValue {
-        let env = self.0.inputs.iter().fold(LocalEnv::default(), |env, (field, names)| {
-            let value = read(*field).finite_or_num_error();
-            let mut names = names.iter();
-            let last = names.next_back();
-            let env = names.fold(env, |env, name| env.with_binding(name, LocalBinding::Value(value.clone())));
-            match last {
-                Some(name) => env.with_binding(name, LocalBinding::Value(value)),
-                None => env,
-            }
-        });
-        let timezone = TimeZoneSpec::FixedOffsetSeconds(evaluation.instant.offset().local_minus_utc());
-        let clock = FixedClock::new(evaluation.instant.to_utc(), timezone);
-        let context = Context { evaluation, clock, functions: &self.0.functions };
-        Interpreter::new(&context, "").with_local_env(env).evaluate_ast(&self.0.ast).map_or_else(LiteralValue::Error, CalcValue::into_literal).finite_or_num_error()
-    }
-}
-
-// --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 #[derive(Default)]
 struct Compiler {
@@ -113,16 +91,14 @@ struct Compiler {
 impl Compiler {
     fn visit<'expr>(&mut self, node: &'expr ASTNode, locals: &mut Vec<&'expr str>) -> Result<(), FormulaError> {
         match &node.node_type {
+            ASTNodeType::Reference { reference: ReferenceType::NamedRange(name), .. } if locals.iter().rev().any(|local| local.eq_ignore_ascii_case(name)) => Ok(()),
             ASTNodeType::Reference { reference: ReferenceType::NamedRange(name), .. } => {
-                let is_local = locals.iter().rev().any(|local| local.eq_ignore_ascii_case(name));
-                if is_local { Ok(()) } else {
-                    let key = name.to_ascii_uppercase();
-                    let field = self.bindings.get(&key).ok_or_else(|| FormulaError::Unbound(name.clone()))?;
-                    self.inputs.entry(*field).or_default().insert(key);
-                    Ok(())
-                }
+                let key = name.to_ascii_uppercase();
+                let field = self.bindings.get(&key).ok_or_else(|| FormulaError::Input { name: name.clone(), reason: ReferenceError::Unbound })?;
+                self.inputs.entry(*field).or_default().insert(key);
+                Ok(())
             }
-            ASTNodeType::Reference { original, .. } => Err(FormulaError::Reference(original.clone())),
+            ASTNodeType::Reference { original, .. } => Err(FormulaError::Input { name: original.clone(), reason: ReferenceError::Reference }),
             ASTNodeType::UnaryOp { expr, .. } => self.visit(expr, locals),
             ASTNodeType::BinaryOp { left, right, .. } => {
                 self.visit(left, locals)?;
@@ -138,10 +114,10 @@ impl Compiler {
         }
     }
 
-    fn visit_function<'expr>(&mut self, name: &str, args: &'expr [ASTNode], locals: &mut Vec<&'expr str>) -> Result<(), FormulaError> {
-        let style = resolve_for_arity("", name, args.len()).and_then(|resolved| {
+    fn visit_function<'expr>(&mut self, function: &str, args: &'expr [ASTNode], locals: &mut Vec<&'expr str>) -> Result<(), FormulaError> {
+        let style = resolve_for_arity("", function, args.len()).and_then(|resolved| {
             self.volatile |= resolved.function.volatile();
-            self.functions.entry(name.to_uppercase()).or_insert(resolved.function);
+            self.functions.entry(function.to_uppercase()).or_insert(resolved.function);
             resolved.semantics.contract?.precision.map(|contract| contract.arguments)
         });
         let mark = locals.len();
@@ -171,15 +147,7 @@ impl Compiler {
     }
 }
 
-fn binding(node: &ASTNode) -> Result<&str, FormulaError> {
-    match &node.node_type {
-        ASTNodeType::Reference { reference: ReferenceType::NamedRange(name), .. } => Ok(name),
-        ASTNodeType::Reference { original, .. } => Err(FormulaError::Reference(original.clone())),
-        _ => Err(FormulaError::LocalBinding),
-    }
-}
-
-// --- [EVALUATION] -----------------------------------------------------------------------
+// --- [EVALUATION]
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Evaluation {
@@ -194,18 +162,33 @@ impl Default for Evaluation {
     fn default() -> Self { Self { instant: DateTime::UNIX_EPOCH.fixed_offset(), seed: 0, epoch: 0, date_system: DateSystem::Excel1900 } }
 }
 
-fn serialize_date_system<S>(system: &DateSystem, serializer: S) -> Result<S::Ok, S::Error>
-where S: Serializer {
-    serializer.collect_str(system)
-}
+#[derive(Debug, Clone)]
+pub struct Compiled(Arc<Program>);
 
-fn deserialize_date_system<'de, D>(deserializer: D) -> Result<DateSystem, D::Error>
-where D: Deserializer<'de> {
-    let system = String::deserialize(deserializer)?;
-    [DateSystem::Excel1900, DateSystem::Excel1904]
-        .into_iter()
-        .find(|value| value.to_string() == system)
-        .ok_or_else(|| serde::de::Error::custom(format_args!("unrecognized Excel date system {system}")))
+impl Compiled {
+    pub fn dependencies(&self) -> impl ExactSizeIterator<Item = FieldId> + '_ { self.0.inputs.iter().map(|&(field, _)| field) }
+
+    #[must_use]
+    pub fn is_volatile(&self) -> bool { self.0.volatile }
+
+    pub fn evaluate(&self, read: impl FnMut(FieldId) -> LiteralValue) -> LiteralValue { self.evaluate_with(&Evaluation::default(), read) }
+
+    pub fn evaluate_with(&self, evaluation: &Evaluation, mut read: impl FnMut(FieldId) -> LiteralValue) -> LiteralValue {
+        let env = self.0.inputs.iter().fold(LocalEnv::default(), |env, (field, names)| {
+            let value = read(*field).finite_or_num_error();
+            let mut names = names.iter();
+            let last = names.next_back();
+            let env = names.fold(env, |env, name| env.with_binding(name, LocalBinding::Value(value.clone())));
+            match last {
+                Some(name) => env.with_binding(name, LocalBinding::Value(value)),
+                None => env,
+            }
+        });
+        let timezone = TimeZoneSpec::FixedOffsetSeconds(evaluation.instant.offset().local_minus_utc());
+        let clock = FixedClock::new(evaluation.instant.to_utc(), timezone);
+        let context = Context { evaluation, clock, functions: &self.0.functions };
+        Interpreter::new(&context, "").with_local_env(env).evaluate_ast(&self.0.ast).map_or_else(LiteralValue::Error, CalcValue::into_literal).finite_or_num_error()
+    }
 }
 
 struct Context<'record> {
@@ -250,4 +233,28 @@ impl NamedRangeResolver for Context<'_> {
 
 impl TableResolver for Context<'_> {
     fn resolve_table_reference(&self, _: &TableReference) -> Result<Box<dyn Table>, ExcelError> { Err(ExcelErrorKind::Ref.into()) }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn binding(node: &ASTNode) -> Result<&str, FormulaError> {
+    match &node.node_type {
+        ASTNodeType::Reference { reference: ReferenceType::NamedRange(name), .. } => Ok(name),
+        ASTNodeType::Reference { original, .. } => Err(FormulaError::Input { name: original.clone(), reason: ReferenceError::Reference }),
+        _ => Err(FormulaError::LocalBinding),
+    }
+}
+
+fn serialize_date_system<S>(system: &impl core::fmt::Display, serializer: S) -> Result<S::Ok, S::Error>
+where S: Serializer {
+    serializer.collect_str(system)
+}
+
+fn deserialize_date_system<'de, D>(deserializer: D) -> Result<DateSystem, D::Error>
+where D: Deserializer<'de> {
+    match String::deserialize(deserializer)?.as_str() {
+        "1900" => Ok(DateSystem::Excel1900),
+        "1904" => Ok(DateSystem::Excel1904),
+        other => Err(serde::de::Error::unknown_variant(other, &["1900", "1904"])),
+    }
 }

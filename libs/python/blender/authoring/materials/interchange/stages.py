@@ -20,7 +20,7 @@ from rasm.image_data.settings import ImageSettings
 from rasm.materials.interchange.materials import install_material, material_document, material_plan, MaterialPlan, THICKNESS
 from rasm.materials.interchange.meshes import bound_meshes, CANDELA, mesh_charts
 from rasm.materials.interchange.preview import author_preview
-from rasm.materials.interchange.trees import live_tree, LiveTree
+from rasm.materials.interchange.trees import float_values, live_tree, LiveTree
 from rasm.materials.interchange.values import Frame, interchange_space, materialx_space, Scene
 from rasm.materials.surfaces.fields import REFERENCE_WHITE
 from rasm.nodes.settings.images import FileImage
@@ -111,6 +111,7 @@ def export_hook(scene: bpy.types.Scene, settings: Mapping[str, object], report: 
         meshes = bound_meshes(stage, context.get_prim_map(), renamed_uv=bool(settings["rename_uvmaps"]))
 
         def written(path: object, live: LiveTree, images: Mapping[bpy.types.Image, str], method: str, /) -> tuple[Fault, ...]:
+            """Puts the nodes of a document in the place of what Blender's exporter gave a material."""
             losses: list[Fault] = []
             worn, prim = meshes(path), usd.Stage.GetPrimAtPath(stage, path)
             if (size := worn.world_scale()) is None and ("Displacement" in live.terminals or any(isinstance(node, bpy.types.ShaderNodeBump) for node in live.nodes.values())):
@@ -128,7 +129,8 @@ def export_hook(scene: bpy.types.Scene, settings: Mapping[str, object], report: 
                 tangents=worn.tangent_frame,
             )
             document = material_document(prim.GetName(), live, frame, losses.extend, method=method)
-            clear_material(prim)
+            seq.iter(prim.RemoveProperty)([output.GetFullName() for output in shade.Material(prim).GetOutputs()])
+            seq.iter(prim.GetStage().RemovePrim)([child.GetPath() for child in prim.GetAllChildren()])
             if settings["generate_preview_surface"]:
                 losses.extend(author_preview(prim, document, worn))
             if settings["generate_materialx_network"]:
@@ -151,12 +153,6 @@ def _hook(name: str, label: str, /, **members: Callable[..., bool]) -> type[bpy.
     return type(name, (bpy.types.USDHook,), {"bl_idname": name, "bl_label": label, **{member: staticmethod(function) for member, function in members.items()}})
 
 
-def clear_material(prim: object, /) -> None:
-    """Removes the networks another writer gave a material."""
-    seq.iter(prim.RemoveProperty)([output.GetFullName() for output in shade.Material(prim).GetOutputs()])
-    seq.iter(usd.Prim.GetStage(prim).RemovePrim)([child.GetPath() for child in prim.GetAllChildren()])
-
-
 def author_document(prim: object, document: Document, /) -> None:
     """Authors the nodes of a document under a material prim, a definition of its own as a node graph."""
     stage, material, folder = usd.Prim.GetStage(prim), shade.Material(prim), usd.Prim.GetPath(prim).AppendChild("MaterialX")
@@ -165,9 +161,8 @@ def author_document(prim: object, document: Document, /) -> None:
     shade.NodeGraph.Define(stage, folder)
 
     def wired(port: object, source: object, reading: PortElement, /) -> None:
-        name = reading.getOutputString() or "out"
-        kind = _TYPES.get(reading.getType(), sdf.ValueTypeNames.Token)
-        if not port.ConnectToSource(source.GetOutput(name) or source.CreateOutput(name, kind)):
+        output = shade.ConnectableAPI(source).CreateOutput(reading.getOutputString() or "out", _TYPES.get(reading.getType(), sdf.ValueTypeNames.Token))
+        if not shade.ConnectableAPI.ConnectToSource(port, output):
             raise MaterialXError(reading.getNamePath(), "refused shader connection")
 
     def nodes(graph: Document | NodeGraph, parent: object, interface: object | None, /) -> Callable[[str], object]:
@@ -175,38 +170,39 @@ def author_document(prim: object, document: Document, /) -> None:
 
         @cache
         def authored(name: str, /) -> object:
-            node = graph.getNode(name)
-            definition = None if node is None else node.getNodeDef()
-            if definition is None:
+            if (node := graph.getNode(name)) is None or (definition := node.getNodeDef()) is None:
                 raise MaterialXError(name, "missing MaterialX node definition")
-            path, body = parent.AppendChild(name), definition.getImplementation() if definition.getDocument().getDataLibrary() is not None else None
-            built = shade.NodeGraph.Define(stage, path) if isinstance(body, NodeGraph) else shade.Shader.Define(stage, path)
-            for port in node.getInputs():
-                supplied(built.CreateInput(port.getName(), _TYPES.get(port.getType(), sdf.ValueTypeNames.Token)), port)
+            path, body = sdf.Path.AppendChild(parent, name), definition.getImplementation() if definition.getDocument().getDataLibrary() is not None else None
+            built = shade.ConnectableAPI((shade.NodeGraph if isinstance(body, NodeGraph) else shade.Shader).Define(stage, path))
+            for reading in node.getInputs():
+                supplied(built.CreateInput(reading.getName(), _TYPES.get(reading.getType(), sdf.ValueTypeNames.Token)), reading)
             if isinstance(body, NodeGraph):
                 inside = nodes(body, path, built)
                 for output in body.getOutputs():
                     wired(built.CreateOutput(output.getName(), _TYPES[output.getType()]), inside(output.getNodeName()), output)
             else:
-                built.CreateIdAttr(definition.getName())
-            if record := {name: held.getAttribute(name) for held in (definition, node) for name in held.getAttributeNames() if name.startswith("blender_")}:
+                shade.Shader(built).CreateIdAttr(definition.getName())
+            if record := {key: held.getAttribute(key) for held in (definition, node) for key in held.getAttributeNames() if key.startswith("blender_")}:
                 built.GetPrim().SetCustomDataByKey(_RECORD, record)
             return built
 
         def supplied(port: object, reading: Input, /) -> None:
+            attribute, value = shade.Input.GetAttr(port), reading.getValue()
             if (name := reading.getInterfaceName()) and interface is not None:
-                port.ConnectToSource(interface.GetInput(name))
+                shade.ConnectableAPI.ConnectToSource(port, shade.ConnectableAPI(interface).GetInput(name))
             elif name := reading.getNodeName():
                 wired(port, authored(name), reading)
+            elif isinstance(value, bool | int | float | str):
+                attribute.Set(sdf.AssetPath(value) if reading.getType() == "filename" else value)
             else:
-                value = reading.getValue()
-                port.Set(sdf.AssetPath(value) if reading.getType() == "filename" else value if isinstance(value, bool | int | float | str) else getattr(gf, f"Vec{len(tuple(value))}f")(*value))
+                lanes = float_values(value)
+                attribute.Set(getattr(gf, f"Vec{len(lanes)}f")(*lanes))
             if space := interchange_space(reading.getColorSpace()) if reading.getColorSpace() != "none" else "data":
-                port.GetAttr().SetColorSpace(space)
+                attribute.SetColorSpace(space)
             if unit := reading.getUnit():
-                port.GetAttr().SetCustomDataByKey("unit", unit)
+                attribute.SetCustomDataByKey("unit", unit)
             if reading.getName() == "emission_luminance":
-                port.GetAttr().SetCustomDataByKey(CANDELA, REFERENCE_WHITE)
+                attribute.SetCustomDataByKey(CANDELA, REFERENCE_WHITE)
 
         return authored
 
@@ -215,7 +211,7 @@ def author_document(prim: object, document: Document, /) -> None:
         for port in worn.getInputs():
             wired(material.CreateOutput(f"{_CONTEXT}:{port.getName().removesuffix('shader')}", sdf.ValueTypeNames.Token), authored(port.getNodeName()), port)
         if method := worn.getAttribute("blender_displacement_method"):
-            prim.SetCustomDataByKey(_RECORD, {"blender_displacement_method": method})
+            usd.Prim.SetCustomDataByKey(prim, _RECORD, {"blender_displacement_method": method})
     if (thickness := document.getOutput(THICKNESS)) is not None:
         port = material.CreateOutput(f"{_RECORD}:{THICKNESS}", sdf.ValueTypeNames.Float)
         wired(port, authored(name), thickness) if (name := thickness.getNodeName()) else port.Set(thickness.getValue())
@@ -241,9 +237,9 @@ def import_hook(addon: Addon, scene: bpy.types.Scene, settings: Mapping[str, obj
         prim = shade.Material.GetPrim(material)
 
         def read() -> Outcome[MaterialPlan]:
-            (document, native, candela), stage = stage_document(material), prim.GetStage()
+            (document, native), stage = stage_document(material), prim.GetStage()
             size = float(geom.GetStageMetersPerUnit(stage))
-            receiving = partial(Scene, meters_per_unit=meters, scene_meters=size, lengths=size if native else None, charts=charts(stage), white_luminance=REFERENCE_WHITE / candela, load=loaded)
+            receiving = partial(Scene, meters_per_unit=meters, scene_meters=size, lengths=size if native else None, charts=charts(stage), white_luminance=1.0, load=loaded)
             return material_plan(document, document.getMaterialNodes()[0], receiving)
 
         return bpy_call(prim.GetPath(), read).bind(lambda plan: plan)
@@ -269,7 +265,7 @@ def import_hook(addon: Addon, scene: bpy.types.Scene, settings: Mapping[str, obj
 
     def completed(context: HookContext, /) -> bool:
         stage = context.get_stage()
-        created = {path for path, blocks in context.get_prim_map().items() if any(isinstance(block, bpy.types.Material) for block in blocks)}
+        created = {path: held for path, blocks in context.get_prim_map().items() if (held := tuple(block for block in blocks if isinstance(block, bpy.types.Material)))}
 
         def outcome(path: object, /) -> Outcome[tuple[Fault, ...]]:
             if (held := installed.get(path)) is not None:
@@ -277,98 +273,110 @@ def import_hook(addon: Addon, scene: bpy.types.Scene, settings: Mapping[str, obj
             skipped = planned(shade.Material(usd.Stage.GetPrimAtPath(stage, path)))
             return skipped.bind(lambda _: Error(Fault.of(Reason.FAILED, str(path), "Blender kept its own reading of this material")))
 
-        seq.iter(lambda path: report(str(path), outcome(path)))(created | installed.keys())
+        def relit(path: object, material: bpy.types.Material, /) -> None:
+            """Restates the light of a Preview Surface Blender read itself, where the file states what 1 stands for."""
+            surface, *_ = shade.Material(usd.Stage.GetPrimAtPath(stage, path)).ComputeSurfaceSource()
+            light = surface.GetInput("emissiveColor") if surface else None
+            candela = light.GetAttr().GetCustomDataByKey(CANDELA) if light else None
+            for node in material.node_tree.nodes if candela is not None and material.node_tree is not None else ():
+                if isinstance(node, bpy.types.ShaderNodeBsdfPrincipled):
+                    node.inputs["Emission Strength"].default_value *= candela / REFERENCE_WHITE
+
+        seq.iter(lambda held: relit(*held))((path, material) for path, materials in created.items() if path not in installed for material in materials)
+        seq.iter(lambda path: report(str(path), outcome(path)))(created.keys() | installed.keys())
         return True
 
     return _hook(addon.name(bpy.types.USDHook, "materialx_import"), "MaterialX Import", material_import_poll=poll, on_material_import=install, on_import=completed)
 
 
-def stage_document(material: object, /) -> tuple[Document, bool, float]:
-    """Restates the MaterialX network of a composed material as a document, connections through plain node graphs made direct.
+def stage_document(material: object, /) -> tuple[Document, bool]:
+    """Restates the MaterialX network of a composed material as a document, connections through plain node graphs made direct and light counted as Blender does.
 
     Returns:
-        The document, whether Blender's own exporter wrote it, which counts every length in scene units, and the light in cd/m² its emission of 1 stands for, that of Blender where it states none.
+        The document, and whether Blender's own exporter wrote it, which counts every length in scene units.
 
     Raises:
         MaterialXError: The material has no such network, or one that varies in time or names a missing definition.
     """
-    prim = shade.Material.GetPrim(material)
+    prim, connected = shade.Material.GetPrim(material), shade.ConnectableAPI(material)
     document = createDocument()
     document.setDataLibrary(data_library())
-    native, candela = list[bool](), list[float]()
+    native, kinds = list[bool](), {held: kind for kind, held in _TYPES.items()}
 
-    def source(port: object, /) -> tuple[object, str] | object:
-        """Follows an input or output to the shader or recorded graph that feeds it, or to the attribute that holds its value."""
-        infos, _ = port.GetConnectedSources()
+    def source(attribute: object, /) -> tuple[object, str | None]:
+        """Follows a port to the shader or recorded graph that feeds it and its output, or to the attribute that holds its value."""
+        infos, _ = shade.ConnectableAPI.GetConnectedSources(attribute)
         match infos:
             case []:
-                return port.GetAttr()
+                return attribute, None
             case [info]:
                 holder = info.source.GetPrim()
                 if holder.IsA(shade.Shader) or (holder.GetCustomDataByKey(_RECORD) and holder != prim):
                     return holder, str(info.sourceName)
-                inner = info.source.GetInput(info.sourceName) if info.sourceType == shade.AttributeType.Input else info.source.GetOutput(info.sourceName)
-                return source(inner)
+                return source(holder.GetAttribute(shade.Utils.GetFullName(info.sourceName, info.sourceType)))
             case _:
-                raise MaterialXError(str(port.GetAttr().GetPath()), "several shaders feed one input")
+                raise MaterialXError(usd.Attribute.GetPath(attribute), "several shaders feed one input")
 
     def graph(scope: Document | NodeGraph, interface: object | None, /) -> Callable[[object], Node]:
         network = Network(scope)
 
         @cache
         def placed(holder: object, /) -> Node:
-            definition = defined(holder)
+            definition, ports = defined(holder), shade.ConnectableAPI(holder)
             outputs = definition.getActiveOutputs()
-            node = scope.addNode(definition.getNodeString(), scope.createValidChildName(holder.GetName()), outputs[0].getType() if len(outputs) == 1 else "multioutput")
+            node = scope.addNode(definition.getNodeString(), scope.createValidChildName(usd.Prim.GetName(holder)), outputs[0].getType() if len(outputs) == 1 else "multioutput")
             node.setNodeDefString(definition.getName())
-            for name, text in (holder.GetCustomDataByKey(_RECORD) or {}).items():
+            for name, text in (usd.Prim.GetCustomDataByKey(holder, _RECORD) or {}).items():
                 node.setAttribute(name, text)
             for port in definition.getActiveInputs():
-                if held := shade.ConnectableAPI(holder).GetInput(port.getName()):
-                    linked(node, port, held)
-                    candela.extend(filter(None, (held.GetAttr().GetCustomDataByKey(CANDELA),)))
+                if held := ports.GetInput(port.getName()):
+                    linked(node, port, held.GetAttr(), _candela(held.GetAttr()) / REFERENCE_WHITE if port.getName() == "emission_luminance" else 1.0)
             return node
 
-        def linked(node: Node, port: Input, held: object, /) -> None:
-            infos, _ = held.GetConnectedSources()
+        def linked(node: Node, port: Input, attribute: object, gain: float = 1.0, /) -> None:
+            infos, _ = shade.ConnectableAPI.GetConnectedSources(attribute)
             if interface is not None and infos and infos[0].source.GetPrim() == interface and infos[0].sourceType == shade.AttributeType.Input:
                 node.addInput(port.getName(), port.getType()).setInterfaceName(str(infos[0].sourceName))
                 return
-            match source(held):
-                case (holder, name):
+            match source(attribute):
+                case _, str() if gain != 1.0:
+                    dimmed = network.node("multiply", "float", in2=gain)
+                    linked(dimmed, network.definition("multiply", "float").getActiveInputs()[0], attribute)
+                    made = network.connect(node, port, dimmed)
+                case holder, str(name):
                     made = network.connect(node, port, placed(holder))
                     if len(defined(holder).getActiveOutputs()) > 1:
                         made.setOutputString(name)
-                case attribute:
-                    if (value := literal(attribute)) is None:
+                case stated, _:
+                    if (value := literal(stated)) is None:
                         return
-                    made = network.connect(node, port, value)
-                    native.append(_written_by_blender(attribute))
-                    if space := _space(attribute, shade.ConnectableAPI(usd.Attribute.GetPrim(attribute))):
+                    made = network.connect(node, port, value * gain if isinstance(value, float) and gain != 1.0 else value)
+                    native.append(_written_by_blender(stated))
+                    if space := _space(stated):
                         made.setColorSpace(materialx_space(space))
-            if unit := held.GetAttr().GetCustomDataByKey("unit"):
+            if unit := usd.Attribute.GetCustomDataByKey(attribute, "unit"):
                 network.measure(made, unit)
 
         return placed
 
     def literal(attribute: object, /) -> Operand | None:
+        place = usd.Attribute.GetPath(attribute)
         if usd.Attribute.GetNumTimeSamples(attribute):
-            raise MaterialXError(str(usd.Attribute.GetPath(attribute)), "Blender reads one value where this input varies in time")
+            raise MaterialXError(place, "Blender reads one value where this input varies in time")
         match usd.Attribute.Get(attribute):
             case sdf.AssetPath(path=path, resolvedPath=resolved):
-                layer = _layer(attribute)
-                found = resolved or (shade.UdimUtils.ResolveUdimPath(path, layer) if shade.UdimUtils.IsUdimIdentifier(path) else "")
+                found = resolved or (shade.UdimUtils.ResolveUdimPath(path, _layer(attribute)) if shade.UdimUtils.IsUdimIdentifier(path) else "")
                 if path and not found:
-                    raise MaterialXError(str(usd.Attribute.GetPath(attribute)), "missing image", path)
+                    raise MaterialXError(place, "missing image", path)
                 return found
             case None | bool() | int() | float() | str() as value:
                 return value
             case value:
-                return tuple(map(float, value))
+                return float_values(value)
 
     def defined(holder: object, /) -> NodeDef:
         """Finds the definition of a shader in the library or the file it names, or writes the one a recorded graph holds."""
-        if holder.IsA(shade.NodeGraph):
+        if usd.Prim.IsA(holder, shade.NodeGraph):
             return recorded(holder)
         shader = shade.Shader(holder)
         asset, identifier = shader.GetSourceAsset(_CONTEXT), shader.GetSourceAssetSubIdentifier(_CONTEXT)
@@ -376,50 +384,36 @@ def stage_document(material: object, /) -> tuple[Document, bool, float]:
             document.importLibrary(read_document(asset.resolvedPath))
         named = str(identifier if asset and identifier else shader.GetShaderId() or "")
         if not named or (definition := document.getNodeDef(named)) is None:
-            raise MaterialXError(str(holder.GetPath()), "names no MaterialX definition", named)
+            raise MaterialXError(usd.Prim.GetPath(holder), "names no MaterialX definition", named)
         return definition
 
     @cache
     def recorded(holder: object, /) -> NodeDef:
-        shader, record = shade.NodeGraph(holder), holder.GetCustomDataByKey(_RECORD)
-        kinds = {held: kind for kind, held in _TYPES.items()}
+        shader, name = shade.NodeGraph(holder), document.createValidChildName(usd.Prim.GetName(holder))
         (output,) = shader.GetOutputs()
-        name = document.createValidChildName(str(holder.GetName()))
         made = document.addNodeDef(f"ND_{name}", kinds[output.GetTypeName()], name)
-        for key, text in record.items():
+        for key, text in usd.Prim.GetCustomDataByKey(holder, _RECORD).items():
             made.setAttribute(key, text)
         for port in shader.GetInputs():
             made.addInput(port.GetBaseName(), kinds[port.GetTypeName()])
         body = document.addNodeGraph(f"NG_{name}")
         body.setNodeDefString(made.getName())
-        match source(output):
-            case (inner, _):
-                body.addOutput("out", made.getType()).setConnectedNode(graph(body, holder)(inner))
-            case _:
-                pass
+        inner, _ = source(output.GetAttr())
+        body.addOutput("out", made.getType()).setConnectedNode(graph(body, holder)(inner))
         return made
 
-    worn = document.addMaterialNode(document.createValidChildName(prim.GetName()))
-    placed = graph(document, None)
+    worn, placed = document.addMaterialNode(document.createValidChildName(prim.GetName())), graph(document, None)
     for name in ("surface", "displacement", "volume"):
-        port = material.GetOutput(f"{_CONTEXT}:{name}")
-        match source(port) if port else None:
-            case (holder, _):
-                owner = worn if name != "volume" else document.addNode("volumematerial", f"{worn.getName()}_volume", "material")
-                owner.setConnectedNode(f"{name}shader", placed(holder))
-            case _:
-                pass
+        if (port := connected.GetOutput(f"{_CONTEXT}:{name}")) and (found := source(port.GetAttr()))[1] is not None:
+            owner = worn if name != "volume" else document.addNode("volumematerial", f"{worn.getName()}_volume", "material")
+            owner.setConnectedNode(f"{name}shader", placed(found[0]))
     if not worn.getInputs() and len(document.getMaterialNodes()) == 1:
-        raise MaterialXError(str(prim.GetPath()), f"has no {SURFACE_SHADER_TYPE_STRING} for MaterialX")
-    if port := material.GetOutput(f"{_RECORD}:{THICKNESS}"):
-        output = document.addOutput(THICKNESS, "float")
-        match source(port):
-            case (holder, _):
-                output.setConnectedNode(placed(holder))
-            case attribute:
-                output.setValue(float(usd.Attribute.Get(attribute)))
+        raise MaterialXError(prim.GetPath(), f"has no {SURFACE_SHADER_TYPE_STRING} for MaterialX")
+    if port := connected.GetOutput(f"{_RECORD}:{THICKNESS}"):
+        output, (held, feed) = document.addOutput(THICKNESS, "float"), source(port.GetAttr())
+        output.setValue(float(usd.Attribute.Get(held))) if feed is None else output.setConnectedNode(placed(held))
     worn.setAttribute("blender_displacement_method", (prim.GetCustomDataByKey(_RECORD) or {}).get("blender_displacement_method", ""))
-    return document, any(native) and not prim.GetCustomDataByKey(_LOSSES), float(candela[0]) if candela else REFERENCE_WHITE
+    return document, any(native) and not prim.GetCustomDataByKey(_LOSSES)
 
 
 def _layer(attribute: object, /) -> object:
@@ -429,12 +423,18 @@ def _layer(attribute: object, /) -> object:
 
 
 def _written_by_blender(attribute: object, /) -> bool:
-    return str(sdf.Layer.documentation.__get__(_layer(attribute))).startswith("Blender v")
+    """Whether Blender's exporter stated an attribute first, whatever a layer above it says now."""
+    return any(str(spec.layer.documentation).startswith("Blender v") for spec in usd.Attribute.GetPropertyStack(attribute))
 
 
-def _space(attribute: object, shader: object, /) -> str:
+def _candela(attribute: object, /) -> float:
+    """Light in cd/m² that a luminance of 1 stands for: what the file states, Blender's own white where Blender wrote it, and 1 as OpenPBR defines it."""
+    return float(usd.Attribute.GetCustomDataByKey(attribute, CANDELA) or (REFERENCE_WHITE if _written_by_blender(attribute) else 1.0))
+
+
+def _space(attribute: object, /) -> str:
     """Reads the color space of a value: its shader's own token, its attribute's, then that of its prim or layer."""
-    stated = shader.GetInput("sourceColorSpace")
+    stated = shade.ConnectableAPI(usd.Attribute.GetPrim(attribute)).GetInput("sourceColorSpace")
     token = stated.Get() if stated else ""
     inherited = usd.ColorSpaceAPI.ComputeColorSpaceName(attribute, None) or sdf.Layer.customLayerData.__get__(_layer(attribute)).get("colorSpace", "")
     return next((name for held in (token, usd.Attribute.GetColorSpace(attribute), inherited) if (name := interchange_space(str(held or "")))), "")

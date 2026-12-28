@@ -108,32 +108,4 @@ static_assert(__builtin_offsetof(Imaging_repair, donor) == 16U && __builtin_offs
 #ifdef __cplusplus
 }
 #endif
-#else
-namespace repairing {
-
-static inline auto staged(const float3 light, const Imaging_repair repair) -> float3 {
-    const float3 amount = metal::abs(light);
-    switch (repair.stage) {
-    case repair_stage_light:
-        return light;
-    case repair_stage_photons:
-        return metal::copysign(metal::sqrt(amount + repair.black) - metal::sqrt(repair.black), light);
-    case repair_stage_density:
-        return metal::copysign(metal::log2(1.0F + amount / repair.black), light);
-    }
-}
-
-static inline auto unstaged(const float3 level, const Imaging_repair repair) -> float3 {
-    const float3 amount = metal::abs(level);
-    switch (repair.stage) {
-    case repair_stage_light:
-        return level;
-    case repair_stage_photons:
-        return metal::copysign(amount * (amount + 2.0F * metal::sqrt(repair.black)), level);
-    case repair_stage_density:
-        return metal::copysign(repair.black * (metal::exp2(amount) - 1.0F), level);
-    }
-}
-
-}
 #endif

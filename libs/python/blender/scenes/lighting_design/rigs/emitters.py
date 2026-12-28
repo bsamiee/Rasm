@@ -155,7 +155,7 @@ class AmbientLight(msgspec.Struct, frozen=True, kw_only=True):
     """Sky, `stops` the exposure it alone gives a level card against the rig's.
 
     `horizon` is its light at the horizon over that overhead, rising with the sine of the height between them: 1 for an
-    even sky, a third for the standard overcast one of the CIE. Below the horizon it stays as it is there.
+    even sky, 0.45 for the mean overcast one and a third for the darker standard of the CIE. Below the horizon it stays as it is there.
     """
 
     color: Rgb = (1.0, 1.0, 1.0)

@@ -1,7 +1,7 @@
 {
     "Print_press": {
         "offset": {
-            "source": "Misregistration near the 29 um between cyan and magenta on a scan of a job in two inks at 1,200 dpi. The rest estimated",
+            "source": "Misregistration puts two colors 0.05 mm apart in the mean and 4 % of sheets past 0.10 mm, the aim and the limit of a printer working to ISO 12647-2, typos.cz QM-005-2019. The rest estimated",
             "film": 1e-6,
             "roughness": 0.35,
             "spread": 5e-6,
@@ -9,29 +9,29 @@
             "rim": 1.5e-5,
             "rim_gain": 0.08,
             "starvation": 0.002,
-            "misregistration": 2.5e-5,
+            "misregistration": 2.8e-5,
             "skew": 5e-5,
             "mottle": { "amount": 0.02, "width": 0.0006, "length": 0.0006 }
         },
         "offset_on_card": {
-            "source": "Raggedness gives the ink of a dot the 18 % of deviation counted over 6,515 dots of a pale tint at 164 lines an inch on uncoated card, scanned at 1,200 dpi. The rest estimated",
+            "source": "Raggedness 1.8 times that of offset, as the edges of lines slope on uncoated and coated paper by their perimeters in doi.org/10.3390/app11177827, table 1. The rest estimated",
             "base": "offset",
             "roughness": 0.85,
             "spread": 8e-6,
-            "raggedness": 4.5e-6,
+            "raggedness": 2.7e-6,
             "rim_gain": 0.0,
             "starvation": 0.02,
             "mottle": { "amount": 0.1, "width": 0.001, "length": 0.001 }
         },
         "flexography": {
-            "source": "A red solid on a label scanned at 1,200 dpi: pale line 42 to 64 um inside the edge and about 40 um wide, full film from 105 um, edges rough by 4 to 7 um. How much film the line lacks is estimated, as the scan clips the solid. Film inside the 2 to 3 um pffc-online.com states for flexography. The rest estimated",
+            "source": "Pale line in the middle of the 20 to 100 um along a rim that ink is squeezed out of, Sauer, Daume and Dörsam 2015, jpmtr.org. Raggedness from the 10 to 20 um the edge of a dot takes, doi.org/10.3390/app112210601. Film inside the 2 to 3 um pffc-online.com states for flexography. The rest estimated",
             "film": 2.5e-6,
             "roughness": 0.45,
             "spread": 1.5e-5,
-            "raggedness": 5e-6,
+            "raggedness": 4.3e-6,
             "rim": 1.5e-5,
             "rim_gain": 0.3,
-            "gap": 5.5e-5,
+            "gap": 4.5e-5,
             "gap_loss": 0.5,
             "starvation": 0.002,
             "misregistration": 0.00015,
@@ -52,7 +52,7 @@
             "streaks": { "amount": 0.03, "width": 0.004, "length": 0.4, "angle": 1.570796 }
         },
         "risograph": {
-            "source": "sites.saic.edu EverythingRiso_2024.pdf and intranet.mcad.edu riso-info.pdf: register within a few millimeters between passes. Tracks of the feed tire by eye",
+            "source": "Register and skew estimated. Shops warn of up to 5 mm of shift between passes, risogeist.com/Risograph. Path of the feed tire 1 inch wide, down the middle, intranet.mcad.edu riso-info.pdf and web.faa.illinois.edu riso_print_guide.pdf. Its circumference and lift by eye",
             "film": 4e-6,
             "roughness": 0.9,
             "spread": 8e-6,
@@ -101,7 +101,7 @@
         "photocopy": { "film": 8e-6, "roughness": 0.45, "spread": 6e-6, "raggedness": 1.4e-5, "starvation": 0.01, "mottle": { "amount": 0.08, "width": 0.0004, "length": 0.0004 } },
         "dot_matrix": { "film": 2e-6, "roughness": 0.9, "spread": 1e-5, "raggedness": 1.6e-5, "rim": 5e-5, "rim_gain": 0.2, "bite": 2.5e-5, "starvation": 0.12, "mottle": { "amount": 0.25, "width": 0.0009, "length": 0.0009 }, "streaks": { "amount": 0.1, "width": 0.0028, "length": 0.2 } },
         "crayon_lithograph": {
-            "source": "Film from the 1 to 2 um pffc-online.com states for lithography. Starvation from the 0.4 % left bare in the solids of 2024.57. Spread 0, as the grain was measured on the print. The rest estimated",
+            "source": "Film from the 1 to 2 um pffc-online.com states for lithography. Starvation from the 0.4 % left bare in the solids of Cleveland Museum of Art 2024.57. Spread 0, as the grain was measured on the print. The rest estimated",
             "film": 2e-6,
             "roughness": 0.8,
             "raggedness": 8e-6,
@@ -109,7 +109,7 @@
             "mottle": { "amount": 0.06, "width": 0.0005, "length": 0.0005 }
         },
         "photogravure": {
-            "source": "Depth and land from the brightness and contrast of a mist and of shadows, 2025.17 and 1989.405: about 0.7 of the area inked in both, the film passing 0.71 and 0.28. Film inside the 1 to 20 um pffc-online.com states for rotogravure. The rest estimated",
+            "source": "Depth and land from the brightness and contrast of a mist and of shadows, Cleveland Museum of Art 2025.17 and 1989.405: about 0.7 of the area inked in both, the film passing 0.71 and 0.28. Film inside the 1 to 20 um pffc-online.com states for rotogravure. The rest estimated",
             "film": 1e-5,
             "depth": 0.95,
             "land": 0.27,
@@ -131,7 +131,7 @@
     "Print_plate": {
         "offset": { "screen": "offset", "press": "offset" },
         "stochastic_offset": { "source": "Ruling gives dots of 20 um", "screen": { "base": "offset", "ruling": 1270.0, "lattice": { "columns": 160, "aspect": 1.0 }, "grain": "stochastic" }, "press": "offset" },
-        "offset_on_card": { "screen": { "base": "offset", "ruling": 164.0 }, "press": "offset_on_card" },
+        "offset_on_card": { "source": "Ruling usual for uncoated sheets, 133 to 150", "screen": { "base": "offset", "ruling": 150.0 }, "press": "offset_on_card" },
         "flexography": { "screen": { "tool": 6e-5 }, "press": "flexography" },
         "newsprint": { "screen": "newsprint", "press": "newsprint" },
         "risograph": { "screen": "grain_touch", "press": "risograph" },
@@ -144,7 +144,7 @@
         "thermal": { "screen": "thermal", "press": "thermal" },
         "photocopy": { "screen": { "tool": 3e-5 }, "press": "photocopy" },
         "dot_matrix": { "screen": "dot_matrix", "press": "dot_matrix" },
-        "crayon_lithograph": { "source": "Ruling gives the grain the length of edge its fitted size has", "screen": { "ruling": 86.0, "lattice": { "columns": 30, "aspect": 1.0 }, "grain": "crayon" }, "press": "crayon_lithograph" },
+        "crayon_lithograph": { "source": "Grains of 86 um, fitted to Cleveland Museum of Art 2024.57 and 1964.27", "screen": { "ruling": 86.0, "lattice": { "columns": 30, "aspect": 1.0 }, "grain": "clumped" }, "press": "crayon_lithograph" },
         "photogravure": { "source": "Ruling gives the grain the length of edge its fitted size has", "screen": { "ruling": 277.0, "lattice": { "columns": 44, "aspect": 1.0 }, "grain": "resin_dust" }, "press": "photogravure" },
         "inkjet": { "source": "Dots of 40 um in chance order, for a print without the head", "screen": { "ruling": 168.0, "lattice": { "columns": 42, "aspect": 1.0 }, "grain": "stochastic" }, "press": "inkjet" },
         "spattered_lithograph": { "source": "Shapes drawn with a brush, their rounding estimated", "screen": { "tool": 0.00015 }, "press": "spattered_lithograph" }

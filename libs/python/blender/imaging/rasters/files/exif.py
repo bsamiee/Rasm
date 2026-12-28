@@ -9,7 +9,7 @@ from typing import Self
 from expression import Ok
 import msgspec
 
-from rasm.rasters.files.images import DisplayPart, opened
+from rasm.rasters.files.images import DisplayPart, LIGHT, opened
 from rasm.records.faults import Outcome
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -35,7 +35,8 @@ class Photograph(msgspec.Struct, frozen=True, kw_only=True):
     are meters, `equivalent_focal_length` that of a 36 by 24 mm frame with the same view. `focus` is
     `None` also past 1000 m, which cameras write for infinity. `bias` is the exposure in stops the
     photographer asked for beside the metered one, `bracketed` where the camera stepped it by itself.
-    `taken` is the camera's own clock as EXIF writes it, and `profile` names the color encoding.
+    `taken` is the camera's own clock as EXIF writes it. `profile` names the color encoding by its ICC profile, H.273
+    codes, interop ID or chromaticities, and `linear` tells that the numbers are light, as floating point files hold.
     """
 
     size: tuple[int, int]
@@ -44,6 +45,7 @@ class Photograph(msgspec.Struct, frozen=True, kw_only=True):
     lens: str
     taken: str
     profile: str
+    linear: bool
     focal_length: float | None
     equivalent_focal_length: float | None
     focus: float | None
@@ -80,14 +82,22 @@ class Photograph(msgspec.Struct, frozen=True, kw_only=True):
         rated = ("PhotographicSensitivity", "RecommendedExposureIndex", "StandardOutputSensitivity", "ISOSpeed")
         units = {**dict.fromkeys(("in", "inch", 2), 1.0 / 0.0254), **dict.fromkeys(("cm", 3), 100.0)}
         unit = units.get(spec.getattribute("ResolutionUnit"))
-        bias = spec.getattribute("Exif:ExposureBiasValue")
+        bias, codes, corners = (spec.getattribute(name) for name in ("Exif:ExposureBiasValue", "CICP", "chromaticities"))
+        encodings = (
+            text("ICCProfile:profile_description"),
+            "color tags {}-{}-{}".format(*codes) if isinstance(codes, tuple) else "",
+            text("colorInteropID"),
+            f"chromaticities {', '.join(f'{corner:.4g}' for corner in corners)}" if isinstance(corners, tuple) else "",
+            "sRGB" if spec.get_int_attribute("Exif:ColorSpace") == 1 else "",
+        )
         return cls(
             size=part.size,
             camera=Camera(make=text("Make"), model=text("Model")),
             software=text("Software"),
             lens=text("Exif:LensModel"),
             taken=text("Exif:DateTimeOriginal"),
-            profile=text("ICCProfile:profile_description") or ("sRGB" if spec.get_int_attribute("Exif:ColorSpace") == 1 else ""),
+            profile=next(filter(None, encodings), ""),
+            linear=spec.channelformat(0).basetype in LIGHT,
             focal_length=focal_length,
             equivalent_focal_length=meters("Exif:FocalLengthIn35mmFilm"),
             focus=focus if focus is not None and (focal_length or 0.0) < focus < 1000.0 else None,

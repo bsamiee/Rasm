@@ -4,7 +4,7 @@
 
     <PropertyGroup Label="Records">
         <_RecordOutputDir Condition="'$(IntermediateOutputPath)' != ''">$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'records'))</_RecordOutputDir>
-        <_RecordListing>$(NativeIncludeRoot)graphics/shading/listing/</_RecordListing>
+        <_ShadingRoot>$(NativeIncludeRoot)graphics/shading/</_ShadingRoot>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -18,7 +18,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Inputs" Condition="'@(RecordHeader)' != ''">
-        <_RecordInput Include="@(RecordHeader);@(RecordHeader->'%(RootDir)%(Directory)%(Filename).json'->Exists());$(NativeIncludeRoot)graphics/shading/**/*.h;$(NativeIncludeRoot)graphics/shading/**/*.json;$(_RecordListing)*;$(MSBuildThisFileDirectory)Records.*" />
+        <_RecordInput Include="@(RecordHeader);@(RecordHeader->'%(RootDir)%(Directory)%(Filename).json'->Exists());$(_ShadingRoot)**/*.h;$(_ShadingRoot)**/*.json;$(_ShadingRoot)listing/*;$(MSBuildThisFileDirectory)Records.*" />
         <UpToDateCheckInput Include="@(_RecordInput)" />
         <NxRuntimeInput Include="clang -dumpversion;jq --version" />
     </ItemGroup>
@@ -32,16 +32,13 @@
     </Target>
 
     <Target Name="ListRecords" DependsOnTargets="ListRecordHeaders" Condition="'@(RecordHeader)' != '' and '$(DesignTimeBuild)' != 'true'"
-        Inputs="@(_RecordInput);$(_RecordOutputDir)headers" Outputs="$(_RecordOutputDir)records.json">
+        Inputs="@(_RecordInput);$(_RecordOutputDir)headers" Outputs="$(_RecordOutputDir)records.json;$(_RecordOutputDir)homes">
         <Exec Command="grep -HoE '\} \w+;$' @(RecordHeader->'&quot;%(FullPath)&quot;', ' ') &gt; homes" WorkingDirectory="$(_RecordOutputDir)" />
-        <Exec Command="bash &quot;$(_RecordListing)listing.sh&quot; records.json &quot;$(NativeIncludeRoot)&quot; &quot;@(RecordHeader->'%(FullPath)', ':')&quot;" WorkingDirectory="$(_RecordOutputDir)" CustomErrorRegularExpression="^\S+:\d+: error: " />
+        <Exec Command="bash &quot;$(_ShadingRoot)listing/listing.sh&quot; records.json &quot;$(NativeIncludeRoot)&quot; &quot;@(RecordHeader->'%(FullPath)', ':')&quot;" WorkingDirectory="$(_RecordOutputDir)" CustomErrorRegularExpression="^\S+:\d+: error: " />
     </Target>
 
     <Target Name="GenerateRecords" BeforeTargets="CoreCompile" DependsOnTargets="ListRecords" Condition="'@(RecordHeader)' != '' and '$(DesignTimeBuild)' != 'true'"
-        Inputs="$(_RecordOutputDir)records.json;$(_RecordOutputDir)types;$(MSBuildThisFileDirectory)Records.jq;$(MSBuildThisFileFullPath);$(MSBuildProjectFullPath)" Outputs="$(_RecordOutputDir)%(_RecordSpace.Identity).g.cs">
-        <PropertyGroup>
-            <_RecordNamespace>%(_RecordSpace.Identity)</_RecordNamespace>
-        </PropertyGroup>
-        <Exec Command="jq --raw-output --rawfile homes homes --rawfile headers headers --rawfile types types --arg space &quot;$(_RecordNamespace)&quot; --arg form &quot;$(RecordForm)&quot; --arg namespace &quot;$(RecordNamespace)&quot; --arg usings &quot;$(RecordUsings)&quot; --arg fixed &quot;$(RecordFixed)&quot; --from-file &quot;$(MSBuildThisFileDirectory)Records.jq&quot; records.json &gt; source &amp;&amp; mv source &quot;$(_RecordNamespace).g.cs&quot;" WorkingDirectory="$(_RecordOutputDir)" LogStandardErrorAsError="true" />
+        Inputs="$(_RecordOutputDir)records.json;$(_RecordOutputDir)homes;$(_RecordOutputDir)headers;$(_RecordOutputDir)types;$(MSBuildThisFileDirectory)Records.jq;$(MSBuildThisFileFullPath);$(MSBuildProjectFullPath)" Outputs="$(_RecordOutputDir)%(_RecordSpace.Identity).g.cs">
+        <Exec Command="jq --raw-output --rawfile homes homes --rawfile headers headers --rawfile types types --arg space &quot;%(_RecordSpace.Identity)&quot; --arg form &quot;$(RecordForm)&quot; --arg namespace &quot;$(RecordNamespace)&quot; --arg usings &quot;$(RecordUsings)&quot; --arg fixed &quot;$(RecordFixed)&quot; --from-file &quot;$(MSBuildThisFileDirectory)Records.jq&quot; records.json &gt; source &amp;&amp; mv source &quot;%(_RecordSpace.Identity).g.cs&quot;" WorkingDirectory="$(_RecordOutputDir)" LogStandardErrorAsError="true" />
     </Target>
 </Project>

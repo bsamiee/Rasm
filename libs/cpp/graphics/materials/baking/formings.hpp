@@ -63,6 +63,7 @@ struct Forming_plan {
     std::size_t places{};
     std::size_t rows{};
     std::size_t end{};
+    std::size_t shown{};
 
     auto before(std::size_t node) const -> std::size_t;
 
@@ -71,8 +72,6 @@ struct Forming_plan {
     auto copies(const Forming_step& step) const -> std::size_t;
 
     auto nodes() const -> std::vector<std::size_t>;
-
-    auto shows_once() const -> bool;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

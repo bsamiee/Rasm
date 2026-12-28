@@ -1,8 +1,9 @@
 """Closures of Blender in the terms of OpenPBR, both ways, with films over part of them and metals of a measured index."""
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterator, Mapping
 from functools import cache
 from itertools import starmap
+from math import tau
 from types import MappingProxyType
 from typing import Final
 
@@ -13,9 +14,11 @@ from numpy.typing import NDArray
 
 from rasm.datablocks.rna.structs import rna_definition
 from rasm.datablocks.rna.values import Value
-from rasm.materials.surfaces.inputs import arithmetic, lanes, product, unit_factor
-from rasm.nodes.expressions.values import broadcast, combine_color, Expr, Input
+from rasm.materials.surfaces.inputs import arithmetic, lanes, ports, product, unit_factor
+from rasm.materials.surfaces.normals import geometry_normal, tangent_normal
+from rasm.nodes.expressions.values import broadcast, combine_color, Expr, Input, vector_math, vector_rotate
 from rasm.nodes.interfaces.sockets import NodeInput
+from rasm.textures.materials.mixtures import LIGHT, TERMS
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -62,11 +65,6 @@ type Bsdf = type[bpy.types.ShaderNodeBsdfPrincipled | bpy.types.ShaderNodeBsdfOp
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [TERMS]
-
-
-def ports(terms: Iterable[tuple[str, Input]], /) -> dict[str, Input]:
-    """Collects the terms that are stated."""
-    return {name: term for name, term in terms if term is not None}
 
 
 def openpbr_role(term: str, /) -> str:
@@ -165,8 +163,11 @@ def _reach(radius: Input, scale: Input, /) -> dict[str, Input]:
 
 def _root(color: Input, /) -> Input:
     """Square root of a color, its alpha at 1."""
-    red, green, blue = (arithmetic("POWER", lane, 0.5) for lane in lanes(color))
-    return combine_color(red, green, blue) if isinstance(color, Expr) else (red, green, blue, 1.0)
+    match color:
+        case (int() | float() as red, int() | float() as green, int() | float() as blue, *_):
+            return red**0.5, green**0.5, blue**0.5, 1.0
+        case _:
+            return combine_color(*(arithmetic("POWER", lane, 0.5) for lane in lanes(color)))
 
 
 def _reflectance(level: Input, index: Input, /, *, plain: bool) -> dict[str, Input]:
@@ -280,24 +281,23 @@ def _filmed(native: Mapping[str, Input], /) -> dict[str, Input]:
 
 
 def conductor_colors(ior: Input, extinction: Input, /) -> tuple[Input, Input]:
-    """Colors of a metal from its complex index of refraction in each band: seen head-on, and its tint near the edge where both are constants."""
-    absorbed = product(extinction, extinction)
-    away, toward = (arithmetic("ADD", product(step, step), absorbed) for step in (arithmetic("SUBTRACT", ior, 1.0), arithmetic("ADD", ior, 1.0)))
-    known = isinstance(ior, tuple) and isinstance(extinction, tuple)
-    return arithmetic("DIVIDE", away, toward), edge_tint(numpy.array(ior[:3], numpy.float64), numpy.array(extinction[:3], numpy.float64)) if known else None
+    """Colors of a metal from its complex index of refraction in each band: seen head-on, and the tint OpenPBR multiplies them by at the angle whose cosine is a seventh."""
 
+    def projected[V: (NDArray[numpy.float64], Expr)](n: V, k: V, /) -> tuple[V, V]:
+        cosine, sine2, n2, k2 = 1.0 / 7.0, 48.0 / 49.0, n * n, k * k
+        facing = 1.0 - 4.0 * n / (n2 + 2.0 * n + 1.0 + k2)
+        held = n2 - k2 - sine2
+        span = (held * held + 4.0 * n2 * k2) ** 0.5
+        lean = 2.0 * cosine * (0.5 * abs(span + held)) ** 0.5
+        across = (span + cosine**2 - lean) / (span + cosine**2 + lean)
+        along = (cosine**2 * span + sine2**2 - lean * sine2) / (cosine**2 * span + sine2**2 + lean * sine2)
+        return facing, 0.5 * across * (1.0 + along) / (facing + (1.0 - facing) * (1.0 - cosine) ** 5)
 
-def edge_tint(ior: NDArray[numpy.float64], extinction: NDArray[numpy.float64], /) -> tuple[float, ...]:
-    """Tint OpenPBR multiplies the reflectance of a metal by at the angle whose cosine is a seventh, from its complex index in each band."""
-    cosine, sine2, n2, k2 = 1.0 / 7.0, 48.0 / 49.0, ior**2, extinction**2
-    facing = ((ior - 1.0) ** 2 + k2) / ((ior + 1.0) ** 2 + k2)
-    held = n2 - k2 - sine2
-    span = numpy.sqrt(held**2 + 4.0 * n2 * k2)
-    lean = 2.0 * cosine * numpy.sqrt(numpy.maximum(0.5 * (span + held), 0.0))
-    across = (span + cosine**2 - lean) / (span + cosine**2 + lean)
-    along = across * (cosine**2 * span + sine2**2 - lean * sine2) / (cosine**2 * span + sine2**2 + lean * sine2)
-    seen = 0.5 * (across + along) / (facing + (1.0 - facing) * (1.0 - cosine) ** 5)
-    return (*numpy.clip(seen, 0.0, 1.0).tolist(), 1.0)
+    if isinstance(ior, tuple) and isinstance(extinction, tuple):
+        red, edge = (numpy.clip(color, 0.0, 1.0).tolist() for color in projected(numpy.array(ior[:3], numpy.float64), numpy.array(extinction[:3], numpy.float64)))
+        return (*red, 1.0), (*edge, 1.0)
+    facing, tint = projected(vector_math("MAXIMUM", ior, 0.0), vector_math("MAXIMUM", extinction, 0.0))
+    return combine_color(*(unit_factor(lane) for lane in lanes(facing))), combine_color(*(unit_factor(lane) for lane in lanes(tint)))
 
 
 @cache
@@ -308,6 +308,76 @@ def stock_default(kind: type[bpy.types.Node], name: str, /) -> Value:
             return socket.default_value
         case issue:
             raise LookupError(kind, name, issue)
+
+
+# --- [PARTS]
+
+
+def closures(shader: Input, /) -> dict[Expr, Input[float]]:
+    """Follows a shader through what it mixes and adds down to its closures, with the share of the surface each covers."""
+
+    def covering(held: Input, area: Input[float], /) -> Iterator[tuple[Expr, Input[float]]]:
+        match held:
+            case Expr(kind=bpy.types.ShaderNodeMixShader, inputs=inputs):
+                sides = dict(inputs)
+                share = unit_factor(sides.get(0, 0.5))
+                yield from covering(sides.get(1), product(area, arithmetic("SUBTRACT", 1.0, share)))
+                yield from covering(sides.get(2), product(area, share))
+            case Expr(kind=bpy.types.ShaderNodeAddShader, inputs=inputs):
+                for _, term in inputs:
+                    yield from covering(term, area)
+            case Expr():
+                yield held, area
+            case _:
+                return
+
+    found = dict[Expr, Input[float]]()
+    for closure, area in covering(shader, 1.0):
+        found[closure] = arithmetic("ADD", found[closure], area) if closure in found else area
+    return {closure: area for closure, area in found.items() if area != 0.0}
+
+
+def closure_lanes(closure: Expr, uv_map: str, /) -> dict[str, tuple[Input[float], ...]]:
+    """States a closure in the terms surfaces are mixed in, lane by lane, its directions in the frame of a UV map. Terms of one value share their lanes, so a bake samples them once."""
+    terms, _ = closure_openpbr(closure.kind, {str(name): term for name, term in closure.inputs}, members=closure.members)
+    outward = geometry_normal()
+    u, v = (tangent_normal(axis, uv_map=uv_map, signed=True) for axis in ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0)))
+
+    @cache
+    def apart(term: Input, count: int, /) -> tuple[Input[float], ...]:
+        match term:
+            case Expr(socket_type=bpy.types.NodeSocketColor | bpy.types.NodeSocketVector) | tuple():
+                return lanes(term)[:count]
+            case Expr() | int() | float():
+                return (term,) * count
+            case _:
+                raise TypeError(term)
+
+    def number(name: str, usual: float = 0.0, /) -> Input[float]:
+        return usual if terms.get(name) is None else apart(terms[name], 1)[0]
+
+    def stretched(lobe: str, tangent: Input, turns: Input[float], /) -> tuple[Input[float], ...]:
+        """Turns the stretch of a highlight into a vector at twice its angle from U. Without a tangent it runs around the object's own Z."""
+        amount = number(f"{lobe}_roughness_anisotropy")
+        if amount == 0.0:
+            return 0.0, 0.0
+        axis = Expr.of(bpy.types.ShaderNodeTangent, socket_type=bpy.types.NodeSocketVector, members={"direction_type": "RADIAL", "axis": "Z"}) if tangent is None else tangent
+        turned = axis if turns == 0.0 else vector_rotate(axis, product(turns, tau), outward)
+        angle = arithmetic("MULTIPLY", 2.0, arithmetic("ARCTAN2", vector_math("DOT_PRODUCT", turned, v), vector_math("DOT_PRODUCT", turned, u)))
+        return tuple(product(amount, arithmetic(part, angle)) for part in ("COSINE", "SINE"))
+
+    stated = {name: apart(terms[name], len(usual)) for name, usual in TERMS.items() if terms.get(name) is not None}
+    if not stated.keys() - LIGHT:
+        return stated
+    spread = terms.get("subsurface_radius_scale")
+    return {
+        **stated,
+        **{name: tuple(vector_math("DOT_PRODUCT", normal, axis) for axis in (u, v, outward)) for name in ("geometry_normal", "geometry_coat_normal") if (normal := terms.get(name)) is not None},
+        "stretch": stretched("specular", terms.get("geometry_tangent"), number("tangent_turns")),
+        "coat_stretch": stretched("coat", terms.get("geometry_coat_tangent"), 0.0),
+        **({} if spread is None else {"subsurface_reach": tuple(product(lane, number("subsurface_radius", 1.0)) for lane in apart(spread, 3))}),
+        "dispersion": (arithmetic("DIVIDE", number("transmission_dispersion_scale"), number("transmission_dispersion_abbe_number", 20.0)),),
+    }
 
 
 # --- [SHADERS]

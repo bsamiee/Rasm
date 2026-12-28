@@ -121,7 +121,7 @@ auto texels(double reach) -> std::uint16_t { return static_cast<std::uint16_t>(s
 
 auto leveled(Plan& plan, const Pictures& held, Resource picture, float octave) -> Resource {
     const auto levels = static_cast<std::uint32_t>(std::ceil(octave)) + 1U;
-    return levels > 1U ? downsampled(plan, picture, held.between, levels, 0U, 0.0F, held.pass.edge == imaging_blur_edge_periodic) : picture;
+    return levels > 1U ? downsampled(plan, picture, held.between, levels, 0U, 0.0F, held.pass.edge == imaging_blur_edge_periodic ? 3U : 0U) : picture;
 }
 
 // --- [LINES]
@@ -282,16 +282,14 @@ auto planned(const imaging_path_blur_work& work, const scheduling_request& reque
 
 }
 
-}
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
-
-extern "C" auto imaging_blur_deviation(float softness) noexcept -> float { return static_cast<float>(graphics::imaging::deviation(softness)); }
+extern "C" auto imaging_blur_deviation(float softness) noexcept -> float { return static_cast<float>(deviation(softness)); }
 
 extern "C" auto imaging_blur_plan(const imaging_blur_work* work, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*work, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*work, *request); }, storage, size, refusal);
 }
 
 extern "C" auto imaging_path_blur_plan(const imaging_path_blur_work* work, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*work, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*work, *request); }, storage, size, refusal);
+}
+
 }

@@ -52,7 +52,7 @@ typedef struct effect_transition_shard_layer {
 typedef struct effect_transition_shard_grid {
     simd_float2 extent MEANING("Pixels the pictures fill");
     simd_float2 origin MEANING("Pixels of the output before them, from the side the change starts on");
-    uint32_t pieces MEANING("Pieces the cracks are asked for");
+    uint32_t pieces MEANING("Pieces the cracks or the sites are asked for");
     uint32_t count MEANING("Places for those that exist");
     uint32_t across MEANING("Tiles in a row of the output");
     float stand MEANING("Seconds into the transition at which the poses stand");

@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from time import monotonic
+from typing import TYPE_CHECKING
 
 import bpy
 from greenlet import getcurrent
@@ -9,6 +10,11 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import pytest
+
+from rasm.blender_host.scenes import assign
+
+if TYPE_CHECKING:
+    from bpy.stub_internal import rna_enums
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -38,7 +44,7 @@ class Window:
         (region,) = (region for region in area.regions if region.type == "UI")
         region.tag_redraw()
         self.step()
-        region.active_panel_category = tab
+        assign(region, active_panel_category=tab)
         region.tag_redraw()
         return region
 
@@ -50,6 +56,18 @@ class Window:
         shown: object = self.native.screenshot(region=((region.x, region.y), (region.x + region.width, region.y + region.height)))
         assert isinstance(shown, memoryview)
         return (numpy.asarray(shown)[::-1] / 255).astype(numpy.float32)
+
+    @property
+    def drag_threshold(self) -> int:
+        """Pixels the pointer travels before Blender takes a press for a drag."""
+        preferences = bpy.context.preferences
+        assert preferences is not None
+        return int(preferences.inputs.drag_threshold * preferences.system.ui_scale)
+
+    def send(self, kind: "rna_enums.EventTypeItems", value: "rna_enums.EventValueItems" = "NOTHING", /, *, dx: int = 0) -> None:
+        """Send a key or pointer event to the middle of the first 3D View, or `dx` pixels to its right."""
+        _, region = self.area()
+        self.native.event_simulate(type=kind, value=value, x=region.x + region.width // 2 + dx, y=region.y + region.height // 2)
 
     @staticmethod
     def step(interval: float = 0.0, /) -> None:

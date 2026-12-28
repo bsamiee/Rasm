@@ -113,7 +113,7 @@ static_assert(sizeof(Glitch) == 456U && alignof(Glitch) == 8U);
 
 #ifndef __METAL_VERSION__
 
-typedef enum __attribute__((enum_extensibility(closed))) imaging_glitch_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(open))) imaging_glitch_role : uint32_t {
     imaging_glitch_role_picture MEANING("Picture before the damage, in display code values, premultiplied"),
     imaging_glitch_role_motion MEANING("Picture of motion its blocks and strips are carried along, of any size"),
     imaging_glitch_role_torn MEANING("The damaged picture"),

@@ -1,30 +1,25 @@
-"""`rasm.fonts.checks`: the geometric checks of the built probe face against its original and the corpus."""
+"""`rasm.fonts.checks`: the geometric checks of a built face against its original and its texts, which a designer waits for after each build."""
 
 import msgspec
-import pytest
 
 from rasm.fonts.builds import Build
 from rasm.fonts.checks import Check, checked, Finding
 from rasm.fonts.faces import Face
 from rasm.fonts.opentype import OpenTypeFont
-from rasm.testing.bench import BenchmarkFixture, counted, digest_bytes, traced
+from rasm.testing.bench import BenchmarkFixture, digest_bytes, traced
 from rasm.testing.outcomes import settled
-
-# --- [VALUES] ---------------------------------------------------------------------------
-
-_CHECKS = tuple(pytest.param(check, id=f"check={check}") for check in (Check.MARK_CLEARANCE, Check.LETTER_CLEARANCE, Check.MARK_LINE, Check.JOINS, Check.LINE_METRICS, Check.DOTS))
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("check", _CHECKS)
-def test_font_checked(benchmark: BenchmarkFixture, probe: tuple[OpenTypeFont, Face], build: Build, check: Check) -> None:
-    """Runs one check over the build and its original, each round on fresh fonts whose shaped lines, outlines, and pieces are uncached, equal inputs giving equal findings."""
+def test_font_checked(benchmark: BenchmarkFixture, probe: tuple[OpenTypeFont, Face], build: Build) -> None:
+    """Runs the checks that measure outlines, each round on fresh fonts with nothing shaped or measured yet, equal inputs giving equal findings."""
     original, face = probe
+    geometry = (Check.MARK_CLEARANCE, Check.LETTER_CLEARANCE, Check.MARK_LINE, Check.JOINS, Check.LINE_METRICS, Check.DOTS)
 
     def run() -> tuple[Finding, ...]:
-        return settled(checked(OpenTypeFont(data=build.font.data), face, original=OpenTypeFont(data=original.data), checks=(check,)))
+        return settled(checked(OpenTypeFont(data=build.font.data), face, original=OpenTypeFont(data=original.data), checks=geometry))
 
     findings = benchmark(run)
     assert findings == run()
-    benchmark.extra_info |= {"digest": digest_bytes(msgspec.json.encode(findings)), **counted(run, calls=2), **traced(run)}
+    benchmark.extra_info |= {"digest": digest_bytes(msgspec.json.encode(findings)), **traced(run)}

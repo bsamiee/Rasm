@@ -14,6 +14,7 @@
 #include <expected>
 #include <flat_map>
 #include <flat_set>
+#include <functional>
 #include <memory>
 #include <numeric>
 #include <optional>
@@ -27,7 +28,7 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/overloaded.hpp"
-#include "lists.h"
+#include "display_lists.h"
 #include "rhino/arguments.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/errors.hpp"
@@ -275,6 +276,19 @@ inline auto inset_clip(const Rows& rows [[clang::lifetimebound]], const rhino_in
     return inset.clip == 0U ? std::nullopt : as<ON_Curve>(rows.geometries[inset.clip - 1U]);
 }
 
+template <typename Cases>
+constexpr auto visit_source(const rhino_inset& inset, const Cases& cases) -> std::invoke_result_t<const Cases&, const rhino_inset_model&> {
+    switch (inset.source) {
+    case rhino_inset_source_model:
+        return std::invoke(cases, inset.data.model);
+    case rhino_inset_source_drawing:
+        return std::invoke(cases, inset.data.drawing);
+    case rhino_inset_source_texture:
+        return std::invoke(cases, inset.data.texture);
+    }
+    __builtin_verbose_trap("widgets", "inset source outside rhino_inset_source");
+}
+
 inline auto drag_of(const Rows& rows [[clang::lifetimebound]], std::optional<std::uint32_t> part) -> std::optional<const rhino_drag&> {
     return rows.part_at(part).and_then([&rows](const rhino_part& row) { return data::outcomes::borrowed(row.input.kind == rhino_input_kind_hold ? &rows.drags[row.input.drag] : nullptr); });
 }
@@ -290,9 +304,7 @@ inline auto menu_backdrop(const rhino_part& part) noexcept -> bool {
     return part.input.kind == rhino_input_kind_passive && part.click.count != 0U && magic_enum::enum_flags_test(part.flags, rhino_part_flags_menu);
 }
 
-inline auto outputs(const Rows& rows, const rhino_part& part) noexcept -> bool {
-    return magic_enum::enum_flags_test(rows.presence, rhino_presence_flags_output) && magic_enum::enum_flags_test(part.flags, rhino_part_flags_output);
-}
+inline constexpr auto outputs = [](const rhino_part& part) static noexcept { return magic_enum::enum_flags_test(part.flags, rhino_part_flags_output); };
 
 template <typename Shape>
 constexpr auto as(const Primitive& primitive [[clang::lifetimebound]]) -> std::optional<const Shape&> {
@@ -302,7 +314,7 @@ constexpr auto as(const Primitive& primitive [[clang::lifetimebound]]) -> std::o
 }
 
 template <typename... Shapes>
-inline constexpr auto is_shape = [](const Primitive& primitive) static { return primitive.shape.visit([](const auto& shape) static { return values::One_of<decltype(shape), Shapes...>; }); };
+inline constexpr auto is_shape = [](const Primitive& primitive) static { return primitive.shape.visit([](const auto& shape) static { return data::outcomes::One_of<decltype(shape), Shapes...>; }); };
 
 inline auto in_group(const Rows& rows, std::uint32_t group, std::optional<std::uint32_t> part) noexcept [[clang::nonallocating]] -> bool {
     const auto row = rows.part_at(part);
@@ -312,7 +324,7 @@ inline auto in_group(const Rows& rows, std::uint32_t group, std::optional<std::u
 inline auto text_of(const Rows& rows [[clang::lifetimebound]], rhino_range range) -> const ON_wString& { return rows.strings.find(range_key(range))->second; }
 
 constexpr auto refused_in(rhino_display_pool pool, std::uint32_t row = 0U) noexcept {
-    return [pool, row](values::Rhino_error error) noexcept { return Refusal{.error = error, .pool = pool, .row = row}; };
+    return [pool, row](values::Rhino_error error, std::size_t at = 0U) noexcept { return Refusal{.error = error, .pool = pool, .row = row + static_cast<std::uint32_t>(at)}; };
 }
 
 auto validate_list_rows(const values::Slot_map<std::shared_ptr<viewport::Drawing>>& drawings, const rhino_display_list& list, std::optional<const Rows&> prior) -> std::expected<Rows, Refusal>;

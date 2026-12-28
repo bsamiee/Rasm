@@ -16,8 +16,8 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/overloaded.hpp"
+#include "data/outcomes/requirements.hpp"
 #include "documents.hpp"
-#include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
 #include "rhino/callbacks.hpp"
 #include "rhino/errors.hpp"
@@ -25,8 +25,12 @@
 #include "rhino/identities.h"
 #include "rhino/threads.hpp"
 
+using data::outcomes::all;
 using data::outcomes::borrowed;
+using data::outcomes::filled;
 using data::outcomes::Overloaded;
+using data::outcomes::present;
+using data::outcomes::require;
 
 namespace rhino::document {
 
@@ -65,7 +69,7 @@ class Leases::Lease {
 
         auto with_document(std::invocable<CRhinoDoc&> auto use) {
             const std::scoped_lock guard{gate};
-            return values::require(registration.has_value(), values::Rhino_error::missing).and_then([this] { return live_document(document); }).and_then(std::move(use));
+            return require(registration.has_value(), values::Rhino_error::missing).and_then([this] { return live_document(document); }).and_then(std::move(use));
         }
 
         auto end(bool closing) noexcept -> void {
@@ -110,17 +114,15 @@ public:
         return state_->with_document([this](CRhinoDoc& doc) {
             const auto snapshot =
                 state_->registration->saved.visit(Overloaded{[](ON_UUID id) static { return std::optional{id}; }, [](auto) static -> std::optional<ON_UUID> { return std::nullopt; }});
-            return values::present(snapshot, values::Rhino_error::mismatched).and_then([&doc](ON_UUID id) {
-                return values::require(doc.Properties().SnapshotsTemporaryRestore(id), values::Rhino_error::declined);
-            });
+            return present(snapshot, values::Rhino_error::mismatched).and_then([&doc](ON_UUID id) { return require(doc.Properties().SnapshotsTemporaryRestore(id), values::Rhino_error::declined); });
         });
     }
 
     static auto snapshot(std::uint32_t document) -> std::expected<std::shared_ptr<Lease>, values::Rhino_error> {
         return open(document, [](CRhinoDoc& doc, const std::shared_ptr<Lease>& lease) static {
-            return values::filled(ON_nil_uuid, values::Rhino_error::declined, [&doc](ON_UUID& id) {
-                return doc.Properties().SnapshotsTemporarySave(id) && !ON_UuidIsNil(id);
-            }).transform([&lease](ON_UUID id) { std::ranges::for_each(lease->state_->registration, [id](Registration& record) { record.saved = id; }); });
+            return filled(ON_nil_uuid, values::Rhino_error::declined, [&doc](ON_UUID& id) { return doc.Properties().SnapshotsTemporarySave(id) && !ON_UuidIsNil(id); }).transform([&lease](ON_UUID id) {
+                std::ranges::for_each(lease->state_->registration, [id](Registration& record) { record.saved = id; });
+            });
         });
     }
 
@@ -134,11 +136,11 @@ public:
         });
         return current ? current->state_->with_document([&](CRhinoDoc&) { return std::expected<std::shared_ptr<Lease>, values::Rhino_error>{std::move(current)}; })
                        : open(document, [&](CRhinoDoc& doc, const std::shared_ptr<Lease>& lease) {
-                             return values::present(RhinoHistoryManager(&doc), values::Rhino_error::missing).and_then([&](CRhinoHistoryManager& history) {
+                             return present(RhinoHistoryManager(&doc), values::Rhino_error::missing).and_then([&](CRhinoHistoryManager& history) {
                                  const bool next = history.RecordNextCommand();
                                  const auto depth = history.RecordSettingStackCount();
                                  history.PushRecordSetting();
-                                 return values::require(history.RecordSettingStackCount() > depth, values::Rhino_error::out_of_memory).transform([&] {
+                                 return require(history.RecordSettingStackCount() > depth, values::Rhino_error::out_of_memory).transform([&] {
                                      lease->state_->registration->saved = next;
                                      active.lock.run([&] { active.documents.insert_or_assign(document, lease); });
                                      history.EnableHistoryRecording(false);
@@ -151,7 +153,7 @@ private:
     // --- [LIFETIME]
 
     static auto live_document(std::uint32_t serial) -> std::expected<std::reference_wrapper<CRhinoDoc>, values::Rhino_error> {
-        return document_at(serial).and_then([](CRhinoDoc& doc) static { return values::present(doc.IsClosing() ? nullptr : &doc, values::Rhino_error::missing); });
+        return document_at(serial).and_then([](CRhinoDoc& doc) static { return present(doc.IsClosing() ? nullptr : &doc, values::Rhino_error::missing); });
     }
 
     static auto open(std::uint32_t document, std::invocable<CRhinoDoc&, const std::shared_ptr<Lease>&> auto acquire) -> std::expected<std::shared_ptr<Lease>, values::Rhino_error> {
@@ -166,9 +168,7 @@ private:
             .and_then([&](events::Close_listener listener) {
                 return state.with_document([&](CRhinoDoc& doc) {
                     state.registration->listener = std::move(listener);
-                    return std::invoke(acquire, doc, lease).and_then([&] {
-                        return values::require(state.registration.has_value(), values::Rhino_error::missing).transform([&] { return std::move(lease); });
-                    });
+                    return std::invoke(acquire, doc, lease).and_then([&] { return require(state.registration.has_value(), values::Rhino_error::missing).transform([&] { return std::move(lease); }); });
                 });
             });
     }
@@ -189,7 +189,7 @@ auto Leases::pause_history(std::uint32_t document) -> std::expected<rhino_handle
 }
 
 auto Leases::release(rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error> {
-    return values::all(values::require_main_thread().and_then([this, handle] { return leases_.take(handle); }));
+    return all(values::require_main_thread().and_then([this, handle] { return leases_.take(handle); }));
 }
 
 }

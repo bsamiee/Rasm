@@ -1,0 +1,63 @@
+public import EffectsLayout
+internal import Imaging
+internal import MemberwiseInit
+@unsafe @preconcurrency internal import Metal
+public import Rendering
+internal import ShadingLayout
+public import SimulationLayout
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+@MemberwiseInit(.public) public struct GrainTransition: RenderedTransition, Equatable {
+    public var sheet: PictureTransition<FlatGeometry>
+    public var width: Float
+    public var forces: [ParticleRow<simulation_particle_force>]
+    public var look: ParticleLook = .inBirthColor
+    public var clearing: Float = 0
+    public var seed: UInt32 = 0
+
+    public func encode(_ pair: TransitionPair, into graph: inout PassGraph) throws(RenderingError) {
+        try pair.stage.changes ? loosen(pair, into: &graph) : sheet.encode(pair, into: &graph)
+    }
+
+    private func loosen(_ pair: TransitionPair, into graph: inout PassGraph) throws(RenderingError) {
+        let (stage, output) = (pair.stage, pair.output)
+        let whole = Float(sheet.duration ?? 1)
+        let side = sheet.scene.frame.side > 0 ? sheet.scene.frame.side : 1
+        let bounds = side * SIMD2(Float(output.width), Float(output.height)) / Float(min(output.width, output.height))
+        let moments = try graph.effectTexture(like: output, format: .rgba32Float, label: "Transition.Moments")
+        let before = try shown(at: TransitionStage(progress: 0, frame: stage.frame), of: pair, stating: nil, into: &graph)
+        let left = try shown(at: stage, of: pair, stating: moments, into: &graph)
+        let moment = ParticleSystem.laid(moments, over: bounds, scale: whole, lanes: 0..<1)
+        let ending = Following(.particle(.draw, seed: 1), at: [.init(0, whole), .init(1, whole * (1 - clearing))], blend: .linear).answered
+        let grains = ParticleSource.grains(
+            width, of: ParticleSystem.laid(before, over: bounds), leaving: Following(moment), lasting: Following(ending.combined(.difference, with: moment)), seed: seed)
+        let system = ParticleSystem(sources: [grains], forces: forces, looks: [look], seed: seed)
+        let picture = try system.drawn(after: Double(whole) * stage.progress, across: side, over: left, in: stage.frame.context, into: &graph)
+        try graph.encode(ImagePresentation.copy(picture, into: output, color: .init(from: metal_pixel_encoding(), to: pair.pixels.output)))
+    }
+
+    private func shown(at stage: TransitionStage, of pair: TransitionPair, stating moments: (any MTLTexture)?, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
+        let picture = try graph.effectTexture(like: pair.output, format: .rgba16Float, label: "Transition.Sheet")
+        let lit = TransitionPair(
+            source: pair.source, destination: pair.destination, output: picture, stage: stage, maps: pair.maps, pixels: (pair.pixels.source, pair.pixels.destination, metal_pixel_encoding()))
+        try sheet.encode(lit, stating: moments, into: &graph)
+        return picture
+    }
+}
+
+// --- [PRESETS] -------------------------------------------------------------------------
+
+extension RenderedTransition where Self == GrainTransition {
+    public static var coarseSand: Self {
+        Self(
+            sheet: PictureTransition(FlatGeometry(), scene: effect_transition_coarse_sand.scene), width: simulation_particle_grid_source.coarseSand.width,
+            forces: .settling(in: .coarseSand, spread: 0.8, through: .coarseSand), clearing: 0.12)
+    }
+
+    public static var dust: Self {
+        Self(
+            sheet: PictureTransition(FlatGeometry(), scene: effect_transition_dust.scene), width: simulation_particle_grid_source.dust.width,
+            forces: .settling(in: .dust, spread: 1, through: .dust), clearing: 0.3)
+    }
+}

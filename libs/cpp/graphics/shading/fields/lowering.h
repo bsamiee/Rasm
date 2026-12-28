@@ -2,9 +2,9 @@
 
 #include "control.h"
 #include "evaluation.h"
+#include "graphics/shading/fields/pictures.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "pictures.h"
 #include "preparation.h"
 
 #ifndef __METAL_VERSION__
@@ -49,6 +49,9 @@ typedef struct field_type {
     float (*_Nullable reach MEANING("Farthest from its point it reads the picture under an effect, for a picture of this width and height"))(const void* record, packed_float2 extent);
     field_made (*_Nullable made MEANING("Makes the rows a shader reads from what the author wrote, as a tree from a path or bands from a tiling and an angle. Bytes of null ask for the length alone"))(
         const void* record, void* _Nullable bytes);
+    uint32_t (*_Nullable pictured
+        MEANING("1 where the record reads the picture it holds, which then has to be given. Null for a type that always reads it, and takes the one under an effect where none is given"))(
+        const void* record);
 } field_type;
 
 // --- [GRAPHS]
@@ -109,6 +112,7 @@ typedef enum __attribute__((enum_extensibility(closed))) field_refusal : uint32_
     field_refusal_record MEANING("Rows cannot be made from the record of the field named, for the reason beside it"),
     field_refusal_list MEANING("A control inside a list follows the field named, which varies. Entry gives the place of the list and part the row"),
     field_refusal_distribution MEANING("A knot stands at a share of the surface, and the field named has no measurement. The reason gives the field_measure it needs"),
+    field_refusal_picture MEANING("The shape named reads a figure from a picture, and none is given or it is a volume"),
     field_refusal_capacity MEANING("The bytes or the pictures do not fit the room given"),
     field_refusal_memory
 } field_refusal;
@@ -127,7 +131,7 @@ typedef struct field_lowered {
     float reach MEANING("Farthest from its point any field reads that picture, infinite where it can lie anywhere and the extent is not known");
 } field_lowered;
 
-static_assert(sizeof(field_member) == 12U && sizeof(field_type) == 64U && sizeof(field_node) == 24U && sizeof(field_measurement) == 16U && sizeof(field_graph) == 96U);
+static_assert(sizeof(field_member) == 12U && sizeof(field_type) == 72U && sizeof(field_node) == 24U && sizeof(field_measurement) == 16U && sizeof(field_graph) == 96U);
 static_assert(sizeof(field_made) == 24U && sizeof(field_list) == 24U && sizeof(field_storage) == 56U && sizeof(field_lowered) == 44U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

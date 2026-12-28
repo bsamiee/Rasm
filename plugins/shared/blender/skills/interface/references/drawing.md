@@ -69,6 +69,7 @@ Shader and batch calls refuse or crash by input:
 - `from_builtin` wraps the one compiled program of its name and config on every call
 - `config='CLIPPED'` reads push constant `ClipModelMatrix` and a `clip_planes` uniform block (that matrix, then six world planes)
 - `clip_planes` binds through `shader.uniform_block` under `gpu.state.clip_distances_set(<n>)`
+- `POLYLINE_UNIFORM_COLOR` under `config='CLIPPED'` reads `ModelMatrix` and a single `ClipPlane` in place of both
 - `config='CLIPPED'` crashes Blender on shaders marked `Crash`
 - `viewportSize` reads `gpu.state.viewport_get()[2:]` in regions and offscreen buffers alike
 - `UNIFORM_COLOR`, `FLAT_COLOR`, and `SMOOTH_COLOR` draw lines one pixel wide past `line_width_set` with a `DeprecationWarning`

@@ -69,7 +69,7 @@ extension Warp {
         public var share: Varying { base.share }
         public var border: Border { base.border }
         public var edges: Edges { base.edges }
-        public var drivers: EffectDriver { control.following.field.isMoving ? base.drivers.union(.clock) : base.drivers }
+        public var drivers: EffectDriver { base.drivers.union(control.following.field.drivers) }
 
         public func maps(in frame: EffectFrame) -> [WarpMap] { base.maps(in: frame).map { map in map.driven(by: control, of: record) } }
     }

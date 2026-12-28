@@ -173,16 +173,18 @@ auto measured(Plan& plan, Resource layer, const scheduling_request& request, flo
     return imaging::Nearest_sites::of(plan, transform, layer, request.width, request.height).field(plan, as_role(effect_layer_role_beside, plan.picture(scheduling_format_rgba16_float)));
 }
 
-auto softened(Plan& plan, Resource layer, shading_color_encoding encoding) -> Resource {
+auto softened(Plan& plan, Resource layer, const effect_layer_drawing& drawing) -> Resource {
+    const auto& encoding = drawing.encoding;
+    const auto repeats = (drawing.across == metal_wrap_mode_code_periodic ? 1U : 0U) | (drawing.down == metal_wrap_mode_code_periodic ? 2U : 0U);
     const auto light = plan.picture(scheduling_format_rgba16_float);
     const auto linear = shading_color_encoding{.primaries = encoding.primaries, .transfer = shading_color_transfer_linear};
     const auto decoded = [&] {
         const Present_color color{
             .source = {.encoding = encoding, .alpha = metal_pixel_alpha_premultiplied}, .destination = {.encoding = linear, .alpha = metal_pixel_alpha_premultiplied}, .source_peak = 1.0F
         };
-        return plan.run({.function = "present_convert"}, light, {.resources = {layer}, .records = {Record{color}}});
+        return plan.run({.function = "imaging_present_convert"}, light, {.resources = {layer}, .records = {Record{color}}});
     };
-    return imaging::downsampled(plan, encoding.transfer == shading_color_transfer_linear ? layer : decoded(), light, imaging::most_levels(light));
+    return imaging::downsampled(plan, encoding.transfer == shading_color_transfer_linear ? layer : decoded(), light, imaging::most_levels(light), 0U, 0.0F, repeats);
 }
 
 // --- [REFUSALS]
@@ -262,6 +264,8 @@ auto laid_on(Page page, const effect_layer_placed& group) -> Page {
     laid.reach = thrown(*group.layer, rows, group.rectangle.z, group.rectangle.w);
     laid.opening = group.opening;
     laid.opacity = group.opacity;
+    laid.across = group.across;
+    laid.down = group.down;
     page.groups.push_back(laid);
     return page;
 }
@@ -282,7 +286,7 @@ auto planned(const effect_layer_drawing& drawing, const scheduling_request& requ
         const auto rows = measures ? stated.outlined_by(traced) : stated;
         const auto levels = !softens(drawing, stated) || !plan.holds(effect_layer_role_layer) ? Resource::none
                             : plan.holds(effect_layer_role_levels)                            ? plan.supplied(effect_layer_role_levels, any_size(whole))
-                                                                                              : softened(plan, layer, drawing.encoding);
+                                                                                              : softened(plan, layer, drawing);
         const auto beside = measures && !plan.holds(effect_layer_role_beside) ? measured(plan, layer, request, drawing.pixel) : plan.supplied(effect_layer_role_beside, any_size(whole));
         const auto body = rows.counted_by(drawing.layer.body);
         const auto finishing = [&] {
@@ -295,7 +299,16 @@ auto planned(const effect_layer_drawing& drawing, const scheduling_request& requ
         const auto spread = thrown(drawing.layer, stated, width - margin.x - margin.z, height - margin.y - margin.w);
         const auto pictures = beside == Resource::none ? 0U : 1U;
         const effect_placement placement{
-            .mix = 1.0F, .reads = drawing.reads, .blending = {.white = 1.0F}, .margin = margin, .spread = {spread, spread}, .pixel = drawing.pixel, .encoding = drawing.encoding, .image = pictures
+            .mix = 1.0F,
+            .reads = drawing.reads,
+            .blending = {.white = 1.0F},
+            .margin = margin,
+            .spread = {spread, spread},
+            .pixel = drawing.pixel,
+            .encoding = drawing.encoding,
+            .image = pictures,
+            .across = drawing.across,
+            .down = drawing.down
         };
         const std::vector whole_picture(pictures, effect_picture_part{.area = {0.0F, 0.0F, 1.0F, 1.0F}, .lanes = 4U});
         const std::vector images(pictures, std::uint64_t{});
@@ -346,14 +359,12 @@ auto planned(const effect_layer_sheet& sheet, const scheduling_request& request)
 
 }
 
-}
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
-
 extern "C" auto effect_layer_plan(const effect_layer_drawing* drawing, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::effects::planned(*drawing, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*drawing, *request); }, storage, size, refusal);
 }
 
 extern "C" auto effect_layer_sheet_plan(const effect_layer_sheet* sheet, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::effects::planned(*sheet, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*sheet, *request); }, storage, size, refusal);
+}
+
 }

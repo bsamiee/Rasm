@@ -19,7 +19,7 @@ from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declarations
-from rasm.blend_files.paths import absolute_path, external_files
+from rasm.blend_files.paths import absolute_path, missing_data
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.evaluation.depsgraph import evaluated_depsgraph
 from rasm.datablocks.ids.references import node_trees
@@ -30,11 +30,11 @@ from rasm.nodes.trees.traversal import nested
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.render.errors import RenderReason
 from rasm.render.paths.templates import OutputPath, SAVED_FILE
-from rasm.render.resolution.regions import Framing
+from rasm.render.resolution.framing import Framing
 from rasm.render.view_layers.selection import rendered_layers
 from rasm.render_jobs.outputs import NumberKey, Output, TextKey
-from rasm.render_jobs.queues.inventory import Frames
-from rasm.render_jobs.workers.processes import reap, spawn
+from rasm.render_jobs.queues.jobs import Frames
+from rasm.render_jobs.workers.processes import spawn
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -133,7 +133,7 @@ class Preflight(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         def opened(block: bpy.types.ID) -> Outcome[OperatorResult]:
             match block if isinstance(block, bpy.types.Library) else block.library:
                 case bpy.types.Library() as library:
-                    return spawn((bpy.app.binary_path, str(absolute_path(library, library.filepath))), detached=True).map(partial(reap, Finished()))
+                    return spawn((bpy.app.binary_path, str(absolute_path(library, library.filepath))), detached=True).map(lambda _: Finished())
                 case None:
                     return Error(Fault.of(Reason.ABSENT, block, member="library"))
 
@@ -236,16 +236,15 @@ def active_id(context: bpy.types.Context) -> Outcome[bpy.types.ID]:
 
 
 def file_audit() -> Outcome[None]:
-    """Accumulates missing files, empty material slots, group nodes with no group tree, and image texture nodes with no image."""
+    """Accumulates what the file refers to and lacks, empty material slots, group nodes with no group tree, and image texture nodes with no image."""
 
     def absent(owner: object, key: str) -> Outcome[None]:
         """Returns absent fault naming owner and key."""
         return Error(Fault.of(Reason.ABSENT, owner, member=key))
 
-    paths = dict.fromkeys((entry.owner, entry.path) for entry in external_files(caches=True))
     nodes = tuple(node for tree in node_trees(bpy.data) for node in tree.nodes)
     return accumulated((
-        *(absent(owner, str(path)) for owner, path in paths if not path.exists()),
+        *(Error((fault,)) for fault in missing_data()),
         *(absent(item, str(index)) for item in bpy.data.objects for index, slot in enumerate(item.material_slots) if slot.material is None),
         *(
             absent(node, "node_tree")
@@ -270,4 +269,4 @@ def shader_rows(kinds: tuple[type[bpy.types.ShaderNode], ...]) -> tuple[tuple[st
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Preflight", "preflight"]
+__all__ = ["Preflight", "file_audit", "preflight"]

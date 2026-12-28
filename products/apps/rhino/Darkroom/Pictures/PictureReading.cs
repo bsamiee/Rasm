@@ -186,7 +186,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
         => s_readings.GetValue(doc, target => Reading(target, view, PictureCache.Of(target)));
 
     private static StateReading<PictureReading> Reading(RhinoDoc doc, StateSource<WorkspaceView> view, PictureCache cache) {
-        StateSource<EffectChain> stacks = EffectList.Source<GradeEffect, EffectChain>(doc);
+        StateSource<EffectChain> stacks = StackEffect.Of<GradeEffect>(doc);
         StateReading<Option<(Guid Viewport, CameraView Camera)>> live = CameraSource.Live(doc, new ViewportTarget.Active());
         Ref<Option<Owned<Exposure>>> slot = Ref(Option<Owned<Exposure>>.None);
         Ref<Option<Owned<(KeptGeneration Kept, Option<GradedFrame> Frame)>>> comparison =
@@ -229,7 +229,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
         IO<Option<GradedFrame>> OpenLive(DocumentMark mark, RenderSession session, EffectChain stack, bool final, bool completed)
             => from source in IO.lift(() => session.Document.IfNone(doc)).OnMainThread
                from stamp in source.Equals(doc) ? mark.Stamp : DocumentStamp.Of(source)
-               from run in GradeEffect.Run(Some(source), stack)
+               from run in GradeEffect.Definition.Run(Some(source), stack)
                from camera in session.Camera
                from opened in GradedFrame.Open(run with { Rendering = !final, SourceDenoise = completed ? run.SourceDenoise : None },
                    session, camera, Some(stamp))

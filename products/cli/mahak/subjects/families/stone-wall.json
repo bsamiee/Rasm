@@ -99,7 +99,7 @@
         "reference": "Thick Mortar On Weathered Rubble Stone Wall_11966_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_units", "base": "random_ashlar", "divisions": 2, "size": [0.4, 0.36], "joint": [0.03, 0.03], "tolerance": "rubble", "edge": "hammer_dressed", "crown": "split_sandstone" },
+            { "stage": "material_units", "base": "random_ashlar", "bond": { "base": "random_ashlar", "divisions": { "blocks": { "halvings": 2 } } }, "size": [0.4, 0.36], "joint": [0.03, 0.03], "tolerance": "rubble", "edge": "hammer_dressed", "crown": "split_sandstone" },
             {
                 "stage": "material_rock",
                 "base": "sandstone",
@@ -117,7 +117,7 @@
         "reference": "Weathered Rubble Stone Wall_12156_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_units", "base": "random_ashlar", "divisions": 1, "size": [0.32, 0.2], "joint": [0.03, 0.03], "tolerance": "rubble", "edge": "hammer_dressed", "crown": "split_sandstone" },
+            { "stage": "material_units", "base": "random_ashlar", "bond": { "base": "random_ashlar", "divisions": { "blocks": { "halvings": 1 } } }, "size": [0.32, 0.2], "joint": [0.03, 0.03], "tolerance": "rubble", "edge": "hammer_dressed", "crown": "split_sandstone" },
             {
                 "stage": "material_rock",
                 "base": "sandstone",

@@ -39,10 +39,30 @@ impl<'page, 'selection> Inks<'page, 'selection> {
     #[must_use]
     pub const fn new(page: &'page Separations, selected: Option<&'selection [&'selection str]>) -> Self { Self { page, selected } }
 
+    // --- [PLATE_SELECTION]
+
     pub fn plates(&self) -> impl Iterator<Item = &'page SeparationPlate> { self.page.plates.iter().filter(move |plate| self.includes(&plate.ink_name)) }
 
     #[must_use]
     pub fn samples(&self, point: Point) -> Option<impl Iterator<Item = (&'page str, u8)>> { self.page.sample(point).map(|samples| samples.filter(move |(name, _)| self.includes(name))) }
+
+    pub fn image(&self, name: &str) -> Result<Option<GrayImage>, PdfError> {
+        self.plates()
+            .find(|plate| plate.ink_name == name)
+            .map(|plate| {
+                let SeparationPlate { width, height, data, .. } = plate;
+                let error = || PdfError::Raster { width: u64::from(*width), height: u64::from(*height) };
+                let mut samples = Vec::new();
+                samples.try_reserve_exact(data.len())?;
+                samples.extend(data.iter().map(|&sample| u8::MAX - sample));
+                GrayImage::from_raw(*width, *height, samples).ok_or_else(error)
+            })
+            .transpose()
+    }
+
+    fn includes(&self, name: &str) -> bool { self.selected.is_none_or(|selected| selected.contains(&name)) }
+
+    // --- [INK_COVERAGE]
 
     pub fn coverage(&self) -> impl ExactSizeIterator<Item = f32> {
         let planes = self.plates().map(|plate| plate.data.as_slice()).collect::<Vec<_>>();
@@ -66,20 +86,4 @@ impl<'page, 'selection> Inks<'page, 'selection> {
                 mapper.transform_rect_bbox(Rect::new(x, y, x + (end - start) as f64, y + 1.0)).intersect(bounds)
             })
     }
-
-    pub fn image(&self, name: &str) -> Result<Option<GrayImage>, PdfError> {
-        self.plates()
-            .find(|plate| plate.ink_name == name)
-            .map(|plate| {
-                let SeparationPlate { width, height, data, .. } = plate;
-                let error = || PdfError::Raster { width: u64::from(*width), height: u64::from(*height) };
-                let mut samples = Vec::new();
-                samples.try_reserve_exact(data.len())?;
-                samples.extend(data.iter().map(|&sample| u8::MAX - sample));
-                GrayImage::from_raw(*width, *height, samples).ok_or_else(error)
-            })
-            .transpose()
-    }
-
-    fn includes(&self, name: &str) -> bool { self.selected.is_none_or(|selected| selected.contains(&name)) }
 }

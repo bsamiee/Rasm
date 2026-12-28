@@ -89,78 +89,24 @@ static inline float pattern_line_change(const float ahead, const float aside) {
     return ahead <= 0.0F ? __FLT_MAX__ : lean > spacing ? lean : spacing;
 }
 
-static inline Pattern_fit pattern_joined(const Pattern_turned lines, const Pattern_reach across, const Pattern_reach down, const uint32_t closes) {
+static inline Pattern_fit pattern_joined(const Pattern_fit held, const Pattern_turned lines, const Pattern_reach across, const Pattern_reach down, const uint32_t closes) {
     const float cosine = lines.cosine;
     const float sine = lines.sine;
     const packed_float2 own = {cosine * across.x + sine * across.y, cosine * down.x + sine * down.y};
     const packed_float2 other = {cosine * across.y - sine * across.x, cosine * down.y - sine * down.x};
     const float apart = pattern_line_change(cosine * own.x + sine * own.y, cosine * own.y - sine * own.x);
     const float over = pattern_is_crossed(lines) ? pattern_line_change(cosine * other.y - sine * other.x, cosine * other.x + sine * other.y) : 0.0F;
-    const float change = apart > over ? apart : over;
-    const Pattern_fit fit = {across, down, across.x * down.y > across.y * down.x ? change : __FLT_MAX__, closes};
-    return fit;
+    const Pattern_fit fit = {across, down, across.x * down.y <= across.y * down.x ? __FLT_MAX__ : apart > over ? apart : over, closes};
+    return fit.change < held.change ? fit : held;
 }
 
-static inline Pattern_fit pattern_closer(const Pattern_fit held, const Pattern_fit next) { return next.change < held.change ? next : held; }
-
-static inline float pattern_row(const Pattern_turned lines, const float x, const float y, const float beside) {
-    return pattern_is_crossed(lines) ? __builtin_rintf((lines.along.x * y - lines.along.y * x) / (lines.along.x * lines.up.y - lines.along.y * lines.up.x)) + beside : 0.0F;
-}
-
-static inline float pattern_column(const Pattern_turned lines, const bool level, const float x, const float y, const float up) {
+static inline Pattern_reach pattern_step(const Pattern_turned lines, const float width, const float height, const float x, const float y, const bool level, const float beside, const float beyond) {
     const bool crossed = pattern_is_crossed(lines);
+    const float up = crossed ? __builtin_rintf((lines.along.x * y - lines.along.y * x) / (lines.along.x * lines.up.y - lines.along.y * lines.up.x)) + beside : 0.0F;
     const float across = lines.along.x * (crossed && !level ? 16.0F : 1.0F);
     const float down = lines.along.y * (crossed && level ? 16.0F : 1.0F);
-    return __builtin_floorf(((x - up * lines.up.x) * across + (y - up * lines.up.y) * down) / (lines.along.x * across + lines.along.y * down));
-}
-
-static inline Pattern_fit pattern_across_row(const Pattern_turned lines, const float width, const float x, const float y, const float up, const Pattern_reach down) {
-    const float column = pattern_column(lines, true, x, y, up);
-    const uint32_t both = pattern_side_flags_across | pattern_side_flags_down;
-    return pattern_closer(
-        pattern_joined(lines, pattern_reached(lines, width, 0.0F, column, up), down, both), pattern_joined(lines, pattern_reached(lines, width, 0.0F, column + 1.0F, up), down, both));
-}
-
-static inline Pattern_fit pattern_across_down(const Pattern_turned lines, const float width, const Pattern_reach down) {
-    const float x = width * down.y;
-    const float y = -width * down.x;
-    const Pattern_fit below = pattern_closer(
-        pattern_across_row(lines, width, width, 0.0F, pattern_row(lines, width, 0.0F, -1.0F), down), pattern_across_row(lines, width, width, 0.0F, pattern_row(lines, width, 0.0F, 0.0F), down));
-    const Pattern_fit above = pattern_closer(
-        pattern_across_row(lines, width, width, 0.0F, pattern_row(lines, width, 0.0F, 1.0F), down), pattern_across_row(lines, width, width, 0.0F, pattern_row(lines, width, 0.0F, 2.0F), down));
-    return pattern_closer(pattern_closer(below, above), pattern_across_row(lines, width, x, y, pattern_row(lines, x, y, 0.0F), down));
-}
-
-static inline Pattern_fit pattern_both_row(const Pattern_turned lines, const float width, const float height, const float beside) {
-    const float up = pattern_row(lines, 0.0F, height, beside);
-    const float column = pattern_column(lines, false, 0.0F, height, up);
-    return pattern_closer(
-        pattern_across_down(lines, width, pattern_reached(lines, 0.0F, height, column, up)), pattern_across_down(lines, width, pattern_reached(lines, 0.0F, height, column + 1.0F, up)));
-}
-
-static inline Pattern_fit pattern_both_sides(const Pattern_turned lines, const float width, const float height) {
-    return pattern_closer(pattern_closer(pattern_both_row(lines, width, height, -1.0F), pattern_both_row(lines, width, height, 0.0F)),
-        pattern_closer(pattern_both_row(lines, width, height, 1.0F), pattern_both_row(lines, width, height, 2.0F)));
-}
-
-static inline Pattern_fit pattern_alone(const Pattern_turned lines, const Pattern_reach reach, const bool level) {
-    const Pattern_reach right = {0.0F, 0.0F, 1.0F, 0.0F};
-    const Pattern_reach down = {0.0F, 0.0F, 0.0F, 1.0F};
-    const Pattern_reach turned = {0.0F, 0.0F, level ? -reach.y : reach.y, level ? reach.x : -reach.x};
-    return level ? pattern_closer(pattern_joined(lines, reach, down, pattern_side_flags_across), pattern_joined(lines, reach, turned, pattern_side_flags_across))
-                 : pattern_closer(pattern_joined(lines, right, reach, pattern_side_flags_down), pattern_joined(lines, turned, reach, pattern_side_flags_down));
-}
-
-static inline Pattern_fit pattern_one_row(const Pattern_turned lines, const float width, const float height, const float beside) {
-    const bool level = width > 0.0F;
-    const float up = pattern_row(lines, width, height, beside);
-    const float column = pattern_column(lines, level, width, height, up);
-    return pattern_closer(pattern_alone(lines, pattern_reached(lines, width, height, column, up), level), pattern_alone(lines, pattern_reached(lines, width, height, column + 1.0F, up), level));
-}
-
-static inline Pattern_fit pattern_one_side(const Pattern_turned lines, const float width, const float height) {
-    return pattern_closer(pattern_closer(pattern_one_row(lines, width, height, -1.0F), pattern_one_row(lines, width, height, 0.0F)),
-        pattern_closer(pattern_one_row(lines, width, height, 1.0F), pattern_one_row(lines, width, height, 2.0F)));
+    const float column = __builtin_floorf(((x - up * lines.up.x) * across + (y - up * lines.up.y) * down) / (lines.along.x * across + lines.along.y * down));
+    return pattern_reached(lines, width, height, column + beyond, up);
 }
 
 MEANING("Nearest pattern that comes round on the sides of a tile, or on one of them, within the change its author allows. A side of 0 stays open") static inline Pattern_fit pattern_fitted(
@@ -168,11 +114,30 @@ MEANING("Nearest pattern that comes round on the sides of a tile, or on one of t
     const float most = pattern_most_change(stretch);
     const bool repeats = lines.along.x * lines.along.x + lines.along.y * lines.along.y > 0.0F;
     const Pattern_fit open = {{0.0F, 0.0F, 1.0F, 0.0F}, {0.0F, 0.0F, 0.0F, 1.0F}, 0.0F, 0U};
-    const Pattern_fit none = {open.across, open.down, __FLT_MAX__, 0U};
-    const Pattern_fit both = repeats && width > 0.0F && height > 0.0F ? pattern_both_sides(lines, width, height) : none;
-    const Pattern_fit across = both.change > most && repeats && width > 0.0F ? pattern_one_side(lines, width, 0.0F) : both;
-    const Pattern_fit down = across.change > most && repeats && height > 0.0F ? pattern_one_side(lines, 0.0F, height) : across;
-    return down.change > most ? open : down;
+    Pattern_fit fit = open;
+    fit.change = __FLT_MAX__;
+    for (int32_t first = 0; first < 8 && repeats && width > 0.0F && height > 0.0F; first++) {
+        const Pattern_reach down = pattern_step(lines, 0.0F, height, 0.0F, height, false, (float)(first / 2 - 1), (float)(first % 2));
+        for (int32_t second = 0; second < 10; second++) {
+            const bool square = second > 7;
+            const float beside = square ? 0.0F : (float)(second / 2 - 1);
+            const Pattern_reach across = pattern_step(lines, width, 0.0F, square ? width * down.y : width, square ? -width * down.x : 0.0F, true, beside, (float)(second % 2));
+            fit = pattern_joined(fit, lines, across, down, pattern_side_flags_across | pattern_side_flags_down);
+        }
+    }
+    for (int32_t side = 0; side < 2; side++) {
+        const bool level = side == 0;
+        const float right = level ? width : 0.0F;
+        const float below = level ? 0.0F : height;
+        const bool sought = repeats && right + below > 0.0F && fit.change > most;
+        for (int32_t trial = 0; trial < 8 && sought; trial++) {
+            const Pattern_reach reach = pattern_step(lines, right, below, right, below, level, (float)(trial / 2 - 1), (float)(trial % 2));
+            const Pattern_reach turned = {0.0F, 0.0F, level ? -reach.y : reach.y, level ? reach.x : -reach.x};
+            const Pattern_fit straight = pattern_joined(fit, lines, level ? reach : open.across, level ? open.down : reach, level ? pattern_side_flags_across : pattern_side_flags_down);
+            fit = pattern_joined(straight, lines, level ? reach : turned, level ? turned : reach, level ? pattern_side_flags_across : pattern_side_flags_down);
+        }
+    }
+    return fit.change > most ? open : fit;
 }
 
 #ifdef __METAL_VERSION__

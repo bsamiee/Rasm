@@ -28,7 +28,7 @@ PRESET float imaging_glare_kept_radius = 1.69F;
 typedef enum __attribute__((enum_extensibility(closed))) imaging_glare_role : uint32_t {
     imaging_glare_role_scene MEANING("Picture whose light spreads, stored as the record says"),
     imaging_glare_role_coverage MEANING("Share of its light each place may spread, in red"),
-    imaging_glare_role_distance MEANING("Meters from the lens to the scene, in red. Air then takes more from a far lamp, and a near wall receives what scatters before it"),
+    imaging_glare_role_distance MEANING("Meters along the view to what each place shows, in red. Air then takes more from a far lamp, and a near wall receives what scatters before it"),
     imaging_glare_role_dirt MEANING("Dirt on the front of the lens, in red, over the whole picture"),
     imaging_glare_role_source MEANING("Light that spreads, linear. Alpha holds its brightness before the air where distances are given, else the share of the picture it holds back"),
     imaging_glare_role_spread MEANING("Light that arrives, linear"),

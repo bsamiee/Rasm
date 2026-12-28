@@ -284,19 +284,6 @@ internal func velocity3DTexture(device: any MTLDevice, size: Int, frame: UInt32)
     return texture
 }
 
-internal func rayOrigins(device: any MTLDevice, width: Int, height: Int, frame: UInt32) throws(RenderingError) -> any MTLTexture {
-    let shift: Float = frame == 0 ? 0 : 0.12
-    return try sampledTexture(device: device, width: width, height: height, texels: .rgba32) { _, _ in SIMD4(shift, 0, 4, 1) }
-}
-
-internal func rayDirections(device: any MTLDevice, width: Int, height: Int) throws(RenderingError) -> any MTLTexture {
-    try sampledTexture(device: device, width: width, height: height, texels: .rgba32) { x, y in
-        let u = Float(x) / Float(width) * 2 - 1
-        let v = Float(y) / Float(height) * 2 - 1
-        return SIMD4(simd_normalize(SIMD3(u * 0.8, v * 0.5, -1)), 0)
-    }
-}
-
 // --- [VIEWPORT]
 
 internal func defaultViewportCamera(width: Int, height: Int, shift: Float = 0) throws(RenderingError) -> Camera {
@@ -372,9 +359,7 @@ internal func makeRampTexture(device: any MTLDevice, count: Int = 64) throws(Ren
     }
 }
 
-internal func defaultVisualizationRamp() throws(RenderingError) -> VisualizationRamp {
-    try VisualizationRamp([SIMD4(0.08, 0.14, 0.36, 1), SIMD4(0.18, 0.62, 0.72, 1), SIMD4(0.95, 0.84, 0.32, 1), SIMD4(0.94, 0.26, 0.18, 1)])
-}
+internal let visualizationColors: [SIMD4<Float>] = [SIMD4(0.08, 0.14, 0.36, 1), SIMD4(0.18, 0.62, 0.72, 1), SIMD4(0.95, 0.84, 0.32, 1), SIMD4(0.94, 0.26, 0.18, 1)]
 
 // --- [VECTOR_NODES]
 

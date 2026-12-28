@@ -15,7 +15,7 @@ public struct FieldRefusal: Error, Equatable {
     package var overflowing: Field? {
         switch cause {
         case .steps, .places: field
-        case .none, .type, .order, .record, .list, .distribution, .capacity, .memory: nil
+        case .none, .type, .order, .record, .list, .distribution, .picture, .capacity, .memory: nil
         }
     }
 }
@@ -137,6 +137,19 @@ extension Field {
         return switch Result(catching: { () throws(FieldRefusal) in try root.lowered() }) {
         case .success(let lowered): lowered.isMoving
         case .failure: false
+        }
+    }
+}
+
+extension Field {
+    @unsafe package func made(by build: (UnsafeRawPointer, UnsafeMutableRawPointer?) -> field_made) -> Data? {
+        let writer = RecordWriter(numbers: [:], pictures: [])
+        return withExtendedLifetime(writer) {
+            let written = unsafe writer.written(record, numbers: [:])
+            let needed = unsafe build(written, nil)
+            var rows = Data(count: needed.reason == 0 ? needed.bytes : 0)
+            _ = rows.withUnsafeMutableBytes { bytes in unsafe bytes.baseAddress.map { first in unsafe build(written, first) } }
+            return needed.reason == 0 ? rows : nil
         }
     }
 }

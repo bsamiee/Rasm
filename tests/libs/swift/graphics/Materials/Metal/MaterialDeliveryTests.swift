@@ -36,6 +36,45 @@ private enum Delivery {
     }
 }
 
+private enum Format: String, CaseIterable, Sendable {
+    case glb
+    case gltf
+    case usdz
+    case usda
+    case mtlx
+    case set
+
+    func write(_ bake: MaterialBake, to folder: URL) async throws -> URL {
+        let url = folder.appending(component: self == .set ? "again" : "again.\(rawValue)")
+        switch self {
+        case .glb, .gltf: _ = try await bake.writeGltf(to: url, on: .none)
+        case .usdz, .usda: _ = try await bake.writeUsd(to: url, on: .none)
+        case .mtlx: _ = try await bake.writeMaterialX(to: url)
+        case .set:
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            _ = try await bake.write(try #require(bake.library.profiles["unreal"]), to: url, named: "again")
+        }
+        return url
+    }
+}
+
+extension MaterialImport {
+    fileprivate var design: MaterialDesign? {
+        switch surface {
+        case .design(let design): design
+        case .maps: nil
+        }
+    }
+}
+
+extension MaterialBake {
+    fileprivate func mean(_ property: material_property) async throws -> SIMD4<Float> {
+        var sum = SIMD4<Double>.zero
+        try await bands(of: [property]) { band in sum += band.values[property]?.reduce(SIMD4<Double>.zero) { held, value in held + SIMD4<Double>(value) } ?? .zero }
+        return SIMD4<Float>(sum / Double(domain.width * domain.height))
+    }
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.gpu, .temporaryFolder, .enabled(if: Delivery.library != nil)) struct MaterialDeliveryTests {
@@ -49,9 +88,9 @@ private enum Delivery {
         folder = try Delivery.files ?? TemporaryFolder.current.url
     }
 
-    @Test func aDesignOpensAgainWithNoDifference() throws {
+    @Test func aDesignOpensAgainWithNoDifference() async throws {
         let url = folder.appending(component: "brick.json")
-        try design.write(to: url)
+        try await design.write(to: url)
         let changes = try MaterialDesign(contentsOf: url, in: library).changes(from: design)
         #expect(changes == [])
     }
@@ -68,6 +107,20 @@ private enum Delivery {
         let absent = (set + [properties] + model + stage).filter { url in !FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) }
         #expect(set.count == profile.files.count)
         #expect(absent == [])
+    }
+
+    @Test(arguments: Format.allCases) fileprivate func anExportOpensAsTheMaterialItLeftAs(format: Format) async throws {
+        let program = try await MaterialProgram(design)
+        let bake = try MaterialBake(program, over: program.domain(texels: SIMD2(repeating: 256)))
+        let url = try await format.write(bake, to: folder)
+        let opened = try #require(try await library.materials(contentsOf: url).first)
+        let again = try await MaterialProgram(try #require(opened.design))
+        let copy = try MaterialBake(again, over: again.domain(spanning: opened.extent.x, texels: SIMD2(repeating: 256)))
+        let (color, copied) = try await (bake.mean(.color), copy.mean(.color))
+        let (roughness, smoothed) = try await (bake.mean(.joined_roughness), copy.mean(.joined_roughness))
+        #expect(abs(opened.extent.x / program.width - 1) < 0.001)
+        #expect(simd_reduce_max(simd_abs(color - copied)) < 0.03)
+        #expect(abs(roughness.x - smoothed.x) < 0.05)
     }
 
     @Test func aPatternCrossesTheSeamOfAVaseAsItCrossesTheRest() async throws {

@@ -742,17 +742,6 @@ extension ApplicationSession {
         return try result.get()
     }
 
-    func perform<Value: Sendable>(
-        on control: ElementReference?, call: AccessibilityCall = .read, _ body: @escaping @Sendable (AXUIElement?) throws(AutomationError) -> Value
-    ) async throws(AutomationError) -> Value {
-        let target =
-            switch control {
-            case let reference?: try await resolveTarget(reference).bound(to: accessibility)
-            case nil: applicationRoot
-            }
-        return try await target.access(call: call, mapping: AutomationError.init, observing: { $0.accessibilityFailure }) { raw throws(AutomationError) in try body(control.map { _ in raw }) }
-    }
-
     @concurrent public nonisolated func scriptingDictionary(within limit: Duration? = nil) async throws(AutomationError) -> ScriptingDictionary {
         let deadline = ContinuousClock.now.advanced(by: limit ?? policy.foregroundHoldLimit)
         try await requireOpen()

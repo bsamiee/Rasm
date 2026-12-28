@@ -1,6 +1,7 @@
 public import CoreGraphics
 public import EffectsLayout
 internal import MemberwiseInit
+public import Rendering
 public import ShadingLayout
 public import SwiftUI
 
@@ -31,7 +32,7 @@ public import SwiftUI
 
 @MemberwiseInit(.public) public struct LayerFlakes: Equatable, Sendable {
     public var scatter: Scatter = .flakes
-    public var color: LayerColor = .stated(.white)
+    public var color: EffectColor = .white
     public var strength: Float = 0.85
     public var glint: Float = 1
     public var tilt: Angle = .degrees(65)
@@ -47,18 +48,18 @@ public import SwiftUI
     public var progress: CGFloat? = nil
     public var width: CGFloat = 0.18
     public var intensity: CGFloat = 0.6
-    public var tint: Color? = nil
+    public var tint: EffectColor = .white
     public var sweepsPerSecond: Double = 0.45
     public var pause: Double = 0
 
     public var drivers: EffectDriver { progress == nil && sweepsPerSecond.isFinite && sweepsPerSecond != 0 ? .clock : [] }
-    public var authoredColors: Set<Color> { .stated(tint) }
+    public var authoredColors: [EffectColor] { [tint] }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let duty = 1 / (1 + abs(sweepsPerSecond) * max(0, pause))
         let phase = sweepsPerSecond.isFinite && duty > 0 ? min(1, frame.context.cycle(abs(sweepsPerSecond) * duty) / duty) : 0
         let travelled = progress.map { value in min(max(value, 0), 1) } ?? CGFloat(sweepsPerSecond >= 0 ? phase : 1 - phase)
-        let light = frame.context.resolveLinearSRGB(tint ?? .white)
+        let light = tint.sRGB(in: frame.context)
         let gain = light.w * Float(max(0, intensity))
         let record = effect_layer_sweep(
             color: packed_float3(x: light.x * gain, y: light.y * gain, z: light.z * gain), progress: Float(travelled), heading: angle.direction, width: Float(max(0.02, width)))
@@ -69,16 +70,12 @@ public import SwiftUI
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension effect_foil_relief {
-    public static func == (left: Self, right: Self) -> Bool { identical(left, right) }
-
     fileprivate func deepened(_ depth: Float) -> Self {
         var relief = self
         (relief.waves, relief.crossed, relief.clouds, relief.facets, relief.tiled) = (waves * depth, crossed * depth, clouds * depth, facets * depth, tiled * depth)
         return relief
     }
 }
-
-extension metal_grating { public static func == (left: Self, right: Self) -> Bool { identical(left, right) } }
 
 extension Scatter {
     public static let foilStars = Self(spacing: 0.025, size: 0.0012, density: 0.22, brightness: -2, levels: 3, rise: 0.65)
@@ -115,7 +112,7 @@ extension LayerFlakes {
     internal var drivers: EffectDriver { strength > 0 ? scatter.drivers : [] }
 
     internal func record(in frame: EffectFrame) -> effect_layer_flake {
-        let color = color.linear(in: frame.context)
+        let color = color.sRGB(in: frame.context)
         return effect_layer_flake(
             color: packed_float3(x: color.x * color.w, y: color.y * color.w, z: color.z * color.w), strength: max(strength, 0),
             glint: min(max(glint, 0), 1), tilt: Float(min(max(tilt.radians, 0), .pi / 2)), roughness: min(max(roughness, 0.02), 1), softness: min(max(softness, 0), 1), spike: max(spike, 0),

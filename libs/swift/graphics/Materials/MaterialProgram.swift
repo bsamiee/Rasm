@@ -20,6 +20,7 @@ public import VectorLayout
         public var positions: (any MTLTexture)? = nil
         public var charts: (any MTLTexture)? = nil
         public var slots: (any MTLTexture)? = nil
+        public var continuations: [imaging_continuation] = []
         public var across: metal_wrap_mode_code = .clamp
         public var down: metal_wrap_mode_code = .clamp
         public var overlap: Float = 0
@@ -28,12 +29,13 @@ public import VectorLayout
         public var padding: Int = 0
         public var slot: UInt32 = 0
 
-        @unsafe func record(in library: MaterialLibrary) throws(RenderingError) -> material_domain {
+        @unsafe func record(in library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> material_domain {
             var domain = unsafe material_domain()
             unsafe domain.placement = placement
             unsafe domain.positions = try positions.map(library.opaque)
             unsafe domain.charts = try charts.map(library.opaque)
             unsafe domain.slots = try slots.map(library.opaque)
+            unsafe (domain.continuations, domain.continuation_count) = (UnsafePointer(arena.list(continuations)), continuations.count)
             unsafe (domain.width, domain.height, domain.across, domain.down) = (UInt32(clamping: width), UInt32(clamping: height), across, down)
             unsafe (domain.overlap, domain.feather, domain.stretch) = (overlap, feather, stretch)
             unsafe (domain.padding, domain.slot) = (UInt32(clamping: padding), slot)
@@ -41,22 +43,15 @@ public import VectorLayout
         }
     }
 
-    @MemberwiseInit(.public) public struct Given: Sendable {
-        public var relief: (any MTLTexture)? = nil
-        public var normals: (any MTLTexture)? = nil
-        public var sky: (any MTLTexture)? = nil
-        public var curvature: (any MTLTexture)? = nil
-        public var ground: (any MTLTexture)? = nil
-        public var runoff: (any MTLTexture)? = nil
-        public var regions: (any MTLTexture)? = nil
-        public var hardness: (any MTLTexture)? = nil
-        public var supply: (any MTLTexture)? = nil
-        public var mesh: (any MTLTexture)? = nil
+    @MemberwiseInit(.public) public struct Supply: Sendable {
+        @Init(label: "_") public var texture: any MTLTexture
+        @Init(label: "as") public var lanes: MaterialLanes
+        @Init(label: "within") public var radius: Float = 0
+        public var basis: material_supply_basis = .finished
 
-        @unsafe fileprivate func record(in library: MaterialLibrary) throws(RenderingError) -> material_given {
-            try unsafe material_given(
-                relief: relief.map(library.opaque), normals: normals.map(library.opaque), sky: sky.map(library.opaque), curvature: curvature.map(library.opaque), ground: ground.map(library.opaque),
-                runoff: runoff.map(library.opaque), regions: regions.map(library.opaque), hardness: hardness.map(library.opaque), supply: supply.map(library.opaque), mesh: mesh.map(library.opaque))
+        @unsafe fileprivate func record(in library: MaterialLibrary) throws(RenderingError) -> material_supply {
+            let stated = try lanes.record
+            return try unsafe material_supply(texture: library.opaque(texture), lanes: stated.lanes, lane_count: stated.count, radius: radius, basis: basis, reserved: 0)
         }
     }
 
@@ -104,20 +99,26 @@ public import VectorLayout
     }
 
     @MemberwiseInit(.public) public struct Environment: Sendable {
-        public var given: Given = Given()
+        public var supplies: [Supply] = []
         public var relaxation: Relief_relaxation? = nil
         public var exposure: Relief_sky_view? = nil
         public var weathering: Relief_erosion? = nil
         public var wash: material_wash? = nil
         public var grouping: material_grouping? = nil
         public var outline: Outline? = nil
+        public var ground: (any MTLTexture)? = nil
+        public var runoff: (any MTLTexture)? = nil
+        public var rainfall: (any MTLTexture)? = nil
+        public var hardness: (any MTLTexture)? = nil
         public var finest: Float = 0
 
         @unsafe func record(in library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> material_environment {
             let passes = try unsafe material_passes(
                 relaxation: arena.stored(relaxation), exposure: arena.stored(exposure), weathering: arena.stored(weathering), wash: arena.stored(wash), grouping: arena.stored(grouping),
-                outline: arena.stored(outline.map { outline throws(RenderingError) in try unsafe outline.record(in: library, arena: arena) }), finest: finest, reserved: 0)
-            return try unsafe material_environment(given: given.record(in: library), passes: passes)
+                outline: arena.stored(outline.map { outline throws(RenderingError) in try unsafe outline.record(in: library, arena: arena) }), ground: ground.map(library.opaque), runoff: runoff.map(library.opaque),
+                rainfall: rainfall.map(library.opaque), hardness: hardness.map(library.opaque), finest: finest, reserved: 0)
+            let stated = try unsafe supplies.map { supply throws(RenderingError) in try unsafe supply.record(in: library) }
+            return unsafe material_environment(supplies: arena.buffer(stated), supply_count: stated.count, passes: passes)
         }
     }
 
@@ -128,8 +129,14 @@ public import VectorLayout
 
     let library: MaterialLibrary
     let handle: material_program
-    package let stages: [(stage: MaterialLibrary.Stage, preset: String?)]
     public var width: Float { domain(texels: SIMD2(1, 1)).placement.texel }
+
+    public var radii: [Float] {
+        withExtendedLifetime(self) {
+            let count = unsafe library.runtime.program_radii_read(handle, nil, 0)
+            return unsafe [Float](unsafeUninitializedCapacity: count) { radii, filled in filled = unsafe min(count, library.runtime.program_radii_read(handle, radii.baseAddress, count)) }
+        }
+    }
 
     // --- [PROGRAMS]
 
@@ -138,12 +145,13 @@ public import VectorLayout
     @concurrent public convenience init(_ design: MaterialDesign) async throws(RenderingError) {
         try RenderingError.checkCancellation()
         let pictures = design.library.pictures
-        let sources = Set(design.images.lazy.compactMap(\.source))
-        let resolved = try await sources.concurrentMap { source async throws(RenderingError) in
-            do throws(RenderingError) { return (source, try await pictures.picture(source)) } catch { throw error.shown(at: design.images.first { image in image.source == source }?.place) }
+        let resolved = try await Set(design.images.lazy.compactMap(\.picture)).concurrentMap { picture async throws(RenderingError) in
+            do throws(RenderingError) { return (picture, try await pictures.picture(PictureCache.Source(picture: picture))) } catch {
+                throw error.shown(at: design.images.first { image in image.picture == picture }?.place)
+            }
         }
         let bindings = Dictionary(uniqueKeysWithValues: resolved)
-        try self.init(design) { image in image.source.flatMap { source in bindings[source] } }
+        try self.init(design) { image in image.picture.flatMap { picture in bindings[picture] } }
     }
 
     public convenience init(_ design: MaterialDesign, resolving resolve: (MaterialDesign.Image) throws(RenderingError) -> ImageBinding?) throws(RenderingError) {
@@ -162,13 +170,6 @@ public import VectorLayout
     }
 
     @unsafe private init(_ handle: material_program, in library: MaterialLibrary) {
-        let stated = unsafe library.runtime.program_graph_read(handle).pointee
-        stages = unsafe UnsafeBufferPointer(start: stated.nodes, count: stated.count).compactMap { node in
-            let stage = unsafe library.stages[String(cString: node.stage)]
-            let entries = unsafe UnsafeBufferPointer(start: node.entries, count: node.entry_count).map { entry in unsafe MaterialDesign.Entry(entry) }
-            let preset = entries.first { entry in entry.place.isEmpty }?.preset
-            return stage.map { ($0, preset) }
-        }
         self.library = library
         unsafe self.handle = handle
     }

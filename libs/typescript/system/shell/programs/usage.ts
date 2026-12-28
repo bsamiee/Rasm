@@ -1,4 +1,4 @@
-import { Array, Effect, Equal, Filter, Function, Option, Predicate, pipe, Record, Schema, SchemaGetter, String, Struct, Trie } from 'effect';
+import { Array, Effect, Equal, Filter, Function, Iterable, Option, Record, Schema, SchemaGetter, String, Struct, Trie } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -35,7 +35,7 @@ const Synopsis = Schema.String.check(Schema.isPattern(/^(?:-\S+(?: |$))*$/v)).pi
                 .map((flag) => {
                     const kind = namedArities.find((name) => flag.endsWith(arityMarks[name]));
                     const mark = kind === undefined ? (/[=](?:-?\d+)?$/v.exec(flag)?.[0] ?? '') : arityMarks[kind];
-                    return { spellings: String.split(flag.slice(0, flag.length - mark.length), '|'), arity: kind ?? (mark === '=' ? 1 : Number(mark.slice(1))) };
+                    return { spellings: String.split(flag.slice(0, flag.length - mark.length), /\|(?=-)/v), arity: kind ?? (mark === '=' ? 1 : Number(mark.slice(1))) };
                 }),
         ),
         encode: SchemaGetter.transform((flags) => flags.map(({ spellings, arity }) => `${spellings.join('|')}${typeof arity === 'number' ? (['', '='][arity] ?? `=${arity}`) : arityMarks[arity]}`).join(' ')),
@@ -70,7 +70,12 @@ class Usage extends Schema.Class<Usage, { readonly brand: unique symbol }>('@ras
 
     flag(spelling: string): Option.Option<typeof Flag.Type> {
         const { spellings } = index(this);
-        return Option.orElse(Trie.get(spellings, spelling), () => (Option.contains(this.abbreviates, true) && spelling.startsWith('--') ? pipe(Trie.valuesWithPrefix(spellings, spelling), Array.dedupe, Option.liftPredicate(Predicate.isTupleOf(1)), Option.map(Array.headNonEmpty)) : Option.none()));
+        const exact = Trie.get(spellings, spelling);
+        const abbreviate = () => {
+            const matches = Trie.valuesWithPrefix(spellings, spelling);
+            return Option.filter(Option.fromIterable(matches), (first) => !Iterable.some(matches, (flag) => flag !== first));
+        };
+        return Option.contains(this.abbreviates, true) && spelling.startsWith('--') ? Option.orElse(exact, abbreviate) : exact;
     }
 
     command(word: string): Option.Option<Usage> {
@@ -98,7 +103,13 @@ class Usage extends Schema.Class<Usage, { readonly brand: unique symbol }>('@ras
             flags: [...exclude(this.flags, replaced), ...local],
             inherited: [...exclude(this.inherited, replaced), ...persistent, ...override.inherited],
             values: { ...this.values, ...override.values },
-            commands: Record.collect(Array.groupBy([...this.commands, ...override.commands], Struct.get('name')), (_, rows) => rows.reduce((base, row) => base.merge(row))),
+            commands:
+                override.commands.length === 0
+                    ? this.commands
+                    : Record.collect(
+                          Array.groupBy([...this.commands, ...override.commands], ({ name }) => index(this).commands.get(name)?.name ?? name),
+                          (_, rows) => rows.reduce((base, row) => base.merge(row)),
+                      ),
         });
     }
 }
@@ -129,16 +140,17 @@ const index = Function.memoize((usage: Usage) => ({
     spellings: Trie.fromIterable([...usage.flags, ...usage.inherited].flatMap((flag) => Array.cartesian(flag.spellings, [flag]))),
     commands: new Map([...usage.commands.flatMap((command) => Array.cartesian(command.aliases, [command])), ...usage.commands.map((command) => [command.name, command] as const)]),
     descend: Function.memoize((child: Usage) => {
-        const visible = exclude(usage.inherited, child.flags);
-        const inherited = combine([...visible, ...child.inherited]);
-        const roles = new Map(usage.inherited.flatMap(({ spellings }) => Array.cartesian(spellings, [usage.value(spellings)])));
+        const visible = exclude(usage.inherited, [...child.flags, ...child.inherited]);
         const values = Record.fromEntries(
-            inherited.flatMap(({ spellings }) => {
-                const alternatives = spellings.map((name) => roles.get(name)).find((entries) => entries !== undefined && entries.length > 0);
-                return alternatives === undefined || spellings.some((name) => Record.has(child.values, name)) ? [] : [[spellings[0], alternatives] as const];
+            visible.flatMap(({ spellings }) => {
+                const alternatives = Option.getOrElse(
+                    Option.map(usage.flag(spellings[0]), (flag) => usage.value(flag.spellings)),
+                    () => [],
+                );
+                return alternatives.length === 0 || spellings.some((name) => Record.has(child.values, name)) ? [] : [[spellings[0], alternatives] as const];
             }),
         );
-        return Usage.make({ ...child, inherited, values: { ...values, ...child.values }, abbreviates: Option.orElse(child.abbreviates, () => usage.abbreviates), interspersed: Option.orElse(child.interspersed, () => usage.interspersed) });
+        return Usage.make({ ...child, inherited: [...visible, ...child.inherited], values: { ...values, ...child.values }, abbreviates: Option.orElse(child.abbreviates, () => usage.abbreviates), interspersed: Option.orElse(child.interspersed, () => usage.interspersed) });
     }),
 }));
 

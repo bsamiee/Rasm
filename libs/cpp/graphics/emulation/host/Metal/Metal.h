@@ -16,9 +16,7 @@
 #include "graphics/emulation/kernel.hpp"
 #include "graphics/emulation/memory/bytes.hpp"
 #include "graphics/emulation/raster.hpp"
-#include "graphics/shading/texture_memory.h"
-
-// --- [LANGUAGE] ------------------------------------------------------------------------
+#include "graphics/shading/textures.h"
 
 #undef __weak
 #undef __bridge
@@ -83,7 +81,7 @@ typedef NSUInteger MTLTextureUsage;
 
 typedef NSUInteger MTLResourceOptions;
 
-// --- [VALUES] --------------------------------------------------------------------------
+// --- [OPTIONS]
 
 inline constexpr MTLTextureUsage MTLTextureUsageUnknown = 0U;
 inline constexpr MTLTextureUsage MTLTextureUsageShaderRead = 1U;
@@ -93,8 +91,6 @@ inline constexpr MTLTextureUsage MTLTextureUsageShaderAtomic = 32U;
 inline constexpr MTLResourceOptions MTLResourceStorageModeShared = 0U;
 inline constexpr MTLResourceOptions MTLResourceStorageModePrivate = 32U;
 inline constexpr MTLTextureSwizzleChannels MTLTextureSwizzleChannelsDefault{MTLTextureSwizzleRed, MTLTextureSwizzleGreen, MTLTextureSwizzleBlue, MTLTextureSwizzleAlpha};
-
-// --- [TYPES] ---------------------------------------------------------------------------
 
 // --- [REFERENCES]
 

@@ -58,13 +58,14 @@ typedef struct material_unit_order {
 } material_unit_order;
 
 typedef struct material_set_joint {
+    const char* _Nullable joint_name MEANING("Name of the joint in the design, as bed or perpend, null where it has none");
     packed_float2 from MEANING("Ends of its middle line, y up. Lines meet where joints cross, and a bed ends where the unit above or below it does");
     packed_float2 to;
     float bulge MEANING("Bulge of the line, as of a side");
     float width MEANING("Distance between the two units, 0 where they touch");
-    uint32_t joint MEANING("Name of the joint as a number, 0 where none is named");
+    uint32_t joint MEANING("Number that name stands for, 0 for none");
     uint32_t region MEANING("Region it was found in, counted from 0");
-    uint32_t units MEANING("Units on its two sides, by their place in the list from 0")[2];
+    uint32_t units MEANING("Units on its two sides, by their place in the list from 0. Across the border of one repeat the second stands a repeat further on, so one unit can stand on both")[2];
 } material_set_joint;
 
 typedef struct material_unit_list {
@@ -80,7 +81,7 @@ typedef struct material_unit_list {
     material_unit_order* _Nullable orders MEANING("What to buy, one for each lot and size, counted from the units as set out");
     size_t order_capacity;
     size_t order_count MEANING("Orders there are, whatever the capacity");
-    material_set_joint* _Nullable joints MEANING("Middles of the straight joints between two units");
+    material_set_joint* _Nullable joints MEANING("Middles of the straight joints between two units, those across the border of a repeat drawn whole and once");
     size_t joint_capacity;
     size_t joint_count MEANING("Joints there are, whatever the capacity");
     size_t unplaced MEANING("Kept or exchanged units whose place no region holds");
@@ -97,7 +98,7 @@ typedef struct material_unit_start {
 } material_unit_start;
 
 static_assert(sizeof(material_unit_region) == 36U && sizeof(material_unit_request) == 48U && sizeof(material_unit_tally) == 40U);
-static_assert(sizeof(material_unit_order) == 40U && sizeof(material_unit_list) == 136U && sizeof(material_set_joint) == 40U && sizeof(material_unit_start) == 40U);
+static_assert(sizeof(material_unit_order) == 40U && sizeof(material_unit_list) == 136U && sizeof(material_set_joint) == 48U && sizeof(material_unit_start) == 40U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

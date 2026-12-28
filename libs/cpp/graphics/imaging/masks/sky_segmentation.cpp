@@ -40,7 +40,7 @@ auto swept(Plan& plan, Resource coarse, const scheduling_resource& cells, const 
     return std::ranges::fold_left(headings | std::views::join, Resource::none, [&](Resource reached, Heading heading) {
         const auto across = heading == Heading::right || heading == Heading::left;
         const scheduling_pass pass{
-            .function = "sky_sweep",
+            .function = "imaging_sky_sweep",
             .grid = {across ? 1U : cells.extent[0], across ? cells.extent[1] : 1U, 1U},
             .cut = scheduling_axis_flags_all,
             .weight = static_cast<float>(across ? cells.extent[0] : cells.extent[1])
@@ -57,29 +57,27 @@ auto planned(const imaging_sky& sky, const scheduling_request& request) -> std::
         const auto content = plan.picture(scheduling_format_rgba16_float);
         const auto picture = plan.supplied(imaging_sky_role_picture);
         const auto matte = plan.supplied(imaging_sky_role_matte, plane(scheduling_format_any, 0U, 0U));
-        const auto profile = plan.run({.function = "sky_profile", .grid = {1U, 1U, 1U}, .unit = scheduling_unit_groups, .group = {sky_profile_threads, 1U, 1U}},
+        const auto profile = plan.run({.function = "imaging_sky_profile", .grid = {1U, 1U, 1U}, .unit = scheduling_unit_groups, .group = {sky_profile_threads, 1U, 1U}},
             as_role(imaging_sky_role_profile, plane(scheduling_format_rgba32_float, profile_texels, 1U)),
             {.resources = {picture, matte}, .records = {Record{sky}}});
         const auto halvings = static_cast<std::uint32_t>(std::bit_width((std::max(std::min(request.width, request.height), 1U) - 1U) / analysis_side));
         const auto small = plane(content.format, pyramid_level_side(request.width, halvings), pyramid_level_side(request.height, halvings));
         const auto cells = plane(content.format, (small.extent[0] + sky_coarse_stride - 1U) / sky_coarse_stride, (small.extent[1] + sky_coarse_stride - 1U) / sky_coarse_stride);
         const auto source = reduced(plan, picture, content, halvings, {.reduction = pyramid_reduction_mean, .reading = pyramid_reading_picture});
-        const auto key = plan.run({.function = "sky_key"}, small, {.resources = {source, profile, matte}});
-        const auto coarse = plan.run({.function = "sky_coarse"}, cells, {.resources = {key}});
-        const auto edge = plan.run({.function = "sky_matte"}, small, {.resources = {source, key, swept(plan, coarse, cells, sky)}});
-        plan.output({.function = "sky_refine"}, as_role(imaging_sky_role_sky, plan.picture(scheduling_format_r16_float)), {.resources = {picture, edge}});
+        const auto key = plan.run({.function = "imaging_sky_key"}, small, {.resources = {source, profile, matte}});
+        const auto coarse = plan.run({.function = "imaging_sky_coarse"}, cells, {.resources = {key}});
+        const auto edge = plan.run({.function = "imaging_sky_matte"}, small, {.resources = {source, key, swept(plan, coarse, cells, sky)}});
+        plan.output({.function = "imaging_sky_refine"}, as_role(imaging_sky_role_sky, plan.picture(scheduling_format_r16_float)), {.resources = {picture, edge}});
         return plan;
     });
 }
 
 }
 
-}
-
 #pragma clang assume_nonnull end
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
-
 extern "C" auto imaging_sky_plan(const imaging_sky* sky, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*sky, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*sky, *request); }, storage, size, refusal);
+}
+
 }

@@ -204,7 +204,7 @@ struct Styled_shape {
 
     auto opacity(const float2 offset, const float deviation) const -> float {
         const float2 place = at.site.position - offset;
-        return deviation > 0.0F ? at.soft(place, metal::float2x2(deviation)).a : at.sample(place).a;
+        return deviation > 0.0F ? at.alone(place, metal::float2x2(deviation)).a : at.sample(place).a;
     }
 
     auto traced(const float2 offset, const float deviation) const -> Shape_contour {

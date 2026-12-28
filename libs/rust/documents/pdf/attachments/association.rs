@@ -22,6 +22,8 @@ pub struct Association<'data> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [LINKING]
+
 pub fn associate<'data>(document: &Document, associations: impl IntoIterator<Item = Association<'data>>, mut select: impl FnMut(&Attachment<'_>) -> bool) -> Result<Document, PdfError> {
     let owners = associations.into_iter().map(|association| association.scope.resolve(document).map(|id| (id, association.relationship))).collect::<Result<BTreeMap<_, _>, _>>()?;
     let selected = read(document)?.into_iter().filter(|attachment| select(attachment)).collect::<Vec<_>>();
@@ -30,34 +32,6 @@ pub fn associate<'data>(document: &Document, associations: impl IntoIterator<Ite
         (false, selected) => document.rewrite(|structure| Ok(associate_files(document.structure()?, structure, &owners, selected)?)).map(|(document, ())| document),
     }
 }
-
-pub(super) fn gather<'document>(structure: &'document lopdf::Document, bind: &mut impl FnMut(&'document Object, Location<'document>) -> Result<(), lopdf::Error>) -> Result<(), lopdf::Error> {
-    let mut ancestry = Vec::new();
-    reachable(structure)?
-        .try_for_each(|(object, root)| visit(structure, root, &mut ancestry, &mut |path, property, specification| bind(specification, Location::Associated { object, path: path.to_vec(), property })))
-}
-
-pub(super) fn edit<'document, 'location, T>(
-    previous: &'document lopdf::Document,
-    structure: &mut lopdf::Document,
-    owners: impl IntoIterator<Item = ((ObjectId, Vec<Step<'location>>, &'location [u8]), T)>,
-    change: impl Fn(&T, &'document Object, &Object) -> Option<Object>,
-) -> Result<(), lopdf::Error> {
-    owners.into_iter().sorted_by_key(|((_, path, _), _)| Reverse(path.len())).try_for_each(|((id, owner, key), edits)| {
-        let original = array(previous, at(previous, id, &owner)?, key)?;
-        let edited = array(structure, at(structure, id, &owner)?, key)?;
-        let kept =
-            iter::zip(original, edited).map(|(before, after)| resolved(previous, before).map(|file| change(&edits, file, after))).filter_map(Result::transpose).collect::<Result<Vec<_>, _>>()?;
-        let revised = owner.iter().try_fold(structure.get_object_mut(id)?, |object, step| match step {
-            Step::Key(field) => dictionary_mut(object)?.get_mut(field),
-            Step::Index(index) => object.as_array_mut()?.get_mut(*index).ok_or(lopdf::Error::InvalidOffset(*index)),
-        })?;
-        place(dictionary_mut(revised)?, key, (!kept.is_empty()).then_some(Object::Array(kept)));
-        Ok::<_, lopdf::Error>(())
-    })
-}
-
-// --- [LINKING]
 
 fn associate_files(previous: &lopdf::Document, structure: &mut lopdf::Document, owners: &BTreeMap<ObjectId, Option<&[u8]>>, files: &[Attachment<'_>]) -> Result<(), lopdf::Error> {
     let reachable = structure.traverse_objects(|_| {});
@@ -128,6 +102,12 @@ fn embed_media_type(structure: &mut lopdf::Document, source: &Dictionary) -> Res
 
 // --- [TRAVERSAL]
 
+pub(super) fn gather<'document>(structure: &'document lopdf::Document, bind: &mut impl FnMut(&'document Object, Location<'document>) -> Result<(), lopdf::Error>) -> Result<(), lopdf::Error> {
+    let mut ancestry = Vec::new();
+    reachable(structure)?
+        .try_for_each(|(object, root)| visit(structure, root, &mut ancestry, &mut |path, property, specification| bind(specification, Location::Associated { object, path: path.to_vec(), property })))
+}
+
 #[stacksafe::stacksafe]
 fn visit<'document, F>(structure: &'document lopdf::Document, object: &'document Object, path: &mut Vec<Step<'document>>, bind: &mut F) -> Result<(), lopdf::Error>
 where F: FnMut(&[Step<'document>], &'document [u8], &'document Object) -> Result<(), lopdf::Error> {
@@ -145,6 +125,28 @@ where F: FnMut(&[Step<'document>], &'document [u8], &'document Object) -> Result
         }
         _ => Ok(()),
     }
+}
+
+// --- [REVISION]
+
+pub(super) fn edit<'document, 'location, T>(
+    previous: &'document lopdf::Document,
+    structure: &mut lopdf::Document,
+    owners: impl IntoIterator<Item = ((ObjectId, Vec<Step<'location>>, &'location [u8]), T)>,
+    change: impl Fn(&T, &'document Object, &Object) -> Option<Object>,
+) -> Result<(), lopdf::Error> {
+    owners.into_iter().sorted_by_key(|((_, path, _), _)| Reverse(path.len())).try_for_each(|((id, owner, key), edits)| {
+        let original = array(previous, at(previous, id, &owner)?, key)?;
+        let edited = array(structure, at(structure, id, &owner)?, key)?;
+        let kept =
+            iter::zip(original, edited).map(|(before, after)| resolved(previous, before).map(|file| change(&edits, file, after))).filter_map(Result::transpose).collect::<Result<Vec<_>, _>>()?;
+        let revised = owner.iter().try_fold(structure.get_object_mut(id)?, |object, step| match step {
+            Step::Key(field) => dictionary_mut(object)?.get_mut(field),
+            Step::Index(index) => object.as_array_mut()?.get_mut(*index).ok_or(lopdf::Error::InvalidOffset(*index)),
+        })?;
+        place(dictionary_mut(revised)?, key, (!kept.is_empty()).then_some(Object::Array(kept)));
+        Ok::<_, lopdf::Error>(())
+    })
 }
 
 fn at<'document>(structure: &'document lopdf::Document, object: ObjectId, path: &[Step<'_>]) -> Result<&'document Dictionary, lopdf::Error> {

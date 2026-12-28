@@ -36,7 +36,9 @@ constexpr effect_placement everywhere{
     .reads = effect_most_reads,
     .blending = {.mode = blending_mode_code_normal, .space = blending_space_code_display, .white = 1.0F},
     .pixel = 1.0F,
-    .encoding = {.transfer = shading_color_transfer_linear}
+    .encoding = {.transfer = shading_color_transfer_linear},
+    .across = metal_wrap_mode_code_clamp,
+    .down = metal_wrap_mode_code_clamp
 };
 
 struct Placed {

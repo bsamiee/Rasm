@@ -39,6 +39,7 @@ pub fn sign(document: &Document, credentials: &SigningCredentials, options: Sign
             DigestAlgorithm::Sha384 => (HashAlgorithm::Sha384, Oid::JOINT_ISO_ITU_T_COUNTRY_US_ORGANIZATION_GOV_CSOR_NIST_ALGORITHMS_HASH_SHA384),
             DigestAlgorithm::Sha512 => (HashAlgorithm::Sha512, Oid::JOINT_ISO_ITU_T_COUNTRY_US_ORGANIZATION_GOV_CSOR_NIST_ALGORITHMS_HASH_SHA512),
         };
+
         let request = TimeStampReq {
             version: 1,
             message_imprint: MessageImprint {
@@ -61,6 +62,7 @@ pub fn sign(document: &Document, credentials: &SigningCredentials, options: Sign
             PkiStatus::Granted | PkiStatus::GrantedWithMods => response.time_stamp_token.ok_or(PdfError::Timestamp(None)),
             status @ (PkiStatus::Rejection | PkiStatus::Waiting | PkiStatus::RevocationWarning | PkiStatus::RevocationNotification) => Err(PdfError::Timestamp(Some(status))),
         }?;
+
         (stamp.content_type == rasn_cms::CONTENT_SIGNED_DATA).ok_or(PdfError::Timestamp(None))?;
         let signed: SignedData = der::decode(stamp.content.as_bytes())?;
         (signed.encap_content_info.content_type == TST_INFO).ok_or(PdfError::Timestamp(None))?;
@@ -77,6 +79,7 @@ pub fn sign(document: &Document, credentials: &SigningCredentials, options: Sign
         let stamp = authority.map(|service| move |message: &[u8]| token(service, algorithm, message).map_err(carry));
         sign_pdf_bytes_pades(document.bytes(), credentials, settings, profile, stamp.as_ref().map(|request| request as &dyn Fn(&[u8]) -> pdf_oxide::Result<Vec<u8>>), material)
     };
+
     let signed = match level {
         Level::Target(target) => sign_pdf_bytes_targeted(document.bytes(), credentials, options, target),
         Level::Basic => pades(options, PadesLevel::BB, None, &RevocationMaterial::default()),

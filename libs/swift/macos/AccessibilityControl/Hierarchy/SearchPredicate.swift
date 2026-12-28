@@ -2,7 +2,6 @@ public import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import Concurrency
 @unsafe @preconcurrency internal import CoreFoundation
-internal import Foundation
 internal import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------

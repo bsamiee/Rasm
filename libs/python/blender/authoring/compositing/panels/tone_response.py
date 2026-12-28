@@ -7,7 +7,7 @@ from typing import Annotated, ClassVar, Final
 
 from bl_ui.space_image import IMAGE_HT_header
 import bpy
-from expression import NOTHING, Ok, Option, option, Some
+from expression import Ok, Option, option, Some
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -27,7 +27,6 @@ from rasm.addons.registration.declarations import Declarations
 from rasm.addons.screens.areas import AreaQuery
 from rasm.addons.screens.image_editor import image_editors, image_shown
 from rasm.addons.settings.attachments import Attachment
-from rasm.addons.theme import Metrics
 from rasm.compositing.color.baking import ColorChain, ColorState, ColorSteps
 from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.structs import context_member
@@ -93,14 +92,14 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Charts by the scene they are of."""
         return PictureFeed(wanted=self.requests, make=self.plot)
 
-    def chart(self, addon: Addon) -> Outcome[Option[Plot]]:
+    def chart(self, addon: Addon, context: bpy.types.Context) -> Outcome[Option[Plot]]:
         """Returns the chart of the scene on screen while its screen shows one."""
 
         def shown(held: ResponseChart) -> Option[Plot]:
-            scene = context_member(bpy.context, bpy.types.Scene).to_option().filter(lambda _: held.shown)
+            scene = context_member(context, bpy.types.Scene).to_option().filter(lambda _: held.shown)
             return scene.bind(lambda found: self.charts.shown(addon, found.session_uid)).bind(lambda made: made.to_option())
 
-        return context_member(bpy.context, bpy.types.Screen).to_option().map(lambda screen: CHARTED.read(addon, screen).map(shown)).default_value(Ok(NOTHING))
+        return CHARTED.read(addon, context).map(shown)
 
     def requests(self, addon: Addon, context: bpy.types.Context) -> Outcome[Mapping[int, ToneRequest]]:
         """Asks for a chart of each scene on a screen that shows one, unless its response leaves an effect out."""
@@ -186,8 +185,8 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Returns the chart over the Viewer image and its readout under the cursor."""
         drawn: dict[tuple[int, int], DrawnPlot] = {}
 
-        def read(_metrics: Metrics) -> Outcome[Option[Option[Plot]]]:
-            return self.chart(addon).map(Some)
+        def read(addon: Addon, context: bpy.types.Context) -> Outcome[Option[Option[Plot]]]:
+            return self.chart(addon, context).map(Some)
 
         def painted(shown: Option[Plot], canvas: Canvas) -> None:
             key = canvas.region.as_pointer(), canvas.space.as_pointer()

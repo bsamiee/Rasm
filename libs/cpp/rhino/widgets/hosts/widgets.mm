@@ -23,11 +23,10 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/requirements.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "entries.hpp"
 #include "grips.hpp"
-#include "hosts.h"
-#include "hosts.hpp"
 #include "overlay.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
@@ -44,17 +43,24 @@
 #include "rhino/widgets/interaction/events.hpp"
 #include "rhino/widgets/interaction/holds.hpp"
 #include "rhino/widgets/interaction/pointers.hpp"
+#include "rhino/widgets/lists/display_lists.h"
+#include "rhino/widgets/lists/display_lists.hpp"
 #include "rhino/widgets/lists/evaluations.hpp"
-#include "rhino/widgets/lists/lists.h"
-#include "rhino/widgets/lists/lists.hpp"
 #include "rhino/widgets/lists/motions.hpp"
 #include "rhino/widgets/lists/rows.hpp"
 #include "rhino/widgets/primitives/picking.hpp"
-#include "rhino/widgets/primitives/primitives.hpp"
+#include "rhino/widgets/primitives/shapes.hpp"
 #include "rhino/widgets/text/formats.hpp"
+#include "scenes.h"
+#include "scenes.hpp"
 
+using data::outcomes::all;
 using data::outcomes::borrowed;
+using data::outcomes::build_from;
+using data::outcomes::decode_optional;
 using data::outcomes::each;
+using data::outcomes::present;
+using data::outcomes::require;
 
 namespace rhino::widgets {
 
@@ -375,10 +381,10 @@ public:
                     now);
             };
             const bool retained = enabled && CRhinoObjectGrips::IsCustom(this->m_grips, binding_->grips);
-            const auto authored = retained ? values::all() : values::require(enabled && registry && registry->registered() && access(), values::Rhino_error::declined).and_then(custom);
+            const auto authored = retained ? all<values::Rhino_error>() : require(enabled && registry && registry->registered() && access(), values::Rhino_error::declined).and_then(custom);
             return authored.or_else([&](values::Rhino_error) {
                 Base::EnableGrips(enabled);
-                return values::all();
+                return all<values::Rhino_error>();
             });
         });
     }
@@ -464,7 +470,7 @@ public:
         -> std::expected<ON_UUID, values::Rhino_error> {
         const auto native = attributes.transform([](const ON_3dmObjectAttributes& attrs) { return CRhinoObjectAttributes{attrs}; });
         const ON_UUID id = RhCreateWidget(document, std::make_unique<Defined_widget>(binding, widgets.widget(), widgets.geometry()).release(), native ? &*native : nullptr);
-        return values::present(CRhinoObject::FromId(document.RuntimeSerialNumber(), id), values::Rhino_error::declined).transform([&id](const CRhinoObject& widget) {
+        return present(CRhinoObject::FromId(document.RuntimeSerialNumber(), id), values::Rhino_error::declined).transform([&id](const CRhinoObject& widget) {
             widget.Select(false);
             return id;
         });
@@ -546,7 +552,7 @@ public:
     static auto insert(CRhinoDoc& document, const std::shared_ptr<Object_binding>& binding, const Widgets& widgets, std::optional<const ON_3dmObjectAttributes&> attributes)
         -> std::expected<ON_UUID, values::Rhino_error> {
         auto made = std::make_unique<Defined_phantom_object>(binding, widgets.phantom(), attributes ? *attributes : document.DefaultObjectAttributes());
-        return values::require(document.AddObject(made.get()), values::Rhino_error::declined).transform([&] { return made.release()->ModelObjectId(); });
+        return require(document.AddObject(made.get()), values::Rhino_error::declined).transform([&] { return made.release()->ModelObjectId(); });
     }
 
     auto AddToDocNotification() -> void override { enter_document(); }
@@ -610,21 +616,9 @@ private:
                     const Pointer pointer{.point = viewless(list, now).placements[shown.index].frame.origin, .at = now};
                     return press(shown.list, shown.index, pointer, doc_serial, port);
                 };
-                const auto press = [&](rhino_input_kind kind) -> std::expected<Hold, values::Rhino_error> {
-                    switch (kind) {
-                    case rhino_input_kind_hold:
-                        return start();
-                    case rhino_input_kind_choose:
-                        return widgets::press(shown.list, std::span{&part.input.component, 1U}, doc_serial, now, shown.index);
-                    case rhino_input_kind_passive:
-                    case rhino_input_kind_press:
-                    case rhino_input_kind_enclose:
-                    case rhino_input_kind_carry:
-                        return std::unexpected{values::Rhino_error::declined};
-                    }
-                    return std::unexpected{values::Rhino_error::declined};
-                };
-                return press(part.input.kind)
+                const auto choose = [&] { return press(shown.list, std::span{&part.input.component, 1U}, doc_serial, now, shown.index); };
+                auto pressed = part.input.kind == rhino_input_kind_hold ? start() : part.input.kind == rhino_input_kind_choose ? choose() : std::unexpected{values::Rhino_error::declined};
+                return std::move(pressed)
                     .transform([&](Hold held) {
                         const rhino_range named = part.tooltip.count != 0U ? part.tooltip : rows.singular;
                         const ON_wString prompt = named.count != 0U ? text_of(rows, named) : ON_wString{};
@@ -737,7 +731,7 @@ auto add_object(const State& state, rhino_handle list, const rhino_host& host) -
     const auto insert = phantom ? &Defined_phantom_object::insert : &Defined_widget::insert;
     const rhino_object_host object_host =
         phantom ? rhino_object_host{.associated = nullptr, .attributes = {}, .associated_count = 0U, .document = host.data.phantom, .follows = false, .reserved = {}} : host.data.widget;
-    return values::build_from(
+    return build_from(
         [&](const std::shared_ptr<List>&, CRhinoDoc& document, std::span<const rhino_uuid> associated) {
             return add_host(display, [&](rhino_handle added) {
                 const auto binding = std::make_shared<Object_binding>(Object_binding{
@@ -755,7 +749,7 @@ auto add_object(const State& state, rhino_handle list, const rhino_host& host) -
                 });
                 auto hosted = std::make_unique<Object_host>(binding);
                 const auto stated = object_host.attributes.count == 0U ? std::nullopt : std::optional<const rhino_archive&>{object_host.attributes};
-                return values::decode_optional(stated, [](const rhino_archive& archive) static { return values::archived<ON_3dmObjectAttributes>(archive); })
+                return decode_optional(stated, [](const rhino_archive& archive) static { return values::archived<ON_3dmObjectAttributes>(archive); })
                     .and_then([&](const std::optional<std::unique_ptr<ON_3dmObjectAttributes>>& held) {
                         return insert(document, binding, widgets, held.and_then([](const auto& attributes) { return borrowed<const ON_3dmObjectAttributes>(attributes.get()); }));
                     })

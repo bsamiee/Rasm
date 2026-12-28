@@ -37,7 +37,7 @@ class _Fit(msgspec.Struct, frozen=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def lighting_of(plane: NDArray[numpy.float32], /, *, lamps: Annotated[int, msgspec.Meta(ge=0, le=16)] = 3) -> Outcome[ReferenceLighting]:
+def fitted_lighting(plane: NDArray[numpy.float32], /, *, lamps: Annotated[int, msgspec.Meta(ge=0, le=16)] = 3) -> Outcome[ReferenceLighting]:
     """Finds the even light of a picture, and as many lamps as change it by more than a trace.
 
     A sun or a bare bulb outshines the rest too far to be fitted with it. It becomes a lamp first, with all the light it gives.
@@ -153,4 +153,4 @@ def _shared(shared: NDArray[numpy.float64], held: NDArray[numpy.float64], /) -> 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["lighting_of"]
+__all__ = ["fitted_lighting"]

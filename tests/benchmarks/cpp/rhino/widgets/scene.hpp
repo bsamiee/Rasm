@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -23,14 +24,13 @@
 #include "rhino/errors.h"
 #include "rhino/errors.hpp"
 #include "rhino/geometry.h"
-#include "rhino/geometry.hpp"
 #include "rhino/identities.h"
 #include "rhino/session.h"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/widgets/drawing/styles.hpp"
-#include "rhino/widgets/hosts/hosts.hpp"
-#include "rhino/widgets/lists/lists.h"
-#include "rhino/widgets/lists/lists.hpp"
+#include "rhino/widgets/hosts/scenes.hpp"
+#include "rhino/widgets/lists/display_lists.h"
+#include "rhino/widgets/lists/display_lists.hpp"
 #include "rhino_host/library_session.hpp"
 #include "rhino_host/runtime.hpp"
 
@@ -44,10 +44,6 @@ inline constexpr double default_pickbox_radius = 6.0;
 inline constexpr std::array<std::uint16_t, 9> font_family{u'H', u'e', u'l', u'v', u'e', u't', u'i', u'c', u'a'};
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-enum class Program_kind : std::uint8_t { shared, chained };
-
-enum class Drag_coupling : std::uint8_t { steady, coupled };
 
 struct Display_list {
     std::vector<rhino_part> parts;
@@ -102,10 +98,18 @@ inline auto scalar_point(const ON_3dPoint& point) noexcept -> rhino_place { retu
 
 inline auto sector_of(double inner, double outer, double angle, double sweep) noexcept -> rhino_primitive {
     const ON_Xform rotation = ON_Xform::RotationTransformationFromAngleRadians(angle, ON_3dVector::ZAxis, ON_3dPoint::Origin);
-    const ON_Plane plane{ON_3dPoint::Origin, rotation * ON_3dVector::XAxis, rotation * ON_3dVector::YAxis};
     return {
         .data =
-            {.sector = {.plane = rhino::values::plane_record(plane), .origin = {}, .inner = scalar(inner), .outer = scalar(outer), .from = {}, .to = scalar(sweep), .start_arrow = 0, .end_arrow = 0}},
+            {.sector =
+                    {.xaxis = std::bit_cast<rhino_vector>(rotation * ON_3dVector::XAxis),
+                        .yaxis = std::bit_cast<rhino_vector>(rotation * ON_3dVector::YAxis),
+                        .origin = {},
+                        .inner = scalar(inner),
+                        .outer = scalar(outer),
+                        .from = {},
+                        .to = scalar(sweep),
+                        .start_arrow = 0,
+                        .end_arrow = 0}},
         .hatch_pitch = 0.0,
         .hatch_angle = 0.0,
         .fill = {},
@@ -126,11 +130,10 @@ auto generate_rows(Count count, Make make) -> std::vector<std::invoke_result_t<M
 }
 
 inline auto display_list_of(std::uint32_t count, std::uint32_t components, std::mt19937& engine, std::invocable<std::uint32_t> auto primitive_of) -> Display_list {
-    const auto plane = rhino::values::plane_record(ON_Plane::World_xy);
     std::vector<rhino_part> parts(count);
     std::ranges::for_each(std::views::indices(count), [&](std::uint32_t row) {
         auto& part = parts[row];
-        part.frame = plane;
+        part.xaxis.x = part.yaxis.y = 1.0;
         part.origin = scalar_point(ON_3dPoint{0.0, std::uniform_real_distribution<>{-40.0, 40.0}(engine), std::uniform_real_distribution<>{-20.0, 20.0}(engine)});
         part.shown = part.repeat = scalar(1.0);
         part.input.kind = rhino_input_kind_hold;
@@ -210,12 +213,12 @@ inline auto with_scene_list(benchmark::State& state, const Display_list& fixture
 
 auto display_list_define(benchmark::State& state) -> void;
 
-auto display_list_values_set(benchmark::State& state, Program_kind kind) -> void;
+auto display_list_values_set(benchmark::State& state) -> void;
 
 auto resolve_candidates(benchmark::State& state) -> void;
 
 auto pick(benchmark::State& state) -> void;
 
-auto attract(benchmark::State& state, Drag_coupling coupling) -> void;
+auto attract(benchmark::State& state) -> void;
 
 }

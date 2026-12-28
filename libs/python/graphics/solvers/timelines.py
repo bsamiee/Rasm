@@ -82,7 +82,7 @@ class Timeline(msgspec.Struct, kw_only=True, eq=False):
         simulation = self._simulation
         if first is None or simulation is None:
             return Ok(None)
-        if first == 0 or (first - 1) * self.frame < simulation.earliest:
+        if first <= self._index(simulation.earliest):
             self._simulation = None
             return Ok(None)
         return self._drive(simulation, first, None, None)

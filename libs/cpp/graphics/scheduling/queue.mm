@@ -454,11 +454,11 @@ private:
 
 }
 
-// --- [SCHEDULES] -----------------------------------------------------------------------
+// --- [SCHEDULES]
 
 Schedule::~Schedule() = default;
 
-// --- [OPENING] -------------------------------------------------------------------------
+// --- [OPENING]
 
 auto Queue::open(id<MTL4CommandQueue> queue, const Opening& opening) -> std::expected<std::shared_ptr<Queue>, Failure> {
     const id<MTLDevice> device = queue.device;
@@ -493,7 +493,7 @@ auto Queue::usage() const -> scheduling_usage {
 
 auto Queue::library(const std::string& function) const -> id<MTLLibrary> _Nullable { return state_->pipelines->library(function); }
 
-// --- [PIPELINES] -----------------------------------------------------------------------
+// --- [PIPELINES]
 
 auto Queue::begin(std::span<const Kernel> kernels) const -> void { state_->pipelines->begin(kernels); }
 
@@ -525,14 +525,14 @@ auto Queue::prepare(std::span<const Step> steps, const Submission& submission) c
     return prepare(kernels_of(steps), borrowed(submission.cancelled)).and_then([&] { return demand(steps); }).and_then(tried);
 }
 
-// --- [SUBMISSION] ----------------------------------------------------------------------
+// --- [SUBMISSION]
 
 auto Queue::perform(const std::function<std::expected<void, Failure>(Schedule&)>& record, const Submission& submission) const -> std::expected<void, Failure> {
     Recorder recorder{state_, submission};
     return recorder.finish(contain([&] { return std::invoke(record, recorder); }));
 }
 
-// --- [LENT_COMMANDS] -------------------------------------------------------------------
+// --- [LENT_COMMANDS]
 
 auto Queue::encode(std::span<const Step> steps, scheduling_commands& commands, std::shared_ptr<const void> backing) const -> Lent {
     const auto most = static_cast<double>(scheduling_pace_most.command);

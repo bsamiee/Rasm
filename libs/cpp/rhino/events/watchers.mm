@@ -28,6 +28,7 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/overloaded.hpp"
+#include "data/outcomes/requirements.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
@@ -44,9 +45,12 @@
 #include "rhino/threads.hpp"
 #include "watchers.hpp"
 
+using data::outcomes::all;
 using data::outcomes::borrowed;
+using data::outcomes::build_from;
 using data::outcomes::each;
 using data::outcomes::Overloaded;
+using data::outcomes::require;
 
 namespace rhino::events {
 
@@ -203,7 +207,7 @@ auto contents_event(std::array<std::vector<rhino_uuid>, 3> ids, rhino_contents_e
 
 auto with_texts(const ON_wString& first, const ON_wString& second, std::invocable<const rhino_text&, const rhino_text&> auto make) -> std::optional<Event> {
     const auto held = std::make_shared<values::Text_rows>();
-    const auto made = values::build_from(
+    const auto made = build_from(
         [&](const rhino_text& leading, const rhino_text& trailing) {
             Event event = std::invoke(make, leading, trailing);
             event.held = held;
@@ -534,7 +538,7 @@ private:
     auto attach() -> std::expected<void, values::Rhino_error> final {
         this->Enable(false);
         constexpr Overloaded register_sdk{
-            [](CRhinoEventWatcherEx& sdk) static { return values::require(sdk.Register(), values::Rhino_error::declined); },
+            [](CRhinoEventWatcherEx& sdk) static { return require(sdk.Register(), values::Rhino_error::declined); },
             [](CRhinoEventWatcher& sdk) static -> std::expected<void, values::Rhino_error> {
                 sdk.Register();
                 return {};
@@ -928,7 +932,7 @@ private:
             .and_then([this](Close_listener listener) {
                 auto rollback = boost::scope::make_scope_exit([this] noexcept { values::contain([this] { Enable(false); }); });
                 Enable(true);
-                return values::require(IsEnabled(), values::Rhino_error::declined).transform([&] {
+                return require(IsEnabled(), values::Rhino_error::declined).transform([&] {
                     keep();
                     close_listener_ = std::move(listener);
                     rollback.set_active(false);
@@ -985,7 +989,7 @@ public:
 
     auto EVF(const wchar_t*, void*) -> void* override { return nullptr; }
 
-    auto open() -> std::expected<void, values::Rhino_error> { return attached() ? values::require(find_window().has_value(), values::Rhino_error::missing) : ensure_attached(); }
+    auto open() -> std::expected<void, values::Rhino_error> { return attached() ? require(find_window().has_value(), values::Rhino_error::missing) : ensure_attached(); }
 
 private:
     auto find_window() const -> std::optional<IRhRdkRenderWindow&> {
@@ -994,7 +998,7 @@ private:
     }
 
     auto attach() -> std::expected<void, values::Rhino_error> override {
-        return values::present(find_window(), values::Rhino_error::missing).transform([this](IRhRdkRenderWindow& window) {
+        return data::outcomes::present(find_window(), values::Rhino_error::missing).transform([this](IRhRdkRenderWindow& window) {
             const auto serial = borrowed(window.RenderSession()).transform(&IRhRdkRenderSession::RhinoDocSerialNumber).value_or(CRhinoDoc::NullRuntimeSerialNumber);
             document_.store(origin_of(serial), std::memory_order_release);
             window.RegisterEventWatcher(*this);
@@ -1089,7 +1093,7 @@ Watchers::Watchers(const ON_UUID& product, std::uint32_t first_pool, std::stop_t
 auto Watchers::watch(const rhino_watch& watch, rhino_watch_callbacks callbacks) -> std::expected<rhino_handle, values::Rhino_error> {
     const auto raised = ON_UuidIsNil(std::bit_cast<ON_UUID>(watch.subject)) ? shared_kinds : render_window_kinds;
     const bool answerable = watch.delivery != rhino_event_delivery_posted || (watch.kinds & rhino_event_flags_delete_layer_check) == 0U;
-    return values::all(values::require(watch.kinds != 0U && (watch.kinds & ~raised) == 0U && answerable, values::Rhino_error::invalid),
+    return all(require(watch.kinds != 0U && (watch.kinds & ~raised) == 0U && answerable, values::Rhino_error::invalid),
         values::enumerator_of(watch.delivery),
         values::flag_set_of(watch.headless),
         values::require_main_thread(),
@@ -1119,13 +1123,13 @@ auto Watchers::continue_main_loop() -> std::expected<rhino_handle, values::Rhino
 
 auto Watchers::release(rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error> {
     const bool looping = handle.pool == loops_.serial();
-    return values::all(values::require(looping || handle.pool == watches_.serial(), values::Rhino_error::mismatched), values::require_main_thread()).and_then([&] {
+    return all(require(looping || handle.pool == watches_.serial(), values::Rhino_error::mismatched), values::require_main_thread()).and_then([&] {
         return looping ? loops_.remove(handle) : watches_.remove(handle);
     });
 }
 
 auto on_close_document(std::function<void(CRhinoDoc&)> callback, std::optional<std::uint32_t> document) -> std::expected<Close_listener, values::Rhino_error> {
-    return values::all(values::require_main_thread(), values::require(static_cast<bool>(callback), values::Rhino_error::invalid)).and_then(values::Protected_region::prepare).and_then([&] {
+    return all(values::require_main_thread(), require(static_cast<bool>(callback), values::Rhino_error::invalid)).and_then(values::Protected_region::prepare).and_then([&] {
         return Watcher::shared<Application_watcher>()->observe_close(std::move(callback), document);
     });
 }

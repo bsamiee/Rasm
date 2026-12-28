@@ -154,7 +154,7 @@ Objective-C, Objective-C++, and MSL files sit in the package of their domain bes
 - Packages hold the kernels and MSL headers of their domain, which consumers compile into their own `.metallib` through the `kernels` file set
 - Kernels sit in the package that links every other package they include
 - `graphics/emulation` compiles `.metal` sources as C++ for a processor. Suites and products call its `target_metal_sources`
-- `.metal` files hold one effect family each, in domain folders named for the effect (optics, color, procedural)
+- `.metal` files hold one effect family each, in domain folders named for the effect (camera, color, patterns)
 - One operation has one entry point. Direction, format, radius, pass and variant are function constants, template arguments or fields of its record
 - Pass order belongs to the library that owns the operation and is data a caller encodes or schedules, written by portable C++ beside its record
 
@@ -201,6 +201,16 @@ Functions:
 - Spell each `Name` as the header does, as notes matching no declaration pass silently. Put `Fields` under their tag
 - Read the imported interface before listing `Enumerators`, as a common prefix can disappear on import
 - `Where.Parameters` selects an overloaded C++ declaration by its parameter types
+
+C# also runs `static inline` bodies of a set with `Bodies="true"`, translated by ClangSharp. Write them in the C both compile:
+- Choose between two truths with `&&` and `||`, as `?:` over them tests a number in C# (`(a && b) || (!a && c)`)
+- Give a local array its values where it is declared, and flatten an array of arrays
+- Take a new name in the outer scope for one an inner scope before it used
+- Read a lane of a packed vector by name (`base.w`), as a binding generator sees a record where `[3]` has no meaning
+- Declare a pointer where the address of an element is taken. Name a value before reading one of its members
+- End a function on a result every path reaches, as C# never trusts a `switch` over an enum to be complete
+- Call `__builtin_<name>f`, or `PRECISE(<name>)` in code a shader shares. A new function takes a row under `Function Bodies` in `ClangSharp.targets`
+- Close code over `simd_*` operators behind `#if __STDC_HOSTED__ || defined(__METAL_VERSION__)`
 
 ## [11]-[NAMES]
 

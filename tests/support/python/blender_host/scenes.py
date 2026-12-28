@@ -16,8 +16,8 @@ def use_cycles(
     if device == "GPU":
         _choose_gpu()
     render = scene.render
-    _assign(render, engine="CYCLES")
-    _assign(scene.path_resolve("cycles"), device=device, samples=samples, use_denoising=False)
+    assign(render, engine="CYCLES")
+    assign(scene.path_resolve("cycles"), device=device, samples=samples, use_denoising=False)
     render.resolution_x, render.resolution_y = resolution
     render.resolution_percentage = 100
     render.film_transparent = film_transparent
@@ -36,7 +36,7 @@ def _choose_gpu() -> None:
     cycles.compute_device_type = kind
 
 
-def _assign(struct: object, /, **members: object) -> None:
+def assign(struct: object, /, **members: object) -> None:
     """Set members whose choices Blender registers as it starts, which its stubs leave out."""
     for name, value in members.items():
         setattr(struct, name, value)
@@ -63,8 +63,8 @@ def emission_plane(scene: bpy.types.Scene, /, *, size: float, name: str) -> tupl
 
 def passthrough_sockets(tree: bpy.types.NodeTree, name: str, kind: type[bpy.types.NodeSocket], /) -> None:
     """Give a group one input and one output of the same name and socket type."""
-    _assign(tree.interface.new_socket(name, in_out="INPUT"), socket_type=kind.__name__)
-    _assign(tree.interface.new_socket(name, in_out="OUTPUT"), socket_type=kind.__name__)
+    assign(tree.interface.new_socket(name, in_out="INPUT"), socket_type=kind.__name__)
+    assign(tree.interface.new_socket(name, in_out="OUTPUT"), socket_type=kind.__name__)
 
 
 def add_file_output(scene: bpy.types.Scene, directory: Path, /, *, file_name: str = "composite_####", exposure: float = 0.0) -> bpy.types.CompositorNodeOutputFile:
@@ -98,11 +98,11 @@ def show_scene(scene: bpy.types.Scene, other: bpy.types.Scene, /) -> None:
     assert tree is not None
     passthrough_sockets(tree, "Image", bpy.types.NodeSocketColor)
     source, result = (tree.nodes.new(kind.__name__) for kind in (bpy.types.CompositorNodeRLayers, bpy.types.NodeGroupOutput))
-    _assign(source, scene=other)
+    assign(source, scene=other)
     tree.links.new(source.outputs["Image"], result.inputs["Image"])
     scene.compositor_effects.new(tree.name).node_group = tree
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["add_file_output", "emission_plane", "passthrough_sockets", "show_scene", "use_cycles"]
+__all__ = ["add_file_output", "assign", "emission_plane", "passthrough_sockets", "show_scene", "use_cycles"]

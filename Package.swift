@@ -1,14 +1,18 @@
 // swift-tools-version: 6.4
 import CompilerPluginSupport
+import Foundation
 import PackageDescription
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 let cDialect = "-std=c2y"
-let nativeInclude = "-I\(Context.packageDirectory)/libs/cpp"
+let nativeRoot = "libs/cpp"
+let nativeDirectory = URL(filePath: Context.packageDirectory, directoryHint: .isDirectory).appending(path: nativeRoot, directoryHint: .isDirectory)
+let nativeInclude = "-I\(nativeDirectory.path(percentEncoded: false))"
 let disabledClangWarnings = [
     "align-mismatch", "c++98-compat-pedantic", "c23-extensions", "lifetime-safety-lifetimebound-violation", "missing-designated-field-initializers", "missing-include-dirs",
-    "objc-missing-property-synthesis", "padded", "pre-c11-compat", "pre-c23-compat", "selector-type-mismatch", "shadow-header", "switch-default", "thread-safety-negative"
+    "objc-missing-property-synthesis", "padded", "pre-c11-compat", "pre-c23-compat", "selector-type-mismatch", "shadow-header", "switch-default", "thread-safety-negative",
+    "undefined-func-template"
 ]
 let cSettings: [CSetting] = [.unsafeFlags([cDialect]), .treatAllWarnings(as: .error), .enableWarning("everything")] + disabledClangWarnings.map { .disableWarning($0) }
 let cxxSettings: [CXXSetting] = [.unsafeFlags(["-std=c++2d"]), .treatAllWarnings(as: .error), .enableWarning("everything")] + disabledClangWarnings.map { .disableWarning($0) }
@@ -144,8 +148,28 @@ func library(
         plugins: plugins)
 }
 
-func layout(_ name: String, _ path: String, _ dependencies: [String] = [], exclude: [String], sources: [String], c: [CSetting]? = nil) -> Target {
-    .target(name: name, dependencies: dependencies.map(dependency), path: path, exclude: exclude, sources: sources, publicHeadersPath: ".", cSettings: c, cxxSettings: layoutSettings)
+func layouts() throws -> [Target] {
+    let files = try FileManager.default.subpathsOfDirectory(atPath: nativeDirectory.path(percentEncoded: false)).sorted()
+    let suffix = "/module.modulemap"
+    return try files.filter { $0.hasSuffix(suffix) }.map { map in
+        let folder = String(map.dropLast(suffix.count))
+        let path = "\(nativeRoot)/\(folder)"
+        let declarations = try String(contentsOf: nativeDirectory.appending(path: map), encoding: .utf8)
+        let name = switch declarations.firstMatch(of: /\bmodule\s+(\w+)/) {
+        case .some(let module): String(module.output.1)
+        case nil: fatalError("Missing module in \(map)")
+        }
+        switch name {
+        case "Denoising", "MaterialsLayout", "Meshes": return .systemLibrary(name: name, path: path)
+        default:
+            let dependencies = declarations.matches(of: /\buse\s+(\w+)/).map { Target.Dependency.target(name: String($0.output.1)) }
+            let members = files.filter { $0.hasPrefix("\(folder)/") }.map { String($0.dropFirst(folder.count + 1)) }
+            let excluded = members.filter { $0.contains(/\.(?:cmake|in|jq|json|metal|mm|sh|txt)$/) }
+            let settings = members.contains { $0.contains(/\.[cm]$/) } ? cSettings + [.unsafeFlags([nativeInclude])] : nil
+            return .target(
+                name: name, dependencies: dependencies, path: path, exclude: excluded, publicHeadersPath: ".", cSettings: settings, cxxSettings: layoutSettings, plugins: ["PresetsPlugin"])
+        }
+    }
 }
 
 func suites(of subject: Target, at folder: String? = nil, _ suite: Suite) -> [Target] {
@@ -283,15 +307,15 @@ let exported: [(target: Target, suite: Suite?)] = [
         library(
             "WindowControl", "libs/swift/macos/WindowControl",
             [
-                "AccessibilityControl", "Applications", "Color", "Concurrency", "Containers", "Desktop", "Effects", "Encoding", "Files", "Host", "Imaging", "Interface", "JSONRPC", "Keyboard", "OverlayLayout",
+                "AccessibilityControl", "Applications", "Color", "Concurrency", "Containers", "Desktop", "Effects", "EffectsLayout", "Encoding", "Files", "Host", "Interface", "JSONRPC", "Keyboard",
                 "Pointer", "Privacy", "Processes", "Rendering", "Search", "ShadingLayout", "Trackpad", "WindowServer", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "Clocks",
                 "IdentifiedCollections", "Logging", "MemberwiseInit", "OrderedCollections", "ServiceLifecycle", "Tagged"
-            ], exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin"]),
+            ], swift: resourceSwiftSettings),
         Suite(
             [
-                "Concurrency", "Desktop", "Effects", "Encoding", "Files", "Interface", "Keyboard", "OverlayLayout", "Pointer", "Processes", "Rendering", "Trackpad", "WindowServer", "AsyncAlgorithms", "CasePaths",
+                "Concurrency", "Desktop", "Effects", "EffectsLayout", "Encoding", "Files", "Interface", "Keyboard", "Pointer", "Processes", "Rendering", "ShadingLayout", "Trackpad", "WindowServer", "AsyncAlgorithms", "CasePaths",
                 "CasePathsCore", "IdentifiedCollections", "OrderedCollections", "PropertyBased", "Tagged"
-            ], metal: ["Color", "Desktop", "Effects", "Interface", "OverlayLayout", "Rendering", "WindowServer", "AsyncAlgorithms"])
+            ], metal: ["Color", "Desktop", "Effects", "Interface", "Rendering", "WindowServer", "AsyncAlgorithms"])
     ),
     (
         library(
@@ -313,7 +337,7 @@ let exported: [(target: Target, suite: Suite?)] = [
             [
                 "Concurrency", "Encoding", "Files", "Processes", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "MemberwiseInit", "Metrics", "NIOCore", "NIOFoundationEssentialsCompat", "NIOPosix",
                 "OTelSemanticConventions", "ServiceLifecycle", "Subprocess", "Tracing"
-            ]), ["Concurrency", "Encoding", "Files", "AsyncAlgorithms", "CasePathsCore", "Clocks", "NIOCore", "NIOPosix", "NIOTestUtils", "Subprocess"]
+            ]), ["Concurrency", "Encoding", "Files", "AsyncAlgorithms", "CasePathsCore", "NIOCore", "NIOPosix", "NIOTestUtils", "Subprocess"]
     ),
 
     // --- [SERIALIZATION]
@@ -328,7 +352,7 @@ let exported: [(target: Target, suite: Suite?)] = [
 
     // --- [SYSTEM]
 
-    (library("Concurrency", "libs/swift/system/Concurrency", ["MemberwiseInit", "OrderedCollections"]), ["AsyncAlgorithms", "Clocks", "MemberwiseInit"]),
+    (library("Concurrency", "libs/swift/system/Concurrency", ["MemberwiseInit", "OrderedCollections"]), ["AsyncAlgorithms", "MemberwiseInit"]),
     (
         library("Disks", "libs/swift/system/Disks", ["CDarwin", "Concurrency", "Encoding", "Files", "Processes", "CasePaths", "IdentifiedCollections", "MemberwiseInit"]),
         ["Concurrency", "Files", "Processes"]
@@ -344,7 +368,7 @@ let exported: [(target: Target, suite: Suite?)] = [
     (
         library(
             "Processes", "libs/swift/system/Processes", ["CDarwin", "Concurrency", "Encoding", "Files", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "MemberwiseInit", "Subprocess"],
-            linker: [.linkedLibrary("bsm")]), ["Concurrency", "Encoding", "Files", "CasePathsCore", "Clocks", "Subprocess"]
+            linker: [.linkedLibrary("bsm")]), ["Concurrency", "Encoding", "Files", "CasePathsCore", "Subprocess"]
     ),
 
     // --- [TEST_SUPPORT]
@@ -361,7 +385,7 @@ let exported: [(target: Target, suite: Suite?)] = [
         library(
             "Canvas", "libs/swift/ui/Canvas",
             [
-                "Color", "ColorUI", "Concurrency", "Containers", "Desktop", "Effects", "Host", "Imaging", "Interface", "Pointer", "Rendering", "Algorithms", "CasePaths", "HeapModule", "MemberwiseInit",
+                "Color", "ColorUI", "Desktop", "Effects", "Imaging", "Interface", "Pointer", "Rendering", "ShadingLayout", "Algorithms", "CasePaths", "HeapModule", "MemberwiseInit",
                 "OrderedCollections", "Tagged"
             ], swift: resourceSwiftSettings), Suite(["Effects", "Interface", "Pointer", "Algorithms", "OrderedCollections"], metal: [])
     ), (library("ColorUI", "libs/swift/ui/Color", ["Color"]), nil),
@@ -398,90 +422,7 @@ let exported: [(target: Target, suite: Suite?)] = [
     )
 ]
 
-let layouts: [Target] = [
-    layout(
-        "ChartsLayout", "libs/cpp/graphics/charts", ["SchedulingLayout", "ShadingLayout", "VectorLayout"],
-        exclude: ["cells.metal", "flow.metal", "marks.metal", "series.metal"],
-        sources: ["plans.cpp"]),
-    .systemLibrary(name: "Denoising", path: "libs/cpp/graphics/denoising"),
-    .systemLibrary(name: "Meshes", path: "libs/cpp/geometry/meshes"),
-    layout(
-        "EffectsLayout", "libs/cpp/graphics/effects", ["ChartsLayout", "ImagingLayout", "ReconstructionLayout", "SchedulingLayout", "ShadingLayout", "ViewportLayout"],
-        exclude: [
-            "charts.metal", "environment", "ground/cover.json", "ground/cover.metal", "ground/weather.json", "ground/weather.metal", "imaging", "layers/backgrounds.json", "layers/drawing.metal",
-            "layers/indirect_light.metal", "luminance.metal", "particles/populations.metal", "particles/splats.metal", "particles/sprites.json", "particles/sprites.metal", "sky/air.json", "sky/air.metal", "sky/aurora.metal",
-            "sky/clouds.json", "sky/clouds.metal", "sky/fog.metal", "sky/halos.metal", "sky/lightning.json", "sky/lightning.metal", "sky/picture.metal", "sky/star_field.json", "sky/stars.json",
-            "sky/stars.metal", "transitions/shatter.metal", "transitions/transitions.metal", "volumes/fire.json", "volumes/fire.metal", "volumes/scene.json", "volumes/scene.metal",
-            "water/drops.json", "water/drops.metal", "water/precipitation.json", "water/precipitation.metal", "water/surface.metal"
-        ],
-        sources: [
-            "ground/cover.cpp", "ground/weather.cpp", "layers/drawing.cpp", "layers/indirect_light.cpp", "particles/splats.cpp", "particles/sprites.cpp", "sky/aurora.cpp", "sky/clouds.cpp", "sky/ephemeris.cpp",
-            "sky/lightning.cpp", "sky/picture.cpp", "sky/soundings.cpp", "transitions/scene.cpp", "volumes/scene.cpp", "water/drops.cpp", "water/precipitation.cpp", "water/surface.cpp"
-        ]),
-    layout(
-        "ImagingLayout", "libs/cpp/graphics/imaging", ["SchedulingLayout", "ShadingLayout"],
-        exclude: [
-            "analysis/differences.metal", "analysis/light_rigs.json", "analysis/lighting.metal", "analysis/measurement.metal", "analysis/motion_layers.metal", "analysis/optical_flow.metal",
-            "analysis/overlays.metal", "analysis/pyramids.metal", "analysis/reference_lighting.json", "analysis/reference_lighting.metal", "analysis/scores.metal", "analysis/sorting.metal",
-            "analysis/stripes.metal", "analysis/structure_tensor.metal", "camera/aperture.json", "camera/defocus.json", "camera/defocus.metal", "camera/diffraction.json", "camera/diffraction.metal",
-            "camera/exposure.json", "camera/flares.json", "camera/flares.metal", "camera/glare.json", "camera/glare.metal", "camera/lens.json", "camera/lens.metal", "camera/motion_blur.metal", "camera/sensors.json",
-            "camera/sensors.metal", "camera/vignetting.metal", "color/blue_noise.metal", "color/chroma_subsampling.metal", "color/dither.metal", "color/gain_maps.metal", "color/layers.metal",
-            "color/matching.metal", "color/program.metal", "film/burn.json", "film/burn.metal", "film/damage.json", "film/damage.metal", "film/emulsions.json", "film/emulsions.metal",
-            "film/frame.json", "film/light_leaks.json", "film/light_leaks.metal", "film/stocks.json", "filters/blur.metal", "filters/convolution.metal", "filters/distance_transform.metal",
-            "filters/downsampling.metal", "filters/edges.metal", "filters/guided.metal", "filters/local_tone.metal", "filters/morphology.metal", "filters/neural_network.metal",
-            "filters/repair.metal", "filters/restoration.metal", "masks/foreground.metal", "masks/keying.metal", "masks/selection.metal", "masks/sky_segmentation.metal", "painting/brush.metal",
-            "painting/glyphs.json", "painting/glyphs.metal", "painting/hatching.metal", "painting/kuwahara.json", "painting/kuwahara.metal", "painting/mosaics.json", "painting/mosaics.metal",
-            "painting/paint.json", "painting/paint.metal", "painting/stippling.json", "painting/stippling.metal", "patterns/density.metal", "patterns/noise.metal", "patterns/ornament.metal",
-            "patterns/ramps.metal", "patterns/shapes.metal", "presentation.metal", "print/copying.json", "print/copying.metal", "print/halftones.json", "print/halftones.metal", "print/inks.json",
-            "print/inks.metal", "print/paper.json", "print/paper.metal", "print/processes.json", "print/processes.metal", "print/proof.json", "print/tearing.json", "relief/erosion.metal",
-            "relief/heights.metal", "relief/outlines.metal", "relief/regions.metal", "relief/sky_view.metal", "relief/transport.metal", "relighting.metal", "video/codecs.json", "video/codecs.metal",
-            "video/displays.json", "video/displays.metal", "video/glitch.metal", "video/signals.json", "video/signals.metal", "warping/pixel_sort.metal", "warping/resampling.metal",
-            "warping/strokes.metal"
-        ],
-        sources: [
-            "pixel_format.m", "analysis/differences.cpp", "analysis/lighting.cpp", "analysis/measurement.cpp", "analysis/motion_layers.cpp", "analysis/optical_flow.cpp", "analysis/sorting.cpp",
-            "analysis/stripes.cpp", "analysis/structure_tensor.cpp", "camera/defocus.cpp", "camera/diffraction.cpp", "camera/flares.cpp", "camera/glare.cpp", "camera/motion_blur.cpp",
-            "camera/sensors.cpp", "color/blue_noise.cpp", "color/dither.cpp", "color/grading.cpp", "color/layers.cpp", "color/matching.cpp", "film/burn.cpp", "film/photograph.cpp", "filters/blur.cpp",
-            "filters/convolution.cpp", "filters/distance_transform.cpp", "filters/edges.cpp", "filters/guided.cpp", "filters/local_tone.cpp", "filters/morphology.cpp", "filters/neural_network.cpp",
-            "filters/repair.cpp", "filters/restoration.cpp", "masks/foreground.cpp", "masks/selection.cpp", "masks/sky_segmentation.cpp", "painting/glyphs.cpp", "painting/hatching.cpp",
-            "painting/kuwahara.cpp", "painting/mosaics.cpp", "painting/paint.cpp", "painting/stippling.cpp", "patterns/fields.cpp", "patterns/density.cpp", "patterns/ornament.cpp", "print/copying.cpp", "print/paper.cpp", "print/proof.cpp",
-            "relief/erosion.cpp", "relief/measurement.cpp", "relief/padding.cpp", "relighting.cpp", "video/codecs.cpp", "video/glitch.cpp", "video/playback.cpp", "warping/meshes.cpp",
-            "warping/pixel_sort.cpp", "warping/resampling.cpp", "warping/strokes.cpp"
-        ], c: cSettings + [.unsafeFlags([nativeInclude])]),
-    .systemLibrary(name: "MaterialsLayout", path: "libs/cpp/graphics/materials"),
-    layout(
-        "ReconstructionLayout", "libs/cpp/graphics/reconstruction", ["SchedulingLayout", "ShadingLayout"],
-        exclude: ["frames.mm", "history.metal"],
-        sources: ["history.cpp"]),
-    layout(
-        "SchedulingLayout", "libs/cpp/graphics/scheduling", ["ShadingLayout"],
-        exclude: ["ordering.metal"],
-        sources: ["clock.m", "ordering.cpp", "pace.cpp"], c: cSettings + [.unsafeFlags([nativeInclude])]),
-    layout(
-        "ShadingLayout", "libs/cpp/graphics/shading",
-        exclude: [
-            "climate.json", "fields/ornament.json", "fields/paper.json", "fields/preparation.metal", "fields/section.json", "fields/symmetry.json", "weather.json"
-        ],
-        sources: ["color/spectra.cpp", "fields/lowering.cpp", "fields/ornament.cpp", "fields/paths.cpp"]),
-    layout(
-        "SimulationLayout", "libs/cpp/graphics/simulation", ["EffectsLayout", "SchedulingLayout", "ShadingLayout"],
-        exclude: [
-            "cells.metal", "fluids", "growth/reaction.metal", "growth/reaction.mm", "library.mm", "particles/forces.json", "particles/look.json", "particles/neighbors.metal",
-            "particles/sources.json", "particles/system.metal", "particles/system.mm", "potentials", "water/ocean.metal", "water/ocean.mm", "waves.metal", "waves.mm", "world.mm"
-        ],
-        sources: ["followed_rows.cpp", "growth/reaction.cpp", "particles/look.cpp", "particles/neighbors.cpp", "particles/solver.cpp", "water/ocean.cpp", "waves.cpp"]),
-    layout(
-        "VectorLayout", "libs/cpp/graphics/vector", ["SchedulingLayout", "ShadingLayout"],
-        exclude: [
-            "chains.metal", "compositing.metal", "contours.metal", "glyphs.metal", "hands.json", "media.json", "media.metal", "nearest.metal", "paints.metal", "picture.mm", "ribbons.metal",
-            "tiles.metal"
-        ],
-        sources: ["areas.cpp", "contours.cpp", "drawings.cpp", "fitting.cpp", "glyphs.cpp", "paths.cpp", "windows.cpp"]),
-    layout(
-        "ViewportLayout", "libs/cpp/graphics/viewport", ["ImagingLayout", "SchedulingLayout", "ShadingLayout", "VectorLayout"],
-        exclude: ["lines.metal", "marks.metal", "measures.metal", "model.metal", "terrain.metal", "textures.metal", "tones.metal", "visibility.metal"],
-        sources: ["lines.cpp", "model.cpp", "surfaces.cpp", "terrain.cpp"])
-]
+let nativeTargets = try layouts()
 
 let plugins: [Target] = [
     .plugin(name: "InterfaceDigestPlugin", capability: .buildTool(), path: "libs/swift/system/InterfaceDigestPlugin"),
@@ -513,7 +454,7 @@ let internalTargets: [Target] = [
             .unsafeFlags(
                 ["-Xlinker", "-F/System/Library/PrivateFrameworks"]
                     + ["SkyLight", "TCC", "MultitouchSupport", "WindowManagement", "DisplayServices", "CoreBrightness"].flatMap { ["-Xlinker", "-weak_framework", "-Xlinker", $0] })
-        ]), .systemLibrary(name: "OverlayLayout", path: "libs/swift/macos/OverlayLayout"),
+        ]),
 
     // --- [TEST_SUPPORT]
 
@@ -522,7 +463,7 @@ let internalTargets: [Target] = [
 
 let package = Package(
     name: "Rasm", defaultLocalization: "en", platforms: [.macOS(.v27)],
-    products: (exported.map(\.target) + layouts).map { .library(name: $0.name, targets: [$0.name]) } + plugins.map { .plugin(name: $0.name, targets: [$0.name]) },
+    products: (exported.map(\.target) + nativeTargets).map { .library(name: $0.name, targets: [$0.name]) } + plugins.map { .plugin(name: $0.name, targets: [$0.name]) },
     dependencies: catalog.map(\.dependency),
-    targets: exported.map(\.target) + layouts + plugins + internalTargets + suites(of: testSupport, at: "tests/support/swift/TestSupportTests", Suite([], metal: []))
+    targets: exported.map(\.target) + nativeTargets + plugins + internalTargets + suites(of: testSupport, at: "tests/support/swift/TestSupportTests", Suite([], metal: []))
         + exported.flatMap { module in module.suite.map { suites(of: module.target, $0) } ?? [] }, cLanguageStandard: .c2x, cxxLanguageStandard: .cxx2b)

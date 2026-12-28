@@ -15,6 +15,7 @@
 #include "data/outcomes/borrowed.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
+#include "graphics/shading/kernel.h"
 
 namespace graphics::imaging {
 
@@ -71,12 +72,11 @@ auto shaped(const imaging_neural_layer& layer, std::uint32_t before, std::uint32
 }
 
 auto gridded(const imaging_neural_grade& grade, std::uint32_t slices, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
-    constexpr auto widest = 16384.0;
     return every(supplies(request, imaging_neural_role_picture, "picture"),
         within("layers.targets", slices, std::max(4U, (slices + 1U) / 2U * 2U), neural_pictures),
-        within("grade.across", grade.across, 1.0, widest),
-        within("grade.down", grade.down, 1.0, widest),
-        within("grade.range", std::abs(double{grade.range.y} - grade.range.x), least_normal, greatest_finite),
+        within("grade.across", grade.across, 1.0, grid_longest_side),
+        within("grade.down", grade.down, 1.0, grid_longest_side),
+        within("grade.range", std::abs(double{grade.range.y} - double{grade.range.x}), least_normal, greatest_finite),
         within("grade.stops.x", grade.stops.x, -greatest_finite, greatest_finite),
         within("grade.stops.y", grade.stops.y, -greatest_finite, greatest_finite),
         within("grade.strength", grade.strength, 0.0, 1.0));
@@ -104,7 +104,8 @@ auto carried(const imaging_neural_network& network, const scheduling_request& re
 // --- [LAYERS]
 
 auto kept_weights(Plan& plan, const imaging_neural_pass& pass, std::span<const float> weights, std::uint32_t role) -> Resource {
-    const auto content = scheduling::buffer(std::uint64_t{neural_stored_count(pass)} * neural_weight_size);
+    const auto numbers = (neural_row_weights(pass) + pass.layer.hidden + 1U) * pass.layer.width;
+    const auto content = scheduling::buffer(std::uint64_t{numbers} * neural_weight_size);
     return plan.prepared(role, content, [&](Plan& made) {
         const auto stored = made.result(role, content);
         made.update(
@@ -139,7 +140,9 @@ auto planned(const imaging_neural_network& network, const scheduling_request& re
         const auto made = std::views::indices(layer.targets) | std::views::transform([&](std::uint32_t target) {
             return !last ? plan.scratch(content) : grade ? cells : plan.result(imaging_neural_role_target + target, any);
         }) | std::ranges::to<std::vector>();
-        std::vector arguments{storage(1U, kept_weights(plan, pass, own, imaging_neural_role_weights + index)), memory(0U, neural_scratch_bytes(pass))};
+        std::vector arguments{
+            storage(1U, kept_weights(plan, pass, own, imaging_neural_role_weights + index)), memory(0U, std::uint64_t{pass.inputs + pass.layer.width} * neural_rows * neural_weight_size)
+        };
         arguments.append_range(std::views::indices(layer.targets) | std::views::transform([&](std::uint32_t target) {
             auto written = texture(target, made[target], scheduling_access_written);
             written.plane = last && grade ? target + 1U : 0U;
@@ -168,11 +171,10 @@ auto planned(const imaging_neural_network& network, const scheduling_request& re
 
 }
 
-}
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [INTERFACE]
 
 extern "C" auto imaging_neural_plan(const imaging_neural_network* network, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated(
-        [&] { return graphics::imaging::carried(*network, *request).transform([&] { return graphics::imaging::planned(*network, *request); }); }, storage, size, refusal);
+    return scheduling::stated([&] { return carried(*network, *request).transform([&] { return planned(*network, *request); }); }, storage, size, refusal);
+}
+
 }

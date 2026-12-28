@@ -73,12 +73,12 @@ struct Block_rise {
     };
     const auto summed = fold_footprint(Footprint(shading::sample_position(pixel) * ratio, ratio), extent, metal::float2x4(0.0F), [&](const uint2 at, const float share, const metal::float2x4 held) {
         const float4 slope = measured ? rising(at) : stated(at);
-        const float3 spread = read_or(spreads, at, float4(0.0F)).xyz + slope.xyx * slope.xyy;
+        const float3 spread = read_or(spreads, at, float4(0.0F)).xyz + slope.xxy * slope.xyy;
         return held + share * slope.w * metal::float2x4(float4(slope.xyz, 1.0F), float4(spread, 0.0F));
     });
     const float covered = summed[0].w;
     const float2 mean = safe_div(summed[0].xy, float2(covered));
-    const float3 variance = metal::max(safe_div(summed[1].xyz, float3(covered)) - mean.xyx * mean.xyy, float3(0.0F, 0.0F, -INFINITY));
+    const float3 variance = metal::max(safe_div(summed[1].xyz, float3(covered)) - mean.xxy * mean.xyy, float3(0.0F, -INFINITY, 0.0F));
     output.write(float4(slope_normal(mean), metal::saturate(covered)), pixel);
     write_bound(moments, float4(variance, 1.0F), pixel);
 }

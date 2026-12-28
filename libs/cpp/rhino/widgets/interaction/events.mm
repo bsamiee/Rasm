@@ -26,9 +26,9 @@
 #include "rhino/geometry.hpp"
 #include "rhino/identities.h"
 #include "rhino/widgets/drawing/styles.hpp"
-#include "rhino/widgets/hosts/hosts.hpp"
-#include "rhino/widgets/lists/lists.h"
-#include "rhino/widgets/lists/lists.hpp"
+#include "rhino/widgets/hosts/scenes.hpp"
+#include "rhino/widgets/lists/display_lists.h"
+#include "rhino/widgets/lists/display_lists.hpp"
 #include "rhino/widgets/lists/rows.hpp"
 
 using data::outcomes::borrowed;
@@ -124,15 +124,13 @@ auto held_for(const List& list, const Event& event, std::optional<const rhino_di
     __builtin_verbose_trap("interaction", "unknown display event");
 }
 
-auto encode(const List& list, const Event& event, std::optional<const Edit_sample&> sample, std::span<double> resolved = {}, std::optional<double&> scrubbed = {}) -> rhino_display_event {
+auto encode(const List& list, const Event& event, std::optional<const Edit_sample&> sample, std::span<double> resolved = {}) -> rhino_display_event {
     const auto contact = borrowed(event.contact ? &*event.contact : sample && sample->contact ? &*sample->contact : nullptr);
     const std::span<const std::uint32_t> columns = sample ? std::span{sample->components} : std::span<const std::uint32_t>{};
     const auto viewport = !ON_UuidIsNil(event.viewport) || !contact ? std::bit_cast<rhino_uuid>(event.viewport) : contact->sampled.viewport;
     return {
         .values = sample ? sample->values.data() : nullptr,
-        .text = {.units = event.text.data(), .count = event.text.size()},
         .replacement = event.replacement ? &*event.replacement : nullptr,
-        .value_count = sample ? sample->values.size() : 0U,
         .xform = std::bit_cast<rhino_xform>(event.xform),
         .point = std::bit_cast<rhino_point>(event.point),
         .object = event.object,
@@ -142,11 +140,9 @@ auto encode(const List& list, const Event& event, std::optional<const Edit_sampl
         .held = held_for(list, event, contact).value_or(columns.size() == 1U ? columns.front() : no_part),
         .parts = columns.data(),
         .part_count = columns.size(),
-        .scrubbed = scrubbed ? &*scrubbed : nullptr,
         .viewport = viewport,
         .grip_replacement = event.grip_replacement ? &*event.grip_replacement : nullptr,
         .definition = event.definition.value_or(contact ? contact->definition : list.defined),
-        .requested = sample ? sample->requested.data() : nullptr,
         .resolved = resolved.data(),
         .contact = contact ? &*contact : nullptr
     };
@@ -165,7 +161,7 @@ auto scrub(const List& list, std::uint32_t part, double initial, const ON_2dVect
     double value = initial;
     auto event = Event::in(rhino_display_event_kind_scrub, viewport, ON_3dPoint{initial, delta * axis, std::fabs(ON_WedgeProduct(delta, axis))}, {}, part);
     event.contact = contact;
-    return list.registration.ask(encode(list, event, {}, {}, value)).and_then([&value] { return values::valid(value); });
+    return list.registration.ask(encode(list, event, {}, std::span{&value, 1UZ})).and_then([&value] { return values::valid(value); });
 }
 
 // --- [LOWERING]

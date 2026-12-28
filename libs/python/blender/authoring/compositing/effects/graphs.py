@@ -14,12 +14,13 @@ import PyOpenColorIO
 
 from rasm.compositing.color import transforms
 from rasm.compositing.color.transforms import associated_color, converted_color, pointwise_color
-from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Entry, Mix, ResultOverBase
+from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Entry, Mix, ResultOverBase, stated
 from rasm.compositing.operations.blending import mixed_back
 from rasm.compositing.operations.coordinates import FrameSpace, PixelGrid, uv_mapped
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.rna.values import length_scale, Value
+from rasm.nodes.expressions.simplification import substituted
 from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, set_alpha, vector_math
 from rasm.nodes.groups.definitions import group_input, NodeGroup
 from rasm.nodes.interfaces.controls import controls, item_key, replace_controls
@@ -31,8 +32,7 @@ from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.render.compositor_effects import COLOR_INPUT, COLOR_RESULT
 from rasm.render.files.nodes import output_ports, OutputPorts, render_layer, render_layers
-from rasm.render.resolution.overscan import base_framing, render_rasters, stated_rasters
-from rasm.render.resolution.regions import Framing
+from rasm.render.resolution.framing import base_framing, Framing, render_rasters, stated_rasters
 from rasm.render.view_layers.passes import enable_passes, PassRequest
 from rasm.render.view_layers.selection import rendered_layers
 
@@ -60,7 +60,7 @@ class CameraFrame(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def values(self) -> dict[Identifier, Value]:
         """Values of the hidden inputs by key."""
-        return {key: socket.default_value for key, part in controls(self, FRAME) for socket in part.socket.to_list()}
+        return {key: socket.default_value for key, part in controls(self, FRAME) for socket in (part.socket,) if socket is not None}
 
     @classmethod
     def of(cls, scene: bpy.types.Scene, namespace: str, /) -> Outcome[Self]:
@@ -78,7 +78,7 @@ class CameraFrame(msgspec.Struct, frozen=True, kw_only=True):
 
     def window(self, spec: OpenImageIO.ImageSpec, /) -> tuple[Rectangle, tuple[float, float]]:
         """Returns the rectangle a captured image covers in the camera frame, and the size of that frame, over its greater side."""
-        aspect, scale = float(self.aspect), float(self.scale)
+        aspect, scale = stated(self.aspect), stated(self.scale)
         greater = max(spec.full_width * aspect, spec.full_height) * scale
         margin = (1.0 - scale) / 2.0
         return (
@@ -93,7 +93,7 @@ class CameraFrame(msgspec.Struct, frozen=True, kw_only=True):
 
 
 FRAME_SOCKETS: Final = tuple(
-    msgspec.structs.replace(socket, key=key, name=bpy.path.display_name(key), hide_in_modifier=True) for key, part in controls(CameraFrame(), FRAME) for socket in part.socket.to_list()
+    msgspec.structs.replace(socket, key=key, name=bpy.path.display_name(key), hide_in_modifier=True) for key, part in controls(CameraFrame(), FRAME) for socket in (part.socket,) if socket is not None
 )
 FRAME_INPUTS: Final = replace_controls(CameraFrame(), {socket.key: group_input(socket) for socket in FRAME_SOCKETS}, FRAME)
 
@@ -236,7 +236,7 @@ def _built[R: CompositorRecord](effect: CompositorEffect[R], entry: Entry[R], co
 
     def output(key: Identifier, expression: Expr, alpha: Expr, *, association: Identifier) -> Outcome[Expr]:
         converted = Ok(expression) if space is None else matrix(key, space, linear, expression)
-        return converted.map(lambda term: associated_color(association, term, alpha["Alpha"])) if straight else converted
+        return converted.map(lambda term: associated_color(association, term, alpha["Alpha"], black=substituted(term, source, (0.0, 0.0, 0.0, 0.0), "black"))) if straight else converted
 
     def mixing(held: Entry[R], graphed: Expr | ResultOverBase) -> Outcome[Expr]:
         match graphed:

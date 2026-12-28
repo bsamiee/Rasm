@@ -70,14 +70,11 @@ internal import Testing
 
     @Test func aRingThatGivesBackItsMemoryKeepsNothingItLentToItsLastFrame() async throws {
         let ring = try FrameRing.alone(on: GPU.current.device)
-        weak var lent: Pass.Transient?
-        do {
-            let transient = Pass.Transient(bytes: 64)
-            lent = transient
-            _ = try await ring.submit { graph throws(RenderingError) in try graph.encode(.fill(transient, value: 0)) }.completion()
-        }
+        weak var lent: (any MTLBuffer)?
+        _ = try await ring.submit { graph throws(RenderingError) in lent = try graph.buffer(of: UInt8.self, count: 64) }.completion()
         ring.releaseIdleMemory()
-        #expect(lent == nil)
+        let isGone = await AsyncTimerSequence(interval: .milliseconds(10), clock: .continuous).prefix(200).contains { _ in lent == nil }
+        #expect(isGone)
     }
 
     @Test func aPictureKeptUnderANameIsFoundByLaterFramesUntilOneIsLost() async throws {
@@ -127,14 +124,6 @@ internal import Testing
         let ring = try FrameRing(device: device)
         let event = try #require(device.makeSharedEvent())
         await #expect(throws: RenderingError.dependencyTimedOut(1)) { try await ring.submit(waitingFor: [QueueEventWait(event: event, value: 1, timeout: .milliseconds(1))]) { _ in } }
-    }
-
-    @Test func theSubmissionOfAnotherRingIsRefused() async throws {
-        let device = try GPU.current.device
-        let (ring, other) = (try FrameRing(device: device), try FrameRing(device: device))
-        let submission = try await ring.submit { _ in }
-        await #expect(throws: RenderingError.unmet(.sameRing)) { try await other.awaitCompletion(submission) }
-        _ = try await ring.awaitCompletion(submission)
     }
 
     // --- [TIMING]

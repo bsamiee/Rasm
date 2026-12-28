@@ -7,22 +7,14 @@
 #include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
-#include "marks.h"
 #include "textures.h"
 #include "view.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-namespace viewport {
+namespace {
 
-static inline auto holds_normals(const viewport_texture_map map) -> bool { return map == viewport_texture_map_normal || map == viewport_texture_map_signed_normal; }
-
-static inline auto leading_shares(const float3 weight) -> float3 {
-    const float3 kept = metal::select(float3(0.0F), weight, weight > 1e-3F * metal::max3(weight.x, weight.y, weight.z));
-    return kept / metal::dot(kept, float3(1.0F));
-}
-
-static inline auto facing_plane(const float3 normal, const uint axis) -> metal::float3x3 {
+inline auto facing_plane(const float3 normal, const uint axis) -> metal::float3x3 {
     const auto along = [](const uint at) { return float3(uint3(0U, 1U, 2U) == at); };
     const float side = normal[axis] < 0.0F ? -1.0F : 1.0F;
     const float3 right = axis == 0U ? -side * along(2U) : axis == 1U ? along(0U) : side * along(0U);
@@ -65,21 +57,21 @@ static inline auto facing_plane(const float3 normal, const uint axis) -> metal::
     constexpr metal::sampler tiled(metal::coord::normalized, metal::address::repeat, metal::filter::linear, metal::mip_filter::linear, metal::max_anisotropy(most_taps));
     const uint2 pixel = grid_position();
     const viewport_texture texture = settings;
-    const viewport::View view = viewport::View::from(texture.camera);
-    const viewport::Surface surface = given.surfaces(texture.camera).at(pixel, view);
-    const bool raised = viewport::holds_normals(texture.map);
+    const viewport::Surfaces<viewport::View> surfaces = given.surfaces(texture.camera);
+    const viewport::Surface surface = surfaces.at(pixel);
+    const bool raised = texture.map == viewport_texture_map_normal || texture.map == viewport_texture_map_signed_normal;
     const bool chosen = texture.material == viewport_every_surface || texture.material == surface.identity.material;
     const float4 lower = read_or(under, pixel, float4(0.0F));
     const auto laid = [&] {
         const metal::float3x3 frame(float3(texture.frame.across), float3(texture.frame.up), texture.frame.normal());
         const float3 point = surface.position * frame / texture.tile;
-        const float3 across = surface.across * frame / texture.tile;
-        const float3 down = surface.down * frame / texture.tile;
+        const metal::float2x3 steps = surfaces.view.steps(surface);
+        const float3 across = steps[0] * frame / texture.tile;
+        const float3 down = steps[1] * frame / texture.tile;
         const float3 normal = surface.normal * frame;
-        const float3 weight = viewport::leading_shares(metal::powr(metal::max(metal::abs(normal), 1e-5F), float3(texture.sharpness)));
         const float4 mean = levels.sample(tiled, float2(0.5F), metal::level(float(levels.get_num_mip_levels() - 1U)));
         const auto facing = [&](const uint axis) {
-            const metal::float3x3 plane = viewport::facing_plane(normal, axis);
+            const metal::float3x3 plane = facing_plane(normal, axis);
             const auto on_plane = [&](const float3 way) { return (way * plane).xy; };
             const float2 place = on_plane(point);
             const viewport_texture_start start = starts[2U * axis + uint(normal[axis] < 0.0F)];
@@ -103,12 +95,45 @@ static inline auto facing_plane(const float3 normal, const uint axis) -> metal::
             };
             const float4 mixed = plain ? copied(float4(0.0F), float2(0.0F)) : metal::is_null_texture(table) ? stochastic_tiling(place, ahead, texture.blend, seed, mean, copied) : recolored();
             const float3 detail = plane * float3(mixed.xy, 0.0F);
-            return weight[axis] * (raised ? float4(detail + normal * (mixed.z - metal::dot(normal, detail)), mixed.a) : float4(metal::max(mixed.rgb, 0.0F), metal::saturate(mixed.a)));
+            return raised ? float4(detail + normal * (mixed.z - metal::dot(normal, detail)), mixed.a) : float4(metal::max(mixed.rgb, 0.0F), metal::saturate(mixed.a));
         };
-        const auto summed = [&](const auto... axis) { return (... + (weight[axis] > 0.0F ? facing(axis) : float4(0.0F))); };
-        const float4 mixed = summed(0U, 1U, 2U);
+        const float4 mixed = viewport::facing_planes(normal, texture.sharpness, facing);
         return raised ? float4(safe_normalize(surface.normal + frame * (texture.relief * mixed.xyz)), 1.0F) : source_over(lower, mixed);
     };
     const float4 kept = raised ? float4(surface.normal, 1.0F) : lower;
     output.write(surface.coverage > 0.0F ? (chosen ? laid() : kept) : float4(0.0F), pixel);
+}
+
+[[kernel]] void viewport_boarded(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    const viewport::Surface_textures given,
+    const metal::texture2d<float> picture [[texture(5)]],
+    const metal::texture2d<float, metal::access::read> scene [[texture(6)]],
+    const metal::texture2d<float, metal::access::read> nearest [[texture(7)]],
+    const constant viewport_board& settings [[buffer(0)]]) {
+    const uint2 pixel = grid_position();
+    const viewport_board board = settings;
+    const viewport::Surfaces<viewport::View> surfaces = given.surfaces(board.camera);
+    const thread viewport::View& view = surfaces.view;
+    const float2 here = shading::sample_position(pixel);
+    const float2 size(board.size);
+    const auto point = [&](const float2 at) {
+        const Ray ray = view.ray(at);
+        return ray.origin + board.plane.hit(ray) * ray.direction;
+    };
+    const float4 behind = read_or(scene, pixel, float4(0.0F));
+    const float3 middle = point(here);
+    const float2 at = board.plane.place(middle);
+    const metal::float2x2 steps(board.plane.place(point(here + float2(1.0F, 0.0F))) - at, board.plane.place(point(here + float2(0.0F, 1.0F))) - at);
+    const float2 inside = metal::saturate(metal::min(at, size - at) / metal::max(metal::abs(steps[0]) + metal::abs(steps[1]), FLT_MIN) + 0.5F);
+    const auto shown = [&] {
+        const float2 texels = float2(texture_extent(picture)) / size * float2(1.0F, -1.0F);
+        const float surface = metal::is_null_texture(nearest) ? surfaces.distance(int2(pixel)) : nearest.read(pixel).r;
+        const float seen = view.distance(middle) * (1.0F - board.bias) <= surface ? 1.0F : board.hidden;
+        const float side = metal::dot(board.plane.normal(), view.ray(here).direction) < 0.0F ? 1.0F : board.back;
+        const float share = board.opacity * seen * side * inside.x * inside.y;
+        const float4 color = anisotropic(picture, (at - float2(0.0F, size.y)) * texels, metal::float2x2(steps[0] * texels, steps[1] * texels), metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp);
+        return source_over(behind, share * color);
+    };
+    const bool met = present(middle) && view.distance(middle) > 0.0F && metal::all(inside > 0.0F);
+    output.write(met ? shown() : behind, pixel);
 }

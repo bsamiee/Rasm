@@ -4,7 +4,7 @@
         "reference": "Honed Travertine Large Format Wall Cladding, Cream_12119_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_units", "base": "wall_tile", "size": [0.5, 0.833], "joint": [0.001, 0.001], "depth": 0.002, "cell": "running", "cut": [1.6, 1.6, 1.6] },
+            { "stage": "material_units", "base": "wall_tile", "size": [0.5, 0.833], "joint": [0.001, 0.001], "depth": 0.002, "bond": "running", "cut": [1.6, 1.6, 1.6] },
             {
                 "stage": "material_rock",
                 "base": "travertine_classico",
@@ -20,8 +20,7 @@
                                 ]
                             },
                             "clustering": { "reach": [0.14, 0.14, 0.14] }
-                        },
-                        "outline": { "amplitude": 0.00025, "wavelength": 0.004 }
+                        }
                     }
                 }
             },
@@ -80,8 +79,7 @@
                                 ]
                             },
                             "clustering": { "reach": [0.14, 0.14, 0.14] }
-                        },
-                        "outline": { "amplitude": 0.00025, "wavelength": 0.004 }
+                        }
                     }
                 }
             },
@@ -93,7 +91,7 @@
         "reference": "Vein Cut Travertine Stone Facade_13028_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_units", "base": "wall_tile", "size": [1.25, 1.12], "joint": [0.002, 0.002], "depth": 0.003, "cell": "running", "cut": [1.6, 1.6, 1.6], "tolerance": { "thickness": 0.0008 } },
+            { "stage": "material_units", "base": "wall_tile", "size": [1.25, 1.12], "joint": [0.002, 0.002], "depth": 0.003, "bond": "running", "cut": [1.6, 1.6, 1.6], "tolerance": { "thickness": 0.0008 } },
             {
                 "stage": "material_rock",
                 "base": "travertine_classico",
@@ -107,8 +105,7 @@
                                 ]
                             },
                             "clustering": { "reach": [0.18, 0.18, 0.18] }
-                        },
-                        "outline": { "amplitude": 0.00032, "wavelength": 0.005 }
+                        }
                     }
                 }
             },
@@ -120,7 +117,7 @@
         "reference": "Large Travertine Stone Tile Sidewalk_12395_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_units", "base": "wall_tile", "size": [0.62, 0.41], "joint": [0.005, 0.005], "depth": 0.006, "cell": "running", "cut": [1.6, 1.6, 1.6], "turns": 2, "edge": { "base": "eased", "chips": { "share": 0.3, "size": 0.012, "slope": 0.3, "halvings": 2 } } },
+            { "stage": "material_units", "base": "wall_tile", "size": [0.62, 0.41], "joint": [0.005, 0.005], "depth": 0.006, "bond": "running", "cut": [1.6, 1.6, 1.6], "turns": 2, "edge": { "base": "eased", "chips": { "share": 0.3, "size": 0.012, "slope": 0.3, "halvings": 2 } } },
             {
                 "stage": "material_rock",
                 "base": "travertine_classico",
@@ -137,8 +134,7 @@
                                 ]
                             },
                             "clustering": { "reach": [0.3, 0.3, 0.3] }
-                        },
-                        "outline": { "amplitude": 0.00053, "wavelength": 0.0084 }
+                        }
                     }
                 }
             },

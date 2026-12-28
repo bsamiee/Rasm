@@ -1,24 +1,23 @@
 """Images drawn off screen, from a drawing or from a 3D View."""
 
-from collections import OrderedDict
 from collections.abc import Callable, Generator
-from contextlib import closing, contextmanager, ExitStack
+from contextlib import contextmanager, ExitStack
 from functools import partial
 from typing import Final, Literal, TypedDict, Unpack
 
 import bpy
 from expression import NOTHING, Ok
-from expression.collections import seq
 import gpu
 from mathutils import Matrix
 import msgspec
 import numpy
 from numpy.typing import NDArray
 
+from rasm.addons.addon import Addon
 from rasm.addons.drawing.canvas import Canvas
 from rasm.addons.drawing.framebuffer import depth_tested, pixel_projection, read_pixels
 from rasm.addons.drawing.textures import ensure_gpu
-from rasm.addons.lifecycle.resources import Resource
+from rasm.addons.lifecycle.resources import bounded_cache
 from rasm.addons.rectangles import Rect
 from rasm.addons.screens.areas import EditorArea
 from rasm.addons.theme import CLEAR
@@ -29,7 +28,10 @@ from rasm.records.faults import Outcome, typed
 
 
 class ViewportOptions(TypedDict, total=False):
-    """What a 3D View renders. Left out, the camera, scene and view layer are the ones it shows, with its background, without overlays, in linear light."""
+    """What a 3D View renders. Left out, the camera, scene and view layer are the ones it shows, with its background, without overlays, in linear light.
+
+    A view layer brings its scene, and a scene no window shows its first view layer.
+    """
 
     view: Matrix
     projection: Matrix
@@ -78,59 +80,35 @@ class Offscreen(msgspec.Struct, frozen=True, kw_only=True):
     @contextmanager
     def opened(self) -> Generator[Outcome[gpu.types.GPUOffScreen]]:
         """Holds a target with color and depth for the scope."""
-        target = self.allocated()
+        target = self._allocated()
         try:
             yield target
         finally:
             if isinstance(target, Ok):
                 target.ok.free()
 
-    def allocated(self) -> Outcome[gpu.types.GPUOffScreen]:
-        """Returns a new target its caller frees."""
-        return ensure_gpu().bind(lambda _: bpy_call(self, gpu.types.GPUOffScreen, self.width, self.height, format=self.format))
+    def lent[T](self, addon: Addon, consume: Callable[[gpu.types.GPUOffScreen, gpu.types.Buffer | None], Outcome[T]], /, *, readback: bool = False) -> Outcome[T]:
+        """Lends a function the target kept from earlier draws of this size, with a buffer to read its pixels through when `readback` asks for one.
 
+        `OFFSCREENS` keeps the targets and is among the extension's declarations. One in use is lent to nobody else.
 
-class OffscreenPool:
-    """Targets kept between draws of one size and precision. One in use is lent to nobody else."""
-
-    __slots__ = ("_capacity", "_idle")
-
-    def __init__(self, *, capacity: int = 16) -> None:
-        """Keeps up to `capacity` idle targets, dropping the one used longest ago."""
-        self._capacity = max(1, capacity)
-        self._idle: OrderedDict[Offscreen, tuple[gpu.types.GPUOffScreen, gpu.types.Buffer | None]] = OrderedDict()
-
-    @property
-    def size(self) -> int:
-        """Number of idle targets."""
-        return len(self._idle)
-
-    def using[T](self, surface: Offscreen, consume: Callable[[gpu.types.GPUOffScreen, gpu.types.Buffer | None], Outcome[T]], *, readback: bool = False) -> Outcome[T]:
-        """Lends a target to a function, with a buffer to read its pixels through when `readback` asks for one."""
-        pool = self._idle
-        available = pool.pop(surface, None)
+        Returns:
+            What the function returns, or the refusal of a new target.
+        """
+        idle = OFFSCREENS[addon]
+        held = idle.pop(self, None)
 
         def used(target: gpu.types.GPUOffScreen, data: gpu.types.Buffer | None = None) -> Outcome[T]:
+            data = gpu.types.Buffer("FLOAT", (self.height, self.width, 4)) if readback and data is None else data
             try:
-                data = gpu.types.Buffer("FLOAT", (surface.height, surface.width, 4)) if readback and data is None else data
                 return consume(target, data)
             finally:
-                if pool is self._idle:
-                    retired = pool.pop(surface, None)
-                    pool[surface] = target, data
-                    if retired is None and len(pool) > self._capacity:
-                        _, retired = pool.popitem(last=False)
-                    if retired is not None:
-                        retired[0].free()
-                else:
-                    target.free()
+                idle[self] = target, data
 
-        return used(*available) if available is not None else surface.allocated().bind(used)
+        return self._allocated().bind(used) if held is None else used(*held)
 
-    def close(self) -> None:
-        """Frees every idle target, and each lent one when it returns."""
-        idle, self._idle = self._idle, OrderedDict()
-        seq.iter(lambda target: target[0].free())(idle.values())
+    def _allocated(self) -> Outcome[gpu.types.GPUOffScreen]:
+        return ensure_gpu().bind(lambda _: bpy_call(self, gpu.types.GPUOffScreen, self.width, self.height, format=self.format))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -138,7 +116,9 @@ class OffscreenPool:
 
 def render_viewport(target: gpu.types.GPUOffScreen, area: EditorArea, /, **options: Unpack[ViewportOptions]) -> Outcome[None]:
     """Renders a 3D View into a target its caller holds."""
-    render, stated = target.draw_view3d, (options.get("view"), options.get("projection"))
+    render, stated, window, layer = target.draw_view3d, (options.get("view"), options.get("projection")), area.window, options.get("view_layer")
+    owner = None if layer is None else layer.id_data
+    scene = options.get("scene") or (owner if isinstance(owner, bpy.types.Scene) else window.scene)
 
     def seen(editor: bpy.types.SpaceView3D, region: bpy.types.Region) -> Outcome[tuple[Matrix, Matrix]]:
         match stated:
@@ -160,8 +140,8 @@ def render_viewport(target: gpu.types.GPUOffScreen, area: EditorArea, /, **optio
             return bpy_call(
                 render,
                 render,
-                options.get("scene", area.window.scene),
-                options.get("view_layer", area.window.view_layer),
+                scene,
+                layer or (window.view_layer if window.scene == scene else scene.view_layers[0]),
                 editor,
                 region,
                 *matrices,
@@ -177,8 +157,8 @@ def render_viewport(target: gpu.types.GPUOffScreen, area: EditorArea, /, **optio
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-OFFSCREENS: Final = Resource[OffscreenPool](made=lambda _addon: closing(OffscreenPool()), file_scoped=True)
+OFFSCREENS: Final = bounded_cache[Offscreen, tuple[gpu.types.GPUOffScreen, gpu.types.Buffer | None]](16)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["OFFSCREENS", "Offscreen", "OffscreenPool", "ViewportOptions", "render_viewport"]
+__all__ = ["OFFSCREENS", "Offscreen", "render_viewport"]

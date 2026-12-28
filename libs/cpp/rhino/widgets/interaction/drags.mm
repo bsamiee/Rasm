@@ -23,22 +23,23 @@
 #include <vector>
 
 #include "data/outcomes/overloaded.hpp"
+#include "data/outcomes/requirements.hpp"
 #include "data/outcomes/traversal.hpp"
-#include "rhino/arguments.hpp"
 #include "rhino/errors.hpp"
+#include "rhino/widgets/lists/display_lists.h"
+#include "rhino/widgets/lists/display_lists.hpp"
 #include "rhino/widgets/lists/evaluations.hpp"
-#include "rhino/widgets/lists/lists.h"
-#include "rhino/widgets/lists/lists.hpp"
 #include "rhino/widgets/lists/motions.hpp"
 #include "rhino/widgets/lists/rows.hpp"
 #include "rhino/widgets/lists/scalars.hpp"
-#include "rhino/widgets/primitives/primitives.hpp"
 #include "rhino/widgets/primitives/rulers.hpp"
+#include "rhino/widgets/primitives/shapes.hpp"
 #include "rhino/widgets/text/formats.hpp"
 #include "rhino/widgets/text/lettering.hpp"
 
 using data::outcomes::each;
 using data::outcomes::Overloaded;
+using data::outcomes::require;
 
 namespace rhino::widgets {
 
@@ -465,7 +466,7 @@ auto invert(const Reader& reader,
         };
         const auto next = slice(requested, motion.components);
         const Solution solved = solve(inversion, increments);
-        return values::require(motion.kind != rhino_motion_kind_along || solved.rail, values::Rhino_error::declined).transform([&] {
+        return require(motion.kind != rhino_motion_kind_along || solved.rail, values::Rhino_error::declined).transform([&] {
             candidate = solved.rail;
             std::ranges::copy(std::span{solved.values}.first(solved.count), next.begin());
             carry = Carry{.pointer = motion_of(reader, motion, next).Inverse() * carry.pointer, .start = pressed.inverse * carry.start};
@@ -503,7 +504,7 @@ auto Motion_start::at(const Reader& reader, const rhino_motion& motion, std::spa
         return turns_about_origin(motion) ? ON_Plane{place_of(reader, motion.origin), pose.xaxis, pose.yaxis} : pose;
     };
     const bool local = moves_plane(motion) && motion.kind != rhino_motion_kind_scale;
-    const ON_Plane plane = local ? held() : motion.kind == rhino_motion_kind_outward ? station_of(reader, motion) : frame_at(reader, motion.plane, motion.origin);
+    const ON_Plane plane = local ? held() : motion.kind == rhino_motion_kind_outward ? station_of(reader, motion) : frame_at(reader, motion);
     Motion_axes frame{.plane = plane, .directions = axes_of(plane), .slots = {}, .count = static_cast<std::size_t>(std::popcount(motion.axes))};
     std::ranges::copy(std::views::indices(frame.slots.size()) | std::views::filter([axes = motion.axes](std::size_t axis) { return (axes & (1U << axis)) != 0U; }), frame.slots.begin());
     auto track = motion.kind == rhino_motion_kind_along ? track_of(reader, motion.rail).transform([](const Track& rail) static { return rail; }) : std::nullopt;
@@ -594,9 +595,9 @@ auto attract(const Reader& reader, const Reader& base, Drag& drag, std::uint32_t
     const auto rest = rest_of(reader.list(), component);
     const auto reached = [&](std::uint32_t primitive) {
         const ON_Xform placed = gauge * reader.at(rows.owners[primitive]).placement().frame.sized;
-        return magic_enum::enum_flags_test(as<rhino_ruler>(rows.primitives[primitive])->flags, rhino_ruler_flags_snaps)
-               && std::ranges::any_of(reader.cache(primitive).marks.lines,
-                   [&](const ON_Line& line) { return ON_Line{ON_2dPoint{placed * line.from}, ON_2dPoint{placed * line.to}}.MinimumDistanceTo(at) <= pickbox_radius; });
+        return as<rhino_ruler>(rows.primitives[primitive])->component.count != 0U && std::ranges::any_of(reader.cache(primitive).marks.lines, [&](const ON_Line& line) {
+            return ON_Line{ON_2dPoint{placed * line.from}, ON_2dPoint{placed * line.to}}.MinimumDistanceTo(at) <= pickbox_radius;
+        });
     };
     drag.candidates.assign_range(rulers_of(rows, reader.part(), component) | std::views::filter(reached));
     const auto nearest = [&] -> std::optional<Magnet> {

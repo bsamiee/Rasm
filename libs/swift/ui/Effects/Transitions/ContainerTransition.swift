@@ -2,7 +2,7 @@ public import CoreGraphics
 public import EffectsLayout
 internal import MemberwiseInit
 internal import ShadingLayout
-public import SwiftUI
+internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -12,10 +12,10 @@ public import SwiftUI
     public var fromRadius: EffectLength = 12
     public var toRadius: EffectLength = 20
     public var crossing: ClosedRange<Float> = 0.175...0.825
-    public var shadow: Color = .clear
+    public var shadow: EffectColor = .clear
     public var shadowFeather: EffectLength = 8
 
-    public var authoredColors: Set<Color> { [shadow] }
+    public var authoredColors: [EffectColor] { [shadow] }
 
     public func picture(in stage: TransitionStage) -> PictureTransition<effect_transition_container> {
         let length = { (length: EffectLength) in Float(max(0, stage.frame.points(length))) }

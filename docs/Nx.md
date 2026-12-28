@@ -100,7 +100,7 @@ Workspace configuration and operations for Nx plugins.
 - Declared `externalDependencies` add to what an executor loads, and an empty list states that a command reads no package
 - Only targets with a launch policy load and hash that module, so an edit to it reruns suites and leaves builds, packs and checks cached
 - Nx applies an exclusion to every fileset of its scope and merges the joins of each plugin, so a row states its own exclusions and a join drops them
-- Executor import closures follow static and dynamic imports, skip type-only imports and declarations, and hold only modules a task runs
+- Executor import closures skip declaration files, `import type` and `export type`. Inline type specifiers such as `import { type A } from './a.ts'` still load the module for its side effects
 - Generators depend on `^codegen` by default. Pulumi generates SDKs from provider specifications independently of the program's dependencies
 - Runtime inputs hash stdout and stderr. Environment inputs hash the selected variable’s value
 - `{ fileset, includeIgnored: true }` hashes tracked, gitignored and symlinked paths on disk

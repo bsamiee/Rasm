@@ -12,17 +12,6 @@
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
-#else
-#include <stddef.h>
-#include <stdint.h>
-
-#include "graphics/scheduling/plan.h"
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-#pragma clang assume_nonnull begin
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -31,26 +20,18 @@ enum { imaging_film_burn_cells = 128, imaging_film_burn_planes = 2 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum __attribute__((enum_extensibility(closed))) imaging_film_burn_role : uint32_t {
-    imaging_film_burn_role_picture MEANING("Linear light of a picture that never was film, premultiplied. Its empty places are clear film"),
-    imaging_film_burn_role_dyes MEANING("Dye density of the strip, neutral density in the fourth lane. With no table it is density in red, green and blue"),
-    imaging_film_burn_role_table MEANING("Response, curves and dyes of the process"),
-    imaging_film_burn_role_transmitted
-    MEANING("Light the film lets through, 1 for no film, with the share of film in alpha. Another picture shows through the hole where its light is laid under by that share")
-} imaging_film_burn_role;
-
 typedef struct SUBJECT(age) Imaging_film_burn_lamp {
     packed_float2 center PARAMETER(parameter_unit_micrometer, -1.0e+5F, 1.0e+5F, "Hottest place of the lamp from the middle of the frame");
-    float beam PARAMETER(parameter_unit_micrometer, 100.0F, 1.0e+5F, "Deviation of the lamp's spot on the film") USUAL(500.0F, 1.0e+4F);
-    float pace PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Speed of the burn against the clock") USUAL(0.25F, 8.0F);
-    float heating PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Heat the lamp gives black film at its hottest place each second, 1 being the heat that opens the base") USUAL(0.05F, 1.0F);
+    float beam PARAMETER(parameter_unit_micrometer, 0x1p-126F, __FLT_MAX__, "Deviation of the lamp's spot on the film") USUAL(500.0F, 1.0e+4F);
+    float pace PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Speed of the burn against the clock") USUAL(0.25F, 8.0F);
+    float heating PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Heat the lamp gives black film at its hottest place each second, 1 being the heat that opens the base") USUAL(0.05F, 1.0F);
     float cooling PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Share of its heat the film loses to the air each second") USUAL(0.05F, 0.5F);
     float spreading PARAMETER(parameter_unit_micrometer, 0.0F, 1.0e+4F, "Distance heat travels through the film in a second") USUAL(100.0F, 600.0F);
-    float soaking PARAMETER(parameter_unit_one, 0.005F, 1.0F, "Heat that staying warm for 2.7 times as long makes up for") USUAL(0.02F, 0.12F);
+    float soaking PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Heat that staying warm for 2.7 times as long makes up for") USUAL(0.02F, 0.12F);
     float absorption PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the heat that follows the picture. At 1 clear film takes none, at 0 clear and black film take alike");
     float unevenness PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Standard deviation of the heat from place to place, as film lies against the gate in some places and off it in others")
         USUAL(0.0F, 0.25F);
-    float unevenness_size PARAMETER(parameter_unit_micrometer, 10.0F, 1.0e+5F, "Size of those places");
+    float unevenness_size PARAMETER(parameter_unit_micrometer, 0x1p-126F, __FLT_MAX__, "Size of those places") USUAL(10.0F, 1.0e+5F);
 } Imaging_film_burn_lamp;
 
 typedef struct SUBJECT(age) Imaging_film_burn_dyes {
@@ -66,7 +47,7 @@ typedef struct SUBJECT(age) Imaging_film_burn_dyes {
 typedef struct SUBJECT(pattern) Imaging_film_burn_blisters {
     float boiling PARAMETER(parameter_unit_one, 0.01F, 2.0F, "Heat at which the first blisters rise");
     float bursting PARAMETER(parameter_unit_one, 0.01F, 2.0F, "Heat at which the last wall between two blisters has broken");
-    float size PARAMETER(parameter_unit_micrometer, 1.0F, 5000.0F, "Median diameter of the largest blisters") USUAL(30.0F, 400.0F);
+    float size PARAMETER(parameter_unit_micrometer, 0x1p-126F, __FLT_MAX__, "Median diameter of the largest blisters") USUAL(30.0F, 400.0F);
     float size_spread PARAMETER(parameter_unit_one, 0.0F, 1.5F, "Deviation of the logarithm of that diameter") USUAL(0.0F, 0.7F);
     float fineness PARAMETER(parameter_unit_one, 0.25F, 1.0F, "Size of each finer generation of blisters against the one before");
     float crowding PARAMETER(parameter_unit_one, 0.1F, 1.0F, "Diameter of a blister against the distance between them");
@@ -96,7 +77,7 @@ typedef struct SUBJECT(age) Imaging_film_burn_support {
     float buckling PARAMETER(parameter_unit_micrometer, 0.0F, 5000.0F, "Distance the buckled film shifts the picture") USUAL(0.0F, 200.0F);
     float crease PARAMETER(parameter_unit_one, 0.0F, 6.0F, "Density of the wrinkles that cross softened film");
     float crease_width PARAMETER(parameter_unit_micrometer, 1.0F, 1000.0F, "Width of a wrinkle");
-    float shards PARAMETER(parameter_unit_micrometer, 10.0F, 1.0e+5F, "Size of the pieces the base tears in");
+    float shards PARAMETER(parameter_unit_micrometer, 0x1p-126F, __FLT_MAX__, "Size of the pieces the base tears in") USUAL(10.0F, 1.0e+5F);
     float facets PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the hole's outline that follows those pieces and not the heat");
     float tearing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Heat past which film beside a hole tears away with it, which sets how far the hole snaps open");
     float retreat PARAMETER(parameter_unit_micrometer, 0.0F, 1.0e+5F, "Distance the edge of the hole draws back each second through that film") USUAL(100.0F, 5000.0F);
@@ -113,16 +94,6 @@ typedef struct Imaging_film_burn {
     Imaging_film_burn_support support;
 } Imaging_film_burn;
 
-typedef struct SUBJECT(age) Imaging_film_burning {
-    double seconds PARAMETER(parameter_unit_second, 0.0F, 1.0e+5F, "Time of the shot at which the picture is seen");
-    double before PARAMETER(
-        parameter_unit_second, 0.0F, 1.0e+5F, "Time of the shot in the picture drawn before this one, whose burn goes on here. A time after this one makes the burn from its start");
-    Imaging_film_burn burn;
-    imaging_film_stop stop;
-    Film_frame frame;
-    int32_t stopped MEANING("Number of the frame that stood still, which the burn travels with once the film runs on");
-} Imaging_film_burning;
-
 typedef struct Imaging_film_burn_pass {
     Imaging_film_burn burn;
     Film_frame frame;
@@ -130,6 +101,7 @@ typedef struct Imaging_film_burn_pass {
     uint32_t step MEANING("Number of the step of heat, which turns its samples against those of the step before");
     float duration MEANING("Seconds of the burn that the step takes");
     float crawled MEANING("Micrometers the strip has crept on under the lamp, above 0 toward the next frame");
+    uint32_t creeps MEANING("1 where the dyes lie as the frame stood and are read where the film has crept to, 0 where they lie there already");
     uint32_t pictured MEANING("1 where a picture that never was film stands in place of the dyes");
 
 #ifdef __METAL_VERSION__
@@ -140,9 +112,17 @@ typedef struct Imaging_film_burn_pass {
 
 static_assert(sizeof(Imaging_film_burn_lamp) == 44U && sizeof(Imaging_film_burn_dyes) == 56U && sizeof(Imaging_film_burn_blisters) == 40U);
 static_assert(sizeof(Imaging_film_burn_emulsion) == 48U && sizeof(Imaging_film_burn_support) == 52U && sizeof(Imaging_film_burn) == 240U && alignof(Imaging_film_burn) == 4U);
-static_assert(sizeof(Imaging_film_burn_pass) == 304U && alignof(Imaging_film_burn_pass) == 4U);
+static_assert(sizeof(Imaging_film_burn_pass) == 320U && alignof(Imaging_film_burn_pass) == 4U);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+MEANING("Um from a place to the farthest dye that shows there, through a buckle, a blister and film out of focus") static inline float imaging_film_burn_reach(const Imaging_film_burn burn) {
+    return 2.0F * burn.support.buckling + 0.2F * burn.blisters.size + 0.7F * burn.support.swelling * burn.support.defocus;
+}
 
 #ifdef __METAL_VERSION__
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 constexpr constant float burn_unopened = 4.0F * float(imaging_film_burn_cells);
 
@@ -220,40 +200,7 @@ struct Hole {
     float skin;
 };
 
-#endif
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-#ifndef __METAL_VERSION__
-
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wold-style-cast"
-
-MEANING("Burn of a picture that fills a frame of the gauge, from its start. before goes on from a picture drawn earlier") static inline Imaging_film_burning imaging_film_burning_shown(
-    const Imaging_film_burn burn, const imaging_film_stop stop, const Film_gauge gauge, const uint32_t width, const uint32_t height, const double seconds) {
-    const Imaging_film_burning shown = {
-        .seconds = seconds,
-        .before = 0.0,
-        .burn = burn,
-        .stop = stop,
-        .frame = film_frame_shown(gauge, width, height, seconds - imaging_film_stood(stop, seconds)),
-        .stopped = film_frame_index(gauge, (double)stop.start)
-    };
-    return shown;
-}
-
-#pragma clang diagnostic pop
-
-[[gnu::nothrow]] MEANING("Passes that burn a frame of film, or a picture as though it were one") size_t imaging_film_burn_plan(
-    const Imaging_film_burning* burning, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
-
-#pragma clang assume_nonnull end
-
-#ifdef __cplusplus
-}
-#endif
-
-#else
 
 inline auto Imaging_film_burn_pass::field() const -> uint {
     constexpr uint stream = 0x6275726EU;
@@ -340,9 +287,8 @@ template <typename Show>
     const auto drawn = [&](const float finer, const uint stream) { return gradient_noise(finer * at / burn.lamp.unevenness_size, branch(field, stream)); };
     const float strays = (drawn(1.0F, 0U) + 0.5F * drawn(2.3F, 1U)) / metal::sqrt(1.25F);
     const float uneven = metal::max(1.0F + burn.lamp.unevenness * strays, 0.0F);
-    const float2 apart = (at - float2(burn.lamp.center)) / burn.lamp.beam;
     const float film = metal::saturate(0.5F + before.edge);
-    const float taken = burn.lamp.heating * metal::exp(-0.5F * metal::length_squared(apart)) * (1.0F - burn.lamp.absorption * passed) * uneven * film;
+    const float taken = burn.lamp.heating * gaussian_weight(metal::length_squared(at - float2(burn.lamp.center)), burn.lamp.beam) * (1.0F - burn.lamp.absorption * passed) * uneven * film;
 
     const float lost = burn.lamp.cooling * pass.duration;
     const float heat = conducted * metal::exp(-lost) + taken * pass.duration * exprel(-lost);
@@ -480,14 +426,14 @@ template <typename Dyes, typename Show>
     const Imaging_film_burn burn = pass.burn;
     const Burn_grid grid = Burn_grid::of(pass.frame);
     const float pixel = pass.frame.pixel;
-    const float2 at = metal::transpose(rotation(pass.frame.gauge.travel)) * pass.frame.after(pass.stopped, pass.frame.gate(place));
+    const float2 at = metal::transpose(rotation(pass.frame.gauge.travel)) * pass.frame.after(pass.stopped, pass.frame.point(place)) - (pass.creeps != 0U ? float2(0.0F) : pass.crept());
     const float2 cell = grid.cell(at);
     const Burnt_film film = Burnt_film::of(grid.holds(at) ? state.smooth(cell) : float4(0.0F, 0.0F, 0.0F, burn_unopened));
 
     const auto shown = [&]() __attribute__((always_inline)) {
         constexpr float flattest = 0.25F;
         const uint field = pass.field();
-        const auto noise = [&](const float size, const uint stream) { return pixel < size ? frequency_clamp(pixel / size) * perlin_noise(at / size, branch(field, stream)) : 0.0F; };
+        const auto noise = [&](const float size, const uint stream) { return perlin_noise(branch(field, stream))(at / size, pixel / size).value; };
         const float level = film.cooked;
         const float size = burn.blisters.size;
         const float shards = burn.support.shards;

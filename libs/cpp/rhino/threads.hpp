@@ -6,8 +6,8 @@
 #include <expected>
 #include <memory>
 
-#include "arguments.hpp"
 #include "boundary.hpp"
+#include "data/outcomes/requirements.hpp"
 #include "errors.hpp"
 
 namespace rhino::values {
@@ -16,7 +16,7 @@ namespace rhino::values {
 
 inline auto on_main_thread() noexcept -> bool { return pthread_main_np() != 0 && ::RhinoIsMainThread(); }
 
-inline auto require_main_thread() noexcept -> std::expected<void, Rhino_error> { return require(on_main_thread(), Rhino_error::declined); }
+inline auto require_main_thread() noexcept -> std::expected<void, Rhino_error> { return data::outcomes::require(on_main_thread(), Rhino_error::declined); }
 
 template <typename Owned>
 struct Release_on_main_thread {

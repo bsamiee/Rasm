@@ -9,6 +9,8 @@ use typst_html::{FrameElem, HtmlElem, attr, tag};
 use typst_syntax::Span;
 use typst_utils::LazyHash;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 #[elem(Construct)]
 struct IllustrationElem {
     #[required]
@@ -19,6 +21,8 @@ struct IllustrationElem {
 impl Construct for IllustrationElem {
     fn construct(_: &mut Engine<'_>, args: &mut Args) -> SourceResult<Content> { bail!(args.span, "an illustration needs a laid-out frame") }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 #[must_use]
 pub fn embed(frame: Frame, alt: impl Into<EcoString>) -> Content {

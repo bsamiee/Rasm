@@ -29,9 +29,14 @@ extension Pass.Library { public static var imaging: Self { .bundle(.imaging) } }
 extension ImageKernel { public static var library: Pass.Library { .imaging } }
 
 extension RawRepresentable<UInt32> where Self: Hashable {
-    package func numbering<Value>(_ values: [Value], limit: Int) throws(RenderingError) -> [Self: Value] {
-        try RenderingError.require(values.count <= limit, .capacity(values.count, limit: limit))
-        return Dictionary(uniqueKeysWithValues: zip(rawValue..., values).compactMap { number, value in Self(rawValue: number).map { role in (role, value) } })
+    package func numbering<Value>(_ values: [Value], limit: Int = .max) throws(RenderingError) -> [Self: Value] {
+        let roles = (rawValue...).prefix(values.count).compactMap { number in Self(rawValue: number) }
+        try RenderingError.require(values.count <= limit && roles.count == values.count, .capacity(values.count, limit: min(limit, roles.count)))
+        return Dictionary(uniqueKeysWithValues: zip(roles, values))
+    }
+
+    package func resources(following pictures: [any MTLTexture], beside own: [Self: (any MTLTexture)?] = [:], limit: Int = .max) throws(RenderingError) -> [Self: Pass.Plan.Resource] {
+        try own.compactMapValues(\.self).merging(numbering(pictures, limit: limit)) { own, _ in own }.mapValues { texture in .texture(texture) }
     }
 }
 
@@ -40,8 +45,6 @@ extension SingleImageKernel where Self: BitwiseCopyable {
 }
 
 package enum ImageGPU {
-    static let dispatchWorkLimit = 1 << 33
-
     // --- [TEXTURES]
 
     static func surface(_ reference: any MTLTexture, width: Int? = nil, height: Int? = nil, format: MTLPixelFormat = .rgba32Float) throws(RenderingError) -> any MTLTexture {

@@ -21,6 +21,7 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/surfaces/properties.h"
+#include "graphics/shading/textures.h"
 #include "metal/operation.hpp"
 
 namespace effects {
@@ -46,6 +47,8 @@ auto body_of(const metal_surface_properties& material) -> effect_layer_drawing {
     effect_layer_drawing drawing{};
     drawing.pixel = 1;
     drawing.reads = 24;
+    drawing.across = metal_wrap_mode_code_clamp;
+    drawing.down = metal_wrap_mode_code_clamp;
     drawing.layer.body.material = material;
     drawing.layer.body.backing = {.saturation = 1, .brightness = 1, .opacity = 1};
     drawing.layer.body.light.white = 100;
@@ -227,6 +230,54 @@ TEST_CASE("The side wall of a thick pane that leans mirrors the page beneath it"
     const double shift = seen(24) - 24.5;
     REQUIRE(shift > 5.0);
     CHECK_THAT(seen(45), WithinAbs(96 - (45.5 + shift), 0.1));
+}
+
+TEST_CASE("A hollow pane shows nothing, the last pixel, the page again or its mirror image past the edge of the page, sharp and rough", "[gpu][layers]") {
+    const auto roughness = GENERATE(0.0F, 0.2F);
+    CAPTURE(roughness);
+    auto drawing = pane();
+    drawing.layer.body.outline.dome = -10;
+    drawing.layer.body.backing.thickness = 16;
+    drawing.layer.body.backing.distance = 80;
+    drawing.layer.body.backing.roughness = roughness;
+    const auto seen = [&](metal_wrap_mode_code beyond) {
+        drawing.across = beyond;
+        const auto picture = drawn(drawing, [](std::uint32_t column, std::uint32_t) static -> std::array<float, 4> { return {static_cast<float>(column) + 0.5F, 0, 1, 1}; });
+        return at(picture, 4U, side / 2U);
+    };
+    const auto place = [&](metal_wrap_mode_code beyond) {
+        const auto texel = seen(beyond);
+        return texel[0] / texel[2];
+    };
+    const double depth = place(metal_wrap_mode_code_mirror);
+    REQUIRE(depth > 6);
+    CHECK_THAT(place(metal_wrap_mode_code_periodic), WithinAbs(double{side} - depth, 0.5));
+    CHECK_THAT(place(metal_wrap_mode_code_clamp), WithinAbs(0.5, 0.1));
+    CHECK(seen(metal_wrap_mode_code_black)[3] < 0.2);
+}
+
+TEST_CASE("An opaque layer throws a shadow that fades past its sides", "[gpu][layers]") {
+    constexpr float room = 24;
+    auto shadow = effect_layer_style_shadow;
+    shadow.color = {0, 0, 0, 1};
+    shadow.radius = 12;
+    shadow.offset = {0, 0};
+    auto drawing = body_of(metal_surface_properties_dielectric);
+    drawing.margin = {room, room, room, room};
+    drawing.layer.styles = &shadow;
+    drawing.layer.body.styles = 1;
+    drawing.layer.body.backing.opacity = 0;
+    drawing.layer.body.outline.source = effect_layer_outline_source_alpha;
+    const auto picture = drawn(drawing, [](std::uint32_t column, std::uint32_t row) static -> std::array<float, 4> {
+        const auto within = [](std::uint32_t place) static { return place >= 24U && place < 72U; };
+        return {0, 0, 0, within(column) && within(row) ? 1.0F : 0.0F};
+    });
+    const auto thrown = [&](float distance) {
+        const double deviation = double{shadow.radius} / effect_layer_style_deviations;
+        return 0.5 * std::erfc(double{distance} / (deviation * std::numbers::sqrt2));
+    };
+    CHECK_THAT(at(picture, 73U, side / 2U)[3], WithinAbs(thrown(1.5F), 0.03));
+    CHECK_THAT(at(picture, 79U, side / 2U)[3], WithinAbs(thrown(7.5F), 0.03));
 }
 
 // --- [DROPS]

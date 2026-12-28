@@ -18,6 +18,42 @@ use crate::{Document, PageError, PdfError, frame};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+#[derive(Debug, Clone, Copy, Default)]
+pub enum Output<'ink> {
+    #[default]
+    All,
+    Ink(&'ink str),
+    Limited(StrictlyPositiveFinite),
+}
+
+impl Output<'_> {
+    pub fn page(self, document: &Document, index: usize, dpi: NonZero<u32>) -> Result<Separations, PdfError> {
+        let page = document.page(index)?;
+        self.render(&document.engine()?, index, page, dpi)
+    }
+
+    pub fn pages(self, document: &Document, pages: impl IntoIterator<Item = usize>, dpi: NonZero<u32>) -> Result<impl Iterator<Item = Result<Separations, PageError>>, PdfError> {
+        page_results(document, pages, move |engine, index, page| self.render(engine, index, page, dpi))
+    }
+
+    fn render(self, engine: &PdfDocument, page: usize, source: &Page<'_>, dpi: NonZero<u32>) -> Result<Separations, PdfError> {
+        let rendered = match self {
+            Self::All => render_separations(engine, page, dpi.get()).map(|plates| (plates, None)),
+            Self::Ink(name) => render_separation(engine, page, name, dpi.get()).map(|plate| (vec![plate], None)),
+            Self::Limited(limit) => render_separations_within_tac(engine, page, dpi.get(), limit.get()).map(|(plates, report)| (plates, Some(report))),
+        };
+        let exposure = rendered.map_err(PdfError::from).and_then(|(plates, before_limit)| {
+            let grid = plate_grid(engine, page, dpi, &plates)?;
+            Ok((plates, before_limit, grid))
+        });
+        let warnings = engine.take_structured_warnings();
+        let (plates, before_limit, grid) = exposure?;
+        let (transform, size) = frame(source);
+        let pixels_to_page = Affine::scale(transform.determinant().abs().sqrt() / f64::from(grid.scale));
+        Ok(Separations { page, size, grid, pixels_to_page, plates, before_limit, warnings })
+    }
+}
+
 #[derive(Debug)]
 pub struct Separations {
     pub mut(self) page: usize,
@@ -81,42 +117,6 @@ impl Separations {
             .transpose()?;
         self.before_limit = Some(before);
         Ok([before, after.unwrap_or(before)])
-    }
-}
-
-#[derive(Debug, Clone, Copy, Default)]
-pub enum Output<'ink> {
-    #[default]
-    All,
-    Ink(&'ink str),
-    Limited(StrictlyPositiveFinite),
-}
-
-impl Output<'_> {
-    pub fn pages(self, document: &Document, pages: impl IntoIterator<Item = usize>, dpi: NonZero<u32>) -> Result<impl Iterator<Item = Result<Separations, PageError>>, PdfError> {
-        page_results(document, pages, move |engine, index, page| self.render(engine, index, page, dpi))
-    }
-
-    pub fn page(self, document: &Document, index: usize, dpi: NonZero<u32>) -> Result<Separations, PdfError> {
-        let page = document.page(index)?;
-        self.render(&document.engine()?, index, page, dpi)
-    }
-
-    fn render(self, engine: &PdfDocument, page: usize, source: &Page<'_>, dpi: NonZero<u32>) -> Result<Separations, PdfError> {
-        let rendered = match self {
-            Self::All => render_separations(engine, page, dpi.get()).map(|plates| (plates, None)),
-            Self::Ink(name) => render_separation(engine, page, name, dpi.get()).map(|plate| (vec![plate], None)),
-            Self::Limited(limit) => render_separations_within_tac(engine, page, dpi.get(), limit.get()).map(|(plates, report)| (plates, Some(report))),
-        };
-        let exposure = rendered.map_err(PdfError::from).and_then(|(plates, before_limit)| {
-            let grid = plate_grid(engine, page, dpi, &plates)?;
-            Ok((plates, before_limit, grid))
-        });
-        let warnings = engine.take_structured_warnings();
-        let (plates, before_limit, grid) = exposure?;
-        let (transform, size) = frame(source);
-        let pixels_to_page = Affine::scale(transform.determinant().abs().sqrt() / f64::from(grid.scale));
-        Ok(Separations { page, size, grid, pixels_to_page, plates, before_limit, warnings })
     }
 }
 

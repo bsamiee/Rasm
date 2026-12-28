@@ -180,10 +180,9 @@ auto planned(const simulation_reaction_step& frame, const scheduling_request& re
 
 }
 
+extern "C" auto simulation_reaction_plan(const simulation_reaction_step* frame, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
+    -> std::size_t {
+    return scheduling::stated([&] { return planned(*frame, *request); }, storage, size, refusal);
 }
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
-
-auto simulation_reaction_plan(const simulation_reaction_step* frame, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::simulation::planned(*frame, *request); }, storage, size, refusal);
 }

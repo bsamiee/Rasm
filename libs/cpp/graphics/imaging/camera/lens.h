@@ -21,9 +21,9 @@ constexpr constant float caustic_gain = 8.0F;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct Lens_focus {
-    float focal_length PARAMETER(parameter_unit_meter, 1.0e-4F, 10.0F, "Distance behind the lens at which light from far away meets") USUAL(0.008F, 0.6F);
-    float f_number PARAMETER(parameter_unit_one, 1.0e-4F, 1.0e+9F, "Focal length over the width of the opening") USUAL(1.2F, 22.0F);
-    float sensor_height PARAMETER(parameter_unit_meter, 1.0e-5F, 1.0F, "Height of the picture on the sensor") USUAL(0.005F, 0.056F);
+    float focal_length PARAMETER(parameter_unit_meter, 0x1p-126F, __FLT_MAX__, "Distance behind the lens at which light from far away meets") USUAL(0.008F, 0.6F);
+    float f_number PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Focal length over the width of the opening") USUAL(1.2F, 22.0F);
+    float sensor_height PARAMETER(parameter_unit_meter, 0x1p-126F, __FLT_MAX__, "Height of the picture on the sensor") USUAL(0.005F, 0.056F);
     float distance PARAMETER(parameter_unit_meter, 1.0e-3F, 1.0e+9F, "Distance to what is sharp in the middle of the view") USUAL(0.3F, 100.0F);
     packed_float2 tilt LANES("across", "up") PARAMETER(parameter_unit_radian, -1.5F, 1.5F, "Turn of the lens toward the right and the top of the picture, which leans the plane that is sharp")
         USUAL(-0.14F, 0.14F);
@@ -58,7 +58,7 @@ typedef struct Lens_glass {
     float speck PARAMETER(parameter_unit_one, 0.02F, 1.0F, "Radius of a grain of dust over that of the opening") USUAL(0.03F, 0.2F);
     uint32_t vanes PARAMETER(parameter_unit_one, 0, lens_vane_limit, "Vanes that hold a mirror in the middle, evenly turned. Each draws two spikes at a right angle to it");
     float vane_width PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Width of a vane over that of the opening") USUAL(0.0F, 0.03F);
-    float vane_turn PARAMETER(parameter_unit_radian, -6.2831853F, 6.2831853F, "Turn of the first vane from the right, the way the opening turns");
+    float vane_turn PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of the first vane from the right, the way the opening turns") USUAL(-3.1415927F, 3.1415927F);
     metal_seed_parameters seed;
 } Lens_glass;
 
@@ -134,12 +134,6 @@ static inline packed_float2 lens_breathing(const Lens_focus focus, const float s
     const float nearness = focus.focal_length / focus.distance;
     const packed_float2 shown = {1.0F - nearness / squeeze, 1.0F - nearness};
     return shown;
-}
-
-static inline shading_camera_lens lens_squeezed(shading_camera_lens projection, const float squeeze) {
-    projection.center.x /= squeeze;
-    projection.size.x /= squeeze;
-    return projection;
 }
 
 static inline float lens_exposed(const Lens lens) {

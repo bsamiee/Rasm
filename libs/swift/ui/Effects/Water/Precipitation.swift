@@ -23,7 +23,8 @@ public import ShadingLayout
         let target = try graph.effectTexture(like: textures.destination, format: .rgba16Float, label: "Effects.Precipitation")
         let views = try scene.views(of: target)
         let fields: [effect_precipitation_role: (any MTLTexture)?] = [
-            .scene: light, .depth: scene.depth, .whole: scene.whole?.light, .cover: share.picture, .shelter: storm.shelter?.depth, .surroundings: scene.surroundings?.radiance
+            .scene: light, .depth: scene.depth, .whole: try textures.leveled(scene.whole?.light, into: &graph), .cover: share.picture, .shelter: storm.shelter?.depth,
+            .surroundings: scene.surroundings?.radiance
         ]
         let (storm, shelter, surroundings, time) = (storm.record(raining: share.value), try storm.shelterView(), scene.environment, frame.context.time)
         let plan = Pass.Plan(

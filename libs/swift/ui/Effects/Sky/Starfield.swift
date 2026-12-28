@@ -1,8 +1,8 @@
 public import CoreGraphics
 internal import EffectsLayout
-internal import Interface
+public import Interface
 internal import MemberwiseInit
-internal import Rendering
+public import Rendering
 public import ShadingLayout
 public import SwiftUI
 internal import simd
@@ -46,7 +46,7 @@ internal import simd
     public var flight: Double = 0
     public var shutter: Double = 0
     public var twinkle: Double = 0
-    public var rate: Double = 3
+    public var twinklesPerSecond: Double = 3
     public var twinkleColor: Double = 0.3
     public var halo: Double = 0.02
     public var haloRadius: Double = 0.0018
@@ -61,10 +61,10 @@ internal import simd
     public var view: Angle = .degrees(40)
     public var zenith: Angle = .zero
     public var airOpacity: SIMD3<Float> = .zero
-    public var palette: [Color] = [Color(red: 0.75, green: 0.86, blue: 1), Color(red: 1, green: 0.76, blue: 0.52)]
+    public var palette: [EffectColor] = [.stated(Color(red: 0.75, green: 0.86, blue: 1)), .stated(Color(red: 1, green: 0.76, blue: 0.52))]
     public var warmShare: Double = 0.25
     public var nebula: Double? = nil
-    public var nebulaColor: Color? = nil
+    public var nebulaColor: EffectColor = .theme(\.accent)
     public var nebulaPower: Double = 2
     public var nebulaAlignment: Double = 1
     public var cloudSize: CGFloat = 0.3
@@ -76,14 +76,14 @@ internal import simd
     public var extinction: SIMD3<Float> = SIMD3(0.8, 1, 1.3)
     public var dimming: Double = 0
 
-    public var drivers: EffectDriver { stars.drivers.union(clusters?.places.drivers ?? []).union(drift != .zero || flight != 0 || (twinkle != 0 && rate != 0) ? .clock : []) }
+    public var drivers: EffectDriver { stars.drivers.union(clusters?.places.drivers ?? []).union(drift != .zero || flight != 0 || (twinkle != 0 && twinklesPerSecond != 0) ? .clock : []) }
 
-    public var authoredColors: Set<Color> { Set(palette + [nebulaColor].compactMap(\.self)) }
+    public var authoredColors: [EffectColor] { palette + [nebulaColor] }
 
     // --- [DRAWING]
 
     private func colors(in context: EffectContext) -> [SIMD4<Float>] {
-        let stated = (palette.isEmpty ? [.white] : palette).map(context.resolveRGBA)
+        let stated = (palette.isEmpty ? [.white] : palette).map { color in color.displayP3(in: context) }
         let last = 32
         let warm = min(max(Float(warmShare), 0), 1)
         let ramp = (0...last).map { index in
@@ -92,7 +92,7 @@ internal import simd
             let lower = min(Int(place), stated.count - 1)
             return simd_mix(stated[lower], stated[min(lower + 1, stated.count - 1)], SIMD4(repeating: place - Float(lower)))
         }
-        return ramp + [context.resolveColor(nebulaColor, fallback: \.accent)]
+        return ramp + [nebulaColor.displayP3(in: context)]
     }
 
     private func record(in frame: EffectFrame, colors: Int) -> effect_star_field {
@@ -114,7 +114,7 @@ internal import simd
         (field.streak, field.flight, field.shutter, field.crowding) = (drifted(exposure), finite(flight * exposure), Float(exposure), bounded(crowding))
         field.zenith = .init(x: 0, y: finite(view.radians), z: finite(zenith.radians))
         field.extinction = .init(x: bounded(Double(airOpacity.x)), y: bounded(Double(airOpacity.y)), z: bounded(Double(airOpacity.z)))
-        (field.twinkle, field.twinkle_rate, field.twinkle_color) = (abs(finite(twinkle)), abs(finite(rate)), bounded(twinkleColor, 0...1))
+        (field.twinkle, field.twinkle_rate, field.twinkle_color) = (abs(finite(twinkle)), abs(finite(twinklesPerSecond)), bounded(twinkleColor, 0...1))
         (field.colors, field.gas_colors, field.gas) = (UInt32(colors - 1), 1, nebula.map { stops in finite(exp2(stops)) } ?? 0)
         (field.dust, field.dimming) = (bounded(dust), bounded(dimming, 0...1))
         field.reddening = .init(x: bounded(Double(extinction.x)), y: bounded(Double(extinction.y)), z: bounded(Double(extinction.z)))
@@ -186,8 +186,6 @@ extension metal_cluster_parameters {
     public static let globular = Self(core: 0.08, falloff: 1.1, flattening: 0, segregation: 0.15, knots: 0, knot_radius: 0.2, edge: 0.35, knot_count: 0)
     public static let open = Self(core: 0.4, falloff: 1, flattening: 0.4, segregation: 0, knots: 0.35, knot_radius: 0.22, edge: 0.5, knot_count: 4)
 }
-
-extension metal_cluster_parameters { public static func == (left: Self, right: Self) -> Bool { identical(left, right) } }
 
 extension SurfaceEffect where Self == Starfield {
     public static var starCluster: Self {

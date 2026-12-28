@@ -13,20 +13,21 @@ from numpy.typing import NDArray
 from rasm.compositing.color.working_space import DisplayColor, SceneColor
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, EffectScale, Mix, Prepared, Stage, StagedEffect
 from rasm.compositing.effects.graphs import GraphInputs
-from rasm.compositing.operations.motion import Clock
+from rasm.compositing.operations.filters import add_light
+from rasm.compositing.operations.motion import Clock, RandomPattern
 from rasm.compositing.operations.procedural import Perlin, TextureBasis
 from rasm.compositing.preparation.planes import sampled_plane
 from rasm.nodes.expressions.textures import MapRange, Noise, Voronoi
-from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, mix, vector_math
-from rasm.nodes.geometry.attributes import named_attribute, POSITION
+from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, vector_math
 from rasm.nodes.geometry.evaluation import evaluate_fields
+from rasm.nodes.geometry.fields import named_attribute, POSITION
 from rasm.nodes.interfaces.sockets import PanelToggle
 from rasm.rasters.arithmetic import smoothstep
 from rasm.rasters.color.processors import Stops
 from rasm.rasters.files.buffers import located, pixels
 from rasm.rasters.frames import Raster, Rectangle, resampled
 from rasm.rasters.sampling.integration import Estimate, footprints, Population, Precision
-from rasm.rasters.sampling.noise import Seed, stream, Stripes
+from rasm.rasters.sampling.noise import stream, Stripes
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.fields import AtLeastOne, NonNegative, Positive, Unit
 from rasm.records.hashes import content_hash
@@ -36,16 +37,16 @@ from rasm.render.view_layers.passes import PassRequest
 
 
 class Dust(msgspec.Struct, frozen=True, kw_only=True):
-    """Dark and white specks, new on every frame."""
+    """Dark and white specks, new with every pattern."""
 
     use: PanelToggle = True
     white: Annotated[Unit, msgspec.Meta(description="Share of white specks, printed from dust on the negative")] = 0.5
     specks: Population = Population(spacing=0.02, density=0.02, variation=1.0, spread=0.0, softness=0.3)
 
-    def covered(self, raster: Raster, precision: Precision, clock: float, *, seed: int) -> Outcome[NDArray[numpy.float64]]:
+    def covered(self, raster: Raster, precision: Precision, pattern: int, *, seed: int) -> Outcome[NDArray[numpy.float64]]:
         """Returns coverage and white coverage of each pixel, one plane per error replicate."""
-        draws = stream(Dust, int(numpy.floor(clock)), seed)
-        return self.specks.sampled(raster, lambda samples: numpy.stack(tuple(samples)), precision=precision, stream=draws, paint=lambda tone: float(tone < self.white))
+        draws = stream(Dust, pattern, seed)
+        return accumulated(self.specks.sampled(raster, precision=precision, stream=draws, paint=lambda tone: float(tone < self.white))).map(numpy.stack)
 
 
 class Scratches(msgspec.Struct, frozen=True, kw_only=True):
@@ -157,7 +158,7 @@ class FilmDamage(StagedEffect, frozen=True, kw_only=True):
     hairs: Hairs = Hairs()
     weave: Weave = Weave()
     gate: Gate = Gate()
-    seed: Seed = 0
+    pattern: RandomPattern = RandomPattern()
     clock: Clock = Clock(speed=24.0)
 
     @override
@@ -168,7 +169,7 @@ class FilmDamage(StagedEffect, frozen=True, kw_only=True):
             The projected frame with the error of its pixel averages, taken from random points so fine marks neither flicker nor vanish between resolutions.
         """
         raster, camera = stage.rasters
-        namespace, precision, clock, seed = stage.namespace, stage.precision, self.clock.timed(stage.scene), self.seed
+        namespace, precision, clock, (seed, pattern) = stage.namespace, stage.precision, self.clock.timed(stage.scene), self.pattern.at(stage.scene)
         extent = (camera.bounds.right - camera.bounds.left, camera.bounds.top - camera.bounds.bottom)
 
         def kept[P: Dust | Scratches | Hairs | Gate](part: P, sample: Callable[[P], Outcome[NDArray[numpy.float64]]], *state: object) -> Outcome[Option[NDArray[numpy.float64]]]:
@@ -204,7 +205,7 @@ class FilmDamage(StagedEffect, frozen=True, kw_only=True):
         return (
             combined(
                 pixels(stage.image),
-                kept(self.dust, lambda part: part.covered(raster, precision, clock, seed=seed), precision, int(numpy.floor(clock))),
+                kept(self.dust, lambda part: part.covered(raster, precision, pattern, seed=seed), precision, pattern),
                 kept(self.scratches, lambda part: Ok(part.covered(raster, extent, clock, seed=seed)), clock),
                 kept(self.hairs, lambda part: averaged(partial(part.covered, namespace, extent, clock, seed=seed)), precision, clock),
             )
@@ -224,28 +225,25 @@ class LightLeak(CompositorRecord, frozen=True, kw_only=True):
     """
 
     intensity: Annotated[Input[Stops], msgspec.Meta(description="Brightness at the edge of the frame in stops over white", extra={"usual": (-2.0, 4.0)})] = 1.5
-    angle: Annotated[Input[float], msgspec.Meta(description="Side the light comes from, counterclockwise from the right", extra={"unit": "rad"})] = 0.0
+    direction: Annotated[Input[float], msgspec.Meta(description="Side the light comes from, counterclockwise from the right", extra={"unit": "rad"})] = 0.0
     reach: Annotated[Input[NonNegative], msgspec.Meta(description="How far the light spills in, over greater frame side", extra={"usual": (0.05, 0.8)})] = 0.35
     color: Annotated[Input[SceneColor], msgspec.Meta(description="Scene-linear exposure of each layer")] = (1.0, 0.22, 0.03, 1.0)
     unevenness: Annotated[Input[Unit], msgspec.Meta(description="Share of the light the texture holds back")] = 0.8
-    texture: TextureBasis = TextureBasis(perlin=Perlin(texture=Noise(noise_dimensions="4D", scale=1.5, detail=1.0), cut=MapRange(from_min=0.3, from_max=0.7, interpolation_type="SMOOTHSTEP")))
-    drift: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Movement of the texture per clock unit, over greater frame side")] = (0.0, 0.1)
-    evolution: Annotated[Input[float], msgspec.Meta(description="Change of the texture per clock unit")] = 0.3
-    seed: Input[Seed] = 0
-    clock: Clock = Clock()
+    texture: TextureBasis = TextureBasis(
+        perlin=Perlin(texture=Noise(noise_dimensions="4D", scale=1.5, detail=1.0), cut=MapRange(from_min=0.3, from_max=0.7, interpolation_type="SMOOTHSTEP")), drift=(0.0, 0.1), clock=Clock(speed=0.3)
+    )
 
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
         """Adds light falling from the farthest edge along the angle, broken up by the texture."""
-        frame, time = inputs.space, self.clock.time()
-        toward = combine_xyz(math("COSINE", self.angle), math("SINE", self.angle))
+        frame = inputs.space
+        toward = combine_xyz(math("COSINE", self.direction), math("SINE", self.direction))
         edge = vector_math("DOT_PRODUCT", abs(toward), frame.extent) * 0.5
-        inward = edge - vector_math("DOT_PRODUCT", frame.point - frame.extent * 0.5, toward)
+        inward = edge - vector_math("DOT_PRODUCT", frame.about(), toward)
         falling = smoothstep(math("SUBTRACT", 1.0, inward / self.reach, clamp=True))
-        point = frame.point - vector_math("SCALE", self.drift, time)
-        density, _ = self.texture.sampled(point, time * self.evolution, self.seed, stream=stream(LightLeak))
+        density, _ = self.texture.sampled(frame.point, stream=stream(LightLeak))
         light = falling * falling * (1.0 - (1.0 - density) * self.unevenness) * math("POWER", 2.0, self.intensity)
-        return Ok(mix(1.0, inputs.color, vector_math("SCALE", self.color, light), blend="ADD"))
+        return Ok(add_light(inputs.color, vector_math("SCALE", self.color, light)))
 
     requested = PassRequest(precise=True)
 

@@ -13,6 +13,8 @@
 #else
 #include <stddef.h>
 #include <stdint.h>
+
+#include "graphics/shading/fields/paths.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -70,6 +72,13 @@ typedef struct vector_glyph_picture {
     uint32_t first_texel MEANING("Its premultiplied half4 texels, from the top row down");
 } vector_glyph_picture;
 
+typedef struct vector_distance_atlas {
+    simd_uint2 tile MEANING("Texels of one tile, which holds one outline with y up");
+    uint32_t columns;
+    float reach MEANING("Texels from an edge at which distance ends");
+} vector_distance_atlas;
+
+static_assert(sizeof(vector_distance_atlas) == 16U && alignof(vector_distance_atlas) == 8U);
 static_assert(sizeof(vector_glyph_set) == 16U && alignof(vector_glyph_set) == 4U);
 static_assert(sizeof(vector_glyph_outline) == 24U && alignof(vector_glyph_outline) == 4U);
 static_assert(sizeof(vector_glyph_curve) == 32U && alignof(vector_glyph_curve) == 4U);
@@ -110,9 +119,7 @@ struct Pixel_slab {
         const float2 first = arc.control - arc.start;
         const float2 bend = (arc.end - arc.control) - first;
         const auto apart = [&](const float2 along) { return line.y * along.y - along.x; };
-        const float3 equation(apart(bend), apart(first), line.x + apart(arc.start));
-        const float discriminant = determinant(equation.yx, equation.zy);
-        const float2 roots = equation.x == 0.0F ? float2(-0.5F * safe_div(equation.z, equation.y)) : quadratic_roots({equation.x, equation.y, equation.z}, discriminant);
+        const auto [discriminant, roots] = quadratic_roots(float3(apart(bend), apart(first), line.x + apart(arc.start)));
         return discriminant >= 0.0F ? metal::clamp(float2(metal::min(roots.x, roots.y), metal::max(roots.x, roots.y)), range.x, range.y) : float2(range.x);
     }
 
@@ -290,16 +297,22 @@ static inline auto swept(const Sample tap, const float reach) -> decltype(tap(0.
 extern "C" {
 #endif
 
-[[gnu::nothrow]] MEANING(
-    "Prepares outlines once for any number of letters, sizes and views, and returns the bytes they take. Writes nothing where size is smaller. contour_counts states how many contours "
-    "each outline takes, in order, and every contour closes. tolerance is the farthest a curve may stray, in the space of the letter") size_t
-    vector_glyph_set_write(const vector_curve* _Nullable curves,
-        const vector_contour* _Nullable contours,
-        const uint32_t* _Nullable contour_counts,
-        uint32_t outline_count,
-        float tolerance,
-        void* _Nullable storage,
-        size_t size);
+[[gnu::nothrow]]
+MEANING("Prepares outlines once for any number of letters, sizes and views, and returns the bytes they take. Writes nothing where size is smaller. contour_counts states how many contours "
+        "each outline takes, in order, and every contour closes. tolerance is the farthest a curve may stray, in the space of the letter")
+size_t vector_glyph_set_write(const vector_curve* _Nullable curves,
+    const vector_contour* _Nullable contours,
+    const uint32_t* _Nullable contour_counts,
+    uint32_t outline_count,
+    float tolerance,
+    void* _Nullable storage,
+    size_t size);
+
+[[gnu::nothrow]] MEANING("Bytes of the tree over the outline of one tile of an atlas, 0 where it needs more than field_tree_leaf_limit leaves") size_t vector_outline_tree_size(
+    const vector_arc* _Nullable arcs, uint32_t arc_count);
+
+[[gnu::nothrow]] MEANING("Writes the tree an atlas of distances is read from. placed holds the channels an arc counts in, one bit each") void vector_outline_tree_write(
+    const vector_arc* _Nullable arcs, uint32_t arc_count, field_tree* _Nonnull tree);
 
 #ifdef __cplusplus
 }

@@ -17,8 +17,8 @@ from rasm.compositing.operations.masks import LUMINANCE, luminance_group
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.nodes.expressions.conditions import menu_switch
 from rasm.nodes.expressions.values import Expr, Input, math, mix, vector_math
-from rasm.nodes.geometry.attributes import named_attribute
 from rasm.nodes.geometry.evaluation import evaluate_fields
+from rasm.nodes.geometry.fields import named_attribute
 from rasm.nodes.groups.definitions import NodeGroup
 from rasm.nodes.interfaces.sockets import NodeInput, PanelToggle
 from rasm.nodes.settings.curves import ColorRamp

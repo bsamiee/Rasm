@@ -60,13 +60,13 @@ impl Template {
         .map_err(|source| TypstError::Template { spec: spec.clone(), source })
     }
 
+    pub fn files(&self) -> Result<&HashMap<FileId, Bytes>, TypstError> { self.files.get_or_try_init(|| self.starter_files()) }
+
     pub fn thumbnail(&self) -> FileResult<Option<Bytes>> {
         self.thumbnail
             .get_or_try_init(|| self.manifest.template.as_ref().and_then(|template| template.thumbnail.as_ref()).map(|path| read(&self.memory, self.package.as_ref(), path)).transpose())
             .cloned()
     }
-
-    pub fn files(&self) -> Result<&HashMap<FileId, Bytes>, TypstError> { self.files.get_or_try_init(|| self.starter_files()) }
 
     pub fn instantiate(mut self) -> Result<HashMap<FileId, Bytes>, TypstError> { self.files.take().map_or_else(|| self.starter_files(), Ok) }
 

@@ -82,8 +82,6 @@ impl<'options> Drawing<'options> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [ELEMENTS]
-
 #[stacksafe::stacksafe]
 pub(super) fn draw(
     surface: &mut Surface<'_>,
@@ -154,6 +152,8 @@ pub(super) fn draw(
     }
 }
 
+// --- [PATHS]
+
 fn path(elements: impl IntoIterator<Item = PathEl>) -> Option<geom::Path> {
     let mut builder = PathBuilder::new();
     let coordinates = |point: kurbo::Point| (point.x.cast::<f32>(), point.y.cast::<f32>());
@@ -213,6 +213,8 @@ fn clipped(surface: &mut Surface<'_>, mask: Option<geom::Path>, paint: impl FnOn
     })
 }
 
+// --- [TEXT]
+
 fn typesetter(database: Option<&Database>) -> Result<Typesetter, NEVec<DraftingError>> {
     let empty = Database::new();
     let database = database.unwrap_or(&empty);
@@ -271,6 +273,8 @@ fn glyphs(surface: &mut Surface<'_>, run: &GlyphRun, color: &Color, opacity: Nor
         Ok(true)
     })
 }
+
+// --- [PLACEMENT]
 
 fn placed(surface: &mut Surface<'_>, content: &Content, placement: Placement, opacity: NormalizedF64, drawing: &mut Drawing<'_>) -> Result<(), PdfError> {
     fn enclosed<F>(surface: &mut Surface<'_>, placement: Placement, opacity: NormalizedF64, draw: F)

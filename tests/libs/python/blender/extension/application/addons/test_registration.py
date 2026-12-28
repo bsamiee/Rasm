@@ -8,12 +8,14 @@ from expression import Ok
 import pytest
 
 from rasm.addons.addon import Addon
+from rasm.addons.drawing.text import visual_order
 from rasm.addons.layout.items import separator
 from rasm.addons.lifecycle.callbacks import Handler
 from rasm.addons.lifecycle.telemetry import Telemetry
 from rasm.addons.menus import Append
 from rasm.addons.panels import EditorRegion, Panel
 from rasm.addons.registration.declarations import Registration
+from rasm.addons.registration.registries import Translations
 from rasm.addons.settings.attachments import Attachment
 from rasm.blender_host.addons import Registered
 from rasm.blender_host.plugin import Extension
@@ -112,6 +114,19 @@ def test_items_reach_the_menu_reload_scripts_registered(registered: Registered) 
         registered((Append(target=imported, items=(separator(),)),))
         assert reloaded.is_extended()
         assert not imported.is_extended()
+
+
+# --- [TRANSLATIONS]
+
+
+def test_a_persian_translation_draws_in_order_with_its_values(registered: Registered, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Blender draws letters as they are stored, so the translation reads as the ordered sentence does, each value in the place of its own field."""
+    preferences = bpy.context.preferences
+    assert preferences is not None
+    english = "{:.1f} stops over {}"
+    registered((Translations(table={"fa": {("*", english): "{:.1f} استاپ بالای {}"}}),))
+    monkeypatch.setattr(preferences.view, "language", "fa_IR")
+    assert bpy.app.translations.pgettext(english).format(1.5, 3) == visual_order("1.5 استاپ بالای 3")
 
 
 # --- [NAMES]

@@ -15,7 +15,6 @@ from expression.collections import seq
 import msgspec
 
 from rasm.datablocks.errors import BlenderReason
-from rasm.datablocks.ids.ownership import property_identifier
 from rasm.datablocks.rna.structs import definition_at
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import differing, write
@@ -84,6 +83,7 @@ class NodeItems(msgspec.Struct, frozen=True, kw_only=True):
     """Items of one node, found again by the socket identifiers that outlive renames, retypes and moves."""
 
     node: bpy.types.Node
+    namespace: str
     slot: str
     items: NativeItems
     definition: bpy.types.Struct
@@ -94,7 +94,7 @@ class NodeItems(msgspec.Struct, frozen=True, kw_only=True):
         """Finds a node's collection by member name, `identifiers` reading the socket of each item in order."""
         return (
             definition_at(node, f"{member}[0]")
-            .map(lambda definition: cls(node=node, slot=property_identifier(namespace, f"bound_{member}"), items=getattr(node, member), definition=definition, identifiers=identifiers))
+            .map(lambda definition: cls(node=node, namespace=namespace, slot=f"bound_{member}", items=getattr(node, member), definition=definition, identifiers=identifiers))
             .to_result_with(lambda: Fault.of(Reason.ABSENT, node, member=member))
         )
 
@@ -112,7 +112,7 @@ class NodeItems(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def stored(self) -> tuple[Binding, ...] | None:
         """Bindings of the last write, absent on a node no write has reached."""
-        return recalled(self.node, self.slot, tuple[Binding, ...])
+        return recalled(self.node, self.namespace, tuple[Binding, ...], slot=self.slot)
 
     def bound(self, wanted: tuple[Item, ...], /) -> tuple[Binding, ...]:
         """Bindings the leading native items form with the declared ones."""
@@ -147,7 +147,7 @@ class NodeItems(msgspec.Struct, frozen=True, kw_only=True):
                 *((held, given.get((held, item.name), item.name), item.members(self.definition)) for held, item in zip(placed, wanted, strict=True)),
                 *((held, names[held], {}) for held in obsolete),
             )
-            return self._arrange(rows).bind(lambda _: remembered(self.node, self.slot, (*self.bound(wanted), *map(Binding, obsolete)), rollback))
+            return self._arrange(rows).bind(lambda _: remembered(self.node, self.namespace, (*self.bound(wanted), *map(Binding, obsolete)), rollback, slot=self.slot))
         except (LookupError, RuntimeError, TypeError, ValueError) as error:
             return Error(Fault.of(BlenderReason.REFUSED, self.node, error, member=self.definition.identifier))
 
@@ -155,7 +155,7 @@ class NodeItems(msgspec.Struct, frozen=True, kw_only=True):
         """Removes the items the last write found no declaration for, which a rollback could not bring back."""
         stored = self.stored or ()
         self._remove(binding.identifier for binding in stored if binding.address is None)
-        remembered(self.node, self.slot, tuple(binding for binding in stored if binding.address is not None), None)
+        remembered(self.node, self.namespace, tuple(binding for binding in stored if binding.address is not None), None, slot=self.slot)
 
     def _remove(self, dropped: Iterable[str], /) -> None:
         seq.iter(lambda held: self.items.remove(self.live[held]))(dropped)
@@ -241,6 +241,13 @@ class SocketItem(Item, frozen=True):
     key: Identifier | None = None
     settings: tuple[tuple[str, Value], ...] = ()
 
+    @classmethod
+    def read(cls, native: NativeItem, /) -> Self:
+        """Reads the item that declares a native one as it stands, every member it has stated by name."""
+        held = writable_members(native)
+        carried = held.get("socket_type", held.get("data_type"))
+        return cls(native.name, next((kind for kind in DATA_TYPES if carried in carriers(kind)), bpy.types.NodeSocketFloat), settings=tuple(held.items()))
+
     @property
     @override
     def address(self) -> str:
@@ -291,7 +298,9 @@ class DeclaredItems(ItemSettings, frozen=True, kw_only=True):
     @override
     def sockets(self, live: bpy.types.Node, namespace: str, /) -> SocketMap:
         def side(*, output: bool) -> Mapping[str, str]:
-            return {address: native for section, items in self.declared for native, item in zip(section.identifiers(live, output=output), items) for address in (item.address, section.address(item))}
+            fixed = frozenset(socket.identifier for socket in (live.outputs if output else live.inputs))
+            rows = tuple((native, item, section.address(item)) for section, items in self.declared for native, item in zip(section.identifiers(live, output=output), items))
+            return {item.address: native for native, item, _ in rows if item.address not in fixed} | {address: native for native, _, address in rows}
 
         return SocketMap(inputs=side(output=False), outputs=side(output=True))
 

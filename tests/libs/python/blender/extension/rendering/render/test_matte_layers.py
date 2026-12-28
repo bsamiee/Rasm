@@ -40,7 +40,7 @@ def test_document_holds_each_object_in_the_picture_over_its_own_pixels(registere
     spec.channelnames = tuple(f"{layer}.CryptoObject00.{channel}" for channel in "RGBA")
     spec.attribute("cryptomatte/abc1234/name", f"{layer}.CryptoObject")
     spec.attribute("cryptomatte/abc1234/manifest", '{"Hero": "40000001", "Placed": "40000002", "Away": "40000003"}')
-    path = settled(emitted(tmp_path / "ranks.exr", lambda _output: (Subimage(spec=spec, pixels=lambda: Ok(plane)),)))
+    path = settled(emitted(tmp_path / "ranks.exr", (Subimage(spec=spec, pixels=lambda: Ok(plane)),)))
 
     document = settled(matte_layering.document(registered((RENDERS,)), scene, settled(Multilayer.read(path)), Depth.UINT8))
 

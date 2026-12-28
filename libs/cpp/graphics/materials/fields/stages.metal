@@ -5,7 +5,7 @@
 #include "graphics/shading/fields/preparation.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/kernel.h"
-#include "types.h"
+#include "surface_readings.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

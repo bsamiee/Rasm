@@ -3,7 +3,7 @@
 from collections.abc import Callable, Mapping
 from contextlib import ExitStack
 from functools import partial
-from itertools import accumulate, chain, starmap
+from itertools import accumulate, chain
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
@@ -15,9 +15,9 @@ import msgspec
 from rasm.datablocks.animation.curves import clear_animation
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.operators import call_operator
+from rasm.datablocks.rna import paths
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import joined
-from rasm.datablocks.rna.structs import BpyStruct, path_from_id, rna_definition
+from rasm.datablocks.rna.structs import BpyStruct, rna_definition
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
 from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason
@@ -62,14 +62,15 @@ class ObjectState(msgspec.Struct, frozen=True, kw_only=True):
             What each member it changed held before, by data path from the object.
         """
         target = original if isinstance(original := item.original, bpy.types.Object) else item
-        plan = accumulated((self._reachable(target), *self._slots(target), Ok(self._layered(target, layers)), *self._stacks(target)))
-        return plan.bind(
-            lambda steps: (
-                _written(target, self.values)
-                .bind(lambda first: completed(step() for step in chain.from_iterable(steps)).map(lambda _: first))
-                .bind(lambda first: bpy_call(target, self._parts, target).bind(lambda parts: accumulated(starmap(_written, parts))).map(lambda rest: MappingProxyType(dict(chain(first, *rest)))))
-            )
-        )
+
+        def stated(steps: tuple[tuple[Step, ...], ...]) -> Outcome[Mapping[str, Value | BpyStruct]]:
+            def finished(before: Mapping[str, Value | BpyStruct]) -> Outcome[Mapping[str, Value | BpyStruct]]:
+                done = completed(step() for step in chain.from_iterable(steps))
+                return done.bind(lambda _: write(target, self._entries())).map(lambda after: MappingProxyType({**after, **before}))
+
+            return write(target, self.values).bind(finished)
+
+        return accumulated((self._reachable(target), *self._slots(target), Ok(self._layered(target, layers)), *self._stacks(target))).bind(stated)
 
     def _reachable(self, item: bpy.types.Object, /) -> Outcome[tuple[Step, ...]]:
         """Refuses the two pointers Blender clears or drops without an error."""
@@ -120,55 +121,45 @@ class ObjectState(msgspec.Struct, frozen=True, kw_only=True):
             lambda _: not (isinstance(item.data, bpy.types.Lattice) and item.mode == "EDIT"),
             lambda _: Fault.of(Reason.OUTSIDE, f"{item!r}.mode", item.mode, member="Object Mode for lattice vertex-group reordering"),
         )
+        named = None if self.vertex_groups is None else dict.fromkeys(self.vertex_groups)
         return (
-            *(_restacked(groups, dict.fromkeys(wanted), groups.remove, lambda name, _: groups.new(name=name), regroup) for wanted in _given(self.vertex_groups)),
-            *(
-                _restacked(modifiers, _kinds(wanted), modifiers.remove, lambda name, kind: modifiers.new(name, type=kind), Ok(partial(_move_modifier, modifiers)), pinned=True)
-                for wanted in _given(self.modifiers)
+            _restacked(groups, named, groups.remove, lambda name, _: groups.new(name=name), regroup),
+            _restacked(modifiers, _kinds(self.modifiers), modifiers.remove, lambda name, kind: modifiers.new(name, type=kind), Ok(partial(_move_modifier, modifiers)), pinned=True),
+            _restacked(
+                constraints,
+                _kinds(self.constraints),
+                constraints.remove,
+                lambda name, kind: constraints.new(kind, name=name),
+                Ok(lambda name, index: bpy_call(constraints, constraints.move, constraints.find(name), index)),
             ),
-            *(
-                _restacked(
-                    constraints,
-                    _kinds(wanted),
-                    constraints.remove,
-                    lambda name, kind: constraints.new(kind, name=name),
-                    Ok(lambda name, index: bpy_call(constraints, constraints.move, constraints.find(name), index)),
-                )
-                for wanted in _given(self.constraints)
-            ),
-            *(_restacked(effects, _kinds(wanted), effects.remove, lambda name, kind: effects.new(name, type=kind), Ok(partial(_move_shader_effect, item))) for wanted in _given(self.shader_effects)),
+            _restacked(effects, _kinds(self.shader_effects), effects.remove, lambda name, kind: effects.new(name, type=kind), Ok(partial(_move_shader_effect, item))),
         )
 
-    def _parts(self, item: bpy.types.Object, /) -> tuple[tuple[BpyStruct, Mapping[str, Value | BpyStruct]], ...]:
-        """Lists what is left to write once the slots and stacks stand, the placement in the parent's space first."""
-        frames = tuple(
-            {name: tuple(component for row in matrix.transposed() for component in row) for name, matrix in (("matrix_parent_inverse", Matrix.Identity(4)), ("matrix_basis", placement))}
-            for placement in _given(self.placement)
-        )
-        return (
-            *((item, frame) for frame in frames),
-            *(pair for slots in _given(self.material_slots) for pair in zip(item.material_slots, slots, strict=True)),
-            *((item.vertex_groups[name], values) for groups in _given(self.vertex_groups) for name, values in groups.items()),
-            *((item.modifiers[name], entry.values) for entries in _given(self.modifiers) for name, entry in entries.items()),
-            *((item.constraints[name], entry.values) for entries in _given(self.constraints) for name, entry in entries.items()),
-            *((item.shader_effects[name], entry.values) for entries in _given(self.shader_effects) for name, entry in entries.items()),
-        )
+    def _entries(self) -> dict[str, Value | BpyStruct]:
+        """Lists what is left to write once the slots and stacks stand, by data path from the object, with the placement in the parent's space."""
+        stacks: dict[str, Mapping[str, Mapping[str, Value | BpyStruct]]] = {
+            "vertex_groups": self.vertex_groups or {},
+            "modifiers": _values(self.modifiers),
+            "constraints": _values(self.constraints),
+            "shader_effects": _values(self.shader_effects),
+        }
+        frames = {} if self.placement is None else {"matrix_parent_inverse": Matrix.Identity(4), "matrix_basis": self.placement}
+        return {
+            **{name: tuple(component for row in matrix.transposed() for component in row) for name, matrix in frames.items()},
+            **{paths.joined(f"material_slots{paths.item(index)}", path): value for index, values in enumerate(self.material_slots or ()) for path, value in values.items()},
+            **{paths.joined(f"{stack}{paths.item(name)}", path): value for stack, entries in stacks.items() for name, values in entries.items() for path, value in values.items()},
+        }
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _given[T](part: T | None, /) -> tuple[T, ...]:
-    return () if part is None else (part,)
+def _values[K: str](entries: Mapping[str, StackEntry[K]] | None, /) -> dict[str, Mapping[str, Value | BpyStruct]]:
+    return {name: entry.values for name, entry in (entries or {}).items()}
 
 
-def _kinds[K: str](entries: Mapping[str, StackEntry[K]], /) -> dict[str, K]:
-    return {name: entry.kind for name, entry in entries.items()}
-
-
-def _written(owner: BpyStruct, values: Mapping[str, Value | BpyStruct], /) -> Outcome[tuple[tuple[str, Value | BpyStruct], ...]]:
-    at = path_from_id(owner).default_value("")
-    return write(owner, values).map(lambda prior: tuple((joined(at, path), held) for path, held in prior.items()))
+def _kinds[K: str](entries: Mapping[str, StackEntry[K]] | None, /) -> dict[str, K] | None:
+    return None if entries is None else {name: entry.kind for name, entry in entries.items()}
 
 
 # --- [STACKS]
@@ -176,7 +167,7 @@ def _written(owner: BpyStruct, values: Mapping[str, Value | BpyStruct], /) -> Ou
 
 def _restacked[T: bpy.types.VertexGroup | bpy.types.Modifier | bpy.types.Constraint | bpy.types.ShaderFx, K: str | None](
     stack: "bpy.types.bpy_prop_collection[T]",
-    wanted: Mapping[str, K],
+    wanted: Mapping[str, K] | None,
     remove: Callable[[T], object],
     create: Callable[[str, K], T | None],
     move: Outcome[Callable[[str, int], Outcome[object]]],
@@ -184,7 +175,9 @@ def _restacked[T: bpy.types.VertexGroup | bpy.types.Modifier | bpy.types.Constra
     *,
     pinned: bool = False,
 ) -> Outcome[tuple[Step, ...]]:
-    """Plans the fewest removals, additions and moves that leave the wanted entries in order, refusing a type the stack does not make."""
+    """Plans the fewest removals, additions and moves that leave the wanted entries in order, refusing a type the stack does not make. Without wanted entries the stack stays."""
+    if wanted is None:
+        return Ok(())
     current = {row.name: row.type if isinstance(row, bpy.types.Modifier | bpy.types.Constraint | bpy.types.ShaderFx) else None for row in stack}
     kept = tuple(name for name, kind in current.items() if name in wanted and wanted[name] == kind)
     adding = tuple(name for name in wanted if name not in kept)
@@ -195,7 +188,7 @@ def _restacked[T: bpy.types.VertexGroup | bpy.types.Modifier | bpy.types.Constra
 
     def removed(name: str) -> Outcome[object]:
         row = stack[name]
-        return clear_animation(row).bind(lambda _: bpy_call(stack, remove, row))
+        return clear_animation(row, shared=False).bind(lambda _: bpy_call(stack, remove, row))
 
     def added(name: str) -> Outcome[object]:
         return bpy_call(stack, create, name, wanted[name]).filter_with(lambda made: made is not None, lambda _: Fault.of(Reason.ABSENT, stack, member=name))

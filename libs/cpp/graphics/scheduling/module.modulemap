@@ -2,6 +2,7 @@ module SchedulingLayout {
     use ShadingLayout
     umbrella "."
     exclude header "encoding.hpp"
+    exclude header "limits.hpp"
     exclude header "ordering.hpp"
     exclude header "outcome.hpp"
     exclude header "pace.hpp"

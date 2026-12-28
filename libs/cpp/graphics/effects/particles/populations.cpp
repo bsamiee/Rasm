@@ -129,15 +129,15 @@ auto planned(const effect_population_sprites& sprites, const scheduling_request&
 
 }
 
-}
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [INTERFACE]
 
 extern "C" auto effect_population_plan(const effect_population* population, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::effects::planned(*population, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*population, *request); }, storage, size, refusal);
 }
 
 extern "C" auto effect_population_sprites_plan(const effect_population_sprites* sprites, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
     -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::effects::planned(*sprites, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*sprites, *request); }, storage, size, refusal);
+}
+
 }

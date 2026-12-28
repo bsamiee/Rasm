@@ -97,8 +97,8 @@ private func registerScenes() {
             let drawing = try VectorDrawing(nodes)
             let (same, moved) = (try VectorDrawing(nodes, after: drawing).changed, try VectorDrawing(vectorNodes(count, resolution: resolution, phase: 0.25), after: drawing).changed)
             let claims = [
-                Claim("nodes drawn", Float(drawing.nodeCount), in: Float(count)...Float(count)), Claim("width that differs in the same drawing", same.z - same.x, in: 0...0),
-                Claim("width that differs once it moved", min(moved.z - moved.x, .greatestFiniteMagnitude), in: 1...(.greatestFiniteMagnitude))
+                Claim("nodes drawn", Float(drawing.nodeCount), in: Float(count)...Float(count)), Claim("changes in the same drawing", same.isEmpty ? 0 : 1, in: 0...0),
+                Claim("width that differs once it moved", moved.bounds.z - moved.bounds.x, in: 1...Float(2 * resolution.width))
             ]
             try hold(claims, for: name, at: 0)
         }

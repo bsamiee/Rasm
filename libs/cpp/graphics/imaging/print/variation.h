@@ -18,7 +18,7 @@ typedef struct SUBJECT(variation) Film_variation {
     float amount PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the film as a share of its thickness");
     float width PARAMETER(parameter_unit_meter, 1.0e-5F, 1.0F, "Distance between changes across the direction");
     float length PARAMETER(parameter_unit_meter, 1.0e-5F, 10.0F, "Distance between changes along the direction");
-    float angle PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction the pattern runs in");
+    float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction the pattern runs in") USUAL(-3.1415927F, 3.1415927F);
 } Film_variation;
 
 typedef enum __attribute__((enum_extensibility(closed))) Mark_shape : uint32_t {
@@ -40,7 +40,7 @@ typedef struct SUBJECT(variation) Scattered_marks {
     float softness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its radius over which a spot fades out, 0 for a clear edge");
     float curl PARAMETER(parameter_unit_radian, 0.0F, 6.0F, "Most a line or a pleat turns from one end to the other");
     float fork PARAMETER(parameter_unit_radian, 0.0F, 1.2F, "Angle at which a line or a pleat parts in two halfway, 0 for none");
-    float angle PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction of their length, from the right edge toward the foot at a quarter turn");
+    float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction of their length, from the right edge toward the foot at a quarter turn") USUAL(-3.1415927F, 3.1415927F);
     float angle_spread PARAMETER(parameter_unit_radian, 0.0F, 3.1415927F, "Deviation of that direction. Past 1 every direction up to it is as likely");
     float variation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the strength that differs from mark to mark");
     uint32_t seed SEED("Draw of these marks alone, so they can be dealt again while the others stay");
@@ -103,7 +103,7 @@ static inline auto faded_disc_area(const float radius, const float fade) -> floa
 
 static inline auto spread_mark(const float inside, const float2 outward, const float fade, const float sunk, const float rim_width, const float texel) -> Mark_cover {
     const float deep = metal::saturate((inside - sunk) / fade + 0.5F);
-    const float level = deep * deep * (3.0F - 2.0F * deep);
+    const float level = metal::smoothstep(0.0F, 1.0F, deep);
     const auto dried = [&] {
         const float resolved = rim_width / texel * -expm1(-texel / rim_width);
         return shape_coverage(-inside, metal::max(texel, 0.25F * rim_width)) * metal::exp(-metal::max(inside, 0.0F) / rim_width) * resolved;

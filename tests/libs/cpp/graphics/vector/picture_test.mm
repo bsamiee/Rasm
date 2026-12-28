@@ -207,16 +207,16 @@ TEST_CASE("A changed drawing shows once its picture is prepared again, and an eq
         const auto target = canvas.target();
         const auto bounds_after = [&](const Drawing& next) {
             const auto stated = next.stated();
-            packed_float4 bounds{};
-            done([&](void** error) { return vector_picture_update(picture.get(), &stated, &bounds, error); });
-            return simd_double(simd_float4(bounds));
+            vector_change change{};
+            done([&](void** error) { return vector_picture_update(picture.get(), &stated, &change, error); });
+            return simd_double(simd_float4(change.bounds));
         };
         const vector_results results{.color = target};
         const auto drawable = [&] { return answered([&](void** error) { return vector_picture_draw(picture.get(), &results, nullptr, nullptr, error); }).status; };
-        CHECK(simd_equal(bounds_after(drawing), simd_double4{0, 0, 0, 0}));
+        const auto same = bounds_after(drawing);
+        CHECK(simd_all(same.xy > same.zw));
         CHECK(drawable() == scheduling_status_done);
-        const auto moved = bounds_after(changed);
-        CHECK((simd_all(moved.xy <= box.xy) && simd_all(moved.zw >= box.zw)));
+        CHECK(simd_equal(bounds_after(changed), box));
         CHECK(drawable() == scheduling_status_invalid);
         Canvas::prepare(*picture, std::span{&changed.view, 1UZ});
         Canvas::draw(*picture, results);

@@ -134,7 +134,7 @@ internal static class EffectGallery {
         => Commits.Commit(workspace.Document, Wording.Write(LocalText.Culture, "Undo.Effect.Added", ("name", effect.Kind.Name)),
                from stack in EffectList.State<GradeEffect, EffectChain>(workspace.Document)
                from trial in IO.lift(stack.TryInsert(effect))
-               from saved in EffectList.Write<GradeEffect, EffectChain>(workspace.Document, trial.Stack)
+               from saved in StackEffect.Write<GradeEffect>(workspace.Document, trial.Stack)
                select trial.Edit.Effect.Id, echo: true).Bind(added => Workspace.Write(workspace.Document, view => view with { Open = view.Open.Add(added) }));
 
     private static IO<Unit> CloseSearch(Workspace workspace, Bound<string> query)

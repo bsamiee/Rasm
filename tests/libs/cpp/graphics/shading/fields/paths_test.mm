@@ -4,6 +4,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -253,6 +254,38 @@ TEST_CASE("Bends lie between the stations of a fork, on its sheet, and are measu
         CHECK(to.position.z == 0.0F);
         CHECK_THAT(double(to.distance) - double(from.distance), Catch::Matchers::WithinRel(std::hypot(double(to.position.x) - from.position.x, double(to.position.y) - from.position.y), 1e-3));
     });
+}
+
+TEST_CASE("Trees trimmed to a moment end where their tips were, and are as thick as they had grown by then", "[shading][paths]") {
+    constexpr std::array given{
+        field_branch_station{.position = {.x = 0, .y = 0, .z = 0}},
+        field_branch_station{.position = {.x = 0, .y = 8, .z = 0}, .distance = 8, .arrival = 8, .parent = 1},
+        field_branch_station{.position = {.x = 6, .y = 8, .z = 0}, .distance = 14, .arrival = 14, .parent = 2},
+        field_branch_station{.position = {.x = 12, .y = 8, .z = 0}, .distance = 20, .arrival = 20, .parent = 3},
+        field_branch_station{.position = {.x = 0, .y = 11, .z = 0}, .distance = 11, .arrival = 11, .parent = 2, .order = 1}
+    };
+    constexpr field_branch_girth girth{.tip = 0.3F, .widest = 0.45F, .power = 2, .thickening = 0};
+    const auto trimmed = [&](float moment) {
+        std::vector<field_branch_station> rows(given.size());
+        rows.resize(field_branches_trim(given.data(), given.size(), moment, &girth, rows.data(), rows.size()));
+        return rows;
+    };
+    const auto alike = [](const field_branch_station& row, double x, double y, double radius, std::uint32_t parent) {
+        CAPTURE(row.position.x, row.position.y, row.radius, row.parent);
+        CHECK(Tolerance{.absolute = 1e-5}(double(row.position.x), x));
+        CHECK(Tolerance{.absolute = 1e-5}(double(row.position.y), y));
+        CHECK(Tolerance{.absolute = 1e-5}(double(row.radius), radius));
+        CHECK(row.parent == parent);
+    };
+    const auto forking = trimmed(10);
+    REQUIRE(forking.size() == 4U);
+    alike(forking[1], 0, 8, 0.3 * std::numbers::sqrt2, 1);
+    alike(forking[2], 2, 8, 0.3, 2);
+    alike(forking[3], 0, 10, 0.3, 2);
+    const auto fresh = trimmed(8);
+    REQUIRE(fresh.size() == 2U);
+    alike(fresh[1], 0, 8, 0.3, 1);
+    CHECK(trimmed(20).size() == given.size());
 }
 
 }

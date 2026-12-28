@@ -13,13 +13,12 @@ import PyOpenColorIO
 
 from rasm.addons.addon import Addon
 from rasm.addons.drawing.canvas import Canvas
-from rasm.addons.drawing.overlays import HandlerTrigger, Overlay
+from rasm.addons.drawing.overlays import Overlay
 from rasm.addons.drawing.shaders import Geometry
 from rasm.addons.lifecycle.resources import bounded_cache, Resource
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.screens.image_editor import image_editors, image_rect, image_shown, shown_image
 from rasm.addons.settings.attachments import Attached, Attachment
-from rasm.addons.theme import Metrics
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.enums import enum_items
@@ -33,7 +32,6 @@ from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.frames import Homography, Quad
 from rasm.records.faults import combined, Fault, Outcome
 from rasm.render.previews.fingerprints import REVISIONS
-from rasm.render.previews.queue import PreviewQueue
 from rasm.review.errors import ReviewReason
 from rasm.review.history import HISTORY
 
@@ -121,18 +119,15 @@ class Charting(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def prerequisites(self) -> tuple[Declaration, ...]:
         """Chart attachment, patch cache, and recorded render sources."""
-        return self.charts, PATCHES, PreviewQueue(), HISTORY
+        return self.charts, PATCHES, REVISIONS, HISTORY
 
     def declarations(self, addon: Addon) -> Declarations:
         """Returns chart views and the cached patch overlay."""
-        return (
-            self.views,
-            Overlay(area=image_editors(self.imaged), read=partial(self.patches, addon), draw=draw_patches, triggers=(HISTORY[addon].changed, HandlerTrigger(ids=(bpy.types.Scene, bpy.types.Image)))),
-        )
+        return (self.views, Overlay(area=image_editors(self.imaged), read=self.patches, draw=draw_patches, triggers=(HISTORY[addon].changed, bpy.types.Scene, bpy.types.Image)))
 
-    def patches(self, addon: Addon, _metrics: Metrics, /) -> Outcome[Option[tuple[Geometry, Geometry]]]:
+    def patches(self, addon: Addon, context: bpy.types.Context, /) -> Outcome[Option[tuple[Geometry, Geometry]]]:
         """Returns patch layers keyed by the effective view and complete aligned placement."""
-        context, config = bpy.context, PyOpenColorIO.GetCurrentConfig()
+        config = PyOpenColorIO.GetCurrentConfig()
         cache, revisions = PATCHES[addon], REVISIONS[addon]
         scene_key = context_member(context, bpy.types.Scene).to_option().map(lambda scene: (scene.session_uid, revisions.revision(scene))).default_value((0, 0))
 

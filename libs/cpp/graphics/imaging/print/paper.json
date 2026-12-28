@@ -75,6 +75,17 @@
         "air": { "source": "Estimated", "scattered": { "shape": "spot", "spacing": 0.015, "size": 0.001, "size_spread": 0.5, "roughness": 0.2 }, "water": -1.0 },
         "shives": { "source": "Estimated", "scattered": { "shape": "line", "spacing": 0.011, "size": 4.9e-4, "size_spread": 0.3, "width": 3.2e-5, "curl": 3.0, "angle_spread": 3.1415927, "variation": 1.0 }, "charring": 0.45 }
     },
+    "Paper_fastener": {
+        "clear_tape": { "source": "Estimated", "kind": "tape", "size": [0.06, 0.019], "color": [0.93, 0.86, 0.62, 0.06], "roughness": 0.18, "thickness": 5e-5 },
+        "masking_tape": { "source": "Estimated", "kind": "tape", "size": [0.07, 0.024], "color": [0.72, 0.55, 0.31, 0.88], "roughness": 0.75, "thickness": 1.3e-4 },
+        "staple": { "source": "Estimated", "kind": "staple", "size": [0.0125, 6e-4], "color": [0.56, 0.56, 0.55, 1.0], "roughness": 0.32, "thickness": 5e-4 },
+        "pin": { "source": "Estimated", "kind": "pin", "size": [0.0095, 0.0095], "color": [0.55, 0.42, 0.17, 1.0], "roughness": 0.25, "thickness": 0.0012 },
+        "paste": { "source": "Estimated", "kind": "paste", "size": [0.03, 0.02], "roughness": 1.0 }
+    },
+    "Paper_rip": {
+        "opened": { "source": "Slits of 1 to 3 mm where the folds of a railroad map of 1891, Library of Congress 95682120, public domain wore through. The rest estimated", "count": 2, "action": "opened", "opening": 0.002, "following": 0.5, "straying": 0.004, "core": 6e-4, "lift": 4e-4 },
+        "corner": { "source": "Estimated", "count": 2, "action": "removed", "following": 0.5, "straying": 0.004, "core": 0.0022, "lift": 6e-4 }
+    },
     "Paper_stock": {
         "coated": {
             "source": "Estimated",

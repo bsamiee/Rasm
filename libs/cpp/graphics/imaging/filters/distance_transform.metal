@@ -3,6 +3,14 @@
 #include "distance_transform.h"
 #include "graphics/shading/kernel.h"
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto offset_storage(device packed_ushort2* const storage, const uint2 extent, const imaging_distance_transform transform) -> device short* {
+    return reinterpret_cast<device short*>(storage + imaging_distance_sets(transform) * imaging_distance_laps(transform.down) * extent.x * extent.y);
+}
+
+static inline auto site_label(const int4 sites) -> float4 { return float4(sites + 1) / float(USHRT_MAX); }
+
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void imaging_distance_rows(

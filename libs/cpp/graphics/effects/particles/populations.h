@@ -57,7 +57,7 @@ typedef struct effect_population {
 static_assert(sizeof(effect_population) == 608U && alignof(effect_population) == 8U);
 #endif
 
-typedef enum __attribute__((enum_extensibility(closed))) effect_population_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(open))) effect_population_role : uint32_t {
     effect_population_role_starts MEANING("Place of the first element of each thread, and their number after the last one. Hold it to emit again without a new count"),
     effect_population_role_draw MEANING("population_draw of the elements. Its count is known before any is emitted, for a buffer of exact room"),
     effect_population_role_elements MEANING("population_element for each one found, farther layers first. One that stood too close to a larger one has a share of 0"),
@@ -114,6 +114,9 @@ typedef struct SUBJECT(form) population_sprite {
 typedef struct SUBJECT(form) effect_population_layer {
     metal_population_parameters population MEANING("Elements over the picture and the clusters more of them gather in, in short sides of it from its middle");
     population_sprite sprite MEANING("How each is drawn. The picture gives the frame, the extent and the places over it");
+    float turn PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of the elements, their clusters and the way they move about the middle of the picture. The opening of a lens stays upright")
+        USUAL(-3.1415927F, 3.1415927F);
+    uint32_t reserved;
 } effect_population_layer;
 
 typedef struct effect_population_sprites {
@@ -132,14 +135,14 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_population_sprit
     effect_population_sprites_role_count MEANING("How many there are, for effect_sprites_role_count")
 } effect_population_sprites_role;
 
-static_assert(sizeof(effect_population_sprites) == 400U && alignof(effect_population_sprites) == 4U);
+static_assert(sizeof(effect_population_sprites) == sizeof(population_sprite) + 8U && alignof(effect_population_sprites) == 4U);
 static_assert(sizeof(population_element) == 52U && alignof(population_element) == 4U);
 static_assert(sizeof(population_emission) == 592U && alignof(population_emission) == 8U);
 static_assert(sizeof(population_draw) == 20U && alignof(population_draw) == 4U);
 static_assert(sizeof(population_relaxation) == 16U && alignof(population_relaxation) == 4U);
 static_assert(sizeof(population_lens) == 64U && alignof(population_lens) == 4U);
-static_assert(sizeof(population_sprite) == 392U && alignof(population_sprite) == 4U);
-static_assert(sizeof(effect_population_layer) == 936U && alignof(effect_population_layer) == 8U);
+static_assert(sizeof(population_sprite) == sizeof(Shape_layer) + 168U && alignof(population_sprite) == 4U);
+static_assert(sizeof(effect_population_layer) == sizeof(population_sprite) + 552U && alignof(effect_population_layer) == 8U);
 
 #ifdef __METAL_VERSION__
 
@@ -218,6 +221,7 @@ struct Sprite {
     population_sprite drawn;
     const device uchar* outline;
     float pixel;
+    metal::float2x2 turn MEANING("From the axes of the field to those of the picture") = metal::float2x2(1.0F);
 
     auto lensed() const -> bool { return drawn.lens.iris.circumradius > 0.0F; }
 
@@ -254,7 +258,7 @@ struct Sprite {
 
     auto framed(const Scatter_element element, const float limit) const -> bool {
         const metal::float3x2 within = transform(drawn.within);
-        return drawn.whole == 0U || metal::all(metal::abs(within * float3(element.site, 1.0F) - 0.5F) + limit * (metal::abs(within[0]) + metal::abs(within[1])) <= 0.5F);
+        return drawn.whole == 0U || metal::all(metal::abs(within * float3(element.site, 1.0F) - 0.5F) + limit * metal::sqrt(within[0] * within[0] + within[1] * within[1]) <= 0.5F);
     }
 
     auto outer_size(const Scatter_element element) const -> float { return metal::max(element.size, pixel); }
@@ -299,12 +303,13 @@ struct Sprite {
         const float core = element.size * nearer;
         const float radius = core + drawn.lens.defocus * metal::abs(scale * nearer - drawn.lens.focus);
         const float2 oblique = drawn.lens.clipping * radius * (2.0F * (transform(drawn.within) * float3(element.site, 1.0F)) - 1.0F);
+        const float2 seen = turn * offset;
         const auto outlines = iris_outline(drawn.lens.iris);
         const auto weights = iris_weights(drawn.lens.iris, drawn.lens.fringe);
         const auto opening = [&](const float size) {
             const float ramp = metal::max(size * drawn.softness, pixel);
-            const float4 front = weights(outlines(offset), size, ramp);
-            return drawn.lens.clipping > 0.0F ? metal::min(front, weights(outlines(offset - oblique), size, ramp)) : front;
+            const float4 front = weights(outlines(seen), size, ramp);
+            return drawn.lens.clipping > 0.0F ? metal::min(front, weights(outlines(seen - oblique), size, ramp)) : front;
         };
         const float4 disc = opening(radius);
         const float4 bright = drawn.lens.rim > 0.0F ? disc + drawn.lens.rim * metal::max(disc - opening(radius * (1.0F - drawn.lens.rim_width)), 0.0F) : disc;
@@ -461,17 +466,18 @@ template <typename Layer, typename Element>
     const Site site = at;
     const float side = site.side();
     const float2 share = side / site.extent();
-    const metal_packed_float3x2 within{{packed_float2(share.x, 0.0F), packed_float2(0.0F, share.y), packed_float2(0.5F, 0.5F)}};
-    const Sprite stamp{with<&population_sprite::within>(layer.sprite, within), site.payload, site.pixel / side};
+    const metal::float2x2 turn = rotation(layer.turn);
+    const metal_packed_float3x2 within{{packed_float2(share * turn[0]), packed_float2(share * turn[1]), packed_float2(0.5F, 0.5F)}};
+    const Sprite stamp{with<&population_sprite::within>(layer.sprite, within), site.payload, site.pixel / side, turn};
     const auto tint = [&](const float draw) {
         const float place = metal::saturate(draw) * float(metal::max(layer.sprite.colors, 1U) - 1U);
         const uint low = uint(place);
         return metal::mix(site.ink(low), site.ink(metal::min(low + 1U, metal::max(layer.sprite.colors, 1U) - 1U)), place - float(low));
     };
-    const auto read = [&](const uint first) __attribute__((always_inline)) { return elements.scatter(first, site.middle(), float2(side)); };
+    const auto read = [&](const uint first) __attribute__((always_inline)) { return elements.scatter(first, site.middle(), side * turn); };
     const float4 light = population_light<population_most_painted>(layer.population,
         stamp,
-        site.centered() / side,
+        site.centered() / side * turn,
         read(__builtin_offsetof(effect_population_layer, population.elements)),
         read(__builtin_offsetof(effect_population_layer, population.clusters)),
         tint,

@@ -4,6 +4,7 @@
 #include "graphics/shading/camera.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/viewport/view.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -22,16 +23,18 @@ typedef struct effect_splats {
     packed_float3 lower PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Corner of the box outside of which no splat is drawn");
     packed_float3 upper PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Corner across from it");
     shading_camera_view view SUPPLIED("Camera the splats are seen by, which the drawing of their sprites takes too");
+    viewport_cut cut MEANING("Planes that take a splat away by its middle, as they cut the model beside it");
 } effect_splats;
 
 typedef enum __attribute__((enum_extensibility(closed))) effect_splats_role : uint32_t {
     effect_splats_role_splats MEANING("An effect_splat at each place"),
     effect_splats_role_harmonics MEANING("Red, green and blue of each coefficient as half floats, 6 bytes, (degree + 1)² for each splat, band by band from its even color, which lies at 0.5"),
-    effect_splats_role_sprites MEANING("An effect_sprite for each splat, in their order. One outside the box or behind the camera has neither light nor cover, and effect_sprites_plan leaves it out")
+    effect_splats_role_sprites
+    MEANING("An effect_sprite for each splat, in their order. One outside the box, taken by the cut or behind the camera has neither light nor cover, and effect_sprites_plan leaves it out")
 } effect_splats_role;
 
 static_assert(sizeof(effect_splat) == 52U && alignof(effect_splat) == 4U);
-static_assert(sizeof(effect_splats) == 196U && alignof(effect_splats) == 4U && __builtin_offsetof(effect_splats, view) == 36U);
+static_assert(sizeof(effect_splats) == 492U && alignof(effect_splats) == 4U && __builtin_offsetof(effect_splats, view) == 36U && __builtin_offsetof(effect_splats, cut) == 196U);
 
 // --- [PRESETS]
 

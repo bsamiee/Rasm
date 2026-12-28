@@ -204,11 +204,11 @@ auto formed(effect_cloud_deck deck, const Sounding& air, effect_cloud_derived_fl
 
 }
 
-}
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [INTERFACE]
 
 extern "C" auto effect_cloud_formed(const effect_cloud_deck* deck, const shading_weather_level* levels, std::size_t count, effect_cloud_derived_flags derived) noexcept -> effect_cloud_deck {
     const auto rows = data::outcomes::borrowed(levels, count);
-    return rows.empty() ? *deck : graphics::effects::formed(*deck, {rows}, derived);
+    return rows.empty() ? *deck : formed(*deck, {rows}, derived);
+}
+
 }

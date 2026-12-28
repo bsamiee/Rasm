@@ -32,7 +32,7 @@ typedef struct effect_glare {
     imaging_glare glare;
     float from PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its light a place may spread, read at each place light comes from");
     float meters PARAMETER(
-        parameter_unit_meter, -1.0F, INFINITY, "Meters from the lens to what each place shows, read at each place light comes from. Below 0 where the air states one distance for all of it")
+        parameter_unit_meter, -1.0F, INFINITY, "Meters along the view to what each place shows, read at each place light comes from. Below 0 where the air states one distance for all of it")
         USUAL(1.0F, 1000.0F);
 } effect_glare;
 
@@ -56,7 +56,8 @@ typedef struct effect_flare {
 static_assert(sizeof(effect_defocus) == 304U && alignof(effect_defocus) == 4U && __builtin_offsetof(effect_defocus, depth) == 300U);
 static_assert(sizeof(effect_glare) == 304U && alignof(effect_glare) == 4U && __builtin_offsetof(effect_glare, from) == 296U);
 static_assert(sizeof(effect_shafts) == 244U && alignof(effect_shafts) == 4U && __builtin_offsetof(effect_shafts, from) == 240U);
-static_assert(sizeof(effect_flare_lamp) == 620U && alignof(effect_flare_lamp) == 4U && __builtin_offsetof(effect_flare_lamp, lamp) == 432U && sizeof(effect_flare) == 4U);
+static_assert(sizeof(effect_flare_lamp) == sizeof(imaging_flare) + 188U && alignof(effect_flare_lamp) == 4U && __builtin_offsetof(effect_flare_lamp, lamp) == sizeof(imaging_flare)
+              && sizeof(effect_flare) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

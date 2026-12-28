@@ -25,13 +25,13 @@ const recordStream = <E, R>(source: Stream.Stream<Result.Result<Script, ShellErr
                     ? [parsed.failure]
                     : (yield* parsed.success.invocations)
                           .filter((call) => call.program._tag === 'External' || call.runs('exit'))
-                          .map(({ name, args, stdin }) => ({ program: name, args, input: Match.valueTags(stdin, { Text: ({ text }) => text, Closed: () => Option.some(''), Inherited: () => Option.some(''), File: () => Option.none<string>(), Piped: () => Option.none<string>() }) }));
+                          .map(({ name, args, stdin }) => ({ program: Option.getOrThrow(name), args: Option.getOrNull(args), input: Match.valueTags(stdin, { Text: ({ text }) => Option.getOrNull(text), Closed: () => '', Inherited: () => '', File: () => null, Piped: () => null }) }));
             }),
         ),
         Stream.runCollect,
-        Effect.map((rows) => rows.flat()),
+        Effect.map((events) => events.flat()),
     );
-const recorded = ({ program = 'rec', args, input = '' }: { readonly program?: string; readonly args: readonly string[]; readonly input?: string }) => ({ program: Option.some(program), args: Option.some(args), input: Option.some(input) });
+const recorded = ({ program = 'rec', args, input = '' }: { readonly program?: string; readonly args: readonly string[]; readonly input?: string }) => ({ program, args, input });
 
 const expectText = Effect.fnUntraced(function* (charset: keyof typeof InstalledShell.charsets, command: ReturnType<Script['argv']>, heredoc: Script, body: string, args: readonly string[], input?: string) {
     const { run } = yield* InstalledShell;
@@ -124,7 +124,7 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('shell', (it) => {
         { name: 'numeric and boolean values', source: template`rec ${-1.5} ${true} ${[0, false]}`, args: [['-1.5', 'true', '0', 'false']] },
         { name: 'whole brace words', source: template`rec {${'1..3'}} {${'a,b'}}`, args: [['{1..3}', '{a,b}']] },
         { name: 'literal regex metacharacter', source: template`[[ xb.y =~ ${'b.'} ]] && rec has; [[ abc =~ ${'b.'} ]] || rec lacks`, args: [['has'], ['lacks']] },
-        { name: 'argument after words naming a shell', source: template`rec sh "$0" ${'plain text'}`, args: [['sh', '$0', 'plain text']] },
+        { name: 'literal text after sh -c in the arguments of another program', source: template`rec sh -c ${'plain text'}`, args: [['sh', '-c', 'plain text']] },
         { name: 'literal placeholder text beside an expression', source: template`rec +expression0_ ${'value'}`, args: [['+expression0_', 'value']] },
         { name: 'even trailing backslashes before an expression', source: template`rec "\\\\${'v'}"`, args: [[String.raw`\v`]] },
     ])(
@@ -133,8 +133,7 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('shell', (it) => {
             const { shell, installedShell, standard } = yield* InstalledDialects;
             const script = yield* shell.script(standard.bash)(...source);
             const run = yield* installedShell.run(script.argv());
-            const expected = args.map(Array.map((arg) => (arg === '$0' ? standard.bash.binary : arg)));
-            assert.deepStrictEqual([run.exit, run.records.map(Struct.get('args'))], [0, expected]);
+            assert.deepStrictEqual([run.exit, run.records.map(Struct.get('args'))], [0, args]);
         }),
     );
 
@@ -326,8 +325,14 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('shell', (it) => {
 
     it.effect.each([
         { name: 'state through a multiline compound command', chunks: ['rec "${x-unset}" <&-\ncd /; x="é \uD834', '\uDD1E words"\nrec "$x" "$PWD" <&-\nif [ "$x"', ' ]; then y=1\n', 'fi\n\n# note\n', 'rec "$y" <&-'], commands: 3, error: undefined },
+        { name: 'a split append followed by a conditional source', chunks: ['echo "rec created <&-" >plan\n', 'echo "rec appended <&-" >>pl', 'an\nif [ -e absent ]; then echo "rec lost <&-" >plan; false; else :; fi && . ./plan\n'], commands: 2, error: undefined },
         { name: 'past a malformed compound command', chunks: ['x=1\n', 'if true\n', 'then )\n', 'rec "$x" <&-\n'], commands: 1, error: { _tag: 'Syntax' as const, incomplete: false, after: 0 } },
-        { name: 'past a malformed line among completed commands', chunks: ['value=ready\nrec "before $value" <&-\nrec discarded; )\nrec "after $value" <&-\n', 'rec "end $value" <&-'], commands: 3, error: { _tag: 'Syntax' as const, incomplete: false, after: 1 } },
+        {
+            name: 'through an exec duplicate across a malformed line and a descriptor close',
+            chunks: ["exec 3<<<$'first\\nsecond' 4<&3\nread -r -u3 value\n", 'rec "before $value" <&-\nread -r -u4 discarded; )\nexec 3<&-\n', 'read -r value <&4\nrec "after $value" <&-\n', 'read -r -u4 value\nrec "end $?" <&-'],
+            commands: 3,
+            error: { _tag: 'Syntax' as const, incomplete: false, after: 1 },
+        },
         { name: 'an unfinished command at EOF', chunks: ['rec a <&-\n', 'if rec b <&-'], commands: 1, error: { _tag: 'Syntax' as const, incomplete: true, after: 1 } },
     ])(
         'reads $name as interactive bash does on independent subscriptions',
@@ -367,7 +372,7 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('shell', (it) => {
     );
 
     it.effect.each([
-        { name: 'an exit followed by malformed source in the same chunk', chunks: ['rec before\nex', 'it 3\n)\nrec unreachable\n'], request: {}, calls: [{ args: ['before'] }, { program: 'exit', args: ['3'] }] },
+        { name: 'an exit after a failed substitution followed by malformed source', chunks: ['rec before\nignored=$(false) || ex', 'it 3\n)\nrec unreachable\n'], request: {}, calls: [{ args: ['before'] }, { program: 'exit', args: ['3'] }] },
         { name: 'a split stop word after a heredoc and comment', chunks: ['rec <<EOF\nSTOP\nEOF\n# STOP\nST', 'OP\nrec unreachable'], request: { stopAt: 'STOP' }, calls: [{ args: [], input: 'STOP\n' }] },
         { name: 'a split stop word after a quoted lookalike', chunks: ["rec 'é $$'\n$", '$stop\nif "broken'], request: { stopAt: '$$' }, calls: [{ args: ['é $$'] }] },
     ])(

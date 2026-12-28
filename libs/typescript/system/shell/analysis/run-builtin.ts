@@ -1,13 +1,13 @@
-import { Array, Effect, Function, Iterable, Match, Number, Option, Record, String, Struct } from 'effect';
+import { Array, Effect, Iterable, Match, Number, Option, Record, String, Struct } from 'effect';
 import { Arguments } from '#/analysis/arguments';
 import { CommandWord } from '#/analysis/command-word';
 import type { AnalysisContext } from '#/analysis/context';
 import { ControlFlow } from '#/analysis/control-flow';
 import type { Invocation } from '#/analysis/invocation';
+import { FieldSplitting } from '#/evaluation/field-splitting';
 import { Origin } from '#/evaluation/origin';
 import { Parameter } from '#/evaluation/parameter';
 import { Scope } from '#/evaluation/scope';
-import { FieldSplitting } from '#/evaluation/split-fields';
 import { Dialect } from '#/syntax/dialect';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -18,8 +18,8 @@ const binding = /^(?<name>[A-Z_a-z]\w*)(?:\[(?<index>.+)\])?$/sv;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Assignment = Pick<ReturnType<AnalysisContext['assign']>, 'name' | 'naked' | 'apply'>;
-type Builtin = (invocation: Invocation, scope: Scope, context: AnalysisContext, assigned: ReadonlyMap<CommandWord, Assignment>) => ControlFlow;
+type Assignment = Pick<Effect.Success<ReturnType<AnalysisContext['assign']>>, 'name' | 'naked' | 'apply'>;
+type Builtin = (invocation: Invocation, context: AnalysisContext, assigned: ReadonlyMap<CommandWord, Assignment>) => ControlFlow;
 type Output = { readonly printed: Option.Option<string>; readonly flow: ControlFlow };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -37,7 +37,7 @@ const applyAll = <A>(scope: Scope, targets: readonly A[], apply: (prior: Scope, 
         return stop && refused ? prior : { scope: after, allowed: accepted };
     }, start);
 };
-const write = (scope: Scope, target: string, value: Parameter) => {
+const write = (scope: Scope, target: string, value?: Parameter) => {
     const { name, index } = binding.exec(target)?.groups ?? {};
     const position =
         index === undefined
@@ -48,8 +48,12 @@ const write = (scope: Scope, target: string, value: Parameter) => {
               );
     const assign = (key: string) => {
         const current = scope.get(key);
-        const assigned = !value.list && (index !== undefined || (scope.dialect.isBash && current.list)) ? current.put(position, value, false, scope.dialect) : value;
-        return { scope: (Option.isNone(position) ? scope.doubtVariables() : scope).set(key, assigned), allowed: allowed(scope, key) };
+        const { dialect } = scope;
+        const change = (parameter: Parameter) => (Option.isNone(position) ? scope.doubtVariables() : scope).set(key, parameter);
+        const remove = () => (dialect.isBash ? current.without(position, dialect) : current.toUnknown());
+        const clear = () => (index === undefined ? scope.unset(key) : change(remove()));
+        const put = (added: Parameter) => change(!added.list && (index !== undefined || (dialect.isBash && current.list)) ? current.put(position, added, false, dialect) : added);
+        return { scope: value === undefined ? clear() : put(value), allowed: allowed(scope, key) };
     };
     return name === undefined ? { scope, allowed: Option.some(false) } : assign(name);
 };
@@ -58,13 +62,13 @@ const store = (scope: Scope, names: Option.Option<readonly string[]>, value: Par
 
 // --- [OUTPUT]
 
-const echo = ({ args }: Invocation, scope: Scope): Output => {
+const echo = ({ args }: Invocation, context: AnalysisContext): Output => {
     const printed = Option.flatMap(args, (words) => {
         const isBare = words[0] === '-n';
         const operands = isBare ? words.slice(1) : words;
         return operands.some(String.includes('\\')) || operands[0]?.startsWith('-') === true ? Option.none() : Option.some(`${operands.join(' ')}${isBare ? '' : '\n'}`);
     });
-    return { printed, flow: ControlFlow.unknownStatus(scope) };
+    return { printed, flow: ControlFlow.unknownStatus(context) };
 };
 const formatOutput = (format: string, values: readonly string[]): Option.Option<readonly string[]> => {
     const tokens = format
@@ -72,7 +76,7 @@ const formatOutput = (format: string, values: readonly string[]): Option.Option<
         .map(([token]) => token)
         .toArray();
     const slot = (token: string) => token.startsWith('%') && token !== '%%' && token !== '%';
-    const slots = tokens.filter(slot).length;
+    const [slots, pattern] = Array.mapAccum(tokens, 0, (index, token) => [index + Number.Number(slot(token)), [token, index] as const]);
     const rounds = slots === 0 ? 1 : Math.max(1, Math.ceil(values.length / slots));
     const literal = (piece: string) => (piece.startsWith('\\') ? Record.get(escapes, piece) : Option.some(piece));
     const formatValue = (token: string, value: string): Option.Option<string> =>
@@ -89,13 +93,15 @@ const formatOutput = (format: string, values: readonly string[]): Option.Option<
             }),
             Match.orElse(literal),
         );
-    const [, output] = Array.mapAccum(Array.makeBy(rounds, Function.identity), 0, (from) => {
-        const [next, parts] = Array.mapAccum(tokens, from, (index, token) => [index + Number.Number(slot(token)), formatValue(token, values[index] ?? '')] as const);
-        return [next, Option.map(Option.all(parts), Array.join(''))] as const;
-    });
-    return Option.all(output);
+    return Option.all(
+        Array.makeBy(rounds, (round) => {
+            const parts = pattern.map(([token, index]) => formatValue(token, values[round * slots + index] ?? ''));
+            return Option.map(Option.all(parts), Array.join(''));
+        }),
+    );
 };
-const printf = (invocation: Invocation, scope: Scope): Output => {
+const printf = (invocation: Invocation, context: AnalysisContext): Output => {
+    const { scope } = context;
     const [format, ...values] = invocation.arguments.operands.map(Struct.get('word'));
     const text = format?.text ?? Option.none();
     const assigns = invocation.hasFlag('-v') && (scope.dialect.isBash || scope.dialect.isZsh);
@@ -114,21 +120,22 @@ const printf = (invocation: Invocation, scope: Scope): Output => {
     const after = mayAssign && !scope.dialect.isPosix ? scope.doubtVariables() : scope;
     const writes = () =>
         Option.match(target, {
-            onNone: () => ControlFlow.unknownStatus(after.doubtVariables()),
+            onNone: () => ControlFlow.unknownStatus(context, after.doubtVariables()),
             onSome: (name) => {
                 const array = scope.dialect.isZsh && scope.get(name).list;
                 const stored = write(after, name, array ? Option.match(rounds, { onNone: () => Parameter.unknown([], true), onSome: Parameter.fromItems }) : Parameter.from(output));
                 const success = Option.contains(stored.allowed, false) ? stored.allowed : Option.flatMap(output, () => stored.allowed);
-                return ControlFlow.decide(success, stored.scope);
+                return ControlFlow.decide(success, context.with({ scope: stored.scope }));
             },
         });
-    const execute = assigns ? writes : () => ControlFlow.unknownStatus(after);
-    return { printed: missing || assigns ? Option.some('') : output, flow: missing ? ControlFlow.fail(scope, unsuccessful) : execute() };
+    const execute = assigns ? writes : () => ControlFlow.unknownStatus(context, after);
+    return { printed: missing || assigns ? Option.some('') : output, flow: missing ? ControlFlow.fail(context, unsuccessful) : execute() };
 };
 
 // --- [INPUT]
 
-const read = Effect.fnUntraced(function* (invocation: Invocation, scope: Scope, context: AnalysisContext): Effect.fn.Return<Output> {
+const read = Effect.fnUntraced(function* (invocation: Invocation, context: AnalysisContext): Effect.fn.Return<Output> {
+    const { scope } = context;
     const { dialect } = scope;
     const bound = (...flags: readonly string[]) => invocation.arguments.flags.findLast(Arguments.spells(...flags));
     const option = (flag: string, fallback: string) => (bound(flag) === undefined ? Option.some(fallback) : (bound(flag)?.values[0]?.text ?? Option.none<string>()));
@@ -168,7 +175,7 @@ const read = Effect.fnUntraced(function* (invocation: Invocation, scope: Scope, 
         const consumed = countMet ? (record.at(-1)?.next ?? 0) : offset + Number.Number(terminated) * end.length;
         return { consumed, record, complete: countMet || terminated };
     });
-    yield* Option.match(selected, { onNone: () => Effect.void, onSome: (fd) => context.consume(fd, known ? Option.getOrUndefined(Option.map(result, Struct.get('consumed'))) : undefined) });
+    const advanced = Option.match(selected, { onNone: () => context, onSome: (fd) => context.consume(fd, known ? Option.getOrUndefined(Option.map(result, Struct.get('consumed'))) : undefined) });
     const assignments = Option.match(names, {
         onNone: () => ({ scope: scope.doubtVariables(input), allowed: Option.none<boolean>() }),
         onSome: (targets) => {
@@ -184,15 +191,16 @@ const read = Effect.fnUntraced(function* (invocation: Invocation, scope: Scope, 
     const refused = Option.contains(assignments.allowed, false);
     const success = refused ? assignments.allowed : Option.flatMap(result, ({ complete }) => (complete ? assignments.allowed : Option.some(false)));
     const echoOnly = dialect.isZsh && invocation.hasFlag('-e');
-    const received = known ? ControlFlow.decide(success, assignments.scope) : ControlFlow.unknownStatus(echoOnly ? scope : store(scope, names, input));
-    return { printed: dialect.isZsh && invocation.hasFlag('-e', '-E') ? Option.none() : Option.some(''), flow: malformed ? ControlFlow.fail(scope, unsuccessful) : received };
+    const received = known ? ControlFlow.decide(success, advanced.with({ scope: assignments.scope })) : ControlFlow.unknownStatus(advanced, echoOnly ? scope : store(scope, names, input));
+    return { printed: dialect.isZsh && invocation.hasFlag('-e', '-E') ? Option.none() : Option.some(''), flow: malformed ? ControlFlow.fail(context, unsuccessful) : received };
 });
 
 // --- [DECLARATIONS]
 
 const declares =
     (mode: 'declare' | 'export' | 'readonly' | 'local'): Builtin =>
-    ({ words: [, ...words] }, from, _, assigned) => {
+    ({ words: [, ...words] }, context, assigned) => {
+        const { scope: from } = context;
         const { dialect } = from;
         const [flags, operands] = Array.span(words, ({ text }) => Option.exists(text, (word) => /^[+\-][A-Za-z]+$/v.test(word)));
         const modes = new Map(flags.flatMap(({ text }) => Option.toArray(text).flatMap(([sign, ...letters]) => letters.map((letter) => [letter, sign === '-'] as const))));
@@ -232,51 +240,52 @@ const declares =
         const outside = mode === 'local' && !from.inFunction && !dialect.isZsh;
         const list = modes.get('p') === true || modes.get('f') === true || modes.get('F') === true;
         return Match.value({ outside, list, typed }).pipe(
-            Match.when({ outside: true }, () => (dialect.isPosix ? ControlFlow.of('exits', from.withStatus(Scope.failed)) : ControlFlow.fail(lifted(), unsuccessful))),
-            Match.when({ list: true }, () => ControlFlow.unknownStatus(from)),
-            Match.when({ typed: true }, () => ControlFlow.unknownStatus(result.scope)),
-            Match.orElse(() => ControlFlow.decide(result.allowed, result.scope)),
+            Match.when({ outside: true }, () => (dialect.isPosix ? ControlFlow.of('exits', context.with({ scope: from.withStatus(Scope.failed) })) : ControlFlow.fail(context.with({ scope: lifted() }), unsuccessful))),
+            Match.when({ list: true }, () => ControlFlow.unknownStatus(context)),
+            Match.when({ typed: true }, () => ControlFlow.unknownStatus(context, result.scope)),
+            Match.orElse(() => ControlFlow.decide(result.allowed, context.with({ scope: result.scope }))),
         );
     };
-const unset: Builtin = (invocation, scope) => {
+const unset: Builtin = (invocation, context) => {
+    const { scope } = context;
     const onlyFunctions = invocation.hasFlag('-f');
     const variables = invocation.hasFlag('-v');
     const mayUnsetFunction = scope.dialect.isBash && !variables;
     const names = namesOf(invocation.arguments.operands.map(Struct.get('word')));
     return onlyFunctions && variables
-        ? ControlFlow.fail(scope, unsuccessful)
+        ? ControlFlow.fail(context, unsuccessful)
         : Option.match(names, {
-              onNone: () => ControlFlow.unknownStatus(onlyFunctions || mayUnsetFunction ? scope.havoc() : scope.doubtVariables()),
+              onNone: () => ControlFlow.unknownStatus(context, onlyFunctions || mayUnsetFunction ? scope.havoc() : scope.doubtVariables()),
               onSome: (targets) => {
                   const result = applyAll(scope, targets, (prior, target) => {
-                      const { name, index } = binding.exec(target)?.groups ?? {};
-                      const value = name === undefined ? Parameter.unset : prior.get(name);
-                      const canForget = mayUnsetFunction && index === undefined && !value.list && Option.contains(value.isEmpty(false, scope.dialect), true);
-                      const clear = (key: string) => (index === undefined ? prior.unset(key) : write(prior, target, Parameter.unknown()).scope);
-                      const cleared = name === undefined ? { scope: prior, allowed: Option.some(false) } : { scope: clear(name), allowed: allowed(prior, name) };
+                      const value = prior.get(target);
+                      const canForget = mayUnsetFunction && Scope.identifier.test(target) && !value.list && Option.contains(value.isEmpty(false, scope.dialect), true);
+                      const cleared = write(prior, target);
                       return onlyFunctions || (canForget && !Option.contains(cleared.allowed, false)) ? { scope: prior.forget([target]), allowed: Option.some(true) } : cleared;
                   });
-                  return ControlFlow.decide(result.allowed, result.scope);
+                  return ControlFlow.decide(result.allowed, context.with({ scope: result.scope }));
               },
           });
 };
 
 // --- [OPTIONS]
 
-const configures: Builtin = (invocation, scope) =>
+const configures: Builtin = (invocation, context) =>
     Option.match(invocation.args, {
-        onNone: () => ControlFlow.unknownStatus(scope),
+        onNone: () => ControlFlow.unknownStatus(context),
         onSome: (args) => {
+            const { scope } = context;
             const [flags, options] = Array.span(args, String.startsWith('-'));
             const letters = flags.join('');
             const query = invocation.runs('shopt') && !/[su]/v.test(letters);
             const enabled = invocation.runs('setopt') || letters.includes('s');
             const selected = Option.all(options.map((name) => Option.fromUndefinedOr(scope.dialect.settings.get(name))));
             const holds = Option.map(selected, (values) => values.every(Boolean));
-            return query ? ControlFlow.decide(holds, scope) : ControlFlow.succeed(scope.configure(options.map((name) => [name, enabled])));
+            return query ? ControlFlow.decide(holds, context) : ControlFlow.succeed(context, scope.configure(options.map((name) => [name, enabled])));
         },
     });
-const set: Builtin = ({ words: [, ...args] }, scope) => {
+const set: Builtin = ({ words: [, ...args] }, context) => {
+    const { scope } = context;
     const options = Dialect.switches(args.map(({ text }) => Option.getOrElse(text, () => '')));
     const [mark, ...rest] = args.slice(options.length);
     const optionsOnly = mark?.spells('-') === true;
@@ -291,61 +300,65 @@ const set: Builtin = ({ words: [, ...args] }, scope) => {
     const clears = mark?.spells('--') === true;
     const operands = clears || optionsOnly ? rest : args.slice(options.length);
     const after = clears || operands.length > 0 ? configured.withPositional(CommandWord.positional(operands)) : configured;
-    return mark !== undefined && Option.isNone(mark.text) ? ControlFlow.unknownStatus(configured.withPositional(Option.none())) : ControlFlow.succeed(after);
+    return mark !== undefined && Option.isNone(mark.text) ? ControlFlow.unknownStatus(context, configured.withPositional(Option.none())) : ControlFlow.succeed(context, after);
 };
 
 // --- [CONTROL]
 
 const leave =
     (end: 'breaks' | 'continues'): Builtin =>
-    ({ args }, scope, { loops }) => {
+    ({ args }, context) => {
+        const { loops, scope } = context;
         const levels = Option.flatMap(args, ([text = '1']) => Option.liftPredicate(Number.Number(text), (level) => Number.Number.isSafeInteger(level) && level > 0));
         const left = Option.match(levels, { onNone: () => Array.makeBy(loops, Number.increment), onSome: (level) => [Math.max(loops - level + 1, 1)] });
-        const stray = ControlFlow.fail(scope).route({ nonzero: (failed) => ControlFlow.join([ControlFlow.of('returns', failed), ControlFlow.of('exits', failed)]) });
-        const ended = ControlFlow.succeed(scope);
+        const stray = ControlFlow.fail(context).route({ nonzero: (failed) => ControlFlow.join([ControlFlow.of('returns', failed), ControlFlow.of('exits', failed)]) });
+        const ended = ControlFlow.succeed(context);
         const outside = scope.dialect.isZsh ? stray : ended;
         return loops === 0 ? outside : ended.route({ zero: (next) => ControlFlow.join(left.map((loop) => ControlFlow.of({ _tag: end, level: loop }, next))) });
     };
 const finish =
     (channel: 'returns' | 'exits'): Builtin =>
-    (invocation, scope, { isReturnAllowed }) => {
-        const isStray = channel === 'returns' && !isReturnAllowed && scope.dialect.isBash && !scope.dialect.options.posix;
+    (invocation, context) => {
+        const { scope } = context;
+        const isStray = channel === 'returns' && !context.isReturnAllowed && scope.dialect.isBash && !scope.dialect.options.posix;
         const status = invocation.words.length === 1 ? scope.status : Parameter.from(Option.flatMap(invocation.args, Array.head));
-        return isStray ? ControlFlow.fail(scope) : ControlFlow.of(channel, scope.withStatus(status));
+        return isStray ? ControlFlow.fail(context) : ControlFlow.of(channel, context.with({ scope: scope.withStatus(status) }));
     };
-const shift: Builtin = (invocation, scope) => {
+const shift: Builtin = (invocation, context) => {
+    const { scope } = context;
     const operands = Option.map(invocation.args, (args) => (args[0] === '--' ? args.slice(1) : args));
     const places = Option.flatMap(operands, ([text = '1', ...extra]) => Option.liftPredicate(Number.Number(text), (count) => extra.length === 0 && /^\s*\+?\d+\s*$/v.test(text) && Number.Number.isSafeInteger(count)));
     const rejected = Option.isNone(places) && Option.isSome(invocation.args) && !scope.dialect.isZsh;
     const enough = rejected ? Option.some(false) : Option.zipWith(scope.positional, places, (parameters, count) => count <= parameters.length);
     const isShifted = Option.contains(places, 0) ? Option.some(true) : enough;
     const shifted = scope.withPositional(Option.zipWith(scope.positional, places, (parameters, count) => parameters.slice(count)));
-    return ControlFlow.decide(isShifted, scope).route({ zero: () => ControlFlow.succeed(shifted), nonzero: (failed) => ControlFlow.of(scope.dialect.isPosix ? 'exits' : 'nonzero', failed.withStatus(unsuccessful)) });
+    return ControlFlow.decide(isShifted, context).route({ zero: () => ControlFlow.succeed(context, shifted), nonzero: () => ControlFlow.of(scope.dialect.isPosix ? 'exits' : 'nonzero', context.with({ scope: scope.withStatus(unsuccessful) })) });
 };
-const test: Builtin = (invocation, scope, context) => {
+const test: Builtin = (invocation, context) => {
+    const { scope } = context;
     const words = Option.map(invocation.args, (args) => (invocation.runs('[') ? args.slice(0, -1) : args));
     return ControlFlow.decide(
-        Option.flatMap(words, (args) => context.calculate(args, scope).truth),
-        scope,
+        Option.flatMap(words, (args) => context.script.calculate(args, { scope }).truth),
+        context,
     );
 };
 
 // --- [DISPATCH]
 
-const receives: Builtin = (invocation, scope) => ControlFlow.unknownStatus(store(scope, namesOf(invocation.arguments.operands.map(Struct.get('word')), ['MAPFILE']), Parameter.unknown([Origin.Input()], true)));
-const changesDirectory: Builtin = (_, scope) => ControlFlow.unknownStatus(scope.set('OLDPWD', scope.get('PWD')).set('PWD', Parameter.unknown()));
+const receives: Builtin = (invocation, context) => ControlFlow.unknownStatus(context, store(context.scope, namesOf(invocation.arguments.operands.map(Struct.get('word')), ['MAPFILE']), Parameter.unknown([Origin.Input()], true)));
+const changesDirectory: Builtin = (_, context) => ControlFlow.unknownStatus(context, context.scope.set('OLDPWD', context.scope.get('PWD')).set('PWD', Parameter.unknown()));
 const variableNames = (invocation: Invocation) => Option.all(invocation.arguments.collect('variable').flatMap(({ words }) => words.map(Struct.get('text'))));
 const effects: Record.ReadonlyRecord<string, Builtin> = {
-    ':': (_, scope) => ControlFlow.succeed(scope),
-    true: (_, scope) => ControlFlow.succeed(scope),
-    false: (_, scope) => ControlFlow.fail(scope, unsuccessful),
+    ':': (_, context) => ControlFlow.succeed(context),
+    true: (_, context) => ControlFlow.succeed(context),
+    false: (_, context) => ControlFlow.fail(context, unsuccessful),
     test,
     '[': test,
     break: leave('breaks'),
     continue: leave('continues'),
     return: finish('returns'),
     exit: finish('exits'),
-    exec: (invocation, scope) => (invocation.arguments.commands.length > 0 ? ControlFlow.of('exits', scope) : ControlFlow.succeed(scope)),
+    exec: (invocation, context) => (invocation.arguments.commands.length > 0 ? ControlFlow.of('exits', context) : ControlFlow.succeed(context.with({ persistent: true }))),
     popd: changesDirectory,
     pushd: changesDirectory,
     export: declares('export'),
@@ -360,20 +373,24 @@ const effects: Record.ReadonlyRecord<string, Builtin> = {
     unsetopt: configures,
     mapfile: receives,
     readarray: receives,
-    getopts: (invocation, scope) => {
+    getopts: (invocation, context) => {
         const indeterminate = Parameter.unknown([Origin.Input()]);
-        const after = store(scope.set('OPTARG', indeterminate).set('OPTIND', indeterminate), variableNames(invocation), indeterminate);
-        return ControlFlow.unknownStatus(after);
+        const after = store(context.scope.set('OPTARG', indeterminate).set('OPTIND', indeterminate), variableNames(invocation), indeterminate);
+        return ControlFlow.unknownStatus(context, after);
     },
     shift,
 };
 
-const runBuiltin = (name: string, invocation: Invocation, scope: Scope, context: AnalysisContext, assigned: Parameters<Builtin>[3] = new Map()): Effect.Effect<Output> =>
+const runBuiltin = (name: string, invocation: Invocation, context: AnalysisContext, assigned: Parameters<Builtin>[2] = new Map()): Effect.Effect<Output> =>
     Match.value(name).pipe(
-        Match.when('read', () => read(invocation, scope, context)),
-        Match.when('echo', () => Effect.succeed(echo(invocation, scope))),
-        Match.when('printf', () => Effect.succeed(printf(invocation, scope))),
-        Match.orElse(() => Effect.succeed({ printed: Option.none(), flow: Option.match(Record.get(effects, name), { onNone: () => ControlFlow.unknownStatus(store(scope, variableNames(invocation), Parameter.unknown())), onSome: (effect) => effect(invocation, scope, context, assigned) }) })),
+        Match.when('read', () => read(invocation, context)),
+        Match.when('echo', () => Effect.succeed(echo(invocation, context))),
+        Match.when('printf', () => Effect.succeed(printf(invocation, context))),
+        Match.orElse(() => {
+            const printed = invocation.runs(':', 'true', 'false', 'test', '[', 'break', 'continue', 'exit', 'return', 'exec', 'shift', 'unset') ? Option.some('') : Option.none<string>();
+            const flow = Option.match(Record.get(effects, name), { onNone: () => ControlFlow.unknownStatus(context, store(context.scope, variableNames(invocation), Parameter.unknown())), onSome: (effect) => effect(invocation, context, assigned) });
+            return Effect.succeed({ printed, flow });
+        }),
     );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

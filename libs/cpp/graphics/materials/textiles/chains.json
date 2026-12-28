@@ -1,4 +1,5 @@
 {
+    "field_figure": { "fold": { "shape": { "operation": "capsule", "frame": { "rows": { "[0]": [1.0, 0.0], "[1]": [0.0, 1.0] } } } } },
     "chains": {
         "knee_worn_denim": {
             "synonyms": ["worn jeans", "faded knee"],
@@ -31,6 +32,271 @@
                     }
                 },
                 { "stage": "material_folding", "base": "crumpled", "crushing": { "size": 0.07, "wear": 0.1 } }
+            ]
+        },
+        "furnishing_velvet": {
+            "synonyms": ["velour", "plush"],
+            "width": 0.1,
+            "stages": [
+                { "stage": "material_weave", "base": "poplin", "warp": { "yarn": { "color": [0.3, 0.02, 0.045], "diameter": 0.0002 }, "pitch": 0.0003 }, "weft": { "yarn": { "color": [0.3, 0.02, 0.045], "diameter": 0.00018 }, "pitch": 0.000225 } },
+                { "stage": "material_pile", "base": "velvet" }
+            ]
+        },
+        "crushed_velvet": {
+            "source": "The velvet above, wetted, twisted and pressed",
+            "width": 0.1,
+            "stages": [
+                { "stage": "material_weave", "base": "poplin", "warp": { "yarn": { "color": [0.03, 0.02, 0.08], "diameter": 0.0002 }, "pitch": 0.0003 }, "weft": { "yarn": { "color": [0.03, 0.02, 0.08], "diameter": 0.00018 }, "pitch": 0.000225 } },
+                {
+                    "stage": "material_pile",
+                    "base": "velvet",
+                    "yarn": { "color": [0.07, 0.044, 0.2] },
+                    "tufts": { "disorder": 0.2, "droop": 0.6 },
+                    "nap": { "lean": 0.3, "disorder": 0.2, "strokes": 2.2, "stroke_length": 0.03, "stroke_width": 0.008, "clump": 0.0014, "hollow": 0.6 },
+                    "hairs": { "fuzz": 0.6 },
+                    "matted": 0.2
+                }
+            ]
+        },
+        "folded_velvet": {
+            "synonyms": ["antique velvet"],
+            "source": "Rows, weft and folds read from the CC0 velvet ikat of Bukhara, 1875 to 1900, Cleveland Museum of Art 2006.153 (clevelandart.org/art/2006.153), 124 um a pixel. A line dips over 0.4 to 0.5 mm, which the lean beside it was fitted to by strands drawn one by one. Length of the pile is an estimate",
+            "width": 0.07,
+            "fields": {
+                "folds": {
+                    "stage": "field_shape",
+                    "figures": [
+                        { "base": "tiled", "shape": { "frame": { "rows": { "[0]": [0.112, 0.0], "[1]": [0.0, 0.108], "[2]": [0.0, 0.0] } } } },
+                        { "base": "fold", "shape": { "first": [-0.05, -0.012, 0.034, -0.0121] } },
+                        { "base": "fold", "shape": { "first": [-0.041, 0.0115, 0.011, 0.0111] } },
+                        { "base": "joined" },
+                        { "base": "fold", "shape": { "first": [-0.026, -0.031, -0.0262, 0.002] } },
+                        { "base": "joined" },
+                        { "base": "fold", "shape": { "first": [0.0185, -0.004, 0.0188, 0.0215] } },
+                        { "base": "joined" }
+                    ],
+                    "depth": 2
+                }
+            },
+            "stages": [
+                { "stage": "material_weave", "base": "poplin", "warp": { "yarn": { "base": "filament_silk", "color": [0.19, 0.017, 0.07] }, "pitch": 0.00016, "crimp": 0.2 }, "weft": { "yarn": { "color": [0.24, 0.02, 0.09], "diameter": 0.0002 }, "pitch": 0.00022, "crimp": 0.8 } },
+                {
+                    "stage": "material_pile",
+                    "base": "velvet",
+                    "yarn": { "fiber": "silk", "color": [0.58, 0.53, 0.43], "diameter": 0.00027 },
+                    "tufts": { "pitch": [0.0005, 0.0007], "strands": 48 },
+                    "nap": { "length": 0.0014, "lean": 0.7, "flow": 0.03, "sway": 0.9, "parting": { "line": { "field": "folds" }, "reach": 0.0014, "lean": 0.4 } },
+                    "hairs": { "fuzz": 0.2 }
+                }
+            ]
+        },
+        "cotton_corduroy": {
+            "synonyms": ["needlecord", "ribbed velveteen"],
+            "width": 0.1,
+            "stages": [
+                { "stage": "material_weave", "base": "poplin", "warp": { "yarn": { "color": [0.25, 0.26, 0.18], "diameter": 0.0003 }, "pitch": 0.0005 }, "weft": { "yarn": { "color": [0.25, 0.26, 0.18], "diameter": 0.00025 }, "pitch": 0.00045 } },
+                { "stage": "material_pile", "base": "corduroy" }
+            ]
+        },
+        "worn_corduroy": {
+            "source": "The corduroy above rubbed in patches as wide as a knee or an elbow, the crowns of its wales first. The depths are an estimate",
+            "width": 0.3,
+            "stages": [
+                { "stage": "material_weave", "base": "poplin", "warp": { "yarn": { "color": [0.25, 0.26, 0.18], "diameter": 0.0003 }, "pitch": 0.0005 }, "weft": { "yarn": { "color": [0.25, 0.26, 0.18], "diameter": 0.00025 }, "pitch": 0.00045 } },
+                {
+                    "stage": "material_pile",
+                    "base": "corduroy",
+                    "worn": {
+                        "field": { "stage": "field_noise", "wavelength": [0.16, 0.12, 0.0], "octaves": { "detail": 2.0, "roughness": 0.4, "lacunarity": 2.0 }, "seed": 31 },
+                        "knots": [
+                            [-0.4, 0.0],
+                            [0.6, 0.0005],
+                            [1.4, 0.0011],
+                            [2.2, 0.0016]
+                        ],
+                        "blend": "linear"
+                    }
+                }
+            ]
+        },
+        "terry_toweling": {
+            "synonyms": ["towel", "toweling"],
+            "width": 0.1,
+            "stages": [
+                { "stage": "material_weave", "base": "poplin", "warp": { "yarn": { "color": [0.007, 0.095, 0.45], "diameter": 0.00035 }, "pitch": 0.00077 }, "weft": { "yarn": { "color": [0.007, 0.095, 0.45], "diameter": 0.00035 }, "pitch": 0.00059 } },
+                { "stage": "material_pile", "base": "terry" }
+            ]
+        },
+        "striped_terry": {
+            "source": "Loops of a two-ply slub yarn dyed by the row, standing in one lie",
+            "width": 0.1,
+            "stages": [
+                { "stage": "material_weave", "base": "poplin", "warp": { "yarn": { "color": [0.018, 0.026, 0.042], "diameter": 0.00035 }, "pitch": 0.00077 }, "weft": { "yarn": { "color": [0.018, 0.026, 0.042], "diameter": 0.00035 }, "pitch": 0.00059 } },
+                {
+                    "stage": "material_pile",
+                    "base": "terry",
+                    "yarn": { "base": "indigo_slub", "ply_twist": -165.0, "twist": 290.0 },
+                    "tufts": { "pitch": [0.0009, 0.0011], "scatter": 0.42, "disorder": 0.35, "unevenness": 0.1, "height_spread": 0.12, "reach": 0.7, "turn": 1.2, "winding": 3.0, "unwound": 1.0 },
+                    "nap": { "length": 0.0046, "lean": 0.75, "disorder": 0.4, "strokes": 0.2, "stroke_length": 0.04, "stroke_width": 0.02 },
+                    "hairs": { "base": "brushed_cotton", "strands": { "orientation": -0.6 } },
+                    "heather_share": 0.8,
+                    "rows": {
+                        "runs": [
+                            { "dye": 1, "count": 9 },
+                            { "dye": 3, "count": 2 },
+                            { "dye": 1, "count": 1 },
+                            { "dye": 2, "count": 3 }
+                        ],
+                        "mirrored": 1
+                    },
+                    "dyes": [{ "color": [0.027, 0.042, 0.074] }, { "color": [0.15, 0.21, 0.29] }, { "color": [0.58, 0.54, 0.46] }]
+                }
+            ]
+        },
+        "boucle_coating": {
+            "width": 0.1,
+            "stages": [
+                { "stage": "material_weave", "base": "canvas", "warp": { "yarn": { "color": [0.4, 0.37, 0.32], "diameter": 0.0009 }, "pitch": 0.0012 }, "weft": { "yarn": { "color": [0.4, 0.37, 0.32], "diameter": 0.0009 }, "pitch": 0.0012 } },
+                { "stage": "material_pile", "base": "boucle" }
+            ]
+        },
+        "faux_fur": {
+            "synonyms": ["fun fur", "teddy"],
+            "width": 0.12,
+            "stages": [
+                { "stage": "material_knit", "base": "jersey", "yarn": { "color": [0.12, 0.07, 0.075], "melange": [] } },
+                { "stage": "material_pile", "base": "sheared_fur" }
+            ]
+        },
+        "polar_fleece": {
+            "synonyms": ["fleece"],
+            "source": "Tufts read from the CC0 scan polyhaven.com/a/polar_fleece, raised from a jersey",
+            "width": 0.05,
+            "stages": [
+                { "stage": "material_knit", "base": "jersey", "yarn": { "color": [0.6, 0.4, 0.22], "melange": [] } },
+                {
+                    "stage": "material_pile",
+                    "base": "felt",
+                    "yarn": { "color": [0.74, 0.5, 0.29], "melange": [], "diameter": 0.0009, "looseness": 0.75 },
+                    "tufts": { "pitch": [0.0011, 0.0011], "strands": 120, "disorder": 0.8, "crimp": 2.5, "crimp_length": 0.0006 },
+                    "nap": { "length": 0.0026, "clump": 0.0035, "disorder": 0.8 },
+                    "hairs": { "strands": { "density": 0.3 } }
+                }
+            ]
+        },
+        "shag_carpet": {
+            "synonyms": ["rya", "flokati"],
+            "width": 0.4,
+            "stages": [
+                { "stage": "material_weave", "base": "hessian" },
+                { "stage": "material_pile", "base": "shag" }
+            ]
+        },
+        "loop_carpet": {
+            "width": 0.3,
+            "stages": [
+                { "stage": "material_weave", "base": "hessian" },
+                { "stage": "material_pile", "base": "carpet_loop" }
+            ]
+        },
+        "cut_pile_carpet": {
+            "synonyms": ["saxony", "broadloom"],
+            "width": 0.3,
+            "stages": [
+                { "stage": "material_weave", "base": "hessian" },
+                { "stage": "material_pile", "base": "carpet_cut" }
+            ]
+        },
+        "cut_and_loop_carpet": {
+            "width": 0.3,
+            "stages": [
+                { "stage": "material_weave", "base": "hessian" },
+                { "stage": "material_pile", "base": "cut_and_loop" }
+            ]
+        },
+        "berber_carpet": {
+            "width": 0.3,
+            "stages": [
+                { "stage": "material_weave", "base": "hessian", "warp": { "yarn": { "color": [0.05, 0.042, 0.033] } }, "weft": { "yarn": { "color": [0.05, 0.042, 0.033] } } },
+                { "stage": "material_pile", "base": "berber" }
+            ]
+        },
+        "persian_rug": {
+            "synonyms": ["oriental rug", "knotted carpet"],
+            "source": "Each knot on two warps, and three wefts after a row, as the V&A counts them in thirteen carpets of the 1500s to 1800s",
+            "width": 0.5,
+            "stages": [
+                { "stage": "material_weave", "base": "canvas", "warp": { "yarn": { "color": [0.55, 0.48, 0.37], "diameter": 0.0006 }, "pitch": 0.00077, "crimp": 0.1 }, "weft": { "yarn": { "color": [0.5, 0.43, 0.32], "diameter": 0.0005 }, "pitch": 0.000573, "crimp": 0.9 } },
+                { "stage": "material_pile", "base": "knotted_rug" }
+            ]
+        },
+        "worn_rug": {
+            "synonyms": ["old rug", "threadbare carpet", "antique rug"],
+            "source": "Asymmetric knots on a grid of 1.45 by 0.97 mm, about 71 to the cm2, worn to rounded knobs with a dot of weft between every two and to bare warps where the wefts broke, read from the CC0 picture of a two-faced carpet, Iran, 1100s, Cleveland Museum of Art 1966.132 (clevelandart.org/art/1966.132). Its dyes, the drawing, the thickness of knots, wefts and warps and the length of the pile it lost are estimates",
+            "width": 0.16,
+            "fields": { "tread": { "stage": "field_noise", "wavelength": [0.11, 0.045, 0.0], "octaves": { "detail": 3.0, "roughness": 0.5, "lacunarity": 2.0 }, "seed": 23 } },
+            "stages": [
+                {
+                    "stage": "material_weave",
+                    "base": "canvas",
+                    "warp": { "yarn": { "color": [0.55, 0.48, 0.37], "diameter": 0.0005 }, "pitch": 0.000725, "crimp": 0.1 },
+                    "weft": {
+                        "yarn": {
+                            "color": [0.16, 0.1, 0.065],
+                            "diameter": 0.0003,
+                            "abrasion": {
+                                "field": "tread",
+                                "knots": [
+                                    [1.7, 0.0],
+                                    [2.1, 0.0004]
+                                ],
+                                "blend": "linear"
+                            }
+                        },
+                        "pitch": 0.000485,
+                        "crimp": 0.9
+                    }
+                },
+                {
+                    "stage": "material_pile",
+                    "base": "knotted_rug",
+                    "yarn": { "color": [0.2, 0.05, 0.035], "diameter": 0.0008, "shade": 0.12 },
+                    "tufts": { "pitch": [0.00145, 0.00097], "scatter": 0.12, "strands": 36, "disorder": 0.25, "unevenness": 0.08, "height_spread": 0.12, "level": 0.5 },
+                    "nap": { "disorder": 0.25, "length": 0.004, "clump": 0.0045 },
+                    "carving": { "groove": 0.0, "depth": 0.0 },
+                    "dyes": [{ "color": [0.42, 0.33, 0.2] }],
+                    "knot": 0.0009,
+                    "knot_gap": 0.0003,
+                    "worn": {
+                        "field": "tread",
+                        "knots": [
+                            [-1.8, 0.0024],
+                            [-0.7, 0.0041],
+                            [1.2, 0.0045],
+                            [1.8, 0.005],
+                            [2.3, 0.0056]
+                        ],
+                        "blend": "linear"
+                    },
+                    "seed": 8
+                }
+            ]
+        },
+        "wool_felt": {
+            "synonyms": ["baize", "melton"],
+            "source": "Wool cloth fulled until its fibers close over the weave",
+            "width": 0.05,
+            "stages": [
+                { "stage": "material_weave", "base": "canvas", "warp": { "yarn": { "color": [0.55, 0.36, 0.2] } }, "weft": { "yarn": { "color": [0.55, 0.36, 0.2] } } },
+                { "stage": "material_pile", "base": "felt" }
+            ]
+        },
+        "heather_felt": {
+            "source": "The felt above in grays",
+            "width": 0.05,
+            "stages": [
+                { "stage": "material_weave", "base": "canvas", "warp": { "yarn": { "color": [0.19, 0.2, 0.21] } }, "weft": { "yarn": { "color": [0.19, 0.2, 0.21] } } },
+                { "stage": "material_pile", "base": "felt", "yarn": { "color": [0.19, 0.2, 0.21], "melange": [{ "color": [0.23, 0.235, 0.24], "share": 0.25 }] }, "hairs": { "color": { "sections": [{ "color": [0.3, 0.31, 0.32] }] } } }
             ]
         },
         "eyelet_lace": {

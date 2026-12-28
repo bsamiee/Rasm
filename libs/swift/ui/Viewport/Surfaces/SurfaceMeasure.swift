@@ -4,6 +4,7 @@ internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
 public import ShadingLayout
+public import SwiftUI
 public import ViewportLayout
 internal import simd
 
@@ -33,18 +34,19 @@ public enum SurfaceMeasure: Equatable, Sendable {
     public var levels: SIMD2<Float> = SIMD2(0.25, 1)
 }
 
-extension metal_light: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { unsafe identical(lhs, rhs) } }
+extension metal_light { public static func == (lhs: Self, rhs: Self) -> Bool { unsafe identical(lhs, rhs) } }
 
 // --- [LIGHTS] --------------------------------------------------------------------------
 
 extension SurfaceLight {
-    public init(from suns: [(toward: SIMD3<Double>, weight: Float)], ground: SIMD3<Double>? = SIMD3(0, 0, 1), ambient: Float = 0, aspect: Float = 1, angularRadius: Float = 0.00465) {
+    public init(from suns: [(toward: SIMD3<Double>, weight: Float)], ground: SIMD3<Double>? = SIMD3(0, 0, 1), ambient: Float = 0, aspect: Float = 1, angularRadius: Angle = .radians(0.00465)) {
         let shone = Self.shining(suns)
         let whole = shone.reduce(0) { sum, sun in sum + sun.weight }
-        let covered = .pi * sin(angularRadius) * sin(angularRadius)
+        let radius = Float(angularRadius.radians)
+        let covered = .pi * sin(radius) * sin(radius)
         let lamps = shone.map { sun in
             var lamp = unsafe metal_light()
-            unsafe (lamp.shape, lamp.angular_radius) = (metal_light_shape_distant, angularRadius)
+            unsafe (lamp.shape, lamp.angular_radius) = (metal_light_shape_distant, radius)
             unsafe (lamp.center, lamp.radiance) = (packed_float3(SIMD3<Float>(simd_normalize(sun.toward))), packed_float3(SIMD3(repeating: sun.weight / (whole * covered))))
             return unsafe lamp
         }
@@ -78,14 +80,6 @@ extension SurfaceShade {
 }
 
 // --- [MEASURES] ------------------------------------------------------------------------
-
-extension viewport_measure {
-    public static let standard = Self(
-        camera: .init(), reading: .angle, axis: packed_float3(x: 0, y: 0, z: 1), north: packed_float3(x: 0, y: 1, z: 0), origin: .init(), tolerance: 0.005, reach: 0.01, ambient: 0, aspect: 1, lamps: 0
-    )
-}
-
-extension viewport_normal_fit { public static let scan = Self(camera: .init(), reach: 0.05, samples: 32) }
 
 func direction(_ vector: SIMD3<Double>) throws(RenderingError) -> packed_float3 {
     let unit = simd_normalize(vector)
@@ -143,7 +137,9 @@ extension viewport_measure {
 // --- [SCALES] --------------------------------------------------------------------------
 
 extension ColorScale {
-    public static func reflectionLines(_ cycles: Float = 12, softness: Float = 0.12, dark: SIMD4<Float> = SIMD4(0.08, 0.08, 0.08, 1), light: SIMD4<Float> = SIMD4(0.95, 0.95, 0.95, 1)) -> Self {
+    public static func reflectionLines(
+        _ cycles: Float = 12, softness: Float = 0.12, dark: EffectColor = .light(SIMD4(0.08, 0.08, 0.08, 1)), light: EffectColor = .light(SIMD4(0.95, 0.95, 0.95, 1))
+    ) -> Self {
         let (turns, fade) = (min(max(cycles, 1), Float(field_rows_limit / 16)), min(max(softness, 0), 0.25))
         let last = Int(2 * turns)
         let stops = (-last...last).reversed().flatMap { edge in

@@ -12,7 +12,7 @@ INSTANTIATE_EFFECT(effect_image);
 INSTANTIATE_EFFECT(effect_alpha_outline);
 INSTANTIATE_EFFECT(effect_grade);
 INSTANTIATE_EFFECT(effect_display);
-INSTANTIATE_EFFECT(Gain_decode);
+INSTANTIATE_EFFECT(imaging_gain_map);
 INSTANTIATE_EFFECT(Adaptive_sharpen_parameters);
 INSTANTIATE_EFFECT(Edge_matte);
 INSTANTIATE_EFFECT(Deband);

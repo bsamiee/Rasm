@@ -1,27 +1,19 @@
 """Surfaces ready to draw: what forms one or the maps that hold it, what a worker draws of it and what the renderer found."""
 
 from collections.abc import Mapping, Sequence
-from functools import partial
 from itertools import starmap
 from pathlib import Path
-from typing import Final
 
 from expression import Ok
 import msgspec
 
-from rasm.mahak.subjects.captures import Provenance
-from rasm.mahak.subjects.surfaces import Maps
+from rasm.mahak.subjects.sources import Provenance
 from rasm.mahak.views.frames import Frame
 from rasm.mahak.views.shots import Scale
 from rasm.mahak.views.windows import Window
-from rasm.records.faults import accumulated, completed, Outcome
-from rasm.records.hashes import content_hash, file_hash
+from rasm.records.faults import completed, Outcome
 from rasm.records.iterables import grouped
-from rasm.textures.materials.texture_sets import Area, HeightRange, TextureSet
-
-# --- [VALUES] ---------------------------------------------------------------------------
-
-TRUSTED: Final = 0.5
+from rasm.textures.materials.texture_sets import Area, TextureSet
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -112,22 +104,3 @@ class Drawing(msgspec.Struct, frozen=True, kw_only=True):
 
 def _area(window: Window, /) -> Area:
     return Area(*window.origin, *window.across)
-
-
-def mapped(maps: Maps, /) -> Outcome[Drawing]:
-    """Measures a map set, one without a stated size taken as a meter across. Heights its normal map contradicts stand for nothing."""
-    columns, rows = maps.textures.native
-    textures = maps.textures if maps.textures.size is not None else msgspec.structs.replace(maps.textures, size=(1.0, rows / columns))
-
-    def drawing(found: HeightRange, hashes: tuple[bytes, ...], /) -> Drawing:
-        relief = (found.depth if maps.relief is None else maps.relief) if found.agreement is None or found.agreement >= TRUSTED else 0.0
-        return Drawing(
-            name=content_hash(Drawing, textures.size, relief, tuple(zip((file.name for file in maps.files), hashes, strict=True))).hex(),
-            provenance=maps.provenance,
-            bounds=textures.size,
-            textures=textures,
-            relief=relief,
-            scale=Scale.STATED if maps.textures.size is not None else Scale.ASSUMED,
-        )
-
-    return textures.relief().bind(lambda found: accumulated(map(file_hash, maps.files)).map(partial(drawing, found)))

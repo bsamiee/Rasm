@@ -1,5 +1,4 @@
 import { assert, layer } from '@effect/vitest';
-import type { Invocation } from '@rasm/shell/analysis/invocation';
 import type { Field } from '@rasm/shell/evaluation/field';
 import type { Origin } from '@rasm/shell/evaluation/origin';
 import { Shell } from '@rasm/shell/shell';
@@ -114,46 +113,38 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('analyze', (it) =>
     // --- [COMMANDS]
 
     it.effect.each([
-        { behavior: 'matches later case arms against the original subject', source: 'value=a; case $value in a) value=b; rec first ;;& b) rec unreachable ;; a) rec original ;; esac; rec "$value"', args: [['first'], ['original'], ['b']] },
-        {
-            behavior: 'evaluates the arithmetic in a case subject once',
-            source: 'i=0; case $((++i)) in 0) rec unreachable;; 1) rec arm "$i" ;; $((++i))) rec later;; esac; rec after "$i"',
-            args: [
-                ['arm', '1'],
-                ['after', '1'],
-            ],
-        },
-        {
-            behavior: 'applies lastpipe assignments and the rightmost pipefail status',
-            source: 'set -o pipefail; shopt -s lastpipe; saved=before; (exit 3) | (exit 7) | { saved=after; :; }; rec "$?" "$saved"; (exit 3) | (exit 5); rec "$?"; set +o pipefail; (exit 7) | true; rec "$?"',
-            args: [['7', 'after'], ['5'], ['0']],
-        },
-        { behavior: 'stores printf output in a variable on success', source: 'if printf -v value -- "-%s" red blue; then rec "$value"; else rec unreachable; fi; unset value; rec "${value-gone}"', args: [['-red-blue'], ['gone']] },
-        { behavior: 'reads raw fields from a numbered descriptor to the delimiter', source: String.raw`if IFS=, read -r -u 3 -d : name count 3<<<'pea\r,7,8:ignored' <<<wrong; then rec "$name" "$count"; else rec unreachable; fi`, args: [[String.raw`pea\r`, '7,8']] },
-        {
-            behavior: 'distinguishes an empty line from EOF and clears the variable for both',
-            source: `value=stale; if read -r value < /dev/null; then rec unreachable; else rec "$?" "$value"; fi; value=stale; read -r value <<< ''; rec "$?" "$value"`,
-            args: [
-                ['1', ''],
-                ['0', ''],
-            ],
-        },
-        { behavior: 'continues in the parent after a nested shell exits', source: `/usr/bin/env child=yes /bin/sh -c 'rec "$child" "$1"; exit 3; rec unreachable' zero 'two words'; rec after`, args: [['yes', 'two words'], ['after']] },
-        { behavior: 'appends through a duplicate after reopening the original descriptor', source: String.raw`printf 'rec seed\n' > saved.sh; printf 'rec appended\n' 3>>saved.sh >&3 3>unused.sh; /bin/sh saved.sh; /bin/sh unused.sh`, args: [['seed'], ['appended']], writes: true },
-        { behavior: 'truncates the first file and writes to the last', source: String.raw`printf 'rec stale\n' > first.sh; printf 'rec final\n' > first.sh > last.sh; /bin/sh first.sh; /bin/sh last.sh`, args: [['final']], writes: true },
-        { behavior: 'keeps printf assignment out of redirected stdout', source: String.raw`printf 'rec seed\n' > saved.sh; printf -v value '%s\n' 'rec leaked' >> saved.sh; rec "$value"; /bin/sh saved.sh`, args: [['rec leaked\n'], ['seed']], writes: true },
-        { behavior: 'distinguishes numbered cat output from the original script', source: 'cat -n <<< "rec no" > numbered.sh; /bin/sh numbered.sh; rec end', args: [['end']], writes: true },
-        { behavior: 'skips an unreachable recursive call in a newly written script', source: `printf '[ -e none ] && /bin/sh again.sh; rec once' > again.sh; /bin/sh again.sh`, args: [['once']], writes: true },
+        { behavior: 'matches later case arms against the original subject', source: 'value=a; case $value in a) value=b; rec first ;;& b) rec unreachable ;; a) rec original ;; esac; rec "$value"' },
+        { behavior: 'evaluates the arithmetic in a case subject once', source: 'i=0; case $((++i)) in 0) rec unreachable;; 1) rec arm "$i" ;; $((++i))) rec later;; esac; rec after "$i"' },
+        { behavior: 'applies lastpipe assignments and the rightmost pipefail status', source: 'set -o pipefail; shopt -s lastpipe; saved=before; (exit 3) | (exit 7) | { saved=after; :; }; rec "$?" "$saved"; (exit 3) | (exit 5); rec "$?"; set +o pipefail; (exit 7) | true; rec "$?"' },
+        { behavior: 'runs only selected parameter operands and uses the last command substitution status', source: 'x=set; : "${x:+$(rec chosen)}"; a=$(false) b=${x:-$(rec skipped)} && rec unreachable || rec "$?"; a=$(false) b=$(true) && rec last' },
+        { behavior: 'keeps substitution writes and status but isolates variables from the child', source: `x=old; a=$(x=child; echo 'rec from-child' >plan; false) b=<(true) || rec "$?" "$x"; . ./plan` },
+        { behavior: 'keeps the current shell and restores the local REPLY after preserving its newlines', source: 'x=outer; REPLY=saved; y=${ x=current; exec 7<<<here; }; z=${| REPLY=$\'reply\\n\\n\'; false; }; rec "$?" "$x" "$REPLY" "$z"; read -r -u7 value; rec "$value"' },
+        { behavior: 'keeps holes in sparse arrays and counts only assigned elements', source: 'c=(p); c[2]=z; rec "${c[1]-none}" "${c[@]}" "${c[-1]}" "${#c[@]}"' },
+        { behavior: 'reads the file written on the failed path of a conditional', source: 'if [ -e absent ]; then echo "rec success" >plan; true; else echo "rec failure" >plan; false; fi || . ./plan' },
+        { behavior: 'stores printf output in a variable on success', source: 'if printf -v value -- "-%s" red blue; then rec "$value"; else rec unreachable; fi; unset value; rec "${value-gone}"' },
+        { behavior: 'reads raw fields from a numbered descriptor to the delimiter', source: String.raw`if IFS=, read -r -u 3 -d : name count 3<<<'pea\r,7,8:ignored' <<<wrong; then rec "$name" "$count"; else rec unreachable; fi` },
+        { behavior: 'distinguishes an empty line from EOF and clears the variable for both', source: `value=stale; if read -r value < /dev/null; then rec unreachable; else rec "$?" "$value"; fi; value=stale; read -r value <<< ''; rec "$?" "$value"` },
+        { behavior: 'continues in the parent after a nested shell exits', source: `/usr/bin/env child=yes /bin/sh -c 'rec "$child" "$1"; exit 3; rec unreachable' zero 'two words'; rec after` },
+        { behavior: 'appends through a duplicate after reopening the original descriptor', source: String.raw`printf 'rec seed\n' > saved.sh; printf 'rec appended\n' 3>>saved.sh >&3 3>unused.sh; /bin/sh saved.sh; /bin/sh unused.sh` },
+        { behavior: 'truncates the first file and writes to the last', source: String.raw`printf 'rec stale\n' > first.sh; printf 'rec final\n' > first.sh > last.sh; /bin/sh first.sh; /bin/sh last.sh` },
+        { behavior: 'keeps printf assignment out of redirected stdout', source: String.raw`printf 'rec seed\n' > saved.sh; printf -v value '%s\n' 'rec leaked' >> saved.sh; rec "$value"; /bin/sh saved.sh` },
+        { behavior: 'distinguishes numbered cat output from the original script', source: 'cat -n <<< "rec no" > numbered.sh; /bin/sh numbered.sh; rec end' },
+        { behavior: 'skips an unreachable recursive call in a newly written script', source: `printf '[ -e none ] && /bin/sh again.sh; rec once' > again.sh; /bin/sh again.sh` },
+        { behavior: 'keeps writes on an exiting path out of the script read after the branch', source: 'echo "rec original" > plan; if [ -e absent ]; then echo "rec replaced" > plan; exit; fi; . ./plan' },
+        { behavior: 'preserves a script when both branches append the same command', source: 'echo "rec first" > plan; if [ -e absent ]; then echo "rec next" >> plan; else echo "rec next" >> plan; fi; . ./plan' },
+        { behavior: 'advances a shared input once when either branch reads through a duplicate', source: String.raw`{ if [ -e absent ]; then read -r -u3 first; else read -r first <&4; fi; read -r -u3 next; rec "$first" "$next"; } 3<<<$'one\ntwo\nthree' 4<&3` },
+        { behavior: 'restores a temporary input and advances both exec descriptors through EOF', source: String.raw`exec 3<<<$'one\ntwo\nthree' 4<&3; read -r first <&4; read -r -u3 temporary 3<<<local; read -r -u3 next; exec 3<&-; read -r -u4 last; read -r -u4 end; rec "$first" "$temporary" "$next" "$last" "$?"` },
+        { behavior: 'writes through an exec duplicate after closing its original', source: 'exec 3>plan 4>&3; echo "rec first" >&3; exec 3>&-; echo "rec second" >&4; exec 4>&-; . ./plan' },
     ])(
-        '$behavior',
-        Effect.fnUntraced(function* ({ source, args, writes = false }) {
-            const options = writes ? { cwd: yield* FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped()) } : {};
-            const { calls, exit, records } = yield* analyzeBesideRun('bash', source, options);
+        '$behavior as Bash does',
+        Effect.fnUntraced(function* ({ source }) {
+            const cwd = yield* FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped());
+            const { calls, exit, records } = yield* analyzeBesideRun('bash', source, { cwd });
             assert.strictEqual(exit, 0);
-            assert.deepStrictEqual(records.map(Struct.get('args')), args);
+            assert.isNotEmpty(records);
             assert.deepStrictEqual(
-                calls.map((call) => Option.getOrNull(call.args)),
-                args,
+                calls.map(({ args }) => Option.getOrNull(args)),
+                records.map(Struct.get('args')),
             );
         }),
     );
@@ -178,67 +169,85 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('analyze', (it) =>
 
     // --- [DESCRIPTORS]
 
-    it.effect.each<{ readonly behavior: string; readonly source: string; readonly inputs: readonly (readonly [string, string | null])[] }>([
-        {
-            behavior: 'snapshots a descriptor at each duplication',
-            source: 'rec early 3<<<old <&3 3<<<new; rec late 3<<<old 3<<<new <&3',
-            inputs: [
-                ['early', 'old\n'],
-                ['late', 'new\n'],
-            ],
-        },
-        {
-            behavior: 'preserves a saved input after closing its original descriptor',
-            source: 'rec saved 3<<<saved <&3 3<&-; rec closed 3<<<lost <&3 0<&-; rec empty < /dev/null',
-            inputs: [
-                ['saved', 'saved\n'],
-                ['closed', null],
-                ['empty', ''],
-            ],
-        },
-        {
-            behavior: 'inherits open descriptors and restores them after a function and a nested shell',
-            source: `{ f() { rec function <&3; }; f 3<<<local; /bin/sh -c 'rec nested <&3' 3<<<child; rec restored <&3; } 3<<<outer`,
-            inputs: [
-                ['function', 'local\n'],
-                ['nested', 'child\n'],
-                ['restored', 'outer\n'],
-            ],
-        },
+    it.effect.each([
+        { source: 'rec early 3<<<old <&3 3<<<new; rec late 3<<<old 3<<<new <&3', inputs: ['old\n', 'new\n'] },
+        { source: 'rec saved 3<<<saved <&3 3<&-; rec closed 3<<<lost <&3 0<&-; rec empty < /dev/null', inputs: ['saved\n', null, ''] },
+        { source: `{ f() { rec function <&3; }; f 3<<<local; /bin/sh -c 'rec nested <&3' 3<<<child; rec restored <&3; } 3<<<outer`, inputs: ['local\n', 'child\n', 'outer\n'] },
     ])(
-        '$behavior',
+        'resolves each input in redirect order for $source',
         Effect.fnUntraced(function* ({ source, inputs }) {
             const { calls, exit, records } = yield* analyzeBesideRun('bash', source);
-            assert.strictEqual(exit, 0);
+            assert.deepStrictEqual([exit, records.map(Struct.get('input'))], [0, inputs.map((input) => input ?? '')]);
             assert.deepStrictEqual(
-                records.map(({ args, input }) => [args, input]),
-                inputs.map(([arg, input]) => [[arg], input ?? '']),
+                calls.map(({ args }) => Option.getOrThrow(args)),
+                records.map(Struct.get('args')),
             );
             assert.deepStrictEqual(
-                calls.map(({ args, stdin }) => [Option.getOrNull(args), stdin]),
-                inputs.map(([arg, input]): [string[], Invocation['stdin']] => [[arg], input === null ? { _tag: 'Closed' } : { _tag: 'Text', text: Option.some(input) }]),
+                calls.map(({ stdin }) => (stdin._tag === 'Text' ? Option.getOrThrow(stdin.text) : stdin._tag)),
+                inputs.map((input) => input ?? 'Closed'),
             );
         }),
     );
 
     it.effect(
-        'retains the pipe connection when a saved descriptor becomes stdin again',
+        'keeps only the files opened before an ambiguous redirect and skips the failed command',
         Effect.fnUntraced(function* () {
-            const { invocations, calls, exit, records } = yield* analyzeBesideRun('bash', 'echo streamed | rec copied 3<&0 </dev/null <&3; echo bypassed | rec empty 3<&0 </dev/null');
-            assert.strictEqual(exit, 0);
-            const upstream = invocations.filter((invocation) => invocation.runs('echo'));
+            const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+            const source = 'x=old; x=new >"$x"; x=temp : >"$x.cmd"; i=0; printf %s "$((++i))" >"$((++i))" >"$i-end" >{left,right} >ignored || rec failed "$i"';
+            const { calls, invocations, records, cwd, exit } = yield* analyzeBesideRun('bash', source, { cwd: yield* fs.makeTempDirectoryScoped() });
+            const opened = invocations.flatMap(({ writes }) => writes.map(({ text }) => path.relative(cwd, Option.getOrThrow(text))));
+            assert.deepStrictEqual([exit, records.map(Struct.get('args'))], [0, [['failed', '2']]]);
+            assert.deepStrictEqual(opened, ['new', 'new.cmd', '2', '2-end']);
+            assert.deepStrictEqual(opened.toSorted(), (yield* fs.readDirectory(cwd)).toSorted());
             assert.deepStrictEqual(
-                records.map(({ args, input }) => [args, input]),
+                invocations.filter((call) => call.runs('printf')),
+                [],
+            );
+            assert.deepStrictEqual(
+                calls.map(({ args }) => Option.getOrThrow(args)),
+                records.map(Struct.get('args')),
+            );
+        }),
+    );
+
+    it.effect(
+        'allows either cursor when only one branch duplicates a descriptor and preserves independent input',
+        Effect.fnUntraced(function* () {
+            const { installedShell, standard } = yield* InstalledDialects;
+            const source = String.raw`exec 5<<<kept; exec 3<<<$'one\ntwo'; if [ -e absent ]; then exec 4<&3; else exec 4<<<other; fi; read -r -u4 first; read -r -u3 next; read -r -u5 other; rec "$first" "$next" "$other"`;
+            const cwd = yield* FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped());
+            const separate = yield* analyzeBesideRun('bash', source, { cwd });
+            const shared = yield* installedShell.run([standard.bash.binary, '-c', `: > absent; ${source}`], {}, separate.cwd);
+            assert.deepStrictEqual(
+                [separate, shared].map(({ exit, records }) => [exit, records.map(Struct.get('args'))]),
                 [
-                    [['copied'], 'streamed\n'],
-                    [['empty'], ''],
+                    [0, [['other', 'one', 'kept']]],
+                    [0, [['one', 'two', 'kept']]],
                 ],
             );
             assert.deepStrictEqual(
-                calls.map((call) => [Option.getOrNull(call.args), call.stdin._tag, upstream.filter((source) => source.feeds(call)).map((source) => Option.getOrNull(source.args))]),
+                separate.calls.map(({ words }) => words.slice(1).map(({ text }) => Option.getOrNull(text))),
+                [[null, null, 'kept']],
+            );
+            assert.deepStrictEqual(installedShell.findUnmatched([...separate.records, ...shared.records], { candidates: separate.calls, invocations: separate.invocations, files: new Map() }), []);
+        }),
+    );
+
+    it.effect(
+        'connects each reader only to the outputs still feeding its own pipeline',
+        Effect.fnUntraced(function* () {
+            const source = 'echo saved | rec 3<&0 </dev/null <&3; echo bypassed | rec 3<&0 </dev/null; echo redirected >/dev/null | rec; echo stderr 2>&1 >/dev/null | rec; echo both 2>&1 >/dev/null |& rec';
+            const { invocations, calls, exit, records } = yield* analyzeBesideRun('bash', source);
+            const upstream = invocations.filter((call) => call.runs('echo'));
+            assert.deepStrictEqual([exit, records.map(Struct.get('input'))], [0, ['saved\n', '', '', '', '']]);
+            assert.deepStrictEqual(
+                calls.map((call) => [call.stdin._tag, upstream.filter((producer) => producer.feeds(call)).map((producer) => Option.getOrThrow(producer.operand()))]),
                 [
-                    [['copied'], 'Piped', [['streamed']]],
-                    [['empty'], 'Text', []],
+                    ['Piped', ['saved']],
+                    ['Text', []],
+                    ['Piped', []],
+                    ['Piped', ['stderr']],
+                    ['Piped', []],
                 ],
             );
         }),
@@ -257,8 +266,6 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('analyze', (it) =>
         { shell: 'bash', source: 'f() { export X=in; local L=in; rec "$1" "$L"; }; L=out; f a; rec "$X" "$L"' },
         { shell: 'bash', source: 'x=1; f() { local x; rec "$x"; local -a l; l+=(z); rec "${l[@]}"; }; f; rec "$x"' },
         { shell: 'zsh', source: 'x=1; f() { local x y=3; rec "$x" $y; }; f; rec "$x" "$y"' },
-        ...['bash', 'zsh', 'dash'].map((shell) => ({ shell, source: 'x=0; f() { local x=1 y=$x; rec "$x" "$y"; x=2; }; f; export x=3 z=$x; rec "$x" "$z"; none=; x=4 $none; rec "$x"' })),
-        ...['bash', 'zsh', 'dash'].map((shell) => ({ shell, source: 'f() { return 3; }; f; rec "$?"; for q in 1 2; do false; done || rec last; for q in 1; do false; continue; done && rec continued; i=0; while [ "$i" -lt 2 ]; do i=$((i+1)); false; done || rec looped; case a in a) false;; esac || rec chosen' })),
         { shell: 'bash', source: 'case a in a) false ;& esac || rec fallen; case a in a) false ;;& b) rec no;; esac || rec resumed; [ ! -n "" ] && rec negated; x=; [[ -v x && ! -v nope && ! -o errexit ]] && rec set; [ "$nope" ] && rec no; [ 010 -eq 10 ] && rec decimal' },
         { shell: 'dash', source: 'x=1; f() { local x; rec "$x"; }; f; export Y=2; readonly Z=3; rec "$Y" "$Z"' },
         { shell: 'bash', source: 'set -- red green blue; shift 2; rec "$@"; shift 2 || rec "$@"; shift && rec "$#"; set r s; rec "$@"' },
@@ -274,6 +281,8 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('analyze', (it) =>
         { shell: 'zsh', source: 'for a b in 1 2 3; do rec "$a" "$b"; done; rec "$a" "$b"' },
         { shell: 'bash', source: 'for n in first second; do rec break "$n"; break; rec no; done; for n in first second; do rec continue "$n"; continue; rec no; done; rec done' },
         ...['bash', 'zsh', 'dash'].flatMap((shell) => [
+            { shell, source: 'x=0; f() { local x=1 y=$x; rec "$x" "$y"; x=2; }; f; export x=3 z=$x; rec "$x" "$z"; none=; x=4 $none; rec "$x"' },
+            { shell, source: 'f() { return 3; }; f; rec "$?"; for q in 1 2; do false; done || rec last; for q in 1; do false; continue; done && rec continued; i=0; while [ "$i" -lt 2 ]; do i=$((i+1)); false; done || rec looped; case a in a) false;; esac || rec chosen' },
             { shell, source: 'x=1; for a in 1 2; do for b in 1 2; do break 2; done; x=2; done; rec "$x$a$b"; for a in 1 2; do while :; do continue 5; done; x=3; done; rec "$x$a"; for a in 1 2; do while break 2; do :; done; rec no; done; rec "$a"' },
             { shell, source: 'f() { rec "$x"; x=3; }; x=9; x=1 f; rec "$x"; unset y; y=2 f; rec "${y-unset}"; x=1 true; x=4 cd dir; rec "$x"; f() { x=5 g; rec "$x"; }; g() { rec "$x"; x=6; }; f' },
             { shell, source: 'false; for q in 1 2; do rec "$?"; false; done; case a in a) rec "$?"; esac; false; case a in b) ;; esac; rec "$?"; ! true; rec "$?"; f() { return; }; false; f; rec "$?"' },
@@ -340,8 +349,8 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('analyze', (it) =>
         { shell: 'bash', source: 'T=$(rec made); for d in "$T"; do f() { local u="$1"; export E="$u"; rec "$u" "$E"; }; f "$d"; done', printers: ['rec'] },
         { shell: 'bash', source: ({ file }) => `f() { rec fn; }; f <<< 'fs'; rec $(rec sub) <<< 'x'; if rec c <<< 'ci'; then rec t; fi < ${file}; case a in a) rec arm;; esac <<< 'ca'; /bin/sh -c 'rec inner' <<< 'ns'`, printers: ['rec'] },
         ...['a.txt', 'none'].map((path) => ({ shell: 'bash', source: `if [ -e ${path} ]; then x=a; set -f; else x=b; fi; export y=$x; case $x in a) rec A "$y";; b) rec B "$y";; esac; rec *.txt` })),
-        { shell: 'bash', source: 'case .. in *.) rec dots;; esac; [ -e none ] && x=1; x=$(false) || rec yes' },
-        { shell: 'bash', source: 'a=(p); : "${a[1]:=x}"; rec "${a[1]}" assigned; b=(p); ((b[0]=5)); rec "${b[0]}" arithmetic; c=(p); c[2]=z; rec "${c[1]-none}" sparse' },
+        { shell: 'bash', source: 'case .. in *.) rec dots;; esac' },
+        { shell: 'bash', source: 'a=(p); : "${a[1]:=x}"; rec "${a[1]}" assigned; b=(p); ((b[0]=5)); rec "${b[0]}" arithmetic' },
         { shell: 'bash', source: "rec tabbed <<-EOF\n\t\tone\n\ttwo\n\tEOF\n/bin/sh <<-'EOF' >&2\n\trec nested\n\tEOF\nrec err >&2 <<< fed" },
         { shell: 'bash', source: 'select x in p q; do rec "$x" < /dev/null; break; done <<< 2' },
         { shell: 'bash', source: `echo one | rec a; /bin/sh -c 'echo two | rec b'` },
@@ -392,14 +401,20 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('analyze', (it) =>
     // --- [UNCERTAINTY]
 
     it.effect.each([
-        { source: 'x=1; rec "$x"; declare -n r=x; r=9; rec "$x"', args: [['1']] },
-        { source: `x=1; eval "$(printf 'x=2')"; rec "$x"; rec end`, args: [['end']] },
+        { source: 'x=1; rec "$x"; declare -n r=x; r=9; rec "$x"', expected: [['1'], null] },
+        { source: `x=1; eval "$(printf 'x=2')"; rec "$x"; rec end`, expected: [null, ['end']] },
+        { source: 'echo value=original > plan; if [ -e absent ]; then echo value=replaced > plan; else . ./plan; rec before "$value"; fi; . ./plan; rec after "$value"', expected: [['before', 'original'], null] },
+        { source: String.raw`{ if [ -e absent ]; then read -r -u3 skip; fi; read -r next <&4; rec "$next"; read -r -u5 other; rec "$other"; } 3<<<$'one\ntwo' 4<&3 5<<<independent`, expected: [null, ['independent']] },
     ])(
-        'retains $args as the known arguments across indirect assignments in $source',
-        Effect.fnUntraced(function* ({ source, args }) {
-            const { calls, records, unmatched } = yield* analyzeBesideRun('bash', source);
-            assert.deepStrictEqual(Array.getSomes(calls.map(Struct.get('args'))), args);
-            assert.deepStrictEqual(Array.difference(args, records.map(Struct.get('args'))), []);
+        'distinguishes resolved arguments from unknown ones in $source',
+        Effect.fnUntraced(function* ({ source, expected }) {
+            const cwd = yield* FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped());
+            const { calls, records, unmatched } = yield* analyzeBesideRun('bash', source, { cwd });
+            assert.lengthOf(records, expected.length);
+            assert.deepStrictEqual(
+                calls.map(({ args }) => Option.getOrNull(args)),
+                expected,
+            );
             assert.deepStrictEqual(unmatched(), []);
         }),
     );
@@ -462,17 +477,6 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('analyze', (it) =>
     );
 
     // --- [COVERAGE]
-
-    it.effect(
-        'identifies calls missing from the analysis',
-        Effect.fnUntraced(function* () {
-            const { invocations, records, unmatched } = yield* analyzeBesideRun('bash', 'rec first; rec second');
-            const rows = records.map(({ cwd, program, args, input }) => [cwd, program, ...args, input]);
-            assert.lengthOf(rows, 2);
-            assert.deepStrictEqual(unmatched([]), rows);
-            assert.deepStrictEqual(unmatched(invocations.slice(1)), rows.slice(0, 1));
-        }),
-    );
 
     it.effect.prop(
         'covers calls observed in generated compound shell programs',

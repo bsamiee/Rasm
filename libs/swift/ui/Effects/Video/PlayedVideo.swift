@@ -15,7 +15,7 @@ internal import ShadingLayout
     public var view: Display_view? = nil
     public var yearsPerPicture: Float = 0
     public var later: (any MTLTexture)? = nil
-    public var drives: [any MTLTexture] = []
+    public var drives: [Field] = []
     public var tile: (any MTLTexture)? = nil
     public var wall: (any MTLTexture)? = nil
     public var clock: SimulationClock? = nil
@@ -38,16 +38,18 @@ internal import ShadingLayout
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        let (light, encoding) = try textures.working(.linear, in: frame, into: &graph)
-        let shown = try textures.streamed(Self.self, for: light.pixelFormat, like: light, by: frames, in: frame, into: &graph) { step, picture, stream throws(RenderingError) in
+        let (light, encoding) = try textures.working(in: shading_color_encoding(primaries: .rec709, transfer: .linear), of: frame, into: &graph)
+        try RenderingError.require(drives.count <= Self.driving.count, .capacity(drives.count, limit: Self.driving.count))
+        let shown = try textures.streamed(Self.self, for: light.pixelFormat, like: light, by: frames, reading: drives, in: frame, into: &graph) { step, picture, stream, drives in
             let time = frame.context.looped(step.time)
-            return try with { [changes] video in changes?(&video, time) }.plan(of: light, at: time, step, into: picture, on: stream)
+            return with { [changes] video in changes?(&video, time) }.plan(of: light, drivenBy: drives, at: time, step, into: picture, on: stream)
         }
         try textures.present(shown.picture, as: encoding, in: frame, into: &graph)
     }
 
-    private func plan(of light: any MTLTexture, at time: Double, _ step: SimulationStep, into picture: any MTLTexture, on stream: Pass.Plan.Stream) throws(RenderingError) -> Pass.Plan {
-        try RenderingError.require(drives.count <= Self.driving.count, .capacity(drives.count, limit: Self.driving.count))
+    private func plan(
+        of light: any MTLTexture, drivenBy drives: [any MTLTexture], at time: Double, _ step: SimulationStep, into picture: any MTLTexture, on stream: Pass.Plan.Stream
+    ) -> Pass.Plan {
         var played = imaging_video()
         (played.path, played.display) = (path, imaging_display_fitted(display, Float(light.width), Float(light.height)))
         (played.view, played.seconds, played.interval, played.wear) = (view ?? Display_view(), time, Float(step.seconds), yearsPerPicture)

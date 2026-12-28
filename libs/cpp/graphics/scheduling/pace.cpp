@@ -82,7 +82,7 @@ auto dearness(const scheduling_cost& cost) -> double { return known(cost) ? cost
 
 }
 
-// --- [TURNS] ---------------------------------------------------------------------------
+// --- [TURNS]
 
 Turn::~Turn() { scheduling_clock_land(clock_.get(), pace_, committed_, claim_, 0.0); }
 
@@ -127,7 +127,7 @@ auto Turn::land(std::chrono::steady_clock::time_point ended, double measured) ->
 
 auto Turn::left() const -> double { return static_cast<double>(std::max(committed_, read(clock_->completed)) + lasting(pace_.timeout) - stamp(now_())) / nanoseconds; }
 
-// --- [COSTS] ---------------------------------------------------------------------------
+// --- [TIMINGS]
 
 Timing::Timing(const scheduling_cost& neighbor)
     : neighbor_{.work = neighbor.work, .seconds = neighbor.seconds, .rate = dearness(neighbor), .largest = neighbor.largest, .proven = neighbor.largest * unproven_share} {}
@@ -161,9 +161,7 @@ auto Timings::timing(std::uint64_t workload) -> std::shared_ptr<Timing> {
     return (found != recent_.end() ? renew() : begin())->timing;
 }
 
-}
-
-// --- [EXPORTS] -------------------------------------------------------------------------
+// --- [INTERFACE]
 
 extern "C" auto scheduling_pace_resolve(scheduling_pace pace) noexcept -> scheduling_pace {
     const auto chosen = [&](float scheduling_pace::* field) {
@@ -175,42 +173,42 @@ extern "C" auto scheduling_pace_resolve(scheduling_pace pace) noexcept -> schedu
 
 extern "C" auto scheduling_clock_enter(scheduling_clock* clock, scheduling_pace pace, std::int64_t now, std::int64_t* claim) noexcept -> double {
     const auto [command, share, _] = scheduling_pace_resolve(pace);
-    const auto next = graphics::scheduling::read(clock->next);
-    const auto until = now + graphics::scheduling::lasting(command / share);
-    const bool free = share >= scheduling_pace_most.share || (next <= now && graphics::scheduling::exchanged(clock->next, next, until));
+    const auto next = read(clock->next);
+    const auto until = now + lasting(command / share);
+    const bool free = share >= scheduling_pace_most.share || (next <= now && exchanged(clock->next, next, until));
     *claim = free && share < scheduling_pace_most.share ? until : 0;
-    return free ? 0.0 : static_cast<double>(std::max(next - now, std::int64_t{1})) / graphics::scheduling::nanoseconds;
+    return free ? 0.0 : static_cast<double>(std::max(next - now, std::int64_t{1})) / nanoseconds;
 }
 
 extern "C" auto scheduling_clock_commit(scheduling_clock* clock, scheduling_pace pace, std::int64_t now, std::int64_t* claim) noexcept -> std::uint32_t {
-    const auto until = now + graphics::scheduling::lasting(scheduling_pace_resolve(pace).timeout);
-    const bool holds = *claim == 0 || graphics::scheduling::exchanged(clock->next, *claim, until);
+    const auto until = now + lasting(scheduling_pace_resolve(pace).timeout);
+    const bool holds = *claim == 0 || exchanged(clock->next, *claim, until);
     *claim = *claim != 0 && holds ? until : 0;
-    graphics::scheduling::advance(clock->committed, holds ? now : 0);
+    advance(clock->committed, holds ? now : 0);
     return holds ? 1U : 0U;
 }
 
 extern "C" auto scheduling_clock_land(scheduling_clock* clock, scheduling_pace pace, std::int64_t ended, std::int64_t claim, double seconds) noexcept -> void {
     const auto counted = std::fmin(seconds, static_cast<double>(scheduling_pace_most.command));
     const auto rest = counted * (1.0 / static_cast<double>(scheduling_pace_resolve(pace).share) - 1.0);
-    graphics::scheduling::advance(clock->completed, ended);
-    static_cast<void>(claim != 0 && graphics::scheduling::exchanged(clock->next, claim, ended + static_cast<std::int64_t>(rest * graphics::scheduling::nanoseconds)));
-    graphics::scheduling::wake(clock->next);
+    advance(clock->completed, ended);
+    static_cast<void>(claim != 0 && exchanged(clock->next, claim, ended + static_cast<std::int64_t>(rest * nanoseconds)));
+    wake(clock->next);
 }
 
 extern "C" auto scheduling_cost_estimate(scheduling_cost cost, double work) noexcept -> double {
-    const auto within = graphics::scheduling::fixed(cost) + cost.rate * std::fmin(work, cost.largest);
-    return graphics::scheduling::known(cost) ? within * std::fmax(work / cost.largest, 1.0) : std::numeric_limits<double>::infinity();
+    const auto within = fixed(cost) + cost.rate * std::fmin(work, cost.largest);
+    return known(cost) ? within * std::fmax(work / cost.largest, 1.0) : std::numeric_limits<double>::infinity();
 }
 
 extern "C" auto scheduling_cost_permits(scheduling_cost cost, double work, double seconds) noexcept -> std::uint32_t {
-    const auto fixed = graphics::scheduling::fixed(cost);
+    const auto fixed = scheduling::fixed(cost);
     return work <= 2.0 * cost.proven && fixed + cost.rate * work <= std::fmax(seconds, 2.0 * fixed) ? 1U : 0U;
 }
 
 extern "C" auto scheduling_cost_observe(scheduling_cost cost, double work, double seconds) noexcept -> scheduling_cost {
     const auto revised = [&] {
-        const auto expected = graphics::scheduling::fixed(cost) + cost.rate * work;
+        const auto expected = fixed(cost) + cost.rate * work;
         const auto distance = std::abs(work - cost.work) / std::fmax(work, cost.work);
         const bool second = cost.rate <= 0.0 && distance > 0.0;
         const auto duration = seconds < expected && !second ? std::midpoint(seconds, expected) : seconds;
@@ -218,11 +216,13 @@ extern "C" auto scheduling_cost_observe(scheduling_cost cost, double work, doubl
         const auto combined = std::lerp(cost.rate * (duration / expected), slope, second ? 1.0 : distance);
         return scheduling_cost{.work = work, .seconds = duration, .rate = std::clamp(combined, 0.0, duration / work), .largest = std::fmax(cost.largest, work), .proven = std::fmax(cost.proven, work)};
     };
-    return graphics::scheduling::known(cost) ? revised() : scheduling_cost{.work = work, .seconds = seconds, .rate = 0.0, .largest = work, .proven = work};
+    return known(cost) ? revised() : scheduling_cost{.work = work, .seconds = seconds, .rate = 0.0, .largest = work, .proven = work};
 }
 
 extern "C" auto scheduling_cost_scale(scheduling_cost cost, double change, double work) noexcept -> scheduling_cost {
     return {.work = cost.work, .seconds = cost.seconds * change, .rate = cost.rate * change, .largest = std::fmax(cost.largest, work), .proven = std::fmax(cost.proven, work)};
+}
+
 }
 
 #pragma clang assume_nonnull end
