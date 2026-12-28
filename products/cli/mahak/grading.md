@@ -257,6 +257,7 @@ Pictures of one view, light, setting and place stand beside each other. Pictures
 - Pictures of an object, and those of a camera that looks along the plane, keep their frame and need equal widths
 - Pictures along the plane from a stated distance end where the surface lies four times as far as in their middle, on both sides, as a drawn surface ends there
 - Pairs in which a side states no width stand beside each other as wholes
+- Recordings of one film are cut to the part of its picture both hold, the same part at every moment, as each scanner frames it its own way
 - Form, elevation, distance, thickness, exposure, cadence and speed that both sides state must agree, and so must the angles of lamps and sky and how far the thing leans
 - Pictures with a ruled `backdrop` stand beside those with one at the same distance alone
 - Both sides are shown in the black and white of a reference without color, and Color stays open
@@ -398,10 +399,10 @@ Add `--plan` to read all of it and stop there. It says what each word was read a
 Without a judge, `mahak` draws what is left to draw and prints how far the textures of both sides stand apart, the furthest first with what each means (`relief too even`, `gloss follows color`). At 1 they differ as much as two parts of the reference do. Numbers find faults and pass nothing.
 
 [WORDS]: Each word names one thing. Several candidates are several words.
-- Still, clip or GIF, folder with the pictures or the maps of one thing, capture manifest, or title in a `--library`
+- Still, clip, GIF or animated PNG and WebP, folder with the pictures or the maps of one thing, capture manifest, or title in a `--library`
 - Comparison list, a JSON array of `{"name": NAME, "candidate": WORD, "reference": WORD}` with paths that start at the list. A folder stands for the `comparisons.json` in it, and `stone#granite` for one row. A row holds a `candidate`, a design by its stages, or what a [manifest](#062-manifests) states
 - Presets (`material_weave/denim`) and design JSON of materials and prints, formed by the native library at `--source`. Blender draws them on this machine, or on those `--worker` reaches
-- Print designs with `variants` are drawn once for each, `{"variants": {"Dürer": {"edits": {"formed.0.file": "durer.tif"}}}}`. Each sheet is a specimen of its own, and photographs of several sheets are shared out among them. `prints.json#Dürer` takes one variant of any design
+- Print designs with `variants` are drawn once for each, `{"variants": {"Dürer": {"edits": {"formed.0.file": "durer.tif"}}}}`. Each sheet is a specimen of its own, and photographs of several sheets are shared out among them in order, the first sheet beside the first real one. `prints.json#Dürer` takes one variant of any design
 
 [KNOWN]: What a person knows of a picture or of all in a folder stands behind its name after `#`, by commas. A manifest or a map set takes it for what it leaves out.
 
@@ -423,7 +424,7 @@ Without a judge, `mahak` draws what is left to draw and prints how far the textu
 - File names tell the same: `raking-2.jpg` its light, and `hand-raking.jpg` its view and light
 - Cameras estimate a width by lens and focus, which is good for matching and settles nothing
 - Numbered pictures are a clip where `--rate` plays them, and in films, effects and interfaces also without it
-- Pictures of a folder that nothing opens are left out and named. One a manifest names stops its comparison, a missing one too
+- Pictures of a folder that nothing opens, or that a copy cut short, are left out and named. One a manifest names stops its comparison, a missing one too
 - Exposures a camera took as a row count as one picture, the metered one, with `pieces` as well
 
 [COMMANDS]:

@@ -66,13 +66,13 @@ def planned(
     """Plans what a drawing shows: every picture opposite as it was taken, else what a medium is judged in, and crops beside another drawing.
 
     `bounds` are the meters the surface spans, None without an end, and `texel` those of a texel, 0 for one drawing alone.
-    `piece` is the number of the thing, from 0, and how many share the places. A picture of unknown light is taken in the first
-    of its view among the `lights`.
+    `piece` is the number of the thing, from 0, and how many share the places, the first one beside the first real piece. A
+    picture of unknown light is taken in the first of its view among the `lights`.
 
     Returns:
         Windows of each view, without pictures of unknown width and views the surface is far too small for.
     """
-    (at, pieces), named = piece, {held.light: held for held in lights}
+    (at, pieces), named, places = piece, {held.light: held for held in lights}, sorted({frame.place for frame in opposite})
 
     def lit(frame: Frame, /) -> Frame:
         first = next(named[light] for light in (*frame.shot.lights, *named) if light in named)
@@ -97,7 +97,7 @@ def planned(
             yield Frame(side=side, light=shade.light, rig=shade.lighting, crop=nth, columns=count, rows=count, width=count * step, origin=at, unknown=frozenset((Factor.THICKNESS,)))
 
     plain = requested(side, views, lights, thickness=thickness, pixels=pixels)
-    asked = (frame for frame in opposite if frame.place % pieces == at) if opposite else (copy.replace(frame, place=frame.place * pieces + at) for frame in plain)
+    asked = (frame for frame in opposite if places.index(frame.place) % pieces == at) if opposite else (copy.replace(frame, place=frame.place * pieces + at) for frame in plain)
     refused = frozenset(Light).difference(named)
     shown = tracks(lit(frame) for frame in asked if (frame.view is None or frame.view in views) and frame.light not in refused)
     squares = tuple(beside(bounds)) if not opposite and bounds is not None and texel > 0.0 else ()
@@ -117,15 +117,18 @@ def placed(frames: Iterable[Frame], seed: int, /, *, bounds: tuple[float, float]
     """
 
     def sized(frame: Frame, /) -> Iterator[Frame]:
-        """Measures a whole thing by its bounds, leaves out what has no width, and stands a camera off."""
-        match frame.shot.whole, bounds:
-            case _ if Factor.WIDTH not in frame.unknown:
-                yield frame if (frame.distance, frame.pitch) != (None, None) else copy.replace(frame, distance=frame.form.away * max(frame.extent))
-            case whole, (across, down) if whole:
-                wide, high = (max(1, round(max(frame.columns, frame.rows) * length / max(across, down))) for length in (across, down))
-                yield copy.replace(frame, width=whole * across, columns=wide, rows=high, unknown=frame.unknown - {Factor.WIDTH})
+        """Measures a whole thing by its bounds, no more of it than a picture of known width has room for, leaves out what has no width, and stands a camera off."""
+        known, whole = Factor.WIDTH not in frame.unknown, tuple(frame.shot.whole * length for length in bounds or ())
+        match whole:
+            case (across, down) if across > 0.0:
+                pitch, room = (frame.width / frame.columns, frame.extent) if known else (max(whole) / max(frame.columns, frame.rows), whole)
+                wide, high = min(across, room[0]), min(down, room[1])
+                held = copy.replace(frame, width=wide, columns=max(1, round(wide / pitch)), rows=max(1, round(high / pitch)), unknown=frame.unknown - {Factor.WIDTH})
+            case _ if known:
+                held = frame
             case _:
                 return
+        yield held if (held.distance, held.pitch) != (None, None) else copy.replace(held, distance=held.form.away * max(held.extent))
 
     def field(view: View | None, place: int, size: tuple[float, float], /) -> tuple[tuple[float, float], tuple[float, float]]:
         """Corner and free lengths of the ground of a place: the bounds, or a field beside those of other views, or of half decades of width where none is named."""
@@ -146,13 +149,13 @@ def placed(frames: Iterable[Frame], seed: int, /, *, bounds: tuple[float, float]
             yield from windows(view, place, tuple(narrower)) if share * SPAN >= 1.0 else ()
             return
         start = numpy.random.default_rng([seed, (*View, None).index(view)]).random(2)
-        shares = numpy.zeros(2) if whole else numpy.modf(start + place * numpy.array((0.7548776662466927, 0.5698402909980532)))[0]
-        across, down = numpy.sum((corners, shares * numpy.subtract(domain, size), (left, far)), axis=0).tolist()
+        shares = numpy.full(2, 0.5) if whole else numpy.modf(start + place * numpy.array((0.7548776662466927, 0.5698402909980532)))[0]
+        across, down = numpy.sum((corners, shares * numpy.maximum(numpy.subtract(domain, size), 0.0), (left, far)), axis=0).tolist()
 
         def corner(frame: Frame, /) -> tuple[float, float]:
             west, beyond, east, before = frame.reach
             match frame.origin, bounds:
-                case (x, y), (wide, high) if whole or (0.0 <= x <= wide - west - east + 1e-9 and 0.0 <= y <= high - beyond - before + 1e-9):
+                case (x, y), (wide, high) if not whole and 0.0 <= x <= wide - west - east + 1e-9 and 0.0 <= y <= high - beyond - before + 1e-9:
                     return x, y
                 case _:
                     return across - west, down - beyond

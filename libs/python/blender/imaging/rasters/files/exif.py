@@ -7,12 +7,11 @@ import math
 import pathlib
 from typing import Self
 
-from expression import Ok
 from expression.collections import Block
 from expression.extra.result import catch
 import msgspec
 
-from rasm.rasters.files.images import DisplayPart, LIGHT, opened
+from rasm.rasters.files.images import DisplayPart, LIGHT, opened, unbroken
 from rasm.records.faults import Outcome
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -70,9 +69,9 @@ class Photograph(msgspec.Struct, frozen=True, kw_only=True):
         """Reads the header of any still `read_display` shows.
 
         Returns:
-            Photograph, or the fault of a file that shows no picture.
+            Photograph, or the fault of a file that shows no picture or ends before it does.
         """
-        return opened(path, partial(DisplayPart.of, path)).bind(lambda part: Ok(cls._stated(part)))
+        return opened(path, lambda image: unbroken(path, image).bind(partial(DisplayPart.of, path))).map(cls._stated)
 
     @classmethod
     def _stated(cls, part: DisplayPart, /) -> Self:

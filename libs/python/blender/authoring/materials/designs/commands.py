@@ -6,6 +6,7 @@ from typing import Annotated, Final, override
 
 import bpy
 from expression import Error, Ok
+import numpy
 
 from rasm.addons.operators.dialogs import Popup
 from rasm.addons.operators.files import OpenFiles, SaveFile
@@ -13,14 +14,18 @@ from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.screens.areas import AreaQuery
 from rasm.addons.screens.node_editor import NodeEditor
+from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.conditions import ACTIVE_OBJECT, Condition
+from rasm.datablocks.rna.descriptors import member_values
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.materials.designs.definitions import LIBRARY, Offered, offered_listing
+from rasm.materials.designs.live import worn_designs
 from rasm.materials.designs.materials import active_item, MaterialDesign
-from rasm.materials.designs.nodes import GroupNode, StageNode
+from rasm.materials.designs.nodes import GroupNode, MaterialDesignSlot, StageNode
+from rasm.materials.designs.sources import Receiver
 from rasm.materials.designs.trees import design_trees, DesignTree
-from rasm.records.faults import Fault, Outcome, present, Reason
+from rasm.records.faults import combined, Fault, Outcome, present, Reason
 from rasm.records.names import label
 from rasm.records.transactions import commit
 from rasm.textures.materials.designs import Design
@@ -30,6 +35,8 @@ from rasm.textures.materials.listing import Listing, Role, stated
 # --- [VALUES] ---------------------------------------------------------------------------
 
 _SUFFIX: Final = ".json"
+_BLENDER_MARKS: Final = frozenset(("crease_edge", "bevel_weight_edge", "freestyle_edge", "sharp_edge", "uv_seam"))
+"""Marks of edges with a use of their own in Blender, which strokes read and never change."""
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -247,6 +254,44 @@ def paint_design_picture(call: Call[StepChoice]) -> Outcome[OperatorResult]:
     return started.bind(lambda mode: call_operator(bpy.ops.object.mode_set, {"mode": mode})).map(lambda _: Finished())
 
 
+@Operator.of(StepChoice, condition=ACTIVE_OBJECT & Offered(), icon="EDGESEL")
+def mark_design_edges(call: Call[StepChoice]) -> Outcome[OperatorResult]:
+    """Marks the edges strokes run along. The first press shows the marked ones in Edit Mode, to select others, and the next takes what is selected and shows the design."""
+    path, tools = call.properties.control, call.context.tool_settings
+
+    def taken(slot: MaterialDesignSlot, mesh: bpy.types.Mesh, own: str, /) -> None:
+        name = "" if slot.edges in _BLENDER_MARKS else slot.edges
+        held = mesh.attributes.get(name)
+        marks = held if isinstance(held, bpy.types.BoolAttribute) and held.domain == "EDGE" else mesh.attributes.new(name or own, "BOOLEAN", "EDGE")
+        if isinstance(marks, bpy.types.BoolAttribute):
+            marks.data.foreach_set("value", member_values(mesh, "edges", "select", numpy.bool))
+            slot.edges = marks.name
+        mesh.update_tag()
+
+    def picked(slot: MaterialDesignSlot, mesh: bpy.types.Mesh, /) -> None:
+        held = mesh.attributes.get(slot.edges)
+        if held is not None and held.domain == "EDGE" and isinstance(held, bpy.types.BoolAttribute | bpy.types.FloatAttribute):
+            marked = member_values(held, "data") > 0
+            touched = numpy.zeros(len(mesh.vertices), numpy.bool)
+            touched[member_values(mesh, "edges", "vertices", numpy.int32)[marked]] = True
+            for elements, chosen in ((mesh.vertices, touched), (mesh.edges, marked), (mesh.polygons, numpy.zeros(len(mesh.polygons), numpy.bool))):
+                elements.foreach_set("select", chosen)
+
+    def marked(tree: DesignTree, node: StageNode | GroupNode, receiver: bpy.types.Object, settings: bpy.types.ToolSettings, /) -> Outcome[object]:
+        slot, mesh = next((held for held in node.strokes if held.name == path), None) if isinstance(node, StageNode) else None, receiver.data
+        if slot is None or not isinstance(mesh, bpy.types.Mesh):
+            return Error(Fault.of(Reason.ABSENT, node, member=path) if slot is None else Fault.of(Reason.ABSENT, receiver, member="mesh whose edges can be marked"))
+        if receiver.mode != "EDIT":
+            settings.mesh_select_mode = (False, True, False)
+            return bpy_call(mesh, picked, slot, mesh).bind(lambda _: call_operator(bpy.ops.object.mode_set, {"mode": "EDIT"}))
+        if not mesh.total_edge_sel:
+            return Error(Fault.of(Reason.ABSENT, receiver, "Select the edges the strokes are to run along", member="selected edge"))
+        return call_operator(bpy.ops.object.mode_set, {"mode": "OBJECT"}).bind(lambda _: bpy_call(mesh, taken, slot, mesh, tree.names[node]))
+
+    ready = combined(_staged(call), active_item(call.context), present(call.context, "scene to select in", tools))
+    return ready.bind(lambda found, receiver, settings: marked(*found, receiver, settings)).map(lambda _: Finished())
+
+
 # --- [EDITOR]
 
 
@@ -282,9 +327,16 @@ def open_material_design(call: Call) -> Outcome[OperatorResult]:
 
 @Operator.of(condition=Offered(), invoke=SaveFile(extensions=(_SUFFIX,)), icon="FILE_TICK")
 def save_material_design(call: Call) -> Outcome[OperatorResult]:
-    """Writes the design of the active material to a file that states every value, painted images beside it."""
-    design = LIBRARY[call.addon]().bind(lambda library: _tree(call.context).bind(lambda held: held.design(library)))
-    return design.bind(lambda held: held.write(call.paths[0])).map(lambda path: Finished.wrote((path,)))
+    """Writes the design of the active material to a file that states every value, painted images beside it. Strokes, along marked edges too, stand in it as they lie on the object that wears it, the active one first."""
+    context, layer = call.context, call.context.view_layer
+
+    def filed(library: MaterialLibrary, held: MaterialDesign, /) -> Outcome[Design]:
+        items = (context.active_object, *(() if layer is None else layer.objects))
+        worn = next((item for item in items if item is not None and held in worn_designs(item)), None)
+        return held.required.bind(lambda tree: tree.design(library, None if worn is None else Receiver.filed(worn)))
+
+    design = combined(LIBRARY[call.addon](), MaterialDesign.active(context)).bind(filed)
+    return design.bind(lambda found: found.write(call.paths[0])).map(lambda path: Finished.wrote((path,)))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

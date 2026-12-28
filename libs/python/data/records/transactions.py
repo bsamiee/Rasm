@@ -1,7 +1,8 @@
-"""Undo steps held on an `ExitStack` until the operation they belong to succeeds."""
+"""Undo steps held on an `ExitStack` until the operation they belong to succeeds, and marks that hold for a scope."""
 
-from collections.abc import Callable
-from contextlib import ExitStack
+from collections import Counter
+from collections.abc import Callable, Generator, Hashable
+from contextlib import contextmanager, ExitStack
 
 from expression import Error, Ok
 
@@ -41,6 +42,16 @@ def unwrap[T](outcome: Outcome[T], /) -> T:
             raise RuntimeError("\n".join(fault.message for fault in faults)) from next((fault.cause for fault in faults if isinstance(fault.cause, BaseException)), None)
 
 
+@contextmanager
+def marked[K: Hashable](marks: Counter[K], /, *keys: K) -> Generator[None]:
+    """Marks keys for the scope, for every thread to see, as a host calls back on the one that works. Scopes over the same keys end in any order."""
+    marks.update(keys)
+    try:
+        yield
+    finally:
+        marks.subtract(keys)
+
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["commit", "remove_on_exit", "unwrap"]
+__all__ = ["commit", "marked", "remove_on_exit", "unwrap"]

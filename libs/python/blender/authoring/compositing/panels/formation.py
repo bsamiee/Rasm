@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
-from functools import cached_property, partial
+from functools import cache, cached_property, partial
 from typing import Annotated, Final
 
 import bpy
@@ -14,12 +14,12 @@ from rasm.addons.addon import Addon
 from rasm.addons.layout.properties import DataPath, icon_view, Property
 from rasm.addons.registration.declarations import Declarations
 from rasm.addons.settings.attachments import Attachment
-from rasm.addons.settings.definitions import PropertyCallbacks
+from rasm.addons.settings.definitions import ChoiceRow, PropertyCallbacks, shown_choice
 from rasm.compositing.effects.color.display import current_view, displays, reformed, ViewTransform
 from rasm.compositing.effects.declaration import Entry
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.enums import enum_items, EnumItem
+from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import BpyStruct, owning_id
 from rasm.image_data.color import display_view, NO_LOOK
 from rasm.nodes.interfaces.controls import item_key
@@ -68,25 +68,22 @@ class FormationLooks(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def _settings(addon: Addon, scene: bpy.types.Scene, /) -> bpy.types.ColorManagedViewSettings:
         return next((node.view_settings for _, node in displays(addon, scene)), scene.view_settings)
 
-    def _named(self, addon: Addon, scene: bpy.types.Scene, /) -> tuple[tuple[str, str, str, str, int], ...]:
-        settings, member = self._settings(addon, scene), LOOK.prop.identifier
-        names = dict.fromkeys((NO_LOOK, *PyOpenColorIO.GetCurrentConfig().getLookNames()))
-        return enum_items((name, title, bpy.types.UILayout.enum_item_description(settings, member, name)) for name in names if (title := bpy.types.UILayout.enum_item_name(settings, member, name)))
+    def _rows(self, addon: Addon, owner: BpyStruct, /) -> tuple[ChoiceRow, ...]:
+        def offered(scene: bpy.types.Scene) -> tuple[ChoiceRow, ...]:
+            settings, member = self._settings(addon, scene), LOOK.prop.identifier
+            view = cache(lambda: current_view(addon, scene).default_with(lambda _: display_view(scene)))
 
-    def _offered(self, addon: Addon, owner: BpyStruct, _context: bpy.types.Context | None) -> tuple[EnumItem[int], ...]:
-        def pictured(scene: bpy.types.Scene) -> tuple[EnumItem[int], ...]:
-            view = current_view(addon, scene).default_with(lambda _: display_view(scene))
-            entries = ((item, Entry(ViewTransform(display_view=_with_look(item[0], view)))) for item in self._named(addon, scene))
-            return tuple((name, title, about, self.tile(addon, scene, item_key(self.picked.key, name), entry).default_value(0), number) for (name, title, about, _, number), entry in entries)
+            def drawn(look: str) -> int:
+                entry = Entry(ViewTransform(display_view=_with_look(look, view())))
+                return self.tile(addon, scene, item_key(self.picked.key, look), entry).default_value(0)
 
-        return owning_id(owner, bpy.types.Scene).map(pictured).default_value(())
+            looks = dict.fromkeys((NO_LOOK, *PyOpenColorIO.GetCurrentConfig().getLookNames()))
+            named = enum_items(
+                (look, title, bpy.types.UILayout.enum_item_description(settings, member, look)) for look in looks if (title := bpy.types.UILayout.enum_item_name(settings, member, look))
+            )
+            return tuple((look, title, about, partial(drawn, look), number) for look, title, about, _, number in named)
 
-    def _current(self, addon: Addon, owner: BpyStruct) -> int:
-        def number(scene: bpy.types.Scene) -> int:
-            shown = self._settings(addon, scene).look
-            return next((number for name, *_, number in self._named(addon, scene) if name == shown), 0)
-
-        return owning_id(owner, bpy.types.Scene).map(number).default_value(0)
+        return owning_id(owner, bpy.types.Scene).map(offered).default_value(())
 
     @contextmanager
     def _callbacks(self, addon: Addon) -> Generator[Mapping[str, PropertyCallbacks[FormationLook]]]:
@@ -96,14 +93,15 @@ class FormationLooks(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
             return handle.resolve().bind(given).map(lambda wrote: Some(f"Look {look}") if wrote else NOTHING)
 
+        def current(owner: FormationLook) -> str | None:
+            return owning_id(owner, bpy.types.Scene).map(lambda scene: self._settings(addon, scene).look).to_optional()
+
+        def pick(owner: FormationLook, look: str) -> None:
+            for scene in owning_id(owner, bpy.types.Scene).to_list():
+                defer(IdReference.of(scene), look)
+
         with addon.scheduler.deferred(give) as defer:
-
-            def pick(owner: BpyStruct, value: int) -> None:
-                for scene in owning_id(owner, bpy.types.Scene).to_list():
-                    for look in (name for name, *_, number in self._named(addon, scene) if number == value):
-                        defer(IdReference.of(scene), look)
-
-            yield {LOOK.prop.identifier: PropertyCallbacks[FormationLook](items=partial(self._offered, addon), get=partial(self._current, addon), set=pick)}
+            yield {LOOK.prop.identifier: shown_choice(partial(self._rows, addon), current, pick)}
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

@@ -26,6 +26,7 @@ from rasm.materials.designs.commands import (
     edit_material_design,
     enter_design_group,
     follow_design_field,
+    mark_design_edges,
     measure_design_relief,
     move_design_stage,
     open_material_design,
@@ -69,6 +70,7 @@ class DesignRows(msgspec.Struct, frozen=True):
             release_design_control,
             show_design_control,
             paint_design_picture,
+            mark_design_edges,
             open_material_design,
             save_material_design,
             edit_material_design,
@@ -105,6 +107,10 @@ def _drawn(layout: bpy.types.UILayout, context: bpy.types.Context, _holder: BpyS
     def connect(node: StageNode | GroupNode, row: bpy.types.UILayout, path: str, /) -> None:
         if isinstance(node, StageNode) and any(slot.name == path for slot in node.pictures):
             press(row, paint_design_picture, "Paint", node=node.name, control=path)
+            return
+        if isinstance(node, StageNode) and (strokes := next((slot for slot in node.strokes if slot.name == path), None)) is not None:
+            if strokes.drawn is None:
+                press(row, mark_design_edges, "Use Selected Edges" if context.mode == "EDIT_MESH" else "Mark Edges", node=node.name, control=path)
             return
         socket = next((held for held in node.inputs if held.identifier == path), None)
         if socket is not None and (socket.is_linked or isinstance(socket, ControlSocket)):

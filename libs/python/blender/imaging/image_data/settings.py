@@ -27,6 +27,7 @@ class ImageSettings(msgspec.Struct, frozen=True, kw_only=True):
     """How Blender reads an image, `None` leaving what it chose from the file.
 
     `colorspace` is a name, alias, role or interop ID of the active OpenColorIO configuration. `source` states a sequence, which no path does.
+    `missing_ok` keeps an image for a file that is gone, which names its path until somebody finds the file. The first frame of a sequence can always be missing.
     `awaited` says that a program writes the frames, so that none being there yet is no fault.
     """
 
@@ -34,6 +35,7 @@ class ImageSettings(msgspec.Struct, frozen=True, kw_only=True):
     alpha_mode: Literal["STRAIGHT", "PREMUL", "CHANNEL_PACKED", "NONE"] | None = None
     use_view_as_render: bool | None = None
     source: Literal["SEQUENCE"] | None = None
+    missing_ok: bool = False
     awaited: bool = False
 
     @classmethod

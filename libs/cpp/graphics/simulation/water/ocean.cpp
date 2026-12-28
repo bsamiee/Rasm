@@ -273,7 +273,7 @@ auto planned(const simulation_foam_frame& frame, const scheduling_request& reque
         within("foam.breaking.y", double{foam.breaking.y}, double{std::nextafter(foam.breaking.x, std::numeric_limits<float>::max())}, greatest_finite))
         .and_then([&] { return checked_bands(frame.bands); })
         .transform([&] {
-            constexpr auto remembered = (effect_water_foam_gone + 1.0) / effect_water_foam_half_life;
+            constexpr auto remembered = (double{effect_water_foam_gone} + 1.0) / double{effect_water_foam_half_life};
             const auto step = advanced(frame);
             Plan plan{request, simulation_foam_role_age};
             const scheduling_resource rings{

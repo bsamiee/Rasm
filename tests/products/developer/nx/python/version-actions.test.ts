@@ -131,6 +131,25 @@ test('reads versions from the installation index without treating its files as p
     await expect(Promise.all(distributions.map((file) => actions.readCurrentVersionFromRegistry(tree, { file })))).resolves.toStrictEqual([null, null]);
 });
 
+test('selects the newest release when uv resolves different versions for different Python interpreters', async ({ workspace, write, member }) => {
+    const releases = await Promise.all(
+        [
+            { version: '1.9.0', 'requires-python': '>=3' },
+            { version: '1.10.0', 'requires-python': '>=4' },
+        ].map(async (release) => {
+            const cwd = join(workspace.root, release.version);
+            await write(member(release.version, { project: { name: 'my-lib', ...release } })).run('uv', ['build', '--sdist', '--python', '3', '--no-create-gitignore', '--quiet'], { cwd });
+            const [file] = await readdir(join(cwd, 'dist'));
+            return `<a href="${release.version}/dist/${file}" data-requires-python="${release['requires-python']}">${file}</a>`;
+        }),
+    );
+    write({ ...member(GRAPH.nodes['my-lib'].data.root), 'pyproject.toml': { tool: { uv: { 'no-index': true, 'find-links': ['index.html'] } } }, 'index.html': releases.join('\n') });
+    const tree = new FsTree(workspace.root, false);
+    const actions = await Workspace.versionActions(PythonVersionActions, { tree, graph: GRAPH, project: 'my-lib' });
+
+    await expect(actions.readCurrentVersionFromRegistry(tree, {})).resolves.toHaveProperty('currentVersion', '1.10.0');
+});
+
 test('writes the lock of a moved version where UV_FROZEN and UV_LOCKED forbid it', async ({ workspace, write, lock, member }) => {
     lock({ 'pyproject.toml': { tool: { uv: { workspace: { members: ['packages/my-lib'] } } } }, ...member('packages/my-lib') });
     write(member('packages/my-lib', { project: { version: '0.2.0' } }));

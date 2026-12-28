@@ -52,7 +52,10 @@ struct Gathering {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto lobes(const imaging_glare_spread& spread) -> std::span<const imaging_glare_lobe> { return std::span{spread.lobes}.first(spread.count); }
+auto lobes(const imaging_glare_spread& spread [[clang::lifetimebound]]) -> std::span<const imaging_glare_lobe> {
+    const auto all = std::span{spread.lobes};
+    return all.first(std::min<std::size_t>(all.size(), spread.count));
+}
 
 auto causes_of(const imaging_glare_scene& scene) { return borrowed(scene.causes.first, scene.causes.count); }
 
@@ -77,7 +80,7 @@ auto spread_by(const imaging_glare_scene& scene, float side) -> imaging_glare {
 
 // --- [REFUSALS]
 
-auto accepted(const imaging_glare_scene& scene, const scheduling_request& request, float side, bool spreads, bool afar) -> std::expected<void, scheduling_refusal> {
+auto accepted(const imaging_glare_scene& scene, const scheduling_request& request, float side, bool asked, bool afar) -> std::expected<void, scheduling_refusal> {
     const auto causes = causes_of(scene);
     const auto scattered = [&](const imaging_glare_cause& cause, std::uint32_t row) {
         const auto own = caused(scene, cause, side);
@@ -87,7 +90,7 @@ auto accepted(const imaging_glare_scene& scene, const scheduling_request& reques
     };
     const auto turned = scatters_in_air(scene.glare) || std::ranges::contains(causes, imaging_glare_kind_eye, &imaging_glare_cause::kind);
     const auto held = std::ranges::fold_left(causes, 0U, [&](std::uint32_t count, const imaging_glare_cause& cause) { return count + caused(scene, cause, side).count; });
-    return every(within("causes.count", causes.size(), !spreads || scatters_in_air(scene.glare) ? 0.0 : 1.0, imaging_glare_cause_limit),
+    return every(within("causes.count", causes.size(), !asked || scatters_in_air(scene.glare) ? 0.0 : 1.0, imaging_glare_cause_limit),
         within("causes.lobes", held, 0.0, imaging_glare_lobe_limit),
         within_limits(scene, scene.strength, scene.size),
         within("halvings", scene.halvings, afar ? 1.0 : 0.0, imaging_glare_halving_limit),
@@ -138,10 +141,12 @@ auto gathered(Plan& plan, const Gathering& way, Resource finer, const scheduling
 auto planned(const imaging_glare_scene& scene, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     Plan plan{request, imaging_glare_role_picture};
     const auto afar = plan.wants(imaging_glare_role_far);
-    const auto spreads = afar || (!plan.holds(imaging_glare_role_spread) && (plan.wants(imaging_glare_role_spread) || plan.wants(imaging_glare_role_picture)));
+    const auto held = plan.holds(imaging_glare_role_spread);
+    const auto asked = afar || (!held && plan.wants(imaging_glare_role_spread));
+    const auto spreads = asked || (!held && plan.wants(imaging_glare_role_picture) && (scene.causes.count > 0U || scatters_in_air(scene.glare)));
     const auto whole = whole_of(scene, request);
     const auto side = static_cast<float>(std::min(whole.x, whole.y));
-    return accepted(scene, request, side, spreads, afar).transform([&] {
+    return accepted(scene, request, side, asked, afar).transform([&] {
         const auto glare = spread_by(scene, side);
         const auto light = plan.picture(scheduling_format_rgba16_float);
         const auto picture = plan.supplied(imaging_glare_role_scene);
@@ -175,6 +180,26 @@ auto planned(const imaging_glare_scene& scene, const scheduling_request& request
 }
 
 // --- [INTERFACE]
+
+extern "C" auto imaging_glare_share(imaging_glare_spread spread) noexcept -> packed_float3 {
+    return std::ranges::fold_left(
+        lobes(spread), packed_float3{}, [](packed_float3 sum, const imaging_glare_lobe& lobe) static { return packed_float3{sum.x + lobe.share.x, sum.y + lobe.share.y, sum.z + lobe.share.z}; });
+}
+
+extern "C" auto imaging_glare_with(imaging_glare_spread held, imaging_glare_spread added) noexcept -> imaging_glare_spread {
+    const auto taken = imaging_glare_share(held);
+    const auto asked = imaging_glare_share(added);
+    const auto room = std::span{held.lobes}.subspan(lobes(held).size());
+    const auto source = lobes(added);
+    const auto next = source.first(std::min(room.size(), source.size()));
+    const packed_float3 part{(1.0F - taken.x) / std::max(asked.x, 1.0F), (1.0F - taken.y) / std::max(asked.y, 1.0F), (1.0F - taken.z) / std::max(asked.z, 1.0F)};
+    std::ranges::transform(next, room.begin(), [part](imaging_glare_lobe lobe) {
+        lobe.share = {lobe.share.x * part.x, lobe.share.y * part.y, lobe.share.z * part.z};
+        return lobe;
+    });
+    held.count = static_cast<std::uint32_t>(lobes(held).size() + next.size());
+    return held;
+}
 
 extern "C" auto imaging_glare_plan(const imaging_glare_scene* scene, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
     return scheduling::stated([&] { return planned(*scene, *request); }, storage, size, refusal);

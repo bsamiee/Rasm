@@ -43,7 +43,7 @@ def worn(scene: bpy.types.Scene) -> tuple[bpy.types.Object, bpy.types.Material]:
     tree.nodes.clear()
     noise, ramp, shader, relief, place, output = (tree.nodes.new(kind.__name__) for kind in (*AUTHORED, bpy.types.ShaderNodeTexCoord, bpy.types.ShaderNodeOutputMaterial))
     for node, values in zip((noise, ramp, shader, relief), AUTHORED.values(), strict=True):
-        settled(write(node, values))
+        settled(write(node, {**values, "label": type(node).__name__}))
     for source, target in (
         (place.outputs["Object"], noise.inputs["Vector"]),
         (noise.outputs[0], ramp.inputs[0]),
@@ -65,10 +65,11 @@ def lanes(node: bpy.types.Node, path: str) -> NDArray[numpy.float64]:
 
 
 def assert_as_authored(material: bpy.types.Material) -> None:
-    """Find every value a person set on the nodes behind a surface, whose color and normal are still linked."""
+    """Find every value and label a person set on the nodes behind a surface, whose color and normal are still linked."""
     tree = settled(tree_of(material))
     for kind, values in AUTHORED.items():
         node = next(node for node in tree.nodes if isinstance(node, kind))
+        assert node.label == kind.__name__
         for path, value in values.items():
             numpy.testing.assert_allclose(lanes(node, path), numpy.ravel(value), atol=5e-5, err_msg=f"{kind.__name__}.{path}")
     linked = {link.to_socket.name for link in tree.links if isinstance(link.to_node, bpy.types.ShaderNodeBsdfPrincipled) and link.to_socket is not None}

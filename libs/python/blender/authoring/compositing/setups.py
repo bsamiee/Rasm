@@ -5,7 +5,7 @@ from functools import cached_property, partial
 from types import GenericAlias
 
 import bpy
-from expression import NOTHING, Option, option
+from expression import NOTHING, Option
 import msgspec
 
 from rasm.addons.addon import Addon
@@ -83,7 +83,7 @@ class EffectSetups(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Draws the setups as tiles above the member lists."""
         return () if self.tile is None else (setups.gallery(partial(self._tiled, self.tile)),)
 
-    def _tiled(self, tile: Callable[[Addon, bpy.types.Scene, Identifier, tuple[Entry, ...]], Option[int]], addon: Addon, context: bpy.types.Context | None, setup: EffectSetup) -> Option[int]:
+    def _tiled(self, tile: Callable[[Addon, bpy.types.Scene, Identifier, tuple[Entry, ...]], Option[int]], addon: Addon, context: bpy.types.Context, setup: EffectSetup) -> Option[int]:
         def shown(scene: bpy.types.Scene, current: Mapping[Name, Entry], locks: Locks, wanted: SceneLook) -> Option[int]:
             entries = tuple(held for held in merged(current, wanted.effects, locks.held).values() if held.enables is None or Enabled.PREVIEW in held.enables)
             return tile(addon, scene, f"{SettingSetups.key}_{content_hash(EffectSetups, setup).hex()}", entries)
@@ -92,7 +92,7 @@ class EffectSetups(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             held = combined(SceneEffects(scene, self.catalog, addon.manifest.id).read(), ENTRY_LOCKS.read(addon, scene), setup.effects.converted())
             return held.map(partial(shown, scene)).to_option().default_value(NOTHING)
 
-        return option.of_optional(context).bind(lambda found: context_member(found, bpy.types.Scene).to_option()).bind(drawn)
+        return context_member(context, bpy.types.Scene).to_option().bind(drawn)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

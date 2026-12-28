@@ -8,7 +8,8 @@ from pathlib import Path
 from typing import Annotated, Final, Self
 
 import bpy
-from expression import Error, Ok, option
+from expression import Error, identity, Ok, option
+from mathutils import Matrix
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -22,10 +23,11 @@ from rasm.datablocks.ids.ownership import Persistence
 from rasm.datablocks.rna.values import length_scale
 from rasm.image_data.images import read_image
 from rasm.image_data.pixels import write_pixels
-from rasm.nodes.expressions.values import Expr
+from rasm.materials.baking.positions import evaluate_as_rendered
+from rasm.nodes.expressions.values import combine_transform, Expr
 from rasm.nodes.geometry.evaluation import attach_modifier
-from rasm.nodes.geometry.fields import transform_geometry
-from rasm.nodes.groups.definitions import node_group
+from rasm.nodes.geometry.fields import named_attribute, object_geometry
+from rasm.nodes.groups.definitions import node_group, NodeGroup
 from rasm.records.faults import Fault, Outcome, present, Reason
 from rasm.records.names import label
 from rasm.textures.materials.listing import Plane
@@ -34,8 +36,26 @@ from rasm.textures.materials.listing import Plane
 
 WAYPOINT: Final = "field_waypoint"
 DRAWN: Final = (bpy.types.Curve, bpy.types.Curves, bpy.types.GreasePencil)
+_OUTWARD: Final = "outward"
 
 # --- [TYPES] ----------------------------------------------------------------------------
+
+
+class MarkedEdges(msgspec.Struct, frozen=True):
+    """Edges marked on the mesh that wears a design, for strokes to run along wherever the mesh changes.
+
+    - `name`: Attribute of the edges, which marks those where it is true or above 0. `uv_seam`, `sharp_edge` and `crease_edge` are Blender's own
+    - `width`: Meters across the stroke, a bare line at 0
+    - `ends`: Meters a run of edges leaves free at both ends, first at the one toward the lower X, Y or Z
+    """
+
+    name: str
+    width: float = 0.0
+    ends: tuple[float, float] = (0.0, 0.0)
+
+
+type Drawn = tuple[bpy.types.Object, bool] | MarkedEdges
+"""Strokes a design reads: an object that draws them with whether they move with the material, or edges of the mesh itself."""
 
 
 def read_plane(image: bpy.types.Image, /) -> Outcome[Plane]:
@@ -49,23 +69,30 @@ class Receiver(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     - `item`: The object, whose nearest face a drawn curve lies on
     - `frame`: Matrix from the world to the space the design is formed in, in meters
     - `unit`: Meters of one length of the scene
-    - `painted`: Plane of what is painted on it under a name, `None` where nothing is
+    - `painted`: Plane of what is painted on it under a name, the name itself for a file, `None` where nothing is
     - `pixels`: How an image is read whose pixels stand in no file
-    - `strokes`: How the places along drawn curves are read, with whether they move with the material
+    - `strokes`: How the places along strokes are read
     """
 
     item: bpy.types.Object | None = None
     frame: NDArray[numpy.float64] = msgspec.field(default_factory=lambda: numpy.eye(4))
     unit: float = 1.0
-    painted: Callable[[str], Plane | None] = dict[str, Plane]().get
+    painted: Callable[[str], Plane | str | None] = dict[str, Plane]().get
     pixels: Callable[[bpy.types.Image], Outcome[Plane]] = read_plane
-    strokes: Callable[[bpy.types.Object, bool], Outcome[tuple[Mapping[str, object], ...]]] | None = None
+    strokes: Callable[[Drawn], Outcome[tuple[Mapping[str, object], ...] | None]] | None = None
 
     @classmethod
     def plane(cls) -> Self:
         """The plane that repeats, in the axes and units of the scene."""
         unit = length_scale(bpy.context.scene)
         return cls(frame=numpy.diag((unit, unit, unit, 1.0)), unit=unit)
+
+    @classmethod
+    def filed(cls, item: bpy.types.Object, /) -> Self:
+        """What a file states of an object: its attributes by their names, and strokes in its own axes in meters, as the next object to wear the design takes them."""
+        unit, world = length_scale(bpy.context.scene), item.matrix_world
+        stands = numpy.array(Matrix.LocRotScale(world.translation, world.to_quaternion(), None).inverted(), numpy.float64)
+        return cls(item=item, frame=numpy.diag((unit, unit, unit, 1.0)) @ stands, unit=unit, painted=str)
 
 
 class _Place(msgspec.Struct, frozen=True, rename={"before": "from"}):
@@ -123,57 +150,104 @@ def open_picture(path: str, plane: Plane | None, folder: Path, name: str, scope:
 @node_group(bpy.types.GeometryNodeTree)
 def _strokes(source: Annotated[Expr, bpy.types.NodeSocketObject]) -> Annotated[Expr, bpy.types.NodeSocketGeometry]:
     """Every curve and Grease Pencil stroke of an object as the points Blender draws it through, in the world."""
-    drawn, shape = Expr.of(bpy.types.GeometryNodeObjectInfo, source, socket="Geometry"), bpy.types.NodeSocketGeometry
-    whole = transform_geometry(Expr.of(bpy.types.GeometryNodeRealizeInstances, drawn, socket_type=shape), drawn.at("Transform", bpy.types.NodeSocketMatrix))
+    whole, shape = object_geometry(source, combine_transform()), bpy.types.NodeSocketGeometry
     inked = Expr(kind=bpy.types.GeometryNodeGreasePencilToCurves, inputs=(("Grease Pencil", whole), ("Layers as Instances", False)), socket="Curves", socket_type=shape)
     return Expr(kind=bpy.types.GeometryNodeResampleCurve, inputs=(("Curve", Expr.of(bpy.types.GeometryNodeJoinGeometry, (whole, inked))), ("Mode", "Evaluated")), socket="Curve", socket_type=shape)
 
 
-def read_strokes(source: bpy.types.Object, receiver: Receiver, namespace: str, /, *, relative: bool) -> Outcome[tuple[Mapping[str, object], ...]]:
-    """States what is drawn on an object as places along strokes, in meters in the space a design is formed in.
+@node_group(bpy.types.GeometryNodeTree)
+def _marked(source: Annotated[Expr, bpy.types.NodeSocketObject], name: Annotated[Expr, bpy.types.NodeSocketString]) -> Annotated[Expr, bpy.types.NodeSocketGeometry]:
+    """Each run of the edges marked under a name on an object as a curve in the world, facing out between the faces it joins."""
+    normal, shape = Expr.of(bpy.types.GeometryNodeInputNormal, socket="Normal", socket_type=bpy.types.NodeSocketVector), bpy.types.NodeSocketGeometry
+    faced = Expr.of(bpy.types.GeometryNodeStoreNamedAttribute, object_geometry(source, combine_transform()), None, _OUTWARD, normal, domain="POINT")
+    return Expr.of(bpy.types.GeometryNodeMeshToCurve, faced, named_attribute(name, bpy.types.NodeSocketBool), socket="Curve", socket_type=shape, mode="EDGES")
 
-    Curves, Bézier and NURBS paths and Grease Pencil are read as Blender evaluates them, modifiers
-    included. Half the width is the radius, times the bevel depth of a curve that has one, and the
-    pressure is the opacity. `relative` takes the coordinates as they are, for strokes that belong to
-    the design and to no place in the world.
 
-    Returns:
-        One record per place, or a fault for an object that draws no curve.
-    """
+def _curves(group: NodeGroup, inputs: Mapping[str, bpy.types.ID | str], namespace: str, /) -> Outcome[GeometryComponent | None]:
+    """Evaluates the curves a node group makes in a scene of its own, none where it makes none."""
     with ExitStack() as scratch:
         scene = bpy.data.scenes.new(".strokes")
         scratch.callback(bpy.data.scenes.remove, scene)
         holder = bpy.data.objects.new(".strokes", bpy.data.pointclouds.new(".strokes"))
         scratch.callback(bpy.data.batch_remove, ids=(holder, holder.data))
         scene.collection.objects.link(holder)
-        group = msgspec.structs.replace(_strokes.group, saved=Persistence.RUNTIME, single=False)
         return (
-            attach_modifier(group, holder, namespace, {"source": source}, scope=scratch)
+            attach_modifier(msgspec.structs.replace(group, saved=Persistence.RUNTIME, single=False), holder, namespace, inputs, scope=scratch)
             .bind(lambda _: evaluated_depsgraph(scene.view_layers[0]))
-            .bind(lambda graph: Geometry.of(holder, graph, attributes=("position", "radius", "opacity", "cyclic"), components=("CURVE",)))
-            .bind(lambda held: present(source, "drawn curves", option.of_optional(held.components.get("CURVE")).filter(lambda drawn: "position" in drawn.attributes)))
-            .map(partial(_waypoints, source, receiver, relative=relative))
+            .bind(lambda graph: Geometry.of(holder, graph, attributes=("position", "radius", "opacity", "cyclic", _OUTWARD), components=("CURVE",)))
+            .map(lambda held: option.of_optional(held.components.get("CURVE")).filter(lambda drawn: "position" in drawn.attributes).to_optional())
         )
 
 
-def _waypoints(source: bpy.types.Object, receiver: Receiver, curves: GeometryComponent, /, *, relative: bool) -> tuple[Mapping[str, object], ...]:
+def read_strokes(source: Drawn, receiver: Receiver, namespace: str, /) -> Outcome[tuple[Mapping[str, object], ...] | None]:
+    """States what is drawn on an object, or along edges marked on the one a design is formed over, as places along strokes, in meters in the space the design is formed in.
+
+    Curves, Bézier and NURBS paths and Grease Pencil are read as Blender evaluates them, modifiers included, and a mesh as it renders.
+    Half the width of a curve is its radius, times its bevel depth where it has one, and the pressure is the opacity.
+
+    Returns:
+        One record per place, `None` for edges nobody marked there, or a fault for an object that draws no curve.
+    """
+
+    def marked(item: bpy.types.Object, edges: MarkedEdges, /) -> Outcome[GeometryComponent | None]:
+        with ExitStack() as scope:
+            evaluate_as_rendered(scope, bpy.context, item)
+            return _curves(_marked.group, {"source": item, "name": edges.name}, namespace)
+
+    match source:
+        case MarkedEdges() as edges:
+            held = Ok(None) if receiver.item is None else bpy_call(receiver.item, marked, receiver.item, edges).bind(identity)
+            return held.map(lambda curves: None if curves is None else _along(edges, receiver, curves))
+        case (item, relative):
+            drawn = _curves(_strokes.group, {"source": item}, namespace).bind(partial(present, item, "drawn curves"))
+            return drawn.map(lambda curves: _drawn(item, receiver, curves, relative=relative))
+
+
+def _drawn(source: bpy.types.Object, receiver: Receiver, curves: GeometryComponent, /, *, relative: bool) -> tuple[Mapping[str, object], ...]:
+    """States drawn curves. `relative` takes their coordinates as they are, for strokes that belong to the design and to no place in the world."""
     world = numpy.array(source.matrix_world, numpy.float64)
     unit = float(numpy.cbrt(abs(numpy.linalg.det(receiver.frame[:3, :3]))))
     frame = numpy.diag((unit, unit, unit, 1.0)) @ numpy.linalg.inv(world) if relative else receiver.frame
-    drawn = numpy.asarray(curves.attributes["position"].values, numpy.float64)
-    points, offsets = numpy.c_[drawn, numpy.ones(len(drawn))], numpy.asarray(curves.offsets)
-    places = (points @ frame.T)[:, :3]
+    places, offsets = _placed(curves, frame), numpy.asarray(curves.offsets)
     stretch = float(numpy.cbrt(abs(numpy.linalg.det((frame @ world)[:3, :3]))))
     depth = source.data.bevel_depth if isinstance(source.data, bpy.types.Curve) else 0.0
+    width, pressure = _column(curves, "radius", 1.0, len(places)) * (depth or 1.0) * stretch, numpy.clip(_column(curves, "opacity", 1.0, len(places)), 0.0, 1.0)
+    return _stated(numpy.c_[places, width, _facing(receiver, places), pressure], offsets, _column(curves, "cyclic", 0.0, len(offsets) - 1))
 
-    def column(name: str, usual: float, count: int, /) -> NDArray[numpy.float64]:
-        held = curves.attributes.get(name)
-        return numpy.full(count, usual) if held is None or isinstance(held.values, tuple) else numpy.asarray(held.values, numpy.float64)
 
-    width = column("radius", 1.0, len(places)) * (depth or 1.0) * stretch
-    pressure = numpy.clip(column("opacity", 1.0, len(places)), 0.0, 1.0)
-    closed = column("cyclic", 0.0, len(offsets) - 1)
-    facing = _facing(receiver, places)
+def _along(edges: MarkedEdges, receiver: Receiver, curves: GeometryComponent, /) -> tuple[Mapping[str, object], ...] | None:
+    """States runs of marked edges, a loop whole and any other without its two ends, `None` where those take all of them."""
+    offsets, normals = numpy.asarray(curves.offsets), numpy.asarray(curves.attributes[_OUTWARD].values, numpy.float64) @ receiver.frame[:3, :3].T
+    facing = normals / numpy.maximum(numpy.linalg.vector_norm(normals, axis=1, keepdims=True), numpy.finfo(numpy.float32).tiny)
+    places, closed = numpy.c_[_placed(curves, receiver.frame), numpy.full(len(facing), edges.width / 2.0), facing, numpy.ones(len(facing))], _column(curves, "cyclic", 0.0, len(offsets) - 1)
+    runs = tuple(places[first:last] if loop else _trimmed(places[first:last], edges.ends) for (first, last), loop in zip(pairwise(offsets.tolist()), closed.tolist(), strict=True))
+    kept = tuple(index for index, run in enumerate(runs) if len(run))
+    return _stated(numpy.concatenate([runs[index] for index in kept]), numpy.cumsum((0, *(len(runs[index]) for index in kept))), closed[list(kept)]) if kept else None
+
+
+def _trimmed(run: NDArray[numpy.float64], ends: tuple[float, float], /) -> NDArray[numpy.float64]:
+    """Takes a distance off both ends of a run of places. It starts at the end toward the lower X, Y or Z, by the axis it runs along most, so a changed mesh leaves its ends where they were."""
+    way = run[-1, :3] - run[0, :3]
+    ordered = run if way[numpy.argmax(numpy.abs(way))] >= 0.0 else run[::-1]
+    along = numpy.r_[0.0, numpy.cumsum(numpy.linalg.vector_norm(numpy.diff(ordered[:, :3], axis=0), axis=1))]
+    first, last = ends[0], along[-1] - ends[1]
+    at = numpy.r_[first, along[(along > first) & (along < last)], last]
+    return numpy.stack([numpy.interp(at, along, lane) for lane in ordered.T], axis=1) if first < last else run[:0]
+
+
+def _placed(curves: GeometryComponent, frame: NDArray[numpy.float64], /) -> NDArray[numpy.float64]:
+    """Moves the points of curves into a space."""
+    points = numpy.asarray(curves.attributes["position"].values, numpy.float64)
+    return (numpy.c_[points, numpy.ones(len(points))] @ frame.T)[:, :3]
+
+
+def _column(curves: GeometryComponent, name: str, usual: float, count: int, /) -> NDArray[numpy.float64]:
+    held = curves.attributes.get(name)
+    return numpy.full(count, usual) if held is None or isinstance(held.values, tuple) else numpy.asarray(held.values, numpy.float64)
+
+
+def _stated(rows: NDArray[numpy.float64], offsets: NDArray[numpy.integer], closed: NDArray[numpy.float64], /) -> tuple[Mapping[str, object], ...]:
+    """States columns of places, half widths, normals and pressure as strokes, a closed one back to where it begins."""
     begins = numpy.iinfo(numpy.uint32).max
     order = [
         (index, position > first)
@@ -182,10 +256,10 @@ def _waypoints(source: bpy.types.Object, receiver: Receiver, curves: GeometryCom
     ]
     return tuple(
         {
-            "position": places[index].tolist(),
-            "width": float(width[index]),
-            "facing": facing[index].tolist(),
-            "pressure": float(pressure[index]),
+            "position": rows[index, :3].tolist(),
+            "width": float(rows[index, 3]),
+            "facing": rows[index, 4:7].tolist(),
+            "pressure": float(rows[index, 7]),
             "from": row - 1 if joins else begins,
             "smoothness": 0.0,
         }
@@ -233,4 +307,4 @@ def draw_strokes(rows: object, name: str, unit: float, scope: ExitStack, /) -> O
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ()
+__all__ = ["MarkedEdges"]

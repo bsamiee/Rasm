@@ -11,7 +11,7 @@ from pathlib import Path
 import sys
 from typing import Final, override, Protocol, runtime_checkable
 
-from expression import Error, Ok, option
+from expression import Error, Ok, option, Result
 from expression.collections import seq
 from MaterialX.PyMaterialXCore import (
     Color3,
@@ -21,6 +21,7 @@ from MaterialX.PyMaterialXCore import (
     FILENAME_TYPE_STRING,
     GraphElement,
     Input,
+    InterfaceElement,
     LinearUnitConverter,
     Matrix44,
     MULTI_OUTPUT_TYPE_STRING,
@@ -50,9 +51,11 @@ from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.images import headers, opened, read_channels
 from rasm.rasters.files.multilayer import Multilayer, Pass, PassRole
 from rasm.records.faults import accumulated, completed, Fault, Outcome, Reason
+from rasm.records.iterables import grouped
 from rasm.textures.errors import TextureReason
+from rasm.textures.materials.maps import CHART
 from rasm.textures.materialx.documents import data_library, read_document, resolved_filename, search_path
-from rasm.textures.materialx.networks import component_count, is_connected
+from rasm.textures.materialx.networks import component_count, enclosing, is_connected
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -115,8 +118,8 @@ def bake_outputs(
     """Samples MaterialX outputs from a file or document on a planar UV chart and writes their OpenEXR parts.
 
     A tile selects filenames through UDIM or UVTILE substitution, their images repeating so that any range of the
-    chart finds them. The chart sets the coordinates used by the shader, whatever UV map it names. Color texels enter scene-linear space before
-    filtering, and color parts convert to the requested encoding after evaluation.
+    chart finds them. Every UV map an output reads is the chart it lies on, and the header of its part names the map where it is one.
+    Color texels enter scene-linear space before filtering, and color parts convert to the requested encoding after evaluation.
     Numeric components, signed values, and alpha retain their authored interpretation.
     A node whose implementation the document brings along runs as written, so its loops have to end.
 
@@ -182,6 +185,7 @@ def bake_outputs(
                 case Error(faults):
                     return Error(faults)
                 case Ok(registered):
+                    charts = {item: {CHART: name} for item, output in zip(outputs, registered, strict=True) for name in _map_read(output).to_option().to_list() if name}
                     expand_graph(source, library, context, paths, tile, registered)
             loader = _Textures()
             nodes = reachable_nodes(registered)
@@ -197,7 +201,18 @@ def bake_outputs(
                 .bind(lambda _: completed(bind_texture_node(node, context, texture) for node in nodes))
                 .bind(
                     lambda _: _capture(
-                        destination, selected, context, loader, color_config, working_name, color_space or authored or working_name, storage or Storage(), size=size, origin=origin, extent=extent
+                        destination,
+                        selected,
+                        context,
+                        loader,
+                        color_config,
+                        working_name,
+                        color_space or authored or working_name,
+                        storage or Storage(),
+                        size=size,
+                        origin=origin,
+                        extent=extent,
+                        fields=charts,
                     )
                 )
             )
@@ -205,8 +220,8 @@ def bake_outputs(
         return Error(Fault.of(Reason.FAILED, document, error.with_traceback(None)))
 
 
-def chart_outputs(document: Document, names: Collection[str] = (), /) -> Outcome[tuple[dict[Pass, str], tuple[Fault, ...]]]:
-    """Finds what a document can show over a UV chart, adding each linked input of its shaders to it as an output of its own.
+def chart_outputs(document: Document, names: Collection[str] = (), /) -> Outcome[tuple[dict[str, dict[Pass, str]], tuple[Fault, ...]]]:
+    """Finds what a document can show over a flat chart of each UV map, adding each linked input of its shaders to it as an output of its own.
 
     An input goes by its name, as `base_color`, and an output by its own, or by its path. Where two share a name, what holds
     each stands before it. A normal map shows the picture it decodes, and an output that feeds a shader shows as the input it feeds.
@@ -216,8 +231,8 @@ def chart_outputs(document: Document, names: Collection[str] = (), /) -> Outcome
         names: What to show, everything where none is named.
 
     Returns:
-        Passes with the outputs `bake_outputs` takes, and each value left out as it follows a mesh or reads another UV map
-        than the chart. The chart is the default map where any of them reads it, else the first one named.
+        Passes with the outputs `bake_outputs` takes, by the UV map they lie on, blank for the default one, and each value
+        left out as it follows a mesh or lies on several maps at once.
     """
     scopes = (document, *(graph for graph in document.getNodeGraphs() if graph.getDocument() is document and graph.getNodeDef() is None))
 
@@ -230,10 +245,10 @@ def chart_outputs(document: Document, names: Collection[str] = (), /) -> Outcome
         return port if source is None or not is_shown(source) else source
 
     shaders = (node for scope in scopes for node in scope.getNodes() if component_count(node.getType()) == 0 and node.getType() != MULTI_OUTPUT_TYPE_STRING)
-    fed = tuple(port for node in shaders for port in node.getInputs() if is_shown(port))
-    feeding = {output.getNamePath() for port in fed if (output := port.getConnectedOutput()) is not None}
+    fed = tuple((node, port) for node in shaders for port in node.getInputs() if is_shown(port))
+    feeding = {output.getNamePath() for _, port in fed if (output := port.getConnectedOutput()) is not None}
     rows = (
-        *((port.getName(), port.getParent(), decoded(port)) for port in fed),
+        *((port.getName(), node, decoded(port)) for node, port in fed),
         *((output.getName(), scope, output) for scope in scopes for output in scope.getOutputs() if is_shown(output) and output.getNamePath() not in feeding),
     )
     counts, subject = Counter(name for name, _, _ in rows), document.getSourceUri() or "The graph"
@@ -246,29 +261,20 @@ def chart_outputs(document: Document, names: Collection[str] = (), /) -> Outcome
     def placed(label: str, port: PortElement, /) -> Output:
         if isinstance(port, Output):
             return port
-        scope = port.getParent().getParent()
+        scope = enclosing(port)
         output = scope.addOutput(scope.createValidChildName(label), port.getType())
         output.copyContentFrom(port)
         return output
 
     outputs = {label: placed(label, port) for label, (held, port) in labels.items() if not names or not held.union((label,)).isdisjoint(names)}
-    reads = {label: dict.fromkeys(_read_of_mesh(output)) for label, output in outputs.items()}
-    charts = dict.fromkeys(name for held in reads.values() if None not in held for name in held)
-    chart = "" if "" in charts else next(iter(charts), "")
-
-    def refused(held: Collection[str | None], /) -> str | None:
-        if None in held:
-            return "It follows the shape or a property of a mesh"
-        others = [name for name in held if name and name != chart]
-        return f"It reads another UV map, {', '.join(others)}, where this chart is {chart or 'the default one'}" if others else None
-
-    left = tuple(fault for label, held in reads.items() if (cause := refused(held)) is not None for fault in Fault.of(TextureReason.OMITTED, "A flat chart", cause, member=label))
-    shown = {_pass(label, output): output.getNamePath() for label, output in outputs.items() if label not in {fault.member for fault in left}}
+    laid = {label: _map_read(output) for label, output in outputs.items()}
+    left = tuple(fault for label, answer in laid.items() for cause in answer.swap().to_option().to_list() for fault in Fault.of(TextureReason.OMITTED, "A flat chart", cause, member=label))
+    charts = grouped((name, (_pass(label, outputs[label]), outputs[label].getNamePath())) for label, answer in laid.items() for name in answer.to_option().to_list())
     match left:
-        case (first, *rest) if not shown:
+        case (first, *rest) if not charts:
             return Error((first, *rest))
         case _:
-            return Ok((shown, left))
+            return Ok(({chart: dict(rows) for chart, rows in charts.items()}, left))
 
 
 def _pass(label: str, output: Output, /) -> Pass:
@@ -286,8 +292,22 @@ def _chart(node: Node, /) -> str | None:
     return "" if name in {"0", "st"} else name
 
 
+def _map_read(output: Output, /) -> Result[str, str]:
+    """Names the one UV map a value lies on, blank for the default one and where it reads none, or says why it lies on no such map."""
+    read = dict.fromkeys(_read_of_mesh(output))
+    match [name for name in read if name is not None]:
+        case names if len(names) < len(read):
+            return Error("It follows the shape or a property of a mesh")
+        case []:
+            return Ok("")
+        case [name]:
+            return Ok(name)
+        case names:
+            return Error(f"It lies on {len(names)} UV maps at once, {', '.join(name or 'the default one' for name in names)}")
+
+
 def _read_of_mesh(output: Output, /) -> Iterator[str | None]:
-    """Names each UV map a value reads, and gives `None` for anything else of a mesh, stated or by the default of an input left open."""
+    """Names a UV map at each node that reads one, and gives `None` for anything else of a mesh, stated or by the default of an input left open."""
     for node in reachable_nodes((output,)):
         if (chart := _chart(node)) is not None:
             yield chart
@@ -315,6 +335,7 @@ def _capture(
     size: tuple[int, int],
     origin: tuple[float, float],
     extent: tuple[float, float],
+    fields: Mapping[Pass, Mapping[str, str]],
 ) -> Outcome[Path]:
     renderer: ShaderRenderer = import_module("MaterialX.PyMaterialXRenderMsl").MslRenderer.create(*size, BaseType.FLOAT)
     if not isinstance(renderer, _TextureSpace):
@@ -332,7 +353,7 @@ def _capture(
     pool = import_module("objc").autorelease_pool
     color = {item for item, output in selected.items() if output.isColorType() and item.role is PassRole.COLOR}
     identifier = named_space(config, delivery).map(PyOpenColorIO.ColorSpace.getInteropID).filter(bool)
-    fields = identifier.map(lambda name: {"colorInteropID": name}).default_value({"oiio:ColorSpace": delivery})
+    encoded = identifier.map(lambda name: {"colorInteropID": name}).default_value({"oiio:ColorSpace": delivery})
 
     @cache
     def processor() -> Outcome[PyOpenColorIO.CPUProcessor]:
@@ -356,7 +377,8 @@ def _capture(
             return Error(Fault.of(Reason.FAILED, path, error.with_traceback(None)))
 
     try:
-        return Multilayer.written(destination, tuple((item,) for item in selected), storage, size, {}, sampled, part_fields={(item,): fields for item in color})
+        parts: dict[tuple[Pass, ...], dict[str, str]] = {(item,): {**fields.get(item, {}), **(encoded if item in color else {})} for item in selected}
+        return Multilayer.written(destination, tuple(parts), storage, size, {}, sampled, part_fields=parts)
     finally:
         textures.clearImageCache()
 
@@ -457,8 +479,8 @@ def expand_graph(source: Document, library: Document, context: GenContext, paths
 
     def anchored(port: Input) -> None:
         if port.getType() == FILENAME_TYPE_STRING and port.getValueString():
-            if tile is not None and any(token in port.getValueString() for token in (UDIM_TOKEN, UV_TILE_TOKEN)):
-                stated = (port.getParent().getInput(name) for name in ("uaddressmode", "vaddressmode"))
+            if tile is not None and isinstance(holder := port.getParent(), InterfaceElement) and any(token in port.getValueString() for token in (UDIM_TOKEN, UV_TILE_TOKEN)):
+                stated = (holder.getInput(name) for name in ("uaddressmode", "vaddressmode"))
                 seq.iter(lambda mode: mode.setValueString("periodic"))(mode for mode in stated if mode is not None)
             port.setSourceUri(port.getActiveSourceUri())
             port.setColorSpace(port.getActiveColorSpace())

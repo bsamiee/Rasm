@@ -1,11 +1,12 @@
 """Property writes by data path, what each member held before, and what Blender reset beside them."""
 
-from collections.abc import Callable, Iterable, Iterator, Mapping
-from contextlib import ExitStack, nullcontext
+from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
+from contextlib import contextmanager, ExitStack, nullcontext
+from contextvars import ContextVar
 import copy
 from functools import partial
 from types import MappingProxyType
-from typing import Self
+from typing import Final, Self
 
 import bpy
 from expression import Error, Ok, Option
@@ -20,6 +21,10 @@ from rasm.datablocks.rna.values import Assignable, Value
 from rasm.records.faults import accumulated, converted_value, Fault, Faults, Outcome, Reason
 from rasm.records.iterables import grouped
 from rasm.records.transactions import unwrap
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_NOTED: Final = ContextVar[dict[Address, Held] | None](f"{__name__}_noted", default=None)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -241,6 +246,17 @@ def holding_curves(struct: RnaOwner, /) -> Iterator[bpy.types.CurveMapping | bpy
 # --- [TRACES]
 
 
+@contextmanager
+def noting() -> Generator[Mapping[Address, Held]]:
+    """Yields what every member held before the writes of the scope that can be taken back, by data-block and path, as they come."""
+    noted: dict[Address, Held] = {}
+    token = _NOTED.set(noted)
+    try:
+        yield noted
+    finally:
+        _NOTED.reset(token)
+
+
 def traced(owner: RnaOwner, values: Mapping[str, Held], /) -> tuple[WriteReport, Mapping[Address, Held]]:
     """Writes members and returns, beside the report, what they and all that Blender reset beside them held before, by data-block and path."""
     rows = dict(flattened(values))
@@ -254,7 +270,10 @@ def traced(owner: RnaOwner, values: Mapping[str, Held], /) -> tuple[WriteReport,
     except ReferenceError as error:
         return lost(owner, error), {}
     paths = tuple(path for _, path in own)
-    return report, own | {(root, path): held for path, held in beside.items() if path not in paths and not within(path, paths) and (path not in after or after[path] != held)}
+    before = own | {(root, path): held for path, held in beside.items() if path not in paths and not within(path, paths) and (path not in after or after[path] != held)}
+    if (noted := _NOTED.get()) is not None:
+        noted.update({at: held for at, held in before.items() if at not in noted})
+    return report, before
 
 
 # --- [READING]

@@ -6,6 +6,7 @@ from fractions import Fraction
 from functools import partial
 from itertools import chain, islice, pairwise, starmap
 import math
+from mmap import ACCESS_READ, mmap
 import pathlib
 from typing import ClassVar, Self
 
@@ -40,7 +41,7 @@ class Clip(msgspec.Struct, frozen=True, kw_only=True):
     and whether codes span the full range. `camera` is that of a recording.
     """
 
-    suffixes: ClassVar[frozenset[str]] = frozenset({".avi", ".gif", ".m2ts", ".m4v", ".mkv", ".mov", ".mp4", ".mpeg", ".mpg", ".mts", ".mxf", ".webm", ".wmv"})
+    suffixes: ClassVar[frozenset[str]] = frozenset({".apng", ".avi", ".gif", ".m2ts", ".m4v", ".mkv", ".mov", ".mp4", ".mpeg", ".mpg", ".mts", ".mxf", ".webm", ".wmv"})
     path: pathlib.Path
     size: tuple[int, int]
     rate: float | None
@@ -48,6 +49,11 @@ class Clip(msgspec.Struct, frozen=True, kw_only=True):
     camera: Camera
     times: tuple[float, ...]
     durations: tuple[float, ...]
+
+    @classmethod
+    def plays(cls, path: pathlib.Path, /) -> bool:
+        """Whether a file is a clip: by its suffix, and by its header for a PNG or a WebP, which names a still and an animation alike."""
+        return path.suffix.lower() in cls.suffixes or (path.suffix.lower() in {".png", ".webp"} and path.is_file() and _animated(path))
 
     @classmethod
     def read(cls, path: pathlib.Path, /) -> Outcome[Self]:
@@ -231,7 +237,7 @@ def read_crops[T](parts: Iterable[Crop], use: Callable[[int, NDArray[numpy.uint8
         return read_display(path, window=window).bind(lambda codes: part.cut(codes, (x, y))).bind(partial(use, at)).map(lambda made: (at, made))
 
     def seen(path: pathlib.Path, group: tuple[tuple[int, Crop], ...], /) -> Outcome[tuple[tuple[int, T], ...]]:
-        if path.suffix.lower() not in Clip.suffixes:
+        if not Clip.plays(path):
             return completed(still(path, at, part) for at, part in group)
         numbered = grouped((part.picture, (at, part)) for at, part in group)
 
@@ -242,6 +248,17 @@ def read_crops[T](parts: Iterable[Crop], use: Callable[[int, NDArray[numpy.uint8
 
     paths = grouped((part.path, (at, part)) for at, part in enumerate(parts))
     return completed(starmap(seen, paths.items())).map(lambda groups: tuple(made for _, made in sorted(chain.from_iterable(groups), key=lambda row: row[0])))
+
+
+def _animated(path: pathlib.Path, /) -> bool:
+    """Reads whether a PNG counts its frames before its first pixels, or a WebP flags an animation."""
+    with path.open("rb") as stream:
+        match stream.read(21):
+            case head if head.startswith(b"\x89PNG"):
+                with mmap(stream.fileno(), 0, access=ACCESS_READ) as content:
+                    return content.find(b"acTL", 0, content.find(b"IDAT")) >= 0
+            case head:
+                return head[12:16] == b"VP8X" and int.from_bytes(head[20:]) & 2 != 0
 
 
 def _decoded[T](path: pathlib.Path, use: Callable[[], Outcome[T]], /) -> Outcome[T]:
@@ -292,7 +309,7 @@ def _extent(frame: av.VideoFrame, pixel_shape: float, /) -> tuple[int, int]:
 
 
 def _displayed(frame: av.VideoFrame, pixel_shape: float, /) -> NDArray[numpy.uint8]:
-    """Converts a picture to an sRGB display by its color tags, the matrix of BT.709 standing in from 720 rows and BT.601 below, upright and with square pixels."""
+    """Converts a picture to an sRGB display by its color tags, the matrix of BT.709 standing in from 720 rows and BT.601 below, upright and with square pixels. Transparent pixels blend as light over the gray `read_display` lays behind a still."""
     width, height = _extent(frame, pixel_shape)
     stated = frame.colorspace if frame.colorspace in Colorspace else Colorspace.ITU709 if frame.height >= 720 else Colorspace.ITU601
     smooth = Interpolation.BICUBIC | Interpolation.ACCURATE_RND | Interpolation.FULL_CHR_H_INT
@@ -303,7 +320,15 @@ def _displayed(frame: av.VideoFrame, pixel_shape: float, /) -> NDArray[numpy.uin
             codes = numpy.rint(shown.clip(0.0, 1.0) * numpy.iinfo(numpy.uint8).max).astype(numpy.uint8)
         case _:
             codes = frame.to_ndarray(format="rgb24", width=width, height=height, src_colorspace=stated, interpolation=smooth)
-    return numpy.ascontiguousarray(numpy.rot90(codes, round(frame.rotation / 90)))
+    clear = any(part.is_alpha for part in frame.format.components)
+    laid = _over_gray(codes, frame.to_ndarray(format="rgba", width=width, height=height, interpolation=smooth)[..., 3:]) if clear else codes
+    return numpy.ascontiguousarray(numpy.rot90(laid, round(frame.rotation / 90)))
+
+
+def _over_gray(codes: NDArray[numpy.uint8], alpha: NDArray[numpy.uint8], /) -> NDArray[numpy.uint8]:
+    """Blends straight color over middle gray as light. An opaque picture keeps its codes."""
+    coverage, ground = alpha / 255.0, srgb_eotf(numpy.full(1, 0.5))
+    return codes if alpha.min() == 255 else numpy.rint(255.0 * srgb_oetf(srgb_eotf(codes / 255.0) * coverage + ground * (1.0 - coverage))).astype(numpy.uint8)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

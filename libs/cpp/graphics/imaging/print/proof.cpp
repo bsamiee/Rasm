@@ -466,7 +466,7 @@ auto with_rows(std::vector<Resource> reads, std::span<const Resource> rows) -> s
     return reads;
 }
 
-auto separated(Plan& plan, const Shop& shop) -> Resource {
+auto separated(Plan& plan, const Shop& shop, Resource films) -> Resource {
     const auto& proof = shop.proof;
     const auto content = stacked(scheduling_format_rgba16_float, proof.columns, proof.rows, shop.groups);
     const auto over_planes = [&](const char* function) { return scheduling_pass{.function = function, .grid = {0U, 0U, shop.groups}}; };
@@ -476,8 +476,8 @@ auto separated(Plan& plan, const Shop& shop) -> Resource {
         const auto finished = as_role(imaging_print_role_separations, content);
         const auto picture = made.supplied(imaging_print_role_picture, plane(scheduling_format_any, proof.columns, proof.rows));
         const auto artwork = made.supplied(imaging_print_role_artwork, stacked(scheduling_format_any, proof.columns, proof.rows, channels));
-        const auto tones =
-            made.run(over_planes("imaging_plate_separations"), altered ? content : finished, {.resources = {picture, film_table(made, shop), artwork}, .records = {separated_job(shop)}});
+        const auto table = &made == &plan ? films : film_table(made, shop);
+        const auto tones = made.run(over_planes("imaging_plate_separations"), altered ? content : finished, {.resources = {picture, table, artwork}, .records = {separated_job(shop)}});
         return altered ? made.run(over_planes("imaging_plate_traps"), finished, {.resources = {tones, ink_table(made, shop)}, .records = {separated_job(shop)}}) : tones;
     });
 }
@@ -600,14 +600,18 @@ auto rip_paths(Plan& plan, const Shop& shop) -> Resource {
                        : Resource::none;
 }
 
-auto formed(Plan& plan, const Shop& shop, const Sheet_view& view, Resource paths, bool finished) -> Sheet_planes {
+auto form_sheet(const Shop& shop, const Sheet_view& view, Resource paths, bool finished, auto emit) {
     const auto kept = [&](std::uint32_t role, scheduling_format format) { return finished ? as_role(role, view.plane(format)) : scheduling_resource{}; };
     const std::array planes{
         finished ? kept(imaging_print_role_bare_sheet, scheduling_format_rgba32_float) : view.plane(scheduling_format_rgba16_float),
         kept(imaging_print_role_place, scheduling_format_rgba32_float),
         kept(imaging_print_role_stain, scheduling_format_rgba16_float)
     };
-    const auto made = plan.run({.function = "imaging_sheet_form"}, planes, {.resources = {paths}, .records = {seen(shop, view), Record{}, listed(shop)}});
+    return std::invoke(emit, scheduling_pass{.function = "imaging_sheet_form"}, planes, scheduling::Reads{.resources = {paths}, .records = {seen(shop, view), Record{}, listed(shop)}});
+}
+
+auto formed(Plan& plan, const Shop& shop, const Sheet_view& view, Resource paths, bool finished) -> Sheet_planes {
+    const auto made = form_sheet(shop, view, paths, finished, [&](const auto&... inputs) { return plan.run(inputs...); });
     return {.bare = made[0], .place = made[1], .stain = made[2]};
 }
 
@@ -669,9 +673,8 @@ auto printed(const Shop& shop, const scheduling_request& request) -> Plan {
     const auto paths = rip_paths(plan, shop);
     const auto sheet = formed(plan, shop, view, paths, true);
     const auto inks = ink_table(plan, shop);
-    const auto _ = film_table(plan, shop);
     const auto pictured = plane(scheduling_format_any, proof.columns, proof.rows);
-    const auto tones = separated(plan, shop);
+    const auto tones = separated(plan, shop, film_table(plan, shop));
     const Exposing from{
         .tones = tones,
         .thresholds = threshold_tiles(plan, shop),
@@ -701,7 +704,7 @@ auto printed(const Shop& shop, const scheduling_request& request) -> Plan {
 
 auto laid_bare(const Shop& shop, const scheduling_request& request) -> Plan {
     Plan plan{request, imaging_print_role_bare_sheet};
-    const auto _ = formed(plan, shop, view_of(shop, request), rip_paths(plan, shop), true);
+    form_sheet(shop, view_of(shop, request), rip_paths(plan, shop), true, [&](const auto&... inputs) { plan.output(inputs...); });
     return plan;
 }
 

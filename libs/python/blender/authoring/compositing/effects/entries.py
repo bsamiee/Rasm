@@ -1,9 +1,9 @@
 """Compositor groups where they run: an effect of a scene, a strip or a layer, and a stack of layers, with every value read and written by the key of its control."""
 
 from abc import abstractmethod
-from collections.abc import Callable, Collection, Generator, Mapping
-from contextlib import contextmanager, ExitStack
-from contextvars import ContextVar
+from collections import Counter
+from collections.abc import Callable, Collection, Mapping
+from contextlib import AbstractContextManager, ExitStack
 from enum import Enum
 from functools import partial
 from types import GenericAlias
@@ -36,14 +36,14 @@ from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.rasters.color.processors import called
 from rasm.records.faults import accumulated, combined, Fault, Outcome, present, Reason, typed
 from rasm.records.fields import Identifier
-from rasm.records.transactions import commit, unwrap
+from rasm.records.transactions import commit, marked, unwrap
 from rasm.render.compositor_effects import Enabled
 from rasm.render.resolution.framing import stated_rasters
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
 VIEWER: Final[Identifier] = "viewer"
-_STAGED: Final = ContextVar[frozenset[int]](f"{__name__}_staged", default=frozenset())
+_STAGED: Final = Counter[int]()
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -361,19 +361,14 @@ class PlacedEffect[R: CompositorRecord = CompositorRecord](Placed[Entry[R]], fro
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-@contextmanager
-def staged(*scenes: bpy.types.Scene) -> Generator[None]:
-    """Leaves the effects of scenes as a render sets them for the scope, so no update brings them back in step with their scene."""
-    token = _STAGED.set(_STAGED.get() | {scene.session_uid for scene in scenes})
-    try:
-        yield
-    finally:
-        _STAGED.reset(token)
+def staged(*scenes: bpy.types.Scene) -> AbstractContextManager[None]:
+    """Leaves the effects of scenes as a render sets them for the scope, so no update brings them back in step with their scene, on the thread that renders neither."""
+    return marked(_STAGED, *(scene.session_uid for scene in scenes))
 
 
 def is_staged(scene: bpy.types.Scene, /) -> bool:
     """Whether a render sets the effects of a scene itself."""
-    return scene.session_uid in _STAGED.get()
+    return _STAGED[scene.session_uid] > 0
 
 
 def group_context(scene: bpy.types.Scene, namespace: str, /) -> Outcome[GroupContext]:

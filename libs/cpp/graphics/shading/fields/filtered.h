@@ -342,12 +342,12 @@ struct Alternated_span {
     auto moments() const -> Alternated_moments { return {even.moments(), turned.moments()}; }
 };
 
-template <uint Count, typename Read, uint... Index>
+template <size_t Count, typename Read, uint... Index>
 static inline auto each_window(const metal::array<Section_window, Count> windows, const Read read, const metal::integer_sequence<uint, Index...>) -> metal::array<Section_span, Count> {
     return {{(windows[Index].to > windows[Index].from ? read(windows[Index]) : Section_span{})...}};
 }
 
-template <uint Count, typename Read>
+template <size_t Count, typename Read>
 static inline auto each_window(const metal::array<Section_window, Count> windows, const Read read) -> metal::array<Section_span, Count> {
     return each_window(windows, read, metal::make_integer_sequence<uint, Count>{});
 }
@@ -379,7 +379,7 @@ struct Profile {
         return Section_moments::at(met.z, met.w, shape.bend(x), lost);
     }
 
-    template <uint Count>
+    template <size_t Count>
     auto over(const metal::array<Section_window, Count> windows) const -> metal::array<Section_span, Count> {
         return each_window(windows, [&](const Section_window window) -> Section_span {
             const float2 reach = window.x + float2(window.from, window.to);
@@ -411,7 +411,7 @@ struct Sampled_section {
         return x < ends.x || x > ends.y ? Section_moments{.height = met.x, .square = met.x * met.x} : Section_moments::at(met.x, met.y, met.z, lost);
     }
 
-    template <uint Count>
+    template <size_t Count>
     auto over(const metal::array<Section_window, Count> windows) const -> metal::array<Section_span, Count> {
         return each_window(windows, [&](const Section_window window) -> Section_span {
             constexpr float2 node(0.4305681558F, 0.1699905218F);

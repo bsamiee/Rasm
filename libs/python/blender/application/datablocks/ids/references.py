@@ -4,7 +4,7 @@ from collections.abc import Iterable, Iterator, Mapping
 from functools import cache, partial
 from itertools import chain
 from types import MappingProxyType
-from typing import Final, Self
+from typing import Final, final, Self
 
 import bpy
 from expression import Option, option
@@ -21,6 +21,7 @@ ID_COLLECTIONS: Final[Mapping[type, str]] = MappingProxyType({
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
+@final
 class IdName(msgspec.Struct, frozen=True, kw_only=True):
     """Name of a data-block and the file of the library it is linked from, the text a stored record keeps."""
 

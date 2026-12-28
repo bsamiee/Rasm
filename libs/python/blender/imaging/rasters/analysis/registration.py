@@ -1,10 +1,11 @@
-"""Pictures of one thing laid over each other: how much nearer each was taken than the first, wherever the camera pointed."""
+"""Pictures of one thing laid over each other: how much nearer each was taken than the first, and where two of them show the same part."""
 
 from collections.abc import Iterable
 from itertools import accumulate, pairwise, starmap
 import math
-from typing import Final
+from typing import Final, Self
 
+import msgspec
 import numpy
 from numpy.typing import NDArray
 from scipy.ndimage import map_coordinates
@@ -14,6 +15,52 @@ from scipy.ndimage import map_coordinates
 _RADII: Final = 256
 _ANGLES: Final = 180
 _TILT: Final = 6
+_LEAST: Final = 0.25
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+
+class Registration(msgspec.Struct, frozen=True, kw_only=True):
+    """How a second picture lies over a first of the same size, both measured from their middle in their own widths, to the right and down.
+
+    What the first shows at a place, the second shows at `scale` times the sum of that place and `shift`. `agreement` is the
+    correlation of their lightness where both hold it, near 1 for one thing and under 0.5 for two.
+    """
+
+    scale: float
+    shift: tuple[float, float]
+    agreement: float
+
+    @classmethod
+    def of(cls, first: NDArray[numpy.float32 | numpy.float64], second: NDArray[numpy.float32 | numpy.float64], /) -> Self:
+        """Lays two planes of lightness of one size over each other, up to half their width apart and about two times as near."""
+        size, scale = numpy.array(first.shape), _nearer(_spectrum(first), _spectrum(second))
+        middle = (size - 1.0).reshape(2, 1, 1) / 2.0
+        places, window = numpy.indices(first.shape) - middle, numpy.multiply.outer(*map(numpy.hanning, first.shape))
+
+        def seen(shift: NDArray[numpy.float64], /) -> NDArray[numpy.float64]:
+            return map_coordinates(second.astype(numpy.float64), scale * (places + shift.reshape(2, 1, 1)) + middle, order=1, cval=numpy.nan)
+
+        def spectrum(plane: NDArray[numpy.float64], /) -> NDArray[numpy.complex128]:
+            return numpy.fft.rfft2(numpy.nan_to_num(plane - numpy.nanmean(plane)) * window)
+
+        shared = spectrum(first.astype(numpy.float64)).conj() * spectrum(seen(numpy.zeros(2)))
+        agreed = numpy.fft.irfft2(shared / (numpy.abs(shared) ** 0.8 + 1e-9), first.shape)
+        peak = numpy.array(numpy.unravel_index(agreed.argmax(), first.shape))
+        around = numpy.array([[agreed[tuple((peak + step * axis) % size)] for step in (-1, 0, 1)] for axis in numpy.eye(2, dtype=int)])
+        between = 0.5 * (around[:, 0] - around[:, 2]) / numpy.minimum(around[:, 0] - 2.0 * around[:, 1] + around[:, 2], -1e-12)
+        down, right = shift = (peak + size // 2) % size - size // 2 + between
+        laid = seen(shift)
+        held = numpy.isfinite(laid)
+        agreement = float(numpy.corrcoef(first[held], laid[held])[0, 1]) if held.mean() >= _LEAST and min(float(first[held].std()), float(laid[held].std())) > 0.0 else 0.0
+        return cls(scale=scale, shift=(float(right) / first.shape[1], float(down) / first.shape[1]), agreement=agreement)
+
+    def overlap(self, first: NDArray[numpy.float64], second: NDArray[numpy.float64], /) -> tuple[NDArray[numpy.float64], NDArray[numpy.float64]]:
+        """Cuts two rectangles, each by its first and last corner, to what both hold, and answers with that part as either picture measures it."""
+        moved = second / self.scale - self.shift
+        part = numpy.stack((numpy.maximum(first[0], moved[0]), numpy.minimum(first[1], moved[1])))
+        return part, self.scale * (part + self.shift)
+
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -55,4 +102,4 @@ def _nearer(first: tuple[NDArray[numpy.float64], float], second: tuple[NDArray[n
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["magnified"]
+__all__ = ["Registration", "magnified"]

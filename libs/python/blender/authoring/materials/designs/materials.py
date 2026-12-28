@@ -195,7 +195,7 @@ class MaterialDesign(bpy.types.PropertyGroup):
         return formed
 
     def repeating(self, library: MaterialLibrary, /) -> Outcome[Design]:
-        """Reads the design as it lies on a plane that repeats, where a control that follows a painted attribute keeps its own value."""
+        """Reads the design as it lies on a plane that repeats, where a control that follows a painted attribute or marked edges keeps its own value."""
         return self.required.bind(lambda tree: tree.design(library, Receiver.plane()))
 
     def tile(self, library: MaterialLibrary, unit: float, /, *, texels: int) -> Outcome[Raster]:

@@ -137,7 +137,7 @@ extension Glare.Cause {
             (cause.kind, cause.soft) = (.soft, soft.held)
             return (cause, 4 * frame.points(deviation) * Double(channels.max()), soft.refusals)
         case .film(let share, let base, let index):
-            let film = imaging_glare_film(share: packed_float3(share), thickness: length(base), index: index, side: 1)
+            let film = imaging_glare_film(share: packed_float3(share), thickness: 0.01 * length(base), index: index, side: 0.01)
             (cause.kind, cause.film) = (.film, film.held)
             return (cause, nil, film.refusals)
         case .eye(let years):

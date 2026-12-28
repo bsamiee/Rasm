@@ -212,7 +212,7 @@ class SurfaceFields(_OpenPBR, frozen=True, kw_only=True):
         surveyed = completed(file.surveyed(texels=texels).map(lambda held, tile=tile: (tile, held)) for tile, file in files.items())
         if isinstance(surveyed, Error):
             return surveyed
-        tiles = _Tiles.of(dict(surveyed.ok), white_luminance, None if isinstance(mesh_height, float) else mesh_height)
+        tiles = _Tiles.of(dict(surveyed.ok), white_luminance, None if isinstance(mesh_height, int | float) else mesh_height)
         packs, periodic = _packs(tiles.limits, tiles.summary.listing), tiles.summary.uv_map is None
         place = folder / f"{name}.textures"
         paths = {(tile, pack): place / f"{name}_{index}.{tile}.exr" for index, pack in enumerate(packs) for tile in tiles.files}
@@ -230,7 +230,7 @@ class SurfaceFields(_OpenPBR, frozen=True, kw_only=True):
             tiles.summary.listing,
             tiles.limits,
             lambda pack, _: sources[pack],
-            mesh_height if isinstance(mesh_height, float) else None,
+            mesh_height if isinstance(mesh_height, int | float) else None,
             uv_map=uv_map or tiles.summary.uv_map or "",
             repeat=repeat,
             extension="REPEAT" if periodic else "EXTEND",

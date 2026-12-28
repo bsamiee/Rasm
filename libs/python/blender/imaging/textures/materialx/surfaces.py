@@ -10,7 +10,7 @@ import msgspec
 
 from rasm.textures.errors import MaterialXError
 from rasm.textures.materialx.documents import data_library, length_units
-from rasm.textures.materialx.networks import Network, Operand, Stated
+from rasm.textures.materialx.networks import Feed, Network, Operand, Stated
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -98,7 +98,7 @@ def surface_document(
         held = source if lane.texture.channels == 1 else network.node("extract", "float", f"{source.getName()}_{lane.index}", **{"in": source}, index=lane.index)
         return held if (lane.low, lane.high) == (0.0, 1.0) else network.node("remap", "float", f"{held.getName()}_value", **{"in": held}, outlow=lane.low, outhigh=lane.high)
 
-    def joined(components: tuple[float | SurfaceLane, ...], kind: str, label: str, /) -> Operand:
+    def joined(components: tuple[float | SurfaceLane, ...], kind: str, label: str, /) -> Feed:
         """Reads a whole image as it is, and joins components that lie apart."""
         match components:
             case (single,):

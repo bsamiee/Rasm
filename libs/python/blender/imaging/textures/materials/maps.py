@@ -30,7 +30,7 @@ from rasm.textures.materials.listing import Channel, Listing, packaged_listing, 
 COVERAGE: Final = "coverage"
 PITCH: Final = "material:texel-meters"
 ADDRESSES: Final = ("material:vaddressmode", "material:uaddressmode")
-_CHART: Final = "material:texcoord"
+CHART: Final = "material:texcoord"
 _EDGE: Final = "material:edge-meters"
 _UNIFORM: Final = "material:texel"
 _LIMITS: Final = "material:limits"
@@ -316,7 +316,7 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
         channels = self.listing.channels
         uniform = {name: numpy.nan_to_num(plane[0, 0]).tolist() for name, plane in self._planes.items() if name not in without and plane.shape[:2] == (1, 1) and not channels[name].derived}
         addresses = {name: "periodic" if repeated and self.uv_map is None else "clamp" for name, repeated in zip(ADDRESSES, self.repeats, strict=True)}
-        placed = {PITCH: "" if self.pitch is None else str(self.pitch), _CHART: self.uv_map or "", _EDGE: "" if self.edge is None else str(self.edge), **addresses}
+        placed = {PITCH: "" if self.pitch is None else str(self.pitch), CHART: self.uv_map or "", _EDGE: "" if self.edge is None else str(self.edge), **addresses}
         return {**{name: text for name, text in placed.items() if text}, _UNIFORM: msgspec.json.encode(uniform).decode()}
 
     def described(self, fields: Mapping[str, str], /) -> Outcome[Self]:
@@ -327,7 +327,7 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
             shared = {name: numpy.array([[lanes]], numpy.float32) for name, lanes in uniform.items() if name in channels and len(lanes) == channels[name].lanes}
             pitch, edge = (float(fields[name]) if name in fields else None for name in (PITCH, _EDGE))
             rows, columns = (fields.get(name) != "clamp" for name in ADDRESSES)
-            return msgspec.structs.replace(self, values=shared | dict(self.values), pitch=pitch, uv_map=fields.get(_CHART) or None, edge=edge, repeats=(rows, columns))
+            return msgspec.structs.replace(self, values=shared | dict(self.values), pitch=pitch, uv_map=fields.get(CHART) or None, edge=edge, repeats=(rows, columns))
 
         return _decoded(fields, _UNIFORM, dict[str, tuple[float, ...]], {}).map(placed)
 
@@ -448,7 +448,7 @@ class MaterialFile(msgspec.Struct, frozen=True, eq=False):
                 if strangers:
                     return Error(Fault.of(Reason.OUTSIDE, path, strangers, member="properties of the listing with all their lanes"))
                 reaches, spec = {name: numpy.array(ends, numpy.float32) for name, ends in limits.items()}, file.parts[layers[0][1].part]
-                metadata = {name: text for name, text in texts.items() if name not in {PITCH, _CHART, _EDGE, _UNIFORM, _LIMITS, _PROPERTIES, *ADDRESSES}}
+                metadata = {name: text for name, text in texts.items() if name not in {PITCH, CHART, _EDGE, _UNIFORM, _LIMITS, _PROPERTIES, *ADDRESSES}}
                 return MaterialMaps(held, _level(reaches), (spec.full_height, spec.full_width), metadata, limits=reaches).described(texts)
 
             summary = _decoded(texts, _LIMITS, dict[str, tuple[tuple[float, ...], tuple[float, ...]]], {}).bind(summarized)

@@ -15,6 +15,7 @@ import pytest
 
 from rasm.addons.addon import Addon
 from rasm.blender_host.scenes import emission_plane
+from rasm.datablocks.ids.references import IdName
 from rasm.image_data.pixels import read_pixels
 from rasm.materials.baking.cycles import Bake, bake_maps
 from rasm.materials.baking.nodes import node_surface
@@ -87,7 +88,7 @@ def _bakeable(value: Input, /) -> Expr | float | tuple[float, ...]:
     """What a bake takes of a property: an output of a graph, a number, or the three lanes of a color."""
     if isinstance(value, Expr):
         return value
-    assert isinstance(value, float | tuple)
+    assert not isinstance(value, IdName | str | None)
     return tuple(map(float, value[:3])) if isinstance(value, tuple) else value
 
 

@@ -18,7 +18,7 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.nodes.trees.keys import runtime_properties
 from rasm.nodes.trees.links import interface_sockets
 from rasm.records.faults import Outcome
-from rasm.render.execution.render import private_scenes
+from rasm.render.execution.render import is_private
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -84,7 +84,7 @@ def _revisions(addon: Addon, /) -> Generator[SceneRevisions]:
     held, handlers = SceneRevisions(), bpy.app.handlers
 
     def edited(scene: bpy.types.Scene, *_: object) -> Outcome[None]:
-        return Ok(None) if scene.session_uid in private_scenes() else held.advance(scene)
+        return Ok(None) if is_private(scene) else held.advance(scene)
 
     def replaced() -> Outcome[None]:
         return held.advance()

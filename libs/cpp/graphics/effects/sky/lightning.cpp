@@ -141,8 +141,8 @@ auto grown(const effect_lightning_channel& channel, std::span<const field_branch
     const Draws draws{channel.bends};
     const auto stated = std::ranges::any_of(way, [](float radius) static { return radius > 0.0F; }, &field_branch_station::radius);
     auto rows = bent(way, channel.bends);
-    std::ranges::for_each(std::views::enumerate(rows), [&](const auto& row) {
-        const auto& [place, station] = row;
+    std::ranges::for_each(std::views::indices(rows.size()), [&](std::size_t place) {
+        auto& station = rows[place];
         station.radius = (stated ? station.radius : 0.5F * channel.width) * (1.0F + (channel.unevenness * draws.varied(static_cast<std::uint32_t>(place), Use::width)));
         station.arrival = channel.speed > 0.0F ? rows.front().arrival + ((station.distance - rows.front().distance) / channel.speed) : station.arrival;
     });

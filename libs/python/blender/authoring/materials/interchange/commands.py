@@ -1,6 +1,6 @@
 """Commands that open MaterialX documents on an object, write its material as one, and render the outputs of one."""
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -12,12 +12,13 @@ from MaterialX.PyMaterialXGenShader import getUdimCoordinates
 
 from rasm.addons.operators.files import OpenFiles, SaveFile
 from rasm.addons.operators.operator import Call, Operator
-from rasm.addons.operators.results import Finished, OperatorResult
+from rasm.addons.operators.results import Finished, OperatorResult, Report
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.rna.conditions import ACTIVE_OBJECT, Condition
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.materials.interchange import materials
-from rasm.records.faults import Outcome, present
+from rasm.rasters.files.multilayer import Pass
+from rasm.records.faults import Fault, Outcome, present
 from rasm.textures.materials.profiles import Delivery
 from rasm.textures.materialx.documents import read_document
 from rasm.textures.materialx.rendering import bake_outputs, chart_outputs
@@ -101,18 +102,23 @@ def _documents(_form: ChartOutputs, context: bpy.types.Context, _text: str, /) -
     label="Render MaterialX Graph",
 )
 def render_materialx(call: Call[ChartOutputs]) -> Outcome[OperatorResult]:
-    """Renders outputs of a MaterialX graph over a flat UV tile into one EXR file, a layer for each. What follows the shape of the object needs Texture Set, which bakes it."""
+    """Renders outputs of a MaterialX graph over a flat UV tile into one EXR file, a layer for each on the UV map it reads. What follows the shape of the object, or lies on two UV maps at once, needs Texture Set, which bakes it."""
     form, path, receiver = call.properties, call.paths[0], call.context.active_object
     size, names = (form.size[0], form.size[1]), tuple(name for part in form.outputs.split(",") if (name := part.strip()))
 
     def rendered(files: Delivery, /) -> Outcome[OperatorResult]:
         def baked(document: Document, /) -> Outcome[OperatorResult]:
             ((across, up),) = getUdimCoordinates([str(form.tile)])
-            return chart_outputs(document, names).bind(
-                lambda found: bake_outputs(document, path, found[0], size=size, origin=(across, up), tile=form.tile).map(
-                    lambda written: Finished(reports=Finished.wrote((written,)).reports, skipped=(*files.losses, *found[1]))
+
+            def drawn(charts: Mapping[str, Mapping[Pass, str]], left: tuple[Fault, ...], /) -> Outcome[OperatorResult]:
+                placed: tuple[Report, ...] = tuple(
+                    ("INFO", bpy.app.translations.pgettext_rpt("{} on the UV map {}").format(", ".join(item.layer for item in held), chart)) for chart, held in charts.items() if chart
                 )
-            )
+                outputs = {item: output for held in charts.values() for item, output in held.items()}
+                written = bake_outputs(document, path, outputs, size=size, origin=(across, up), tile=form.tile)
+                return written.map(lambda file: Finished(reports=(*Finished.wrote((file,)).reports, *placed), skipped=(*files.losses, *left)))
+
+            return chart_outputs(document, names).bind(lambda found: drawn(*found))
 
         return bpy_call(files.paths[0], read_document, files.paths[0]).bind(baked)
 
