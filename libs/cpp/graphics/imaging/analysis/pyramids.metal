@@ -7,6 +7,12 @@
 #include "graphics/shading/textures.h"
 #include "pyramids.h"
 
+struct Pyramid_tile {
+    float4 even[pyramid_tile_reach * pyramid_tile_reach];
+    float4 odd[pyramid_tile_threads * pyramid_tile_threads];
+    uint finished;
+};
+
 namespace {
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -20,12 +26,6 @@ constexpr constant uint upper_side = pixel_maximum_texture_side >> (2U * tile_le
 static_assert(pixel_maximum_texture_side >> (pyramid_level_slots - 1U) == 1U, "The last level of the largest texture is one texel");
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-struct Tile_memory {
-    float4 even[tile_reach * tile_reach];
-    float4 odd[tile_threads * tile_threads];
-    uint finished;
-};
 
 struct Weighed {
     float4 sum;
@@ -143,7 +143,7 @@ struct Reduction {
 
 struct Tile {
     const thread metal::array<metal::texture2d<float, metal::access::write>, pyramid_level_slots>& levels;
-    threadgroup Tile_memory& memory;
+    threadgroup Pyramid_tile& memory;
     uint2 position;
     Reduction reduction;
 
@@ -211,7 +211,7 @@ struct Tile {
     constant Imaging_pyramid& settings [[buffer(0)]],
     coherent(device) device metal::atomic_uint* const finished [[buffer(2)]],
     coherent(device) device float4* const cells [[buffer(3)]],
-    threadgroup Tile_memory& memory [[threadgroup(0)]],
+    threadgroup Pyramid_tile& memory [[threadgroup(0)]],
     const uint2 group [[threadgroup_position_in_grid]],
     const uint2 position [[thread_position_in_threadgroup]]) {
     const Reduction reduction{settings};
