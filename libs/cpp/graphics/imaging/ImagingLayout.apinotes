@@ -22,7 +22,6 @@ Tags:
     - { Name: Pyramid_reading, EnumKind: CFClosedEnum }
     - { Name: Channel_source_code, EnumKind: CFClosedEnum }
     - { Name: Lut_interpolation_code, EnumKind: CFClosedEnum }
-    - { Name: Color_planes_limit, EnumKind: CFClosedEnum }
     - { Name: Dither_tile, EnumKind: CFClosedEnum }
     - { Name: Palette_limit, EnumKind: CFClosedEnum }
     - { Name: Threshold_code, EnumKind: CFClosedEnum }

@@ -53,23 +53,25 @@ inline auto present_share(const metal::texture2d<float, metal::access::read> lig
 [[kernel]] void imaging_present_light(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> input [[texture(1)]],
     metal::texture2d<float> depth [[texture(2)]],
-    const constant Present_light& record [[buffer(0)]]) {
+    const constant Relighting& record [[buffer(0)]],
+    const constant Present_light& settings [[buffer(1)]],
+    const constant uint& spacing [[buffer(2)]]) {
     const uint2 id = grid_position();
     const uint2 extent = texture_extent(input);
-    const Depth_picture read_depth{depth, record.depth};
+    const Depth_picture read_depth{depth, record.view.depth};
     const float center = read_depth(shading::sample_position(id));
     const float4 own = input.read(id);
     const auto beside = [&](const float2 offset) { return uint2(metal::clamp(float2(id) + metal::rint(offset), float2(0.0F), float2(extent) - 1.0F)); };
     const auto compared = [&] {
         const auto measured = [](const float4 color) { return substance(unpremultiply(color).rgb); };
         const float3 mine = measured(own);
-        const float reach = record.reach * float(metal::min(extent.x, extent.y));
+        const float reach = settings.reach * float(metal::min(extent.x, extent.y));
         const auto turn = rotation(math_tau * unit_draws(int2(id), 0U).x);
-        const Steps<uint(relighting_most_taps)> taps(record.taps);
+        const Steps<uint(relighting_most_taps)> taps(settings.taps);
         const float2 sum = fold(taps, float2(metal::powr(mine.x, 12.0F), 1.0F), [&](const uint tap, const float2 held) {
             const float4 color = input.read(beside(turn * (reach * fibonacci_point(tap, taps.count).disc())));
             const float3 other = measured(color);
-            const float weight = metal::saturate(color.a) * same_substance(mine, other, record.likeness);
+            const float weight = metal::saturate(color.a) * same_substance(mine, other, settings.likeness);
             return held + weight * float2(metal::powr(other.x, 12.0F), 1.0F);
         });
         const float brightest = metal::max(metal::powr(sum.x / sum.y, 1.0F / 12.0F), mine.x);
@@ -83,7 +85,7 @@ inline auto present_share(const metal::texture2d<float, metal::access::read> lig
         const float gap = metal::max(record.discontinuity, relative_depth_gap * center);
         const float2 sum = fold(Steps<side * side>(), float2(0.0F), [&](const uint index, const float2 held) {
             const float2 step = float2(index % side, index / side) - 2.0F;
-            const uint2 at = beside(step * float(record.spacing));
+            const uint2 at = beside(step * float(spacing));
             const float other = metal::log2(metal::max(input.read(at).r, darkest_share));
             const bool joined = metal::abs(read_depth(shading::sample_position(at)) - center) < gap;
             const float difference = (other - level) / span;
@@ -92,7 +94,7 @@ inline auto present_share(const metal::texture2d<float, metal::access::read> lig
         return metal::exp2(safe_div(sum.x, sum.y, level));
     };
     const bool surface = metal::isfinite(center) && own.a > 0.0F;
-    const float share = !surface ? 1.0F : record.spacing == 0U ? compared() : smoothed();
+    const float share = !surface ? 1.0F : spacing == 0U ? compared() : smoothed();
     output.write(float4(float3(metal::clamp(share, darkest_share, 1.0F)), 1.0F), id);
 }
 
@@ -114,7 +116,7 @@ inline auto present_share(const metal::texture2d<float, metal::access::read> lig
     const Depth_picture read_depth{depth, view.depth};
     const auto relit = [&](const float center) {
         const float3 share = present_share(light, id);
-        const float3 kept = original.rgb * metal::mix(record.ambient / share, 1.0F, record.retained);
+        const float3 kept = original.rgb * metal::mix(float3(record.ambient) / share, 1.0F, record.retained);
         const float limit = metal::max(record.discontinuity, relative_depth_gap * center);
         const auto beside = [&](const float2 step) { return shading::inside_extent(at + step, size) ? read_depth(at + step) : INFINITY; };
         const float2 right(1.0F, 0.0F);

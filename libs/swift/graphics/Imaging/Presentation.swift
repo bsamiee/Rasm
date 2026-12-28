@@ -59,12 +59,12 @@ internal import simd
         let conversion = try colorRecord(color, from: source, to: target)
         let corners = placement.map { area in SIMD4<Float>(Float(2 * area.minX - 1), Float(1 - 2 * area.minY), Float(2 * area.maxX - 1), Float(1 - 2 * area.maxY)) }
         try RenderingError.require(corners.map { edges in edges.indices.allSatisfy { edges[$0].isFinite } } ?? true, .region)
-        let (vertex, count) = corners == nil ? ("present_vertex", 3) : ("present_placed_vertex", 6)
+        let (vertex, count) = corners == nil ? ("imaging_present_vertex", 3) : ("imaging_present_placed_vertex", 6)
         let bindings = Pass.bindings([source], buffers: [.value(try uniforms(for: source, color: conversion))])
         return [
             Pass.render(into: target, load: load) {
                 .draw(
-                    .functions(vertex: vertex, fragment: "present_fragment", library: .imaging, blendModes: [blend]), .primitives(.triangle, vertexCount: count),
+                    .functions(vertex: vertex, fragment: "imaging_present_fragment", library: .imaging, blendModes: [blend]), .primitives(.triangle, vertexCount: count),
                     vertexBindings: corners.map { [.buffer(1): .value($0)] } ?? [:], fragmentBindings: bindings)
             }
         ]
@@ -96,7 +96,7 @@ internal import simd
         return [
             Pass.render(into: target, load: load) {
                 .draw(
-                    .functions(vertex: "present_projected_vertex", fragment: cuts.isEmpty ? "present_fragment" : "present_sectioned_fragment", library: .imaging, blendModes: [blend]),
+                    .functions(vertex: "imaging_present_projected_vertex", fragment: cuts.isEmpty ? "imaging_present_fragment" : "imaging_present_sectioned_fragment", library: .imaging, blendModes: [blend]),
                     .primitives(.triangle, vertexCount: 6 * Int(grid.columns) * Int(grid.rows)), vertexBindings: Pass.bindings([depth ?? source], buffers: [.value(record)]),
                     fragmentBindings: fragmentBindings)
             }
@@ -139,8 +139,8 @@ internal import simd
         let array = target.textureType == .type2DArray
         try ImageGPU.match([source], target, type: array ? .type2DArray : .type2D)
         return switch color {
-        case let mapping?: [ImageGPU.kernel(array ? "present_convert_array" : "present_convert", into: target, reading: [source], buffers: [.value(try mapping.record(from: source, to: target))])]
-        case nil: [ImageGPU.kernel(array ? "present_copy_array" : "present_copy", into: target, reading: [source])]
+        case let mapping?: [ImageGPU.kernel(array ? "imaging_present_convert_array" : "imaging_present_convert", into: target, reading: [source], buffers: [.value(try mapping.record(from: source, to: target))])]
+        case nil: [ImageGPU.kernel(array ? "imaging_present_copy_array" : "imaging_present_copy", into: target, reading: [source])]
         }
     }
 }

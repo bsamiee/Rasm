@@ -6,7 +6,7 @@
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void color_planes_joined(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[kernel]] void imaging_color_planes_joined(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> luma [[texture(1)]],
     metal::texture2d<float, metal::access::sample> chroma [[texture(2)]],
     constant Color_planes& settings [[buffer(0)]]) {
@@ -19,7 +19,7 @@
     output.write(float4(planes.joined(luma.read(position).r, chroma.sample(smooth, (place + 0.5F) / samples).rg), 1.0F), position);
 }
 
-[[kernel]] void color_planes_split(metal::texture2d<float, metal::access::write> luma [[texture(0)]],
+[[kernel]] void imaging_color_planes_split(metal::texture2d<float, metal::access::write> luma [[texture(0)]],
     metal::texture2d<float, metal::access::write> chroma [[texture(1)]],
     metal::texture2d<float, metal::access::read> picture [[texture(2)]],
     constant Color_planes& settings [[buffer(0)]]) {

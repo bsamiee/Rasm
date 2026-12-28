@@ -3,6 +3,7 @@ public import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
+internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -12,7 +13,7 @@ public import Rendering
     public var lamps: [Relighting_lamp]
     public var level: SIMD3<Float> = .one
     public var retained: Float = 1
-    public var ambient: Float = 1
+    public var ambient: SIMD3<Float> = .one
     public var present: Present_light = .init()
     public var discontinuity: Float = 0.01
     public var shadowBias: Float = 0.005
@@ -25,7 +26,7 @@ public import Rendering
         let source = try textures.content()
         try textures.destination.requireExtent(of: [depth, normals, albedo, light].compactMap(\.self))
         let record = try Relighting(
-            view: camera.view(of: depth), level: .init(level), retained: min(max(retained, 0), 1), ambient: min(max(ambient, 0), 1), discontinuity: max(discontinuity, 0),
+            view: camera.view(of: depth), level: .init(level), retained: min(max(retained, 0), 1), ambient: .init(simd_max(ambient, .zero)), discontinuity: max(discontinuity, 0),
             shadow_bias: max(shadowBias, 0), roughness: min(max(roughness, 0), 1), lamps: 0)
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
             input, output, _ throws(RenderingError) in

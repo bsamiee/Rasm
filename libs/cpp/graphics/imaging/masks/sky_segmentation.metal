@@ -1,5 +1,6 @@
 #include <metal_stdlib>
 
+#include "graphics/imaging/filters/guided.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/kernel.h"
@@ -129,10 +130,7 @@ inline auto shows(const Appearance form, const float3 lab, const float gradient)
 
 // --- [MATTES]
 
-inline auto marked(const metal::texture2d<float> matte, const float2 share) -> float {
-    constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-    return metal::is_null_texture(matte) ? NAN : metal::saturate(matte.sample(linear, share).r);
-}
+inline auto marked(const metal::texture2d<float> matte, const float2 share) -> float { return metal::is_null_texture(matte) ? NAN : metal::saturate(sampled_or(matte, share, float4(0.0F)).r); }
 
 inline auto decided(const float likeness, const float marking) -> float2 {
     const float certain = metal::isnan(marking) ? 0.0F : risen(certain_ramp, marking);
@@ -220,7 +218,7 @@ struct Sky_mode {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel, required_threads_per_threadgroup(sky_profile_threads, 1, 1)]] void sky_profile(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[kernel, required_threads_per_threadgroup(sky_profile_threads, 1, 1)]] void imaging_sky_profile(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> frame [[texture(1)]],
     metal::texture2d<float> matte [[texture(2)]],
     constant imaging_sky& settings [[buffer(0)]],
@@ -310,7 +308,7 @@ struct Sky_mode {
     });
 }
 
-[[kernel]] void sky_key(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[kernel]] void imaging_sky_key(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> frame [[texture(1)]],
     metal::texture2d<float, metal::access::read> profile [[texture(2)]],
     metal::texture2d<float> matte [[texture(3)]]) {
@@ -330,7 +328,7 @@ struct Sky_mode {
     output.write(!present(rgb) ? float4(0.0F, 0.0F, 0.0F, 1.0F) : first.known() ? keyed() : float4(decided(0.0F, marking), 0.0F, 1.0F), position);
 }
 
-[[kernel]] void sky_coarse(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> key [[texture(1)]]) {
+[[kernel]] void imaging_sky_coarse(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> key [[texture(1)]]) {
     constexpr uint widest = uint(sky_coarse_stride) + 2U;
     const uint2 position = grid_position();
     const Pixel_region region = coarse_bounds(int2(position), int2(texture_extent(key)), 1);
@@ -349,7 +347,7 @@ struct Sky_mode {
     output.write(float4(risen(coarse_ramp, safe_div(sums.z, area)) * safe_div(sums.y, sums.z), safe_div(sums.x, area), safe_div(sums.w, area), 1.0F), position);
 }
 
-[[kernel]] void sky_sweep(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[kernel]] void imaging_sky_sweep(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> mask [[texture(1)]],
     metal::texture2d<float, metal::access::read> reached [[texture(2)]],
     constant imaging_sky& sky [[buffer(0)]],
@@ -361,7 +359,7 @@ struct Sky_mode {
     const uint2 oriented = across ? position : position.yx;
     const uint length = across ? extent.x : extent.y;
     const float adjacent = metal::powr(sky.retention, 1.0F / float(metal::max(length - 1U, 1U)));
-    static_cast<void>(fold(Steps<sky_sweep_texels>(oriented.x == 0U ? length : 0U), 0.0F, [&](const uint step, const float carry) {
+    static_cast<void>(fold(Steps<grid_longest_side>(oriented.x == 0U ? length : 0U), 0.0F, [&](const uint step, const float carry) {
         const uint2 along(reverse ? length - 1U - step : step, oriented.y);
         const uint2 cell = across ? along : along.yx;
         const float4 likely = mask.read(cell);
@@ -373,7 +371,7 @@ struct Sky_mode {
     }));
 }
 
-[[kernel]] void sky_matte(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[kernel]] void imaging_sky_matte(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> frame [[texture(1)]],
     metal::texture2d<float, metal::access::read> key [[texture(2)]],
     metal::texture2d<float> reached [[texture(3)]]) {
@@ -466,15 +464,14 @@ struct Sky_mode {
         return (present(span) && present(offset) ? metal::mix(own.r, share, mixed) : own.r) * gate;
     };
     const bool solid = own.r == 0.0F || (own.r == 1.0F && connected >= connected_reach);
-    const auto matte = [&] { return float4(solid && !borders(clamped_window(key, center, own)) ? own.r : coverage(), rgb_to_oklab(color)); };
+    const auto matte = [&] { return float4(solid && !borders(clamped_window(key, center, own)) ? own.r : coverage(), color); };
     output.write(present(color) ? matte() : float4(0.0F, float3(NAN)), position);
 }
 
-[[kernel]] void sky_refine(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[kernel]] void imaging_sky_refine(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> frame [[texture(1)]],
     metal::texture2d<float, metal::access::read> matte [[texture(2)]]) {
-    constexpr float3 color_axes(1.0F, 6.0F, 6.0F);
-    constexpr float color_variance = 0.00045F;
+    constexpr float color_tolerance = 0.01F;
     const uint2 position = grid_position();
     const uint2 extent = texture_extent(matte);
     const uint2 size = texture_extent(frame);
@@ -485,18 +482,18 @@ struct Sky_mode {
         const int2 center = int2(metal::min(uint2(site), extent - 1U));
         const auto samples = clamped_window(matte, center, matte.read(uint2(center)));
         const float4 own = samples[4];
-        const auto bilateral = [&] {
-            const float3 lab = aligned ? own.gba : rgb_to_oklab(sky_color(pixel));
-            const float2 sums = fold(Steps<9U>(), float2(0.0F), [&](const uint tap, const float2 held) {
+        const auto fitted = [&] {
+            const guided::Moments sum = fold(Steps<9U>(), guided::Moments{}, [&](const uint tap, const guided::Moments held) {
                 const int2 at = center + int2(tap % 3U, tap / 3U) - 1;
                 const float4 value = samples[tap];
-                const float3 delta = value.gba - lab;
-                const float weight = metal::exp(-metal::dot(delta * delta, color_axes) / color_variance) / (1.0F + 0.5F * metal::distance_squared(site, float2(at) + 0.5F));
-                return metal::all(at >= 0 && at < int2(extent)) && present(value) ? held + weight * float2(value.r, 1.0F) : held;
+                const float weight = 1.0F / (1.0F + 0.5F * metal::distance_squared(site, float2(at) + 0.5F));
+                return metal::all(at >= 0 && at < int2(extent)) && present(value) ? held + guided::Moments::of(float4(value.r), value.gba, weight) : held;
             });
-            return sums.y > 0.0F ? metal::saturate(sums.x / sums.y) : own.r;
+            const float3 light = color_tolerance * sum.level.xyz / sum.level.w;
+            const float4 seen(aligned ? own.gba : sky_color(pixel), 1.0F);
+            return sum.level.w > 0.0F ? metal::saturate((sum.line(metal::length_squared(light) + 1e-12F) * seen).r) : own.r;
         };
-        return borders(samples) ? bilateral() : own.r;
+        return borders(samples) ? fitted() : own.r;
     };
     output.write(float4(float3(pixel.a > 0.0F && present(pixel) ? refined() : 0.0F), 1.0F), position);
 }

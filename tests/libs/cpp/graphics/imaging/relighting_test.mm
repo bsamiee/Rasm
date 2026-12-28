@@ -33,7 +33,7 @@ constexpr auto relighting = [](const Image& image, shading_camera_depth coding, 
         .view = {.camera = Surface{.image = image}.camera(), .depth = coding, .jitter = {}},
         .level = {.x = 1, .y = 1, .z = 1},
         .retained = retained,
-        .ambient = 1.0F,
+        .ambient = {.x = 1, .y = 1, .z = 1},
         .discontinuity = 0.5F,
         .shadow_bias = 0.01F,
         .roughness = 0.5F,
@@ -64,11 +64,17 @@ TEST_CASE("An old shadow leaves the picture before a new lamp is lit", "[gpu][de
         const auto depth = image.solid({10, 0, 0, 1}, side, side);
         const auto normals = image.solid({0, 0, 1, 0}, side, side);
         const Relighting_lamp lamp{.place = {.x = 0, .y = 0.3F, .z = 1}, .range = 0, .radiance = {.x = 1, .y = 1, .z = 1}};
-        const std::vector<test::metal::Buffer_binding> buffers{{.index = 0, .buffer = image.uniform(relighting(image, metered, 0.0F, 1U))}, {.index = 1, .buffer = image.uniform(lamp)}};
-        const auto relit = image.pass(
-            {.entry = "imaging_relight",
-                .buffers = buffers,
-                .textures = {{.index = 1, .texture = scene}, {.index = 2, .texture = depth}, {.index = 3, .texture = normals}, {.index = 5, .texture = light}}});
+        const auto relit_with = [&](const Relighting& settings) {
+            return image.pass(
+                {.entry = "imaging_relight",
+                    .buffers = {{.index = 0, .buffer = image.uniform(settings)}, {.index = 1, .buffer = image.uniform(lamp)}},
+                    .textures = {{.index = 1, .texture = scene}, {.index = 2, .texture = depth}, {.index = 3, .texture = normals}, {.index = 5, .texture = light}}});
+        };
+        auto dusk = relighting(image, metered, 0.0F, 0U);
+        dusk.ambient = {.x = 0.2F, .y = 0.25F, .z = 0.6F};
+        const std::array dim{paint[0] * dusk.ambient.x, paint[1] * dusk.ambient.y, paint[2] * dusk.ambient.z, 1.0F};
+        image.each_pixel(relit_with(dusk), [&](NSUInteger, NSUInteger, const auto& texel) { CHECK_THAT(texel, Catch::Matchers::RangeEquals(dim, test::Tolerance{.absolute = 1e-4})); });
+        const auto relit = relit_with(relighting(image, metered, 0.0F, 1U));
         const auto lit = relit.back();
         CHECK(lit[0] > paint[0]);
         image.each_pixel(relit, [&](NSUInteger x, NSUInteger y, const auto& texel) {

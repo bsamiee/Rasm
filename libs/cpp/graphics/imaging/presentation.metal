@@ -172,24 +172,11 @@ auto presented(const thread Sheet& sheet, const metal::texture2d<float> source, 
     return {coverage != 0U ? shaded() : float4(0.0F), coverage};
 }
 
-template <typename Source, typename Move>
-void moved_through(const metal::texture2d_array<float, metal::access::write> output, const Source source, const uint slice, const Move moved) {
-    moved(output, source, slice);
-}
-
-template <typename Source, typename Move>
-void moved_through(const metal::texture2d<float, metal::access::write> output, const Source source, const uint, const Move moved) {
-    moved(output, source);
-}
-
-template <typename Target, typename Source, typename Map>
+template <uint... Slice, typename Target, typename Source, typename Map>
 void transfer_pixel(const Target output, const Source source, const Map map) {
     const uint3 at = grid_index();
-    const auto moved = [&](const auto into, const auto from, const auto... slice) {
-        const bool covered = metal::all(at.xy < metal::min(texture_extent(into), texture_extent(from))) && (... && (slice < metal::min(into.get_array_size(), from.get_array_size())));
-        each(Steps<1U>(uint(covered)), [&](const uint) { into.write(map(from.read(at.xy, slice...), at.xy), at.xy, slice...); });
-    };
-    moved_through(output, source, at.z, moved);
+    const bool covered = metal::all(at.xy < metal::min(texture_extent(output), texture_extent(source))) && (... && (at[Slice] < metal::min(output.get_array_size(), source.get_array_size())));
+    each(Steps<1U>(uint(covered)), [&](const uint) { output.write(map(source.read(at.xy, at[Slice]...), at.xy), at.xy, at[Slice]...); });
 }
 
 }
@@ -198,19 +185,19 @@ void transfer_pixel(const Target output, const Source source, const Map map) {
 
 // --- [PRESENTATION]
 
-[[vertex]] Present_vertex present_vertex(const uint id [[vertex_id]]) {
+[[vertex]] Present_vertex imaging_present_vertex(const uint id [[vertex_id]]) {
     const float2 corner = float2((id << 1U) & 2U, id & 2U);
     const float4 clip(metal::fma(corner, float2(2.0F, -2.0F), float2(-1.0F, 1.0F)), 0.0F, 1.0F);
     return {clip, clip, corner};
 }
 
-[[vertex]] Present_vertex present_placed_vertex(constant float4& destination [[buffer(1)]], const uint id [[vertex_id]]) {
+[[vertex]] Present_vertex imaging_present_placed_vertex(constant float4& destination [[buffer(1)]], const uint id [[vertex_id]]) {
     const bool2 corner = slot_corner(quad_slot(id));
     const float4 clip(metal::select(destination.xy, destination.zw, corner), 0.0F, 1.0F);
     return {clip, clip, float2(corner)};
 }
 
-[[vertex]] Present_vertex present_projected_vertex(
+[[vertex]] Present_vertex imaging_present_projected_vertex(
     constant Present_projected_uniforms& uniforms [[buffer(0)]], metal::texture2d<float, metal::access::read> depth [[texture(0)]], const uint id [[vertex_id]]) {
     const bool conformed = uniforms.worn != 0U;
     const uint2 grid = conformed ? metal::max(uint2(uniforms.columns, uniforms.rows), 1U) : uint2(1U);
@@ -245,33 +232,33 @@ void transfer_pixel(const Target output, const Source source, const Map map) {
     return {clip, clip, corner(index)};
 }
 
-[[fragment]] Present_pixel present_fragment(const Present_sheet in [[stage_in]], const metal::texture2d<float> source [[texture(0)]], constant Present_uniforms& uniforms [[buffer(0)]]) {
+[[fragment]] Present_pixel imaging_present_fragment(const Present_sheet in [[stage_in]], const metal::texture2d<float> source [[texture(0)]], constant Present_uniforms& uniforms [[buffer(0)]]) {
     return presented(in, source, uniforms);
 }
 
-[[fragment]] Present_pixel present_sectioned_fragment(
+[[fragment]] Present_pixel imaging_present_sectioned_fragment(
     const Present_sectioned_sheet in [[stage_in]], const metal::texture2d<float> source [[texture(0)]], constant Present_uniforms& uniforms [[buffer(0)]], constant float4* planes [[buffer(1)]]) {
     return presented(in, source, uniforms, [&](const uint index) { return !sectioned(in.clip_position.interpolate_at_sample(index), planes, uniforms.sections); });
 }
 
 // --- [PIXEL_TRANSFER]
 
-template <typename Target, typename Source>
-[[kernel]] void present_copy(Target output [[texture(0)]], Source source [[texture(1)]]) {
-    transfer_pixel(output, source, [](const float4 pixel, const uint2) { return pixel; });
+template <typename Target, typename Source, uint... Slice>
+[[kernel]] void imaging_present_copy(Target output [[texture(0)]], Source source [[texture(1)]]) {
+    transfer_pixel<Slice...>(output, source, [](const float4 pixel, const uint2) { return pixel; });
 }
 
-INSTANTIATE("present_copy", kernel, present_copy, metal::texture2d<float, metal::access::write>, metal::texture2d<float, metal::access::read>);
-INSTANTIATE("present_copy_array", kernel, present_copy, metal::texture2d_array<float, metal::access::write>, metal::texture2d_array<float, metal::access::read>);
+INSTANTIATE("imaging_present_copy", kernel, imaging_present_copy, metal::texture2d<float, metal::access::write>, metal::texture2d<float, metal::access::read>);
+INSTANTIATE("imaging_present_copy_array", kernel, imaging_present_copy, metal::texture2d_array<float, metal::access::write>, metal::texture2d_array<float, metal::access::read>, 2U);
 
-template <typename Target, typename Source>
-[[kernel]] void present_convert(Target output [[texture(0)]], Source source [[texture(1)]], constant Present_color& color [[buffer(0)]]) {
-    transfer_pixel(output, source, [&](const float4 pixel, const uint2 at) { return converted(pixel, color, at); });
+template <typename Target, typename Source, uint... Slice>
+[[kernel]] void imaging_present_convert(Target output [[texture(0)]], Source source [[texture(1)]], constant Present_color& color [[buffer(0)]]) {
+    transfer_pixel<Slice...>(output, source, [&](const float4 pixel, const uint2 at) { return converted(pixel, color, at); });
 }
 
-INSTANTIATE("present_convert", kernel, present_convert, metal::texture2d<float, metal::access::write>, metal::texture2d<float, metal::access::read>);
-INSTANTIATE("present_convert_array", kernel, present_convert, metal::texture2d_array<float, metal::access::write>, metal::texture2d_array<float, metal::access::read>);
+INSTANTIATE("imaging_present_convert", kernel, imaging_present_convert, metal::texture2d<float, metal::access::write>, metal::texture2d<float, metal::access::read>);
+INSTANTIATE("imaging_present_convert_array", kernel, imaging_present_convert, metal::texture2d_array<float, metal::access::write>, metal::texture2d_array<float, metal::access::read>, 2U);
 
-[[stitchable]] auto pixel_conversion(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 {
+[[stitchable]] auto imaging_present_step(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 {
     return converted(color, parameters_of<Present_color>(step), position);
 }

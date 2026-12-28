@@ -41,16 +41,19 @@ internal import simd
 
     private func lanes(_ value: SIMD3<Float>) -> packed_float3 { .init(channels == .rgb ? value : SIMD3(repeating: value.x)) }
 
+    private func record(in gamut: Gamut = .sRGB, applied weight: Float? = nil) -> imaging_gain_map {
+        imaging_gain_map(
+            least: lanes(minimumLogGain), greatest: lanes(maximumLogGain), gamma: lanes(gamma), standard_offset: lanes(standardOffset), alternate_offset: lanes(hdrOffset),
+            luminance: .init(channels == .rgb ? .zero : gamut.luminanceWeights), weight: weight ?? 0, applied: weight == nil ? 0 : 1)
+    }
+
     private func weight(on display: Float) -> Float {
         let (low, high) = (log2(headroom.lowerBound), log2(headroom.upperBound))
         return simd_clamp((log2(max(display, headroom.lowerBound)) - low) / (high - low), 0, 1)
     }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
-        let gain = Gain_decode(
-            minimum: lanes(minimumLogGain), maximum: lanes(maximumLogGain), gamma: lanes(gamma), standard_offset: lanes(standardOffset), alternate_offset: lanes(hdrOffset),
-            weight: weight(on: frame.context.headroom), channels: channels == .rgb ? 3 : 1)
-        return fault == nil ? EffectDraw(gain, picture: .image(image)) : .unchanged
+        fault == nil ? EffectDraw(record(applied: weight(on: frame.context.headroom)), picture: .image(image)) : .unchanged
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
@@ -60,11 +63,7 @@ internal import simd
 
     public func encodeGain(standard: any MTLTexture, hdr: any MTLTexture, in gamut: Gamut = .sRGB, to gain: any MTLTexture, into graph: inout PassGraph) throws(RenderingError) {
         try refuseFault()
-        try gain.requireExtent(of: [standard, hdr])
-        let map = Gain_encode(
-            minimum: lanes(minimumLogGain), maximum: lanes(maximumLogGain), gamma: lanes(gamma), standard_offset: lanes(standardOffset), alternate_offset: lanes(hdrOffset),
-            luminance: .init(channels == .rgb ? .zero : gamut.luminanceWeights))
-        try graph.encode(map.passes(standard: standard, alternate: hdr, into: gain))
+        try graph.encode(record(in: gamut).passes(standard: standard, other: hdr, into: gain))
     }
 
     private func refuseFault() throws(RenderingError) {

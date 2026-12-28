@@ -180,7 +180,7 @@ auto softened(Plan& plan, Resource layer, shading_color_encoding encoding) -> Re
         const Present_color color{
             .source = {.encoding = encoding, .alpha = metal_pixel_alpha_premultiplied}, .destination = {.encoding = linear, .alpha = metal_pixel_alpha_premultiplied}, .source_peak = 1.0F
         };
-        return plan.run({.function = "present_convert"}, light, {.resources = {layer}, .records = {Record{color}}});
+        return plan.run({.function = "imaging_present_convert"}, light, {.resources = {layer}, .records = {Record{color}}});
     };
     return imaging::downsampled(plan, encoding.transfer == shading_color_transfer_linear ? layer : decoded(), light, imaging::most_levels(light));
 }
