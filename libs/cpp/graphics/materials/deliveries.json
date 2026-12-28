@@ -51,7 +51,6 @@
             "specular_ior": "ior",
             "transmission_weight": "transmission",
             "transmission_depth": "attenuation_distance",
-            "transmission_dispersion_abbe_number": "dispersion",
             "fuzz_color": "sheen_color",
             "coat_weight": "clearcoat",
             "coat_roughness": "clearcoat_roughness",

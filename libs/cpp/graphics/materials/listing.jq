@@ -2,7 +2,7 @@ include "declarations";
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-def claimed: ["chains", "deliveries", "file_names", "packed_letters", "profiles", "weights"];
+def claimed: ["chains", "deliveries", "file_names", "models", "packed_letters", "profiles", "weights"];
 
 def role($name; $enumerations): .role // (if any($enumerations.field_kind.cases[]?; .notes.record[0] == $name) then [{symbol: "material_role_field"}, {value: 1}] else null end);
 
@@ -55,5 +55,5 @@ def chains($book): ([$book.claims.chains[]?.value] | add) as $laid
     )) catch {refused: located($book; "chains.\($name)")}]
     | accepted($book.own; .[].refused | values) | map(select(.refused == null)) | from_entries;
 
-def extended($book): (if $book.enumerations.material_property == null then {} else {state: "const material_texel unformed = material_texel_unformed();", channels: channels($book), colors: colors($book), deliveries: deliveries($book), weights: weights($book)} + pictures($book) end)
+def extended($book): (if $book.enumerations.material_property == null then {} else {state: "const material_texel unformed = material_texel_unformed();", channels: channels($book), colors: colors($book), deliveries: deliveries($book), weights: weights($book), models: ($book.claims.models[0].value // {})} + pictures($book) end)
     + {chains: chains($book)} + interface($book; ["material_"]; ["texture_memory"]; ["material_role", "material_transform", "parameter_scalar", "parameter_unit"]);
