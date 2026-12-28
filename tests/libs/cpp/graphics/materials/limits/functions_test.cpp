@@ -273,7 +273,7 @@ TEST_CASE("a fold draws the sheet in by the length its slopes take up", "[foldin
     constexpr std::array fold{functions::Crease{.from = {0.0F, 0.0F}, .to = {0.0F, 1.0F}, .angle = 0.4F}};
     const auto at = [&](const float across) { return functions::folded(fold, 0.01F, {across, 0.3F}, texel); };
     const auto taken = std::ranges::fold_left(std::views::iota(-10000, 10000), 0.0, [&](const double sum, const int step) {
-        const double slope = at((static_cast<float>(step) + 0.5F) * texel).slope[0];
+        const auto slope = static_cast<double>(at((static_cast<float>(step) + 0.5F) * texel).slope[0]);
         return sum + 0.5 * slope * slope * static_cast<double>(texel);
     });
     CHECK_THAT(taken, Catch::Matchers::WithinRel(2.0e-4, 0.02));
