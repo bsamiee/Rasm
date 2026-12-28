@@ -144,7 +144,7 @@ typedef struct viewport_drawing {
 typedef enum __attribute__((enum_extensibility(closed))) viewport_drawing_role : uint32_t {
     viewport_drawing_role_bodies MEANING(
         "One viewport_body for each body. The buffers their addresses name are reached by the operation. The surfaces bound before it hide lines, and without any every line is "
-        "in view. With identities a cut is drawn only where it borders its own solid, and once where two solids touch") = viewport_surface_roles,
+        "in view. With identities a cut is left out where another solid covers its own, and drawn once where two solids touch") = viewport_surface_roles,
     viewport_drawing_role_topologies MEANING("One viewport_topology for each body, in the same order. Their buffers are reached too"),
     viewport_drawing_role_segments MEANING("viewport_segment rows, those of one chain in its order"),
     viewport_drawing_role_joints MEANING(
