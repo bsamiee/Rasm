@@ -202,12 +202,13 @@ auto fits(id<MTLResource> _Nullable resource, std::size_t offset, const scheduli
 }
 
 auto part_of(id<MTLTexture> _Nullable whole, const scheduling_argument& argument) -> std::expected<id<MTLTexture> _Nullable, Failure> {
-    const auto selected = [&] {
-        return valid({{.holds = argument.plane == 0U || whole.textureType == MTLTextureType2DArray, .reason = "one slice of a volume cannot be bound by itself"},
-                         {.holds = argument.level <= whole.mipmapLevelCount && argument.plane <= whole.arrayLength, .reason = "a pass binds a level or a plane its texture lacks"}})
-            .and_then([&] { return required<id<MTLTexture>>(view_of(whole, argument.level, argument.plane), "no view of a texture"); });
+    const auto selected = [&](id<MTLTexture> held) {
+        return valid({{.holds = argument.plane == 0U || held.textureType == MTLTextureType2DArray, .reason = "one slice of a volume cannot be bound by itself"},
+                         {.holds = argument.level <= held.mipmapLevelCount && argument.plane <= held.arrayLength, .reason = "a pass binds a level or a plane its texture lacks"}})
+            .and_then([&] { return required<id<MTLTexture>>(view_of(held, argument.level, argument.plane), "no view of a texture"); });
     };
-    return whole == nil || (argument.level == 0U && argument.plane == 0U) ? std::expected<id<MTLTexture> _Nullable, Failure>{whole} : selected();
+    const auto parted = argument.level != 0U || argument.plane != 0U ? filled(whole) : std::nullopt;
+    return parted.transform(selected).value_or(std::expected<id<MTLTexture> _Nullable, Failure>{whole});
 }
 
 auto place_of(const Section& section, std::uint32_t place) -> Placed { return place != 0U ? section.placed[place - 1U] : Placed{}; }
