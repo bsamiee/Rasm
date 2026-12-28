@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Drawing;
 using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Documents;
@@ -81,6 +82,13 @@ public sealed record PrintResolution(double PerInch, UnitSystem Unit) {
                 => Some((UnitsNet.Length.FromInches(pixels.Width / PerInch), UnitsNet.Length.FromInches(pixels.Height / PerInch))),
             _ => None,
         };
+
+    [Description("Pixels that cover a paper of this size")]
+    public Size Pixels((UnitsNet.Length Width, UnitsNet.Length Height) paper) {
+        return new(Dots(paper.Width), Dots(paper.Height));
+
+        int Dots(UnitsNet.Length side) => int.CreateChecked(double.Round(side.Inches.ToDouble() * PerInch, MidpointRounding.AwayFromZero));
+    }
 }
 
 public closed record RenderSize {

@@ -144,13 +144,6 @@ internal sealed class PictureCache : IDisposable {
     private Option<PictureDifference> Found(EffectChain stack, Guid effect, Guid source, long revision)
         => _reaches.TryGet((source, revision, stack, effect), out PictureDifference? found) ? Some(found) : None;
 
-    public void InvalidateSource(Guid sourceId) {
-        Drop(_pictures, key => key.SourceId == sourceId);
-        Drop(_kept, key => key.Entry == sourceId);
-        Drop(_prints, key => key.Entry == sourceId);
-        toSeq(_reaches.Keys).Filter(key => key.Source == sourceId).Strict().Iter(key => ignore(_reaches.TryRemove(key)));
-    }
-
     private static void Drop<TKey, T>(IScopedAsyncCache<TKey, T> cache, Func<TKey, bool> stale) where TKey : notnull where T : class, IDisposable
         => toSeq(cache.Keys).Filter(stale).Strict().Iter(key => ignore(cache.TryRemove(key)));
 
