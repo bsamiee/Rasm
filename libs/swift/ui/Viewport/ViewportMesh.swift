@@ -15,24 +15,6 @@ public import ViewportLayout
     public let buffers: [any MTLBuffer]
 }
 
-// --- [PRESETS] -------------------------------------------------------------------------
-
-extension viewport_layers {
-    public static let xray = Self(
-        tint: .one, facing: 0.1, rim: 2, focus: 0, focused: .max, others: 0.25, hidden: 0, fade: .infinity, bias: 0.001, stain: .infinity, ordered: 0, falloff: 0, rest: 1, colors: 0)
-    public static let glass = xray.with { glass in (glass.facing, glass.rim, glass.stain, glass.ordered) = (0.4, 3, 1, viewport_most_layers) }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension viewport_body {
-    init(positions address: UInt64, at place: SIMD3<Float> = .zero) {
-        self.init()
-        (positions, origin) = (address, packed_float3(place))
-        (x, y, z) = (packed_float3(x: 1, y: 0, z: 0), packed_float3(x: 0, y: 1, z: 0), packed_float3(x: 0, y: 0, z: 1))
-    }
-}
-
 extension ViewportMesh {
     public init(
         positions: [SIMD3<Float>], triangles: [UInt32], normals: [SIMD3<Float>] = [], colors: [SIMD4<Float>] = [], parts: [UInt32] = [], from origin: SIMD3<Double> = .zero, on device: any MTLDevice
@@ -53,25 +35,27 @@ extension ViewportMesh {
         (body.fill, body.by_vertex) = (.solid, [.normals, .colors])
         self.init(body, triangles: triangles.count / 3, origin: origin, buffers: columns.compactMap(\.self))
     }
+}
 
-    fileprivate func placed(from place: SIMD3<Double>) -> viewport_body {
-        var body = body
-        body.origin = packed_float3(body.origin.vector + SIMD3<Float>(origin - place))
-        return body
-    }
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-    fileprivate var cap: viewport_batch_flags {
-        switch body.fill {
-        case .none: []
-        case .solid: .solids
-        case .enclosed, .below: .curves
-        }
+extension viewport_layers {
+    public static let xray = Self(
+        tint: .one, facing: 0.1, rim: 2, focus: 0, focused: .max, others: 0.25, hidden: 0, fade: .infinity, bias: 0.001, stain: .infinity, ordered: 0, falloff: 0, rest: 1, colors: 0)
+    public static let glass = xray.with { glass in (glass.facing, glass.rim, glass.stain, glass.ordered) = (0.4, 3, 1, viewport_most_layers) }
+}
+
+extension viewport_body {
+    init(positions address: UInt64, at place: SIMD3<Float> = .zero) {
+        self.init()
+        (positions, origin) = (address, packed_float3(place))
+        (x, y, z) = (packed_float3(x: 1, y: 0, z: 0), packed_float3(x: 0, y: 1, z: 0), packed_float3(x: 0, y: 0, z: 1))
     }
 }
 
 extension ViewportSurfaces {
     public init(
-        of meshes: [ViewportMesh], cut section: ViewportSection = ViewportSection(), showing faces: viewport_batch_flags = .faces, from camera: Camera, width: Int, height: Int, pixel: Float = 1,
+        of meshes: [ViewportMesh], cut section: ViewportSection = ViewportSection(), showing work: viewport_batch_flags = .all, from camera: Camera, width: Int, height: Int, pixel: Float = 1,
         keepsPositions: Bool = false, graph: inout PassGraph
     ) throws(RenderingError) {
         let isColored = meshes.contains { mesh in mesh.body.colors != 0 }
@@ -85,7 +69,7 @@ extension ViewportSurfaces {
         let points: Points = keepsPositions ? .positions(planes[2]) : .depths(planes[2])
         self.init(points: points, normals: planes[0], identities: planes[1], color: isColored ? planes[3] : nil, camera: camera, pixel: pixel, cuts: section.planes)
         let results = Dictionary(uniqueKeysWithValues: zip(formats, planes).map { row, plane in (row.0, Pass.Plan.Resource.texture(plane)) })
-        try graph.encode(Self.plan(of: meshes, cut: section, showing: faces, seen: camera.view(width: width, height: height), from: camera.origin, writing: results))
+        try graph.encode(Self.plan(of: meshes, cut: section, showing: work, seen: camera.view(width: width, height: height), from: camera.origin, writing: results))
     }
 
     public func layered(
@@ -100,13 +84,25 @@ extension ViewportSurfaces {
     }
 
     private static func plan(
-        of meshes: [ViewportMesh], cut section: ViewportSection, showing faces: viewport_batch_flags, seen view: shading_camera_view, from origin: SIMD3<Double>, as layers: [viewport_layers] = [],
+        of meshes: [ViewportMesh], cut section: ViewportSection, showing work: viewport_batch_flags, seen view: shading_camera_view, from origin: SIMD3<Double>, as layers: [viewport_layers] = [],
         reading: [SurfaceRole: Pass.Plan.Resource?] = [:], writing: [SurfaceRole: Pass.Plan.Resource]
     ) throws(RenderingError) -> Pass.Plan {
         let record = try section.record(seen: view, from: origin)
-        let batches = meshes.enumerated().map { index, mesh in viewport_batch(first: UInt32(index), count: 1, triangles: UInt32(mesh.triangles), work: mesh.cap.union(faces)) }
+        let batches = meshes.enumerated().map { index, mesh in
+            let available: viewport_batch_flags = switch mesh.body.fill {
+            case .none: .faces
+            case .solid: [.faces, .solids]
+            case .enclosed, .below: [.faces, .curves]
+            }
+            return viewport_batch(first: UInt32(index), count: 1, triangles: UInt32(mesh.triangles), work: available.intersection(work))
+        }
         let reached = meshes.flatMap(\.buffers).map { buffer in PassResourceUsage(resource: buffer, access: .read(stages: [.vertex, .fragment])) }
-        let bodies: [SurfaceRole: Pass.Plan.Resource?] = [SurfaceRole(viewport_model_role.bodies): .array(meshes.map { mesh in mesh.placed(from: origin) }, accesses: reached)]
+        let placed = meshes.map { mesh in
+            var body = mesh.body
+            body.origin = packed_float3(body.origin.vector + SIMD3<Float>(mesh.origin - origin))
+            return body
+        }
+        let bodies: [SurfaceRole: Pass.Plan.Resource?] = [SurfaceRole(viewport_model_role.bodies): .array(placed, accesses: reached)]
         return Pass.Plan(size: SIMD2(Int(view.camera.lens.width), Int(view.camera.lens.height)), reading: reading.merging(bodies) { _, bodies in bodies }, writing: writing, library: library) {
             request, storage, size, refusal in
             batches.withUnsafeBufferPointer { batches in

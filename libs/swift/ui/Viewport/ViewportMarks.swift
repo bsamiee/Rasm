@@ -6,7 +6,9 @@ public import ShadingLayout
 public import SwiftUI
 public import ViewportLayout
 
-// --- [ROWS] ----------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [ROWS]
 
 extension viewport_mark {
     public init(_ family: shading_hatch_family, ink: SIMD4<Float>, on material: UInt32 = viewport_every_surface, cut plane: UInt32 = viewport_every_surface) {
@@ -41,7 +43,7 @@ extension viewport_marks {
     public static let capped = drawn.with { marks in (marks.paper, marks.outline, marks.outline_width) = (.cut, SIMD4(0.1, 0.1, 0.12, 1), 2) }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [SURFACES]
 
 extension ViewportSurfaces {
     public func marked(
@@ -81,10 +83,10 @@ extension ViewportSurfaces {
         _ meshes: [ViewportMesh], cut section: ViewportSection, in rows: [viewport_mark] = viewport_mark.hatch(angle: .radians(.pi / 4)), as marks: viewport_marks = .capped, behind scene: Points? = nil,
         within tolerance: Float = 0.002, from camera: Camera, pixel: Float = 1, into ink: any MTLTexture, graph: inout PassGraph
     ) throws(RenderingError) -> [Pass] {
-        func surfaces(showing faces: viewport_batch_flags, keepsPositions: Bool = false) throws(RenderingError) -> Self {
-            try Self(of: meshes, cut: section, showing: faces, from: camera, width: ink.width, height: ink.height, pixel: pixel, keepsPositions: keepsPositions, graph: &graph)
+        func surfaces(showing work: viewport_batch_flags, keepsPositions: Bool = false) throws(RenderingError) -> Self {
+            try Self(of: meshes, cut: section, showing: work, from: camera, width: ink.width, height: ink.height, pixel: pixel, keepsPositions: keepsPositions, graph: &graph)
         }
-        let caps = try surfaces(showing: [])
+        let caps = try surfaces(showing: [.solids, .curves])
         let left: Points? = try section.isNotched ? surfaces(showing: .faces, keepsPositions: scene.map(\.areDepths) ?? false).points : nil
         let scenes = [scene, left].compactMap(\.self)
         switch scenes.first {
