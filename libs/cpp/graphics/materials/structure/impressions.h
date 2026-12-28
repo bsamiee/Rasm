@@ -344,7 +344,7 @@ inline auto material_tread::cut(const Dual<2> along, const Dual<2> across) const
     const auto barred = [&]() -> Gap {
         constexpr float steepest = 0.95F;
         const float2 middle = bearing(lean);
-        const auto half = [&](const float side) {
+        const auto profile_at = [&](const float side) {
             const Dual<2> outward = across * side;
             const Dual<2> sine = min(outward * sweep + middle.y, steepest);
             const Dual<2> cosine = sqrt(1.0F - squared(sine));
@@ -353,7 +353,7 @@ inline auto material_tread::cut(const Dual<2> along, const Dual<2> across) const
             const float begins = inset > 0.0F && (int(number) & 1) != 0 ? inset : -metal::max(overlap, draft);
             return min((0.5F * land - abs(trailing - number)) * pitch * cosine, outward - begins);
         };
-        return {max(half(1.0F), half(-1.0F)), 1.0F - land};
+        return {max(profile_at(1.0F), profile_at(-1.0F)), 1.0F - land};
     };
     const Gap lengthwise = spacing > 0.0F ? grooved() : Gap{};
     const Gap crosswise = pitch > 0.0F ? barred() : Gap{};
