@@ -21,7 +21,7 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/fields/lowering.h"
-#include "graphics/simulation/domain.h"
+#include "graphics/simulation/domain.hpp"
 #include "graphics/simulation/followed_rows.h"
 #include "graphics/simulation/followed_rows.hpp"
 #include "graphics/simulation/potentials/poisson.hpp"
@@ -173,12 +173,10 @@ auto refused(const field_lowered& lowered) -> scheduling_refusal {
 
 auto divides(const simulation_fluid_step& step) -> std::expected<void, scheduling_refusal> {
     const simulation_domain counted{.size = {static_cast<float>(step.cells[0]), static_cast<float>(step.cells[1]), static_cast<float>(step.cells[2])}};
-    std::array<std::uint32_t, 3> fitted{};
-    simulation_domain_cells_read(&counted, 1.0F, fitted.data());
     const auto longest = std::ranges::max(step.cells);
-    return each_row(std::views::zip(step.cells, fitted), [](const auto& axis, std::uint32_t row) static {
+    return each_row(std::views::zip(step.cells, resolved(counted, 1.0F)), [](const auto& axis, std::uint32_t row) static {
         const auto& [count, fit] = axis;
-        return within("cells", count, fit, std::min(fit, std::uint32_t{simulation_most_side}), row);
+        return within("cells", count, fit, fit, row);
     }).and_then([&] {
         return every(within("refinement", step.refinement, 1U, std::min(std::uint32_t{simulation_most_refinement}, std::uint32_t{simulation_most_side} / longest)),
             within("steps", step.steps, 1U, +simulation_most_steps),
@@ -187,19 +185,6 @@ auto divides(const simulation_fluid_step& step) -> std::expected<void, schedulin
             within("air", step.air, 0.0, greatest_finite),
             within("time", step.time, 0.0, greatest_finite),
             within("interval", step.interval, 0.0, greatest_finite));
-    });
-}
-
-auto bounded(const simulation_domain& domain) -> std::expected<void, scheduling_refusal> {
-    return each_row(std::array{domain.size.x, domain.size.y, domain.size.z}, [](float size, std::uint32_t row) static {
-        return within("domain.size", size, least_normal, greatest_finite, row);
-    }).and_then([&] {
-        return each_row(std::views::zip(domain.lower, domain.upper), [](const auto& ends, std::uint32_t row) static {
-            const auto& [lower, upper] = ends;
-            const bool joined = upper == simulation_side_periodic;
-            return every(within("domain.upper", upper, +simulation_side_closed, +simulation_side_periodic, row),
-                within("domain.lower", lower, joined ? +simulation_side_periodic : +simulation_side_closed, joined ? +simulation_side_periodic : +simulation_side_open, row));
-        });
     });
 }
 
@@ -233,7 +218,7 @@ auto supplied(const simulation_fluid_scene& scene) -> std::expected<void, schedu
 }
 
 auto checked(const simulation_fluid_step& step) -> std::expected<void, scheduling_refusal> {
-    return bounded(step.domain).and_then([&] { return divides(step); }).and_then([&] { return supplied(*step.scene); }).and_then([&] {
+    return bounded(step.domain, step.cells).and_then([&] { return divides(step); }).and_then([&] { return supplied(*step.scene); }).and_then([&] {
         const auto line = longest_line(step.domain, std::to_array(step.cells));
         const bool direct = !walls_off(*step.scene) && line > 0U && line <= pressure_longest_line;
         return within("even", step.even, 0U, direct ? 1U : 0U);

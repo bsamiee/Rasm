@@ -25,7 +25,7 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/fields/lowering.h"
-#include "graphics/simulation/domain.h"
+#include "graphics/simulation/domain.hpp"
 #include "graphics/simulation/followed_rows.h"
 #include "graphics/simulation/followed_rows.hpp"
 #include "neighbors.h"
@@ -351,7 +351,7 @@ auto pictures_of(const Lowered& made) -> std::vector<field_picture_slot> {
 
 auto planned(const simulation_particle_step& step, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto& design = *step.design;
-    return within("capacity", step.capacity, 1.0, 0x1p26)
+    return every(bounded(step.domain), within("capacity", step.capacity, 1.0, 0x1p26))
         .and_then([&] { return lowered(step); })
         .and_then([&](Lowered made) {
             return within("sources", static_cast<double>(made.batches.size()), 0.0, simulation_particle_batch_limit)
