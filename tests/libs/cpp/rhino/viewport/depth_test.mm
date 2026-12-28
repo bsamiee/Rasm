@@ -17,8 +17,8 @@
 #include <span>
 #include <thread>
 
-#include "rhino/top_view.hpp"
 #include "rhino/viewport/depth.h"
+#include "rhino_host/top_view.hpp"
 
 namespace {
 

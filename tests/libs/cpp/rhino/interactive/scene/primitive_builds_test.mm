@@ -11,14 +11,14 @@
 #include <span>
 #include <utility>
 
-#include "catch2/string_makers.hpp"
-#include "rhino/evaluated_list.hpp"
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/lettering.hpp"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/registrations.hpp"
+#include "rhino_host/evaluated_list.hpp"
+#include "testing/string_makers.hpp"
 
 namespace rhino::interactive::scene {
 

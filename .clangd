@@ -10,7 +10,7 @@ Diagnostics:
             - '/(sys/_types/)?_[^/]+\.h'
             - '/System/Library/Frameworks/[^/]+\.framework/(Versions/[^/]+/)?Frameworks/[^/]+\.framework/(Versions/[^/]+/)?Headers/[^/]+\.h'
             - rhino-sdk-cpp-[^/]+/.+\.h
-            - '/catch2/string_makers\.hpp'
+            - '/testing/string_makers\.hpp'
 Index: { StandardLibrary: false }
 
 # --- [COMPILATION_DATABASES] ------------------------------------------------------------

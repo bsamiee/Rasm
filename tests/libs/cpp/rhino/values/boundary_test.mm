@@ -11,11 +11,11 @@
 #include <stdexcept>
 #include <variant>
 
-#include "catch2/string_makers.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
+#include "testing/string_makers.hpp"
 
 namespace rhino::values {
 

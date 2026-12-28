@@ -5,10 +5,10 @@
 #include <cstdint>
 #include <memory>
 
-#include "rhino/headless_document.hpp"
 #include "rhino/interactive/gestures/inputs.h"
-#include "rhino/library_session.hpp"
 #include "rhino/values/errors.h"
+#include "rhino_host/headless_document.hpp"
+#include "rhino_host/library_session.hpp"
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

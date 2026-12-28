@@ -17,8 +17,8 @@
 #include <tuple>
 #include <utility>
 
-#include "catch2/tolerance.hpp"
 #include "metal/image.hpp"
+#include "testing/tolerance.hpp"
 
 extern "C" {
 #include "graphics/imaging/color/transfers.h"

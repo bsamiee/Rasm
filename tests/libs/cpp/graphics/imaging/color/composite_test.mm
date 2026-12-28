@@ -18,8 +18,8 @@
 #include <utility>
 #include <vector>
 
-#include "catch2/tolerance.hpp"
 #include "metal/image.hpp"
+#include "testing/tolerance.hpp"
 
 extern "C" {
 #include "graphics/imaging/color/composite.h"

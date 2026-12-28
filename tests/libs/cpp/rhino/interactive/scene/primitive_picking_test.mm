@@ -12,12 +12,12 @@
 #include <span>
 #include <vector>
 
-#include "catch2/string_makers.hpp"
-#include "rhino/evaluated_list.hpp"
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/model.hpp"
-#include "rhino/top_view.hpp"
+#include "rhino_host/evaluated_list.hpp"
+#include "rhino_host/top_view.hpp"
+#include "testing/string_makers.hpp"
 
 namespace rhino::interactive::scene {
 

@@ -19,9 +19,9 @@
 
 #include "bench/oracle.hpp"
 #include "bench/runner.hpp"
-#include "rhino/runtime.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/viewport/depth.h"
+#include "rhino_host/runtime.hpp"
 
 namespace bench {
 

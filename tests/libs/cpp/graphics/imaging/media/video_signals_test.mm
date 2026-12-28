@@ -9,9 +9,9 @@
 #include <utility>
 #include <vector>
 
-#include "catch2/tolerance.hpp"
 #include "metal/image.hpp"
 #include "relief/passes.hpp"
+#include "testing/tolerance.hpp"
 
 extern "C" {
 #include "graphics/imaging/media/video_signals.h"

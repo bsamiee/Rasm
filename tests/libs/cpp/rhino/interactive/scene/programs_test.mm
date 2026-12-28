@@ -7,9 +7,9 @@
 #include <ranges>
 #include <vector>
 
-#include "catch2/corpus.hpp"
-#include "catch2/string_makers.hpp"
 #include "lists_fuzzer.hpp"
+#include "testing/corpus.hpp"
+#include "testing/string_makers.hpp"
 
 namespace rhino::interactive::scene {
 

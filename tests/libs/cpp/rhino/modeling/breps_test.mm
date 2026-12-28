@@ -11,9 +11,9 @@
 #include <ranges>
 #include <vector>
 
-#include "catch2/string_makers.hpp"
 #include "geometry.hpp"
 #include "rhino/modeling/breps.h"
+#include "testing/string_makers.hpp"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

@@ -65,7 +65,7 @@ add_subdirectory(libs/cpp/graphics/imaging)
 add_subdirectory(libs/cpp/graphics/viewport)
 
 if(BUILD_TESTING)
-    add_subdirectory(tests/support/cpp/catch2)
+    add_subdirectory(tests/support/cpp/testing)
     add_subdirectory(tests/support/cpp/bench)
     add_subdirectory(tests/support/cpp/msl)
     add_subdirectory(tests/libs/cpp/data/handles)
@@ -106,7 +106,7 @@ if(APPLE AND NOT CMAKE_OSX_ARCHITECTURES)
         add_subdirectory(tests/support/cpp/metal)
         add_subdirectory(tests/support/cpp/materials)
         add_subdirectory(tests/support/cpp/background)
-        add_subdirectory(tests/support/cpp/rhino)
+        add_subdirectory(tests/support/cpp/rhino_host)
 
         # --- [SUITES]
 

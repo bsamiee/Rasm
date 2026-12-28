@@ -13,9 +13,9 @@
 #include <utility>
 #include <vector>
 
-#include "catch2/deadline.hpp"
 #include "limits.hpp"
 #include "subject.hpp"
+#include "testing/deadline.hpp"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

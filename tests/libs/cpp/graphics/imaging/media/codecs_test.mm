@@ -5,8 +5,8 @@
 #include <algorithm>
 #include <array>
 
-#include "catch2/tolerance.hpp"
 #include "metal/image.hpp"
+#include "testing/tolerance.hpp"
 
 extern "C" {
 #include "graphics/imaging/media/codecs.h"

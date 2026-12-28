@@ -7,8 +7,8 @@
 #include <cmath>
 #include <cstddef>
 
-#include "catch2/tolerance.hpp"
 #include "metal/image.hpp"
+#include "testing/tolerance.hpp"
 
 extern "C" {
 #include "graphics/imaging/lens/bloom.h"
