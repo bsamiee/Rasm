@@ -51,7 +51,8 @@ auto request(std::span<const float> levels, float period) -> vector_contours {
         .period = period,
         .smoothness = 0,
         .curve_capacity = room,
-        .path_capacity = room
+        .path_capacity = room,
+        .least_loop = 0
     };
 }
 
@@ -183,6 +184,8 @@ TEST_CASE("Contours of a cone close into one smooth ring per level, in the room 
         stated.path_capacity = levels.size();
         const auto lines = traced(stage, stated, {cone});
         REQUIRE(lines.contours.size() == levels.size());
+        stated.least_loop = 60;
+        CHECK(stage.items<vector_contour_counts>(vector_contours_plan, stated, vector_contours_role_counts, 1U, {cone}).front().path_count == 2U);
         std::ranges::for_each(std::views::zip(lines.contours, lines.levels), [&](const auto& row) {
             const auto& [contour, level] = row;
             const auto ring = lines.of(contour);

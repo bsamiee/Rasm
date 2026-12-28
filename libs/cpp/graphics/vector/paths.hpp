@@ -1,17 +1,17 @@
 #pragma once
 
-#include <simd/types.h>
-
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <numbers>
+#include <numeric>
 #include <span>
 #include <vector>
 
 #include "graphics/shading/random/hash.h"
+#include "graphics/shading/vectors.h"
 #include "paths.h"
 
 #pragma clang assume_nonnull begin
@@ -58,6 +58,39 @@ struct Path_record {
     }
 };
 
+struct Cubic {
+    std::array<simd_double2, 4> controls;
+    double weight{1};
+
+    static auto of(const vector_curve& curve) -> Cubic {
+        const auto wide = [](packed_float2 point) static { return simd_double(simd_float2(point)); };
+        return {.controls = {wide(curve.start), wide(curve.start_control), wide(curve.end_control), wide(curve.end)}, .weight = double{curve.weight}};
+    }
+
+    auto at(double t) const -> simd_double2 {
+        const auto s = 1 - t;
+        const std::array shares{s * s * s, 3 * weight * s * s * t, 3 * weight * s * t * t, t * t * t};
+        return (shares[0] * controls[0] + shares[1] * controls[1] + shares[2] * controls[2] + shares[3] * controls[3]) / (shares[0] + shares[1] + shares[2] + shares[3]);
+    }
+
+    auto velocity(double t) const -> simd_double2 {
+        const auto s = 1 - t;
+        const std::array rates{3 * s * s, 6 * s * t, 3 * t * t};
+        const auto depth = 1 + 3 * (weight - 1) * s * t;
+        const auto drawn = rates[0] * (weight * controls[1] - controls[0]) + rates[1] * weight * (controls[2] - controls[1]) + rates[2] * (controls[3] - weight * controls[2]);
+        return (drawn - (weight - 1) * (rates[0] - rates[2]) * at(t)) / depth;
+    }
+
+    auto length(double from, double to) const -> double {
+        constexpr std::array<std::array<double, 2>, 4> nodes{
+            {{-0.8611363115940526, 0.3478548451374538}, {-0.3399810435848563, 0.6521451548625461}, {0.3399810435848563, 0.6521451548625461}, {0.8611363115940526, 0.3478548451374538}}
+        };
+        const auto middle = std::midpoint(from, to);
+        const auto half = 0.5 * (to - from);
+        return half * std::ranges::fold_left(nodes, 0.0, [&](double sum, const auto& node) { return sum + node[1] * simd_length(velocity(middle + half * node[0])); });
+    }
+};
+
 struct Draws {
     std::uint32_t seed;
 
@@ -81,6 +114,11 @@ struct Draws {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto packed(simd_double2 at) -> packed_float2 { return {static_cast<float>(at.x), static_cast<float>(at.y)}; }
+
+inline auto unit(simd_double2 way) -> simd_double2 {
+    const auto length = simd_length(way);
+    return length > 0 ? way / length : simd_double2{0, 0};
+}
 
 }
 

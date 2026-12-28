@@ -33,11 +33,11 @@ typedef struct vector_contours {
     float smoothness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Straight lines at 0, curves along the field's own level at 1");
     uint32_t curve_capacity PARAMETER(parameter_unit_one, 1U, vector_curve_limit, "Curves there is room for");
     uint32_t path_capacity PARAMETER(parameter_unit_one, 1U, vector_curve_limit, "Paths there is room for");
-    uint32_t reserved;
+    float least_loop PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Length under which a closed line is left out, told from the pixels it crosses");
 } vector_contours;
 
 typedef struct vector_contour_counts {
-    uint32_t curve_count MEANING("Curves the levels take, vector_none past 32 bits. Beyond their room nothing is written and the other counts are 0");
+    uint32_t curve_count MEANING("Curves the levels take, those of loops left out among them, and vector_none past 32 bits. Beyond their room nothing is written and the other counts are 0");
     uint32_t path_count MEANING("Paths the curves join into. Beyond their room nothing is written and the counts below are 0");
     uint32_t verb_count;
     uint32_t point_count;

@@ -24,12 +24,15 @@ typedef struct vector_hatch {
     float drift PARAMETER(parameter_unit_radian, 0.0F, 0.5F, "Deviation of a slow turn that builds over ten lines") USUAL(0.0F, 0.044F);
     float starts PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Deviation of the start of a line from the edge of the area, as a share of its length") USUAL(0.0F, 0.07F);
     float ends PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Deviation of the end of a line from the edge of the area, as a share of its length") USUAL(0.0F, 0.11F);
+    packed_float2 clearance PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Distance by which a line stops short of the edge at its start and at its end");
+    packed_float2 clearance_spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Deviation of each distance from line to line, as a share of it. Without it the tips draw a second outline")
+        USUAL(0.0F, 0.42F);
     float bow PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Height of the arc a line bends into, as a share of its length") USUAL(0.0F, 0.012F);
     float same_side PARAMETER(parameter_unit_one, 0.5F, 1.0F, "Share of the lines that bend to one side") USUAL(0.7F, 1.0F);
     uint32_t seed SEED("Which lines stray, and how");
 } vector_hatch;
 
-static_assert(sizeof(vector_hatch) == 128U && alignof(vector_hatch) == 4U);
+static_assert(sizeof(vector_hatch) == sizeof(hatch_family) + 48U && alignof(vector_hatch) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
