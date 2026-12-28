@@ -43,7 +43,7 @@ class Supplied(msgspec.Struct, frozen=True):
 
 def mapped(lookup: Lookup, place: Place, /) -> tuple[Outcome[Subject], ...]:
     """Recognizes relief or color beside another map. An explicit photograph or render takes precedence over file names."""
-    files = tuple(file for file in pictures(place.files) if place.path.is_dir() and file.suffix.lower() in STILLS and "preview" not in words(file.stem.casefold()))
+    files = tuple(file for file in pictures(place.files) if place.path.is_dir() and file.suffix.lower() in STILLS and {"preview", "sphere"}.isdisjoint(words(file.stem.casefold())))
 
     def read(known: Capture, /) -> Outcome[Subject]:
         stated = RecordFile(path=place.path / SUPPLIED, decoder=msgspec.json.Decoder(Supplied)).found().map(lambda found: found.default_value(Supplied()))
