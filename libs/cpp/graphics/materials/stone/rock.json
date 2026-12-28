@@ -2169,6 +2169,11 @@
         "hammer_dressed": { "chips": { "share": 0.35, "size": 0.05, "slope": 0.3, "jag": 0.25, "hurst": 0.74, "halvings": 3 }, "width": 0.016, "depth": 0.008, "fullness": 1.8, "corner": 0.01 },
         "boulder": { "base": "hammer_dressed", "chips": { "share": 0.5, "size": 0.16 }, "width": 0.08, "depth": 0.06, "corner": 0.09 }
     },
+    "material_crown": {
+        "split_sandstone": { "source": "studies/evidence/masonry/stone.md, rockfaced_blocks: 16 mm from the top and bottom edge to the middle on 23 blocks of porous limestone or sandstone", "rise": [0.016, 0.016], "fullness": 2.0, "share": 1.0, "rolls": 1 },
+        "split_rubble": { "base": "split_sandstone", "source": "studies/evidence/masonry/stone.md, rockfaced_blocks: 14 mm on 14 irregular blocks of gray granite", "rise": [0.014, 0.014] },
+        "split_courses": { "base": "split_rubble", "source": "An estimate, the bulge of irregular blocks over faces 92 mm high in place of 202", "rise": [0.006, 0.006] }
+    },
     "material_units": {
         "ashlar": { "source": "https://law.resource.org/pub/in/bis/S03/is.1597.2.1992.pdf", "cell": "running", "tolerance": "ashlar", "edge": "arrised", "size": [0.897, 0.297], "joint": [0.003, 0.003], "depth": 0.02, "cut": [4.0, 4.0, 4.0], "turns": 2, "seed": 17 },
         "chamfered_ashlar": { "base": "ashlar", "source": "https://law.resource.org/pub/in/bis/S03/is.1597.2.1992.pdf", "edge": { "width": 0.025, "depth": 0.025, "fullness": 1.0 }, "depth": 0.03 },
@@ -2230,9 +2235,9 @@
             "stages": [
                 { "stage": "material_units", "base": "ashlar" },
                 { "stage": "material_granite", "base": "rosa_porrino" },
-                { "stage": "material_dressing", "base": "split", "depth": 0.0, "breaking": { "amplitude": 0.016, "wavelength": 0.3 }, "margin": { "blades": [{ "base": "boaster", "lay": { "direction": 1.5708 } }], "width": 0.025, "depth": 0.035, "shoulder": 0.02 } },
+                { "stage": "material_dressing", "base": "split", "depth": 0.0, "margin": { "blades": [{ "base": "boaster", "lay": { "direction": 1.5708 } }], "width": 0.025, "depth": 0.03, "shoulder": 0.08 } },
                 { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.06, 0.06, 0.06] } } },
-                { "stage": "material_pointing", "base": "cement", "mortar": { "matrix": { "body": { "color": [0.27, 0.25, 0.22] } } }, "joint": { "recess": 0.036, "splay": 0.0, "hollow": 0.0 }, "smear": 0.0 }
+                { "stage": "material_pointing", "base": "cement", "mortar": { "matrix": { "body": { "color": [0.27, 0.25, 0.22] } } }, "joint": { "recess": 0.031, "splay": 0.0, "hollow": 0.0 }, "smear": 0.0 }
             ]
         },
         "random_ashlar_wall": {
@@ -2252,9 +2257,9 @@
             "source": "https://law.resource.org/pub/in/bis/S03/is.1597.1.1992.pdf",
             "synonyms": ["squared rubble, snecked", "squared uncoursed rubble", "risers, stretchers and snecks"],
             "stages": [
-                { "stage": "material_units", "base": "snecked", "crown": { "rise": [0.03, 0.025], "fullness": 3.0, "share": 1.0, "rolls": 1 } },
+                { "stage": "material_units", "base": "snecked", "crown": "split_sandstone" },
                 { "stage": "material_rock", "base": "sandstone_red" },
-                { "stage": "material_dressing", "base": "split", "depth": 0.0, "breaking": { "amplitude": 0.007, "wavelength": 0.2 } },
+                { "stage": "material_dressing", "base": "split", "depth": 0.0 },
                 { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.12, 0.12, 0.12] } } },
                 { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.33, 0.28, 0.21] } } }, "joint": { "recess": 0.006, "splay": 0.0, "hollow": 0.0 }, "smear": 0.03 }
             ]
@@ -2264,9 +2269,9 @@
             "source": "https://law.resource.org/pub/in/bis/S03/is.1597.1.1992.pdf",
             "synonyms": ["squared rubble, coursed", "regular coursed rubble", "range work"],
             "stages": [
-                { "stage": "material_units", "base": "coursed_rubble", "crown": { "rise": [0.025, 0.02], "fullness": 3.0, "share": 1.0, "rolls": 1 } },
+                { "stage": "material_units", "base": "coursed_rubble", "crown": "split_sandstone" },
                 { "stage": "material_rock", "base": "sandstone" },
-                { "stage": "material_dressing", "base": "split", "depth": 0.0, "breaking": { "amplitude": 0.006, "wavelength": 0.2 } },
+                { "stage": "material_dressing", "base": "split", "depth": 0.0 },
                 { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.13, 0.13, 0.13] } } },
                 { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.31, 0.27, 0.2] } } }, "joint": { "recess": 0.006, "splay": 0.0, "hollow": 0.0 }, "smear": 0.04 }
             ]
@@ -2276,9 +2281,9 @@
             "source": "https://law.resource.org/pub/in/bis/S03/is.1597.1.1992.pdf",
             "synonyms": ["random rubble brought to courses", "rubble levelled to courses"],
             "stages": [
-                { "stage": "material_units", "base": "rubble_to_courses" },
+                { "stage": "material_units", "base": "rubble_to_courses", "crown": "split_sandstone" },
                 { "stage": "material_rock", "base": "limestone_shell" },
-                { "stage": "material_dressing", "base": "split", "depth": 0.0, "breaking": { "amplitude": 0.009, "wavelength": 0.14 } },
+                { "stage": "material_dressing", "base": "split", "depth": 0.0 },
                 { "stage": "material_rind", "base": "patina", "tint": [0.72, 0.76, 0.82], "thickness": 0.0006, "loss": { "torn": { "share": 0.6, "size": 0.12, "seed": 7 } } },
                 { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.14, 0.14, 0.14] } } },
                 { "stage": "material_pointing", "base": "lime", "mortar": { "base": "brushed_lime_mortar", "matrix": { "body": { "color": [0.3, 0.25, 0.18] } } }, "joint": { "recess": 0.005, "splay": 0.0, "hollow": 0.0 }, "smear": 0.08 }
@@ -2289,9 +2294,9 @@
             "source": "https://law.resource.org/pub/in/bis/S03/is.1597.1.1992.pdf",
             "synonyms": ["uncoursed rubble", "fieldstone wall", "hammer-dressed rubble"],
             "stages": [
-                { "stage": "material_units", "base": "random_rubble" },
+                { "stage": "material_units", "base": "random_rubble", "crown": "split_sandstone" },
                 { "stage": "material_rock", "base": "sandstone_weathered" },
-                { "stage": "material_dressing", "base": "split", "depth": 0.0, "breaking": { "amplitude": 0.01, "wavelength": 0.18 } },
+                { "stage": "material_dressing", "base": "split", "depth": 0.0 },
                 { "stage": "material_rind", "base": "patina", "tint": [1.2, 1.4, 1.7], "thickness": 0.0009, "loss": { "torn": { "share": 0.72, "size": 0.12, "seed": 11 } } },
                 { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.2, 0.2, 0.2] } } },
                 { "stage": "material_pointing", "base": "lime", "mortar": { "base": "wintered_lime_mortar", "matrix": { "body": { "color": [0.27, 0.22, 0.15] } } }, "joint": { "recess": 0.007, "splay": 0.0, "hollow": -0.003 }, "smear": 0.1 }
@@ -2302,9 +2307,9 @@
             "source": "https://law.resource.org/pub/in/bis/S03/is.1597.1.1992.pdf",
             "synonyms": ["polygonal walling", "rustic work", "Kentish rag", "opus incertum"],
             "stages": [
-                { "stage": "material_units", "base": "polygonal_rubble" },
+                { "stage": "material_units", "base": "polygonal_rubble", "crown": "split_rubble" },
                 { "stage": "material_granite", "base": "charcoal_gneiss" },
-                { "stage": "material_dressing", "base": "split", "depth": 0.0, "breaking": { "amplitude": 0.008, "wavelength": 0.2 } },
+                { "stage": "material_dressing", "base": "split", "depth": 0.0, "breaking": { "amplitude": 0.0022, "wavelength": 0.09 } },
                 { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.15, 0.15, 0.15] } } },
                 { "stage": "material_pointing", "base": "cement", "mortar": { "matrix": { "body": { "color": [0.3, 0.28, 0.25] } } }, "joint": { "recess": 0.007, "splay": 0.0, "hollow": 0.0 }, "smear": 0.02 }
             ]
@@ -2316,7 +2321,7 @@
             "stages": [
                 { "stage": "material_units", "base": "cyclopean" },
                 { "stage": "material_rock", "base": "persepolis_gray" },
-                { "stage": "material_dressing", "base": "split", "depth": 0.0, "breaking": { "amplitude": 0.03, "wavelength": 0.6 }, "seed": 8 },
+                { "stage": "material_dressing", "base": "split", "depth": 0.0, "breaking": { "amplitude": 0.0136, "wavelength": 0.6 }, "seed": 8 },
                 { "stage": "material_rind", "base": "patina", "tint": [1.35, 1.32, 1.2], "thickness": 0.001, "loss": { "torn": { "share": 0.4, "size": 0.12, "seed": 13 } } },
                 { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.14, 0.14, 0.14] } } }
             ]
@@ -2326,9 +2331,9 @@
             "source": "http://www.dswales.org.uk/files/StoneworkPDF24.pdf",
             "synonyms": ["drystane dyke", "drystone wall", "field wall", "through-stones"],
             "stages": [
-                { "stage": "material_units", "base": "dry_stone" },
+                { "stage": "material_units", "base": "dry_stone", "crown": "split_courses" },
                 { "stage": "material_rock", "base": "sandstone_weathered" },
-                { "stage": "material_dressing", "base": "split", "depth": 0.0, "breaking": { "amplitude": 0.006, "wavelength": 0.12 } },
+                { "stage": "material_dressing", "base": "split", "depth": 0.0 },
                 { "stage": "material_rind", "base": "patina", "tint": [0.62, 0.66, 0.68], "thickness": 0.0006, "loss": { "torn": { "share": 0.45, "size": 0.12, "seed": 15 } } },
                 { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.22, 0.22, 0.22], "roughness": 0.05 } } }
             ]
@@ -2362,7 +2367,7 @@
             "stages": [
                 { "stage": "material_units", "base": "malun", "crown": { "rise": [0.03, 0.03], "fullness": 3.0, "share": 1.0, "rolls": 1 } },
                 { "stage": "material_rock", "base": "najafabad_black" },
-                { "stage": "material_dressing", "base": "split", "depth": 0.0, "breaking": { "amplitude": 0.01, "wavelength": 0.16 } },
+                { "stage": "material_dressing", "base": "split", "depth": 0.0 },
                 { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.12, 0.12, 0.12] } } },
                 { "stage": "material_pointing", "base": "cement", "mortar": { "matrix": { "body": { "color": [0.24, 0.23, 0.21] } } }, "joint": { "recess": 0.01, "splay": 0.0, "hollow": 0.0 }, "smear": 0.03 }
             ]
@@ -2372,9 +2377,9 @@
             "source": "https://golfuzh.ir/malone-stone-wall/",
             "synonyms": ["sang-e lasheh", "سنگ لاشه", "uncoursed quarry rubble"],
             "stages": [
-                { "stage": "material_units", "base": "random_rubble", "size": [0.3, 0.22], "joint": [0.036, 0.034], "seed": 73 },
+                { "stage": "material_units", "base": "random_rubble", "size": [0.3, 0.22], "joint": [0.036, 0.034], "crown": "split_sandstone", "seed": 73 },
                 { "stage": "material_rock", "base": "dehbid_cream" },
-                { "stage": "material_dressing", "base": "split", "depth": 0.0, "breaking": { "amplitude": 0.012, "wavelength": 0.16 } },
+                { "stage": "material_dressing", "base": "split", "depth": 0.0 },
                 { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.16, 0.16, 0.16] } } },
                 { "stage": "material_pointing", "base": "cement", "mortar": { "matrix": { "body": { "color": [0.29, 0.27, 0.24] } } }, "joint": { "recess": 0.004, "splay": 0.0, "hollow": -0.004 }, "smear": 0.12 }
             ]
