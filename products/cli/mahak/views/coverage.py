@@ -3,6 +3,8 @@
 from collections.abc import Iterable
 from itertools import pairwise
 
+import msgspec
+
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.views.frames import differences, Frame, Side
 from rasm.mahak.views.lights import Light
@@ -61,10 +63,24 @@ def covered(shot: Shot, frames: Iterable[Frame], /) -> bool:
             )
 
 
-def gaps(medium: Medium, frames: Iterable[Frame], /, *, thickness: float | None = None) -> tuple[str, ...]:
-    """Names each view of a medium that frames of one side do not show, in the condition they lack it in."""
-    shown = grouped(((frame.view, frame.condition), frame) for frame in frames if not frame.crop)
-    return tuple(_named(view, condition) for view in medium.views for condition in view.shot.asked(thickness) if not covered(view.shot, shown.get((view, condition), ())))
+def followed(shot: Shot, reference: tuple[Frame, ...], /) -> Shot:
+    """What a clip needs beside a reference: the size, cadence and length of what was recorded, where they fall short of the view's own."""
+    match shot.rate, next((frame.rate for frame in reference if frame.rate is not None), None):
+        case float(least), float(rate):
+            return msgspec.structs.replace(shot, least=(1, 1), rate=min(least, rate), seconds=min(shot.seconds, len(reference) / rate))
+        case _:
+            return shot
+
+
+def gaps(medium: Medium, frames: Iterable[Frame], /, *, thickness: float | None = None, reference: Iterable[Frame] = ()) -> tuple[str, ...]:
+    """Names each view of a medium that frames of one side do not show, in the condition they lack it in, a clip held to the `reference` it stands beside."""
+    shown, real = (grouped(((frame.view, frame.condition), frame) for frame in held if not frame.crop) for held in (frames, reference))
+    return tuple(
+        _named(view, condition)
+        for view in medium.views
+        for condition in view.shot.asked(thickness)
+        if not covered(followed(view.shot, real.get((view, condition), ())), shown.get((view, condition), ()))
+    )
 
 
 def refused(medium: Medium, frames: Iterable[Frame], /) -> tuple[str, ...]:
@@ -119,10 +135,11 @@ def missing(medium: Medium, frames: Iterable[Frame], /, *, thickness: float | No
     """
     wholes = tuple(frame for frame in frames if not frame.crop)
     sides = grouped((frame.side, frame) for frame in wholes)
-    lacking = {side: gaps(medium, held, thickness=thickness) for side, held in sides.items()}
+    real = sides.get(Side.REFERENCE, ())
+    lacking = {side: gaps(medium, held, thickness=thickness, reference=real) for side, held in sides.items()}
     paired = opposed(wholes) if len(sides) == len(Side) else ()
     alone = {name for names in lacking.values() for name in names}
-    apart = tuple(name for at, side in enumerate(Side) if len(sides) == len(Side) for name in gaps(medium, (pair[at] for pair in paired), thickness=thickness) if name not in alone)
+    apart = tuple(name for at, side in enumerate(Side) if len(sides) == len(Side) for name in gaps(medium, (pair[at] for pair in paired), thickness=thickness, reference=real) if name not in alone)
 
     def reasons(name: str, /) -> str:
         own, real = ({frame.match: frame for frame in sides[side] if frame.view and _named(frame.view, frame.condition) == name} for side in Side)

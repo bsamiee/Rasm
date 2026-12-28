@@ -3,6 +3,7 @@
 from collections.abc import Generator, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from functools import cache, cached_property, partial
+import hashlib
 import io
 from itertools import batched, chain, groupby, starmap
 import os
@@ -22,8 +23,8 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import OpenImageIO
+import platformdirs
 
-from rasm.mahak.kits import CACHE, digest, read, written
 from rasm.mahak.rendering.drawings import Job, Relief
 from rasm.mahak.subjects.captures import Provenance, Route
 from rasm.mahak.subjects.designs import Design
@@ -32,12 +33,14 @@ from rasm.mahak.tasks import gathered
 from rasm.mahak.views.frames import Frame
 from rasm.mahak.views.windows import Window
 from rasm.rasters.analysis.texture import relief
+from rasm.rasters.files.images import read_display, write_codes
 from rasm.records.faults import accumulated, completed, Fault, Outcome, Reason
 from rasm.records.files import make_folder, move
 from rasm.textures.materials.channels import MapKind
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
+CACHE: Final = platformdirs.user_cache_path("mahak", ensure_exists=True)
 HERE: Final = Path(__file__).parent
 SHADERS: Final = Path("libs/cpp")
 SNAPSHOT: Final = (SHADERS / "graphics", Path("tests/support/cpp/msl"))
@@ -105,6 +108,23 @@ class Drawing(msgspec.Struct, frozen=True, kw_only=True):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [IDENTITY]
+
+
+def digest(*parts: bytes | str | Path) -> str:
+    """Identifies an ordered collection by the bytes of each part."""
+
+    def fingerprint(part: bytes | str | Path, /) -> bytes:
+        match part:
+            case Path():
+                with part.open("rb") as stream:
+                    return hashlib.file_digest(stream, "sha256").digest()
+            case _:
+                return hashlib.sha256(part.encode() if isinstance(part, str) else part).digest()
+
+    return hashlib.sha256(b"".join(map(fingerprint, parts))).hexdigest()[:24]
+
 
 # --- [SOURCES]
 
@@ -336,7 +356,7 @@ async def sent(root: Path, jobs: tuple[tuple[Job, Mapping[str, Path], Path], ...
                     case outcome:
                         return outcome
 
-            written_all = completed(read(file).bind(partial(written, file)) for source, _ in folders for file in source.glob("*.png"))
+            written_all = completed(read_display(file).bind(partial(write_codes, file)) for source, _ in folders for file in source.glob("*.png"))
             return written_all.bind(lambda _: completed(starmap(placed, folders))).map(lambda _: None)
 
     line = """set -e; job=$(mktemp -d); trap 'rm -rf "$job"' EXIT; tar -xz -C "$job"; flakenv exec --dev-shell blender -- bash "$job/draw.sh" "$job" 1>&2; tar -c -C "$job/out" ."""

@@ -11,15 +11,17 @@ from typing import Final
 from expression.extra.result import catch
 import msgspec
 
+from rasm.mahak.comparisons.comparison import Comparison, marked
+from rasm.mahak.comparisons.pairs import Role
 from rasm.mahak.judges import certain, Judge, Judged, named, Place, told, unreliable
-from rasm.mahak.kits import BLIND, digest, Kit, marked, Role
-from rasm.mahak.rubric.attributes import Attribute, Discrimination, FLOOR, HALVES, overall, PASS, Severity, UNNAMED
+from rasm.mahak.rubric.attributes import Attribute, Discrimination, FLOOR, HALVES, overall, PASS, Severity, TRIALS, UNNAMED
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.captures import Anchor, Provenance, Scale
 from rasm.mahak.views.frames import Frame, Side
 from rasm.mahak.views.shots import CROP
 from rasm.records.faults import completed, Fault, Outcome, Reason
 from rasm.records.files import RecordFile
+from rasm.records.hashes import content_hash
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -130,7 +132,7 @@ class Grade(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
 # --- [GRADES]
 
 
-def grade(kit: Kit, token: str, families: frozenset[str], judges: tuple[Judged, ...], measures: Mapping[str, float], held: Mapping[str, float], /, *, at: datetime) -> Outcome[Grade]:
+def grade(kit: Comparison, token: str, families: frozenset[str], judges: tuple[Judged, ...], measures: Mapping[str, float], held: Mapping[str, float], /, *, at: datetime) -> Outcome[Grade]:
     """Assigns visual grades from blind ratings and reserves a pass for complete calibrated evidence."""
     voices = {judged.model.strip().casefold(): judged.judge for judged in reversed(judges) if judged.ratings and not judged.replaced}
     judges = tuple(
@@ -172,7 +174,7 @@ def grade(kit: Kit, token: str, families: frozenset[str], judges: tuple[Judged, 
     score = min((overall(values.values()), *caps.values())) if values.keys() == set(Attribute) else None
     gaps = () if kit.anchor is not None else kit.coverage
     least = tuple(value for value, given in grades.items() if len(given) < kit.medium.judges)
-    expected = max(kit.medium.judges, len(counted)) * BLIND
+    expected = max(kit.medium.judges, len(counted)) * TRIALS
     controls = sum(pair.role is Role.REFERENCE for pair in kit.pairs)
     reference = tuple(value for value in Attribute if sum(value in judged.opponent for judged in counted) < kit.medium.judges)
     moving = (f"{name} {kit.motion[name] / limit:.1f} times its limit" for name, limit in MOVING.items() if kit.motion.get(name, 0.0) > limit)
@@ -214,7 +216,7 @@ def grade(kit: Kit, token: str, families: frozenset[str], judges: tuple[Judged, 
             digest=kit.digest,
             route=kit.route,
             study=kit.study,
-            evidence=str(kit.folder / "kit.json"),
+            evidence=str(kit.folder / "comparison.json"),
             sources=kit.sources,
             origins=kit.origins,
             anchor=kit.anchor,
@@ -243,7 +245,7 @@ def grade(kit: Kit, token: str, families: frozenset[str], judges: tuple[Judged, 
     )
 
 
-def places(kit: Kit, judges: Iterable[Judged], values: Mapping[Attribute, float], /) -> Iterator[Outcome[Finding]]:
+def places(kit: Comparison, judges: Iterable[Judged], values: Mapping[Attribute, float], /) -> Iterator[Outcome[Finding]]:
     """Locates the most consequential diagnostic observations in their actual source frame."""
     sizes = tuple(Severity)
     found = tuple(
@@ -255,7 +257,7 @@ def places(kit: Kit, judges: Iterable[Judged], values: Mapping[Attribute, float]
     )
 
     def locate(value: Attribute, judge: Judge, place: Place, frame: Frame, /) -> Outcome[Finding]:
-        target = kit.folder / "places" / f"{value}-{judge}-{digest(msgspec.json.encode(place))}.png"
+        target = kit.folder / "places" / f"{value}-{judge}-{content_hash(Place, place).hex()}.png"
         pitch = frame.pitch
         return marked(kit, frame, (place.x, place.y), place.across, target).map(
             lambda path: Finding(

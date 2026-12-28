@@ -38,7 +38,7 @@ class Frame(msgspec.Struct, frozen=True, kw_only=True):
     `index` the pictures of a clip and `time` its seconds.
 
     `width` is the meters its columns span, `distance` the meters from the camera to its middle and `thickness` those
-    light crosses in it. `rig` states lamps that stand apart from those of its `light`. `white` is the linear Rec.709
+    light crosses in it. `backdrop` is the meters behind it at which a ruled grid stands for light to bend. `rig` states lamps that stand apart from those of its `light`. `white` is the linear Rec.709
     a white surface square to the light reads, which holds both exposure and color balance. `bounds` is the part of
     the source it shows, and `resolution` the pixels of the source its shorter side holds.
     """
@@ -62,6 +62,7 @@ class Frame(msgspec.Struct, frozen=True, kw_only=True):
     elevation: float | None = None
     distance: float | None = None
     thickness: float | None = None
+    backdrop: float | None = None
     white: tuple[float, float, float] | None = None
     origin: tuple[float, float] | None = None
     columns: int = 0
@@ -233,6 +234,7 @@ def differences(first: Frame, second: Frame, /) -> tuple[str, ...]:
         "elevation": alike(first.elevation, second.elevation, within=2.0),
         "distance": None in distances or alike(*distances, share=0.25),
         "thickness": alike(first.thickness, second.thickness, share=0.05),
+        "backdrop": alike(first.backdrop, second.backdrop, share=0.05),
         "light": rigs[0] is None or rigs[1] is None or rigs[0].alike(rigs[1]),
         "exposure": whites[0] is None or whites[1] is None or all(alike(own, real, share=0.07) for own, real in zip(*whites, strict=True)),
         "cadence": alike(first.rate, second.rate, share=0.02),

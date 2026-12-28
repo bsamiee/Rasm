@@ -121,6 +121,11 @@ class Medium(StrEnum):
         member._value_, member.judges, member.views, member.lead, member.meanings = name, judges, views, lead, meanings
         return member
 
+    @property
+    def digitized(self) -> bool:
+        """Whether a scan or a recording shows the real thing whole, as of film, tape, a sheet or a screen. A scanned surface has lost its light and stands as an opponent."""
+        return self not in {Medium.MATERIAL, Medium.SCENE}
+
     def context(self, attributes: Iterable[Attribute] = tuple(Attribute), /) -> str:
         """Tells a judge what to look at in this medium, what some attributes mean in it and, on a surface, what the steps of each look like."""
         asked = tuple(attributes)

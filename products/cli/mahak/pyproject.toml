@@ -20,7 +20,7 @@ dependencies = [
     "rasm-blender-datablocks",
     "rasm-blender-materials",  # Shaders of baked and downloaded maps, inside Blender alone
     "rasm-blender-nodes",      # Node trees those shaders lie in
-    "rasm-rasters",            # Texture statistics, color transfer and image files
+    "rasm-rasters[video]",     # Texture statistics, color transfer, display codes of stills and clips
     "rasm-records",            # Fault results
     "rasm-textures",           # Listing of the material library and the maps a bake holds
     "scipy",                   # Exact bounds of a share and quantiles of a small sample

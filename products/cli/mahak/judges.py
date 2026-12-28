@@ -6,7 +6,6 @@ from enum import StrEnum
 from functools import cached_property, partial
 from itertools import batched, chain, groupby, product, starmap
 from pathlib import Path
-import shutil
 import subprocess
 import tempfile
 from typing import Annotated, Final, Self
@@ -16,15 +15,20 @@ from anyio import to_thread
 from expression import Error, Ok, Some
 from expression.extra.result import catch
 import msgspec
+import numpy
 
-from rasm.mahak.kits import BLIND, digest, Half, Kit, read, Role, written
-from rasm.mahak.rubric.attributes import Attribute, Discrimination, scaled, Severity, tables
+from rasm.mahak.comparisons.comparison import Comparison
+from rasm.mahak.comparisons.pairs import degraded, Position, Role
+from rasm.mahak.comparisons.pictures import Codes, displayed
+from rasm.mahak.rubric.attributes import Attribute, Discrimination, scaled, Severity, tables, TRIALS
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.tasks import gathered
 from rasm.mahak.views.frames import Frame, Side
 from rasm.mahak.views.shots import CROP, View
+from rasm.rasters.files.images import write_codes
 from rasm.records.faults import completed, Fault, Outcome, Reason
 from rasm.records.files import atomic_write, RecordFile
+from rasm.records.hashes import content_hash
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -136,8 +140,8 @@ class Answer(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     """Recognition and preference on one blind pair, allowing uncertainty and indifference."""
 
     pair: str
-    real: Half | None
-    wanted: Half | None
+    real: Position | None
+    wanted: Position | None
     seen: Discrimination
     tell: str
 
@@ -145,7 +149,7 @@ class Answer(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
 class Rating(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     """An absolute score for one anonymous side, or an abstention for missing evidence."""
 
-    side: Half
+    side: Position
     value: Attribute
     grade: Annotated[float, msgspec.Meta(ge=1.0, le=10.0)] | None
     picture: str
@@ -225,9 +229,9 @@ class Packet[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True):
     form: type[T]
     files: Mapping[str, str]
     prompt: str
-    candidate: Half = Half.LEFT
+    candidate: Position = Position.LEFT
     values: tuple[Attribute, ...] = ()
-    sides: tuple[Half, ...] = tuple(Half)
+    sides: tuple[Position, ...] = tuple(Position)
     regions: Mapping[str, tuple[int, int, int]] = {}
 
     @property
@@ -247,16 +251,20 @@ class Packet[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True):
         """Private source mapping needed to reconstruct an anonymous or follow-up question."""
         return {"candidate": self.candidate, "files": self.files, "regions": self.regions, "question": self.question, "schema": msgspec.Raw(self.schema)}
 
-    def staged(self, kit: Kit, folder: Path, /) -> Outcome[tuple[Path, ...]]:
+    def staged(self, kit: Comparison, folder: Path, /) -> Outcome[tuple[Path, ...]]:
         """Copies only the visible images, instructions and response schema."""
 
         def copied(name: str, /) -> Outcome[Path]:
-            source, target = kit.path(self.files[name]), folder / name
-            match self.regions.get(name):
-                case None:
-                    return Ok(shutil.copyfile(source, target))
-                case x, y, size:
-                    return read(source).bind(lambda pixels: written(target, pixels[y : y + size, x : x + size]))
+            file = self.files[name]
+            pair = next((pair for pair in kit.pairs if pair.file == file), None)
+            shown = (kit.pictures[file],) if pair is None else (kit.pictures[pair.left], kit.pictures[pair.right])
+
+            def codes(position: Position, frame: Frame, /) -> Outcome[Codes]:
+                x, y, size = self.regions.get(name, (0, 0, 0))
+                part = displayed(frame.cut((x, y, size, size), (size, size)) if size else frame, kit.source(frame))
+                return part.map(degraded) if pair is not None and pair.role is Role.DEGRADED and position is pair.made else part
+
+            return completed(starmap(codes, zip(Position, shown, strict=False))).bind(lambda held: write_codes(folder / name, numpy.concatenate(held, axis=1)))
 
         try:
             folder.mkdir(parents=True, exist_ok=True)
@@ -270,15 +278,21 @@ class Packet[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def stills_of(kit: Comparison, /) -> Mapping[str, Frame]:
+    """Anonymous names of the neutral stills a judge recognizes the substance by."""
+    return {f"still-{index:03}.png": frame for index, frame in enumerate(kit.neutral, 1)}
+
+
 def scores(ratings: tuple[Rating, ...], /) -> Mapping[Attribute, float]:
     """Applies the observed severity limits before selecting the weakest supported view."""
     return {value: min(given) for value in Attribute if (given := tuple(score for row in ratings if row.value is value and (score := row.score) is not None))}
 
 
-async def asked[T: msgspec.Struct](judge: Judge, model: str, kit: Kit, packet: Packet[T], limiter: anyio.CapacityLimiter, /) -> Outcome[T]:
+async def asked[T: msgspec.Struct](judge: Judge, model: str, kit: Comparison, packet: Packet[T], limiter: anyio.CapacityLimiter, /) -> Outcome[T]:
     """Resumes an answer for this study or opens a fresh process with its assigned evidence."""
-    images = (kit.pictures[file].content if file in kit.pictures else digest(kit.path(file)) for file in packet.files.values())
-    identity = digest(judge, model, packet.question, packet.schema, *images)
+    pairs = {pair.file: (pair.left, pair.right) for pair in kit.pairs}
+    images = tuple(kit.pictures[name].identity for file in packet.files.values() for name in pairs.get(file, (file,)))
+    identity = content_hash(Packet, judge, model, packet.question, packet.schema, images).hex()
     decoder = msgspec.json.Decoder(packet.form)
     stored = RecordFile(path=kit.folder / "answers" / packet.name / f"{judge}-{identity}.json", decoder=decoder)
     subject = f"{judge} {packet.name} on {kit.subject}"
@@ -330,9 +344,9 @@ async def asked[T: msgspec.Struct](judge: Judge, model: str, kit: Kit, packet: P
 # --- [ASSIGNMENTS]
 
 
-def recognition_packets(kit: Kit, /) -> tuple[Packet[Responses[Look]], ...]:
+def recognition_packets(kit: Comparison, /) -> tuple[Packet[Responses[Look]], ...]:
     """Asks for a location on every still without revealing its producer or opponent."""
-    images = tuple(kit.stills.items())
+    images = tuple(stills_of(kit).items())
     neutral = 1 + int(Side.REFERENCE in kit.origins)
     return tuple(
         Packet(
@@ -342,12 +356,12 @@ def recognition_packets(kit: Kit, /) -> tuple[Packet[Responses[Look]], ...]:
             prompt="Name the physical substance in each still with the most specific ordinary noun you can support. Say uncertain when you cannot recognize it. "
             "Return one look per file with its exact name and the center of one place worth closer inspection in pixels from the top left. Assess each image on its own.",
         )
-        for index, group in enumerate((images[:neutral], *batched(images[neutral:], BLIND)), 1)
+        for index, group in enumerate((images[:neutral], *batched(images[neutral:], TRIALS)), 1)
         if group
     )
 
 
-def comparison_packet(kit: Kit, /) -> Packet[Responses[Answer]]:
+def comparison_packet(kit: Comparison, /) -> Packet[Responses[Answer]]:
     """The anonymous preference and discrimination round, in shuffled order."""
     return Packet(
         name="comparison",
@@ -359,14 +373,14 @@ def comparison_packet(kit: Kit, /) -> Packet[Responses[Answer]]:
     )
 
 
-def assessment_packets(kit: Kit, choices: tuple[Look, ...] = (), /) -> tuple[Packet[Responses[Rating]], ...]:
+def assessment_packets(kit: Comparison, choices: tuple[Look, ...] = (), /) -> tuple[Packet[Responses[Rating]], ...]:
     """Presents each native image in order, keeping adjacent frames together."""
     paired = Side.REFERENCE in kit.origins
-    sides = tuple(Half) if paired else (Half.LEFT,)
+    sides = tuple(Position) if paired else (Position.LEFT,)
 
     def packet(index: int, pairs: tuple[tuple[Frame, ...], ...], spots: tuple[Look, ...] = (), /) -> Packet[Responses[Rating]]:
         name = f"detail-{index:04}" if spots else f"assessment-{index:04}"
-        first = sides[int(digest(kit.digest, kit.study, name), 16) % len(sides)]
+        first = sides[content_hash(Packet, kit.digest, kit.study, name)[0] % len(sides)]
         sample = pairs[0][0]
         motion = not spots and ((sample.moving and len(pairs) >= 2) or (kit.medium in {Medium.PRINT, Medium.PATTERN} and sample.view is View.TILTED))
         applicable = sample.view.shot.attributes if sample.view is not None else tuple(Attribute)
@@ -395,7 +409,7 @@ def assessment_packets(kit: Kit, choices: tuple[Look, ...] = (), /) -> tuple[Pac
 
     def batches(group: tuple[tuple[Frame, ...], ...], /) -> Iterator[tuple[tuple[Frame, ...], ...]]:
         overlap = int(group[0][0].moving)
-        return (group[max(start - overlap, 0) : start + BLIND] for start in range(0, len(group), BLIND))
+        return (group[max(start - overlap, 0) : start + TRIALS] for start in range(0, len(group), TRIALS))
 
     match choices:
         case ():
@@ -403,7 +417,7 @@ def assessment_packets(kit: Kit, choices: tuple[Look, ...] = (), /) -> tuple[Pac
             groups = (batch for _, group in groupby(ordered, key=lambda pair: pair[0].track) for batch in batches(tuple(group)))
             return tuple(starmap(packet, enumerate(groups, 1)))
         case _:
-            locations = {kit.stills[look.picture].file: look for look in choices}
+            locations = {stills_of(kit)[look.picture].file: look for look in choices}
             return tuple(
                 packet(index, (pair,) * len(spots), spots)
                 for index, pair in enumerate(kit.views, 1)
@@ -417,7 +431,7 @@ def assessment_packets(kit: Kit, choices: tuple[Look, ...] = (), /) -> tuple[Pac
 async def assessed(
     judge: Judge,
     model: str,
-    kit: Kit,
+    kit: Comparison,
     recognize: tuple[Packet[Responses[Look]], ...],
     compare: Packet[Responses[Answer]],
     assess: tuple[Packet[Responses[Rating]], ...],
@@ -428,7 +442,7 @@ async def assessed(
     recognition = await gathered(*(asked(judge, model, kit, packet, limiter) for packet in recognize))
     seen = tuple((packet, answer.ok.rows) for packet, answer in zip(recognize, recognition, strict=True) if isinstance(answer, Ok))
     looks = tuple(look for _, rows in seen for look in rows)
-    stills = kit.stills
+    stills = stills_of(kit)
     choices = tuple(look for look in looks if (image := stills.get(look.picture)) is not None and min(image.rows, image.columns) > CROP and 0 <= look.x < image.columns and 0 <= look.y < image.rows)
     assess = (*assess, *assessment_packets(kit, choices)) if choices else assess
     blind = await asked(judge, model, kit, compare, limiter) if compare.files else Ok(Responses[Answer](rows=()))
@@ -468,7 +482,7 @@ async def assessed(
     )
 
 
-async def critiqued(kit: Kit, judged: Judged, limiter: anyio.CapacityLimiter, /) -> Judged:
+async def critiqued(kit: Comparison, judged: Judged, limiter: anyio.CapacityLimiter, /) -> Judged:
     """Follows a judge's own observations back to the matched native pictures after scoring."""
     match judged:
         case Judged(replaced="", ratings=(_, *_)):
@@ -476,7 +490,7 @@ async def critiqued(kit: Kit, judged: Judged, limiter: anyio.CapacityLimiter, /)
         case _:
             return judged
     matches = {own.file: real for own, real in kit.matched}
-    stills = kit.stills
+    stills = stills_of(kit)
     spots = {stills[look.picture].file: (look.x, look.y) for look in judged.recognition if stills[look.picture].side is Side.CANDIDATE}
     selected = dict.fromkeys((*tuple(spots)[:1], *(row.picture for row in weakest)))
     originals = {file: kit.pictures[file] for file in selected}
@@ -507,7 +521,7 @@ async def critiqued(kit: Kit, judged: Judged, limiter: anyio.CapacityLimiter, /)
             return msgspec.structs.replace(judged, diagnosis=diagnosis, open=(*judged.open, *issues))
 
 
-async def consulted(kit: Kit, panel: Mapping[Judge, tuple[str, anyio.CapacityLimiter]], /) -> Outcome[tuple[Judged, ...]]:
+async def consulted(kit: Comparison, panel: Mapping[Judge, tuple[str, anyio.CapacityLimiter]], /) -> Outcome[tuple[Judged, ...]]:
     """Publishes the anonymous study and collects all blind decisions before any attribution."""
     recognize, compare, packets = recognition_packets(kit), comparison_packet(kit), assessment_packets(kit)
 
@@ -528,13 +542,13 @@ async def consulted(kit: Kit, panel: Mapping[Judge, tuple[str, anyio.CapacityLim
 # --- [COMPARISONS]
 
 
-def certain(kit: Kit, blind: tuple[Answer, ...], /) -> frozenset[str]:
+def certain(kit: Comparison, blind: tuple[Answer, ...], /) -> frozenset[str]:
     """Names real/real controls a judge identified as having an artificial half."""
     real = {pair.file for pair in kit.pairs if pair.role is Role.REFERENCE}
     return frozenset(answer.pair for answer in blind if answer.pair in real and answer.real is not None and answer.seen is not Discrimination.NOT_AT_ALL)
 
 
-def unreliable(kit: Kit, blind: tuple[Answer, ...], doubted: frozenset[str], /) -> str:
+def unreliable(kit: Comparison, blind: tuple[Answer, ...], doubted: frozenset[str], /) -> str:
     """Detects missing answers and control errors without counting controls as judgments."""
     said = {answer.pair: answer for answer in blind}
     exchanged = tuple(pair for pair in kit.pairs if pair.role is Role.SWAPPED and {pair.file, pair.twin} <= said.keys())
@@ -553,7 +567,7 @@ def unreliable(kit: Kit, blind: tuple[Answer, ...], doubted: frozenset[str], /) 
     ))
 
 
-def told(kit: Kit, judges: tuple[Judged, ...], /) -> tuple[Counter[Discrimination], int, int]:
+def told(kit: Comparison, judges: tuple[Judged, ...], /) -> tuple[Counter[Discrimination], int, int]:
     """Separates genuine discrimination and preference from the number of independent decisions."""
     made = {pair.file: pair.made for pair in kit.pairs if pair.role is Role.TEST}
     answers = tuple(answer for judged in judges for answer in judged.blind if answer.pair in made)
@@ -561,10 +575,10 @@ def told(kit: Kit, judges: tuple[Judged, ...], /) -> tuple[Counter[Discriminatio
     return evidence, sum(answer.wanted is made[answer.pair] for answer in answers), len(answers)
 
 
-def named(kit: Kit, recognized: tuple[Look, ...], side: Side, /) -> str | None:
+def named(kit: Comparison, recognized: tuple[Look, ...], side: Side, /) -> str | None:
     """Substance independently assigned to the side's anonymous still."""
     looks = {look.picture: look.substance for look in recognized}
-    return next((looks[name] for name, frame in kit.stills.items() if frame.side is side and name in looks), None)
+    return next((looks[name] for name, frame in stills_of(kit).items() if frame.side is side and name in looks), None)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
