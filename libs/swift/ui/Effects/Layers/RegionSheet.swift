@@ -1,0 +1,137 @@
+internal import Algorithms
+internal import EffectsLayout
+internal import Foundation
+internal import Imaging
+internal import MemberwiseInit
+@unsafe @preconcurrency internal import Metal
+public import Rendering
+internal import ShadingLayout
+public import SwiftUI
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+@MemberwiseInit(.public) public struct RegionSheet: ComputeEffect {
+    public var groups: [RegionGroup]
+
+    public var drivers: EffectDriver { groups.reduce([]) { held, group in held.union(group.body.drivers) } }
+    public var authoredColors: Set<Color> { groups.reduce([]) { held, group in held.union(group.body.authoredColors) } }
+
+    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        let target = textures.destination
+        let rows = unsafe SheetRows(groups.filter(\.isDrawable), in: frame, stored: target.pixelFormat)
+        switch textures.source {
+        case let source? where source !== target: try graph.encode(ImagePresentation(blend: .disabled).passes(source, into: target))
+        case .some, nil: ()
+        }
+        let pictures = rows.pictures.enumerated().compactMap { index, picture in
+            effect_layer_sheet_role(rawValue: effect_layer_sheet_role.pictures.rawValue + UInt32(index)).map { role in (role, Pass.Plan.Resource?.some(.texture(picture))) }
+        }
+        let isCleared = textures.source == nil
+        let plan = Pass.Plan(
+            size: SIMD2(target.width, target.height), reading: Dictionary(uniqueKeysWithValues: pictures), writing: [effect_layer_sheet_role.target: .texture(target)],
+            library: .bundle(EffectLibrary.bundle)
+        ) { request, storage, bytes, refusal in unsafe rows.withSheet(isCleared: isCleared) { sheet in unsafe effect_layer_sheet_plan(sheet, request, storage, bytes, refusal) } }
+        try graph.encode(plan)
+    }
+}
+
+private struct RowList<Row: BitwiseCopyable & Sendable>: Sendable {
+    private let rows: [Row]
+    private let starts: [Int]
+
+    init(_ lists: [[Row]]) {
+        rows = lists.flatMap(\.self)
+        starts = lists.map(\.count).reductions(0) { start, count in start + count }
+    }
+
+    func count(at index: Int) -> UInt32 { UInt32(starts[index + 1] - starts[index]) }
+
+    @unsafe func withPlaces<Value>(_ body: ([UnsafePointer<Row>?]) -> Value) -> Value {
+        unsafe rows.withUnsafeBufferPointer { held in unsafe body(starts.map { start in unsafe held.baseAddress.map { first in unsafe first + start } }) }
+    }
+}
+
+private struct SheetRows: Sendable {
+    let pictures: [any MTLTexture]
+    private let pixel: Float
+    private let encoding: shading_color_encoding
+    private let groups: [RegionGroup]
+    private let openings: [Float]
+    private let bodies: Data
+    private let regions: RowList<effect_layer_region>
+    private let styles: RowList<effect_layer_style>
+    private let lines: RowList<effect_layer_line>
+    private let lamps: RowList<metal_light>
+    private let knots: RowList<field_knot>
+    private let corners: RowList<field_section_corner>
+    private let colors: RowList<SIMD4<Float16>>
+
+    init(_ stated: [RegionGroup], in frame: EffectFrame, stored format: MTLPixelFormat) {
+        let context = frame.context
+        let lowered = unsafe stated.map { group in unsafe group.body.lowered(in: EffectFrame(bounds: group.frame, context: context, budget: frame.budget)) }
+        pictures = Array(stated.flatMap { group in [group.picture, group.distances].compactMap(\.self) }.uniqued { picture in ObjectIdentifier(picture) })
+        pixel = Float(context.pixelLength)
+        encoding = context.destination.stored(in: format).displayEncoding
+        groups = stated
+        openings = unsafe zip(stated, lowered).map { group, layer in unsafe group.opening(around: layer.regions) }
+        bodies = unsafe Data(elements: lowered.map { layer in unsafe layer.record })
+        regions = unsafe RowList(lowered.map { layer in unsafe layer.regions })
+        styles = unsafe RowList(lowered.map { layer in unsafe layer.styles })
+        lines = unsafe RowList(lowered.map { layer in unsafe layer.lines })
+        lamps = unsafe RowList(lowered.map { layer in unsafe layer.lamps })
+        knots = unsafe RowList(lowered.map { layer in unsafe layer.knots })
+        corners = unsafe RowList(lowered.map { layer in unsafe layer.corners })
+        colors = unsafe RowList(lowered.map { layer in unsafe layer.colors.map { color in SIMD4<Float16>(EffectDraw.stored(color, in: context, for: format)) } })
+    }
+
+    private func number(of picture: (any MTLTexture)?) -> UInt32 { picture.flatMap { held in pictures.firstIndex { place in place === held } }.map { index in UInt32(index + 1) } ?? 0 }
+
+    @unsafe func withSheet<Value>(isCleared: Bool, _ body: (UnsafePointer<effect_layer_sheet>) -> Value) -> Value {
+        unsafe withLayers { layers in
+            unsafe layers.withUnsafeBufferPointer { layers in
+                let placed = unsafe groups.indices.compactMap { index in unsafe layers.baseAddress.map { first in unsafe self.placed(at: index, drawing: first + index) } }
+                return unsafe placed.withUnsafeBufferPointer { placed in
+                    let sheet = unsafe effect_layer_sheet(groups: placed.baseAddress, group_count: placed.count, pixel: pixel, encoding: encoding, cleared: isCleared ? 1 : 0, reserved: 0)
+                    return unsafe withUnsafePointer(to: sheet, body)
+                }
+            }
+        }
+    }
+
+    @unsafe private func placed(at index: Int, drawing layer: UnsafePointer<effect_layer>) -> effect_layer_placed {
+        let (group, frame) = (groups[index], groups[index].frame)
+        return unsafe effect_layer_placed(
+            rectangle: SIMD4(Float(frame.minX), Float(frame.minY), Float(frame.width), Float(frame.height)), layer: layer, opening: openings[index], opacity: Float(min(max(group.opacity, 0), 1)),
+            picture: number(of: group.picture), beside: number(of: group.distances))
+    }
+
+    @unsafe private func body(at index: Int, corners: UnsafePointer<field_section_corner>?) -> effect_layer_body {
+        var body = unsafe bodies.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(fromByteOffset: index * MemoryLayout<effect_layer_body>.stride, as: effect_layer_body.self) }
+        unsafe body.front.pressing.corners.first = corners
+        unsafe body.back.pressing.corners.first = unsafe corners.map { first in unsafe first + Int(body.front.pressing.corners.count) }
+        return unsafe body
+    }
+
+    @unsafe private func withLayers<Value>(_ body: ([effect_layer]) -> Value) -> Value {
+        unsafe regions.withPlaces { regions in
+            unsafe styles.withPlaces { styles in
+                unsafe lines.withPlaces { lines in
+                    unsafe lamps.withPlaces { lamps in
+                        unsafe knots.withPlaces { knots in
+                            unsafe corners.withPlaces { corners in
+                                unsafe colors.withPlaces { colors in
+                                    unsafe body(
+                                        groups.indices.map { index in
+                                            unsafe effect_layer(
+                                                body: self.body(at: index, corners: corners[index]), regions: regions[index], styles: styles[index], lines: lines[index], lamps: lamps[index],
+                                                knots: knots[index], colors: colors[index], knot_count: self.knots.count(at: index), color_count: self.colors.count(at: index))
+                                        })
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
