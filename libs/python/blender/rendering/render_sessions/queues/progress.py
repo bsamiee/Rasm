@@ -10,9 +10,8 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.collections import seq
 import msgspec
-
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.resources import Resource
+from rasm.addons.addon import Addon
+from rasm.addons.lifecycle.resources import Resource
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.files import RecordFile
 from rasm.render_jobs.queues.files import QueueFiles, RunFile
@@ -54,16 +53,16 @@ class Observed(msgspec.Struct, frozen=True, kw_only=True):
 class QueueState:
     """Last queue observation, its native timer, and the preparation process with guaranteed cleanup on exit/cancel."""
 
-    def __init__(self, identity: Identity) -> None:
+    def __init__(self, addon: Addon) -> None:
         """Start with the queue's local files and no pending preparation or timer."""
-        self.identity = identity
+        self.addon = addon
         access = "--online-mode" if bpy.app.online_access else "--offline-mode"
         self.host = HostCommands(
             arguments=(access,) if bpy.app.online_access_override else (),
             binary=bpy.app.binary_path,
-            files=QueueFiles(folder=identity.folder / "runs"),
-            commands={command: identity.identifier(command) for command in RunCommand},
-            logs=identity.telemetry.handler,
+            files=QueueFiles(folder=addon.folder / "runs"),
+            commands={command: addon.identifier(command) for command in RunCommand},
+            logs=addon.log.handler,
         )
         self.observed: Option[Observed] = NOTHING
         self.watching: Callable[[], float | None] | None = None
@@ -76,7 +75,7 @@ class QueueState:
     def released(self, arguments: PrepareArguments) -> None:
         """Release the preparation belonging to this plan."""
         self.preparing = None
-        self.identity.telemetry.faulted(arguments.released())
+        self.addon.log.faults(arguments.released())
 
     def cancel(self) -> Outcome[Option[Refused]]:
         """Stop pending preparation and record a refusal if the worker never accepted the plan."""
@@ -127,13 +126,13 @@ class QueueState:
 
     @classmethod
     @contextmanager
-    def held(cls, identity: Identity) -> Generator[Self]:
+    def held(cls, addon: Addon) -> Generator[Self]:
         """Keep preparation and progress state until the add-on unregisters."""
-        state = cls(identity)
+        state = cls(addon)
         try:
             yield state
         finally:
-            identity.telemetry.faulted(state.close())
+            addon.log.faults(state.close())
 
     def watched(self, tick: Callable[[], float | None]) -> None:
         """Start the progress timer if it is idle."""

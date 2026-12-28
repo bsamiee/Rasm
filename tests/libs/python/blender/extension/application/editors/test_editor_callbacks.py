@@ -6,8 +6,8 @@ from contextlib import contextmanager
 import bpy
 from expression import Ok, Option, Some
 import pytest
-
 from rasm.addons.lifecycle.callbacks import Subscription, Timer
+from rasm.addons.lifecycle.telemetry import Telemetry
 from rasm.addons.registration.declarations import Registration
 from rasm.blender_host.plugin import BlendFile, Extension
 from rasm.blender_host.windows import Window
@@ -51,7 +51,7 @@ def _watching(extension: Extension, window: Window, /) -> Generator[tuple[Callab
 
     query = AreaQuery(space=bpy.types.SpaceView3D)
     setting = bpy.types.Scene.bl_rna.properties["frame_current"]
-    binding = Subscription(owner=bpy.types.Scene, setting=setting, body=changed)
+    binding = Subscription(bpy.types.Scene, (setting.identifier,), changed)
     signal = RedrawSignal()
     overlay = Overlay(area=query, read=read, draw=paint, triggers=((bpy.types.Scene, setting.identifier), signal), respect_overlays=False)
 
@@ -65,7 +65,7 @@ def _watching(extension: Extension, window: Window, /) -> Generator[tuple[Callab
         settled(signal.fired())
         window.until(lambda: expected in drawn, describe=lambda: drawn)
 
-    with Registration(extension.package, (overlay, binding, Timer(body=tick))).opened() as enabled:
+    with Registration(extension.package, (overlay, binding, Timer(tick)), log=Telemetry).opened() as enabled:
         settled(enabled)
         yield observe, signal, lambda: (len(notified), len(drawn), len(ticks))
 

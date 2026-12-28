@@ -14,15 +14,14 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.image_data.color.views import ColorSpace
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.compositing.color import tone_curves
 from rasm.compositing.color.luts import tabled, TILES
 from rasm.compositing.color.tone_curves import Hable, Logarithmic, PiecewisePower, Reinhard, Rendering, Sigmoid
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, Mix, Prepared, Stage, StagedEffect
+from rasm.image_data.color.views import ColorSpace
 from rasm.nodes.expressions.choices import menu
 from rasm.nodes.expressions.terms import Expr, Input
 from rasm.nodes.interfaces.menus import MenuItem
@@ -175,9 +174,9 @@ def scene_white(config: PyOpenColorIO.Config, plane: NDArray[numpy.float32]) -> 
     )
 
 
-def measure_scene_white(identity: Identity, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, file: ImageFile) -> Outcome[bool]:
+def measure_scene_white(addon: Addon, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, file: ImageFile) -> Outcome[bool]:
     """Measure scene white in the picture entering the curve."""
-    return scene_white(PyOpenColorIO.GetCurrentConfig(), file.pixels).bind(lambda stops: tone_curve.revised(identity, scene, entry, lambda record: record.whitened(stops)))
+    return scene_white(PyOpenColorIO.GetCurrentConfig(), file.pixels).bind(lambda stops: tone_curve.revised(addon, scene, entry, lambda record: record.whitened(stops)))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

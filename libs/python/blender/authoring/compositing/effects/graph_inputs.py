@@ -8,8 +8,7 @@ import bpy
 from expression import NOTHING, Option
 import msgspec
 import PyOpenColorIO
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.compositing.effects.camera_inputs import FRAME_ASPECT, FRAME_SCALE
 from rasm.compositing.effects.inputs import path_key, Step
 from rasm.compositing.operations.coordinates import FrameSpace, PixelGrid
@@ -38,7 +37,7 @@ class PreviewFrame(msgspec.Struct, frozen=True, kw_only=True):
 class GraphInputs(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Graph builder's entry input color, render layer, and group sockets by item key, toggled panels reading as their toggles."""
 
-    identity: Identity
+    addon: Addon
     config: PyOpenColorIO.Config
     color: Expr
     render: Expr

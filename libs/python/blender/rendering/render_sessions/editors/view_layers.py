@@ -7,10 +7,8 @@ from typing import Annotated, Final
 
 import bpy
 from expression import Ok, Some
-
-from rasm.addons.commands.calls import Call
-from rasm.addons.commands.operators import Empty, Operator
-from rasm.addons.commands.results import Answer, answered, Done, Unchanged
+from rasm.addons.operators.operator import Call, Operator
+from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.datablocks.ids.scopes import Scenes, ViewLayers
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
@@ -94,21 +92,21 @@ class Clipboard(bpy.types.PropertyGroup):
 
 
 @Operator.of(Clipboard, options=frozenset())
-def view_layer_copy(call: Call[Clipboard]) -> Outcome[Answer]:
+def view_layer_copy(call: Call[Clipboard]) -> Outcome[OperatorResult]:
     """Copy active view layer settings or its collection states."""
     part = Part[call.properties.part]
     return (
         combined(
-            context_member(call.context, bpy.types.ViewLayer).bind(lambda layer: Snapshot.capture(layer if part is Part.LAYER else layer.layer_collection, owned=call.identity.owns)),
+            context_member(call.context, bpy.types.ViewLayer).bind(lambda layer: Snapshot.capture(layer if part is Part.LAYER else layer.layer_collection, owned=call.addon.owns)),
             context_member(call.context, bpy.types.WindowManager),
         )
         .map(lambda view_layer, window_manager: view_layer.copied(window_manager))
-        .map(lambda _: Done())
+        .map(lambda _: Finished())
     )
 
 
 @Operator.of(Clipboard)
-def view_layer_paste(call: Call[Clipboard]) -> Outcome[Answer]:
+def view_layer_paste(call: Call[Clipboard]) -> Outcome[OperatorResult]:
     """Paste copied view layer settings or collection states into the view layers the scope reaches."""
 
     def reached(scene: bpy.types.Scene, active: bpy.types.ViewLayer) -> tuple[bpy.types.ViewLayer, ...]:
@@ -123,18 +121,18 @@ def view_layer_paste(call: Call[Clipboard]) -> Outcome[Answer]:
     return (
         combined(context_member(call.context, bpy.types.WindowManager), context_member(call.context, bpy.types.Scene), context_member(call.context, bpy.types.ViewLayer))
         .bind(lambda window_manager, scene, view_layer: Snapshot.pasted(window_manager, tuple(owner for layer in reached(scene, view_layer) for owner in (layer, layer.layer_collection))))
-        .bind(lambda outcomes: answered(WriteReport.join(outcomes), "View layers match clipboard"))
+        .bind(lambda outcomes: Finished.of(WriteReport.join(outcomes), unchanged="View layers match clipboard"))
     )
 
 
-@Operator.of(Empty)
-def view_layer_solo(call: Call[Empty]) -> Outcome[Answer]:
+@Operator.of()
+def view_layer_solo(call: Call) -> Outcome[OperatorResult]:
     """Render active view layer alone."""
-    return context_member(call.context, bpy.types.ViewLayer).map(lambda layer: Done() if soloed(layer) else Unchanged(reason=f"{layer.name} renders alone"))
+    return context_member(call.context, bpy.types.ViewLayer).map(lambda layer: Finished() if soloed(layer) else Cancelled(reason=f"{layer.name} renders alone"))
 
 
 @Operator.of(Renaming)
-def view_layer_rename(call: Call[Renaming]) -> Outcome[Answer]:
+def view_layer_rename(call: Call[Renaming]) -> Outcome[OperatorResult]:
     """Name view layers by list position and base name."""
 
     def planned(grammar: OutputName, scene: bpy.types.Scene) -> Outcome[tuple[tuple[bpy.types.ViewLayer, str], ...]]:
@@ -169,40 +167,40 @@ def view_layer_rename(call: Call[Renaming]) -> Outcome[Answer]:
         combined(OutputName.of(call.properties.template), scenes)
         .bind(lambda output_name, found: accumulated(planned(output_name, scene) for scene in found))
         .bind(renamed)
-        .map(lambda count: Done(notes=(("INFO", f"Renamed {count} view layers"),)) if count else Unchanged(reason="View layers hold their composed names"))
+        .map(lambda count: Finished(reports=(("INFO", f"Renamed {count} view layers"),)) if count else Cancelled(reason="View layers hold their composed names"))
     )
 
 
 @Operator.of(Tinting)
-def view_layer_tint(call: Call[Tinting]) -> Outcome[Answer]:
+def view_layer_tint(call: Call[Tinting]) -> Outcome[OperatorResult]:
     """Set view layer tags from palette in list order."""
     held = call.properties
-    return combined(context_member(call.context, bpy.types.Scene), LAYER_TAG.bound(call.identity)).bind(
+    return combined(context_member(call.context, bpy.types.Scene), LAYER_TAG.bound(call.addon)).bind(
         lambda scene, bound: accumulated(
             written(bound.struct(layer), ("color",), color)
             for layer, color in zip(scene.view_layers, colors(len(scene.view_layers), Palette[held.palette], saturation=held.saturation, value=held.value))
-        ).map(lambda priors: Done() if any(prior.is_some() for prior in priors) else Unchanged(reason=f"View layers of {scene.name} hold palette tags"))
+        ).map(lambda priors: Finished() if any(prior.is_some() for prior in priors) else Cancelled(reason=f"View layers of {scene.name} hold palette tags"))
     )
 
 
 @Operator.of(Overriding)
-def view_layer_override(call: Call[Overriding]) -> Outcome[Answer]:
+def view_layer_override(call: Call[Overriding]) -> Outcome[OperatorResult]:
     """Toggle a setup material override on the active layer, the data setup writing the layer's data role with it."""
 
     def overridden(layer: bpy.types.ViewLayer) -> Outcome[None]:
         setup: Utility | Clay = Setup[call.properties.setup].value
-        identity = call.identity
+        addon = call.addon
 
         def assigned_role(*, enabled: bool) -> Outcome[None]:
             match setup:
                 case Utility():
-                    return LAYER_TAG.read(identity, layer).bind(lambda group: written(group, ("role",), (Role.DATA if enabled else Role.BEAUTY).name)).map(lambda _: None)
+                    return LAYER_TAG.read(addon, layer).bind(lambda group: written(group, ("role",), (Role.DATA if enabled else Role.BEAUTY).name)).map(lambda _: None)
                 case Clay():
                     return Ok(None)
 
-        return material(setup, identity).bind(partial(toggled_override, layer)).bind(lambda enabled: assigned_role(enabled=enabled))
+        return material(setup, addon).bind(partial(toggled_override, layer)).bind(lambda enabled: assigned_role(enabled=enabled))
 
-    return context_member(call.context, bpy.types.ViewLayer).bind(overridden).map(lambda _: Done())
+    return context_member(call.context, bpy.types.ViewLayer).bind(overridden).map(lambda _: Finished())
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

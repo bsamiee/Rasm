@@ -12,13 +12,11 @@ from expression import Error, NOTHING, Ok, Option, option, Some
 from mathutils import Vector
 import msgspec
 import numpy
-
-from rasm.addons.commands.calls import Call
-from rasm.addons.commands.operators import Empty, Operator
-from rasm.addons.commands.results import Answer, answered
-from rasm.addons.lifecycle.callbacks import UnitHandler
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.declarations import Acquisitions, Registrable
+from rasm.addons.addon import Addon
+from rasm.addons.lifecycle.callbacks import Handler
+from rasm.addons.operators.operator import Call, Operator
+from rasm.addons.operators.results import Finished, OperatorResult
+from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attached, Attachment
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.conditions import Count, Equals
@@ -119,12 +117,16 @@ class Framed(msgspec.Struct, frozen=True, kw_only=True):
 
     # --- [REGIONS]
 
-    def bordered(self, scene: bpy.types.Scene, region: Rectangle) -> Outcome[Answer]:
+    def bordered(self, scene: bpy.types.Scene, region: Rectangle) -> Outcome[OperatorResult]:
         """Writes region with scene's existing crop preference."""
         extent = RenderRegion(region=region, crop=scene.render.use_crop_to_border)
-        return answered(msgspec.structs.replace(self.read(scene), extent=extent).snapshot(scene.render.ppm_base).apply(scene.render), "Render region covers area", (("INFO", "Render region set"),))
+        return Finished.of(
+            msgspec.structs.replace(self.read(scene), extent=extent).snapshot(scene.render.ppm_base).apply(scene.render),
+            unchanged="Render region covers area",
+            reports=(("INFO", "Render region set"),),
+        )
 
-    def selected(self, call: Call[Empty]) -> Outcome[Answer]:
+    def selected(self, call: Call) -> Outcome[OperatorResult]:
         """Projects selected bounds into camera frame."""
         return context_member(call.context, bpy.types.Scene).bind(lambda scene: projected_region(scene, call.context.selected_objects).bind(lambda region: self.bordered(scene, region)))
 
@@ -138,19 +140,19 @@ class FrameSize(msgspec.Struct, frozen=True, kw_only=True):
 
     key: ClassVar[Identifier] = "framing"
     attachment: ClassVar[Attachment[Overscan]] = Attachment(key=key, form=Overscan, owner=bpy.types.Scene)
-    prerequisites: ClassVar[tuple[Registrable, ...]] = (attachment,)
+    prerequisites: ClassVar[tuple[Declaration, ...]] = (attachment,)
 
-    def bound(self, identity: Identity) -> Outcome[Framed]:
+    def bound(self, addon: Addon) -> Outcome[Framed]:
         """Binds registered overscan and its recovery."""
-        recovery = Recovery(stored=RecordProperty.of(identity.manifest.id, f"{self.key}_recovery", msgspec.msgpack.Decoder(Grown)), before_after_of=lambda grown: grown.ends)
-        return self.attachment.bound(identity).map(lambda attached: Framed(attached=attached, recovery=recovery))
+        recovery = Recovery(stored=RecordProperty.of(addon.manifest.id, f"{self.key}_recovery", msgspec.msgpack.Decoder(Grown)), before_after_of=lambda grown: grown.ends)
+        return self.attachment.bound(addon).map(lambda attached: Framed(attached=attached, recovery=recovery))
 
-    def acquisitions(self, identity: Identity) -> Acquisitions:
+    def declarations(self, addon: Addon) -> Declarations:
         """Returns declarations with callbacks binding after registration."""
         return (
             camera_border,
             selection_border,
-            Append(target=RENDER_PT_format, rows=(Label(text=lambda context: identity.telemetry.settled(self.bound(identity)).bind(lambda framed: framed.caption(context)).to_list()),)),
+            Append(target=RENDER_PT_format, rows=(Label(text=lambda context: addon.log.to_option(self.bound(addon)).bind(lambda framed: framed.caption(context)).to_list()),)),
             Append(
                 target=RENDER_PT_frame_range,
                 rows=(
@@ -165,10 +167,7 @@ class FrameSize(msgspec.Struct, frozen=True, kw_only=True):
                     ),
                 ),
             ),
-            UnitHandler(
-                handlers=bpy.app.handlers.load_post,
-                body=lambda: self.bound(identity).bind(lambda framed: accumulated(framed.recovery.reverted(scene) for scene in bpy.data.scenes).map(lambda _: None)),
-            ),
+            Handler(bpy.app.handlers.load_post, lambda: self.bound(addon).bind(lambda framed: accumulated(framed.recovery.reverted(scene) for scene in bpy.data.scenes).map(lambda _: None))),
         )
 
 
@@ -203,16 +202,16 @@ def projected_region(scene: bpy.types.Scene, objects: Iterable[bpy.types.Object]
     return region.filter(lambda rect: rect.left < rect.right and rect.bottom < rect.top).to_result_with(partial(Fault.of, BlenderReason.REQUIRED, scene, member="selection in the camera frame"))
 
 
-@Operator.of(Empty, condition=Some(CAMERA_VIEW))
-def camera_border(call: Call[Empty]) -> Outcome[Answer]:
+@Operator.of(condition=CAMERA_VIEW)
+def camera_border(call: Call) -> Outcome[OperatorResult]:
     """Set render region to camera frame."""
-    return combined(context_member(call.context, bpy.types.Scene), FrameSize().bound(call.identity)).bind(lambda scene, size: size.bordered(scene, Rectangle()))
+    return combined(context_member(call.context, bpy.types.Scene), FrameSize().bound(call.addon)).bind(lambda scene, size: size.bordered(scene, Rectangle()))
 
 
-@Operator.of(Empty, condition=Some(CAMERA_VIEW & Count(collection=Descriptor(root=bpy.types.ViewLayer, owner=("objects",), prop=bpy.types.LayerObjects.bl_rna.properties["selected"]))))
-def selection_border(call: Call[Empty]) -> Outcome[Answer]:
+@Operator.of(condition=CAMERA_VIEW & Count(collection=Descriptor(root=bpy.types.ViewLayer, owner=("objects",), prop=bpy.types.LayerObjects.bl_rna.properties["selected"])))
+def selection_border(call: Call) -> Outcome[OperatorResult]:
     """Set render region to selection bounds in camera view."""
-    return FrameSize().bound(call.identity).bind(lambda framed: framed.selected(call))
+    return FrameSize().bound(call.addon).bind(lambda framed: framed.selected(call))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

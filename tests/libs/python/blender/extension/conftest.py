@@ -10,7 +10,7 @@ from expression import Ok, Some
 import numpy
 from numpy.typing import NDArray
 import pytest
-
+from rasm.addons.lifecycle.telemetry import Telemetry
 from rasm.addons.registration.declarations import Registration
 from rasm.blender_host.compositing import PreviewSampler
 from rasm.blender_host.plugin import BlendFile, Extension
@@ -65,9 +65,9 @@ def eval_graph(extension: Extension, scene: bpy.types.Scene) -> Callable[[Callab
                 return Ok(term) if isinstance(term, Expr) else term
 
         preview, effect = PreviewScene(), CompositorEffect(GraphSample, mix=mix)
-        with Registration(extension.package, (preview, effect)).opened() as opened, ExitStack() as scope:
-            identity = settled(opened)
-            entry = settled(effect.appended(identity, scene, Entry(GraphSample()), scope=Some(scope)))
-            return PreviewSampler(identity, scene, preview)((entry,), plane)
+        with Registration(extension.package, (preview, effect), log=Telemetry).opened() as opened, ExitStack() as scope:
+            addon = settled(opened)
+            entry = settled(effect.appended(addon, scene, Entry(GraphSample()), scope=Some(scope)))
+            return PreviewSampler(addon, scene, preview)((entry,), plane)
 
     return evaluate

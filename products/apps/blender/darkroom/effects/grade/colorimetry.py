@@ -4,14 +4,10 @@ from functools import partial, reduce
 from typing import Final, override
 
 import bpy
-from expression import Error, Ok, Some
+from expression import Error, Ok
 import numpy
 import PyOpenColorIO
-from rasm.nodes.expressions.terms import Expr, rgba, xyz
-from rasm.nodes.geometry.matrices import matrix, transformed
-from rasm.nodes.interfaces.ports import Socket
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.compositing.color import transforms
 from rasm.compositing.color.transforms import AXES, color_balance, converted_color, matrixed
 from rasm.compositing.effects.graph_inputs import GraphInputs
@@ -19,8 +15,11 @@ from rasm.compositing.effects.inputs import entered
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, Mix
 from rasm.image_data.color.views import ColorSpace, tint_of
+from rasm.nodes.expressions.terms import Expr, rgba, xyz
+from rasm.nodes.geometry.matrices import matrix, transformed
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
 from rasm.nodes.interfaces.menus import MenuItem
+from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.stock import StockInput
 from rasm.rasters.analysis.metering import Samples
 from rasm.rasters.color.colorimetry import WhitePoint
@@ -177,7 +176,7 @@ def unread(entry: bpy.types.SceneCompositorEffect) -> Faults:
     return Fault.of(Reason.ABSENT, f"Region of frame entering {entry.name}", member="value its effect reads")
 
 
-def white_pick(identity: Identity, _scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, file: ImageFile) -> Outcome[bool]:
+def white_pick(addon: Addon, _scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, file: ImageFile) -> Outcome[bool]:
     """Measure the source white from the stage input's covered mean."""
     config = PyOpenColorIO.GetCurrentConfig()
     temperature, tint = WHITES[0].inputs
@@ -185,7 +184,7 @@ def white_pick(identity: Identity, _scene: bpy.types.Scene, entry: bpy.types.Sce
         Samples
         .of(config, file.rgba(), working=file.colorspace)
         .bind(lambda samples: samples.mean().bind(lambda mean: WhitePoint.of(samples.basis @ mean)).to_result_with(partial(unread, entry)))
-        .bind(lambda white: entered(identity, entry, {temperature.key: white.temperature, tint.key: tint_of(white)}))
+        .bind(lambda white: entered(addon, entry, {temperature.key: white.temperature, tint.key: tint_of(white)}))
     )
 
 
@@ -199,7 +198,7 @@ white_balance: Final = CompositorEffect(
     synonyms=("white balance", "kelvin", "temperature", "tint", "warmth", "cool", "chromatic adaptation", "bradford"),
     main=TEMPERATURE.key,
     usual=(3000.0, 9000.0),
-    registers=(READ.measuring(white_pick, icon=Some("EYEDROPPER")),),
+    registers=(READ.measuring(white_pick, icon="EYEDROPPER"),),
 )
 primaries: Final = CompositorEffect(
     Primaries,

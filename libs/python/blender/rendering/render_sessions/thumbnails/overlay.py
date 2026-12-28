@@ -4,8 +4,7 @@ import bpy
 from expression import NOTHING, Ok, Option, option
 from expression.collections import seq
 import msgspec
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.editors.drawing.canvas import Canvas, RoundedRect
 from rasm.editors.drawing.text import TextStyle
 from rasm.editors.rectangles import Rect
@@ -22,14 +21,14 @@ from rasm.render_sessions.thumbnails.targets import Editor
 class NodeThumbnails(msgspec.Struct, frozen=True, kw_only=True):
     """Thumbnails of the node editor being drawn."""
 
-    identity: Identity
+    addon: Addon
 
     def read(self, _metrics: Metrics, /) -> Outcome[Option[tuple[NodePreviews, tuple[Cell, ...]]]]:
         """Reads the preview settings and the editor's cells while previews show."""
         match bpy.context.space_data, bpy.context.scene:
             case bpy.types.SpaceNodeEditor() as space, bpy.types.Scene() as scene:
-                cells = THUMBNAILS[self.identity].cells
-                return NODE_PREVIEWS.read(self.identity).bind(
+                cells = THUMBNAILS[self.addon].cells
+                return NODE_PREVIEWS.read(self.addon).bind(
                     lambda settings: Editor.of(space, scene).map(lambda editor: editor.map(lambda found: (settings, cells.get(found, ())))) if settings.enabled else Ok(NOTHING)
                 )
             case _:
@@ -37,7 +36,7 @@ class NodeThumbnails(msgspec.Struct, frozen=True, kw_only=True):
 
     def drawn(self, state: tuple[NodePreviews, tuple[Cell, ...]], canvas: Canvas) -> None:
         """Draws each node's pictures, the active node's last so they lie on top when enlarged."""
-        (settings, shown), metrics, textures = state, canvas.metrics, THUMBNAILS[self.identity].textures
+        (settings, shown), metrics, textures = state, canvas.metrics, THUMBNAILS[self.addon].textures
         colors, pad = metrics.theme.node_editor, metrics.spaced(Spacing.BUTTON_Y)
         plain = TextStyle(shadow=None)
 

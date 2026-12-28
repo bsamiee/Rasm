@@ -10,12 +10,9 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.image_data.color.views import viewed
-
-from rasm.addons.commands.calls import Call
-from rasm.addons.commands.operators import Operator
-from rasm.addons.commands.results import Answer, Done, Unchanged
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
+from rasm.addons.operators.operator import Call, Operator
+from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.compositing.color.displays import DISPLAY_NODE, display_nodes, DisplayFollowing, scene_view
 from rasm.compositing.color.transforms import convert_to_display, eetf
 from rasm.compositing.effects.entries import Named
@@ -26,6 +23,7 @@ from rasm.compositing.effects.records import CompositorRecord, Mix
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.image_data.color import views
+from rasm.image_data.color.views import viewed
 from rasm.nodes.expressions.terms import Expr, Input
 from rasm.nodes.interfaces.ports import Fixed
 from rasm.rasters.analysis.metering import pq_peak
@@ -82,27 +80,27 @@ def view_snapshot(view: DisplayView) -> Snapshot:
     return Snapshot.of(bpy.types.Scene, {path: setting for path, setting in views.view_members(view).items() if path[0] == "view_settings"})
 
 
-def store_followed(identity: Identity, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, _node: bpy.types.CompositorNodeConvertToDisplay, view: DisplayView) -> Outcome[bool]:
+def store_followed(addon: Addon, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, _node: bpy.types.CompositorNodeConvertToDisplay, view: DisplayView) -> Outcome[bool]:
     """Stores the matched display view on `entry`, preserving its exposure and gamma."""
-    return revise_view(identity, scene, entry, lambda prior: msgspec.structs.replace(view, exposure=prior.exposure, gamma=prior.gamma))
+    return revise_view(addon, scene, entry, lambda prior: msgspec.structs.replace(view, exposure=prior.exposure, gamma=prior.gamma))
 
 
-def displays(identity: Identity, scene: bpy.types.Scene) -> tuple[tuple[bpy.types.SceneCompositorEffect, bpy.types.CompositorNodeConvertToDisplay], ...]:
+def displays(addon: Addon, scene: bpy.types.Scene) -> tuple[tuple[bpy.types.SceneCompositorEffect, bpy.types.CompositorNodeConvertToDisplay], ...]:
     """Returns the scene's formation entries in stack order, each with the Convert to Display node its group owns."""
-    return display_nodes(identity, scene, entries=view_transform.entries(identity, scene))
+    return display_nodes(addon, scene, entries=view_transform.entries(addon, scene))
 
 
-def formed_view(identity: Identity, scene: bpy.types.Scene) -> Outcome[Option[DisplayView]]:
+def formed_view(addon: Addon, scene: bpy.types.Scene) -> Outcome[Option[DisplayView]]:
     """Returns the earliest formation entry's view, Nothing without one."""
-    return view_transform.current(identity, scene).map(lambda found: found.map(lambda record: record.display_view))
+    return view_transform.current(addon, scene).map(lambda found: found.map(lambda record: record.display_view))
 
 
-def current_view(identity: Identity, scene: bpy.types.Scene) -> Outcome[DisplayView]:
+def current_view(addon: Addon, scene: bpy.types.Scene) -> Outcome[DisplayView]:
     """Returns the earliest formation entry's view, else the scene's."""
-    return scene_view(identity, scene, reader=formed_view)
+    return scene_view(addon, scene, reader=formed_view)
 
 
-def displayed_frame(identity: Identity, scene: bpy.types.Scene, plane: NDArray[numpy.float32], source: str, config: PyOpenColorIO.Config) -> Outcome[ImageFile]:
+def displayed_frame(addon: Addon, scene: bpy.types.Scene, plane: NDArray[numpy.float32], source: str, config: PyOpenColorIO.Config) -> Outcome[ImageFile]:
     """Returns display values of a written frame: a formation entry's frame tagged with its view's colorspace, else formed through the scene view."""
 
     def tagged(view: DisplayView) -> Outcome[ImageFile]:
@@ -111,54 +109,54 @@ def displayed_frame(identity: Identity, scene: bpy.types.Scene, plane: NDArray[n
             view.colorspace(config).to_result_with(partial(Fault.of, Reason.ABSENT, config, member=f"{view.display}/{view.view}")),
         ).map(lambda pixels, colorspace: ImageFile(pixels=pixels, colorspace=colorspace.getName()))
 
-    return formed_view(identity, scene).bind(lambda held: held.map(tagged).default_with(lambda: viewed(scene).image(config, plane, source)))
+    return formed_view(addon, scene).bind(lambda held: held.map(tagged).default_with(lambda: viewed(scene).image(config, plane, source)))
 
 
-def encoding(identity: Identity, scene: bpy.types.Scene, config: PyOpenColorIO.Config) -> Outcome[tuple[DisplayView, PyOpenColorIO.Processor]]:
+def encoding(addon: Addon, scene: bpy.types.Scene, config: PyOpenColorIO.Config) -> Outcome[tuple[DisplayView, PyOpenColorIO.Processor]]:
     """Returns the encoding view of the current view's display with its processor."""
 
     def found(view: DisplayView) -> Outcome[tuple[DisplayView, PyOpenColorIO.Processor]]:
         return DisplayView.for_encoding(config, view.display).bind(lambda held: held.to_result_with(partial(Fault.of, Reason.ABSENT, view.display, member="encoding view")))
 
-    return current_view(identity, scene).bind(found)
+    return current_view(addon, scene).bind(found)
 
 
-def revise_view(identity: Identity, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, change: Callable[[DisplayView], DisplayView]) -> Outcome[bool]:
-    return view_transform.revised(identity, scene, entry, lambda record: Ok(msgspec.structs.replace(record, display_view=change(record.display_view))))
+def revise_view(addon: Addon, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, change: Callable[[DisplayView], DisplayView]) -> Outcome[bool]:
+    return view_transform.revised(addon, scene, entry, lambda record: Ok(msgspec.structs.replace(record, display_view=change(record.display_view))))
 
 
-def reformed(identity: Identity, scene: bpy.types.Scene, change: Callable[[DisplayView], DisplayView], unformed_write: Callable[[], Outcome[bool]]) -> Outcome[bool]:
+def reformed(addon: Addon, scene: bpy.types.Scene, change: Callable[[DisplayView], DisplayView], unformed_write: Callable[[], Outcome[bool]]) -> Outcome[bool]:
     """Writes a changed view into the earliest formation entry, else the scene view settings, answering whether either changed."""
-    return option.of_optional(next(view_transform.entries(identity, scene), None)).map(lambda entry: revise_view(identity, scene, entry, change)).default_with(unformed_write)
+    return option.of_optional(next(view_transform.entries(addon, scene), None)).map(lambda entry: revise_view(addon, scene, entry, change)).default_with(unformed_write)
 
 
 # --- [COMMANDS]
 
 
-def measure_peak(identity: Identity, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, file: ImageFile) -> Outcome[bool]:
+def measure_peak(addon: Addon, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, file: ImageFile) -> Outcome[bool]:
     """Measure the brightest channel of the PQ picture entering the effect."""
     plane = file.rgba()
     return (
         color_space(PyOpenColorIO.GetCurrentConfig(), file.colorspace)
         .filter_with(pq, lambda _space: Fault.of(Reason.OUTSIDE, entry, file.colorspace, member="PQ input colorspace"))
         .map(lambda _: pq_peak(unassociated(plane)[..., :3], plane[..., 3] > 0.0))
-        .bind(lambda peak: peak.map(lambda nits: peak_mapping.revised(identity, scene, entry, lambda held: Ok(msgspec.structs.replace(held, source_peak=nits)))).default_value(Ok(False)))
+        .bind(lambda peak: peak.map(lambda nits: peak_mapping.revised(addon, scene, entry, lambda held: Ok(msgspec.structs.replace(held, source_peak=nits)))).default_value(Ok(False)))
     )
 
 
-def use_display_encoding_only(call: Call[Named]) -> Outcome[Answer]:
+def use_display_encoding_only(call: Call[Named]) -> Outcome[OperatorResult]:
     """Encode for the display with no look or tone curve of its own, for a picture a tone mapper has already formed."""
 
-    def selected(scene: bpy.types.Scene, found: tuple[DisplayView, PyOpenColorIO.Processor]) -> Outcome[Answer]:
+    def selected(scene: bpy.types.Scene, found: tuple[DisplayView, PyOpenColorIO.Processor]) -> Outcome[OperatorResult]:
         target, _ = found
 
         def apply_scene() -> Outcome[bool]:
             applied = view_snapshot(target).apply(scene)
             return applied.outcome.map(lambda _: bool(applied.written))
 
-        return reformed(call.identity, scene, lambda _view: target, apply_scene).map(lambda changed: Done() if changed else Unchanged(reason=f"The picture is already encoded through {target.view}"))
+        return reformed(call.addon, scene, lambda _view: target, apply_scene).map(lambda changed: Finished() if changed else Cancelled(reason=f"The picture is already encoded through {target.view}"))
 
-    return context_member(call.context, bpy.types.Scene).bind(lambda scene: encoding(call.identity, scene, PyOpenColorIO.GetCurrentConfig()).bind(partial(selected, scene)))
+    return context_member(call.context, bpy.types.Scene).bind(lambda scene: encoding(call.addon, scene, PyOpenColorIO.GetCurrentConfig()).bind(partial(selected, scene)))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

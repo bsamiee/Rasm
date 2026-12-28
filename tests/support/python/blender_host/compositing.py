@@ -8,8 +8,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import pytest
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.blender_host.plugin import Extension
 from rasm.blender_host.scenes import passthrough_sockets
 from rasm.compositing.effects.entries import added_entry
@@ -30,7 +29,7 @@ class EffectPlacement(msgspec.Struct, frozen=True):
     """Places effects of an extension's catalog on a scene."""
 
     extension: Extension
-    identity: Identity
+    addon: Addon
     catalog: SceneEffects
 
     def __call__(
@@ -38,16 +37,16 @@ class EffectPlacement(msgspec.Struct, frozen=True):
     ) -> bpy.types.SceneCompositorEffect:
         """Place an effect holding `record`, or what the scene gives it, then set input `values` by key."""
         entry = self.extension.vendored(Entry)(settled(effect.seeded(scene)) if record is None else record)
-        placed = settled(self.catalog.placed(self.identity, scene, effect, entry))
+        placed = settled(self.catalog.placed(self.addon, scene, effect, entry))
         if values is not None:
-            settled(self.extension.vendored(entered)(self.identity, placed, values))
+            settled(self.extension.vendored(entered)(self.addon, placed, values))
         return placed
 
 
 class PreviewSampler(msgspec.Struct, frozen=True):
     """Reads what compositor entries make of a plane of pixels, on the compositor device of its scene."""
 
-    identity: Identity
+    addon: Addon
     scene: bpy.types.Scene
     preview: PreviewScene
 
@@ -57,7 +56,7 @@ class PreviewSampler(msgspec.Struct, frozen=True):
         """Pass a plane through entries, reading alpha from a second preview that shows it as gray."""
 
         def sampled(active: tuple[bpy.types.SceneCompositorEffect, ...]) -> NDArray[numpy.float32]:
-            return settled(self.preview.sampled(self.identity, self.scene, active, numpy.ascontiguousarray(plane, dtype=numpy.float32), viewpoint=viewpoint))
+            return settled(self.preview.sampled(self.addon, self.scene, active, numpy.ascontiguousarray(plane, dtype=numpy.float32), viewpoint=viewpoint))
 
         if not alpha:
             return sampled(entries)
@@ -87,9 +86,9 @@ def _alpha_as_gray(scope: ExitStack, scene: bpy.types.Scene, /) -> bpy.types.Sce
 
 
 @pytest.fixture
-def sampler(extension: Extension, identity: Identity, camera_scene: bpy.types.Scene) -> PreviewSampler:
+def sampler(extension: Extension, addon: Addon, camera_scene: bpy.types.Scene) -> PreviewSampler:
     """Read pixels through effects of the extension, by the preview it bundles."""
-    return PreviewSampler(identity, camera_scene, extension.vendored(PreviewScene)())
+    return PreviewSampler(addon, camera_scene, extension.vendored(PreviewScene)())
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

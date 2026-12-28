@@ -14,11 +14,9 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.image_data.color.views import working_space
-
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.declarations import Acquisitions
-from rasm.addons.registration.resources import Resource
+from rasm.addons.addon import Addon
+from rasm.addons.lifecycle.resources import Resource
+from rasm.addons.registration.declarations import Declarations
 from rasm.addons.settings.attachments import Attachment
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.conditions import Condition
@@ -35,6 +33,7 @@ from rasm.editors.layout.rows import Layout
 from rasm.editors.rectangles import Rect
 from rasm.editors.screens.areas import AreaQuery
 from rasm.editors.theme import Metrics
+from rasm.image_data.color.views import working_space
 from rasm.rasters.color.processors import GRAY, staged
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.buffers import applied
@@ -82,15 +81,15 @@ class ToneRequest(msgspec.Struct, frozen=True, kw_only=True):
         return numpy.linspace(low + half, high - half, self.columns, dtype=numpy.float32)
 
 
-TONE_LATEST: Final = Resource[PreviewCache[int, ToneRequest, Plot]](made=lambda _identity: nullcontext(PreviewCache()))
+TONE_LATEST: Final = Resource[PreviewCache[int, ToneRequest, Plot]](made=lambda _addon: nullcontext(PreviewCache()))
 
 
 class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
     """Charts a compositor effect chain across the configured compositing log window."""
 
-    select: Callable[[Identity, bpy.types.Scene], tuple[tuple[bpy.types.SceneCompositorEffect, ...], bool]]
-    closing: Callable[[Identity, bpy.types.Scene, tuple[bpy.types.SceneCompositorEffect, ...]], Option[DisplayView]] = lambda _identity, _scene, _entries: NOTHING
-    encoding: Callable[[Identity, bpy.types.Scene, PyOpenColorIO.Config], Outcome[tuple[DisplayView, PyOpenColorIO.Processor]]] = lambda _identity, scene, config: default_encoding(config, scene)
+    select: Callable[[Addon, bpy.types.Scene], tuple[tuple[bpy.types.SceneCompositorEffect, ...], bool]]
+    closing: Callable[[Addon, bpy.types.Scene, tuple[bpy.types.SceneCompositorEffect, ...]], Option[DisplayView]] = lambda _addon, _scene, _entries: NOTHING
+    encoding: Callable[[Addon, bpy.types.Scene, PyOpenColorIO.Config], Outcome[tuple[DisplayView, PyOpenColorIO.Processor]]] = lambda _addon, scene, config: default_encoding(config, scene)
     units: int = 10
     levels: ClassVar[tuple[float, ...]] = (*(GRAY * 2.0**stop for stop in range(-4, 3)), 1.0)
     key: ClassVar[Identifier] = "tone_response"
@@ -98,11 +97,11 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
 
     # --- [READOUT]
 
-    def chart(self, identity: Identity, metrics: Metrics) -> Outcome[Option[Plot]]:
+    def chart(self, addon: Addon, metrics: Metrics) -> Outcome[Option[Plot]]:
         """Returns the cached chart for the active scene and plot width."""
-        return self._charted(identity, metrics).map(lambda shown: shown.map(snd))
+        return self._charted(addon, metrics).map(lambda shown: shown.map(snd))
 
-    def _charted(self, identity: Identity, metrics: Metrics) -> Outcome[Option[tuple[ToneRequest, Plot]]]:
+    def _charted(self, addon: Addon, metrics: Metrics) -> Outcome[Option[tuple[ToneRequest, Plot]]]:
         columns = self.units * metrics.unit
 
         def shown(held: ResponseChart) -> Option[tuple[ToneRequest, Plot]]:
@@ -110,44 +109,44 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
                 context_member(bpy.context, bpy.types.Scene)
                 .to_option()
                 .filter(lambda _: held.shown)
-                .bind(lambda scene: TONE_LATEST[identity].shown(scene.session_uid))
+                .bind(lambda scene: TONE_LATEST[addon].shown(scene.session_uid))
                 .filter(lambda pair: pair[0].columns == columns)
             )
 
-        return context_member(bpy.context, bpy.types.Screen).to_option().map(lambda screen: CHARTED.read(identity, screen).map(shown)).default_value(Ok(NOTHING))
+        return context_member(bpy.context, bpy.types.Screen).to_option().map(lambda screen: CHARTED.read(addon, screen).map(shown)).default_value(Ok(NOTHING))
 
     # --- [DEMAND]
 
-    def fed(self, signal: RedrawSignal, editors: AreaQuery, identity: Identity, context: bpy.types.Context) -> Outcome[tuple[PreviewJob, ...]]:
+    def fed(self, signal: RedrawSignal, editors: AreaQuery, addon: Addon, context: bpy.types.Context) -> Outcome[tuple[PreviewJob, ...]]:
         """Schedules off-draw sampling per visible scene whose screen enables the chart, using `compositing_log_window` with `[-8, +6]` fallback."""
-        latest, config, columns = TONE_LATEST[identity], PyOpenColorIO.GetCurrentConfig(), self.units * Metrics.read().unit
+        latest, config, columns = TONE_LATEST[addon], PyOpenColorIO.GetCurrentConfig(), self.units * Metrics.read().unit
 
         window = compositing_log_window(config)
         levels = numpy.broadcast_to(numpy.asarray(self.levels, dtype=numpy.float32)[:, None], (len(self.levels), 3))
 
         def queued(codes: tuple[float, ...], sampling: Sampling) -> Outcome[tuple[PreviewJob, ...]]:
             request = ToneRequest(sampling=sampling, columns=columns, window=window, codes=codes)
-            return scheduled(latest, signal, sampling.scene.uid, request, partial(self._rendered, signal, identity, request), same=lambda prior, wanted: prior == wanted and wanted.sampling.cached)
+            return scheduled(latest, signal, sampling.scene.uid, request, partial(self._rendered, signal, addon, request), same=lambda prior, wanted: prior == wanted and wanted.sampling.cached)
 
         def requested(scene: bpy.types.Scene, entries: tuple[bpy.types.SceneCompositorEffect, ...], guide: tuple[DisplayView, PyOpenColorIO.Processor]) -> Outcome[tuple[PreviewJob, ...]]:
             codes = tuple(map(float, applied(guide[1].getDefaultCPUProcessor(), levels).mean(axis=1)))
-            return Sampling.of(config, scene, entries, self.closing(identity, scene, entries)).bind(partial(queued, codes))
+            return Sampling.of(config, scene, entries, self.closing(addon, scene, entries)).bind(partial(queued, codes))
 
         def prepared(scenes: tuple[bpy.types.Scene, ...]) -> Outcome[tuple[PreviewJob, ...]]:
-            active = tuple((scene, entries) for scene in scenes for entries, left in (self.select(identity, scene),) if entries and not left)
+            active = tuple((scene, entries) for scene in scenes for entries, left in (self.select(addon, scene),) if entries and not left)
             wanted = frozenset(IdReference.of(scene) for scene, _ in active)
             return signal.fired(changed=latest.cleared(lambda request: request.sampling.scene not in wanted)).bind(
-                lambda _: accumulated(self.encoding(identity, scene, config).bind(partial(requested, scene, entries)) for scene, entries in active).map(
+                lambda _: accumulated(self.encoding(addon, scene, config).bind(partial(requested, scene, entries)) for scene, entries in active).map(
                     lambda batches: tuple(chain.from_iterable(batches))
                 )
             )
 
-        return visible_editors(context, editors, lambda screen: CHARTED.read(identity, screen).map(lambda held: held.shown)).bind(
+        return visible_editors(context, editors, lambda screen: CHARTED.read(addon, screen).map(lambda held: held.shown)).bind(
             lambda shown: prepared(tuple(dict.fromkeys(at.window.scene for at in shown)))
         )
 
     @staticmethod
-    def _rendered(signal: RedrawSignal, identity: Identity, request: ToneRequest, token: object) -> Outcome[None]:
+    def _rendered(signal: RedrawSignal, addon: Addon, request: ToneRequest, token: object) -> Outcome[None]:
         """Samples levels off-draw through compositor entries and publishes the compiled `Chart` while wanted."""
         stops = request.stops
         levels = (GRAY * numpy.exp2(stops)).astype(numpy.float32)
@@ -165,9 +164,9 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
 
         return (
             request.sampling
-            .sampled(identity, numpy.repeat(levels[None, :, None], 3, axis=2))
+            .sampled(addon, numpy.repeat(levels[None, :, None], 3, axis=2))
             .map(plotted)
-            .bind(lambda chart: signal.fired(changed=TONE_LATEST[identity].published(request.sampling.scene.uid, token, chart)))
+            .bind(lambda chart: signal.fired(changed=TONE_LATEST[addon].published(request.sampling.scene.uid, token, chart)))
         )
 
     @staticmethod
@@ -204,13 +203,13 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
     # --- [REGISTRATION]
 
     @contextmanager
-    def acquisitions(self, identity: Identity) -> Generator[Outcome[Acquisitions]]:
+    def declarations(self, addon: Addon) -> Generator[Outcome[Declarations]]:
         """Holds request cache, screen switch, event-driven preview feed, and cached `POST_PIXEL` chart overlay."""
         signal = RedrawSignal()
         frames: dict[tuple[int, int], tuple[ToneRequest, DrawnPlot]] = {}
 
         def read(metrics: Metrics) -> Outcome[Option[Option[tuple[ToneRequest, Plot]]]]:
-            return self._charted(identity, metrics).map(Some)
+            return self._charted(addon, metrics).map(Some)
 
         def painted(shown: Option[tuple[ToneRequest, Plot]], canvas: Canvas) -> None:
             key = canvas.region.as_pointer(), canvas.space.as_pointer()
@@ -230,7 +229,7 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
 
         overlay = Overlay(area=image_editors(VIEWER_IMAGE), read=read, draw=painted, triggers=(signal, (CHARTED, "shown")))
         probe = msgspec.structs.replace(overlay, draw=hover, triggers=(), cursor="IMAGE_EDITOR")
-        with PreviewCache.invalidating(identity, TONE_LATEST, lambda request, _scene: not request.sampling.cached, signal.fired) as lifecycle:
+        with PreviewCache.invalidating(addon, TONE_LATEST, lambda request, _scene: not request.sampling.cached, signal.fired) as lifecycle:
             yield Ok((*lifecycle, PreviewScene(), PreviewFeed(feed=partial(self.fed, signal, overlay.area)), overlay, probe))
 
 

@@ -9,12 +9,10 @@ from typing import Annotated, Final
 
 from bl_ui.space_view3d import VIEW3D_PT_shading, VIEW3D_PT_view3d_properties
 import bpy
-from expression import Error, Some
-
-from rasm.addons.commands.calls import Call
-from rasm.addons.commands.operators import Empty, Operator
-from rasm.addons.commands.results import Answer, Done, Unchanged
-from rasm.addons.registration.resources import Resource
+from expression import Error
+from rasm.addons.lifecycle.resources import Resource
+from rasm.addons.operators.operator import Call, Operator
+from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.datablocks.rna.conditions import Equals
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
@@ -31,7 +29,7 @@ from rasm.scene_editing.viewport.capture import viewport_camera
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-_STYLES: Final = Resource[dict[AreaRef, EditorState]](made=lambda _identity: nullcontext({}), renewed=Some(lambda _: {}))
+_STYLES: Final = Resource[dict[AreaRef, EditorState]](made=lambda _addon: nullcontext({}), renewed=lambda _: {})
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -84,27 +82,27 @@ class Styled(bpy.types.PropertyGroup):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-@Operator.of(Styled, icon=Some("SHADING_SOLID"), options=frozenset())
-def set_view_style(call: Call[Styled]) -> Outcome[Answer]:
+@Operator.of(Styled, icon="SHADING_SOLID", options=frozenset())
+def set_view_style(call: Call[Styled]) -> Outcome[OperatorResult]:
     """Change the active viewport's style and retain its prior settings for restoration."""
     if not isinstance(call.context.space_data, bpy.types.SpaceView3D):
         return Error(Fault.of(Reason.UNMET, "Viewport Style", member="3D View"))
     choice = Style[call.properties.style]
 
-    def applied(at: EditorArea, key: AreaRef, settings: EditorState) -> Outcome[Answer]:
-        history = _STYLES[call.identity]
+    def applied(at: EditorArea, key: AreaRef, settings: EditorState) -> Outcome[OperatorResult]:
+        history = _STYLES[call.addon]
         original = dict(history.get(key, EditorState()).values)
         target = EditorState(values=tuple((original | dict(settings.values)).items()))
 
-        def remembered(prior: EditorState) -> Answer:
+        def remembered(prior: EditorState) -> OperatorResult:
             if settings.values:
                 history[key] = EditorState(values=tuple((dict(prior.values) | original).items()))
             else:
                 history.pop(key, None)
             at.area.tag_redraw()
-            return Done() if prior.values else Unchanged(reason="Viewport style already matches")
+            return Finished() if prior.values else Cancelled(reason="Viewport style already matches")
 
-        return target.applied(at).map(lambda held: held.map(remembered).default_value(Unchanged(reason="3D View no longer available")))
+        return target.applied(at).map(lambda held: held.map(remembered).default_value(Cancelled(reason="3D View no longer available")))
 
     return EditorArea.current(call.context).bind(
         lambda at: at.ref.to_result_with(lambda: Fault.of(Reason.ABSENT, at.area, member="viewport")).bind(
@@ -113,8 +111,8 @@ def set_view_style(call: Call[Styled]) -> Outcome[Answer]:
     )
 
 
-@Operator.of(Empty, icon=Some("CAMERA_DATA"))
-def render_from_viewport_camera(call: Call[Empty]) -> Outcome[Answer]:
+@Operator.of(icon="CAMERA_DATA")
+def render_from_viewport_camera(call: Call) -> Outcome[OperatorResult]:
     """Set the active viewport camera as the scene's default camera."""
     match call.context.scene, call.context.space_data:
         case bpy.types.Scene() as scene, bpy.types.SpaceView3D() as space:
@@ -122,7 +120,7 @@ def render_from_viewport_camera(call: Call[Empty]) -> Outcome[Answer]:
                 viewport_camera(scene, space)
                 .to_result_with(lambda: Fault.of(Reason.UNMET, scene.name, member="camera in this viewport"))
                 .bind(lambda camera: written(scene, ("camera",), camera))
-                .map(lambda prior: Done() if prior.is_some() else Unchanged(reason="The viewport already uses the scene camera"))
+                .map(lambda prior: Finished() if prior.is_some() else Cancelled(reason="The viewport already uses the scene camera"))
             )
         case _:
             return Error(Fault.of(Reason.UNMET, "Render Camera", member="3D View and scene"))
@@ -130,7 +128,7 @@ def render_from_viewport_camera(call: Call[Empty]) -> Outcome[Answer]:
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-rows: Final = (
+declarations: Final = (
     Append(target=VIEW3D_PT_shading, items=(Layout.grid(Button(set_view_style, enum="style"), columns=2, align=True, prerequisites=(_STYLES,)),)),
     Append(
         target=VIEW3D_PT_view3d_properties,

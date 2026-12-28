@@ -14,8 +14,7 @@ from mathutils import Matrix
 import msgspec
 import numpy
 from numpy.typing import NDArray
-
-from rasm.addons.registration.resources import Resource
+from rasm.addons.lifecycle.resources import Resource
 from rasm.datablocks.errors import bpy_call
 from rasm.editors.drawing.canvas import Canvas
 from rasm.editors.drawing.framebuffer import pixel_projection, read_pixels
@@ -178,7 +177,7 @@ def render_viewport(target: gpu.types.GPUOffScreen, area: EditorArea, /, **optio
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-OFFSCREENS: Final = Resource[OffscreenPool](made=lambda _identity: closing(OffscreenPool()), file_scoped=True)
+OFFSCREENS: Final = Resource[OffscreenPool](made=lambda _addon: closing(OffscreenPool()), file_scoped=True)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

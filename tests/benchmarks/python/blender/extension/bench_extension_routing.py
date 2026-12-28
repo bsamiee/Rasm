@@ -5,7 +5,6 @@ from pathlib import Path
 
 import bpy
 from expression import Ok, Some
-
 from rasm.blender_host.addons import Registered
 from rasm.compositing.render_layers.pass_files import FileSplit
 from rasm.compositing.render_layers.routing import RoutingRow
@@ -21,8 +20,8 @@ from rasm.testing.outcomes import settled
 
 def test_view_layer_split_edited(benchmark: BenchmarkFixture, registered: Registered, scene: bpy.types.Scene, render_output_directory: Path) -> None:
     """Time pass routing when one delivery changes from layered to separate EXRs."""
-    identity = registered((ScenePaths(), RoutingRow()))
-    routing = settled(RoutingRow.bound(identity))
+    addon = registered((ScenePaths(), RoutingRow()))
+    routing = settled(RoutingRow.bound(addon))
     settled(written(scene.render, ("engine",), "CYCLES"))
     subject = scene.view_layers[0]
     subject.name = "Hero"
@@ -47,7 +46,7 @@ def test_view_layer_split_edited(benchmark: BenchmarkFixture, registered: Regist
             node: (labels.layer, tuple(name for _, name in items))
             for node in tree.nodes
             if isinstance(node, bpy.types.CompositorNodeOutputFile)
-            for labels, items in (settled(FileItems.read(node, identity.manifest.id)),)
+            for labels, items in (settled(FileItems.read(node, addon.manifest.id)),)
             if labels is not None
         }
 

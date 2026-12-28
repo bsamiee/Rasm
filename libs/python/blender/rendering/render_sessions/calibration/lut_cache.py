@@ -13,9 +13,8 @@ import bpy
 from expression import Ok
 from expression.extra.result import catch
 import PyOpenColorIO
-
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.resources import Resource
+from rasm.addons.addon import Addon
+from rasm.addons.lifecycle.resources import Resource
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.hashes import content_hash
 
@@ -36,16 +35,16 @@ class LutSession:
 
 
 @contextmanager
-def lut_session(identity: Identity) -> Generator[LutSession]:
+def lut_session(addon: Addon) -> Generator[LutSession]:
     """Holds a session-scoped temporary folder for modified LUT reload aliases until extension unregister."""
     base = bpy.app.tempdir if bpy.app.tempdir and Path(bpy.app.tempdir).is_dir() else None
-    with TemporaryDirectory(prefix=f"{identity.manifest.id}_luts_", dir=base) as folder:
+    with TemporaryDirectory(prefix=f"{addon.manifest.id}_luts_", dir=base) as folder:
         yield LutSession(Path(folder))
 
 
-def reloaded(identity: Identity, path: str, config: PyOpenColorIO.Config) -> Outcome[str]:
+def reloaded(addon: Addon, path: str, config: PyOpenColorIO.Config) -> Outcome[str]:
     """Returns a resolved LUT path bypassing OCIO's C++ file cache on disk changes via stamp-keyed session aliases without global cache eviction."""
-    resolved, session = Path(bpy.path.abspath(path)).resolve(), STAMPS[identity]
+    resolved, session = Path(bpy.path.abspath(path)).resolve(), STAMPS[addon]
     name = str(resolved)
 
     def link_alias(alias: Path) -> Outcome[str]:

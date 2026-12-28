@@ -12,9 +12,6 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
-from rasm.image_data.sources.files import acquired
-from rasm.image_data.sources.tags import Tag
-
 from rasm.compositing.effects.entries import COLOR_RESULT
 from rasm.compositing.effects.inputs import captured, restored
 from rasm.compositing.effects.records import Prepared, Stage
@@ -24,6 +21,8 @@ from rasm.datablocks.ids.ownership import Persistence
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import assigned, written
+from rasm.image_data.sources.files import acquired
+from rasm.image_data.sources.tags import Tag
 from rasm.nodes.expressions.placement import group_input, place_group
 from rasm.nodes.expressions.terms import Expr
 from rasm.nodes.graphs.groups import build_group
@@ -108,7 +107,7 @@ class PreparedStages:
                     covered = self.rasters.map(lambda pair: projected(pair[0].bounds)).default_value(region)
                     rasters = (Raster(bounds=covered, shape=(spec.height, spec.width)), camera)
                     return record.record.prepared(
-                        Stage(identity=self.staging.identity, values=values, config=self.staging.config, image=image, rasters=rasters, scene=evaluated, precision=self.precision)
+                        Stage(addon=self.staging.addon, values=values, config=self.staging.config, image=image, rasters=rasters, scene=evaluated, precision=self.precision)
                     ).map(lambda held: (name, held, rasters))
 
                 bounds = (
@@ -140,7 +139,7 @@ class PreparedStages:
                 case OpenImageIO.ImageBuf() as image:
                     return image, rasters, {}
                 case Estimate(value=OpenImageIO.ImageBuf() as image, standard_error=error):
-                    self.staging.identity.telemetry.logger.debug("Staged estimate", entry=entry.name, view=name, standard_error=float(numpy.max(error, initial=0.0)))
+                    self.staging.addon.log.logger.debug("Staged estimate", entry=entry.name, view=name, standard_error=float(numpy.max(error, initial=0.0)))
                     return image, rasters, {}
                 case (Raster() as data, Raster() as camera):
                     return None, (data, camera), {}
@@ -162,7 +161,7 @@ class PreparedStages:
         def grouped_tree(image: Option[bpy.types.Image]) -> Outcome[bpy.types.NodeTree]:
             def view(name: str, buffer: OpenImageIO.ImageBuf | None, rasters: tuple[Raster, Raster]) -> Outcome[NodeGroup]:
                 return row.grouped(
-                    self.staging.identity,
+                    self.staging.addon,
                     self.staging.scene,
                     record,
                     self.staging.config,
@@ -179,9 +178,9 @@ class PreparedStages:
                 return (
                     build_group(row.ownership(record).key, render_groups[0].interface, {COLOR_RESULT.key: result}, bpy.types.CompositorNodeTree, name=Some(row.title))
                     .map(lambda group: msgspec.structs.replace(group, single=False, saved=Persistence.RUNTIME))
-                    .bind(lambda group: install_group(group, self.staging.identity.manifest.id, of=Some(self.staging.scene)))
+                    .bind(lambda group: install_group(group, self.staging.addon.manifest.id, of=Some(self.staging.scene)))
                     .map(owned_tree)
-                    .bind(lambda tree: row.stored(self.staging.identity, row.record).write(tree, record).map(lambda _: tree))
+                    .bind(lambda tree: row.stored(self.staging.addon, row.record).write(tree, record).map(lambda _: tree))
                 )
 
             with bpy.context.temp_override(scene=self.staging.scene):
@@ -189,7 +188,7 @@ class PreparedStages:
 
         def placed(tree: bpy.types.NodeTree) -> Outcome[Authored]:
             wrote = (
-                captured(self.staging.identity, owner).bind(lambda values: written(owner, ("node_group",), tree).bind(lambda _: restored(self.staging.identity, owner, values)).map(lambda _: None))
+                captured(self.staging.addon, owner).bind(lambda values: written(owner, ("node_group",), tree).bind(lambda _: restored(self.staging.addon, owner, values)).map(lambda _: None))
                 if isinstance(owner, bpy.types.SceneCompositorEffect)
                 else group_set(owner, tree)
             )

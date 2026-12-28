@@ -16,7 +16,6 @@ from expression import Error, Ok, Some
 from expression.extra.result import catch
 import msgspec
 import numpy
-
 from rasm.mahak.comparisons.comparison import Comparison
 from rasm.mahak.comparisons.pairs import degraded, Position, Role
 from rasm.mahak.comparisons.pictures import Codes, displayed
@@ -291,10 +290,10 @@ def scores(ratings: tuple[Rating, ...], /) -> Mapping[Attribute, float]:
 async def asked[T: msgspec.Struct](judge: Judge, model: str, kit: Comparison, packet: Packet[T], limiter: anyio.CapacityLimiter, /) -> Outcome[T]:
     """Resumes an answer for this study or opens a fresh process with its assigned evidence."""
     pairs = {pair.file: (pair.left, pair.right) for pair in kit.pairs}
-    images = tuple(kit.pictures[name].identity for file in packet.files.values() for name in pairs.get(file, (file,)))
-    identity = content_hash(Packet, judge, model, packet.question, packet.schema, images).hex()
+    images = tuple(kit.pictures[name].addon for file in packet.files.values() for name in pairs.get(file, (file,)))
+    addon = content_hash(Packet, judge, model, packet.question, packet.schema, images).hex()
     decoder = msgspec.json.Decoder(packet.form)
-    stored = RecordFile(path=kit.folder / "answers" / packet.name / f"{judge}-{identity}.json", decoder=decoder)
+    stored = RecordFile(path=kit.folder / "answers" / packet.name / f"{judge}-{addon}.json", decoder=decoder)
     subject = f"{judge} {packet.name} on {kit.subject}"
     refused = partial(Fault.of, Reason.INVALID, subject)
 

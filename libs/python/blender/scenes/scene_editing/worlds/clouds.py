@@ -10,12 +10,10 @@ from expression import NOTHING, Option, Some
 from expression.extra.result import catch
 from mathutils import Color, Matrix, Vector
 import numpy
-
-from rasm.addons.commands.calls import Call
-from rasm.addons.commands.dialogs import Popup
-from rasm.addons.commands.operators import Operator
-from rasm.addons.commands.results import Done
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
+from rasm.addons.operators.dialogs import Popup
+from rasm.addons.operators.operator import Call, Operator
+from rasm.addons.operators.results import Finished
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.rna.structs import context_member
@@ -99,7 +97,7 @@ def cloud_density(
     return density * profile * ramp(mass_size, edge)
 
 
-def placed_cloud(scene: bpy.types.Scene, cloud: CloudLayer, identity: Identity, /, *, scope: Option[ExitStack] = NOTHING) -> Outcome[bpy.types.Object]:
+def placed_cloud(scene: bpy.types.Scene, cloud: CloudLayer, addon: Addon, /, *, scope: Option[ExitStack] = NOTHING) -> Outcome[bpy.types.Object]:
     """Places an independent native cloud volume that scatters and shadows under scene lighting."""
     name = f"{scene.name} Cloud Layer"
     meters_per_unit = length_scale(scene.unit_settings)
@@ -123,7 +121,7 @@ def placed_cloud(scene: bpy.types.Scene, cloud: CloudLayer, identity: Identity, 
     def prepared(material: bpy.types.Material) -> Outcome[bpy.types.Material]:
         return (
             lower_expressions(bpy.types.ShaderNodeTree, output)
-            .bind(lambda graph: tree_of(material).bind(lambda tree: reconcile_tree(graph, tree, identity.manifest.id, scope=Some(rollback))))
+            .bind(lambda graph: tree_of(material).bind(lambda tree: reconcile_tree(graph, tree, addon.manifest.id, scope=Some(rollback))))
             .map(lambda _: material)
         )
 
@@ -137,14 +135,14 @@ def placed_cloud(scene: bpy.types.Scene, cloud: CloudLayer, identity: Identity, 
         return (
             catch(bpy.data.materials.new, exception=RuntimeError)(name)
             .map_error(partial(Fault.of, BlenderReason.REFUSED, name))
-            .bind(lambda material: CLOUD_MATERIAL.adopt(identity.manifest.id, material, source=Some(scene), filled=prepared, scope=Some(rollback)))
+            .bind(lambda material: CLOUD_MATERIAL.adopt(addon.manifest.id, material, source=Some(scene), filled=prepared, scope=Some(rollback)))
             .map(mesh.materials.append)
             .map(lambda _: mesh)
         )
 
     with ExitStack() as rollback:
         return commit(
-            owned_object((CLOUD_OBJECT, CLOUD_MESH), name, partial(bpy.data.meshes.new, name), scene.collection, identity.manifest.id, of=Some(scene), scope=Some(rollback), seeded=meshed).bind(
+            owned_object((CLOUD_OBJECT, CLOUD_MESH), name, partial(bpy.data.meshes.new, name), scene.collection, addon.manifest.id, of=Some(scene), scope=Some(rollback), seeded=meshed).bind(
                 lambda pair: written(pair[0], ("location",), tuple(component / meters_per_unit for component in cloud.center)).map(lambda _: pair[0])
             ),
             rollback,
@@ -152,10 +150,10 @@ def placed_cloud(scene: bpy.types.Scene, cloud: CloudLayer, identity: Identity, 
         )
 
 
-@Operator.of(CloudLayer, invoke=Some(Popup[CloudLayer].dialog()))
-def cloud_place(call: Call[CloudLayer]) -> Outcome[Done]:
+@Operator.of(CloudLayer, invoke=Popup[CloudLayer].dialog())
+def cloud_place(call: Call[CloudLayer]) -> Outcome[Finished]:
     """Adds an editable atmospheric cloud volume to the scene."""
-    return context_member(call.context, bpy.types.Scene).bind(lambda scene: placed_cloud(scene, call.properties, call.identity)).map(lambda _: Done())
+    return context_member(call.context, bpy.types.Scene).bind(lambda scene: placed_cloud(scene, call.properties, call.addon)).map(lambda _: Finished())
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

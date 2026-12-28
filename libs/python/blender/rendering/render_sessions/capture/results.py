@@ -17,19 +17,18 @@ from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 import PyOpenColorIO
-from rasm.image_data.color.views import viewed
-
-from rasm.addons.lifecycle.callbacks import SceneHandler
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.lifecycle.scheduler import Origin
-from rasm.addons.registration.declarations import Acquisitions, Declaration
-from rasm.addons.registration.resources import Resource
+from rasm.addons.addon import Addon
+from rasm.addons.lifecycle.callbacks import Handler
+from rasm.addons.lifecycle.resources import Resource
+from rasm.addons.lifecycle.scheduler import CapturedContext
+from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.compositing.color.origins import flow
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.structs import context_member
+from rasm.image_data.color.views import viewed
 from rasm.rasters.color.processors import color_space
 from rasm.rasters.color.viewing import captured_scene_source, DisplayView
 from rasm.rasters.files.buffers import Depth
@@ -46,7 +45,7 @@ from rasm.render_sessions.capture.frames import Consume, FrameCapture
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-INTERMEDIATES: Final = Resource[set[int]](made=lambda _identity: nullcontext(set()))
+INTERMEDIATES: Final = Resource[set[int]](made=lambda _addon: nullcontext(set()))
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -57,7 +56,7 @@ class _Request:
     layer: Option[str]
     animation: bool
     review: bool
-    origin: Origin | None
+    origin: CapturedContext | None
     posted: bool = False
     routed: tuple[Written, ...] = ()
     faults: list[Fault] = field(default_factory=list)
@@ -86,15 +85,15 @@ class ResultRead(msgspec.Struct, frozen=True, kw_only=True):
         """Registers the native frame callbacks before subscribing."""
         return (RENDER_ORIGINS,)
 
-    def acquisitions(self, identity: Identity) -> AbstractContextManager[Acquisitions]:
+    def declarations(self, addon: Addon) -> AbstractContextManager[Declarations]:
         """Subscribes the consumer for the lifetime of its registration."""
-        return _registered(RENDER_ORIGINS[identity].consumers, self)
+        return _registered(RENDER_ORIGINS[addon].consumers, self)
 
 
 class Finish(msgspec.Struct, frozen=True, kw_only=True):
     """Finishing operation and written storage classes it consumes."""
 
-    run: Callable[[bpy.types.Scene, Written, Identity], Outcome[None]]
+    run: Callable[[bpy.types.Scene, Written, Addon], Outcome[None]]
     outputs: frozenset[Output] = frozenset(Output)
     formats: frozenset[str] | None = None
     depths: frozenset[Depth] = frozenset(Depth)
@@ -112,28 +111,28 @@ class Finishing(msgspec.Struct, frozen=True, kw_only=True):
     """Finishes scene output files and routed compositor files in declaration order."""
 
     rows: tuple[Finish, ...]
-    files: Callable[[bpy.types.Scene, int, Identity, Option[bool]], Outcome[tuple[Written, ...]]]
+    files: Callable[[bpy.types.Scene, int, Addon, Option[bool]], Outcome[tuple[Written, ...]]]
 
-    def windowed(self, scene: bpy.types.Scene, files: tuple[Written, ...], identity: Identity) -> Outcome[None]:
+    def windowed(self, scene: bpy.types.Scene, files: tuple[Written, ...], addon: Addon) -> Outcome[None]:
         """Applies each matching operation in order under the original camera display window."""
 
         def finished(base: Option[Framing]) -> Outcome[None]:
             display = base.map(lambda held: held.bounds[1])
             displayed = (msgspec.structs.replace(file, display=display) for file in files)
-            return accumulated(reduce(lambda done, row: done.bind(lambda _: row.run(scene, file, identity)), (row for row in self.rows if row.accepts(file)), Ok(None)) for file in displayed).map(
+            return accumulated(reduce(lambda done, row: done.bind(lambda _: row.run(scene, file, addon)), (row for row in self.rows if row.accepts(file)), Ok(None)) for file in displayed).map(
                 lambda _: None
             )
 
-        return FrameSize().bound(identity).bind(lambda framed: framed.base(scene)).bind(finished) if files else Ok(None)
+        return FrameSize().bound(addon).bind(lambda framed: framed.base(scene)).bind(finished) if files else Ok(None)
 
     @property
     def prerequisites(self) -> tuple[Declaration, ...]:
         """Registers camera framing and native frame callbacks before finishing files."""
         return (FrameSize.attachment, RENDER_ORIGINS)
 
-    def acquisitions(self, identity: Identity) -> AbstractContextManager[Acquisitions]:
+    def declarations(self, addon: Addon) -> AbstractContextManager[Declarations]:
         """Attaches finishing operations for the lifetime of their registration."""
-        return _registered(RENDER_ORIGINS[identity].finishers, self)
+        return _registered(RENDER_ORIGINS[addon].finishers, self)
 
 
 @dataclass(slots=True, kw_only=True, eq=False)
@@ -151,7 +150,7 @@ class _Origins:
 
     @contextmanager
     def requested(
-        self, scene: bpy.types.Scene, layer: Option[str], files: Option[Callable[[bpy.types.Scene], Outcome[tuple[Written, ...]]]], *, animation: bool, review: bool, origin: Origin | None
+        self, scene: bpy.types.Scene, layer: Option[str], files: Option[Callable[[bpy.types.Scene], Outcome[tuple[Written, ...]]]], *, animation: bool, review: bool, origin: CapturedContext | None
     ) -> Generator[_Request]:
         """Owns one synchronous render request through every native callback."""
         key, prior = scene.session_uid, self.requests.get(scene.session_uid)
@@ -168,10 +167,10 @@ class _Origins:
                 case _:
                     pass
 
-    def finished(self, scene: bpy.types.Scene, files: tuple[Written, ...], identity: Identity) -> Outcome[None]:
-        return reduce(lambda done, row: done.bind(lambda _: row.windowed(scene, files, identity)), self.finishers, Ok(None))
+    def finished(self, scene: bpy.types.Scene, files: tuple[Written, ...], addon: Addon) -> Outcome[None]:
+        return reduce(lambda done, row: done.bind(lambda _: row.windowed(scene, files, addon)), self.finishers, Ok(None))
 
-    def finishes_animation(self, scene: bpy.types.Scene, identity: Identity, /) -> Outcome[bool]:
+    def finishes_animation(self, scene: bpy.types.Scene, addon: Addon, /) -> Outcome[bool]:
         """Reports whether native or routed animation delivery needs a registered finisher."""
         render = scene.render
         settings = render.image_settings
@@ -184,7 +183,7 @@ class _Origins:
             Ok(True)
             if native
             else accumulated(
-                row.files(scene, scene.frame_start, identity, Some(True)).map(lambda files: any(finish.accepts(file) for file in files for finish in row.rows)) for row in self.finishers
+                row.files(scene, scene.frame_start, addon, Some(True)).map(lambda files: any(finish.accepts(file) for file in files for finish in row.rows)) for row in self.finishers
             ).map(any)
         )
 
@@ -193,7 +192,7 @@ class _Origins:
 
 
 @contextmanager
-def _registered[T](rows: list[T], row: T) -> Generator[Acquisitions]:
+def _registered[T](rows: list[T], row: T) -> Generator[Declarations]:
     rows.append(row)
     try:
         yield ()
@@ -201,9 +200,9 @@ def _registered[T](rows: list[T], row: T) -> Generator[Acquisitions]:
         rows.remove(row)
 
 
-def read_result(identity: Identity, scene: bpy.types.Scene, /) -> Outcome[None]:
+def read_result(addon: Addon, scene: bpy.types.Scene, /) -> Outcome[None]:
     """Hands the picture in the scene's active render slot to every consumer, as one that finished before they registered."""
-    return RENDER_ORIGINS[identity].read(scene, active_render_slot(scene).map(lambda slot: slot[1]))
+    return RENDER_ORIGINS[addon].read(scene, active_render_slot(scene).map(lambda slot: slot[1]))
 
 
 def displayed_slot(scene: bpy.types.Scene | None, space: bpy.types.SpaceImageEditor, /) -> Option[tuple[bpy.types.Scene, bpy.types.RenderSlot]]:
@@ -275,8 +274,8 @@ def added_slot(scope: ExitStack, scene: bpy.types.Scene, name: str = "", /) -> O
 
 
 @contextmanager
-def _origins(identity: Identity) -> Generator[_Origins]:
-    intermediates = INTERMEDIATES[identity]
+def _origins(addon: Addon) -> Generator[_Origins]:
+    intermediates = INTERMEDIATES[addon]
 
     def steady() -> bool:
         """Whether nobody can edit a scene while it is read: on Blender's main thread, or under a render that locks the interface."""
@@ -298,7 +297,7 @@ def _origins(identity: Identity) -> Generator[_Origins]:
             with ExitStack() as scope:
                 folder = Path(scope.enter_context(temporary))
                 save = partial(save_slot, scene, slot)
-                finish = partial(service.finished, scene, identity=identity)
+                finish = partial(service.finished, scene, addon=addon)
                 codes = finished.bind(lambda _: preview.bind(partial(write_codes_file, scene, folder, save, finish))) if wants_codes else Ok(NOTHING)
                 exr = save_canonical(settings, save, folder / "render.exr", preview.to_option().default_value(()))
                 defer(partial(consume_capture, frame, slot, codes, written, exr), scope.pop_all(), job.origin)
@@ -311,14 +310,14 @@ def _origins(identity: Identity) -> Generator[_Origins]:
         return None if scene.session_uid in intermediates else service.requests.get(scene.session_uid)
 
     def routed(scene: bpy.types.Scene, job: _Request) -> Outcome[None]:
-        routes = tuple((row, row.files(scene, scene.frame_current, identity, Some(job.animation))) for row in service.finishers)
+        routes = tuple((row, row.files(scene, scene.frame_current, addon, Some(job.animation))) for row in service.finishers)
         by_path = {file.path: file for _, result in routes for files in result.to_option().to_list() for file in files}
         job.routed = tuple(by_path.values())
-        return accumulated(files.bind(partial(row.windowed, scene, identity=identity)) for row, files in routes).map(lambda _: None)
+        return accumulated(files.bind(partial(row.windowed, scene, addon=addon)) for row, files in routes).map(lambda _: None)
 
     def completed(scene: bpy.types.Scene, job: _Request, *, written: bool = False) -> Outcome[None]:
         receipts = job.files.map(lambda provider: provider(scene)).default_value(Ok(())) if written else Ok(())
-        finished = receipts.bind(lambda files: service.finished(scene, files, identity))
+        finished = receipts.bind(lambda files: service.finished(scene, files, addon))
         review = reviewed(scene, job, receipts, finished) if job.review and service.consumers else Ok(None)
         return combined(finished, review).map(lambda *_: None)
 
@@ -367,21 +366,21 @@ def _origins(identity: Identity) -> Generator[_Origins]:
             case _:
                 return Ok(None)
 
-    def delivered(consume: Callable[[], Outcome[Option[str]]], scope: ExitStack, _origin: Origin | None, /) -> Outcome[Option[str]]:
+    def delivered(consume: Callable[[], Outcome[Option[str]]], scope: ExitStack, _origin: CapturedContext | None, /) -> Outcome[Option[str]]:
         with scope:
             return consume()
 
-    def abandoned(_consume: Callable[[], Outcome[Option[str]]], scope: ExitStack, _origin: Origin | None, /) -> None:
+    def abandoned(_consume: Callable[[], Outcome[Option[str]]], scope: ExitStack, _origin: CapturedContext | None, /) -> None:
         scope.close()
 
     with ExitStack() as lifetime:
-        defer = lifetime.enter_context(identity.scheduler.deferred(delivered, abandon=abandoned, origin=lambda _consume, _scope, origin: origin))
+        defer = lifetime.enter_context(addon.scheduler.deferred(delivered, abandon=abandoned, captured=lambda _consume, _scope, origin: origin))
         later = lifetime.enter_context(
-            identity.scheduler.deferred(lambda handle, name: handle.resolve().bind(lambda scene: read(scene, name)).map(lambda _: NOTHING), origin=lambda _handle, _name: None)
+            addon.scheduler.deferred(lambda handle, name: handle.resolve().bind(lambda scene: read(scene, name)).map(lambda _: NOTHING), captured=lambda _handle, _name: None)
         )
         service = _Origins(read=read)
         hooks = ((bpy.app.handlers.render_pre, begun), (bpy.app.handlers.render_post, posted), (bpy.app.handlers.render_write, partial(ended, written=True)), (bpy.app.handlers.render_complete, ended))
-        seq.iter(lambda hook: identity.telemetry.faulted(lifetime.enter_context(hook)))(SceneHandler(handlers=handlers, body=body).held(identity) for handlers, body in hooks)
+        seq.iter(lambda hook: addon.log.faults(lifetime.enter_context(hook)))(Handler(handlers, body).held(addon) for handlers, body in hooks)
         yield service
 
 
@@ -441,14 +440,14 @@ def listed(scenes: set[int], scene: bpy.types.Scene, /) -> Generator[None]:
             scenes.discard(key)
 
 
-def intermediate(identity: Identity, scene: bpy.types.Scene) -> AbstractContextManager[None]:
+def intermediate(addon: Addon, scene: bpy.types.Scene) -> AbstractContextManager[None]:
     """Hides private scene renders from completed-image consumers."""
-    return listed(INTERMEDIATES[identity], scene)
+    return listed(INTERMEDIATES[addon], scene)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-RENDER_ORIGINS: Final = Resource[_Origins](made=_origins, renewed=Some(_Origins.renewed), prerequisites=(INTERMEDIATES,))
+RENDER_ORIGINS: Final = Resource[_Origins](made=_origins, renewed=_Origins.renewed, prerequisites=(INTERMEDIATES,))
 
 rewrite: Final = Finish(run=rewrite_exr, formats=EXR, depths=frozenset({Depth.HALF, Depth.FLOAT}))
 

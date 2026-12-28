@@ -9,10 +9,9 @@ from typing import Final, override, Protocol
 import bpy
 from expression import Error, Ok, Option
 from expression.collections import seq
-from rasm.image_data.sources.tags import Tag
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.datablocks.errors import bpy_call
+from rasm.image_data.sources.tags import Tag
 from rasm.materials.exchange.bindings import ar, shade, usd
 from rasm.materials.exchange.imports.definitions import Definitions
 from rasm.materials.exchange.imports.materials import install_material, MaterialPlan
@@ -60,7 +59,7 @@ class PackagedImage(Loaded, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def import_hook(identity: Identity, /, *, copy_textures: bool, report: Callable[[str, Faults | None], None], scene: bpy.types.Scene | None = None) -> type[bpy.types.USDHook]:
+def import_hook(addon: Addon, /, *, copy_textures: bool, report: Callable[[str, Faults | None], None], scene: bpy.types.Scene | None = None) -> type[bpy.types.USDHook]:
     """Install editable MaterialX shaders during USD import and report the fallback for each material."""
 
     def declared(path: str, tag: Tag, /) -> Loaded:
@@ -88,7 +87,7 @@ def import_hook(identity: Identity, /, *, copy_textures: bool, report: Callable[
     def install(context: MaterialImportContext, material: bpy.types.Material, source: object, /) -> bool:
         token = TEXTURE_IMPORT.set(cache(context.import_texture))
         try:
-            result = planned(source).bind(lambda plan: install_material(material, plan, identity.manifest.id).map(lambda _: plan))
+            result = planned(source).bind(lambda plan: install_material(material, plan, addon.manifest.id).map(lambda _: plan))
             installed[shade.Material.GetPath(source)] = result
             return result.is_ok()
         finally:
@@ -116,7 +115,7 @@ def import_hook(identity: Identity, /, *, copy_textures: bool, report: Callable[
         seq.iter(lambda path: report(str(path), faults(path)))(created | installed.keys())
         return True
 
-    name = identity.name(bpy.types.USDHook, "open_pbr")
+    name = addon.name(bpy.types.USDHook, "open_pbr")
     return type(
         name,
         (bpy.types.USDHook,),

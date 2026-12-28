@@ -15,8 +15,7 @@ from expression.extra.result import catch
 import msgspec
 import OpenImageIO
 import PyOpenColorIO
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.rasters.analysis.temporal import TemporalFrame
 from rasm.rasters.files.multilayer import Multilayer
@@ -37,7 +36,7 @@ class RawStore(msgspec.Struct, frozen=True, kw_only=True):
     """Location, scope, and validation of a producer's private lossless 32-bit multi-part EXR receipts."""
 
     job: Job
-    identity: Identity
+    addon: Addon
 
     def _decoded(self, file: Multilayer, scene: bpy.types.Scene, frame: int) -> Outcome[Mapping[str, tuple[Tile, ...]]]:
         """Decodes 32-bit float lossless multi-part EXR parts and verifies view, layer, and vector/depth coverage."""
@@ -83,7 +82,7 @@ class RawStore(msgspec.Struct, frozen=True, kw_only=True):
             started = perf_counter()
 
             def reported(tiles: Mapping[str, tuple[Tile, ...]]) -> Mapping[str, tuple[Tile, ...]]:
-                self.identity.telemetry.logger.info("Temporal source captured", scene=scene.name, frame=frame, engine=scene.render.engine, seconds=perf_counter() - started)
+                self.addon.log.logger.info("Temporal source captured", scene=scene.name, frame=frame, engine=scene.render.engine, seconds=perf_counter() - started)
                 return tiles
 
             try:
@@ -91,7 +90,7 @@ class RawStore(msgspec.Struct, frozen=True, kw_only=True):
                 with TemporaryDirectory(dir=folder) as directory:
                     path = Path(directory, "capture.exr")
                     return (
-                        capture_passes(self.identity, scene, sample.frame, path, PyOpenColorIO.GetCurrentConfig(), vectors=scene.name == self.job.scene)
+                        capture_passes(self.addon, scene, sample.frame, path, PyOpenColorIO.GetCurrentConfig(), vectors=scene.name == self.job.scene)
                         .bind(lambda _: decoded(path))
                         .bind(lambda tiles: catch(published, exception=OSError)(path).map_error(partial(Fault.of, Reason.UNWRITABLE, folder)).map(lambda _: tiles))
                         .map(reported)
@@ -122,7 +121,7 @@ class RawStore(msgspec.Struct, frozen=True, kw_only=True):
 
             def updated(layer: str, tile: Tile) -> Outcome[Tile]:
                 view = layer, tile.view
-                return blend(self.identity, scene, exposure(tile), before.get(view), after.get(view)).map(
+                return blend(self.addon, scene, exposure(tile), before.get(view), after.get(view)).map(
                     lambda beauty: msgspec.structs.replace(tile, planes=tuple((held, beauty if held == Engine.combined else plane) for held, plane in tile.planes))
                 )
 

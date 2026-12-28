@@ -12,8 +12,7 @@ from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 import PyOpenColorIO
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.compositing.effects.camera_inputs import CameraFrame
 from rasm.compositing.effects.entries import COLOR_INPUT, COLOR_RESULT, EXECUTING
 from rasm.compositing.effects.inputs import captured, grouped, inputs_of, interface_input, value, valued
@@ -79,9 +78,9 @@ class StagedScene:
 
     __slots__ = ("config", "identity", "scene", "scope", "sources")
 
-    def __init__(self, identity: Identity, scene: bpy.types.Scene) -> None:
+    def __init__(self, addon: Addon, scene: bpy.types.Scene) -> None:
         """Track the authored scene and its temporary compositor groups."""
-        self.identity, self.scene = identity, scene
+        self.addon, self.scene = addon, scene
         self.config = PyOpenColorIO.GetCurrentConfig()
         self.scope = ExitStack()
         self.sources = rendered_scenes(scene)
@@ -93,8 +92,8 @@ class StagedScene:
         )
 
         def private(scene: bpy.types.Scene) -> None:
-            scope.enter_context(listed(EXECUTING[self.identity], scene))
-            scope.enter_context(intermediate(self.identity, scene))
+            scope.enter_context(listed(EXECUTING[self.addon], scene))
+            scope.enter_context(intermediate(self.addon, scene))
             SceneFrame.preserve(scope, scene)
             temporary(scope, scene.render, use_render_cache=False, use_lock_interface=True)
 
@@ -102,7 +101,7 @@ class StagedScene:
             copies = dict(pairs)
 
             def swapped(authored: Authored, group: bpy.types.CompositorNodeTree) -> Outcome[None]:
-                scope.callback(self.identity.telemetry.reported(authored.assigned))
+                scope.callback(self.addon.log.logging_faults(authored.assigned))
                 return msgspec.structs.replace(authored, group=group).assigned()
 
             return (
@@ -228,12 +227,12 @@ class StagedScene:
 
         match target:
             case bpy.types.SceneCompositorEffect():
-                return captured(self.identity, reading).map(valued)
+                return captured(self.addon, reading).map(valued)
             case bpy.types.CompositorNodeGroup():
                 sockets = {socket.identifier: socket for socket in target.inputs}
                 return accumulated(
                     read(socket).map(lambda val: (key, val))
-                    for key, identifier in InterfaceKeys.of(tree, self.identity.manifest.id).sockets.inputs.items()
+                    for key, identifier in InterfaceKeys.of(tree, self.addon.manifest.id).sockets.inputs.items()
                     if key != COLOR_INPUT.key and (socket := sockets.get(identifier)) is not None
                 ).map(dict[Identifier, Value])
 
@@ -241,7 +240,7 @@ class StagedScene:
     def held(self) -> Generator[ExitStack]:
         """Retains execution flags and temporary native data across all contributing scenes."""
         with self.scope as scope:
-            seq.iter(lambda scene: scope.enter_context(listed(EXECUTING[self.identity], scene)))(self.sources)
+            seq.iter(lambda scene: scope.enter_context(listed(EXECUTING[self.addon], scene)))(self.sources)
             seq.iter(lambda scene: temporary(scope, scene.render, use_lock_interface=True))(self.sources)
             yield scope
 
@@ -269,7 +268,7 @@ class StagedScene:
         )
 
         def connect(source: bpy.types.NodeSocket, capture: bpy.types.NodeTree) -> Outcome[None]:
-            keys = InterfaceKeys.of(capture, self.identity.manifest.id).sockets
+            keys = InterfaceKeys.of(capture, self.addon.manifest.id).sockets
             links = links_of(source)
 
             def wired(node: bpy.types.CompositorNodeGroup) -> Outcome[None]:
@@ -281,11 +280,11 @@ class StagedScene:
             return created(tree, bpy.types.CompositorNodeGroup).bind(wired)
 
         return combined(
-            OwnedNodes.of(tree, self.identity.manifest.id).socket(INPUTS, COLOR_INPUT.key, output=True),
+            OwnedNodes.of(tree, self.addon.manifest.id).socket(INPUTS, COLOR_INPUT.key, output=True),
             remove_on_exit(
                 scope,
                 bpy.data.node_groups.remove,
-                group.map(lambda held: msgspec.structs.replace(held, single=False, saved=Persistence.RUNTIME)).bind(lambda held: install_group(held, self.identity.manifest.id)),
+                group.map(lambda held: msgspec.structs.replace(held, single=False, saved=Persistence.RUNTIME)).bind(lambda held: install_group(held, self.addon.manifest.id)),
             ),
         ).bind(connect)
 

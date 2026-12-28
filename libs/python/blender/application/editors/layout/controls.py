@@ -9,9 +9,8 @@ from typing import override
 
 import bpy
 from expression import Error, NOTHING, Option, Some
-
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.declarations import acquired_rows, Acquisitions, Declaration
+from rasm.addons.addon import Addon
+from rasm.addons.registration.declarations import Declaration, Declarations, declared_by
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import BpyStruct, RnaOwner
 from rasm.editors.icons import Icon, icon_declarations, icon_value, IconValue
@@ -42,13 +41,13 @@ class MemberControl(ConditionalRow, frozen=True, kw_only=True):
 
     target: Member
 
-    def acquisitions(self, _identity: Identity, /) -> Acquisitions:
+    def declarations(self, _addon: Addon, /) -> Declarations:
         """Acquires declarations needed by the control's owner."""
-        return acquired_rows((self.target,))
+        return declared_by((self.target,))
 
-    def drawn(self, identity: Identity, /) -> Outcome[RowDraw]:
+    def drawn(self, addon: Addon, /) -> Outcome[RowDraw]:
         """Binds the member once and places its native control over the live owner."""
-        return bound(identity, (self.target,), lambda held, layout, _holder, _context: self.draw_member(layout, *held[0]))
+        return bound(addon, (self.target,), lambda held, layout, _holder, _context: self.draw_member(layout, *held[0]))
 
     @abstractmethod
     def draw_member(self, layout: bpy.types.UILayout, descriptor: Descriptor, at: At, /) -> None:
@@ -68,18 +67,18 @@ class Property(Iconed, frozen=True, kw_only=True):
         """Attachments the target and search items read, and the icon set a packaged icon reads."""
         return (*self.target.prerequisites, *(held for member in self.search.to_list() for held in member.prerequisites), *super().prerequisites)
 
-    def drawn(self, identity: Identity, /) -> Outcome[RowDraw]:
+    def drawn(self, addon: Addon, /) -> Outcome[RowDraw]:
         """Locates and binds the target and search items, the icon resolved once for every redraw."""
         match self.control:
             case None:
-                return icon_value(identity, self.icon).bind(lambda value: bound(identity, (self.target, *self.search.to_list()), partial(self.shown, identity, value)))
+                return icon_value(addon, self.icon).bind(lambda value: bound(addon, (self.target, *self.search.to_list()), partial(self.shown, addon, value)))
             case control:
-                return bound(identity, (self.target,), lambda held, layout, _holder, _context: control(layout, *held[0][1]))
+                return bound(addon, (self.target,), lambda held, layout, _holder, _context: control(layout, *held[0][1]))
 
-    def shown(self, identity: Identity, icon: Option[IconValue], held: LocatedMembers, layout: bpy.types.UILayout, _holder: BpyStruct, context: bpy.types.Context, /) -> None:
+    def shown(self, addon: Addon, icon: Option[IconValue], held: LocatedMembers, layout: bpy.types.UILayout, _holder: BpyStruct, context: bpy.types.Context, /) -> None:
         """Draws the native edit control and qualified mixed-value label."""
         member, at = held[0]
-        title = identity.telemetry.settled(self.target.labelled(member, context))
+        title = addon.log.to_option(self.target.labelled(member, context))
         match held[1:]:
             case ((_, search),):
                 method, args, options, button = FUNCTIONS["prop_search"], (*at, *search), self.keywords, lambda: (Some(lambda ui: ui.wcol_text), False)
@@ -123,13 +122,13 @@ class Collapsible(ConditionalRow, frozen=True, kw_only=True):
         """Header and body rows."""
         return (*self.header, *self.rows)
 
-    def acquisitions(self, _identity: Identity, /) -> Acquisitions:
+    def declarations(self, _addon: Addon, /) -> Declarations:
         """Acquires any state attachment and the header and body rows."""
-        return acquired_rows((*self.prop.to_list(), *self.children))
+        return declared_by((*self.prop.to_list(), *self.children))
 
-    def drawn(self, identity: Identity, /) -> Outcome[RowDraw]:
+    def drawn(self, addon: Addon, /) -> Outcome[RowDraw]:
         """Realizes header and body draws for either `prop` or `key`."""
-        draws = combined(realized(self.header, identity), realized(self.rows, identity)).outcome
+        draws = combined(realized(self.header, addon), realized(self.rows, addon)).outcome
 
         def property_panel(parts: tuple[RowDraw, RowDraw], held: LocatedMembers, layout: bpy.types.UILayout, holder: BpyStruct, context: bpy.types.Context) -> None:
             descriptor, at = held[0]
@@ -137,11 +136,11 @@ class Collapsible(ConditionalRow, frozen=True, kw_only=True):
             draw_panel((header, parts[1]), layout.panel_prop(*at), holder, context)
 
         if isinstance(member := self.prop, Some):
-            return draws.bind(lambda parts: bound(identity, (member.value,), partial(property_panel, parts)))
+            return draws.bind(lambda parts: bound(addon, (member.value,), partial(property_panel, parts)))
         if not isinstance(self.key, Some):
             return Error(Fault.of(Reason.INVALID, Collapsible.__name__, member="key or prop"))
         panel_key = self.key.value
-        panel_id, title = identity.identifier(panel_key), self.title.default_with(lambda: label(panel_key))
+        panel_id, title = addon.identifier(panel_key), self.title.default_with(lambda: label(panel_key))
 
         def regional_panel(parts: tuple[RowDraw, RowDraw], layout: bpy.types.UILayout, holder: BpyStruct, context: bpy.types.Context) -> None:
             draw_panel((parts[0] if self.header else title, parts[1]), layout.panel(panel_id, default_closed=self.default_closed), holder, context)

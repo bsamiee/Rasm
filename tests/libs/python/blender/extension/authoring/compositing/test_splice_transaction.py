@@ -5,13 +5,12 @@ from types import SimpleNamespace
 import bpy
 from expression import Error, Some
 import pytest
-from rasm.nodes.expressions.placement import group_input
-from rasm.nodes.interfaces.ports import Socket
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.compositing.effects import splice
+from rasm.nodes.expressions.placement import group_input
 from rasm.nodes.graphs.groups import build_group
 from rasm.nodes.interfaces.declarations import Interface
+from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.trees.editing import new_group
 from rasm.nodes.trees.links import linked_sockets
 from rasm.records.faults import Fault, Outcome, Reason
@@ -20,7 +19,7 @@ from rasm.testing.outcomes import refused, settled
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
-def test_splice_restores_consumer_links_and_releases_unpublished_group(identity: Identity, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_splice_restores_consumer_links_and_releases_unpublished_group(addon: Addon, monkeypatch: pytest.MonkeyPatch) -> None:
     """Restore original native links when placement fails after rewiring."""
     tree = settled(new_group(bpy.types.CompositorNodeTree, "Composite"))
     source = tree.nodes.new(bpy.types.CompositorNodeRGB.__name__)
@@ -40,7 +39,7 @@ def test_splice_restores_consumer_links_and_releases_unpublished_group(identity:
 
     monkeypatch.setattr(splice, "LOCATION", SimpleNamespace(write=reject_position))
 
-    refused(splice.inserted(tree, Some(source), (40.0, -20.0), group, identity), Reason.FAILED)
+    refused(splice.inserted(tree, Some(source), (40.0, -20.0), group, addon), Reason.FAILED)
 
     assert tuple(bpy.data.node_groups) == groups
     assert tuple(tree.nodes) == (source, first, second)

@@ -9,9 +9,6 @@ from expression import Ok, option, Some
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.image_data.pixels.conversion import normalized
-from rasm.image_data.sources.tags import Tag
-
 from rasm.compositing.color.transforms import space_item
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.inputs import path_key
@@ -22,6 +19,8 @@ from rasm.compositing.operations.filters import tiled
 from rasm.compositing.operations.masks import luminance
 from rasm.compositing.operations.motion import CLOCK, Clock, clocked, origin, SEED
 from rasm.datablocks.ids.ownership import Ownership, Persistence
+from rasm.image_data.pixels.conversion import normalized
+from rasm.image_data.sources.tags import Tag
 from rasm.nodes.controls.images import Generated
 from rasm.nodes.expressions.array_api import EXPRESSIONS
 from rasm.nodes.expressions.choices import equal, where
@@ -113,7 +112,7 @@ class Grain(CompositorRecord, frozen=True, kw_only=True):
                 held = content_hash(Grain, path.encode())
                 return (
                     TILES
-                    .find(shell.identity.manifest.id, content=Some(held))
+                    .find(shell.addon.manifest.id, content=Some(held))
                     .map(lambda image: normalized(image, shell.config).map(lambda file: file.pixels))
                     .default_with(lambda: read_file(Path(bpy.path.abspath(path)), shell.config, colorspace=Some(PyOpenColorIO.ROLE_DATA)).map(lambda image: _scanned_scores(image.pixels)))
                     .map(lambda values: developed(values, held, f"Grain {Path(path).name}", shell.input(span), correlated(values)))

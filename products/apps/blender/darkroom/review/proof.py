@@ -14,11 +14,10 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-
+from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import Subscription
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.declarations import Acquisitions, Declaration
-from rasm.addons.registration.resources import Resource
+from rasm.addons.lifecycle.resources import Resource
+from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attachment
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.values import Value
@@ -116,7 +115,7 @@ class Proof(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         return mask_texture(self.changed.astype(numpy.float32))
 
 
-PROOFS: Final = Resource[PreviewCache[tuple[int, int], tuple[Frame, str, str], Outcome[Proof]]](made=lambda _identity: nullcontext(PreviewCache()), renewed=Some(lambda _held: PreviewCache()))
+PROOFS: Final = Resource[PreviewCache[tuple[int, int], tuple[Frame, str, str], Outcome[Proof]]](made=lambda _addon: nullcontext(PreviewCache()), renewed=lambda _held: PreviewCache())
 
 
 class SoftProof(msgspec.Struct, frozen=True, kw_only=True):
@@ -130,31 +129,31 @@ class SoftProof(msgspec.Struct, frozen=True, kw_only=True):
         """Registers the destination, the proofs and the frames they are made from."""
         return (DESTINATION, PROOFS, self.frames, PreviewQueue())
 
-    def acquisitions(self, identity: Identity) -> Outcome[Acquisitions]:
+    def declarations(self, addon: Addon) -> Outcome[Declarations]:
         """Returns the proof feed, its refresh on a changed destination, and its drawing."""
 
         def redirected() -> Outcome[None]:
-            PreviewQueue.invalidate(identity, feed=queued)
-            return READ[identity].fired()
+            PreviewQueue.invalidate(addon, feed=queued)
+            return READ[addon].fired()
 
-        return DESTINATION.bound(identity).map(
+        return DESTINATION.bound(addon).map(
             lambda attached: (
                 PreviewFeed(feed=queued),
-                *Subscription.group(attached.form, redirected),
-                Overlay(area=image_editors(PICTURE), read=partial(self.read, identity), draw=draw_proof, triggers=(READ[identity],), draw_type="POST_VIEW"),
+                Subscription(attached.form, None, redirected),
+                Overlay(area=image_editors(PICTURE), read=partial(self.read, addon), draw=draw_proof, triggers=(READ[addon],), draw_type="POST_VIEW"),
             )
         )
 
-    def read(self, identity: Identity, _metrics: Metrics) -> Outcome[Option[tuple[gpu.types.GPUTexture, tuple[tuple[gpu.types.GPUTexture, Color], ...]]]]:
+    def read(self, addon: Addon, _metrics: Metrics) -> Outcome[Option[tuple[gpu.types.GPUTexture, tuple[tuple[gpu.types.GPUTexture, Color], ...]]]]:
         """Returns the textures of the shown editor's proof once it is ready."""
 
         def drawn(held: Destination, proof: Proof) -> Outcome[Option[tuple[gpu.types.GPUTexture, tuple[tuple[gpu.types.GPUTexture, Color], ...]]]]:
             masks: Outcome[tuple[tuple[gpu.types.GPUTexture, Color], ...]] = proof.mask.map(lambda texture: ((texture, self.warning),)) if held.gamut else Ok(())
             return combined(proof.picture, masks).outcome.map(Some)
 
-        match bpy.context.scene, ready(identity, bpy.context):
+        match bpy.context.scene, ready(addon, bpy.context):
             case bpy.types.Scene() as scene, Some(Ok(proof)):
-                return DESTINATION.read(identity, scene).bind(lambda held: drawn(held, proof))
+                return DESTINATION.read(addon, scene).bind(lambda held: drawn(held, proof))
             case _:
                 return Ok(NOTHING)
 
@@ -177,31 +176,31 @@ class SoftProof(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def asked(identity: Identity, scene: bpy.types.Scene, space: bpy.types.Space | None, /) -> Option[tuple[tuple[int, int], tuple[Frame, str, str]]]:
+def asked(addon: Addon, scene: bpy.types.Scene, space: bpy.types.Space | None, /) -> Option[tuple[tuple[int, int], tuple[Frame, str, str]]]:
     """Returns the picture an editor shows with the destination its scene proofs for, absent while the proof is off."""
 
     def requested(held: Destination) -> Option[tuple[tuple[int, int], tuple[Frame, str, str]]]:
         display = held.display or scene.display_settings.display_device
-        return picture_key(scene, space).bind(lambda key: option.of_optional(FRAMES[identity].get(key)).map(lambda frame: (key, (frame, display, held.depth))))
+        return picture_key(scene, space).bind(lambda key: option.of_optional(FRAMES[addon].get(key)).map(lambda frame: (key, (frame, display, held.depth))))
 
-    return identity.telemetry.settled(DESTINATION.read(identity, scene)).filter(lambda held: held.shown).bind(requested)
+    return addon.log.to_option(DESTINATION.read(addon, scene)).filter(lambda held: held.shown).bind(requested)
 
 
-def ready(identity: Identity, context: bpy.types.Context, /) -> Option[Outcome[Proof]]:
+def ready(addon: Addon, context: bpy.types.Context, /) -> Option[Outcome[Proof]]:
     """Returns the finished proof of the context's editor."""
-    return option.of_optional(context.scene).bind(lambda scene: asked(identity, scene, context.space_data)).bind(lambda wanted: PROOFS[identity].value(*wanted))
+    return option.of_optional(context.scene).bind(lambda scene: asked(addon, scene, context.space_data)).bind(lambda wanted: PROOFS[addon].value(*wanted))
 
 
-def queued(identity: Identity, _context: bpy.types.Context) -> Outcome[tuple[PreviewJob, ...]]:
+def queued(addon: Addon, _context: bpy.types.Context) -> Outcome[tuple[PreviewJob, ...]]:
     """Queues the missing proof of each editor on screen and drops the ones no editor shows."""
-    cache = PROOFS[identity]
-    wanted = dict(pair for scene, space in shown_editors() for pair in asked(identity, scene, space).to_list())
+    cache = PROOFS[addon]
+    wanted = dict(pair for scene, space in shown_editors() for pair in asked(addon, scene, space).to_list())
     seq.iter(cache.held.__delitem__)(cache.held.keys() - wanted.keys())
 
     def made(key: tuple[int, int], request: tuple[Frame, str, str], token: object) -> Outcome[None]:
         frame, display, depth = request
         cache.published(key, token, Proof.of(frame, display, Depth[depth]))
-        return READ[identity].fired()
+        return READ[addon].fired()
 
     def missing(key: tuple[int, int], request: tuple[Frame, str, str]) -> tuple[PreviewJob, ...]:
         _, token, found = cache.wanting(key, request)
@@ -222,9 +221,9 @@ def draw_proof(state: tuple[gpu.types.GPUTexture, tuple[tuple[gpu.types.GPUTextu
             return
 
 
-def proof_state(identity: Identity, context: bpy.types.Context) -> Iterable[str | Line]:
+def proof_state(addon: Addon, context: bpy.types.Context) -> Iterable[str | Line]:
     """States what the destination changes, that the proof is being made, or why it cannot be."""
-    match option.of_optional(context.scene).bind(lambda scene: asked(identity, scene, context.space_data)), ready(identity, context):
+    match option.of_optional(context.scene).bind(lambda scene: asked(addon, scene, context.space_data)), ready(addon, context):
         case Some((_, (_, display, _))), Some(Ok(proof)):
             return (f"{proof.share:.1f}% of the picture changes in {display}",)
         case Some(), Some(Error(faults)):
@@ -235,7 +234,7 @@ def proof_state(identity: Identity, context: bpy.types.Context) -> Iterable[str 
             return ()
 
 
-def destined(identity: Identity, scene: bpy.types.Scene, /) -> Mapping[str, Value]:
+def destined(addon: Addon, scene: bpy.types.Scene, /) -> Mapping[str, Value]:
     """Returns the scene's destination as the settings of a still export."""
-    held = identity.telemetry.settled(DESTINATION.read(identity, scene))
+    held = addon.log.to_option(DESTINATION.read(addon, scene))
     return held.map(lambda chosen: {"display": chosen.display or scene.display_settings.display_device, "depth": chosen.depth}).default_value({})

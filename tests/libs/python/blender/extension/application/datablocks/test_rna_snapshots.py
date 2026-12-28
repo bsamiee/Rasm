@@ -6,8 +6,7 @@ import bpy
 from expression import NOTHING, Some
 import numpy
 import pytest
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.addons.settings.attachments import Attachment
 from rasm.blender_host.addons import Registered
 from rasm.blender_host.plugin import BlendFile
@@ -161,9 +160,9 @@ def test_snapshot_refines_light_subtype_resizes_collections_and_projects_locks(r
     refused(captured_spot.apply(scene).outcome, Reason.OUTSIDE)
 
 
-def test_recovery_three_way_revert_preserves_user_edits_after_reload(identity: Identity, scene: bpy.types.Scene, blend_file: BlendFile) -> None:
+def test_recovery_three_way_revert_preserves_user_edits_after_reload(addon: Addon, scene: bpy.types.Scene, blend_file: BlendFile) -> None:
     """`Recovery` reverts untouched values, preserves post-apply user edits, and restores all `before` values when `after=None`."""
-    recovery = Recovery.before_after(identity.manifest.id, "snap_recovery")
+    recovery = Recovery.before_after(addon.manifest.id, "snap_recovery")
     scene.frame_start, scene.frame_end = 10, 100
     target = Snapshot.of(bpy.types.Scene, {("frame_start",): 20, ("frame_end",): 200})
 

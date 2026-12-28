@@ -9,12 +9,10 @@ import gpu
 import msgspec
 import numpy
 from numpy.typing import NDArray
-
-from rasm.addons.commands.calls import Call
-from rasm.addons.commands.operators import Empty, Operator
-from rasm.addons.commands.results import Answer, Done
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.declarations import Acquisitions
+from rasm.addons.addon import Addon
+from rasm.addons.operators.operator import Call, Operator
+from rasm.addons.operators.results import Finished, OperatorResult
+from rasm.addons.registration.declarations import Declarations
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.conditions import Condition, Equals
 from rasm.datablocks.rna.descriptors import Descriptor
@@ -50,11 +48,11 @@ class RenderView(msgspec.Struct, frozen=True, kw_only=True):
     slot: str | None = None
 
     @property
-    def command(self) -> Operator[Empty]:
+    def command(self) -> Operator:
         """Operator opening the render."""
-        return Operator(options=frozenset(), form=Empty, run=self.show_render_view)
+        return Operator(options=frozenset(), run=self.show_render_view)
 
-    def show_render_view(self, call: Call[Empty]) -> Outcome[Answer]:
+    def show_render_view(self, call: Call) -> Outcome[OperatorResult]:
         """Opens the render view and its sidebar tab, applying the declared display settings."""
         category = self.at.category
         tabbed = EditorState.of(bpy.types.Region, {("active_panel_category",): category}, "UI").map(lambda state: (state,)) if category else Ok(())
@@ -62,11 +60,11 @@ class RenderView(msgspec.Struct, frozen=True, kw_only=True):
         settings: dict[RnaPath, Value] = {("show_region_ui",): True, **{(name,): value for name, value in chosen if value is not None}}
 
         def queued(at: EditorArea, sidebar: EditorState, tab: tuple[EditorState, ...]) -> Outcome[None]:
-            return call.identity.scheduler.queued(Arrangement(at=at, steps=(sidebar, *tab)))
+            return call.addon.scheduler.run(Arrangement(at=at, steps=(sidebar, *tab)))
 
-        return combined(reveal_render(call.context), EditorState.of(bpy.types.SpaceImageEditor, settings), tabbed).bind(queued).map(lambda _: Done())
+        return combined(reveal_render(call.context), EditorState.of(bpy.types.SpaceImageEditor, settings), tabbed).bind(queued).map(lambda _: Finished())
 
-    def acquisitions(self, _identity: Identity) -> Acquisitions:
+    def declarations(self, _addon: Addon) -> Declarations:
         """Returns the command."""
         return (self.command,)
 

@@ -11,8 +11,7 @@ from gpu_extras.batch import batch_for_shader
 import msgspec
 import numpy
 from numpy.typing import NDArray
-
-from rasm.addons.registration.resources import Resource
+from rasm.addons.lifecycle.resources import Resource
 from rasm.editors.drawing.state import Blend, blended, mapped, UNCLIPPED
 from rasm.editors.rectangles import Rect
 
@@ -184,7 +183,7 @@ def releasing(*clears: Callable[[], None]) -> Resource[None]:
     """Returns a resource that forgets memoized GPU objects when an extension unregisters, while its GPU context still stands."""
 
     @contextmanager
-    def held(_identity: object) -> Generator[None]:
+    def held(_addon: object) -> Generator[None]:
         with ExitStack() as stack:
             for clear in clears:
                 stack.callback(clear)

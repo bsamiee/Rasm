@@ -14,9 +14,8 @@ from bl_ui.space_view3d import VIEW3D_MT_object_context_menu
 import bpy
 from cycles.ui import CYCLES_RENDER_PT_bake, CYCLES_RENDER_PT_passes
 from expression import Ok, snd, Some
-
-from rasm.addons.commands.placements import Placement, PopupKind, PopupTarget
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
+from rasm.addons.operators.calls import OperatorCall, PopupTarget
 from rasm.compositing.render_layers.routing import RoutingRow
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.editors.elements.menus import Append, PresetMenu
@@ -47,10 +46,10 @@ from ..review.proof import destined
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _still(identity: Identity, layout: bpy.types.UILayout, _holder: BpyStruct, context: bpy.types.Context) -> None:
+def _still(addon: Addon, layout: bpy.types.UILayout, _holder: BpyStruct, context: bpy.types.Context) -> None:
     """Draws the still export with the destination the scene is proofed for."""
-    values = {} if context.scene is None else destined(identity, context.scene)
-    identity.telemetry.faulted(operator_button(layout, identity, Placement(exports.still, values), {"text": "Export Still...", "icon": "FILE_IMAGE"}))
+    values = {} if context.scene is None else destined(addon, context.scene)
+    addon.log.faults(operator_button(layout, addon, OperatorCall(exports.still, values), {"text": "Export Still...", "icon": "FILE_IMAGE"}))
 
 
 @lru_cache(maxsize=16)
@@ -58,7 +57,7 @@ def _layer_names(path: Path, _modified: int, /) -> Outcome[tuple[str, ...]]:
     return Document.layer_names(path)
 
 
-def _tiff_layers(_identity: Identity, context: bpy.types.Context) -> Iterable[str | Keywords]:
+def _tiff_layers(_addon: Addon, context: bpy.types.Context) -> Iterable[str | Keywords]:
     """Lists the Photoshop layers of the TIFF an Image Editor shows, top layer first."""
     match context.space_data:
         case bpy.types.SpaceImageEditor(image=bpy.types.Image(source="FILE") as image, image_user=user):
@@ -77,18 +76,18 @@ def _tiff_layers(_identity: Identity, context: bpy.types.Context) -> Iterable[st
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 passes: Final = RoutingRow()
-exports: Final = Export(selected=lambda identity, context: RenderHistory.selected(identity, context).map(snd), layering=(effect_chain.stack_editor.layering, matte_layering))
+exports: Final = Export(selected=lambda addon, context: RenderHistory.selected(addon, context).map(snd), layering=(effect_chain.stack_editor.layering, matte_layering))
 slots: Final = RenderSlots(render=effect_chain.render)
-still: Final = Layout(builder=Some(lambda identity: Ok((partial(_still, identity),))), prerequisites=(exports,))
+still: Final = Layout(builder=Some(lambda addon: Ok((partial(_still, addon),))), prerequisites=(exports,))
 layered: Final = tuple(
     OperatorButton(target=command, keywords={"text": text})
     for command, text in zip((*exports.layered, exports.linear), ("Export Layers as TIFF...", "Export Cryptomattes as TIFF...", "Export DNG..."), strict=True)
 )
 copied: Final = OperatorButton(
-    target=Placement(bpy.ops.image.save_as, {"copy": True, "save_as_render": True}), condition=Some(RENDER_SHOWN), keywords={"text": "Save a Copy..."}, icon=Some("DUPLICATE")
+    target=OperatorCall(bpy.ops.image.save_as, {"copy": True, "save_as_render": True}), condition=Some(RENDER_SHOWN), keywords={"text": "Save a Copy..."}, icon=Some("DUPLICATE")
 )
-tiff_layers: Final = Layout(builder=Some(lambda identity: Ok((Label(text=partial(_tiff_layers, identity)),))))
-rows: Final = (
+tiff_layers: Final = Layout(builder=Some(lambda addon: Ok((Label(text=partial(_tiff_layers, addon)),))))
+declarations: Final = (
     FrameSize(),
     ScenePaths(),
     passes,
@@ -96,7 +95,7 @@ rows: Final = (
     exports,
     slots,
     PresetMenu(source=format_listing),
-    Append(target=RENDER_PT_output, rows=(Opens(target=PopupTarget(format_listing.key, PopupKind.MENU)),)),
+    Append(target=RENDER_PT_output, rows=(Opens(target=PopupTarget.menu(format_listing.key)),)),
     Append(target=IMAGE_MT_image, rows=(OperatorButton(target=exports.still, keywords={"text": "Export Still..."}), *layered)),
     Append(target=NODE_MT_node, rows=(OperatorButton(target=output_replace), OperatorButton(target=output_version))),
     Append(target=VIEW3D_MT_object_context_menu, rows=(OperatorButton(target=camera_border), OperatorButton(target=selection_border))),

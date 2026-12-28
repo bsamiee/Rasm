@@ -1,18 +1,17 @@
-"""Native file imports, exports, and folder selection for add-on commands."""
+"""File browsers an operator opens to choose what it reads or writes."""
 
 from collections.abc import Callable, Iterable
 from pathlib import Path
 from types import MethodType
-from typing import Annotated, ClassVar, TYPE_CHECKING
+from typing import Annotated, TYPE_CHECKING
 
 import bpy
 from bpy_extras.io_utils import ExportHelper, ImportHelper
-from expression import Error, NOTHING, Ok, Option
+from expression import Error, Ok
 from expression.extra.result import catch
 import msgspec
-
-from rasm.addons.commands.operators import Body
-from rasm.addons.registration.declarations import Acquisitions
+from rasm.addons.operators.operator import Body
+from rasm.addons.registration.declarations import Declarations
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.structs import context_member
 from rasm.records.faults import Fault, Outcome, Reason
@@ -43,15 +42,15 @@ class _Saving(bpy.types.Operator):
     confirmed_paths: tuple[Path, ...] = ()
 
 
-class Open[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True):
-    """Import file browser filtering by the formats the properties choose, supporting single and multi-file drag-and-drop."""
+class OpenFiles[T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True):
+    """Browser for one or more files to read, showing the suffixes the settings accept. Files dropped on Blender are confirmed without it."""
 
-    asks: ClassVar[bool] = True
     extensions: Callable[[T], tuple[str, ...]]
     confirm_text: str = ""
+    asks: bool = True
 
-    def classed(self, body: Body[T], base: type[bpy.types.Operator], /) -> Acquisitions:
-        """Bind file selection and drag and drop to the import command."""
+    def classed(self, body: Body[T], base: type[bpy.types.Operator], /) -> Declarations:
+        """Derive the operator class over `ImportHelper`, taking chosen and dropped files."""
 
         def chosen(operator: _Opening, context: bpy.types.Context) -> Outcome[set["rna_enums.OperatorReturnItems"]]:
             return Ok(body.chose(operator, context, _selected_paths(operator.filepath, operator.directory, operator.files)))
@@ -65,14 +64,14 @@ class Open[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True
         return (_browser(body, base, _Opening, chosen, opened, native=ImportHelper, properties={"filter_glob": _globbed(self.extensions)}),)
 
 
-class Folder(msgspec.Struct, frozen=True):
-    """Folder browser running the body over the chosen directory."""
+class OpenFolder(msgspec.Struct, frozen=True, kw_only=True):
+    """Browser for one folder."""
 
-    asks: ClassVar[bool] = True
+    asks: bool = True
 
     @staticmethod
-    def classed[T: bpy.types.PropertyGroup](body: Body[T], base: type[bpy.types.Operator], /) -> Acquisitions:
-        """Derives the class filtering the browser to folders and running the body over the accepted directory."""
+    def classed[T: bpy.types.PropertyGroup](body: Body[T], base: type[bpy.types.Operator], /) -> Declarations:
+        """Derive the operator class whose browser lists folders alone."""
 
         def chosen(operator: _Browsed, context: bpy.types.Context) -> Outcome[set["rna_enums.OperatorReturnItems"]]:
             return Ok(body.chose(operator, context, _selected_paths(operator.directory)))
@@ -83,15 +82,19 @@ class Folder(msgspec.Struct, frozen=True):
         return (_browser(body, base, _Browsed, chosen, opened, properties={"filter_folder": bpy.props.BoolProperty(default=True, options={"HIDDEN", "SKIP_SAVE"})}),)
 
 
-class Save[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True):
-    """Export file browser with optional output destinations, existing destinations confirmed once per invocation."""
+class SaveFile[T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True):
+    """Browser for a file to write, taking the first suffix the settings give.
 
-    asks: ClassVar[bool] = True
+    `destinations` names every file one choice writes. Blender then asks once before any of them is replaced.
+    """
+
     extensions: Callable[[T], tuple[str, *tuple[str, ...]]]
-    destinations: Option[Callable[[Path, T], tuple[Path, ...]]] = NOTHING
+    destinations: Callable[[Path, T], tuple[Path, ...]] | None = None
+    asks: bool = True
 
-    def classed(self, body: Body[T], base: type[bpy.types.Operator], /) -> Acquisitions:
-        """Derives the `ExportHelper` class, confirming replacement of existing destinations before the body runs."""
+    def classed(self, body: Body[T], base: type[bpy.types.Operator], /) -> Declarations:
+        """Derive the operator class over `ExportHelper`."""
+        destinations = self.destinations
 
         def replaced(operator: _Saving, paths: tuple[Path, ...], found: tuple[Path, ...]) -> Outcome[set["rna_enums.OperatorReturnItems"]]:
             operator.confirmed_paths = paths
@@ -106,14 +109,13 @@ class Save[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True
 
         def chosen(operator: _Saving, context: bpy.types.Context) -> Outcome[set["rna_enums.OperatorReturnItems"]]:
             approved, operator.confirmed_paths = operator.confirmed_paths, ()
-            paths = approved or tuple(
-                found for path in _selected_paths(operator.filepath) for found in self.destinations.map(lambda project: project(path, body.properties(operator))).default_value((path,))
-            )
+            chosen_paths = _selected_paths(operator.filepath)
+            paths = approved or (tuple(found for path in chosen_paths for found in destinations(path, body.properties(operator))) if destinations is not None else chosen_paths)
 
             def execute() -> Outcome[set["rna_enums.OperatorReturnItems"]]:
                 return Ok(body.chose(operator, context, paths))
 
-            if not approved and self.destinations.is_some() and operator.options.is_invoke and not operator.options.is_repeat:
+            if not approved and destinations is not None and operator.options.is_invoke and not operator.options.is_repeat:
                 return _present(paths).map_error(lambda error: Fault.of(Reason.UNREADABLE, paths, error)).bind(lambda found: replaced(operator, paths, found) if found else execute())
             return execute()
 
@@ -124,7 +126,7 @@ class Save[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True
             show: Callable[[bpy.types.Context, bpy.types.Event], set[str]] = MethodType(ExportHelper.invoke, operator)
             return Ok(show(context, event))
 
-        unchecked = {"check_existing": bpy.props.BoolProperty(default=False, options={"HIDDEN", "SKIP_SAVE"})} if self.destinations.is_some() else {}
+        unchecked = {"check_existing": bpy.props.BoolProperty(default=False, options={"HIDDEN", "SKIP_SAVE"})} if destinations is not None else {}
         return (_browser(body, base, _Saving, chosen, opened, native=ExportHelper, members={"filename_ext": property(extension)}, properties={"filter_glob": _globbed(self.extensions), **unchecked}),)
 
 
@@ -143,9 +145,11 @@ def _browser[T: bpy.types.PropertyGroup, O: bpy.types.Operator](
     members: dict[str, object] | None = None,
     native: type[ImportHelper | ExportHelper] | None = None,
 ) -> type[bpy.types.Operator]:
+    check = body.definition.check
+
     def checked(operator: O, context: bpy.types.Context) -> bool:
         browser = native is not None and bool(MethodType(native.check, operator)(context))
-        return browser | body.command.check.map(lambda callback: callback(operator, context)).default_value(value=False)
+        return browser | (check(operator, context) if check is not None else False)
 
     callbacks = {"check": checked} if native is not None else {}
     mixins = (native, helper) if native is not None else (helper,)
@@ -175,4 +179,4 @@ def _present(paths: tuple[Path, ...], /) -> tuple[Path, ...]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Folder", "Open", "Save"]
+__all__ = ["OpenFiles", "OpenFolder", "SaveFile"]

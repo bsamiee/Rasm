@@ -11,10 +11,9 @@ from typing import Protocol
 import bpy
 from expression import Ok, option, Some
 import msgspec
+from rasm.addons.addon import Addon
+from rasm.addons.registration.classes import registered
 from rasm.blend_files.interchange.dependencies import publish_dependencies
-
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.classes import entered, registered_class
 from rasm.datablocks.errors import BlenderReason, bpy_call
 from rasm.datablocks.operators import call_operator, OperatorValue
 from rasm.records.faults import accumulated, Fault, Faults, Outcome
@@ -56,7 +55,7 @@ class ExportHook(Protocol):
 class ImportHook(Protocol):
     """Builds the hook that replaces imported shaders with editable materials."""
 
-    def __call__(self, identity: Identity, /, *, scene: bpy.types.Scene, copy_textures: bool, report: Callable[[str, Faults | None], None]) -> type[bpy.types.USDHook]:
+    def __call__(self, addon: Addon, /, *, scene: bpy.types.Scene, copy_textures: bool, report: Callable[[str, Faults | None], None]) -> type[bpy.types.USDHook]:
         """Translates materials for `scene`, reporting each prim path with its faults or `None` once editable."""
 
 
@@ -77,7 +76,7 @@ def write_stage[T](path: Path, read: Callable[[str], object], run: Callable[[Pat
             .of_optional(hook)
             .to_result_with(lambda: Fault.of(BlenderReason.REQUIRED, "material hook for Preview Surface or MaterialX networks"))
             .bind(lambda build: bpy_call(path, build, engine=engine, renamed_uv=bool(read("rename_uvmaps")), retain_materialx=retain, universal=preview, report=projections.append))
-            .bind(partial(registered_class, scope))
+            .bind(partial(registered, scope))
         )
 
     def staged(layer: Path) -> Outcome[None]:
@@ -91,7 +90,7 @@ def write_stage[T](path: Path, read: Callable[[str], object], run: Callable[[Pat
     return atomic_write(destination, staged).map(lambda _: path)
 
 
-def usd_imported(path: Path, identity: Identity, /, *, scene: bpy.types.Scene, view_layer: bpy.types.ViewLayer, hook: ImportHook | None, **params: OperatorValue) -> Outcome[UsdImport]:
+def usd_imported(path: Path, addon: Addon, /, *, scene: bpy.types.Scene, view_layer: bpy.types.ViewLayer, hook: ImportHook | None, **params: OperatorValue) -> Outcome[UsdImport]:
     """Import a stage and report which materials `hook` made editable or left to the native fallback. `None` keeps every native material."""
     operator = bpy.ops.wm.usd_import
     materials: dict[str, Faults | None] = {}
@@ -109,8 +108,8 @@ def usd_imported(path: Path, identity: Identity, /, *, scene: bpy.types.Scene, v
         return run()
     with ExitStack() as scope:
         return (
-            bpy_call(path, hook, identity, scene=scene, copy_textures=params.get("import_textures_mode") != "IMPORT_NONE", report=materials.__setitem__)
-            .bind(lambda kind: entered(identity, scope, (kind,)))
+            bpy_call(path, hook, addon, scene=scene, copy_textures=params.get("import_textures_mode") != "IMPORT_NONE", report=materials.__setitem__)
+            .bind(lambda kind: scope.enter_context(registered(kind)))
             .bind(lambda _: run())
         )
 

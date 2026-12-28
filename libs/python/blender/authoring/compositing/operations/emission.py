@@ -11,8 +11,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.compositing.effects.entries import COLOR_INPUT
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.inputs import chosen, path_key, Step
@@ -136,7 +135,7 @@ def colored(values: Mapping[Identifier, Value], current: Spectrum, /, *path: Ste
 
 
 def spectrum(
-    identity: Identity, request: Spectrum, tones: NDArray[numpy.float64], config: PyOpenColorIO.Config, *, working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR
+    addon: Addon, request: Spectrum, tones: NDArray[numpy.float64], config: PyOpenColorIO.Config, *, working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR
 ) -> Outcome[NDArray[numpy.float64]]:
     """Samples authored RGB tints and ramps or maps unit-luminance blackbodies to the requested working space."""
     match request:
@@ -144,7 +143,7 @@ def spectrum(
             return Ok((1.0 - tones[:, None]) * numpy.asarray(start[:3]) + tones[:, None] * numpy.asarray(end[:3]))
         case Gradient(ramp=ramp):
             gradient = Expr(kind=bpy.types.ShaderNodeValToRGB, inputs=(("Fac", W),), content=Some(ramp), socket="Color", socket_type=bpy.types.NodeSocketColor)
-            return sampled(identity.manifest.id, {"w": tones}, gradient).map(lambda values: values[0][:, :3].astype(numpy.float64))
+            return sampled(addon.manifest.id, {"w": tones}, gradient).map(lambda values: values[0][:, :3].astype(numpy.float64))
         case Incandescence(cool=cool, hot=hot):
             return rgb(config, working, colorimetry.blackbody((1.0 - tones) * cool + tones * hot))
 

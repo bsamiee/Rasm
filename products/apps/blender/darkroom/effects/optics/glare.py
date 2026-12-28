@@ -11,13 +11,9 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.image_data.color.views import working_space
-from rasm.image_data.sources.tags import Tag
-import scipy
-
-from rasm.addons.input.gestures import Travel
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.declarations import Acquisitions
+from rasm.addons.addon import Addon
+from rasm.addons.operators.gestures import Travel
+from rasm.addons.registration.declarations import Declarations
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.inputs import entered, entry_value, path_key
 from rasm.compositing.effects.installation import CompositorEffect
@@ -34,6 +30,8 @@ from rasm.editors.elements.gizmos.groups import Gizmo, GizmoGroup
 from rasm.editors.elements.gizmos.shapes import Drag, Shape
 from rasm.editors.image_editor.viewers import image_rect
 from rasm.editors.rectangles import Rect
+from rasm.image_data.color.views import working_space
+from rasm.image_data.sources.tags import Tag
 from rasm.nodes.controls.images import Generated
 from rasm.nodes.expressions.choices import switched
 from rasm.nodes.expressions.terms import Expr, math, mixed, Scalar, vector, xyz
@@ -46,6 +44,7 @@ from rasm.rasters.sampling.noise import Specks
 from rasm.records.faults import Outcome, typed
 from rasm.records.fields import Identifier
 from rasm.records.hashes import content_hash
+import scipy
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -110,11 +109,11 @@ class BloomRingGizmoGroup(msgspec.Struct, frozen=True, kw_only=True):
 
     key: Identifier = "bloom_ring"
 
-    def acquisitions(self, identity: Identity) -> Acquisitions:
+    def declarations(self, addon: Addon) -> Declarations:
         """Returns the gizmo group binding one circular drag ring to the active Bloom entry."""
-        ring = Shape(key=self.key, primitive="LINE_STRIP", vertices=RING_VERTICES, drag=Some(partial(drag_bloom_ring, identity)))
+        ring = Shape(key=self.key, primitive="LINE_STRIP", vertices=RING_VERTICES, drag=Some(partial(drag_bloom_ring, addon)))
         handle = Gizmo(kind=ring, place=place_bloom_ring, properties={"use_draw_scale": False, "use_draw_modal": True})
-        return (GizmoGroup(key=self.key, space="IMAGE_EDITOR", gizmos=(handle,), read=partial(read_bloom_ring, identity), condition=Some(ACTIVE_NODE_GIZMO)),)
+        return (GizmoGroup(key=self.key, space="IMAGE_EDITOR", gizmos=(handle,), read=partial(read_bloom_ring, addon), condition=Some(ACTIVE_NODE_GIZMO)),)
 
 
 class Glare(StagedEffect, frozen=True, kw_only=True):
@@ -201,15 +200,15 @@ def pupil_kernel(pupil: Pupil, config: PyOpenColorIO.Config, rasters: tuple[Rast
 # --- [GIZMO]
 
 
-def read_bloom_ring(identity: Identity, context: bpy.types.Context) -> Outcome[Option[tuple[bpy.types.Scene, bpy.types.SceneCompositorEffect, float, Rect]]]:
+def read_bloom_ring(addon: Addon, context: bpy.types.Context) -> Outcome[Option[tuple[bpy.types.Scene, bpy.types.SceneCompositorEffect, float, Rect]]]:
     """Reads the active Bloom entry's size and the displayed Image Editor frame rectangle."""
     match context_member(context, bpy.types.Scene).to_option(), context_member(context, bpy.types.Region).to_option():
         case Some(scene), Some(region) if (frame := image_rect(region)).width > 0.0 and frame.height > 0.0:
             return (
                 option
                 .of_optional(scene.compositor_effects.active)
-                .bind(lambda active: bloom.named(identity, scene, active.name).to_option())
-                .map(lambda entry: entry_value(identity, entry, SIZE).bind(partial(typed, float, SIZE.key)).map(lambda size: Some((scene, entry, size, frame))))
+                .bind(lambda active: bloom.named(addon, scene, active.name).to_option())
+                .map(lambda entry: entry_value(addon, entry, SIZE).bind(partial(typed, float, SIZE.key)).map(lambda size: Some((scene, entry, size, frame))))
                 .default_value(Ok(NOTHING))
             )
         case _:
@@ -223,7 +222,7 @@ def place_bloom_ring(state: tuple[bpy.types.Scene, bpy.types.SceneCompositorEffe
     return Ok(Some(Matrix.Translation((*frame.center, 0.0)) @ Matrix.Diagonal((radius, radius, 1.0, 1.0))))
 
 
-def drag_bloom_ring(identity: Identity, _gizmo: bpy.types.Gizmo, context: bpy.types.Context) -> Outcome[Option[Drag]]:
+def drag_bloom_ring(addon: Addon, _gizmo: bpy.types.Gizmo, context: bpy.types.Context) -> Outcome[Option[Drag]]:
     """Captures the Bloom entry and maps radial travel from the press to its size."""
 
     def bound(scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, initial: float, frame: Rect) -> Drag:
@@ -235,10 +234,10 @@ def drag_bloom_ring(identity: Identity, _gizmo: bpy.types.Gizmo, context: bpy.ty
             return (
                 owner
                 .resolve()
-                .bind(lambda live: bloom.named(identity, live, name))
+                .bind(lambda live: bloom.named(addon, live, name))
                 .to_option()
                 .filter(lambda live: live.as_pointer() == address)
-                .map(lambda live: entered(identity, live, {SIZE.key: value}).map(lambda _: None))
+                .map(lambda live: entered(addon, live, {SIZE.key: value}).map(lambda _: None))
                 .default_value(Ok(None))
             )
 
@@ -250,7 +249,7 @@ def drag_bloom_ring(identity: Identity, _gizmo: bpy.types.Gizmo, context: bpy.ty
 
         return Drag(move=move, cancel=lambda: write(initial))
 
-    return read_bloom_ring(identity, context).map(lambda snapshot: snapshot.starmap(bound))
+    return read_bloom_ring(addon, context).map(lambda snapshot: snapshot.starmap(bound))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

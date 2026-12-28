@@ -7,8 +7,7 @@ from pathlib import Path
 import bpy
 from expression import NOTHING, Option, Some
 import PyOpenColorIO
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.snapshots.restoration import temporary
@@ -24,7 +23,7 @@ from rasm.render_sessions.execution.render import NativeRenderer, RenderCall
 
 
 def capture_passes(
-    identity: Identity,
+    addon: Addon,
     scene: bpy.types.Scene,
     frame: int,
     path: Path,
@@ -45,7 +44,7 @@ def capture_passes(
 
     def captured(selected: Option[bpy.types.ViewLayer], space: PyOpenColorIO.ColorSpace) -> Outcome[None]:
         with ExitStack() as scope:
-            scope.enter_context(intermediate(identity, scene))
+            scope.enter_context(intermediate(addon, scene))
             SceneFrame.preserve(scope, scene)
             temporary(
                 scope,
@@ -66,7 +65,7 @@ def capture_passes(
                 added_slot(scope, scene)
                 .bind(lambda _: required(scene, bpy.context, requests, scope=Some(scope)))
                 .bind(lambda _: scope.enter_context(exr_format(space.getName(), layered=True).held(settings.image_settings)))
-                .bind(lambda _: NativeRenderer().rendered(identity, scene, call))
+                .bind(lambda _: NativeRenderer().rendered(addon, scene, call))
                 .map(lambda _: None)
             )
 

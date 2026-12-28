@@ -10,12 +10,10 @@ from expression import Error, Ok
 from expression.extra.result import catch
 import msgspec
 import PyOpenColorIO
-
-from rasm.addons.commands.calls import Call
-from rasm.addons.commands.operators import Empty, Operator
-from rasm.addons.commands.results import Done
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.declarations import Acquisitions
+from rasm.addons.addon import Addon
+from rasm.addons.operators.operator import Call, Operator
+from rasm.addons.operators.results import Finished
+from rasm.addons.registration.declarations import Declarations
 from rasm.image_data.color.configuration import bundled_config, COLOR_MANAGEMENT, CONFIG_FILE
 from rasm.rasters.color.authoring import ConfigBuild
 from rasm.rasters.color.processors import called, color_space, WorkingSpace
@@ -79,27 +77,27 @@ class ConfigInstall(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return bundled_config().bind(lambda path: called(PyOpenColorIO.Config.CreateFromFile, path, str(path))).bind(merged)
 
     @cached_property
-    def installing(self) -> Operator[Empty]:
+    def installing(self) -> Operator:
         """Command installing the build."""
-        return Operator(form=Empty, run=self.install_config, options=frozenset())
+        return Operator(run=self.install_config, options=frozenset())
 
     @cached_property
-    def removing(self) -> Operator[Empty]:
+    def removing(self) -> Operator:
         """Command restoring the configuration the first installation replaced."""
-        return Operator(form=Empty, run=self.remove_config, options=frozenset())
+        return Operator(run=self.remove_config, options=frozenset())
 
-    def install_config(self, call: Call[Empty]) -> Outcome[Done]:
+    def install_config(self, call: Call) -> Outcome[Finished]:
         """Install extension view transforms read on restart."""
-        return self.written(call.identity).map(lambda path: Done(notes=(("INFO", f"Installed {path}, restart Blender to read it"),)))
+        return self.written(call.addon).map(lambda path: Finished(reports=(("INFO", f"Installed {path}, restart Blender to read it"),)))
 
-    def remove_config(self, call: Call[Empty]) -> Outcome[Done]:
+    def remove_config(self, call: Call) -> Outcome[Finished]:
         """Restore the color configuration the first installation replaced, read on restart."""
-        return self.restored(call.identity).map(lambda path: Done(notes=(("INFO", f"Restored {path}, restart Blender to read it"),)))
+        return self.restored(call.addon).map(lambda path: Finished(reports=(("INFO", f"Restored {path}, restart Blender to read it"),)))
 
-    def written(self, identity: Identity) -> Outcome[Path]:
+    def written(self, addon: Addon) -> Outcome[Path]:
         """Installs the complete configuration Blender reads on restart."""
         folder = self.folder
-        kept = folder / identity.manifest.id
+        kept = folder / addon.manifest.id
 
         def staged(stage: Path) -> Outcome[object]:
             prior = kept if kept.is_dir() else folder
@@ -107,24 +105,24 @@ class ConfigInstall(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 self.merged
                 .bind(lambda parts: parts[1].staged(parts[0], stage))
                 .bind(lambda config: atomic_write(stage / CONFIG_FILE, config.serialize().encode()))
-                .bind(lambda _: copy_files(((prior, stage / identity.manifest.id),)) if prior.is_dir() else make_folder(stage / identity.manifest.id))
+                .bind(lambda _: copy_files(((prior, stage / addon.manifest.id),)) if prior.is_dir() else make_folder(stage / addon.manifest.id))
             )
 
         return atomic_write(folder, staged).map(lambda folder: folder / CONFIG_FILE)
 
-    def restored(self, identity: Identity) -> Outcome[Path]:
+    def restored(self, addon: Addon) -> Outcome[Path]:
         """Restores the folder content the first installation replaced."""
         folder = self.folder
-        kept = folder / identity.manifest.id
+        kept = folder / addon.manifest.id
         if not kept.is_dir():
-            return Error(Fault.of(Reason.ABSENT, folder, member=f"{identity.manifest.name} installation"))
+            return Error(Fault.of(Reason.ABSENT, folder, member=f"{addon.manifest.name} installation"))
         return (
             atomic_write(folder, lambda stage: copy_files(((kept, stage),)))
             if any(kept.iterdir())
             else catch(shutil.rmtree, exception=OSError)(folder).map(lambda _: folder).map_error(partial(Fault.of, Reason.UNWRITABLE, folder))
         )
 
-    def acquisitions(self, _identity: Identity) -> Acquisitions:
+    def declarations(self, _addon: Addon) -> Declarations:
         """Returns install and restore commands."""
         return (self.installing, self.removing)
 

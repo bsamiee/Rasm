@@ -12,8 +12,7 @@ import bmesh
 import bpy
 from expression import Ok
 import msgspec
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.values import Value
@@ -95,10 +94,10 @@ class PreviewObject[D: bpy.types.Mesh | bpy.types.Camera | bpy.types.Light](msgs
         """Ownership of the object, keyed as its data."""
         return Ownership(kind=bpy.types.Object, key=self.data.key, persistence=Persistence.RUNTIME)
 
-    def placed(self, identity: Identity, scene: bpy.types.Scene) -> Outcome[tuple[bpy.types.Object, D]]:
+    def placed(self, addon: Addon, scene: bpy.types.Scene) -> Outcome[tuple[bpy.types.Object, D]]:
         """Returns the owned object and data, the object linked into the scene once and placed at rest."""
         name = label(self.data.key)
-        return owned_object((self.objects, self.data), name, partial(self.created, bpy.data, name), scene.collection, identity.manifest.id, seeded=self.seeded).bind(
+        return owned_object((self.objects, self.data), name, partial(self.created, bpy.data, name), scene.collection, addon.manifest.id, seeded=self.seeded).bind(
             lambda pair: assigned(pair[0], self.rest).map(lambda _: pair)
         )
 

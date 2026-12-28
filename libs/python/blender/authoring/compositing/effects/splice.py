@@ -8,8 +8,7 @@ from types import MappingProxyType
 import bpy
 from expression import Ok, Option
 from expression.collections import Block, seq
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import written
 from rasm.nodes.graphs.topology import NodeGroup
@@ -31,7 +30,7 @@ def inserted(
     after: Option[bpy.types.Node],
     cursor: tuple[float, float],
     group: NodeGroup,
-    identity: Identity,
+    addon: Addon,
     *,
     gap: float = 80.0,
     inputs: Mapping[Identifier, Value] = MappingProxyType({}),
@@ -41,7 +40,7 @@ def inserted(
 ) -> Outcome[bpy.types.Node]:
     """Splice a group into an output's consumer links, using compatible ports when omitted."""
     selected, active = tuple((node, node.select) for node in tree.nodes), tree.nodes.active
-    namespace = identity.manifest.id
+    namespace = addon.manifest.id
 
     def reselected() -> None:
         seq.iter(lambda row: setattr(row[0], "select", row[1]))(selected)

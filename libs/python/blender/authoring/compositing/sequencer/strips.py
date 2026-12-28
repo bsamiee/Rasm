@@ -13,14 +13,12 @@ from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 import msgspec
 import PyOpenColorIO
-
-from rasm.addons.commands.calls import Call
-from rasm.addons.commands.operators import Operator
-from rasm.addons.commands.placements import Placement, PopupKind, PopupTarget
-from rasm.addons.commands.results import Answer, Done
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.declarations import Acquisitions
-from rasm.addons.registration.forms import Callbacks
+from rasm.addons.addon import Addon
+from rasm.addons.operators.calls import OperatorCall, PopupTarget
+from rasm.addons.operators.operator import Call, Operator
+from rasm.addons.operators.results import Finished, OperatorResult
+from rasm.addons.registration.declarations import Declarations
+from rasm.addons.settings.forms import PropertyCallbacks
 from rasm.compositing.effects.catalog import EffectCatalog
 from rasm.compositing.effects.commands import Choice
 from rasm.compositing.effects.installation import CompositorEffect
@@ -108,7 +106,7 @@ class Strips(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def placing(self) -> Operator[StripChoice]:
         """Command running the chosen standalone effect on the active strip."""
-        return Operator(condition=Some(Strips.placeable), form=StripChoice, callbacks=Some(lambda identity: {"kind": Callbacks(items=partial(self.choices, identity))}), run=self.add_strip_effect)
+        return Operator(condition=Strips.placeable, form=StripChoice, callbacks=lambda addon: {"kind": PropertyCallbacks(items=partial(self.choices, addon))}, run=self.add_strip_effect)
 
     @cached_property
     def menu(self) -> Menu:
@@ -117,18 +115,16 @@ class Strips(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             key=self.placing.key,
             description=self.placing.description,
             condition=Some(Strips.placeable),
-            body=Dropdown(entries=(Layout(builder=Some(lambda identity: Ok((partial(self.menu_drawn, identity),)))),), search=True),
+            body=Dropdown(entries=(Layout(builder=Some(lambda addon: Ok((partial(self.menu_drawn, addon),)))),), search=True),
         )
 
-    def choices(self, identity: Identity, _owner: StripChoice, context: bpy.types.Context | None) -> tuple[EnumItem, ...]:
+    def choices(self, addon: Addon, _owner: StripChoice, context: bpy.types.Context | None) -> tuple[EnumItem, ...]:
         """Native choices from the actual sequencer scene, logging seed failures."""
-        return option.of_optional(context).bind(identity.telemetry.reported(self.standalone)).map(lambda rows: enum_items((row.kind, row.title, row.description) for row in rows)).default_value(())
+        return option.of_optional(context).bind(addon.log.logging_faults(self.standalone)).map(lambda rows: enum_items((row.kind, row.title, row.description) for row in rows)).default_value(())
 
-    def menu_drawn(self, identity: Identity, layout: bpy.types.UILayout, _holder: BpyStruct, context: bpy.types.Context) -> None:
+    def menu_drawn(self, addon: Addon, layout: bpy.types.UILayout, _holder: BpyStruct, context: bpy.types.Context) -> None:
         """Draws the scene's standalone effects after their seed and pass requirements resolve."""
-        identity.telemetry.faulted(
-            self.standalone(context).bind(lambda rows: accumulated(operator_button(layout, identity, Placement(self.placing, {"kind": row.kind}), {"text": row.title}) for row in rows))
-        )
+        addon.log.faults(self.standalone(context).bind(lambda rows: accumulated(operator_button(layout, addon, OperatorCall(self.placing, {"kind": row.kind}), {"text": row.title}) for row in rows)))
 
     def standalone(self, context: bpy.types.Context, /) -> Outcome[tuple[CompositorEffect, ...]]:
         """Returns effects available in the workspace's Sequencer scene."""
@@ -139,7 +135,7 @@ class Strips(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             .bind(self.rows.standalone)
         )
 
-    def add_strip_effect(self, call: Call[StripChoice]) -> Outcome[Answer]:
+    def add_strip_effect(self, call: Call[StripChoice]) -> Outcome[OperatorResult]:
         """Applies the selected effect to the active strip as a modifier or a compositor strip."""
         match Strips.active.owner_of(call.context).to_optional():
             case bpy.types.SequenceEditor(active_strip=bpy.types.Strip() as strip, id_data=bpy.types.Scene() as scene) as editor:
@@ -148,24 +144,24 @@ class Strips(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 target = Error(Fault.of(Reason.ABSENT, call.context.workspace, member=rna(ACTIVE_STRIP_PATH[1:])))
         offered = self.rows.offering(call.properties.kind)
 
-        def built(found: tuple[bpy.types.Scene, bpy.types.SequenceEditor, bpy.types.Strip], effect: CompositorEffect) -> Outcome[Answer]:
+        def built(found: tuple[bpy.types.Scene, bpy.types.SequenceEditor, bpy.types.Strip], effect: CompositorEffect) -> Outcome[OperatorResult]:
             scene, editor, strip = found
             placement: Outcome[bpy.types.Strip | EffectStripPlacement] = Ok(strip) if StripHolder[call.properties.placement] is StripHolder.MODIFIER else EffectStripPlacement.over(editor, strip)
             return (
                 combined(effect.seeded(scene).map(Entry), placement)
-                .bind(partial(placed_effect, call.identity, scene, effect))
-                .map(lambda _: Done(notes=(("INFO", f"Added {effect.title} to {strip.name}"),)))
+                .bind(partial(placed_effect, call.addon, scene, effect))
+                .map(lambda _: Finished(reports=(("INFO", f"Added {effect.title} to {strip.name}"),)))
             )
 
         return combined(target, offered).bind(built)
 
-    def acquisitions(self, _identity: Identity) -> Acquisitions:
+    def declarations(self, _addon: Addon) -> Declarations:
         """Returns strip group ownerships, placement command, its menu in the stock strip modifier add menu, and asset save command."""
         return (
             *(strip_ownership(owner, holder) for row in self.rows.rows for owner in row.ownerships for holder in StripHolder),
             self.placing,
             self.menu,
-            Append(target=SEQUENCER_MT_modifier_add, rows=(Opens(target=PopupTarget(self.menu.key, PopupKind.MENU)),)),
+            Append(target=SEQUENCER_MT_modifier_add, rows=(Opens(target=PopupTarget.menu(self.menu.key)),)),
             save_effect,
         )
 
@@ -178,7 +174,7 @@ def strip_ownership(owner: Ownership[bpy.types.NodeTree], holder: StripHolder, /
 
 
 def placed_effect(
-    identity: Identity, scene: bpy.types.Scene, effect: CompositorEffect, record: Entry, target: bpy.types.Strip | EffectStripPlacement, /, *, scope: Option[ExitStack] = NOTHING
+    addon: Addon, scene: bpy.types.Scene, effect: CompositorEffect, record: Entry, target: bpy.types.Strip | EffectStripPlacement, /, *, scope: Option[ExitStack] = NOTHING
 ) -> Outcome[CompositorStripHolder]:
     """Builds and attaches an effect record with native Sequencer inputs in one allocation scope."""
     with ExitStack() as rollback:
@@ -189,14 +185,14 @@ def placed_effect(
             owner = strip_ownership(group.ownership, holder)
             interface = msgspec.structs.replace(group.interface, inputs=(FADER, *group.interface.inputs)) if holder is StripHolder.STRIP else group.interface
             definition = msgspec.structs.replace(group, key=owner.key, interface=interface)
-            return install_group(definition, identity.manifest.id, of=Some(scene), scope=held)
+            return install_group(definition, addon.manifest.id, of=Some(scene), scope=held)
 
         return commit(
             called(PyOpenColorIO.GetCurrentConfig, effect.kind)
-            .bind(lambda config: effect.grouped(identity, scene, record, config, scope=held))
+            .bind(lambda config: effect.grouped(addon, scene, record, config, scope=held))
             .bind(installed)
             .bind(lambda group: placed_compositor(group, target, name=effect.title, scope=held))
-            .bind(lambda holder: effect.derive(identity, scene, holder).map(lambda _: holder)),
+            .bind(lambda holder: effect.derive(addon, scene, holder).map(lambda _: holder)),
             rollback,
             scope,
         )

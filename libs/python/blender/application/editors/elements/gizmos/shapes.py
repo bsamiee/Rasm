@@ -11,10 +11,9 @@ from expression import NOTHING, Option, Some
 import mathutils
 from mathutils.geometry import intersect_point_line_segment, intersect_point_tri_2d
 import msgspec
-
-from rasm.addons.input.gestures import Press, Travel
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.declarations import Acquisitions
+from rasm.addons.addon import Addon
+from rasm.addons.operators.gestures import Press, Travel
+from rasm.addons.registration.declarations import Declarations
 from rasm.editors.theme import Metrics
 from rasm.records.faults import Outcome
 from rasm.records.fields import Identifier
@@ -52,11 +51,11 @@ class Shape(msgspec.Struct, frozen=True, kw_only=True):
                 edges = batched(points, 2, strict=True) if primitive == "LINES" else pairwise(points)
                 return any(intersect_point_line_segment(point, a, b)[1] <= margin for a, b in edges)
 
-    def acquisitions(self, identity: Identity) -> Acquisitions:
+    def declarations(self, addon: Addon) -> Declarations:
         """Returns the gizmo type class drawing the shape, dragging through `drag` while one is stated."""
         batch = cache(partial(bpy.types.Gizmo.new_custom_shape, self.primitive, self.vertices))
-        reports, geometry = identity.telemetry, self
-        name = identity.name(bpy.types.Gizmo, self.key)
+        reports, geometry = addon.log, self
+        name = addon.name(bpy.types.Gizmo, self.key)
 
         class Shaped(bpy.types.Gizmo):
             bl_idname = name
@@ -92,7 +91,7 @@ class Shape(msgspec.Struct, frozen=True, kw_only=True):
 
             @override
             def invoke(self, context: bpy.types.Context, event: bpy.types.Event) -> set["rna_enums.OperatorReturnItems"]:
-                match reports.settled(start(self, context)).bind(lambda ready: ready):
+                match reports.to_option(start(self, context)).bind(lambda ready: ready):
                     case Some(drag):
                         self.gesture = drag, Press.at(event), frozenset()
                         status = self.modal(context, event, None)
@@ -111,7 +110,7 @@ class Shape(msgspec.Struct, frozen=True, kw_only=True):
                         result = drag.move(press.travel(event, snapped="SNAP" in tweaks, precise="PRECISE" in tweaks))
                         if (region := context.region) is not None:
                             region.tag_redraw()
-                        return {"RUNNING_MODAL"} if reports.settled(result).is_some() else {"CANCELLED"}
+                        return {"RUNNING_MODAL"} if reports.to_option(result).is_some() else {"CANCELLED"}
                     case _:
                         return {"RUNNING_MODAL"}
 
@@ -119,7 +118,7 @@ class Shape(msgspec.Struct, frozen=True, kw_only=True):
             def exit(self, context: bpy.types.Context, cancel: bool | None) -> None:
                 gesture, self.gesture = self.gesture, None
                 if cancel is True and gesture is not None:
-                    reports.faulted(gesture[0].cancel())
+                    reports.faults(gesture[0].cancel())
 
         return (Dragged,)
 

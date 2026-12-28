@@ -8,8 +8,7 @@ from expression import Error, NOTHING, Ok, Some
 import numpy
 import OpenImageIO
 import PyOpenColorIO
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.blender_host.addons import Registered
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.editors.elements.preferences import PreferencesPage
@@ -200,10 +199,10 @@ def test_hot_fingerprint_backlog_cancellation_and_tone_window_fallback(scene: bp
     main = PreviewJob(place="tile", key="draft", rank=PreviewPriority.SHOWN, run=lambda: Ok(None))
     peer = PreviewJob(place="tile", key="reference", rank=PreviewPriority.SHOWN, run=lambda: Ok(None), playback=True)
 
-    def feed(_identity: Identity, _context: bpy.types.Context) -> Outcome[tuple[PreviewJob, ...]]:
+    def feed(_addon: Addon, _context: bpy.types.Context) -> Outcome[tuple[PreviewJob, ...]]:
         return Ok((main,))
 
-    def comparison(_identity: Identity, _context: bpy.types.Context) -> Outcome[tuple[PreviewJob, ...]]:
+    def comparison(_addon: Addon, _context: bpy.types.Context) -> Outcome[tuple[PreviewJob, ...]]:
         return Ok((peer,))
 
     backlog.merged(((feed, (main,)), (comparison, (peer,))))

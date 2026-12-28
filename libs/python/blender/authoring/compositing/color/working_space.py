@@ -11,11 +11,10 @@ import bpy
 from expression import NOTHING, Ok, Option, option, Some
 import msgspec
 import PyOpenColorIO
-
-from rasm.addons.lifecycle.callbacks import DepsgraphHandler, Startup
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.declarations import Acquisitions
-from rasm.addons.registration.resources import Resource
+from rasm.addons.addon import Addon
+from rasm.addons.lifecycle.callbacks import Handler, Startup
+from rasm.addons.lifecycle.resources import Resource
+from rasm.addons.registration.declarations import Declarations
 from rasm.compositing.effects.inputs import interface_input, read_value
 from rasm.compositing.sequencer.strips import sequencer_compositor_groups
 from rasm.datablocks.evaluation.updates import when_updated
@@ -39,15 +38,15 @@ class PreviousSpace:
 class WorkingSpace(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """Keep scene effect and sequencer controls in the file's working colorspace."""
 
-    previous: Resource[PreviousSpace] = msgspec.field(default_factory=lambda: Resource(made=lambda _identity: nullcontext(PreviousSpace())))
+    previous: Resource[PreviousSpace] = msgspec.field(default_factory=lambda: Resource(made=lambda _addon: nullcontext(PreviousSpace())))
 
     @contextmanager
-    def acquisitions(self, identity: Identity) -> Generator[Acquisitions]:
+    def declarations(self, addon: Addon) -> Generator[Declarations]:
         """Yields the previous-space cell, its startup seed, and the deferred conversion queued when a depsgraph update sees a stale stamp."""
-        stamp = RecordProperty.of(identity.manifest.id, "working_space", msgspec.msgpack.Decoder(str))
+        stamp = RecordProperty.of(addon.manifest.id, "working_space", msgspec.msgpack.Decoder(str))
 
         def start(scene: bpy.types.Scene, target: str) -> Outcome[str]:
-            previous = self.previous[identity]
+            previous = self.previous[addon]
             return stamp.read(scene).map(lambda found: found.or_else(option.of_optional(previous.name)).default_value(target))
 
         def recolored() -> Outcome[Option[str]]:
@@ -82,22 +81,22 @@ class WorkingSpace(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                 return Ok(False) if source == target else processor(source, target).bind(partial(converted, scene))
 
             def remembered(wrote: tuple[bool, ...]) -> Option[str]:
-                self.previous[identity].name = target
+                self.previous[addon].name = target
                 return Some("Convert Effect Colors") if any(wrote) else NOTHING
 
             return accumulated(start(scene, target).bind(partial(each, scene)) for scene in bpy.data.scenes).map(remembered)
 
         def seeded() -> Outcome[None]:
-            self.previous[identity].name = bpy.data.colorspace.working_space
+            self.previous[addon].name = bpy.data.colorspace.working_space
             return Ok(None)
 
-        with identity.scheduler.deferred(recolored) as later:
+        with addon.scheduler.deferred(recolored) as later:
 
             def checked(scene: bpy.types.Scene, _updates: tuple[bpy.types.DepsgraphUpdate, ...]) -> Outcome[None]:
                 target = bpy.data.colorspace.working_space
                 return start(scene, target).map(lambda source: None if source == target else later())
 
-            yield self.previous, Startup(body=seeded), DepsgraphHandler(handlers=bpy.app.handlers.depsgraph_update_post, body=when_updated((bpy.types.ID,), checked))
+            yield self.previous, Startup(seeded), Handler(bpy.app.handlers.depsgraph_update_post, when_updated((bpy.types.ID,), checked))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

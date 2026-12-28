@@ -2,8 +2,7 @@
 
 import bpy
 import numpy
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.nodes.expressions.terms import Expr
 from rasm.nodes.geometry.fields import column
 from rasm.nodes.geometry.sampling import sampled
@@ -12,7 +11,7 @@ from rasm.testing.outcomes import settled
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
-def test_sampled_broadcasts_scalars_and_vectors_without_losing_native_integers(identity: Identity) -> None:
+def test_sampled_broadcasts_scalars_and_vectors_without_losing_native_integers(addon: Addon) -> None:
     """Broadcast singleton inputs across an explicit point domain without truncating integers."""
     size = 4
     exact_integer = 2**24 + 1
@@ -21,7 +20,7 @@ def test_sampled_broadcasts_scalars_and_vectors_without_losing_native_integers(i
     index = Expr(kind=bpy.types.GeometryNodeInputIndex, socket="Index", socket_type=integer)
     values, integers, directions, indices = settled(
         sampled(
-            identity.manifest.id,
+            addon.manifest.id,
             {"offset": 3.0, ".sampled_0": [exact_integer], "direction": (1.0, -2.0, 3.0)},
             column("offset") + 0.5,
             column(".sampled_0", integer),

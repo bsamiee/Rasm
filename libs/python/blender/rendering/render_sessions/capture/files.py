@@ -11,8 +11,7 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 import msgspec
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.values import Value
@@ -114,7 +113,7 @@ def consume_capture(frame: FrameCapture, slot: Option[tuple[int, str]], codes: O
     return exr.bind(Multilayer.read).bind(ready)
 
 
-def rewrite_exr(_scene: bpy.types.Scene, file: Written, _identity: Identity) -> Outcome[None]:
+def rewrite_exr(_scene: bpy.types.Scene, file: Written, _addon: Addon) -> Outcome[None]:
     """Rewrite the output channels with their requested names and precision."""
 
     def channels(names: tuple[str, ...]) -> tuple[str, ...]:

@@ -14,7 +14,6 @@ from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 from rasm.blend_files.storage.sessions import saved
-
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.paths import rna
@@ -63,7 +62,7 @@ def prepared(dispatcher: Dispatcher, arguments: PrepareArguments, trailing: tupl
         )
 
     def sent(jobs: tuple[Job, ...]) -> Outcome[Path]:
-        queue = RenderQueue(jobs=jobs, blender=bpy.app.version_string, extension=dispatcher.identity.manifest.version)
+        queue = RenderQueue(jobs=jobs, blender=bpy.app.version_string, extension=dispatcher.addon.manifest.version)
         folder = staging.with_name(arguments.plan)
         receipt = RecordFile(path=host.files.path(arguments.plan, RunFile.SENT), decoder=SENT_DECODER)
         return (
@@ -78,7 +77,7 @@ def prepared(dispatcher: Dispatcher, arguments: PrepareArguments, trailing: tupl
 
     def held() -> Outcome[int]:
         with ExitStack() as cleanup:
-            cleanup.callback(dispatcher.identity.telemetry.reported(arguments.released))
+            cleanup.callback(dispatcher.addon.log.logging_faults(arguments.released))
             return (
                 no_trailing(RunCommand.PREPARE, trailing)
                 .bind(lambda _: configure())
@@ -160,8 +159,8 @@ def write_job(dispatcher: Dispatcher, scene: bpy.types.Scene, active: bpy.types.
                 extension_render=extension_render,
             )
 
-        identity = dispatcher.identity
-        extension = dispatcher.render.prepares(identity, scene).bind(lambda required: Ok(True) if required else RENDER_ORIGINS[identity].finishes_animation(scene, identity))
+        addon = dispatcher.addon
+        extension = dispatcher.render.prepares(addon, scene).bind(lambda required: Ok(True) if required else RENDER_ORIGINS[addon].finishes_animation(scene, addon))
         return extension.bind(
             lambda required: saved(file, bpy.ops.wm.save_as_mainfile, copy=True, compress=True, relative_remap=True).bind(
                 lambda written: combined(

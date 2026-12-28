@@ -8,12 +8,11 @@ from typing import Final, Literal, Protocol, runtime_checkable, TYPE_CHECKING, T
 import bpy
 from expression import Ok, option
 from expression.collections import seq
-
-from rasm.addons.commands.operators import Command, Draw, Operator
-from rasm.addons.commands.placements import filled, idname, Placement, PopupKind, PopupTarget
-from rasm.addons.input.keymaps import Keymap
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.declarations import acquired_rows, Acquisitions
+from rasm.addons.addon import Addon
+from rasm.addons.keymaps import Keymap
+from rasm.addons.operators.calls import OperatorCall, PopupKind, PopupTarget
+from rasm.addons.operators.operator import Draw, Operator, OperatorType
+from rasm.addons.registration.declarations import Declarations, declared_by
 from rasm.datablocks.operators import OperatorFunction
 from rasm.datablocks.rna.structs import BpyStruct, rna_definition
 from rasm.editors.icons import Icon, icon_declarations
@@ -40,7 +39,7 @@ class Popup(Protocol):
         """Name and kind Blender opens it by."""
         ...
 
-    def acquisitions(self, identity: Identity, /) -> Acquisitions | Outcome[Acquisitions]:
+    def declarations(self, addon: Addon, /) -> Declarations | Outcome[Declarations]:
         """Registers its class and what it reaches."""
         ...
 
@@ -55,7 +54,7 @@ class Button:
 
     def __init__(
         self,
-        target: "Command | OperatorFunction | Placement | Popup | PopupTarget | StockPopup",
+        target: "OperatorType | OperatorFunction | OperatorCall | Popup | PopupTarget | StockPopup",
         /,
         *,
         text: str | None = None,
@@ -88,49 +87,49 @@ class Button:
 
     # --- [REGISTRATION]
 
-    def acquisitions(self, _identity: Identity, /) -> Acquisitions:
+    def declarations(self, _addon: Addon, /) -> Declarations:
         """Acquires the packaged icon and the command, menu, panel or shelf the button names, a panel placed nowhere as a popover."""
 
         def named(held: object) -> object:
             match held:
-                case Placement(operator=operator):
+                case OperatorCall(operator=operator):
                     return operator
                 case Panel(at=()) as panel:
                     return panel.placed(Popover())
                 case _:
                     return held
 
-        return (*icon_declarations(option.of_optional(self.icon)), *acquired_rows(map(named, (self.target, self.hold))))
+        return (*icon_declarations(option.of_optional(self.icon)), *declared_by(map(named, (self.target, self.hold))))
 
     # --- [DRAWING]
 
-    def drawn(self, identity: Identity, /) -> Outcome[Draw[BpyStruct]]:
+    def drawn(self, addon: Addon, /) -> Outcome[Draw[BpyStruct]]:
         """Resolves the button's name, values and icon once."""
-        return LayoutIcon.of(identity, self._symbol).map(partial(self._draw, identity))
+        return LayoutIcon.of(addon, self._symbol).map(partial(self._draw, addon))
 
-    def draw(self, layout: bpy.types.UILayout, context: bpy.types.Context, identity: Identity, /) -> None:
+    def draw(self, layout: bpy.types.UILayout, context: bpy.types.Context, addon: Addon, /) -> None:
         """Draws a button made during this redraw, logging a refusal."""
         symbol = self._symbol
-        icon: Outcome[LayoutIcon] = Ok(LayoutIcon(symbol)) if symbol is None or isinstance(symbol, str) else LayoutIcon.of(identity, symbol)
-        seq.iter(lambda held: self._draw(identity, held)(layout, context, context, identity))(identity.telemetry.settled(icon).to_list())
+        icon: Outcome[LayoutIcon] = Ok(LayoutIcon(symbol)) if symbol is None or isinstance(symbol, str) else LayoutIcon.of(addon, symbol)
+        seq.iter(lambda held: self._draw(addon, held)(layout, context, context, addon))(addon.log.to_option(icon).to_list())
 
     @property
     def _symbol(self) -> Icon | None:
-        operator = self.target.operator if isinstance(self.target, Placement) else self.target
-        return self.icon if self.icon is not None or not isinstance(operator, Command) else operator.icon.to_optional()
+        operator = self.target.operator if isinstance(self.target, OperatorCall) else self.target
+        return self.icon if self.icon is not None or not isinstance(operator, OperatorType) else operator.icon
 
-    def _draw(self, identity: Identity, icon: LayoutIcon, /) -> Draw[BpyStruct]:
+    def _draw(self, addon: Addon, icon: LayoutIcon, /) -> Draw[BpyStruct]:
         match popup_of(self.target), self.target:
             case PopupTarget(kind=PopupKind.PIE) as pie, _:
-                return partial(self._run, Placement(pie), icon)
+                return partial(self._run, OperatorCall(pie), icon)
             case PopupTarget(kind=kind) as popup, _:
-                return partial(self._open, kind, idname(identity, popup), icon)
-            case _, Placement() as placement:
+                return partial(self._open, kind, popup.idname(addon), icon)
+            case _, OperatorCall() as placement:
                 return partial(self._run, placement, icon)
             case _, operator:
-                return partial(self._run, Placement(operator), icon)
+                return partial(self._run, OperatorCall(operator), icon)
 
-    def _open(self, kind: PopupKind, name: str, icon: LayoutIcon, layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, _identity: Identity) -> None:
+    def _open(self, kind: PopupKind, name: str, icon: LayoutIcon, layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, _addon: Addon) -> None:
         shown = icon.keywords(layout, context, lambda ui: ui.wcol_menu)
         match kind:
             case PopupKind.PANEL:
@@ -140,15 +139,17 @@ class Button:
             case _:
                 layout.menu(name, **self.label, **shown)
 
-    def _run(self, placement: Placement, icon: LayoutIcon, layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, identity: Identity) -> None:
-        operator, target = placement.resolved(identity), placement.operator
+    def _run(self, placement: OperatorCall, icon: LayoutIcon, layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, addon: Addon) -> None:
+        operator, target = placement.resolved(addon), placement.operator
         invoked = self.invoke if self.invoke is not None else not isinstance(target, Operator) or target.invoked
         with operator_context(layout, f"{'INVOKE' if invoked else 'EXEC'}_{layout.operator_context.partition('_')[2]}"):
-            identity.telemetry.faulted(filled(operator, self._placed(operator[0], icon, layout, context, identity)))
+            addon.log.faults(operator.written(self._placed(operator.idname, icon, layout, context, addon)))
 
-    def _placed(self, name: str, icon: LayoutIcon, layout: bpy.types.UILayout, context: bpy.types.Context, identity: Identity, /) -> bpy.types.OperatorProperties | None:
+    def _placed(self, name: str, icon: LayoutIcon, layout: bpy.types.UILayout, context: bpy.types.Context, addon: Addon, /) -> bpy.types.OperatorProperties | None:
         hold = popup_of(self.hold)
-        shown = icon.keywords(layout, context, (lambda ui: ui.wcol_toolbar_item) if name == idname(identity, bpy.ops.wm.tool_set_by_id) else (lambda ui: ui.wcol_tool), selected=self.depress)
+        shown = icon.keywords(
+            layout, context, (lambda ui: ui.wcol_toolbar_item) if name == OperatorCall.of(bpy.ops.wm.tool_set_by_id).idname(addon) else (lambda ui: ui.wcol_tool), selected=self.depress
+        )
         match self.enum, hold:
             case str(member), _ if self.expand:
                 layout.operator_enum(name, member, icon_only=self.icon_only)
@@ -156,7 +157,7 @@ class Button:
             case str(member), _:
                 return layout.operator_menu_enum(name, member, **self.label, **icon.named)
             case _, PopupTarget():
-                return layout.operator_menu_hold(name, menu=idname(identity, hold), emboss=self.emboss, depress=self.depress, **self.label, **shown)
+                return layout.operator_menu_hold(name, menu=hold.idname(addon), emboss=self.emboss, depress=self.depress, **self.label, **shown)
             case _:
                 return layout.operator(name, emboss=self.emboss, depress=self.depress, search_weight=self.search_weight, **self.label, **shown)
 
@@ -170,10 +171,10 @@ class Shortcuts:
         """State the keymap."""
         self.keymap: Final = keymap
 
-    def drawn(self, _identity: Identity, /) -> Outcome[Draw[BpyStruct]]:
+    def drawn(self, _addon: Addon, /) -> Outcome[Draw[BpyStruct]]:
         """Reads the user's keymap items each redraw."""
 
-        def shown(layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, _identity: Identity) -> None:
+        def shown(layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, _addon: Addon) -> None:
             seq.iter(lambda item: layout.template_event_from_keymap_item(item, text=item.name, translate=False))(item for _, item in self.keymap.counterparts(context))
 
         return Ok(shown)

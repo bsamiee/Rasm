@@ -6,8 +6,7 @@ from functools import partial
 import bpy
 from expression import NOTHING, Option
 from expression.collections import seq
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.addons.registration.declarations import Declaration
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.editors.icons import icon_value, IconValue
@@ -25,9 +24,9 @@ class Label(Iconed, frozen=True, kw_only=True):
     text: str | Callable[[bpy.types.Context], str | Iterable[str | Keywords]]
     function: bpy.types.Function = FUNCTIONS["label_multiline"]
 
-    def drawn(self, identity: Identity, /) -> Outcome[RowDraw]:
+    def drawn(self, addon: Addon, /) -> Outcome[RowDraw]:
         """Resolves the icon once, returning the draw reading live text each redraw."""
-        return icon_value(identity, self.icon).map(lambda value: partial(self.shown, value))
+        return icon_value(addon, self.icon).map(lambda value: partial(self.shown, value))
 
     def shown(self, icon: Option[IconValue], layout: bpy.types.UILayout, _holder: BpyStruct, context: bpy.types.Context) -> None:
         """Draws each text, the stated keywords the drawing function takes kept, its icon tinted in the region's text."""
@@ -59,9 +58,9 @@ class TextBox(ConditionalRow, frozen=True, kw_only=True):
         """Attachments read by the target string and optional `TextboxState` member."""
         return (*self.target.prerequisites, *(held for member in self.state.to_list() for held in member.prerequisites))
 
-    def drawn(self, identity: Identity, /) -> Outcome[RowDraw]:
+    def drawn(self, addon: Addon, /) -> Outcome[RowDraw]:
         """Locates and binds the string target and optional `TextboxState` member."""
-        return bound(identity, (self.target, *self.state.to_list()), self.shown)
+        return bound(addon, (self.target, *self.state.to_list()), self.shown)
 
     def shown(self, held: LocatedMembers, layout: bpy.types.UILayout, _holder: BpyStruct, _context: bpy.types.Context) -> None:
         """Draws `textbox_with_state` when a state member is bound, otherwise `textbox`."""
@@ -81,9 +80,9 @@ class Link(Iconed, frozen=True, kw_only=True):
     text: str | Callable[[bpy.types.Context], str] = ""
     translate: bool = True
 
-    def drawn(self, identity: Identity, /) -> Outcome[RowDraw]:
+    def drawn(self, addon: Addon, /) -> Outcome[RowDraw]:
         """Resolves optional icon once."""
-        return icon_value(identity, self.icon).map(lambda value: partial(self.shown, value))
+        return icon_value(addon, self.icon).map(lambda value: partial(self.shown, value))
 
     def shown(self, icon: Option[IconValue], layout: bpy.types.UILayout, _holder: BpyStruct, context: bpy.types.Context) -> None:
         """Draws the clickable URL link, filtering keywords to target parameters."""

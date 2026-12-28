@@ -10,8 +10,7 @@ import gpu
 import msgspec
 import numpy
 from numpy.typing import NDArray
-
-from rasm.addons.registration.resources import Resource
+from rasm.addons.lifecycle.resources import Resource
 from rasm.datablocks.errors import BlenderReason
 from rasm.editors.drawing.canvas import Canvas, GPU_OBJECTS
 from rasm.editors.drawing.framebuffer import pixel_projection, read_pixels
@@ -204,7 +203,7 @@ void main() {
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-LUMINANCE_REDUCERS: Final = Resource[LuminanceReducer](made=lambda _identity: closing(LuminanceReducer()), file_scoped=True, prerequisites=(GPU_OBJECTS, releasing(_histogram_shader.cache_clear)))
+LUMINANCE_REDUCERS: Final = Resource[LuminanceReducer](made=lambda _addon: closing(LuminanceReducer()), file_scoped=True, prerequisites=(GPU_OBJECTS, releasing(_histogram_shader.cache_clear)))
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

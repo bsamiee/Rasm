@@ -13,11 +13,9 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-
-from rasm.addons.commands.calls import Call
-from rasm.addons.commands.operators import Operator
-from rasm.addons.commands.results import Answer, Done, Unchanged
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
+from rasm.addons.operators.operator import Call, Operator
+from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.compositing.color.luts import curved
 from rasm.compositing.color.transforms import hsy, logarithmic
 from rasm.compositing.effects.entries import Named
@@ -320,17 +318,17 @@ def editors(record: CurveGrade) -> tuple[Expr, ...]:
 # --- [COMMANDS]
 
 
-def revised(identity: Identity, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, change: Callable[[Grades], Outcome[Grades]], /) -> Outcome[bool]:
+def revised(addon: Addon, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, change: Callable[[Grades], Outcome[Grades]], /) -> Outcome[bool]:
     """Writes `change` of an entry's record through the curve effect owning it, answering whether the entry changed."""
 
     def selected(mark: OwnershipTag) -> Option[CompositorEffect[Curves] | CompositorEffect[HueCurves]]:
         return option.of_optional(next((effect for effect in (curves, hue_curves) if any(owner.key == mark.key for owner in effect.ownerships)), None))
 
-    effect = option.of_optional(entry.node_group).bind(partial(OwnershipTag.read, identity.manifest.id)).bind(selected).to_result_with(partial(Fault.of, Reason.ABSENT, entry, member="curve grade"))
-    return effect.bind(lambda held: held.revised(identity, scene, entry, change))
+    effect = option.of_optional(entry.node_group).bind(partial(OwnershipTag.read, addon.manifest.id)).bind(selected).to_result_with(partial(Fault.of, Reason.ABSENT, entry, member="curve grade"))
+    return effect.bind(lambda held: held.revised(addon, scene, entry, change))
 
 
-def curve_knot(identity: Identity, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, file: ImageFile) -> Outcome[bool]:
+def curve_knot(addon: Addon, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, file: ImageFile) -> Outcome[bool]:
     """Insert curve knots at the stage input's covered mean."""
     config = PyOpenColorIO.GetCurrentConfig()
 
@@ -350,13 +348,13 @@ def curve_knot(identity: Identity, scene: bpy.types.Scene, entry: bpy.types.Scen
         Samples
         .of(config, file.pixels)
         .bind(lambda samples: samples.mean().to_result_with(partial(unread, entry)))
-        .bind(lambda mean: revised(identity, scene, entry, partial(change, mean.astype(numpy.float32))))
+        .bind(lambda mean: revised(addon, scene, entry, partial(change, mean.astype(numpy.float32))))
     )
 
 
-def take_curve_edits(call: Call[Named]) -> Outcome[Answer]:
+def take_curve_edits(call: Call[Named]) -> Outcome[OperatorResult]:
     """Write the curve editors' knots into the entry's curves."""
-    identity, name = call.identity, call.properties.name
+    addon, name = call.addon, call.properties.name
 
     def change(entry: bpy.types.SceneCompositorEffect, record: Grades) -> Outcome[Grades]:
         def knots(nodes: OwnedNodes, rows: tuple[Curve, ...]) -> Outcome[tuple[Knots, ...]]:
@@ -364,7 +362,7 @@ def take_curve_edits(call: Call[Named]) -> Outcome[Answer]:
 
         return (
             grouped(entry)
-            .map(lambda tree: OwnedNodes.of(tree, identity.manifest.id))
+            .map(lambda tree: OwnedNodes.of(tree, addon.manifest.id))
             .bind(lambda nodes: accumulated(knots(nodes, rows) for rows in _editor_channels(record.rows)))
             .bind(lambda found: rebuilt(record, tuple(chain.from_iterable(found))))
         )
@@ -374,15 +372,15 @@ def take_curve_edits(call: Call[Named]) -> Outcome[Answer]:
             option
             .of_optional(scene.compositor_effects.get(name))
             .to_result_with(partial(Fault.of, Reason.ABSENT, scene.compositor_effects, member=name))
-            .bind(lambda entry: revised(identity, scene, entry, partial(change, entry)))
+            .bind(lambda entry: revised(addon, scene, entry, partial(change, entry)))
         )
 
-    return context_member(call.context, bpy.types.Scene).bind(taken).map(lambda changed: Done() if changed else Unchanged(reason=f"{name} holds its editors' knots"))
+    return context_member(call.context, bpy.types.Scene).bind(taken).map(lambda changed: Finished() if changed else Cancelled(reason=f"{name} holds its editors' knots"))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-COMMANDS: Final = (READ.measuring(curve_knot, icon=Some("EYEDROPPER")), Operator(form=Named, run=take_curve_edits, icon=Some("CHECKMARK")))
+COMMANDS: Final = (READ.measuring(curve_knot, icon="EYEDROPPER"), Operator(form=Named, run=take_curve_edits, icon="CHECKMARK"))
 curves: Final = CompositorEffect(
     Curves,
     mix=Mix.STRAIGHT,

@@ -10,8 +10,7 @@ import bpy
 from expression import Ok, Option, option, Some
 from expression.collections import seq
 import msgspec
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.rna.enums import EnumItem, items_or_none
 from rasm.datablocks.rna.structs import PropertyCollection
@@ -37,17 +36,17 @@ class DesignClasses(msgspec.Struct, frozen=True, kw_only=True):
     control: str
 
     @classmethod
-    def of(cls, identity: Identity, listing: Callable[[], Outcome[Listing]], /) -> Self:
+    def of(cls, addon: Addon, listing: Callable[[], Outcome[Listing]], /) -> Self:
         """Derives every name from the extension that registers them."""
         return cls(
-            namespace=identity.manifest.id,
+            namespace=addon.manifest.id,
             listing=listing,
-            tree=identity.name(bpy.types.NodeTree, "material_design"),
-            stage=identity.name(bpy.types.Node, "design_stage"),
-            output=identity.name(bpy.types.Node, "design_output"),
-            surface=identity.name(bpy.types.NodeSocket, "design_surface"),
-            field=identity.name(bpy.types.NodeSocket, "design_field"),
-            control=identity.name(bpy.types.NodeSocket, "design_control"),
+            tree=addon.name(bpy.types.NodeTree, "material_design"),
+            stage=addon.name(bpy.types.Node, "design_stage"),
+            output=addon.name(bpy.types.Node, "design_output"),
+            surface=addon.name(bpy.types.NodeSocket, "design_surface"),
+            field=addon.name(bpy.types.NodeSocket, "design_field"),
+            control=addon.name(bpy.types.NodeSocket, "design_control"),
         )
 
     def cases(self, enumeration: str, /) -> Mapping[str, int]:

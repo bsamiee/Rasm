@@ -9,12 +9,11 @@ from typing import Final, Literal, override, Protocol, runtime_checkable, Self, 
 import bpy
 from expression import NOTHING, Ok, Option, Some
 import msgspec
-
-from rasm.addons.commands.operators import Draw
-from rasm.addons.commands.placements import idname, Placement, PopupKind, PopupTarget
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.acquisitions import Classes, Tier
-from rasm.addons.registration.declarations import acquired_rows, Acquisitions
+from rasm.addons.addon import Addon
+from rasm.addons.operators.calls import OperatorCall, PopupTarget
+from rasm.addons.operators.operator import Draw
+from rasm.addons.registration.classes import Interface
+from rasm.addons.registration.declarations import Declarations, declared_by
 from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.structs import BpyStruct, is_collection, rna_definition, struct_at
 from rasm.editors.interface.data_paths import DataPath, owner_key, Place, ResolvedPath
@@ -42,7 +41,7 @@ type StructReader = Callable[[bpy.types.Context, BpyStruct], tuple[BpyStruct, ..
 class Selection(Protocol):
     """Item that picks the data a panel draws over."""
 
-    def selected(self, identity: Identity, /) -> Outcome[StructReader]:
+    def selected(self, addon: Addon, /) -> Outcome[StructReader]:
         """Returns the reader of the picked data."""
         ...
 
@@ -88,7 +87,7 @@ class EditorRegion(msgspec.Struct, frozen=True, kw_only=True):
 
     def popover_group(self) -> Draw[BpyStruct]:
         """Returns a draw of one popover button per panel registered here."""
-        return lambda layout, _context, _data, _identity: layout.popover_group(self.space, self.region, self.context, self.category)
+        return lambda layout, _context, _data, _addon: layout.popover_group(self.space, self.region, self.context, self.category)
 
 
 class Subpanel(msgspec.Struct, frozen=True):
@@ -178,15 +177,15 @@ class Panel(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def target(self) -> PopupTarget:
         """Panel as buttons and shortcuts open it."""
-        return PopupTarget(self.key, PopupKind.PANEL)
+        return PopupTarget.panel(self.key)
 
-    def popup(self, *, keep_open: bool = True, auto_keymap: bool = False) -> Placement:
+    def popup(self, *, keep_open: bool = True, auto_keymap: bool = False) -> OperatorCall:
         """Opens the panel at the pointer from a shortcut."""
-        return Placement(self.target, {"keep_open": keep_open, "auto_keymap": auto_keymap})
+        return OperatorCall(self.target, {"keep_open": keep_open, "auto_keymap": auto_keymap})
 
-    def names(self, identity: Identity, /) -> tuple[str, ...]:
+    def names(self, addon: Addon, /) -> tuple[str, ...]:
         """Returns the class name at each place."""
-        return tuple(idname(identity, PopupTarget(key, PopupKind.PANEL)) for key in self._keys)
+        return tuple(PopupTarget.panel(key).idname(addon) for key in self._keys)
 
     @property
     def _keys(self) -> tuple[Identifier, ...]:
@@ -199,42 +198,40 @@ class Panel(msgspec.Struct, frozen=True, kw_only=True):
         """Stated header, then what the items add to it."""
         return (*self.header, *(item.panel_header for item in self.items if isinstance(item, Headed)))
 
-    def acquisitions(self, identity: Identity, /) -> Acquisitions:
+    def declarations(self, addon: Addon, /) -> Declarations:
         """Acquires what the panel draws, then a class for each place."""
-        content = acquired_rows((*(path for path in (self.data, self.switch, self.expanded) if path is not None), *self.header_items, *self.items, *self.absent, *self.subpanels))
-        return (*content, (Tier.INTERFACE, Classes(build=partial(self._classes, identity)))) if self.at else content
+        content = declared_by((*(path for path in (self.data, self.switch, self.expanded) if path is not None), *self.header_items, *self.items, *self.absent, *self.subpanels))
+        return (*content, Interface(partial(self._classes, addon))) if self.at else content
 
-    def _classes(self, identity: Identity, /) -> Outcome[tuple[type, ...]]:
+    def _classes(self, addon: Addon, /) -> Outcome[tuple[type, ...]]:
         def classed(draws: tuple[_PanelDraws, ...]) -> tuple[type, ...]:
-            return tuple(cls for place, key, name in zip(self.at, self._keys, self.names(identity), strict=True) for cls in placed(draws, place, key, name))
+            return tuple(cls for place, key, name in zip(self.at, self._keys, self.names(addon), strict=True) for cls in placed(draws, place, key, name))
 
         def placed(draws: tuple[_PanelDraws, ...], place: EditorRegion | Subpanel | Popover, key: Identifier, name: str) -> tuple[type, ...]:
-            location = {**place.members(), "bl_owner_id": identity.package, **({} if self.order is None else {"bl_order": self.order})}
+            location = {**place.members(), "bl_owner_id": addon.package, **({} if self.order is None else {"bl_order": self.order})}
             width = {} if self.ui_units_x is None else {"bl_ui_units_x": self.ui_units_x}
             icon = {} if self.icon is None else {"bl_icon" if isinstance(self.icon, str) else "bl_icon_value": self.icon}
             parent, *children = draws
             return (
                 parent.registered(name, {**location, **width, **icon}, place.condition),
-                *(child.registered(identity.name(bpy.types.Panel, f"{key}_{child.panel.key}"), {**location, "bl_parent_id": name}) for child in children),
+                *(child.registered(addon.name(bpy.types.Panel, f"{key}_{child.panel.key}"), {**location, "bl_parent_id": name}) for child in children),
             )
 
-        return accumulated(panel.draws(identity) for panel in (self, *self.subpanels)).map(classed)
+        return accumulated(panel.draws(addon) for panel in (self, *self.subpanels)).map(classed)
 
     # --- [DRAWING]
 
-    def drawn(self, identity: Identity, /) -> Outcome[Draw[BpyStruct]]:
+    def drawn(self, addon: Addon, /) -> Outcome[Draw[BpyStruct]]:
         """Realizes the panel as one that folds inside a layout."""
-        return self.draws(identity).map(lambda draws: draws.folding)
+        return self.draws(addon).map(lambda draws: draws.folding)
 
-    def draws(self, identity: Identity, /) -> "Outcome[_PanelDraws]":
+    def draws(self, addon: Addon, /) -> "Outcome[_PanelDraws]":
         """Resolves what every place of the panel draws from."""
-        switch: Outcome[ResolvedPath | None] = Ok(None) if self.switch is None else self.switch.resolved(identity, bpy.types.BoolProperty)
-        expanded: Outcome[ResolvedPath | None] = Ok(None) if self.expanded is None else self.expanded.resolved(identity, bpy.types.BoolProperty)
-        return combined(switch, expanded, self._source(identity), drawing(identity, self.header_items), drawing(identity, self.items), drawing(identity, self.absent)).map(
-            partial(_PanelDraws, self, identity)
-        )
+        switch: Outcome[ResolvedPath | None] = Ok(None) if self.switch is None else self.switch.resolved(addon, bpy.types.BoolProperty)
+        expanded: Outcome[ResolvedPath | None] = Ok(None) if self.expanded is None else self.expanded.resolved(addon, bpy.types.BoolProperty)
+        return combined(switch, expanded, self._source(addon), drawing(addon, self.header_items), drawing(addon, self.items), drawing(addon, self.absent)).map(partial(_PanelDraws, self, addon))
 
-    def _source(self, identity: Identity, /) -> Outcome[tuple[StructReader, bool]]:
+    def _source(self, addon: Addon, /) -> Outcome[tuple[StructReader, bool]]:
         def reached(path: ResolvedPath, context: bpy.types.Context, data: BpyStruct) -> tuple[BpyStruct, ...]:
             found = path.at(context, data).bind(lambda place: struct_at(place[0], (place[1],))).to_optional()
             return tuple(found) if is_collection(found) else () if found is None else (found,)
@@ -243,15 +240,15 @@ class Panel(msgspec.Struct, frozen=True, kw_only=True):
             case None:
                 return Ok((lambda _context, data: (data,), False))
             case DataPath() as path:
-                return path.resolved(identity).map(lambda found: (partial(reached, found), isinstance(found.descriptor.prop, bpy.types.CollectionProperty)))
+                return path.resolved(addon).map(lambda found: (partial(reached, found), isinstance(found.descriptor.prop, bpy.types.CollectionProperty)))
             case listed:
-                return listed.selected(identity).map(lambda read: (read, False))
+                return listed.selected(addon).map(lambda read: (read, False))
 
 
 @dataclass(frozen=True, slots=True)
 class _PanelDraws:
     panel: Panel
-    identity: Identity
+    addon: Addon
     switch: ResolvedPath | None
     expanded: ResolvedPath | None
     source: tuple[StructReader, bool]
@@ -269,7 +266,7 @@ class _PanelDraws:
             return all(held.holds(context) for held in conditions) and bool(panel.absent or self.source[0](context, context))
 
         def over(draw: Draw[BpyStruct], *, absent: bool = False) -> Callable[..., None]:
-            return host_draw(partial(self._each, draw, absent=absent), self.identity)
+            return host_draw(partial(self._each, draw, absent=absent), self.addon)
 
         return type(
             name,
@@ -290,49 +287,49 @@ class _PanelDraws:
 
     # --- [LAYOUT]
 
-    def folding(self, layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, identity: Identity) -> None:
+    def folding(self, layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, addon: Addon) -> None:
         if self.panel.condition is None or self.panel.condition.holds(context, Some(data)):
-            self._each(self._folding, layout, context, data, identity, absent=True)
+            self._each(self._folding, layout, context, data, addon, absent=True)
 
-    def _each(self, draw: Draw[BpyStruct], layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, identity: Identity, *, absent: bool) -> None:
+    def _each(self, draw: Draw[BpyStruct], layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, addon: Addon, *, absent: bool) -> None:
         found = self.source[0](context, data)
         for struct in found:
-            draw(layout, context, struct, identity)
+            draw(layout, context, struct, addon)
         if absent and not found:
-            self.absent(layout, context, data, identity)
+            self.absent(layout, context, data, addon)
 
-    def _folding(self, layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, identity: Identity) -> None:
+    def _folding(self, layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, addon: Addon) -> None:
         panel, repeated = self.panel, self.source[1]
         match NOTHING if self.expanded is None else self.expanded.at(context, data):
             case Some((owner, name)):
                 top, inner = layout.panel_prop(owner, name)
             case _:
-                key = self.identity.identifier(panel.key)
+                key = self.addon.identifier(panel.key)
                 top, inner = layout.panel(f"{key}_{owner_key(data)}" if repeated else key, default_closed=panel.default_closed)
         if top is not None:
             named = rna_definition(data).name_property if repeated else None
-            self._checkbox(top, context, data, identity)
+            self._checkbox(top, context, data, addon)
             top.label(text=panel.label if named is None else str(getattr(data, named.identifier)), text_ctxt=panel.translation_context, translate=named is None)
             if panel.header_items:
                 right = top.row(align=True)
                 right.alignment = "RIGHT"
-                self.header(right.row(align=True), context, data, identity)
+                self.header(right.row(align=True), context, data, addon)
         if inner is not None:
-            self._body(inner, context, data, identity)
+            self._body(inner, context, data, addon)
 
-    def _body(self, layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, identity: Identity) -> None:
+    def _body(self, layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, addon: Addon) -> None:
         layout.use_property_split = layout.use_property_decorate = self.panel.use_property_split
         layout.active = self._available(layout, context, data) and self._switched(context, data).map(lambda place: bool(getattr(*place))).default_value(value=True)
-        self.items(layout, context, data, identity)
+        self.items(layout, context, data, addon)
 
-    def _checkbox(self, layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, _identity: Identity) -> None:
+    def _checkbox(self, layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, _addon: Addon) -> None:
         layout.active = self._available(layout, context, data)
         for owner, name in self._switched(context, data).to_list():
             layout.prop(owner, name, text="")
 
-    def _tools(self, layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, identity: Identity) -> None:
+    def _tools(self, layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, addon: Addon) -> None:
         layout.active = self._available(layout, context, data)
-        self.header(layout.row(align=True), context, data, identity)
+        self.header(layout.row(align=True), context, data, addon)
 
     def _available(self, layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, /) -> bool:
         return bool(layout.active) and (self.panel.active is None or self.panel.active.holds(context, Some(data)))

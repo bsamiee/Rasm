@@ -14,10 +14,6 @@ import msgspec.structs
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.image_data.sources.files import acquired, loaded
-from rasm.image_data.sources.generated import acquire_generated, generated_identity
-from rasm.image_data.sources.tags import image_tag, Tag
-
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.ownership import Ownership, OwnershipTag
 from rasm.datablocks.rna.availability import find_struct
@@ -25,6 +21,9 @@ from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.structs import struct_at
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import differing
+from rasm.image_data.sources.files import acquired, loaded
+from rasm.image_data.sources.generated import acquire_generated, generated_identity
+from rasm.image_data.sources.tags import image_tag, Tag
 from rasm.nodes.graphs.content import NodeSettings, stamped_mark
 from rasm.nodes.trees.writes import applied_changes, written_member
 from rasm.records.faults import combined, Fault, Outcome
@@ -92,13 +91,13 @@ class Generated(NodeSettings, frozen=True, kw_only=True, eq=False):
         return (self.ownership.key, self.content, self.name, self.tag)
 
     @property
-    def identity(self) -> Outcome[tuple[PyOpenColorIO.Config, ContentHash]]:
+    def addon(self) -> Outcome[tuple[PyOpenColorIO.Config, ContentHash]]:
         """Color configuration beside the hash of the declaration read through it."""
         return generated_identity(type(self), self.digest_form, self.name)
 
     def acquire(self, namespace: str, *, of: Option[bpy.types.ID] = NOTHING, scope: Option[ExitStack] = NOTHING) -> Outcome[Option[bpy.types.Image]]:
         """Acquire the cached or newly packed image. A missing plane yields Nothing."""
-        return self.identity.bind(lambda resolved: acquire_generated(self.ownership, namespace, resolved[0], resolved[1], self.name, self.plane, self.tag, of=of, scope=scope))
+        return self.addon.bind(lambda resolved: acquire_generated(self.ownership, namespace, resolved[0], resolved[1], self.name, self.plane, self.tag, of=of, scope=scope))
 
     @override
     def holds(self, live: bpy.types.Node, namespace: str, /) -> Outcome[bool]:
@@ -109,7 +108,7 @@ class Generated(NodeSettings, frozen=True, kw_only=True, eq=False):
                 lambda: OwnershipTag.read(namespace, live).bind(lambda mark: mark.content) == wanted.content
             )
 
-        return self.identity.map(held)
+        return self.addon.map(held)
 
     @override
     def apply(self, live: bpy.types.Node, namespace: str, scope: Option[ExitStack], rollback: ExitStack, /) -> Outcome[None]:
@@ -117,7 +116,7 @@ class Generated(NodeSettings, frozen=True, kw_only=True, eq=False):
             stamp = Some(resolved[1]) if image.is_none() else NOTHING
             return written_member(rollback, partial(Ok, live), ("image",), image.to_optional()).bind(lambda _: stamped_mark(namespace, live, stamp))
 
-        return combined(self.identity, self.acquire(namespace, scope=scope)).bind(shown)
+        return combined(self.addon, self.acquire(namespace, scope=scope)).bind(shown)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

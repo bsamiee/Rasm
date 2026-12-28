@@ -11,13 +11,12 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 import pytest
-from rasm.image_data.pixels.arrays import pixels
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.blender_host.scenes import emission_plane
 from rasm.datablocks.evaluation.geometry import attribute_values
 from rasm.datablocks.evaluation.meshes import evaluated_mesh
 from rasm.datablocks.rna.descriptors import Descriptor
+from rasm.image_data.pixels.arrays import pixels
 from rasm.materials import overrides
 from rasm.materials.baking.cycles import bake_maps
 from rasm.materials.baking.passes import Bake, ShaderField
@@ -89,7 +88,7 @@ def default(socket: bpy.types.NodeSocket) -> NDArray[numpy.float64]:
 # --- [BINDINGS]
 
 
-def test_rebuilding_one_openpbr_material_preserves_the_others_texture_bindings(identity: Identity, scene: bpy.types.Scene, listing: Listing) -> None:
+def test_rebuilding_one_openpbr_material_preserves_the_others_texture_bindings(addon: Addon, scene: bpy.types.Scene, listing: Listing) -> None:
     """Keep per-material images and native relief controls after a rebuild."""
     draw = numpy.random.default_rng(8)
     shared = {"height": draw.random((2, 2, 1)), "specular_roughness": draw.random((2, 2, 1)), "thin_film_weight": draw.random((2, 2, 1))}
@@ -97,7 +96,7 @@ def test_rebuilding_one_openpbr_material_preserves_the_others_texture_bindings(i
     def authored(material: bpy.types.Material, color: NDArray[numpy.float64]) -> bpy.types.ShaderNodeTree:
         fields = SurfaceFields.from_maps(stored(listing, base_color=color, **shared), uv_map="Weave", name="Panel")
         normal, _ = relief(scene.unit_settings.scale_length, bump_m=fields.height_m)
-        return settled(tree_of(settled(install_surface(material, fields.shader(normal=normal, inputs={"Specular IOR": 1.58}), identity.manifest.id))))
+        return settled(tree_of(settled(install_surface(material, fields.shader(normal=normal, inputs={"Specular IOR": 1.58}), addon.manifest.id))))
 
     def images(tree: bpy.types.ShaderNodeTree) -> set[bpy.types.Image | None]:
         return {node.image for node in tree.nodes if isinstance(node, bpy.types.ShaderNodeTexImage)}
@@ -121,7 +120,7 @@ def test_rebuilding_one_openpbr_material_preserves_the_others_texture_bindings(i
         assert any(isinstance(link.from_node, bpy.types.ShaderNodeBump) and link.to_node == shader for link in tree.links)
 
 
-def test_baked_surface_reaches_every_openpbr_input_in_scene_units(identity: Identity, listing: Listing) -> None:
+def test_baked_surface_reaches_every_openpbr_input_in_scene_units(addon: Addon, listing: Listing) -> None:
     """Convert uniform meters, luminance and Abbe number, link varying properties, and keep element identities whole."""
     meters_per_unit, white, radius, dispersion, thickness = 0.01, 250.0, (0.004, 0.002, 0.001), 0.02, 0.03
     draw = numpy.random.default_rng(3)
@@ -155,7 +154,7 @@ def test_baked_surface_reaches_every_openpbr_input_in_scene_units(identity: Iden
     )
     fields = SurfaceFields.from_maps(maps, uv_map="Chart", name="Body", white_luminance=white)
     placed = fields.outputs(meters_per_unit)
-    material = settled(install_surface(bpy.data.materials.new("Body"), placed["surface"], identity.manifest.id, displacement=placed["displacement"], thickness=placed["thickness"]))
+    material = settled(install_surface(bpy.data.materials.new("Body"), placed["surface"], addon.manifest.id, displacement=placed["displacement"], thickness=placed["thickness"]))
     tree = settled(tree_of(material))
     shader = next(node for node in tree.nodes if isinstance(node, bpy.types.ShaderNodeBsdfOpenPBR))
     assert shader.inputs is not None
@@ -249,14 +248,14 @@ def test_element_identity_bakes_to_one_exact_value_per_element(receiver_uv: Rece
     numpy.testing.assert_allclose(settled(pixels(image))[::-1, :, 0], expected, atol=2.0**-10)
 
 
-def test_texture_set_retains_one_tiled_image_and_its_editable_bindings(identity: Identity, tmp_path: Path) -> None:
+def test_texture_set_retains_one_tiled_image_and_its_editable_bindings(addon: Addon, tmp_path: Path) -> None:
     """Bind both UDIM tiles of one roughness image to the native shader."""
     paths = tuple(tmp_path / f"Stone_Roughness.{tile}.exr" for tile in (1001, 1002))
     for path, roughness in zip(paths, (0.25, 0.65), strict=True):
         assert OpenImageIO.ImageBuf(numpy.full((4, 4, 3), roughness, dtype=numpy.float32)).write(str(path))
     setup, _ = settled(Textured.from_paths(paths))
-    tree = settled(tree_of(settled(overrides.material(setup, identity))))
-    assert settled(overrides.stored(identity).read(tree)) == Some(setup)
+    tree = settled(tree_of(settled(overrides.material(setup, addon))))
+    assert settled(overrides.stored(addon).read(tree)) == Some(setup)
     (image,) = (node.image for node in tree.nodes if isinstance(node, bpy.types.ShaderNodeTexImage))
     assert image is not None
     assert image.colorspace_settings.is_data
@@ -304,7 +303,7 @@ def test_bake_reads_named_uv_and_restores_shared_material(scene: bpy.types.Scene
     assert scene.render.engine == original_engine
 
 
-def test_bake_resolves_signed_output_after_artist_renames_a_shared_panel_key(identity: Identity, receiver_uv: Receiver) -> None:
+def test_bake_resolves_signed_output_after_artist_renames_a_shared_panel_key(addon: Addon, receiver_uv: Receiver) -> None:
     """Bake a signed field through native identifiers after its display name changes."""
 
     @grouped(kind=bpy.types.ShaderNodeTree)
@@ -313,18 +312,18 @@ def test_bake_resolves_signed_output_after_artist_renames_a_shared_panel_key(ide
 
     receiver, material, uv = receiver_uv
     depth = -0.01425
-    tree = settled(tree_of(settled(install_surface(material, cut(_Cut(depth_m=depth)), identity.manifest.id))))
+    tree = settled(tree_of(settled(install_surface(material, cut(_Cut(depth_m=depth)), addon.manifest.id))))
     group = next(node for node in tree.nodes if isinstance(node, bpy.types.ShaderNodeGroup))
-    keys = settled(InterfaceKeys.of_node(group, identity.manifest.id))
+    keys = settled(InterfaceKeys.of_node(group, addon.manifest.id))
     settled(keys.socket("height_m", side="OUTPUT")).name = "Wear"
-    maps = settled(bake_maps(bpy.context, receiver, {"height_m": Bake(image=(26, 13))}, uv_map=uv.name, namespace=identity.manifest.id, groups={material: group}))
+    maps = settled(bake_maps(bpy.context, receiver, {"height_m": Bake(image=(26, 13))}, uv_map=uv.name, namespace=addon.manifest.id, groups={material: group}))
     numpy.testing.assert_allclose(settled(pixels(maps["height_m"]))[..., :3], depth)
 
 
 # --- [WEATHERING]
 
 
-def test_deposited_mask_stays_on_receiver(identity: Identity, linked: Callable[[bpy.types.Mesh | bpy.types.Curve], bpy.types.Object]) -> None:
+def test_deposited_mask_stays_on_receiver(addon: Addon, linked: Callable[[bpy.types.Mesh | bpy.types.Curve], bpy.types.Object]) -> None:
     """Keep the committed deposition mask attached to the receiver."""
 
     def panel(label: str, left: float, right: float, height: float) -> bpy.types.Object:
@@ -337,7 +336,7 @@ def test_deposited_mask_stays_on_receiver(identity: Identity, linked: Callable[[
     source = panel("Source", -2.0, 2.0, 1.0)
     shield = panel("Shield", -2.0, 0.0, 0.5)
     setup: dict[str, bpy.types.Object | tuple[float, ...] | float | str] = {"source": source, "blocker": shield, "reach": (0.0, 0.0, -2.0), "falloff": 1.0}
-    modifier = settled(attach_modifier(deposition.group, wall, identity.manifest.id, setup | {"attribute": "exposure"}))
+    modifier = settled(attach_modifier(deposition.group, wall, addon.manifest.id, setup | {"attribute": "exposure"}))
     tree = modifier.node_group
     assert isinstance(tree, bpy.types.GeometryNodeTree)
 
@@ -347,7 +346,7 @@ def test_deposited_mask_stays_on_receiver(identity: Identity, linked: Callable[[
 
     assert samples() == pytest.approx((0.0, 0.5, 0.5, 0.0))
     with bpy.context.temp_override(active_object=wall, object=wall, selected_objects=[wall], selected_editable_objects=[wall]):
-        settled(execute_tool(tree, identity.manifest.id, setup | {"attribute": "deposit"}))
+        settled(execute_tool(tree, addon.manifest.id, setup | {"attribute": "deposit"}))
     shield.location.z = 1.0
     assert samples() == pytest.approx((0.5,) * 4)
     wall.location.x = 8.0
@@ -356,7 +355,7 @@ def test_deposited_mask_stays_on_receiver(identity: Identity, linked: Callable[[
     assert tuple(attribute_values(wall.data.attributes["deposit"])) == pytest.approx((0.0, 0.5, 0.5, 0.0))
 
 
-def test_runoff_divides_between_intakes(identity: Identity, linked: Callable[[bpy.types.Mesh | bpy.types.Curve], bpy.types.Object]) -> None:
+def test_runoff_divides_between_intakes(addon: Addon, linked: Callable[[bpy.types.Mesh | bpy.types.Curve], bpy.types.Object]) -> None:
     """Conserve the deposited film as an outlet moves between two guides."""
     panel = bpy.data.meshes.new("Wall")
     panel.from_pydata([(x, 0, z) for z in (0, 0.25, 0.5) for x in (-0.4, -0.2, 0.2, 0.4)], [], [(i, i + 1, i + 5, i + 4) for i in (0, 1, 2, 4, 5, 6)])
@@ -374,7 +373,7 @@ def test_runoff_divides_between_intakes(identity: Identity, linked: Callable[[bp
         attach_modifier(
             runoff.group,
             wall,
-            identity.manifest.id,
+            addon.manifest.id,
             {
                 "source": source,
                 "gravity": (0.0, 0.0, -1.0),

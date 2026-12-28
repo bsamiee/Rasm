@@ -10,8 +10,7 @@ from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
 import pytest
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.blender_host.compositing import EffectPlacement, PreviewSampler
 from rasm.blender_host.pixels import assert_pixels_close
 from rasm.blender_host.plugin import Extension
@@ -168,7 +167,7 @@ def test_edges_id_sources_request_passes_and_contrast_edge_draws_only_on_discont
 
 def test_damage_cpu_prepared_early_out_scratches_gate_and_replicate_estimate(
     extension: Extension,
-    identity: Identity,
+    addon: Addon,
     place_effect: EffectPlacement,
     build_stage: Callable[[NDArray[numpy.float32], Mapping[Identifier, Value], Precision | None], Stage],
     camera_scene: bpy.types.Scene,
@@ -183,10 +182,10 @@ def test_damage_cpu_prepared_early_out_scratches_gate_and_replicate_estimate(
 
     collapsed_gate = damage_mod.Gate(inset=0.6)
     pts = numpy.array([[0.5, 0.5], [0.1, 0.1]], dtype=numpy.float64)
-    assert numpy.array_equal(settled(collapsed_gate.sampled(identity, pts, (1.0, 1.0), seed=0)), numpy.zeros((2, 1), dtype=numpy.float64))
+    assert numpy.array_equal(settled(collapsed_gate.sampled(addon, pts, (1.0, 1.0), seed=0)), numpy.zeros((2, 1), dtype=numpy.float64))
 
     open_gate = damage_mod.Gate(inset=0.1, radius=0.0, feather=0.0, roughness=0.0)
-    open_cov = settled(open_gate.sampled(identity, numpy.array([[0.5, 0.5], [0.01, 0.01]], dtype=numpy.float64), (1.0, 1.0), seed=0))
+    open_cov = settled(open_gate.sampled(addon, numpy.array([[0.5, 0.5], [0.01, 0.01]], dtype=numpy.float64), (1.0, 1.0), seed=0))
     assert float(open_cov[0, 0]) == 1.0
     assert float(open_cov[1, 0]) == 0.0
 
@@ -198,7 +197,7 @@ def test_damage_cpu_prepared_early_out_scratches_gate_and_replicate_estimate(
     assert numpy.all(scratches[:, 1] <= scratches[:, 0] + 1e-6)
 
     entry = place_effect(camera_scene, damage_mod.damage)
-    defaults = dict(inputs.valued(settled(inputs.captured(identity, entry))))
+    defaults = dict(inputs.valued(settled(inputs.captured(addon, entry))))
     base = numpy.full((12, 12, 4), (0.6, 0.5, 0.4, 1.0), dtype=numpy.float32)
 
     all_off = defaults | {"speckles": False, "scratches": False, "hairs": False, "weave": False, "gate": False}
@@ -220,7 +219,7 @@ def test_damage_cpu_prepared_early_out_scratches_gate_and_replicate_estimate(
 
 def test_emulation_refuses_canvas_over_capacity_and_applies_jpeg_generations(
     extension: Extension,
-    identity: Identity,
+    addon: Addon,
     place_effect: EffectPlacement,
     build_stage: Callable[[NDArray[numpy.float32], Mapping[Identifier, Value], Precision | None], Stage],
     camera_scene: bpy.types.Scene,
@@ -230,7 +229,7 @@ def test_emulation_refuses_canvas_over_capacity_and_applies_jpeg_generations(
 
     emulation_mod = extension.module("effects.finish.emulation")
     entry = place_effect(camera_scene, emulation_mod.emulation)
-    defaults = dict(inputs.valued(settled(inputs.captured(identity, entry))))
+    defaults = dict(inputs.valued(settled(inputs.captured(addon, entry))))
 
     grad = numpy.zeros((32, 32, 4), dtype=numpy.float32)
     grad[..., 0] = numpy.linspace(0.05, 0.95, 32, dtype=numpy.float32)[None, :]
@@ -253,14 +252,7 @@ def test_emulation_refuses_canvas_over_capacity_and_applies_jpeg_generations(
 
 
 def test_dither_blue_noise_narrows_endpoints_holds_scene_dither_and_diffuse_writes_png(
-    extension: Extension,
-    identity: Identity,
-    offered: SceneEffects,
-    place_effect: EffectPlacement,
-    camera_scene: bpy.types.Scene,
-    sampler: PreviewSampler,
-    tmp_path: Path,
-    ocio_config: PyOpenColorIO.Config,
+    extension: Extension, addon: Addon, offered: SceneEffects, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler, tmp_path: Path, ocio_config: PyOpenColorIO.Config
 ) -> None:
     """`Dither` blue noise stays within `[-step, +step]` with exact `[0, 1]` endpoints, holds `render.dither_intensity = 0`, and `diffuse` writes a Floyd-Steinberg PNG copy beside EXR outputs."""
     dither_mod = extension.module("effects.finish.dither")
@@ -291,11 +283,11 @@ def test_dither_blue_noise_narrows_endpoints_holds_scene_dither_and_diffuse_writ
     with exr_format.held(camera_scene.render.image_settings) as applied:
         settled(applied)
         (written,) = extension.vendored(Written).scene(camera_scene, ((exr_path, NOTHING),))
-    settled(dither_mod.diffuse.run(camera_scene, written, identity))
+    settled(dither_mod.diffuse.run(camera_scene, written, addon))
     assert not png_path.exists()
 
-    settled(extension.vendored(entered)(identity, dither_entry, {"method": "Diffused"}))
-    settled(dither_mod.diffuse.run(camera_scene, written, identity))
+    settled(extension.vendored(entered)(addon, dither_entry, {"method": "Diffused"}))
+    settled(dither_mod.diffuse.run(camera_scene, written, addon))
     png = OpenImageIO.ImageBuf(str(png_path))
     assert png.spec().format == OpenImageIO.UINT8, png.geterror()
     codes = numpy.asarray(png.get_pixels(OpenImageIO.UINT8))
@@ -305,13 +297,13 @@ def test_dither_blue_noise_narrows_endpoints_holds_scene_dither_and_diffuse_writ
     numpy.testing.assert_allclose(codes[..., :3].mean(axis=(0, 1)), numpy.asarray(expected) * 255.0, atol=1.0)
     assert numpy.unique(codes[..., 0]).size == 2
 
-    settled(offered.removed(identity, camera_scene, dither_entry.name))
+    settled(offered.removed(addon, camera_scene, dither_entry.name))
     assert camera_scene.render.dither_intensity == pytest.approx(1.0, abs=1e-5)
 
 
 def test_diagnostics_contours_isolation_and_difference_satisfy_stop_sdf_and_reach_oracles(
     extension: Extension,
-    identity: Identity,
+    addon: Addon,
     offered: SceneEffects,
     place_effect: EffectPlacement,
     build_stage: Callable[[NDArray[numpy.float32], Mapping[Identifier, Value], Precision | None], Stage],
@@ -359,7 +351,7 @@ def test_diagnostics_contours_isolation_and_difference_satisfy_stop_sdf_and_reac
     assert float(numpy.min(hatched[..., 2])) < 0.2
     assert float(numpy.max(hatched[..., 2])) > 1.0
 
-    settled(offered.removed(identity, camera_scene, contours_entry.name))
+    settled(offered.removed(addon, camera_scene, contours_entry.name))
     iso_entry = place_effect(
         camera_scene,
         diag_mod.isolation,
@@ -393,7 +385,7 @@ def test_diagnostics_contours_isolation_and_difference_satisfy_stop_sdf_and_reac
     settled(extension.vendored(ImageFile)(pixels=before, colorspace=PyOpenColorIO.ROLE_SCENE_LINEAR).written(ref_path, extension.vendored(Storage)(), {}, ocio_config))
 
     diff_record = diag_mod.difference.record(reference=str(ref_path))
-    settled(offered.removed(identity, camera_scene, iso_entry.name))
+    settled(offered.removed(addon, camera_scene, iso_entry.name))
     diff_entry = place_effect(camera_scene, diag_mod.difference, record=diff_record, values={"auto_gain": False, "gain": 4.0})
     zero_plate = sampler((diff_entry,), before)[..., :3]
     assert_pixels_close(zero_plate, numpy.full((16, 16, 3), 0.5, dtype=numpy.float32), atol=3e-3, label="difference-zero")
@@ -402,6 +394,6 @@ def test_diagnostics_contours_isolation_and_difference_satisfy_stop_sdf_and_reac
 
     outlier_after = after.copy()
     outlier_after[0, :4, :3] = 5.0
-    defaults = dict(inputs.valued(settled(inputs.captured(identity, diff_entry))))
+    defaults = dict(inputs.valued(settled(inputs.captured(addon, diff_entry))))
     measured = settled(diff_record.prepare(build_stage(outlier_after, defaults | {"auto_gain": True, "quantile": 0.96, "ceiling": 64.0}, None))).value
     assert measured["measured_gain"] == pytest.approx(10.0, abs=1e-4)

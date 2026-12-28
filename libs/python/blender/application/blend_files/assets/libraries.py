@@ -10,10 +10,8 @@ import bpy
 from expression import NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 import msgspec
-
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.acquisitions import Tier
-from rasm.addons.registration.declarations import Acquisitions
+from rasm.addons.addon import Addon
+from rasm.addons.registration.declarations import Declarations
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.writes import assigned
@@ -36,16 +34,16 @@ class UserLibrary(msgspec.Struct, frozen=True, kw_only=True):
     method: Option["rna_enums.AssetImportMethodItems"] = NOTHING
     enabled: bool = True
 
-    def located(self, identity: Identity) -> Path:
+    def located(self, addon: Addon) -> Path:
         """Returns library folder under extension user folder."""
-        return identity.folder / "assets" / self.folder
+        return addon.folder / "assets" / self.folder
 
-    def acquisitions(self, identity: Identity, /) -> Acquisitions:
+    def declarations(self, addon: Addon, /) -> Declarations:
         """Returns resource acquisition holding the library row."""
-        return ((Tier.RESOURCES, self.acquired(identity)),)
+        return (self.acquired(addon),)
 
     @contextmanager
-    def acquired(self, identity: Identity) -> Generator[Outcome[None]]:
+    def acquired(self, addon: Addon) -> Generator[Outcome[None]]:
         """Holds the extension's asset library row in preferences until release."""
         with ExitStack() as lifetime:
 
@@ -66,7 +64,7 @@ class UserLibrary(msgspec.Struct, frozen=True, kw_only=True):
                     .bind(configured)
                 )
 
-            yield combined(make_folder(self.located(identity)), context_member(bpy.context, bpy.types.Preferences)).bind(held)
+            yield combined(make_folder(self.located(addon)), context_member(bpy.context, bpy.types.Preferences)).bind(held)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

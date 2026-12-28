@@ -10,13 +10,11 @@ from bl_ui.space_view3d import VIEW3D_HT_header
 import bpy
 from expression import Error, NOTHING, Ok, Option, Some
 import msgspec
-
-from rasm.addons.commands.calls import Call
-from rasm.addons.commands.operators import Empty, Operator
-from rasm.addons.commands.placements import Placement
-from rasm.addons.commands.results import Answer, Done, Unchanged
-from rasm.addons.input.keymaps import Chord, Keymap
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
+from rasm.addons.keymaps import Chord, Keymap
+from rasm.addons.operators.calls import OperatorCall
+from rasm.addons.operators.operator import Call, Operator
+from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.registration.declarations import Declaration
 from rasm.compositing.effects.entries import Enabled
 from rasm.compositing.effects.records import Entry
@@ -81,7 +79,7 @@ class HoldsModel(Condition, frozen=True, kw_only=True):
 # --- [READOUTS]
 
 
-def picture_status(_identity: Identity, context: bpy.types.Context) -> Iterable[str | Keywords]:
+def picture_status(_addon: Addon, context: bpy.types.Context) -> Iterable[str | Keywords]:
     """Shows the next step while there is no picture to work on."""
     match context.scene:
         case bpy.types.Scene() if bpy.app.is_job_running("RENDER"):
@@ -94,30 +92,30 @@ def picture_status(_identity: Identity, context: bpy.types.Context) -> Iterable[
             return ()
 
 
-def output_status(identity: Identity, context: bpy.types.Context) -> Iterable[str]:
+def output_status(addon: Addon, context: bpy.types.Context) -> Iterable[str]:
     """States the format, depth and file name a queued render writes."""
     for scene in context_member(context, bpy.types.Scene).to_option().to_list():
         settings = scene.render.image_settings
-        template = ScenePaths.attachment.read(identity, scene).map(lambda held: held.template).default_value("")
+        template = ScenePaths.attachment.read(addon, scene).map(lambda held: held.template).default_value("")
         named = bpy.types.UILayout.enum_item_name(settings, "file_format", settings.file_format)
         yield " · ".join(filter(None, (named, f"{settings.color_depth}-bit", template)))
 
 
-def readout(read: Callable[[Identity, bpy.types.Context], Iterable[str | Keywords]]) -> Layout:
+def readout(read: Callable[[Addon, bpy.types.Context], Iterable[str | Keywords]]) -> Layout:
     """Shows text read at each redraw."""
-    return Layout(builder=Some(lambda identity: Ok((Label(text=partial(read, identity)),))))
+    return Layout(builder=Some(lambda addon: Ok((Label(text=partial(read, addon)),))))
 
 
 # --- [COMMANDS]
 
 
-def arranged(call: Call[Empty], *steps: Outcome[EditorState | EditorPlacement]) -> Outcome[Answer]:
+def arranged(call: Call, *steps: Outcome[EditorState | EditorPlacement]) -> Outcome[OperatorResult]:
     """Queues changes to the current editor in order."""
-    return combined(EditorArea.current(call.context), accumulated(steps)).map(lambda at, updates: Arrangement(at=at, steps=updates)).bind(call.identity.scheduler.queued).map(lambda _: Done())
+    return combined(EditorArea.current(call.context), accumulated(steps)).map(lambda at, updates: Arrangement(at=at, steps=updates)).bind(call.addon.scheduler.run).map(lambda _: Finished())
 
 
-@Operator.of(Empty, condition=Some(VIEW_SPACE | IMAGE_SPACE | COMPOSITOR), icon=Some("IMAGE_DATA"), options=frozenset())
-def show_darkroom(call: Call[Empty]) -> Outcome[Answer]:
+@Operator.of(condition=VIEW_SPACE | IMAGE_SPACE | COMPOSITOR, icon="IMAGE_DATA", options=frozenset())
+def show_darkroom(call: Call) -> Outcome[OperatorResult]:
     """Open Darkroom's tab in this editor's sidebar."""
     match call.context.space_data:
         case bpy.types.SpaceView3D() | bpy.types.SpaceImageEditor() | bpy.types.SpaceNodeEditor() as space:
@@ -126,8 +124,8 @@ def show_darkroom(call: Call[Empty]) -> Outcome[Answer]:
             return Error(Fault.of(Reason.UNMET, CATEGORY, member="a 3D View, Image Editor or Compositor"))
 
 
-@Operator.of(Empty, condition=Some(VIEW_SPACE | (IMAGE_SPACE & HoldsModel())), icon=Some("IMAGE_DATA"), options=frozenset())
-def toggle_render_view(call: Call[Empty]) -> Outcome[Answer]:
+@Operator.of(condition=VIEW_SPACE | (IMAGE_SPACE & HoldsModel()), icon="IMAGE_DATA", options=frozenset())
+def toggle_render_view(call: Call) -> Outcome[OperatorResult]:
     """Switch this 3D View to the render and back."""
     match call.context.space_data, call.context.scene:
         case bpy.types.SpaceImageEditor(), _:
@@ -136,20 +134,20 @@ def toggle_render_view(call: Call[Empty]) -> Outcome[Answer]:
             shown = EditorState.of(bpy.types.SpaceImageEditor, {("image",): result, ("show_region_ui",): True})
             return arranged(call, shown.map(lambda state: EditorPlacement(ui_type=IMAGE_HT_header.bl_space_type, state=state)), TAB)
         case _:
-            return Ok(Unchanged(reason="Render the scene first"))
+            return Ok(Cancelled(reason="Render the scene first"))
 
 
-@Operator.of(Empty, icon=Some("OVERLAY"))
-def toggle_difference(call: Call[Empty]) -> Outcome[Answer]:
+@Operator.of(icon="OVERLAY")
+def toggle_difference(call: Call) -> Outcome[OperatorResult]:
     """Preview what the effects change, leaving the render as it is."""
 
-    def toggled(scene: bpy.types.Scene) -> Outcome[Answer]:
-        match tuple(difference.entries(call.identity, scene)):
+    def toggled(scene: bpy.types.Scene) -> Outcome[OperatorResult]:
+        match tuple(difference.entries(call.addon, scene)):
             case (*_, existing):
-                return assigned(existing, {Enabled.PREVIEW.descriptor.member: not existing.enable_for_preview}).map(lambda _: Done())
+                return assigned(existing, {Enabled.PREVIEW.descriptor.member: not existing.enable_for_preview}).map(lambda _: Finished())
             case _:
-                return effect_chain.rows.placed(call.identity, scene, difference, Entry(Difference())).map(
-                    lambda entry: Done() if effect_chain.rows.row(call.identity, entry) == Some(difference) else Unchanged(reason=f"{entry.name} is already in its place")
+                return effect_chain.rows.placed(call.addon, scene, difference, Entry(Difference())).map(
+                    lambda entry: Finished() if effect_chain.rows.row(call.addon, entry) == Some(difference) else Cancelled(reason=f"{entry.name} is already in its place")
                 )
 
     return context_member(call.context, bpy.types.Scene).bind(toggled)
@@ -193,7 +191,7 @@ panels: Final = (
                     rows=(
                         OperatorButton(target=hold_original, keywords={"text": "Original"}, icon=Some("HIDE_OFF")),
                         OperatorButton(target=cycle_loupe, keywords={"text": "Loupe"}, icon=Some("VIEWZOOM")),
-                        OperatorButton(target=Placement(bpy.ops.screen.screen_full_area, {"use_hide_panels": True}), keywords={"text": "Focus Mode"}, icon=Some("FULLSCREEN_ENTER")),
+                        OperatorButton(target=OperatorCall(bpy.ops.screen.screen_full_area, {"use_hide_panels": True}), keywords={"text": "Focus Mode"}, icon=Some("FULLSCREEN_ENTER")),
                     ),
                     container=Some(aligned),
                     visible=Some(PICTURE),
@@ -255,15 +253,15 @@ panels: Final = (
     panel(msgspec.structs.replace(queue.sections[0], rows=(readout(output_status), *queue.sections[0].rows)), VIEW, IMAGE, NODES, children=queue.sections[1:]),
     panel(Section(key="lighting", title=Some("Sun and Sky"), rows=(Layout(rows=(daylight.environment.section(), daylight.section()), prerequisites=(daylight,)),)), VIEW),
 )
-rows: Final[tuple[Declaration, ...]] = (
+declarations: Final[tuple[Declaration, ...]] = (
     *panels,
     Append(target=IMAGE_HT_header, rows=(OperatorButton(target=show_darkroom, keywords={"text": CATEGORY}),), condition=Some(PICTURE)),
     *(
         Keymap(
-            keymap=keymap,
-            bindings=(
-                (Chord(type="D", alt=1, shift=1), Placement(show_darkroom)),
-                *((Chord(type=key, alt=1, shift=1), placement) for key, placement in (("K", EFFECT_MENU.popup), ("R", Placement(toggle_render_view))) if keymap != "Node Editor"),
+            keymap,
+            (
+                (Chord(type="D", alt=1, shift=1), show_darkroom),
+                *((Chord(type=key, alt=1, shift=1), placement) for key, placement in (("K", EFFECT_MENU.popup), ("R", OperatorCall(toggle_render_view))) if keymap != "Node Editor"),
             ),
         )
         for keymap in ("3D View", "Image", "Node Editor")

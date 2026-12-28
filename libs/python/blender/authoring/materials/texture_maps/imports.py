@@ -8,12 +8,10 @@ from typing import Annotated, Final
 import bpy
 from expression import Ok, option, Some
 import msgspec
-
-from rasm.addons.commands.calls import Call
-from rasm.addons.commands.file_browser import Open
-from rasm.addons.commands.operators import Operator
-from rasm.addons.commands.results import Answer, Done, ReportEntry, Unchanged
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
+from rasm.addons.operators.file_browser import OpenFiles
+from rasm.addons.operators.operator import Call, Operator
+from rasm.addons.operators.results import Cancelled, Finished, OperatorResult, Report
 from rasm.datablocks.rna.enums import enum_items
 from rasm.materials.overrides import material
 from rasm.materials.slots import ACTIVE_OBJECT, assign_material
@@ -48,7 +46,7 @@ class TextureImport(bpy.types.PropertyGroup):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _texture_controls(layout: bpy.types.UILayout, context: bpy.types.Context, setup: TextureImport, _identity: Identity, /) -> None:
+def _texture_controls(layout: bpy.types.UILayout, context: bpy.types.Context, setup: TextureImport, _addon: Addon, /) -> None:
     layout.prop(setup, "openpbr")
     layout.prop(setup, "projection")
     match TextureProjection[setup.projection], context.active_object:
@@ -67,13 +65,13 @@ def _texture_controls(layout: bpy.types.UILayout, context: bpy.types.Context, se
     relief.prop(setup, "displacement_midlevel")
 
 
-@Operator.of(TextureImport, condition=Some(ACTIVE_OBJECT), invoke=Some(Open[TextureImport](extensions=lambda _: _IMAGE_EXTENSIONS)), draw=Some(_texture_controls))
-def import_texture_set(call: Call[TextureImport]) -> Outcome[Answer]:
+@Operator.of(TextureImport, condition=ACTIVE_OBJECT, invoke=OpenFiles[TextureImport](extensions=lambda _: _IMAGE_EXTENSIONS), draw=_texture_controls)
+def import_texture_set(call: Call[TextureImport]) -> Outcome[OperatorResult]:
     """Builds texture set material from chosen files into active object's active slot, noting unmatched files."""
 
-    def assigned(setup: Textured, unmatched: tuple[Path, ...]) -> Outcome[Answer]:
+    def assigned(setup: Textured, unmatched: tuple[Path, ...]) -> Outcome[OperatorResult]:
         if not setup.maps:
-            return Ok(Unchanged(reason="No chosen file matches a map kind"))
+            return Ok(Cancelled(reason="No chosen file matches a map kind"))
 
         form = call.properties
         setup = msgspec.structs.replace(
@@ -86,14 +84,14 @@ def import_texture_set(call: Call[TextureImport]) -> Outcome[Answer]:
             opacity_channel="Alpha" if form.opacity_channel == "Alpha" else "Color",
             displacement=DisplacementMap(scale=form.displacement_scale, midlevel=form.displacement_midlevel) if form.deform else None,
         )
-        notes: tuple[ReportEntry, ...] = tuple(("INFO", f"{path.name} matches no map kind") for path in unmatched)
+        notes: tuple[Report, ...] = tuple(("INFO", f"{path.name} matches no map kind") for path in unmatched)
         with ExitStack() as rollback:
             return commit(
                 option
                 .of_optional(call.context.active_object)
                 .to_result_with(lambda: Fault.of(Reason.ABSENT, call.context, member="active_object"))
-                .bind(lambda item: material(setup, call.identity, Some(rollback)).bind(partial(assign_material, rollback, item)))
-                .map(lambda _: Done(notes=notes)),
+                .bind(lambda item: material(setup, call.addon, Some(rollback)).bind(partial(assign_material, rollback, item)))
+                .map(lambda _: Finished(reports=notes)),
                 rollback,
             )
 

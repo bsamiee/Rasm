@@ -14,11 +14,9 @@ from expression.extra.result import catch
 import msgspec
 import numpy
 from numpy.typing import NDArray
-
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.acquisitions import Tier
-from rasm.addons.registration.classes import entered
-from rasm.addons.registration.declarations import Acquisitions
+from rasm.addons.addon import Addon
+from rasm.addons.registration.classes import Interface, registered
+from rasm.addons.registration.declarations import Declarations
 from rasm.datablocks import errors
 from rasm.datablocks.rna.writes import assigned
 from rasm.rasters.files.buffers import rgba
@@ -119,7 +117,7 @@ class Engine(msgspec.Struct, frozen=True, kw_only=True):
     bake: Option[Callable[[bpy.types.RenderEngine, bpy.types.Depsgraph, bpy.types.Object, "rna_enums.BakePassTypeItems", int, int, int], Outcome[None]]] = NOTHING
     compat_engines: frozenset[str] = frozenset()
 
-    def built(self, identity: Identity) -> type[bpy.types.RenderEngine]:
+    def built(self, addon: Addon) -> type[bpy.types.RenderEngine]:
         """Builds `RenderEngine` subclass from callback bodies."""
 
         def update_render_passes(engine: bpy.types.RenderEngine, scene: bpy.types.Scene, renderlayer: bpy.types.ViewLayer) -> None:
@@ -146,19 +144,19 @@ class Engine(msgspec.Struct, frozen=True, kw_only=True):
 
         def view_update(engine: bpy.types.RenderEngine, context: bpy.types.Context, depsgraph: bpy.types.Depsgraph) -> None:
             """Runs viewport update, logging faults."""
-            seq.iter(lambda body: identity.telemetry.faulted(body(engine, context, depsgraph)))(self.view_update.to_list())
+            seq.iter(lambda body: addon.log.faults(body(engine, context, depsgraph)))(self.view_update.to_list())
 
         def view_draw(engine: bpy.types.RenderEngine, context: bpy.types.Context, depsgraph: bpy.types.Depsgraph) -> None:
             """Draws under scene display space shader, unbinding it after, logging faults."""
             with ExitStack() as scope:
                 engine.bind_display_space_shader(depsgraph.scene)
                 scope.callback(engine.unbind_display_space_shader)
-                seq.iter(lambda body: identity.telemetry.faulted(body(engine, context, depsgraph)))(self.view_draw.to_list())
+                seq.iter(lambda body: addon.log.faults(body(engine, context, depsgraph)))(self.view_draw.to_list())
 
         def bake(engine: bpy.types.RenderEngine, depsgraph: bpy.types.Depsgraph, target: bpy.types.Object, pass_type: "rna_enums.BakePassTypeItems", pass_filter: int, width: int, height: int) -> None:
             seq.iter(lambda body: report(engine, body(engine, depsgraph, target, pass_type, pass_filter, width, height).swap().default_value(())))(self.bake.to_list())
 
-        name = identity.name(bpy.types.RenderEngine, self.key)
+        name = addon.name(bpy.types.RenderEngine, self.key)
         callbacks = (
             (True, render),
             (True, update_render_passes),
@@ -169,7 +167,7 @@ class Engine(msgspec.Struct, frozen=True, kw_only=True):
             (self.bake.is_some(), bake),
         )
         namespace: dict[str, object] = {
-            "__module__": identity.package,
+            "__module__": addon.package,
             "bl_idname": name,
             "bl_label": label(self.key),
             **{prop.identifier: value for prop, value in self.flags.items()},
@@ -179,7 +177,7 @@ class Engine(msgspec.Struct, frozen=True, kw_only=True):
 
     @classmethod
     @contextmanager
-    def replayed(cls, identity: Identity, key: Identifier, tiles: Callable[[bpy.types.Scene, bpy.types.ViewLayer], Outcome[tuple[Tile, ...]]]) -> Generator[Outcome[str]]:
+    def replayed(cls, addon: Addon, key: Identifier, tiles: Callable[[bpy.types.Scene, bpy.types.ViewLayer], Outcome[tuple[Tile, ...]]]) -> Generator[Outcome[str]]:
         """Registers a postprocess engine writing the tiles the caller holds for each rendered scene and view layer until scope exit."""
 
         def passes(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> tuple[EnginePass, ...]:
@@ -196,9 +194,9 @@ class Engine(msgspec.Struct, frozen=True, kw_only=True):
                 case _:
                     return (Error(Fault.of(Reason.ABSENT, depsgraph, member=bpy.types.Scene)),)
 
-        replay = cls(key=key, render=render, pass_builder=Some(passes)).built(identity)
-        with ExitStack() as scope:
-            yield entered(identity, scope, (replay,)).map(lambda _: replay.bl_idname)
+        replay = cls(key=key, render=render, pass_builder=Some(passes)).built(addon)
+        with registered(replay) as outcome:
+            yield outcome.map(lambda _: replay.bl_idname)
 
     @contextmanager
     def joined(self, name: str) -> Generator[Outcome[None]]:
@@ -216,10 +214,10 @@ class Engine(msgspec.Struct, frozen=True, kw_only=True):
             seq.iter(join_panel)(bpy.types.Panel.__subclasses__() if self.compat_engines else ())
             yield Ok(None)
 
-    def acquisitions(self, identity: Identity, /) -> Acquisitions:
+    def declarations(self, addon: Addon, /) -> Declarations:
         """Acquires engine class, then `COMPAT_ENGINES` memberships."""
-        engine = self.built(identity)
-        return engine, (Tier.INTERFACE, self.joined(engine.bl_idname))
+        engine = self.built(addon)
+        return engine, Interface(lambda: self.joined(engine.bl_idname))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

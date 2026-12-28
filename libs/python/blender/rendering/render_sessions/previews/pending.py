@@ -7,11 +7,9 @@ from itertools import count
 from typing import Final, Self
 
 import bpy
-from expression import Some
 import msgspec
-
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.resources import Resource
+from rasm.addons.addon import Addon
+from rasm.addons.lifecycle.resources import Resource
 from rasm.records.faults import Outcome
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -35,7 +33,7 @@ class PreviewJob(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     playback: bool = False
 
 
-type Feed = Callable[[Identity, bpy.types.Context], Outcome[tuple[PreviewJob, ...]]]
+type Feed = Callable[[Addon, bpy.types.Context], Outcome[tuple[PreviewJob, ...]]]
 
 
 class PendingPreviews:
@@ -113,7 +111,7 @@ class PendingPreviews:
 
 
 @contextmanager
-def pending_previews(_identity: Identity) -> Generator[PendingPreviews]:
+def pending_previews(_addon: Addon) -> Generator[PendingPreviews]:
     """Owns the registration's pending work and timer."""
     backlog = PendingPreviews()
     try:
@@ -124,7 +122,7 @@ def pending_previews(_identity: Identity) -> Generator[PendingPreviews]:
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-PENDING: Final = Resource[PendingPreviews](made=pending_previews, renewed=Some(PendingPreviews.reset))
+PENDING: Final = Resource[PendingPreviews](made=pending_previews, renewed=PendingPreviews.reset)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

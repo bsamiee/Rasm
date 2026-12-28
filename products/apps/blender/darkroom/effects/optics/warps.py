@@ -9,8 +9,7 @@ from typing import Annotated, Final, override
 import bpy
 from expression import Error, NOTHING, Ok, Option, Some
 import msgspec
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.compositing.effects.camera_inputs import FRAME_SCALE
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.inputs import captured, CompositorOwner, DerivedInputs, path_key, Step, value, valued
@@ -214,12 +213,12 @@ def pin_quad(values: Mapping[Identifier, Value]) -> Outcome[Option[Quad]]:
     return combined(value(values, bool, CORNER_PIN), corners).map(lambda corner_pin, corners: Some(Quad(corners=corners)) if corner_pin else NOTHING)
 
 
-def pinned_rows(identity: Identity, _scene: bpy.types.Scene, entry: CompositorOwner) -> Outcome[Mapping[Identifier, Value]]:
+def pinned_rows(addon: Addon, _scene: bpy.types.Scene, entry: CompositorOwner) -> Outcome[Mapping[Identifier, Value]]:
     """Derives the corner pin homography rows, the identity while the pin is off or its corners form no strictly convex map."""
-    return captured(identity, entry).map(valued).bind(pin_quad).bind(lambda quad: quad.map(Homography.of).default_value(Ok(NOTHING))).map(pin_rows)
+    return captured(addon, entry).map(valued).bind(pin_quad).bind(lambda quad: quad.map(Homography.of).default_value(Ok(NOTHING))).map(pin_rows)
 
 
-def checked(identity: Identity, scene: bpy.types.Scene, entry: Option[bpy.types.SceneCompositorEffect]) -> Outcome[None]:
+def checked(addon: Addon, scene: bpy.types.Scene, entry: Option[bpy.types.SceneCompositorEffect]) -> Outcome[None]:
     """Refuses enabled corner pins whose corners turn both ways, and a tilted view through a camera other than perspective."""
 
     def refused(values: Mapping[Identifier, Value]) -> Outcome[None]:
@@ -236,7 +235,7 @@ def checked(identity: Identity, scene: bpy.types.Scene, entry: Option[bpy.types.
         )
         return accumulated((concave, turned)).map(lambda _: None)
 
-    return entry.map(lambda held: captured(identity, held).map(valued).bind(refused)).default_value(Ok(None))
+    return entry.map(lambda held: captured(addon, held).map(valued).bind(refused)).default_value(Ok(None))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

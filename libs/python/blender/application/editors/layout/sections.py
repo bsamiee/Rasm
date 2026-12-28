@@ -11,11 +11,9 @@ import bpy
 from expression import NOTHING, Ok, Option, Some
 from expression.collections import seq
 import msgspec
-import rna_prop_ui
-
-from rasm.addons.commands.placements import PopupKind, PopupTarget
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.declarations import acquired_rows, Acquisitions, Declaration
+from rasm.addons.addon import Addon
+from rasm.addons.operators.calls import PopupTarget
+from rasm.addons.registration.declarations import Declaration, Declarations, declared_by
 from rasm.addons.settings.attachments import Attached
 from rasm.datablocks.rna.conditions import Condition, satisfied
 from rasm.datablocks.rna.definitions import annotated
@@ -31,6 +29,7 @@ from rasm.editors.layout.stores import Replacement, Store
 from rasm.records.faults import combined, Outcome
 from rasm.records.fields import Identifier
 from rasm.records.names import label
+import rna_prop_ui
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -46,7 +45,7 @@ type StoreDraws = tuple[RowDraw, Callable[[RowDraw], RowDraw]]
 class Selection(Row, Protocol):
     """A row that supplies the current selection to a section."""
 
-    def picked(self, identity: Identity, /) -> Outcome[Holders]:
+    def picked(self, addon: Addon, /) -> Outcome[Holders]:
         """Resolve the selected items for the current display context."""
         ...
 
@@ -116,7 +115,7 @@ class Section(msgspec.Struct, frozen=True, kw_only=True):
         """Acquires the attachment needed to build the registered store fields."""
         return tuple(store.attachment for store in self.store.to_list())
 
-    def acquisitions(self, identity: Identity, /) -> Outcome[Acquisitions]:
+    def declarations(self, addon: Addon, /) -> Outcome[Declarations]:
         """Acquires the attachments its holder, item collection, header boolean, and store host read, then the store and every held row."""
         match self.holder.to_optional():
             case Member() as member:
@@ -126,27 +125,27 @@ class Section(msgspec.Struct, frozen=True, kw_only=True):
             case _:
                 held_members = ()
         members = (*held_members, *self.enable.to_list(), *(member for store in self.store.to_list() for member in store.host.to_list()))
-        fields = self.store.map(lambda store: store.attachment.bound(identity).map(lambda attached: field_rows(attached.form, store.attachment.key, store.fields))).default_value(Ok(()))
-        return fields.map(lambda rows: (*(declaration for member in members for declaration in member.prerequisites), *acquired_rows((*self.store.to_list(), *self._rows, *rows))))
+        fields = self.store.map(lambda store: store.attachment.bound(addon).map(lambda attached: field_rows(attached.form, store.attachment.key, store.fields))).default_value(Ok(()))
+        return fields.map(lambda rows: (*(declaration for member in members for declaration in member.prerequisites), *declared_by((*self.store.to_list(), *self._rows, *rows))))
 
-    def realized(self, identity: Identity) -> "Outcome[SectionDraws]":
+    def realized(self, addon: Addon) -> "Outcome[SectionDraws]":
         """Binds one set of header, body and holder callbacks for any panel placement."""
-        enable = self.enable.map(lambda member: member.realized(identity, bpy.types.BoolProperty).map(Some)).default_value(Ok(NOTHING))
-        store = self.store.map(lambda held: stored(held, identity).map(Some)).default_value(Ok(NOTHING))
-        return combined(enable, store, realized(self.header, identity), realized(self.rows, identity), realized(self.absent, identity), self._holding(identity)).map(
-            partial(self._arrange, identity.identifier(self.key))
+        enable = self.enable.map(lambda member: member.realized(addon, bpy.types.BoolProperty).map(Some)).default_value(Ok(NOTHING))
+        store = self.store.map(lambda held: stored(held, addon).map(Some)).default_value(Ok(NOTHING))
+        return combined(enable, store, realized(self.header, addon), realized(self.rows, addon), realized(self.absent, addon), self._holding(addon)).map(
+            partial(self._arrange, addon.identifier(self.key))
         )
 
-    def _holding(self, identity: Identity) -> Outcome[Holders]:
+    def _holding(self, addon: Addon) -> Outcome[Holders]:
         match self.holder.to_optional():
             case None:
                 return Ok(lambda holder, _context: (holder,))
             case Member() as member:
-                return member.realized(identity).map(lambda bound: partial(held_structs, bound))
+                return member.realized(addon).map(lambda bound: partial(held_structs, bound))
             case Selection() as listed:
-                return listed.picked(identity)
+                return listed.picked(addon)
             case Items(collection=collection):
-                return collection.realized(identity, bpy.types.CollectionProperty).map(lambda bound: partial(held_structs, bound))
+                return collection.realized(addon, bpy.types.CollectionProperty).map(lambda bound: partial(held_structs, bound))
 
     def _arrange(self, name: str, enable: Option[ResolvedMember[bpy.types.BoolProperty]], store: Option[StoreDraws], header: RowDraw, rows: RowDraw, absent: RowDraw, reach: Holders) -> "SectionDraws":
         contents = store.starmap(lambda _header, body: body(rows)).default_value(rows)
@@ -205,9 +204,9 @@ class Section(msgspec.Struct, frozen=True, kw_only=True):
             present=lambda context: bool(self.absent or reach(context, context)),
         )
 
-    def drawn(self, identity: Identity, /) -> Outcome[RowDraw]:
+    def drawn(self, addon: Addon, /) -> Outcome[RowDraw]:
         """Realizes the section as one layout panel per holder."""
-        return self.realized(identity).map(lambda draws: draws.shown)
+        return self.realized(addon).map(lambda draws: draws.shown)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -233,15 +232,15 @@ def draw_holders(reach: Holders, draw: RowDraw, absent: RowDraw | None, layout: 
             seq.iter(lambda current: draw(layout, current, context))(holders)
 
 
-def stored(store: Store, identity: Identity) -> Outcome[StoreDraws]:
+def stored(store: Store, addon: Addon) -> Outcome[StoreDraws]:
     """Mounts the store controls and its fields over one live host lookup."""
     owner = store.attachment.owner
-    host = store.host.map(lambda member: member.realized(identity).map(Some)).default_value(Ok(NOTHING))
-    buttons = (Opens(target=PopupTarget(store.panel, PopupKind.PANEL), keywords={"text": ""}, icon=Some("PRESET")), OperatorButton(target=store.commands[StoreCommand.RESET], keywords={"text": ""}))
+    host = store.host.map(lambda member: member.realized(addon).map(Some)).default_value(Ok(NOTHING))
+    buttons = (Opens(target=PopupTarget.panel(store.panel), keywords={"text": ""}, icon=Some("PRESET")), OperatorButton(target=store.commands[StoreCommand.RESET], keywords={"text": ""}))
 
     def bound(found: Option[ResolvedMember]) -> Outcome[StoreDraws]:
-        return store.attachment.bound(identity).bind(
-            lambda attached: combined(realized(buttons, identity), realized(field_rows(attached.form, store.attachment.key, store.fields), identity)).map(
+        return store.attachment.bound(addon).bind(
+            lambda attached: combined(realized(buttons, addon), realized(field_rows(attached.form, store.attachment.key, store.fields), addon)).map(
                 lambda buttons, fields: (partial(placed, attached, found, buttons, None), lambda rows: partial(placed, attached, found, fields, rows))
             )
         )

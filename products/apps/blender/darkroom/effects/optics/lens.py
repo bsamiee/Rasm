@@ -13,12 +13,9 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.image_data.sources.tags import Tag
-
-from rasm.addons.commands.calls import Call
-from rasm.addons.commands.file_browser import Save
-from rasm.addons.commands.operators import Operator
-from rasm.addons.commands.results import Answer, Done, Unchanged
+from rasm.addons.operators.file_browser import SaveFile
+from rasm.addons.operators.operator import Call, Operator
+from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.compositing.color.transforms import with_alpha
 from rasm.compositing.effects.camera_inputs import FRAME_METERS
 from rasm.compositing.effects.entries import Named
@@ -36,6 +33,7 @@ from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.snapshots.records import Snapshot
+from rasm.image_data.sources.tags import Tag
 from rasm.nodes.controls.images import Generated
 from rasm.nodes.expressions.array_api import EXPRESSIONS
 from rasm.nodes.expressions.choices import switched, where
@@ -259,31 +257,31 @@ class Vignette(CompositorRecord, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def match_camera_iris(call: Call[Named]) -> Outcome[Answer]:
+def match_camera_iris(call: Call[Named]) -> Outcome[OperatorResult]:
     """Set f-stop and iris from scene camera."""
     iris_key = partial(item_key, IRIS.key)
 
-    def copied(camera: tuple[str, bpy.types.CameraDOFSettings], entry: bpy.types.SceneCompositorEffect) -> Outcome[Answer]:
+    def copied(camera: tuple[str, bpy.types.CameraDOFSettings], entry: bpy.types.SceneCompositorEffect) -> Outcome[OperatorResult]:
         name, dof = camera
         stop, blades = dof.aperture_fstop, dof.aperture_blades
         common: dict[Identifier, Value] = {FOCUS.key: DEPTH_OF_FIELD.title, path_key(DEPTH_OF_FIELD, F_STOP): stop, iris_key(Aperture.rotation): dof.aperture_rotation}
         outline: dict[Identifier, Value] = {iris_key(Aperture.roundness): 1.0} if blades == 0 else {iris_key(Aperture.blades): blades, iris_key(Aperture.roundness): 0.0}
-        written = entered(call.identity, entry, common | outline) if stop > 0.0 else Error(Fault.of(Reason.OUTSIDE, F_STOP.key, stop, member="positive f-numbers"))
-        return written.map(lambda changed: Done(notes=(("INFO", f"Copied f-stop and iris from {name}"),)) if changed else Unchanged(reason=f"{entry.name} matches {name} f-stop and iris"))
+        written = entered(call.addon, entry, common | outline) if stop > 0.0 else Error(Fault.of(Reason.OUTSIDE, F_STOP.key, stop, member="positive f-numbers"))
+        return written.map(lambda changed: Finished(reports=(("INFO", f"Copied f-stop and iris from {name}"),)) if changed else Cancelled(reason=f"{entry.name} matches {name} f-stop and iris"))
 
-    def matched(scene: bpy.types.Scene) -> Outcome[Answer]:
+    def matched(scene: bpy.types.Scene) -> Outcome[OperatorResult]:
         camera = option.of_optional(scene.camera).bind(
             lambda held: option.of_optional(try_downcast(bpy.types.Camera, held.data)).bind(lambda data: option.of_optional(data.dof)).map(lambda dof: (held.name, dof))
         )
-        return combined(camera.to_result_with(partial(Fault.of, Reason.ABSENT, scene, member="camera")), defocus.named(call.identity, scene, call.properties.name)).bind(copied)
+        return combined(camera.to_result_with(partial(Fault.of, Reason.ABSENT, scene, member="camera")), defocus.named(call.addon, scene, call.properties.name)).bind(copied)
 
     return context_member(call.context, bpy.types.Scene).bind(matched)
 
 
-def export_st_map(call: Call[Named]) -> Outcome[Done]:
+def export_st_map(call: Call[Named]) -> Outcome[Finished]:
     """Write lens map as float OpenEXR data."""
 
-    def baked(read: tuple[float, bool, Direction, Border], camera: Raster) -> Outcome[Done]:
+    def baked(read: tuple[float, bool, Direction, Border], camera: Raster) -> Outcome[Finished]:
         coefficient, fit, direction, border = read
         bounds, size = camera.bounds, (camera.shape[1], camera.shape[0])
         aspect = (bounds.right - bounds.left) / (bounds.top - bounds.bottom)
@@ -296,14 +294,14 @@ def export_st_map(call: Call[Named]) -> Outcome[Done]:
             return numpy.stack(forward((points[..., 0], points[..., 1], points[..., 2]), ARRAYS), axis=-1)
 
         plane = StMap.bake(*size, mapping, (border.wrap, border.wrap), source_size=size).plane
-        return ImageFile(pixels=plane, colorspace=PyOpenColorIO.ROLE_DATA).written(call.paths[0], Storage(), {}, PyOpenColorIO.GetCurrentConfig()).map(lambda path: Done.wrote((path,)))
+        return ImageFile(pixels=plane, colorspace=PyOpenColorIO.ROLE_DATA).written(call.paths[0], Storage(), {}, PyOpenColorIO.GetCurrentConfig()).map(lambda path: Finished.wrote((path,)))
 
     def read(values: Mapping[Identifier, Value]) -> Outcome[tuple[float, bool, Direction, Border]]:
         return combined(value(values, Coefficient, DISTORTION), value(values, bool, FIT), chosen(values, Direction, DIRECTION), chosen(values, Border, EXTENSION)).outcome
 
-    def ready(scene: bpy.types.Scene) -> Outcome[Done]:
-        held = distortion.named(call.identity, scene, call.properties.name).bind(lambda entry: captured(call.identity, entry)).map(valued).bind(read)
-        framing = FrameSize().bound(call.identity).map(lambda framed: framed.read(scene, Some(Whole()))).bind(lambda found: found.rendered()).map(lambda found: found[0].rasters(found[0])[1])
+    def ready(scene: bpy.types.Scene) -> Outcome[Finished]:
+        held = distortion.named(call.addon, scene, call.properties.name).bind(lambda entry: captured(call.addon, entry)).map(valued).bind(read)
+        framing = FrameSize().bound(call.addon).map(lambda framed: framed.read(scene, Some(Whole()))).bind(lambda found: found.rendered()).map(lambda found: found[0].rasters(found[0])[1])
         return combined(held, framing).bind(baked)
 
     return context_member(call.context, bpy.types.Scene).bind(ready)
@@ -319,7 +317,7 @@ defocus: Final = CompositorEffect(
     main=path_key(MAX_BLUR),
     usual=(0.005, 0.05),
     holds=Holds(cameras=Snapshot.of(bpy.types.Camera, {("dof", "use_dof"): False})),
-    registers=(Operator(form=Named, run=match_camera_iris, icon=Some("CAMERA_DATA")),),
+    registers=(Operator(form=Named, run=match_camera_iris, icon="CAMERA_DATA"),),
 )
 aperture_psf: Final = CompositorEffect(
     AperturePsf,
@@ -337,7 +335,7 @@ distortion: Final = CompositorEffect(
     synonyms=("barrel", "pincushion", "lens distortion", "undistort", "st map"),
     main=path_key(DISTORTION),
     usual=(-0.15, 0.15),
-    registers=(Operator(form=Named, run=export_st_map, invoke=Some(Save[Named](extensions=lambda _: (".exr",))), options=frozenset()),),
+    registers=(Operator(form=Named, run=export_st_map, invoke=SaveFile[Named](extensions=lambda _: (".exr",)), options=frozenset()),),
 )
 aberration: Final = CompositorEffect(
     Aberration,

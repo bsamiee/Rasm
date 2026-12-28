@@ -11,8 +11,7 @@ from typing import override, Protocol, runtime_checkable, Self, TYPE_CHECKING
 
 import bpy
 from expression import Error, identity, NOTHING, Ok, Option, Some
-
-from rasm.addons.registration.acquisitions import EventListeners, FILE_CHANGED, FILE_CHANGING, timed
+from rasm.addons.registration.lifetimes import EventListeners, FILE_CHANGED, FILE_CHANGING, timed
 from rasm.datablocks.errors import BlenderReason, bpy_call
 from rasm.records.faults import Fault, Faults, Outcome, Reason
 
@@ -35,8 +34,8 @@ class _Closable(Protocol):
 
 
 @dataclass(frozen=True, slots=True)
-class Origin:
-    """Window, scene, view layer, and editor identity for deferred Blender work."""
+class CapturedContext:
+    """Window, scene, view layer and editor that deferred work returns to."""
 
     window: int
     screen: int
@@ -46,7 +45,7 @@ class Origin:
     region: int | None
 
     @classmethod
-    def capture(cls, context: bpy.types.Context, /) -> Self | None:
+    def of(cls, context: bpy.types.Context, /) -> Self | None:
         """Remember the active window, editor and region without retaining native pointers to their data."""
         window = getattr(context, "window", None)
         if not isinstance(window, bpy.types.Window):
@@ -76,7 +75,7 @@ class Origin:
 @dataclass(frozen=True, slots=True, kw_only=True)
 class _Write:
     arguments: tuple[tuple[object, ...], dict[str, object]]
-    origin: Origin | None
+    captured: CapturedContext | None
     scope: Event
     apply: Callable[[], Outcome[Option[str]]] = field(compare=False)
     current: Callable[[], bool] = field(compare=False)
@@ -86,14 +85,14 @@ class _Write:
         if not self.scope.is_set():
             self.close()
             return Ok(NOTHING)
-        match nullcontext() if self.origin is None else self.origin.override():
+        match nullcontext() if self.captured is None else self.captured.override():
             case None:
                 return Error(Fault.of(Reason.ABSENT, "deferred write", member="originating window or editor"))
             case override:
                 with override:
                     answer = self.apply()
                     match answer:
-                        case Ok(Some(message)) if self.origin is not None and self.current():
+                        case Ok(Some(message)) if self.captured is not None and self.current():
                             return Ok(NOTHING) if bpy.ops.ed.undo_push(message=message) == {"FINISHED"} else Error(Fault.of(BlenderReason.REFUSED, message, member="undo step"))
                         case _:
                             return answer.map(lambda _: NOTHING)
@@ -107,14 +106,14 @@ def host_blocked(jobs: "Iterable[rna_enums.WmJobTypeItems]" = ("RENDER", "RENDER
 class Scheduler(AbstractContextManager["Scheduler"]):
     """Owns a main-loop queue in the GUI and bounded synchronous work in background, refused while the operation that reached it locks the interface."""
 
-    __slots__ = ("_background", "_backoff", "_blocked", "_events", "_lock", "_max_seconds", "_max_steps", "_min_interval", "_on_fault", "_queue", "_scope")
+    __slots__ = ("_background", "_backoff", "_blocked", "_listeners", "_lock", "_max_seconds", "_max_steps", "_min_interval", "_on_fault", "_queue", "_scope")
 
     def __init__(
         self,
         on_fault: Callable[[Faults], None],
         /,
         *,
-        events: EventListeners | None = None,
+        listeners: EventListeners | None = None,
         blocked: Callable[[], bool] = host_blocked,
         min_interval: float = 1 / 60,
         backoff: float = 0.05,
@@ -125,14 +124,14 @@ class Scheduler(AbstractContextManager["Scheduler"]):
         self._on_fault, self._blocked, self._background = on_fault, blocked, bpy.app.background
         self._min_interval, self._backoff = max(min_interval, 0), max(backoff, 0)
         self._max_steps, self._max_seconds = max_background_steps, max_background_seconds
-        self._events, self._scope, self._lock = events or EventListeners(), ExitStack(), Lock()
+        self._listeners, self._scope, self._lock = listeners or EventListeners(), ExitStack(), Lock()
         self._queue: list[WorkStep] | None = [] if self._background else None
 
     @override
     def __enter__(self) -> Self:
         with ExitStack() as stack:
-            self._events.attached(stack, lambda *_: self._reset(None), *FILE_CHANGING, bpy.app.handlers.exit_pre)
-            self._events.attached(stack, lambda *_: self._reset([]), *FILE_CHANGED)
+            self._listeners.attached(stack, lambda *_: self._reset(None), *FILE_CHANGING, bpy.app.handlers.exit_pre)
+            self._listeners.attached(stack, lambda *_: self._reset([]), *FILE_CHANGED)
             if not self._background:
                 timed(stack, self._tick, self._min_interval)
             stack.callback(self._reset, None)
@@ -177,16 +176,18 @@ class Scheduler(AbstractContextManager["Scheduler"]):
         self._discard(continued)
         return self._min_interval
 
-    def queued(self, request: WorkStep, /) -> Outcome[None]:
-        """Applies one ready GUI step immediately on the main thread."""
-        queue = self._queue
-        if not self._background and current_thread() is main_thread() and queue is not None and not self._blocked() and self._queue is queue:
-            return _advanced(request).bind(lambda later: later.map(lambda work: self._submit(work, queue)).default_value(Ok(None)))
-        return self._submit(request, queue)
+    def run(self, request: WorkStep, /, *, later: bool = False) -> Outcome[None]:
+        """Advance work now where the main thread is ready, else on the main loop, which `later` always waits for.
 
-    def waiting(self, request: WorkStep, /) -> Outcome[None]:
-        """Queues a GUI step or runs bounded background work on the main thread."""
-        return self._submit(request, self._queue)
+        In background, where no main loop runs, the work advances to its end inside the call.
+
+        Returns:
+            The fault of a step that ran inside the call, or of a scheduler that takes no work.
+        """
+        queue = self._queue
+        if not later and not self._background and current_thread() is main_thread() and queue is not None and not self._blocked() and self._queue is queue:
+            return _advanced(request).bind(lambda continued: continued.map(lambda work: self._submit(work, queue)).default_value(Ok(None)))
+        return self._submit(request, queue)
 
     def _submit(self, request: WorkStep, queue: list[WorkStep] | None, /) -> Outcome[None]:
         with self._lock:
@@ -217,13 +218,18 @@ class Scheduler(AbstractContextManager["Scheduler"]):
         answers: Iterable[Outcome[Option[WorkStep]]] = accumulate(chain(periods, (0.0,)), advanced, initial=initial)
         return next(answer for answer in answers if answer.to_option().bind(lambda work: work).is_none()).map(lambda _: None)
 
-    def origin(self) -> Origin | None:
-        """Captures the current editor on Blender's GUI thread."""
-        return Origin.capture(bpy.context) if not self._background and current_thread() is main_thread() else None
+    def captured(self) -> CapturedContext | None:
+        """Capture the current editor on Blender's GUI thread."""
+        return CapturedContext.of(bpy.context) if not self._background and current_thread() is main_thread() else None
 
     @contextmanager
-    def deferred[**P](self, write: Callable[P, Outcome[Option[str]]], /, *, abandon: Callable[P, None] | None = None, origin: Callable[P, Origin | None] | None = None) -> Generator[Callable[P, None]]:
-        """Queues scoped writes once per pass in their supplied or current editor. Releases abandoned requests."""
+    def deferred[**P](
+        self, write: Callable[P, Outcome[Option[str]]], /, *, abandon: Callable[P, None] | None = None, captured: Callable[P, CapturedContext | None] | None = None
+    ) -> Generator[Callable[P, None]]:
+        """Yield a call that queues the write, once per pass for equal arguments, in the captured editor.
+
+        The text a write returns names its undo step. `abandon` receives the arguments of a write that never ran.
+        """
         scope = Event()
         scope.set()
 
@@ -237,7 +243,7 @@ class Scheduler(AbstractContextManager["Scheduler"]):
             queue = self._queue
             request = _Write(
                 arguments=(tuple(args), dict(kwargs)),
-                origin=self.origin() if origin is None else origin(*args, **kwargs),
+                captured=self.captured() if captured is None else captured(*args, **kwargs),
                 scope=scope,
                 apply=partial(write, *args, **kwargs),
                 current=lambda: self._queue is queue,
@@ -282,4 +288,4 @@ def _refused(request: WorkStep, cause: BlenderReason, member: str, /) -> Error[F
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Origin", "Scheduler", "WorkStep", "host_blocked"]
+__all__ = ["CapturedContext", "Scheduler", "WorkStep"]

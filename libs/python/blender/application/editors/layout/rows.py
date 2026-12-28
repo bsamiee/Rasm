@@ -8,14 +8,13 @@ from typing import Concatenate, Final, Literal, Protocol, runtime_checkable, TYP
 import bpy
 from expression import NOTHING, Ok, Option, Some
 import msgspec
-from typing_extensions import TypedDict
-
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.declarations import acquired_rows, Acquisitions, Declaration
+from rasm.addons.addon import Addon
+from rasm.addons.registration.declarations import Declaration, Declarations, declared_by
 from rasm.datablocks.rna.conditions import Condition, satisfied
 from rasm.datablocks.rna.structs import BpyStruct, rna_definition
 from rasm.datablocks.rna.values import Scalar
 from rasm.records.faults import accumulated, Outcome
+from typing_extensions import TypedDict
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -37,7 +36,7 @@ type ContextMember = Callable[[BpyStruct, bpy.types.Context], Option[BpyStruct |
 class Row(Protocol):
     """Layout declaration realizing its draw once per extension identity, registering what it holds when it is `Registrable`."""
 
-    def drawn(self, identity: Identity, /) -> Outcome[RowDraw]:
+    def drawn(self, addon: Addon, /) -> Outcome[RowDraw]:
         """Realizes the draw or every refusal."""
         ...
 
@@ -84,7 +83,7 @@ class Layout(ConditionalRow, frozen=True, kw_only=True):
     """Rows with optional layout styling and context members for their controls."""
 
     rows: tuple[RowContent, ...] = ()
-    builder: Option[Callable[[Identity], Outcome[tuple[RowContent, ...]]]] = NOTHING
+    builder: Option[Callable[[Addon], Outcome[tuple[RowContent, ...]]]] = NOTHING
     container: Option[LayoutContainer] = NOTHING
     published: Mapping[str, ContextMember] = MappingProxyType({})
     visible: Option[Condition] = NOTHING
@@ -96,11 +95,11 @@ class Layout(ConditionalRow, frozen=True, kw_only=True):
         """Rows declared as a tuple."""
         return self.rows
 
-    def acquisitions(self, _identity: Identity, /) -> Acquisitions:
+    def declarations(self, _addon: Addon, /) -> Declarations:
         """Acquires the declared rows that register what they hold."""
-        return acquired_rows(self.children)
+        return declared_by(self.children)
 
-    def drawn(self, identity: Identity, /) -> Outcome[RowDraw]:
+    def drawn(self, addon: Addon, /) -> Outcome[RowDraw]:
         """Realizes the rows once into the container draw."""
         style = tuple((self.style or {}).items())
         scoped: Option[LayoutContainer] = Some(lambda layout: (layout.row if layout.direction == "HORIZONTAL" else layout.column)()) if style or self.published else NOTHING
@@ -114,8 +113,8 @@ class Layout(ConditionalRow, frozen=True, kw_only=True):
                 publish_context(self.published, inner, holder, context)
                 draw(inner, holder, context)
 
-        dynamic = self.builder.map(lambda build: build(identity)).default_value(Ok(()))
-        return dynamic.bind(lambda rows: realized((*self.rows, *rows), identity)).map(lambda draw: partial(opened, draw))
+        dynamic = self.builder.map(lambda build: build(addon)).default_value(Ok(()))
+        return dynamic.bind(lambda rows: realized((*self.rows, *rows), addon)).map(lambda draw: partial(opened, draw))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -140,13 +139,13 @@ def native_row[**P](widget: Callable[Concatenate[bpy.types.UILayout, P], object]
     return drawn
 
 
-def realized(rows: Iterable[RowContent], identity: Identity, *, order: Callable[[bpy.types.Context], Iterable[int]] | None = None) -> Outcome[RowDraw]:
+def realized(rows: Iterable[RowContent], addon: Addon, *, order: Callable[[bpy.types.Context], Iterable[int]] | None = None) -> Outcome[RowDraw]:
     """Realizes rows into one draw, with optional context-dependent ordering and selection by index."""
 
     def drawn(row: RowContent) -> Outcome[RowDraw]:
         match row:
             case Row():
-                found = row.drawn(identity)
+                found = row.drawn(addon)
                 return found.map(row.conditioned) if isinstance(row, ConditionalRow) else found
             case Callable():
                 return Ok(row)

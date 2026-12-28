@@ -7,8 +7,7 @@ import numpy
 import OpenImageIO
 import PyOpenColorIO
 import pytest
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.blender_host.compositing import EffectPlacement, PreviewSampler
 from rasm.blender_host.pixels import assert_pixels_close
 from rasm.blender_host.plugin import Extension
@@ -29,7 +28,7 @@ from rasm.testing.outcomes import refused, settled
 
 
 def test_spatial_denoise_suppresses_isolated_firefly_and_sharpen_gates_halo_by_later_gain(
-    extension: Extension, identity: Identity, offered: SceneEffects, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler
+    extension: Extension, addon: Addon, offered: SceneEffects, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler
 ) -> None:
     """`SpatialDenoise` suppresses an isolated bright spike on a 5x5 Chebyshev ring and holds `cycles.use_denoising=False`; `Sharpen` boosts edges, and attenuates under raised `LATER` gain."""
     detail_mod = extension.module("effects.optics.detail")
@@ -45,7 +44,7 @@ def test_spatial_denoise_suppresses_isolated_firefly_and_sharpen_gates_halo_by_l
     assert float(cleaned[8, 8, 0]) < 1.0
     assert_pixels_close(cleaned[2, 2, :3], numpy.array((0.2, 0.2, 0.2), dtype=numpy.float32), rtol=0.0, atol=5e-2, label="denoise-uniform-region")
 
-    settled(offered.removed(identity, camera_scene, denoise_entry.name))
+    settled(offered.removed(addon, camera_scene, denoise_entry.name))
     assert camera_scene.path_resolve("cycles.use_denoising") is True
 
     step = numpy.full((12, 12, 4), (0.1, 0.1, 0.1, 1.0), dtype=numpy.float32)
@@ -64,7 +63,7 @@ def test_spatial_denoise_suppresses_isolated_firefly_and_sharpen_gates_halo_by_l
     assert overshoot_gated < overshoot_open
 
 
-def test_star_glare_spreads_highlights_beyond_the_source(extension: Extension, identity: Identity, offered: SceneEffects, camera_scene: bpy.types.Scene, sampler: PreviewSampler) -> None:
+def test_star_glare_spreads_highlights_beyond_the_source(extension: Extension, addon: Addon, offered: SceneEffects, camera_scene: bpy.types.Scene, sampler: PreviewSampler) -> None:
     """Star glare adds diffraction around a bright source and leaves subthreshold input unchanged."""
     effect = extension.module("effects.optics.glare").star_glare
     frames = extension.module(Raster.__module__)
@@ -72,7 +71,7 @@ def test_star_glare_spreads_highlights_beyond_the_source(extension: Extension, i
     camera_scene.render.resolution_y, camera_scene.render.resolution_x = raster.shape
     pupil = replace(effect.record().pupil, core=0.1)
     record = extension.vendored(Entry)(effect.record(pupil=pupil))
-    entry = settled(offered.placed(identity, camera_scene, effect, record, rasters=Some((raster, raster))))
+    entry = settled(offered.placed(addon, camera_scene, effect, record, rasters=Some((raster, raster))))
 
     plate = numpy.full((*raster.shape, 4), (0.0, 0.0, 0.0, 1.0), dtype=numpy.float32)
     plate[15, 12, :3] = (0.4, 0.3, 0.2)
@@ -106,7 +105,7 @@ def test_aperture_psf_spreads_light_and_separates_chromatic_channels(extension: 
 
 
 def test_lens_effects_cover_defocus_camera_iris_distortion_aberration_and_vignette(
-    extension: Extension, identity: Identity, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler
+    extension: Extension, addon: Addon, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler
 ) -> None:
     """`Defocus` copies camera iris and refuses `fstop <= 0`; `Distortion` is identity at 0; `Aberration` preserves constant radiance; `Vignette` applies `cos^4`, elliptical/box outlines, roundness, amount, and highlight protection."""
     inputs = extension.module(entered.__module__)
@@ -126,12 +125,12 @@ def test_lens_effects_cover_defocus_camera_iris_distortion_aberration_and_vignet
     assert not dof.use_dof
 
     match_iris = lens_mod.defocus.registers[0].key
-    assert settled(call_operator(identity.name(bpy.types.Operator, match_iris), {"name": defocus_entry.name})) == {"FINISHED"}
-    values = inputs.valued(settled(inputs.captured(identity, defocus_entry)))
+    assert settled(call_operator(addon.name(bpy.types.Operator, match_iris), {"name": defocus_entry.name})) == {"FINISHED"}
+    values = inputs.valued(settled(inputs.captured(addon, defocus_entry)))
     assert values["depth_of_field_f_stop"] == pytest.approx(4.0, abs=1e-5)
 
     dof.aperture_fstop = 0.0
-    closed = refused(call_operator(identity.name(bpy.types.Operator, match_iris), {"name": defocus_entry.name}), BlenderReason.REFUSED, cause=RuntimeError)
+    closed = refused(call_operator(addon.name(bpy.types.Operator, match_iris), {"name": defocus_entry.name}), BlenderReason.REFUSED, cause=RuntimeError)
     assert any(word in str(closed[0].cause) for word in ("f_stop", "positive"))
 
     grad = numpy.full((16, 16, 4), (0.0, 0.0, 0.3, 1.0), dtype=numpy.float32)
@@ -168,7 +167,7 @@ def test_lens_effects_cover_defocus_camera_iris_distortion_aberration_and_vignet
 
 
 def test_transform_refuses_nonconvex_corner_pin_and_orthographic_tilt(
-    extension: Extension, identity: Identity, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler
+    extension: Extension, addon: Addon, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler
 ) -> None:
     """Transform refuses crossed corner pins and perspective tilt on an orthographic camera."""
     inputs = extension.module(entered.__module__)
@@ -182,26 +181,26 @@ def test_transform_refuses_nonconvex_corner_pin_and_orthographic_tilt(
 
     settled(
         inputs.entered(
-            identity,
+            addon,
             transform_entry,
             {"corner_pin": True, "corner_pin_top_left": (0.0, 1.0), "corner_pin_top_right": (1.0, 0.0), "corner_pin_bottom_right": (1.0, 1.0), "corner_pin_bottom_left": (0.0, 0.0)},
         )
     )
-    refused(warps_mod.transform.checked(identity, camera_scene, Some(transform_entry)), extension.vendored(Reason).OUTSIDE)
+    refused(warps_mod.transform.checked(addon, camera_scene, Some(transform_entry)), extension.vendored(Reason).OUTSIDE)
 
-    settled(inputs.entered(identity, transform_entry, {"corner_pin": False, "perspective_heading": 0.25}))
+    settled(inputs.entered(addon, transform_entry, {"corner_pin": False, "perspective_heading": 0.25}))
     camera = camera_scene.camera
     assert camera is not None
     cam_data = camera.data
     assert isinstance(cam_data, bpy.types.Camera)
     cam_data.type = "ORTHO"
-    refused(warps_mod.transform.checked(identity, camera_scene, Some(transform_entry)), extension.vendored(Reason).UNMET)
+    refused(warps_mod.transform.checked(addon, camera_scene, Some(transform_entry)), extension.vendored(Reason).UNMET)
     cam_data.type = "PERSP"
-    settled(warps_mod.transform.checked(identity, camera_scene, Some(transform_entry)))
+    settled(warps_mod.transform.checked(addon, camera_scene, Some(transform_entry)))
 
 
 def test_flares_and_media_refuse_invalid_sources_and_cameras_and_emit_nonnegative_light(
-    extension: Extension, identity: Identity, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler
+    extension: Extension, addon: Addon, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler
 ) -> None:
     """`LensFlare`/`LightRays` refuse unbound `OBJECT` sources and `DIRECTION` on `ORTHO` cameras with `UNMET`; `Atmosphere` refuses `PANO`; `DepthFog` requests depth and evaluates cleanly; `LensFlare` and `NoiseField` modulate radiance."""
     inputs = extension.module(entered.__module__)
@@ -210,8 +209,8 @@ def test_flares_and_media_refuse_invalid_sources_and_cameras_and_emit_nonnegativ
     media_mod = extension.module("effects.optics.media")
 
     flare_entry = place_effect(camera_scene, flares_mod.lens_flare)
-    settled(inputs.entered(identity, flare_entry, {"source_kind": "Object"}))
-    refused(flares_mod.lens_flare.checked(identity, camera_scene, Some(flare_entry)), extension.vendored(Reason).UNMET)
+    settled(inputs.entered(addon, flare_entry, {"source_kind": "Object"}))
+    refused(flares_mod.lens_flare.checked(addon, camera_scene, Some(flare_entry)), extension.vendored(Reason).UNMET)
 
     camera = camera_scene.camera
     assert camera is not None
@@ -220,15 +219,15 @@ def test_flares_and_media_refuse_invalid_sources_and_cameras_and_emit_nonnegativ
     cam_data.type = "ORTHO"
     target = bpy.data.objects.new("SunDummy", None)
     camera_scene.collection.objects.link(target)
-    settled(inputs.entered(identity, flare_entry, {"source_object": target, "source_reading": "Direction"}))
-    refused(flares_mod.lens_flare.checked(identity, camera_scene, Some(flare_entry)), extension.vendored(Reason).UNMET)
+    settled(inputs.entered(addon, flare_entry, {"source_object": target, "source_reading": "Direction"}))
+    refused(flares_mod.lens_flare.checked(addon, camera_scene, Some(flare_entry)), extension.vendored(Reason).UNMET)
 
     cam_data.type = "PANO"
-    refused(media_mod.atmosphere.checked(identity, camera_scene, NOTHING), extension.vendored(Reason).UNMET)
+    refused(media_mod.atmosphere.checked(addon, camera_scene, NOTHING), extension.vendored(Reason).UNMET)
     cam_data.type = "PERSP"
-    settled(media_mod.atmosphere.checked(identity, camera_scene, NOTHING))
+    settled(media_mod.atmosphere.checked(addon, camera_scene, NOTHING))
 
-    settled(inputs.entered(identity, flare_entry, {"source_kind": "Frame Position", "source_position": (0.5, 0.5)}))
+    settled(inputs.entered(addon, flare_entry, {"source_kind": "Frame Position", "source_position": (0.5, 0.5)}))
     dark_plane = numpy.full((16, 16, 4), (0.05, 0.05, 0.05, 1.0), dtype=numpy.float32)
     flared = sampler((flare_entry,), dark_plane)
     assert float(flared[8, 8, 0]) > float(dark_plane[8, 8, 0])
@@ -243,13 +242,13 @@ def test_flares_and_media_refuse_invalid_sources_and_cameras_and_emit_nonnegativ
     assert_pixels_close(fog_zero, dark_plane, rtol=0.0, atol=1e-4, label="depth-fog-zero-density-identity")
 
 
-def test_particles_cpu_prepared_early_out_and_emissive_energy_conservation(extension: Extension, identity: Identity, ocio_config: PyOpenColorIO.Config) -> None:
+def test_particles_cpu_prepared_early_out_and_emissive_energy_conservation(extension: Extension, addon: Addon, ocio_config: PyOpenColorIO.Config) -> None:
     """`Particles.applied` short-circuits unchanged with zero standard error at `density == 0` or `obstruction == 1`, and deposits deterministic positive energy when emissive."""
     integration = extension.module(Population.__module__)
 
     particles_mod = extension.module("effects.optics.particles")
     emission = extension.module(Emission.__module__)
-    linear_rgb = lambda req, tones: emission.spectrum(identity, req, tones, ocio_config)
+    linear_rgb = lambda req, tones: emission.spectrum(addon, req, tones, ocio_config)
 
     base = numpy.full((16, 16, 4), (0.1, 0.1, 0.1, 1.0), dtype=numpy.float32)
     base[2:8, 4:11, 3] = 0.4
@@ -265,7 +264,7 @@ def test_particles_cpu_prepared_early_out_and_emissive_energy_conservation(exten
     assert all(
         estimate.value is buf and float(numpy.max(estimate.standard_error)) == 0.0
         for record in empty_cases
-        for estimate in (settled(record.applied(identity, buf, bounds, frame=1.0, rate=24.0, shutter=(-0.25, 0.25), precision=precision, linear_rgb=linear_rgb)),)
+        for estimate in (settled(record.applied(addon, buf, bounds, frame=1.0, rate=24.0, shutter=(-0.25, 0.25), precision=precision, linear_rgb=linear_rgb)),)
     )
 
     lit = particles_mod.particles.record(
@@ -276,8 +275,8 @@ def test_particles_cpu_prepared_early_out_and_emissive_energy_conservation(exten
         depth=1.0,
         seed=7,
     )
-    first = settled(lit.applied(identity, buf, bounds, frame=1.0, rate=24.0, shutter=(0.0, 0.0), precision=precision, linear_rgb=linear_rgb))
-    second = settled(lit.applied(identity, buf, bounds, frame=1.0, rate=24.0, shutter=(0.0, 0.0), precision=precision, linear_rgb=linear_rgb))
+    first = settled(lit.applied(addon, buf, bounds, frame=1.0, rate=24.0, shutter=(0.0, 0.0), precision=precision, linear_rgb=linear_rgb))
+    second = settled(lit.applied(addon, buf, bounds, frame=1.0, rate=24.0, shutter=(0.0, 0.0), precision=precision, linear_rgb=linear_rgb))
     first_px, second_px = (numpy.asarray(result.value.get_pixels(OpenImageIO.FLOAT)) for result in (first, second))
 
     assert numpy.array_equal(first_px, second_px)

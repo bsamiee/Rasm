@@ -10,8 +10,7 @@ from expression import NOTHING, Ok, option, Some
 from expression.extra.result import catch
 from mathutils import Vector
 import msgspec
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.datablocks.errors import BlenderReason, bpy_call
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.rna.descriptors import Descriptor
@@ -52,35 +51,35 @@ def _node(tree: bpy.types.NodeTree, name: str) -> Outcome[bpy.types.Node]:
     return option.of_optional(tree.nodes.get(name)).to_result_with(partial(Fault.of, Reason.ABSENT, tree.nodes, member=name))
 
 
-def _copied[T: bpy.types.ID](identity: Identity, block: T, copies: ExitStack) -> Outcome[T]:
+def _copied[T: bpy.types.ID](addon: Addon, block: T, copies: ExitStack) -> Outcome[T]:
     """Copies a block under the preview route ownership for the copies' scope."""
     refused = partial(Fault.of, BlenderReason.REFUSED, block)
 
     def built() -> Outcome[T]:
         return catch(block.copy, exception=RuntimeError)().map_error(refused).bind(lambda copied: option.of_optional(copied).to_result_with(refused))
 
-    return Ownership(kind=type(block), key="preview_route", persistence=Persistence.RUNTIME, single=False).acquire(identity.manifest.id, built, scope=Some(copies))
+    return Ownership(kind=type(block), key="preview_route", persistence=Persistence.RUNTIME, single=False).acquire(addon.manifest.id, built, scope=Some(copies))
 
 
-def rendered(identity: Identity, preview: PreviewScene, target: PreviewTarget, size: int, lighting: PreviewLighting, world: Graph) -> Outcome[Readback]:
+def rendered(addon: Addon, preview: PreviewScene, target: PreviewTarget, size: int, lighting: PreviewLighting, world: Graph) -> Outcome[Readback]:
     """Renders a geometry or field target through routed copies in the preview scene."""
 
     def sourced(scene: bpy.types.Scene) -> Outcome[Readback]:
-        with intermediate(identity, scene), ExitStack() as copies:
+        with intermediate(addon, scene), ExitStack() as copies:
             base = Staging(source=scene, input=(size, size), world=world, sun=lighting.sun)
             match target.kind:
                 case RenderKind.GEOMETRY_CLAY:
-                    staging = _clayed(identity, copies, target).map(lambda subject: msgspec.structs.replace(base, viewpoint=subject))
+                    staging = _clayed(addon, copies, target).map(lambda subject: msgspec.structs.replace(base, viewpoint=subject))
                 case RenderKind.FIELD_SWATCH:
-                    staging = _swatched(identity, target).map(lambda material: msgspec.structs.replace(base, material=Some(material), surface=Some(lighting.surface), value=target.valued))
-            return staging.bind(lambda desired: preview.rendered(identity, desired))
+                    staging = _swatched(addon, target).map(lambda material: msgspec.structs.replace(base, material=Some(material), surface=Some(lighting.surface), value=target.valued))
+            return staging.bind(lambda desired: preview.rendered(addon, desired))
 
     return target.editor.scene.resolve().bind(sourced)
 
 
-def _swatched(identity: Identity, target: PreviewTarget) -> Outcome[bpy.types.Material]:
+def _swatched(addon: Addon, target: PreviewTarget) -> Outcome[bpy.types.Material]:
     editor = target.editor
-    aov = Some(identity.identifier(PreviewScene.value)) if target.valued else NOTHING
+    aov = Some(addon.identifier(PreviewScene.value)) if target.valued else NOTHING
 
     def graph(source: bpy.types.Node) -> Outcome[Graph]:
         own: Members = {member.path: member.read(source) for member in Descriptor.saved(source, lambda prop: not prop.is_readonly and prop.identifier not in bpy.types.Node.bl_rna.properties)}
@@ -100,12 +99,12 @@ def _swatched(identity: Identity, target: PreviewTarget) -> Outcome[bpy.types.Ma
         )
 
     desired = editor.held().bind(lambda root: editor.tree(root).to_result_with(partial(Fault.of, Reason.ABSENT, editor, member=target.node))).bind(partial(_node, name=target.node)).bind(graph)
-    return combined(SWATCH.acquire(identity.manifest.id, lambda: bpy_call("Swatch", bpy.data.materials.new, "Swatch")), desired).bind(
-        lambda material, graph: tree_of(material).bind(lambda tree: reconcile_tree(graph, tree, identity.manifest.id)).map(lambda _: material)
+    return combined(SWATCH.acquire(addon.manifest.id, lambda: bpy_call("Swatch", bpy.data.materials.new, "Swatch")), desired).bind(
+        lambda material, graph: tree_of(material).bind(lambda tree: reconcile_tree(graph, tree, addon.manifest.id)).map(lambda _: material)
     )
 
 
-def _clayed(identity: Identity, copies: ExitStack, target: PreviewTarget) -> Outcome[bpy.types.Object]:
+def _clayed(addon: Addon, copies: ExitStack, target: PreviewTarget) -> Outcome[bpy.types.Object]:
     editor = target.editor
 
     def material_set(group: bpy.types.NodeTree, upstream: bpy.types.NodeSocket, material: bpy.types.Material) -> Outcome[None]:
@@ -126,14 +125,14 @@ def _clayed(identity: Identity, copies: ExitStack, target: PreviewTarget) -> Out
             written(modifier, ("node_group",), group),
             assigned(modifier, {("show_viewport",): True, ("show_render",): True}),
             *(assigned(later, {("show_viewport",): False, ("show_render",): False}) for later in itertools.islice(modifiers, modifiers.find(editor.modifier) + 1, None)),
-            _exposed(identity, copies, target, group).bind(lambda socket: material_set(group, socket, material)),
+            _exposed(addon, copies, target, group).bind(lambda socket: material_set(group, socket, material)),
         )).map(lambda _: copied)
 
-    clay = CLAY.acquire(identity.manifest.id, lambda: bpy_call("Clay", bpy.data.materials.new, "Clay")).bind(lambda mat: shaded(mat, Clay(), identity))
-    return combined(editor.item.resolve().bind(lambda item: _copied(identity, item, copies)), editor.held().bind(lambda tree: _copied(identity, tree, copies)), clay).bind(prepared)
+    clay = CLAY.acquire(addon.manifest.id, lambda: bpy_call("Clay", bpy.data.materials.new, "Clay")).bind(lambda mat: shaded(mat, Clay(), addon))
+    return combined(editor.item.resolve().bind(lambda item: _copied(addon, item, copies)), editor.held().bind(lambda tree: _copied(addon, tree, copies)), clay).bind(prepared)
 
 
-def _exposed(identity: Identity, copies: ExitStack, target: PreviewTarget, root: bpy.types.NodeTree) -> Outcome[bpy.types.NodeSocket]:
+def _exposed(addon: Addon, copies: ExitStack, target: PreviewTarget, root: bpy.types.NodeTree) -> Outcome[bpy.types.NodeSocket]:
     def descended(state: tuple[bpy.types.NodeTree, tuple[bpy.types.Node, ...]], name: str) -> Outcome[tuple[bpy.types.NodeTree, tuple[bpy.types.Node, ...]]]:
         tree, parents = state
 
@@ -141,7 +140,7 @@ def _exposed(identity: Identity, copies: ExitStack, target: PreviewTarget, root:
             return (
                 group_tree(node)
                 .to_result_with(partial(Fault.of, Reason.ABSENT, node, member=bpy.types.NodeTree))
-                .bind(lambda inner: _copied(identity, inner, copies))
+                .bind(lambda inner: _copied(addon, inner, copies))
                 .bind(lambda inner: group_set(node, inner).map(lambda _: (inner, (node, *parents))))
             )
 

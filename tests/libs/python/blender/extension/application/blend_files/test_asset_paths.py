@@ -3,10 +3,10 @@
 from pathlib import Path
 
 import bpy
-from rasm.blend_files.storage.paths import Rebased, relinked
-
+from rasm.addons.lifecycle.telemetry import Telemetry
 from rasm.addons.registration.declarations import Registration
 from rasm.blend_files.assets.libraries import UserLibrary
+from rasm.blend_files.storage.paths import Rebased, relinked
 from rasm.blender_host.plugin import BlendFile, Extension
 from rasm.testing.outcomes import settled
 
@@ -20,7 +20,7 @@ def test_asset_library_registration_owns_the_native_preferences_row(extension: E
     assert preferences is not None
     rows = preferences.filepaths.asset_libraries
 
-    with Registration(extension.package, (library,)).opened() as scope:
+    with Registration(extension.package, (library,), log=Telemetry).opened() as scope:
         active = settled(scope)
         expected = library.located(active)
         assert tuple(Path(row.path) for row in rows if isinstance(row, bpy.types.PreferencesAssetLibrary) and row.name == library.title) == (expected,)

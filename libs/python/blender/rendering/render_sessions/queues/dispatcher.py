@@ -6,8 +6,7 @@ import datetime
 import bpy
 from expression import Error, NOTHING, Ok, Option, Some
 import msgspec
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.addons.settings.attachments import Attached
 from rasm.compositing.render_layers.routing import PassRouting
 from rasm.datablocks.errors import BlenderReason
@@ -38,15 +37,15 @@ from rasm.render_sessions.setups.members import Members
 class Dispatcher(msgspec.Struct, frozen=True):
     """Bound queue dependencies and session state."""
 
-    identity: Identity
+    addon: Addon
     state: QueueState
     members: Members
     framed: Framed
     routing: PassRouting
     queued: Attached[Queued]
     render: Renderer
-    planning: Option[Callable[[Identity, Plan], Outcome[Plan]]]
-    preparing: Option[Callable[[Identity, Plan], Outcome[Plan]]]
+    planning: Option[Callable[[Addon, Plan], Outcome[Plan]]]
+    preparing: Option[Callable[[Addon, Plan], Outcome[Plan]]]
     preference: Preference[QueuePreferences]
     temporal: Option[Temporal] = NOTHING
 
@@ -63,9 +62,9 @@ class Dispatcher(msgspec.Struct, frozen=True):
         """Posts notice to the listener the preferences hold, requiring online access for an enabled topic."""
         return listener.bind(lambda held: (Dispatcher.connected() if held.topic is not None else Ok(None)).bind(lambda _: published(held, notice)))
 
-    def planned(self, context: bpy.types.Context, dispatch: Dispatch, moment: datetime.datetime, *, revising: Option[Callable[[Identity, Plan], Outcome[Plan]]]) -> Outcome[Plan]:
+    def planned(self, context: bpy.types.Context, dispatch: Dispatch, moment: datetime.datetime, *, revising: Option[Callable[[Addon, Plan], Outcome[Plan]]]) -> Outcome[Plan]:
         """Plans native scenes and applies the selected queue phase."""
-        return plan_scenes(context, dispatch, moment, self.members).bind(lambda plan: revising.map(lambda revise: revise(self.identity, plan)).default_value(Ok(plan)))
+        return plan_scenes(context, dispatch, moment, self.members).bind(lambda plan: revising.map(lambda revise: revise(self.addon, plan)).default_value(Ok(plan)))
 
     # --- [OBSERVATION]
 
@@ -130,11 +129,11 @@ class Dispatcher(msgspec.Struct, frozen=True):
                     now = datetime.datetime.now(datetime.UTC)
                     return Ok(fresh.map(lambda held: held.next(preferences.stale, now)).default_value(value=False))
 
-        return combined(self.observation(bpy.context), self.preference.read(self.identity)).bind(refreshed)
+        return combined(self.observation(bpy.context), self.preference.read(self.addon)).bind(refreshed)
 
     def tick(self) -> float | None:
         """Host timer body refreshing the observation each second, stopping once no dispatched run is pending."""
-        return 1.0 if self.identity.telemetry.reported(self.ticked)().default_value(value=False) else None
+        return 1.0 if self.addon.log.logging_faults(self.ticked)().default_value(value=False) else None
 
     def watched(self) -> Outcome[None]:
         """Observes a dispatched run until nothing it dispatched is pending, the session state holding the one timer."""

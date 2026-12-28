@@ -11,13 +11,11 @@ from bl_ui.space_view3d import VIEW3D_MT_object_context_menu
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
-
-from rasm.addons.commands.calls import Call
-from rasm.addons.commands.operators import Empty, Operator
-from rasm.addons.commands.placements import Placement
-from rasm.addons.commands.results import Answer, Done
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.declarations import acquired_rows, Acquisitions
+from rasm.addons.addon import Addon
+from rasm.addons.operators.calls import OperatorCall
+from rasm.addons.operators.operator import Call, Operator
+from rasm.addons.operators.results import Finished, OperatorResult
+from rasm.addons.registration.declarations import Declarations, declared_by
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.blocks import build_id
 from rasm.datablocks.ids.ownership import OwnershipTag
@@ -140,11 +138,11 @@ class ProcessPlacement(msgspec.Struct, frozen=True):
     """Operators and menus that place processes from the shader editor and from an object."""
 
     @staticmethod
-    def acquisitions(_identity: Identity, /) -> Acquisitions:
+    def declarations(_addon: Addon, /) -> Declarations:
         """Registers the operators, and their menu in the Add menu of shader nodes and the context menu of objects."""
         menu = _process_menu()
         editor = Equals(descriptor=Descriptor.of(bpy.types.SpaceNodeEditor, ("tree_type",), bpy.types.EnumProperty), accepted=(bpy.types.ShaderNodeTree.__name__,))
-        return acquired_rows((
+        return declared_by((
             place_material_process,
             place_surface_node,
             start_formed_material,
@@ -382,29 +380,29 @@ def _scaled(context: bpy.types.Context, /) -> float:
     return 1.0 if scene is None else length_scale(scene.unit_settings)
 
 
-@Operator.of(ProcessChoice, condition=Some(ACTIVE_OBJECT), icon=Some("ADD"))
-def place_material_process(call: Call[ProcessChoice]) -> Outcome[Answer]:
+@Operator.of(ProcessChoice, condition=ACTIVE_OBJECT, icon="ADD")
+def place_material_process(call: Call[ProcessChoice]) -> Outcome[OperatorResult]:
     """Places a process after the active node of a material, or after its last process."""
     holder, active = _held(call.context)
     if holder is None:
         return Error(Fault.of(Reason.ABSENT, call.context, member="active_object"))
     process = _KEYS[call.properties.process]()
-    return place_processes(holder, (process,), call.identity.manifest.id, after=active, meters_per_unit=_scaled(call.context)).map(lambda _: Done())
+    return place_processes(holder, (process,), call.addon.manifest.id, after=active, meters_per_unit=_scaled(call.context)).map(lambda _: Finished())
 
 
-@Operator.of(RecipeChoice, condition=Some(ACTIVE_OBJECT), icon=Some("MATERIAL"))
-def start_formed_material(call: Call[RecipeChoice]) -> Outcome[Answer]:
+@Operator.of(RecipeChoice, condition=ACTIVE_OBJECT, icon="MATERIAL")
+def start_formed_material(call: Call[RecipeChoice]) -> Outcome[OperatorResult]:
     """Starts a material on the active object from the processes of a known one, every process a node to change."""
     key, receiver = call.properties.recipe, call.context.active_object
     if receiver is None:
         return Error(Fault.of(Reason.ABSENT, call.context, member="active_object"))
-    return form_material(receiver, RECIPES[key], call.identity.manifest.id, name=label(key), meters_per_unit=_scaled(call.context)).map(lambda _: Done())
+    return form_material(receiver, RECIPES[key], call.addon.manifest.id, name=label(key), meters_per_unit=_scaled(call.context)).map(lambda _: Finished())
 
 
-@Operator.of(ReadingChoice, condition=Some(Equals(descriptor=Descriptor.of(bpy.types.SpaceNodeEditor, ("tree_type",), bpy.types.EnumProperty), accepted=(bpy.types.ShaderNodeTree.__name__,))))
-def place_surface_node(call: Call[ReadingChoice]) -> Outcome[Answer]:
+@Operator.of(ReadingChoice, condition=Equals(descriptor=Descriptor.of(bpy.types.SpaceNodeEditor, ("tree_type",), bpy.types.EnumProperty), accepted=(bpy.types.ShaderNodeTree.__name__,)))
+def place_surface_node(call: Call[ReadingChoice]) -> Outcome[OperatorResult]:
     """Adds a node that reads a formed surface or its surroundings, linked to the active process."""
-    space, namespace = call.context.space_data, call.identity.manifest.id
+    space, namespace = call.context.space_data, call.addon.manifest.id
     tree = space.edit_tree if isinstance(space, bpy.types.SpaceNodeEditor) else None
     if tree is None:
         return Error(Fault.of(Reason.ABSENT, call.context, member="edit_tree"))
@@ -412,34 +410,34 @@ def place_surface_node(call: Call[ReadingChoice]) -> Outcome[Answer]:
     with ExitStack() as rollback:
         placed = _grouped(rollback, tree, _READINGS[call.properties.reading].group, namespace, active, {})
         linked = placed.map(lambda node: _joined(tree, active, node, namespace) if active is not None and _surface(node, namespace, side="INPUT").is_ok() else Ok(node))
-        return commit(linked.bind(lambda held: held), rollback).map(lambda _: Done())
+        return commit(linked.bind(lambda held: held), rollback).map(lambda _: Finished())
 
 
-@Operator.of(ReliefChoice, condition=Some(ACTIVE_OBJECT), icon=Some("MOD_DISPLACE"))
-def displace_formed_material(call: Call[ReliefChoice]) -> Outcome[Answer]:
+@Operator.of(ReliefChoice, condition=ACTIVE_OBJECT, icon="MOD_DISPLACE")
+def displace_formed_material(call: Call[ReliefChoice]) -> Outcome[OperatorResult]:
     """Moves the mesh of the active object by the relief of its material."""
     match call.context.active_object:
         case bpy.types.Object(active_material=bpy.types.Material() as material) as receiver:
             units = _scaled(call.context)
-            return displace(receiver, material, call.properties.spacing * units or None, call.identity.manifest.id, meters_per_unit=units).map(lambda _: Done())
+            return displace(receiver, material, call.properties.spacing * units or None, call.addon.manifest.id, meters_per_unit=units).map(lambda _: Finished())
         case held:
             return Error(Fault.of(Reason.ABSENT, held or call.context, member="active_material"))
 
 
-@Operator.of(Empty, condition=Some(ACTIVE_OBJECT), icon=Some("MOD_FLUIDSIM"))
-def rain_on_object(call: Call[Empty]) -> Outcome[Answer]:
+@Operator.of(condition=ACTIVE_OBJECT, icon="MOD_FLUIDSIM")
+def rain_on_object(call: Call) -> Outcome[OperatorResult]:
     """Rains on the active object as the animation plays, water and salt running over its mesh."""
     receiver = call.context.active_object
     if receiver is None:
         return Error(Fault.of(Reason.ABSENT, call.context, member="active_object"))
-    return rain_on(receiver, call.identity.manifest.id, meters_per_unit=_scaled(call.context)).map(lambda _: Done())
+    return rain_on(receiver, call.addon.manifest.id, meters_per_unit=_scaled(call.context)).map(lambda _: Finished())
 
 
 def _process_menu() -> Menu:
     """Processes by the trade they belong to, the materials to start from, and the nodes that read them."""
-    recipes = (("materials", OperatorButton(target=Placement(start_formed_material, {"recipe": key}), keywords={"text": label(key)})) for key in RECIPES)
-    processes = ((kind.__module__.rpartition(".")[2], OperatorButton(target=Placement(place_material_process, {"process": key}), keywords={"text": label(key)})) for key, kind in _KEYS.items())
-    readings = (("surfaces", OperatorButton(target=Placement(place_surface_node, {"reading": key}), keywords={"text": label(key)})) for key in _READINGS)
+    recipes = (("materials", OperatorButton(target=OperatorCall(start_formed_material, {"recipe": key}), keywords={"text": label(key)})) for key in RECIPES)
+    processes = ((kind.__module__.rpartition(".")[2], OperatorButton(target=OperatorCall(place_material_process, {"process": key}), keywords={"text": label(key)})) for key, kind in _KEYS.items())
+    readings = (("surfaces", OperatorButton(target=OperatorCall(place_surface_node, {"reading": key}), keywords={"text": label(key)})) for key in _READINGS)
     mesh = (("mesh", OperatorButton(target=displace_formed_material)), ("mesh", OperatorButton(target=rain_on_object)))
     return Menu(key="material_processes", description="Form a material from the processes it went through", body=Submenus(entries=(*recipes, *processes, *readings, *mesh), search=True))
 

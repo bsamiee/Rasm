@@ -1,15 +1,14 @@
 """RNA callbacks and native animation evaluation."""
 
-from contextlib import ExitStack, nullcontext
+from contextlib import ExitStack
 from typing import Annotated
 
 import bpy
 from expression import Ok, Some
 import pytest
-
-from rasm.addons.lifecycle.callbacks import DepsgraphHandler
-from rasm.addons.registration.forms import Callbacks
+from rasm.addons.lifecycle.callbacks import Handler
 from rasm.addons.settings.attachments import Attachment
+from rasm.addons.settings.forms import PropertyCallbacks
 from rasm.blender_host.addons import Registered
 from rasm.datablocks.animation.curves import Animation, Driver, FModifier, Keyframes, sample
 from rasm.datablocks.ids import scopes
@@ -45,7 +44,7 @@ def test_hosted_callbacks_enforce_arity_and_intern_dynamic_enum_strings(register
         return enum_items((f"opt_{i}", f"Option {i}", f"Item {i}") for i in range(3))
 
     attachment = Attachment(
-        key="cb_probe", form=_CallbackHost, owner=bpy.types.Scene, callbacks=Some(lambda _identity: nullcontext({"amount": Callbacks(update=on_amount), "dynamic": Callbacks(items=dynamic_items)}))
+        key="cb_probe", form=_CallbackHost, owner=bpy.types.Scene, callbacks=lambda _addon: {"amount": PropertyCallbacks(update=on_amount), "dynamic": PropertyCallbacks(items=dynamic_items)}
     )
     active = registered((attachment,))
     settings = settled(attachment.read(active, scene))
@@ -79,7 +78,7 @@ def test_animation_slotted_actions_drivers_modifiers_and_sampled_projection(regi
         return Ok(None)
 
     depsgraph = bpy.context.evaluated_depsgraph_get()
-    registered((DepsgraphHandler(handlers=bpy.app.handlers.depsgraph_update_post, body=observed),))
+    registered((Handler(bpy.app.handlers.depsgraph_update_post, observed),))
     scene.animation_data_create()
     depsgraph.update()
     assert scene.session_uid in updated

@@ -12,14 +12,11 @@ from expression import NOTHING, Ok, Option, option, Some
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.image_data.color.views import ColorSpace
-
-from rasm.addons.commands.calls import Call
-from rasm.addons.commands.file_browser import Open, Save
-from rasm.addons.commands.operators import Operator
-from rasm.addons.commands.results import Answer, Done, Unchanged
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.forms import Callbacks
+from rasm.addons.addon import Addon
+from rasm.addons.operators.file_browser import OpenFiles, SaveFile
+from rasm.addons.operators.operator import Call, Operator
+from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
+from rasm.addons.settings.forms import PropertyCallbacks
 from rasm.compositing.color import transforms
 from rasm.compositing.color.luts import latticed, tabled, TILES
 from rasm.compositing.effects.entries import Named
@@ -30,6 +27,7 @@ from rasm.compositing.effects.records import CompositorRecord, Mix, Prepared, St
 from rasm.datablocks.rna.enums import enum_items, EnumItem
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
+from rasm.image_data.color.views import ColorSpace
 from rasm.nodes.expressions.terms import Expr
 from rasm.nodes.interfaces.declarations import Interface
 from rasm.nodes.interfaces.ports import Fixed, Socket
@@ -110,7 +108,7 @@ class Lookup(StagedEffect, frozen=True, kw_only=True):
             entering = latticed("prefix", f"{name} Prefix", shell.config, head, Lattice(size=size, shaper=Rational()), shell.color) if size is not None and len(head) else Ok(shell.color)
             return entering.bind(lambda image: suffix.map(lambda table: tabled("source", name, *table, image, shell.config)).default_value(Ok(image)))
 
-        return lookup_parts(shell.identity, self, shell.config).bind(built)
+        return lookup_parts(shell.addon, self, shell.config).bind(built)
 
     @property
     @override
@@ -131,7 +129,7 @@ class Lookup(StagedEffect, frozen=True, kw_only=True):
                 .map(Some)
             )
 
-        return lookup_parts(stage.identity, self, stage.config).bind(lambda parts: prepared(parts[0]) if len(parts[0]) else Ok(NOTHING))
+        return lookup_parts(stage.addon, self, stage.config).bind(lambda parts: prepared(parts[0]) if len(parts[0]) else Ok(NOTHING))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -139,18 +137,18 @@ class Lookup(StagedEffect, frozen=True, kw_only=True):
 # --- [CDL]
 
 
-def _file_corrections(identity: Identity, path: str) -> Outcome[tuple[tuple[Option[str], PyOpenColorIO.CDLTransform], ...]]:
+def _file_corrections(addon: Addon, path: str) -> Outcome[tuple[tuple[Option[str], PyOpenColorIO.CDLTransform], ...]]:
     """Reads the reloaded ASC correction list in file order."""
-    return reloaded(identity, path, PyOpenColorIO.GetCurrentConfig()).bind(lambda resolved: corrections(Path(resolved)))
+    return reloaded(addon, path, PyOpenColorIO.GetCurrentConfig()).bind(lambda resolved: corrections(Path(resolved)))
 
 
-def named_corrections(identity: Identity, operator: Imported, _context: bpy.types.Context | None) -> tuple[EnumItem, ...]:
+def named_corrections(addon: Addon, operator: Imported, _context: bpy.types.Context | None) -> tuple[EnumItem, ...]:
     """ASC correction rows in file order, each value fixed to its file position."""
-    found = typed(str, operator, getattr(operator, "filepath", None)).bind(partial(_file_corrections, identity))
+    found = typed(str, operator, getattr(operator, "filepath", None)).bind(partial(_file_corrections, addon))
     return enum_items((str(position), name.default_value(str(position + 1)), "", "NONE", position) for rows in found.to_option().to_list() for position, (name, _) in enumerate(rows))
 
 
-def import_cdl(call: Call[Imported]) -> Outcome[Answer]:
+def import_cdl(call: Call[Imported]) -> Outcome[OperatorResult]:
     """Read an ASC correction into the entry, keeping its blend and masks."""
     path, properties = str(call.paths[0]), call.properties
 
@@ -159,19 +157,19 @@ def import_cdl(call: Call[Imported]) -> Outcome[Answer]:
             partial(Fault.of, Reason.ABSENT, path, member=properties.correction)
         )
 
-    entry = context_member(call.context, bpy.types.Scene).bind(lambda scene: cdl.named(call.identity, scene, properties.name))
+    entry = context_member(call.context, bpy.types.Scene).bind(lambda scene: cdl.named(call.addon, scene, properties.name))
     return (
-        combined(_file_corrections(call.identity, path).bind(chosen), entry)
+        combined(_file_corrections(call.addon, path).bind(chosen), entry)
         .bind(
             lambda correction, entry: entered(
-                call.identity, entry, {socket.key: rgb for socket, rgb in zip(SOP, batched(correction.getSOP(), 3, strict=True), strict=True)} | {SATURATION.key: correction.getSat()}
+                call.addon, entry, {socket.key: rgb for socket, rgb in zip(SOP, batched(correction.getSOP(), 3, strict=True), strict=True)} | {SATURATION.key: correction.getSat()}
             )
         )
-        .map(lambda changed: Done() if changed else Unchanged(reason=f"{properties.name} holds the chosen correction"))
+        .map(lambda changed: Finished() if changed else Cancelled(reason=f"{properties.name} holds the chosen correction"))
     )
 
 
-def export_cdl(call: Call[Exported]) -> Outcome[Answer]:
+def export_cdl(call: Call[Exported]) -> Outcome[OperatorResult]:
     """Write the entry's correction in the chosen format under its entry name."""
     properties = call.properties
 
@@ -186,13 +184,13 @@ def export_cdl(call: Call[Exported]) -> Outcome[Answer]:
 
     return (
         context_member(call.context, bpy.types.Scene)
-        .bind(lambda scene: cdl.named(call.identity, scene, properties.name))
-        .bind(lambda entry: captured(call.identity, entry))
+        .bind(lambda scene: cdl.named(call.addon, scene, properties.name))
+        .bind(lambda entry: captured(call.addon, entry))
         .map(valued)
         .bind(cdl_transform)
         .bind(operations)
         .bind(lambda built: properties.writer.written({call.paths[0]: built}))
-        .map(Done.wrote)
+        .map(Finished.wrote)
     )
 
 
@@ -209,17 +207,17 @@ def cdl_transform(values: Mapping[Identifier, Value]) -> Outcome[PyOpenColorIO.C
 # --- [LOOKUPS]
 
 
-def lookup_parts(identity: Identity, record: Lookup, config: PyOpenColorIO.Config) -> Outcome[tuple[PyOpenColorIO.GroupTransform, Option[tuple[Lattice, NDArray[numpy.float32]]]]]:
+def lookup_parts(addon: Addon, record: Lookup, config: PyOpenColorIO.Config) -> Outcome[tuple[PyOpenColorIO.GroupTransform, Option[tuple[Lattice, NDArray[numpy.float32]]]]]:
     """Splits the reloaded file into the operations before its first 3D table and that table on its own lattice."""
-    return reloaded(identity, record.source, config).bind(lambda path: cube_split(config, PyOpenColorIO.FileTransform(src=path, interpolation=PyOpenColorIO.INTERP_BEST)))
+    return reloaded(addon, record.source, config).bind(lambda path: cube_split(config, PyOpenColorIO.FileTransform(src=path, interpolation=PyOpenColorIO.INTERP_BEST)))
 
 
-def lookup_reload(call: Call[Named]) -> Outcome[Answer]:
+def lookup_reload(call: Call[Named]) -> Outcome[OperatorResult]:
     """Rebuild the entry from its LUT file."""
     return (
         context_member(call.context, bpy.types.Scene)
-        .bind(lambda scene: lookup.named(call.identity, scene, call.properties.name).bind(lambda entry: lookup.revised(call.identity, scene, entry, Ok)))
-        .map(lambda changed: Done() if changed else Unchanged(reason=f"{call.properties.name} matches its reloaded file"))
+        .bind(lambda scene: lookup.named(call.addon, scene, call.properties.name).bind(lambda entry: lookup.revised(call.addon, scene, entry, Ok)))
+        .map(lambda changed: Finished() if changed else Cancelled(reason=f"{call.properties.name} matches its reloaded file"))
     )
 
 
@@ -237,10 +235,10 @@ cdl: Final = CompositorEffect(
         Operator(
             form=Imported,
             run=import_cdl,
-            invoke=Some(Open[Imported](extensions=lambda _properties: LutFormat.readable_suffixes())),
-            callbacks=Some(lambda identity: {"correction": Callbacks[Imported](items=partial(named_corrections, identity))}),
+            invoke=OpenFiles[Imported](extensions=lambda _properties: LutFormat.readable_suffixes()),
+            callbacks=lambda addon: {"correction": PropertyCallbacks[Imported](items=partial(named_corrections, addon))},
         ),
-        Operator(form=Exported, run=export_cdl, invoke=Some(Save[Exported](extensions=extension)), options=frozenset()),
+        Operator(form=Exported, run=export_cdl, invoke=SaveFile[Exported](extensions=extension), options=frozenset()),
     ),
 )
 lookup: Final = CompositorEffect(

@@ -10,22 +10,18 @@ from typing import Annotated, Final, TYPE_CHECKING, TypeIs
 
 from bl_operators.presets import AddPresetBase
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
+from expression import Error, Ok, Option, option, Some, try_downcast
 from expression.collections import seq
 import msgspec
-from typing_extensions import TypeForm
-
-from rasm.addons.commands.calls import Call
-from rasm.addons.commands.dialogs import Popup
-from rasm.addons.commands.file_browser import Open, Save
-from rasm.addons.commands.operators import Command, Empty, Invoke, Operator
-from rasm.addons.commands.placements import Placement
-from rasm.addons.commands.results import Answer, answered, Done, Unchanged
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.acquisitions import Tier
-from rasm.addons.registration.declarations import Acquisitions
+from rasm.addons.addon import Addon
+from rasm.addons.lifecycle.resources import Resource
+from rasm.addons.operators.calls import OperatorCall
+from rasm.addons.operators.dialogs import Popup
+from rasm.addons.operators.file_browser import OpenFiles, SaveFile
+from rasm.addons.operators.operator import Call, Invoke, Operator, OperatorType
+from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
+from rasm.addons.registration.declarations import Declarations
 from rasm.addons.registration.registries import PresetPath
-from rasm.addons.registration.resources import Resource
 from rasm.addons.settings.presets import Preset
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.scopes import Scoped
@@ -42,6 +38,7 @@ from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.files import remove_file
 from rasm.records.trees import Node
+from typing_extensions import TypeForm
 
 if TYPE_CHECKING:
     from bpy.stub_internal.rna_enums import IconItems, OperatorTypeFlagItems
@@ -81,13 +78,13 @@ class StoreCommand(Enum):
     def command[T: bpy.types.PropertyGroup](
         self,
         stem: Identifier,
-        form: type[T],
-        run: Callable[[Call[T]], Outcome[Answer]],
-        invoke: Option[Invoke[T]] = NOTHING,
-        seed: Option[Callable[[T, bpy.types.Event, Identity], Mapping[str, Value]]] = NOTHING,
+        form: type[T] | None,
+        run: Callable[[Call[T]], Outcome[OperatorResult]],
+        invoke: Invoke[T] | None = None,
+        seed: Callable[[T, bpy.types.Event, Addon], Mapping[str, Value]] | None = None,
     ) -> Operator[T]:
         """Builds the internal operator over a store or preset stem under the command's undo step."""
-        return Operator(icon=Some(self.icon), options=frozenset((*self.options, "INTERNAL")), form=form, run=run, invoke=invoke, seed=seed, named=Some(f"{self.name.lower()}_{stem}"))
+        return Operator(icon=self.icon, options=frozenset((*self.options, "INTERNAL")), form=form, run=run, invoke=invoke, seed=seed, key=f"{self.name.lower()}_{stem}")
 
 
 class Offset(bpy.types.PropertyGroup):
@@ -120,7 +117,7 @@ class Listing[T: msgspec.Struct](ConditionalRow, frozen=True, kw_only=True, dict
     preset: Preset[T]
     current: Callable[[bpy.types.Context], Outcome[T]]
     matches: Callable[[bpy.types.Context, tuple[T, ...]], Outcome[tuple[bool, ...]]]
-    applied: Callable[[bpy.types.Context, T], Outcome[Answer]]
+    applied: Callable[[bpy.types.Context, T], Outcome[OperatorResult]]
 
     @property
     def key(self) -> Identifier:
@@ -133,149 +130,149 @@ class Listing[T: msgspec.Struct](ConditionalRow, frozen=True, kw_only=True, dict
     def _catalog_key(self) -> tuple[Identifier, object]:
         return self.preset.key, self.preset.decoder.type
 
-    def catalog(self, identity: Identity) -> Catalog[T]:
+    def catalog(self, addon: Addon) -> Catalog[T]:
         """Reads immutable entries by preset namespace and decoder type."""
-        match CATALOGS.get(identity).bind(lambda held: option.of_optional(held.get(self._catalog_key))):
+        match CATALOGS.get(addon).bind(lambda held: option.of_optional(held.get(self._catalog_key))):
             case Some(entry) if catalog_for(entry, self.preset.decoder.type):
                 return entry[2]
             case _:
                 return ()
 
-    def refresh(self, identity: Identity) -> Catalog[T]:
+    def refresh(self, addon: Addon) -> Catalog[T]:
         """Replaces a shared catalog after writes or an external refresh request."""
 
         def read() -> Catalog[T]:
-            sources = self.preset.listed(identity)
-            return tuple((entry, self.preset.read(source), self.preset.owned(identity, source)) for entry in self.preset.entries(sources) if (source := sources.get(entry[0])) is not None)
+            sources = self.preset.listed(addon)
+            return tuple((entry, self.preset.read(source), self.preset.owned(addon, source)) for entry in self.preset.entries(sources) if (source := sources.get(entry[0])) is not None)
 
         entries = read()
-        seq.iter(lambda held: held.update({self._catalog_key: (self.preset.decoder.type, read, entries)}))(CATALOGS.get(identity).to_list())
+        seq.iter(lambda held: held.update({self._catalog_key: (self.preset.decoder.type, read, entries)}))(CATALOGS.get(addon).to_list())
         return entries
 
     @contextmanager
-    def catalog_scope(self, identity: Identity) -> Generator[Outcome[None]]:
+    def catalog_scope(self, addon: Addon) -> Generator[Outcome[None]]:
         """Prepares the catalog after Blender opens the preset paths."""
-        if self._catalog_key not in CATALOGS[identity]:
-            self.refresh(identity)
+        if self._catalog_key not in CATALOGS[addon]:
+            self.refresh(addon)
         yield Ok(None)
 
     # --- [COMMANDS]
 
     @cached_property
-    def commands(self) -> Mapping[StoreCommand, Command]:
+    def commands(self) -> Mapping[StoreCommand, OperatorType]:
         """StoreCommand operators over the preset stem."""
         stem = self.preset.key
 
         def json(_properties: object) -> tuple[str, *tuple[str, ...]]:
             return (".json",)
 
-        def renaming(properties: PresetRename, _event: bpy.types.Event, _identity: Identity) -> Mapping[str, Value]:
+        def renaming(properties: PresetRename, _event: bpy.types.Event, _addon: Addon) -> Mapping[str, Value]:
             return {"name": stem_label(properties.stem)}
 
         return MappingProxyType({
             StoreCommand.APPLY: StoreCommand.APPLY.command(stem, PresetChoice, self.apply_preset),
             StoreCommand.STEP: StoreCommand.STEP.command(stem, Offset, self.step_preset),
-            StoreCommand.SAVE: StoreCommand.SAVE.command(stem, PresetSave, self.save_preset, Some(Popup.dialog())),
+            StoreCommand.SAVE: StoreCommand.SAVE.command(stem, PresetSave, self.save_preset, Popup.dialog()),
             StoreCommand.DELETE: StoreCommand.DELETE.command(
-                stem, PresetChoice, self.delete_preset, Some(Popup[PresetChoice].confirm(confirm_text="Remove", icon="WARNING", message=partial(asked, "Remove {}")))
+                stem, PresetChoice, self.delete_preset, Popup[PresetChoice].confirm(confirm_text="Remove", icon="WARNING", message=partial(asked, "Remove {}"))
             ),
-            StoreCommand.IMPORT: StoreCommand.IMPORT.command(stem, Empty, self.import_presets, Some(Open[Empty](extensions=json))),
-            StoreCommand.EXPORT: StoreCommand.EXPORT.command(stem, PresetChoice, self.export_preset, Some(Save[PresetChoice](extensions=json))),
+            StoreCommand.IMPORT: StoreCommand.IMPORT.command(stem, None, self.import_presets, OpenFiles(extensions=json)),
+            StoreCommand.EXPORT: StoreCommand.EXPORT.command(stem, PresetChoice, self.export_preset, SaveFile[PresetChoice](extensions=json)),
             StoreCommand.REPLACE: StoreCommand.REPLACE.command(
-                stem, PresetChoice, self.replace_preset, Some(Popup[PresetChoice].confirm(confirm_text="Replace", message=partial(asked, "Replace preset {} with current values?")))
+                stem, PresetChoice, self.replace_preset, Popup[PresetChoice].confirm(confirm_text="Replace", message=partial(asked, "Replace preset {} with current values?"))
             ),
-            StoreCommand.RENAME: StoreCommand.RENAME.command(stem, PresetRename, self.rename_preset, Some(Popup.dialog()), Some(renaming)),
+            StoreCommand.RENAME: StoreCommand.RENAME.command(stem, PresetRename, self.rename_preset, Popup.dialog(), renaming),
         })
 
-    def apply_preset(self, call: Call[PresetChoice]) -> Outcome[Answer]:
+    def apply_preset(self, call: Call[PresetChoice]) -> Outcome[OperatorResult]:
         """Applies the preset."""
-        return self.preset.loaded(call.identity, call.properties.stem).bind(partial(self.applied, call.context))
+        return self.preset.loaded(call.addon, call.properties.stem).bind(partial(self.applied, call.context))
 
-    def step_preset(self, call: Call[Offset]) -> Outcome[Answer]:
+    def step_preset(self, call: Call[Offset]) -> Outcome[OperatorResult]:
         """Applies the preset the offset places from the first one the current values match."""
         step = call.properties.offset
-        values = tuple(value for _, value, _ in self.refresh(call.identity))
+        values = tuple(value for _, value, _ in self.refresh(call.addon))
 
-        def stepped(stored: tuple[T, ...], marks: tuple[bool, ...]) -> Outcome[Answer]:
+        def stepped(stored: tuple[T, ...], marks: tuple[bool, ...]) -> Outcome[OperatorResult]:
             return self.applied(call.context, stored[next(((index + step) % len(stored) for index, matched in enumerate(marks) if matched), 0 if step > 0 else -1)])
 
         return (
             combined(accumulated(values), self.matches(call.context, tuple(held for value in values for held in value.to_option().to_list()))).bind(stepped)
             if values
-            else Ok(Unchanged(reason="No presets"))
+            else Ok(Cancelled(reason="No presets"))
         )
 
-    def changed(self, identity: Identity, result: Outcome[Answer], /) -> Outcome[Answer]:
+    def changed(self, addon: Addon, result: Outcome[OperatorResult], /) -> Outcome[OperatorResult]:
         """Publishes edited entries after a write, including a partially completed batch."""
-        self.refresh(identity)
+        self.refresh(addon)
         return result
 
-    def save_preset(self, call: Call[PresetSave]) -> Outcome[Answer]:
+    def save_preset(self, call: Call[PresetSave]) -> Outcome[OperatorResult]:
         """Saves the current values as a preset, invalidating the cached catalog."""
-        name, identity = call.properties.name, call.identity
+        name, addon = call.properties.name, call.addon
 
-        match claimed(self.preset, identity, name).to_optional():
-            case (_, Path() as path) if self.preset.owned(identity, path):
+        match claimed(self.preset, addon, name).to_optional():
+            case (_, Path() as path) if self.preset.owned(addon, path):
                 written = self.current(call.context).bind(partial(self.preset.written, path))
-                return self.changed(identity, written.map(lambda _: Done(notes=(("INFO", reported("Replaced {}", path.stem)),))))
+                return self.changed(addon, written.map(lambda _: Finished(reports=(("INFO", reported("Replaced {}", path.stem)),))))
             case (_, _):
-                return Error(Fault.of(BlenderReason.TAKEN, name, member=self.preset.folder(identity)))
+                return Error(Fault.of(BlenderReason.TAKEN, name, member=self.preset.folder(addon)))
             case None:
-                saved = self.current(call.context).bind(partial(self.preset.saved, identity, name))
-                return self.changed(identity, saved.map(lambda path: Done(notes=(("INFO", reported("Added {}", path.stem)),))))
+                saved = self.current(call.context).bind(partial(self.preset.saved, addon, name))
+                return self.changed(addon, saved.map(lambda path: Finished(reports=(("INFO", reported("Added {}", path.stem)),))))
 
-    def delete_preset(self, call: Call[PresetChoice]) -> Outcome[Answer]:
+    def delete_preset(self, call: Call[PresetChoice]) -> Outcome[OperatorResult]:
         """Deletes the preset file and invalidates the cached catalog."""
-        return self.changed(call.identity, user_preset(self.preset, call.identity, call.properties.stem).bind(remove_file).map(lambda _: Done()))
+        return self.changed(call.addon, user_preset(self.preset, call.addon, call.properties.stem).bind(remove_file).map(lambda _: Finished()))
 
-    def import_presets(self, call: Call[Empty]) -> Outcome[Answer]:
+    def import_presets(self, call: Call) -> Outcome[OperatorResult]:
         """Copies files into saved presets and invalidates the cached catalog."""
-        imported = accumulated(self.preset.imported(call.identity, path) for path in call.paths)
-        return self.changed(call.identity, imported.map(lambda paths: Done(notes=tuple(("INFO", reported("Added {}", path.stem)) for path in paths))))
+        imported = accumulated(self.preset.imported(call.addon, path) for path in call.paths)
+        return self.changed(call.addon, imported.map(lambda paths: Finished(reports=tuple(("INFO", reported("Added {}", path.stem)) for path in paths))))
 
-    def export_preset(self, call: Call[PresetChoice]) -> Outcome[Answer]:
+    def export_preset(self, call: Call[PresetChoice]) -> Outcome[OperatorResult]:
         """Writes the preset to files."""
-        return accumulated(self.preset.found(call.identity, call.properties.stem).bind(lambda stored: self.preset.exported(stored, path)) for path in call.paths).map(Done.wrote)
+        return accumulated(self.preset.found(call.addon, call.properties.stem).bind(lambda stored: self.preset.exported(stored, path)) for path in call.paths).map(Finished.wrote)
 
-    def replace_preset(self, call: Call[PresetChoice]) -> Outcome[Answer]:
+    def replace_preset(self, call: Call[PresetChoice]) -> Outcome[OperatorResult]:
         """Replaces the saved preset with the current values and invalidates the cached catalog."""
-        return self.changed(call.identity, combined(user_preset(self.preset, call.identity, call.properties.stem), self.current(call.context)).bind(self.preset.written).map(lambda _: Done()))
+        return self.changed(call.addon, combined(user_preset(self.preset, call.addon, call.properties.stem), self.current(call.context)).bind(self.preset.written).map(lambda _: Finished()))
 
-    def rename_preset(self, call: Call[PresetRename]) -> Outcome[Answer]:
+    def rename_preset(self, call: Call[PresetRename]) -> Outcome[OperatorResult]:
         """Renames the saved preset file and invalidates the cached catalog."""
-        identity, name, stem = call.identity, call.properties.name, call.properties.stem
+        addon, name, stem = call.addon, call.properties.name, call.properties.stem
         free = Ok(name).filter_with(
-            lambda held: claimed(self.preset, identity, held).filter(lambda pair: pair[0] != stem).is_none(), partial(Fault.of, BlenderReason.TAKEN, name, member=self.preset.folder(identity))
+            lambda held: claimed(self.preset, addon, held).filter(lambda pair: pair[0] != stem).is_none(), partial(Fault.of, BlenderReason.TAKEN, name, member=self.preset.folder(addon))
         )
 
-        return self.changed(identity, combined(user_preset(self.preset, identity, stem), free).bind(self.preset.renamed).map(lambda _: Done()))
+        return self.changed(addon, combined(user_preset(self.preset, addon, stem), free).bind(self.preset.renamed).map(lambda _: Finished()))
 
     # --- [DRAWING]
 
-    def drawn(self, identity: Identity, /) -> Outcome[RowDraw]:
+    def drawn(self, addon: Addon, /) -> Outcome[RowDraw]:
         """Realizes footer buttons."""
         commands = self.commands
         footer = (*steps(commands[StoreCommand.STEP], -1, {"text": ""}), *(OperatorButton(target=commands[command], keywords={"text": ""}) for command in (StoreCommand.SAVE, StoreCommand.IMPORT)))
-        return realized(footer, identity).map(lambda buttons: partial(self.shown, identity, buttons))
+        return realized(footer, addon).map(lambda buttons: partial(self.shown, addon, buttons))
 
-    def shown(self, identity: Identity, footer: RowDraw, layout: bpy.types.UILayout, holder: BpyStruct, context: bpy.types.Context) -> None:
+    def shown(self, addon: Addon, footer: RowDraw, layout: bpy.types.UILayout, holder: BpyStruct, context: bpy.types.Context) -> None:
         """Draws one apply button per cached preset without touching the filesystem during `draw()`."""
         commands = self.commands
-        catalog = self.catalog(identity)
+        catalog = self.catalog(addon)
         valid = tuple((entry[0], held) for entry, value, _ in catalog for held in value.to_option().to_list())
-        matched = identity.telemetry.settled(self.matches(context, tuple(value for _, value in valid))).map(lambda marks: dict(zip((stem for stem, _ in valid), marks))).default_value({})
+        matched = addon.log.to_option(self.matches(context, tuple(value for _, value in valid))).map(lambda marks: dict(zip((stem for stem, _ in valid), marks))).default_value({})
 
         def drawn_preset(entry: tuple[EnumItem, Outcome[T], bool]) -> None:
             (stem, name, _, _, _), value, user = entry
             line, chosen = layout.row(align=True), {"stem": stem}
-            match identity.telemetry.settled(value):
+            match addon.log.to_option(value):
                 case Some():
                     caption: Keywords = {"text": name, "translate": False, "icon": "CHECKMARK" if matched.get(stem, False) else "BLANK1"}
-                    identity.telemetry.faulted(operator_button(line, identity, Placement(commands[StoreCommand.APPLY], chosen), caption))
+                    addon.log.faults(operator_button(line, addon, OperatorCall(commands[StoreCommand.APPLY], chosen), caption))
                 case _:
                     line.label(text=name, translate=False, icon="ERROR")
             files = (StoreCommand.REPLACE, StoreCommand.RENAME, StoreCommand.EXPORT, StoreCommand.DELETE) if user else (StoreCommand.EXPORT,)
-            seq.iter(lambda command: identity.telemetry.faulted(operator_button(line, identity, Placement(commands[command], chosen), {"text": "", "icon": command.icon})))(files)
+            seq.iter(lambda command: addon.log.faults(operator_button(line, addon, OperatorCall(commands[command], chosen), {"text": "", "icon": command.icon})))(files)
 
         seq.iter(drawn_preset)(catalog)
         layout.separator()
@@ -283,13 +280,13 @@ class Listing[T: msgspec.Struct](ConditionalRow, frozen=True, kw_only=True, dict
 
     # --- [REGISTRATION]
 
-    def catalog_acquisitions(self, identity: Identity, /) -> Acquisitions:
+    def catalog_acquisitions(self, addon: Addon, /) -> Declarations:
         """Opens preset paths and prepares the decoded catalog for each presentation."""
-        return (PresetPath(), CATALOGS, (Tier.REGISTRIES, self.catalog_scope(identity)))
+        return (PresetPath(), CATALOGS, self.catalog_scope(addon))
 
-    def acquisitions(self, identity: Identity, /) -> Acquisitions:
+    def declarations(self, addon: Addon, /) -> Declarations:
         """Acquires the catalog scope and native preset commands."""
-        return (*self.catalog_acquisitions(identity), *self.commands.values())
+        return (*self.catalog_acquisitions(addon), *self.commands.values())
 
 
 class Captured(msgspec.Struct, frozen=True, kw_only=True):
@@ -318,17 +315,17 @@ class Captured(msgspec.Struct, frozen=True, kw_only=True):
         """Tests whether each stored preset matches the context owner using direct `Descriptor.read` + `Descriptor.equal` (zero `Snapshot.capture`)."""
         return context_member(context, self.scope.owner_type).bind(lambda owner: accumulated(snapshot_matches(owner, value) for value in stored))
 
-    def spread(self, context: bpy.types.Context, stored: Snapshot) -> Outcome[Answer]:
+    def spread(self, context: bpy.types.Context, stored: Snapshot) -> Outcome[OperatorResult]:
         """Applies a preset over every owner of the scope, an absent fault per member a preset holds and no owner takes."""
         owner = self.scope.owner_type.__name__
 
-        def finished(outcomes: tuple[WriteReport, ...]) -> Outcome[Answer]:
+        def finished(outcomes: tuple[WriteReport, ...]) -> Outcome[OperatorResult]:
             match outcomes:
                 case ():
-                    return Ok(Unchanged(reason=bpy.app.translations.pgettext_rpt("No {} in scope").format(owner)))
+                    return Ok(Cancelled(reason=bpy.app.translations.pgettext_rpt("No {} in scope").format(owner)))
                 case _:
                     absent = (WriteReport(outcome=Error(Fault.of(Reason.ABSENT, owner, member=rna(path)))) for path in dict.fromkeys(path for outcome in outcomes for path in outcome.skipped))
-                    return answered(WriteReport.join((*outcomes, *absent)), "Settings hold preset")
+                    return Finished.of(WriteReport.join((*outcomes, *absent)), unchanged="Settings hold preset")
 
         return self.scope.owners(context).map(lambda owners: tuple(map(stored.apply, owners))).bind(finished)
 
@@ -389,33 +386,33 @@ def reported(template: str, stem: str, translate: Callable[[str], str] = bpy.app
     return translate(template).format(stem_label(stem))
 
 
-def steps(command: Command, back: int, keywords: Keywords = MappingProxyType({})) -> tuple[OperatorButton, ...]:
+def steps(command: OperatorType, back: int, keywords: Keywords = MappingProxyType({})) -> tuple[OperatorButton, ...]:
     """Step buttons over a command's signed offset, the one moving back first."""
-    return tuple(OperatorButton(target=Placement(command, {"offset": offset}), keywords=keywords, icon=Some("BACK" if offset == back else "FORWARD")) for offset in (back, -back))
+    return tuple(OperatorButton(target=OperatorCall(command, {"offset": offset}), keywords=keywords, icon=Some("BACK" if offset == back else "FORWARD")) for offset in (back, -back))
 
 
-def asked(template: str, _context: bpy.types.Context, properties: PresetChoice, /) -> Outcome[str]:
+def asked(template: str, call: Call[PresetChoice], /) -> Outcome[str]:
     """Confirmation text of a translated template over the preset's typed name."""
-    return Ok(reported(template, properties.stem, bpy.app.translations.pgettext_iface))
+    return Ok(reported(template, call.properties.stem, bpy.app.translations.pgettext_iface))
 
 
-def claimed[T: msgspec.Struct](preset: Preset[T], identity: Identity, name: str) -> Option[tuple[str, T | Path]]:
+def claimed[T: msgspec.Struct](preset: Preset[T], addon: Addon, name: str) -> Option[tuple[str, T | Path]]:
     """Returns the listed preset whose file name the name takes, compared case-folded."""
     normalized = Preset.stem_of(name).casefold()
-    return option.of_optional(next((pair for pair in preset.listed(identity).items() if pair[0].casefold() == normalized), None))
+    return option.of_optional(next((pair for pair in preset.listed(addon).items() if pair[0].casefold() == normalized), None))
 
 
-def user_preset[T: msgspec.Struct](preset: Preset[T], identity: Identity, stem: str) -> Outcome[Path]:
+def user_preset[T: msgspec.Struct](preset: Preset[T], addon: Addon, stem: str) -> Outcome[Path]:
     """Returns the user file of a stem, absent fault for a stock preset."""
-    return preset.found(identity, stem).bind(
-        lambda stored: option.of_optional(try_downcast(Path, stored)).filter(partial(preset.owned, identity)).to_result_with(partial(Fault.of, Reason.ABSENT, preset.folder(identity), member=stem))
+    return preset.found(addon, stem).bind(
+        lambda stored: option.of_optional(try_downcast(Path, stored)).filter(partial(preset.owned, addon)).to_result_with(partial(Fault.of, Reason.ABSENT, preset.folder(addon), member=stem))
     )
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 CATALOGS: Final = Resource[dict[tuple[Identifier, object], CatalogState[msgspec.Struct]]](
-    made=lambda _: nullcontext({}), renewed=Some(lambda held: {key: (kind, read, read()) for key, (kind, read, _) in held.items()})
+    made=lambda _: nullcontext({}), renewed=lambda held: {key: (kind, read, read()) for key, (kind, read, _) in held.items()}
 )
 
 # --- [EXPORTS] --------------------------------------------------------------------------

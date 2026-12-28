@@ -10,8 +10,7 @@ from expression import Ok, Option
 import msgspec
 import OpenImageIO
 import PyOpenColorIO
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.operations.blending import Blend
 from rasm.datablocks.rna.values import Value
@@ -56,7 +55,7 @@ class ResultOverBase(msgspec.Struct, frozen=True, kw_only=True):
 class Stage(msgspec.Struct, frozen=True, kw_only=True):
     """Captured scene-linear image, camera geometry and evaluated entry inputs for one view of a preparation."""
 
-    identity: Identity
+    addon: Addon
     values: Mapping[Identifier, Value]
     config: PyOpenColorIO.Config
     image: OpenImageIO.ImageBuf

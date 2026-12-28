@@ -5,8 +5,7 @@ from contextlib import ExitStack
 
 import bpy
 from expression import NOTHING, Ok, Option
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.datablocks.rna.conditions import Equals
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.snapshots.records import Snapshot
@@ -23,24 +22,24 @@ def camera_type(*accepted: str) -> Equals:
     return Equals(descriptor=Descriptor(root=bpy.types.Scene, owner=("camera", "data"), prop=bpy.types.Camera.bl_rna.properties["type"]), accepted=accepted)
 
 
-def required(values: Snapshot, scene: bpy.types.Scene, identity: Identity, *, scope: Option[ExitStack] = NOTHING) -> Outcome[None]:
+def required(values: Snapshot, scene: bpy.types.Scene, addon: Addon, *, scope: Option[ExitStack] = NOTHING) -> Outcome[None]:
     """Applies requirements to render cameras, recording earliest prior and final values."""
-    return render_cameras(scene).bind(lambda cameras: _recovered(cameras, identity, scope, values)) if values.tree.rows else Ok(None)
+    return render_cameras(scene).bind(lambda cameras: _recovered(cameras, addon, scope, values)) if values.tree.rows else Ok(None)
 
 
-def released(identity: Identity, *, scope: Option[ExitStack] = NOTHING) -> Outcome[None]:
+def released(addon: Addon, *, scope: Option[ExitStack] = NOTHING) -> Outcome[None]:
     """Restores prior camera values unless later edits changed them."""
-    return _recovered(bpy.data.cameras, identity, scope)
+    return _recovered(bpy.data.cameras, addon, scope)
 
 
-def _recovered(cameras: Iterable[bpy.types.Camera], identity: Identity, scope: Option[ExitStack], values: Snapshot | None = None) -> Outcome[None]:
-    recovery = Recovery.before_after(identity.manifest.id, "camera_prior")
+def _recovered(cameras: Iterable[bpy.types.Camera], addon: Addon, scope: Option[ExitStack], values: Snapshot | None = None) -> Outcome[None]:
+    recovery = Recovery.before_after(addon.manifest.id, "camera_prior")
     with ExitStack() as rollback:
         changes = (
             (
-                recovery.reverted(camera, scope=rollback, report=identity.telemetry.faulted)
+                recovery.reverted(camera, scope=rollback, report=addon.log.faults)
                 if values is None
-                else recovery.recorded(camera, ((camera, values),), lambda ends: ends, scope=rollback, report=identity.telemetry.faulted)
+                else recovery.recorded(camera, ((camera, values),), lambda ends: ends, scope=rollback, report=addon.log.faults)
             ).map(lambda _: None)
             for camera in cameras
         )

@@ -7,8 +7,7 @@ from typing import Final, overload
 import bpy
 from expression import Option, Some
 from expression.extra.result import catch
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.addons.registration.declarations import Declaration
 from rasm.addons.settings.attachments import Attachment
 from rasm.datablocks.rna.descriptors import Descriptor
@@ -18,7 +17,7 @@ from rasm.records.faults import combined, Outcome
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type OwnerLookup = Callable[[Identity, bpy.types.Context], Option[BpyStruct]]
+type OwnerLookup = Callable[[Addon, bpy.types.Context], Option[BpyStruct]]
 type Place = tuple[RnaOwner, str]
 type Finder = Callable[[bpy.types.Context, BpyStruct], Option[tuple[Descriptor, RnaOwner]]]
 
@@ -28,12 +27,12 @@ class ResolvedPath[P: bpy.types.Property = bpy.types.Property]:
     """Property definition a data path leads to for one extension."""
 
     descriptor: Descriptor[P]
-    identity: Identity
+    addon: Addon
     owner: OwnerLookup | None
 
     def at(self, context: bpy.types.Context, data: BpyStruct) -> Option[Place]:
         """Returns the live struct holding the property and the property's name."""
-        found = self.descriptor.owner_of(context, Some(data)) if self.owner is None else self.owner(self.identity, context).bind(self.descriptor.owner_of)
+        found = self.descriptor.owner_of(context, Some(data)) if self.owner is None else self.owner(self.addon, context).bind(self.descriptor.owner_of)
         return found.map(lambda held: (held, self.descriptor.prop.identifier))
 
 
@@ -57,38 +56,38 @@ class DataPath:
         return (self.root,) if isinstance(self.root, Attachment) else ()
 
     @overload
-    def resolved(self, identity: Identity, /) -> Outcome[ResolvedPath]: ...
+    def resolved(self, addon: Addon, /) -> Outcome[ResolvedPath]: ...
     @overload
-    def resolved[P: bpy.types.Property](self, identity: Identity, kind: type[P], /) -> Outcome[ResolvedPath[P]]: ...
-    def resolved(self, identity: Identity, kind: type[bpy.types.Property] = bpy.types.Property, /) -> Outcome[ResolvedPath]:
+    def resolved[P: bpy.types.Property](self, addon: Addon, kind: type[P], /) -> Outcome[ResolvedPath[P]]: ...
+    def resolved(self, addon: Addon, kind: type[bpy.types.Property] = bpy.types.Property, /) -> Outcome[ResolvedPath]:
         """Reads the definition from the root type, refusing a property of another kind."""
-        return self._rooted(identity).bind(lambda found: Descriptor.resolve(*found, kind)).map(lambda descriptor: ResolvedPath(descriptor, identity, self.owner))
+        return self._rooted(addon).bind(lambda found: Descriptor.resolve(*found, kind)).map(lambda descriptor: ResolvedPath(descriptor, addon, self.owner))
 
-    def finder(self, identity: Identity, /) -> Outcome[Finder]:
+    def finder(self, addon: Addon, /) -> Outcome[Finder]:
         """Returns the lookup of the definition and its live owner each redraw, logging a refusal.
 
         A definition the root type lacks is read from the root `owner` finds.
         """
-        owner, resolved = self.owner, self.resolved(identity)
+        owner, resolved = self.owner, self.resolved(addon)
 
         def fixed(found: ResolvedPath) -> Finder:
             return lambda context, data: found.at(context, data).map(lambda place: (found.descriptor, place[0]))
 
         def live(lookup: OwnerLookup, steps: RnaPath) -> Finder:
             def located(root: BpyStruct) -> Option[tuple[Descriptor, RnaOwner]]:
-                return identity.telemetry.settled(Descriptor.located(root, steps)).bind(lambda pair: pair[1].owner_of(root).map(lambda held: (pair[1], held)))
+                return addon.log.to_option(Descriptor.located(root, steps)).bind(lambda pair: pair[1].owner_of(root).map(lambda held: (pair[1], held)))
 
-            return lambda context, _data: lookup(identity, context).bind(located)
+            return lambda context, _data: lookup(addon, context).bind(located)
 
         if owner is None or resolved.is_ok():
             return resolved.map(fixed)
-        return self._rooted(identity).map(lambda found: live(owner, found[1]))
+        return self._rooted(addon).map(lambda found: live(owner, found[1]))
 
-    def _rooted(self, identity: Identity, /) -> Outcome[tuple[type[BpyStruct], RnaPath]]:
+    def _rooted(self, addon: Addon, /) -> Outcome[tuple[type[BpyStruct], RnaPath]]:
         steps = parsed_path(self.path)
         match self.root:
             case Attachment() as attachment:
-                return combined(attachment.bound(identity), steps).map(lambda attached, inner: (attached.owner, (attached.name, *inner)))
+                return combined(attachment.bound(addon), steps).map(lambda attached, inner: (attached.owner, (attached.name, *inner)))
             case root:
                 return steps.map(lambda inner: (root, inner))
 

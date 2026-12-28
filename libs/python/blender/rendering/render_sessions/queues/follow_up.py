@@ -11,9 +11,8 @@ from expression import Error, Ok, option, Some
 import msgspec
 import numpy
 from numpy.typing import NDArray
-
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.declarations import Acquisitions
+from rasm.addons.addon import Addon
+from rasm.addons.registration.declarations import Declarations
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.presets import Preset
 from rasm.datablocks.snapshots.records import Snapshot
@@ -32,7 +31,7 @@ from rasm.scene_editing.cameras.views import view_cameras
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Temporal = Callable[[Identity, bpy.types.Scene, TemporalFrame, TemporalFrame | None, TemporalFrame | None], Outcome[NDArray[numpy.float32]]]
+type Temporal = Callable[[Addon, bpy.types.Scene, TemporalFrame, TemporalFrame | None, TemporalFrame | None], Outcome[NDArray[numpy.float32]]]
 
 
 class FollowUpSettings(bpy.types.PropertyGroup):
@@ -58,11 +57,11 @@ class FollowUp[G: FollowUpSettings](msgspec.Struct, frozen=True, kw_only=True, d
         """Scene settings and presets."""
         return Section(key=self.key, store=Some(Store(attachment=self.settings, presets=Some(Preset(key=self.key, decoder=msgspec.json.Decoder(Snapshot))))))
 
-    def blended_frame(self, identity: Identity, scene: bpy.types.Scene, center: TemporalFrame, previous: TemporalFrame | None, following: TemporalFrame | None) -> Outcome[NDArray[numpy.float32]]:
+    def blended_frame(self, addon: Addon, scene: bpy.types.Scene, center: TemporalFrame, previous: TemporalFrame | None, following: TemporalFrame | None) -> Outcome[NDArray[numpy.float32]]:
         """Reconstructs the current layer and view from the available neighbors."""
-        return self.settings.read(identity, scene).bind(lambda settings: self.blended(settings, center, previous, following))
+        return self.settings.read(addon, scene).bind(lambda settings: self.blended(settings, center, previous, following))
 
-    def planned(self, identity: Identity, plan: Plan) -> Outcome[Plan]:
+    def planned(self, addon: Addon, plan: Plan) -> Outcome[Plan]:
         """Declares producer and delivery scopes without writing authored scene data."""
         day = plan.moment.astimezone().date()
 
@@ -80,19 +79,19 @@ class FollowUp[G: FollowUpSettings](msgspec.Struct, frozen=True, kw_only=True, d
                 return (
                     temporal_layers(scene, scope, frames)
                     .bind(lambda layers: simulation_caches(scene, layers, frames))
-                    .bind(lambda _: ScenePaths().bound(identity))
+                    .bind(lambda _: ScenePaths().bound(addon))
                     .bind(lambda pathed: pathed.path(scene, day))
                     .filter_with(lambda path: NumberKey.VERSION in path.name.keys, lambda _: Fault.of(Reason.ABSENT, scene, member="version field in temporal output template"))
                     .map(split)
                 )
 
-            return self.settings.read(identity, scene).bind(enabled)
+            return self.settings.read(addon, scene).bind(enabled)
 
         return accumulated(scene_of(scope.scene).bind(partial(scoped, index, scope)) for index, scope in enumerate(plan.scopes)).map(
             lambda groups: copy.replace(plan, scopes=(*(group[0] for group in groups), *chain.from_iterable(group[1:] for group in groups)))
         )
 
-    def acquisitions(self, _identity: Identity) -> Acquisitions:
+    def declarations(self, _addon: Addon) -> Declarations:
         """Acquires the scene settings."""
         return (self.settings,)
 

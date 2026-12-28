@@ -13,10 +13,8 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.image_data.color.views import viewed
-
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.resources import Resource
+from rasm.addons.addon import Addon
+from rasm.addons.lifecycle.resources import Resource
 from rasm.compositing.effects.catalog import EffectCatalog
 from rasm.compositing.effects.entries import Enabled
 from rasm.compositing.effects.inputs import captured, restored, snapshot, valued
@@ -30,6 +28,7 @@ from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.editors.drawing.overlays import RedrawSignal
 from rasm.editors.previews import PreviewKey
+from rasm.image_data.color.views import viewed
 from rasm.nodes.graphs.topology import Graph
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.geometry.frames import Raster, Rectangle
@@ -90,7 +89,7 @@ class TileRenderer(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=Fals
     closing: Option[CompositorEffect] = NOTHING
     isolated: bool = False
     preview: PreviewScene = PreviewScene()
-    stacks: Option[Callable[[Identity], Outcome[LayerStackService]]] = NOTHING
+    stacks: Option[Callable[[Addon], Outcome[LayerStackService]]] = NOTHING
 
     @cached_property
     def changed(self) -> RedrawSignal:
@@ -100,28 +99,28 @@ class TileRenderer(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=Fals
     @cached_property
     def states(self) -> Resource[defaultdict[IdReference[bpy.types.Scene], TileState]]:
         """Scene requests, bounded LRU tile caches, and proxies for this effect collection."""
-        return Resource[defaultdict[IdReference[bpy.types.Scene], TileState]](made=lambda _identity: nullcontext(defaultdict(TileState)), renewed=Some(lambda _held: defaultdict(TileState)))
+        return Resource[defaultdict[IdReference[bpy.types.Scene], TileState]](made=lambda _addon: nullcontext(defaultdict(TileState)), renewed=lambda _held: defaultdict(TileState))
 
     # --- [PLANNING]
 
-    def closes(self, identity: Identity, item: RoutedEntry) -> bool:
+    def closes(self, addon: Addon, item: RoutedEntry) -> bool:
         """Whether the closing effect owns a routed entry."""
-        return self.closing.map(lambda closing: self.rows.row(identity, item.entry).filter(lambda row: row == closing).is_some()).default_value(value=False)
+        return self.closing.map(lambda closing: self.rows.row(addon, item.entry).filter(lambda row: row == closing).is_some()).default_value(value=False)
 
-    def routed(self, identity: Identity, scene: bpy.types.Scene) -> tuple[RoutedEntry, ...]:
+    def routed(self, addon: Addon, scene: bpy.types.Scene) -> tuple[RoutedEntry, ...]:
         """Returns preview-enabled entries, the closing effect's alone while isolated."""
         held = RoutedEntry.of(scene, Enabled.PREVIEW)
-        return tuple(item for item in held if self.closes(identity, item)) if self.isolated else held
+        return tuple(item for item in held if self.closes(addon, item)) if self.isolated else held
 
-    def planned_tile(self, identity: Identity, scene: bpy.types.Scene, record: Tiled, routed: tuple[RoutedEntry, ...]) -> Outcome[TilePlan]:
+    def planned_tile(self, addon: Addon, scene: bpy.types.Scene, record: Tiled, routed: tuple[RoutedEntry, ...]) -> Outcome[TilePlan]:
         """Builds a tiled record's preview stack."""
 
         def opened(closing: CompositorEffect, entries: tuple[Valued[Entry], ...], kept: tuple[RoutedEntry, ...]) -> Outcome[tuple[Valued[Entry], ...]]:
-            if any(self.closes(identity, item) for item in kept) or any(type(entry.structure.record) is closing.record for entry in entries):
+            if any(self.closes(addon, item) for item in kept) or any(type(entry.structure.record) is closing.record for entry in entries):
                 return Ok(())
-            match next((item.entry for item in routed if self.closes(identity, item)), None):
+            match next((item.entry for item in routed if self.closes(addon, item)), None):
                 case bpy.types.SceneCompositorEffect() as live:
-                    return combined(closing.read(identity, live), captured(identity, live)).bind(lambda structure, values: Ok((Valued(structure, values=values),)))
+                    return combined(closing.read(addon, live), captured(addon, live)).bind(lambda structure, values: Ok((Valued(structure, values=values),)))
                 case None:
                     return closing.seeded(scene).map(lambda seed: (Valued(Entry(seed)),))
 
@@ -139,11 +138,11 @@ class TileRenderer(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=Fals
                         case RoutedEntry() as target:
                             return offered((), tuple(msgspec.structs.replace(item, values=values) if item is target else item for item in routed))
                         case _:
-                            return combined(row.read(identity, held), captured(identity, held)).bind(
+                            return combined(row.read(addon, held), captured(addon, held)).bind(
                                 lambda entry, current: offered((Valued(entry, values=snapshot({**valued(current), **valued(values)})),), routed)
                             )
 
-                return self.rows.found(identity, scene, name).bind(lambda held: edited(held.entry, held.row))
+                return self.rows.found(addon, scene, name).bind(lambda held: edited(held.entry, held.row))
             case str(name):
                 match scene.compositor_effects.find(name):
                     case -1:
@@ -153,10 +152,10 @@ class TileRenderer(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=Fals
                         return offered((), tuple(item for item in routed if item.entry in through))
             case Valued(structure=Entry() as entry):
                 chosen = self.rows.offering(type(entry.record)).to_option()
-                replaced = next((item for own in chosen.to_list() for item in routed for row in self.rows.row(identity, item.entry).to_list() if row == own or self.rows.rivals(own, row)), None)
+                replaced = next((item for own in chosen.to_list() for item in routed for row in self.rows.row(addon, item.entry).to_list() if row == own or self.rows.rivals(own, row)), None)
                 return offered((Valued(entry, record.values, record.prefix, record.enables),), tuple(item for item in routed if item is not replaced))
             case Valued(structure=LayerStack() as stack):
-                return offered((), tuple(item for item in routed if stacked_by(identity, item.entry.node_group).is_none()), Valued(stack, record.values, record.prefix, record.enables))
+                return offered((), tuple(item for item in routed if stacked_by(addon, item.entry.node_group).is_none()), Valued(stack, record.values, record.prefix, record.enables))
             case Valued(structure=structure):
                 return Error(Fault.of(Reason.OUTSIDE, record, type(structure), member=LayerStack))
             case entries:
@@ -164,20 +163,18 @@ class TileRenderer(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=Fals
 
     # --- [RENDERING]
 
-    def rendered(
-        self, identity: Identity, record: Tiled, side: int, scene: bpy.types.Scene, *, scale: EffectScale = EffectScale.BROAD, crop: Option[Rectangle] = NOTHING
-    ) -> Outcome[NDArray[numpy.float32]]:
+    def rendered(self, addon: Addon, record: Tiled, side: int, scene: bpy.types.Scene, *, scale: EffectScale = EffectScale.BROAD, crop: Option[Rectangle] = NOTHING) -> Outcome[NDArray[numpy.float32]]:
         """Renders a tiled record over the render proxy fitted (`BROAD`) or cropped 1:1 (`FINE`), or over the preview surface without a proxy."""
         lighting = PreviewLighting()
         config = PyOpenColorIO.GetCurrentConfig()
         view = viewed(scene)
         return combined(
-            self.planned_tile(identity, scene, record, self.routed(identity, scene)),
+            self.planned_tile(addon, scene, record, self.routed(addon, scene)),
             lighting.prepared(),
-            prepare_proxy(config, self.states[identity][IdReference.of(scene)].proxy, side, scale=scale, crop=crop),
-        ).bind(lambda plan, prepared, proxy: self.render_plan(identity, plan, side, scene, proxy, lighting, prepared[0]).bind(lambda read: self.displayed(config, view, read)))
+            prepare_proxy(config, self.states[addon][IdReference.of(scene)].proxy, side, scale=scale, crop=crop),
+        ).bind(lambda plan, prepared, proxy: self.render_plan(addon, plan, side, scene, proxy, lighting, prepared[0]).bind(lambda read: self.displayed(config, view, read)))
 
-    def render_plan(self, identity: Identity, plan: TilePlan, side: int, scene: bpy.types.Scene, plane: Option[Proxy], lighting: PreviewLighting, world: Graph) -> Outcome[Readback]:
+    def render_plan(self, addon: Addon, plan: TilePlan, side: int, scene: bpy.types.Scene, plane: Option[Proxy], lighting: PreviewLighting, world: Graph) -> Outcome[Readback]:
         """Stages and renders a `TilePlan` through `self.preview`."""
         staging = Staging(
             source=scene,
@@ -190,26 +187,24 @@ class TileRenderer(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=Fals
             rasters=plane.map(lambda held: (held.data, held.camera)),
             time=plane.map(lambda held: held.time).to_optional(),
         )
-        return self.preview.rendered(identity, staging)
+        return self.preview.rendered(addon, staging)
 
     def displayed(self, config: PyOpenColorIO.Config, view: DisplayView, read: Readback) -> Outcome[NDArray[numpy.float32]]:
         """Forms readback into display space when no closing effect handles display formation."""
         return Ok(read.plane) if self.closing.is_some() else read.formed(view, config).map(lambda shown: shown.plane)
 
-    def place_plan(
-        self, plan: TilePlan, scope: ExitStack, identity: Identity, source: bpy.types.Scene, target: bpy.types.Scene, rasters: Option[tuple[Raster, Raster]], *, has_input: bool
-    ) -> Outcome[None]:
+    def place_plan(self, plan: TilePlan, scope: ExitStack, addon: Addon, source: bpy.types.Scene, target: bpy.types.Scene, rasters: Option[tuple[Raster, Raster]], *, has_input: bool) -> Outcome[None]:
         """Places effects and the optional layer stack in the caller's preview lifetime."""
 
         def placed(held: bpy.types.SceneCompositorEffect, entry: Valued[Entry]) -> Outcome[None]:
-            scope.callback(lambda name: identity.telemetry.faulted(self.rows.removed(identity, target, name)), held.name)
-            return Enabled.applied(held, frozenset(Enabled)).bind(lambda _: entry.rebased("").map(lambda values: restored(identity, held, values).map(lambda _: None)).default_value(Ok(None)))
+            scope.callback(lambda name: addon.log.faults(self.rows.removed(addon, target, name)), held.name)
+            return Enabled.applied(held, frozenset(Enabled)).bind(lambda _: entry.rebased("").map(lambda values: restored(addon, held, values).map(lambda _: None)).default_value(Ok(None)))
 
         def stacked(stack: Valued[LayerStack]) -> Outcome[None]:
             return (
                 self.stacks
                 .to_result_with(lambda: Fault.of(Reason.ABSENT, self, member="layer stack service"))
-                .bind(lambda bind: bind(identity))
+                .bind(lambda bind: bind(addon))
                 .bind(lambda service: preview_stack(service, scope, source, target, stack, rasters, lead=has_input))
             )
 
@@ -218,9 +213,7 @@ class TileRenderer(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=Fals
             .of_optional(plan.stack)
             .map(stacked)
             .default_value(Ok(None))
-            .bind(
-                lambda _: accumulated(self.rows.placed(identity, target, row, entry.structure, rasters=rasters).bind(partial(placed, entry=entry)) for row, entry in plan.offered).map(lambda _: None)
-            )
+            .bind(lambda _: accumulated(self.rows.placed(addon, target, row, entry.structure, rasters=rasters).bind(partial(placed, entry=entry)) for row, entry in plan.offered).map(lambda _: None))
         )
 
 

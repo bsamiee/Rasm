@@ -1,4 +1,4 @@
-"""Extension identity, generated host names, add-on preferences, and native manifest reads."""
+"""The enabled add-on: its manifest, folders, log, main-loop work and the names Blender registers for it."""
 
 from base64 import b32encode
 from collections.abc import Mapping
@@ -15,10 +15,9 @@ import bpy
 from expression import Error, Ok, Option
 from expression.extra.result import catch
 import msgspec
-
+from rasm.addons.lifecycle.logs import Log
 from rasm.addons.lifecycle.scheduler import Scheduler
-from rasm.addons.lifecycle.telemetry import Telemetry
-from rasm.addons.registration.acquisitions import EventListeners
+from rasm.addons.registration.lifetimes import EventListeners
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.ownership import property_identifier
 from rasm.datablocks.rna.structs import addon_preferences, BpyStruct
@@ -68,19 +67,19 @@ class Manifest(msgspec.Struct, frozen=True, kw_only=True):
         return {"Software": f"{self.name} {self.version}"}
 
 
-class Identity(msgspec.Struct, frozen=True, kw_only=True, eq=False):
-    """Enabled extension context holding manifest metadata, user folder, telemetry, and scheduler."""
+class Addon(msgspec.Struct, frozen=True, kw_only=True, eq=False):
+    """Enabled add-on every callback runs under, with its manifest, user folder, log and scheduler."""
 
     package: str
     manifest: Manifest
     folder: Path
-    telemetry: Telemetry
+    log: Log
     scheduler: Scheduler
     listeners: EventListeners = msgspec.field(default_factory=EventListeners)
 
     @classmethod
-    def read(cls, package: str, /) -> Outcome["Identity"]:
-        """Read the extension manifest and prepare its per-user directory."""
+    def read(cls, package: str, /, *, log: type[Log] = Log) -> Outcome["Addon"]:
+        """Read the extension manifest and prepare its user folder, leaving the log and scheduler closed."""
         try:
             manifest: Outcome[Manifest] = Ok(msgspec.toml.decode((files(package) / "blender_manifest.toml").read_bytes(), type=Manifest))
         except (ImportError, OSError, msgspec.DecodeError) as error:
@@ -92,20 +91,20 @@ class Identity(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             .map(Path)
         )
 
-        def built(held: Manifest, directory: Path) -> "Identity":
-            events = EventListeners()
-            telemetry = Telemetry(package, directory, extension=held.id, version=held.version, events=events)
-            return cls(package=package, manifest=held, folder=directory, telemetry=telemetry, scheduler=Scheduler(telemetry.logged, events=events), listeners=events)
+        def built(held: Manifest, directory: Path) -> "Addon":
+            listeners = EventListeners()
+            entries = log(package, directory, service=held.id, version=held.version, listeners=listeners)
+            return cls(package=package, manifest=held, folder=directory, log=entries, scheduler=Scheduler(entries.record, listeners=listeners), listeners=listeners)
 
         return combined(manifest, folder).map(built)
 
     @property
     def installed(self) -> Path:
-        """Loaded extension directory for Blender APIs that take filesystem paths."""
+        """Folder the extension is installed in."""
         return Path(getfile(sys.modules[self.package])).parent
 
     def name(self, base: type[BpyStruct], key: Identifier, /) -> str:
-        """Derive the registered class name for a Blender type."""
+        """Return the name Blender registers a class of this base under for a key."""
         match base:
             case bpy.types.RenderEngine:
                 scope, stem = self.manifest.id.upper(), key.upper()
@@ -118,18 +117,22 @@ class Identity(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                 return FORMS[base].format(ID=self.manifest.id.upper(), id=self.manifest.id.lower(), key=key, BASE=base.__name__)
 
     def identifier(self, key: Identifier, /) -> str:
-        """Qualify the key with the extension identity."""
+        """Return the property, record or command identifier for a key, opening with the extension's ID."""
         return property_identifier(self.manifest.id, key)
 
     def owns(self, identifier: str, /) -> bool:
-        """Whether an identifier takes the manifest prefix, a property, record, or command the extension declares."""
+        """Whether an identifier is a property, record or command the extension declares."""
         return identifier.startswith(self.manifest.prefix)
 
+    def owns_scene(self, scene: bpy.types.Scene, /) -> bool:
+        """Whether a scene is runtime data the extension made for its own work."""
+        return scene.is_runtime_data and self.manifest.id in scene
+
     def preferences[T: bpy.types.AddonPreferences](self, kind: type[T], /) -> Option[T]:
-        """Reads the extension's add-on preferences as kind (`bpy.types.AddonPreferences` for any), Nothing while disabled or holding another class."""
+        """Return the extension's preferences as a class, `bpy.types.AddonPreferences` for any, and Nothing while they are of another or none is registered."""
         return addon_preferences(bpy.context, self.package, kind).to_option()
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Identity", "Manifest"]
+__all__ = ["Addon", "Manifest"]

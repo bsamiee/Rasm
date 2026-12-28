@@ -8,10 +8,8 @@ from bl_ui.space_image import IMAGE_PT_image_properties
 from bl_ui.space_node import NODE_PT_active_node_generic
 import bpy
 from expression import option
-
-from rasm.addons.commands.calls import Call
-from rasm.addons.commands.operators import Empty, Operator
-from rasm.addons.commands.results import Answer, Done
+from rasm.addons.operators.operator import Call, Operator
+from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.compositing.effects.inputs import entered, path_key
 from rasm.compositing.effects.records import Entry
 from rasm.datablocks.rna.structs import context_member
@@ -33,17 +31,17 @@ VERTICAL: Final = Path("flip-vertical.svg")
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-@Operator.of(Empty)
-def apply_calibration(call: Call[Empty]) -> Outcome[Answer]:
+@Operator.of()
+def apply_calibration(call: Call) -> Outcome[OperatorResult]:
     """Write calibration into scene primaries."""
 
-    def calibrated(notes: Calibrated, scene: bpy.types.Scene) -> Outcome[Answer]:
+    def calibrated(notes: Calibrated, scene: bpy.types.Scene) -> Outcome[OperatorResult]:
         values = {path_key(REMAP): MIXER.item.name, **{path_key(socket): row for socket, row in zip(MIXER.inputs, notes.calibration.color_matrix, strict=True)}}
-        existing = option.of_optional(next(primaries.entries(call.identity, scene), None))
-        applied = existing.map(lambda entry: entered(call.identity, entry, values).map(lambda _: entry)).default_with(
-            lambda: effect_chain.rows.placed(call.identity, scene, primaries, Entry(Primaries()), values=values)
+        existing = option.of_optional(next(primaries.entries(call.addon, scene), None))
+        applied = existing.map(lambda entry: entered(call.addon, entry, values).map(lambda _: entry)).default_with(
+            lambda: effect_chain.rows.placed(call.addon, scene, primaries, Entry(Primaries()), values=values)
         )
-        return applied.map(lambda entry: Done(notes=(*calibration.conditioned(notes.fit), ("INFO", f"Calibrated {entry.name}"))))
+        return applied.map(lambda entry: Finished(reports=(*calibration.conditioned(notes.fit), ("INFO", f"Calibrated {entry.name}"))))
 
     return combined(calibration.fitting(call), context_member(call.context, bpy.types.Scene)).bind(calibrated)
 
@@ -51,7 +49,7 @@ def apply_calibration(call: Call[Empty]) -> Outcome[Answer]:
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 calibration: Final = ChartCalibration(charts=ChartEditing(horizontal=FLIP, vertical=VERTICAL), actions=(OperatorButton(target=apply_calibration),))
-rows: Final = (
+declarations: Final = (
     TurnedIcons(turns=MappingProxyType({VERTICAL: FLIP})),
     calibration,
     Panel(section=calibration.section(), at=Beside(IMAGE_PT_image_properties)),

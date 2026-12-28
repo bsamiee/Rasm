@@ -8,8 +8,7 @@ from typing import Annotated, Final
 import bpy
 from expression import Error, NOTHING, Ok, Option, Some
 import msgspec
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.addons.settings.attachments import Attached
 from rasm.addons.settings.presets import Preset
 from rasm.datablocks.ids.ownership import Ownership, Persistence
@@ -85,7 +84,7 @@ class Category(msgspec.Struct, frozen=True, kw_only=True):
 class Members(msgspec.Struct, frozen=True, kw_only=True):
     """Stores and resolved descriptors every set operation reads."""
 
-    identity: Identity
+    addon: Addon
     sets: Attached[Sets]
     scenes: Attached[SceneMembership]
     layers: Attached[Membership]
@@ -102,7 +101,7 @@ class Members(msgspec.Struct, frozen=True, kw_only=True):
         """Returns marked source of active scene, else active scene."""
 
         def sourced(scene: bpy.types.Scene) -> bpy.types.Scene:
-            match OWNERSHIP.tag(self.identity.manifest.id, scene).bind(lambda mark: mark.source).to_optional():
+            match OWNERSHIP.tag(self.addon.manifest.id, scene).bind(lambda mark: mark.source).to_optional():
                 case bpy.types.Scene() as source:
                     return source
                 case _:
@@ -112,7 +111,7 @@ class Members(msgspec.Struct, frozen=True, kw_only=True):
 
     def copies(self, context: bpy.types.Context) -> Outcome[tuple[bpy.types.Scene, ...]]:
         """Returns source, then its member scenes in data order."""
-        return self.source(context).map(lambda source: (source, *(copy for copy, _ in OWNERSHIP.blocks(self.identity.manifest.id, source=source))))
+        return self.source(context).map(lambda source: (source, *(copy for copy, _ in OWNERSHIP.blocks(self.addon.manifest.id, source=source))))
 
     def member_scenes(self, context: bpy.types.Context, *, form: Form | None = None) -> Outcome[tuple[bpy.types.Scene, ...]]:
         """Returns member scenes under copy form, else source scene."""

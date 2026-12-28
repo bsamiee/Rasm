@@ -6,8 +6,7 @@ from bl_ui.space_topbar import TOPBAR_MT_render
 import bpy
 from cycles.presets import AddPresetIntegrator, AddPresetPerformance, AddPresetSampling, AddPresetViewportSampling
 from expression import Some
-
-from rasm.addons.commands.placements import PopupKind, PopupTarget
+from rasm.addons.operators.calls import PopupTarget
 from rasm.editors.elements.menus import Append
 from rasm.editors.layout.buttons import Opens, OperatorButton
 from rasm.editors.layout.sections import Section
@@ -81,12 +80,9 @@ sets: Final = RenderSet(
 )
 batch: Final = QueueRun(sets=sets, render=effect_chain.render, planning=Some(temporal_denoise.planned), temporal=Some(temporal_denoise.blended_frame))
 sections: Final[tuple[Section, *tuple[Section, ...]]] = (batch.section, sets.section, Preflight().section, temporal_denoise.section)
-rows: Final = (
+declarations: Final = (
     sets,
     batch,
     temporal_denoise,
-    Append(
-        target=TOPBAR_MT_render,
-        rows=(Opens(target=PopupTarget(RenderSet.key, PopupKind.MENU)), OperatorButton(target=batch.dispatching), *(OperatorButton(target=command) for command in batch.controls)),
-    ),
+    Append(target=TOPBAR_MT_render, rows=(Opens(target=PopupTarget.menu(RenderSet.key)), OperatorButton(target=batch.dispatching), *(OperatorButton(target=command) for command in batch.controls))),
 )

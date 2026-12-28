@@ -11,9 +11,8 @@ from expression import NOTHING, Ok, Option, option, Some, try_downcast
 from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
-
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.resources import Resource
+from rasm.addons.addon import Addon
+from rasm.addons.lifecycle.resources import Resource
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.ownership import Ownership, OwnershipTag, Persistence
 from rasm.datablocks.operators import call_operator
@@ -124,9 +123,9 @@ def relocated(scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, in
     )
 
 
-def marked(identity: Identity, scene: bpy.types.Scene) -> Iterator[tuple[bpy.types.SceneCompositorEffect, OwnershipTag]]:
+def marked(addon: Addon, scene: bpy.types.Scene) -> Iterator[tuple[bpy.types.SceneCompositorEffect, OwnershipTag]]:
     """Returns the scene entries whose groups hold an extension ownership mark, with that mark, in stack order."""
-    return ((entry, mark) for entry in scene.compositor_effects for group in option.of_optional(entry.node_group).to_list() for mark in OwnershipTag.read(identity.manifest.id, group).to_list())
+    return ((entry, mark) for entry in scene.compositor_effects for group in option.of_optional(entry.node_group).to_list() for mark in OwnershipTag.read(addon.manifest.id, group).to_list())
 
 
 @contextmanager
@@ -145,9 +144,7 @@ def keeping_active(scene: bpy.types.Scene, /) -> Generator[None]:
 
 
 @contextmanager
-def capturing(
-    identity: Identity, scene: bpy.types.Scene, before: bpy.types.SceneCompositorEffect, output: tuple[Expr, ...], *, stop: bool = False
-) -> Generator[Outcome[bpy.types.SceneCompositorEffect]]:
+def capturing(addon: Addon, scene: bpy.types.Scene, before: bpy.types.SceneCompositorEffect, output: tuple[Expr, ...], *, stop: bool = False) -> Generator[Outcome[bpy.types.SceneCompositorEffect]]:
     """Places scoped pass-through outputs before an entry and restores enabled and active entries on exit."""
     entries = tuple(scene.compositor_effects)
     at = entries.index(before)
@@ -166,14 +163,14 @@ def capturing(
             .bind(lambda _: accumulated(Enabled.RENDER.descriptor.write(entry, value=False) for entry in suffix))
             .bind(lambda _: build_group("input_capture", interface, {COLOR_RESULT.key: group_input(COLOR_INPUT).keeping(*output)}, bpy.types.CompositorNodeTree))
             .map(lambda group: msgspec.structs.replace(group, single=False, saved=Persistence.RUNTIME))
-            .bind(lambda group: install_group(group, identity.manifest.id, of=Some(scene), scope=Some(scope)))
+            .bind(lambda group: install_group(group, addon.manifest.id, of=Some(scene), scope=Some(scope)))
             .bind(lambda tree: added_entry(scope, scene, tree, at=Some(at)))
         )
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-EXECUTING: Final = Resource[set[int]](made=lambda _identity: nullcontext(set()))
+EXECUTING: Final = Resource[set[int]](made=lambda _addon: nullcontext(set()))
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

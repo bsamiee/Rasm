@@ -11,8 +11,7 @@ from expression import NOTHING, Ok, Option, option, Some
 import mathutils
 import numpy
 from numpy.typing import NDArray
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.compositing.render_layers.pass_files import ROUTING
 from rasm.datablocks.errors import BlenderReason
 from rasm.rasters.files.buffers import Depth, unassociated
@@ -32,7 +31,7 @@ from rasm.render_sessions.delivery.exports import Layering
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def exported(scene: bpy.types.Scene, file: Written, identity: Identity) -> Outcome[None]:
+def exported(scene: bpy.types.Scene, file: Written, addon: Addon) -> Outcome[None]:
     """Writes one ID layer file per matte of a written multilayer file, one layer per matte name a scene block colors, refusing a path equal to source."""
 
     def painted(path: OutputPath, matte: Matte, layer: bpy.types.ViewLayer, entity: CryptomatteKind) -> Outcome[str]:
@@ -54,7 +53,7 @@ def exported(scene: bpy.types.Scene, file: Written, identity: Identity) -> Outco
                         tuple((Pass(layer=name, channels=("R", "G", "B", "A"), role=PassRole.COLOR),) for name in known),
                         Storage(depth=Depth.HALF, compression=Some(Deflate())),
                         (spec.width, spec.height),
-                        identity.manifest.stamp,
+                        addon.manifest.stamp,
                         lambda held: Ok(coverage(frozenset({held.layer}))[..., None] * numpy.asarray((*known[held.layer], 1.0), dtype=numpy.float32)),
                     )
                 )
@@ -67,15 +66,14 @@ def exported(scene: bpy.types.Scene, file: Written, identity: Identity) -> Outco
 
     return (
         combined(
-            ScenePaths().bound(identity).bind(lambda pathed: pathed.path(scene, today())),
-            Multilayer.read(Path(file.path)).bind(lambda frame: Matte.found(frame, header=next(iter(frame.parts.values())))),
+            ScenePaths().bound(addon).bind(lambda pathed: pathed.path(scene, today())), Multilayer.read(Path(file.path)).bind(lambda frame: Matte.found(frame, header=next(iter(frame.parts.values()))))
         )
         .bind(lambda bound, mattes: accumulated(matted(bound, matte) for matte in mattes))
         .map(lambda _: None)
     )
 
 
-def document(_identity: Identity, scene: bpy.types.Scene, frame: Multilayer, depth: Depth) -> Outcome[Document]:
+def document(_addon: Addon, scene: bpy.types.Scene, frame: Multilayer, depth: Depth) -> Outcome[Document]:
     """Builds the ID document of a written frame, one layer group per matte and one layer per matte name in its block's display color."""
     first = next(iter(frame.parts.values()))
     size = (first.height, first.width)

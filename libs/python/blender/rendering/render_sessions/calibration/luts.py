@@ -14,14 +14,11 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.image_data.color.views import viewed, working_space
-
-from rasm.addons.commands.calls import Call
-from rasm.addons.commands.file_browser import Save
-from rasm.addons.commands.operators import Operator
-from rasm.addons.commands.results import Done
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.declarations import Acquisitions
+from rasm.addons.addon import Addon
+from rasm.addons.operators.file_browser import SaveFile
+from rasm.addons.operators.operator import Call, Operator
+from rasm.addons.operators.results import Finished
+from rasm.addons.registration.declarations import Declarations
 from rasm.compositing.effects.registration import SceneEffects
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.ownership import Ownership, OwnershipTag, Persistence
@@ -34,6 +31,7 @@ from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import assigned
 from rasm.datablocks.snapshots.records import Snapshot
+from rasm.image_data.color.views import viewed, working_space
 from rasm.nodes.graphs.topology import member_paths
 from rasm.rasters.color.lattices import Lattice, LATTICE_SIZES, Shaper
 from rasm.rasters.color.processors import color_space, converted
@@ -110,24 +108,22 @@ class LutExport(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def strip_baking(self) -> Operator[Baking]:
         """Command baking the active strip's modifiers."""
-        return Operator(
-            form=Baking, run=self.bake_strip, condition=Some(Count(collection=self.modifiers) & ~JobRunning(kind="RENDER")), invoke=Some(Save[Baking](extensions=extension)), options=frozenset()
-        )
+        return Operator(form=Baking, run=self.bake_strip, condition=Count(collection=self.modifiers) & ~JobRunning(kind="RENDER"), invoke=SaveFile[Baking](extensions=extension), options=frozenset())
 
     @contextmanager
-    def staged(self, identity: Identity) -> Generator[Outcome[bpy.types.Scene]]:
+    def staged(self, addon: Addon) -> Generator[Outcome[bpy.types.Scene]]:
         """Owns a marked runtime scene, removed on exit on every path."""
-        built = self.lattices.acquire(identity.manifest.id, lambda: bpy_call("LUT Lattice", bpy.data.scenes.new, "LUT Lattice"))
+        built = self.lattices.acquire(addon.manifest.id, lambda: bpy_call("LUT Lattice", bpy.data.scenes.new, "LUT Lattice"))
         with ExitStack() as scope:
             match built:
                 case Ok(scene):
                     scope.callback(bpy.data.scenes.remove, scene)
-                    scope.enter_context(intermediate(identity, scene))
+                    scope.enter_context(intermediate(addon, scene))
                 case Error():
                     pass
             yield built
 
-    def sequenced(self, call: Call[Baking], active: bpy.types.Strip, space: str) -> Outcome[Done]:
+    def sequenced(self, call: Call[Baking], active: bpy.types.Strip, space: str) -> Outcome[Finished]:
         """Samples strip modifiers in one sequencer render over their native space."""
         config = PyOpenColorIO.GetCurrentConfig()
 
@@ -168,10 +164,10 @@ class LutExport(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 .bind(lambda look: converted(config, PyOpenColorIO.ColorSpaceTransform(src=look.colorspace, dst=space), look.pixels))
             )
 
-        with self.staged(call.identity) as built, TemporaryDirectory(dir=bpy.app.tempdir or None) as folder:
-            return built.bind(lambda scene: Baking.baked(call.properties, call.paths[0], partial(rendered, Path(folder), scene))).map(Done.wrote)
+        with self.staged(call.addon) as built, TemporaryDirectory(dir=bpy.app.tempdir or None) as folder:
+            return built.bind(lambda scene: Baking.baked(call.properties, call.paths[0], partial(rendered, Path(folder), scene))).map(Finished.wrote)
 
-    def bake_strip(self, call: Call[Baking]) -> Outcome[Done]:
+    def bake_strip(self, call: Call[Baking]) -> Outcome[Finished]:
         """Bake active strip modifiers in sequencer space."""
         match self.modifiers.owner_of(call.context).to_optional():
             case bpy.types.Strip(id_data=bpy.types.Scene(sequencer_colorspace_settings=bpy.types.ColorManagedSequencerColorspaceSettings(name=space))) as active:
@@ -179,7 +175,7 @@ class LutExport(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             case _:
                 return Error(Fault.of(Reason.ABSENT, self.modifiers.root, member=rna(self.modifiers.owner)))
 
-    def acquisitions(self, _identity: Identity) -> Acquisitions:
+    def declarations(self, _addon: Addon) -> Declarations:
         """Returns lattice ownership, read stamps, and the strip bake command."""
         return self.lattices, STAMPS, INTERMEDIATES, self.strip_baking
 
@@ -192,40 +188,40 @@ def extension(properties: Baking | Writing) -> tuple[str]:
     return (f".{FORMATS[properties.format].extension}",)
 
 
-def selected(rows: SceneEffects, identity: Identity, scene: bpy.types.Scene, kinds: Option[frozenset[Identifier]] = NOTHING) -> tuple[tuple[bpy.types.SceneCompositorEffect, ...], tuple[Fault, ...]]:
+def selected(rows: SceneEffects, addon: Addon, scene: bpy.types.Scene, kinds: Option[frozenset[Identifier]] = NOTHING) -> tuple[tuple[bpy.types.SceneCompositorEffect, ...], tuple[Fault, ...]]:
     """Returns render-enabled pointwise entries matching `kinds` (all non-pinned entries when unset) and faults of skipped entries."""
     pinned = frozenset(held.ownership.key for held in rows.pinned)
 
     def wanted(entry: bpy.types.SceneCompositorEffect) -> bool:
-        unpinned = option.of_optional(entry.node_group).bind(partial(OwnershipTag.read, identity.manifest.id)).filter(lambda mark: mark.key in pinned).is_none()
-        return unpinned and kinds.map(lambda held: rows.row(identity, entry).filter(lambda row: row.kind in held).is_some()).default_value(value=True)
+        unpinned = option.of_optional(entry.node_group).bind(partial(OwnershipTag.read, addon.manifest.id)).filter(lambda mark: mark.key in pinned).is_none()
+        return unpinned and kinds.map(lambda held: rows.row(addon, entry).filter(lambda row: row.kind in held).is_some()).default_value(value=True)
 
-    checked = tuple((entry, rows.pointwise(identity, entry)) for entry in scene.compositor_effects if entry.enable_for_render and wanted(entry))
+    checked = tuple((entry, rows.pointwise(addon, entry)) for entry in scene.compositor_effects if entry.enable_for_render and wanted(entry))
     return tuple(entry for entry, read_out in checked if read_out.is_ok()), tuple(fault for _, read_out in checked for fault in read_out.swap().default_value(()))
 
 
-def closing(rows: SceneEffects, identity: Identity, scene: bpy.types.Scene, entries: Iterable[bpy.types.SceneCompositorEffect], *, formation_kind: Identifier | None = None) -> Option[DisplayView]:
+def closing(rows: SceneEffects, addon: Addon, scene: bpy.types.Scene, entries: Iterable[bpy.types.SceneCompositorEffect], *, formation_kind: Identifier | None = None) -> Option[DisplayView]:
     """Returns the scene view closing `entries` when none already performs display formation."""
-    has_formation = formation_kind is not None and any(rows.row(identity, entry).filter(lambda row: row.kind == formation_kind).is_some() for entry in entries)
+    has_formation = formation_kind is not None and any(rows.row(addon, entry).filter(lambda row: row.kind == formation_kind).is_some() for entry in entries)
     return NOTHING if has_formation else Some(viewed(scene))
 
 
 def bake_chain_lut(
     rows: SceneEffects, call: Call[Baking], *, formation_kind: Identifier | None = None, kinds: Option[frozenset[Identifier]] = NOTHING, preview: PreviewScene | None = None
-) -> Outcome[Done]:
+) -> Outcome[Finished]:
     """Samples render-enabled pointwise compositor entries onto a tetrahedral lattice and writes the requested LUT file."""
     sampler = preview if preview is not None else PreviewScene()
 
-    def baked(scene: bpy.types.Scene) -> Outcome[Done]:
-        entries, left = selected(rows, call.identity, scene, kinds)
-        view = closing(rows, call.identity, scene, entries, formation_kind=formation_kind)
+    def baked(scene: bpy.types.Scene) -> Outcome[Finished]:
+        entries, left = selected(rows, call.addon, scene, kinds)
+        view = closing(rows, call.addon, scene, entries, formation_kind=formation_kind)
         config, working = PyOpenColorIO.GetCurrentConfig(), working_space()
 
         def form_values(values: NDArray[numpy.float32]) -> Outcome[NDArray[numpy.float32]]:
             return view.map(lambda held: held.form(config, values, working)).default_value(Ok(values))
 
-        return Baking.baked(call.properties, call.paths[0], lambda plane: sampler.sampled(call.identity, scene, entries, plane).bind(form_values)).map(
-            lambda paths: msgspec.structs.replace(Done.wrote(paths), skipped=left)
+        return Baking.baked(call.properties, call.paths[0], lambda plane: sampler.sampled(call.addon, scene, entries, plane).bind(form_values)).map(
+            lambda paths: msgspec.structs.replace(Finished.wrote(paths), skipped=left)
         )
 
     return context_member(call.context, bpy.types.Scene).bind(baked)

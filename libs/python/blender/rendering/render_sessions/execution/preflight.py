@@ -8,15 +8,13 @@ import bpy
 from expression import Error, NOTHING, Ok, option, Some
 from expression.extra.result import catch
 import msgspec
+from rasm.addons.addon import Addon
+from rasm.addons.operators.calls import OperatorCall
+from rasm.addons.operators.dialogs import Popup
+from rasm.addons.operators.operator import Call, Operator
+from rasm.addons.operators.results import Finished, OperatorResult
+from rasm.addons.registration.declarations import Declarations
 from rasm.blend_files.storage.paths import absolute_path, external_paths
-
-from rasm.addons.commands.calls import Call
-from rasm.addons.commands.dialogs import Popup
-from rasm.addons.commands.operators import Empty, Operator
-from rasm.addons.commands.placements import Placement
-from rasm.addons.commands.results import Answer, Done
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.declarations import Acquisitions
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.evaluation.depsgraph import evaluated_depsgraph
 from rasm.datablocks.ids.references import node_trees
@@ -58,36 +56,36 @@ class Preflight(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     )
 
     @cached_property
-    def operators(self) -> tuple[Operator[Empty] | Operator[ShaderChoice], ...]:
+    def operators(self) -> tuple[Operator | Operator[ShaderChoice], ...]:
         """Audit operators in section order."""
         return (
-            Operator.of(Empty, icon=Some("CHECKMARK"), options=frozenset())(self.audit_file),
-            Operator.of(Empty, options=frozenset())(self.list_users),
-            Operator.of(ShaderChoice, invoke=Some(Popup[ShaderChoice].search()), options=frozenset(), primary=Some("kind"))(self.list_shader_users),
-            Operator.of(Empty, options=frozenset())(self.measure_view_layer),
-            Operator.of(Empty, icon=Some("FILE_BLEND"), options=frozenset())(self.open_library),
+            Operator.of(icon="CHECKMARK", options=frozenset())(self.audit_file),
+            Operator.of(options=frozenset())(self.list_users),
+            Operator.of(ShaderChoice, invoke=Popup[ShaderChoice].search(), options=frozenset(), primary="kind")(self.list_shader_users),
+            Operator.of(options=frozenset())(self.measure_view_layer),
+            Operator.of(icon="FILE_BLEND", options=frozenset())(self.open_library),
         )
 
     @staticmethod
-    def audit_file(call: Call[Empty]) -> Outcome[Answer]:
+    def audit_file(call: Call) -> Outcome[OperatorResult]:
         """Report missing assets, empty slots and render settings incompatible with the current host."""
         scene_check = option.of_optional(call.context.scene).map(preflight_scene).default_value(Ok(None))
-        return Ok(Done(skipped=combined(file_audit(), scene_check).outcome.swap().default_value(())))
+        return Ok(Finished(skipped=combined(file_audit(), scene_check).outcome.swap().default_value(())))
 
     @staticmethod
-    def list_users(call: Call[Empty]) -> Outcome[Answer]:
+    def list_users(call: Call) -> Outcome[OperatorResult]:
         """Reports the data-blocks using the active data-block."""
-        return active_id(call.context).map(lambda block: Done(notes=tuple(("INFO", repr(user)) for user in bpy.data.user_map(subset=(block,))[block])))
+        return active_id(call.context).map(lambda block: Finished(reports=tuple(("INFO", repr(user)) for user in bpy.data.user_map(subset=(block,))[block])))
 
     @staticmethod
-    def list_shader_users(call: Call[ShaderChoice]) -> Outcome[Answer]:
+    def list_shader_users(call: Call[ShaderChoice]) -> Outcome[OperatorResult]:
         """Reports the materials using a shader node, groups included."""
         kind = call.properties.kind
         match getattr(bpy.types, kind, None):
             case type() as shader if issubclass(shader, bpy.types.ShaderNode) and shader is not bpy.types.ShaderNode:
                 return Ok(
-                    Done(
-                        notes=tuple(
+                    Finished(
+                        reports=tuple(
                             ("INFO", repr(material))
                             for material in bpy.data.materials
                             for tree in option.of_optional(material.node_tree).to_list()
@@ -99,10 +97,10 @@ class Preflight(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 return Error(Fault.of(Reason.ABSENT, "bpy.types", member=kind))
 
     @staticmethod
-    def measure_view_layer(call: Call[Empty]) -> Outcome[Answer]:
+    def measure_view_layer(call: Call) -> Outcome[OperatorResult]:
         """Reports the evaluated instance geometry and loaded image memory of the view layer."""
 
-        def counted(depsgraph: bpy.types.Depsgraph) -> Answer:
+        def counted(depsgraph: bpy.types.Depsgraph) -> OperatorResult:
             def measured(counts: tuple[int, int, int, int], instance: bpy.types.DepsgraphObjectInstance) -> tuple[int, int, int, int]:
                 objects, vertices, faces, triangles = counts
                 match instance.object:
@@ -116,31 +114,31 @@ class Preflight(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             counts = reduce(measured, depsgraph.object_instances, (0, 0, 0, 0))
             images = tuple(prod(image.size) * image.channels * (4 if image.is_float else 1) for block in depsgraph.ids if isinstance(image := block.original, bpy.types.Image))
             geometry = zip(("Objects", "Vertices", "Faces", "Triangles"), counts, strict=True)
-            return Done(notes=(*(("INFO", f"{name} {count:,}") for name, count in geometry), ("INFO", f"Images {len(images):,} ({sum(images) / 2**20:,.1f} MiB)")))
+            return Finished(reports=(*(("INFO", f"{name} {count:,}") for name, count in geometry), ("INFO", f"Images {len(images):,} ({sum(images) / 2**20:,.1f} MiB)")))
 
         return context_member(call.context, bpy.types.ViewLayer).bind(evaluated_depsgraph).map(counted)
 
     @staticmethod
-    def open_library(call: Call[Empty]) -> Outcome[Answer]:
+    def open_library(call: Call) -> Outcome[OperatorResult]:
         """Opens the library of the active data-block in a new Blender process."""
 
-        def opened(block: bpy.types.ID) -> Outcome[Answer]:
+        def opened(block: bpy.types.ID) -> Outcome[OperatorResult]:
             match block if isinstance(block, bpy.types.Library) else block.library:
                 case bpy.types.Library() as library:
-                    return spawned((bpy.app.binary_path, str(absolute_path(library, library.filepath))), detached=True).map(partial(reaped, Done()))
+                    return spawned((bpy.app.binary_path, str(absolute_path(library, library.filepath))), detached=True).map(partial(reaped, Finished()))
                 case None:
                     return Error(Fault.of(Reason.ABSENT, block, member="library"))
 
         return active_id(call.context).bind(opened)
 
-    def acquisitions(self, _identity: Identity, /) -> Acquisitions:
+    def declarations(self, _addon: Addon, /) -> Declarations:
         """Returns audit operators for registration."""
         return self.operators
 
     @cached_property
     def section(self) -> Section:
         """Audit buttons and Find Missing Files."""
-        return Section(key="preflight", rows=(*(OperatorButton(target=row) for row in self.operators), OperatorButton(target=Placement(bpy.ops.file.find_missing_files))))
+        return Section(key="preflight", rows=(*(OperatorButton(target=row) for row in self.operators), OperatorButton(target=OperatorCall(bpy.ops.file.find_missing_files))))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

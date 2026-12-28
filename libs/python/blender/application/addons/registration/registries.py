@@ -8,58 +8,64 @@ import sys
 from typing import TYPE_CHECKING
 
 import bpy
-from expression import Error, NOTHING, Ok, Option
+from expression import Error, Ok
 import msgspec
-
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.acquisitions import scoped, Tier
+from rasm.addons.addon import Addon
+from rasm.addons.registration.lifetimes import scoped
 from rasm.datablocks.rna.structs import rna_definition
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.traversal import reachable
 
 if TYPE_CHECKING:
-    from rasm.addons.registration.declarations import Acquisitions
+    from rasm.addons.registration.declarations import Declarations
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Translations(msgspec.Struct, frozen=True, kw_only=True):
-    """Interface text translations registered under extension package."""
+    """Interface text in other languages, by locale and then by context and English text."""
 
     table: Mapping[str, Mapping[tuple[str, str], str]]
 
-    def acquisitions(self, identity: Identity, /) -> "Acquisitions":
-        """Register the extension translation dictionaries."""
+    def declarations(self, addon: Addon, /) -> "Declarations":
+        """Register the translations under the extension package."""
         table = {locale: dict(entries) for locale, entries in self.table.items()}
-        return _registered(identity.package, partial(bpy.app.translations.register, identity.package, table), lambda _: bpy.app.translations.unregister(identity.package))
+        return (scoped(addon.package, partial(bpy.app.translations.register, addon.package, table), lambda _: bpy.app.translations.unregister(addon.package)),)
 
 
 class ManualMap(msgspec.Struct, frozen=True, kw_only=True):
-    """Online manual URL mapping hook registered via `bpy.utils.register_manual_map`."""
+    """Manual pages Online Manual opens for the extension's operators and settings.
 
-    hook: Callable[[], tuple[str, list[tuple[str, str]]]]
-    subject: str = "manual_map"
+    `url` is the address of the manual. Each pattern joins a page or anchor to an RNA path (`bpy.ops.<id>.<key>`, `bpy.types.<class>.<property>`),
+    and without patterns every operator opens the anchor of its key.
+    """
 
-    def acquisitions(self, _identity: Identity, /) -> "Acquisitions":
-        """Register manual links for the extension."""
-        hook = partial(self.hook)
-        return _registered(self.subject, partial(bpy.utils.register_manual_map, hook), lambda _: bpy.utils.unregister_manual_map(hook))
+    url: str
+    patterns: tuple[tuple[str, str], ...] | None = None
+
+    def declarations(self, addon: Addon, /) -> "Declarations":
+        """Register the links."""
+
+        def hook() -> tuple[str, list[tuple[str, str]]]:
+            return self.url, list(self.patterns) if self.patterns is not None else manual_patterns(addon)
+
+        return (scoped(self.url, partial(bpy.utils.register_manual_map, hook), lambda _: bpy.utils.unregister_manual_map(hook)),)
 
 
 class PresetPath(msgspec.Struct, frozen=True, kw_only=True):
-    """Preset directory root registered via `bpy.utils.register_preset_path`, defaulting to the extension's installed folder."""
+    """Folder holding a `presets` folder of stock presets, the extension's own by default."""
 
-    folder: Option[Path] = NOTHING
+    folder: Path | None = None
 
-    def acquisitions(self, identity: Identity, /) -> "Acquisitions":
-        """Expose the preset directory during registration."""
-        target = str(self.folder.default_with(lambda: identity.installed))
-        return _registered(target, partial(bpy.utils.register_preset_path, target), lambda owned: owned and bpy.utils.unregister_preset_path(target))
+    def declarations(self, addon: Addon, /) -> "Declarations":
+        """Add the folder to the ones Blender searches."""
+        target = str(self.folder or addon.installed)
+        return (scoped(target, partial(bpy.utils.register_preset_path, target), lambda owned: owned and bpy.utils.unregister_preset_path(target)),)
 
 
 class CliCommand[A](msgspec.Struct, frozen=True, kw_only=True):
-    """Native Blender command with a JSON record or a decoder over the complete argument list."""
+    """Command that `blender --command <id>_<key>` runs, over a base64 JSON record or a decoder of the whole argument list."""
 
     key: Identifier
     decoder: msgspec.json.Decoder[A] | Callable[[tuple[str, ...]], Outcome[tuple[A, tuple[str, ...]]]]
@@ -70,10 +76,10 @@ class CliCommand[A](msgspec.Struct, frozen=True, kw_only=True):
         """Passes the exact native arguments to a command without a record decoder."""
         return CliCommand(key=key, decoder=lambda args: Ok((args, ())), run=lambda args, _trailing: run(args))
 
-    def acquisitions(self, identity: Identity, /) -> "Acquisitions":
-        """Builds the prefixed command acquisition, stderr holding command faults."""
-        command = identity.identifier(self.key)
-        return _registered(command, partial(bpy.utils.register_cli_command, command, partial(self.traced, identity, command)), bpy.utils.unregister_cli_command)
+    def declarations(self, addon: Addon, /) -> "Declarations":
+        """Register the command under the extension's prefix."""
+        command = addon.identifier(self.key)
+        return (scoped(command, partial(bpy.utils.register_cli_command, command, partial(self.traced, addon, command)), bpy.utils.unregister_cli_command),)
 
     def executed(self, command: str, arguments: list[str], /) -> Outcome[int]:
         """Decodes at the native boundary and returns the command's status or error."""
@@ -85,22 +91,18 @@ class CliCommand[A](msgspec.Struct, frozen=True, kw_only=True):
             case decode, _:
                 return decode(tuple(arguments)).bind(lambda request: self.run(*request))
 
-    def traced(self, identity: Identity, command: str, arguments: list[str], /) -> int:
-        """Runs the command instrumented as its own program, logging faults and returning its exit status."""
-        telemetry = identity.telemetry
-        with telemetry.commanded(command):
-            answer = telemetry.spanned(command, partial(self.executed, command, arguments))
-            telemetry.faulted(answer)
+    def traced(self, addon: Addon, command: str, arguments: list[str], /) -> int:
+        """Run the command under its own log, write its faults to standard error and return its exit status."""
+        log = addon.log
+        with log.commanded(command):
+            answer = log.traced(command, partial(self.executed, command, arguments))
+            log.faults(answer)
             status = answer.default_with(_refused)
-            telemetry.logger.info("Command ended", status=status)
+            log.logger.info("Command ended", status=status)
             return status
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def _registered[H](subject: str, enter: Callable[[], H], leave: Callable[[H], object], /) -> "Acquisitions":
-    return ((Tier.REGISTRIES, scoped(subject, enter, leave)),)
 
 
 def _decoded_arg[T](decoder: msgspec.json.Decoder[T], subject: str, text: str, /) -> Outcome[T]:
@@ -118,17 +120,17 @@ def _refused(faults: tuple[Fault, ...], /) -> int:
     return 1
 
 
-def mapped(identity: Identity, website: str, /) -> tuple[str, list[tuple[str, str]]]:
-    """Returns website with extension operator, type, and property patterns for Blender's Online Manual."""
-    category, prefix, group = identity.manifest.id.lower(), identity.manifest.prefix, rna_definition(bpy.types.PropertyGroup)
+def manual_patterns(addon: Addon, /) -> list[tuple[str, str]]:
+    """Return the patterns of the extension's operators, each opening the anchor of its key, and of its settings, opening the manual itself."""
+    category, prefix, group = addon.manifest.id.lower(), addon.manifest.prefix, rna_definition(bpy.types.PropertyGroup)
 
     def grouped(struct: bpy.types.Struct) -> bool:
         return struct.base == group
 
-    attached = tuple(target for identifier, target in _walked((rna_definition(bpy.types.BlendData),), lambda _: True) if identity.owns(identifier) and grouped(target))
-    owned = identity.preferences(bpy.types.AddonPreferences).map(rna_definition).to_list()
+    attached = tuple(target for identifier, target in _walked((rna_definition(bpy.types.BlendData),), lambda _: True) if addon.owns(identifier) and grouped(target))
+    owned = addon.preferences(bpy.types.AddonPreferences).map(rna_definition).to_list()
     nested = tuple(target for _, target in _walked((*attached, *owned), grouped) if grouped(target))
-    return website, [
+    return [
         *((f"bpy.ops.{category}.{key}", f"#{key}") for key in dir(getattr(bpy.ops, category))),
         *((f"bpy.types.{identifier.lower()}.*", "") for identifier in dict.fromkeys(struct.identifier for struct in (*owned, *attached, *nested))),
         (f"bpy.types.{prefix}*", ""),

@@ -2,10 +2,8 @@
 
 import bpy
 from expression import NOTHING, Ok, Option, Some
-
-from rasm.addons.commands.calls import Call
-from rasm.addons.commands.operators import Empty
-from rasm.addons.commands.results import Answer, answered, Done, Unchanged
+from rasm.addons.operators.operator import Call
+from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.writes import assigned
 from rasm.datablocks.snapshots.records import Snapshot
@@ -29,23 +27,23 @@ def propagated(members: Members, edited: Owner) -> Outcome[Option[str]]:
     return MemberScope(members=members, owner_type=bpy.types.Scene if isinstance(edited, bpy.types.Scene) else bpy.types.ViewLayer, unlocked=True).owners(bpy.context).bind(wrote)
 
 
-def render_set_sync(category: Category, members: Members, call: Call[Empty]) -> Outcome[Answer]:
+def render_set_sync(category: Category, members: Members, call: Call) -> Outcome[OperatorResult]:
     """Copies the source settings of a category to unlocked render sets."""
     context, reason = call.context, f"Unlocked render sets match source {category.title} settings"
 
-    def wrote(source: Snapshot, targets: tuple[Owner, ...]) -> Outcome[Answer]:
+    def wrote(source: Snapshot, targets: tuple[Owner, ...]) -> Outcome[OperatorResult]:
         return members.transfers(category, source, targets).bind(
             lambda rows: (
-                members.applied(source, targets).bind(lambda applied: answered(applied, reason, (("INFO", f"Synced {len(applied.written)} {category.title} settings"),)))
+                members.applied(source, targets).bind(lambda applied: Finished.of(applied, unchanged=reason, reports=(("INFO", f"Synced {len(applied.written)} {category.title} settings"),)))
                 if any(rows)
-                else Ok(Unchanged(reason=reason))
+                else Ok(Cancelled(reason=reason))
             )
         )
 
     return combined(members.captured(category, context), MemberScope(members=members, owner_type=category.root, unlocked=True).owners(context)).bind(wrote)
 
 
-def render_set_unsync(members: Members, call: Call[Empty]) -> Outcome[Answer]:
+def render_set_unsync(members: Members, call: Call) -> Outcome[OperatorResult]:
     """Restores the pre-sync settings of unlocked members, keeping records that fail to restore."""
     return (
         accumulated(
@@ -53,11 +51,11 @@ def render_set_unsync(members: Members, call: Call[Empty]) -> Outcome[Answer]:
             for root in dict.fromkeys(category.root for category in members.categories)
         )
         .map(lambda groups: sum(held for group in groups for held in group))
-        .map(lambda count: Done(notes=(("INFO", f"Restored {count} render set members"),)) if count else Unchanged(reason="No render set holds synced settings"))
+        .map(lambda count: Finished(reports=(("INFO", f"Restored {count} render set members"),)) if count else Cancelled(reason="No render set holds synced settings"))
     )
 
 
-def render_set_lock(members: Members, call: Call[Empty]) -> Outcome[Answer]:
+def render_set_lock(members: Members, call: Call) -> Outcome[OperatorResult]:
     """Toggles the sync lock of the active member, first syncing every category into a never-synced member it unlocks."""
     context = call.context
 
@@ -76,16 +74,16 @@ def render_set_lock(members: Members, call: Call[Empty]) -> Outcome[Answer]:
 
         return members.recovery.stored.read(owner).bind(synced_first)
 
-    def changed(owner: Owner) -> Outcome[Answer]:
+    def changed(owner: Owner) -> Outcome[OperatorResult]:
         record = members.membership(owner)
         unlocking = record.locked
         return (
             (configured(owner) if unlocking else Ok(None))
             .bind(lambda _: assigned(record, {("locked",): not unlocking}))
-            .map(lambda _: Done(notes=(("INFO", f"{'Unlocked' if unlocking else 'Locked'} {owner.name}"),)))
+            .map(lambda _: Finished(reports=(("INFO", f"{'Unlocked' if unlocking else 'Locked'} {owner.name}"),)))
         )
 
-    def selected(form: Form) -> Outcome[Answer]:
+    def selected(form: Form) -> Outcome[OperatorResult]:
         match form:
             case Form.COPIES:
                 return context_member(context, bpy.types.Scene).bind(changed)

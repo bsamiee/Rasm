@@ -9,8 +9,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.blender_host.pixels import assert_pixels_close
 from rasm.compositing.color import grading, luts, transforms
 from rasm.compositing.color.luts import curved
@@ -37,7 +36,7 @@ def _ocio_rgb(config: PyOpenColorIO.Config, transform: PyOpenColorIO.Transform, 
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
-def test_ycc_nonnegative_preserved_and_matrixed_invariants(identity: Identity) -> None:
+def test_ycc_nonnegative_preserved_and_matrixed_invariants(addon: Addon) -> None:
     """Check one-way luma and chroma, channel order, and an OpenColorIO matrix."""
     weights = (0.2126, 0.7152, 0.0722)
     rgb = numpy.array([[0.18, 0.42, 0.75], [0.9, 0.1, 0.3], [0.05, 0.85, 0.2], [0.5, 0.5, 0.5]], dtype=numpy.float32)
@@ -61,7 +60,7 @@ def test_ycc_nonnegative_preserved_and_matrixed_invariants(identity: Identity) -
     mat_out = matrixed(c, (red, green, blue), offset)
 
     luma, blue_difference, red_difference, out_ycc, out_nn, out_pres, out_mat = settled(
-        sampled(identity.manifest.id, {"c": rgb, "neg": neg_rgb, "sh": shaped, "hue": numpy.ones(len(rgb), dtype=numpy.float32)}, y, cb, cr, ycc_rt, nn, pres, mat_out)
+        sampled(addon.manifest.id, {"c": rgb, "neg": neg_rgb, "sh": shaped, "hue": numpy.ones(len(rgb), dtype=numpy.float32)}, y, cb, cr, ycc_rt, nn, pres, mat_out)
     )
 
     expected_luma = rgb @ numpy.asarray(weights)
@@ -83,7 +82,7 @@ def test_ycc_nonnegative_preserved_and_matrixed_invariants(identity: Identity) -
     numpy.testing.assert_allclose(out_mat, _ocio_rgb(config, mat_tx, rgb), atol=1e-5)
 
 
-def test_cdl_primary_gamut_compression_and_st2084_match_ocio_and_colour_oracles(identity: Identity) -> None:
+def test_cdl_primary_gamut_compression_and_st2084_match_ocio_and_colour_oracles(addon: Addon) -> None:
     """Compare native grading and HDR transfer with OpenColorIO and Colour."""
     config = PyOpenColorIO.Config.CreateRaw()
     rgb = numpy.array([[0.05, 0.18, 0.6], [0.8, 0.2, 0.05], [1.4, -0.15, 0.3], [0.18, 0.18, 0.18]], dtype=numpy.float32)
@@ -102,7 +101,7 @@ def test_cdl_primary_gamut_compression_and_st2084_match_ocio_and_colour_oracles(
     eetf_out = transforms.eetf(column("encoded", bpy.types.NodeSocketVector), source=4000.0, target=1000.0)
 
     out_cdl, out_prim, out_rgc, out_pq_fwd, out_pq_inverse, out_eetf = settled(
-        sampled(identity.manifest.id, {"c": rgb, "p": pos_rgb, "encoded": codes}, cdl_expr, prim_expr, rgc_expr, pq_fwd, pq_inverse, eetf_out)
+        sampled(addon.manifest.id, {"c": rgb, "p": pos_rgb, "encoded": codes}, cdl_expr, prim_expr, rgc_expr, pq_fwd, pq_inverse, eetf_out)
     )
 
     cdl_tx = PyOpenColorIO.CDLTransform(slope=[1.2, 0.9, 1.05], offset=[0.03, -0.02, 0.01], power=[1.1, 0.95, 1.02], sat=1.15)

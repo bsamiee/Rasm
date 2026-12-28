@@ -11,12 +11,11 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, Some
 from expression.collections import seq
 from expression.extra.result import catch
-from rasm.blend_files.storage.sessions import Pending
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.blend_files.assets.catalogs import CATALOG_FILENAME, CatalogEntry, format_catalogs, indexed_catalogs, read_catalogs
 from rasm.blend_files.assets.libraries import library_root
 from rasm.blend_files.assets.metadata import AssetMark
+from rasm.blend_files.storage.sessions import Pending
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
@@ -27,7 +26,7 @@ from rasm.records.transactions import commit
 
 
 def published(
-    identity: Identity,
+    addon: Addon,
     folder: Path | bpy.types.UserAssetLibrary,
     stem: str,
     entries: tuple[tuple[bpy.types.ID, AssetMark], ...],
@@ -52,16 +51,16 @@ def published(
         if not previewed:
             seq.iter(lambda block: block.asset_generate_preview())(block for block, _ in assets if block.preview is None)
             previewed = True
-        return Ok(NOTHING) if bpy.app.is_job_running("RENDER_PREVIEW") else written(identity, target, assets, kept=kept, catalog_root=root, catalog_id=catalog_id, compress=compress).map(Some)
+        return Ok(NOTHING) if bpy.app.is_job_running("RENDER_PREVIEW") else written(addon, target, assets, kept=kept, catalog_root=root, catalog_id=catalog_id, compress=compress).map(Some)
 
     def poll() -> Outcome[Option[Path]]:
         return accumulated(handle.resolve().map(lambda block: (block, mark)) for handle, mark in handles).bind(ready)
 
-    return identity.scheduler.queued(Pending(target=target, poll=poll, finished=finished)).map(lambda _: target)
+    return addon.scheduler.run(Pending(target=target, poll=poll, finished=finished)).map(lambda _: target)
 
 
 def written(
-    identity: Identity, target: Path, entries: tuple[tuple[bpy.types.ID, AssetMark], ...], /, *, kept: bool, catalog_root: Path | None = None, catalog_id: UUID | None = None, compress: bool = False
+    addon: Addon, target: Path, entries: tuple[tuple[bpy.types.ID, AssetMark], ...], /, *, kept: bool, catalog_root: Path | None = None, catalog_id: UUID | None = None, compress: bool = False
 ) -> Outcome[Path]:
     """Writes the blend and updates the owning library's catalog definition."""
     root = target.parent if catalog_root is None else catalog_root
@@ -69,7 +68,7 @@ def written(
 
     def publish(records: tuple[Option[str], tuple[CatalogEntry, ...]]) -> Outcome[Path]:
         prior, existing = records
-        namespace = identity.manifest.id
+        namespace = addon.manifest.id
         limit = Descriptor.of(bpy.types.AssetMetaData, ("catalog_simple_name",), bpy.types.StringProperty).prop.length_max
         index = indexed_catalogs(existing, (mark.catalog for _, mark in entries), namespace, limit, selected=catalog_id, subject=catalog)
         if isinstance(index, Error):

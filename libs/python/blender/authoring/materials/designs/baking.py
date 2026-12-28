@@ -11,13 +11,11 @@ from expression import Ok, option, Some
 from expression.collections import seq
 from mathutils import Euler
 import msgspec
-
-from rasm.addons.commands.calls import Call
-from rasm.addons.commands.file_browser import Folder, Open, Save
-from rasm.addons.commands.operators import Empty, Operator
-from rasm.addons.commands.results import Answer, Done
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.resources import Resource
+from rasm.addons.addon import Addon
+from rasm.addons.lifecycle.resources import Resource
+from rasm.addons.operators.file_browser import OpenFiles, OpenFolder, SaveFile
+from rasm.addons.operators.operator import Call, Operator
+from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.settings.attachments import Attachment
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.blocks import build_id
@@ -125,12 +123,12 @@ class _Session(msgspec.Struct, frozen=True, eq=False):
 
     @classmethod
     @contextmanager
-    def held(cls, identity: Identity, /) -> Generator[Self]:
+    def held(cls, addon: Addon, /) -> Generator[Self]:
         """Keeps the library open until the extension is disabled."""
 
         @cache
         def library() -> Outcome[MaterialLibrary]:
-            return MaterialLibrary.open(archives=Path(bpy.utils.extension_path_user(identity.package, path="material_pipelines", create=True)))
+            return MaterialLibrary.open(archives=Path(bpy.utils.extension_path_user(addon.package, path="material_pipelines", create=True)))
 
         try:
             yield cls(library)
@@ -167,15 +165,15 @@ class SetChoices(bpy.types.PropertyGroup):
 # --- [MATERIALS]
 
 
-def active_design(identity: Identity, context: bpy.types.Context, /) -> Outcome[tuple[bpy.types.Material, MaterialDesign]]:
+def active_design(addon: Addon, context: bpy.types.Context, /) -> Outcome[tuple[bpy.types.Material, MaterialDesign]]:
     """Reads the design of the material an editor shows, or of the active object's material."""
     shown = getattr(context, "material", None)
     material = shown if isinstance(shown, bpy.types.Material) else context.active_object.active_material if context.active_object is not None else None
     held = option.of_optional(material).to_result_with(lambda: Fault.of(Reason.ABSENT, context, member="active material"))
-    return held.bind(lambda found: MaterialDesign.attachment.read(identity, found).map(lambda design: (found, design)))
+    return held.bind(lambda found: MaterialDesign.attachment.read(addon, found).map(lambda design: (found, design)))
 
 
-def designed_material(identity: Identity, receiver: bpy.types.Object, tree: DesignTree, /) -> Outcome[bpy.types.Material]:
+def designed_material(addon: Addon, receiver: bpy.types.Object, tree: DesignTree, /) -> Outcome[bpy.types.Material]:
     """Gives an object a new material that holds a design."""
 
     def designed(scope: ExitStack, material: bpy.types.Material, /) -> Outcome[bpy.types.Material]:
@@ -183,7 +181,7 @@ def designed_material(identity: Identity, receiver: bpy.types.Object, tree: Desi
             design.tree = tree
             return assign_material(scope, receiver, material).map(lambda _: material)
 
-        return MaterialDesign.attachment.read(identity, material).bind(held)
+        return MaterialDesign.attachment.read(addon, material).bind(held)
 
     with ExitStack() as scope:
         return commit(build_id(bpy_call(tree, bpy.data.materials.new, tree.name), partial(designed, scope), Some(scope)), scope)
@@ -213,8 +211,8 @@ def _width(design: Design, /) -> float:
 # --- [COMMANDS]
 
 
-@Operator.of(BakeChoices, condition=Some(ACTIVE_OBJECT), icon=Some("RENDER_STILL"))
-def bake_material_design(call: Call[BakeChoices]) -> Outcome[Answer]:
+@Operator.of(BakeChoices, condition=ACTIVE_OBJECT, icon="RENDER_STILL")
+def bake_material_design(call: Call[BakeChoices]) -> Outcome[OperatorResult]:
     """Bakes the design of the active material over the active object, with the controls as they stand."""
     form, unit = call.properties, _unit(call.context)
 
@@ -226,25 +224,25 @@ def bake_material_design(call: Call[BakeChoices]) -> Outcome[Answer]:
 
     def baked(library: MaterialLibrary, material: bpy.types.Material, held: MaterialDesign, receiver: bpy.types.Object, /) -> Outcome[None]:
         def installed(maps: MaterialMaps, /) -> Outcome[None]:
-            placed = install_maps(call.context, maps, receiver, name=material.name, into=material, namespace=call.identity.manifest.id)
-            return placed.bind(lambda shown: MaterialDesign.attachment.read(call.identity, shown)).map(lambda design: setattr(design, "uv_map", maps.uv_map or ""))
+            placed = install_maps(call.context, maps, receiver, name=material.name, into=material, namespace=call.addon.manifest.id)
+            return placed.bind(lambda shown: MaterialDesign.attachment.read(call.addon, shown)).map(lambda design: setattr(design, "uv_map", maps.uv_map or ""))
 
         return advanced(library, held).bind(lambda _: held.bake(call.context, library, receiver, draft=form.draft)).bind(installed)
 
     return (
-        LIBRARY[call.identity]
+        LIBRARY[call.addon]
         .library()
-        .bind(lambda library: active_design(call.identity, call.context).bind(lambda found: _receiver(call.context).bind(lambda receiver: baked(library, *found, receiver))))
-        .map(lambda _: Done())
+        .bind(lambda library: active_design(call.addon, call.context).bind(lambda found: _receiver(call.context).bind(lambda receiver: baked(library, *found, receiver))))
+        .map(lambda _: Finished())
     )
 
 
-def _set_controls(layout: bpy.types.UILayout, _context: bpy.types.Context, form: SetChoices, _identity: Identity, /) -> None:
+def _set_controls(layout: bpy.types.UILayout, _context: bpy.types.Context, form: SetChoices, _addon: Addon, /) -> None:
     seq.iter(partial(layout.prop, form))(("profile", "use_object", *(() if form.use_object else ("texels",))))
 
 
-@Operator.of(SetChoices, invoke=Some(Folder()), draw=Some(_set_controls), icon=Some("EXPORT"))
-def export_material_textures(call: Call[SetChoices]) -> Outcome[Answer]:
+@Operator.of(SetChoices, invoke=OpenFolder(), draw=_set_controls, icon="EXPORT")
+def export_material_textures(call: Call[SetChoices]) -> Outcome[OperatorResult]:
     """Writes the requested packed files and their MaterialX network."""
     form = call.properties
     profile = profiles()[form.profile]
@@ -253,42 +251,38 @@ def export_material_textures(call: Call[SetChoices]) -> Outcome[Answer]:
         maps = _receiver(call.context).bind(partial(held.bake, call.context, library)) if form.use_object else held.tile(call.context, library, texels=form.texels)
         return maps.bind(lambda baked: profile.written(baked, call.paths[0], bpy.path.clean_name(material.name)))
 
-    def reported(design: MaterialDesign, delivery: Delivery, /) -> Done:
+    def reported(design: MaterialDesign, delivery: Delivery, /) -> Finished:
         painted = frozenset[str]() if form.use_object or design.design_tree is None else design.design_tree.attributes
         kept = tuple(("WARNING", f"A repeating set has no mesh to read {name} from, so what follows it keeps its own value") for name in sorted(painted))
-        done = Done.wrote(delivery.paths)
-        return msgspec.structs.replace(done, notes=(*done.notes, *kept), skipped=(*done.skipped, *delivery.losses))
+        done = Finished.wrote(delivery.paths)
+        return msgspec.structs.replace(done, reports=(*done.reports, *kept), skipped=(*done.skipped, *delivery.losses))
 
-    found = active_design(call.identity, call.context)
-    return LIBRARY[call.identity].library().bind(lambda library: found.bind(lambda pair: written(library, *pair).map(partial(reported, pair[1]))))
+    found = active_design(call.addon, call.context)
+    return LIBRARY[call.addon].library().bind(lambda library: found.bind(lambda pair: written(library, *pair).map(partial(reported, pair[1]))))
 
 
-@Operator.of(Empty, condition=Some(ACTIVE_OBJECT), invoke=Some(Save[Empty](extensions=lambda _: (_EXR,))), icon=Some("EXPORT"))
-def export_material_atlas(call: Call[Empty]) -> Outcome[Answer]:
+@Operator.of(condition=ACTIVE_OBJECT, invoke=SaveFile(extensions=lambda _: (_EXR,)), icon="EXPORT")
+def export_material_atlas(call: Call) -> Outcome[OperatorResult]:
     """Writes the active slot of the active object's UV map as full-precision material properties."""
 
     def written(library: MaterialLibrary, held: MaterialDesign, receiver: bpy.types.Object, /) -> Outcome[Path]:
         return held.bake(call.context, library, receiver).bind(lambda baked: baked.written(call.paths[0]))
 
-    found = active_design(call.identity, call.context).bind(lambda pair: _receiver(call.context).map(lambda receiver: (pair[1], receiver)))
-    return LIBRARY[call.identity].library().bind(lambda library: found.bind(lambda pair: written(library, *pair))).map(lambda path: Done.wrote((path,)))
+    found = active_design(call.addon, call.context).bind(lambda pair: _receiver(call.context).map(lambda receiver: (pair[1], receiver)))
+    return LIBRARY[call.addon].library().bind(lambda library: found.bind(lambda pair: written(library, *pair))).map(lambda path: Finished.wrote((path,)))
 
 
 @Operator.of(
-    ReceivingMap,
-    condition=Some(ACTIVE_OBJECT),
-    invoke=Some(Open[ReceivingMap](extensions=lambda _: (_EXR,))),
-    draw=Some(lambda layout, context, form, _identity: receiving_maps(layout, context, form)),
-    icon=Some("IMPORT"),
+    ReceivingMap, condition=ACTIVE_OBJECT, invoke=OpenFiles[ReceivingMap](extensions=lambda _: (_EXR,)), draw=lambda layout, context, form, _addon: receiving_maps(layout, context, form), icon="IMPORT"
 )
-def import_material_atlas(call: Call[ReceivingMap]) -> Outcome[Answer]:
+def import_material_atlas(call: Call[ReceivingMap]) -> Outcome[OperatorResult]:
     """Reopens EXR material planes on their recorded UV map or the selected replacement."""
     path = call.paths[0]
 
     def installed(maps: MaterialMaps, receiver: bpy.types.Object, /) -> Outcome[bpy.types.Material]:
-        return install_maps(call.context, maps, receiver, name=path.stem, uv_map=call.properties.uv_map, namespace=call.identity.manifest.id)
+        return install_maps(call.context, maps, receiver, name=path.stem, uv_map=call.properties.uv_map, namespace=call.addon.manifest.id)
 
-    return MaterialMaps.read(path).bind(lambda maps: _receiver(call.context).bind(partial(installed, maps))).map(lambda _: Done())
+    return MaterialMaps.read(path).bind(lambda maps: _receiver(call.context).bind(partial(installed, maps))).map(lambda _: Finished())
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

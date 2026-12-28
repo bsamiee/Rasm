@@ -3,8 +3,7 @@
 from functools import partial
 
 import bpy
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.blender_host.plugin import Extension
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.writes import assigned
@@ -15,17 +14,17 @@ from rasm.testing.outcomes import settled
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
 
-def test_cached_look_browser_opened(benchmark: BenchmarkFixture, extension: Extension, identity: Identity, camera_scene: bpy.types.Scene) -> None:
+def test_cached_look_browser_opened(benchmark: BenchmarkFixture, extension: Extension, addon: Addon, camera_scene: bpy.types.Scene) -> None:
     """Measure one live look-catalog feed after a few previews have finished."""
     catalog = extension.module("catalog").effect_chain
     tiles = catalog.tiles
     looks = catalog.stack_editor.looks
     handle = extension.vendored(IdReference).of(camera_scene)
     previews = extension.module(PreviewKey.__module__)
-    native = previews.PREVIEWS[identity]
+    native = previews.PREVIEWS[addon]
     size = bpy.app.render_preview_size
-    request = partial(tiles.icon, identity, camera_scene)
-    pending = partial(tiles.jobs, identity, bpy.context)
+    request = partial(tiles.icon, addon, camera_scene)
+    pending = partial(tiles.jobs, addon, bpy.context)
     settled(assigned(camera_scene, {("render", "engine"): "CYCLES", ("cycles", "preview_samples"): 4}))
     camera_scene.render.threads_mode = "FIXED"
     camera_scene.render.threads = 1
@@ -48,6 +47,6 @@ def test_cached_look_browser_opened(benchmark: BenchmarkFixture, extension: Exte
         assert all(isinstance(job.key, previews.PreviewKey) and job.key.side == size for job in jobs)
         benchmark.extra_info["digest"] = digest_bytes(repr((size, sorted(expected))).encode())
     finally:
-        tiles.states[identity].pop(handle, None)
+        tiles.states[addon].pop(handle, None)
         for name in looks:
             settled(native.dropped((tiles.states, (handle, name))))

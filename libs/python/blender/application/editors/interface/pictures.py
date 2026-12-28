@@ -11,11 +11,9 @@ from expression import NOTHING, Ok, Option, Some
 import msgspec
 import numpy
 from numpy.typing import NDArray
-
-from rasm.addons.commands.operators import Draw
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.acquisitions import Tier
-from rasm.addons.registration.declarations import Acquisitions
+from rasm.addons.addon import Addon
+from rasm.addons.operators.operator import Draw
+from rasm.addons.registration.declarations import Declarations
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.editors.drawing.canvas import Canvas, GPU_OBJECTS
 from rasm.editors.drawing.offscreen import Offscreen
@@ -36,14 +34,14 @@ class _Painting[S]:
     key: Hashable
     region: AreaRef
     picture: "Picture[S]" = field(compare=False)
-    identity: Identity = field(compare=False)
+    addon: Addon = field(compare=False)
 
     def advanced(self) -> Outcome[Option[Self]]:
-        previews = PREVIEWS[self.identity]
+        previews = PREVIEWS[self.addon]
 
         def painted(area: EditorArea) -> Outcome[Option[Self]]:
             with area.override:
-                planes = (self.picture.painted(self.identity, Canvas.of(area.area, region)) for region in area.region.to_list())
+                planes = (self.picture.painted(self.addon, Canvas.of(area.area, region)) for region in area.region.to_list())
                 written = (plane.bind(lambda pixels: previews.written(self.slot, self.key, pixels, notify=self.picture.redraw)) for plane in planes)
                 return next(written, Ok(NOTHING)).map(lambda _: NOTHING)
 
@@ -57,7 +55,7 @@ class Picture[S](msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """
 
     slot: Hashable
-    read: Callable[[Identity, Metrics], Outcome[Option[S]]]
+    read: Callable[[Addon, Metrics], Outcome[Option[S]]]
     paint: Callable[[S, Canvas], None]
     size: Callable[[Metrics], tuple[int, int]]
     scale: float
@@ -77,17 +75,17 @@ class Picture[S](msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     self._shown_in.discard(ref)
         return Ok(None)
 
-    def painted(self, identity: Identity, canvas: Canvas, /) -> Outcome[Option[NDArray[numpy.float32]]]:
+    def painted(self, addon: Addon, canvas: Canvas, /) -> Outcome[Option[NDArray[numpy.float32]]]:
         """Paints the current state at the canvas's sizes and colors, Nothing while there is none."""
         width, height = self.size(canvas.metrics)
         surface = Offscreen(width=width, height=height)
-        return self.read(identity, canvas.metrics).bind(lambda found: found.map(lambda state: surface.drawn(canvas, partial(self.paint, state)).map(Some)).default_value(Ok(NOTHING)))
+        return self.read(addon, canvas.metrics).bind(lambda found: found.map(lambda state: surface.drawn(canvas, partial(self.paint, state)).map(Some)).default_value(Ok(NOTHING)))
 
-    def acquisitions(self, identity: Identity, /) -> Acquisitions:
+    def declarations(self, addon: Addon, /) -> Declarations:
         """Acquires the previews, the shaders and what paints the picture again."""
 
         def stale() -> Outcome[None]:
-            return PREVIEWS[identity].dropped(self.slot, notify=self.redraw).bind(lambda _: self.redraw())
+            return PREVIEWS[addon].dropped(self.slot, notify=self.redraw).bind(lambda _: self.redraw())
 
         @contextmanager
         def tracked() -> Generator[Outcome[None]]:
@@ -96,14 +94,14 @@ class Picture[S](msgspec.Struct, frozen=True, kw_only=True, dict=True):
             finally:
                 self._shown_in.clear()
 
-        return (PREVIEWS, GPU_OBJECTS, (Tier.RESOURCES, tracked()), *triggered(identity, self.triggers, stale))
+        return (PREVIEWS, GPU_OBJECTS, tracked(), *triggered(addon, self.triggers, stale))
 
-    def drawn(self, _identity: Identity, /) -> Outcome[Draw[BpyStruct]]:
+    def drawn(self, _addon: Addon, /) -> Outcome[Draw[BpyStruct]]:
         """Returns the draw of the last painted picture."""
         return Ok(self._shown)
 
-    def _shown(self, layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, identity: Identity) -> None:
-        metrics, previews = Metrics.read(context), PREVIEWS[identity]
+    def _shown(self, layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, addon: Addon) -> None:
+        metrics, previews = Metrics.read(context), PREVIEWS[addon]
         key = metrics.scale, metrics.pixel_size
         region = EditorArea.current(context).to_option().bind(lambda area: area.region_ref)
         current = previews.read(self.slot, key)
@@ -112,7 +110,7 @@ class Picture[S](msgspec.Struct, frozen=True, kw_only=True, dict=True):
         for ref in region.to_list():
             self._shown_in.add(ref)
             if current.is_none() and not bpy.app.background:
-                identity.telemetry.faulted(identity.scheduler.waiting(_Painting(slot=self.slot, key=key, region=ref, picture=self, identity=identity)))
+                addon.log.faults(addon.scheduler.run(_Painting(slot=self.slot, key=key, region=ref, picture=self, addon=addon), later=True))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

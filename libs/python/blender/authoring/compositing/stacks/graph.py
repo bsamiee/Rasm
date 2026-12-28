@@ -12,8 +12,7 @@ from expression import NOTHING, Ok, Option, option, Some
 from expression.collections import Seq
 import msgspec
 import PyOpenColorIO
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.compositing.color.transforms import with_alpha
 from rasm.compositing.effects.camera_inputs import FRAME, FRAME_ASPECT, FRAME_SCALE
 from rasm.compositing.effects.entries import COLOR_INPUT, COLOR_RESULT
@@ -90,7 +89,7 @@ class LayerUnit(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
 
 def planned(
-    identity: Identity,
+    addon: Addon,
     rows: SceneEffects,
     filtering: Option[TermFiltering],
     flags: PassFlags,
@@ -136,7 +135,7 @@ def planned(
 
         def grouped_entry(prefix: Identifier, entry: Entry) -> Outcome[tuple[Identifier, CompositorEffect, NodeGroup]]:
             view_layer = Some(layer.source.layer) if isinstance(layer.source, RenderPass | Recombined) else NOTHING
-            return rows.offering(type(entry.record)).bind(lambda row: row.grouped(identity, scene, entry, config, view_layer=view_layer, scope=scope).map(lambda group: (prefix, row, group)))
+            return rows.offering(type(entry.record)).bind(lambda row: row.grouped(addon, scene, entry, config, view_layer=view_layer, scope=scope).map(lambda group: (prefix, row, group)))
 
         def chained(source: Expr, entries: tuple[tuple[Identifier, CompositorEffect, NodeGroup], ...]) -> Expr:
             def step(entering_color: Expr, held: tuple[Identifier, CompositorEffect, NodeGroup]) -> Expr:

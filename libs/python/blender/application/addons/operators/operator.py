@@ -1,0 +1,393 @@
+"""Operators declared from a function, its settings form and how they ask before running."""
+
+from abc import abstractmethod
+from collections.abc import Callable, Iterable, Mapping
+from functools import partial, wraps
+import inspect
+from pathlib import Path
+from types import FunctionType, MappingProxyType, MethodType
+from typing import override, Protocol, TYPE_CHECKING, TypedDict, TypeIs, Unpack
+
+import bpy
+from expression import Error, NOTHING, Ok, Option, option, Some
+from expression.collections import seq
+import msgspec
+from rasm.addons.addon import Addon
+from rasm.addons.operators.results import Cancelled, Finished, OperatorResult, Report
+from rasm.addons.registration.declarations import Declarations
+from rasm.addons.settings.forms import hosted_annotations, PropertyCallbacks, scoped_form, with_callbacks
+from rasm.datablocks.errors import BlenderReason, report
+from rasm.datablocks.rna.conditions import Condition
+from rasm.datablocks.rna.definitions import annotated
+from rasm.datablocks.rna.values import Value
+from rasm.datablocks.rna.writes import assigned
+from rasm.records.faults import combined, Fault, Outcome, Reason
+from rasm.records.fields import Identifier
+from rasm.records.names import label
+
+if TYPE_CHECKING:
+    from bpy.stub_internal import rna_enums
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+type Draw[T] = Callable[[bpy.types.UILayout, bpy.types.Context, T, Addon], None]
+type Poll = classmethod[type, [bpy.types.Context], bool]
+
+
+class Call[T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True):
+    """One run of an operator: the add-on, context, settings, chosen paths and Blender's flags for the run."""
+
+    addon: Addon
+    context: bpy.types.Context
+    properties: T
+    paths: tuple[Path, ...] = ()
+    options: bpy.types.OperatorOptions | None = None
+
+
+class Invoke[T: bpy.types.PropertyGroup](Protocol):
+    """Way an operator asks for input before it runs."""
+
+    @property
+    def asks(self) -> bool:
+        """Whether the operator's label ends in an ellipsis, as Blender marks one that opens something first."""
+        ...
+
+    def classed(self, body: "Body[T]", base: type[bpy.types.Operator], /) -> Declarations:
+        """Derive the operator class that asks, first among what it registers."""
+        ...
+
+
+class Options[T: bpy.types.PropertyGroup](TypedDict, total=False):
+    """Fields of an operator besides its form and function."""
+
+    key: Identifier
+    label: str
+    description: str
+    condition: Condition | None
+    callbacks: Callable[[Addon], Mapping[str, PropertyCallbacks[T]]] | None
+    icon: "rna_enums.IconItems | None"
+    options: frozenset["rna_enums.OperatorTypeFlagItems"]
+    undo_group: str | None
+    cursor_pending: "rna_enums.WindowCursorItems | None"
+    invoke: Invoke[T] | Callable[[Addon], Invoke[T]] | None
+    seed: Callable[[T, bpy.types.Event, Addon], Mapping[str, Value]] | None
+    draw: Draw[T] | None
+    check: Callable[[bpy.types.Operator, bpy.types.Context], bool] | None
+    describe: Callable[[bpy.types.Context, T], str] | None
+    primary: str | None
+
+
+class OperatorType(msgspec.Struct, frozen=True, kw_only=True):
+    """What Blender registers for an operator or macro: its key, text, condition, icon and flags.
+
+    Two of one class and key are one operator, whatever functions they hold, so an add-on that reaches one twice registers it once.
+    """
+
+    key: Identifier = ""
+    label: str = ""
+    description: str = ""
+    condition: Condition | None = None
+    icon: "rna_enums.IconItems | None" = None
+    options: frozenset["rna_enums.OperatorTypeFlagItems"] = frozenset({"UNDO"})
+    undo_group: str | None = None
+    cursor_pending: "rna_enums.WindowCursorItems | None" = None
+
+    # --- [IDENTITY]
+
+    def __post_init__(self) -> None:
+        """Take the label from the words of the key where none is stated."""
+        if not self.label:
+            msgspec.structs.force_setattr(self, "label", label(self.key))
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        """Whether the other is an operator of this class under the same key."""
+        return type(other) is type(self) and other.key == self.key
+
+    @override
+    def __hash__(self) -> int:
+        return hash((type(self), self.key))
+
+    def idname(self, addon: Addon, /) -> str:
+        """Return the `category.name` Blender calls the operator by."""
+        return addon.name(bpy.types.Operator, self.key)
+
+    # --- [REGISTRATION]
+
+    @abstractmethod
+    def declarations(self, addon: Addon, /) -> Declarations:
+        """Build the operator class and what it registers beside it."""
+        ...
+
+    def namespace(self, addon: Addon, /, *, asks: bool = False) -> dict[str, object]:
+        """Return the class members Blender reads for text, flags and availability."""
+        options = self.options | {"REGISTER"} | ({"DEPENDS_ON_CURSOR"} if self.cursor_pending is not None else frozenset())
+        grouped = self.undo_group is not None or "UNDO_GROUPED" in options
+        return {
+            "bl_idname": self.idname(addon),
+            "bl_label": f"{self.label}..." if asks else self.label,
+            "bl_description": self.description,
+            "bl_options": (options - {"UNDO"}) | {"UNDO_GROUPED"} if grouped else options,
+            **({"bl_undo_group": self.undo_group} if self.undo_group is not None else {}),
+            **({"bl_cursor_pending": self.cursor_pending} if self.cursor_pending is not None else {}),
+            **polled(self.condition),
+        }
+
+
+class Operator[T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](OperatorType, frozen=True, kw_only=True):
+    """Operator running a function over an optional form of settings.
+
+    The function's name is the key and the first paragraph of its docstring the tooltip, unless stated. `seed` fills settings nobody set when it opens.
+    """
+
+    run: Callable[[Call[T]], Outcome[OperatorResult]]
+    form: type[T] | None = None
+    callbacks: Callable[[Addon], Mapping[str, PropertyCallbacks[T]]] | None = None
+    invoke: Invoke[T] | Callable[[Addon], Invoke[T]] | None = None
+    seed: Callable[[T, bpy.types.Event, Addon], Mapping[str, Value]] | None = None
+    draw: Draw[T] | None = None
+    check: Callable[[bpy.types.Operator, bpy.types.Context], bool] | None = None
+    describe: Callable[[bpy.types.Context, T], str] | None = None
+    primary: str | None = None
+
+    @override
+    def __post_init__(self) -> None:
+        """Take the key and tooltip from the function where none is stated."""
+        name, text = documented(self.run)
+        if not self.key:
+            msgspec.structs.force_setattr(self, "key", name)
+        if not self.description:
+            msgspec.structs.force_setattr(self, "description", " ".join(text.split("\n\n")[0].split()).removesuffix("."))
+        super().__post_init__()
+
+    @staticmethod
+    def of[U: bpy.types.PropertyGroup = bpy.types.PropertyGroup](
+        form: type[U] | None = None, /, **options: Unpack[Options[U]]
+    ) -> Callable[[Callable[[Call[U]], Outcome[OperatorResult]]], "Operator[U]"]:
+        """Declare the decorated function as an operator, with a form when it has settings."""
+        return lambda run: Operator(form=form, run=run, **options)
+
+    # --- [REGISTRATION]
+
+    @property
+    def invoked(self) -> bool:
+        """Whether a button opens the operator, for its input or seeded settings, before it runs."""
+        return self.invoke is not None or self.seed is not None or self.cursor_pending is not None
+
+    @property
+    def bl_property(self) -> Option[str]:
+        """Setting a search popup edits and an enum button describes, the form's one enum while none is stated."""
+        if self.primary is not None:
+            return Some(self.primary)
+        match tuple(name for name, definition in annotated(self.form).items() if definition.function is bpy.props.EnumProperty) if self.form is not None else ():
+            case (name,):
+                return Some(name)
+            case _:
+                return NOTHING
+
+    @override
+    def declarations(self, addon: Addon, /) -> Declarations:
+        """Register the form's nested groups and the operator class, leaving the form as it was."""
+        name, body = self.idname(addon), Body(definition=self, addon=addon)
+        invoke = self.invoke(addon) if _is_built(self.invoke) else self.invoke
+        execute = body.execute
+        groups: tuple[type[bpy.types.PropertyGroup], ...] = ()
+        annotations: dict[str, bpy.props._PropertyDeferred] = {}
+        if self.form is not None:
+            stated = with_callbacks(self.form, **self.callbacks(addon)) if self.callbacks is not None else self.form
+            scoped, derived = scoped_form(addon, stated, MappingProxyType({}), scope=f"op_{self.key}")
+            groups, annotations = scoped[:-1], hosted_annotations(derived)
+        base: type[bpy.types.Operator] = type(
+            name,
+            (bpy.types.Operator,),
+            {
+                "__annotations__": annotations,
+                "execute": execute,
+                **self.namespace(addon, asks=invoke is not None and invoke.asks),
+                **self.bl_property.map(lambda member: {"bl_property": member}).default_value({}),
+                **({"draw": body.drawing(self.draw)} if self.draw is not None else {}),
+                **({"check": self.check} if self.check is not None else {}),
+                **({"description": body.described(self.describe)} if self.describe is not None else {}),
+                **({"invoke": body.invoking(lambda operator, context, _event: Ok(execute(operator, context)))} if self.seed is not None else {}),
+            },
+        )
+        return (*groups, *(invoke.classed(body, base) if invoke is not None else (base,)))
+
+
+class Body[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True):
+    """Class members an operator class runs its definition through."""
+
+    definition: Operator[T]
+    addon: Addon
+
+    @staticmethod
+    def properties(operator: bpy.types.Operator, /) -> T:
+        """Return the running operator's settings."""
+        properties: T = operator.properties  # ty: ignore[invalid-assignment]
+        return properties
+
+    @staticmethod
+    def derived(
+        base: type[bpy.types.Operator], namespace: Mapping[str, object], /, *mixins: type, properties: Mapping[str, bpy.props._PropertyDeferred] = MappingProxyType({})
+    ) -> type[bpy.types.Operator]:
+        """Derive the class Blender registers, declaring its inherited properties on itself."""
+        fields = {name: definition for form in (base, *reversed(mixins)) for name, definition in annotated(form).items()}
+        return type(base.__name__, (*mixins, base), {**namespace, "__annotations__": {**fields, **properties}})
+
+    # --- [CALLBACKS]
+
+    @staticmethod
+    def described(describe: Callable[[bpy.types.Context, T], str], /) -> object:
+        """Return the class method giving a tooltip for a button's own settings."""
+        return classmethod(lambda _cls, context, properties: describe(context, properties))
+
+    def invoking[O: bpy.types.Operator](
+        self, opening: Callable[[O, bpy.types.Context, bpy.types.Event], Outcome[Iterable[str] | None]], /
+    ) -> Callable[[O, bpy.types.Context, bpy.types.Event], set[str]]:
+        """Return `invoke`, which fills unset settings and then opens the input."""
+
+        def invoke(operator: O, context: bpy.types.Context, event: bpy.types.Event) -> set[str]:
+            def seeded(seed: Callable[[T, bpy.types.Event, Addon], Mapping[str, Value]]) -> Outcome[None]:
+                properties = self.properties(operator)
+                return assigned(properties, {(name,): value for name, value in seed(properties, event, self.addon).items() if not properties.is_property_set(name)})
+
+            def opened(_: None) -> Outcome[Iterable[str] | None]:
+                try:
+                    return opening(operator, context, event)
+                except (RuntimeError, TypeError) as error:
+                    return Error(Fault.of(BlenderReason.REFUSED, operator.bl_idname, error))
+
+            return (
+                (seeded(self.definition.seed) if self.definition.seed is not None else Ok(None))
+                .bind(opened)
+                .map(lambda answer: {"INTERFACE"} if answer is None else set(answer))
+                .default_with(lambda faults: set(self.noted(operator, map(report, faults), "CANCELLED")))
+            )
+
+        return invoke
+
+    def drawing(self, drawn: Draw[T], /) -> Callable[[bpy.types.Operator, bpy.types.Context], None]:
+        """Return `draw` over the operator's settings."""
+
+        def draw(operator: bpy.types.Operator, context: bpy.types.Context) -> None:
+            seq.iter(lambda layout: drawn(layout, context, self.properties(operator), self.addon))(option.of_optional(operator.layout).to_list())
+
+        return draw
+
+    def browsing[O: bpy.types.Operator](
+        self, chosen: Callable[[O, bpy.types.Context], Outcome[set["rna_enums.OperatorReturnItems"]]], /
+    ) -> Callable[[O, bpy.types.Context], set["rna_enums.OperatorReturnItems"]]:
+        """Return `execute` for a file browser, testing the condition again in the editor the browser returns to."""
+
+        def execute(operator: O, context: bpy.types.Context) -> set["rna_enums.OperatorReturnItems"]:
+            condition = self.definition.condition if operator.options.is_invoke else None
+            available = condition.check(context) if condition is not None else Ok(None)
+            return self.reported(operator, available.bind(lambda _: chosen(operator, context)))
+
+        return execute
+
+    @property
+    def execute(self) -> Callable[[bpy.types.Operator, bpy.types.Context], set["rna_enums.OperatorReturnItems"]]:
+        """`execute` of the operator class, running the function and reporting its result."""
+        return lambda operator, context: self.finished(operator, self.performed(operator, context))
+
+    # --- [EXECUTION]
+
+    def call(self, operator: bpy.types.Operator, context: bpy.types.Context, paths: tuple[Path, ...] = (), /) -> Call[T]:
+        """Return the run the function receives."""
+        return Call(addon=self.addon, context=context, properties=self.properties(operator), paths=paths, options=operator.options)
+
+    def performed(self, operator: bpy.types.Operator, context: bpy.types.Context, paths: tuple[Path, ...] = (), /) -> Outcome[OperatorResult]:
+        """Run the function in the add-on's log."""
+        return self.addon.log.traced(operator.bl_idname, lambda: self.definition.run(self.call(operator, context, paths)))
+
+    def chose(self, operator: bpy.types.Operator, context: bpy.types.Context, paths: tuple[Path, ...], /) -> set["rna_enums.OperatorReturnItems"]:
+        """Run the function over the paths chosen in a browser, refusing a choice of none."""
+        return self.finished(operator, Ok(paths).filter_with(bool, lambda _: Fault.of(Reason.UNMET, self.definition.label, member="chosen file")).bind(partial(self.performed, operator, context)))
+
+    def modal_finished(self, operator: bpy.types.Operator, context: bpy.types.Context, release: Callable[[Option[bpy.types.Context]], Outcome[None]], /) -> set["rna_enums.OperatorReturnItems"]:
+        """Run the function after a modal gesture, keeping its preview when the operator finished and restoring the start otherwise."""
+        result = self.performed(operator, context)
+        match result:
+            case Ok(Finished() as finished):
+                skipped = release(NOTHING).swap().default_value(())
+                return self.finished(operator, Ok(msgspec.structs.replace(finished, skipped=(*finished.skipped, *skipped))))
+            case _:
+                return self.finished(operator, combined(result, release(Some(context))).map(lambda answer, _: answer))
+
+    # --- [REPORTS]
+
+    @staticmethod
+    def noted(operator: bpy.types.Operator, reports: Iterable[Report], outcome: "rna_enums.OperatorReturnItems", /) -> set["rna_enums.OperatorReturnItems"]:
+        """Show the reports and return Blender's flag."""
+        seq.iter(lambda entry: operator.report({entry[0]}, entry[1]))(reports)
+        return {outcome}
+
+    @staticmethod
+    def reported(operator: bpy.types.Operator, result: Outcome[set["rna_enums.OperatorReturnItems"]], /) -> set["rna_enums.OperatorReturnItems"]:
+        """Return Blender's flags, or report the faults and cancel."""
+        return result.default_with(lambda faults: Body.noted(operator, map(report, faults), "CANCELLED"))
+
+    @staticmethod
+    def finished(operator: bpy.types.Operator, result: Outcome[OperatorResult], /) -> set["rna_enums.OperatorReturnItems"]:
+        """Report the result, a skipped fault as a warning, and return its flag."""
+        match result.merge():
+            case Finished(reports=reports, skipped=skipped):
+                return Body.noted(operator, (*reports, *(("WARNING", report(fault)[1]) for fault in skipped)), "FINISHED")
+            case Cancelled(reason=reason):
+                return Body.noted(operator, (("INFO", reason),), "CANCELLED")
+            case tuple(faults):
+                return Body.noted(operator, map(report, faults), "CANCELLED")
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def with_service[S, T: bpy.types.PropertyGroup](bind: Callable[[Addon], Outcome[S]], step: Callable[[S, Call[T]], Outcome[OperatorResult]], /) -> Callable[[Call[T]], Outcome[OperatorResult]]:
+    """Return an operator function running a step over what `bind` reads from the add-on. The step names and describes the operator."""
+
+    @wraps(step)
+    def run(call: Call[T], /) -> Outcome[OperatorResult]:
+        return bind(call.addon).bind(lambda service: step(service, call))
+
+    return run
+
+
+def documented(run: object, /) -> tuple[str, str]:
+    """Return the name and docstring of the function under any wrappers and partials."""
+    unwrapped: object = inspect.unwrap(run) if callable(run) else run
+    match unwrapped:
+        case partial(func=func):
+            return documented(func)
+        case FunctionType() | MethodType() as found:
+            return found.__name__, inspect.getdoc(found) or ""
+        case _:
+            return type(unwrapped).__name__, inspect.getdoc(unwrapped) or ""
+
+
+def polled(condition: Condition | None) -> Mapping[str, Poll]:
+    """Return the `poll` class member testing a condition, or no member.
+
+    An operator lists every unmet requirement as the reason its button is disabled.
+    """
+    if condition is None:
+        return {}
+
+    def poll(cls: type, context: bpy.types.Context) -> bool:
+        match condition.check(context):
+            case Error(faults) if issubclass(cls, bpy.types.Operator):
+                cls.poll_message_set(lambda: " ".join(fault.message for fault in faults))
+                return False
+            case answer:
+                return answer.is_ok()
+
+    return {"poll": classmethod(poll)}
+
+
+def _is_built[T: bpy.types.PropertyGroup](invoke: Invoke[T] | Callable[[Addon], Invoke[T]] | None, /) -> TypeIs[Callable[[Addon], Invoke[T]]]:
+    return callable(invoke)
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["Call", "Invoke", "Operator", "OperatorType", "with_service"]

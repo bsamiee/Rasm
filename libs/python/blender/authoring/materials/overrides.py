@@ -11,8 +11,7 @@ import bpy
 from expression import NOTHING, Ok, Option, Some
 from expression.extra.result import catch
 import msgspec
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.blocks import copy_id
 from rasm.datablocks.ids.ownership import Ownership, Persistence
@@ -87,7 +86,7 @@ class Utility(Case, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def shaded(held: bpy.types.Material, setup: ShadingSetup, identity: Identity, *, scope: Option[ExitStack] = NOTHING) -> Outcome[bpy.types.Material]:
+def shaded(held: bpy.types.Material, setup: ShadingSetup, addon: Addon, *, scope: Option[ExitStack] = NOTHING) -> Outcome[bpy.types.Material]:
     """Installs a setup's surface, displacement, and shader passes."""
 
     def emission(color: Term, strength: float) -> Expr:
@@ -105,12 +104,12 @@ def shaded(held: bpy.types.Material, setup: ShadingSetup, identity: Identity, *,
         case Utility(passes=passes):
             shader = emission((0.0, 0.0, 0.0, 1.0), 0.0)
             aovs = tuple(Expr(kind=bpy.types.ShaderNodeOutputAOV, inputs=((member.kind.title(), member.source),), members={"aov_name": member.name.lower()}) for member in sorted(passes))
-    return install_surface(held, shader, identity.manifest.id, displacement=displacement, aovs=aovs, scope=scope)
+    return install_surface(held, shader, addon.manifest.id, displacement=displacement, aovs=aovs, scope=scope)
 
 
-def material(setup: ShadingSetup, identity: Identity, scope: Option[ExitStack] = NOTHING) -> Outcome[bpy.types.Material]:
+def material(setup: ShadingSetup, addon: Addon, scope: Option[ExitStack] = NOTHING) -> Outcome[bpy.types.Material]:
     """Reuses a persistent material or prepares an isolated material for the supplied scope."""
-    store = stored(identity)
+    store = stored(addon)
     owner = setup.ownership
 
     with ExitStack() as rollback:
@@ -118,24 +117,24 @@ def material(setup: ShadingSetup, identity: Identity, scope: Option[ExitStack] =
         def reused(held: bpy.types.Material) -> Outcome[bpy.types.Material]:
             if scope.is_none():
                 return Ok(held)
-            return copy_id(held).bind(lambda work: owner.adopt(identity.manifest.id, work, slot=Some(work.session_uid), scope=Some(rollback)))
+            return copy_id(held).bind(lambda work: owner.adopt(addon.manifest.id, work, slot=Some(work.session_uid), scope=Some(rollback)))
 
         def created() -> Outcome[bpy.types.Material]:
             return (
                 catch(bpy.data.materials.new, exception=RuntimeError)(label(owner.key))
                 .map_error(partial(Fault.of, BlenderReason.REFUSED, owner.key))
-                .bind(lambda fresh: owner.adopt(identity.manifest.id, fresh, filled=emptied, scope=Some(rollback), slot=Some(fresh.session_uid) if scope.is_some() else NOTHING))
+                .bind(lambda fresh: owner.adopt(addon.manifest.id, fresh, filled=emptied, scope=Some(rollback), slot=Some(fresh.session_uid) if scope.is_some() else NOTHING))
             )
 
         def configured(held: bpy.types.Material) -> Outcome[bpy.types.Material]:
-            return shaded(held, setup, identity, scope=Some(rollback)).bind(lambda _: tree_of(held)).bind(lambda tree: store.write(tree, setup)).map(lambda _: held)
+            return shaded(held, setup, addon, scope=Some(rollback)).bind(lambda _: tree_of(held)).bind(lambda tree: store.write(tree, setup)).map(lambda _: held)
 
-        return commit(owner.reuse(identity.manifest.id).map(reused).default_with(created).bind(configured), rollback, scope)
+        return commit(owner.reuse(addon.manifest.id).map(reused).default_with(created).bind(configured), rollback, scope)
 
 
-def stored(identity: Identity) -> RecordProperty[ShadingSetup]:
+def stored(addon: Addon) -> RecordProperty[ShadingSetup]:
     """Returns the store of the shading setup an owned material tree holds."""
-    return RecordProperty.of(identity.manifest.id, "shading", msgspec.msgpack.Decoder(ShadingSetup))
+    return RecordProperty.of(addon.manifest.id, "shading", msgspec.msgpack.Decoder(ShadingSetup))
 
 
 def referenced(scene: bpy.types.Scene, context: bpy.types.Context) -> Outcome[tuple[WriteReport, ...]]:

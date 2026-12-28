@@ -7,21 +7,18 @@ import math
 from typing import Annotated, ClassVar, TYPE_CHECKING
 
 import bpy
-from expression import NOTHING, Ok, Option, option, Some
+from expression import Ok, Option, option, Some
 from mathutils import Matrix
 import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.image_data.sources.tags import Tag
-
-from rasm.addons.commands.calls import Call
-from rasm.addons.commands.dialogs import Popup
-from rasm.addons.commands.operators import Empty, Invoke, Operator
-from rasm.addons.commands.placements import Placement
-from rasm.addons.commands.results import Answer, Done, Unchanged
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.declarations import Acquisitions, Declaration
+from rasm.addons.addon import Addon
+from rasm.addons.operators.calls import OperatorCall
+from rasm.addons.operators.dialogs import Popup
+from rasm.addons.operators.operator import Call, Invoke, Operator
+from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
+from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attached
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.definitions import annotated
@@ -38,6 +35,7 @@ from rasm.editors.layout.containers import grouped
 from rasm.editors.layout.controls import Property
 from rasm.editors.layout.members import Member
 from rasm.editors.layout.rows import Layout, RowContent
+from rasm.image_data.sources.tags import Tag
 from rasm.nodes.controls.images import Generated
 from rasm.rasters.color.calibration import Colors
 from rasm.rasters.color.charts import ChartPlacement, Clipped, Finding, PublishedChart, Reversed, Skewed, Wide
@@ -83,26 +81,26 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     # --- [COMMANDS]
 
-    def located(self, identity: Identity, context: bpy.types.Context) -> Outcome[tuple[bpy.types.Image, PlacedChart, Attached[ChartImage]]]:
+    def located(self, addon: Addon, context: bpy.types.Context) -> Outcome[tuple[bpy.types.Image, PlacedChart, Attached[ChartImage]]]:
         """Returns the shown image, its drawn chart, and the chart attachment, absent fault while the editor shows no charted image."""
         return (
             self.charting
-            .charted(identity, context)
+            .charted(addon, context)
             .map(lambda found: found.map(lambda chart: chart[:3]))
-            .bind(lambda found: found.to_result_with(partial(Fault.of, Reason.ABSENT, context.area, member=identity.identifier(self.charting.charts.key))))
+            .bind(lambda found: found.to_result_with(partial(Fault.of, Reason.ABSENT, context.area, member=addon.identifier(self.charting.charts.key))))
         )
 
-    def edited[T: bpy.types.PropertyGroup](self, change: Callable[[Call[T], bpy.types.Image, PlacedChart], Outcome[PlacedChart]], call: Call[T]) -> Outcome[Answer]:
+    def edited[T: bpy.types.PropertyGroup](self, change: Callable[[Call[T], bpy.types.Image, PlacedChart], Outcome[PlacedChart]], call: Call[T]) -> Outcome[OperatorResult]:
         """Writes the shown chart's change, unchanged while the change keeps it."""
 
-        def kept(image: bpy.types.Image, record: PlacedChart, chart: Attached[ChartImage]) -> Outcome[Answer]:
+        def kept(image: bpy.types.Image, record: PlacedChart, chart: Attached[ChartImage]) -> Outcome[OperatorResult]:
             return change(call, image, record).bind(
-                lambda revised: Ok(Unchanged(reason=f"{image.name} chart unchanged")) if revised == record else self.charting.placed.write(chart.struct(image), revised).map(lambda _: Done())
+                lambda revised: Ok(Cancelled(reason=f"{image.name} chart unchanged")) if revised == record else self.charting.placed.write(chart.struct(image), revised).map(lambda _: Finished())
             )
 
-        return self.located(call.identity, call.context).bind(lambda found: kept(*found))
+        return self.located(call.addon, call.context).bind(lambda found: kept(*found))
 
-    def moved[T: bpy.types.PropertyGroup](self, move: Callable[[Call[T], NDArray[numpy.float64]], Outcome[NDArray[numpy.float64]]], call: Call[T]) -> Outcome[Answer]:
+    def moved[T: bpy.types.PropertyGroup](self, move: Callable[[Call[T], NDArray[numpy.float64]], Outcome[NDArray[numpy.float64]]], call: Call[T]) -> Outcome[OperatorResult]:
         """Writes the shown chart's corners as a move places them in its alignment frame."""
 
         def shifted(each: Call[T], image: bpy.types.Image, record: PlacedChart) -> Outcome[PlacedChart]:
@@ -116,7 +114,7 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         return self.edited(shifted, call)
 
-    def place_chart(self, call: Call[Empty]) -> Outcome[Answer]:
+    def place_chart(self, call: Call) -> Outcome[OperatorResult]:
         """Place a square-cell chart at shown image center."""
 
         def placed(images: tuple[bpy.types.Image, bpy.types.Image], chart: Attached[ChartImage], ratio: float) -> Outcome[None]:
@@ -132,10 +130,10 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             )
             return placement.bind(lambda held: self.charting.placed.write(chart.struct(image), PlacedChart(placement=held)))
 
-        images = self.charting.shown(call.identity, call.context).to_result_with(partial(Fault.of, Reason.ABSENT, call.context.space_data, member="image"))
-        return combined(images, self.charting.charts.bound(call.identity), image_aspect(call.context)).bind(placed).map(lambda _: Done())
+        images = self.charting.shown(call.addon, call.context).to_result_with(partial(Fault.of, Reason.ABSENT, call.context.space_data, member="image"))
+        return combined(images, self.charting.charts.bound(call.addon), image_aspect(call.context)).bind(placed).map(lambda _: Finished())
 
-    def sample_chart(self, call: Call[Empty]) -> Outcome[Answer]:
+    def sample_chart(self, call: Call) -> Outcome[OperatorResult]:
         """Measure each patch's mean color, reporting the chart's placement findings."""
         config = PyOpenColorIO.GetCurrentConfig()
 
@@ -151,29 +149,29 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     names = chart.checker.patches
                     return f"Patches {', '.join(names[index] for index in patches)} leave image"
 
-        def kept(image: bpy.types.Image, record: PlacedChart, chart: Attached[ChartImage], file: ImageFile) -> Outcome[Answer]:
+        def kept(image: bpy.types.Image, record: PlacedChart, chart: Attached[ChartImage], file: ImageFile) -> Outcome[OperatorResult]:
             means = record.placement.means(file.pixels).bind(lambda found: found.to_result_with(lambda: Fault.of(Need.PLACED, image.name)))
 
-            def saved(measurements: Colors, findings: Option[tuple[Finding, ...]]) -> Outcome[Answer]:
+            def saved(measurements: Colors, findings: Option[tuple[Finding, ...]]) -> Outcome[OperatorResult]:
                 revised = msgspec.structs.replace(record, samples=measurements, colorspace=file.colorspace)
                 notes = (("INFO", f"Sampled {image.name}"), *(("WARNING", described(finding, record.placement.chart)) for finding in findings.default_value(())))
-                return self.charting.placed.write(chart.struct(image), revised).map(lambda _: Done(notes=notes))
+                return self.charting.placed.write(chart.struct(image), revised).map(lambda _: Finished(reports=notes))
 
             return combined(means.map(lambda measured: measured[1]), image_aspect(call.context).bind(record.placement.findings)).bind(saved)
 
-        return self.located(call.identity, call.context).bind(lambda found: RenderHistory.image(call.identity, found[0], config, raw=True).bind(lambda file: kept(*found, file)))
+        return self.located(call.addon, call.context).bind(lambda found: RenderHistory.image(call.addon, found[0], config, raw=True).bind(lambda file: kept(*found, file)))
 
     @staticmethod
-    def clear_samples(_call: Call[Empty], _image: bpy.types.Image, record: PlacedChart) -> Outcome[PlacedChart]:
+    def clear_samples(_call: Call, _image: bpy.types.Image, record: PlacedChart) -> Outcome[PlacedChart]:
         """Remove patch samples."""
         return Ok(msgspec.structs.replace(record, samples=()))
 
-    def reset_chart(self, call: Call[Empty], _image: bpy.types.Image, record: PlacedChart) -> Outcome[PlacedChart]:
+    def reset_chart(self, call: Call, _image: bpy.types.Image, record: PlacedChart) -> Outcome[PlacedChart]:
         """Reset chart layout."""
         return image_aspect(call.context).map(lambda ratio: record.positioned(self.charting.centered(record.placement.chart, ratio, record.placement.panorama)))
 
     @staticmethod
-    def leave_view(call: Call[Empty], image: bpy.types.Image, record: PlacedChart) -> Outcome[PlacedChart]:
+    def leave_view(call: Call, image: bpy.types.Image, record: PlacedChart) -> Outcome[PlacedChart]:
         """Show panorama holding chart."""
         return (
             context_member(call.context, bpy.types.SpaceImageEditor)
@@ -187,12 +185,12 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return Ok(samples[list(Mirror[call.properties.mirror].value)])
 
     @staticmethod
-    def turn_chart(_call: Call[Empty], samples: NDArray[numpy.float64]) -> Outcome[NDArray[numpy.float64]]:
+    def turn_chart(_call: Call, samples: NDArray[numpy.float64]) -> Outcome[NDArray[numpy.float64]]:
         """Rotate patch order a quarter turn."""
         return Ok(numpy.roll(samples, 1, axis=0))
 
     @staticmethod
-    def center_chart(call: Call[Empty], samples: NDArray[numpy.float64]) -> Outcome[NDArray[numpy.float64]]:
+    def center_chart(call: Call, samples: NDArray[numpy.float64]) -> Outcome[NDArray[numpy.float64]]:
         """Center chart in visible frame."""
 
         def middle(region: bpy.types.Region) -> NDArray[numpy.float64]:
@@ -201,21 +199,21 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         return context_member(call.context, bpy.types.Region).map(lambda region: samples + (middle(region) - samples.mean(axis=0)) * (1.0, 1.0, 0.0))
 
-    def view_chart(self, call: Call[ChartFraming]) -> Outcome[Answer]:
+    def view_chart(self, call: Call[ChartFraming]) -> Outcome[OperatorResult]:
         """Show panorama chart in a rectilinear view."""
         config = PyOpenColorIO.GetCurrentConfig()
 
-        def baked(image: bpy.types.Image, record: PlacedChart, chart: Attached[ChartImage], placement: ChartPlacement, file: ImageFile) -> Outcome[Answer]:
+        def baked(image: bpy.types.Image, record: PlacedChart, chart: Attached[ChartImage], placement: ChartPlacement, file: ImageFile) -> Outcome[OperatorResult]:
             plane = file.pixels
             view = option.of_optional(placement.panorama).default_with(PanoramaView)
             width = max(1, math.ceil(plane.shape[1] * view.view.field_of_view / math.tau))
             height = max(1, math.ceil(width / view.view.aspect))
-            done = Done(notes=(("INFO", f"Viewing {image.name} chart"),))
+            done = Finished(reports=(("INFO", f"Viewing {image.name} chart"),))
 
             def warped() -> Outcome[Option[NDArray[numpy.float32]]]:
                 return StMap.bake(width, height, view.to_panorama, view.source.extension, source_size=(plane.shape[1], plane.shape[0])).warp(plane).map(Some)
 
-            def shown(made: bpy.types.Image) -> Outcome[Answer]:
+            def shown(made: bpy.types.Image) -> Outcome[OperatorResult]:
                 return (
                     self.charting.placed
                     .write(chart.struct(image), record.positioned(placement))
@@ -232,59 +230,60 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     plane=warped,
                     tag=Tag(space=Some(file.colorspace), view_as_render=Some(image.source != "GENERATED" and image.use_view_as_render)),
                 )
-                .acquire(call.identity.manifest.id, of=Some(image))
+                .acquire(call.addon.manifest.id, of=Some(image))
                 .bind(lambda found: found.map(shown).default_value(Ok(done)))
             )
 
-        def framed_chart(found: tuple[bpy.types.Image, PlacedChart, Attached[ChartImage]]) -> Outcome[Answer]:
+        def framed_chart(found: tuple[bpy.types.Image, PlacedChart, Attached[ChartImage]]) -> Outcome[OperatorResult]:
             image, record, _ = found
             placement = record.placement
             view = Some(placement) if placement.panorama is not None else placement.framed(call.properties.share)
-            return view.to_result_with(partial(Fault.of, Need.PLACED, image.name)).bind(
-                lambda aligned: RenderHistory.image(call.identity, image, config, raw=True).bind(partial(baked, *found, aligned))
-            )
+            return view.to_result_with(partial(Fault.of, Need.PLACED, image.name)).bind(lambda aligned: RenderHistory.image(call.addon, image, config, raw=True).bind(partial(baked, *found, aligned)))
 
-        return self.located(call.identity, call.context).bind(framed_chart)
+        return self.located(call.addon, call.context).bind(framed_chart)
 
     def bound_operator[T: bpy.types.PropertyGroup, **P, R](
-        self, form: type[T], apply: Callable[[Callable[P, R], Call[T]], Outcome[Answer]], step: Callable[P, R], /, *, icon: Option["rna_enums.IconItems"] = NOTHING, invoke: Option[Invoke[T]] = NOTHING
+        self,
+        apply: Callable[[Callable[P, R], Call[T]], Outcome[OperatorResult]],
+        step: Callable[P, R],
+        /,
+        *,
+        form: type[T] | None = None,
+        icon: "rna_enums.IconItems | None" = None,
+        invoke: Invoke[T] | None = None,
     ) -> Operator[T]:
         """Returns the operator running a step through `edited` or `moved` over the shown image's chart, described by the step."""
-        return Operator[T](condition=Some(self.charting.imaged), form=form, run=update_wrapper(partial(apply, step), step), icon=icon, invoke=invoke)
+        return Operator[T](condition=self.charting.imaged, form=form, run=update_wrapper(partial(apply, step), step), icon=icon, invoke=invoke)
 
     @cached_property
     def flipping(self) -> Operator[Flipping]:
         """Command mirroring the shown chart's patch order."""
-        return self.bound_operator(Flipping, self.moved, self.flip_chart)
+        return self.bound_operator(self.moved, self.flip_chart, form=Flipping)
 
     @cached_property
-    def sampling_commands(self) -> tuple[Operator[Empty], ...]:
+    def sampling_commands(self) -> tuple[Operator, ...]:
         """Chart placement and sample operations with text labels."""
-        command = Operator.of(Empty, condition=Some(self.charting.imaged))
-        return (
-            command(self.place_chart),
-            command(self.sample_chart),
-            self.bound_operator(Empty, self.edited, self.clear_samples, invoke=Some(Popup[Empty].confirm(confirm_text="Clear", icon="WARNING"))),
-        )
+        command = Operator.of(condition=self.charting.imaged)
+        return (command(self.place_chart), command(self.sample_chart), self.bound_operator(self.edited, self.clear_samples, invoke=Popup.confirm(confirm_text="Clear", icon="WARNING")))
 
     @cached_property
-    def framing_commands(self) -> tuple[Operator[Empty] | Operator[ChartFraming], ...]:
+    def framing_commands(self) -> tuple[Operator | Operator[ChartFraming], ...]:
         """Chart orientation, placement and panorama controls with native icons."""
         return (
-            self.bound_operator(Empty, self.moved, self.turn_chart, icon=Some("FILE_REFRESH")),
-            self.bound_operator(Empty, self.moved, self.center_chart, icon=Some("ALIGN_CENTER")),
-            self.bound_operator(Empty, self.edited, self.reset_chart, icon=Some("LOOP_BACK")),
-            Operator.of(ChartFraming, icon=Some("ZOOM_SELECTED"), condition=Some(self.charting.imaged), invoke=Some(Popup[ChartFraming].dialog()))(self.view_chart),
-            self.bound_operator(Empty, self.edited, self.leave_view, icon=Some("SCREEN_BACK")),
+            self.bound_operator(self.moved, self.turn_chart, icon="FILE_REFRESH"),
+            self.bound_operator(self.moved, self.center_chart, icon="ALIGN_CENTER"),
+            self.bound_operator(self.edited, self.reset_chart, icon="LOOP_BACK"),
+            Operator.of(ChartFraming, icon="ZOOM_SELECTED", condition=self.charting.imaged, invoke=Popup[ChartFraming].dialog())(self.view_chart),
+            self.bound_operator(self.edited, self.leave_view, icon="SCREEN_BACK"),
         )
 
     # --- [HANDLES]
 
-    def quad(self, identity: Identity, context: bpy.types.Context) -> Outcome[Option[Quad]]:
+    def quad(self, addon: Addon, context: bpy.types.Context) -> Outcome[Option[Quad]]:
         """Returns the shown chart's corners in its alignment frame, Nothing while a corner falls behind its view."""
-        return self.charting.charted(identity, context).map(lambda found: found.bind(lambda pair: pair[1].placement.viewed))
+        return self.charting.charted(addon, context).map(lambda found: found.bind(lambda pair: pair[1].placement.viewed))
 
-    def quad_edit(self, identity: Identity, context: bpy.types.Context) -> Outcome[Option[QuadEdit]]:
+    def quad_edit(self, addon: Addon, context: bpy.types.Context) -> Outcome[Option[QuadEdit]]:
         """Captures a chart's image, placement, and samples for an alignment gesture."""
 
         def captured(image: bpy.types.Image, record: PlacedChart, chart: Attached[ChartImage], _shown: bpy.types.Image) -> Option[QuadEdit]:
@@ -299,11 +298,11 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
             return record.placement.viewed.map(editing)
 
-        return self.charting.charted(identity, context).map(lambda found: found.bind(lambda held: captured(*held)))
+        return self.charting.charted(addon, context).map(lambda found: found.bind(lambda held: captured(*held)))
 
-    def edge(self, identity: Identity, corners: tuple[int, int], context: bpy.types.Context) -> Outcome[Option[Matrix]]:
+    def edge(self, addon: Addon, corners: tuple[int, int], context: bpy.types.Context) -> Outcome[Option[Matrix]]:
         """Places a flip button at the middle of the shown chart's edge between two corners."""
-        return self.quad(identity, context).map(
+        return self.quad(addon, context).map(
             lambda found: found.bind(
                 lambda quad: option.of_optional(context.region).map(image_rect).map(lambda frame: quad.samples[list(corners), :2].mean(axis=0) * (frame.width, frame.height) + (frame.x, frame.y))
             ).map(lambda at: Matrix.Translation((*at, 0.0)))
@@ -320,9 +319,9 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def rows(self) -> tuple[RowContent, ...]:
         """Shown image's chart fields and the chart command groups."""
 
-        def properties(identity: Identity) -> Outcome[tuple[RowContent, ...]]:
+        def properties(addon: Addon) -> Outcome[tuple[RowContent, ...]]:
             def owner(context: bpy.types.Context) -> Option[bpy.types.Image]:
-                return self.charting.shown(identity, context).map(lambda images: images[0])
+                return self.charting.shown(addon, context).map(lambda images: images[0])
 
             return Ok(tuple(Property(target=Member(root=self.charting.charts, path=(name,), reach=Some(owner))) for name in annotated(ChartImage)))
 
@@ -331,7 +330,7 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             Layout(rows=tuple(OperatorButton(target=command) for command in self.sampling_commands), container=Some(grouped)),
             Layout(
                 rows=(
-                    *(OperatorButton(target=Placement(self.flipping, {"mirror": mirror.name}), keywords={"text": ""}, icon=Some(icon)) for mirror, icon, _ in self.mirrors),
+                    *(OperatorButton(target=OperatorCall(self.flipping, {"mirror": mirror.name}), keywords={"text": ""}, icon=Some(icon)) for mirror, icon, _ in self.mirrors),
                     *(OperatorButton(target=command, keywords={"text": ""}) for command in self.framing_commands),
                 ),
                 container=Some(grouped),
@@ -345,14 +344,14 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Charts the edits read."""
         return (self.charting,)
 
-    def acquisitions(self, identity: Identity) -> Acquisitions:
+    def declarations(self, addon: Addon) -> Declarations:
         """Returns the commands, the corner cage, and the flip buttons."""
         imaged = self.charting.imaged
         flips = tuple(
             Gizmo(
                 kind="GIZMO_GT_button_2d",
-                place=partial(self.edge, identity, corners),
-                bind=(Placement(self.flipping, {"mirror": mirror.name}),),
+                place=partial(self.edge, addon, corners),
+                bind=(OperatorCall(self.flipping, {"mirror": mirror.name}),),
                 icon=Some(icon),
                 properties={"scale_basis": HANDLE_SCALE, "draw_options": frozenset({"OUTLINE", "BACKDROP"})},
                 role=lambda ui: (ui.wcol_tool.inner, ui.wcol_tool.inner_sel),
@@ -365,7 +364,7 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             *self.framing_commands,
             QuadHandles(
                 key="chart_corners",
-                read=partial(self.quad_edit, identity),
+                read=partial(self.quad_edit, addon),
                 transform=frozenset({"TRANSLATE", "ROTATE", "SCALE"}),
                 corners=True,
                 shown=imaged,

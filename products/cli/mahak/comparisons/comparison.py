@@ -7,7 +7,6 @@ from pathlib import Path
 from expression import Error, Ok
 import msgspec
 import numpy
-
 from rasm.mahak.comparisons.pairs import independent, Pair, Role, trials
 from rasm.mahak.comparisons.pictures import Codes, displayed
 from rasm.mahak.rubric.attributes import TRIALS
@@ -190,7 +189,7 @@ def assembled(
     def filled(side: Side, evidence: Evidence, frame: Frame, path: Path, /) -> Outcome[tuple[Frame, str]]:
         drawn = {} if frame.source else {"bounds": None}
         source = Ok(frame.source) if frame.source else file_hash(path).map(bytes.hex)
-        return source.map(lambda held: (msgspec.structs.replace(frame, side=side, source=held, content=frame.content or held, specimen=frame.specimen or evidence.identity, **drawn), str(path)))
+        return source.map(lambda held: (msgspec.structs.replace(frame, side=side, source=held, content=frame.content or held, specimen=frame.specimen or evidence.addon, **drawn), str(path)))
 
     def neighborhoods(group: tuple[Frame, ...], /, *, drawn: bool) -> tuple[Frame, ...]:
         first = group[0]
@@ -215,7 +214,7 @@ def assembled(
             seed=seed,
             frames=(*shared.values(), *(frame for frame in frames if frame.file not in shared)),
             origins={side: evidence.provenance for side, evidence in sides.items()},
-            sources={side: evidence.identity for side, evidence in sides.items()},
+            sources={side: evidence.addon for side, evidence in sides.items()},
             thickness=thickness,
             anchor=anchor,
             faults=tuple(dict.fromkeys(fault for evidence in sides.values() for fault in evidence.faults)),

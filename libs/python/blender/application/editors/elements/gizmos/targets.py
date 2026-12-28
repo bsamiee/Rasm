@@ -6,8 +6,7 @@ from typing import final, Self
 import bpy
 from expression import Error, NOTHING, Ok, Option
 import msgspec
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.datablocks.errors import BlenderReason
 from rasm.editors.layout.members import Member
 from rasm.records.faults import Fault, Outcome, Reason
@@ -53,7 +52,7 @@ class TargetHandler[S = bpy.types.Context](msgspec.Struct, frozen=True, kw_only=
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def computed[S](handler: TargetHandler[S], key: str, identity: Identity, fallback: TargetValue, gizmo: bpy.types.Gizmo) -> TargetUpdate[S]:
+def computed[S](handler: TargetHandler[S], key: str, addon: Addon, fallback: TargetValue, gizmo: bpy.types.Gizmo) -> TargetUpdate[S]:
     """Binds the computed native target to a gesture snapshot and refreshes its displayed value."""
     snapshot: Option[S] = NOTHING
     value = fallback
@@ -65,7 +64,7 @@ def computed[S](handler: TargetHandler[S], key: str, identity: Identity, fallbac
     def set_value(changed: TargetValue) -> None:
         nonlocal value, synchronized
         value, synchronized = changed, False
-        identity.telemetry.faulted(snapshot.map(lambda held: handler.set(held, changed)).default_value(Ok(None)))
+        addon.log.faults(snapshot.map(lambda held: handler.set(held, changed)).default_value(Ok(None)))
 
     def extent() -> tuple[float, float]:
         return snapshot.map2(lambda state, limits: limits(state), handler.range).default_value((0.0, 0.0))

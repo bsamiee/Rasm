@@ -1,4 +1,4 @@
-"""Status bar and modal cursor ownership for each add-on registration."""
+"""Status bar text and window cursor of the modal operators an add-on is running."""
 
 from collections.abc import Callable, Generator
 from contextlib import contextmanager, ExitStack
@@ -8,9 +8,8 @@ from typing import Final, TYPE_CHECKING
 from bl_ui.space_statusbar import STATUSBAR_HT_header
 import bpy
 from expression.collections import seq
-
-from rasm.addons.registration.acquisitions import hook_draw
-from rasm.addons.registration.resources import Resource
+from rasm.addons.lifecycle.resources import Resource
+from rasm.addons.registration.lifetimes import hook_draw
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -19,8 +18,8 @@ if TYPE_CHECKING:
 
 
 @dataclass(slots=True, kw_only=True)
-class Feedback:
-    """Window presentation shared by the active operators of one registration."""
+class ModalStatus:
+    """Status text and cursor of each running modal operator, the newest one in a window shown."""
 
     scope: ExitStack
     active: dict[bpy.types.Operator, tuple[bpy.types.Window, "rna_enums.WindowCursorItems | None", Callable[[bpy.types.Header, bpy.types.Context], None]]] = field(default_factory=dict, init=False)
@@ -73,15 +72,15 @@ def redraw_status(window: bpy.types.Window, /) -> None:
 
 
 @contextmanager
-def feedback(_identity: object, /) -> Generator[Feedback]:
+def modal_status(_addon: object, /) -> Generator[ModalStatus]:
     with ExitStack() as stack:
-        yield Feedback(scope=stack)
+        yield ModalStatus(scope=stack)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-FEEDBACK: Final = Resource(made=feedback)
+MODAL_STATUS: Final = Resource(made=modal_status)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Feedback"]
+__all__ = ()

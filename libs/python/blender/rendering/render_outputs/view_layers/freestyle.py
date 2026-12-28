@@ -11,12 +11,10 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 import msgspec
-
-from rasm.addons.commands.calls import Call
-from rasm.addons.commands.operators import Empty, Operator
-from rasm.addons.commands.results import Answer
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.declarations import Acquisitions
+from rasm.addons.addon import Addon
+from rasm.addons.operators.operator import Call, Operator
+from rasm.addons.operators.results import OperatorResult
+from rasm.addons.registration.declarations import Declarations
 from rasm.addons.settings.presets import Preset
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.ownership import Ownership, Persistence
@@ -75,17 +73,17 @@ class FreestyleRow(ConditionalRow, frozen=True):
     preset: ClassVar[Preset[Freestyle]] = Preset(key="freestyle", decoder=msgspec.json.Decoder(Freestyle))
     ownership: ClassVar[Ownership[bpy.types.FreestyleLineStyle]] = Ownership(kind=bpy.types.FreestyleLineStyle, key="linestyle", persistence=Persistence.USED, single=False)
 
-    def listing(self, identity: Identity) -> Listing[Freestyle]:
+    def listing(self, addon: Addon) -> Listing[Freestyle]:
         """Returns Freestyle presets over the context layer, applied to every used layer."""
-        return layer_listing(self.preset, captured, operator.eq, partial(applied, identity))
+        return layer_listing(self.preset, captured, operator.eq, partial(applied, addon))
 
-    def drawn(self, identity: Identity) -> Outcome[RowDraw]:
+    def drawn(self, addon: Addon) -> Outcome[RowDraw]:
         """Draws preset listing and copy button."""
-        return realized((self.listing(identity), OperatorButton(target=freestyle_copy)), identity)
+        return realized((self.listing(addon), OperatorButton(target=freestyle_copy)), addon)
 
-    def acquisitions(self, identity: Identity) -> Acquisitions:
+    def declarations(self, addon: Addon) -> Declarations:
         """Returns preset listing, copy operator, and line style ownership."""
-        return self.listing(identity), freestyle_copy, self.ownership
+        return self.listing(addon), freestyle_copy, self.ownership
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -108,7 +106,7 @@ def captured(layer: bpy.types.ViewLayer) -> Outcome[Freestyle]:
     return combined(Snapshot.capture(settings, Some(SETTINGS)), accumulated(map(lineset, settings.linesets))).map(lambda capture, linesets: Freestyle(settings=capture, linesets=linesets))
 
 
-def applied(identity: Identity, freestyle: Freestyle, layer: bpy.types.ViewLayer) -> Outcome[WriteReport]:
+def applied(addon: Addon, freestyle: Freestyle, layer: bpy.types.ViewLayer) -> Outcome[WriteReport]:
     """Writes Freestyle settings onto layer, then reconciles line sets by name in order, each line style's modifier stacks by name and type."""
     settings = layer.freestyle_settings
     linesets = settings.linesets
@@ -167,12 +165,12 @@ def applied(identity: Identity, freestyle: Freestyle, layer: bpy.types.ViewLayer
             match current:
                 case bpy.types.FreestyleLineStyle(is_editable=True, users=1) if fresh:
                     current.name = name
-                    return ownership.adopt(identity.manifest.id, current, scope=Some(rollback)).bind(filled)
-                case bpy.types.FreestyleLineStyle(is_editable=True, users=1) if ownership.tag(identity.manifest.id, current).is_some():
+                    return ownership.adopt(addon.manifest.id, current, scope=Some(rollback)).bind(filled)
+                case bpy.types.FreestyleLineStyle(is_editable=True, users=1) if ownership.tag(addon.manifest.id, current).is_some():
                     return filled(current)
                 case _:
                     return ownership.acquire(
-                        identity.manifest.id, lambda: catch(bpy.data.linestyles.new, exception=RuntimeError)(name).map_error(partial(Fault.of, BlenderReason.REFUSED, held)), scope=Some(rollback)
+                        addon.manifest.id, lambda: catch(bpy.data.linestyles.new, exception=RuntimeError)(name).map_error(partial(Fault.of, BlenderReason.REFUSED, held)), scope=Some(rollback)
                     ).bind(filled)
 
         def configured(held: Option[bpy.types.FreestyleLineSet], row: LineSet) -> Outcome[WriteReport]:
@@ -191,14 +189,12 @@ def _reconciled[H, W, T](
     return accumulated(map(remove, live[count:])).bind(lambda _: accumulated(map(apply, rows, wanted)))
 
 
-@Operator.of(Empty)
-def freestyle_copy(call: Call[Empty]) -> Outcome[Answer]:
+@Operator.of()
+def freestyle_copy(call: Call) -> Outcome[OperatorResult]:
     """Copy active layer Freestyle settings and line sets to other used layers."""
     return combined(context_member(call.context, bpy.types.Scene), context_member(call.context, bpy.types.ViewLayer)).bind(
         lambda scene, view_layer: captured(view_layer).bind(
-            lambda value: spread(
-                value, tuple(layer for layer in used(scene) if layer != view_layer), captured, operator.eq, partial(applied, call.identity), "Used view layers match Freestyle settings"
-            )
+            lambda value: spread(value, tuple(layer for layer in used(scene) if layer != view_layer), captured, operator.eq, partial(applied, call.addon), "Used view layers match Freestyle settings")
         )
     )
 

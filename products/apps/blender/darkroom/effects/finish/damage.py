@@ -10,26 +10,25 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import OpenImageIO
-from rasm.nodes.geometry.fields import column, POSITION, W
-from rasm.rasters.geometry.arithmetic import smoothstep
-from scipy.interpolate import PPoly
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.compositing.effects.inputs import path_key, toggled, value
 from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import EffectScale, Mix, Prepared, Stage, StagedEffect
 from rasm.compositing.operations.motion import CLOCK, Clock, SEED
 from rasm.nodes.expressions.textures import Noise, Voronoi
+from rasm.nodes.geometry.fields import column, POSITION, W
 from rasm.nodes.geometry.sampling import sampled
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
 from rasm.nodes.interfaces.records import decoded
 from rasm.rasters.files.buffers import checked, located, pixels
+from rasm.rasters.geometry.arithmetic import smoothstep
 from rasm.rasters.geometry.frames import Raster
 from rasm.rasters.sampling.integration import Estimate, footprints, Population, Precision
 from rasm.rasters.sampling.noise import Seed, stream, uniforms
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.fields import AtLeastOne, NonNegative, Positive, Unit
 from rasm.records.hashes import content_hash
+from scipy.interpolate import PPoly
 
 from ..planes import PLANES, sampled_plane
 
@@ -102,7 +101,7 @@ class Hairs(msgspec.Struct, frozen=True, kw_only=True):
     curl: Annotated[NonNegative, msgspec.Meta(description="Curl displacement in strand lengths")] = 1.0
     rate: Annotated[NonNegative, msgspec.Meta(description="Strand evolution in cells per clock unit")] = 0.1
 
-    def sampled(self, identity: Identity, points: NDArray[numpy.float64], extent: tuple[float, float], clock: float, *, seed: int) -> Outcome[NDArray[numpy.float64]]:
+    def sampled(self, addon: Addon, points: NDArray[numpy.float64], extent: tuple[float, float], clock: float, *, seed: int) -> Outcome[NDArray[numpy.float64]]:
         """Sample total and white hair coverage at points measured in shares of the longer frame side."""
         cells = points / self.length
         planes = {
@@ -122,13 +121,13 @@ class Hairs(msgspec.Struct, frozen=True, kw_only=True):
                 return numpy.column_stack((coverage, coverage * (color[:, 1] < self.white))).astype(numpy.float64)
 
             return sampled(
-                identity.manifest.id,
+                addon.manifest.id,
                 at,
                 Voronoi(voronoi_dimensions="4D", feature="DISTANCE_TO_EDGE", scale=1.0).node(POSITION, W),
                 Voronoi(voronoi_dimensions="4D", scale=1.0).node(POSITION, W, socket="Color", socket_type=bpy.types.NodeSocketColor),
             ).map(covered)
 
-        return sampled(identity.manifest.id, planes, *(bend.node(column(name, bpy.types.NodeSocketVector)) for name in planes)).bind(edged)
+        return sampled(addon.manifest.id, planes, *(bend.node(column(name, bpy.types.NodeSocketVector)) for name in planes)).bind(edged)
 
 
 class Weave(msgspec.Struct, frozen=True, kw_only=True):
@@ -137,10 +136,10 @@ class Weave(msgspec.Struct, frozen=True, kw_only=True):
     amplitude: Annotated[tuple[NonNegative, NonNegative], msgspec.Meta(description="Largest displacement per axis as a frame share")] = (0.0006, 0.0006)
     rate: Annotated[NonNegative, msgspec.Meta(description="Displacement evolution in cells per clock unit")] = 0.125
 
-    def shifted(self, identity: Identity, clock: float, *, seed: int) -> Outcome[NDArray[numpy.float64]]:
+    def shifted(self, addon: Addon, clock: float, *, seed: int) -> Outcome[NDArray[numpy.float64]]:
         """Returns independently drawn horizontal and vertical displayed displacement of the film at the held clock."""
         at = numpy.array([(clock * self.rate, stream(Weave.amplitude, axis, seed), 0.0) for axis in range(2)], dtype=numpy.float64)
-        return sampled(identity.manifest.id, {"position": at}, Noise(noise_dimensions="2D", scale=1.0, detail=0.0).node(POSITION)).map(
+        return sampled(addon.manifest.id, {"position": at}, Noise(noise_dimensions="2D", scale=1.0, detail=0.0).node(POSITION)).map(
             lambda found: numpy.asarray(self.amplitude) * (2.0 * found[0].astype(numpy.float64) - 1.0)
         )
 
@@ -155,7 +154,7 @@ class Gate(msgspec.Struct, frozen=True, kw_only=True):
     color: Annotated[tuple[float, float, float, float], bpy.types.NodeSocketColor, msgspec.Meta(description="Display color outside aperture")] = (0.0, 0.0, 0.0, 1.0)
     edge: Noise = Noise(noise_type="RIDGED_MULTIFRACTAL", scale=2.5, detail=15.0, roughness=0.9, offset=1.0, gain=74.5, distortion=1.9)
 
-    def sampled(self, identity: Identity, points: NDArray[numpy.float64], extent: tuple[float, float], *, seed: int) -> Outcome[NDArray[numpy.float64]]:
+    def sampled(self, addon: Addon, points: NDArray[numpy.float64], extent: tuple[float, float], *, seed: int) -> Outcome[NDArray[numpy.float64]]:
         """Sample coverage in shares of the longer frame side. A fully inset aperture admits no light."""
         center = numpy.asarray(extent) / 2.0
         remaining = center - self.inset
@@ -172,7 +171,7 @@ class Gate(msgspec.Struct, frozen=True, kw_only=True):
 
         if self.roughness == 0.0:
             return Ok(covered(distance))
-        return sampled(identity.manifest.id, {"position": numpy.column_stack((points, numpy.full(len(points), stream(Gate, seed))))}, self.edge.node(POSITION)).map(
+        return sampled(addon.manifest.id, {"position": numpy.column_stack((points, numpy.full(len(points), stream(Gate, seed))))}, self.edge.node(POSITION)).map(
             lambda found: covered(distance + self.roughness * (2.0 * found[0].astype(numpy.float64) - 1.0))
         )
 
@@ -183,7 +182,7 @@ class Damage(StagedEffect, frozen=True, kw_only=True):
     @override
     def prepare(self, stage: Stage) -> Outcome[Option[Prepared]]:
         """Mark captured film in camera units, shift it through the gate, and estimate pixel integration error."""
-        values, identity, source, precision = stage.values, stage.identity, stage.image, stage.precision
+        values, addon, source, precision = stage.values, stage.addon, stage.image, stage.precision
         raster, camera = stage.rasters
         extent = (camera.bounds.right - camera.bounds.left, camera.bounds.top - camera.bounds.bottom)
 
@@ -197,7 +196,7 @@ class Damage(StagedEffect, frozen=True, kw_only=True):
                 return accumulated(footprints(field, raster, precision)).map(lambda planes: numpy.stack(planes, dtype=numpy.float64))
 
             def baked[T: msgspec.Struct](part: Option[T], sampled: Callable[[T], Outcome[NDArray[numpy.float64]]], *state: object) -> Outcome[Option[NDArray[numpy.float64]]]:
-                return part.map(lambda held: sampled_plane(identity, lambda: content_hash(type(held), held, raster, seed, *state), lambda: sampled(held)).map(Some)).default_value(Ok(NOTHING))
+                return part.map(lambda held: sampled_plane(addon, lambda: content_hash(type(held), held, raster, seed, *state), lambda: sampled(held)).map(Some)).default_value(Ok(NOTHING))
 
             def composited(*fields: Option[NDArray[numpy.float64]]) -> Outcome[Option[Prepared]]:
                 *marks, aperture = fields
@@ -225,13 +224,13 @@ class Damage(StagedEffect, frozen=True, kw_only=True):
                     estimate = Estimate.of(aperture.map2(projected, gate).default_value(result), precision)
                     return located(estimate.value.astype(numpy.float32), source).map(lambda image: Some(estimate.holding(image)))
 
-                return weave.map(lambda held: held.shifted(identity, clock, seed=seed).bind(warped)).default_value(Ok(film)).bind(gated)
+                return weave.map(lambda held: held.shifted(addon, clock, seed=seed).bind(warped)).default_value(Ok(film)).bind(gated)
 
             return combined(
                 baked(speckles, lambda held: held.covered(raster, precision, clock, seed=seed), precision, int(numpy.floor(clock))),
                 baked(scratches, lambda held: Ok(held.covered(raster, extent, clock, seed=seed)), extent, clock),
-                baked(hairs, lambda held: sampled_field(lambda points: held.sampled(identity, points, extent, clock, seed=seed)), extent, precision, clock),
-                baked(gate, lambda held: sampled_field(lambda points: held.sampled(identity, points, extent, seed=seed)), extent, precision),
+                baked(hairs, lambda held: sampled_field(lambda points: held.sampled(addon, points, extent, clock, seed=seed)), extent, precision, clock),
+                baked(gate, lambda held: sampled_field(lambda points: held.sampled(addon, points, extent, seed=seed)), extent, precision),
             ).bind(composited)
 
         return combined(

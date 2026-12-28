@@ -12,12 +12,10 @@ from mathutils import Matrix, Vector
 import msgspec
 import numpy
 from numpy.typing import NDArray
-
-from rasm.addons.commands.calls import Call
-from rasm.addons.commands.operators import Operator, Pick
-from rasm.addons.commands.results import Answer
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.declarations import Acquisitions
+from rasm.addons.addon import Addon
+from rasm.addons.operators.operator import Call, Operator
+from rasm.addons.operators.results import OperatorResult
+from rasm.addons.registration.declarations import Declarations
 from rasm.datablocks.evaluation.transforms import frame_delta
 from rasm.datablocks.rna.conditions import Condition, Equals
 from rasm.datablocks.rna.descriptors import Descriptor
@@ -74,7 +72,7 @@ class QuadHandles(msgspec.Struct, frozen=True, kw_only=True):
     shown: Condition = msgspec.field(default_factory=lambda: RENDER_SHOWN)
     triggers: tuple[RedrawTrigger, ...] = ()
 
-    def acquisitions(self, _identity: Identity) -> Acquisitions:
+    def declarations(self, _addon: Addon) -> Declarations:
         """Returns the handles, and the outline when corners show."""
         cage = Gizmo(
             kind="GIZMO_GT_cage_2d",
@@ -99,7 +97,7 @@ class QuadHandles(msgspec.Struct, frozen=True, kw_only=True):
 
         return (group(gizmos=(*points, cage)), Overlay(area=image_editors(self.shown), read=read, draw=draw, draw_type="POST_VIEW", triggers=self.triggers))
 
-    def _held(self, _identity: Identity, context: bpy.types.Context) -> Outcome[Option[tuple[QuadEdit, Rect]]]:
+    def _held(self, _addon: Addon, context: bpy.types.Context) -> Outcome[Option[tuple[QuadEdit, Rect]]]:
         frame = context_member(context, bpy.types.Region).to_option().map(image_rect).filter(lambda rect: rect.width > 0.0 and rect.height > 0.0)
         return self.read(context).map(lambda found: found.map2(lambda edit, rect: (edit, rect), frame))
 
@@ -139,11 +137,11 @@ class QuadHandles(msgspec.Struct, frozen=True, kw_only=True):
 # --- [PICKING]
 
 
-def rectangle_picker[P: PickPoint](cursor: "rna_enums.WindowCursorItems", form: type[P], pick: Callable[[Call[P], Rect], Outcome[Answer]], shown: Condition | None = None) -> Operator[P]:
+def rectangle_picker[P: PickPoint](cursor: "rna_enums.WindowCursorItems", form: type[P], pick: Callable[[Call[P], Rect], Outcome[OperatorResult]], shown: Condition | None = None) -> Operator[P]:
     """Returns an operator that waits for a click on the shown image and passes on the pixels around it, as a rectangle in frame shares."""
 
     @wraps(pick)
-    def ran(call: Call[P]) -> Outcome[Answer]:
+    def ran(call: Call[P]) -> Outcome[OperatorResult]:
         return (
             ((RENDER_SHOWN if shown is None else shown) & _IN_WINDOW)
             .check(call.context)
@@ -151,7 +149,7 @@ def rectangle_picker[P: PickPoint](cursor: "rna_enums.WindowCursorItems", form: 
             .bind(lambda rect: pick(call, rect))
         )
 
-    return Operator(form=form, run=ran, invoke=Some(Pick(cursor=cursor)), seed=Some(lambda _properties, event, _identity: {"x": event.mouse_region_x, "y": event.mouse_region_y}))
+    return Operator(form=form, run=ran, cursor_pending=cursor, seed=lambda _properties, event, _addon: {"x": event.mouse_region_x, "y": event.mouse_region_y})
 
 
 def _picked(point: PickPoint, space: bpy.types.SpaceImageEditor, region: bpy.types.Region) -> Outcome[Rect]:

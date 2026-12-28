@@ -10,10 +10,8 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 import pytest
-
-from rasm.addons.commands.calls import Call
-from rasm.addons.commands.operators import Empty
-from rasm.addons.commands.results import Done
+from rasm.addons.operators.operator import Call
+from rasm.addons.operators.results import Finished
 from rasm.addons.settings.attachments import Attachment
 from rasm.blender_host.addons import Registered
 from rasm.blender_host.pixels import assert_pixels_close, read_exr
@@ -197,10 +195,14 @@ def test_render_set_sync_unsync_lock_and_copies_layers_conversion(registered: Re
     assert settled(members.copies(bpy.context)) == (scene,)
 
 
+class Settings(bpy.types.PropertyGroup):
+    """Form without a setting."""
+
+
 def test_preflight_audits_missing_files_empty_slots_nodes_and_measures_geometry(registered: Registered, scene: bpy.types.Scene, tmp_path: Path) -> None:
     """Report exact missing references and evaluated mesh counts."""
     preflight = Preflight()
-    empty_att = Attachment(key="preflight_empty", form=Empty, owner=bpy.types.Scene)
+    empty_att = Attachment(key="preflight_empty", form=Settings, owner=bpy.types.Scene)
     active = registered((preflight, empty_att))
     empty_props = settled(empty_att.read(active, scene))
 
@@ -220,9 +222,9 @@ def test_preflight_audits_missing_files_empty_slots_nodes_and_measures_geometry(
     missing_img.source = "FILE"
     missing_img.filepath = str(tmp_path / "missing.png")
 
-    empty_call = Call(identity=active, context=bpy.context, properties=empty_props)
+    empty_call = Call(addon=active, context=bpy.context, properties=empty_props)
     audit_answer = settled(preflight.audit_file(empty_call))
-    assert isinstance(audit_answer, Done)
+    assert isinstance(audit_answer, Finished)
     assert {(fault.reason, fault.member) for fault in audit_answer.skipped} == {
         (Reason.ABSENT, "0"),
         (Reason.ABSENT, "image"),
@@ -231,5 +233,5 @@ def test_preflight_audits_missing_files_empty_slots_nodes_and_measures_geometry(
     }
 
     measure = settled(preflight.measure_view_layer(empty_call))
-    assert isinstance(measure, Done)
-    assert measure.notes[:4] == (("INFO", "Objects 1"), ("INFO", "Vertices 4"), ("INFO", "Faces 1"), ("INFO", "Triangles 2"))
+    assert isinstance(measure, Finished)
+    assert measure.reports[:4] == (("INFO", "Objects 1"), ("INFO", "Vertices 4"), ("INFO", "Faces 1"), ("INFO", "Triangles 2"))

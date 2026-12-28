@@ -7,9 +7,8 @@ from pathlib import PurePath
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
 from expression.collections import seq
-
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.declarations import acquired_rows, Acquisitions
+from rasm.addons.addon import Addon
+from rasm.addons.registration.declarations import Declarations, declared_by
 from rasm.datablocks.ids.scopes import Scoped
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.paths import RnaPath
@@ -28,15 +27,15 @@ class SettingsTable(ConditionalRow, frozen=True, kw_only=True):
     scope: Scoped
     settings: tuple[RnaPath, ...]
     compound: tuple[tuple[type[BpyStruct], Callable[[bpy.types.UILayout, RnaOwner, str], None]], ...] = ()
-    action: Option[Callable[[Identity, Descriptor], Outcome[RowDraw]]] = NOTHING
+    action: Option[Callable[[Addon, Descriptor], Outcome[RowDraw]]] = NOTHING
 
-    def drawn(self, identity: Identity, /) -> Outcome[RowDraw]:
+    def drawn(self, addon: Addon, /) -> Outcome[RowDraw]:
         """Resolves the leaf settings, their cells, and the owner name property once into the table draw."""
         owner_type = self.scope.owner_type
         kinds = tuple(kind for kind, _ in self.compound)
 
         def celled(setting: Descriptor) -> Outcome[tuple[Descriptor, RowDraw]]:
-            action = accumulated(build(identity, setting) for build in self.action.to_list())
+            action = accumulated(build(addon, setting) for build in self.action.to_list())
             match setting.prop:
                 case bpy.types.PointerProperty(fixed_type=bpy.types.Struct() as schema):
                     kind = bpy_type(bpy.types.bpy_struct, schema.identifier).to_option()
@@ -47,11 +46,9 @@ class SettingsTable(ConditionalRow, frozen=True, kw_only=True):
 
         named = option.of_optional(rna_definition(owner_type).name_property).to_result_with(lambda: Fault.of(Reason.ABSENT, owner_type, member="name_property"))
         settings = accumulated(Descriptor.resolve(owner_type, path, bpy.types.Property) for path in self.settings).map(lambda found: tuple(leaf for each in found for leaf in each.leaves(kinds)))
-        return combined(named, settings.bind(lambda found: accumulated(map(celled, found)))).map(partial(partial, self.shown, identity))
+        return combined(named, settings.bind(lambda found: accumulated(map(celled, found)))).map(partial(partial, self.shown, addon))
 
-    def shown(
-        self, identity: Identity, name: bpy.types.StringProperty, held: tuple[tuple[Descriptor, RowDraw], ...], layout: bpy.types.UILayout, _holder: BpyStruct, context: bpy.types.Context
-    ) -> None:
+    def shown(self, addon: Addon, name: bpy.types.StringProperty, held: tuple[tuple[Descriptor, RowDraw], ...], layout: bpy.types.UILayout, _holder: BpyStruct, context: bpy.types.Context) -> None:
         """Draws owner names over one row of cells per setting across the scope's owners."""
 
         def drawn_table(owners: tuple[BpyStruct, ...]) -> None:
@@ -68,7 +65,7 @@ class SettingsTable(ConditionalRow, frozen=True, kw_only=True):
 
             seq.iter(drawn_row)(held)
 
-        seq.iter(drawn_table)(identity.telemetry.settled(self.scope.owners(context)).to_list())
+        seq.iter(drawn_table)(addon.log.to_option(self.scope.owners(context)).to_list())
 
 
 class Tree(ConditionalRow, frozen=True, kw_only=True):
@@ -76,11 +73,11 @@ class Tree(ConditionalRow, frozen=True, kw_only=True):
 
     paths: Callable[[bpy.types.Context], Outcome[tuple[PurePath, ...]]]
 
-    def drawn(self, identity: Identity, /) -> Outcome[RowDraw]:
+    def drawn(self, addon: Addon, /) -> Outcome[RowDraw]:
         """Returns the tree draw over the paths read each redraw."""
-        return Ok(partial(self.shown, identity))
+        return Ok(partial(self.shown, addon))
 
-    def shown(self, identity: Identity, layout: bpy.types.UILayout, _holder: BpyStruct, context: bpy.types.Context) -> None:
+    def shown(self, addon: Addon, layout: bpy.types.UILayout, _holder: BpyStruct, context: bpy.types.Context) -> None:
         """Draws every path prefix once in order, indented by depth."""
 
         def drawn_tree(paths: tuple[PurePath, ...]) -> None:
@@ -94,7 +91,7 @@ class Tree(ConditionalRow, frozen=True, kw_only=True):
 
             seq.iter(drawn_node)(nodes)
 
-        seq.iter(drawn_tree)(identity.telemetry.settled(self.paths(context)).to_list())
+        seq.iter(drawn_tree)(addon.log.to_option(self.paths(context)).to_list())
 
 
 class TreeTable[L: BpyStruct, C: BpyStruct](ConditionalRow, frozen=True, kw_only=True):
@@ -109,15 +106,15 @@ class TreeTable[L: BpyStruct, C: BpyStruct](ConditionalRow, frozen=True, kw_only
         """Mark rows."""
         return self.marks
 
-    def acquisitions(self, _identity: Identity, /) -> Acquisitions:
+    def declarations(self, _addon: Addon, /) -> Declarations:
         """Acquires the mark rows."""
-        return acquired_rows(self.marks)
+        return declared_by(self.marks)
 
-    def drawn(self, identity: Identity, /) -> Outcome[RowDraw]:
+    def drawn(self, addon: Addon, /) -> Outcome[RowDraw]:
         """Realizes the marks once into the tree draw."""
-        return realized(self.marks, identity).map(lambda marks: partial(self.shown, identity, marks))
+        return realized(self.marks, addon).map(lambda marks: partial(self.shown, addon, marks))
 
-    def shown(self, identity: Identity, marks: RowDraw, layout: bpy.types.UILayout, _holder: BpyStruct, context: bpy.types.Context) -> None:
+    def shown(self, addon: Addon, marks: RowDraw, layout: bpy.types.UILayout, _holder: BpyStruct, context: bpy.types.Context) -> None:
         """Draws column owner names, then each branch with its cells."""
         owners, branches = self.tree(context)
         heads = grid(layout, len(owners))[1]
@@ -133,7 +130,7 @@ class TreeTable[L: BpyStruct, C: BpyStruct](ConditionalRow, frozen=True, kw_only
             def drawn_cell(cell: tuple[str, Option[C]]) -> None:
                 owner, found = cell
                 line = row.row(align=True)
-                seq.iter(lambda each: identity.telemetry.faulted(self.cell(line, owner, each, label)))(found.to_list())
+                seq.iter(lambda each: addon.log.faults(self.cell(line, owner, each, label)))(found.to_list())
 
             seq.iter(drawn_cell)(zip(owners, cells))
 

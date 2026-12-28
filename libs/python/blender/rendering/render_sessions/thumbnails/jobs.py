@@ -16,14 +16,13 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
-from rasm.image_data.color.views import viewed, working_space
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.editors.drawing.overlays import RedrawSignal
 from rasm.editors.rectangles import Rect
 from rasm.editors.screens.areas import EditorArea, view_rect
 from rasm.editors.theme import Metrics
+from rasm.image_data.color.views import viewed, working_space
 from rasm.nodes.graphs.topology import Graph
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.buffers import Depth
@@ -83,9 +82,9 @@ class Thumbnail(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def schedule_thumbnails(identity: Identity, preview: PreviewScene, signal: RedrawSignal, /) -> Outcome[tuple[PreviewJob, ...]]:
+def schedule_thumbnails(addon: Addon, preview: PreviewScene, signal: RedrawSignal, /) -> Outcome[tuple[PreviewJob, ...]]:
     """Updates what each editor shows and returns a job for every picture the cache lacks."""
-    held, metrics, config = THUMBNAILS[identity], Metrics.read(), PyOpenColorIO.GetCurrentConfig()
+    held, metrics, config = THUMBNAILS[addon], Metrics.read(), PyOpenColorIO.GetCurrentConfig()
 
     def planned(settings: NodePreviews) -> Outcome[tuple[PreviewJob, ...]]:
         host = bpy.app.version, bpy.app.build_hash, config.getCacheID(config.getCurrentContext()), working_space()
@@ -116,7 +115,7 @@ def schedule_thumbnails(identity: Identity, preview: PreviewScene, signal: Redra
 
             def kept(hashes: Mapping[bpy.types.Node, Option[ContentHash]], sources: tuple[tuple[Option[ContentHash], ...], ...]) -> None:
                 contents = held.contents | {
-                    row.target: (REVISIONS[identity].revision(row.scene), digest((*(hashes[node] for node in row.nodes), *others))) for row, others in zip(fresh, sources, strict=True)
+                    row.target: (REVISIONS[addon].revision(row.scene), digest((*(hashes[node] for node in row.nodes), *others))) for row, others in zip(fresh, sources, strict=True)
                 }
                 held.contents = {row.target: contents[row.target] for row in rows}
 
@@ -141,7 +140,7 @@ def schedule_thumbnails(identity: Identity, preview: PreviewScene, signal: Redra
             cells = grouped((row.target.editor, Cell(node=row.target.node, key=picture.key, label=row.label)) for row, picture in zip(rows, pictures, strict=True))
             changed, held.cells = cells != held.cells, cells
             pinned = frozenset(picture.key for row, picture in zip(rows, pictures, strict=True) if row.rank is not PreviewPriority.REST)
-            draw = partial(draw_thumbnail, identity, preview, signal, config, settings.limit, pinned)
+            draw = partial(draw_thumbnail, addon, preview, signal, config, settings.limit, pinned)
             return signal.fired(changed=changed).map(
                 lambda _: tuple(
                     PreviewJob(place=row.target, key=picture.key, rank=row.rank, run=partial(draw, picture), playback=settings.frames)
@@ -150,24 +149,24 @@ def schedule_thumbnails(identity: Identity, preview: PreviewScene, signal: Redra
                 )
             )
 
-        views = node_views(identity) if settings.enabled else {}
+        views = node_views(addon) if settings.enabled else {}
         return (
-            accumulated(wanted(identity, settings, metrics, editor, view) for editor, view in views.items())
+            accumulated(wanted(addon, settings, metrics, editor, view) for editor, view in views.items())
             .map(lambda parts: tuple(chain.from_iterable(parts)))
             .bind(lambda rows: read(rows).bind(lambda _: accumulated(map(thumbnail, rows))).bind(partial(queued, rows)))
         )
 
-    return NODE_PREVIEWS.read(identity).bind(planned)
+    return NODE_PREVIEWS.read(addon).bind(planned)
 
 
-def node_views(identity: Identity, /) -> Mapping[Editor, NodeView]:
+def node_views(addon: Addon, /) -> Mapping[Editor, NodeView]:
     """Finds the previewed node editors on screen, logging one whose modifier or group path is ambiguous."""
 
     def read(at: EditorArea) -> tuple[tuple[Editor, NodeView], ...]:
         match at.area.spaces.active:
             case bpy.types.SpaceNodeEditor(edit_tree=bpy.types.NodeTree() as tree) as space:
                 scene = at.window.scene
-                editors = identity.telemetry.settled(Editor.of(space, scene)).to_list()
+                editors = addon.log.to_option(Editor.of(space, scene)).to_list()
                 return tuple(
                     (editor, NodeView(scene=scene, space=space, tree=tree, regions=(region,))) for found in editors for editor in found.to_list() for region in at.region_of().to_option().to_list()
                 )
@@ -178,7 +177,7 @@ def node_views(identity: Identity, /) -> Mapping[Editor, NodeView]:
     return {editor: msgspec.structs.replace(views[0], regions=tuple(region for view in views for region in view.regions)) for editor, views in shown.items()}
 
 
-def wanted(identity: Identity, settings: NodePreviews, metrics: Metrics, editor: Editor, view: NodeView, /) -> Outcome[tuple[Wanted, ...]]:
+def wanted(addon: Addon, settings: NodePreviews, metrics: Metrics, editor: Editor, view: NodeView, /) -> Outcome[tuple[Wanted, ...]]:
     """Sizes the outputs one editor shows to their frames, ranking edited nodes before visible ones and those before the rest."""
     parents = tuple(parent.nodes[name] for item, name in zip(view.space.path, editor.groups) if (parent := item.node_tree) is not None)
     visible = tuple(Rect(0.0, 0.0, region.width, region.height) for region in view.regions)
@@ -198,19 +197,19 @@ def wanted(identity: Identity, settings: NodePreviews, metrics: Metrics, editor:
             for frame, side in (settings.placed(node, counts[target.node], metrics),)
         )
 
-    return targets(identity, editor, view.tree, settings).map(sized)
+    return targets(addon, editor, view.tree, settings).map(sized)
 
 
-def draw_thumbnail(identity: Identity, preview: PreviewScene, signal: RedrawSignal, config: PyOpenColorIO.Config, limit: int, pinned: frozenset[Hashable], picture: Thumbnail, /) -> Outcome[None]:
+def draw_thumbnail(addon: Addon, preview: PreviewScene, signal: RedrawSignal, config: PyOpenColorIO.Config, limit: int, pinned: frozenset[Hashable], picture: Thumbnail, /) -> Outcome[None]:
     """Shows a picture from its file, else renders it and stores the file."""
-    held, name = THUMBNAILS[identity], identity.identifier(PreviewScene.value)
+    held, name = THUMBNAILS[addon], addon.identifier(PreviewScene.value)
 
     def shown(plane: NDArray[numpy.float32], value: Option[float]) -> Outcome[None]:
         return held.textures.stored(picture.key, plane, limit, pinned, metadata=value).bind(lambda _: signal.fired())
 
     def stored(read: Readback) -> Outcome[None]:
         """Keeps a file only while the scene is as it was when its content was hashed."""
-        unchanged = picture.target.editor.scene.resolve().map(lambda scene: REVISIONS[identity].revision(scene) == picture.revision).default_value(value=False)
+        unchanged = picture.target.editor.scene.resolve().map(lambda scene: REVISIONS[addon].revision(scene) == picture.revision).default_value(value=False)
         match picture.key:
             case bytes() as key if unchanged:
                 header = OpenImageIO.ImageSpec()
@@ -226,7 +225,7 @@ def draw_thumbnail(identity: Identity, preview: PreviewScene, signal: RedrawSign
 
     def drawn() -> Outcome[None]:
         return (
-            rendered(identity, preview, picture.target, picture.size, picture.lighting, picture.world)
+            rendered(addon, preview, picture.target, picture.size, picture.lighting, picture.world)
             .bind(lambda read: read.formed(picture.view, config))
             .bind(lambda read: shown(read.plane, read.uniform).bind(lambda _: stored(read)))
         )

@@ -7,7 +7,6 @@ from expression import Some
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-
 from rasm.blender_host.addons import Registered
 from rasm.blender_host.pixels import read_exr
 from rasm.blender_host.scenes import emission_plane, passthrough_sockets
@@ -23,7 +22,7 @@ from rasm.testing.outcomes import settled
 
 def test_capture_passes_reads_disabled_layers_depth_and_restores_the_scene(registered: Registered, camera_scene: bpy.types.Scene, tmp_path: Path, ocio_config: PyOpenColorIO.Config) -> None:
     """Read depth from a temporarily enabled view layer and restore scene settings."""
-    identity = registered((RENDER_ORIGINS,))
+    addon = registered((RENDER_ORIGINS,))
     scene = camera_scene
     settings = scene.render
     settled(written(settings, ("engine",), "BLENDER_WORKBENCH"))
@@ -54,7 +53,7 @@ def test_capture_passes_reads_disabled_layers_depth_and_restores_the_scene(regis
 
     original = render_state()
 
-    settled(capture_passes(identity, scene, 7, path, ocio_config, subframe=0.5, layer=Some(requested.name), depth=True))
+    settled(capture_passes(addon, scene, 7, path, ocio_config, subframe=0.5, layer=Some(requested.name), depth=True))
 
     file = settled(Multilayer.read(path))
     assert {layer.name for layer in file.layers} == {f"{requested.name}.Combined", f"{requested.name}.Depth"}
@@ -68,7 +67,7 @@ def test_capture_passes_reads_disabled_layers_depth_and_restores_the_scene(regis
 
 def test_private_capture_keeps_the_picture_in_the_active_render_slot(registered: Registered, camera_scene: bpy.types.Scene, tmp_path: Path, ocio_config: PyOpenColorIO.Config) -> None:
     """Save the same picture from the viewed slot after a capture rendered the scene in another color."""
-    identity = registered((RENDER_ORIGINS,))
+    addon = registered((RENDER_ORIGINS,))
     scene = camera_scene
     settings, shading = scene.render, scene.display.shading
     settled(written(settings, ("engine",), "BLENDER_WORKBENCH"))
@@ -82,7 +81,7 @@ def test_private_capture_keeps_the_picture_in_the_active_render_slot(registered:
     assert material is not None
     material.diffuse_color = (0.2, 0.4, 0.3, 1.0)
 
-    settled(NativeRenderer().rendered(identity, scene, RenderCall(review=False)))
+    settled(NativeRenderer().rendered(addon, scene, RenderCall(review=False)))
     image = scene.render_image
     assert image is not None
 
@@ -92,7 +91,7 @@ def test_private_capture_keeps_the_picture_in_the_active_render_slot(registered:
 
     before, slots = picture("before.exr"), (len(image.render_slots), image.render_slots.active_index)
     material.diffuse_color = (0.8, 0.1, 0.6, 1.0)
-    settled(capture_passes(identity, scene, scene.frame_current, tmp_path / "private.exr", ocio_config))
+    settled(capture_passes(addon, scene, scene.frame_current, tmp_path / "private.exr", ocio_config))
 
     assert float(before[4, 6, 1]) > 0.1
     numpy.testing.assert_array_equal(picture("after.exr"), before)
@@ -101,7 +100,7 @@ def test_private_capture_keeps_the_picture_in_the_active_render_slot(registered:
 
 def test_render_returns_a_scene_its_compositor_reads_to_its_frame_and_camera(registered: Registered, camera_scene: bpy.types.Scene) -> None:
     """Render a scene at one frame while the scene behind its Render Layers node rests on another."""
-    identity = registered((RENDER_ORIGINS,))
+    addon = registered((RENDER_ORIGINS,))
     scene, backdrop = camera_scene, bpy.data.scenes.new("Backdrop")
     resting, marked = (bpy.data.objects.new(name, bpy.data.cameras.new(name)) for name in ("Resting", "Marked"))
     backdrop.collection.objects.link(resting)
@@ -123,6 +122,6 @@ def test_render_returns_a_scene_its_compositor_reads_to_its_frame_and_camera(reg
     scene.render.resolution_x, scene.render.resolution_y, scene.render.resolution_percentage = 12, 8, 100
     scene.frame_set(3)
 
-    assert settled(NativeRenderer().rendered(identity, scene, RenderCall(review=False))) == {"FINISHED"}
+    assert settled(NativeRenderer().rendered(addon, scene, RenderCall(review=False))) == {"FINISHED"}
     assert (backdrop.frame_current, backdrop.frame_subframe, backdrop.camera) == (9, 0.5, resting)
     assert (scene.frame_current, scene.camera is not None) == (3, True)

@@ -9,10 +9,9 @@ import bpy
 from expression import Ok, option, Some
 from expression.collections import seq
 import msgspec
-
-from rasm.addons.commands.operators import Draw
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.declarations import acquired_rows, Acquisitions
+from rasm.addons.addon import Addon
+from rasm.addons.operators.operator import Draw
+from rasm.addons.registration.declarations import Declarations, declared_by
 from rasm.datablocks.ids.scopes import Scoped
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.paths import parsed_path
@@ -39,16 +38,16 @@ class SettingsTable(msgspec.Struct, frozen=True, kw_only=True):
     compound: tuple[tuple[type[BpyStruct], Control], ...] = ()
     beside: Callable[[Descriptor], Content] | None = None
 
-    def acquisitions(self, _identity: Identity, /) -> Outcome[Acquisitions]:
+    def declarations(self, _addon: Addon, /) -> Outcome[Declarations]:
         """Acquires what the added items reach."""
-        return self._leaves().map(lambda found: acquired_rows(() if self.beside is None else map(self.beside, found)))
+        return self._leaves().map(lambda found: declared_by(() if self.beside is None else map(self.beside, found)))
 
     def _leaves(self) -> Outcome[tuple[Descriptor, ...]]:
         kinds = tuple(kind for kind, _ in self.compound)
         found = accumulated(parsed_path(path).bind(lambda steps: Descriptor.resolve(self.scope.owner_type, steps, bpy.types.Property)) for path in self.settings)
         return found.map(lambda settings: tuple(leaf for setting in settings for leaf in setting.leaves(kinds)))
 
-    def drawn(self, identity: Identity, /) -> Outcome[Draw[BpyStruct]]:
+    def drawn(self, addon: Addon, /) -> Outcome[Draw[BpyStruct]]:
         """Resolves the settings and what each cell draws once."""
         owner = self.scope.owner_type
         named = option.of_optional(rna_definition(owner).name_property).to_result_with(lambda: Fault.of(Reason.ABSENT, owner, member="name_property"))
@@ -56,7 +55,7 @@ class SettingsTable(msgspec.Struct, frozen=True, kw_only=True):
         def celled(setting: Descriptor) -> Outcome[tuple[Descriptor, Control | None, Draw[BpyStruct] | None]]:
             target = setting.prop.fixed_type if isinstance(setting.prop, bpy.types.PointerProperty) else None
             control = next((draw for expected, draw in self.compound if isinstance(target, expected)), None)
-            return Ok((setting, control, None)) if self.beside is None else drawing(identity, (self.beside(setting),)).map(lambda draw: (setting, control, draw))
+            return Ok((setting, control, None)) if self.beside is None else drawing(addon, (self.beside(setting),)).map(lambda draw: (setting, control, draw))
 
         return combined(named, self._leaves().bind(lambda leaves: accumulated(map(celled, leaves)))).map(partial(partial, self._shown))
 
@@ -67,9 +66,9 @@ class SettingsTable(msgspec.Struct, frozen=True, kw_only=True):
         layout: bpy.types.UILayout,
         context: bpy.types.Context,
         _data: BpyStruct,
-        identity: Identity,
+        addon: Addon,
     ) -> None:
-        owners = identity.telemetry.settled(self.scope.owners(context)).default_value(())
+        owners = addon.log.to_option(self.scope.owners(context)).default_value(())
         if not owners:
             return
         _, heads = _columns(layout, len(owners))
@@ -81,7 +80,7 @@ class SettingsTable(msgspec.Struct, frozen=True, kw_only=True):
             mixed = mixed_label(setting, owners)
             names.label(text=setting.prop.name if mixed is None else mixed, text_ctxt=setting.prop.translation_context, translate=mixed is None)
             for owner in owners:
-                _cell(cells.column(), setting, control, beside, context, owner, identity)
+                _cell(cells.column(), setting, control, beside, context, owner, addon)
 
 
 class TableRow(msgspec.Struct, frozen=True, kw_only=True):
@@ -96,11 +95,11 @@ class TableRow(msgspec.Struct, frozen=True, kw_only=True):
 class Table(msgspec.Struct, frozen=True, kw_only=True):
     """Column titles and rows read each redraw, a row indented by its depth. `marks` draw beside the label over the row's data."""
 
-    read: Callable[[Identity, bpy.types.Context], Outcome[tuple[tuple[str, ...], tuple[TableRow, ...]]]]
+    read: Callable[[Addon, bpy.types.Context], Outcome[tuple[tuple[str, ...], tuple[TableRow, ...]]]]
     marks: tuple[Content, ...] = ()
 
     @staticmethod
-    def paths(read: Callable[[Identity, bpy.types.Context], Outcome[tuple[PurePath, ...]]], /) -> "Table":
+    def paths(read: Callable[[Addon, bpy.types.Context], Outcome[tuple[PurePath, ...]]], /) -> "Table":
         """Lists files under their folders, each folder once."""
 
         def listed(found: tuple[PurePath, ...]) -> tuple[tuple[str, ...], tuple[TableRow, ...]]:
@@ -108,18 +107,18 @@ class Table(msgspec.Struct, frozen=True, kw_only=True):
             nodes = sorted({parts[:end] for parts in files for end in range(1, len(parts) + 1)})
             return (), tuple(TableRow(label=node[-1], depth=len(node) - 1, icon="FILE_BLANK" if node in files else "FILE_FOLDER") for node in nodes)
 
-        return Table(read=lambda identity, context: read(identity, context).map(listed))
+        return Table(read=lambda addon, context: read(addon, context).map(listed))
 
-    def acquisitions(self, _identity: Identity, /) -> Acquisitions:
+    def declarations(self, _addon: Addon, /) -> Declarations:
         """Acquires what the marks reach."""
-        return acquired_rows(self.marks)
+        return declared_by(self.marks)
 
-    def drawn(self, identity: Identity, /) -> Outcome[Draw[BpyStruct]]:
+    def drawn(self, addon: Addon, /) -> Outcome[Draw[BpyStruct]]:
         """Realizes the marks once."""
-        return drawing(identity, self.marks).map(partial(partial, self._shown))
+        return drawing(addon, self.marks).map(partial(partial, self._shown))
 
-    def _shown(self, marks: Draw[BpyStruct], layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, identity: Identity) -> None:
-        titles, rows = identity.telemetry.settled(self.read(identity, context)).default_value(((), ()))
+    def _shown(self, marks: Draw[BpyStruct], layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, addon: Addon) -> None:
+        titles, rows = addon.log.to_option(self.read(addon, context)).default_value(((), ()))
         if titles:
             _, heads = _columns(layout, len(titles))
             for title in titles:
@@ -131,7 +130,7 @@ class Table(msgspec.Struct, frozen=True, kw_only=True):
             named = None if isinstance(row.label, str) else rna_definition(row.label).name_property
             names.label(text=row.label if isinstance(row.label, str) else "" if named is None else getattr(row.label, named.identifier), icon=row.icon, translate=False)
             if not isinstance(row.label, str):
-                marks(names, context, row.label, identity)
+                marks(names, context, row.label, addon)
             if cells is not None:
                 seq.iter(lambda place: place(cells.row(align=True)))(place or _empty for place in row.cells)
 
@@ -147,7 +146,7 @@ def _columns(layout: bpy.types.UILayout, count: int, /) -> tuple[bpy.types.UILay
 def _empty(_layout: bpy.types.UILayout, /) -> None: ...
 
 
-def _cell(layout: bpy.types.UILayout, setting: Descriptor, control: Control | None, beside: Draw[BpyStruct] | None, context: bpy.types.Context, owner: BpyStruct, identity: Identity, /) -> None:
+def _cell(layout: bpy.types.UILayout, setting: Descriptor, control: Control | None, beside: Draw[BpyStruct] | None, context: bpy.types.Context, owner: BpyStruct, addon: Addon, /) -> None:
     """Draws a value with its added item beside it, or above a control that needs the width."""
     name = setting.prop.identifier
     for held in setting.owner_of(context, Some(owner)).to_list():
@@ -155,9 +154,9 @@ def _cell(layout: bpy.types.UILayout, setting: Descriptor, control: Control | No
         if control is None:
             line.prop(held, name, text="", index=setting.array_index.default_value(-1))
         if beside is not None:
-            beside(line, context, owner, identity)
+            beside(line, context, owner, addon)
         if control is not None:
-            control(layout, held, name, identity)
+            control(layout, held, name, addon)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -3,8 +3,7 @@
 import bpy
 from expression import NOTHING, Some
 import msgspec
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.blender_host.plugin import BlendFile
 from rasm.datablocks.snapshots.storage import RecordProperty
 from rasm.testing.outcomes import settled
@@ -22,9 +21,9 @@ class Selection(msgspec.Struct, frozen=True, kw_only=True):
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
-def test_stored_object_reference_survives_rename_and_blend_reload(identity: Identity, scene: bpy.types.Scene, blend_file: BlendFile) -> None:
+def test_stored_object_reference_survives_rename_and_blend_reload(addon: Addon, scene: bpy.types.Scene, blend_file: BlendFile) -> None:
     """Follow the saved object when its name changes before saving."""
-    store = RecordProperty.of(identity.manifest.id, "selection", msgspec.msgpack.Decoder(Selection))
+    store = RecordProperty.of(addon.manifest.id, "selection", msgspec.msgpack.Decoder(Selection))
     target = bpy.data.objects.new("OriginalTarget", None)
     scene.collection.objects.link(target)
 

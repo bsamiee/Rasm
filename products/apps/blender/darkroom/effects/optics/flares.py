@@ -10,8 +10,7 @@ from typing import Annotated, Final, override
 import bpy
 from expression import Ok, Option, Some
 import msgspec
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.inputs import captured, chosen, entry_input, path_key, valued
 from rasm.compositing.effects.installation import CompositorEffect, depth_precise
@@ -237,7 +236,7 @@ def located(shell: GraphInputs) -> tuple[Expr, Expr, Expr]:
     return (switched(bound, shell.input(SOURCE, POSITION), sighted.position), switched(bound, 1.0, sighted.ahead), (shell.layer("Depth") < sighted.depth) * shell.input(SOURCE, OCCLUSION) * bound)
 
 
-def source_checked(identity: Identity, scene: bpy.types.Scene, entry: Option[bpy.types.SceneCompositorEffect]) -> Outcome[None]:
+def source_checked(addon: Addon, scene: bpy.types.Scene, entry: Option[bpy.types.SceneCompositorEffect]) -> Outcome[None]:
     """Refuses a bound object source without an object or under a camera that cannot project it."""
 
     def bound(held: bpy.types.SceneCompositorEffect, kind: Kind, reading: Reading) -> Outcome[None]:
@@ -246,7 +245,7 @@ def source_checked(identity: Identity, scene: bpy.types.Scene, entry: Option[bpy
                 return Ok(None)
             case Kind.OBJECT:
                 return combined(
-                    entry_input(identity, held, SOURCE, BOUND).bind(
+                    entry_input(addon, held, SOURCE, BOUND).bind(
                         lambda socket: Descriptor.resolve(socket, ("value",), bpy.types.PointerProperty).bind(lambda descriptor: Present(descriptor=descriptor).check(bpy.context, Some(socket)))
                     ),
                     camera_type(*(("PERSP",) if reading is Reading.DIRECTION else ("PERSP", "ORTHO"))).check(bpy.context, Some(scene)),
@@ -254,10 +253,7 @@ def source_checked(identity: Identity, scene: bpy.types.Scene, entry: Option[bpy
 
     def read(held: bpy.types.SceneCompositorEffect) -> Outcome[None]:
         return (
-            captured(identity, held)
-            .map(valued)
-            .bind(lambda values: combined(chosen(values, Kind, SOURCE, KIND), chosen(values, Reading, SOURCE, READING)).outcome)
-            .bind(lambda pair: bound(held, *pair))
+            captured(addon, held).map(valued).bind(lambda values: combined(chosen(values, Kind, SOURCE, KIND), chosen(values, Reading, SOURCE, READING)).outcome).bind(lambda pair: bound(held, *pair))
         )
 
     return entry.map(read).default_value(Ok(None))

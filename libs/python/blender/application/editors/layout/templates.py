@@ -5,9 +5,8 @@ from typing import override
 import bpy
 from expression import Ok, option
 from expression.collections import seq
-
-from rasm.addons.input.keymaps import Keymap
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
+from rasm.addons.keymaps import Keymap
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import BpyStruct, owning_id
 from rasm.editors.layout.controls import MemberControl
@@ -60,7 +59,7 @@ class Shortcut(ConditionalRow, frozen=True, kw_only=True):
 
     keymap: Keymap
 
-    def drawn(self, _identity: Identity, /) -> Outcome[RowDraw]:
+    def drawn(self, _addon: Addon, /) -> Outcome[RowDraw]:
         """Returns key caps reading user keymap items each draw."""
         return Ok(self.shown)
 

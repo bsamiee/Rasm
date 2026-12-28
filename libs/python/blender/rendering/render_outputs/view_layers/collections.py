@@ -8,12 +8,10 @@ from typing import Annotated, Final
 
 import bpy
 from expression import Ok, Option, option, Some
-
-from rasm.addons.commands.calls import Call
-from rasm.addons.commands.operators import Operator
-from rasm.addons.commands.placements import Placement
-from rasm.addons.commands.results import Answer, Done, Unchanged
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
+from rasm.addons.operators.calls import OperatorCall
+from rasm.addons.operators.operator import Call, Operator
+from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
@@ -110,28 +108,28 @@ def collection_grid(context: bpy.types.Context) -> tuple[tuple[str, ...], tuple[
     )
 
 
-def seeded_extent(_properties: CollectionState, event: bpy.types.Event, _identity: Identity) -> dict[str, Value]:
+def seeded_extent(_properties: CollectionState, event: bpy.types.Event, _addon: Addon) -> dict[str, Value]:
     """Seeds the restriction extent from held modifiers, Ctrl to isolate and Shift to include children."""
     return {"extent": (Extent.ISOLATE if event.ctrl else Extent.CHILDREN if event.shift else Extent.ONE).name}
 
 
-@Operator.of(CollectionState, options=frozenset({"INTERNAL", "UNDO"}), seed=Some(seeded_extent))
-def collection_state(call: Call[CollectionState]) -> Outcome[Answer]:
+@Operator.of(CollectionState, options=frozenset({"INTERNAL", "UNDO"}), seed=seeded_extent)
+def collection_state(call: Call[CollectionState]) -> Outcome[OperatorResult]:
     """Set collection restriction, Ctrl to isolate, Shift to include children."""
     held = call.properties
     return (
         context_member(call.context, bpy.types.Scene)
         .bind(lambda scene: applied_restriction(scene, layer=held.layer, collection=held.collection, flag=RESTRICTIONS[held.flag], value=held.value, extent=Extent[held.extent]))
-        .map(lambda count: Done(notes=(("INFO", f"Wrote {count} collection flags"),)) if count else Unchanged(reason="Collection flags hold requested value"))
+        .map(lambda count: Finished(reports=(("INFO", f"Wrote {count} collection flags"),)) if count else Cancelled(reason="Collection flags hold requested value"))
     )
 
 
 @Operator.of(Splitting)
-def view_layer_split(call: Call[Splitting]) -> Outcome[Answer]:
+def view_layer_split(call: Call[Splitting]) -> Outcome[OperatorResult]:
     """Add a view layer per top-level collection no layer isolates, the others under the chosen flag, removing every added layer on fault."""
     flag = RESTRICTIONS[call.properties.others]
 
-    def split(scene: bpy.types.Scene) -> Outcome[Answer]:
+    def split(scene: bpy.types.Scene) -> Outcome[OperatorResult]:
         isolated = frozenset(
             only.collection
             for layer in scene.view_layers
@@ -155,12 +153,12 @@ def view_layer_split(call: Call[Splitting]) -> Outcome[Answer]:
                 return remove_on_exit(rollback, scene.view_layers.remove, Ok(scene.view_layers.new(collection.name))).bind(configure)
 
             added = commit(accumulated(made(collection) for collection in scene.collection.children if collection not in isolated), rollback)
-        return added.map(lambda names: Done(notes=tuple(("INFO", f"Added {name}") for name in names)) if names else Unchanged(reason="Each top-level collection has a layer isolating it"))
+        return added.map(lambda names: Finished(reports=tuple(("INFO", f"Added {name}") for name in names)) if names else Cancelled(reason="Each top-level collection has a layer isolating it"))
 
     return context_member(call.context, bpy.types.Scene).bind(split)
 
 
-def restriction_rows(identity: Identity) -> Outcome[tuple[RowContent, ...]]:
+def restriction_rows(addon: Addon) -> Outcome[tuple[RowContent, ...]]:
     """Builds the restriction grid, each cell pressing the restriction command of its layer and collection."""
 
     def toggled(line: bpy.types.UILayout, layer: str, cell: bpy.types.LayerCollection, collection: bpy.types.Collection) -> Outcome[None]:
@@ -168,8 +166,8 @@ def restriction_rows(identity: Identity) -> Outcome[tuple[RowContent, ...]]:
         return accumulated(
             operator_button(
                 line,
-                identity,
-                Placement(collection_state, {"layer": layer, "collection": collection.session_uid, "flag": member.prop.identifier, "value": not on}),
+                addon,
+                OperatorCall(collection_state, {"layer": layer, "collection": collection.session_uid, "flag": member.prop.identifier, "value": not on}),
                 {"text": "", "icon": member.prop.icon, "depress": on},
             )
             for member in RESTRICTIONS.values()

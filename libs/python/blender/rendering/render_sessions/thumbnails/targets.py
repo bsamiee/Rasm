@@ -8,8 +8,7 @@ from typing import Annotated, Final, Protocol, Self
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
 import msgspec
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.addons.settings.attachments import Attachment
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.structs import struct_at
@@ -116,7 +115,7 @@ class PreviewTarget(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def targets(identity: Identity, editor: Editor, tree: bpy.types.NodeTree, settings: TargetFilter) -> Outcome[tuple[tuple[bpy.types.Node, bpy.types.NodeSocket, PreviewTarget], ...]]:
+def targets(addon: Addon, editor: Editor, tree: bpy.types.NodeTree, settings: TargetFilter) -> Outcome[tuple[tuple[bpy.types.Node, bpy.types.NodeSocket, PreviewTarget], ...]]:
     """Returns in-scope tree nodes outside zones with the targets their outputs and setting choose."""
     scope = PreviewScope[settings.scope]
     following = successors(tree, accepts=lambda link: link.is_valid and not link.is_muted)
@@ -154,7 +153,7 @@ def targets(identity: Identity, editor: Editor, tree: bpy.types.NodeTree, settin
     candidates = tuple(
         node for node in tree.nodes if not (isinstance(node, bpy.types.NodeFrame | bpy.types.NodeReroute | bpy.types.NodeGroupInput | bpy.types.NodeGroupOutput) or node.mute or node in zones)
     )
-    return SETTING.bound(identity).map(
+    return SETTING.bound(addon).map(
         lambda attached: tuple((node, socket, target) for node in candidates if shown(node) for socket in chosen(node, attached.struct(node)) for target in isolated(node, socket).to_list())
     )
 

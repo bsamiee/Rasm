@@ -9,13 +9,11 @@ import bpy
 from expression import NOTHING, Ok, Option, Some
 from expression.collections import seq
 import msgspec
-
-from rasm.addons.commands.calls import Call
-from rasm.addons.commands.operators import Operator
-from rasm.addons.commands.placements import Placement
-from rasm.addons.commands.results import Done
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.declarations import Acquisitions
+from rasm.addons.addon import Addon
+from rasm.addons.operators.calls import OperatorCall
+from rasm.addons.operators.operator import Call, Operator
+from rasm.addons.operators.results import Finished
+from rasm.addons.registration.declarations import Declarations
 from rasm.compositing.effects.entries import COLOR_INPUT, Enabled
 from rasm.compositing.effects.inputs import input_sockets
 from rasm.datablocks.rna.paths import parsed_path, rna, RnaPath
@@ -67,35 +65,35 @@ class Locking(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def operator(self) -> Operator[LockRequest]:
         """Toggle command keyed after the locks."""
-        return Operator.of(LockRequest, named=Some(f"{self.key}_toggle"))(self.lock_toggle)
+        return Operator.of(LockRequest, key=f"{self.key}_toggle")(self.lock_toggle)
 
-    def stored(self, identity: Identity) -> RecordProperty[Locks]:
+    def stored(self, addon: Addon) -> RecordProperty[Locks]:
         """Binds the per-scene lock store."""
-        return RecordProperty.of(identity.manifest.id, self.key, self.decoder)
+        return RecordProperty.of(addon.manifest.id, self.key, self.decoder)
 
-    def read(self, identity: Identity, scene: bpy.types.Scene) -> Outcome[Locks]:
+    def read(self, addon: Addon, scene: bpy.types.Scene) -> Outcome[Locks]:
         """Reads a scene's locks, none before the first lock."""
-        return locked_store(self.stored(identity), scene)
+        return locked_store(self.stored(addon), scene)
 
-    def lock_toggle(self, call: Call[LockRequest]) -> Outcome[Done]:
+    def lock_toggle(self, call: Call[LockRequest]) -> Outcome[Finished]:
         """Toggles a key's lock on the holder its button drew, in the holder scene's lock store."""
-        store, pointer = self.stored(call.identity), call.identity.identifier(self.owner)
+        store, pointer = self.stored(call.addon), call.addon.identifier(self.owner)
         return (
             combined(held_owner(getattr(call.context, pointer, None)).to_result_with(partial(Fault.of, Reason.ABSENT, "bpy.context", member=pointer)), parsed_path(call.properties.key))
             .bind(lambda owner, path: locked_store(store, owner[0]).bind(lambda locks: store.write(owner[0], locks.toggled(owner[1], path))))
-            .map(lambda _: Done())
+            .map(lambda _: Finished())
         )
 
-    def toggles(self, identity: Identity) -> Toggle:
+    def toggles(self, addon: Addon) -> Toggle:
         """Binds the lock store once into the draw of any key's locked or unlocked toggle on the drawn holder."""
-        name, store = identity.identifier(self.owner), self.stored(identity)
+        name, store = addon.identifier(self.owner), self.stored(addon)
 
         def toggle(key: RnaPath, layout: bpy.types.UILayout, holder: BpyStruct, _context: bpy.types.Context) -> None:
-            request = Placement(self.operator, {"key": rna(key)})
+            request = OperatorCall(self.operator, {"key": rna(key)})
 
             def shown_button(scene: bpy.types.Scene, held: str) -> None:
-                identity.telemetry.faulted(
-                    locked_store(store, scene).bind(lambda locks: operator_button(layout, identity, request, {"text": "", "emboss": False, "icon": "LOCKED" if key in locks.of(held) else "UNLOCKED"}))
+                addon.log.faults(
+                    locked_store(store, scene).bind(lambda locks: operator_button(layout, addon, request, {"text": "", "emboss": False, "icon": "LOCKED" if key in locks.of(held) else "UNLOCKED"}))
                 )
 
             layout.context_pointer_set(name, holder)
@@ -103,13 +101,13 @@ class Locking(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         return toggle
 
-    def drawn(self, key: RnaPath, identity: Identity) -> Outcome[RowDraw]:
+    def drawn(self, key: RnaPath, addon: Addon) -> Outcome[RowDraw]:
         """Draws the toggle of a key's lock on the drawn holder."""
-        return Ok(partial(self.toggles(identity), key))
+        return Ok(partial(self.toggles(addon), key))
 
     def row(self, key: RnaPath) -> RowContent:
         """Lock toggle of a key on the drawn holder with its command."""
-        return Layout(builder=Some(lambda identity: self.drawn(key, identity).map(lambda draw: (draw,))), prerequisites=(self.operator,))
+        return Layout(builder=Some(lambda addon: self.drawn(key, addon).map(lambda draw: (draw,))), prerequisites=(self.operator,))
 
 
 SETTING_LOCKS: Final = Locking(key="render_setup_locks")
@@ -120,16 +118,16 @@ class EntryLocks(ConditionalRow, frozen=True, kw_only=True):
     """Closed panel over a drawn compositor entry listing its enable flags and visible inputs, each beside the toggle of its entry lock."""
 
     @staticmethod
-    def acquisitions(_identity: Identity, /) -> Acquisitions:
+    def declarations(_addon: Addon, /) -> Declarations:
         """Acquires the entry lock command."""
         return (ENTRY_LOCKS.operator,)
 
-    def drawn(self, identity: Identity, /) -> Outcome[RowDraw]:
+    def drawn(self, addon: Addon, /) -> Outcome[RowDraw]:
         """Binds the entry lock store once into the panel draw."""
-        return Ok(self.conditioned(partial(self.shown, identity, ENTRY_LOCKS.toggles(identity))))
+        return Ok(self.conditioned(partial(self.shown, addon, ENTRY_LOCKS.toggles(addon))))
 
     @staticmethod
-    def shown(identity: Identity, toggle: Toggle, layout: bpy.types.UILayout, holder: object, context: bpy.types.Context) -> None:
+    def shown(addon: Addon, toggle: Toggle, layout: bpy.types.UILayout, holder: object, context: bpy.types.Context) -> None:
         """Draws one line per lockable key of the entry, inputs named under their panel."""
 
         def named(item: bpy.types.NodeTreeInterfaceSocket) -> str:
@@ -161,7 +159,7 @@ class EntryLocks(ConditionalRow, frozen=True, kw_only=True):
 
         match holder:
             case bpy.types.SceneCompositorEffect() as entry:
-                identity.telemetry.faulted(InterfaceKeys.of_owner(entry, identity.manifest.id).map(input_sockets).map(partial(listed, entry)))
+                addon.log.faults(InterfaceKeys.of_owner(entry, addon.manifest.id).map(input_sockets).map(partial(listed, entry)))
             case _:
                 pass
 

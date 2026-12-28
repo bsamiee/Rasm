@@ -14,8 +14,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.compositing.color.transforms import with_alpha
 from rasm.compositing.effects.entries import added_entry, COLOR_INPUT, COLOR_RESULT
 from rasm.datablocks.errors import BlenderReason
@@ -57,7 +56,7 @@ class Readback(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def capture(identity: Identity, render: Callable[[bpy.types.Scene], Outcome[object]], scene: bpy.types.Scene, /, *, size: tuple[int, int], value: Option[str]) -> Outcome[Readback]:
+def capture(addon: Addon, render: Callable[[bpy.types.Scene], Outcome[object]], scene: bpy.types.Scene, /, *, size: tuple[int, int], value: Option[str]) -> Outcome[Readback]:
     """Captures final compositor output and optional value and coverage passes in one render."""
     image = group_input(COLOR_INPUT.key, bpy.types.NodeSocketColor)
     colorspace = bpy.data.colorspace.working_space
@@ -84,7 +83,7 @@ def capture(identity: Identity, render: Callable[[bpy.types.Scene], Outcome[obje
                     content=Some(FileItems(items={key: FileItem(name=key, socket_type=DATA_TYPES[term.socket_type]) for key, term in sources.items()})),
                 )
                 group = build_group("preview_capture", Interface(inputs=(COLOR_INPUT,), outputs=(COLOR_RESULT,)), {COLOR_RESULT.key: image.keeping(sink)}, bpy.types.CompositorNodeTree)
-                tree = group.bind(lambda graph: install_group(msgspec.structs.replace(graph, saved=Persistence.RUNTIME, single=False), identity.manifest.id))
+                tree = group.bind(lambda graph: install_group(msgspec.structs.replace(graph, saved=Persistence.RUNTIME, single=False), addon.manifest.id))
                 return remove_on_exit(release, bpy.data.node_groups.remove, tree).bind(partial(added_entry, release, scene))
 
             def read(item: str, *channels: str) -> Outcome[NDArray[numpy.float32]]:

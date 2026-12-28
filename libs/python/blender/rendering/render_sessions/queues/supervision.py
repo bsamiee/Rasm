@@ -5,7 +5,6 @@ from functools import partial
 
 from expression import Error, Option
 from expression.collections import seq
-
 from rasm.records.faults import combined, Faults, Outcome
 from rasm.render_jobs.queues.inventory import RenderQueue
 from rasm.render_jobs.queues.notices import Failed, Notice, notice_of
@@ -22,11 +21,11 @@ from rasm.render_sessions.queues.records import no_trailing
 
 def supervised(dispatcher: Dispatcher, run: Run | Program, trailing: tuple[str, ...]) -> Outcome[int]:
     """Supervises local render processes, sleep held off while the preferences keep the machine awake, posting notices, or runs another program under its run key to its exit."""
-    identity, host = dispatcher.identity, dispatcher.state.host
+    addon, host = dispatcher.addon, dispatcher.state.host
 
     def ran(local: Run, queue: RenderQueue, preferences: QueuePreferences) -> Outcome[Progress]:
         def posted(notice: Notice) -> None:
-            identity.telemetry.reported(dispatcher.posted)(preferences.listener, notice).to_optional()
+            addon.log.logging_faults(dispatcher.posted)(preferences.listener, notice).to_optional()
 
         def changed(prior: Option[Progress], progress: Progress) -> None:
             seq.iter(posted)(notice_of(queue, prior, progress, datetime.datetime.now(datetime.UTC)).to_list())
@@ -52,7 +51,7 @@ def supervised(dispatcher: Dispatcher, run: Run | Program, trailing: tuple[str, 
         case Run() as local:
             return (
                 no_trailing(RunCommand.SUPERVISE, trailing)
-                .bind(lambda _: combined(local.inventory.read(), dispatcher.preference.read(identity)).outcome)
+                .bind(lambda _: combined(local.inventory.read(), dispatcher.preference.read(addon)).outcome)
                 .bind(lambda pair: ran(local, *pair))
                 .map(lambda _: 0)
             )

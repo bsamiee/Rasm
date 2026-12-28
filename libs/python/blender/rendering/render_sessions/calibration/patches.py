@@ -12,11 +12,9 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.image_data.pixels.conversion import editor_view
-
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.declarations import Acquisitions, Declaration
-from rasm.addons.registration.resources import Resource
+from rasm.addons.addon import Addon
+from rasm.addons.lifecycle.resources import Resource
+from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attached, Attachment
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.rna.conditions import Condition
@@ -28,6 +26,7 @@ from rasm.editors.drawing.geometry import Geometry
 from rasm.editors.drawing.overlays import HandlerTrigger, Overlay
 from rasm.editors.image_editor.viewers import image_editors, image_rect, image_shown, RENDER_SHOWN, shown_image
 from rasm.editors.theme import Metrics
+from rasm.image_data.pixels.conversion import editor_view
 from rasm.rasters.color.calibration import Colors, converted_colors
 from rasm.rasters.color.charts import ChartPlacement, PublishedChart
 from rasm.rasters.color.viewing import DisplayView
@@ -41,7 +40,7 @@ from rasm.render_sessions.review.history import RenderHistory
 # --- [VALUES] ---------------------------------------------------------------------------
 
 PATCHES: Final = Resource[LRUCache[tuple[int, int, int, float, str, DisplayView, ChartPlacement], tuple[Geometry, Geometry]]](
-    made=lambda _identity: nullcontext(LRUCache(64)), renewed=Some(lambda held: LRUCache(held.maxsize))
+    made=lambda _addon: nullcontext(LRUCache(64)), renewed=lambda held: LRUCache(held.maxsize)
 )
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -91,16 +90,16 @@ class Charting(msgspec.Struct, frozen=True, kw_only=True):
 
     # --- [READS]
 
-    def shown(self, identity: Identity, context: bpy.types.Context) -> Option[tuple[bpy.types.Image, bpy.types.Image]]:
+    def shown(self, addon: Addon, context: bpy.types.Context) -> Option[tuple[bpy.types.Image, bpy.types.Image]]:
         """Return the chart owner and the image shown in its viewer."""
 
         def pair(image: bpy.types.Image) -> tuple[bpy.types.Image, bpy.types.Image]:
-            owner = self.views.tag(identity.manifest.id, image).bind(lambda mark: mark.source).bind(lambda block: option.of_optional(try_downcast(bpy.types.Image, block)))
+            owner = self.views.tag(addon.manifest.id, image).bind(lambda mark: mark.source).bind(lambda block: option.of_optional(try_downcast(bpy.types.Image, block)))
             return owner.default_value(image), image
 
         return shown_image(context.space_data).map(pair)
 
-    def charted(self, identity: Identity, context: bpy.types.Context) -> Outcome[Option[tuple[bpy.types.Image, PlacedChart, Attached[ChartImage], bpy.types.Image]]]:
+    def charted(self, addon: Addon, context: bpy.types.Context) -> Outcome[Option[tuple[bpy.types.Image, PlacedChart, Attached[ChartImage], bpy.types.Image]]]:
         """Returns the shown image's drawn chart, its panorama's chart for a chart view image, `Nothing` while the editor shows no charted image."""
 
         def held(chart: Attached[ChartImage], pair: tuple[bpy.types.Image, bpy.types.Image]) -> Outcome[Option[tuple[bpy.types.Image, PlacedChart, Attached[ChartImage], bpy.types.Image]]]:
@@ -109,19 +108,19 @@ class Charting(msgspec.Struct, frozen=True, kw_only=True):
                 lambda found: found.filter(lambda kept: chart.struct(image).shown and (kept.placement.panorama is not None) == (image != shown)).map(lambda kept: (image, kept, chart, shown))
             )
 
-        return self.charts.bound(identity).bind(lambda chart: self.shown(identity, context).map(lambda pair: held(chart, pair)).default_value(Ok(NOTHING)))
+        return self.charts.bound(addon).bind(lambda chart: self.shown(addon, context).map(lambda pair: held(chart, pair)).default_value(Ok(NOTHING)))
 
     def kept(self, chart: Attached[ChartImage], image: bpy.types.Image) -> Outcome[Option[PlacedChart]]:
         """Returns an image's stored chart, `Nothing` for an image no write left a chart on, its attachment group left uncreated."""
         return self.placed.read(chart.struct(image)) if chart.stored(image) else Ok(NOTHING)
 
-    def record(self, identity: Identity, image: bpy.types.Image) -> Outcome[PlacedChart]:
+    def record(self, addon: Addon, image: bpy.types.Image) -> Outcome[PlacedChart]:
         """Returns an image's chart, sampled fault naming an image holding none."""
-        return self.charts.bound(identity).bind(lambda chart: self.kept(chart, image)).bind(lambda found: found.to_result_with(lambda: Fault.of(Need.SAMPLED, image.name)))
+        return self.charts.bound(addon).bind(lambda chart: self.kept(chart, image)).bind(lambda found: found.to_result_with(lambda: Fault.of(Need.SAMPLED, image.name)))
 
-    def sampled(self, identity: Identity, _owner: object, image: bpy.types.Image) -> bool:
+    def sampled(self, addon: Addon, _owner: object, image: bpy.types.Image) -> bool:
         """Returns whether an image holds a chart with every patch sampled, the poll of an image pointer choosing sampled charts."""
-        return self.record(identity, image).map(lambda record: bool(record.samples)).default_value(value=False)
+        return self.record(addon, image).map(lambda record: bool(record.samples)).default_value(value=False)
 
     @staticmethod
     def centered(chart: PublishedChart, ratio: float, panorama: PanoramaView | None = None) -> ChartPlacement:
@@ -136,22 +135,19 @@ class Charting(msgspec.Struct, frozen=True, kw_only=True):
         """Chart attachment, patch cache, and recorded render sources."""
         return self.charts, PATCHES, PreviewQueue(), RenderHistory()
 
-    def acquisitions(self, identity: Identity) -> Acquisitions:
+    def declarations(self, addon: Addon) -> Declarations:
         """Returns chart views and the cached patch overlay."""
         return (
             self.views,
             Overlay(
-                area=image_editors(self.imaged),
-                read=partial(self.patches, identity),
-                draw=draw_patches,
-                triggers=(RenderHistory.signal[identity], HandlerTrigger(ids=(bpy.types.Scene, bpy.types.Image))),
+                area=image_editors(self.imaged), read=partial(self.patches, addon), draw=draw_patches, triggers=(RenderHistory.signal[addon], HandlerTrigger(ids=(bpy.types.Scene, bpy.types.Image)))
             ),
         )
 
-    def patches(self, identity: Identity, _metrics: Metrics, /) -> Outcome[Option[tuple[Geometry, Geometry]]]:
+    def patches(self, addon: Addon, _metrics: Metrics, /) -> Outcome[Option[tuple[Geometry, Geometry]]]:
         """Returns patch layers keyed by the effective view and complete aligned placement."""
         context, config = bpy.context, PyOpenColorIO.GetCurrentConfig()
-        cache, revisions = PATCHES[identity], REVISIONS[identity]
+        cache, revisions = PATCHES[addon], REVISIONS[addon]
         scene_key = context_member(context, bpy.types.Scene).to_option().map(lambda scene: (scene.session_uid, revisions.revision(scene))).default_value((0, 0))
 
         def computed(shown: bpy.types.Image, opacity: float, placement: ChartPlacement, view: DisplayView) -> Outcome[Option[tuple[Geometry, Geometry]]]:
@@ -164,7 +160,7 @@ class Charting(msgspec.Struct, frozen=True, kw_only=True):
                 return placement.means(pixels).map(lambda samples: samples.starmap(make).map(lambda layers: cache.setdefault(key, layers)))
 
             target = placement.chart.values(config).bind(lambda colors: view.form(config, numpy.asarray(colors, dtype=numpy.float32)))
-            plate = RenderHistory.image(identity, shown, config).bind(lambda file: view.form(config, file.rgba(), file.colorspace))
+            plate = RenderHistory.image(addon, shown, config).bind(lambda file: view.form(config, file.rgba(), file.colorspace))
             return combined(target, plate).bind(sampled)
 
         def layered(charted: tuple[bpy.types.Image, PlacedChart, Attached[ChartImage], bpy.types.Image]) -> Outcome[Option[tuple[Geometry, Geometry]]]:
@@ -176,7 +172,7 @@ class Charting(msgspec.Struct, frozen=True, kw_only=True):
 
             return record.placement.viewed.map(aligned).default_value(Ok(NOTHING))
 
-        return self.charted(identity, context).bind(lambda found: found.map(layered).default_value(Ok(NOTHING)))
+        return self.charted(addon, context).bind(lambda found: found.map(layered).default_value(Ok(NOTHING)))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

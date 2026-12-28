@@ -11,14 +11,12 @@ from expression.extra.result import catch
 from mathutils import Color
 import msgspec
 import numpy
-
-from rasm.addons.commands.calls import Call
-from rasm.addons.commands.operators import Operator
-from rasm.addons.commands.results import Done
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.declarations import acquired_rows, Acquisitions
-from rasm.addons.registration.forms import reconciling
+from rasm.addons.addon import Addon
+from rasm.addons.operators.operator import Call, Operator
+from rasm.addons.operators.results import Finished
+from rasm.addons.registration.declarations import Declarations, declared_by
 from rasm.addons.settings.attachments import Attachment
+from rasm.addons.settings.forms import reconciling
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.blocks import build_id
 from rasm.datablocks.ids.ownership import Ownership, Persistence
@@ -63,21 +61,21 @@ class MeshLight(bpy.types.PropertyGroup):
 class MeshLights(msgspec.Struct, frozen=True, kw_only=True):
     """Mesh light attachment, add operator, and section."""
 
-    retention: Option[Callable[[Identity], Outcome[Retention]]] = NOTHING
+    retention: Option[Callable[[Addon], Outcome[Retention]]] = NOTHING
 
     @staticmethod
-    def reshaped(light: IdReference[bpy.types.Object], identity: Identity) -> Outcome[Option[str]]:
+    def reshaped(light: IdReference[bpy.types.Object], addon: Addon) -> Outcome[Option[str]]:
         """Refresh a mesh light from its stored settings after a deferred edit."""
-        return light.resolve().bind(lambda item: MeshLights.attachment.read(identity, item).bind(lambda group: lit(group, item, identity))).map(lambda _: NOTHING)
+        return light.resolve().bind(lambda item: MeshLights.attachment.read(addon, item).bind(lambda group: lit(group, item, addon))).map(lambda _: NOTHING)
 
-    attachment: ClassVar[Attachment[MeshLight]] = Attachment(key="mesh_light", form=MeshLight, owner=bpy.types.Object, changed=Some(partial(reconciling, bpy.types.Object, reshaped)))
+    attachment: ClassVar[Attachment[MeshLight]] = Attachment(key="mesh_light", form=MeshLight, owner=bpy.types.Object, update=reconciling(bpy.types.Object, reshaped))
     light: ClassVar[Ownership[bpy.types.Object]] = Ownership(kind=bpy.types.Object, key="mesh_light", persistence=Persistence.USED, single=False)
     material: ClassVar[Ownership[bpy.types.Material]] = Ownership(kind=bpy.types.Material, key="mesh_light", persistence=Persistence.USED)
 
-    def acquisitions(self, _identity: Identity) -> Outcome[Acquisitions]:
+    def declarations(self, _addon: Addon) -> Outcome[Declarations]:
         """Returns attachment, ownerships, add operator, its Add Light menu entry, and section."""
         return bpy_type(bpy.types.Menu, VIEW3D_MT_light_add.__name__).map(
-            lambda menu: (self.attachment, self.light, self.material, Append(target=menu, rows=(OperatorButton(target=mesh_light_add),)), *acquired_rows((self.section(),)))
+            lambda menu: (self.attachment, self.light, self.material, Append(target=menu, rows=(OperatorButton(target=mesh_light_add),)), *declared_by((self.section(),)))
         )
 
     def section(self) -> Section:
@@ -88,7 +86,7 @@ class MeshLights(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def lit(record: MeshLight, item: bpy.types.Object, identity: Identity) -> Outcome[None]:
+def lit(record: MeshLight, item: bpy.types.Object, addon: Addon) -> Outcome[None]:
     """Reconciles emitter geometry, material, and ray visibility."""
     half, filtered = record.size / 2.0, (*record.color[:], 1.0)
     tint = (
@@ -122,12 +120,12 @@ def lit(record: MeshLight, item: bpy.types.Object, identity: Identity) -> Outcom
         )
         .bind(
             lambda wanted: MeshLights.material.acquire(
-                identity.manifest.id,
+                addon.manifest.id,
                 built,
                 source=Some(item),
                 filled=lambda material: (
                     combined(
-                        tree_of(material).bind(lambda tree: reconcile_tree(wanted, tree, identity.manifest.id)),
+                        tree_of(material).bind(lambda tree: reconcile_tree(wanted, tree, addon.manifest.id)),
                         written(material, ("cycles", "emission_sampling"), "FRONT" if record.single_sided else "AUTO"),
                     )
                     .bind(lambda *_: ObjectState(material_slots=Some((Snapshot.of(bpy.types.MaterialSlot, {("material",): IdName.of(material)}),)), values=Some(visibility)).apply(item))
@@ -140,17 +138,17 @@ def lit(record: MeshLight, item: bpy.types.Object, identity: Identity) -> Outcom
 
 
 @Operator.of(MeshLight)
-def mesh_light_add(call: Call[MeshLight]) -> Outcome[Done]:
+def mesh_light_add(call: Call[MeshLight]) -> Outcome[Finished]:
     """Adds a mesh emitter at the 3D cursor."""
-    record, identity = call.properties, call.identity
+    record, addon = call.properties, call.addon
 
     def configured(scene: bpy.types.Scene, item: bpy.types.Object) -> Outcome[bpy.types.Object]:
         return (
             MeshLights.attachment
-            .bound(identity)
+            .bound(addon)
             .bind(lambda attached: Snapshot.capture(record).bind(lambda held: msgspec.structs.replace(held, struct=MeshLight.__name__).apply(attached.struct(item)).outcome))
             .bind(lambda _: ObjectState(placement=Some(scene.cursor.matrix)).apply(item))
-            .bind(lambda _: lit(record, item, identity))
+            .bind(lambda _: lit(record, item, addon))
             .map(lambda _: item)
         )
 
@@ -158,10 +156,10 @@ def mesh_light_add(call: Call[MeshLight]) -> Outcome[Done]:
         name = "Mesh Light"
         return build_id(
             catch(bpy.data.meshes.new, exception=RuntimeError)(name).map_error(partial(Fault.of, BlenderReason.REFUSED, name)),
-            lambda mesh: MeshLights.light.acquire(identity.manifest.id, lambda: spawned(name, mesh, collection), filled=partial(configured, scene)),
+            lambda mesh: MeshLights.light.acquire(addon.manifest.id, lambda: spawned(name, mesh, collection), filled=partial(configured, scene)),
         )
 
-    return combined(context_member(call.context, bpy.types.Scene), context_member(call.context, bpy.types.Collection)).bind(made).map(lambda item: Done(notes=(("INFO", f"Added {item.name}"),)))
+    return combined(context_member(call.context, bpy.types.Scene), context_member(call.context, bpy.types.Collection)).bind(made).map(lambda item: Finished(reports=(("INFO", f"Added {item.name}"),)))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -8,9 +8,7 @@ from itertools import groupby
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
 import msgspec
-from typing_extensions import TypeForm
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.paths import rna, RnaPath
 from rasm.datablocks.rna.structs import BpyStruct, rna_definition, RnaOwner
@@ -26,6 +24,7 @@ from rasm.records.faults import accumulated, converted_value, Fault, Outcome, Re
 from rasm.records.fields import Identifier
 from rasm.records.transactions import commit
 from rasm.records.trees import Node, Tree
+from typing_extensions import TypeForm
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -36,7 +35,7 @@ type CompositorOwner = bpy.types.SceneCompositorEffect | bpy.types.CompositorStr
 class DerivedInputs(msgspec.Struct, frozen=True, kw_only=True):
     """Hidden sockets written from scene values by key, rewritten when one of `reads` changes."""
 
-    of: Callable[[Identity, bpy.types.Scene, CompositorOwner], Outcome[Mapping[Identifier, Value]]]
+    of: Callable[[Addon, bpy.types.Scene, CompositorOwner], Outcome[Mapping[Identifier, Value]]]
     sockets: tuple[Socket, ...] = ()
     reads: tuple[tuple[type[BpyStruct], bpy.types.Property], ...] = ()
 
@@ -77,17 +76,17 @@ def interface_input(entry: CompositorOwner, identifier: str) -> Outcome[BpyStruc
     return runtime_socket(entry, identifier)
 
 
-def entry_input(identity: Identity, entry: CompositorOwner, *path: Step) -> Outcome[BpyStruct]:
+def entry_input(addon: Addon, entry: CompositorOwner, *path: Step) -> Outcome[BpyStruct]:
     """Resolves the live entry input a declaration path ends at after interface rebuilds."""
-    return InterfaceKeys.of_owner(entry, identity.manifest.id).bind(lambda keys: keys.bound(entry, path_key(*path)))
+    return InterfaceKeys.of_owner(entry, addon.manifest.id).bind(lambda keys: keys.bound(entry, path_key(*path)))
 
 
 # --- [READS]
 
 
-def entry_value(identity: Identity, entry: CompositorOwner, *path: Step) -> Outcome[Value]:
+def entry_value(addon: Addon, entry: CompositorOwner, *path: Step) -> Outcome[Value]:
     """Reads the entry input value a declaration path ends at."""
-    return entry_input(identity, entry, *path).bind(read_value)
+    return entry_input(addon, entry, *path).bind(read_value)
 
 
 def read_value(owner: BpyStruct, /) -> Outcome[Value]:
@@ -95,13 +94,13 @@ def read_value(owner: BpyStruct, /) -> Outcome[Value]:
     return Descriptor.resolve(owner, ("value",), bpy.types.Property).map(lambda descriptor: descriptor.read(owner))
 
 
-def entry_values[T](identity: Identity, entry: CompositorOwner, keys: Iterable[Identifier], read: Callable[[Identifier, Value], Outcome[T]]) -> Outcome[Mapping[Identifier, T]]:
+def entry_values[T](addon: Addon, entry: CompositorOwner, keys: Iterable[Identifier], read: Callable[[Identifier, Value], Outcome[T]]) -> Outcome[Mapping[Identifier, T]]:
     """Reads and decodes requested keys in one interface pass, accumulating each key's faults in request order."""
     requested = tuple(keys)
     return (
         Ok(dict[Identifier, T]())
         if not requested
-        else InterfaceKeys.of_owner(entry, identity.manifest.id).bind(
+        else InterfaceKeys.of_owner(entry, addon.manifest.id).bind(
             lambda keys: accumulated(keys.bound(entry, key).bind(read_value).bind(lambda value: read(key, value)).map(lambda value: (key, value)) for key in requested).map(dict[Identifier, T])
         )
     )
@@ -174,9 +173,9 @@ def regrouped(snapshot_value: Snapshot, owners: Mapping[RnaPath, Node[Value, Rna
     return msgspec.structs.replace(snapshot_value, tree=Tree(roots=((),), rows=(((), Node[Value, RnaPath, RnaPath](children=tuple(key for key in owners if key not in nested))), *owners.items())))
 
 
-def captured(identity: Identity, entry: CompositorOwner, prefix: Identifier = "") -> Outcome[Snapshot]:
+def captured(addon: Addon, entry: CompositorOwner, prefix: Identifier = "") -> Outcome[Snapshot]:
     """Captures the entry's input values at the item keys under a prefix, every key while empty."""
-    return InterfaceKeys.of_owner(entry, identity.manifest.id).bind(
+    return InterfaceKeys.of_owner(entry, addon.manifest.id).bind(
         lambda keys: (
             inputs_of(entry)
             .bind(lambda owner: Snapshot.capture(owner, inactive=True))
@@ -185,7 +184,7 @@ def captured(identity: Identity, entry: CompositorOwner, prefix: Identifier = ""
     )
 
 
-def restored(identity: Identity, entry: CompositorOwner, values: Snapshot) -> Outcome[bool]:
+def restored(addon: Addon, entry: CompositorOwner, values: Snapshot) -> Outcome[bool]:
     """Writes captured input values at the entry's item keys they name, answering whether any changed."""
 
     def placed(inputs: RnaOwner, keys: InterfaceKeys) -> Outcome[bool]:
@@ -193,20 +192,20 @@ def restored(identity: Identity, entry: CompositorOwner, values: Snapshot) -> Ou
         applied = msgspec.structs.replace(native, struct=rna_definition(inputs).identifier).apply(inputs)
         return applied.outcome.map(lambda _: bool(applied.written))
 
-    return InterfaceKeys.of_owner(entry, identity.manifest.id).bind(lambda keys: inputs_of(entry).bind(lambda inputs: placed(inputs, keys)))
+    return InterfaceKeys.of_owner(entry, addon.manifest.id).bind(lambda keys: inputs_of(entry).bind(lambda inputs: placed(inputs, keys)))
 
 
 # --- [WRITES]
 
 
-def entered(identity: Identity, entry: CompositorOwner, values: Mapping[Identifier, Value]) -> Outcome[bool]:
+def entered(addon: Addon, entry: CompositorOwner, values: Mapping[Identifier, Value]) -> Outcome[bool]:
     """Writes entry input values by interface key over one addressing pass, answering whether any changed."""
-    return InterfaceKeys.of_owner(entry, identity.manifest.id).bind(lambda keys: assigned(entry, keys, values))
+    return InterfaceKeys.of_owner(entry, addon.manifest.id).bind(lambda keys: assigned(entry, keys, values))
 
 
-def defaulted(identity: Identity, entry: CompositorOwner, prefix: Identifier = "", *, values: Mapping[Identifier, Value] | None = None, keep: frozenset[Identifier] = frozenset()) -> Outcome[bool]:
+def defaulted(addon: Addon, entry: CompositorOwner, prefix: Identifier = "", *, values: Mapping[Identifier, Value] | None = None, keep: frozenset[Identifier] = frozenset()) -> Outcome[bool]:
     """Writes supplied values and native defaults to input keys under a prefix, keeping excluded keys."""
-    return InterfaceKeys.of_owner(entry, identity.manifest.id).bind(
+    return InterfaceKeys.of_owner(entry, addon.manifest.id).bind(
         lambda keys: assigned(
             entry,
             keys,

@@ -9,10 +9,9 @@ from typing import Final, Literal, TypedDict, Unpack
 import bpy
 from expression import Ok, option, Some
 from expression.collections import seq
-
-from rasm.addons.commands.operators import Draw
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.declarations import acquired_rows, Acquisitions, Declaration
+from rasm.addons.addon import Addon
+from rasm.addons.operators.operator import Draw
+from rasm.addons.registration.declarations import Declaration, Declarations, declared_by
 from rasm.addons.settings.attachments import Attachment
 from rasm.datablocks.ids.scopes import Scoped
 from rasm.datablocks.rna.definitions import annotated
@@ -25,7 +24,7 @@ from rasm.records.faults import accumulated, combined, Outcome
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Control = Callable[[bpy.types.UILayout, RnaOwner, str, Identity], None]
+type Control = Callable[[bpy.types.UILayout, RnaOwner, str, Addon], None]
 
 
 class LabelKeywords(TypedDict, total=False):
@@ -99,18 +98,18 @@ class Property:
         """Attached forms, icons and operators the control reads."""
         return (*self.path.prerequisites, *(self.search.prerequisites if self.search is not None else ()), *icon_declarations(option.of_optional(self.icon)), *self._required)
 
-    def drawn(self, identity: Identity, /) -> Outcome[Draw[BpyStruct]]:
+    def drawn(self, addon: Addon, /) -> Outcome[Draw[BpyStruct]]:
         """Resolves the property, the searched items and the icon once."""
-        items: Outcome[Finder | None] = Ok(None) if self.search is None else self.search.finder(identity)
-        return combined(self.path.finder(identity), items, LayoutIcon.of(identity, self.icon)).map(lambda find, listed, icon: partial(self._shown, find, listed, icon))
+        items: Outcome[Finder | None] = Ok(None) if self.search is None else self.search.finder(addon)
+        return combined(self.path.finder(addon), items, LayoutIcon.of(addon, self.icon)).map(lambda find, listed, icon: partial(self._shown, find, listed, icon))
 
-    def _shown(self, find: Finder, items: Finder | None, icon: LayoutIcon, layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, identity: Identity) -> None:
+    def _shown(self, find: Finder, items: Finder | None, icon: LayoutIcon, layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, addon: Addon) -> None:
         match find(context, data):
             case Some((descriptor, owner)):
                 name = descriptor.prop.identifier
-                label = self._labelled(descriptor, context, identity)
+                label = self._labelled(descriptor, context, addon)
                 if self.draw is not None:
-                    self.draw(layout, owner, name, identity)
+                    self.draw(layout, owner, name, addon)
                 elif items is not None:
                     seq.iter(lambda found: layout.prop_search(owner, name, found[1], found[0].prop.identifier, **label, **icon.named))(items(context, data).to_list())
                 else:
@@ -118,8 +117,8 @@ class Property:
             case _:
                 pass
 
-    def _labelled(self, descriptor: Descriptor, context: bpy.types.Context, identity: Identity, /) -> LabelKeywords:
-        owners = () if self.scope is None else identity.telemetry.settled(self.scope.owners(context)).default_value(())
+    def _labelled(self, descriptor: Descriptor, context: bpy.types.Context, addon: Addon, /) -> LabelKeywords:
+        owners = () if self.scope is None else addon.log.to_option(self.scope.owners(context)).default_value(())
         mixed = mixed_label(descriptor, owners)
         return self.label if mixed is None else {"text": mixed, "translate": False}
 
@@ -152,15 +151,15 @@ class Tabs:
         self.pages: Final = pages
         self.icon_only: Final = icon_only
 
-    def acquisitions(self, _identity: Identity, /) -> Acquisitions:
+    def declarations(self, _addon: Addon, /) -> Declarations:
         """Acquires the enum's form and what every page reaches."""
-        return acquired_rows((self.path, *chain.from_iterable(self.pages.values())))
+        return declared_by((self.path, *chain.from_iterable(self.pages.values())))
 
-    def drawn(self, identity: Identity, /) -> Outcome[Draw[BpyStruct]]:
+    def drawn(self, addon: Addon, /) -> Outcome[Draw[BpyStruct]]:
         """Realizes every page once, drawing the current one."""
-        pages = accumulated(drawing(identity, items) for items in self.pages.values()).map(lambda draws: dict(zip(self.pages, draws, strict=True)))
+        pages = accumulated(drawing(addon, items) for items in self.pages.values()).map(lambda draws: dict(zip(self.pages, draws, strict=True)))
 
-        def shown(find: Finder, draws: Mapping[str, Draw[BpyStruct]], layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, held: Identity) -> None:
+        def shown(find: Finder, draws: Mapping[str, Draw[BpyStruct]], layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, held: Addon) -> None:
             match find(context, data):
                 case Some((descriptor, owner)):
                     name = descriptor.prop.identifier
@@ -170,7 +169,7 @@ class Tabs:
                 case _:
                     pass
 
-        return combined(self.path.finder(identity), pages).map(lambda find, draws: partial(shown, find, draws))
+        return combined(self.path.finder(addon), pages).map(lambda find, draws: partial(shown, find, draws))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -213,7 +212,7 @@ def value_cell(layout: bpy.types.UILayout, text: str, /, *, text_ctxt: str = "")
 # --- [CONTROLS]
 
 
-def icon_view(layout: bpy.types.UILayout, data: RnaOwner, name: str, _identity: Identity, /, *, show_labels: bool = True, scale: float = 6.0, scale_popup: float = 5.0) -> None:
+def icon_view(layout: bpy.types.UILayout, data: RnaOwner, name: str, _addon: Addon, /, *, show_labels: bool = True, scale: float = 6.0, scale_popup: float = 5.0) -> None:
     """Draws an enum of preview icons as a gallery beside its name."""
     prop = rna_definition(data).properties[name]
     value_cell(layout, prop.name, text_ctxt=prop.translation_context).template_icon_view(data, name, show_labels=show_labels, scale=scale, scale_popup=scale_popup)
@@ -223,7 +222,7 @@ def id_preview(
     layout: bpy.types.UILayout,
     data: RnaOwner,
     name: str,
-    _identity: Identity,
+    _addon: Addon,
     /,
     *,
     show_buttons: bool = True,
@@ -242,7 +241,7 @@ def id_preview(
             pass
 
 
-def image_settings(layout: bpy.types.UILayout, data: RnaOwner, name: str, _identity: Identity, /, *, color_management: bool = False) -> None:
+def image_settings(layout: bpy.types.UILayout, data: RnaOwner, name: str, _addon: Addon, /, *, color_management: bool = False) -> None:
     """Draws an image format with its views while the scene renders more than one."""
     match getattr(data, name):
         case bpy.types.ImageFormatSettings() as settings:

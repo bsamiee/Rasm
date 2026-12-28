@@ -13,14 +13,13 @@ import msgspec
 import numpy
 import PyOpenColorIO
 import pytest
-from rasm.image_data.sources.proxies import LongestSide, proxied, restored, Scaled
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.blender_host.addons import Registered
 from rasm.blender_host.pixels import read_exr
 from rasm.blender_host.plugin import BlendFile
 from rasm.blender_host.scenes import add_file_output
 from rasm.datablocks.errors import BlenderReason
+from rasm.image_data.sources.proxies import LongestSide, proxied, restored, Scaled
 from rasm.rasters.files.buffers import Depth
 from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.images import ImageFile
@@ -209,7 +208,7 @@ def test_output_format_refuses_preview_and_validates_hdr_video(scene: bpy.types.
     assert validate_hdr_video(scene).map_error(lambda faults: faults[0].reason) == expected
 
 
-def test_output_format_held_restoration_and_proxies(identity: Identity, scene: bpy.types.Scene, tmp_path: Path, ocio_config: PyOpenColorIO.Config) -> None:
+def test_output_format_held_restoration_and_proxies(addon: Addon, scene: bpy.types.Scene, tmp_path: Path, ocio_config: PyOpenColorIO.Config) -> None:
     """Restore scoped output settings and reload both proxy dimensions."""
     data = settled(OutputFormat.exr(Output.DATA, layered=False))
     settings = scene.render.image_settings
@@ -235,11 +234,11 @@ def test_output_format_held_restoration_and_proxies(identity: Identity, scene: b
     settled(ImageFile(pixels=pixels, colorspace="sRGB").written(src, Storage(depth=Depth.UINT8), {}, ocio_config))
 
     img = bpy.data.images.load(str(src))
-    proxy_path = settled(proxied(img, identity.manifest.id, LongestSide(pixels=6), ocio_config))
+    proxy_path = settled(proxied(img, addon.manifest.id, LongestSide(pixels=6), ocio_config))
     assert proxy_path.is_some()
     assert Path(img.filepath) == Path(proxy_path.value)
     assert tuple(img.size) == (6, 4)
 
-    settled(restored(img, identity.manifest.id))
+    settled(restored(img, addon.manifest.id))
     assert Path(img.filepath) == src
     assert tuple(img.size) == (12, 8)

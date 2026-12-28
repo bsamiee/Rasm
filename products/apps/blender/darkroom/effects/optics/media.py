@@ -4,13 +4,6 @@ from typing import Final, override
 
 import bpy
 from expression import Ok, Some
-from rasm.compositing.operations.filters import blurred
-from rasm.compositing.operations.optics import chief_ray
-from rasm.compositing.operations.shapes import turned
-from rasm.nodes.expressions.choices import switched, where
-from rasm.nodes.expressions.terms import Expr, math, mixed, vector, xyz
-from rasm.nodes.interfaces.ports import Socket
-
 from rasm.compositing.color.transforms import with_alpha
 from rasm.compositing.effects.camera_inputs import FRAME_METERS
 from rasm.compositing.effects.graph_inputs import GraphInputs
@@ -18,10 +11,16 @@ from rasm.compositing.effects.inputs import path_key
 from rasm.compositing.effects.installation import CompositorEffect, depth_precise, precise
 from rasm.compositing.effects.records import CompositorRecord, Mix
 from rasm.compositing.operations.emission import Emission, emission, emitted, Incandescence
+from rasm.compositing.operations.filters import blurred
 from rasm.compositing.operations.motion import CLOCK, Clock, clocked, SEED
+from rasm.compositing.operations.optics import chief_ray
 from rasm.compositing.operations.procedural import bases, Basis, Perlin, textured
+from rasm.compositing.operations.shapes import turned
+from rasm.nodes.expressions.choices import switched, where
+from rasm.nodes.expressions.terms import Expr, math, mixed, vector, xyz
 from rasm.nodes.expressions.textures import MapRange, Noise
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
+from rasm.nodes.interfaces.ports import Socket
 from rasm.rasters.color.colorimetry import srgb_eotf
 from rasm.rasters.color.processors import GRAY
 from rasm.rasters.sampling.noise import stream
@@ -171,7 +170,7 @@ atmosphere: Final = CompositorEffect(
     synonyms=("atmosphere", "fog", "haze", "mist", "aerial perspective", "scattering", "medium"),
     main=path_key(ATTENUATION_LENGTH),
     usual=(5.0, 100.0),
-    check=Some(lambda _identity, scene, _entry: camera_type("PERSP", "ORTHO").check(bpy.context, Some(scene))),
+    check=Some(lambda _addon, scene, _entry: camera_type("PERSP", "ORTHO").check(bpy.context, Some(scene))),
 )
 depth_fog: Final = CompositorEffect(
     DepthFog,

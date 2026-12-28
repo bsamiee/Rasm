@@ -13,13 +13,12 @@ from expression import Error, Ok, Some
 from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
-
-from rasm.addons.commands.operators import Command, Draw, Operator, Pick
-from rasm.addons.commands.placements import idname, Placement
-from rasm.addons.input.keymaps import Bindings, resolved, tool_keymap
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.acquisitions import each, Tier
-from rasm.addons.registration.declarations import acquired_rows, Acquisitions
+from rasm.addons.addon import Addon
+from rasm.addons.keymaps import Bindings, resolved, tool_keymap
+from rasm.addons.operators.calls import OperatorCall
+from rasm.addons.operators.operator import Draw, OperatorType
+from rasm.addons.registration.classes import Interface
+from rasm.addons.registration.declarations import Declarations, declared_by
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.operators import OperatorFunction
 from rasm.datablocks.rna.structs import BpyStruct, rna_definition
@@ -27,7 +26,7 @@ from rasm.editors.drawing.overlays import DrawCallback, Overlay
 from rasm.editors.icons import icon_folder
 from rasm.editors.interface.gizmos import GizmoGroup
 from rasm.editors.interface.items import Content, drawing
-from rasm.records.faults import combined, Fault, Outcome, Reason
+from rasm.records.faults import combined, completed, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.names import label
 
@@ -44,7 +43,7 @@ class Tool[S = None](msgspec.Struct, frozen=True, kw_only=True):
     """
 
     key: Identifier
-    operator: Command | OperatorFunction
+    operator: OperatorType | OperatorFunction
     icon: str | Path
     bindings: Bindings = ()
     description: str | Callable[[bpy.types.Context, ToolDef, bpy.types.KeyMap | None], str] | None = None
@@ -62,30 +61,24 @@ class Tool[S = None](msgspec.Struct, frozen=True, kw_only=True):
     @property
     def pending_cursor(self) -> "rna_enums.WindowCursorItems | None":
         """Cursor of an operator that waits for a location."""
-        match self.operator:
-            case Operator(invoke=Some(Pick(cursor=picked))):
-                return picked
-            case Command() as command:
-                return command.cursor_pending.to_optional()
-            case _:
-                return None
+        return self.operator.cursor_pending if isinstance(self.operator, OperatorType) else None
 
-    def widget_name(self, identity: Identity, /) -> str | None:
+    def widget_name(self, addon: Addon, /) -> str | None:
         """Returns the class name of the tool's gizmo group."""
         match self.widget:
             case GizmoGroup(key=key):
-                return identity.name(bpy.types.GizmoGroup, key)
+                return addon.name(bpy.types.GizmoGroup, key)
             case type() as stock:
                 return rna_definition(stock).identifier
             case named:
                 return named
 
-    def icon_path(self, identity: Identity, /) -> Outcome[str]:
+    def icon_path(self, addon: Addon, /) -> Outcome[str]:
         """Returns the name the toolbar loads the icon by, refusing a file the extension lacks."""
         if isinstance(self.icon, str):
             return Ok(self.icon)
-        file = icon_folder(identity) / self.icon
-        return Ok(str(file.with_suffix(""))) if file.suffix == ".dat" and file.is_file() else Error(Fault.of(Reason.ABSENT, icon_folder(identity), member=self.icon))
+        file = icon_folder(addon) / self.icon
+        return Ok(str(file.with_suffix(""))) if file.suffix == ".dat" and file.is_file() else Error(Fault.of(Reason.ABSENT, icon_folder(addon), member=self.icon))
 
 
 class Toolbar[S = None](msgspec.Struct, frozen=True, kw_only=True):
@@ -98,20 +91,20 @@ class Toolbar[S = None](msgspec.Struct, frozen=True, kw_only=True):
     separator: bool = False
     group: bool = False
 
-    def activation(self, identity: Identity, tool: Tool[S], *, cycle: bool = False, as_fallback: bool = False, while_held: bool = False) -> Placement:
+    def activation(self, addon: Addon, tool: Tool[S], *, cycle: bool = False, as_fallback: bool = False, while_held: bool = False) -> OperatorCall:
         """Selects a tool, or uses it only while its shortcut is held."""
-        target = {"name": identity.name(bpy.types.Operator, tool.key), "space_type": self.space}
-        return Placement(bpy.ops.wm.tool_set_by_id_hold, target) if while_held else Placement(bpy.ops.wm.tool_set_by_id, {**target, "cycle": cycle, "as_fallback": as_fallback})
+        target = {"name": addon.name(bpy.types.Operator, tool.key), "space_type": self.space}
+        return OperatorCall(bpy.ops.wm.tool_set_by_id_hold, target) if while_held else OperatorCall(bpy.ops.wm.tool_set_by_id, {**target, "cycle": cycle, "as_fallback": as_fallback})
 
-    def acquisitions(self, identity: Identity, /) -> Acquisitions:
+    def declarations(self, addon: Addon, /) -> Declarations:
         """Acquires what each tool reaches, then registers the tools."""
-        cursors = tuple(((), None) if tool.draw_cursor is None else tool.draw_cursor.acquired(identity) for tool in self.tools)
+        cursors = tuple(((), None) if tool.draw_cursor is None else tool.draw_cursor.acquired(addon) for tool in self.tools)
         reached = (item for tool in self.tools for item in (tool.widget, tool.operator, *(placement for _, placement in tool.bindings), *tool.settings, *tool.widget_settings, *tool.extra_settings))
-        return (*(row for rows, _ in cursors for row in rows), *acquired_rows(reached), (Tier.INTERFACE, self._registered(identity, tuple(callback for _, callback in cursors))))
+        return (*(row for rows, _ in cursors for row in rows), *declared_by(reached), Interface(lambda: self._registered(addon, tuple(callback for _, callback in cursors))))
 
     @contextmanager
-    def _registered(self, identity: Identity, cursors: tuple[DrawCallback | None, ...], /) -> Generator[Outcome[None]]:
-        names = tuple(identity.name(bpy.types.Operator, tool.key) for tool in self.tools)
+    def _registered(self, addon: Addon, cursors: tuple[DrawCallback | None, ...], /) -> Generator[Outcome[None]]:
+        names = tuple(addon.name(bpy.types.Operator, tool.key) for tool in self.tools)
         with ExitStack() as stack:
 
             def placed(entry: tuple[Tool[S], DrawCallback | None, str, str | None]) -> Outcome[None]:
@@ -130,26 +123,26 @@ class Toolbar[S = None](msgspec.Struct, frozen=True, kw_only=True):
 
                 keymap = " ".join((self.space, *(() if self.mode is None else (self.mode,)), name))
                 return (
-                    resolved(identity, tool.bindings)
+                    resolved(addon, tool.bindings)
                     .bind(lambda rows: stack.enter_context(tool_keymap(keymap, self.space, rows)))
-                    .bind(lambda registered: self._tool_class(identity, tool, cursor, name, registered))
+                    .bind(lambda registered: self._tool_class(addon, tool, cursor, name, registered))
                     .bind(installed)
                 )
 
-            yield each(placed, zip(self.tools, cursors, names, (None, *names[:-1]), strict=True))
+            yield completed(map(placed, zip(self.tools, cursors, names, (None, *names[:-1]), strict=True))).map(lambda _: None)
 
-    def _tool_class(self, identity: Identity, tool: Tool[S], cursor: DrawCallback | None, name: str, keymap: str | None, /) -> Outcome[type[bpy.types.WorkSpaceTool]]:
+    def _tool_class(self, addon: Addon, tool: Tool[S], cursor: DrawCallback | None, name: str, keymap: str | None, /) -> Outcome[type[bpy.types.WorkSpaceTool]]:
         def classed(icon: str, settings: Draw[BpyStruct], widget: Draw[BpyStruct], more: Draw[BpyStruct]) -> type[bpy.types.WorkSpaceTool]:
-            operator = idname(identity, tool.operator)
+            operator = OperatorCall.of(tool.operator).idname(addon)
 
             def draw_settings(context: bpy.types.Context, layout: bpy.types.UILayout, active: bpy.types.WorkSpaceTool, *, extra: bool = False) -> None:
                 properties = active.operator_properties(operator)
                 if extra:
-                    more(layout, context, properties, identity)
+                    more(layout, context, properties, addon)
                     return
-                settings(layout, context, properties, identity)
+                settings(layout, context, properties, addon)
                 if tool.widget_settings and active.widget:
-                    widget(layout, context, active.gizmo_group_properties(active.widget), identity)
+                    widget(layout, context, active.gizmo_group_properties(active.widget), addon)
                 if tool.extra_settings:
                     layout.popover(TOPBAR_PT_tool_settings_extra.bl_idname, text="...")
 
@@ -161,7 +154,7 @@ class Toolbar[S = None](msgspec.Struct, frozen=True, kw_only=True):
                 "bl_description": tool.description,
                 "bl_icon": icon,
                 "bl_cursor": tool.cursor or tool.pending_cursor,
-                "bl_widget": tool.widget_name(identity),
+                "bl_widget": tool.widget_name(addon),
                 "bl_widget_properties": list(tool.widget_properties),
                 "bl_options": set(tool.options),
                 "bl_brush_type": tool.brush_type,
@@ -173,13 +166,13 @@ class Toolbar[S = None](msgspec.Struct, frozen=True, kw_only=True):
             }
             return type(name, (bpy.types.WorkSpaceTool,), members)
 
-        return combined(tool.icon_path(identity), drawing(identity, tool.settings or (_every,)), drawing(identity, tool.widget_settings), drawing(identity, tool.extra_settings)).map(classed)
+        return combined(tool.icon_path(addon), drawing(addon, tool.settings or (_every,)), drawing(addon, tool.widget_settings), drawing(addon, tool.extra_settings)).map(classed)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _every(layout: bpy.types.UILayout, _context: bpy.types.Context, data: BpyStruct, _identity: Identity) -> None:
+def _every(layout: bpy.types.UILayout, _context: bpy.types.Context, data: BpyStruct, _addon: Addon) -> None:
     seq.iter(partial(layout.prop, data))(prop.identifier for prop in rna_definition(data).properties if not prop.is_hidden)
 
 

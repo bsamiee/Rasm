@@ -10,11 +10,9 @@ import bpy
 from expression import Error, Ok, Option, option, Some
 from expression.extra.result import catch
 import msgspec
-
-from rasm.addons.commands.calls import Call
-from rasm.addons.commands.dialogs import Suppressible
-from rasm.addons.commands.operators import Operator
-from rasm.addons.commands.results import Answer, tallied, Unchanged
+from rasm.addons.operators.dialogs import Popup
+from rasm.addons.operators.operator import Call, Operator
+from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.datablocks.rna.conditions import Equals
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import rna_definition
@@ -93,11 +91,11 @@ def planned_replacements(nodes: Iterable[bpy.types.Node], properties: Replace) -
     )
 
 
-def applied_renames(renames: tuple[Rename, ...], unmatched: str) -> Outcome[Answer]:
+def applied_renames(renames: tuple[Rename, ...], unmatched: str) -> Outcome[OperatorResult]:
     """Writes original requests after freeing renamed items for swaps, unchanged when every request matches its current text."""
     match tuple(rename for rename in renames if rename.requested != rename.before):
         case ():
-            return Ok(Unchanged(reason=unmatched))
+            return Ok(Cancelled(reason=unmatched))
         case changed:
             taken = {
                 *(rename.before for rename in changed),
@@ -105,8 +103,8 @@ def applied_renames(renames: tuple[Rename, ...], unmatched: str) -> Outcome[Answ
                 *(item.name for rename in changed if isinstance(rename.node, bpy.types.CompositorNodeOutputFile) for item in rename.node.file_output_items),
             }
 
-            def reported(writes: tuple[Outcome[object], ...]) -> Outcome[Answer]:
-                return tallied(writes, (("INFO", f"Requested {len(changed)} fields across {len({rename.node.name for rename in changed})} nodes"),))
+            def reported(writes: tuple[Outcome[object], ...]) -> Outcome[OperatorResult]:
+                return Finished.of(writes, reports=(("INFO", f"Requested {len(changed)} fields across {len({rename.node.name for rename in changed})} nodes"),))
 
             return accumulated(
                 written(rename.owner, (rename.prop.identifier,), next(f"{index}{'_' * number}" for number in count() if f"{index}{'_' * number}" not in taken))
@@ -117,35 +115,31 @@ def applied_renames(renames: tuple[Rename, ...], unmatched: str) -> Outcome[Answ
 
 @Operator.of(
     Replace,
-    condition=Some(EDITED),
-    icon=Some("FILE_REFRESH"),
-    invoke=Some(
-        Suppressible[Replace](
-            message=lambda context, properties: planned_replacements(context.selected_nodes, properties).map(
-                lambda renames: "\n".join(f"{rename.node.name} · {rename.before} → {rename.requested}" for rename in renames)
-            ),
-            dialog=partial(bpy.types.WindowManager.invoke_props_dialog, width=400),
-        )
+    condition=EDITED,
+    icon="FILE_REFRESH",
+    invoke=Popup[Replace].dialog(
+        partial(bpy.types.WindowManager.invoke_props_dialog, width=400),
+        message=lambda call: planned_replacements(call.context.selected_nodes, call.properties).map(
+            lambda renames: "\n".join(f"{rename.node.name} · {rename.before} → {rename.requested}" for rename in renames)
+        ),
+        suppressible=True,
     ),
 )
-def output_replace(call: Call[Replace]) -> Outcome[Answer]:
+def output_replace(call: Call[Replace]) -> Outcome[OperatorResult]:
     """Replace text in selected paths, labels, and item names."""
     return planned_replacements(call.context.selected_nodes, call.properties).bind(lambda renames: applied_renames(renames, "No selected path holds find text"))
 
 
 @Operator.of(
     Bump,
-    condition=Some(
-        EDITED
-        & Equals(
-            descriptor=Descriptor(root=bpy.types.SpaceNodeEditor, owner=("edit_tree", "nodes"), prop=bpy.types.Nodes.bl_rna.properties["active"]),
-            accepted=(bpy.types.CompositorNodeOutputFile.__name__,),
-        )
+    condition=EDITED
+    & Equals(
+        descriptor=Descriptor(root=bpy.types.SpaceNodeEditor, owner=("edit_tree", "nodes"), prop=bpy.types.Nodes.bl_rna.properties["active"]), accepted=(bpy.types.CompositorNodeOutputFile.__name__,)
     ),
     options=frozenset({"UNDO_GROUPED"}),
-    undo_group=Some("output_version"),
+    undo_group="output_version",
 )
-def output_version(call: Call[Bump]) -> Outcome[Answer]:
+def output_version(call: Call[Bump]) -> Outcome[OperatorResult]:
     """Move version tokens in active File Output node."""
     match call.context.active_node:
         case bpy.types.CompositorNodeOutputFile() as node:

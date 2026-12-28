@@ -10,10 +10,9 @@ from typing import Final, Literal, override, Protocol, runtime_checkable, TYPE_C
 import bpy
 from expression import Ok, Option, option, Some
 import msgspec
-
-from rasm.addons.commands.operators import Draw
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.declarations import acquired_rows, Acquisitions, Declaration
+from rasm.addons.addon import Addon
+from rasm.addons.operators.operator import Draw
+from rasm.addons.registration.declarations import Declaration, Declarations, declared_by
 from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.editors.icons import Icon, icon_value, IconValue
@@ -27,14 +26,14 @@ if TYPE_CHECKING:
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Content = LayoutItem | Draw[BpyStruct]
-type ContextMember = Callable[[Identity, bpy.types.Context, BpyStruct], Option[BpyStruct | str]]
+type ContextMember = Callable[[Addon, bpy.types.Context, BpyStruct], Option[BpyStruct | str]]
 
 
 @runtime_checkable
 class LayoutItem(Protocol):
-    """Declared content of a layout. An item reaching commands, classes or settings also defines `acquisitions`."""
+    """Declared content of a layout. An item reaching commands, classes or settings also defines `declarations`."""
 
-    def drawn(self, identity: Identity, /) -> Outcome[Draw[BpyStruct]]:
+    def drawn(self, addon: Addon, /) -> Outcome[Draw[BpyStruct]]:
         """Resolves what stays fixed between redraws into the item's draw, or every refusal."""
         ...
 
@@ -76,7 +75,7 @@ class LayoutStyle(TypedDict, total=False):
 class LayoutOptions(LayoutStyle, total=False):
     """Style, visibility, context members and identity-built items of a layout."""
 
-    build: Callable[[Identity], Outcome[tuple[Content, ...]]]
+    build: Callable[[Addon], Outcome[tuple[Content, ...]]]
     context: Mapping[str, ContextMember]
     prerequisites: tuple[Declaration, ...]
     visible: Condition
@@ -103,7 +102,7 @@ class Layout:
         sublayout: Callable[[bpy.types.UILayout], bpy.types.UILayout] | None = None,
         visible: Condition | None = None,
         context: Mapping[str, ContextMember] = MappingProxyType({}),
-        build: Callable[[Identity], Outcome[tuple[Content, ...]]] | None = None,
+        build: Callable[[Addon], Outcome[tuple[Content, ...]]] | None = None,
         prerequisites: tuple[Declaration, ...] = (),
         **style: Unpack[LayoutStyle],
     ) -> None:
@@ -145,21 +144,21 @@ class Layout:
 
     # --- [REGISTRATION]
 
-    def acquisitions(self, identity: Identity, /) -> Outcome[Acquisitions]:
+    def declarations(self, addon: Addon, /) -> Outcome[Declarations]:
         """Acquires what the stated and built items reach."""
-        return self._content(identity).map(acquired_rows)
+        return self._content(addon).map(declared_by)
 
-    def _content(self, identity: Identity, /) -> Outcome[tuple[Content, ...]]:
-        return Ok(self.items) if self.build is None else self.build(identity).map(lambda built: (*self.items, *built))
+    def _content(self, addon: Addon, /) -> Outcome[tuple[Content, ...]]:
+        return Ok(self.items) if self.build is None else self.build(addon).map(lambda built: (*self.items, *built))
 
     # --- [DRAWING]
 
-    def drawn(self, identity: Identity, /) -> Outcome[Draw[BpyStruct]]:
+    def drawn(self, addon: Addon, /) -> Outcome[Draw[BpyStruct]]:
         """Realizes the items once, reading the conditions and context members each redraw."""
         style, members = tuple(self.style.items()), tuple(self.context.items())
         sublayout = self.sublayout or (_continued if style or members else None)
 
-        def opened(draw: Draw[BpyStruct], layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, held: Identity) -> None:
+        def opened(draw: Draw[BpyStruct], layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, held: Addon) -> None:
             if self.visible is not None and not self.visible.holds(context, Some(data)):
                 return
             inner = layout if sublayout is None else sublayout(layout)
@@ -175,7 +174,7 @@ class Layout:
                         pass
             draw(inner, context, data, held)
 
-        return self._content(identity).bind(partial(drawing, identity)).map(lambda draw: partial(opened, draw))
+        return self._content(addon).bind(partial(drawing, addon)).map(lambda draw: partial(opened, draw))
 
 
 @dataclass(frozen=True, slots=True)
@@ -186,9 +185,9 @@ class LayoutIcon:
     value: IconValue | None = None
 
     @staticmethod
-    def of(identity: Identity, source: Icon | None, /) -> "Outcome[LayoutIcon]":
+    def of(addon: Addon, source: Icon | None, /) -> "Outcome[LayoutIcon]":
         """Resolves the icon, refusing a name Blender lacks or a file the package lacks."""
-        return icon_value(identity, option.of_optional(source)).map(lambda value: LayoutIcon(source, value.to_optional()))
+        return icon_value(addon, option.of_optional(source)).map(lambda value: LayoutIcon(source, value.to_optional()))
 
     @property
     def named(self) -> IconKeywords:
@@ -213,16 +212,16 @@ class LayoutIcon:
 
 def separator(kind: Literal["AUTO", "SPACE", "LINE"] = "AUTO", /, *, factor: float = 1.0) -> Draw[BpyStruct]:
     """Returns a draw leaving a space or a line between items."""
-    return lambda layout, _context, _data, _identity: layout.separator(factor=factor, type=kind)
+    return lambda layout, _context, _data, _addon: layout.separator(factor=factor, type=kind)
 
 
-def drawing(identity: Identity, items: Iterable[Content], /, *, order: Callable[[Identity, bpy.types.Context], Iterable[int]] | None = None) -> Outcome[Draw[BpyStruct]]:
+def drawing(addon: Addon, items: Iterable[Content], /, *, order: Callable[[Addon, bpy.types.Context], Iterable[int]] | None = None) -> Outcome[Draw[BpyStruct]]:
     """Realizes items into one draw, `order` choosing and arranging them by index each redraw."""
 
     def realized(item: Content) -> Outcome[Draw[BpyStruct]]:
-        return item.drawn(identity) if isinstance(item, LayoutItem) else Ok(item)
+        return item.drawn(addon) if isinstance(item, LayoutItem) else Ok(item)
 
-    def every(parts: tuple[Draw[BpyStruct], ...], layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, held: Identity) -> None:
+    def every(parts: tuple[Draw[BpyStruct], ...], layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, held: Addon) -> None:
         for index in range(len(parts)) if order is None else order(held, context):
             if 0 <= index < len(parts):
                 parts[index](layout, context, data, held)
@@ -230,12 +229,12 @@ def drawing(identity: Identity, items: Iterable[Content], /, *, order: Callable[
     return accumulated(map(realized, items)).map(lambda parts: parts[0] if order is None and len(parts) == 1 else partial(every, parts))
 
 
-def host_draw(draw: Draw[BpyStruct], identity: Identity, /) -> Callable[[bpy.types.Panel | bpy.types.Menu | bpy.types.Header, bpy.types.Context], None]:
+def host_draw(draw: Draw[BpyStruct], addon: Addon, /) -> Callable[[bpy.types.Panel | bpy.types.Menu | bpy.types.Header, bpy.types.Context], None]:
     """Returns the draw method of a registered class, drawing over the context."""
 
     def method(owner: bpy.types.Panel | bpy.types.Menu | bpy.types.Header, context: bpy.types.Context) -> None:
         if (layout := owner.layout) is not None:
-            draw(layout, context, context, identity)
+            draw(layout, context, context, addon)
 
     return method
 

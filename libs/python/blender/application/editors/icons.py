@@ -12,11 +12,9 @@ from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
 import numpy
 from numpy.typing import NDArray
-
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.acquisitions import Tier
-from rasm.addons.registration.declarations import Acquisitions, Declaration
-from rasm.addons.registration.resources import Resource
+from rasm.addons.addon import Addon
+from rasm.addons.lifecycle.resources import Resource
+from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.structs import rna_definition
 from rasm.editors.previews import filled_u8
@@ -76,12 +74,12 @@ class TurnedIcons(msgspec.Struct, frozen=True, kw_only=True):
 
     turns: Mapping[Path, Path]
 
-    def acquisitions(self, identity: Identity) -> Acquisitions:
+    def declarations(self, addon: Addon) -> Declarations:
         """Holds the names while the extension stays registered."""
 
         @contextmanager
         def turning() -> Generator[Outcome[None]]:
-            icons = _PACKAGED[identity]
+            icons = _PACKAGED[addon]
             present = accumulated(Ok(None) if icons.holds(file) else Error(Fault.of(Reason.ABSENT, icons.folder, member=file)) for file in self.turns.values()).map(lambda _: None)
             prior = icons.turns
             try:
@@ -91,18 +89,18 @@ class TurnedIcons(msgspec.Struct, frozen=True, kw_only=True):
             finally:
                 icons.turns = prior
 
-        return (_PACKAGED, (Tier.RESOURCES, turning()))
+        return (_PACKAGED, turning())
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def icon_value(identity: Identity, icon: Option[Icon], /) -> Outcome[Option[IconValue]]:
+def icon_value(addon: Addon, icon: Option[Icon], /) -> Outcome[Option[IconValue]]:
     """Resolves an icon to the number a layout draws it by in a text color."""
     stated: Path | bpy.types.ID | str | None = icon.to_optional()
     match stated:
         case Path() as source:
-            return _PACKAGED.get(identity).to_result_with(lambda: Fault.of(Reason.ABSENT, icon_folder(identity), member=source)).bind(lambda icons: icons.value(source)).map(Some)
+            return _PACKAGED.get(addon).to_result_with(lambda: Fault.of(Reason.ABSENT, icon_folder(addon), member=source)).bind(lambda icons: icons.value(source)).map(Some)
         case bpy.types.ID() as block:
             return Ok(Some(lambda _color: bpy.types.UILayout.icon(block)))
         case str(name):
@@ -116,9 +114,9 @@ def icon_declarations(icon: Option[Icon], /) -> tuple[Declaration, ...]:
     return (_PACKAGED,) if isinstance(icon.to_optional(), Path) else ()
 
 
-def icon_folder(identity: Identity, /) -> Path:
+def icon_folder(addon: Addon, /) -> Path:
     """Returns the installed extension's icon folder."""
-    return identity.installed / "icons"
+    return addon.installed / "icons"
 
 
 def _rasterized(collection: bpy.utils.previews.ImagePreviewCollection, source: Path, /) -> NDArray[numpy.float32]:
@@ -136,9 +134,9 @@ def _rasterized(collection: bpy.utils.previews.ImagePreviewCollection, source: P
 
 
 @contextmanager
-def _opened(identity: Identity, /) -> Generator[_PackagedIcons]:
+def _opened(addon: Addon, /) -> Generator[_PackagedIcons]:
     with closing(bpy.utils.previews.new()) as collection:
-        yield _PackagedIcons(collection, icon_folder(identity))
+        yield _PackagedIcons(collection, icon_folder(addon))
 
 
 def _builtin_icon(name: str, /) -> bpy.types.EnumPropertyItem | None:

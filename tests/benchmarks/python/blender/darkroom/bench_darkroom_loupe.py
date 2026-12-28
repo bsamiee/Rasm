@@ -8,8 +8,7 @@ from expression import Some
 import numpy
 from numpy.typing import NDArray
 import pytest
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.blender_host.plugin import Extension
 from rasm.blender_host.windows import Window
 from rasm.datablocks.snapshots.restoration import temporary
@@ -27,7 +26,7 @@ from rasm.testing.outcomes import settled
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
 
-def test_image_loupe_moved(benchmark: BenchmarkFixture, identity: Identity, extension: Extension, window: Window, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_image_loupe_moved(benchmark: BenchmarkFixture, addon: Addon, extension: Extension, window: Window, monkeypatch: pytest.MonkeyPatch) -> None:
     """Time the cursor overlay's installed lookup and draw with a warm native texture."""
     area, _ = window.area()
     monkeypatch.setattr(area, "type", "IMAGE_EDITOR")
@@ -37,9 +36,9 @@ def test_image_loupe_moved(benchmark: BenchmarkFixture, identity: Identity, exte
     assert isinstance(space, bpy.types.SpaceImageEditor)
     shown = window.native
     scopes, loupe = extension.module("review.scopes"), extension.module("review.loupe")
-    overlay = extension.vendored(Overlay)(area=scopes.IMAGE_AREA, read=lambda metrics: scopes.loupe_read(identity, metrics), draw=loupe.LoupeState.drawn)
-    _, draw = overlay.acquired(identity, region="WINDOW")
-    switches = settled(scopes.SETTINGS.bound(identity)).struct(shown.screen)
+    overlay = extension.vendored(Overlay)(area=scopes.IMAGE_AREA, read=lambda metrics: scopes.loupe_read(addon, metrics), draw=loupe.LoupeState.drawn)
+    _, draw = overlay.acquired(addon, region="WINDOW")
+    switches = settled(scopes.SETTINGS.bound(addon)).struct(shown.screen)
 
     width, height = 3840, 2160
     colors = ((0.125, 0.25, 0.5), (0.75, 0.375, 0.125))

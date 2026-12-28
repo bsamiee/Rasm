@@ -5,14 +5,12 @@ from pathlib import Path
 from typing import Annotated
 
 import bpy
-from expression import Error, Ok, option, Some
+from expression import Error, Ok, option
 from expression.extra.result import catch
 import msgspec
-
-from rasm.addons.commands.calls import Call
-from rasm.addons.commands.dialogs import Popup
-from rasm.addons.commands.operators import Operator
-from rasm.addons.commands.results import Answer, Done
+from rasm.addons.operators.dialogs import Popup
+from rasm.addons.operators.operator import Call, Operator
+from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.blend_files.assets.metadata import AssetMark
 from rasm.blend_files.assets.publishing import published
 from rasm.datablocks.rna.enums import enum_items, EnumItem
@@ -45,8 +43,8 @@ class Saving(bpy.types.PropertyGroup):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-@Operator.of(Saving, invoke=Some(Popup.dialog()), options=frozenset())
-def save_effect(call: Call[Saving]) -> Outcome[Answer]:
+@Operator.of(Saving, invoke=Popup.dialog(), options=frozenset())
+def save_effect(call: Call[Saving]) -> Outcome[OperatorResult]:
     """Save active effect to user asset library."""
     chosen = call.properties
     group = context_member(call.context, bpy.types.Scene).bind(
@@ -66,22 +64,22 @@ def save_effect(call: Call[Saving]) -> Outcome[Answer]:
         )
     )
 
-    def stored(mark: AssetMark, target_group: bpy.types.NodeTree, target_folder: Path) -> Outcome[Answer]:
-        identity, name = call.identity, target_group.name
+    def stored(mark: AssetMark, target_group: bpy.types.NodeTree, target_folder: Path) -> Outcome[OperatorResult]:
+        addon, name = call.addon, target_group.name
         completed: list[Path] = []
 
         def finished(result: Outcome[Path]) -> None:
             match result:
                 case Ok(path):
                     completed.append(path)
-                    identity.telemetry.logger.info("Published compositor effect", effect=name, path=str(path))
+                    addon.log.logger.info("Published compositor effect", effect=name, path=str(path))
                 case Error(faults):
-                    identity.telemetry.logged(faults)
+                    addon.log.record(faults)
 
         return (
             written(target_group, ("allow_usage_in_scene_compositor_effect",), value=True)
-            .bind(lambda _: published(identity, target_folder, bpy.path.clean_name(name), ((target_group, mark),), kept=True, finished=finished))
-            .map(lambda path: Done(notes=(("INFO", f"{'Saved' if completed else 'Publishing'} {name} to {path}"),)))
+            .bind(lambda _: published(addon, target_folder, bpy.path.clean_name(name), ((target_group, mark),), kept=True, finished=finished))
+            .map(lambda path: Finished(reports=(("INFO", f"{'Saved' if completed else 'Publishing'} {name} to {path}"),)))
         )
 
     return (

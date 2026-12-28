@@ -10,10 +10,9 @@ from typing import TYPE_CHECKING
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
+from rasm.addons.lifecycle.scheduler import Scheduler
 from rasm.blend_files.libraries.loading import blocks_loaded, inventory, LoadOptions
 from rasm.blend_files.storage.sessions import Pending
-
-from rasm.addons.lifecycle.scheduler import Scheduler
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.structs import context_member
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
@@ -96,7 +95,7 @@ def acquired[T: bpy.types.ID](
     if asset.local_id is None and asset.is_online and asset.full_library_path and not path.is_file() and not bpy.app.background:
         match import_options(asset).bind(requested):
             case Ok(work):
-                return scheduler.queued(work)
+                return scheduler.run(work)
             case Error() as error:
                 finished(error)
                 return error

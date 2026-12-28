@@ -7,12 +7,11 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, TypeIs
 
 import bpy
-from expression import NOTHING, Option, Some
-
-from rasm.addons.commands.operators import Command, Operator
-from rasm.addons.commands.placements import filled, idname, Pairs, Placement, PopupTarget
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.declarations import acquired_rows, Acquisitions
+from expression import NOTHING, Option, option, Some
+from rasm.addons.addon import Addon
+from rasm.addons.operators.calls import OperatorCall, PopupTarget, ResolvedCall
+from rasm.addons.operators.operator import Operator, OperatorType
+from rasm.addons.registration.declarations import Declarations, declared_by
 from rasm.datablocks.rna.structs import BpyStruct, rna_definition
 from rasm.editors.icons import Icon, icon_value, IconValue
 from rasm.editors.layout.controls import icon_keywords, Iconed
@@ -29,33 +28,33 @@ if TYPE_CHECKING:
 class OperatorButton(Iconed, frozen=True, kw_only=True):
     """Operator button over a placement or command with published context members."""
 
-    target: Placement | Command
+    target: OperatorCall | OperatorType
     function: bpy.types.Function = FUNCTIONS["operator"]
     published: Mapping[str, ContextMember] = MappingProxyType({})
     invoke: Option[bool] = NOTHING
 
     @property
-    def placement(self) -> Placement:
+    def placement(self) -> OperatorCall:
         """Placement the button presses."""
-        return self.target if isinstance(self.target, Placement) else Placement(self.target)
+        return self.target if isinstance(self.target, OperatorCall) else OperatorCall(self.target)
 
-    def acquisitions(self, _identity: Identity, /) -> Acquisitions:
+    def declarations(self, _addon: Addon, /) -> Declarations:
         """Acquires the extension command."""
-        return acquired_rows((self.placement,))
+        return declared_by((self.placement,))
 
-    def drawn(self, identity: Identity, /) -> Outcome[RowDraw]:
+    def drawn(self, addon: Addon, /) -> Outcome[RowDraw]:
         """Resolves the button placement and appearance once."""
         placement = self.placement
         target = placement.operator
-        operator, icon = placement.resolved(identity), self.icon.or_else(target.icon if isinstance(target, Command) else NOTHING)
-        widget: WidgetRole = (lambda ui: ui.wcol_toolbar_item) if operator[0] == idname(identity, bpy.ops.wm.tool_set_by_id) else (lambda ui: ui.wcol_tool)
+        operator, icon = placement.resolved(addon), self.icon.or_else(option.of_optional(target.icon) if isinstance(target, OperatorType) else NOTHING)
+        widget: WidgetRole = (lambda ui: ui.wcol_toolbar_item) if operator.idname == OperatorCall.of(bpy.ops.wm.tool_set_by_id).idname(addon) else (lambda ui: ui.wcol_tool)
         invoked = self.invoke.default_with(lambda: is_invoked(target))
-        return icon_value(identity, icon).map(lambda value: partial(self.shown, identity, operator, (icon, value, widget), invoked=invoked))
+        return icon_value(addon, icon).map(lambda value: partial(self.shown, addon, operator, (icon, value, widget), invoked=invoked))
 
     def shown(
         self,
-        identity: Identity,
-        operator: tuple[str, Pairs],
+        addon: Addon,
+        operator: ResolvedCall,
         appearance: tuple[Option[Icon], Option[IconValue], WidgetRole],
         layout: bpy.types.UILayout,
         holder: BpyStruct,
@@ -68,7 +67,7 @@ class OperatorButton(Iconed, frozen=True, kw_only=True):
         publish_context(self.published, line, holder, context)
         source, icon, widget = appearance
         iconed = icon_keywords(self.function, source, icon, line, context, lambda: (Some(widget), self.keywords.get("depress") is True))
-        identity.telemetry.faulted(draw_button(line, self.function, operator, {**self.keywords, **iconed}, invoked=invoked))
+        addon.log.faults(draw_button(line, self.function, operator, {**self.keywords, **iconed}, invoked=invoked))
 
 
 class Opens(Iconed, frozen=True, kw_only=True):
@@ -76,11 +75,11 @@ class Opens(Iconed, frozen=True, kw_only=True):
 
     target: PopupTarget
 
-    def drawn(self, identity: Identity, /) -> Outcome[RowDraw]:
+    def drawn(self, addon: Addon, /) -> Outcome[RowDraw]:
         """Resolves the opened name, button, icon, and keywords once, refusing a kind that opens through its operator alone."""
         kind = self.target.kind
         button = kind.button.to_result_with(lambda: Fault.of(Reason.ABSENT, kind.name, member="layout button"))
-        return button.bind(lambda function: icon_value(identity, self.icon).map(lambda value: partial(self.shown, function, idname(identity, self.target), value)))
+        return button.bind(lambda function: icon_value(addon, self.icon).map(lambda value: partial(self.shown, function, self.target.idname(addon), value)))
 
     def shown(self, function: bpy.types.Function, name: str, icon: Option[IconValue], layout: bpy.types.UILayout, _holder: BpyStruct, context: bpy.types.Context) -> None:
         """Draws the opener button, its icon tinted for the dropdown widget."""
@@ -90,21 +89,21 @@ class Opens(Iconed, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def operator_button(layout: bpy.types.UILayout, identity: Identity, placement: Placement, keywords: Keywords = MappingProxyType({}), /) -> Outcome[None]:
+def operator_button(layout: bpy.types.UILayout, addon: Addon, placement: OperatorCall, keywords: Keywords = MappingProxyType({}), /) -> Outcome[None]:
     """Draws an operator button over a placement built this redraw, `keywords` its `operator` parameters."""
     operator = FUNCTIONS["operator"]
-    return draw_button(layout, operator, placement.resolved(identity), keywords, invoked=is_invoked(placement.operator))
+    return draw_button(layout, operator, placement.resolved(addon), keywords, invoked=is_invoked(placement.operator))
 
 
-def draw_button(layout: bpy.types.UILayout, function: bpy.types.Function, operator: tuple[str, Pairs], keywords: Keywords, *, invoked: bool) -> Outcome[None]:
+def draw_button(layout: bpy.types.UILayout, function: bpy.types.Function, operator: ResolvedCall, keywords: Keywords, *, invoked: bool) -> Outcome[None]:
     """Draws the button in its invoke or execute context while preserving the editor scope."""
     previous = layout.operator_context
     _, _, region = previous.partition("_")
     mode = "INVOKE" if invoked else "EXEC"
     context = f"{mode}_{region}"
     with operator_context(layout, context if is_operator_context(context) else previous):
-        properties = getattr(layout, function.identifier)(operator[0], **keywords)
-    return filled(operator, properties)
+        properties = getattr(layout, function.identifier)(operator.idname, **keywords)
+    return operator.written(properties)
 
 
 def is_invoked(operator: object) -> bool:

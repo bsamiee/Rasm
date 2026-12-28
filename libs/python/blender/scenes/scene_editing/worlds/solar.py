@@ -7,8 +7,7 @@ import bpy
 from expression import option
 import numpy
 from numpy.typing import NDArray
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.datablocks.animation import curves
 from rasm.datablocks.ids.ownership import OwnershipTag
 from rasm.datablocks.rna.paths import RnaPath
@@ -21,17 +20,17 @@ from rasm.scene_editing.worlds.environment import effective_worlds, followers
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def solar_channels(identity: Identity, tree: bpy.types.NodeTree, /) -> Outcome[tuple[tuple[bpy.types.NodeTree, RnaPath, Callable[[SunPosition], NDArray[numpy.float64]]], ...]]:
+def solar_channels(addon: Addon, tree: bpy.types.NodeTree, /) -> Outcome[tuple[tuple[bpy.types.NodeTree, RnaPath, Callable[[SunPosition], NDArray[numpy.float64]]], ...]]:
     """Collect tracked animation channels and remove keys from former followers."""
 
     def selected(
         nodes: tuple[tuple[bpy.types.ShaderNodeTexSky | bpy.types.ShaderNodeTexEnvironment, float], ...],
     ) -> Outcome[tuple[tuple[bpy.types.NodeTree, RnaPath, Callable[[SunPosition], NDArray[numpy.float64]]], ...]]:
         active = frozenset(node for node, _ in nodes)
-        stale = (node for node in tree.nodes if node not in active and OwnershipTag.read(identity.manifest.id, node).is_some())
+        stale = (node for node in tree.nodes if node not in active and OwnershipTag.read(addon.manifest.id, node).is_some())
         return clear_solar_keys(tree, stale).map(lambda _: tuple((tree, path, value) for node, heading in nodes for path, value in channels(node, heading)))
 
-    return followers(tree, identity).bind(selected)
+    return followers(tree, addon).bind(selected)
 
 
 def editable_world_trees(scene: bpy.types.Scene) -> tuple[bpy.types.NodeTree, ...]:

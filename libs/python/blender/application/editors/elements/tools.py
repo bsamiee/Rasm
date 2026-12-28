@@ -9,17 +9,16 @@ from typing import Literal, TYPE_CHECKING
 from bl_ui.space_toolsystem_common import ToolDef
 from bl_ui.space_topbar import TOPBAR_PT_tool_settings_extra
 import bpy
-from expression import NOTHING, Ok, Option, Some
+from expression import NOTHING, Ok, Option, option, Some
 from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
-
-from rasm.addons.commands.operators import Command, Operator, Pick
-from rasm.addons.commands.placements import idname, Placement
-from rasm.addons.input.keymaps import Bindings, resolved, tool_keymap
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.acquisitions import each, Tier
-from rasm.addons.registration.declarations import acquired_rows, Acquisitions
+from rasm.addons.addon import Addon
+from rasm.addons.keymaps import Bindings, resolved, tool_keymap
+from rasm.addons.operators.calls import OperatorCall
+from rasm.addons.operators.operator import OperatorType
+from rasm.addons.registration.classes import Interface
+from rasm.addons.registration.declarations import Declarations, declared_by
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.operators import OperatorFunction
 from rasm.datablocks.rna.structs import BpyStruct, rna_definition
@@ -27,7 +26,7 @@ from rasm.editors.drawing.overlays import DrawCallback, Overlay
 from rasm.editors.elements.gizmos.groups import GizmoGroup
 from rasm.editors.icons import icon_folder
 from rasm.editors.layout.rows import realized, RowContent, RowDraw
-from rasm.records.faults import combined, Fault, Outcome, Reason
+from rasm.records.faults import combined, completed, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.names import label
 
@@ -41,7 +40,7 @@ class Tool[S = None](msgspec.Struct, frozen=True, kw_only=True):
     """Toolbar tool labelled by its key, running an operator, with its icon, key bindings, widget group, cursor drawing, and header settings."""
 
     key: Identifier
-    operator: Command | OperatorFunction
+    operator: OperatorType | OperatorFunction
     icon: str | Path
     bindings: Bindings = ()
     description: Option[str | Callable[[bpy.types.Context, ToolDef, bpy.types.KeyMap | None], str]] = NOTHING
@@ -67,32 +66,30 @@ class Tools[S = None](msgspec.Struct, frozen=True, kw_only=True):
     separator: bool = False
     group: bool = False
 
-    def activation(self, identity: Identity, tool: Tool[S], *, cycle: bool = False, as_fallback: bool = False, while_held: bool = False) -> Placement:
+    def activation(self, addon: Addon, tool: Tool[S], *, cycle: bool = False, as_fallback: bool = False, while_held: bool = False) -> OperatorCall:
         """Activates the tool persistently or until the trigger is released."""
-        target = {"name": identity.name(bpy.types.Operator, tool.key), "space_type": self.space}
-        return Placement(bpy.ops.wm.tool_set_by_id_hold, target) if while_held else Placement(bpy.ops.wm.tool_set_by_id, {**target, "cycle": cycle, "as_fallback": as_fallback})
+        target = {"name": addon.name(bpy.types.Operator, tool.key), "space_type": self.space}
+        return OperatorCall(bpy.ops.wm.tool_set_by_id_hold, target) if while_held else OperatorCall(bpy.ops.wm.tool_set_by_id, {**target, "cycle": cycle, "as_fallback": as_fallback})
 
-    def acquisitions(self, identity: Identity) -> Acquisitions:
+    def declarations(self, addon: Addon) -> Declarations:
         """Returns what every tool holds, then the toolbar registration."""
-        tools = tuple((tool, tool.pointer.map(lambda drawing: drawing.acquired(identity)).default_value(((), None))) for tool in self.tools)
+        tools = tuple((tool, tool.pointer.map(lambda drawing: drawing.acquired(addon)).default_value(((), None))) for tool in self.tools)
         held = tuple(
             row
             for tool, (rows, _) in tools
             for row in (
                 *(widget for widget in tool.widget.to_list() if isinstance(widget, GizmoGroup)),
                 *rows,
-                *acquired_rows((tool.operator, *(placement for _, placement in tool.bindings), *tool.settings, *tool.widget_settings, *tool.extra_settings)),
+                *declared_by((tool.operator, *(placement for _, placement in tool.bindings), *tool.settings, *tool.widget_settings, *tool.extra_settings)),
             )
         )
-        return (*held, (Tier.INTERFACE, self._registered(identity, tuple((tool, pointer) for tool, (_, pointer) in tools))))
+        return (*held, Interface(lambda: self._registered(addon, tuple((tool, pointer) for tool, (_, pointer) in tools))))
 
-    def _tool_class(self, identity: Identity, tool: Tool[S], pointer: DrawCallback | None, keymap: str | None) -> Outcome[type[bpy.types.WorkSpaceTool]]:
+    def _tool_class(self, addon: Addon, tool: Tool[S], pointer: DrawCallback | None, keymap: str | None) -> Outcome[type[bpy.types.WorkSpaceTool]]:
         """Builds the tool class over its host keymap, widget and settings."""
         match tool.operator:
-            case Operator(invoke=Some(Pick(cursor=picked))):
-                pending: Option[rna_enums.WindowCursorItems] = Some(picked)
-            case Command() as command:
-                pending = command.cursor_pending
+            case OperatorType() as command:
+                pending = option.of_optional(command.cursor_pending)
             case _:
                 pending = NOTHING
 
@@ -101,13 +98,13 @@ class Tools[S = None](msgspec.Struct, frozen=True, kw_only=True):
                 case str(identifier):
                     return identifier
                 case GizmoGroup(key=key):
-                    return identity.name(bpy.types.GizmoGroup, key)
+                    return addon.name(bpy.types.GizmoGroup, key)
                 case _:
                     return rna_definition(widget).identifier
 
         match tool.icon:
             case Path() as packaged:
-                folder = icon_folder(identity)
+                folder = icon_folder(addon)
                 icon = (
                     Ok(folder / packaged)
                     .filter_with(lambda file: file.suffix == ".dat" and file.is_file(), lambda _: Fault.of(Reason.ABSENT, folder, member=packaged))
@@ -118,10 +115,10 @@ class Tools[S = None](msgspec.Struct, frozen=True, kw_only=True):
 
         def realizing(rows: tuple[RowContent, ...]) -> Outcome[Option[RowDraw]]:
             """Realizes declared rows into one draw, Nothing while none is declared."""
-            return realized(rows, identity).map(Some) if rows else Ok(NOTHING)
+            return realized(rows, addon).map(Some) if rows else Ok(NOTHING)
 
         def built(draws: tuple[Option[RowDraw], Option[RowDraw], Option[RowDraw]], located: str) -> type[bpy.types.WorkSpaceTool]:
-            name, operator = identity.name(bpy.types.Operator, tool.key), idname(identity, tool.operator)
+            name, operator = addon.name(bpy.types.Operator, tool.key), OperatorCall.of(tool.operator).idname(addon)
             native = {
                 "bl_space_type": self.space,
                 "bl_context_mode": self.mode.to_optional(),
@@ -146,8 +143,8 @@ class Tools[S = None](msgspec.Struct, frozen=True, kw_only=True):
         return combined(drawn, icon).map(built)
 
     @contextmanager
-    def _registered(self, identity: Identity, tools: tuple[tuple[Tool[S], DrawCallback | None], ...]) -> Generator[Outcome[None]]:
-        names = tuple(identity.name(bpy.types.Operator, tool.key) for tool, _ in tools)
+    def _registered(self, addon: Addon, tools: tuple[tuple[Tool[S], DrawCallback | None], ...]) -> Generator[Outcome[None]]:
+        names = tuple(addon.name(bpy.types.Operator, tool.key) for tool, _ in tools)
         with ExitStack() as stack:
 
             def placed(entry: tuple[tuple[Tool[S], DrawCallback | None], str, str | None]) -> Outcome[None]:
@@ -165,13 +162,13 @@ class Tools[S = None](msgspec.Struct, frozen=True, kw_only=True):
                     )
 
                 return (
-                    resolved(identity, tool.bindings)
+                    resolved(addon, tool.bindings)
                     .bind(lambda rows: stack.enter_context(tool_keymap(keymap, self.space, rows)))
-                    .bind(lambda registered: self._tool_class(identity, tool, pointer, registered))
+                    .bind(lambda registered: self._tool_class(addon, tool, pointer, registered))
                     .bind(installed)
                 )
 
-            yield each(placed, zip(tools, names, (None, *names[:-1]), strict=True))
+            yield completed(map(placed, zip(tools, names, (None, *names[:-1]), strict=True))).map(lambda _: None)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

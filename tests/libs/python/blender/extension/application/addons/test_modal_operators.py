@@ -6,14 +6,13 @@ from dataclasses import dataclass
 from typing import Literal
 
 import bpy
-from expression import NOTHING, Ok, Option, Some
+from expression import NOTHING, Ok, Option
 import pytest
-
-from rasm.addons.commands.calls import Call
-from rasm.addons.commands.operators import Empty, Operator
-from rasm.addons.commands.results import Answer, Done
-from rasm.addons.input.gestures import Gesture, Travel
-from rasm.addons.input.modal import Modal
+from rasm.addons.lifecycle.telemetry import Telemetry
+from rasm.addons.operators.gestures import Gesture, Travel
+from rasm.addons.operators.modal import Modal
+from rasm.addons.operators.operator import Call, Operator
+from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.registration.declarations import Registration
 from rasm.blender_host.plugin import Extension
 from rasm.blender_host.windows import Window
@@ -81,12 +80,12 @@ def _tracking(extension: Extension, window: Window, scene: bpy.types.Scene, init
         layout.label(text=f"Start at {start:g}")
         held.displayed.append(start)
 
-    @Operator.of(Empty, invoke=Some(Modal(gesture=Gesture.TRACK, begin=begin, preview=preview, restore=restore, status=Some(status), release=Some(release))))
-    def move_witness(_call: Call[Empty]) -> Outcome[Answer]:
+    @Operator.of(invoke=Modal(gesture=Gesture.TRACK, begin=begin, preview=preview, restore=restore, status=status, release=release))
+    def move_witness(_call: Call) -> Outcome[OperatorResult]:
         held.applied.append(held.target.location.z)
-        return Ok(Done())
+        return Ok(Finished())
 
-    with Registration(extension.package, (move_witness,)).opened() as enabled:
+    with Registration(extension.package, (move_witness,), log=Telemetry).opened() as enabled:
         active = settled(enabled)
         native = getattr(getattr(bpy.ops, active.manifest.id), move_witness.key)
         match undo:

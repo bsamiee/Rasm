@@ -12,18 +12,15 @@ from typing import Annotated, ClassVar, Self
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
-from rasm.blend_files.storage.sessions import BlendFile
-
-from rasm.addons.commands.calls import Call
-from rasm.addons.commands.operators import Empty, Operator
-from rasm.addons.commands.results import Answer, Done
-from rasm.addons.lifecycle.callbacks import FileHandlerHook, Subscription
-from rasm.addons.lifecycle.events import located, runtime
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.declarations import Acquisitions, Registrable
-from rasm.addons.registration.forms import Changed
+from rasm.addons.addon import Addon
+from rasm.addons.lifecycle.callbacks import Handler, Subscription
+from rasm.addons.operators.operator import Call, Operator
+from rasm.addons.operators.results import Finished, OperatorResult
+from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attached, Attachment
+from rasm.addons.settings.forms import Update
 from rasm.addons.settings.presets import Preset
+from rasm.blend_files.storage.sessions import BlendFile
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.operators import call_operator
@@ -211,9 +208,9 @@ class Pathed(msgspec.Struct, frozen=True, kw_only=True):
 
         return path.scene_output(scene).bind(place)
 
-    def refreshed(self, identity: Identity, day: datetime.date, saving: Option[Path] = NOTHING) -> Outcome[None]:
+    def refreshed(self, addon: Addon, day: datetime.date, saving: Option[Path] = NOTHING) -> Outcome[None]:
         """Recomposes stored scenes at `day` except owned runtime scenes."""
-        return accumulated(self.recomposed(scene, day, saving) for scene in bpy.data.scenes if self.attached.stored(scene) and not runtime(identity, scene)).map(lambda _: None)
+        return accumulated(self.recomposed(scene, day, saving) for scene in bpy.data.scenes if self.attached.stored(scene) and not addon.owns_scene(scene)).map(lambda _: None)
 
     def took(self, scene: bpy.types.Scene, day: datetime.date) -> Outcome[int]:
         """Writes next take from one settings snapshot."""
@@ -256,22 +253,22 @@ def today() -> datetime.date:
     return datetime.datetime.now(datetime.UTC).astimezone().date()
 
 
-@Operator.of(Empty, icon=Some("ADD"))
-def output_take(call: Call[Empty]) -> Outcome[Answer]:
+@Operator.of(icon="ADD")
+def output_take(call: Call) -> Outcome[OperatorResult]:
     """Set scene take past matching written files."""
-    return combined(ScenePaths().bound(call.identity), context_member(call.context, bpy.types.Scene)).bind(
-        lambda paths, scene: paths.took(scene, today()).map(lambda version: Done(notes=(("INFO", f"Version {version}"),)))
+    return combined(ScenePaths().bound(call.addon), context_member(call.context, bpy.types.Scene)).bind(
+        lambda paths, scene: paths.took(scene, today()).map(lambda version: Finished(reports=(("INFO", f"Version {version}"),)))
     )
 
 
-@Operator.of(Empty, icon=Some("FILE_FOLDER"), options=frozenset())
-def output_folder(call: Call[Empty]) -> Outcome[Answer]:
+@Operator.of(icon="FILE_FOLDER", options=frozenset())
+def output_folder(call: Call) -> Outcome[OperatorResult]:
     """Open deepest existing output folder."""
     return (
         context_member(call.context, bpy.types.Scene)
         .bind(lambda scene: frame_file(scene.render, scene.frame_current))
         .bind(lambda file: call_operator(bpy.ops.wm.path_open, {"filepath": str(nearest_folder(file.parent))}))
-        .map(lambda _: Done())
+        .map(lambda _: Finished())
     )
 
 
@@ -285,44 +282,44 @@ class ScenePaths(msgspec.Struct, frozen=True, kw_only=True):
 
     @staticmethod
     @contextmanager
-    def changed(identity: Identity) -> Generator[Changed]:
+    def changed(addon: Addon) -> Generator[Update]:
         """Defers update writes to main thread for attachment lifetime."""
-        with identity.scheduler.deferred(
-            lambda handle: handle.resolve().bind(lambda scene: ScenePaths().bound(identity).bind(lambda pathed: pathed.recomposed(scene, today()))).map(lambda _: NOTHING)
+        with addon.scheduler.deferred(
+            lambda handle: handle.resolve().bind(lambda scene: ScenePaths().bound(addon).bind(lambda pathed: pathed.recomposed(scene, today()))).map(lambda _: NOTHING)
         ) as write:
             yield lambda group, _context: write(IdReference.of(group.id_data))
 
-    attachment: ClassVar[Attachment[Outputs]] = Attachment(key="outputs", form=Outputs, owner=bpy.types.Scene, changed=Some(changed))
-    prerequisites: ClassVar[tuple[Registrable, ...]] = (attachment,)
+    attachment: ClassVar[Attachment[Outputs]] = Attachment(key="outputs", form=Outputs, owner=bpy.types.Scene, update=changed)
+    prerequisites: ClassVar[tuple[Declaration, ...]] = (attachment,)
     section: ClassVar[Section] = Section(
         key=key,
         rows=(OperatorButton(target=output_take), OperatorButton(target=output_folder)),
         store=Some(Store(attachment=attachment, presets=Some(Preset(key=key, decoder=msgspec.json.Decoder(Snapshot))))),
     )
 
-    def bound(self, identity: Identity) -> Outcome[Pathed]:
+    def bound(self, addon: Addon) -> Outcome[Pathed]:
         """Binds registered scene settings."""
-        return self.attachment.bound(identity).map(lambda attached: Pathed(attached=attached, stored=self.stored(identity)))
+        return self.attachment.bound(addon).map(lambda attached: Pathed(attached=attached, stored=self.stored(addon)))
 
     @staticmethod
-    def stored(identity: Identity) -> RecordProperty[OutputPath]:
+    def stored(addon: Addon) -> RecordProperty[OutputPath]:
         """Names persistent render paths shared by preparation, rendering, and finishing."""
         return RecordProperty.of(
-            identity.manifest.id,
+            addon.manifest.id,
             "output_path",
             msgspec.msgpack.Decoder(OutputPath, dec_hook=lambda kind, value: kind(value)),
             enc_hook=Some(lambda value: value.as_posix() if isinstance(value, Path) else value),
         )
 
     @contextmanager
-    def acquisitions(self, identity: Identity) -> Generator[Acquisitions]:
+    def declarations(self, addon: Addon) -> Generator[Declarations]:
         """Returns commands and refresh handlers, deferring msgbus notifications to the main-thread scheduler."""
 
         def refreshed(saving: Option[Path]) -> Outcome[None]:
-            return self.bound(identity).bind(lambda pathed: pathed.refreshed(identity, today(), saving))
+            return self.bound(addon).bind(lambda pathed: pathed.refreshed(addon, today(), saving))
 
         current = partial(refreshed, NOTHING)
-        with identity.scheduler.deferred(lambda: current().map(lambda _: NOTHING)) as schedule:
+        with addon.scheduler.deferred(lambda: current().map(lambda _: NOTHING)) as schedule:
 
             def queued() -> Outcome[None]:
                 schedule()
@@ -333,13 +330,10 @@ class ScenePaths(msgspec.Struct, frozen=True, kw_only=True):
                 output_version,
                 output_take,
                 output_folder,
-                FileHandlerHook(handlers=bpy.app.handlers.load_post, body=lambda _: current()),
-                FileHandlerHook(handlers=bpy.app.handlers.save_pre, body=partial(located, refreshed)),
-                FileHandlerHook(handlers=bpy.app.handlers.save_post, body=lambda _: current()),
-                *(
-                    Subscription(owner=owner, setting=owner.bl_rna.properties[key], body=queued)
-                    for owner, key in ((bpy.types.ViewLayer, "name"), (bpy.types.Scene, "view_layers"), (bpy.types.PreferencesFilePaths, "render_output_directory"))
-                ),
+                Handler(bpy.app.handlers.load_post, lambda _: current()),
+                Handler(bpy.app.handlers.save_pre, lambda path: refreshed(Some(Path(path)) if path else NOTHING)),
+                Handler(bpy.app.handlers.save_post, lambda _: current()),
+                *(Subscription(owner, (key,), queued) for owner, key in ((bpy.types.ViewLayer, "name"), (bpy.types.Scene, "view_layers"), (bpy.types.PreferencesFilePaths, "render_output_directory"))),
             )
 
 

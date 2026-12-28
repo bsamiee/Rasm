@@ -8,11 +8,11 @@ from typing import TYPE_CHECKING
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
 import msgspec
-
-from rasm.addons.lifecycle.callbacks import DepsgraphHandler, Subscription, UnitHandler
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.acquisitions import Handlers, scoped, Tier
-from rasm.addons.registration.declarations import Acquisitions
+from rasm.addons.addon import Addon
+from rasm.addons.lifecycle.callbacks import Handler, Subscription
+from rasm.addons.registration.classes import Interface
+from rasm.addons.registration.declarations import Declarations
+from rasm.addons.registration.lifetimes import Handlers, scoped
 from rasm.addons.settings.attachments import Attachment
 from rasm.datablocks.evaluation.updates import UpdateKind, when_updated
 from rasm.datablocks.rna.conditions import AllOf, Equals
@@ -86,9 +86,9 @@ class Overlay[S](msgspec.Struct, frozen=True, kw_only=True):
     region: "rna_enums.RegionTypeItems" = "WINDOW"
     cursor: "rna_enums.SpaceTypeItems | None" = None
 
-    def acquired(self, identity: Identity, *, region: "rna_enums.RegionTypeItems | None" = None) -> tuple[Acquisitions, DrawCallback]:
+    def acquired(self, addon: Addon, *, region: "rna_enums.RegionTypeItems | None" = None) -> tuple[Declarations, DrawCallback]:
         """Returns what the drawing holds while registered, and the function a draw handler or a tool calls to draw it."""
-        reported = identity.telemetry.reported(self.read)
+        reported = addon.log.logging_faults(self.read)
 
         def refreshed() -> Outcome[None]:
             self.area.redraw(region=region)
@@ -104,9 +104,9 @@ class Overlay[S](msgspec.Struct, frozen=True, kw_only=True):
                 with canvas.drawn():
                     self.draw(held.value, canvas)
 
-        return (GPU_OBJECTS, *triggered(identity, self.triggers, refreshed)), callback
+        return (GPU_OBJECTS, *triggered(addon, self.triggers, refreshed)), callback
 
-    def acquisitions(self, identity: Identity) -> Acquisitions:
+    def declarations(self, addon: Addon) -> Declarations:
         """Holds the draw handler. The drawing hides with the editor's own overlays unless told not to."""
         space = self.area.space
         switch = (
@@ -120,7 +120,7 @@ class Overlay[S](msgspec.Struct, frozen=True, kw_only=True):
         area = switch.map(lambda descriptor: msgspec.structs.replace(self.area, shows=AllOf(conditions=(*option.of_optional(self.area.shows).to_list(), Equals(descriptor=descriptor))))).default_value(
             self.area
         )
-        held, callback = msgspec.structs.replace(self, area=area).acquired(identity, region=self.region)
+        held, callback = msgspec.structs.replace(self, area=area).acquired(addon, region=self.region)
         windows = bpy.types.WindowManager
         handler = (
             scoped(
@@ -137,18 +137,18 @@ class Overlay[S](msgspec.Struct, frozen=True, kw_only=True):
                 exception=TypeError,
             )
         )
-        return (*held, (Tier.DRAW_HANDLERS, handler))
+        return (*held, Interface(lambda: handler))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def triggered(identity: Identity, triggers: tuple[RedrawTrigger, ...], refresh: Callable[[], Outcome[None]], /) -> Acquisitions:
+def triggered(addon: Addon, triggers: tuple[RedrawTrigger, ...], refresh: Callable[[], Outcome[None]], /) -> Declarations:
     """Calls a function on the main thread after any of the triggers, while the extension stays registered."""
 
     @contextmanager
     def opened() -> Generator[Outcome[None]]:
-        with identity.scheduler.deferred(lambda: refresh().map(lambda _: NOTHING)) as later, ExitStack() as stack:
+        with addon.scheduler.deferred(lambda: refresh().map(lambda _: NOTHING)) as later, ExitStack() as stack:
 
             def deferring(*_: object) -> Outcome[None]:
                 later()
@@ -157,21 +157,21 @@ def triggered(identity: Identity, triggers: tuple[RedrawTrigger, ...], refresh: 
             def held(trigger: RedrawTrigger) -> Outcome[AbstractContextManager[Outcome[None]]]:
                 match trigger:
                     case HandlerTrigger(handlers=handlers, ids=()):
-                        return Ok(UnitHandler(handlers=handlers, body=deferring).held(identity))
+                        return Ok(Handler(handlers, deferring).held(addon))
                     case HandlerTrigger(handlers=handlers, ids=ids, changes=changes):
-                        return Ok(DepsgraphHandler(handlers=handlers, body=when_updated(ids, deferring, changes=option.of_optional(changes))).held(identity))
+                        return Ok(Handler(handlers, when_updated(ids, deferring, changes=option.of_optional(changes))).held(addon))
                     case RedrawSignal() as signal:
                         return Ok(signal.followed(refresh))
                     case (owner, member):
-                        form: Outcome[type[BpyStruct]] = owner.bound(identity).map(lambda attached: attached.form) if isinstance(owner, Attachment) else Ok(owner)
+                        form: Outcome[type[BpyStruct]] = owner.bound(addon).map(lambda attached: attached.form) if isinstance(owner, Attachment) else Ok(owner)
                         return form.bind(
-                            lambda kind: Descriptor.resolve(kind, (member,), bpy.types.Property).map(lambda descriptor: Subscription(owner=kind, setting=descriptor.prop, body=refresh).held(identity))
+                            lambda kind: Descriptor.resolve(kind, (member,), bpy.types.Property).map(lambda descriptor: Subscription(kind, (descriptor.prop.identifier,), refresh).held(addon))
                         )
 
             yield accumulated(held(trigger).bind(stack.enter_context) for trigger in triggers).map(lambda _: None)
 
     attachments = tuple(trigger[0] for trigger in triggers if isinstance(trigger, tuple) and isinstance(trigger[0], Attachment))
-    return (*attachments, (Tier.DRAW_HANDLERS, opened()))
+    return (*attachments, Interface(opened))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

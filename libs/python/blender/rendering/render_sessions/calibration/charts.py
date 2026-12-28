@@ -1,7 +1,6 @@
 """Chart calibration: scene pairing of a sampled source chart with reference values or a second image's chart, shader matrix splice, and LUT/transform exports."""
 
 from collections.abc import Callable
-from contextlib import nullcontext
 from enum import auto, Enum
 from functools import cached_property, partial
 import math
@@ -9,18 +8,16 @@ from pathlib import Path
 from typing import Annotated, ClassVar, Final
 
 import bpy
-from expression import NOTHING, Ok, Option, option, Some
+from expression import Ok, option, Some
 import msgspec
 import PyOpenColorIO
-
-from rasm.addons.commands.calls import Call
-from rasm.addons.commands.file_browser import Save
-from rasm.addons.commands.operators import Empty, Operator
-from rasm.addons.commands.results import Answer, Done, ReportEntry
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.declarations import Acquisitions, Declaration
-from rasm.addons.registration.forms import Callbacks
+from rasm.addons.addon import Addon
+from rasm.addons.operators.file_browser import SaveFile
+from rasm.addons.operators.operator import Call, Operator
+from rasm.addons.operators.results import Finished, OperatorResult, Report
+from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attachment
+from rasm.addons.settings.forms import PropertyCallbacks
 from rasm.compositing.effects.splice import inserted
 from rasm.datablocks.rna.conditions import AllOf, Equals
 from rasm.datablocks.rna.descriptors import Descriptor
@@ -103,7 +100,7 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     charts: ChartEditing
     actions: tuple[RowContent, ...] = ()
     ceiling: float = 1e4
-    seed: Option[Callable[[Identity], Outcome[Snapshot]]] = NOTHING
+    seed: Callable[[Addon], Outcome[Snapshot]] | None = None
     shader: ClassVar[AllOf] = Equals(
         descriptor=Descriptor(root=bpy.types.SpaceNodeEditor, prop=bpy.types.SpaceNodeEditor.bl_rna.properties["tree_type"]), accepted=(bpy.types.ShaderNodeTree.__name__,)
     ) & Equals(descriptor=Descriptor(root=bpy.types.SpaceNodeEditor, owner=("edit_tree",), prop=bpy.types.ID.bl_rna.properties["is_editable"]))
@@ -116,16 +113,16 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             form=Calibrating,
             owner=bpy.types.Scene,
             seed=self.seed,
-            callbacks=Some(lambda identity: nullcontext({name: Callbacks[Calibrating](poll=partial(self.charts.charting.sampled, identity)) for name in ("source", "image")})),
+            callbacks=lambda addon: {name: PropertyCallbacks[Calibrating](poll=partial(self.charts.charting.sampled, addon)) for name in ("source", "image")},
         )
 
     # --- [FITS]
 
-    def conditioned(self, fit: Calibration) -> tuple[ReportEntry, ...]:
+    def conditioned(self, fit: Calibration) -> tuple[Report, ...]:
         """Warns of a fit conditioned past the ceiling."""
         return (("WARNING", f"Fitted transform poorly conditioned ({fit.condition:.2e}), check chart alignment"),) if fit.condition > self.ceiling else ()
 
-    def calibrated(self, identity: Identity, chosen: Calibrating, *, reference_space: str = PyOpenColorIO.ROLE_SCENE_LINEAR) -> Outcome[Calibrated]:
+    def calibrated(self, addon: Addon, chosen: Calibrating, *, reference_space: str = PyOpenColorIO.ROLE_SCENE_LINEAR) -> Outcome[Calibrated]:
         """Fit the chosen chart in scene RGB, with optional destination primaries for file export."""
         config, target = PyOpenColorIO.GetCurrentConfig(), Aim[chosen.target]
         forward = PyOpenColorIO.TransformDirectionFromString(chosen.direction) == PyOpenColorIO.TRANSFORM_DIR_FORWARD
@@ -133,7 +130,7 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         target_space = reference_space if target is Aim.REFERENCE else linear
 
         def held(image: bpy.types.Image | None, role: str) -> Outcome[tuple[bpy.types.Image, PlacedChart]]:
-            return option.of_optional(image).to_result_with(lambda: Fault.of(Need.CHOSEN, role)).bind(lambda found: self.charts.charting.record(identity, found).map(lambda record: (found, record)))
+            return option.of_optional(image).to_result_with(lambda: Fault.of(Need.CHOSEN, role)).bind(lambda found: self.charts.charting.record(addon, found).map(lambda record: (found, record)))
 
         def samples(image: bpy.types.Image, chart: PlacedChart) -> Outcome[Colors]:
             return chart.sampled(config).bind(lambda found: found.to_result_with(lambda: Fault.of(Need.SAMPLED, image.name)))
@@ -178,28 +175,28 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         def fit(chosen: Calibrating) -> Outcome[Calibrated]:
             space = chosen.space if isinstance(call.properties, Baking | Writing) else PyOpenColorIO.ROLE_SCENE_LINEAR
-            return self.calibrated(call.identity, chosen, reference_space=space)
+            return self.calibrated(call.addon, chosen, reference_space=space)
 
-        return context_member(call.context, bpy.types.Scene).bind(lambda scene: self.calibrations.read(call.identity, scene)).bind(fit)
+        return context_member(call.context, bpy.types.Scene).bind(lambda scene: self.calibrations.read(call.addon, scene)).bind(fit)
 
     # --- [COMMANDS]
 
-    def insert_calibration(self, call: Call[Empty]) -> Outcome[Answer]:
+    def insert_calibration(self, call: Call) -> Outcome[OperatorResult]:
         """Insert calibration matrix after active node, routing each consumer link of its first enabled output through it, every edit rolled back on a fault."""
 
-        def spliced(chosen: NodeEditor, found: Calibrated) -> Outcome[Answer]:
+        def spliced(chosen: NodeEditor, found: Calibrated) -> Outcome[OperatorResult]:
             calibration = found.calibration
             rows = dict(zip(("red", "green", "blue"), map(tuple, calibration.matrix.tolist()), strict=True))
-            return chosen.edit(lambda live: inserted(live.tree, live.active, live.cursor, color_matrix.group, call.identity, inputs={**rows, "gain": math.exp2(calibration.exposure)})).map(
-                lambda _: Done(notes=(*self.conditioned(found.fit), ("INFO", "Inserted calibration matrix")))
+            return chosen.edit(lambda live: inserted(live.tree, live.active, live.cursor, color_matrix.group, call.addon, inputs={**rows, "gain": math.exp2(calibration.exposure)})).map(
+                lambda _: Finished(reports=(*self.conditioned(found.fit), ("INFO", "Inserted calibration matrix")))
             )
 
         return self.fitting(call).bind(lambda found: NodeEditor.of(call.context).bind(lambda chosen: spliced(chosen, found)))
 
-    def filed[T: Baking | Writing](self, written: LutOutput, call: Call[T]) -> Outcome[Answer]:
+    def filed[T: Baking | Writing](self, written: LutOutput, call: Call[T]) -> Outcome[OperatorResult]:
         """Writes the chosen direction's calibration to its direction's destination and its inverse to the other through an output, clamped to the unit range when chosen."""
 
-        def exported(made: Calibrated) -> Outcome[Answer]:
+        def exported(made: Calibrated) -> Outcome[OperatorResult]:
             clamp = (PyOpenColorIO.RangeTransform(minInValue=0.0, maxInValue=1.0, minOutValue=0.0, maxOutValue=1.0),) if made.chosen.clamped else ()
             wanted = PyOpenColorIO.TransformDirectionFromString(made.chosen.direction)
             transform = made.calibration.transform
@@ -207,15 +204,15 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             targets = {
                 path: PyOpenColorIO.GroupTransform(transforms=[PyOpenColorIO.GroupTransform([transform], direction=direction), *clamp]) for path, direction in zip(call.paths, directions, strict=True)
             }
-            return written.written(targets).map(lambda paths: Done(notes=(*self.conditioned(made.fit), *(("INFO", f"Wrote {path}") for path in paths))))
+            return written.written(targets).map(lambda paths: Finished(reports=(*self.conditioned(made.fit), *(("INFO", f"Wrote {path}") for path in paths))))
 
         return self.fitting(call).bind(exported)
 
-    def bake_calibration_lut(self, call: Call[Baking]) -> Outcome[Answer]:
+    def bake_calibration_lut(self, call: Call[Baking]) -> Outcome[OperatorResult]:
         """Bake forward and inverse calibration LUTs."""
         return self.filed(call.properties.writer(), call)
 
-    def write_calibration(self, call: Call[Writing]) -> Outcome[Answer]:
+    def write_calibration(self, call: Call[Writing]) -> Outcome[OperatorResult]:
         """Write forward and inverse calibration transform files."""
         return self.filed(call.properties.writer, call)
 
@@ -225,19 +222,19 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return tuple(path.with_stem(f"{path.stem}_{PyOpenColorIO.TransformDirectionToString(direction)}") for direction in DIRECTIONS)
 
     @cached_property
-    def inserting(self) -> Operator[Empty]:
+    def inserting(self) -> Operator:
         """Command splicing the calibration matrix after the active shader node."""
-        return Operator.of(Empty, condition=Some(self.shader))(self.insert_calibration)
+        return Operator.of(condition=self.shader)(self.insert_calibration)
 
     @cached_property
     def baking(self) -> Operator[Baking]:
         """Command baking the forward and inverse calibration LUTs."""
-        return Operator.of(Baking, invoke=Some(Save[Baking](extensions=extension, destinations=Some(self.sided))), options=frozenset())(self.bake_calibration_lut)
+        return Operator.of(Baking, invoke=SaveFile[Baking](extensions=extension, destinations=self.sided), options=frozenset())(self.bake_calibration_lut)
 
     @cached_property
     def writing(self) -> Operator[Writing]:
         """Command writing the forward and inverse calibration transform files."""
-        return Operator.of(Writing, invoke=Some(Save[Writing](extensions=extension, destinations=Some(self.sided))), options=frozenset())(self.write_calibration)
+        return Operator.of(Writing, invoke=SaveFile[Writing](extensions=extension, destinations=self.sided), options=frozenset())(self.write_calibration)
 
     # --- [SECTIONS]
 
@@ -265,7 +262,7 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Charts the calibration reads."""
         return (self.charts,)
 
-    def acquisitions(self, _identity: Identity) -> Acquisitions:
+    def declarations(self, _addon: Addon) -> Declarations:
         """Returns the scene calibration, the matrix group, and the calibration commands."""
         return (self.calibrations, *color_matrix.group.imported_ownership(), self.inserting, self.baking, self.writing)
 

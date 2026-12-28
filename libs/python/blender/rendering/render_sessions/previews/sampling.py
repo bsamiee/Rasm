@@ -9,8 +9,7 @@ from expression import Ok, Option, option
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.datablocks.ids.references import IdReference
 from rasm.rasters.color.viewing import DisplayView
@@ -60,7 +59,7 @@ class Sampling:
         render = scene.render
         return render.fps, render.fps_base, render.frame_map_old, render.frame_map_new
 
-    def sampled(self, identity: Identity, pixels: NDArray[numpy.float32], *, preview: PreviewScene | None = None) -> Outcome[NDArray[numpy.float32]]:
+    def sampled(self, addon: Addon, pixels: NDArray[numpy.float32], *, preview: PreviewScene | None = None) -> Outcome[NDArray[numpy.float32]]:
         """Renders the pixels through the entries and closes them through the view."""
         runner, config = preview or PreviewScene(), PyOpenColorIO.GetCurrentConfig()
 
@@ -73,7 +72,7 @@ class Sampling:
                 return (
                     content_fingerprint(chosen)
                     .filter_with(lambda keys: keys == tuple(key for _, key in self.entries), lambda _: Fault.of(Reason.UNMET, scene, member="captured compositor entries"))
-                    .bind(lambda _: runner.sampled(identity, scene, chosen, pixels, time=self.frame))
+                    .bind(lambda _: runner.sampled(addon, scene, chosen, pixels, time=self.frame))
                 )
 
             return entries.filter_with(

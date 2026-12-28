@@ -13,9 +13,7 @@ import msgspec
 import numpy
 import OpenImageIO
 import PyOpenColorIO
-from rasm.image_data.sources.tags import Tag
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.addons.settings.attachments import Attachment
 from rasm.compositing.color.transforms import space_item
 from rasm.compositing.effects.graph_inputs import GraphInputs
@@ -28,6 +26,7 @@ from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.snapshots.records import Snapshot
+from rasm.image_data.sources.tags import Tag
 from rasm.nodes.controls.images import Generated
 from rasm.nodes.expressions.choices import switched
 from rasm.nodes.expressions.terms import Expr, mixed, vector
@@ -124,13 +123,13 @@ class DiffusedCopy(bpy.types.PropertyGroup):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def coded(_identity: Identity, scene: bpy.types.Scene, _entry: CompositorOwner) -> Outcome[Mapping[Identifier, Value]]:
+def coded(_addon: Addon, scene: bpy.types.Scene, _entry: CompositorOwner) -> Outcome[Mapping[Identifier, Value]]:
     """Reads the output code step and whether the writer rounds straight color from the scene's output format."""
     settings = scene.render.image_settings
     return Ok({STEP.key: code_step(settings), STRAIGHT.key: rounds_straight(settings)})
 
 
-def copied(scene: bpy.types.Scene, file: Written, identity: Identity) -> Outcome[None]:
+def copied(scene: bpy.types.Scene, file: Written, addon: Addon) -> Outcome[None]:
     """Writes the formed camera frame as an error-diffused PNG beside the float master."""
 
     def write(settings: DiffusedCopy, extension: str) -> Outcome[None]:
@@ -155,8 +154,8 @@ def copied(scene: bpy.types.Scene, file: Written, identity: Identity) -> Outcome
                     case _:
                         colors = plane
                 return (
-                    displayed_frame(identity, scene, colors, image.colorspace, config)
-                    .bind(lambda shown: msgspec.structs.replace(image, pixels=shown.pixels, colorspace=shown.colorspace).written(target, storage, identity.manifest.stamp, config))
+                    displayed_frame(addon, scene, colors, image.colorspace, config)
+                    .bind(lambda shown: msgspec.structs.replace(image, pixels=shown.pixels, colorspace=shown.colorspace).written(target, storage, addon.manifest.stamp, config))
                     .map(lambda _: None)
                 )
 
@@ -165,15 +164,15 @@ def copied(scene: bpy.types.Scene, file: Written, identity: Identity) -> Outcome
         return read_file(path, config).bind(displayed)
 
     diffusing = accumulated(
-        captured(identity, entry).map(valued).bind(lambda values: chosen(values, Method, METHOD)).map(lambda method: method is Method.DIFFUSED)
-        for entry in dither.entries(identity, scene)
+        captured(addon, entry).map(valued).bind(lambda values: chosen(values, Method, METHOD)).map(lambda method: method is Method.DIFFUSED)
+        for entry in dither.entries(addon, scene)
         if entry.enable_for_render
     )
 
     def copy(settings: DiffusedCopy) -> Outcome[None]:
         return Format.writer("png").map(lambda row: row.suffixes[0]).to_result_with(partial(Fault.of, Reason.ABSENT, "OpenImageIO writers", member="png")).bind(partial(write, settings))
 
-    return diffusing.bind(lambda found: COPY.read(identity, scene).bind(copy) if scene.render.use_compositing and any(found) else Ok(None))
+    return diffusing.bind(lambda found: COPY.read(addon, scene).bind(copy) if scene.render.use_compositing and any(found) else Ok(None))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

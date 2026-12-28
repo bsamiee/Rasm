@@ -11,8 +11,7 @@ import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 import pytest
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.blender_host.compositing import EffectPlacement, PreviewSampler
 from rasm.blender_host.pixels import assert_pixels_close
 from rasm.blender_host.plugin import Extension
@@ -57,9 +56,7 @@ def test_exposure_scales_scene_linear_rgb_by_exact_power_of_two_and_preserves_al
     assert_pixels_close(out[..., 3], plane[..., 3], rtol=0.0, atol=1e-6, label=f"exposure-alpha-{stops}")
 
 
-def test_exposure_gain_later_levels_and_local_exposure_invariants(
-    extension: Extension, identity: Identity, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler
-) -> None:
+def test_exposure_gain_later_levels_and_local_exposure_invariants(extension: Extension, addon: Addon, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler) -> None:
     """`gain` computes opacity-weighted products, `later` keys downstream frames, `Levels` maps black/white stops, and `LocalExposure` preserves uniform fields while boosting local clarity."""
     exposure_mod = extension.module("effects.grade.exposure")
     masks = extension.module(blended.__module__)
@@ -68,11 +65,11 @@ def test_exposure_gain_later_levels_and_local_exposure_invariants(
     disabled = place_effect(camera_scene, exposure_mod.exposure, values={"stops": 4.0})
     disabled.enable_for_render = False
 
-    assert settled(exposure_mod.gain(identity, camera_scene)) == pytest.approx(math.log2(5.0), abs=1e-5)
+    assert settled(exposure_mod.gain(addon, camera_scene)) == pytest.approx(math.log2(5.0), abs=1e-5)
 
     camera_scene.frame_start, camera_scene.frame_end = 1, 3
     sharpen_entry = place_effect(camera_scene, extension.module("effects.optics.detail").sharpen)
-    (animation,) = settled(exposure_mod.later(identity, camera_scene, sharpen_entry))
+    (animation,) = settled(exposure_mod.later(addon, camera_scene, sharpen_entry))
     assert tuple(frame for frame, _ in animation.source.points) == (1.0, 2.0, 3.0)
     assert all(val == pytest.approx(5.0, abs=1e-5) for _, val in animation.source.points)
 
@@ -156,14 +153,7 @@ def test_primary_saturation_zones_and_gamut_compression_match_ocio(
 
 
 def test_cdl_and_lookup_cube_lut_match_ocio_cpu_oracles(
-    extension: Extension,
-    identity: Identity,
-    offered: SceneEffects,
-    place_effect: EffectPlacement,
-    camera_scene: bpy.types.Scene,
-    sampler: PreviewSampler,
-    tmp_path: Path,
-    ocio_config: PyOpenColorIO.Config,
+    extension: Extension, addon: Addon, offered: SceneEffects, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler, tmp_path: Path, ocio_config: PyOpenColorIO.Config
 ) -> None:
     """`CDL` matches OCIO's `CDLTransform` in `ROLE_COLOR_TIMING`, and `Lookup` applies a generated 3D `.cube` LUT accurately through the compositor."""
     luts_mod = extension.module("effects.grade.luts")
@@ -199,7 +189,7 @@ def test_cdl_and_lookup_cube_lut_match_ocio_cpu_oracles(
         expected_lookup = plane[0, :, :3][:, (2, 0, 1)] * numpy.array((0.5, 0.75, 0.25), dtype=numpy.float32)
         assert_pixels_close(lookup_out[0, :, :3], expected_lookup, rtol=1e-3, atol=2e-3, label="lookup-cube")
     finally:
-        settled(offered.removed(identity, camera_scene, lookup_entry.name))
+        settled(offered.removed(addon, camera_scene, lookup_entry.name))
 
 
 @pytest.mark.parametrize(
@@ -364,7 +354,7 @@ def test_piecewise_power_preserves_monotonic_tones(extension: Extension, place_e
 
 
 def test_formation_unforms_and_restores_scene_view_and_peak_mapping_applies_bt2390_eetf(
-    extension: Extension, identity: Identity, offered: SceneEffects, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler, ocio_config: PyOpenColorIO.Config
+    extension: Extension, addon: Addon, offered: SceneEffects, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler, ocio_config: PyOpenColorIO.Config
 ) -> None:
     """Placing `ViewTransform` unforms scene `view_settings` to the display's data view and restores it on removal; `HDRPeakMapping` preserves below-knee PQ codes and rolls off highlights."""
     display_mod = extension.module("effects.formation.display")
@@ -372,15 +362,15 @@ def test_formation_unforms_and_restores_scene_view_and_peak_mapping_applies_bt23
     prior_view, prior_exposure = view.view_transform, view.exposure
     view.exposure = 1.25
 
-    assert settled(display_mod.formed_view(identity, camera_scene)) == NOTHING
+    assert settled(display_mod.formed_view(addon, camera_scene)) == NOTHING
     entry = place_effect(camera_scene, display_mod.view_transform)
     data_view = DisplayView.data(ocio_config, display.display_device)
     assert data_view.is_some()
     assert view.view_transform == data_view.value.view
     assert view.exposure == 0.0
-    assert settled(display_mod.formed_view(identity, camera_scene)).is_some()
+    assert settled(display_mod.formed_view(addon, camera_scene)).is_some()
 
-    settled(offered.removed(identity, camera_scene, entry.name))
+    settled(offered.removed(addon, camera_scene, entry.name))
     assert view.view_transform == prior_view
     assert view.exposure == pytest.approx(1.25, abs=1e-5)
     view.exposure = prior_exposure

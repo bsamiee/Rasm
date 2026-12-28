@@ -6,8 +6,7 @@ import bpy
 from expression import NOTHING, Ok, Option, option, Some
 import msgspec
 import PyOpenColorIO
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.compositing.color import transforms
 from rasm.compositing.color.transforms import associated_color, converted_color, pointwise_color, with_alpha
 from rasm.compositing.effects.camera_inputs import FRAME_ASPECT, FRAME_SCALE
@@ -38,7 +37,7 @@ from rasm.render_outputs.view_layers.passes import PassRequest
 
 
 def effect_graph(
-    identity: Identity,
+    addon: Addon,
     scene: bpy.types.Scene,
     record: Entry[CompositorRecord],
     config: PyOpenColorIO.Config,
@@ -77,7 +76,7 @@ def effect_graph(
         return convert(term) if straight else pointwise_color(f"{key}_scope", term, convert)
 
     def camera_raster() -> Outcome[Raster]:
-        return rasters.map(lambda frames: Ok(frames[1])).default_with(lambda: FrameSize().bound(identity).bind(lambda frame: frame.rasters(scene)).map(lambda frames: frames[1]))
+        return rasters.map(lambda frames: Ok(frames[1])).default_with(lambda: FrameSize().bound(addon).bind(lambda frame: frame.rasters(scene)).map(lambda frames: frames[1]))
 
     def graph(resolved: Interface) -> Outcome[Expr | ResultOverBase]:
         sockets = {item.key: Socket(key=item.key, kind=bpy.types.NodeSocketBool) if isinstance(item, InterfacePanel) else item for item in declared_inputs(resolved)}
@@ -95,7 +94,7 @@ def effect_graph(
         )
         return combined(color, passes).bind(
             lambda entering, outputs: effect.graph(
-                GraphInputs(identity=identity, config=config, color=entering, render=render, sockets=sockets, camera=camera_raster, output_ports=outputs, rasters=rasters, preview=preview)
+                GraphInputs(addon=addon, config=config, color=entering, render=render, sockets=sockets, camera=camera_raster, output_ports=outputs, rasters=rasters, preview=preview)
             )
         )
 

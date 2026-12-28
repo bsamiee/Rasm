@@ -6,8 +6,7 @@ from typing import Literal
 import bpy
 from expression import Ok, Option, Some
 import mathutils
-
-from rasm.addons.commands.placements import Placement
+from rasm.addons.operators.calls import OperatorCall
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.operators import OperatorFunction, OperatorValue
 from rasm.datablocks.rna.structs import rna_definition
@@ -25,10 +24,10 @@ def point_handle[S](
 ) -> Gizmo[S]:
     """Moves an absolute world point in a 3D view or a region-pixel offset from a 2D editor origin."""
     world = origin is None
-    identity = Ok(Some(mathutils.Matrix.Identity(4).freeze()))
+    addon = Ok(Some(mathutils.Matrix.Identity(4).freeze()))
     return Gizmo(
         kind="GIZMO_GT_move_3d",
-        place=(lambda _: identity) if origin is None else lambda state: Ok(Some(mathutils.Matrix.Translation((*origin(state), 0.0)))),
+        place=(lambda _: addon) if origin is None else lambda state: Ok(Some(mathutils.Matrix.Translation((*origin(state), 0.0)))),
         bind=bind,
         properties={"scale_basis": size, "draw_style": style, "draw_options": {"ALIGN_VIEW"} if world else set(), "use_snap": world and snap, "use_draw_modal": True},
     )
@@ -63,7 +62,7 @@ def transform_handles[S](frame: Callable[[S], Outcome[Option[mathutils.Matrix]]]
         return Gizmo(
             kind=kind,
             place=placed,
-            bind=(Placement(operator, {"constraint_axis": tuple(index == axis for index in range(3)), "release_confirm": True, **settings}),),
+            bind=(OperatorCall(operator, {"constraint_axis": tuple(index == axis for index in range(3)), "release_confirm": True, **settings}),),
             properties={"scale_basis": size, "use_draw_modal": True, "use_tooltip": True, **style},
             role=lambda ui: ((*display_color((ui.axis_x, ui.axis_y, ui.axis_z)[axis])[:3], 0.65), (ui.axis_x, ui.axis_y, ui.axis_z)[axis]),
             prepare=Some(prepare),

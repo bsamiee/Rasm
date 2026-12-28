@@ -9,9 +9,8 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
 import numpy
-
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.declarations import Acquisitions, Declaration
+from rasm.addons.addon import Addon
+from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attachment
 from rasm.compositing.effects.inputs import entered, entry_value, snapshot
 from rasm.compositing.effects.installation import CompositorEffect
@@ -111,11 +110,11 @@ class Comparable(Condition, frozen=True, kw_only=True, eq=False):
     """Holds while the Image Editor shows the render the effect previews are made from."""
 
     tiles: EffectTiles
-    identity: Identity
+    addon: Addon
 
     @override
     def holds(self, context: bpy.types.Context, item: Option[BpyStruct] = NOTHING) -> bool:
-        return captured(self.tiles, self.identity, context).is_some()
+        return captured(self.tiles, self.addon, context).is_some()
 
     @property
     @override
@@ -129,12 +128,12 @@ class EffectComparison(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict
     rows: SceneEffects
     tiles: EffectTiles
     looks: Mapping[str, Tiled]
-    apply: Callable[[Identity, bpy.types.Context, str], Outcome[None]]
+    apply: Callable[[Addon, bpy.types.Context, str], Outcome[None]]
 
     @cached_property
     def by_look(self) -> SliceView[tuple[str | None, ContentHash]]:
         """Every look beside the current effects, the one chosen applied at full strength."""
-        return self._compared("compare_looks", self._looks, lambda identity, context, look: Ok(None) if look is None else self.apply(identity, context, look))
+        return self._compared("compare_looks", self._looks, lambda addon, context, look: Ok(None) if look is None else self.apply(addon, context, look))
 
     @cached_property
     def by_value(self) -> SliceView[tuple[tuple[Parameter, int | float], ContentHash]]:
@@ -147,23 +146,21 @@ class EffectComparison(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict
         """Registers the strip settings and the effect previews."""
         return (STRIP, self.tiles)
 
-    def acquisitions(self, _identity: Identity) -> Acquisitions:
+    def declarations(self, _addon: Addon) -> Declarations:
         """Returns both comparisons."""
         return (self.by_look, self.by_value)
 
     def button(self, view: SliceView[tuple[str | None, ContentHash]] | SliceView[tuple[tuple[Parameter, int | float], ContentHash]], **keywords: Scalar) -> Layout:
         """Opens a comparison, dimmed with the reason while the editor shows no render to compare."""
-        return Layout(
-            builder=Some(lambda identity: Ok((OperatorButton(target=view.opening, condition=Some(Comparable(tiles=self.tiles, identity=identity)), keywords=keywords),))), prerequisites=(view,)
-        )
+        return Layout(builder=Some(lambda addon: Ok((OperatorButton(target=view.opening, condition=Some(Comparable(tiles=self.tiles, addon=addon)), keywords=keywords),))), prerequisites=(view,))
 
     # --- [CANDIDATES]
 
-    def _looks(self, _identity: Identity, scene: bpy.types.Scene) -> Outcome[tuple[Candidate[str | None], ...]]:
+    def _looks(self, _addon: Addon, scene: bpy.types.Scene) -> Outcome[tuple[Candidate[str | None], ...]]:
         effects = scene.compositor_effects
         return Ok((Candidate(key=None, label="Current", record=effects[-1].name if effects else (), pinned=True), *(Candidate(key=name, label=name, record=look) for name, look in self.looks.items())))
 
-    def stepped(self, identity: Identity, scene: bpy.types.Scene) -> Outcome[Stepped]:
+    def stepped(self, addon: Addon, scene: bpy.types.Scene) -> Outcome[Stepped]:
         """Reads the active entry and the number its main control holds."""
         entry = scene.compositor_effects.active
         if entry is None:
@@ -173,7 +170,7 @@ class EffectComparison(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict
             socket = next((item for item in effect.interface.socket_items("INPUT") if item.key == effect.main), None)
             if socket is None:
                 return Error(Fault.of(Reason.ABSENT, effect.title, member="main control"))
-            match entry_value(identity, entry, socket):
+            match entry_value(addon, entry, socket):
                 case Ok((int() | float()) as number) if not isinstance(number, bool):
                     return Ok(Stepped(entry=entry, effect=effect, socket=socket, current=number))
                 case Error(faults):
@@ -181,9 +178,9 @@ class EffectComparison(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict
                 case _:
                     return Error(Fault.of(Reason.OUTSIDE, entry.name, member=socket.key))
 
-        return self.rows.row(identity, entry).to_result_with(partial(Fault.of, Reason.ABSENT, scene.compositor_effects, member="active effect")).bind(read)
+        return self.rows.row(addon, entry).to_result_with(partial(Fault.of, Reason.ABSENT, scene.compositor_effects, member="active effect")).bind(read)
 
-    def _steps(self, identity: Identity, scene: bpy.types.Scene) -> Outcome[tuple[Candidate[tuple[Parameter, int | float]], ...]]:
+    def _steps(self, addon: Addon, scene: bpy.types.Scene) -> Outcome[tuple[Candidate[tuple[Parameter, int | float]], ...]]:
         def candidates(held: Stepped, strip: TestStrip) -> tuple[Candidate[tuple[Parameter, int | float]], ...]:
             parameter = held.parameter
             return tuple(
@@ -196,40 +193,40 @@ class EffectComparison(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict
                 for value in held.candidates(strip.count, strip.spread)
             )
 
-        return combined(self.stepped(identity, scene), STRIP.read(identity, scene)).map(candidates)
+        return combined(self.stepped(addon, scene), STRIP.read(addon, scene)).map(candidates)
 
-    def _written(self, identity: Identity, context: bpy.types.Context, choice: tuple[Parameter, int | float]) -> Outcome[None]:
+    def _written(self, addon: Addon, context: bpy.types.Context, choice: tuple[Parameter, int | float]) -> Outcome[None]:
         parameter, value = choice
 
         def applied(held: Stepped) -> Outcome[None]:
             return (
-                entered(identity, held.entry, {held.socket.key: value}).map(lambda _: None)
+                entered(addon, held.entry, {held.socket.key: value}).map(lambda _: None)
                 if held.parameter == parameter
                 else Error(Fault.of(Reason.UNMET, held.entry.name, member="the effect that was compared"))
             )
 
-        return context_member(context, bpy.types.Scene).bind(partial(self.stepped, identity)).bind(applied)
+        return context_member(context, bpy.types.Scene).bind(partial(self.stepped, addon)).bind(applied)
 
     # --- [VIEWS]
 
     def _compared[K: Hashable](
         self,
         key: Identifier,
-        candidates: Callable[[Identity, bpy.types.Scene], Outcome[tuple[Candidate[K], ...]]],
-        chosen: Callable[[Identity, bpy.types.Context, K], Outcome[None]],
+        candidates: Callable[[Addon, bpy.types.Scene], Outcome[tuple[Candidate[K], ...]]],
+        chosen: Callable[[Addon, bpy.types.Context, K], Outcome[None]],
         refreshes: tuple[RedrawTrigger, ...] = (),
     ) -> SliceView[tuple[K, ContentHash]]:
-        def choose(identity: Identity, context: bpy.types.Context, choice: tuple[K, ContentHash]) -> Outcome[None]:
+        def choose(addon: Addon, context: bpy.types.Context, choice: tuple[K, ContentHash]) -> Outcome[None]:
             picked, compared = choice
             return (
-                captured(self.tiles, identity, context)
+                captured(self.tiles, addon, context)
                 .filter(lambda shown: shown[1] == compared)
                 .to_result_with(lambda: Fault.of(Reason.UNMET, "Comparison", member="the render that was compared"))
-                .bind(lambda _: chosen(identity, context, picked))
+                .bind(lambda _: chosen(addon, context, picked))
             )
 
-        def released(identity: Identity, scene: bpy.types.Scene, area: AreaRef) -> Outcome[None]:
-            self.tiles.release_where(identity, scene, partial(outdated, (area, key), 0))
+        def released(addon: Addon, scene: bpy.types.Scene, area: AreaRef) -> Outcome[None]:
+            self.tiles.release_where(addon, scene, partial(outdated, (area, key), 0))
             return Ok(None)
 
         return SliceView(
@@ -237,22 +234,22 @@ class EffectComparison(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict
         )
 
     def _pictures[K: Hashable](
-        self, key: Identifier, candidates: Callable[[Identity, bpy.types.Scene], Outcome[tuple[Candidate[K], ...]]], identity: Identity, context: bpy.types.Context
+        self, key: Identifier, candidates: Callable[[Addon, bpy.types.Scene], Outcome[tuple[Candidate[K], ...]]], addon: Addon, context: bpy.types.Context
     ) -> Outcome[tuple[SlicePicture[tuple[K, ContentHash]], ...]]:
-        match captured(self.tiles, identity, context), EditorArea.current(context).to_option().bind(lambda at: at.ref), context.region:
+        match captured(self.tiles, addon, context), EditorArea.current(context).to_option().bind(lambda at: at.ref), context.region:
             case Some((scene, source)), Some(area), bpy.types.Region() as region:
 
                 def sampled(held: tuple[Candidate[K], ...]) -> tuple[SlicePicture[tuple[K, ContentHash]], ...]:
-                    self.tiles.release_where(identity, scene, partial(outdated, (area, key), len(held)))
+                    self.tiles.release_where(addon, scene, partial(outdated, (area, key), len(held)))
                     side = slice_side(region, len(held))
                     pictures = tuple(
                         SlicePicture(key=(item.key, source), label=item.label, pixels=preview.pixels, token=preview.key, pinned=item.pinned)
                         for index, item in enumerate(held)
-                        for preview in self.tiles.sample(identity, scene, (area, key, index), item.record, side=side, scale=item.scale).to_list()
+                        for preview in self.tiles.sample(addon, scene, (area, key, index), item.record, side=side, scale=item.scale).to_list()
                     )
                     return pictures if len(pictures) == len(held) else ()
 
-                return candidates(identity, scene).map(sampled)
+                return candidates(addon, scene).map(sampled)
             case _:
                 return Error(Fault.of(Reason.UNMET, "Comparison", member="the latest render in this editor"))
 
@@ -260,14 +257,14 @@ class EffectComparison(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def captured(tiles: EffectTiles, identity: Identity, context: bpy.types.Context) -> Option[tuple[bpy.types.Scene, ContentHash]]:
+def captured(tiles: EffectTiles, addon: Addon, context: bpy.types.Context) -> Option[tuple[bpy.types.Scene, ContentHash]]:
     """Returns the scene of the render an Image Editor shows, with the identity of its pixels, while effect previews hold them."""
     active, space = context.scene, context.space_data
     if not isinstance(space, bpy.types.SpaceImageEditor):
         return NOTHING
 
     def held(scene: bpy.types.Scene, slot: bpy.types.RenderSlot) -> Option[tuple[bpy.types.Scene, ContentHash]]:
-        source = active_render_slot(scene, space).bind(lambda place: tiles.proxy_key(identity, scene, slot=place[0]))
+        source = active_render_slot(scene, space).bind(lambda place: tiles.proxy_key(addon, scene, slot=place[0]))
         return source.map(lambda pixels: (scene, content_hash(bpy.types.SpaceImageEditor, slot.as_pointer(), pixels)))
 
     return displayed_slot(active, space).filter(lambda shown: shown[0] == active).bind(lambda shown: held(*shown))

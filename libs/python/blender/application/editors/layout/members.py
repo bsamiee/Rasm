@@ -8,8 +8,7 @@ import bpy
 from expression import NOTHING, Nothing, Ok, Option, Some
 from expression.collections import seq
 from expression.extra.result import catch
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.addons.registration.declarations import Declaration
 from rasm.addons.settings.attachments import Attachment
 from rasm.datablocks.ids.scopes import Scoped
@@ -62,16 +61,16 @@ class Member[R: Root = Root]:
         return (self.root,) if isinstance(self.root, Attachment) else ()
 
     @overload
-    def located[M: Member[type[BpyStruct]]](self: M, identity: Identity, /) -> Outcome[M]: ...
+    def located[M: Member[type[BpyStruct]]](self: M, addon: Addon, /) -> Outcome[M]: ...
 
     @overload
-    def located(self, identity: Identity, /) -> "Outcome[Member[type[BpyStruct]]]": ...
+    def located(self, addon: Addon, /) -> "Outcome[Member[type[BpyStruct]]]": ...
 
-    def located(self, identity: Identity, /) -> "Outcome[Member]":
+    def located(self, addon: Addon, /) -> "Outcome[Member]":
         """Resolve the registered pointer path for a form or keep a native path unchanged."""
         match self.root:
             case Attachment() as attachment:
-                return attachment.bound(identity).map(lambda attached: Member(root=attached.owner, path=(attached.name, *self.path), reach=self.reach, scope=self.scope))
+                return attachment.bound(addon).map(lambda attached: Member(root=attached.owner, path=(attached.name, *self.path), reach=self.reach, scope=self.scope))
             case _:
                 return Ok(self)
 
@@ -86,14 +85,14 @@ class Member[R: Root = Root]:
         return Descriptor.resolve(root.default_value(self.root), self.path, kind).map(lambda descriptor: ResolvedMember(descriptor=descriptor, reach=self.reach))
 
     @overload
-    def realized(self, identity: Identity, /) -> Outcome[ResolvedMember]: ...
+    def realized(self, addon: Addon, /) -> Outcome[ResolvedMember]: ...
 
     @overload
-    def realized[P: bpy.types.Property](self, identity: Identity, kind: type[P], /) -> Outcome[ResolvedMember[P]]: ...
+    def realized[P: bpy.types.Property](self, addon: Addon, kind: type[P], /) -> Outcome[ResolvedMember[P]]: ...
 
-    def realized(self, identity: Identity, kind: type[bpy.types.Property] = bpy.types.Property, /) -> Outcome[ResolvedMember]:
+    def realized(self, addon: Addon, kind: type[bpy.types.Property] = bpy.types.Property, /) -> Outcome[ResolvedMember]:
         """Locates the member under the extension's pointers, then resolves its metadata on the root type within `kind`."""
-        return self.located(identity).bind(lambda found: found.resolved(kind))
+        return self.located(addon).bind(lambda found: found.resolved(kind))
 
     def bound(self: "Member[type[BpyStruct]]") -> "Outcome[ResolvedMember | Member[type[BpyStruct]]]":
         """Prepares fixed metadata now and defers metadata with an explicit reach until drawing."""
@@ -113,17 +112,17 @@ class Member[R: Root = Root]:
 
 
 def bound(
-    identity: Identity, members: Iterable[Member], place: Callable[[LocatedMembers, bpy.types.UILayout, BpyStruct, bpy.types.Context], None], /
+    addon: Addon, members: Iterable[Member], place: Callable[[LocatedMembers, bpy.types.UILayout, BpyStruct, bpy.types.Context], None], /
 ) -> Outcome[Callable[[bpy.types.UILayout, BpyStruct, bpy.types.Context], None]]:
     """Resolves fixed members once and reached members each draw, drawing over the located owners while every one is found."""
 
     def drawn(held: tuple[ResolvedMember | Member[type[BpyStruct]], ...], layout: bpy.types.UILayout, holder: BpyStruct, context: bpy.types.Context) -> None:
         """Draws over present owners, logging every refusal."""
-        current = identity.telemetry.settled(accumulated(resolved_at(each, holder, context) for each in held))
+        current = addon.log.to_option(accumulated(resolved_at(each, holder, context) for each in held))
         located = current.map(lambda found: tuple(member for each in found for member in each.to_list()))
         seq.iter(lambda found: place(found, layout, holder, context))(located.filter(lambda found: len(found) == len(held)).to_list())
 
-    return accumulated(member.located(identity).bind(lambda found: found.bound()) for member in members).map(lambda held: partial(drawn, held))
+    return accumulated(member.located(addon).bind(lambda found: found.bound()) for member in members).map(lambda held: partial(drawn, held))
 
 
 def resolved_at(member: Member[type[BpyStruct]] | ResolvedMember, holder: BpyStruct, context: bpy.types.Context, /) -> Outcome[Option[tuple[Descriptor, At]]]:

@@ -3,12 +3,10 @@
 from collections.abc import Callable
 
 import bpy
-from expression import Ok
 from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
-
-from rasm.addons.commands.results import Answer, tallied, Unchanged
+from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.settings.presets import Preset
 from rasm.datablocks.rna.structs import context_member, owning_id
 from rasm.editors.layout.presets import Listing
@@ -52,12 +50,12 @@ def spread[T](
     same: Callable[[T, T], bool],
     applied: Callable[[T, bpy.types.ViewLayer], Outcome[object]],
     reason: str,
-) -> Outcome[Answer]:
-    """Applies value to each layer whose capture differs, `Unchanged` for `reason` when every layer holds it."""
+) -> Outcome[OperatorResult]:
+    """Applies value to each layer whose capture differs, cancelled for `reason` when every layer holds it."""
 
-    def wrote(current: tuple[T, ...]) -> Outcome[Answer]:
+    def wrote(current: tuple[T, ...]) -> Outcome[OperatorResult]:
         differing = tuple(layer for layer, held in zip(layers, current) if not same(held, value))
-        return tallied(tuple(applied(value, layer) for layer in differing)) if differing else Ok(Unchanged(reason=reason))
+        return Finished.of(tuple(applied(value, layer) for layer in differing), unchanged=reason)
 
     return accumulated(map(captured, layers)).bind(wrote)
 

@@ -4,7 +4,6 @@ from typing import Annotated
 
 import bpy
 import numpy
-
 from rasm.addons.settings.attachments import Attachment
 from rasm.blender_host.addons import Registered
 from rasm.testing.outcomes import settled
@@ -32,8 +31,8 @@ class ImageSettings(bpy.types.PropertyGroup):
 def test_preset_preserves_locked_nested_value(registered: Registered, scene: bpy.types.Scene) -> None:
     """Changing a preset must leave locked values untouched."""
     attachment = Attachment(key="image_settings", owner=bpy.types.Scene, form=ImageSettings)
-    identity = registered((attachment,))
-    attached = settled(attachment.bound(identity))
+    addon = registered((attachment,))
+    attached = settled(attachment.bound(addon))
     settings = attached.struct(scene)
 
     settings.exposure.gain = 2.0

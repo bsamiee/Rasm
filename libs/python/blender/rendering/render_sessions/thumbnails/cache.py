@@ -6,11 +6,10 @@ from pathlib import Path
 from typing import Final, Self
 
 import bpy
-from expression import Error, Ok, Option, Some
+from expression import Error, Ok, Option
 from expression.extra.result import catch
 import msgspec
-
-from rasm.addons.registration.resources import Resource
+from rasm.addons.lifecycle.resources import Resource
 from rasm.datablocks.ids.references import IdReference
 from rasm.editors.drawing.textures import TextureCache
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
@@ -83,7 +82,7 @@ class ThumbnailCache:
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-THUMBNAILS: Final = Resource[ThumbnailCache](made=lambda identity: nullcontext(ThumbnailCache(identity.folder / NODE_PREVIEWS.key)), renewed=Some(ThumbnailCache.reset))
+THUMBNAILS: Final = Resource[ThumbnailCache](made=lambda addon: nullcontext(ThumbnailCache(addon.folder / NODE_PREVIEWS.key)), renewed=ThumbnailCache.reset)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

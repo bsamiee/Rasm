@@ -8,8 +8,7 @@ from typing import Annotated, Final, Self
 import bpy
 from expression import Ok
 import msgspec
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.compositing.color.transforms import with_alpha
 from rasm.compositing.effects.inputs import CompositorOwner, DerivedInputs, entry_values
 from rasm.compositing.operations.coordinates import dimensions
@@ -96,13 +95,13 @@ class ShutterPoses(msgspec.Struct, frozen=True, kw_only=True):
         """Pose input key of a socket at one shutter endpoint."""
         return item_key("pose", side, key)
 
-    def posed(self, identity: Identity, scene: bpy.types.Scene, entry: CompositorOwner) -> Outcome[dict[Identifier, Value]]:
+    def posed(self, addon: Addon, scene: bpy.types.Scene, entry: CompositorOwner) -> Outcome[dict[Identifier, Value]]:
         """Returns the scene shutter with both endpoint poses held at the entry's input values."""
-        return entry_values(identity, entry, (socket.key for socket in self.sockets), lambda _key, val: Ok(val)).map(
+        return entry_values(addon, entry, (socket.key for socket in self.sockets), lambda _key, val: Ok(val)).map(
             lambda values: {**Shutter.of(scene).values, **{self.key(side, key): val for side in range(2) for key, val in values.items()}}
         )
 
-    def keyed(self, identity: Identity, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect) -> Outcome[tuple[Animation[Keyframes], ...]]:
+    def keyed(self, addon: Addon, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect) -> Outcome[tuple[Animation[Keyframes], ...]]:
         """Keys every pose component at its socket channel sampled at both fractional shutter endpoints of every rendered frame."""
         frames = tuple(map(float, range(scene.frame_start, scene.frame_end + 1)))
         lengths = curves.sample(scene.render, ("motion_blur_shutter",), frames)
@@ -128,7 +127,7 @@ class ShutterPoses(msgspec.Struct, frozen=True, kw_only=True):
                 for side in range(2)
             ).map(lambda channels: tuple(channel for held in channels for channel in held))
 
-        return combined(lengths, InterfaceKeys.of_owner(entry, identity.manifest.id)).bind(baked) if self.sockets else lengths.map(lambda _: ())
+        return combined(lengths, InterfaceKeys.of_owner(entry, addon.manifest.id)).bind(baked) if self.sockets else lengths.map(lambda _: ())
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -158,7 +157,7 @@ def held_frame(frame: Scalar, hold: Scalar, /) -> Expr:
     return math("MULTIPLY", math("FLOOR", math("DIVIDE", frame, hold)), hold)
 
 
-timing: Final = DerivedInputs(of=lambda _identity, scene, _entry: Ok({RATE.key: rate(scene)}), sockets=(RATE,), reads=((bpy.types.RenderSettings, FPS_PROP), (bpy.types.RenderSettings, FPS_BASE_PROP)))
+timing: Final = DerivedInputs(of=lambda _addon, scene, _entry: Ok({RATE.key: rate(scene)}), sockets=(RATE,), reads=((bpy.types.RenderSettings, FPS_PROP), (bpy.types.RenderSettings, FPS_BASE_PROP)))
 
 # --- [NOISE]
 
@@ -207,7 +206,7 @@ def trailed(image: Expr, source: Scalar, opened: Expr, stepped: Expr) -> Expr:
 
 
 shutter: Final = DerivedInputs(
-    of=lambda _identity, scene, _entry: Ok(Shutter.of(scene).values),
+    of=lambda _addon, scene, _entry: Ok(Shutter.of(scene).values),
     sockets=SHUTTER,
     reads=tuple((bpy.types.RenderSettings, bpy.types.RenderSettings.bl_rna.properties[name]) for name in ("motion_blur_shutter", "motion_blur_position")),
 )

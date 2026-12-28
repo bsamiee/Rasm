@@ -10,16 +10,14 @@ import bpy
 from expression import fst, Ok, Some
 from expression.collections import seq
 import msgspec
-
-from rasm.addons.commands.calls import BoundBody, Call
-from rasm.addons.commands.dialogs import confirmed, Popup, Suppressible
-from rasm.addons.commands.operators import Empty, Operator
-from rasm.addons.commands.placements import PopupKind, PopupTarget
-from rasm.addons.commands.results import Answer
-from rasm.addons.lifecycle.callbacks import DepsgraphHandler
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.declarations import Acquisitions, Registrable
-from rasm.addons.registration.resources import Resource
+from rasm.addons.addon import Addon
+from rasm.addons.lifecycle.callbacks import Handler
+from rasm.addons.lifecycle.resources import Resource
+from rasm.addons.operators.calls import PopupTarget
+from rasm.addons.operators.dialogs import Popup
+from rasm.addons.operators.operator import Call, Operator, with_service
+from rasm.addons.operators.results import OperatorResult
+from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.text import TextRecord
 from rasm.datablocks.evaluation.updates import when_updated
@@ -65,29 +63,29 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
 
     # --- [BINDING]
 
-    def bound(self, identity: Identity) -> Outcome[Members]:
+    def bound(self, addon: Addon) -> Outcome[Members]:
         """Read the registration's bound members or resolve stores and category settings for a caller outside its scope."""
-        return self.controls.get(identity).map(lambda held: held.map(fst)).default_with(partial(self._resolve, identity))
+        return self.controls.get(addon).map(lambda held: held.map(fst)).default_with(partial(self._resolve, addon))
 
-    def _resolve(self, identity: Identity) -> Outcome[Members]:
+    def _resolve(self, addon: Addon) -> Outcome[Members]:
         selections = accumulated(
             accumulated(
                 (parsed_path(setting) if isinstance(setting, str) else Ok(setting)).bind(lambda path: Descriptor.resolve(category.root, path, bpy.types.Property)) for setting in category.settings
             ).map(lambda found: (category, found))
             for category in self.categories
         )
-        return combined(self.record.attachment.bound(identity), self.scenes.bound(identity), self.layers.bound(identity), selections).map(
+        return combined(self.record.attachment.bound(addon), self.scenes.bound(addon), self.layers.bound(addon), selections).map(
             lambda sets, scenes, layers, selected: Members(
-                identity=identity, sets=sets, scenes=scenes, layers=layers, categories=MappingProxyType(dict(selected)), recovery=Recovery.before_after(identity.manifest.id, "render_set_sync")
+                addon=addon, sets=sets, scenes=scenes, layers=layers, categories=MappingProxyType(dict(selected)), recovery=Recovery.before_after(addon.manifest.id, "render_set_sync")
             )
         )
 
     # --- [COMMANDS]
 
     @cached_property
-    def commands(self) -> Mapping[Callable[[Members, Call[Empty]], Outcome[Answer]] | Callable[[Members, Call[Converting]], Outcome[Answer]], Operator[Empty] | Operator[Converting]]:
+    def commands(self) -> Mapping[Callable[[Members, Call], Outcome[OperatorResult]] | Callable[[Members, Call[Converting]], Outcome[OperatorResult]], Operator | Operator[Converting]]:
         """Set commands keyed by their step, each binding the set's members on call."""
-        icons: tuple[tuple[Callable[[Members, Call[Empty]], Outcome[Answer]], rna_enums.IconItems], ...] = (
+        icons: tuple[tuple[Callable[[Members, Call], Outcome[OperatorResult]], rna_enums.IconItems], ...] = (
             (render_set_add, "ADD"),
             (render_set_adopt, "IMPORT"),
             (render_set_restore, "SCENE_DATA"),
@@ -95,42 +93,43 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
             (render_set_remove, "REMOVE"),
         )
 
-        def message(members: Members, context: bpy.types.Context, _properties: Converting) -> Outcome[tuple[str, ...]]:
-            return members.members(context).map(lambda owners: (f"Converts {', '.join(owner.name for owner in owners)} to the form below",))
+        def message(call: Call[Converting]) -> Outcome[str]:
+            owners = self.bound(call.addon).bind(lambda members: members.members(call.context))
+            return owners.map(lambda held: f"Converts {', '.join(owner.name for owner in held)} to the form below")
 
-        converting = Operator.of(Converting, icon=Some("ARROW_LEFTRIGHT"), invoke=Some(Popup.dialog()), draw=Some(partial(confirmed, self.bound, message, ("form",))))
-        locking = Operator.of(Empty, icon=Some("LOCKED"), invoke=Some(Suppressible[Empty](message=lambda _context, _record: Ok("Unlocking never-synced member copies every category from source"))))
+        converting = Operator.of(Converting, icon="ARROW_LEFTRIGHT", invoke=Popup[Converting].dialog(message=message, fields=("form",)))
+        locking = Operator.of(icon="LOCKED", invoke=Popup.dialog(message="Unlocking never-synced member copies every category from source", suppressible=True))
         return MappingProxyType({
-            **{step: Operator.of(Empty, icon=Some(icon))(BoundBody(self.bound, step)) for step, icon in icons},
-            render_set_convert: converting(BoundBody(self.bound, render_set_convert)),
-            render_set_lock: locking(BoundBody(self.bound, render_set_lock)),
+            **{step: Operator.of(icon=icon)(with_service(self.bound, step)) for step, icon in icons},
+            render_set_convert: converting(with_service(self.bound, render_set_convert)),
+            render_set_lock: locking(with_service(self.bound, render_set_lock)),
         })
 
     @cached_property
-    def syncs(self) -> tuple[Operator[Empty], ...]:
+    def syncs(self) -> tuple[Operator, ...]:
         """One sync command per category, keyed by its category and confirmed with its change counts."""
 
-        def message(category: Category, members: Members, context: bpy.types.Context, _properties: Empty) -> Outcome[tuple[str, ...]]:
-            def counted(rows: tuple[tuple[Changed[Value, RnaPath, RnaPath], ...], ...]) -> tuple[str]:
+        def message(category: Category, call: Call) -> Outcome[str]:
+            def transfers(members: Members) -> Outcome[tuple[tuple[Changed[Value, RnaPath, RnaPath], ...], ...]]:
+                owners = MemberScope(members=members, owner_type=category.root, unlocked=True).owners(call.context)
+                return combined(members.captured(category, call.context), owners).bind(partial(members.transfers, category))
+
+            def counted(rows: tuple[tuple[Changed[Value, RnaPath, RnaPath], ...], ...]) -> str:
                 changed = tuple(filter(bool, rows))
                 settings = sum(map(len, (edit.after for edits in changed for edit in edits)))
-                return (f"Writes {settings} {category.title} settings across {len(changed)} render sets",)
+                return f"Writes {settings} {category.title} settings across {len(changed)} render sets"
 
-            return (
-                combined(members.captured(category, context), MemberScope(members=members, owner_type=category.root, unlocked=True).owners(context))
-                .bind(partial(members.transfers, category))
-                .map(counted)
-            )
+            return self.bound(call.addon).bind(transfers).map(counted)
 
         return tuple(
-            Operator.of(
-                Empty, icon=Some("FILE_REFRESH"), named=Some(f"render_set_sync_{category.key}"), invoke=Some(Popup.dialog()), draw=Some(partial(confirmed, self.bound, partial(message, category), ()))
-            )(BoundBody(self.bound, partial(render_set_sync, category)))
+            Operator.of(icon="FILE_REFRESH", key=f"render_set_sync_{category.key}", invoke=Popup.dialog(message=partial(message, category), fields=()))(
+                with_service(self.bound, partial(render_set_sync, category))
+            )
             for category in self.categories
         )
 
     @property
-    def listed(self) -> tuple[Operator[Empty] | Operator[Converting], ...]:
+    def listed(self) -> tuple[Operator | Operator[Converting], ...]:
         """Commands in menu order."""
         commands = self.commands
         return (commands[render_set_add], commands[render_set_adopt], commands[render_set_restore], *self.syncs, commands[render_set_unsync], commands[render_set_convert])
@@ -162,13 +161,13 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
             *(
                 Section(
                     key=category.key,
-                    header=(Opens(target=PopupTarget(menu_key(category.preset), PopupKind.MENU), keywords={"text": ""}, icon=Some("PRESET")), OperatorButton(target=sync, keywords={"text": ""})),
+                    header=(Opens(target=PopupTarget.menu(menu_key(category.preset)), keywords={"text": ""}, icon=Some("PRESET")), OperatorButton(target=sync, keywords={"text": ""})),
                     rows=(
                         SettingsTable(
                             scope=MemberScope(members=members, owner_type=category.root, unlocked=False),
                             settings=tuple(descriptor.path for descriptor in members.categories[category]),
                             compound=((bpy.types.CurveMapping, lambda layout, owner, key: layout.template_curve_mapping(owner, key)),),
-                            action=Some(lambda identity, setting: SETTING_LOCKS.drawn(setting.path, identity)),
+                            action=Some(lambda addon, setting: SETTING_LOCKS.drawn(setting.path, addon)),
                         ),
                     ),
                 )
@@ -181,8 +180,8 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
         """Render set section: setup presets in its header, then rows over the members the drawing identity binds, the set registering what they read."""
         return Section(
             key=self.key,
-            header=(Opens(target=PopupTarget(menu_key(self.capture.preset), PopupKind.MENU), keywords={"text": ""}, icon=Some("PRESET")),),
-            rows=(Layout(builder=Some(lambda identity: self.controls[identity].map(lambda built: built[1])), prerequisites=(self,)),),
+            header=(Opens(target=PopupTarget.menu(menu_key(self.capture.preset)), keywords={"text": ""}, icon=Some("PRESET")),),
+            rows=(Layout(builder=Some(lambda addon: self.controls[addon].map(lambda built: built[1])), prerequisites=(self,)),),
         )
 
     # --- [REGISTRATION]
@@ -190,20 +189,20 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
     @cached_property
     def controls(self) -> Resource[Outcome[tuple[Members, tuple[RowContent, ...]]]]:
         """Holds the same bound controls during registration and drawing."""
-        return Resource(made=lambda identity: nullcontext(self._resolve(identity).map(lambda members: (members, self.rows(members)))), prerequisites=(self.record, self.scenes, self.layers))
+        return Resource(made=lambda addon: nullcontext(self._resolve(addon).map(lambda members: (members, self.rows(members)))), prerequisites=(self.record, self.scenes, self.layers))
 
     @property
-    def prerequisites(self) -> tuple[Registrable, ...]:
+    def prerequisites(self) -> tuple[Declaration, ...]:
         """Bound controls over the set, scene, and layer stores."""
         return (self.controls,)
 
     @contextmanager
-    def acquisitions(self, identity: Identity) -> Generator[Outcome[Acquisitions]]:
+    def declarations(self, addon: Addon) -> Generator[Outcome[Declarations]]:
         """Holds deferred edit transfer while registered, with the commands, the rows the section draws, and the preset menus over the extension's members."""
         with ExitStack() as stack:
 
-            def acquired(members: Members, rows: tuple[RowContent, ...]) -> Acquisitions:
-                deferred = stack.enter_context(identity.scheduler.deferred(partial(propagated, members)))
+            def acquired(members: Members, rows: tuple[RowContent, ...]) -> Declarations:
+                deferred = stack.enter_context(addon.scheduler.deferred(partial(propagated, members)))
 
                 def edited(scene: bpy.types.Scene, _updates: tuple[bpy.types.DepsgraphUpdate, ...]) -> Outcome[None]:
                     context = bpy.context
@@ -224,15 +223,15 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
                     *self.syncs,
                     Layout(rows=rows),
                     PresetMenu(source=listing),
-                    DepsgraphHandler(handlers=bpy.app.handlers.depsgraph_update_post, body=when_updated((bpy.types.Scene,), edited)),
+                    Handler(bpy.app.handlers.depsgraph_update_post, when_updated((bpy.types.Scene,), edited)),
                     Menu(
                         key=self.key,
                         description="Create, sync, restore, and convert render sets",
                         body=Dropdown(
                             entries=(
                                 *(OperatorButton(target=placed) for placed in self.listed),
-                                Opens(target=PopupTarget(listing.key, PopupKind.MENU)),
-                                *(Opens(target=PopupTarget(menu_key(category.preset), PopupKind.MENU)) for category in self.categories),
+                                Opens(target=PopupTarget.menu(listing.key)),
+                                *(Opens(target=PopupTarget.menu(menu_key(category.preset))) for category in self.categories),
                             )
                         ),
                     ),
@@ -248,7 +247,7 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
                     ),
                 )
 
-            yield self.controls[identity].map(lambda built: acquired(*built))
+            yield self.controls[addon].map(lambda built: acquired(*built))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

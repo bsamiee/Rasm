@@ -11,10 +11,8 @@ from expression import NOTHING, Ok, Option, Some
 from expression.collections import seq
 import numpy
 from numpy.typing import NDArray
-
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.acquisitions import Tier
-from rasm.addons.registration.declarations import Acquisitions
+from rasm.addons.addon import Addon
+from rasm.addons.registration.declarations import Declarations
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.editors.drawing.canvas import Canvas, GPU_OBJECTS
 from rasm.editors.drawing.offscreen import Offscreen
@@ -36,11 +34,11 @@ class PictureRenderStep[S]:
     key: Hashable
     ref: AreaRef
     picture: "Picture[S]" = field(compare=False)
-    identity: Identity = field(compare=False)
+    addon: Addon = field(compare=False)
 
     def advanced(self) -> Outcome[Option[Self]]:
         """Renders off-draw when `PREVIEWS` still misses `(slot, key)`, tagging only the owning region on completion."""
-        previews = PREVIEWS[self.identity]
+        previews = PREVIEWS[self.addon]
         if previews.read(self.slot, self.key).is_some():
             return Ok(NOTHING)
 
@@ -83,11 +81,11 @@ class Picture[S](ConditionalRow, frozen=True, kw_only=True, dict=True):
         seq.iter(tag_one)(tuple(self._owners))
         return Ok(None)
 
-    def acquisitions(self, identity: Identity, /) -> Acquisitions:
+    def declarations(self, addon: Addon, /) -> Declarations:
         """Owns preview collection, draw programs, owner-tracking scope, and refresh sources."""
 
         def refreshed() -> Outcome[None]:
-            return PREVIEWS[identity].dropped(self.slot, notify=self.tag_owners).bind(lambda _: self.tag_owners())
+            return PREVIEWS[addon].dropped(self.slot, notify=self.tag_owners).bind(lambda _: self.tag_owners())
 
         @contextmanager
         def owners_scope() -> Generator[Outcome[None]]:
@@ -96,11 +94,11 @@ class Picture[S](ConditionalRow, frozen=True, kw_only=True, dict=True):
             finally:
                 self._owners.clear()
 
-        return (PREVIEWS, GPU_OBJECTS, (Tier.RESOURCES, owners_scope()), *triggered(identity, self.refreshes, refreshed))
+        return (PREVIEWS, GPU_OBJECTS, owners_scope(), *triggered(addon, self.refreshes, refreshed))
 
-    def drawn(self, identity: Identity, /) -> Outcome[RowDraw]:
+    def drawn(self, addon: Addon, /) -> Outcome[RowDraw]:
         """Returns the draw reading cached `icon_id` from `PREVIEWS` and scheduling missing previews off-draw."""
-        return Ok(partial(self.shown, identity))
+        return Ok(partial(self.shown, addon))
 
     def rendered(self, canvas: Canvas) -> Outcome[Option[NDArray[numpy.float32]]]:
         """Renders the part's current state off-draw at its size in the canvas's metrics and theme, Nothing while the part holds no state."""
@@ -109,10 +107,10 @@ class Picture[S](ConditionalRow, frozen=True, kw_only=True, dict=True):
             lambda found: found.map(lambda state: Offscreen(width=width, height=height).drawn(canvas, partial(self.paint, state)).map(Some)).default_value(Ok(NOTHING))
         )
 
-    def shown(self, identity: Identity, layout: bpy.types.UILayout, _holder: BpyStruct, context: bpy.types.Context) -> None:
+    def shown(self, addon: Addon, layout: bpy.types.UILayout, _holder: BpyStruct, context: bpy.types.Context) -> None:
         """Reads cached `icon_id` from `PREVIEWS` (zero `Offscreen` draws or GPU allocations in `draw()`) and enqueues missing previews on `Scheduler`."""
         metrics = Metrics.read(context)
-        previews = PREVIEWS[identity]
+        previews = PREVIEWS[addon]
         key = (metrics.scale, metrics.pixel_size)
         window, area, region = context.window, context.area, context.region
         owner = AreaRef.of(window, area, region) if window is not None and area is not None and region is not None else NOTHING
@@ -120,7 +118,7 @@ class Picture[S](ConditionalRow, frozen=True, kw_only=True, dict=True):
         cached = previews.read(self.slot, key)
         seq.iter(lambda preview: layout.template_icon(icon_value=preview.icon_id, scale=self.scale))(cached.default_with(lambda: previews.get(self.slot)).to_list())
         if cached.is_none() and not bpy.app.background and isinstance(owner, Some):
-            identity.telemetry.faulted(identity.scheduler.waiting(PictureRenderStep(slot=self.slot, key=key, ref=owner.value, picture=self, identity=identity)))
+            addon.log.faults(addon.scheduler.run(PictureRenderStep(slot=self.slot, key=key, ref=owner.value, picture=self, addon=addon), later=True))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

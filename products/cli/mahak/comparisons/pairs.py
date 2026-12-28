@@ -7,7 +7,6 @@ from itertools import combinations, islice
 
 import msgspec
 import numpy
-
 from rasm.mahak.comparisons.pictures import Codes
 from rasm.mahak.rubric.attributes import TRIALS
 from rasm.mahak.views.frames import differences, Frame
@@ -56,7 +55,7 @@ def trials(matched: Iterable[tuple[Frame, Frame]], draw: numpy.random.Generator,
     visible = tuple(pair for pair in matched if pair[0].channel is None and pair[0].content != pair[1].content)
     crops = tuple(pair for pair in visible if pair[0].crop)
     native = tuple(pair for pair in crops if all((frame.resolution or 0) >= CROP for frame in pair))
-    distinct = {pair[0].identity: pair for pair in {pair[1].identity: pair for pair in native or crops or visible}.values()}
+    distinct = {pair[0].addon: pair for pair in {pair[1].addon: pair for pair in native or crops or visible}.values()}
     shuffled = tuple(tuple(distinct.values())[at] for at in draw.permutation(len(distinct)))
     ranks = tuple(map(max, _repeats(own.sample for own, _ in shuffled), _repeats(other.sample for _, other in shuffled)))
     chosen = tuple(pair for _, pair in sorted(zip(ranks, shuffled, strict=True), key=lambda row: (row[0], row[1][0].view is not None)))[:TRIALS]

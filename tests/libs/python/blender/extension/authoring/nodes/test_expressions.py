@@ -6,14 +6,13 @@ from typing import Annotated
 import bpy
 import msgspec
 import numpy
+from rasm.addons.addon import Addon
 from rasm.nodes.expressions.array_api import EXPRESSIONS
 from rasm.nodes.expressions.choices import equal, menus, switched, where
 from rasm.nodes.expressions.terms import Expr, math, mixed, rgba, vector, xyz
+from rasm.nodes.expressions.textures import MapRange
 from rasm.nodes.geometry.fields import column
 from rasm.nodes.geometry.matrices import cell, composed, inverted, matrix, transform, transformed
-
-from rasm.addons.lifecycle.identity import Identity
-from rasm.nodes.expressions.textures import MapRange
 from rasm.nodes.geometry.sampling import sampled
 from rasm.nodes.graphs.groups import grouped
 from rasm.nodes.interfaces.declarations import record_interface
@@ -57,7 +56,7 @@ def _quadratic(x: Expr, a: float = 2.0, b: float = -3.0, c: float = 1.5) -> Expr
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
-def test_expr_arithmetic_vector_color_and_where_nan_suppression_match_numpy(identity: Identity) -> None:
+def test_expr_arithmetic_vector_color_and_where_nan_suppression_match_numpy(addon: Addon) -> None:
     """Compare arithmetic and branch selection with NumPy, including unselected NaNs."""
     rng = numpy.random.default_rng(7)
     xs = rng.uniform(-3.0, 3.0, size=32).astype(numpy.float32)
@@ -86,7 +85,7 @@ def test_expr_arithmetic_vector_color_and_where_nan_suppression_match_numpy(iden
     col_expr = rgba(x, y, x + y, 0.5)
 
     out_poly, out_vec, out_safe, out_nan, out_off, out_vwhere, out_eq, out_mix, out_sw, out_col = settled(
-        sampled(identity.manifest.id, {"x": xs, "y": ys, "v": vecs, "g": gate_arr, "off": off_values}, poly, vec_out, safe_branch, nan_dropped, off, vec_where, eq_expr, mix_expr, sw_expr, col_expr)
+        sampled(addon.manifest.id, {"x": xs, "y": ys, "v": vecs, "g": gate_arr, "off": off_values}, poly, vec_out, safe_branch, nan_dropped, off, vec_where, eq_expr, mix_expr, sw_expr, col_expr)
     )
 
     numpy.testing.assert_allclose(out_poly, (xs * ys - (xs + 2.0) / ys) + numpy.mod(numpy.abs(xs), 1.5) + xs, rtol=1e-4, atol=1e-5)
@@ -102,7 +101,7 @@ def test_expr_arithmetic_vector_color_and_where_nan_suppression_match_numpy(iden
     numpy.testing.assert_allclose(out_col, numpy.stack([xs, ys, xs + ys, numpy.full_like(xs, 0.5)], axis=-1), rtol=1e-4, atol=1e-5)
 
 
-def test_matrices_expressions_namespace_menus_and_grouped_match_numpy(identity: Identity) -> None:
+def test_matrices_expressions_namespace_menus_and_grouped_match_numpy(addon: Addon) -> None:
     """Compare noncommuting matrices, array functions, and native group outputs."""
     pts = numpy.array([[1.0, 2.0, 3.0], [-2.0, 0.5, 4.0], [0.0, -3.0, 1.5]], dtype=numpy.float32)
     angles = numpy.array([-0.8, 0.0, 0.9], dtype=numpy.float32)
@@ -127,7 +126,7 @@ def test_matrices_expressions_namespace_menus_and_grouped_match_numpy(identity: 
     grp_out = _quadratic(a)
 
     out_xf, out_rt, out_dir, out_composed, offset, *math_values, first, second, out_grp = settled(
-        sampled(identity.manifest.id, {"p": pts, "a": angles}, xf_p, rt_p, dir_p, composition, matrix_offset, *math_terms, *selected, grp_out)
+        sampled(addon.manifest.id, {"p": pts, "a": angles}, xf_p, rt_p, dir_p, composition, matrix_offset, *math_terms, *selected, grp_out)
     )
 
     linear, origin = m_vals[:3, :3], m_vals[:3, 3]
@@ -143,12 +142,12 @@ def test_matrices_expressions_namespace_menus_and_grouped_match_numpy(identity: 
     numpy.testing.assert_allclose(out_grp, 2.0 * angles * angles - 3.0 * angles + 1.5, atol=1e-5)
 
 
-def test_stock_node_links_keep_unlisted_field_values(identity: Identity) -> None:
+def test_stock_node_links_keep_unlisted_field_values(addon: Addon) -> None:
     """Keep the declared values of unlinked stock node inputs."""
     values = numpy.array([-0.5, 0.5, 2.5], dtype=numpy.float32)
     limits = numpy.array([8.0, 6.0, 4.0], dtype=numpy.float32)
     mapped = MapRange(from_max=2.0, to_min=2.0, to_max=column("limits")).node(column("values"))
-    (output,) = settled(sampled(identity.manifest.id, {"values": values, "limits": limits}, mapped))
+    (output,) = settled(sampled(addon.manifest.id, {"values": values, "limits": limits}, mapped))
     numpy.testing.assert_allclose(output, 2.0 + (limits - 2.0) * numpy.clip(values / 2.0, 0.0, 1.0))
 
 

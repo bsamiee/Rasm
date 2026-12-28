@@ -10,10 +10,9 @@ import bpy
 from expression import Ok
 from expression.collections import seq
 import msgspec
-
-from rasm.addons.lifecycle.callbacks import DepsgraphHandler, SceneHandler, Subscription, UnitHandler
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.declarations import Acquisitions, Declaration
+from rasm.addons.addon import Addon
+from rasm.addons.lifecycle.callbacks import Handler, Subscription
+from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.datablocks.evaluation.updates import when_updated
 from rasm.editors.elements.preferences import Preference
 from rasm.records.faults import Outcome
@@ -40,13 +39,13 @@ class PreviewQueue(msgspec.Struct, frozen=True, kw_only=True):
     preference: ClassVar[Preference[PreviewBudget]] = Preference(key="preview_queue", form=PreviewBudget)
 
     @classmethod
-    def arm(cls, identity: Identity, backlog: PendingPreviews) -> None:
+    def arm(cls, addon: Addon, backlog: PendingPreviews) -> None:
         """Starts the timer when a producer needs a read."""
         if not backlog.dirty or (backlog.timer is not None and bpy.app.timers.is_registered(backlog.timer)):
             return
 
         def step() -> float | None:
-            match cls().ticked(identity):
+            match cls().ticked(addon):
                 case None:
                     backlog.timer = None
                     return None
@@ -57,32 +56,32 @@ class PreviewQueue(msgspec.Struct, frozen=True, kw_only=True):
         bpy.app.timers.register(step, first_interval=cls.debounce)
 
     @classmethod
-    def invalidate(cls, identity: Identity, *, scene: bpy.types.Scene | None = None, feed: Feed | None = None) -> None:
+    def invalidate(cls, addon: Addon, *, scene: bpy.types.Scene | None = None, feed: Feed | None = None) -> None:
         """Retires affected feed generations and schedules a fresh demand read."""
         if scene is not None:
-            REVISIONS[identity].advance(scene)
-        backlog = PENDING[identity]
+            REVISIONS[addon].advance(scene)
+        backlog = PENDING[addon]
         backlog.bump_generation(feed)
-        cls.arm(identity, backlog)
+        cls.arm(addon, backlog)
 
     @classmethod
-    def forced(cls, identity: Identity, places: Iterable[Hashable], *, feed: Feed) -> None:
+    def forced(cls, addon: Addon, places: Iterable[Hashable], *, feed: Feed) -> None:
         """Allows failed demands at the given locations to run again."""
-        backlog, dropped = PENDING[identity], frozenset(places)
+        backlog, dropped = PENDING[addon], frozenset(places)
         backlog.failed = {place: key for place, key in backlog.failed.items() if place[0] != feed or place[1] not in dropped}
-        cls.invalidate(identity, feed=feed)
+        cls.invalidate(addon, feed=feed)
 
-    def ticked(self, identity: Identity) -> float | None:
+    def ticked(self, addon: Addon) -> float | None:
         """Refreshes dirty feeds and runs a bounded batch of eligible jobs."""
-        context, backlog, settle = bpy.context, PENDING[identity], identity.telemetry.settled
+        context, backlog, settle = bpy.context, PENDING[addon], addon.log.to_option
         match context.window_manager:
             case bpy.types.WindowManager(is_interface_locked=False) as manager:
                 reads = tuple((feed, (feed, generation)) for feed, generation in backlog.generations.items() if feed in backlog.dirty)
-                refreshed = tuple((feed, token, settle(feed(identity, context)).default_value(())) for feed, token in reads if backlog.is_current(token))
+                refreshed = tuple((feed, token, settle(feed(addon, context)).default_value(())) for feed, token in reads if backlog.is_current(token))
                 backlog.merged(tuple((feed, jobs) for feed, token, jobs in refreshed if backlog.is_current(token)))
                 playing = any(window.screen.is_animation_playing for window in manager.windows)
                 start = perf_counter()
-                budget = settle(self.preference.read(identity))
+                budget = settle(self.preference.read(addon))
 
                 def executed(row: tuple[tuple[Feed, Hashable], PreviewJob] | None) -> None:
                     if row is None:
@@ -109,21 +108,21 @@ class PreviewQueue(msgspec.Struct, frozen=True, kw_only=True):
             case _:
                 return None
 
-    def acquisitions(self, identity: Identity) -> Acquisitions:
+    def declarations(self, addon: Addon) -> Declarations:
         """Subscribes to changes in the native render and file lifecycle."""
 
         def on_scene(scene: bpy.types.Scene, *_updates: object) -> Outcome[None]:
-            if scene.session_uid not in INTERMEDIATES[identity]:
-                self.invalidate(identity, scene=scene)
+            if scene.session_uid not in INTERMEDIATES[addon]:
+                self.invalidate(addon, scene=scene)
             return Ok(None)
 
         def on_global_event() -> Outcome[None]:
-            REVISIONS[identity].advance()
-            self.invalidate(identity)
+            REVISIONS[addon].advance()
+            self.invalidate(addon)
             return Ok(None)
 
         def on_view() -> Outcome[None]:
-            self.invalidate(identity)
+            self.invalidate(addon)
             return Ok(None)
 
         editor = bpy.types.SpaceImageEditor
@@ -132,9 +131,9 @@ class PreviewQueue(msgspec.Struct, frozen=True, kw_only=True):
             REVISIONS,
             INTERMEDIATES,
             self.preference,
-            DepsgraphHandler(handlers=bpy.app.handlers.depsgraph_update_post, body=when_updated((bpy.types.ID,), on_scene)),
+            Handler(bpy.app.handlers.depsgraph_update_post, when_updated((bpy.types.ID,), on_scene)),
             *(
-                SceneHandler(handlers=handlers, body=on_scene)
+                Handler(handlers, on_scene)
                 for handlers in (
                     bpy.app.handlers.render_complete,
                     bpy.app.handlers.render_cancel,
@@ -143,8 +142,8 @@ class PreviewQueue(msgspec.Struct, frozen=True, kw_only=True):
                     bpy.app.handlers.animation_playback_post,
                 )
             ),
-            *(UnitHandler(handlers=handlers, body=on_global_event) for handlers in (bpy.app.handlers.load_post, bpy.app.handlers.undo_post, bpy.app.handlers.redo_post)),
-            *Subscription.on(editor, "image", "render_scene", "render_slot", "render_stage", "render_display_compositor", body=on_view),
+            *(Handler(handlers, on_global_event) for handlers in (bpy.app.handlers.load_post, bpy.app.handlers.undo_post, bpy.app.handlers.redo_post)),
+            Subscription(editor, ("image", "render_scene", "render_slot", "render_stage", "render_display_compositor"), on_view),
         )
 
 
@@ -159,13 +158,13 @@ class PreviewFeed(msgspec.Struct, frozen=True, kw_only=True):
         return (PreviewQueue(),)
 
     @contextmanager
-    def acquisitions(self, identity: Identity) -> Generator[Acquisitions]:
+    def declarations(self, addon: Addon) -> Generator[Declarations]:
         """Registers the producer for the acquired lifetime."""
-        backlog = PENDING[identity]
+        backlog = PENDING[addon]
         with ExitStack() as scope:
             backlog.register_feed(self.feed)
             scope.callback(backlog.unregister_feed, self.feed)
-            PreviewQueue.arm(identity, backlog)
+            PreviewQueue.arm(addon, backlog)
             yield ()
 
 

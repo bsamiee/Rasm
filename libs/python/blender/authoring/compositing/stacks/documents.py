@@ -11,7 +11,6 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
-
 from rasm.compositing.effects.inputs import entry_value
 from rasm.compositing.operations.blending import MODE, OPACITY, photoshop
 from rasm.compositing.stacks.layers import Adjustment, COMPOSITE_PART, LayerStack, StackLayer
@@ -34,7 +33,7 @@ from rasm.render_outputs.paths.images import file_output_path
 
 def document(stacking: LayerStackService, config: PyOpenColorIO.Config, view: DisplayView, scene: bpy.types.Scene, frame: Multilayer, depth: Depth) -> Outcome[Document]:
     """Reads a stack's composited layers and nested groups at the saved frame."""
-    stack_identity = stacking.identity
+    stack_identity = stacking.addon
     number = (
         option
         .of_optional(next(iter(frame.parts.values()), None))

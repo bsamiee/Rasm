@@ -10,8 +10,7 @@ from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
 import numpy
 from numpy.typing import NDArray
-
-from rasm.addons.registration.resources import Resource
+from rasm.addons.lifecycle.resources import Resource
 from rasm.datablocks.errors import BlenderReason
 from rasm.editors.screens.areas import AreaQuery
 from rasm.editors.theme import Checker, Metrics
@@ -129,7 +128,7 @@ def _notify(callback: Callable[[], Outcome[None]] | None, /) -> Outcome[None]:
 
 
 @contextmanager
-def _previews(_identity: object, /) -> Generator[Previews]:
+def _previews(_addon: object, /) -> Generator[Previews]:
     with closing(bpy.utils.previews.new()) as collection:
         yield Previews(collection)
 

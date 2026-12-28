@@ -3,15 +3,14 @@
 from collections.abc import Callable, Mapping
 import datetime
 from functools import partial
+from itertools import starmap
 from pathlib import Path
 import time
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
-
-from rasm.addons.registration.acquisitions import each
-from rasm.records.faults import combined, Fault, Outcome, Reason
+from rasm.records.faults import combined, completed, Fault, Outcome, Reason
 from rasm.render_jobs.queues.inventory import Frames, Job, RenderFrames
 from rasm.render_jobs.workers.batches import Batch, Delivery, receive_batch
 from rasm.render_jobs.workers.commands import RunCommand
@@ -57,7 +56,7 @@ def render_frames(
         started = time.monotonic()
         return (
             dispatcher.render
-            .rendered(dispatcher.identity, scene, request)
+            .rendered(dispatcher.addon, scene, request)
             .filter_with(lambda status: "FINISHED" in status, lambda status: Fault.of(Reason.FAILED, scene, sorted(status), member="animation render"))
             .bind(lambda _: consumed(frames, datetime.timedelta(seconds=time.monotonic() - started)))
         )
@@ -72,7 +71,7 @@ def render_frames(
             deliveries = ((msgspec.structs.replace(call, frame_start=Some(number), frame_end=Some(number)), Frames(start=number, end=number, step=1)) for number in numbers)
 
     placed = dispatcher.routing.pathed.path(scene, today()).bind(lambda path: dispatcher.routing.placed(scene, path.rerooted(base.absolute()))) if base is not None else Ok(None)
-    return placed.bind(lambda _: each(lambda delivery: render(*delivery), deliveries))
+    return placed.bind(lambda _: completed(starmap(render, deliveries)).map(lambda _: None))
 
 
 def render_batch(dispatcher: Dispatcher, batch: Batch, /) -> Outcome[None]:
@@ -97,11 +96,9 @@ def clear_render(dispatcher: Dispatcher, job: Job, scene: bpy.types.Scene, frame
 def replay_source(dispatcher: Dispatcher, batch: Batch, /) -> Outcome[Callable[[bpy.types.Scene, int], Outcome[Mapping[str, tuple[Tile, ...]]]] | None]:
     match batch.producer:
         case None:
-            return Ok(RawStore(job=batch.job, identity=dispatcher.identity).available if batch.job.raw_frames else None)
+            return Ok(RawStore(job=batch.job, addon=dispatcher.addon).available if batch.job.raw_frames else None)
         case producer:
-            return dispatcher.temporal.to_result_with(lambda: Fault.of(Reason.ABSENT, batch.job.file, member="temporal reconstruction")).map(
-                RawStore(job=producer, identity=dispatcher.identity).following
-            )
+            return dispatcher.temporal.to_result_with(lambda: Fault.of(Reason.ABSENT, batch.job.file, member="temporal reconstruction")).map(RawStore(job=producer, addon=dispatcher.addon).following)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -9,12 +9,10 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 import gpu
 import msgspec
-
-from rasm.addons.commands.calls import Call
-from rasm.addons.commands.operators import Empty, Operator
-from rasm.addons.commands.results import Answer, Done
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.declarations import Acquisitions, Declaration
+from rasm.addons.addon import Addon
+from rasm.addons.operators.operator import Call, Operator
+from rasm.addons.operators.results import Finished, OperatorResult
+from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attached, Attachment
 from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.enums import enum_items
@@ -130,9 +128,9 @@ class ImageComparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     key: Identifier
     icon: Icon
-    read: Callable[[Identity, Metrics], Outcome[Option[tuple[gpu.types.GPUTexture, tuple[str, str]]]]]
+    read: Callable[[Addon, Metrics], Outcome[Option[tuple[gpu.types.GPUTexture, tuple[str, str]]]]]
     kinds: tuple[str, ...] = ("RENDER_RESULT",)
-    triggers: Callable[[Identity], tuple[RedrawTrigger, ...] | Outcome[tuple[RedrawTrigger, ...]]] = lambda _identity: ()
+    triggers: Callable[[Addon], tuple[RedrawTrigger, ...] | Outcome[tuple[RedrawTrigger, ...]]] = lambda _addon: ()
 
     @cached_property
     def settings(self) -> Attachment[ComparisonSettings]:
@@ -160,36 +158,36 @@ class ImageComparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     # --- [COMMANDS]
 
-    def _changed[T: bpy.types.PropertyGroup](self, call: Call[T], path: RnaPath, value: Callable[[ComparisonSettings], Value]) -> Outcome[Answer]:
-        return context_member(call.context, bpy.types.Screen).bind(lambda screen: self.settings.read(call.identity, screen)).bind(lambda held: written(held, path, value(held))).map(lambda _: Done())
+    def _changed[T: bpy.types.PropertyGroup](self, call: Call[T], path: RnaPath, value: Callable[[ComparisonSettings], Value]) -> Outcome[OperatorResult]:
+        return context_member(call.context, bpy.types.Screen).bind(lambda screen: self.settings.read(call.addon, screen)).bind(lambda held: written(held, path, value(held))).map(lambda _: Finished())
 
-    def show_compare(self, call: Call[LayoutChoice]) -> Outcome[Answer]:
+    def show_compare(self, call: Call[LayoutChoice]) -> Outcome[OperatorResult]:
         """Show the before frame in a layout, hiding it while it shows in that layout."""
         wanted = call.properties.mode
         return self._changed(call, ("mode",), lambda held: ComparisonLayout.OFF.name if held.mode == wanted else wanted)
 
-    def mirror_split(self, call: Call[Empty]) -> Outcome[Answer]:
+    def mirror_split(self, call: Call) -> Outcome[OperatorResult]:
         """Mirror the wipe across the frame."""
         return self._changed(call, ("split",), lambda held: 1.0 - held.split)
 
-    def swap_sides(self, call: Call[Empty]) -> Outcome[Answer]:
+    def swap_sides(self, call: Call) -> Outcome[OperatorResult]:
         """Draw the before frame on the other side of the split."""
         return self._changed(call, ("swapped",), lambda held: not held.swapped)
 
     @cached_property
     def showing(self) -> Operator[LayoutChoice]:
         """Command turning a layout on or off, keyed `show_<key>`."""
-        return Operator.of(LayoutChoice, condition=Some(self.shown), options=frozenset(), named=Some(f"show_{self.key}"))(self.show_compare)
+        return Operator.of(LayoutChoice, condition=self.shown, options=frozenset(), key=f"show_{self.key}")(self.show_compare)
 
     @cached_property
-    def mirroring(self) -> Operator[Empty]:
+    def mirroring(self) -> Operator:
         """Command mirroring the split, keyed `mirror_<key>`."""
-        return Operator.of(Empty, condition=Some(self.shown), options=frozenset(), icon=Some("MOD_MIRROR"), named=Some(f"mirror_{self.key}"))(self.mirror_split)
+        return Operator.of(condition=self.shown, options=frozenset(), icon="MOD_MIRROR", key=f"mirror_{self.key}")(self.mirror_split)
 
     @cached_property
-    def swapping(self) -> Operator[Empty]:
+    def swapping(self) -> Operator:
         """Command swapping the sides, keyed `swap_<key>`."""
-        return Operator.of(Empty, condition=Some(self.shown), options=frozenset(), icon=Some("ARROW_LEFTRIGHT"), named=Some(f"swap_{self.key}"))(self.swap_sides)
+        return Operator.of(condition=self.shown, options=frozenset(), icon="ARROW_LEFTRIGHT", key=f"swap_{self.key}")(self.swap_sides)
 
     # --- [REGISTRATION]
 
@@ -198,10 +196,10 @@ class ImageComparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Settings the handle, drawing and header read."""
         return (self.settings,)
 
-    def acquisitions(self, identity: Identity) -> Outcome[Acquisitions]:
+    def declarations(self, addon: Addon) -> Outcome[Declarations]:
         """Returns the commands, the split handle and the drawing."""
 
-        def rows(attached: Attached[ComparisonSettings], triggers: tuple[RedrawTrigger, ...]) -> Acquisitions:
+        def rows(attached: Attached[ComparisonSettings], triggers: tuple[RedrawTrigger, ...]) -> Declarations:
             def shown(context: bpy.types.Context) -> Option[ComparisonSettings]:
                 return context_member(context, bpy.types.Screen).to_option().map(attached.struct).filter(lambda held: held.mode != ComparisonLayout.OFF.name)
 
@@ -217,7 +215,7 @@ class ImageComparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             def read(metrics: Metrics) -> Outcome[Option[tuple[ComparisonSettings, tuple[gpu.types.GPUTexture, tuple[str, str]]]]]:
                 match shown(bpy.context):
                     case Some(settings):
-                        return self.read(identity, metrics).map(lambda found: found.map(lambda image: (settings, image)))
+                        return self.read(addon, metrics).map(lambda found: found.map(lambda image: (settings, image)))
                     case _:
                         return Ok(NOTHING)
 
@@ -230,8 +228,8 @@ class ImageComparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 Overlay(area=image_editors(self.shown), read=read, draw=_draw_comparison, triggers=triggers),
             )
 
-        triggers = self.triggers(identity)
-        return combined(self.settings.bound(identity), triggers if isinstance(triggers, Ok | Error) else Ok(triggers)).map(rows)
+        triggers = self.triggers(addon)
+        return combined(self.settings.bound(addon), triggers if isinstance(triggers, Ok | Error) else Ok(triggers)).map(rows)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

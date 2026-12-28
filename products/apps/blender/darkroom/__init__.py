@@ -1,5 +1,6 @@
 """Darkroom extension registration."""
 
+from rasm.addons.lifecycle.telemetry import Telemetry
 from rasm.addons.registration.declarations import Registration
 from rasm.editors.elements.preferences import PreferencesPage
 
@@ -13,7 +14,20 @@ from .review import color_chart, image_editor, metering
 
 _registration = Registration(
     __name__,
-    (PreferencesPage(), *effect_chain.declarations, *export.rows, *queue.rows, *looks.rows, *image_editor.rows, *metering.rows, *color_chart.rows, *views.rows, *interchange.rows, *sidebar.rows),
+    (
+        PreferencesPage(),
+        *effect_chain.declarations,
+        *export.declarations,
+        *queue.declarations,
+        *looks.declarations,
+        *image_editor.declarations,
+        *metering.declarations,
+        *color_chart.declarations,
+        *views.declarations,
+        *interchange.declarations,
+        *sidebar.declarations,
+    ),
+    log=Telemetry,
 )
 register, unregister = _registration.register, _registration.unregister
 

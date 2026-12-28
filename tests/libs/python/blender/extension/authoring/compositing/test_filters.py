@@ -10,8 +10,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import pytest
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.blender_host.pixels import assert_pixels_close
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.records import Mix
@@ -33,7 +32,7 @@ type EvaluateGraph = Callable[[Callable[[GraphInputs], Expr | Outcome[Expr]], ND
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
-def test_sdf_primitives_join_coverage_and_gradients_match_analytic_oracles(identity: Identity) -> None:
+def test_sdf_primitives_join_coverage_and_gradients_match_analytic_oracles(addon: Addon) -> None:
     """Compare signed distances, coverage, gradients, and smooth joins with analytic values."""
     pts = numpy.array([[0.0, 0.0, 0.0], [0.5, 0.0, 0.0], [0.0, 0.5, 0.0], [0.25, 0.25, 0.0], [1.5, 0.0, 0.0], [0.4, 0.2, 0.0], [0.25, 0.7, 0.0]], dtype=numpy.float32)
     p = column("p", bpy.types.NodeSocketVector)
@@ -59,7 +58,7 @@ def test_sdf_primitives_join_coverage_and_gradients_match_analytic_oracles(ident
         ("rectangular", shapes.rectangular(p, xyz(0.5)["X"], xyz(0.5)["X"]), (1,), (1.0,), 1e-5),
     )
     *values, heart_distance, mortar, grid_distance, cells, union, intersection, difference = settled(
-        sampled(identity.manifest.id, {"p": pts}, *(expr for _, expr, _, _, _ in cases), heart.distance, lattice_distance, grid.distance, cell, *joined)
+        sampled(addon.manifest.id, {"p": pts}, *(expr for _, expr, _, _, _ in cases), heart.distance, lattice_distance, grid.distance, cell, *joined)
     )
     for (label, _, indices, expected, atol), value in zip(cases, values, strict=True):
         numpy.testing.assert_allclose(value[list(indices)], expected, atol=atol, err_msg=label)
@@ -86,16 +85,16 @@ def test_sdf_primitives_join_coverage_and_gradients_match_analytic_oracles(ident
         (Border.MIRROR, (0.25, 0.3, 0.75, 0.75), (1.0, 1.0, 1.0, 1.0)),
     ],
 )
-def test_folded_border_coordinates(identity: Identity, border: Border, expected: tuple[float, ...], coverage: tuple[float, ...]) -> None:
+def test_folded_border_coordinates(addon: Addon, border: Border, expected: tuple[float, ...], coverage: tuple[float, ...]) -> None:
     """Check folded coordinates and coverage across four border modes."""
     coords = numpy.array([-0.25, 0.3, 1.25, 2.75], dtype=numpy.float32)
     folded_coord, mask = folded(border, column("u"))
-    out, visible = settled(sampled(identity.manifest.id, {"u": coords}, folded_coord, xyz(mask)["X"]))
+    out, visible = settled(sampled(addon.manifest.id, {"u": coords}, folded_coord, xyz(mask)["X"]))
     numpy.testing.assert_allclose(out, expected, atol=1e-5)
     numpy.testing.assert_allclose(visible, coverage, atol=1e-5)
 
 
-def test_corner_pin_maps_both_directions_and_preserves_coverage(identity: Identity) -> None:
+def test_corner_pin_maps_both_directions_and_preserves_coverage(addon: Addon) -> None:
     """Project points through a known homography in both directions."""
     matrix = numpy.array([[0.72, 0.06, 0.12], [-0.04, 0.7, 0.19], [0.24, -0.15, 1.0]])
 
@@ -114,7 +113,7 @@ def test_corner_pin_maps_both_directions_and_preserves_coverage(identity: Identi
     vector_type = bpy.types.NodeSocketVector
 
     forward, inverse = settled(
-        sampled(identity.manifest.id, {"unit": unit, "warped": mapped}, pinned(column("unit", vector_type), corners, forward=True), pinned(column("warped", vector_type), corners, forward=False))
+        sampled(addon.manifest.id, {"unit": unit, "warped": mapped}, pinned(column("unit", vector_type), corners, forward=True), pinned(column("warped", vector_type), corners, forward=False))
     )
     numpy.testing.assert_allclose(forward, mapped, atol=1e-5)
     numpy.testing.assert_allclose(inverse, unit, atol=1e-5)

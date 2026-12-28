@@ -4,12 +4,10 @@ import sys
 
 import bpy
 from expression import Ok
-
-from rasm.addons.commands.calls import Call
-from rasm.addons.commands.operators import Empty, Operator
-from rasm.addons.commands.placements import Placement
-from rasm.addons.commands.results import Answer, Done
-from rasm.addons.input.keymaps import Button, Chord, Keymap
+from rasm.addons.keymaps import Chord, Keymap, MouseButton
+from rasm.addons.lifecycle.telemetry import Telemetry
+from rasm.addons.operators.operator import Call, Operator
+from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.registration.declarations import Registration
 from rasm.blender_host.plugin import Extension
 from rasm.records.faults import Outcome
@@ -21,17 +19,17 @@ from rasm.testing.outcomes import settled
 def test_viewport_keymap_installs_native_shortcuts_and_releases_them(extension: Extension) -> None:
     """Unregistering the extension must leave the original keymap intact."""
 
-    @Operator.of(Empty)
-    def select_witness(_call: Call[Empty]) -> Outcome[Answer]:
-        return Ok(Done())
+    @Operator.of()
+    def select_witness(_call: Call) -> Outcome[OperatorResult]:
+        return Ok(Finished())
 
-    viewport = Keymap(keymap="3D View", bindings=((Chord(type="K", ctrl=1), Placement(select_witness)), (Chord(type=Button.SELECT), Placement(select_witness))))
+    viewport = Keymap("3D View", ((Chord(type="K", ctrl=1), select_witness), (Chord(type=MouseButton.SELECT), select_witness)))
     manager = bpy.context.window_manager
     assert manager is not None
     assert manager.keyconfigs.addon is not None
-    with Registration(extension.package, (viewport,)).opened() as scope:
-        identity = settled(scope)
-        operator = f"{identity.manifest.id}.{select_witness.key}"
+    with Registration(extension.package, (viewport,), log=Telemetry).opened() as scope:
+        addon = settled(scope)
+        operator = f"{addon.manifest.id}.{select_witness.key}"
         keymap = manager.keyconfigs.addon.keymaps.find("3D View", space_type="VIEW_3D", region_type="WINDOW")
         assert keymap is not None
         assigned = [(item.type, item.value, item.ctrl, item.oskey) for item in keymap.keymap_items if item.idname == operator]

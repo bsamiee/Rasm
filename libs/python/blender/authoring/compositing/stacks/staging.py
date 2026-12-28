@@ -7,7 +7,6 @@ import itertools
 import bpy
 from expression import Error, Ok, Option, option, Some
 import msgspec
-
 from rasm.compositing.effects.camera_inputs import CameraFrame
 from rasm.compositing.effects.entries import added_entry
 from rasm.compositing.effects.inputs import entered, restored
@@ -57,15 +56,15 @@ def preview_stack(
             stacking
             .written(tree, record)
             .bind(lambda _: stacking.graph(target, record, tree, files=False, scope=Some(rollback)))
-            .bind(lambda desired: reconcile_tree(desired, tree, stacking.identity.manifest.id, scope=Some(rollback)))
+            .bind(lambda desired: reconcile_tree(desired, tree, stacking.addon.manifest.id, scope=Some(rollback)))
             .bind(lambda _: added_entry(rollback, target, tree, at=Some(int(lead))))
             .bind(
                 lambda entry: (
                     preset
                     .rebased("")
-                    .map(lambda values: restored(stacking.identity, entry, values))
+                    .map(lambda values: restored(stacking.addon, entry, values))
                     .default_value(Ok(False))
-                    .bind(lambda _: CameraFrame.of(stacking.identity, source).map(frame).bind(lambda values: entered(stacking.identity, entry, values.values)))
+                    .bind(lambda _: CameraFrame.of(stacking.addon, source).map(frame).bind(lambda values: entered(stacking.addon, entry, values.values)))
                 )
             )
             .map(lambda _: None)
@@ -77,7 +76,7 @@ def preview_stack(
         return commit(
             msgspec.structs
             .replace(OWNERSHIP, saved=Persistence.RUNTIME)
-            .acquire(stacking.identity.manifest.id, lambda: new_group(bpy.types.CompositorNodeTree, TITLE), source=Some(target), scope=Some(rollback))
+            .acquire(stacking.addon.manifest.id, lambda: new_group(bpy.types.CompositorNodeTree, TITLE), source=Some(target), scope=Some(rollback))
             .bind(lambda tree: placed(tree, rollback)),
             rollback,
             Some(scope),
@@ -86,10 +85,10 @@ def preview_stack(
 
 def stack_stages(stacking: LayerStackService, tree: bpy.types.NodeTree) -> Outcome[tuple[StageTarget, ...]]:
     """Reads CPU targets in layer and effect execution order, retaining each native group instance path."""
-    groups = {key: node for key, node in owned(tree, stacking.identity.manifest.id).items() if isinstance(node, bpy.types.CompositorNodeGroup)}
+    groups = {key: node for key, node in owned(tree, stacking.addon.manifest.id).items() if isinstance(node, bpy.types.CompositorNodeGroup)}
 
     def targets(layer: StackLayer) -> Outcome[tuple[StageTarget, ...]]:
-        source = option.of_optional(groups.get(layer.node)).bind(lambda node: stacked_by(stacking.identity, node.node_tree).map(lambda inner: (node, inner)))
+        source = option.of_optional(groups.get(layer.node)).bind(lambda node: stacked_by(stacking.addon, node.node_tree).map(lambda inner: (node, inner)))
         nested = source.map(
             lambda held: stack_stages(stacking, held[1]).map(
                 lambda found: tuple[StageTarget, ...](((held[0], *path), row, entry, {(held[0], *owner): keys for owner, keys in gates.items()}) for path, row, entry, gates in found)

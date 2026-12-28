@@ -9,14 +9,13 @@ from expression import NOTHING, Ok, Option, option, Some
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.image_data.color.views import viewed
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.compositing.effects.records import EffectScale
 from rasm.compositing.operations.motion import rate
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.editors.previews import PreviewKey, PREVIEWS
+from rasm.image_data.color.views import viewed
 from rasm.nodes.graphs.topology import Graph
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.geometry.frames import Rectangle
@@ -39,9 +38,9 @@ type RequestedTile = tuple[TileSlot, int, EffectScale, Option[Rectangle], object
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def schedule_tiles(tiles: TileRenderer, identity: Identity, /) -> Outcome[tuple[PreviewJob, ...]]:
+def schedule_tiles(tiles: TileRenderer, addon: Addon, /) -> Outcome[tuple[PreviewJob, ...]]:
     """Returns jobs for current picture and icon requests that miss the preview cache."""
-    sources, previews = tiles.states[identity], PREVIEWS[identity]
+    sources, previews = tiles.states[addon], PREVIEWS[addon]
     live = IdReference.live(sources, bpy.data.scenes)
 
     def orphaned(slot: Hashable) -> bool:
@@ -66,7 +65,7 @@ def schedule_tiles(tiles: TileRenderer, identity: Identity, /) -> Outcome[tuple[
     config = PyOpenColorIO.GetCurrentConfig()
     config_key = config.getCacheID(config.getCurrentContext())
     working_space = bpy.data.colorspace.working_space
-    revisions = REVISIONS[identity]
+    revisions = REVISIONS[addon]
     lighting = PreviewLighting()
 
     @cache
@@ -80,7 +79,7 @@ def schedule_tiles(tiles: TileRenderer, identity: Identity, /) -> Outcome[tuple[
     @cache
     def routes(source: IdReference[bpy.types.Scene]) -> tuple[RoutedEntry, ...]:
         """Reads a live source's candidate routes once per feed."""
-        return tiles.routed(identity, live[source])
+        return tiles.routed(addon, live[source])
 
     @cache
     def input_at(source: IdReference[bpy.types.Scene], side: int, scale: EffectScale, crop: Option[Rectangle]) -> Outcome[Option[Proxy]]:
@@ -111,12 +110,12 @@ def schedule_tiles(tiles: TileRenderer, identity: Identity, /) -> Outcome[tuple[
 
         def run() -> Outcome[None]:
             return input_at(source, side, scale, crop).bind(
-                lambda proxy: tiles.render_plan(identity, plan, side, scene, proxy, lighting, world).bind(lambda read: tiles.displayed(config, view, read)).bind(lambda plane: published(plane, proxy))
+                lambda proxy: tiles.render_plan(addon, plan, side, scene, proxy, lighting, world).bind(lambda read: tiles.displayed(config, view, read)).bind(lambda plane: published(plane, proxy))
             )
 
         match tile_key.bind(lambda key: option.of_optional(state.cache.get(key))), state.requests.held[location][2]:
             case Some(cached), _:
-                identity.telemetry.faulted(tiles.changed.fired(changed=state.requests.published(location, token, cached)))
+                addon.log.faults(tiles.changed.fired(changed=state.requests.published(location, token, cached)))
                 return ()
             case _, _ if rank is PreviewPriority.SHOWN and previews.read(native_slot, shown).is_some():
                 state.requests.published(location, token, shown)
@@ -150,7 +149,7 @@ def schedule_tiles(tiles: TileRenderer, identity: Identity, /) -> Outcome[tuple[
         return content_fingerprint((*entries, *prepared[1])).map(partial(keyed, plans, entries, prepared[0]))
 
     def planned(slot: TileSlot, record: Tiled, side: int, scale: EffectScale, crop: Option[Rectangle], token: object) -> tuple[Outcome[RequestedTile], tuple[PreviewJob, ...]]:
-        result = context(slot[0]).bind(lambda captured_ctx: tiles.planned_tile(identity, live[slot[0]], record, routes(slot[0])).map(lambda plan: (slot, side, scale, crop, token, plan, captured_ctx)))
+        result = context(slot[0]).bind(lambda captured_ctx: tiles.planned_tile(addon, live[slot[0]], record, routes(slot[0])).map(lambda plan: (slot, side, scale, crop, token, plan, captured_ctx)))
         return result, (PreviewJob(place=slot, key=token, rank=slot[1], run=lambda: result.map(lambda _: None)),) if result.is_error() else ()
 
     results = tuple(itertools.starmap(planned, requested))

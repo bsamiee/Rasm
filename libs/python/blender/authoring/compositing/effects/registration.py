@@ -7,10 +7,9 @@ from functools import cached_property
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
 from expression.collections import seq
-
-from rasm.addons.lifecycle.callbacks import DepsgraphHandler, Subscription, UnitHandler
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.declarations import Acquisitions
+from rasm.addons.addon import Addon
+from rasm.addons.lifecycle.callbacks import Handler, Subscription
+from rasm.addons.registration.declarations import Declarations
 from rasm.compositing.color.working_space import WORKING_SPACE
 from rasm.compositing.effects import holds
 from rasm.compositing.effects.camera_inputs import FRAMING
@@ -34,32 +33,32 @@ class SceneEffects(EffectCatalog, frozen=True, kw_only=True):
         return EffectCommands(catalog=self)
 
     @contextmanager
-    def acquisitions(self, identity: Identity) -> Generator[Outcome[Acquisitions]]:
+    def declarations(self, addon: Addon) -> Generator[Outcome[Declarations]]:
         """Yields effects, commands, menus, handlers, and subscriptions."""
 
         def kept(scene: bpy.types.Scene, source: Option[bpy.types.Scene] = NOTHING, groups: frozenset[int] = frozenset()) -> Outcome[bool]:
             def rewritten(held: Owned) -> Outcome[bool]:
-                reading = source.map(lambda evaluated: held.row.named(identity, evaluated, held.entry.name)).default_value(Ok(held.entry))
-                return reading.bind(lambda entry: held.row.structure(identity, entry)).bind(
+                reading = source.map(lambda evaluated: held.row.named(addon, evaluated, held.entry.name)).default_value(Ok(held.entry))
+                return reading.bind(lambda entry: held.row.structure(addon, entry)).bind(
                     lambda record: (
-                        held.row.rebuilt(identity, scene, held.entry, record, source=source)
+                        held.row.rebuilt(addon, scene, held.entry, record, source=source)
                         if source.is_some() or record.record.requested is not None or any(group.session_uid in groups for group in option.of_optional(held.entry.node_group).to_list())
-                        else held.row.refreshed(identity, scene, held.entry)
+                        else held.row.refreshed(addon, scene, held.entry)
                     )
                 )
 
-            return Ok(False) if scene.session_uid in EXECUTING[identity] else accumulated(rewritten(held) for held in self.owned(identity, scene)).map(any)
+            return Ok(False) if scene.session_uid in EXECUTING[addon] else accumulated(rewritten(held) for held in self.owned(addon, scene)).map(any)
 
         def refreshed_scene(scene: bpy.types.Scene, groups: frozenset[int]) -> Outcome[Option[str]]:
             return (
                 Ok(NOTHING)
-                if scene.session_uid in EXECUTING[identity]
-                else self.refreshed(identity, scene).bind(lambda changed: kept(scene, groups=groups).map(lambda wrote: Some("Refresh Effects") if changed | wrote else NOTHING))
+                if scene.session_uid in EXECUTING[addon]
+                else self.refreshed(addon, scene).bind(lambda changed: kept(scene, groups=groups).map(lambda wrote: Some("Refresh Effects") if changed | wrote else NOTHING))
             )
 
         def loaded() -> Outcome[None]:
             return accumulated(
-                self.refreshed(identity, scene).bind(lambda _: kept(scene)).bind(lambda _: accumulated(holds.hold(identity, scene, row.kind, row.holds) for row in self.held(identity, scene)))
+                self.refreshed(addon, scene).bind(lambda _: kept(scene)).bind(lambda _: accumulated(holds.hold(addon, scene, row.kind, row.holds) for row in self.held(addon, scene)))
                 for scene in bpy.data.scenes
             ).map(lambda _: None)
 
@@ -71,7 +70,7 @@ class SceneEffects(EffectCatalog, frozen=True, kw_only=True):
         def resolve(handle: IdReference[bpy.types.Scene], groups: frozenset[int]) -> Outcome[Option[str]]:
             return handle.resolve().bind(lambda scene: refreshed_scene(scene, groups))
 
-        with identity.scheduler.deferred(resolve) as defer:
+        with addon.scheduler.deferred(resolve) as defer:
 
             def groups_using(changed: tuple[bpy.types.ID, ...]) -> frozenset[int]:
                 return frozenset(tree.session_uid for tree in dependent_trees(changed, bpy.types.CompositorNodeTree))
@@ -90,11 +89,11 @@ class SceneEffects(EffectCatalog, frozen=True, kw_only=True):
                 WORKING_SPACE,
                 *self.rows,
                 self.commands,
-                UnitHandler(handlers=bpy.app.handlers.load_post, body=loaded),
-                DepsgraphHandler(handlers=bpy.app.handlers.depsgraph_update_post, body=when_updated((bpy.types.Scene, bpy.types.Action, bpy.types.CompositorNodeTree, bpy.types.Image), edited)),
-                DepsgraphHandler(handlers=bpy.app.handlers.frame_change_post, body=evaluated),
-                *(Subscription(owner=owner, setting=setting, body=lambda: schedule(tuple(bpy.data.scenes))) for owner, setting in reads),
-                *Subscription.on(bpy.types.Image, "alpha_mode", "use_half_precision", body=lambda: schedule(tuple(bpy.data.scenes), groups_using(tuple(bpy.data.images)))),
+                Handler(bpy.app.handlers.load_post, loaded),
+                Handler(bpy.app.handlers.depsgraph_update_post, when_updated((bpy.types.Scene, bpy.types.Action, bpy.types.CompositorNodeTree, bpy.types.Image), edited)),
+                Handler(bpy.app.handlers.frame_change_post, evaluated),
+                *(Subscription(owner, (setting.identifier,), lambda: schedule(tuple(bpy.data.scenes))) for owner, setting in reads),
+                Subscription(bpy.types.Image, ("alpha_mode", "use_half_precision"), lambda: schedule(tuple(bpy.data.scenes), groups_using(tuple(bpy.data.images)))),
             ))
 
 

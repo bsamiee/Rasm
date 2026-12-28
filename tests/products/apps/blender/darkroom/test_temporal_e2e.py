@@ -12,8 +12,7 @@ from expression.extra.result import catch
 import msgspec
 import numpy
 import pytest
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.blender_host.pixels import assert_pixels_close, read_exr
 from rasm.blender_host.plugin import Extension
 from rasm.blender_host.scenes import add_file_output, use_cycles
@@ -41,7 +40,7 @@ class _CaptureRecord(TypedDict):
 @pytest.mark.timeout(180)
 def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_delivers(
     extension: Extension,
-    identity: Identity,
+    addon: Addon,
     camera_scene: bpy.types.Scene,
     motion_scene: tuple[bpy.types.Object, Mapping[int, tuple[int, int, float]]],
     tmp_path: Path,
@@ -72,7 +71,7 @@ def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_d
     prior.parent.mkdir(parents=True)
     prior.write_bytes(b"prior delivery")
 
-    log = identity.telemetry.logs / f"{identity.identifier(command_kind)}.log"
+    log = addon.log.folder / f"{addon.identifier(command_kind)}.log"
     prior_log_size = catch(log.read_bytes, exception=FileNotFoundError)().map(len).default_value(0)
 
     queue, run, host = prepare_queue(source, scope, machine)

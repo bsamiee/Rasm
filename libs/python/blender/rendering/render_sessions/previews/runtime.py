@@ -13,9 +13,8 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.declarations import Acquisitions
+from rasm.addons.addon import Addon
+from rasm.addons.registration.declarations import Declarations
 from rasm.datablocks.errors import BlenderReason, bpy_call
 from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.datablocks.ids.ownership import OwnedIds, Ownership, Persistence
@@ -89,13 +88,13 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
         return combined(captured, previewed).map(effective)
 
     @contextmanager
-    def staged(self, identity: Identity, staging: Staging) -> Generator[Outcome[bpy.types.Scene]]:
+    def staged(self, addon: Addon, staging: Staging) -> Generator[Outcome[bpy.types.Scene]]:
         """Stages a final render at the preview's own raster size."""
         release = ExitStack()
 
         def undone(request: object, step: Callable[[], object]) -> None:
             def restored() -> None:
-                identity.telemetry.faulted(catch(step, exception=RuntimeError)().map_error(partial(Fault.of, BlenderReason.REFUSED, request)))
+                addon.log.faults(catch(step, exception=RuntimeError)().map_error(partial(Fault.of, BlenderReason.REFUSED, request)))
 
             release.callback(restored)
 
@@ -122,7 +121,7 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
                     .map(lambda _: None)
                 )
 
-            return SURFACE_OBJECTS[shape].placed(identity, scene).bind(shown)
+            return SURFACE_OBJECTS[shape].placed(addon, scene).bind(shown)
 
         def aimed(scene: bpy.types.Scene, camera: bpy.types.Object, data: bpy.types.Camera) -> Outcome[None]:
             match staging.viewpoint:
@@ -145,8 +144,8 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
                 case bpy.types.World() as held:
                     world = Ok(held)
                 case graph:
-                    world = self.world.acquire(identity.manifest.id, lambda: bpy_call("Preview World", bpy.data.worlds.new, "Preview World")).bind(
-                        lambda held: tree_of(held).bind(lambda tree: reconcile_tree(graph, tree, identity.manifest.id)).map(lambda _: held)
+                    world = self.world.acquire(addon.manifest.id, lambda: bpy_call("Preview World", bpy.data.worlds.new, "Preview World")).bind(
+                        lambda held: tree_of(held).bind(lambda tree: reconcile_tree(graph, tree, addon.manifest.id)).map(lambda _: held)
                     )
             return world.bind(lambda held: written(scene, ("world",), held)).map(lambda _: None)
 
@@ -168,12 +167,12 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
                 combined(linked, staging.surface.map(lambda shape: surfaced(scene, shape)).default_value(Ok(None)))
                 .bind(lambda *_: written(scene, ("camera",), selected))
                 .bind(lambda _: combined(lit(*light), aimed(scene, camera, lens), environment(scene)).outcome)
-                .bind(lambda _: compose_preview(identity, staging, scene, release, image_owner=self.image, input_key=self.input_group.key))
+                .bind(lambda _: compose_preview(addon, staging, scene, release, image_owner=self.image, input_key=self.input_group.key))
                 .map(lambda _: scene)
             )
 
         def prepared(scene: bpy.types.Scene) -> Outcome[bpy.types.Scene]:
-            release.enter_context(intermediate(identity, scene))
+            release.enter_context(intermediate(addon, scene))
             source = staging.source
             width, height = staging.size
             aspect = staging.rasters.map(lambda pair: float(pair[0].step[0] / pair[0].step[1])).default_value(1.0)
@@ -198,27 +197,27 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
             return (
                 combined(assigned(scene, settings), self.engine(source).bind(lambda snapshot: snapshot.apply(scene).outcome))
                 .map(lambda *_: (staging.time or SceneFrame.of(source)).apply(scene))
-                .bind(lambda _: combined(CAMERA_OBJECT.placed(identity, scene), SUN_OBJECT.placed(identity, scene)).bind(partial(arranged, scene)))
+                .bind(lambda _: combined(CAMERA_OBJECT.placed(addon, scene), SUN_OBJECT.placed(addon, scene)).bind(partial(arranged, scene)))
             )
 
         with release:
-            yield self.scene.acquire(identity.manifest.id, lambda: bpy_call("Preview", bpy.data.scenes.new, "Preview")).bind(prepared)
+            yield self.scene.acquire(addon.manifest.id, lambda: bpy_call("Preview", bpy.data.scenes.new, "Preview")).bind(prepared)
 
     # --- [READBACK]
 
-    def rendered(self, identity: Identity, staging: Staging) -> Outcome[Readback]:
+    def rendered(self, addon: Addon, staging: Staging) -> Outcome[Readback]:
         """Stages the scene, renders it, and reads its compositor output."""
 
         def render(scene: bpy.types.Scene) -> Outcome[object]:
-            return self.render.rendered(identity, scene, RenderCall(rasters=staging.rasters))
+            return self.render.rendered(addon, scene, RenderCall(rasters=staging.rasters))
 
-        value = Some(identity.identifier(self.value)) if staging.value else NOTHING
-        with intermediate(identity, staging.source), self.staged(identity, staging) as staged:
-            return staged.bind(lambda scene: capture(identity, render, scene, size=staging.size, value=value))
+        value = Some(addon.identifier(self.value)) if staging.value else NOTHING
+        with intermediate(addon, staging.source), self.staged(addon, staging) as staged:
+            return staged.bind(lambda scene: capture(addon, render, scene, size=staging.size, value=value))
 
     def sampled(
         self,
-        identity: Identity,
+        addon: Addon,
         scene: bpy.types.Scene,
         entries: tuple[bpy.types.SceneCompositorEffect, ...],
         pixels: NDArray[numpy.float32],
@@ -237,7 +236,7 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
             return (
                 lighting
                 .prepared()
-                .bind(lambda prepared: self.rendered(identity, Staging(source=scene, input=plane, world=prepared[0], sun=lighting.sun, entries=routed, viewpoint=point, time=time)))
+                .bind(lambda prepared: self.rendered(addon, Staging(source=scene, input=plane, world=prepared[0], sun=lighting.sun, entries=routed, viewpoint=point, time=time)))
                 .map(lambda readback: readback.plane[..., :channels])
             )
 
@@ -267,11 +266,11 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
             SUN_OBJECT.data,
         )
 
-    def runtime_blocks(self, identity: Identity, /) -> tuple[bpy.types.ID, ...]:
+    def runtime_blocks(self, addon: Addon, /) -> tuple[bpy.types.ID, ...]:
         """Returns the service's runtime data held by this registration."""
-        return tuple(block for owner in self.ownerships for block, _ in owner.blocks(identity.manifest.id) if block.is_runtime_data)
+        return tuple(block for owner in self.ownerships for block, _ in owner.blocks(addon.manifest.id) if block.is_runtime_data)
 
-    def acquisitions(self, _identity: Identity) -> Acquisitions:
+    def declarations(self, _addon: Addon) -> Declarations:
         """Registers staging and capture ownership with render tracking."""
         return (*self.render.prerequisites, *self.ownerships)
 

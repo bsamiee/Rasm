@@ -9,8 +9,7 @@ from typing import final
 import bpy
 from expression import Error, Ok, Option, option, Some
 import msgspec
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.compositing.effects.entries import Enabled, keeping_active, relocated
 from rasm.compositing.effects.holds import hold
 from rasm.compositing.effects.inputs import captured, rebased, regrouped, restored
@@ -56,17 +55,17 @@ class Valued[T](msgspec.Struct, frozen=True, omit_defaults=True, rename={"_struc
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def recorded(rows: SceneEffects, identity: Identity, scene: bpy.types.Scene) -> Outcome[dict[Name, Valued[Entry]]]:
+def recorded(rows: SceneEffects, addon: Addon, scene: bpy.types.Scene) -> Outcome[dict[Name, Valued[Entry]]]:
     """Reads owned entry records, input values, and enables by name in stack order."""
     return accumulated(
-        combined(held.row.read(identity, held.entry), captured(identity, held.entry)).map(
+        combined(held.row.read(addon, held.entry), captured(addon, held.entry)).map(
             lambda structure, values: (held.entry.name, Valued(structure, values=values, enables=frozenset(enabled for enabled in Enabled if enabled.descriptor.read(held.entry) is True)))
         )
-        for held in rows.owned(identity, scene)
+        for held in rows.owned(addon, scene)
     ).map(dict[Name, Valued[Entry]])
 
 
-def applied(rows: SceneEffects, identity: Identity, scene: bpy.types.Scene, recipe: Mapping[Name, Valued[Entry]], *, locks: Mapping[Name, frozenset[RnaPath]] = MappingProxyType({})) -> Outcome[None]:
+def applied(rows: SceneEffects, addon: Addon, scene: bpy.types.Scene, recipe: Mapping[Name, Valued[Entry]], *, locks: Mapping[Name, frozenset[RnaPath]] = MappingProxyType({})) -> Outcome[None]:
     """Applies sparse named records, keeping locked, unlisted, and user entries, the active entry kept active."""
 
     def merged(current: Mapping[Name, Valued[Entry]]) -> Outcome[None]:
@@ -89,27 +88,27 @@ def applied(rows: SceneEffects, identity: Identity, scene: bpy.types.Scene, reci
             def revised(name: Name, val: Valued[Entry], row: CompositorEffect) -> Outcome[bpy.types.SceneCompositorEffect]:
                 entry = native.get(name)
                 if entry is None:
-                    return row.appended(identity, scene, val.structure, name=Some(name), scope=scope)
-                rollback.callback(lambda: identity.telemetry.faulted(Enabled.applied(entry, current[name].enables)))
-                return row.write(identity, scene, entry, val.structure, scope=scope).map(lambda _: entry)
+                    return row.appended(addon, scene, val.structure, name=Some(name), scope=scope)
+                rollback.callback(lambda: addon.log.faults(Enabled.applied(entry, current[name].enables)))
+                return row.write(addon, scene, entry, val.structure, scope=scope).map(lambda _: entry)
 
             def written_entry(name: Name, val: Valued[Entry], row: CompositorEffect) -> Outcome[bpy.types.SceneCompositorEffect]:
                 return revised(name, val, row).bind(
-                    lambda entry: combined(val.captured.map(partial(restored, identity, entry)).default_value(Ok(False)), Enabled.applied(entry, val.enables)).map(lambda *_: entry)
+                    lambda entry: combined(val.captured.map(partial(restored, addon, entry)).default_value(Ok(False)), Enabled.applied(entry, val.enables)).map(lambda *_: entry)
                 )
 
             def arranged(placed: tuple[bpy.types.SceneCompositorEffect, ...]) -> Outcome[None]:
                 selected = map((native | dict(zip(requested, placed, strict=True))).__getitem__, desired)
                 target = tuple(next(selected) if name in current else entry for name, entry in native.items()) + tuple(selected)
                 kept = frozenset(native[name] for name in current).union(placed)
-                rollback.callback(lambda: identity.telemetry.faulted(accumulated(relocated(scene, entry, index) for index, entry in enumerate(native.values()))))
+                rollback.callback(lambda: addon.log.faults(accumulated(relocated(scene, entry, index) for index, entry in enumerate(native.values()))))
                 return accumulated(relocated(scene, entry, index) for index, entry in enumerate(target) if entry in kept).map(lambda _: None)
 
             def write(_: tuple[None, ...], offered: tuple[CompositorEffect, ...], restores: tuple[CompositorEffect, ...]) -> Outcome[None]:
                 return (
                     accumulated(written_entry(name, val, row) for (name, val), row in zip(requested.items(), offered, strict=True))
-                    .bind(lambda placed: accumulated(rows.release(identity, scene, row, scope=scope) for row in restores).map(lambda _: placed))
-                    .bind(lambda placed: accumulated(hold(identity, scene, row.kind, row.holds, scope=scope) for row in offered).map(lambda _: placed))
+                    .bind(lambda placed: accumulated(rows.release(addon, scene, row, scope=scope) for row in restores).map(lambda _: placed))
+                    .bind(lambda placed: accumulated(hold(addon, scene, row.kind, row.holds, scope=scope) for row in offered).map(lambda _: placed))
                     .bind(arranged)
                 )
 
@@ -119,7 +118,7 @@ def applied(rows: SceneEffects, identity: Identity, scene: bpy.types.Scene, reci
                 else commit(combined(names, accumulated(rows.offering(type(val.structure.record)) for val in requested.values()), accumulated(map(rows.offering, retired))).bind(write), rollback)
             )
 
-    return recorded(rows, identity, scene).bind(merged)
+    return recorded(rows, addon, scene).bind(merged)
 
 
 def projected(current: Mapping[Name, Valued[Entry]], recipe: Mapping[Name, Valued[Entry]], *, locks: Mapping[Name, frozenset[RnaPath]] = MappingProxyType({})) -> dict[Name, Valued[Entry]]:

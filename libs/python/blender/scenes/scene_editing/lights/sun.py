@@ -14,14 +14,12 @@ from expression.collections import seq
 import msgspec
 import numpy
 from numpy.typing import NDArray
-
-from rasm.addons.commands.calls import Call
-from rasm.addons.commands.operators import Empty, Operator
-from rasm.addons.commands.results import Answer, Done, Unchanged
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.declarations import Acquisitions
-from rasm.addons.registration.forms import reconciling
+from rasm.addons.addon import Addon
+from rasm.addons.operators.operator import Call, Operator
+from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
+from rasm.addons.registration.declarations import Declarations
 from rasm.addons.settings.attachments import Attached, Attachment
+from rasm.addons.settings.forms import reconciling
 from rasm.datablocks.animation import curves
 from rasm.datablocks.animation.curves import Animation, Keyframes
 from rasm.datablocks.ids.blocks import remove_ids
@@ -77,7 +75,7 @@ class SolarCaption(ConditionalRow, frozen=True, kw_only=True):
         moment = Study(start=start, frames=1, step=datetime.timedelta(0))
         return combined(SolarDay.of(site, start.date()), moment.positions(site, refraction=refraction)).map(text)
 
-    def drawn(self, identity: Identity) -> Outcome[RowDraw]:
+    def drawn(self, addon: Addon) -> Outcome[RowDraw]:
         """Binds the scene's solar caption to its registered attachment."""
 
         def shown(attached: Attached[SunSetup], layout: bpy.types.UILayout, _holder: RnaOwner, context: bpy.types.Context) -> None:
@@ -85,22 +83,22 @@ class SolarCaption(ConditionalRow, frozen=True, kw_only=True):
                 setup = attached.struct(scene)
                 return sited(setup).bind(lambda held: self.lines(held[0], held[1].start, refraction=setup.refraction))
 
-            seq.iter(lambda text: layout.label(text=text))(context_member(context, bpy.types.Scene).to_option().bind(identity.telemetry.reported(lines)).default_value(()))
+            seq.iter(lambda text: layout.label(text=text))(context_member(context, bpy.types.Scene).to_option().bind(addon.log.logging_faults(lines)).default_value(()))
 
-        return SceneSun.attachment.bound(identity).map(lambda attached: self.conditioned(partial(shown, attached)))
+        return SceneSun.attachment.bound(addon).map(lambda attached: self.conditioned(partial(shown, attached)))
 
 
 class SceneSun(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Register a scene's solar study, sun, path geometry and environment controls."""
 
-    retention: Option[Callable[[Identity], Outcome[Retention]]] = NOTHING
+    retention: Option[Callable[[Addon], Outcome[Retention]]] = NOTHING
 
     @staticmethod
-    def resited(scene: IdReference[bpy.types.Scene], identity: Identity) -> Outcome[Option[str]]:
+    def resited(scene: IdReference[bpy.types.Scene], addon: Addon) -> Outcome[Option[str]]:
         """Update the sun after a change to its site or study period."""
-        return scene.resolve().bind(lambda held: sun_placed(held, identity)).map(lambda _: Some("Update Sun"))
+        return scene.resolve().bind(lambda held: sun_placed(held, addon)).map(lambda _: Some("Update Sun"))
 
-    attachment: ClassVar[Attachment[SunSetup]] = Attachment(key="sun", form=SunSetup, owner=bpy.types.Scene, changed=Some(partial(reconciling, bpy.types.Scene, resited)))
+    attachment: ClassVar[Attachment[SunSetup]] = Attachment(key="sun", form=SunSetup, owner=bpy.types.Scene, update=reconciling(bpy.types.Scene, resited))
     sun: ClassVar[Ownership[bpy.types.Object]] = Ownership(kind=bpy.types.Object, key="sun", persistence=Persistence.USED)
     sky_band: ClassVar[Ownership[bpy.types.Object]] = Ownership(kind=bpy.types.Object, key="sun_sky_band", persistence=Persistence.USED)
     analemmas: ClassVar[Ownership[bpy.types.Object]] = Ownership(kind=bpy.types.Object, key="sun_analemmas", persistence=Persistence.USED)
@@ -113,11 +111,11 @@ class SceneSun(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """World controls which synchronize the scene's placed Sun after an edit."""
         return WorldEnvironment(retention=self.retention, synchronize=Some(synchronize_sun))
 
-    def acquisitions(self, identity: Identity) -> Acquisitions:
+    def declarations(self, addon: Addon) -> Declarations:
         """Returns attachments, ownerships, explicit operators, and section without Undo-bypassing msgbus subscriptions."""
         return (
             SceneSun.attachment,
-            *self.environment.acquisitions(identity),
+            *self.environment.declarations(addon),
             SceneSun.sun,
             SceneSun.sky_band,
             SceneSun.analemmas,
@@ -145,7 +143,7 @@ class SceneSun(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 # --- [PLACEMENT]
 
 
-def sun_placed(scene: bpy.types.Scene, identity: Identity, *, paths: bool = True) -> Outcome[bpy.types.Object]:
+def sun_placed(scene: bpy.types.Scene, addon: Addon, *, paths: bool = True) -> Outcome[bpy.types.Object]:
     """Animate the scene sun and any linked environment nodes over the study period."""
     name = f"{scene.name} Sun"
 
@@ -179,40 +177,40 @@ def sun_placed(scene: bpy.types.Scene, identity: Identity, *, paths: bool = True
                 .map(lambda _: sun)
             )
 
-        return combined(
-            accumulated(following_atmosphere(world, identity) for world in effective_worlds(scene)), accumulated(solar_channels(identity, tree) for tree in editable_world_trees(scene))
-        ).bind(applied)
+        return combined(accumulated(following_atmosphere(world, addon) for world in effective_worlds(scene)), accumulated(solar_channels(addon, tree) for tree in editable_world_trees(scene))).bind(
+            applied
+        )
 
     def placed(setup: SunSetup) -> Outcome[bpy.types.Object]:
         def deploy(site: Site, timing: Study, position: SunPosition) -> Outcome[bpy.types.Object]:
             return (
-                owned_object((SceneSun.sun, SceneSun.light), name, partial(bpy.data.lights.new, name, "SUN"), scene.collection, identity.manifest.id, of=Some(scene), scope=Some(rollback))
+                owned_object((SceneSun.sun, SceneSun.light), name, partial(bpy.data.lights.new, name, "SUN"), scene.collection, addon.manifest.id, of=Some(scene), scope=Some(rollback))
                 .bind(partial(keyed, setup, timing, position))
-                .bind(lambda sun: place_paths(scene, setup, site, timing.start.year, identity, rollback).map(lambda _: sun) if paths else Ok(sun))
+                .bind(lambda sun: place_paths(scene, setup, site, timing.start.year, addon, rollback).map(lambda _: sun) if paths else Ok(sun))
             )
 
         return sited(setup).bind(lambda pair: pair[1].positions(pair[0], refraction=setup.refraction).bind(partial(deploy, *pair)))
 
     with ExitStack() as rollback:
-        return commit(SceneSun.attachment.read(identity, scene).bind(placed), rollback)
+        return commit(SceneSun.attachment.read(addon, scene).bind(placed), rollback)
 
 
-def synchronize_sun(scene: bpy.types.Scene, identity: Identity, /) -> Outcome[None]:
+def synchronize_sun(scene: bpy.types.Scene, addon: Addon, /) -> Outcome[None]:
     """Updates an existing Sun and its environment bindings after a World edit."""
-    return sun_placed(scene, identity, paths=False).map(lambda _: None) if SceneSun.sun.blocks(identity.manifest.id, source=scene) else Ok(None)
+    return sun_placed(scene, addon, paths=False).map(lambda _: None) if SceneSun.sun.blocks(addon.manifest.id, source=scene) else Ok(None)
 
 
 # --- [PATHS]
 
 
-def place_paths(scene: bpy.types.Scene, setup: SunSetup, site: Site, year: int, identity: Identity, rollback: ExitStack, /) -> Outcome[int]:
+def place_paths(scene: bpy.types.Scene, setup: SunSetup, site: Site, year: int, addon: Addon, rollback: ExitStack, /) -> Outcome[int]:
     traced = cache(partial(SunPaths.of, site, year))
     camera = Snapshot.of(bpy.types.Object, CAMERA_ALONE)
     band, loops = setup.use_paths and setup.sky_band, setup.use_paths and setup.analemmas
     sky_band, analemmas = f"{scene.name} Sun Sky Band", f"{scene.name} Sun Analemmas"
 
     def built[D: bpy.types.ID](rows: tuple[Ownership[bpy.types.Object], Ownership[D]], name: str, data: Callable[[], D], filled: Callable[[D], Outcome[None]]) -> Outcome[None]:
-        return owned_object(rows, name, data, scene.collection, identity.manifest.id, of=Some(scene), scope=Some(rollback)).bind(
+        return owned_object(rows, name, data, scene.collection, addon.manifest.id, of=Some(scene), scope=Some(rollback)).bind(
             lambda pair: filled(pair[1]).bind(lambda _: camera.apply(pair[0]).outcome)
         )
 
@@ -230,7 +228,7 @@ def place_paths(scene: bpy.types.Scene, setup: SunSetup, site: Site, year: int, 
         built((SceneSun.analemmas, SceneSun.curve), analemmas, partial(bpy.data.curves.new, analemmas, "CURVE"), loop_curve) if loops else Ok(None),
     ).bind(
         lambda *_: removed_sun_blocks(
-            tuple(item for row, shown in ((SceneSun.sky_band, band), (SceneSun.analemmas, loops)) if not shown for item, _ in row.blocks(identity.manifest.id, source=scene)), identity
+            tuple(item for row, shown in ((SceneSun.sky_band, band), (SceneSun.analemmas, loops)) if not shown for item, _ in row.blocks(addon.manifest.id, source=scene)), addon
         )
     )
 
@@ -264,40 +262,40 @@ def write_splines(curve: bpy.types.Curve, bevel: float, loops: tuple[tuple[NDArr
     return Snapshot.of(bpy.types.Curve, {("dimensions",): "3D", ("bevel_depth",): bevel}).apply(curve).outcome
 
 
-def removed_sun_blocks(blocks: tuple[bpy.types.Object, ...], identity: Identity) -> Outcome[int]:
+def removed_sun_blocks(blocks: tuple[bpy.types.Object, ...], addon: Addon) -> Outcome[int]:
     """Removes sun objects and unused sun data, returning removed count."""
-    return remove_ids(blocks).bind(lambda count: accumulated(row.purge(identity.manifest.id) for row in (SceneSun.light, SceneSun.mesh, SceneSun.curve)).map(lambda counts: count + sum(counts)))
+    return remove_ids(blocks).bind(lambda count: accumulated(row.purge(addon.manifest.id) for row in (SceneSun.light, SceneSun.mesh, SceneSun.curve)).map(lambda counts: count + sum(counts)))
 
 
 # --- [COMMANDS]
 
 
-@Operator.of(Empty)
-def sun_place(call: Call[Empty]) -> Outcome[Done]:
+@Operator.of()
+def sun_place(call: Call) -> Outcome[Finished]:
     """Places and keys the scene sun with following world nodes."""
-    return context_member(call.context, bpy.types.Scene).bind(lambda scene: sun_placed(scene, call.identity)).map(lambda _: Done())
+    return context_member(call.context, bpy.types.Scene).bind(lambda scene: sun_placed(scene, call.addon)).map(lambda _: Finished())
 
 
-@Operator.of(Empty)
-def sun_sync(call: Call[Empty]) -> Outcome[Answer]:
+@Operator.of()
+def sun_sync(call: Call) -> Outcome[OperatorResult]:
     """Synchronizes an existing scene sun and its following world nodes with current scene world and frame start inside Undo."""
     return context_member(call.context, bpy.types.Scene).bind(
         lambda scene: (
-            sun_placed(scene, call.identity).map(lambda _: Done()) if SceneSun.sun.blocks(call.identity.manifest.id, source=scene) else Ok(Unchanged(reason=f"{scene.name} holds no placed sun"))
+            sun_placed(scene, call.addon).map(lambda _: Finished()) if SceneSun.sun.blocks(call.addon.manifest.id, source=scene) else Ok(Cancelled(reason=f"{scene.name} holds no placed sun"))
         )
     )
 
 
-@Operator.of(Empty)
-def sun_remove(call: Call[Empty]) -> Outcome[Answer]:
+@Operator.of()
+def sun_remove(call: Call) -> Outcome[OperatorResult]:
     """Removes the scene sun, its paths, and its keys."""
     return context_member(call.context, bpy.types.Scene).bind(
         lambda scene: (
-            accumulated(followers(tree, call.identity).bind(lambda nodes: clear_solar_keys(tree, (node for node, _ in nodes))) for tree in editable_world_trees(scene))
-            .bind(lambda _: removed_sun_blocks(blocks, call.identity))
-            .map(lambda count: Done(notes=(("INFO", f"Removed {count} sun objects"),)))
-            if (blocks := tuple(item for row in (SceneSun.sun, SceneSun.sky_band, SceneSun.analemmas) for item, _ in row.blocks(call.identity.manifest.id, source=scene)))
-            else Ok(Unchanged(reason=f"{scene.name} holds no sun"))
+            accumulated(followers(tree, call.addon).bind(lambda nodes: clear_solar_keys(tree, (node for node, _ in nodes))) for tree in editable_world_trees(scene))
+            .bind(lambda _: removed_sun_blocks(blocks, call.addon))
+            .map(lambda count: Finished(reports=(("INFO", f"Removed {count} sun objects"),)))
+            if (blocks := tuple(item for row in (SceneSun.sun, SceneSun.sky_band, SceneSun.analemmas) for item, _ in row.blocks(call.addon.manifest.id, source=scene)))
+            else Ok(Cancelled(reason=f"{scene.name} holds no sun"))
         )
     )
 

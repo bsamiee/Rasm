@@ -8,13 +8,11 @@ from typing import Annotated, ClassVar, Final
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
 import msgspec
-
-from rasm.addons.commands.calls import Call
-from rasm.addons.commands.operators import Operator
-from rasm.addons.commands.placements import Placement
-from rasm.addons.commands.results import Answer, Done, Unchanged
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.declarations import Acquisitions
+from rasm.addons.addon import Addon
+from rasm.addons.operators.calls import OperatorCall
+from rasm.addons.operators.operator import Call, Operator
+from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
+from rasm.addons.registration.declarations import Declarations
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
@@ -54,11 +52,11 @@ class LightLinks(msgspec.Struct, frozen=True, kw_only=True):
         link: Ownership(kind=bpy.types.Collection, key=link.prop.identifier, persistence=Persistence.USED) for link in LINKERS
     })
 
-    def acquisitions(self, _identity: Identity) -> Acquisitions:
+    def declarations(self, _addon: Addon) -> Declarations:
         """Returns set ownerships and the unlink operator."""
         return *self.sets.values(), light_linking_unlink
 
-    def drawn(self, identity: Identity, /) -> Outcome[RowDraw]:
+    def drawn(self, addon: Addon, /) -> Outcome[RowDraw]:
         """Returns each set's native 5.4 linking collection widget inside a shared row with its stock link and unlink buttons."""
 
         def reach(context: bpy.types.Context) -> Option[bpy.types.ObjectLightLinking]:
@@ -69,14 +67,14 @@ class LightLinks(msgspec.Struct, frozen=True, kw_only=True):
                 LightLinking(
                     target=Member(root=bpy.types.ObjectLightLinking, path=link.path, reach=Some(reach)),
                     controls=(
-                        OperatorButton(target=Placement(LINKERS[link], {LINK_STATE.prop.identifier: LINK_STATE.prop.default}), keywords={"icon": "ADD", "text": ""}),
-                        OperatorButton(target=Placement(bpy.ops.object.light_linking_unlink_from_collection), keywords={"icon": "REMOVE", "text": ""}),
-                        OperatorButton(target=Placement(light_linking_unlink, {"collection": link.prop.identifier})),
+                        OperatorButton(target=OperatorCall(LINKERS[link], {LINK_STATE.prop.identifier: LINK_STATE.prop.default}), keywords={"icon": "ADD", "text": ""}),
+                        OperatorButton(target=OperatorCall(bpy.ops.object.light_linking_unlink_from_collection), keywords={"icon": "REMOVE", "text": ""}),
+                        OperatorButton(target=OperatorCall(light_linking_unlink, {"collection": link.prop.identifier})),
                     ),
                 )
                 for link in self.sets
             ),
-            identity,
+            addon,
         )
 
 
@@ -88,7 +86,7 @@ def linked(
     link: Descriptor,
     members: tuple[bpy.types.Object | bpy.types.Collection, ...] | Mapping[bpy.types.Object | bpy.types.Collection, str],
     owner: bpy.types.Object,
-    identity: Identity,
+    addon: Addon,
     /,
     *,
     state: str = LINK_STATE.prop.default,
@@ -101,7 +99,7 @@ def linked(
     wanted = dict(members) if isinstance(members, Mapping) else dict.fromkeys(members, state)
 
     def configured(collection: bpy.types.Collection) -> Outcome[bpy.types.Collection]:
-        replace_owned = replace and ownership.tag(identity.manifest.id, collection).filter(lambda mark: mark.source == origin).is_some()
+        replace_owned = replace and ownership.tag(addon.manifest.id, collection).filter(lambda mark: mark.source == origin).is_some()
         stale = tuple(item for item in collection_entries(collection) if item not in wanted) if replace_owned else ()
 
         def set_states(_: tuple[bpy.types.Object | bpy.types.Collection, ...]) -> Outcome[tuple[None, ...]]:
@@ -120,23 +118,23 @@ def linked(
         collection = (
             struct_at(slot, link.path, bpy.types.Collection)
             .map(Ok)
-            .default_with(lambda: ownership.acquire(identity.manifest.id, lambda: created(NOTHING, f"{owner.name} {link.prop.name}"), source=origin, scope=Some(rollback)))
+            .default_with(lambda: ownership.acquire(addon.manifest.id, lambda: created(NOTHING, f"{owner.name} {link.prop.name}"), source=origin, scope=Some(rollback)))
         )
         return commit(collection.bind(configured), rollback, scope)
 
 
 @Operator.of(Unlinking)
-def light_linking_unlink(call: Call[Unlinking]) -> Outcome[Answer]:
+def light_linking_unlink(call: Call[Unlinking]) -> Outcome[OperatorResult]:
     """Unlinks selected objects other than the active emitter from its light or shadow linking set."""
 
-    def unlinked(layer: bpy.types.ViewLayer, emitter: bpy.types.Object) -> Outcome[Answer]:
+    def unlinked(layer: bpy.types.ViewLayer, emitter: bpy.types.Object) -> Outcome[OperatorResult]:
         link = next(link for link in LINKERS if link.prop.identifier == call.properties.collection)
         return (
             struct_at(emitter.light_linking, link.path, bpy.types.Collection)
-            .map(lambda collection: relinked(collection, selected, linked=False).map(lambda changes: Done() if changes else Unchanged(reason=f"No selected object is in {collection.name}")))
-            .default_value(Ok(Unchanged(reason=f"{emitter.name} holds no {link.prop.name}")))
+            .map(lambda collection: relinked(collection, selected, linked=False).map(lambda changes: Finished() if changes else Cancelled(reason=f"No selected object is in {collection.name}")))
+            .default_value(Ok(Cancelled(reason=f"{emitter.name} holds no {link.prop.name}")))
             if (selected := tuple(item for item in layer.objects.selected if item != emitter))
-            else Ok(Unchanged(reason="No object besides emitter is selected"))
+            else Ok(Cancelled(reason="No object besides emitter is selected"))
         )
 
     return context_member(call.context, bpy.types.ViewLayer).bind(lambda layer: active_object(layer).bind(lambda emitter: unlinked(layer, emitter)))

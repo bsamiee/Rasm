@@ -5,8 +5,7 @@ from functools import cache
 
 import bpy
 from expression import Ok
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.compositing.render_layers.nodes import output_ports, OutputPorts, render_layers
 from rasm.compositing.render_layers.recombination import Recombined
 from rasm.compositing.stacks.layers import Adjustment, LayerStack, NodeSource, RenderPass, StackLayer
@@ -20,9 +19,9 @@ from rasm.records.transactions import remove_on_exit
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def sources(identity: Identity, scene: bpy.types.Scene, record: LayerStack, tree: bpy.types.NodeTree) -> Outcome[dict[Identifier, OutputPorts]]:
+def sources(addon: Addon, scene: bpy.types.Scene, record: LayerStack, tree: bpy.types.NodeTree) -> Outcome[dict[Identifier, OutputPorts]]:
     """Reads matching Render Layers and owned node outputs before planning a stack."""
-    live = owned(tree, identity.manifest.id)
+    live = owned(tree, addon.manifest.id)
     requested = (source.layer for layer in record.layers if isinstance((source := layer.source), RenderPass | Recombined))
 
     def observed(passes: dict[str, OutputPorts]) -> Outcome[dict[Identifier, OutputPorts]]:

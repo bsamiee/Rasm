@@ -6,8 +6,7 @@ from contextlib import ExitStack
 import bpy
 from expression import NOTHING, Ok, Option, Some
 import msgspec
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.snapshots.records import Snapshot
@@ -36,13 +35,13 @@ class Holds(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def holding(identity: Identity, scene: bpy.types.Scene) -> Outcome[tuple[RecordProperty[dict[Identifier, Held]], Option[dict[Identifier, Held]]]]:
+def holding(addon: Addon, scene: bpy.types.Scene) -> Outcome[tuple[RecordProperty[dict[Identifier, Held]], Option[dict[Identifier, Held]]]]:
     """Scene hold receipts, including prior-only receipts saved by earlier versions."""
-    store = RecordProperty.of(identity.manifest.id, "held", msgspec.msgpack.Decoder(dict[Identifier, Held]))
+    store = RecordProperty.of(addon.manifest.id, "held", msgspec.msgpack.Decoder(dict[Identifier, Held]))
     return store.read(scene).map(lambda values: (store, values))
 
 
-def hold(identity: Identity, scene: bpy.types.Scene, key: Identifier, holds: Holds, *, scope: Option[ExitStack] = NOTHING) -> Outcome[None]:
+def hold(addon: Addon, scene: bpy.types.Scene, key: Identifier, holds: Holds, *, scope: Option[ExitStack] = NOTHING) -> Outcome[None]:
     """Installs scene and camera requirements with reversible writes under the caller's placement scope."""
 
     def applied(store: RecordProperty[dict[Identifier, Held]], stored: Option[dict[Identifier, Held]]) -> Outcome[None]:
@@ -54,8 +53,8 @@ def hold(identity: Identity, scene: bpy.types.Scene, key: Identifier, holds: Hol
                 selection = Some(wanted.selection(scene))
 
                 def written(prior: Snapshot) -> Outcome[None]:
-                    rollback.callback(lambda: identity.telemetry.faulted(prior.apply(scene).outcome))
-                    rollback.callback(lambda: identity.telemetry.faulted(stored.map(lambda value: store.write(scene, value)).default_with(lambda: store.remove(scene).map(lambda _: None))))
+                    rollback.callback(lambda: addon.log.faults(prior.apply(scene).outcome))
+                    rollback.callback(lambda: addon.log.faults(stored.map(lambda value: store.write(scene, value)).default_with(lambda: store.remove(scene).map(lambda _: None))))
                     return (
                         wanted
                         .apply(scene)
@@ -66,12 +65,12 @@ def hold(identity: Identity, scene: bpy.types.Scene, key: Identifier, holds: Hol
                 return Snapshot.capture(scene, selection, inactive=True).bind(written)
 
             scene_values = Ok(None) if key in previous else holds.held(scene).bind(changed)
-            return commit(scene_values.bind(lambda _: settings.required(holds.cameras, scene, identity, scope=Some(rollback))), rollback, scope)
+            return commit(scene_values.bind(lambda _: settings.required(holds.cameras, scene, addon, scope=Some(rollback))), rollback, scope)
 
-    return Ok(None) if holds == Holds() else holding(identity, scene).bind(lambda pair: applied(*pair))
+    return Ok(None) if holds == Holds() else holding(addon, scene).bind(lambda pair: applied(*pair))
 
 
-def release(identity: Identity, scene: bpy.types.Scene, key: Identifier, /, *, scope: Option[ExitStack] = NOTHING) -> Outcome[None]:
+def release(addon: Addon, scene: bpy.types.Scene, key: Identifier, /, *, scope: Option[ExitStack] = NOTHING) -> Outcome[None]:
     """Releases a scene hold, carrying prior values into later owners and preserving subsequent edits."""
 
     def values(snapshot: Snapshot) -> dict[RnaPath, Value]:
@@ -103,13 +102,13 @@ def release(identity: Identity, scene: bpy.types.Scene, key: Identifier, /, *, s
                 bpy.types.Scene, {path: value for path, value in before.items() if path not in successors and (installed is None or (path in after and path in actual and actual[path] == after[path]))}
             )
             with ExitStack() as rollback:
-                rollback.callback(lambda: identity.telemetry.faulted(current.apply(scene).outcome))
-                rollback.callback(lambda: identity.telemetry.faulted(store.write(scene, receipts)))
+                rollback.callback(lambda: addon.log.faults(current.apply(scene).outcome))
+                rollback.callback(lambda: addon.log.faults(store.write(scene, receipts)))
                 return commit(change.apply(scene).outcome.bind(lambda _: store.write(scene, updated)), rollback, scope)
 
         return Snapshot.capture(scene, Some(prior.selection(scene)), inactive=True).bind(restored)
 
-    return holding(identity, scene).bind(lambda pair: pair[1].map(lambda receipts: removed(pair[0], receipts, receipts[key]) if key in receipts else Ok(None)).default_value(Ok(None)))
+    return holding(addon, scene).bind(lambda pair: pair[1].map(lambda receipts: removed(pair[0], receipts, receipts[key]) if key in receipts else Ok(None)).default_value(Ok(None)))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

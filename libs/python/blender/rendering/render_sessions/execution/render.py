@@ -9,8 +9,7 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, Some
 from expression.collections import seq
 import msgspec
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.addons.registration.declarations import Declaration
 from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.datablocks.ids.references import IdName
@@ -79,11 +78,11 @@ class Renderer(Protocol):
         """Declarations registered before a render runs."""
         ...
 
-    def prepares(self, identity: Identity, scene: bpy.types.Scene, /) -> Outcome[bool]:
+    def prepares(self, addon: Addon, scene: bpy.types.Scene, /) -> Outcome[bool]:
         """Whether the scene needs work Blender alone leaves out, so a worker rendering it needs this renderer."""
         ...
 
-    def rendered(self, identity: Identity, scene: bpy.types.Scene, call: RenderCall, /) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
+    def rendered(self, addon: Addon, scene: bpy.types.Scene, call: RenderCall, /) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
         """Renders the call and returns Blender's answer."""
         ...
 
@@ -94,19 +93,19 @@ class NativeRenderer(msgspec.Struct, frozen=True):
     prerequisites: ClassVar[tuple[Declaration, ...]] = (RENDER_ORIGINS,)
 
     @staticmethod
-    def prepares(_identity: Identity, _scene: bpy.types.Scene, /) -> Outcome[bool]:
+    def prepares(_addon: Addon, _scene: bpy.types.Scene, /) -> Outcome[bool]:
         """Needs nothing beyond Blender."""
         return Ok(False)
 
-    def rendered(self, identity: Identity, scene: bpy.types.Scene, call: RenderCall, /) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
+    def rendered(self, addon: Addon, scene: bpy.types.Scene, call: RenderCall, /) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
         """Renders under the native interface lock and collects written output receipts."""
         if call.raw is not None:
             return Error(Fault.of(Reason.OUTSIDE, type(self), call.raw, member="a render without supplied passes"))
-        origin = identity.scheduler.origin()
+        origin = addon.scheduler.captured()
 
         def answered(_: None) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
             receipts = (Some(animation_files) if scene.render.save_output else NOTHING) if call.animation else Some(still_files).filter(lambda _: call.write_still)
-            with RENDER_ORIGINS[identity].requested(scene, call.layer, receipts, animation=call.animation, review=call.review, origin=origin) as request:
+            with RENDER_ORIGINS[addon].requested(scene, call.layer, receipts, animation=call.animation, review=call.review, origin=origin) as request:
                 return combined(call_operator(bpy.ops.render.render, call.native_parameters()), request.outcome).map(lambda answer, _: answer)
 
         with render_scope(scene, call) as ready:

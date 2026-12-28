@@ -1,4 +1,4 @@
-"""Pointer travel and Blender event bindings for modal commands."""
+"""Pointer movement during a modal gesture, and the keys Blender binds for it."""
 
 from collections.abc import Iterator
 from enum import Enum
@@ -125,4 +125,4 @@ def matches_event(item: bpy.types.KeyMapItem, event: bpy.types.Event, pressed: f
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Gesture", "Press", "Travel", "active_items", "matches_event", "precise"]
+__all__ = ["Gesture", "Travel"]

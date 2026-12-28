@@ -14,8 +14,6 @@ import mathutils
 import msgspec
 import numpy
 from numpy.typing import NDArray
-from uniseg.graphemecluster import grapheme_cluster_boundaries
-
 from rasm.editors.drawing.framebuffer import read_pixels
 from rasm.editors.drawing.geometry import Geometry, on_gpu, UPLOADS
 from rasm.editors.drawing.shaders import box_program, point_program, PROGRAM_CACHES, releasing, shaded, Shader
@@ -26,6 +24,7 @@ from rasm.editors.rectangles import Rect
 from rasm.editors.screens.areas import view_rect
 from rasm.editors.theme import Checker, Color, Metrics, overlaps, shaded_color, Theme, widget_colors
 from rasm.records.faults import Outcome
+from uniseg.graphemecluster import grapheme_cluster_boundaries
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -307,7 +306,7 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def _clip_buffer(self) -> Option[gpu.types.GPUUniformBuf]:
         def uploaded(view: bpy.types.RegionView3D) -> gpu.types.GPUUniformBuf:
-            values = numpy.concatenate((numpy.identity(4, numpy.float32).ravel(), numpy.asarray(view.clip_planes, numpy.float32).ravel()))
+            values = numpy.concatenate((numpy.addon(4, numpy.float32).ravel(), numpy.asarray(view.clip_planes, numpy.float32).ravel()))
             return gpu.types.GPUUniformBuf(gpu.types.Buffer("FLOAT", values.shape, memoryview(values)))
 
         return self.clipping.map(uploaded)

@@ -6,8 +6,7 @@ import bpy
 from expression import Ok, Option, option, Some
 import msgspec
 import PyOpenColorIO
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.compositing.color import grading, transforms
 from rasm.compositing.color.grading import Zone
 from rasm.compositing.color.transforms import AXES, color_balance
@@ -183,9 +182,9 @@ class ToneControl(msgspec.Struct, frozen=True, kw_only=True):
     effect: CompositorEffect
     key: Identifier
 
-    def target(self, identity: Identity, scene: bpy.types.Scene) -> Option[BpyStruct]:
+    def target(self, addon: Addon, scene: bpy.types.Scene) -> Option[BpyStruct]:
         """Resolves the live entry input on the scene's earliest matching entry, Nothing when absent."""
-        return option.of_optional(next(self.effect.entries(identity, scene), None)).bind(lambda entry: entry_input(identity, entry, self.key).to_option())
+        return option.of_optional(next(self.effect.entries(addon, scene), None)).bind(lambda entry: entry_input(addon, entry, self.key).to_option())
 
 
 class ToneDeck(msgspec.Struct, frozen=True, kw_only=True):
@@ -198,14 +197,14 @@ class ToneDeck(msgspec.Struct, frozen=True, kw_only=True):
         """Effect and input-key pairs bound by the deck in display order."""
         return tuple((control.effect, control.key) for control in self.controls)
 
-    def drawn(self, identity: Identity, /) -> Outcome[RowDraw]:
+    def drawn(self, addon: Addon, /) -> Outcome[RowDraw]:
         """Realizes the tone deck draw over the scene's earliest matching entries."""
 
         def draw(layout: bpy.types.UILayout, _holder: BpyStruct, context: bpy.types.Context) -> None:
             scene = context.scene
             if scene is None:
                 return
-            bound = tuple((control.label, control.target(identity, scene).to_optional()) for control in self.controls)
+            bound = tuple((control.label, control.target(addon, scene).to_optional()) for control in self.controls)
             if not any(target is not None for _, target in bound):
                 return
             column = layout.column(align=True)

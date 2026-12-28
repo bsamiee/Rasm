@@ -13,28 +13,24 @@ import numpy
 from numpy.typing import ArrayLike, NDArray
 import OpenImageIO
 import PyOpenColorIO
-from rasm.compositing.operations.optics import IRIS
-from rasm.nodes.geometry.fields import POSITION, W
-from rasm.rasters.geometry.arithmetic import ARRAYS
-import scipy
-from scipy.sparse import csr_array
-from scipy.spatial import cKDTree
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.compositing.effects.inputs import path_key, toggled
 from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import EffectScale, Mix, Prepared, Stage, StagedEffect
 from rasm.compositing.operations.emission import colored, Emission, emission, Incandescence, spectra, SPECTRUM, Spectrum, spectrum, Tint
 from rasm.compositing.operations.motion import Clock, origin, rate, Shutter
+from rasm.compositing.operations.optics import IRIS
 from rasm.compositing.operations.procedural import based, bases, Basis, drawn, Perlin, Voronoi
 from rasm.image_data.color.views import working_space
 from rasm.nodes.expressions.textures import Noise
+from rasm.nodes.geometry.fields import POSITION, W
 from rasm.nodes.geometry.sampling import sampled
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel, record_interface
 from rasm.nodes.interfaces.records import decoded, item_key
 from rasm.rasters.color.processors import WorkingSpace
 from rasm.rasters.files.buffers import located, pixels
 from rasm.rasters.geometry.apertures import Aperture
+from rasm.rasters.geometry.arithmetic import ARRAYS
 from rasm.rasters.geometry.frames import Rectangle
 from rasm.rasters.geometry.lenses import fringed
 from rasm.rasters.sampling.integration import Estimate, Population, Precision
@@ -42,6 +38,9 @@ from rasm.rasters.sampling.noise import Seed, stream, uniforms
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import AtLeastOne, Finite, NonNegative, Positive, Unit
 from rasm.records.hashes import content_hash
+import scipy
+from scipy.sparse import csr_array
+from scipy.spatial import cKDTree
 
 from ..planes import PLANES, sampled_plane
 
@@ -145,7 +144,7 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
 
     def applied(
         self,
-        identity: Identity,
+        addon: Addon,
         plane: OpenImageIO.ImageBuf,
         bounds: Rectangle,
         *,
@@ -159,7 +158,7 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
         """Integrates particle supports along their shutter paths into the associated plane, nearer particles occluding farther ones.
 
         Args:
-            identity: Extension owning the scratch trees evaluating wind, twinkle, and ramps.
+            addon: Extension owning the scratch trees evaluating wind, twinkle, and ramps.
             plane: Associated RGBA, rows top first.
             bounds: Data window in original camera units.
             frame: Scene frame the clocks hold.
@@ -186,13 +185,13 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
                 estimate = Estimate.of(numpy.add(observations, scatter, out=observations), precision)
                 return located(estimate.value.astype(numpy.float32), plane).map(lambda image: estimate.holding(value=image))
 
-            return self._scattered(identity, bounds, (source.shape[0], source.shape[1]), timing, precision, linear_rgb, working).bind(rendered)
+            return self._scattered(addon, bounds, (source.shape[0], source.shape[1]), timing, precision, linear_rgb, working).bind(rendered)
 
         return pixels(plane).bind(composited)
 
     def _scattered(
         self,
-        identity: Identity,
+        addon: Addon,
         bounds: Rectangle,
         shape: tuple[int, int],
         timing: tuple[float, float, tuple[float, float], float],
@@ -203,7 +202,7 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
         config: PyOpenColorIO.Config | None
         match linear_rgb:
             case PyOpenColorIO.Config():
-                config, evaluate = linear_rgb, partial(spectrum, identity, config=linear_rgb, working=working)
+                config, evaluate = linear_rgb, partial(spectrum, addon, config=linear_rgb, working=working)
             case _:
                 config, evaluate = None, linear_rgb
         address = partial(content_hash, Particles, self, bounds, shape, timing, precision, providers=(numpy, scipy, PyOpenColorIO))
@@ -219,19 +218,19 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
 
             def baked(parts: tuple[NDArray[numpy.float64], ...]) -> Outcome[NDArray[numpy.float64]]:
                 coating, light, thermal = parts
-                integrate = partial(self._integrated, identity, bounds, shape, timing, precision, reach, keys, scales, centers, radii, gains, coating, light, thermal)
-                return sampled_plane(identity, partial(address, arrays=parts), integrate) if config is None else integrate()
+                integrate = partial(self._integrated, addon, bounds, shape, timing, precision, reach, keys, scales, centers, radii, gains, coating, light, thermal)
+                return sampled_plane(addon, partial(address, arrays=parts), integrate) if config is None else integrate()
 
             return colors.bind(baked)
 
         def build() -> Outcome[NDArray[numpy.float64]]:
             return self.reach.bind(evaluated)
 
-        return sampled_plane(identity, lambda: address(config.getCacheID(), working), build) if config is not None else build()
+        return sampled_plane(addon, lambda: address(config.getCacheID(), working), build) if config is not None else build()
 
     def _integrated(
         self,
-        identity: Identity,
+        addon: Addon,
         bounds: Rectangle,
         shape: tuple[int, int],
         timing: tuple[float, float, tuple[float, float], float],
@@ -278,7 +277,7 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
             if not wind or not len(indices):
                 return Ok(positions)
             return (
-                sampled(identity.manifest.id, {"position": numpy.pad(global_positions / depths, ((0, 0), (0, 1))), "w": self.evolution * times / rate}, *wind)
+                sampled(addon.manifest.id, {"position": numpy.pad(global_positions / depths, ((0, 0), (0, 1))), "w": self.evolution * times / rate}, *wind)
                 .map(lambda fields: numpy.stack(fields, axis=-1, dtype=numpy.float64))
                 .filter_with(lambda fields: bool(numpy.isfinite(fields).all()), partial(Fault.of, Reason.OUTSIDE, item_key(type(self), Particles.wind), member="finite density"))
                 .map(lambda fields: positions + self.turbulence * depths * (2.0 * fields - 1.0))
@@ -291,7 +290,7 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
         def modulated(indices: NDArray[numpy.intp], times: NDArray[numpy.float64]) -> Outcome[NDArray[numpy.float64]]:
             if flicker is None or not len(indices):
                 return Ok(numpy.ones(len(indices), dtype=numpy.float64))
-            return sampled(identity.manifest.id, {"position": keys[indices].astype(numpy.float64), "w": scintillation_time + self.scintillation.speed / rate * (times - held)}, flicker).map(
+            return sampled(addon.manifest.id, {"position": keys[indices].astype(numpy.float64), "w": scintillation_time + self.scintillation.speed / rate * (times - held)}, flicker).map(
                 lambda fields: 1.0 - twinkle * fields[0].astype(numpy.float64)
             )
 
@@ -358,7 +357,7 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
 
         def rendered(record: Particles, coverage: Option[Spectrum], emission: Option[Emission], wind: Basis) -> Outcome[Estimate[OpenImageIO.ImageBuf]]:
             return msgspec.structs.replace(record, coverage=coverage.to_optional(), emission=emission.to_optional(), wind=wind).applied(
-                stage.identity,
+                stage.addon,
                 stage.image,
                 stage.rasters[0].bounds,
                 frame=stage.scene.frame_current_final,

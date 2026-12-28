@@ -1,26 +1,22 @@
 """Declare the extension's page in Blender's preferences."""
 
 from collections.abc import Callable, Generator
-from contextlib import contextmanager, ExitStack
+from contextlib import contextmanager
 from functools import partial
 from typing import Final
 
 import bpy
 from expression import NOTHING, Ok, Option, Some
 import msgspec
-
-from rasm.addons.commands.calls import Call
-from rasm.addons.commands.dialogs import Popup, Suppressible
-from rasm.addons.commands.operators import Draw, Empty, Operator
-from rasm.addons.commands.results import Answer, Done, Unchanged
-from rasm.addons.input.keymaps import Keymap
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.acquisitions import Tier
-from rasm.addons.registration.classes import entered
-from rasm.addons.registration.declarations import Acquisitions, Declaration, Gathering
-from rasm.addons.registration.forms import declaring
+from rasm.addons.addon import Addon
+from rasm.addons.keymaps import Keymap
+from rasm.addons.operators.dialogs import Popup
+from rasm.addons.operators.operator import Call, Draw, Operator
+from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
+from rasm.addons.registration.classes import Interface
+from rasm.addons.registration.declarations import Declaration, Declarations, Gathering
 from rasm.addons.settings.attachments import Attached, Attachment
-from rasm.addons.settings.preferences import LogPreferences
+from rasm.addons.settings.forms import scoped_form
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import BpyStruct, rna_definition
 from rasm.editors.drawing.overlays import RedrawSignal
@@ -51,18 +47,18 @@ class Preference[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
         self.default_closed: Final = default_closed
 
     @staticmethod
-    def acquisitions(_identity: Identity, /) -> Acquisitions:
+    def declarations(_addon: Addon, /) -> Declarations:
         """Leaves registration to the page."""
         return ()
 
-    def read(self, identity: Identity, /) -> Outcome[G]:
+    def read(self, addon: Addon, /) -> Outcome[G]:
         """Returns the current settings."""
-        page = identity.preferences(bpy.types.AddonPreferences).to_result_with(partial(Fault.of, Reason.ABSENT, identity.package, member=self.key))
+        page = addon.preferences(bpy.types.AddonPreferences).to_result_with(partial(Fault.of, Reason.ABSENT, addon.package, member=self.key))
         return page.bind(lambda held: typed(self.form, held, getattr(held, self.key)))
 
     def path(self, name: str, /) -> DataPath:
         """Returns the path of a setting, for controls outside the page."""
-        return DataPath(self.form, name, owner=lambda identity, _context: self.read(identity).to_option())
+        return DataPath(self.form, name, owner=lambda addon, _context: self.read(addon).to_option())
 
 
 class PreferencesPage(msgspec.Struct, frozen=True, kw_only=True):
@@ -77,59 +73,53 @@ class PreferencesPage(msgspec.Struct, frozen=True, kw_only=True):
 
     @property
     def prerequisites(self) -> tuple[Declaration, ...]:
-        """Settings every page holds, and the ones stated first."""
-        return (LOGS, *self.preferences)
+        """Settings stated first."""
+        return self.preferences
 
-    def _ordered(self, declared: tuple[Declaration | Gathering, ...], /) -> tuple[Preference[bpy.types.PropertyGroup], ...]:
-        registered = (row for row in declared if isinstance(row, Preference) and row is not LOGS)
-        return tuple(dict.fromkeys((*self.preferences, *registered, LOGS)))
-
-    def gathered(self, identity: Identity, declared: tuple[Declaration | Gathering, ...], /) -> Acquisitions:
+    def gathered(self, addon: Addon, declared: tuple[Declaration | Gathering, ...], /) -> Declarations:
         """Builds the page over everything else the extension registers."""
-        preferred = self._ordered(declared)
+        logs = Preference(key="logs", form=addon.log.preferences, default_closed=True) if addon.log.preferences is not None else None
+        stated = dict.fromkeys((*self.preferences, *(row for row in declared if isinstance(row, Preference))))
+        preferred = (*stated, *((logs,) if logs is not None else ()))
         body: Option[Draw[BpyStruct]] = NOTHING
         previous: object = None
-        logging: object = None
 
         def values() -> object:
             def read(held: bpy.types.AddonPreferences) -> tuple[object, ...]:
                 groups = (group for row in preferred if isinstance(group := getattr(held, row.key), bpy.types.PropertyGroup))
                 return (*map(_values, groups), *(getattr(held, name) for name in flags))
 
-            return identity.preferences(bpy.types.AddonPreferences).map(read).to_optional()
+            return addon.preferences(bpy.types.AddonPreferences).map(read).to_optional()
 
         def configured() -> Outcome[None]:
-            nonlocal logging
-            current = LOGS.read(identity).map(lambda held: (held.settings, held.collector))
-            prior, logging = logging, current
-            return current.bind(lambda held: identity.telemetry.configured(*held)) if current != prior else Ok(None)
+            return Ok(None) if logs is None else logs.read(addon).bind(addon.log.configure)
 
         def changed(_owner: BpyStruct, _context: bpy.types.Context) -> None:
             nonlocal previous
             if (current := values()) != previous:
                 previous = current
-                identity.telemetry.faulted(combined(configured(), self.changed.fired()).outcome)
+                addon.log.faults(combined(configured(), self.changed.fired()).outcome)
 
         flags = {
-            Suppressible.flag(row.key): bpy.props.BoolProperty(name=row.title, description=row.description, default=True, update=changed)
+            Popup.flag(row.key): bpy.props.BoolProperty(name=row.label, description=row.description, default=True, update=changed)
             for row in declared
-            if isinstance(row, Operator) and any(isinstance(form, Suppressible) for form in row.invoke.to_list())
+            if isinstance(row, Operator) and isinstance(row.invoke, Popup) and row.invoke.suppressible
         }
-        forms = tuple((row, *declaring(identity, row.form, {}, Some(changed), scope=row.key)) for row in preferred)
+        forms = tuple((row, *scoped_form(addon, row.form, {}, changed, scope=row.key)) for row in preferred)
         pointers = {row.key: bpy.props.PointerProperty(type=form, name=label(row.key)) for row, _, form in forms}
 
         def draw(holder: bpy.types.AddonPreferences, context: bpy.types.Context) -> None:
             for shown in body.to_list():
-                shown(holder.layout, context, holder, identity)
+                shown(holder.layout, context, holder, addon)
 
-        kind = type(identity.package, (bpy.types.AddonPreferences,), {"bl_idname": identity.package, "__annotations__": pointers | flags, "draw": draw})
+        kind = type(addon.package, (bpy.types.AddonPreferences,), {"bl_idname": addon.package, "__annotations__": pointers | flags, "draw": draw})
         panels = (
             *(
                 Panel(key=f"preferences_{row.key}", title=label(row.key), data=DataPath(kind, row.key), items=(*fields(form, row.key), *row.items), default_closed=row.default_closed)
                 for row, _, form in forms
             ),
             *self.panels,
-            *_collected(identity, kind, tuple(flags), declared),
+            *_collected(addon, kind, tuple(flags), declared),
         )
 
         @contextmanager
@@ -141,13 +131,12 @@ class PreferencesPage(msgspec.Struct, frozen=True, kw_only=True):
                 body, previous = Some(content), values()
                 return configured()
 
-            with ExitStack() as stack:
-                try:
-                    yield entered(identity, stack, (kind,)).bind(lambda _: drawing(identity, panels)).bind(seeded)
-                finally:
-                    body = NOTHING
+            try:
+                yield drawing(addon, panels).bind(seeded)
+            finally:
+                body = NOTHING
 
-        return (*(group for _, groups, _ in forms for group in groups), show_preferences, *panels, (Tier.PREFERENCES, held()))
+        return (*(group for _, groups, _ in forms for group in groups), kind, show_preferences, *panels, Interface(held))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -167,51 +156,47 @@ def _values(struct: BpyStruct, /) -> tuple[tuple[str, object], ...]:
     return tuple((prop.identifier, read(prop)) for prop in rna_definition(struct).properties if prop.identifier != "rna_type")
 
 
-def _collected(identity: Identity, kind: type[BpyStruct], flags: tuple[str, ...], declared: tuple[Declaration | Gathering, ...], /) -> tuple[Panel, ...]:
+def _collected(addon: Addon, kind: type[BpyStruct], flags: tuple[str, ...], declared: tuple[Declaration | Gathering, ...], /) -> tuple[Panel, ...]:
     """Returns the panels of confirmations, shortcuts and stored settings, leaving out one with nothing in it."""
 
     def shortcuts(keymap: Keymap) -> Draw[BpyStruct]:
-        return lambda layout, context, data, _identity: keymap.drawn(layout, data, context)
+        return lambda layout, context, data, _addon: keymap.drawn(layout, data, context)
 
     stores = tuple(row for row in declared if isinstance(row, Attachment))
     rows: tuple[tuple[Identifier, str, tuple[Content, ...]], ...] = (
         ("preferences_confirmations", "Confirmations", tuple(Property(DataPath(kind, name)) for name in flags)),
         ("preferences_shortcuts", "Shortcuts", tuple(shortcuts(row) for row in declared if isinstance(row, Keymap))),
-        ("preferences_stored", "Stored Settings", (Button(_clearing(identity, stores)),) if stores else ()),
+        ("preferences_stored", "Stored Settings", (Button(_clearing(addon, stores)),) if stores else ()),
     )
     return tuple(Panel(key=key, title=title, items=items, default_closed=True) for key, title, items in rows if items)
 
 
-def _clearing(identity: Identity, stores: tuple[Attachment, ...], /) -> Operator[Empty]:
+def _clearing(addon: Addon, stores: tuple[Attachment, ...], /) -> Operator:
     def every[V](read: Callable[[Attached[bpy.types.PropertyGroup]], V]) -> Outcome[tuple[V, ...]]:
-        return accumulated(row.bound(identity) for row in stores).map(lambda held: tuple(map(read, held)))
+        return accumulated(row.bound(addon) for row in stores).map(lambda held: tuple(map(read, held)))
 
-    def asked(_context: bpy.types.Context, _properties: Empty) -> Outcome[str]:
+    def asked(_call: Call) -> Outcome[str]:
         text = bpy.app.translations.pgettext_iface("Clear settings stored on {} data-blocks")
         return every(lambda held: sum(held.stored(host) for host in held.hosts())).map(lambda counts: text.format(sum(counts)))
 
-    @Operator.of(Empty, icon=Some("TRASH"), options=frozenset({"INTERNAL", "UNDO"}), invoke=Some(Popup[Empty].confirm(confirm_text="Clear", icon="WARNING", message=asked)))
-    def clear_stored_settings(_call: Call[Empty]) -> Outcome[Answer]:
+    @Operator.of(icon="TRASH", options=frozenset({"INTERNAL", "UNDO"}), invoke=Popup.confirm(confirm_text="Clear", icon="WARNING", message=asked))
+    def clear_stored_settings(_call: Call) -> Outcome[OperatorResult]:
         """Clear the extension's settings from every data-block."""
 
-        def cleared(counts: tuple[int, ...]) -> Answer:
+        def cleared(counts: tuple[int, ...]) -> OperatorResult:
             text = bpy.app.translations.pgettext_rpt("Cleared settings stored on {} data-blocks")
-            return Done(notes=(("INFO", text.format(count)),)) if (count := sum(counts)) else Unchanged(reason="No data-block stores extension settings")
+            return Finished(reports=(("INFO", text.format(count)),)) if (count := sum(counts)) else Cancelled(reason="No data-block stores extension settings")
 
         return every(Attached.purged).map(cleared)
 
     return clear_stored_settings
 
 
-@Operator.of(Empty, icon=Some("PREFERENCES"), options=frozenset())
-def show_preferences(call: Call[Empty]) -> Outcome[Answer]:
+@Operator.of(icon="PREFERENCES", options=frozenset())
+def show_preferences(call: Call) -> Outcome[OperatorResult]:
     """Open the calling extension's preferences in Blender."""
-    return EditorArea.current(call.context).bind(lambda area: area.run(bpy.ops.preferences.addon_show, {"module": call.identity.package})).map(lambda _: Done())
+    return EditorArea.current(call.context).bind(lambda area: area.run(bpy.ops.preferences.addon_show, {"module": call.addon.package})).map(lambda _: Finished())
 
-
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
-LOGS: Final = Preference(key="logs", form=LogPreferences, default_closed=True)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

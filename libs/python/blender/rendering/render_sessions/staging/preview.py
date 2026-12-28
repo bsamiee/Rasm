@@ -10,8 +10,7 @@ from expression import NOTHING
 from expression.collections import seq
 import OpenImageIO
 import PyOpenColorIO
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.compositing.effects.entries import COLOR_INPUT
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.writes import assigned
@@ -32,20 +31,20 @@ from rasm.render_sessions.staging.graph import StagedScene
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def captured_input(identity: Identity, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, space: str) -> Outcome[ImageFile]:
+def captured_input(addon: Addon, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, space: str) -> Outcome[ImageFile]:
     """Renders the entry input of the original group through isolated groups into an owned EXR in its captured encoding."""
     with ExitStack() as selected, TemporaryDirectory(dir=bpy.app.tempdir) as directory, bpy.context.temp_override(scene=scene):
         entries = tuple(scene.compositor_effects)
         selected_at = entries.index(entry)
         seq.iter(lambda pair: temporary(selected, pair[1], enable_for_render=pair[1].enable_for_preview if pair[0] < selected_at else pair[1] == entry))(enumerate(entries))
-        staging = StagedScene(identity, scene)
+        staging = StagedScene(addon, scene)
         path = Path(directory, "entering.exr")
 
         def captured_tree(tree: bpy.types.NodeTree, linear: PyOpenColorIO.ColorSpace) -> Outcome[None]:
             def output(tree: bpy.types.NodeTree, socket: bpy.types.NodeSocket, target: bpy.types.Node) -> Outcome[None]:
                 return (
                     FileItems(items={path.stem: FileItem(name=path.stem, socket_type="RGBA")})
-                    .apply(target, identity.manifest.id, NOTHING, selected)
+                    .apply(target, addon.manifest.id, NOTHING, selected)
                     .bind(lambda _: assigned(target, member_paths(file_output(path.parent, "", exr_format(linear.getName())))))
                     .bind(lambda _: socket_at(target.inputs, 0))
                     .bind(lambda inlet: linked_sockets(tree, socket, inlet))
@@ -54,7 +53,7 @@ def captured_input(identity: Identity, scene: bpy.types.Scene, entry: bpy.types.
 
             return (
                 OwnedNodes
-                .of(tree, identity.manifest.id)
+                .of(tree, addon.manifest.id)
                 .socket(INPUTS, COLOR_INPUT.key, output=True)
                 .bind(lambda socket: created(tree, bpy.types.CompositorNodeOutputFile).bind(partial(output, tree, socket)))
             )

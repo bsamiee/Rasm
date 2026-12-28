@@ -11,21 +11,19 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.image_data.color.views import viewed
-from rasm.image_data.pixels.conversion import read
-
-from rasm.addons.commands.calls import Call
-from rasm.addons.commands.file_browser import Save
-from rasm.addons.commands.operators import Operator
-from rasm.addons.commands.results import Done
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.declarations import Acquisitions
+from rasm.addons.addon import Addon
+from rasm.addons.operators.file_browser import SaveFile
+from rasm.addons.operators.operator import Call, Operator
+from rasm.addons.operators.results import Finished
+from rasm.addons.registration.declarations import Declarations
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.conditions import JobRunning
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
+from rasm.image_data.color.views import viewed
+from rasm.image_data.pixels.conversion import read
 from rasm.rasters.color.processors import basis, color_space, converted
 from rasm.rasters.color.viewing import captured_scene_source, converted_image, DisplayView
 from rasm.rasters.files.buffers import Depth
@@ -98,35 +96,35 @@ class Layering(msgspec.Struct, frozen=True, kw_only=True):
     """Layered TIFF export of the document a builder makes of the saved frame, its command keyed `export_<key>`."""
 
     key: Identifier
-    document: Callable[[Identity, bpy.types.Scene, Multilayer, Depth], Outcome[Document]]
+    document: Callable[[Addon, bpy.types.Scene, Multilayer, Depth], Outcome[Document]]
 
-    def command(self, selected: Callable[[Identity, bpy.types.Context], Outcome[CompletedRender]]) -> Operator[Sheet]:
+    def command(self, selected: Callable[[Addon, bpy.types.Context], Outcome[CompletedRender]]) -> Operator[Sheet]:
         """Command writing the built document of the saved frame as layered TIFF, keyed by the layering."""
 
-        def exported(call: Call[Sheet]) -> Outcome[Done]:
+        def exported(call: Call[Sheet]) -> Outcome[Finished]:
             """Write the built document of the saved frame as layered TIFF."""
             target = call.paths[0]
             return (
-                selected(call.identity, call.context)
+                selected(call.addon, call.context)
                 .bind(
                     lambda source: (
                         source.scene
                         .map(lambda handle: handle.resolve())
                         .default_with(lambda: context_member(call.context, bpy.types.Scene))
-                        .bind(lambda scene: self.document(call.identity, scene, source.file, Depth[call.properties.depth]))
+                        .bind(lambda scene: self.document(call.addon, scene, source.file, Depth[call.properties.depth]))
                         .bind(lambda document: document.written(target, source.config))
                     )
                 )
-                .map(lambda _: Done.wrote((target,)))
+                .map(lambda _: Finished.wrote((target,)))
             )
 
-        return Operator.of(Sheet, condition=Some(IDLE), invoke=Some(Save[Sheet](extensions=lambda _: (".tif",))), options=frozenset(), named=Some(f"export_{self.key}"))(exported)
+        return Operator.of(Sheet, condition=IDLE, invoke=SaveFile[Sheet](extensions=lambda _: (".tif",)), options=frozenset(), key=f"export_{self.key}")(exported)
 
 
 class Export(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Exports of an explicitly selected owned render and native Viewer pixels."""
 
-    selected: Callable[[Identity, bpy.types.Context], Outcome[CompletedRender]]
+    selected: Callable[[Addon, bpy.types.Context], Outcome[CompletedRender]]
     layering: tuple[Layering, ...] = ()
 
     # --- [COMMANDS]
@@ -134,13 +132,13 @@ class Export(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def linear(self) -> Operator[CameraView]:
         """Command writing the scene-linear render as DNG."""
-        return Operator.of(CameraView, condition=Some(IDLE), invoke=Some(Save[CameraView](extensions=lambda _: (".dng",))), options=frozenset())(self.export_dng)
+        return Operator.of(CameraView, condition=IDLE, invoke=SaveFile[CameraView](extensions=lambda _: (".dng",)), options=frozenset())(self.export_dng)
 
     @cached_property
     def still(self) -> Operator[Still]:
         """Command writing the render or Viewer image with chosen encoding."""
 
-        def seeded(properties: Still, _event: bpy.types.Event, _identity: Identity) -> Mapping[str, Value]:
+        def seeded(properties: Still, _event: bpy.types.Event, _addon: Addon) -> Mapping[str, Value]:
             writer = WRITERS[properties.format]
             depth = Depth[properties.depth]
             return {
@@ -149,9 +147,7 @@ class Export(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 "use_compression": selected_compression(properties).map(lambda chosen: chosen.filter(lambda held: writer.name in held.writers).is_some()).default_value(value=False),
             }
 
-        return Operator.of(Still, condition=Some(IDLE), invoke=Some(Save[Still](extensions=lambda properties: WRITERS[properties.format].suffixes)), seed=Some(seeded), options=frozenset())(
-            self.export_still
-        )
+        return Operator.of(Still, condition=IDLE, invoke=SaveFile[Still](extensions=lambda properties: WRITERS[properties.format].suffixes), seed=seeded, options=frozenset())(self.export_still)
 
     @cached_property
     def layered(self) -> tuple[Operator[Sheet], ...]:
@@ -160,16 +156,16 @@ class Export(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     # --- [WRITES]
 
-    def export_dng(self, call: Call[CameraView]) -> Outcome[Done]:
+    def export_dng(self, call: Call[CameraView]) -> Outcome[Finished]:
         """Write scene-linear render as Linear Raw DNG with total exposure and camera optics."""
         target = call.paths[0]
 
-        def exported(source: CompletedRender) -> Outcome[Done]:
-            def written(file: ImageFile, exposure: DisplayView, optics: Option[Optics], matrix: NDArray[numpy.float64]) -> Outcome[Done]:
+        def exported(source: CompletedRender) -> Outcome[Finished]:
+            def written(file: ImageFile, exposure: DisplayView, optics: Option[Optics], matrix: NDArray[numpy.float64]) -> Outcome[Finished]:
                 dng = LinearRaw(make="Blender", model=bpy.app.version_string, exposure=exposure.exposure, optics=optics)
-                return dng.written(target, file.pixels[..., :3], matrix).map(lambda _: Done.wrote((target,)))
+                return dng.written(target, file.pixels[..., :3], matrix).map(lambda _: Finished.wrote((target,)))
 
-            def formed(raw: RenderSource) -> Outcome[Done]:
+            def formed(raw: RenderSource) -> Outcome[Finished]:
                 interchange = PyOpenColorIO.ROLE_INTERCHANGE_SCENE
                 program = source.source_encoding.filter_with(option.is_some, lambda _: Fault.of(BlenderReason.REQUIRED, "color encoding for Linear Raw DNG"))
                 pixels = source.source(view=call.properties.selected_view).bind(lambda file: program.bind(lambda encoding: converted_image(source.config, interchange, file, source=encoding)))
@@ -178,9 +174,9 @@ class Export(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
             return source.raw.to_result_with(partial(Fault.of, Reason.ABSENT, source.file.path, member="raw render source")).bind(formed)
 
-        return self.selected(call.identity, call.context).bind(exported)
+        return self.selected(call.addon, call.context).bind(exported)
 
-    def export_still(self, call: Call[Still]) -> Outcome[Done]:
+    def export_still(self, call: Call[Still]) -> Outcome[Finished]:
         """Write render or Viewer image with chosen encoding."""
         properties, target, config = call.properties, call.paths[0], PyOpenColorIO.GetCurrentConfig()
 
@@ -240,20 +236,20 @@ class Export(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         match properties.source, properties.selected_view:
             case "RENDER_RESULT", _:
-                source = self.selected(call.identity, call.context).bind(rendered)
+                source = self.selected(call.addon, call.context).bind(rendered)
             case _, Some(view):
                 return Error(Fault.of(Reason.OUTSIDE, properties.source, Some(view), member="owned render for camera view selection"))
             case _:
                 source = context_member(call.context, bpy.types.Scene).bind(native)
         return source.bind(
             lambda file: selected_compression(properties).bind(
-                lambda compression: file.written(target, Storage(depth=Depth[properties.depth], compression=compression), call.identity.manifest.stamp, config)
+                lambda compression: file.written(target, Storage(depth=Depth[properties.depth], compression=compression), call.addon.manifest.stamp, config)
             )
-        ).map(lambda _: Done.wrote((target,)))
+        ).map(lambda _: Finished.wrote((target,)))
 
     # --- [REGISTRATION]
 
-    def acquisitions(self, _identity: Identity) -> Acquisitions:
+    def declarations(self, _addon: Addon) -> Declarations:
         """Returns export commands and render production tracking."""
         return self.linear, self.still, *self.layered, RENDER_ORIGINS
 

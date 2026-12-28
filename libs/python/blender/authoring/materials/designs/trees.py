@@ -13,15 +13,14 @@ from expression.collections import seq
 import msgspec
 import numpy
 import PyOpenColorIO
-from rasm.image_data.pixels.arrays import filled
-from rasm.image_data.pixels.conversion import normalized
-from rasm.image_data.sources.files import disk_path
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.blocks import build_id
 from rasm.datablocks.ids.ownership import OwnershipTag
 from rasm.datablocks.rna.structs import bpy_type
+from rasm.image_data.pixels.arrays import filled
+from rasm.image_data.pixels.conversion import normalized
+from rasm.image_data.sources.files import disk_path
 from rasm.materials.designs.controls import list_size, outline
 from rasm.materials.designs.nodes import ControlSocket, DesignClasses, FlowSocket, MeasuredTree, OutputNode, StageNode, StageSettings
 from rasm.nodes.graphs.topology import End, Graph, Link, Node
@@ -330,9 +329,9 @@ class DesignTree(MeasuredTree):
 # --- [REGISTRATION]
 
 
-def design_classes(identity: Identity, listing: Callable[[], Outcome[Listing]], /) -> tuple[type, ...]:
+def design_classes(addon: Addon, listing: Callable[[], Outcome[Listing]], /) -> tuple[type, ...]:
     """Builds the tree, node and socket classes of one extension under its own names."""
-    held = DesignClasses.of(identity, listing)
+    held = DesignClasses.of(addon, listing)
 
     def built(base: type, name: str, /, **members: object) -> type:
         return type(name, (base,), {"bl_idname": name, "classes": held, **members})

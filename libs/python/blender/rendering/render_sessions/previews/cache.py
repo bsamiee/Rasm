@@ -7,11 +7,10 @@ from operator import eq
 import bpy
 from expression import NOTHING, Ok, Option, Some
 from expression.collections import seq
-
-from rasm.addons.lifecycle.callbacks import DepsgraphHandler, UnitHandler
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.declarations import Acquisitions
-from rasm.addons.registration.resources import Resource
+from rasm.addons.addon import Addon
+from rasm.addons.lifecycle.callbacks import Handler
+from rasm.addons.lifecycle.resources import Resource
+from rasm.addons.registration.declarations import Declarations
 from rasm.datablocks.evaluation.updates import when_updated
 from rasm.records.faults import Outcome
 from rasm.render_sessions.capture.results import INTERMEDIATES
@@ -71,29 +70,26 @@ class PreviewCache[K: Hashable, R, V]:
     @staticmethod
     @contextmanager
     def invalidating(
-        identity: Identity,
+        addon: Addon,
         resource: Resource["PreviewCache[K, R, V]"],
         stale: Callable[[R, bpy.types.Scene], bool],
         notify: Callable[[], Outcome[None]],
         *,
         ids: tuple[type[bpy.types.ID], ...] = (bpy.types.ID,),
-    ) -> Generator[Acquisitions]:
+    ) -> Generator[Declarations]:
         """Scopes dependency invalidation and file, undo, and redo resets, queueing notices outside preview renders."""
-        with identity.scheduler.deferred(lambda: notify().map(lambda _: NOTHING)) as later:
+        with addon.scheduler.deferred(lambda: notify().map(lambda _: NOTHING)) as later:
 
             def cleared(predicate: Callable[[R], bool]) -> Outcome[None]:
-                if resource[identity].cleared(predicate):
+                if resource[addon].cleared(predicate):
                     later()
                 return Ok(None)
 
             yield (
                 resource,
                 INTERMEDIATES,
-                *(UnitHandler(handlers=handlers, body=lambda: cleared(lambda _request: True)) for handlers in (bpy.app.handlers.load_post, bpy.app.handlers.undo_post, bpy.app.handlers.redo_post)),
-                DepsgraphHandler(
-                    handlers=bpy.app.handlers.depsgraph_update_post,
-                    body=when_updated(ids, lambda scene, _updates: Ok(None) if INTERMEDIATES[identity] else cleared(lambda request: stale(request, scene))),
-                ),
+                *(Handler(handlers, lambda: cleared(lambda _request: True)) for handlers in (bpy.app.handlers.load_post, bpy.app.handlers.undo_post, bpy.app.handlers.redo_post)),
+                Handler(bpy.app.handlers.depsgraph_update_post, when_updated(ids, lambda scene, _updates: Ok(None) if INTERMEDIATES[addon] else cleared(lambda request: stale(request, scene)))),
             )
 
 

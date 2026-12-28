@@ -12,15 +12,12 @@ from expression.collections import seq
 import msgspec
 import numpy
 import PyOpenColorIO
-from rasm.image_data.sources.tags import Tag
-
-from rasm.addons.commands.calls import Call
-from rasm.addons.commands.dialogs import Popup
-from rasm.addons.commands.operators import Empty, Operator
-from rasm.addons.commands.results import Done
-from rasm.addons.lifecycle.callbacks import DepsgraphHandler
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.declarations import Acquisitions
+from rasm.addons.addon import Addon
+from rasm.addons.lifecycle.callbacks import Handler
+from rasm.addons.operators.dialogs import Popup
+from rasm.addons.operators.operator import Call, Operator
+from rasm.addons.operators.results import Finished
+from rasm.addons.registration.declarations import Declarations
 from rasm.addons.settings.attachments import Attached
 from rasm.datablocks.evaluation.updates import when_updated
 from rasm.datablocks.ids.blocks import remove_ids
@@ -34,6 +31,7 @@ from rasm.editors.layout.controls import Property
 from rasm.editors.layout.members import Member
 from rasm.editors.layout.sections import Section
 from rasm.editors.layout.stores import Store
+from rasm.image_data.sources.tags import Tag
 from rasm.lighting.references.images import ReferenceImage
 from rasm.lighting.references.presets import DISTRIBUTIONS, GELS, REFERENCES
 from rasm.lighting.rigs.presets import RIGS
@@ -99,20 +97,20 @@ class GelPick(bpy.types.PropertyGroup):
 class LightRig(msgspec.Struct, frozen=True, kw_only=True):
     """Rig settings, placement commands and reference image controls."""
 
-    retention: Option[Callable[[Identity], Outcome[Retention]]] = NOTHING
+    retention: Option[Callable[[Addon], Outcome[Retention]]] = NOTHING
 
     @contextmanager
-    def acquisitions(self, identity: Identity) -> Generator[Acquisitions]:
+    def declarations(self, addon: Addon) -> Generator[Declarations]:
         """Register the rig controls and refresh lights when a reference image changes."""
-        with identity.scheduler.deferred(refresh_rig) as deferred:
+        with addon.scheduler.deferred(refresh_rig) as deferred:
 
             def referenced(_: bpy.types.Scene, updates: tuple[bpy.types.DepsgraphUpdate, ...]) -> Outcome[None]:
                 touched = frozenset(block.original for update in updates if (block := update.id) is not None)
 
                 def placed(attached: Attached[RigSetup]) -> None:
-                    seq.iter(lambda rig: deferred(IdReference.of(rig), identity))(rig for rig, _ in RIG_EMPTY.blocks(identity.manifest.id) if attached.struct(rig).reference in touched)
+                    seq.iter(lambda rig: deferred(IdReference.of(rig), addon))(rig for rig, _ in RIG_EMPTY.blocks(addon.manifest.id) if attached.struct(rig).reference in touched)
 
-                return RIG_SETTINGS.bound(identity).map(placed)
+                return RIG_SETTINGS.bound(addon).map(placed)
 
             yield (
                 RIG_SETTINGS,
@@ -125,7 +123,7 @@ class LightRig(msgspec.Struct, frozen=True, kw_only=True):
                 RIG_COLLECTION,
                 RIG_WORLD,
                 REFERENCE_IMAGE,
-                DepsgraphHandler(handlers=bpy.app.handlers.depsgraph_update_post, body=when_updated((bpy.types.Image,), referenced)),
+                Handler(bpy.app.handlers.depsgraph_update_post, when_updated((bpy.types.Image,), referenced)),
                 self.section(),
                 self.references(),
             )
@@ -157,21 +155,17 @@ class LightRig(msgspec.Struct, frozen=True, kw_only=True):
 # --- [UPDATES]
 
 
-def restated[T: bpy.types.PropertyGroup](call: Call[T], change: Callable[[bpy.types.Object, RigSetup, RigState], Outcome[RigState]]) -> Outcome[Done]:
+def restated[T: bpy.types.PropertyGroup](call: Call[T], change: Callable[[bpy.types.Object, RigSetup, RigState], Outcome[RigState]]) -> Outcome[Finished]:
     """Writes the state a change derives from the resolved rig's setup and state."""
     return (
         context_member(call.context, bpy.types.ViewLayer)
-        .bind(lambda layer: active_rig(layer, call.identity))
-        .bind(
-            lambda rig: combined(RIG_SETTINGS.read(call.identity, rig), rig_state(call.identity, rig)).bind(
-                lambda setup, held: change(rig, setup, held[1]).bind(lambda state: held[0].write(rig, state))
-            )
-        )
-        .map(lambda _: Done())
+        .bind(lambda layer: active_rig(layer, call.addon))
+        .bind(lambda rig: combined(RIG_SETTINGS.read(call.addon, rig), rig_state(call.addon, rig)).bind(lambda setup, held: change(rig, setup, held[1]).bind(lambda state: held[0].write(rig, state))))
+        .map(lambda _: Finished())
     )
 
 
-def referenced_image(recipe: Callable[[RigState], ReferenceImage], holder: bpy.types.Object, setup: RigSetup, state: RigState, identity: Identity) -> Outcome[RigState]:
+def referenced_image(recipe: Callable[[RigState], ReferenceImage], holder: bpy.types.Object, setup: RigSetup, state: RigState, addon: Addon) -> Outcome[RigState]:
     """Renders the recipe into the rig's owned scene-linear reference image, removing unused reference images, returning the state holding the recipe."""
     chosen_recipe = recipe(state)
     config = PyOpenColorIO.GetCurrentConfig()
@@ -184,9 +178,9 @@ def referenced_image(recipe: Callable[[RigState], ReferenceImage], holder: bpy.t
             plane=lambda: chosen_recipe.plane(setup.size, height=height).map(Some),
             tag=Tag(space=Some(PyOpenColorIO.ROLE_SCENE_LINEAR), view_as_render=Some(True)),
         )
-        .acquire(identity.manifest.id, of=Some(holder))
+        .acquire(addon.manifest.id, of=Some(holder))
         .bind(lambda image: written(setup, ("reference",), image.to_optional()))
-        .bind(lambda _: REFERENCE_IMAGE.purge(identity.manifest.id))
+        .bind(lambda _: REFERENCE_IMAGE.purge(addon.manifest.id))
         .map(lambda _: msgspec.structs.replace(state, recipe=chosen_recipe))
     )
 
@@ -194,84 +188,84 @@ def referenced_image(recipe: Callable[[RigState], ReferenceImage], holder: bpy.t
 # --- [COMMANDS]
 
 
-@Operator.of(Empty)
-def rig_place(call: Call[Empty]) -> Outcome[Done]:
+@Operator.of()
+def rig_place(call: Call) -> Outcome[Finished]:
     """Places the rig about the active object, or about the target of the active rig empty."""
     return (
         context_member(call.context, bpy.types.ViewLayer)
         .bind(active_object)
-        .bind(lambda item: rig_target(call.identity, item))
-        .bind(lambda target: place_rig(target, RIG_EMPTY.find(call.identity.manifest.id, source=Some(target)), call.context, call.identity))
-        .map(lambda lights: Done(notes=(("INFO", f"Placed {len(lights)} lights"),)))
+        .bind(lambda item: rig_target(call.addon, item))
+        .bind(lambda target: place_rig(target, RIG_EMPTY.find(call.addon.manifest.id, source=Some(target)), call.context, call.addon))
+        .map(lambda lights: Finished(reports=(("INFO", f"Placed {len(lights)} lights"),)))
     )
 
 
-@Operator.of(RigPick, invoke=Some(Popup.search()), primary=Some("name"))
-def rig_pick(call: Call[RigPick]) -> Outcome[Done]:
+@Operator.of(RigPick, invoke=Popup.search(), primary="name")
+def rig_pick(call: Call[RigPick]) -> Outcome[Finished]:
     """Sets the resolved rig from the catalog."""
     return restated(call, lambda _rig, _setup, state: Ok(msgspec.structs.replace(state, rig=RIGS[call.properties.name])))
 
 
-@Operator.of(Empty)
-def rig_arrange(call: Call[Empty]) -> Outcome[Done]:
+@Operator.of()
+def rig_arrange(call: Call) -> Outcome[Finished]:
     """Replaces the resolved rig's match to its reference with the lamps the match gives."""
     return restated(call, lambda _rig, setup, state: stated_rig(state, setup.reference).map(lambda rig: msgspec.structs.replace(state, rig=rig)))
 
 
-@Operator.of(Empty)
-def rig_remove(call: Call[Empty]) -> Outcome[Done]:
+@Operator.of()
+def rig_remove(call: Call) -> Outcome[Finished]:
     """Removes the resolved rig's lights, empty, and collection."""
     return (
         combined(
             context_member(call.context, bpy.types.ViewLayer)
-            .bind(lambda layer: active_rig(layer, call.identity))
-            .filter_with(lambda rig: RIG_EMPTY.tag(call.identity.manifest.id, rig).is_some(), lambda rig: Fault.of(Reason.ABSENT, rig, member=RIG_EMPTY.key)),
+            .bind(lambda layer: active_rig(layer, call.addon))
+            .filter_with(lambda rig: RIG_EMPTY.tag(call.addon.manifest.id, rig).is_some(), lambda rig: Fault.of(Reason.ABSENT, rig, member=RIG_EMPTY.key)),
             context_member(call.context, bpy.types.Scene),
         )
         .bind(
             lambda rig, scene: (
-                reverted(RIG_WORLD, scene, call.identity)
+                reverted(RIG_WORLD, scene, call.addon)
                 .bind(
                     lambda _: remove_ids((
-                        *(item for item, _ in RIG_LIGHTS.blocks(call.identity.manifest.id, source=rig)),
-                        *(item for item, _ in RIG_CARDS.blocks(call.identity.manifest.id, source=rig)),
+                        *(item for item, _ in RIG_LIGHTS.blocks(call.addon.manifest.id, source=rig)),
+                        *(item for item, _ in RIG_CARDS.blocks(call.addon.manifest.id, source=rig)),
                         rig,
                         *(
                             held
-                            for target in OwnershipTag.read(call.identity.manifest.id, rig).bind(lambda mark: mark.source).to_list()
-                            for held, _ in RIG_COLLECTION.blocks(call.identity.manifest.id, source=target)
+                            for target in OwnershipTag.read(call.addon.manifest.id, rig).bind(lambda mark: mark.source).to_list()
+                            for held, _ in RIG_COLLECTION.blocks(call.addon.manifest.id, source=target)
                         ),
                     ))
                 )
-                .bind(lambda count: accumulated(row.purge(call.identity.manifest.id) for row in (LIGHT_DATA, CARD_MESH, CARD_MATERIAL, REFERENCE_IMAGE)).map(lambda counts: count + sum(counts)))
+                .bind(lambda count: accumulated(row.purge(call.addon.manifest.id) for row in (LIGHT_DATA, CARD_MESH, CARD_MATERIAL, REFERENCE_IMAGE)).map(lambda counts: count + sum(counts)))
             )
         )
-        .map(lambda count: Done(notes=(("INFO", f"Removed {count} rig data-blocks"),)))
+        .map(lambda count: Finished(reports=(("INFO", f"Removed {count} rig data-blocks"),)))
     )
 
 
-@Operator.of(ReferencePick, invoke=Some(Popup.search()), primary=Some("name"))
-def rig_reference_pick(call: Call[ReferencePick]) -> Outcome[Done]:
+@Operator.of(ReferencePick, invoke=Popup.search(), primary="name")
+def rig_reference_pick(call: Call[ReferencePick]) -> Outcome[Finished]:
     """Renders a catalog reference as the matched rig image."""
-    return restated(call, partial(referenced_image, lambda _: REFERENCES[call.properties.name][1], identity=call.identity))
+    return restated(call, partial(referenced_image, lambda _: REFERENCES[call.properties.name][1], addon=call.addon))
 
 
-@Operator.of(ReferenceDraw, invoke=Some(Popup.properties()))
-def rig_reference_draw(call: Call[ReferenceDraw]) -> Outcome[Done]:
+@Operator.of(ReferenceDraw, invoke=Popup.properties())
+def rig_reference_draw(call: Call[ReferenceDraw]) -> Outcome[Finished]:
     """Draws a seeded reference as the matched rig image."""
-    return restated(call, partial(referenced_image, lambda _: ReferenceImage.from_seed(DISTRIBUTIONS[call.properties.distribution], call.properties.seed), identity=call.identity))
+    return restated(call, partial(referenced_image, lambda _: ReferenceImage.from_seed(DISTRIBUTIONS[call.properties.distribution], call.properties.seed), addon=call.addon))
 
 
-@Operator.of(GelPick, invoke=Some(Popup.search()), primary=Some("name"))
-def rig_reference_gel(call: Call[GelPick]) -> Outcome[Done]:
+@Operator.of(GelPick, invoke=Popup.search(), primary="name")
+def rig_reference_gel(call: Call[GelPick]) -> Outcome[Finished]:
     """Tints the reference with a catalog gel."""
-    return restated(call, partial(referenced_image, lambda state: msgspec.structs.replace(state.recipe, tint=GELS[call.properties.name]), identity=call.identity))
+    return restated(call, partial(referenced_image, lambda state: msgspec.structs.replace(state.recipe, tint=GELS[call.properties.name]), addon=call.addon))
 
 
-@Operator.of(Empty)
-def rig_reference_apply(call: Call[Empty]) -> Outcome[Done]:
+@Operator.of()
+def rig_reference_apply(call: Call) -> Outcome[Finished]:
     """Renders the edited reference as the matched rig image."""
-    return restated(call, partial(referenced_image, lambda state: state.recipe, identity=call.identity))
+    return restated(call, partial(referenced_image, lambda state: state.recipe, addon=call.addon))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

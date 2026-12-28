@@ -8,13 +8,10 @@ from typing import Final, TYPE_CHECKING
 import bpy
 from expression import Error, Ok, Option, Some
 from expression.collections import seq
-from rasm.image_data.color.views import NO_LOOK
-
-from rasm.addons.commands.calls import Call
-from rasm.addons.commands.operators import Empty, Operator
-from rasm.addons.commands.results import Answer, Done
-from rasm.addons.input.gestures import Travel
-from rasm.addons.input.modal import Modal
+from rasm.addons.operators.gestures import Travel
+from rasm.addons.operators.modal import Modal
+from rasm.addons.operators.operator import Call, Operator
+from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.conditions import Equals
 from rasm.datablocks.rna.descriptors import Descriptor
@@ -24,6 +21,7 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import assigned, written
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.editors.screens.areas import AreaRef, EditorArea
+from rasm.image_data.color.views import NO_LOOK
 from rasm.records.faults import combined, Fault, Outcome, Reason
 
 if TYPE_CHECKING:
@@ -100,7 +98,7 @@ def handle_original(_context: bpy.types.Context, state: Original, event: bpy.typ
             return Ok((state, "PASS_THROUGH"))
 
 
-@Operator.of(Empty, condition=Some(IMAGE_SPACE), options=frozenset(), invoke=Some(Modal(begin=begin_original, event=Some(handle_original), release=Some(lambda state: state[0]()))))
-def hold_original(_call: Call[Empty]) -> Outcome[Answer]:
+@Operator.of(condition=IMAGE_SPACE, options=frozenset(), invoke=Modal(begin=begin_original, event=handle_original, release=lambda state: state[0]()))
+def hold_original(_call: Call) -> Outcome[OperatorResult]:
     """Show the picture before effects until you click, or while you hold Backslash."""
-    return Ok(Done())
+    return Ok(Finished())

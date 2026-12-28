@@ -3,8 +3,7 @@
 from typing import Annotated
 
 import bpy
-
-from rasm.addons.registration.forms import pointed
+from rasm.addons.settings.attachments import attached_property
 from rasm.blender_host.addons import Registered
 from rasm.blender_host.plugin import BlendFile
 from rasm.datablocks.rna.structs import PropertyCollection
@@ -31,12 +30,12 @@ class CollectionSettings(bpy.types.PropertyGroup):
 
 def test_registration_acquires_both_nested_native_property_group_types(registered: Registered, scene: bpy.types.Scene, blend_file: BlendFile) -> None:
     """Collection entries and pointer properties must survive the same file reload."""
-    identity = registered((CollectionSettings,))
-    group = bpy.types.PropertyGroup.bl_rna_get_subclass_py(identity.name(bpy.types.PropertyGroup, CollectionSettings.__name__))
+    addon = registered((CollectionSettings,))
+    group = bpy.types.PropertyGroup.bl_rna_get_subclass_py(addon.name(bpy.types.PropertyGroup, CollectionSettings.__name__))
     assert group is not None
-    name = identity.identifier("collection_settings")
+    name = addon.identifier("collection_settings")
 
-    with pointed(bpy.types.Scene, name, bpy.props.PointerProperty(type=group)) as attached:
+    with attached_property(bpy.types.Scene, name, bpy.props.PointerProperty(type=group)) as attached:
         settled(attached)
         settings = getattr(scene, name)
         first, second = settings.entries.add(), settings.entries.add()

@@ -4,8 +4,7 @@ from typing import TYPE_CHECKING
 
 import bpy
 from expression import Ok
-
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.datablocks.rna.definitions import redeclared
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.paths import RnaPath
@@ -53,19 +52,19 @@ def emitted(placement: PlacedLight, power: float) -> tuple["rna_enums.LightTypeI
             return "SUN", {("angle",): light.size, **shared}
 
 
-def ies_reconciled(light: bpy.types.Light, profile: str | None, identity: Identity, /) -> Outcome[None]:
+def ies_reconciled(light: bpy.types.Light, profile: str | None, addon: Addon, /) -> Outcome[None]:
     """Applies an IES profile or restores white emission in an owned light node tree."""
 
     def configured(tree: bpy.types.NodeTree, strength: Term, /) -> Outcome[None]:
         emission = Expr(kind=bpy.types.ShaderNodeEmission, inputs=(("Color", (1.0, 1.0, 1.0, 1.0)), ("Strength", strength)), socket="Emission")
         output = Expr(kind=bpy.types.ShaderNodeOutputLight, inputs=(("Surface", emission),), members={"is_active_output": True})
-        return lower_expressions(bpy.types.ShaderNodeTree, output).bind(lambda graph: reconcile_tree(graph, tree, identity.manifest.id)).map(lambda _: None)
+        return lower_expressions(bpy.types.ShaderNodeTree, output).bind(lambda graph: reconcile_tree(graph, tree, addon.manifest.id)).map(lambda _: None)
 
     if profile is not None and profile:
         ies = Expr(kind=bpy.types.ShaderNodeTexIES, inputs=(("Strength", 1.0),), members={"mode": "EXTERNAL", "filepath": profile}, socket="Fac")
         return tree_of(light).bind(lambda tree: configured(tree, ies))
     tree = light.node_tree
-    return configured(tree, 1.0) if tree is not None and owned(tree, identity.manifest.id) else Ok(None)
+    return configured(tree, 1.0) if tree is not None and owned(tree, addon.manifest.id) else Ok(None)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

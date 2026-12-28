@@ -11,17 +11,17 @@ from bl_ui import UI_MT_list_item_context_menu
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
 from expression.collections import seq
-
-from rasm.addons.commands.calls import Call
-from rasm.addons.commands.operators import Draw, Empty, Operator
-from rasm.addons.commands.placements import Placement
-from rasm.addons.commands.results import Answer, Done
-from rasm.addons.input.gestures import Gesture, Travel
-from rasm.addons.input.modal import Modal
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.acquisitions import Classes, hook_draw, Tier
-from rasm.addons.registration.declarations import acquired_rows, Acquisitions
-from rasm.addons.registration.forms import Callbacks, pointed
+from rasm.addons.addon import Addon
+from rasm.addons.operators.calls import OperatorCall
+from rasm.addons.operators.gestures import Gesture, Travel
+from rasm.addons.operators.modal import Modal
+from rasm.addons.operators.operator import Call, Draw, Operator
+from rasm.addons.operators.results import Finished, OperatorResult
+from rasm.addons.registration.classes import Interface
+from rasm.addons.registration.declarations import Declarations, declared_by
+from rasm.addons.registration.lifetimes import hook_draw
+from rasm.addons.settings.attachments import attached_property
+from rasm.addons.settings.forms import PropertyCallbacks
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.definitions import annotated, replaced_keywords
@@ -39,8 +39,8 @@ if TYPE_CHECKING:
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Predicate[Item: BpyStruct] = Condition | Callable[[Identity, bpy.types.Context, bpy.types.UIList, Item], Outcome[bool]]
-type Move = Callable[[Identity, bpy.types.Context, int, int], Outcome[None]]
+type Predicate[Item: BpyStruct] = Condition | Callable[[Addon, bpy.types.Context, bpy.types.UIList, Item], Outcome[bool]]
+type Move = Callable[[Addon, bpy.types.Context, int, int], Outcome[None]]
 type Index = Place | tuple[bpy.types.Region, str, str]
 
 
@@ -109,9 +109,9 @@ class UIList[Item: BpyStruct = BpyStruct](Keyed, frozen=True, kw_only=True):
 
     # --- [SELECTION]
 
-    def selected(self, identity: Identity, /) -> Outcome[StructReader]:
+    def selected(self, addon: Addon, /) -> Outcome[StructReader]:
         """Returns the reader of the selected item, for a panel drawing over it."""
-        name = identity.name(bpy.types.UIList, self.key)
+        name = addon.name(bpy.types.UIList, self.key)
 
         def read(collection: ResolvedPath, index: ResolvedPath | None, context: bpy.types.Context, data: BpyStruct) -> tuple[BpyStruct, ...]:
             def picked(place: Place) -> tuple[BpyStruct, ...]:
@@ -123,60 +123,60 @@ class UIList[Item: BpyStruct = BpyStruct](Keyed, frozen=True, kw_only=True):
 
             return collection.at(context, data).map(picked).default_value(())
 
-        return combined(self.collection.resolved(identity, bpy.types.CollectionProperty), self._index(identity)).map(lambda collection, index: partial(read, collection, index))
+        return combined(self.collection.resolved(addon, bpy.types.CollectionProperty), self._index(addon)).map(lambda collection, index: partial(read, collection, index))
 
-    def _index(self, identity: Identity, /) -> Outcome[ResolvedPath | None]:
+    def _index(self, addon: Addon, /) -> Outcome[ResolvedPath | None]:
         """Resolves the selected index, a pointer through the index property registered for it."""
         if self.active is None:
             return Ok(None)
-        return combined(self.collection.resolved(identity, bpy.types.CollectionProperty), self.active.resolved(identity)).bind(
-            lambda collection, active: Ok(active) if (index := self._pointer_index(identity, collection, active)) is None else index.resolved(identity, bpy.types.IntProperty)
+        return combined(self.collection.resolved(addon, bpy.types.CollectionProperty), self.active.resolved(addon)).bind(
+            lambda collection, active: Ok(active) if (index := self._pointer_index(addon, collection, active)) is None else index.resolved(addon, bpy.types.IntProperty)
         )
 
-    def _pointer_index(self, identity: Identity, collection: ResolvedPath, active: ResolvedPath, /) -> DataPath | None:
+    def _pointer_index(self, addon: Addon, collection: ResolvedPath, active: ResolvedPath, /) -> DataPath | None:
         if isinstance(active.descriptor.prop, bpy.types.IntProperty):
             return None
         root = collection.descriptor.root
         shared = issubclass(root, bpy.types.ID) and (active.descriptor.root, active.owner) == (root, collection.owner)
-        return DataPath(root if shared else bpy.types.WindowManager, identity.identifier(self.key), owner=collection.owner if shared else None)
+        return DataPath(root if shared else bpy.types.WindowManager, addon.identifier(self.key), owner=collection.owner if shared else None)
 
     # --- [REGISTRATION]
 
-    def acquisitions(self, identity: Identity, /) -> Outcome[Acquisitions]:
+    def declarations(self, addon: Addon, /) -> Outcome[Declarations]:
         """Acquires what the rows reach, the list class, its row menu and the operator that drags a row."""
-        name = identity.name(bpy.types.UIList, self.key)
+        name = addon.name(bpy.types.UIList, self.key)
         paths = tuple(path for path in (self.collection, self.active) if path is not None)
 
-        def pointer(collection: ResolvedPath, active: ResolvedPath) -> Acquisitions:
-            index = self._pointer_index(identity, collection, active)
+        def pointer(collection: ResolvedPath, active: ResolvedPath) -> Declarations:
+            index = self._pointer_index(addon, collection, active)
             definition = bpy.props.IntProperty(options={"HIDDEN", "SKIP_SAVE"})
-            callbacks = Callbacks(get=partial(_pointed_index, collection, active), set=partial(_point, collection, active))
-            return () if index is None or not isinstance(index.root, type) else ((Tier.ATTACHMENTS, pointed(index.root, index.path, replaced_keywords(definition, callbacks))),)
+            callbacks = PropertyCallbacks(get=partial(_pointed_index, collection, active), set=partial(_point, collection, active))
+            return () if index is None or not isinstance(index.root, type) else (attached_property(index.root, index.path, replaced_keywords(definition, callbacks)),)
 
-        def built(collection: ResolvedPath[bpy.types.CollectionProperty], active: ResolvedPath | None) -> Acquisitions:
-            member = None if active is None else active.descriptor.prop.identifier if isinstance(active.descriptor.prop, bpy.types.IntProperty) else identity.identifier(self.key)
-            drag = self._dragging(identity, collection, name, member) if self._draggable(collection) else None
+        def built(collection: ResolvedPath[bpy.types.CollectionProperty], active: ResolvedPath | None) -> Declarations:
+            member = None if active is None else active.descriptor.prop.identifier if isinstance(active.descriptor.prop, bpy.types.IntProperty) else addon.identifier(self.key)
+            drag = self._dragging(addon, collection, name, member) if self._draggable(collection) else None
             return (
                 *(() if active is None else pointer(collection, active)),
                 *(() if drag is None else (drag,)),
-                (Tier.INTERFACE, Classes(build=partial(self._classes, identity, name, collection, drag))),
-                *(((Tier.APPENDS, self._row_menu(identity, name)),) if self.menu else ()),
+                Interface(partial(self._classes, addon, name, collection, drag)),
+                *((Interface(lambda: self._row_menu(addon, name)),) if self.menu else ()),
             )
 
-        active: Outcome[ResolvedPath | None] = Ok(None) if self.active is None else self.active.resolved(identity)
-        content = acquired_rows((*paths, *self.cells, *self.side, *self.absent, *self.empty, *self.menu))
-        return combined(self.collection.resolved(identity, bpy.types.CollectionProperty), active).map(built).map(lambda classes: (*content, *classes))
+        active: Outcome[ResolvedPath | None] = Ok(None) if self.active is None else self.active.resolved(addon)
+        content = declared_by((*paths, *self.cells, *self.side, *self.absent, *self.empty, *self.menu))
+        return combined(self.collection.resolved(addon, bpy.types.CollectionProperty), active).map(built).map(lambda classes: (*content, *classes))
 
     def _draggable(self, collection: ResolvedPath[bpy.types.CollectionProperty], /) -> bool:
         return self.move is not None or collection.descriptor.prop.is_runtime
 
     @contextmanager
-    def _row_menu(self, identity: Identity, name: str, /) -> Generator[Outcome[None]]:
+    def _row_menu(self, addon: Addon, name: str, /) -> Generator[Outcome[None]]:
         def shown(draw: Draw[BpyStruct], menu: UI_MT_list_item_context_menu, context: bpy.types.Context) -> None:
             if (ui := context.ui_list) is not None and ui.bl_idname == name and (layout := getattr(menu, "layout", None)) is not None:
-                draw(layout, context, context, identity)
+                draw(layout, context, context, addon)
 
-        match drawing(identity, self.menu):
+        match drawing(addon, self.menu):
             case Ok(draw):
                 remove = hook_draw(UI_MT_list_item_context_menu, partial(shown, draw))
                 try:
@@ -188,12 +188,12 @@ class UIList[Item: BpyStruct = BpyStruct](Keyed, frozen=True, kw_only=True):
 
     # --- [DRAWING]
 
-    def drawn(self, identity: Identity, /) -> Outcome[Draw[BpyStruct]]:
+    def drawn(self, addon: Addon, /) -> Outcome[Draw[BpyStruct]]:
         """Resolves the collection, its selection and the controls around it once."""
-        collection = self.collection.resolved(identity, bpy.types.CollectionProperty)
+        collection = self.collection.resolved(addon, bpy.types.CollectionProperty)
         tooltip = collection.bind(lambda found: _item_property(found.descriptor.prop, self.tooltip, bpy.types.StringProperty))
-        around = combined(drawing(identity, self.side), drawing(identity, self.absent), drawing(identity, self.empty)).outcome
-        return combined(collection, self._index(identity), tooltip, around).map(partial(partial, self._shown))
+        around = combined(drawing(addon, self.side), drawing(addon, self.absent), drawing(addon, self.empty)).outcome
+        return combined(collection, self._index(addon), tooltip, around).map(partial(partial, self._shown))
 
     def _shown(
         self,
@@ -204,7 +204,7 @@ class UIList[Item: BpyStruct = BpyStruct](Keyed, frozen=True, kw_only=True):
         layout: bpy.types.UILayout,
         context: bpy.types.Context,
         data: BpyStruct,
-        identity: Identity,
+        addon: Addon,
     ) -> None:
         side, absent, empty = around
         selection = Some((None, "")) if index is None else index.at(context, data)
@@ -215,7 +215,7 @@ class UIList[Item: BpyStruct = BpyStruct](Keyed, frozen=True, kw_only=True):
                 native = collection.descriptor.prop.is_runtime and self.move is None and len(paths) == 2
                 row = layout.row()
                 row.template_list(
-                    identity.name(bpy.types.UIList, self.key),
+                    addon.name(bpy.types.UIList, self.key),
                     instance((owner, name)),
                     owner,
                     name,
@@ -231,31 +231,31 @@ class UIList[Item: BpyStruct = BpyStruct](Keyed, frozen=True, kw_only=True):
                 )
                 buttons = row.column(align=True)
                 if native:
-                    self._entry_buttons(buttons, context, identity, dict(zip(("list_path", "active_index_path"), paths, strict=True)), occupied=occupied)
-                side(buttons, context, data, identity)
+                    self._entry_buttons(buttons, context, addon, dict(zip(("list_path", "active_index_path"), paths, strict=True)), occupied=occupied)
+                side(buttons, context, data, addon)
                 if not occupied:
-                    empty(layout, context, data, identity)
+                    empty(layout, context, data, addon)
             case Some(), _:
                 pass
             case _:
-                absent(layout, context, data, identity)
+                absent(layout, context, data, addon)
 
-    def _entry_buttons(self, column: bpy.types.UILayout, context: bpy.types.Context, identity: Identity, paths: dict[str, str], /, *, occupied: bool) -> None:
+    def _entry_buttons(self, column: bpy.types.UILayout, context: bpy.types.Context, addon: Addon, paths: dict[str, str], /, *, occupied: bool) -> None:
         if self.insertion_operators:
-            Button(Placement(bpy.ops.uilist.entry_add, paths), text="", icon="ADD").draw(column, context, identity)
+            Button(OperatorCall(bpy.ops.uilist.entry_add, paths), text="", icon="ADD").draw(column, context, addon)
             removal = column.column(align=True)
             removal.enabled = occupied
-            Button(Placement(bpy.ops.uilist.entry_remove, paths), text="", icon="REMOVE").draw(removal, context, identity)
+            Button(OperatorCall(bpy.ops.uilist.entry_remove, paths), text="", icon="REMOVE").draw(removal, context, addon)
             column.separator()
         if self.move_operators and occupied:
-            Button(Placement(bpy.ops.uilist.entry_move, {**paths, "direction": "UP"}), text="", icon="TRIA_UP").draw(column, context, identity)
-            Button(Placement(bpy.ops.uilist.entry_move, {**paths, "direction": "DOWN"}), text="", icon="TRIA_DOWN").draw(column, context, identity)
+            Button(OperatorCall(bpy.ops.uilist.entry_move, {**paths, "direction": "UP"}), text="", icon="TRIA_UP").draw(column, context, addon)
+            Button(OperatorCall(bpy.ops.uilist.entry_move, {**paths, "direction": "DOWN"}), text="", icon="TRIA_DOWN").draw(column, context, addon)
 
     # --- [CLASS]
 
-    def _classes(self, identity: Identity, name: str, collection: ResolvedPath[bpy.types.CollectionProperty], drag: Operator[Empty] | None, /) -> Outcome[tuple[type[bpy.types.UIList], ...]]:
+    def _classes(self, addon: Addon, name: str, collection: ResolvedPath[bpy.types.CollectionProperty], drag: Operator | None, /) -> Outcome[tuple[type[bpy.types.UIList], ...]]:
         prop, title = collection.descriptor.prop, _title(collection.descriptor.prop)
-        reports = identity.telemetry
+        reports = addon.log
         grip = None if drag is None else Button(drag, text="", icon="GRIP", emboss=False)
 
         def classed(cells: Draw[BpyStruct], icons: bpy.types.IntProperty | None, order: bpy.types.Property | None) -> tuple[type[bpy.types.UIList], ...]:
@@ -272,7 +272,7 @@ class UIList[Item: BpyStruct = BpyStruct](Keyed, frozen=True, kw_only=True):
                 _flags: int = 0,
             ) -> None:
                 row = layout.row(align=True)
-                row.enabled = reports.settled(self._held(self.enabled, identity, context, ui, item)).default_value(value=False)
+                row.enabled = reports.to_option(self._held(self.enabled, addon, context, ui, item)).default_value(value=False)
                 value = icon if icons is None else getattr(item, icons.identifier)
                 if title is None:
                     row.label(text="", icon_value=value)
@@ -280,17 +280,17 @@ class UIList[Item: BpyStruct = BpyStruct](Keyed, frozen=True, kw_only=True):
                     row.prop(item, title, text="", emboss=False, icon_value=value)
                 if ui.layout_type != "DEFAULT":
                     return
-                cells(row, context, item, identity)
+                cells(row, context, item, addon)
                 selection = region_index(context, name, ui.list_id) if active is None else Some((active, active_name))
                 if grip is not None and selection.map(read_index).default_value(-1) == index:
                     row.context_pointer_set(name, data)
                     if active is not None:
                         row.context_pointer_set(f"{name}_active", active)
-                    grip.draw(row, context, identity)
+                    grip.draw(row, context, addon)
 
             def filter_items(ui: bpy.types.UIList, context: bpy.types.Context, data: BpyStruct, member: str) -> tuple[list[int], list[int]]:
                 items: bpy.types.bpy_prop_collection[Item] = getattr(data, member)
-                flags = [reports.settled(held).default_value(ui.bitflag_item_never_show) for held in self._flags(identity, context, ui, items, title)]
+                flags = [reports.to_option(held).default_value(ui.bitflag_item_never_show) for held in self._flags(addon, context, ui, items, title)]
                 if ui.use_filter_sort_lock:
                     return flags, []
                 if ui.use_filter_sort_alpha and title is not None:
@@ -313,33 +313,33 @@ class UIList[Item: BpyStruct = BpyStruct](Keyed, frozen=True, kw_only=True):
             declared = {} if self.filters is None else {"__annotations__": annotated(self.filters), "draw_filter": draw_filter}
             return (type(name, (bpy.types.UIList,), {"bl_idname": name, "draw_item": draw_item, **filtering, **declared}),)
 
-        return combined(drawing(identity, self.cells), _item_property(prop, self.icon_value, bpy.types.IntProperty), _item_property(prop, self.sort_by, bpy.types.Property)).map(classed)
+        return combined(drawing(addon, self.cells), _item_property(prop, self.icon_value, bpy.types.IntProperty), _item_property(prop, self.sort_by, bpy.types.Property)).map(classed)
 
     # --- [FILTERING]
 
-    def _flags(self, identity: Identity, context: bpy.types.Context, ui: bpy.types.UIList, items: "bpy.types.bpy_prop_collection[Item]", title: str | None, /) -> tuple[Outcome[int], ...]:
+    def _flags(self, addon: Addon, context: bpy.types.Context, ui: bpy.types.UIList, items: "bpy.types.bpy_prop_collection[Item]", title: str | None, /) -> tuple[Outcome[int], ...]:
         shown, hidden = ui.bitflag_filter_item, ui.bitflag_item_never_show
         named = [] if title is None else bpy.types.UI_UL_list.filter_items_by_name(ui.filter_name, shown, items, title, reverse=ui.use_filter_invert) or []
         if self.where is None:
             return tuple(map(Ok, named))
         return tuple(
-            self._held(self.where, identity, context, ui, item).map(lambda held: shown if held else hidden) if kept else Ok(hidden)
+            self._held(self.where, addon, context, ui, item).map(lambda held: shown if held else hidden) if kept else Ok(hidden)
             for kept, item in zip(named or [shown] * len(items), items, strict=True)
         )
 
     @staticmethod
-    def _held(predicate: Predicate[Item] | None, identity: Identity, context: bpy.types.Context, ui: bpy.types.UIList, item: Item, /) -> Outcome[bool]:
+    def _held(predicate: Predicate[Item] | None, addon: Addon, context: bpy.types.Context, ui: bpy.types.UIList, item: Item, /) -> Outcome[bool]:
         match predicate:
             case None:
                 return Ok(True)
             case Condition():
                 return Ok(predicate.holds(context, Some(item)))
             case _:
-                return predicate(identity, context, ui, item)
+                return predicate(addon, context, ui, item)
 
     # --- [DRAGGING]
 
-    def _dragging(self, identity: Identity, collection: ResolvedPath[bpy.types.CollectionProperty], name: str, member: str | None, /) -> Operator[Empty]:
+    def _dragging(self, addon: Addon, collection: ResolvedPath[bpy.types.CollectionProperty], name: str, member: str | None, /) -> Operator:
         prop = collection.descriptor.prop
 
         def published(context: bpy.types.Context, key: str) -> Outcome[BpyStruct]:
@@ -348,7 +348,7 @@ class UIList[Item: BpyStruct = BpyStruct](Keyed, frozen=True, kw_only=True):
 
         def moved(owner: BpyStruct, context: bpy.types.Context, start: int, target: int) -> Outcome[None]:
             if self.move is not None:
-                return self.move(identity, context, start, target)
+                return self.move(addon, context, start, target)
             getattr(owner, prop.identifier).move(start, target)
             return Ok(None)
 
@@ -379,19 +379,19 @@ class UIList[Item: BpyStruct = BpyStruct](Keyed, frozen=True, kw_only=True):
                         )
                     )
 
-                return combined(index, accumulated(self._flags(identity, context, ui, items, _title(prop)))).bind(ready)
+                return combined(index, accumulated(self._flags(addon, context, ui, items, _title(prop)))).bind(ready)
 
             listed = option.of_optional(context.ui_list).to_result_with(partial(Fault.of, Reason.ABSENT, "bpy.context", member="ui_list"))
             return combined(listed, published(context, name)).bind(held)
 
-        def drag_item(_call: Call[Empty]) -> Outcome[Answer]:
+        def drag_item(_call: Call) -> Outcome[OperatorResult]:
             """Drag the active item to another row. Escape puts it back."""
-            return Ok(Done())
+            return Ok(Finished())
 
         modal = Modal(
             gesture=Gesture.DRAG_Y, begin=began, preview=lambda context, drag, travel: drag.travelled(context, travel), restore=lambda context, drag: drag.place(context, drag.rows[drag.origin])
         )
-        return Operator[Empty](form=Empty, run=drag_item, invoke=Some(modal), options=frozenset({"INTERNAL", "UNDO"}), named=Some(f"{self.key}_drag"))
+        return Operator(run=drag_item, invoke=modal, options=frozenset({"INTERNAL", "UNDO"}), key=f"{self.key}_drag")
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

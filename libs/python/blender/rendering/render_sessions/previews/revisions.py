@@ -6,8 +6,7 @@ from typing import Final
 
 import bpy
 import msgspec
-
-from rasm.addons.registration.resources import Resource
+from rasm.addons.lifecycle.resources import Resource
 from rasm.compositing.effects.inputs import read_value
 from rasm.datablocks.rna.values import Value
 from rasm.image_data.color.views import working_space
@@ -101,7 +100,7 @@ def effect_socket_summary(entry: bpy.types.SceneCompositorEffect) -> tuple[str, 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-REVISIONS: Final = Resource[SceneRevisions](made=lambda _identity: nullcontext(SceneRevisions()))
+REVISIONS: Final = Resource[SceneRevisions](made=lambda _addon: nullcontext(SceneRevisions()))
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

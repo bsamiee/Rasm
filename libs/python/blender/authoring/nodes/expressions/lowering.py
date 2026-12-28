@@ -13,7 +13,6 @@ from expression import Error, Some
 import msgspec.structs
 import numpy
 from numpy.typing import NDArray
-
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.expressions.terms import broadcast_term, Expr, math, rgba, SCALAR_OPERANDS, Term, xyz
 from rasm.nodes.graphs.topology import encode, End, Graph, GraphTree, Link, Node, NodeGroup, ordered_members, ZonePair
@@ -237,7 +236,7 @@ def computed(name: Value, shape: type[bpy.types.NodeSocket], /, *terms: Term, sh
             return constant(lanes, shape)
         case a, b if uniform(b) == NEUTRAL.get(calculate, numpy.nan):
             return a
-        case a, b if uniform(a) == (numpy.nan if calculate.identity is None else calculate.identity):
+        case a, b if uniform(a) == (numpy.nan if calculate.addon is None else calculate.addon):
             return b
         case (Expr() as a, Expr() as b) if name == "SUBTRACT" and a.occurrence is b.occurrence and a.socket == b.socket and spare(a, shader=shader):
             return broadcast_term(0.0, shape)

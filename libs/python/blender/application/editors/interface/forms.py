@@ -11,14 +11,11 @@ import bpy
 from expression import NOTHING, Ok, Option, Some
 from expression.collections import seq
 import msgspec
-import rna_prop_ui
-
-from rasm.addons.commands.calls import Call
-from rasm.addons.commands.operators import Draw, Empty, Operator
-from rasm.addons.commands.placements import Placement
-from rasm.addons.commands.results import Answer, Done, Unchanged
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.declarations import acquired_rows, Acquisitions, Declaration
+from rasm.addons.addon import Addon
+from rasm.addons.operators.calls import OperatorCall
+from rasm.addons.operators.operator import Call, Draw, Operator
+from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
+from rasm.addons.registration.declarations import Declaration, Declarations, declared_by
 from rasm.addons.settings.attachments import Attached, Attachment
 from rasm.addons.settings.presets import Preset
 from rasm.datablocks.ids.scopes import Scoped
@@ -36,6 +33,7 @@ from rasm.editors.interface.properties import Property
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.history import Retention
+import rna_prop_ui
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -50,14 +48,14 @@ class FieldForm(bpy.types.PropertyGroup):
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class _FormCommands:
-    reset: Operator[Empty]
-    copy: Operator[Empty]
-    paste: Operator[Empty]
+    reset: Operator
+    copy: Operator
+    paste: Operator
     restore: Operator[StepForm]
     forget: Operator[StepForm]
     lock: Operator[FieldForm]
 
-    def __iter__(self) -> Generator[Operator[Empty] | Operator[StepForm] | Operator[FieldForm]]:
+    def __iter__(self) -> Generator[Operator | Operator[StepForm] | Operator[FieldForm]]:
         yield from (self.reset, self.copy, self.paste, self.restore, self.forget, self.lock)
 
 
@@ -71,7 +69,7 @@ class Form(msgspec.Struct, frozen=True, dict=True):
     attachment: Attachment[bpy.types.PropertyGroup]
     host: DataPath | None = None
     presets: Preset[Snapshot] | None = None
-    retention: Callable[[Identity], Outcome[Retention]] | None = None
+    retention: Callable[[Addon], Outcome[Retention]] | None = None
     scope: Scoped[PropertyOwner] | None = None
     controls: Mapping[str, Callable[[DataPath], Content]] = MappingProxyType({})
 
@@ -90,18 +88,18 @@ class Form(msgspec.Struct, frozen=True, dict=True):
     def preset_list(self) -> PresetList[Snapshot] | None:
         """Presets of the form, their locks and skipped properties left alone."""
 
-        def current(identity: Identity, context: bpy.types.Context) -> Outcome[Snapshot]:
-            return self.held(identity, context).bind(lambda held: held[0].preset(held[1]))
+        def current(addon: Addon, context: bpy.types.Context) -> Outcome[Snapshot]:
+            return self.held(addon, context).bind(lambda held: held[0].preset(held[1]))
 
-        def matching(identity: Identity, context: bpy.types.Context, values: tuple[Snapshot, ...]) -> Outcome[tuple[bool, ...]]:
+        def matching(addon: Addon, context: bpy.types.Context, values: tuple[Snapshot, ...]) -> Outcome[tuple[bool, ...]]:
             def checked(attached: Attached[bpy.types.PropertyGroup], host: PropertyOwner) -> Outcome[tuple[bool, ...]]:
                 group = attached.struct(host)
                 return attached.excluded(host, incoming=values).bind(lambda kept: accumulated(snapshot_matches(group, value, kept) for value in values))
 
-            return self.held(identity, context).bind(lambda held: checked(*held))
+            return self.held(addon, context).bind(lambda held: checked(*held))
 
-        def applied(identity: Identity, context: bpy.types.Context, value: Snapshot) -> Outcome[Answer]:
-            return self._recorded(identity, context, lambda attached, host: attached.applied(host, value))
+        def applied(addon: Addon, context: bpy.types.Context, value: Snapshot) -> Outcome[OperatorResult]:
+            return self._recorded(addon, context, lambda attached, host: attached.applied(host, value))
 
         return None if self.presets is None else PresetList(preset=self.presets, current=current, apply=applied, matches=matching)
 
@@ -112,27 +110,25 @@ class Form(msgspec.Struct, frozen=True, dict=True):
         """Attached form, and the one the host is found through."""
         return (self.attachment, *(self.host.prerequisites if self.host is not None else ()))
 
-    def acquisitions(self, identity: Identity, /) -> Outcome[Acquisitions]:
+    def declarations(self, addon: Addon, /) -> Outcome[Declarations]:
         """Acquires what the controls reach."""
-        return self._fields(identity).map(acquired_rows)
+        return self._fields(addon).map(declared_by)
 
-    def _fields(self, identity: Identity, /) -> Outcome[tuple[Content, ...]]:
-        return self.attachment.bound(identity).map(lambda attached: fields(attached.form, self.attachment.key, self.controls))
+    def _fields(self, addon: Addon, /) -> Outcome[tuple[Content, ...]]:
+        return self.attachment.bound(addon).map(lambda attached: fields(attached.form, self.attachment.key, self.controls))
 
     # --- [DRAWING]
 
-    def drawn(self, identity: Identity, /) -> Outcome[Draw[BpyStruct]]:
+    def drawn(self, addon: Addon, /) -> Outcome[Draw[BpyStruct]]:
         """Resolves the form, its holder and its controls once."""
 
-        def shown(
-            attached: Attached[bpy.types.PropertyGroup], read: HostReader, draw: Draw[BpyStruct], layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, held: Identity
-        ) -> None:
+        def shown(attached: Attached[bpy.types.PropertyGroup], read: HostReader, draw: Draw[BpyStruct], layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, held: Addon) -> None:
             seq.iter(lambda host: draw(layout, context, attached.struct(host), held))(read(context, data).to_list())
 
-        controls = self._fields(identity).bind(partial(drawing, identity))
-        return combined(self.attachment.bound(identity), self.host_reader(identity), controls).map(partial(partial, shown))
+        controls = self._fields(addon).bind(partial(drawing, addon))
+        return combined(self.attachment.bound(addon), self.host_reader(addon), controls).map(partial(partial, shown))
 
-    def host_reader(self, identity: Identity, /) -> Outcome[HostReader]:
+    def host_reader(self, addon: Addon, /) -> Outcome[HostReader]:
         """Returns the lookup of the data holding the form."""
         owner = self.attachment.owner
 
@@ -141,7 +137,7 @@ class Form(msgspec.Struct, frozen=True, dict=True):
 
         if self.host is None:
             return Ok(lambda context, data: found(data).or_else_with(lambda: context_member(context, owner).to_option()))
-        return self.host.resolved(identity).map(lambda path: lambda context, data: path.at(context, data).bind(lambda place: found(getattr(*place))))
+        return self.host.resolved(addon).map(lambda path: lambda context, data: path.at(context, data).bind(lambda place: found(getattr(*place))))
 
     @property
     def pointer(self) -> str:
@@ -155,15 +151,15 @@ class Form(msgspec.Struct, frozen=True, dict=True):
         """Operators over the stored values, one set per attachment key."""
         key = self.attachment.key
         return _FormCommands(
-            reset=settings_command(f"reset_{key}", Empty, self._reset, icon="LOOP_BACK", undo=True),
-            copy=settings_command(f"copy_{key}", Empty, self._copy, icon="COPYDOWN"),
-            paste=settings_command(f"paste_{key}", Empty, self._paste, icon="PASTEDOWN", undo=True),
+            reset=settings_command(f"reset_{key}", None, self._reset, icon="LOOP_BACK", undo=True),
+            copy=settings_command(f"copy_{key}", None, self._copy, icon="COPYDOWN"),
+            paste=settings_command(f"paste_{key}", None, self._paste, icon="PASTEDOWN", undo=True),
             restore=settings_command(f"restore_{key}", StepForm, self._restore, icon="RECOVER_LAST", undo=True),
             forget=settings_command(f"forget_{key}", StepForm, self._forget, icon="X", undo=True),
             lock=settings_command(f"lock_{key}", FieldForm, self._lock, icon="LOCKED", undo=True),
         )
 
-    def held(self, identity: Identity, context: bpy.types.Context, /) -> Outcome[tuple[Attached[bpy.types.PropertyGroup], PropertyOwner]]:
+    def held(self, addon: Addon, context: bpy.types.Context, /) -> Outcome[tuple[Attached[bpy.types.PropertyGroup], PropertyOwner]]:
         """Returns the form with the data a button or popover acts on."""
 
         def located(read: HostReader) -> Outcome[PropertyOwner]:
@@ -171,30 +167,30 @@ class Form(msgspec.Struct, frozen=True, dict=True):
             host = Some(pointer) if isinstance(pointer, self.attachment.owner) else read(context, context)
             return host.to_result_with(partial(Fault.of, Reason.ABSENT, "bpy.context", member=self.attachment.owner))
 
-        return combined(self.attachment.bound(identity), self.host_reader(identity).bind(located)).outcome
+        return combined(self.attachment.bound(addon), self.host_reader(addon).bind(located)).outcome
 
-    def _kept(self, identity: Identity, /) -> Outcome[Retention]:
-        return Ok(Retention()) if self.retention is None else self.retention(identity)
+    def _kept(self, addon: Addon, /) -> Outcome[Retention]:
+        return Ok(Retention()) if self.retention is None else self.retention(addon)
 
-    def _recorded(self, identity: Identity, context: bpy.types.Context, write: Callable[[Attached[bpy.types.PropertyGroup], PropertyOwner], Outcome[bool]], /) -> Outcome[Answer]:
+    def _recorded(self, addon: Addon, context: bpy.types.Context, write: Callable[[Attached[bpy.types.PropertyGroup], PropertyOwner], Outcome[bool]], /) -> Outcome[OperatorResult]:
         """Runs an edit, keeping the values before it when it changes one."""
 
-        def edited(held: tuple[Attached[bpy.types.PropertyGroup], PropertyOwner], kept: Retention) -> Outcome[Option[Done]]:
+        def edited(held: tuple[Attached[bpy.types.PropertyGroup], PropertyOwner], kept: Retention) -> Outcome[Option[Finished]]:
             attached, host = held
-            return attached.recorded(host, lambda: write(attached, host).map(lambda changed: Some(Done()) if changed else NOTHING), datetime.datetime.now(datetime.UTC), kept)
+            return attached.recorded(host, lambda: write(attached, host).map(lambda changed: Some(Finished()) if changed else NOTHING), datetime.datetime.now(datetime.UTC), kept)
 
-        return combined(self.held(identity, context), self._kept(identity)).bind(edited).map(lambda done: done.default_value(Unchanged(reason="No value changed")))
+        return combined(self.held(addon, context), self._kept(addon)).bind(edited).map(lambda done: done.default_value(Cancelled(reason="No value changed")))
 
-    def _reset(self, call: Call[Empty]) -> Outcome[Answer]:
+    def _reset(self, call: Call) -> Outcome[OperatorResult]:
         """Return every property to its default."""
-        return self._recorded(call.identity, call.context, lambda attached, host: Ok(reset_group(attached.struct(host))))
+        return self._recorded(call.addon, call.context, lambda attached, host: Ok(reset_group(attached.struct(host))))
 
-    def _copy(self, call: Call[Empty]) -> Outcome[Answer]:
+    def _copy(self, call: Call) -> Outcome[OperatorResult]:
         """Copy the values to the clipboard."""
-        values = self.held(call.identity, call.context).bind(lambda held: Snapshot.capture(held[0].struct(held[1])))
-        return combined(values, context_member(call.context, bpy.types.WindowManager)).map(lambda snapshot, manager: snapshot.copied(manager)).map(lambda _: Done())
+        values = self.held(call.addon, call.context).bind(lambda held: Snapshot.capture(held[0].struct(held[1])))
+        return combined(values, context_member(call.context, bpy.types.WindowManager)).map(lambda snapshot, manager: snapshot.copied(manager)).map(lambda _: Finished())
 
-    def _paste(self, call: Call[Empty]) -> Outcome[Answer]:
+    def _paste(self, call: Call) -> Outcome[OperatorResult]:
         """Paste values from the clipboard."""
 
         def pasted(attached: Attached[bpy.types.PropertyGroup], host: PropertyOwner) -> Outcome[bool]:
@@ -205,23 +201,23 @@ class Form(msgspec.Struct, frozen=True, dict=True):
                 .map(lambda outcomes: any(outcome.written for outcome in outcomes))
             )
 
-        return self._recorded(call.identity, call.context, pasted)
+        return self._recorded(call.addon, call.context, pasted)
 
-    def _restore(self, call: Call[StepForm]) -> Outcome[Answer]:
+    def _restore(self, call: Call[StepForm]) -> Outcome[OperatorResult]:
         """Restore earlier or later values."""
 
         def stepped(held: tuple[Attached[bpy.types.PropertyGroup], PropertyOwner], kept: Retention) -> Outcome[Option[None]]:
             return held[0].stepped(held[1], call.properties.offset, datetime.datetime.now(datetime.UTC), kept)
 
-        return combined(self.held(call.identity, call.context), self._kept(call.identity)).bind(stepped).map(_moved)
+        return combined(self.held(call.addon, call.context), self._kept(call.addon)).bind(stepped).map(_moved)
 
-    def _forget(self, call: Call[StepForm]) -> Outcome[Answer]:
+    def _forget(self, call: Call[StepForm]) -> Outcome[OperatorResult]:
         """Remove values from the history."""
-        return self.held(call.identity, call.context).bind(lambda held: held[0].forgotten(held[1], call.properties.offset)).map(_moved)
+        return self.held(call.addon, call.context).bind(lambda held: held[0].forgotten(held[1], call.properties.offset)).map(_moved)
 
-    def _lock(self, call: Call[FieldForm]) -> Outcome[Answer]:
+    def _lock(self, call: Call[FieldForm]) -> Outcome[OperatorResult]:
         """Keep the property when presets apply."""
-        return self.held(call.identity, call.context).bind(lambda held: held[0].toggled(held[1], call.properties.field)).map(lambda _: Done())
+        return self.held(call.addon, call.context).bind(lambda held: held[0].toggled(held[1], call.properties.field)).map(lambda _: Finished())
 
 
 @dataclass(frozen=True)
@@ -232,49 +228,49 @@ class _FormHeader:
     def _buttons(self) -> tuple[Button, Button]:
         return Button(self.form.values, text="", icon="PRESET"), Button(self.form.commands.reset, text="")
 
-    def acquisitions(self, _identity: Identity, /) -> Acquisitions:
-        return acquired_rows(self._buttons)
+    def declarations(self, _addon: Addon, /) -> Declarations:
+        return declared_by(self._buttons)
 
-    def drawn(self, identity: Identity, /) -> Outcome[Draw[BpyStruct]]:
-        def shown(read: HostReader, draw: Draw[BpyStruct], layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, held: Identity) -> None:
+    def drawn(self, addon: Addon, /) -> Outcome[Draw[BpyStruct]]:
+        def shown(read: HostReader, draw: Draw[BpyStruct], layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, held: Addon) -> None:
             for host in read(context, data).to_list():
                 line = layout.row(align=True)
                 line.emboss = "NONE"
                 line.context_pointer_set(self.form.pointer, host)
                 draw(line, context, data, held)
 
-        return combined(self.form.host_reader(identity), drawing(identity, self._buttons)).map(partial(partial, shown))
+        return combined(self.form.host_reader(addon), drawing(addon, self._buttons)).map(partial(partial, shown))
 
 
 @dataclass(frozen=True)
 class _FormValues:
     form: Form
 
-    def acquisitions(self, _identity: Identity, /) -> Acquisitions:
-        return acquired_rows((*self.form.commands, self.form.preset_list))
+    def declarations(self, _addon: Addon, /) -> Declarations:
+        return declared_by((*self.form.commands, self.form.preset_list))
 
-    def drawn(self, identity: Identity, /) -> Outcome[Draw[BpyStruct]]:
+    def drawn(self, addon: Addon, /) -> Outcome[Draw[BpyStruct]]:
         form, commands = self.form, self.form.commands
         presets = () if form.preset_list is None else (form.preset_list, self._locks)
         clipboard = Layout.row(Button(commands.copy), Button(commands.paste), align=True)
-        return drawing(identity, (*presets, separator(), clipboard, Layout.row(*step_buttons(commands.restore, 1), align=True), self._history))
+        return drawing(addon, (*presets, separator(), clipboard, Layout.row(*step_buttons(commands.restore, 1), align=True), self._history))
 
-    def _locks(self, layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, identity: Identity) -> None:
-        for attached, host in identity.telemetry.settled(self.form.held(identity, context)).to_list():
-            locks, declared = identity.telemetry.settled(attached.locks(host)).default_value(frozenset()), annotated(attached.form)
+    def _locks(self, layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, addon: Addon) -> None:
+        for attached, host in addon.log.to_option(self.form.held(addon, context)).to_list():
+            locks, declared = addon.log.to_option(attached.locks(host)).default_value(frozenset()), annotated(attached.form)
             for prop in rna_definition(attached.struct(host)).properties:
                 if (name := prop.identifier) in declared:
                     icon = "LOCKED" if name in locks else "UNLOCKED"
-                    Button(Placement(self.form.commands.lock, {"field": name}), text=prop.name, text_ctxt=prop.translation_context, icon=icon).draw(layout, context, identity)
+                    Button(OperatorCall(self.form.commands.lock, {"field": name}), text=prop.name, text_ctxt=prop.translation_context, icon=icon).draw(layout, context, addon)
 
-    def _history(self, layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, identity: Identity) -> None:
+    def _history(self, layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, addon: Addon) -> None:
         commands = self.form.commands
-        for history in identity.telemetry.settled(self.form.held(identity, context).bind(lambda held: held[0].history(held[1]))).to_list():
+        for history in addon.log.to_option(self.form.held(addon, context).bind(lambda held: held[0].history(held[1]))).to_list():
             for offset, entry in (*enumerate(history.past, 1), *((-index, entry) for index, entry in enumerate(history.future, 1))):
                 line = layout.row(align=True)
                 text = f"{entry.moment.astimezone():%X}"
-                Button(Placement(commands.restore, {"offset": offset}), text=text, translate=False, icon="BACK" if offset > 0 else "FORWARD").draw(line, context, identity)
-                Button(Placement(commands.forget, {"offset": offset}), text="").draw(line, context, identity)
+                Button(OperatorCall(commands.restore, {"offset": offset}), text=text, translate=False, icon="BACK" if offset > 0 else "FORWARD").draw(line, context, addon)
+                Button(OperatorCall(commands.forget, {"offset": offset}), text="").draw(line, context, addon)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -325,15 +321,15 @@ def reset_group(group: bpy.types.PropertyGroup, /) -> bool:
 def custom_properties(kind: type[bpy.types.ID], /) -> Panel:
     """Returns a panel of the custom properties on data-blocks of a type, with Blender's buttons to add and edit them."""
 
-    def shown(layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, _identity: Identity) -> None:
+    def shown(layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, _addon: Addon) -> None:
         block = Some(data) if isinstance(data, kind) else context_member(context, kind).to_option()
         seq.iter(lambda path: rna_prop_ui.draw(layout, context, path, kind))(block.bind(path_from_context).to_list())
 
     return Panel(key=f"{kind.__name__.lower()}_custom_properties", title=rna_prop_ui.PropertyPanel.bl_label, items=(shown,), default_closed=True)
 
 
-def _moved(change: Option[object], /) -> Answer:
-    return Done() if change.is_some() else Unchanged(reason="No history entry at offset")
+def _moved(change: Option[object], /) -> OperatorResult:
+    return Finished() if change.is_some() else Cancelled(reason="No history entry at offset")
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

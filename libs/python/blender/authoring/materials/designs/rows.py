@@ -10,11 +10,10 @@ import bpy
 from expression import Ok, Some
 from expression.collections import seq
 import msgspec
-
-from rasm.addons.commands.operators import Command
-from rasm.addons.commands.placements import Placement
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.declarations import acquired_rows, Acquisitions, Declaration
+from rasm.addons.addon import Addon
+from rasm.addons.operators.calls import OperatorCall
+from rasm.addons.operators.operator import OperatorType
+from rasm.addons.registration.declarations import Declaration, Declarations, declared_by
 from rasm.datablocks.operators import OperatorValue
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.editors.elements.menus import Append, Menu, Submenus
@@ -47,7 +46,7 @@ class DesignRows(msgspec.Struct, frozen=True):
         """Property each material keeps its design under."""
         return (MaterialDesign.attachment,)
 
-    def acquisitions(self, identity: Identity, /) -> Acquisitions:
+    def declarations(self, addon: Addon, /) -> Declarations:
         """Registers the design tree with its nodes and menus, and every command the rows press."""
         commands = (
             add_design_stage,
@@ -64,12 +63,12 @@ class DesignRows(msgspec.Struct, frozen=True):
             export_material_atlas,
             import_material_atlas,
         )
-        return (*design_classes(identity, self.listing), *acquired_rows((LIBRARY, *commands, *_menus(identity, self.listing))))
+        return (*design_classes(addon, self.listing), *declared_by((LIBRARY, *commands, *_menus(addon, self.listing))))
 
     @staticmethod
-    def drawn(identity: Identity, /) -> Outcome[RowDraw]:
+    def drawn(addon: Addon, /) -> Outcome[RowDraw]:
         """Binds the rows to the extension that owns the designs."""
-        return Ok(partial(_drawn, identity))
+        return Ok(partial(_drawn, addon))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -77,9 +76,9 @@ class DesignRows(msgspec.Struct, frozen=True):
 # --- [PANEL]
 
 
-def _drawn(identity: Identity, layout: bpy.types.UILayout, _holder: BpyStruct, context: bpy.types.Context, /) -> None:
-    def press(under: bpy.types.UILayout, command: Command, title: str = "", /, icon: "rna_enums.IconItems | None" = None, **values: OperatorValue) -> None:
-        identity.telemetry.faulted(operator_button(under, identity, Placement(command, values), {"text": title, "icon": icon or command.icon.default_value("NONE")}))
+def _drawn(addon: Addon, layout: bpy.types.UILayout, _holder: BpyStruct, context: bpy.types.Context, /) -> None:
+    def press(under: bpy.types.UILayout, command: OperatorType, title: str = "", /, icon: "rna_enums.IconItems | None" = None, **values: OperatorValue) -> None:
+        addon.log.faults(operator_button(under, addon, OperatorCall(command, values), {"text": title, "icon": icon or command.icon or "NONE"}))
 
     def connect(node: StageNode, row: bpy.types.UILayout, socket: ControlSocket, /) -> None:
         if socket.is_linked:
@@ -119,7 +118,7 @@ def _drawn(identity: Identity, layout: bpy.types.UILayout, _holder: BpyStruct, c
         press(row, bake_material_design, "Next Sample", advance=True)
         seq.iter(lambda pair: press(layout, *pair))(((save_material_design, "Save Design"), (export_material_textures, "Export Texture Set"), (export_material_atlas, "Export Baked Planes")))
 
-    match active_design(identity, context):
+    match active_design(addon, context):
         case Ok((_, design)):
             layout.template_ID(design, "tree", text="Design")
             row = layout.row(align=True)
@@ -150,10 +149,10 @@ def _bake_settings(layout: bpy.types.UILayout, context: bpy.types.Context, desig
 # --- [MENUS]
 
 
-def _menus(identity: Identity, listing: Callable[[], Outcome[Listing]], /) -> tuple[Append | Menu, ...]:
+def _menus(addon: Addon, listing: Callable[[], Outcome[Listing]], /) -> tuple[Append | Menu, ...]:
     """Lists every stage and field under its role in the menus that add a node and swap one for another."""
-    tree, kind = identity.name(bpy.types.NodeTree, "material_design"), identity.name(bpy.types.Node, "design_stage")
-    output = identity.name(bpy.types.Node, "design_output")
+    tree, kind = addon.name(bpy.types.NodeTree, "material_design"), addon.name(bpy.types.Node, "design_stage")
+    output = addon.name(bpy.types.Node, "design_output")
 
     def entry(menu: type[NodeMenu], stage: Stage, /) -> RowDraw:
         def placed(layout: bpy.types.UILayout, title: str, settings: dict[str, str], /) -> None:
@@ -179,7 +178,7 @@ def _menus(identity: Identity, listing: Callable[[], Outcome[Listing]], /) -> tu
         def shown(layout: bpy.types.UILayout, _holder: BpyStruct, context: bpy.types.Context) -> None:
             space = context.space_data
             if isinstance(space, bpy.types.SpaceNodeEditor) and space.tree_type == tree:
-                layout.menu(identity.name(bpy.types.Menu, key))
+                layout.menu(addon.name(bpy.types.Menu, key))
                 menu.node_operator(layout, output)
 
         return Append(target=menu, rows=(shown,)), held

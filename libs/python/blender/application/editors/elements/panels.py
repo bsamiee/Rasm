@@ -8,11 +8,10 @@ from typing import Literal, Protocol, TYPE_CHECKING
 import bpy
 from expression import NOTHING, Option
 import msgspec
-
-from rasm.addons.commands.placements import idname, Placement, PopupKind, PopupTarget
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.acquisitions import Classes, Tier
-from rasm.addons.registration.declarations import Acquisitions
+from rasm.addons.addon import Addon
+from rasm.addons.operators.calls import OperatorCall, PopupTarget
+from rasm.addons.registration.classes import Interface
+from rasm.addons.registration.declarations import Declarations
 from rasm.datablocks.rna.conditions import Condition, satisfied
 from rasm.datablocks.rna.structs import rna_definition
 from rasm.datablocks.rna.values import Scalar
@@ -129,29 +128,29 @@ class Panel(msgspec.Struct, frozen=True, kw_only=True):
         """Identify the primary panel or a copy for native controls."""
         match copy:
             case None:
-                return PopupTarget(self.section.key, PopupKind.PANEL)
+                return PopupTarget.panel(self.section.key)
             case PanelCopy(at=at, key=key):
-                return PopupTarget(f"{self.section.key}_{key if key is not None else placement_suffix(at)}", PopupKind.PANEL)
+                return PopupTarget.panel(f"{self.section.key}_{key if key is not None else placement_suffix(at)}")
 
-    def popup(self, *, keep_open: bool = True, auto_keymap: bool = False, copy: PanelCopy | None = None) -> Placement:
+    def popup(self, *, keep_open: bool = True, auto_keymap: bool = False, copy: PanelCopy | None = None) -> OperatorCall:
         """Open the chosen panel with native popup lifetime and accelerators."""
-        return Placement(self.target(copy), {"keep_open": keep_open, "auto_keymap": auto_keymap})
+        return OperatorCall(self.target(copy), {"keep_open": keep_open, "auto_keymap": auto_keymap})
 
     def popover(self, *, icon: Option[Icon] = NOTHING, copy: PanelCopy | None = None, **keywords: Scalar) -> Opens:
         """Draw a native opener for the primary panel or a copy."""
         return Opens(target=self.target(copy), icon=icon, keywords=keywords)
 
-    def acquisitions(self, identity: Identity) -> Acquisitions:
+    def declarations(self, addon: Addon) -> Declarations:
         """Acquire section content and register every panel placement."""
         sections = (self.section, *self.children)
-        return (*sections, *section_popovers(sections), (Tier.INTERFACE, Classes(build=partial(self._classes, identity, sections))))
+        return (*sections, *section_popovers(sections), Interface(partial(self._classes, addon, sections)))
 
-    def _classes(self, identity: Identity, sections: tuple[Section, ...]) -> Outcome[tuple[type, ...]]:
+    def _classes(self, addon: Addon, sections: tuple[Section, ...]) -> Outcome[tuple[type, ...]]:
         def placed(draws: tuple[SectionDraws, ...], copy: PanelCopy | None) -> tuple[type[bpy.types.Panel], ...]:
             at, condition = (self.at, self.condition) if copy is None else (copy.at, copy.condition)
             target = self.target(copy)
-            name = idname(identity, target)
-            location = {**at.members(), "bl_owner_id": identity.package, **({"bl_order": self.order} if self.order is not None else {})}
+            name = target.idname(addon)
+            location = {**at.members(), "bl_owner_id": addon.package, **({"bl_order": self.order} if self.order is not None else {})}
             icon = at.icon if isinstance(at, Sidebar) and self.icon is None else self.icon
             match icon:
                 case str():
@@ -163,10 +162,10 @@ class Panel(msgspec.Struct, frozen=True, kw_only=True):
             parent = {**location, **self.units.map(lambda width: {"bl_ui_units_x": width}).default_value({}), **icon_members}
             return (
                 panel_class(self.section, draws[0], name, parent, self.options, condition),
-                *(panel_class(child, draw, identity.name(bpy.types.Panel, f"{target.target}_{child.key}"), {**location, "bl_parent_id": name}) for child, draw in zip(self.children, draws[1:])),
+                *(panel_class(child, draw, addon.name(bpy.types.Panel, f"{target.target}_{child.key}"), {**location, "bl_parent_id": name}) for child, draw in zip(self.children, draws[1:])),
             )
 
-        return accumulated(section.realized(identity) for section in sections).map(lambda draws: tuple(cls for copy in (None, *self.copies) for cls in placed(draws, copy)))
+        return accumulated(section.realized(addon) for section in sections).map(lambda draws: tuple(cls for copy in (None, *self.copies) for cls in placed(draws, copy)))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
